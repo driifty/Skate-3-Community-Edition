@@ -524,6 +524,7 @@ struct Processed {
     Frame effective_192 = rf::kIdentity; // the previous skeleton root, X/Z negated under 2476 bit 2
     std::array<float, 2> wipeout_control_2824{}, wipeout_gesture_2916{};
     float collision_scalar_2924{};       // ==== surfaces ==== REF Collision28 (82DB8120's water height); 0 with --host-surfaces
+    V living_world_push_1520{};          // Processed+0x5F0: the takedown's unit direction (Actor ExternalPlayerImpulse), read under 2468 bit 2
     std::int32_t jump_fix_frames{};      // Player1308
     wo::RequestInput request_input() const { return {flags_2468, flags_2476, flags_2480, flags_2484, up_544[1], category_2512}; }
 };
@@ -784,8 +785,12 @@ inline void enter(Owner& o, EnterContext& c) {
     set_angular_root(o, a, 0.5f);
     set_linear_root(o, a, 0.f);
     auto sk = read_skeleton(a);
-    // HOST: Processed2488 bit 21 / 944 (external impulse), 2468 bit 2 / 1520 (living world push) and the
-    // 1792 interaction probe have no producer in the viewer.
+    // HOST: Processed2488 bit 21 / 944 (external impulse) and the 1792 interaction probe have no producer in the viewer.
+    // 82D3B7CC..82D3B830: Processed2468 bit 2, a living-world takedown (TakeDownTargetableSuccess -> Actor sub_82592390: Actor+0x770
+    // bit 30 and the unit vector pedestrian -> skater -> AnimOutPhysIn+0x2900 / +0x28F0 -> ProcessAnimOut 82DB5C50): part 12
+    // (PART_SPINE2) is displaced by that direction x physics_wipeout LivingWorldPushForce (0.01). Its producer is the zombie
+    // takedown (tools/deck_viewer/living_world_system.hpp zombie_chase).
+    if ((p.flags_2468 & 4u) != 0u) sk.apply_part_displacement(12, wo::math::scale(p.living_world_push_1520, o.s.push_force));
     if (o.requests.reasons[6]) { // a landing too fast into the ground
         const V normal = p.up_544;
         wo::body::remove_normal_velocity(sk, normal);

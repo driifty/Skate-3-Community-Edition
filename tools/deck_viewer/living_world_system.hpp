@@ -78,8 +78,9 @@ inline std::string environment_text(const char* name) {
 //                       the pedestrians react to a stand-in skater instead of the player: a point leaving the player's
 //                       position at V m/s along world heading DEG (0 = +Z), back to the start once past the test
 //                       pedestrian (a hidden run cannot steer the graph skater into one);
-//   freeze=ai_air|ai_flip|ai_push|ai_grab|ped_avoid|ped_fall|ped_down|ped_getup|car_stop
-//                       the population stops at the first such moment (for a still capture);
+//   freeze=ai_air|ai_flip|ai_push|ai_grab|ai_grind|ai_land|ped_avoid|ped_fall|ped_down|ped_getup|ped_attack|car_stop
+//                       the population stops at the first such moment (for a still capture); freeze_after=N skips the first N
+//                       such moments of the AI skaters (another skater, another trick);
 //   drive=1             with stand_in: the whole population (census centre, AI rings, vehicle vision) follows the stand-in
 //                       instead of the player, as if the player skated that line; follow=drive puts the camera behind it;
 //   events=1            prints LIVING_WORLD_EVENT lines whenever an actor appears above 25% opacity or vanishes from above
@@ -116,12 +117,14 @@ struct Diagnostics {
     bool leader_graph = true; // leader_graph=off: no stock-graph pose for the leader's ground riding (the clip bridge only)
     bool leader_switch_clip = false; // leader_switch=clip: ride the retail switch-riding leaf R_SWITCH_RIDE_N_0_N on flag-0x01 ground nodes instead of the graph
     bool leader_frame_board = true; // retail 82453AD0; leader_frame=skater restores the recorded skater frame
+    bool ai_graph = true; // ai_graph=off: the ambient AI skaters keep the clip state machine (no stock-graph pose), to compare snaps=1
     float ahead = 0.f, side = 0.f, face = 0.f, stand_in = 0.f, stand_in_heading = 0.f, toward = 0.f;
     bool drive = false, events = false, no_give_way = false, no_avoid = false, zombie = false, snaps = false;
     float snap_bone = 0.f, snap_turn = 0.f, snap_root = 0.f; // 0: the per-kind defaults (System::note_snap)
     float car_ahead = 0.f;
     int zombie_trace_every = 0;
     bool floating = false, ground_old = false; // float=1, ground=old
+    int freeze_after = 0;
     static Diagnostics from_environment() {
         Diagnostics d;
         std::istringstream in(environment_text("SKATE3_LW_DIAG"));
@@ -141,6 +144,7 @@ struct Diagnostics {
             else if (key == "leader_graph") d.leader_graph = value != "off";
             else if (key == "leader_switch") d.leader_switch_clip = value == "clip";
             else if (key == "leader_frame") d.leader_frame_board = value != "skater";
+            else if (key == "ai_graph") d.ai_graph = value != "off";
             else if (key == "ped_ahead") d.ahead = std::stof(value);
             else if (key == "ped_side") d.side = std::stof(value);
             else if (key == "ped_face") d.face = std::stof(value);
@@ -156,6 +160,7 @@ struct Diagnostics {
             else if (key == "car_ahead") d.car_ahead = std::stof(value);
             else if (key == "snaps") d.snaps = value == "1";
             else if (key == "float") d.floating = value == "1";
+            else if (key == "freeze_after") d.freeze_after = std::atoi(value.c_str());
             else if (key == "ground") d.ground_old = value == "old";
             else if (key == "snap_bone") d.snap_bone = std::stof(value);
             else if (key == "snap_turn") d.snap_turn = std::stof(value);
@@ -197,6 +202,14 @@ struct Policy {
     // sub_82E2D260 floors to 2.0; a Full collision knocks down above a part speed of 3.0 m/s (System::hit).
     // INFERRED: the goal snap radius of a Goto (rig parameter +64 = 0.25, x the NavPower world scale 1.3).
     float wander_speed = 2.f, zombie_near_speed = 2.f, knockdown_speed = 3.f, zombie_goal_snap = 0.325f;
+    // Zombie chase / takedown (lw2-zombie-takedown.md). RECOVERED: AttemptTakeDownTimeout 3.0 s, SuppressMoodAboutChasee 5.5 s
+    // (pedestrian_attempttakedowntargetable.xml / the chase end states), the intercept lead time 6 s (chase attribute
+    // 47C96C544337FF32) and maxleaddist 20 m (the InterceptChasee behaviour). HOST: the chase speed (its source is not recovered;
+    // the zombie set's ChaseRun row, inside the behaviour's minspeed 4 / maxspeed 10), the eye height of the perception point, the
+    // reach that counts as the takedown's contact beside the solver's own contacts, and the distance inside which a chaser steers
+    // straight at the skater instead of along its path corners.
+    float attempt_timeout = 3.f, chase_suppress = 5.5f, chase_lead_seconds = 6.f, chase_lead_distance = 20.f;
+    float chase_speed = 8.f, eye_height = 1.6f, takedown_touch = 0.6f, chase_direct = 3.f;
     // The pedestrian ground line test (TU3 ped vtable +136, sub_82E363F0): from 1.6 m above its position to 2.0 m below.
     float ground_ray_up = 1.6f, ground_ray_down = 2.f;
     float vision_half_width = 1.3f, vision_min_distance = 2.f;
@@ -291,7 +304,7 @@ public:
         for (auto& slot : ais_) if (slot.was_leader && !slot.leader) { slot.active = false; slot.leader = slot.reserved = true; } // back from the ambient pool
         AiSlot* a = leader_slot();
         if (!a || !skater_bank_ || route.empty()) return false;
-        ensure_leader_graph();
+        ensure_graph(*a);
         leader_route_ = std::move(route);
         place_leader(*a, 0);
         a->actor.base_mirror = leader_is_regular(); // the clip bank is goofy-authored; Reda is a regular rider (doc 22 sec. 9): clip-bridge poses are mirrored, the graph pose has its own mirrored base
@@ -328,6 +341,9 @@ public:
     void set_leader_attributes(const npc_intents::AiSkaterAttributes& a) { attrs_ = a; }
     // The character record's natural stance (GetCACSettings 82590B50; read by main.cpp from the retail roster). Call before start_leader.
     void set_leader_regular(bool regular) { leader_regular_data_ = regular; }
+    // The natural stance of every roster character by model stem (main.cpp: private/menu/freeplay-roster.txt column 5), for the AI
+    // skaters' graph drivers (regular_for).
+    void set_skater_stances(std::unordered_map<std::string, bool> stances) { stances_ = std::move(stances); }
     void set_leader_follower(const std::array<float, 3>& follower, bool wiping_out) { leader_follower_ = follower; leader_follower_wiping_ = wiping_out; }
     float leader_rate() const { return leader_rate_; }
     // The scorable names of the leader's line tricks (challenge_ai_lines.hpp load_scorables), so it pops the recorded
@@ -643,7 +659,10 @@ public:
         const float tick = dt / static_cast<float>(ticks);
         for (int t = 0; t < ticks; ++t) {
             for (auto& p : peds_) if (p.active) update_pedestrian(p, tick, ground, skater, skater_velocity);
-            if (nav_ && !diag_.no_give_way) separate();
+            // Zombie mode: Island::Step 82763EE0 / Sync 82764480 skip the PedestrianCollisionPipeline (island +0x55C0, the
+            // pedestrian-against-pedestrian assembly pairs; named by Island::InitWorld 82764FE8) and OnEntityCollision 82E38FB8 gives
+            // a pedestrian-pedestrian contact no reaction: zombies pass through each other (lw2-zombie-behaviour.md 1.4).
+            if (nav_ && !diag_.no_give_way && !zombie_) separate();
         }
         for (auto& c : cars_) {
             if (!c.active || c.parked) continue;
@@ -796,7 +815,7 @@ public:
         for (const auto& a : ais_) {
             auto [body, board] = !a.active ? std::pair<std::vector<Mat4>, std::vector<Mat4>>{}
                                : mini_ && ai_mini_bones_ ? a.actor.palettes(*skater_bank_, mini_pass) : a.actor.palettes(*skater_bank_);
-            if (diag_.snaps && a.active && a.actor.clip) note_snap(1, a.model.stem().string(), a.snap, a.actor, *skater_bank_, skater_bank_->globals(a.actor.locals(*skater_bank_)), static_cast<int>(a.move));
+            if (diag_.snaps && a.active && a.actor.clip && a.fade > 0.05f) note_snap(1, a.model.stem().string(), a.snap, a.actor, *skater_bank_, skater_bank_->globals(a.actor.locals(*skater_bank_)), static_cast<int>(a.move));
             else a.snap.valid = false;
             if (a.active && a.leader) apply_leader_helpers(a, body);
             if (a.active && a.leader) apply_leader_fingers(a, body);
@@ -829,6 +848,7 @@ public:
         float radius = 0.f, mass = 0.f;
         std::size_t ped = 0; // the pedestrian slot (touched()), or the AI skater slot (ai_collision)
         std::uint32_t group = 11;
+        bool arm = false;    // a pedestrian's arm capsule (contact tags 1 / 2: touched())
     };
     // ==== skater contact ==== The vehicles' skater collision bodies near `centre` (TU3 cLWVehicleCollision::
     // InitCollisionBodies 82C37458: one body per vehicle, collision group 8; LWVehicleModel::CreateFromMesh 82C37018: the
@@ -957,6 +977,7 @@ public:
             for (std::size_t k : {2u, 4u}) {
                 const std::array<float, 3> mid{(at[k][0] + at[k + 1][0]) * 0.5f, (at[k][1] + at[k + 1][1]) * 0.5f, (at[k][2] + at[k + 1][2]) * 0.5f};
                 segment(mid, at[k + 1], {0.f, -1.f, 0.f}, arm);
+                out.back().arm = true;
             }
         }
         return out;
@@ -967,7 +988,7 @@ public:
     // (DetermineOverallCollisionType 82E38400 only gates by distance and by the part touched). HOST: a contact closing
     // slower than 0.3 m/s is a resting touch (standing beside one) and is ignored; every other contact is a Full hit (the
     // Light flinch of an arm touch, LightHit*Channel, is not ported: the touch does not carry the capsule part).
-    void touched(std::size_t ped, bool by_board, const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
+    void touched(std::size_t ped, bool by_board, const std::array<float, 3>& player, const std::array<float, 3>& velocity, bool arm = false) {
         if (ped >= peds_.size()) return;
         auto& p = peds_[ped];
         if (!p.active || p.mode == Mode::fall || p.mode == Mode::down) return;
@@ -976,8 +997,17 @@ public:
         if (d > 1e-4f) { dx /= d; dz /= d; } else { dx = 0.f; dz = 1.f; }
         const float closing = (velocity[0] - p.velocity[0]) * dx + (velocity[2] - p.velocity[2]) * dz;
         if (diag_.events)
-            std::cout << "LIVING_WORLD_EVENT skater contact pedestrian " << ped << " by the " << (by_board ? "board" : "skater") << " closing at " << closing << " m/s mode "
-                      << static_cast<int>(p.mode) << '\n';
+            std::cout << "LIVING_WORLD_EVENT skater contact pedestrian " << ped << (arm ? " (arm)" : "") << " by the " << (by_board ? "board" : "skater") << " closing at " << closing
+                      << " m/s mode " << static_cast<int>(p.mode) << '\n';
+        // Pedestrian::DetermineOverallCollisionType 82E38400: a contact on an arm capsule (tags 1 / 2) is Light, a flinch on a channel
+        // (LightHit*Channel: not ported) with no stagger and no fall, while a state byte is set; else Full like the body's. INFERRED:
+        // that byte is what the attack states' SetAttemptingTakedown clears, so during a takedown attempt the arms count: the
+        // records' windows put the skater 0.6 .. 1.4 m away, where the hands of the push reach him and the body does not.
+        if (arm && p.chase != PedSlot::Chase::attempt) return;
+        // A takedown attempt (the non-interruptible PedestrianTakeDownChasee): the contact is the attempt's success flag (Update
+        // 826A4BE8), not a stagger or a fall.
+        if (p.chase == PedSlot::Chase::attempt) { p.attempt_contact = true; return; }
+        if (p.chase == PedSlot::Chase::out && p.attempt_hit) return; // TakedownSuccessful: non-interruptible (a failed one answers a Collision intent)
         if (closing < 0.3f) return;
         ++contacts_;
         hit(p, dx, dz, closing);
@@ -987,9 +1017,11 @@ public:
     // entity uses is told from its recipe name (archetype_of), not from its livingworld_entities record. A set that cannot
     // be read is replaced by the built-in copy at bind().
     void load_animation_sets(const assets::AttribDatabase& db, const ClipBank& bank) {
+        std::vector<std::string> takedown_keys;
+        try { takedown_keys = load_chase_data(db); } catch (const std::exception& e) { takedowns_.clear(); std::cout << "LIVING_WORLD zombie takedowns unavailable: " << e.what() << '\n'; }
         for (const auto& [key, collection] : std::initializer_list<std::pair<const char*, const char*>>{{"NPC", "default"}, {"FEM", "female"}, {"BUM", "bum"}, {"ZOMBIE", "zombie"}})
             try {
-                auto set = AnimSet::load(db, collection, bank);
+                auto set = AnimSet::load(db, collection, bank, takedown_keys);
                 if (set.rows.empty() || !set.list("FwdWalkCyc") || !set.list("IdleBasicCyc")) { std::cout << "LIVING_WORLD animation set " << collection << " incomplete in db.big: built-in copy\n"; continue; }
                 std::cout << "LIVING_WORLD animation set " << key << " = livingworld_entity_animation/" << collection << ": " << set.rows.size() << " speed rows, " << set.key_count()
                           << " clip keys, walk " << set.list("FwdWalkCyc")->front().name << " (" << set.list("FwdWalkCyc")->front().windows.size() << " branch windows), recovery " << set.recovery << " s\n";
@@ -1008,6 +1040,14 @@ public:
     std::size_t nav_failures() const { return nav_failures_; }
     std::size_t active_pedestrians() const { return count_active(peds_); }
     bool zombie_mode() const { return zombie_; } // ==== cheat codes ==== IsZombieMode as this system runs it (the cheat, or diagnostics zombie=1)
+    // ==== cheat codes ==== the takedown's two ends on the skater. set_skater_down: Actor::IsWipedOut (the chase graph's ChaseeIsWipedOut:
+    // no attempt on, and no chase of, a skater who is down). take_takedown: a takedown succeeded since the last call: the unit vector
+    // from the pedestrian to the skater that TakeDownTargetableSuccess hands the skater (Actor sub_82592390 -> ExternalPlayerImpulse).
+    void set_skater_down(bool down) { skater_down_ = down; }
+    std::optional<std::array<float, 3>> take_takedown() { return std::exchange(takedown_push_, std::nullopt); }
+    std::size_t zombie_chases() const { return chases_; }
+    std::size_t takedown_attempts() const { return attempts_; }
+    std::size_t takedown_hits() const { return takedown_hits_; }
     std::size_t active_vehicles() const { return count_active(cars_); }
     std::size_t active_ai_skaters() const { return count_active(ais_); }
     // Reactions so far (trace): pedestrians that stepped / jumped aside, were knocked down; vehicles braking for the skater.
@@ -1070,6 +1110,30 @@ private:
         return {};
     }
     std::vector<SignupSlot> signups_;
+    // ==== cheat codes ==== a livingworld_entity_takedown record and a livingworld_entities_chase row (load_chase_data)
+    struct Takedown {
+        std::string name, other;
+        float time = 0.f, min_distance = 0.f, max_distance = 0.f, right_deg = 0.f, left_deg = 0.f;
+        std::uint32_t type = 0;
+        float min_closing = 0.f;
+        bool can_mirror = false, rotate = false;
+    };
+    struct ChaseRow { float escape = 0.f; std::uint32_t takedowns = 0; };
+    // The motion graph's attack states (miscload.big data/state/livingworldentities/pedestrian/motiongraph/motiongraph_takedown.xml):
+    // a takedown record's name is the intent of one state; the state plays this animation key of the pedestrian's animation set
+    // (its Success / Fail keys after it), mirrored for the L states.
+    struct AttackState { const char* intent; const char* anim; bool mirror; };
+    static constexpr AttackState kAttackStates[] = {
+        {"ClothesLineR", "TakedownClothesLine", false}, {"ClothesLineL", "TakedownClothesLine", true},
+        {"PushR135", "TakedownPushRight135", false},    {"PushL135", "TakedownPushRight135", true},
+        {"PushR90", "TakedownPushRight90", false},      {"PushL90", "TakedownPushRight90", true},
+        {"PushFront", "TakedownPushFront", false},      {"PushCatch", "TakedownPushCatch", false},
+        {"CheckFront", "TakedownCheckFront", false},    {"CheckRight", "TakedownCheckRight", false},
+        {"CheckLeft", "TakedownCheckRight", true}};
+    static const AttackState* attack_state(std::string_view intent) {
+        for (const auto& s : kAttackStates) if (intent == s.intent) return &s;
+        return nullptr;
+    }
     struct PedSlot {
         std::string recipe;
         std::filesystem::path model;
@@ -1109,6 +1173,16 @@ private:
         float pause = 0.f;               // > 0: standing this long (HOST wander pause; the no-navmesh wander's stand)
         std::array<float, 2> heading{0.f, 1.f}; // the path follower's steering direction (x / z)
         bool follower_turning = false;   // the follower is turning in place toward the path
+        // ==== cheat codes ==== zombie mode's angry chase and takedown (zombie_chase)
+        enum class Chase : std::uint8_t { none, intercept, attempt, out };
+        Chase chase = Chase::none;
+        float chase_suppress = 0.f;      // SuppressMoodAboutChasee: seconds it ignores the skater's zombiemode event
+        float attempt_left = 0.f;        // AttemptTakeDownTimeout
+        bool attempt_contact = false;    // a contact with the skater since the attempt began (the collision state's +8 flag)
+        bool attempt_hit = false, attempt_mirror = false;
+        const Takedown* attempt = nullptr;
+        std::string attempt_name;        // the attack state's animation key (its Success / Fail clip ends the attempt)
+        bool zombie_born = false;        // constructed while zombie mode was on: the zombie chase row (Pedestrian ctor 82E33198)
         float stuck_time = 0.f;          // HOST safety net: seconds walking without getting 0.5 m from stuck_from
         std::array<float, 2> stuck_from{};
         mutable SnapTrack snap;          // diagnostics snaps=1
@@ -1160,6 +1234,9 @@ private:
         // and with it its flag bit 0, is read turned 180 degrees so the deck stays continuous.
         bool deck_turn = false;
         std::array<float, 2> skel_forward{0.f, 1.f}; // the placed skeleton root's +Z (x / z) of the last update
+        bool root_backward = false;  // an ambient graph skater: the graph's bit 31 at its last placement (its own deck = the root turned back while set)
+        std::array<std::array<float, 3>, 6> body_last{}; // ... and its hips, head, hands and feet about the root, in world axes
+        bool body_valid = false;
         bool skel_valid = false;
         bool slide_trick_pulse = false; // a revert also writes Trick on its first tick (StartRevertTrick 8246A1E8)
         bool geo_fakie = false;     // the PHYSICAL board points against the travel (computed from the applied world orientation; hysteresis)
@@ -1188,6 +1265,10 @@ private:
         mutable SnapTrack snap;      // diagnostics snaps=1
         std::array<float, 3> tele_prev{}; // telemetry only: the previous update's position
         bool tele_has = false;
+        std::unique_ptr<npc_graph::GraphDriver> graph; // this skater's stock-graph pose (ensure_graph)
+        float air_time = 0.f, ground_time = 0.f, push_time = 0.f, grind_time = 0.f; // capture diagnostics (freeze=ai_*): seconds in the state
+        bool freeze_seen = false;
+        bool graph_failed = false;
     };
     struct LeaderHelperRig {
         std::vector<anim::Sqt> bind;
@@ -1259,12 +1340,12 @@ private:
     struct LeaderFingerRig { std::array<std::vector<int>, 2> joint; std::array<int, 2> hand_bone{-1, -1}; bool built = false; };
     mutable LeaderFingerRig leader_fingers_;
     void apply_leader_fingers(const AiSlot& a, std::vector<Mat4>& body) const {
-        if (!diag_.leader_hands || !leader_graph_ready() || !leader_graph_->has_hands() || !a.actor.clip || a.actor.binding.inverse_bind.size() != body.size()) return;
+        if (!diag_.leader_hands || !graph_ready(a) || !a.graph->has_hands() || !a.actor.clip || a.actor.binding.inverse_bind.size() != body.size()) return;
         if (!leader_fingers_.built) {
             leader_fingers_.built = true;
             leader_fingers_.hand_bone = {bone_index(*skater_bank_, "LeftHand"), bone_index(*skater_bank_, "RightHand")};
             for (int side = 0; side < 2; ++side) {
-                const auto& names = leader_graph_->hand(side).bone_names;
+                const auto& names = a.graph->hand(side).bone_names;
                 leader_fingers_.joint[side].assign(names.size(), -1);
                 for (std::size_t b = 0; b < names.size(); ++b)
                     for (std::size_t j = 0; j < a.joint_names.size(); ++j)
@@ -1277,7 +1358,7 @@ private:
         const auto globals = skater_bank_->globals(a.actor.locals(*skater_bank_));
         const Mat4 base = render::multiply(a.actor.world, a.actor.binding.alignment);
         for (int side = 0; side < 2; ++side) {
-            const auto& hand = leader_graph_->hand(side);
+            const auto& hand = a.graph->hand(side);
             const int hb = leader_fingers_.hand_bone[side];
             if (hb < 0 || static_cast<std::size_t>(hb) >= globals.size() || hand.locals.size() != hand.bone_names.size()) continue;
             std::vector<Mat4> g(hand.locals.size());
@@ -1385,6 +1466,10 @@ private:
         p.stuck_time = 0.f;
         p.stuck_from = {p.actor.world[12], p.actor.world[14]};
         p.zombie_replan = uniform(0.f, 0.25f);
+        p.chase = PedSlot::Chase::none;
+        p.chase_suppress = 0.f;
+        p.attempt = nullptr;
+        p.zombie_born = zombie_;
         p.actor.fading.clip = nullptr;
         p.actor.from.clear();
         p.actor.blend = 1.f;
@@ -1582,6 +1667,10 @@ private:
             p.path.clear();
             p.corner = 0;
             p.pause = 0.f;
+            p.chase = PedSlot::Chase::none; // (an attack clip in play runs out as a plain packet)
+            p.chase_suppress = 0.f;
+            p.attempt = nullptr;
+            p.zombie_born = false; // alive when the mode changed: its own entity's chase row
             if (on) { enter_zombie(p, skater); continue; }
             leave_zombie(p);
             ++reset;
@@ -1613,7 +1702,7 @@ private:
         p.corner = 0;
         p.anim = &anim_for("ZOMBIE");
         p.loco.refresh(p.actor, *ped_bank_, *p.anim, rng_);
-        // ZombieFollow::Update: ped vt+240 ("ZombieChannel", 0.2, 0.2, 1.0) = PlayChannelAnim 82E3A418 every update
+        // ZombieFollow::Update: ped vt+240 ("ZombieChannel", 0.2, 0.2, 1.0) = PlayChannelAnim 82E3A418 (zombie_target switches it by distance)
         if (const auto* channel = p.anim->list("ZombieChannel")) p.actor.play_channel(*ped_bank_, channel->front().name, cheats::ZombieFollow::kChannelBlendIn);
     }
     void leave_zombie(PedSlot& p) {
@@ -1635,6 +1724,15 @@ private:
         using Z = cheats::ZombieFollow;
         const auto& w = p.actor.world;
         const float dist = std::hypot(skater[0] - w[12], skater[2] - w[14]);
+        // The arm layer (826A9250 asm, lw2-zombie-behaviour.md 2.1-2.3): PlayChannelAnim("ZombieChannel", 0.2, 0.2, 1.0) runs at the top
+        // of every update, but beyond 15 m the same update then writes the channel state 5 with 0.2 s (storage +140 / +192), which
+        // Pedestrian::AnimUpdate 82E3A5A0 turns into EndAllChannelsPrematurely(0.2) 82D1D858. So the layer plays only within 15 m
+        // (the walk tier) and fades out over 0.2 s beyond it: a zombie running at the skater swings its arms with the run cycle.
+        // Before 2026-11-12b the layer stayed on at every distance and the running zombies held their arms still.
+        if (const auto* channel = p.anim->list("ZombieChannel")) {
+            if (dist <= Z::kFarDistance) p.actor.play_channel(*ped_bank_, channel->front().name, Z::kChannelBlendIn);
+            else p.actor.stop_channel(Z::kChannelBlendOut);
+        }
         if (dist > Z::kNearDistance) p.zombie_want = {skater[0], skater[1], skater[2]};
         else {
             const float ax = p.zombie_want[0] - w[12], ay = p.zombie_want[1] - w[13], az = p.zombie_want[2] - w[14];
@@ -1643,6 +1741,13 @@ private:
                 p.zombie_want = {skater[0] + std::cos(a) * r, skater[1], skater[2] + std::sin(a) * r};
             }
         }
+        zombie_goto(p, dt);
+        return dist <= Z::kFarDistance ? policy_.zombie_near_speed : Z::kFarSpeed;
+    }
+    // SetDestination (sub_82E2CFC0 -> the NavRig's Goto sub_82E957F8) toward p.zombie_want, with the Goto's replan thresholds (see
+    // zombie_target); shared by ZombieFollow and the chase.
+    void zombie_goto(PedSlot& p, float dt) {
+        const auto& w = p.actor.world;
         p.zombie_replan -= dt;
         if (nav_ && p.zombie_replan <= 0.f) {
             const bool done = p.path.empty() || p.corner >= p.path.size();
@@ -1661,7 +1766,231 @@ private:
                 }
             }
         } else if (!nav_) p.target = p.zombie_want;
-        return dist <= Z::kFarDistance ? policy_.zombie_near_speed : Z::kFarSpeed;
+    }
+    // ==== cheat codes ==== zombie mode's attack (lw2-zombie-behaviour.md 1.5, lw2-zombie-takedown.md). TU3 has no zombie attack code:
+    // LWPedestrianMan::UpdateMoodables 82E24B60 posts the mood event `zombiemode` (type 19) for the skater while IsZombieMode; every
+    // pedestrian's reaction table answers it with `skaterzombiechase` = angrychase, and the ordinary chase graph runs with its
+    // IsZombieMode hooks (pedestrian_newchasee.xml): no 1.25 s hold before the chase, the chaser state InterceptChasee, no exhaustion,
+    // no taunt. The chase ends in PedestrianTakeDownChasee -> AttemptTakeDownTargetable (826A49D8 / 826A4BE8 / 826A4E50).
+    void zombie_chase(PedSlot& p, float dt, const std::array<float, 3>& skater, const std::array<float, 3>& velocity) {
+        using Chase = PedSlot::Chase;
+        using Packet = Locomotion::Packet;
+        p.chase_suppress = std::max(0.f, p.chase_suppress - dt);
+        const auto& w = p.actor.world;
+        const float dx = skater[0] - w[12], dy = skater[1] - w[13], dz = skater[2] - w[14];
+        const float flat = std::hypot(dx, dz);
+        const ChaseRow& row = p.zombie_born ? chase_zombie_ : chase_pedestrians_;
+        switch (p.chase) {
+        case Chase::none: {
+            if (takedowns_.empty() || p.chase_suppress > 0.f || p.loco.in_packet() || skater_down_) break;
+            // PedestrianPerception::CanDetect 82E26F38: within 1 m on the ground plane (and 5.04 m in height), or the event within the
+            // category's audibility distance of the eye point (livingworld_moodeventcategories / zombiemode: 5 m); neither needs a line
+            // of sight (the view-cone branch has the same 5 m). HOST: the eye point is `eye_height` above the feet.
+            const float ey = skater[1] - (w[13] + policy_.eye_height);
+            if (!((flat < 1.f && std::abs(dy) < 5.04f) || dx * dx + ey * ey + dz * dz <= zombie_hearing_ * zombie_hearing_)) break;
+            p.chase = Chase::intercept;
+            p.path.clear();
+            p.corner = 0;
+            p.zombie_replan = 0.f;
+            p.zombie_goal = {1e9f, 1e9f, 1e9f};
+            ++chases_;
+            if (diag_.events) std::cout << "LIVING_WORLD_EVENT zombie " << p.recipe << " starts its chase at " << flat << " m (frame " << frame_ << ")\n";
+            break;
+        }
+        case Chase::intercept: {
+            if (p.loco.in_packet()) break; // staggering or knocked down: the chase goes on afterwards
+            // ChaseeEscaped 826AC668 (livingworld_entities_chase 240EB11A0CB469C3: zombie 8 m, pedestrians 65 m) and
+            // AggressiveCaptureAutoEndChase (the chasee is wiped out).
+            if (dx * dx + dy * dy + dz * dz > row.escape * row.escape) { end_chase(p, 0.f, "the skater got away"); break; }
+            if (skater_down_) { end_chase(p, policy_.chase_suppress, "the skater is down"); break; }
+            bool mirror = false;
+            if (const Takedown* t = takedown_for(p, skater, velocity, mirror)) begin_attempt(p, *t, mirror);
+            break;
+        }
+        case Chase::attempt: {
+            p.attempt_left -= dt;
+            if (p.loco.packet() != Packet::attack || !p.attempt) { p.chase = Chase::intercept; break; } // the packet was replaced (a knockdown)
+            // RotateToTarget (the record's byte +0x25): the body turns to the skater at the rotate-to-target rate (82E2ABF8).
+            if (p.attempt->rotate && flat > 0.05f) {
+                const float error = std::remainder(std::atan2(dx, dz) - std::atan2(w[8], w[10]), 6.2831853f);
+                const float step = std::min(std::abs(error), Locomotion::kMaxRotation);
+                if (step > Locomotion::kMinRotation) p.actor.world = render::multiply(p.actor.world, yaw_about(error < 0.f ? -step : step));
+            }
+            // Update 826A4BE8: success when the pedestrian's collision state holds a Full contact with the takedown target since Begin
+            // (touched()). HOST: the skater's position within `takedown_touch` of the pedestrian's root counts too (a bailed or walking
+            // skater's parts are not all in the contact solve).
+            if (!p.attempt_contact && flat < policy_.takedown_touch && std::abs(dy) < 1.5f) p.attempt_contact = true;
+            if (p.attempt_contact && !p.attempt_hit && !skater_down_) { // TakeDownTargetableSuccess::Begin 826A4E50 -> the target's vt+20 (Actor sub_82592390)
+                const float n = std::sqrt(dx * dx + dy * dy + dz * dz);
+                takedown_push_ = n > 0.f ? std::array<float, 3>{dx / n, dy / n, dz / n} : std::array<float, 3>{}; // pedestrian -> skater, unit (zero when they coincide)
+                p.attempt_hit = true;
+                ++takedown_hits_;
+                if (diag_.events) std::cout << "LIVING_WORLD_EVENT zombie " << p.recipe << " takedown " << p.attempt->name << " hits the skater at " << flat << " m (frame " << frame_ << ")\n";
+            }
+            // The attack animation runs out (AttackComplete: WillExpire 0.03), or AttemptTakeDownTimeout (3 s): TakedownSuccessful or
+            // TakedownFailed plays its animation.
+            if (p.actor.remaining() <= Locomotion::kAttackExit || p.attempt_left <= 0.f) {
+                if (!p.attempt_hit) {
+                    ++takedown_misses_;
+                    if (diag_.events) std::cout << "LIVING_WORLD_EVENT zombie " << p.recipe << " takedown " << p.attempt->name << " misses, skater at " << flat << " m (frame " << frame_ << ")\n";
+                }
+                p.loco.attack_out(p.actor, *ped_bank_, p.anim->pick(p.attempt_name + (p.attempt_hit ? "Success" : "Fail"), rng_), p.attempt_mirror);
+                p.chase = Chase::out;
+            }
+            break;
+        }
+        case Chase::out:
+            if (p.loco.packet() == Packet::attack_out) break;
+            // Success: AggressiveCaptureEndChase (UnsetWant angrychase, SuppressMoodAboutChasee 5.5 s, EndChase), back to ZombieFollow.
+            // Failure: TakeDownTargetableFailure has no exit of its own: the chase goes on.
+            if (p.attempt_hit) end_chase(p, policy_.chase_suppress, "its takedown is done");
+            else p.chase = Chase::intercept;
+            p.attempt = nullptr;
+            break;
+        }
+    }
+    // Pedestrian::DetermineTakeDownType 82E3C000 with ChaseeTargetAvailable 82E3B548: the first record of the takedown table, in its
+    // order, whose type fits the skater's closing speed (0 any; 1 the skater approaches, 2 he moves away, faster than MinClosingSpeed) and
+    // whose window holds the skater's position predicted Time + lagTime ahead (from the relative velocity): the distance within
+    // [MinDistance, MaxDistance] + pedWidth, the bearing from the facing between RightAngle and LeftAngle (left positive), or the
+    // mirrored window when CanBeMirrored. HOST: a record whose attack state or animation the pedestrian's set does not have is
+    // passed over; the function's first gate (a value over 1.25, not identified) is not applied.
+    const Takedown* takedown_for(const PedSlot& p, const std::array<float, 3>& skater, const std::array<float, 3>& velocity, bool& mirror) const {
+        if (!p.anim) return nullptr;
+        const auto& w = p.actor.world;
+        float nx = w[12] - skater[0], ny = w[13] - skater[1], nz = w[14] - skater[2];
+        const float n = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (n > 0.f) { nx /= n; ny /= n; nz /= n; }
+        const float closing = nx * velocity[0] + ny * velocity[1] + nz * velocity[2]; // the skater's speed toward the pedestrian
+        const std::uint32_t type = closing > 0.f ? 1u : 2u;
+        const auto f = facing(w);
+        for (const auto& t : takedowns_) {
+            if (!(t.type == 0u || (t.type == type && t.min_closing < std::abs(closing)))) continue;
+            const AttackState* state = attack_state(t.name);
+            if (!state || !p.anim->list(state->anim)) continue;
+            const float ahead = t.time + takedown_lag_;
+            const float rx = skater[0] - w[12] + (velocity[0] - p.velocity[0]) * ahead, rz = skater[2] - w[14] + (velocity[2] - p.velocity[2]) * ahead;
+            const float d = std::hypot(rx, rz);
+            if (d < t.min_distance + takedown_width_ || d > t.max_distance + takedown_width_) continue;
+            const float angle = std::atan2(f[1] * rx - f[0] * rz, f[0] * rx + f[1] * rz) * 57.29578f;
+            if (angle > t.right_deg && angle < t.left_deg) { mirror = false; return &t; }
+            if (t.can_mirror && angle > -t.left_deg && angle < -t.right_deg) { mirror = true; return &t; }
+        }
+        return nullptr;
+    }
+    // AttemptTakeDownTargetable::Begin 826A49D8 (pedestrian_attempttakedowntargetable.xml: SetSimpleTimer AttemptTakeDownTimeout 3.0,
+    // SuggestVelocity linear 0): the monitored intent "ActiveTakedown" with the record's name, or its second name when the window was
+    // the mirrored one.
+    void begin_attempt(PedSlot& p, const Takedown& t, bool mirror) {
+        // The record's name, or its second name for the mirrored window, is the intent of one attack state (kAttackStates).
+        const AttackState* state = attack_state(mirror && !t.other.empty() ? t.other : t.name);
+        if (!state) state = attack_state(t.name);
+        const AnimClip* clip = state ? p.anim->pick(state->anim, rng_) : nullptr;
+        const bool flip = state && (state->mirror || (mirror && t.other.empty()));
+        if (!clip || !p.loco.attack(p.actor, *ped_bank_, *clip, flip)) return;
+        p.chase = PedSlot::Chase::attempt;
+        p.attempt = &t;
+        p.attempt_name = state->anim;
+        p.attempt_mirror = flip;
+        p.attempt_left = policy_.attempt_timeout;
+        p.attempt_contact = p.attempt_hit = false;
+        p.path.clear();
+        p.corner = 0;
+        ++attempts_;
+        if (diag_.events) {
+            const float d = std::hypot(skater_[0] - p.actor.world[12], skater_[2] - p.actor.world[14]);
+            std::cout << "LIVING_WORLD_EVENT zombie " << p.recipe << " attempts takedown " << t.name << (mirror ? " (mirrored)" : "") << " clip " << clip->name << ", skater at " << d
+                      << " m (frame " << frame_ << ")\n";
+        }
+    }
+    void end_chase(PedSlot& p, float suppress, const char* why) {
+        p.chase = PedSlot::Chase::none;
+        p.chase_suppress = suppress;
+        p.attempt = nullptr;
+        p.path.clear();
+        p.corner = 0;
+        p.zombie_replan = 0.f;
+        p.zombie_goal = {1e9f, 1e9f, 1e9f};
+        p.zombie_want = p.zombie_asked = {skater_[0], skater_[1], skater_[2]};
+        if (diag_.events) std::cout << "LIVING_WORLD_EVENT zombie " << p.recipe << " ends its chase: " << why << " (frame " << frame_ << ")\n";
+    }
+    // InterceptChasee::Update 826A3BF0: every update the navigator gets the predicted intercept point (Pedestrian::InterceptTarget; the
+    // lead-time attribute 47C96C544337FF32 = 6 s, the behaviour's maxleaddist 20 m) and the chase speed. HOST: the lead is the skater's
+    // velocity over the time the chaser needs to reach him at the chase speed, within those two limits (InterceptTarget's own maths,
+    // maxpredictangle 22.5 and sharpturnangle 45, is not ported). The chase speed's source (IChaser vt+32) is not recovered: HOST 8.0,
+    // the zombie set's ChaseRun row, inside the behaviour's minspeed 4 / maxspeed 10.
+    float chase_target(PedSlot& p, float dt, const std::array<float, 3>& skater, const std::array<float, 3>& velocity) {
+        const auto& w = p.actor.world;
+        const float flat = std::hypot(skater[0] - w[12], skater[2] - w[14]);
+        float lead = std::min(flat / policy_.chase_speed, policy_.chase_lead_seconds);
+        const float v = std::hypot(velocity[0], velocity[2]);
+        if (v * lead > policy_.chase_lead_distance) lead = policy_.chase_lead_distance / v;
+        p.zombie_want = {skater[0] + velocity[0] * lead, skater[1], skater[2] + velocity[2] * lead};
+        zombie_goto(p, dt);
+        return policy_.chase_speed;
+    }
+    static Mat4 yaw_about(float a) { // as Locomotion's rotate-to-target step
+        const float c = std::cos(a), s = std::sin(a);
+        return {c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1};
+    }
+    // The takedown table and the chase rows from db.big (lw2-zombie-takedown.md 2.2, 3, 4): livingworld_entity_takedown / zombie
+    // (Anim::tAnimTakedown records, 40 bytes: the attack intent's name, the mirrored one's (8: none), Time, MinDistance, MaxDistance,
+    // RightAngle, LeftAngle, type, MinClosingSpeed, CanBeMirrored, RotateToTarget; lagTime and pedWidth from its parent),
+    // livingworld_entities_chase / zombie and / pedestrians (the escape distance and the takedowns that end a chase) and the
+    // zombiemode mood category's audibility distance. Returns the attack states' animation keys (for AnimSet::load).
+    std::vector<std::string> load_chase_data(const assets::AttribDatabase& db) {
+        const auto be32 = [](std::span<const std::uint8_t> b, std::size_t at) {
+            return std::uint32_t(b[at]) << 24 | std::uint32_t(b[at + 1]) << 16 | std::uint32_t(b[at + 2]) << 8 | std::uint32_t(b[at + 3]);
+        };
+        const auto real = [&](const auto& c, std::uint64_t key, float& out) {
+            if (const auto f = db.resolve_field(c, key); f && f->value && !f->value->array && f->value->raw.size() >= 4) out = f->value->as_float();
+        };
+        std::vector<std::string> keys;
+        for (const auto& s : kAttackStates)
+            for (const char* suffix : {"", "Success", "Fail"})
+                if (const std::string key = std::string(s.anim) + suffix; std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+        takedowns_.clear();
+        if (const auto* c = db.find_collection("livingworld_entity_takedown", "zombie")) {
+            if (const auto f = db.resolve_field(*c, 0x76AC331FBD5803FFull); f && f->value && f->value->array)
+                for (const auto& item : f->value->array->items) {
+                    if (item.size() < 40) continue;
+                    Takedown t;
+                    try {
+                        t.name = f->value->heap_string(be32(item, 0));
+                        if (be32(item, 4) != 8u) t.other = f->value->heap_string(be32(item, 4));
+                    } catch (const std::exception&) { continue; }
+                    t.time = std::bit_cast<float>(be32(item, 8));
+                    t.min_distance = std::bit_cast<float>(be32(item, 12));
+                    t.max_distance = std::bit_cast<float>(be32(item, 16));
+                    t.right_deg = std::bit_cast<float>(be32(item, 20));
+                    t.left_deg = std::bit_cast<float>(be32(item, 24));
+                    t.type = be32(item, 28);
+                    t.min_closing = std::bit_cast<float>(be32(item, 32));
+                    t.can_mirror = item[36] != 0;
+                    t.rotate = item[37] != 0;
+                    if (t.name.empty()) continue;
+                    takedowns_.push_back(std::move(t));
+                }
+            real(*c, 0x98DA4760B3C62ED7ull, takedown_lag_);
+            real(*c, 0x8B45CA8123AD04D4ull, takedown_width_);
+        }
+        const auto row = [&](const char* name, ChaseRow& out) {
+            const auto* c = db.find_collection("livingworld_entities_chase", name);
+            if (!c) return false;
+            real(*c, 0x240EB11A0CB469C3ull, out.escape);
+            if (const auto f = db.resolve_field(*c, 0x78E2E1B19721FD4Eull); f && f->value && !f->value->array && f->value->raw.size() >= 4)
+                out.takedowns = be32(f->value->raw, 0);
+            return true;
+        };
+        const bool zombie_row = row("zombie", chase_zombie_), ped_row = row("pedestrians", chase_pedestrians_);
+        if (const auto* c = db.find_collection("livingworld_moodeventcategories", "zombiemode")) real(*c, 0xD16BF47CF5417C44ull, zombie_hearing_);
+        std::cout << "LIVING_WORLD zombie takedowns (db.big livingworld_entity_takedown / zombie): " << takedowns_.size() << " records";
+        for (const auto& t : takedowns_)
+            std::cout << "; " << t.name << (t.other.empty() ? "" : " / " + t.other) << " t " << t.time << " d " << t.min_distance << ".." << t.max_distance << " angle " << t.right_deg << ".."
+                      << t.left_deg << " type " << t.type << " closing > " << t.min_closing << (t.can_mirror ? " mirror" : "") << (t.rotate ? " rotate" : "");
+        std::cout << "; lag " << takedown_lag_ << " s, width " << takedown_width_ << " m; chase escape zombie " << chase_zombie_.escape << (zombie_row ? "" : " (no row)") << " m / pedestrians "
+                  << chase_pedestrians_.escape << (ped_row ? "" : " (no row)") << " m; zombiemode heard within " << zombie_hearing_ << " m\n";
+        return keys;
     }
     float clip_speed(const std::string& name) { // horizontal root speed over one loop, m/s (cached)
         if (const auto it = clip_speeds_.find(name); it != clip_speeds_.end()) return it->second;
@@ -1686,7 +2015,8 @@ private:
         }
         std::cout << "LIVING_WORLD_ZOMBIE frame " << frame_ << " zombie " << zombie_ << " pedestrians " << n << " mean distance " << (n ? sum / static_cast<float>(n) : 0.f) << " nearest "
                   << (n ? nearest : 0.f) << " within 8 m " << within8 << " within 15 m " << within15 << " standing " << standing << " running " << running << " without a path " << pathless
-                  << " vehicles " << active_vehicles() << " AI skaters " << active_ai_skaters() << '\n';
+                  << " vehicles " << active_vehicles() << " AI skaters " << active_ai_skaters() << "; chases " << chases_ << " takedown attempts " << attempts_ << " hits "
+                  << takedown_hits_ << " misses " << takedown_misses_ << '\n';
     }
     // Pedestrian::InitModels 82E34EB8 / Vehicle::InitModels 82C3CB30: a random entry of each colour list (rand % count;
     // HOST random stream). The spawn fade starts at 0 only for a pedestrian whose Model_Type is not 0
@@ -1721,6 +2051,7 @@ private:
     void react(PedSlot& p, const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
         using Packet = Locomotion::Packet;
         if (p.loco.packet() == Packet::fall || p.loco.packet() == Packet::down || p.loco.packet() == Packet::getup) return;
+        if (p.chase != PedSlot::Chase::none) return; // ChaseChasee: the nav modifier SkaterAvoidance is switched off
         const float dx = p.actor.world[12] - player[0], dz = p.actor.world[14] - player[2];
         if (std::abs(p.actor.world[13] - player[1]) > 2.f) return; // HOST: the tests are planar here (TU3: 3D)
         const float speed2 = velocity[0] * velocity[0] + velocity[2] * velocity[2], d2 = dx * dx + dz * dz;
@@ -1798,8 +2129,24 @@ private:
         const auto& w = p.actor.world;
         if (nav_) {
             while (p.corner < p.path.size() && std::hypot(p.path[p.corner][0] - w[12], p.path[p.corner][2] - w[14]) < policy_.nav_corner) ++p.corner;
+            const bool chasing = p.chase == PedSlot::Chase::intercept;
+            if (chasing && requested > 0.f) { // HOST: the last metres of a chase go straight at the intercept point (the path's corners end short of him)
+                const float sx = p.zombie_want[0] - w[12], sz = p.zombie_want[2] - w[14], sd = std::hypot(sx, sz);
+                if (sd > 0.3f && (p.corner >= p.path.size() || sd < policy_.chase_direct)) {
+                    const float rate = std::min(720.f, std::max(90.f, 255.f * requested)) * 0.017453293f * dt;
+                    const float error = std::remainder(std::atan2(sx, sz) - std::atan2(p.heading[0], p.heading[1]), 6.2831853f), a = std::clamp(error, -rate, rate);
+                    const float hx = p.heading[0], hz = p.heading[1];
+                    p.heading = {hx * std::cos(a) + hz * std::sin(a), -hx * std::sin(a) + hz * std::cos(a)};
+                    p.follower_turning = false;
+                    drive.speed = requested + 0.4f;
+                    drive.has_direction = true;
+                    drive.dx = p.heading[0];
+                    drive.dz = p.heading[1];
+                    return drive;
+                }
+            }
             if (!(requested > 0.f) || p.corner >= p.path.size()) { p.follower_turning = false; return drive; }
-            if (!diag_.no_give_way) round_obstacles(p, dt, player, velocity);
+            if (!diag_.no_give_way && !chasing) round_obstacles(p, dt, player, velocity); // ChaseChasee: the nav modifier Pedestrian is off
             float wx = p.path[p.corner][0] - w[12], wz = p.path[p.corner][2] - w[14];
             const float wl = std::hypot(wx, wz);
             if (wl < 1e-4f) return drive;
@@ -1820,7 +2167,7 @@ private:
         drive.has_direction = true;
         drive.dx = p.heading[0];
         drive.dz = p.heading[1];
-        if (!diag_.no_give_way) { // the first nav modifier with a recommendation overrides the speed / the direction
+        if (!diag_.no_give_way && p.chase != PedSlot::Chase::intercept) { // the first nav modifier with a recommendation overrides the speed / the direction
             std::array<float, 2> bias{};
             switch (give_way(p, bias)) {
             case Situation::stop: drive.speed = 0.f; ++give_ways_; break;
@@ -1833,11 +2180,13 @@ private:
     void update_pedestrian(PedSlot& p, float dt, const GroundProbe& ground, const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
         using Packet = Locomotion::Packet;
         react(p, player, velocity);
+        if (zombie_ && p.remove_in < 0.f) zombie_chase(p, dt, player, velocity);
         const Mat4 previous = p.actor.world;
         Locomotion::Drive drive;
         if (!p.loco.in_packet()) {
             const bool following = zombie_ && p.remove_in < 0.f; // ==== cheat codes ==== ZombieFollow owns the target and the speed
-            const float requested = following ? zombie_target(p, dt, player) : nav_ ? wander_target(p, dt) : host_wander(p, dt);
+            const float requested = following ? (p.chase == PedSlot::Chase::intercept ? chase_target(p, dt, player, velocity) : zombie_target(p, dt, player))
+                                              : nav_ ? wander_target(p, dt) : host_wander(p, dt);
             drive = follow(p, dt, requested, player, velocity);
         }
         p.loco.update(p.actor, *ped_bank_, *p.anim, rng_, dt, drive);
@@ -2064,8 +2413,8 @@ private:
         // Retail riding is BTREE_RIDING (graph); stand-ins: the neutral ride leaf, or the retail switch-riding leaf while the line's
         // board is flagged reversed (flag 0x01; 18_R0_EXTRACTION_RESULTS.md §3: R_SWITCH_RIDE_N_0_N exists in OnBoard.abin).
         // Switch / fakie stretches: the graph (B_SWITCH once, then mirrored riding; npc_graph_smoke) unless leader_switch=clip.
-        if (a.leader && leader_graph_ready() && !(a.switch_stance && diag_.leader_switch_clip) && a.actor.clip) { // ground riding is the stock graph pose
-            a.actor.set_external(*skater_bank_, leader_graph_->locals(), blend);
+        if (graph_ready(a) && !(a.switch_stance && diag_.leader_switch_clip) && a.actor.clip) { // ground riding is the stock graph pose
+            a.actor.set_external(*skater_bank_, a.graph->locals(), blend);
             a.move = Move::ride;
             return;
         }
@@ -2086,18 +2435,33 @@ private:
     void ai_trick(AiSlot& a, std::size_t k) {
         const auto& n = a.line->nodes[k];
         const bool nollie = (n.trick_variant & 0x80) != 0;
-        if (a.leader && (n.trick_class == 1 || n.trick_class == 2) && leader_graph_ready() && !(a.switch_stance && diag_.leader_switch_clip)) {
+        // A new StartTrick ends a held grind / grab / slide whose own EndTrick the recording does not carry (a node holds one event:
+        // 921 of the 1835 held tricks of University's ambient lines have no EndTrick before the next StartTrick or the line's end).
+        if (!a.leader && graph_ready(a)) {
+            a.grind_name.clear();
+            if (!a.slide_pending) { a.grab_intents.clear(); a.pulse_intents.clear(); a.held_timer = -1.f; }
+            if (a.move == Move::trick_into || a.move == Move::trick_cycle) ai_end_trick(a, k);
+        }
+        if ((n.trick_class == 1 || n.trick_class == 2) && graph_ready(a) && !(a.switch_stance && diag_.leader_switch_clip)) {
             // Retail: GenerateTrickIntents -> SetTrickIntent writes the trick's intents and the Action/Motion graphs play the pop, air and
             // landing (npc_graph_smoke: B_OLLIE_G -> B_OLLIE_A -> B_AIR_CYC -> BLEND_LAND, B_KICKFLIP_IN_G -> ... -> OUT1).
             const auto nm = leader_trick_names_.find(n.trick);
-            const std::string gesture = nm != leader_trick_names_.end() ? npc_graph::gesture_for_scorable(nm->second) : std::string();
+            std::string gesture = nm != leader_trick_names_.end() ? npc_graph::gesture_for_scorable(nm->second) : std::string();
+            if (!a.leader) {
+                // Ambient TrickSwapMode RandomSwap (WeightGroup::GetRandomTrick 8245FE58): a recorded flip is redrawn at random (HOST:
+                // uniformly; the ai_skater_profiles weights are not read), an ollie stays the ollie / nollie.
+                const auto& flips = npc_graph::flip_gestures(nollie);
+                if (n.trick_class == 2) gesture = flips[std::uniform_int_distribution<std::size_t>(0, flips.size() - 1)(rng_)];
+                else if (gesture.empty()) gesture = nollie ? "Nollie" : "Ollie";
+            }
             if (!gesture.empty()) {
                 a.gesture = gesture;
                 a.trick_height = 1.f; // retail: GestureSpeed = TrickHeight = 1.0 for every pop (doc 25 sec. 1); the pose height comes from the line
                 a.trick_pulse = a.trick_active = true;
                 a.trick_seen_air = false;
                 ++ai_pops_;
-                std::cout << "MISSION_LEADER graph trick " << gesture << " at frame " << frame_ << " (height " << a.trick_height << ")" << '\n';
+                if (a.leader) std::cout << "MISSION_LEADER graph trick " << gesture << " at frame " << frame_ << " (height " << a.trick_height << ")" << '\n';
+                else if (!diag_.freeze.empty()) std::cout << "LIVING_WORLD_DIAG AI graph trick " << gesture << " at frame " << frame_ << '\n';
                 return;
             }
         }
@@ -2133,10 +2497,10 @@ private:
             a.move = Move::pop;
             ++ai_pops_;
             if (!diag_.freeze.empty() || a.leader) std::cout << (a.leader ? "MISSION_LEADER pop " : "LIVING_WORLD_DIAG AI pop ") << a.trick << " at frame " << frame_ << " (line trick class " << int(n.trick_class) << ", air " << air_after(*a.line, k) << " s)\n";
-        } else if (a.leader && n.trick_class == 4 && leader_graph_ready() && graph_grab_intents(a, n)) {
-            std::cout << "MISSION_LEADER graph grab " << (leader_trick_names_.count(n.trick) ? leader_trick_names_[n.trick] : std::to_string(n.trick)) << " at frame " << frame_ << '\n';
-        } else if (a.leader && (n.trick_class == 9 || n.trick_class == 11) && leader_graph_ready() && graph_slide_intents(a, n)) {
-            std::cout << "MISSION_LEADER graph slide/revert " << (leader_trick_names_.count(n.trick) ? leader_trick_names_[n.trick] : std::to_string(n.trick)) << " at frame " << frame_ << '\n';
+        } else if (n.trick_class == 4 && graph_ready(a) && graph_grab_intents(a, n)) {
+            if (a.leader) std::cout << "MISSION_LEADER graph grab " << (leader_trick_names_.count(n.trick) ? leader_trick_names_[n.trick] : std::to_string(n.trick)) << " at frame " << frame_ << '\n';
+        } else if ((n.trick_class == 9 || n.trick_class == 11) && graph_ready(a) && graph_slide_intents(a, n)) {
+            if (a.leader) std::cout << "MISSION_LEADER graph slide/revert " << (leader_trick_names_.count(n.trick) ? leader_trick_names_[n.trick] : std::to_string(n.trick)) << " at frame " << frame_ << '\n';
         } else if (n.trick_class == 4) {
             // RECOVERED TU3 scorable intents: class-4 entries in db.big scoring_trick. The clip names below are
             // the leaf clips referenced by the retail OnBoard phase-blend trees (HOST evaluates the tree's
@@ -2161,8 +2525,8 @@ private:
                 a.trick_out = clips[2];
                 a.move = Move::trick_into;
             }
-        } else if (a.leader && n.trick_class == 5 && leader_graph_ready() && graph_grind_start(a, n)) {
-            std::cout << "MISSION_LEADER graph grind " << a.grind_name << " at frame " << frame_ << '\n';
+        } else if (n.trick_class == 5 && graph_ready(a) && graph_grind_start(a, n)) {
+            if (a.leader) std::cout << "MISSION_LEADER graph grind " << a.grind_name << " at frame " << frame_ << '\n';
         } else if (a.leader && n.trick_class == 5) {
             // RECOVERED class-5 names from the TU3 scorable table; these are clip leaves of retail grind trees.
             // The bridge replays the name on the kinematic route; grind-contact graph selection is not ported.
@@ -2222,7 +2586,7 @@ private:
         // Retail powerslide intents (doc 26 sec. 5): LeftSlide = -0.42 AND RightSlide = +0.42 together, no Sliding, a one-tick Start pulse. Retail picks the Start
         // side from the sign of its steering error; the kinematic leader takes it from the recorded FS / BS name instead (HOST).
         // Harness: the Start side picks FS / BS through the actor's absolute mirrored state (mirrored: Left = SL_FS, un-mirrored: Left = SL_BS).
-        const bool mirrored = leader_graph_->mirrored();
+        const bool mirrored = a.graph->mirrored();
         const bool fs_slide = nm->second == "fspowerslide", bs_slide = nm->second == "bspowerslide";
         const bool fs_revert = nm->second == "fsrevert", bs_revert = nm->second == "bsrevert";
         a.slide_trick_pulse = false;
@@ -2273,8 +2637,8 @@ private:
         return true;
     }
     void ai_end_trick(AiSlot& a, std::size_t) {
-        if (a.leader && !a.grind_name.empty()) { a.grind_name.clear(); return; }
-        if (a.leader && !a.grab_intents.empty() && !a.slide_pending) { a.grab_intents.clear(); a.pulse_intents.clear(); a.held_timer = -1.f; return; }
+        if (!a.grind_name.empty()) { a.grind_name.clear(); return; }
+        if (!a.grab_intents.empty() && !a.slide_pending) { a.grab_intents.clear(); a.pulse_intents.clear(); a.held_timer = -1.f; return; }
         if (a.move == Move::trick_into || a.move == Move::trick_cycle) {
             if (!a.trick_out.empty() && skater_bank_->has_clip(a.trick_out)) {
                 a.actor.play(*skater_bank_, a.trick_out, 0.f, false, false, policy_.ai_blend);
@@ -2284,17 +2648,53 @@ private:
     }
     // Clips from the line: the pop's ground half then air half, held to the landing; a grab cycle in the air; pushing
     // strokes when the line speeds up (PathController::Update 8246FA30's push rule), else riding.
-    void ensure_leader_graph() {
-        if (leader_graph_ || graph_failed_ || !diag_.leader_graph || graph_assets_.empty() || graph_data_.empty()) return;
+    // The stock-graph pose of one AI skater (npc_graph_skater.hpp): the graph assets are loaded once, each skater runs its own driver
+    // (retail: every AI skater is an actor of its own on the shared Action / Motion graphs). Diagnostics leader_graph=off turns it
+    // off for every skater, ai_graph=off for the ambient ones only (they keep the clip state machine).
+    void ensure_graph(AiSlot& a) {
+        if (a.graph || a.graph_failed || graph_failed_ || !diag_.leader_graph || (!a.leader && !diag_.ai_graph) || graph_assets_.empty() || graph_data_.empty()) return;
         std::string why;
-        std::filesystem::path root = graph_assets_;
-        if (!skate3::io::exists(root / "private/stock/data/anim/OnBoard.abin") && skate3::io::exists("private/stock/data/anim/OnBoard.abin")) root = ".";
-        leader_graph_ = npc_graph::GraphDriver::load(root, graph_data_, why, leader_is_regular());
-        if (!leader_graph_) { graph_failed_ = true; std::cout << "MISSION_LEADER graph pose unavailable: " << why << '\n'; }
-        else std::cout << "MISSION_LEADER graph pose: stock Action/Motion graphs drive ground riding (leader_graph=off disables)" << '\n';
+        if (!graph_shared_) {
+            std::filesystem::path root = graph_assets_;
+            if (!skate3::io::exists(root / "private/stock/data/anim/OnBoard.abin") && skate3::io::exists("private/stock/data/anim/OnBoard.abin")) root = ".";
+            graph_shared_ = npc_graph::GraphAssets::load(root, graph_data_, why);
+            if (!graph_shared_) { graph_failed_ = true; std::cout << "LIVING_WORLD AI skater graph pose unavailable: " << why << '\n'; return; }
+        }
+        a.graph = npc_graph::GraphDriver::create(graph_shared_, why, regular_for(a), a.leader);
+        if (!a.graph) { a.graph_failed = true; std::cout << (a.leader ? "MISSION_LEADER" : "LIVING_WORLD AI skater") << " graph pose unavailable: " << why << '\n'; }
+        else if (a.leader) std::cout << "MISSION_LEADER graph pose: stock Action/Motion graphs drive ground riding (leader_graph=off disables)" << '\n';
+        else if (!std::exchange(ai_graph_logged_, true))
+            std::cout << "LIVING_WORLD AI skaters: stock Action/Motion graphs drive each skater's pose (" << a.model.stem().string() << ' ' << (regular_for(a) ? "regular" : "goofy")
+                      << "; ai_graph=off keeps the clip state machine)\n";
     }
     bool leader_is_regular() const { return diag_.leader_regular && leader_regular_data_; }
-    bool leader_graph_ready() const { return leader_graph_ && !graph_failed_ && !leader_graph_->locals().empty() && skater_bank_ && leader_graph_->locals().size() == skater_bank_->bone_names().size(); }
+    // The natural stance (GetCACSettings 82590B50: the character record's regular byte): the leader's, else the roster row of the
+    // skater's model (set_skater_stances); PROVISIONAL regular for a model without one (the ambient ai_skater_NN recipes).
+    bool regular_for(const AiSlot& a) const {
+        if (a.leader) return leader_is_regular();
+        const auto found = stances_.find(a.model.stem().string());
+        return found == stances_.end() ? true : found->second;
+    }
+    bool graph_ready(const AiSlot& a) const { return a.graph && !a.graph_failed && !a.graph->locals().empty() && skater_bank_ && a.graph->locals().size() == skater_bank_->bone_names().size(); }
+    // A newly placed ambient skater: the graph controller state of its previous life is dropped.
+    static void reset_graph_state(AiSlot& a) {
+        a.gesture.clear();
+        a.trick_pulse = a.trick_active = a.trick_seen_air = false;
+        a.foot_flip = false;
+        a.foot_flip_cooldown = 0.f;
+        a.grab_intents.clear();
+        a.pulse_intents.clear();
+        a.grind_name.clear();
+        a.held_timer = -1.f;
+        a.slide_pending = a.slide_pulse = a.slide_trick_pulse = false;
+        a.sig.clear();
+        a.graph_accum = 0.f;
+        a.graph_pushing = false;
+        a.raw_forward = {0.f, 1.f};
+        a.deck_turn = a.skel_valid = a.geo_fakie = a.switch_stance = a.root_backward = a.body_valid = false;
+        a.air_board_q.reset();
+        a.board_rest.reset();
+    }
     // Ground riding from the stock graphs. The line supplies what the retail PathController turns into intents (research 03 F-R02..R07):
     // push when the recorded speed 30 frames ahead is above the current one, brake when it is below, turn from the heading error to
     // a look-ahead node (npc_intents.hpp). PROVISIONAL: the +-3 % push / brake dead band (the inner thresholds of GeneratePushIntents
@@ -2309,9 +2709,9 @@ private:
         const float v = 60.f * std::hypot(n.velocity[0], n.velocity[2]), desired = 60.f * std::hypot(nodes[js].velocity[0], nodes[js].velocity[2]);
         // GetPushDirection 82468FC0: the effective deck Z (deck Z negated while board_flipped), negated again while IsRidingFakie. CalculatePathDeviation
         // 8246AA00 measures the steering error from it, GeneratePushIntents tests the velocity against it.
-        const float eff_sign = leader_graph_->board_flipped() ? -1.f : 1.f;
+        const float eff_sign = a.graph->board_flipped() ? -1.f : 1.f;
         const float eff_x = a.raw_forward[0] * eff_sign, eff_z = a.raw_forward[1] * eff_sign;
-        const float dir_sign = leader_graph_->riding_fakie() ? -1.f : 1.f;
+        const float dir_sign = a.graph->riding_fakie() ? -1.f : 1.f;
         const float push_x = eff_x * dir_sign, push_z = eff_z * dir_sign;
         float err = 0.f;
         if (v > 0.5f) {
@@ -2357,7 +2757,7 @@ private:
         s.push = push;
         // Push foot (GeneratePushIntents 82469790: RightPush when two stance booleans of the skater animation component differ, else LeftPush; no alternation).
         // Harness (SMOKE_FOOT, SMOKE_MIRRORPUSH, SMOKE_GOOFY): RightPush is the regular push exactly while the actor is mirrored.
-        s.push_right = leader_graph_->mirrored() != a.foot_flip;
+        s.push_right = a.graph->mirrored() != a.foot_flip;
         s.new_push = push; // GeneratePushIntents writes NewPush with Pushing and the foot on every call (harness: the same stroke sequence as a one-tick pulse)
         a.graph_pushing = push;
         s.turn = a.grind_name.empty() ? npc_intents::turn_intent(err, attrs_) : 0.f;
@@ -2406,14 +2806,14 @@ private:
         a.sig = std::string(s.push ? "P" : "") + (s.brake ? "B" : "") + (s.antic_mag > 0.f ? "A" : "") + (s.trick_start ? "T" : "") + (s.air ? "^" : "") + (s.hold_pattern ? "H" : "") + (s.held.empty() ? "" : "G");
         a.graph_accum += ai_dt_;
         try {
-            while (a.graph_accum >= 1.f / 60.f) { leader_graph_->tick(1.f / 60.f, s); s.trick_start = false; s.pulses.clear(); a.graph_accum -= 1.f / 60.f; }
+            while (a.graph_accum >= 1.f / 60.f) { a.graph->tick(1.f / 60.f, s); s.trick_start = false; s.pulses.clear(); a.graph_accum -= 1.f / 60.f; }
         } catch (const std::exception& e) {
-            graph_failed_ = true;
-            std::cout << "MISSION_LEADER graph pose failed, back to the clip bridge: " << e.what() << '\n';
+            a.graph_failed = true;
+            std::cout << (a.leader ? "MISSION_LEADER" : "LIVING_WORLD AI skater") << " graph pose failed, back to the clip bridge: " << e.what() << '\n';
             ride(a, policy_.ride_blend);
             return;
         }
-        a.actor.set_external(*skater_bank_, leader_graph_->locals(), policy_.ride_blend);
+        a.actor.set_external(*skater_bank_, a.graph->locals(), policy_.ride_blend);
         a.move = Move::ride;
     }
     // While a clip bridge plays a trick / air / grind, the graph keeps ticking silently on the matching ground / air observations so that
@@ -2433,10 +2833,10 @@ private:
         }
         a.graph_accum += ai_dt_;
         try {
-            while (a.graph_accum >= 1.f / 60.f) { leader_graph_->tick(1.f / 60.f, s); a.graph_accum -= 1.f / 60.f; }
+            while (a.graph_accum >= 1.f / 60.f) { a.graph->tick(1.f / 60.f, s); a.graph_accum -= 1.f / 60.f; }
         } catch (const std::exception& e) {
-            graph_failed_ = true;
-            std::cout << "MISSION_LEADER graph pose failed, back to the clip bridge: " << e.what() << '\n';
+            a.graph_failed = true;
+            std::cout << (a.leader ? "MISSION_LEADER" : "LIVING_WORLD AI skater") << " graph pose failed, back to the clip bridge: " << e.what() << '\n';
         }
     }
     void ai_locomotion(AiSlot& a, std::size_t i, bool air) {
@@ -2477,7 +2877,7 @@ private:
             return;
         default: break;
         }
-        if (a.leader && leader_graph_ready() && !(a.switch_stance && diag_.leader_switch_clip)) { graph_locomotion(a, i, air); return; }
+        if (graph_ready(a) && !(a.switch_stance && diag_.leader_switch_clip)) { graph_locomotion(a, i, air); return; }
         if (air) return; // off a drop without a trick event: keep rolling
         std::size_t j = i;
         unsigned ahead = 0;
@@ -2558,14 +2958,26 @@ private:
             }
         }
         if (!best) return false;
-        const auto last = sample_path(*a.line, a.line->seconds());
-        a.join_q = last.skater;
+        auto last = sample_path(*a.line, a.line->seconds());
+        if (a.deck_turn) last.board = turned_180(last.board);
+        const bool graph = graph_ready(a);
+        a.join_q = graph ? helpers::rotation_of(a.actor.world) : last.skater; // eased from the orientation it is shown in
         a.join_p = last.position;
         a.join_time = 0.f;
         a.line = best;
         a.seconds = best->time[best_node];
         a.node = best_node;
         a.at_end = false;
+        if (graph) { // as next_leader_link: the new recording is read turned 180 degrees when its deck opposes the deck being ridden
+            const auto first = sample_path(*best, a.seconds);
+            const Mat4 m0 = pose_matrix(last.board, {0.f, 0.f, 0.f}), m1 = pose_matrix(first.board, {0.f, 0.f, 0.f});
+            a.deck_turn = m0[8] * m1[8] + m0[10] * m1[10] < 0.f;
+            a.grind_name.clear(); // the held tricks of the recording it left
+            a.grab_intents.clear();
+            a.pulse_intents.clear();
+            a.held_timer = -1.f;
+            a.slide_pending = false;
+        }
         ++ai_joins_;
         return true;
     }
@@ -2622,7 +3034,7 @@ private:
         a.tele_has = true;
         *telemetry_ << telemetry_clock_ << ',' << frame_ << ',' << slot << ',' << (a.leader ? 1 : 0) << ',' << w[12] << ',' << w[13] << ',' << w[14] << ','
                     << speed << ',' << std::atan2(w[8], w[10]) << ',' << (a.leader ? leader_link_ : 0) << ',' << a.node << ',' << a.seconds << ','
-                    << (a.leader ? leader_rate_ : 1.f) << ',' << names[static_cast<int>(a.move)] << ',' << (a.actor.external && leader_graph_ ? "graph:" + leader_graph_->tree_name() + "/" + leader_graph_->state_name() : a.actor.clip ? a.actor.clip->name : std::string("-")) << ','
+                    << (a.leader ? leader_rate_ : 1.f) << ',' << names[static_cast<int>(a.move)] << ',' << (a.actor.external && a.graph ? "graph:" + a.graph->tree_name() + "/" + a.graph->state_name() : a.actor.clip ? a.actor.clip->name : std::string("-")) << ','
                     << a.actor.time << ',' << a.actor.rate << ',' << a.actor.blend << ',' << (a.airborne ? 1 : 0) << ',' << int(flags) << ',' << a.join_time << ',' << dt << ',' << a.sig << '\n';
     }
     void update_ai(float dt, const std::array<float, 3>& origin, const std::array<float, 3>& player, const Settings& settings) {
@@ -2665,20 +3077,32 @@ private:
             const auto i = node_at(*a.line, a.seconds);
             for (std::size_t n = a.node + 1; n <= i; ++n) {
                 if (a.line->nodes[n].event == 1) ai_trick(a, n);
-                else if (a.line->nodes[n].event == 2 && a.leader) ai_end_trick(a, n);
+                else if (a.line->nodes[n].event == 2 && (a.leader || graph_ready(a))) ai_end_trick(a, n);
             }
             a.node = i;
             const bool air = (a.line->nodes[i].flags & 4) != 0;
-            if (a.leader) { // switch riding follows the line's flag on the ground; re-enter the ride leaf when it changes
+            // An ambient skater's air grab ends at the landing when the recording has no EndTrick for it (see ai_trick).
+            if (!a.leader && graph_ready(a) && a.airborne && !air) {
+                if (!a.slide_pending) { a.grab_intents.clear(); a.pulse_intents.clear(); a.held_timer = -1.f; }
+                if (a.move == Move::trick_into || a.move == Move::trick_cycle) ai_end_trick(a, i);
+            }
+            if (a.leader || graph_ready(a)) { // switch riding follows the line's flag on the ground; re-enter the ride leaf when it changes
                 const bool sw = ((a.line->nodes[i].flags & 1) != 0) != a.deck_turn && (a.line->nodes[i].flags & 8) == 0; // stance survives the air (flags 5): it only flipped back for the airborne ticks before
                 if (sw != a.switch_stance) { a.switch_stance = sw; if (a.move == Move::ride && diag_.leader_switch_clip) ride(a, policy_.ride_blend); }
             }
-            if (a.leader && leader_graph_ready() && a.move != Move::ride && a.move != Move::push_into && a.move != Move::push && a.move != Move::push_out) graph_background(a, i, air);
+            if (graph_ready(a) && a.move != Move::ride && a.move != Move::push_into && a.move != Move::push && a.move != Move::push_out) graph_background(a, i, air);
             ai_locomotion(a, i, air);
             a.airborne = air;
+            a.air_time = air ? a.air_time + dt : 0.f;
+            a.ground_time = air ? 0.f : a.ground_time + dt;
+            a.push_time = a.graph_pushing || a.move == Move::push ? a.push_time + dt : 0.f;
+            a.grind_time = a.grind_name.empty() ? 0.f : a.grind_time + dt;
             a.actor.advance(*skater_bank_, dt);
             // The frame the body is rooted in.
-            // Ambient skaters: the line's recorded skater frame, on the ground and in the air. It is the recorded actor's own
+            // A graph-driven skater (the leader, and since 2026-11-12b every ambient skater whose driver loaded): the leader's rule
+            // below (the effective board frame on the ground, the skater frame in the air and off the board).
+            // An ambient skater on the clip state machine (ai_graph=off, or no graph assets): the line's recorded skater frame, on
+            // the ground and in the air. It is the recorded actor's own
             // frame: it tilts with slopes and transitions (ground nodes up to 90 deg from vertical in vert), stays level
             // through pops and flips, and faces against the travel when the recording rolls fakie (University: 15% of the
             // ground nodes). Before 2026-11-12 an ambient skater rode the board frame on the ground and switched to the
@@ -2695,13 +3119,69 @@ private:
             // effective BOARD orientation (Node::GetMatrix 82453AD0 via 82453A58: X / Z negated on flag 0x01); the skater
             // quaternion is only used when placing onto an off-board node (82453C58) and, here, in the air (ground yaw within
             // 0.3 deg mean of the skater frame on PCU Tour, screenshots identical).
-            const bool board_frame_leader = a.leader && diag_.leader_frame_board && !(sample.flags & (4 | 8));
+            const bool board_frame_leader = (a.leader || graph_ready(a)) && diag_.leader_frame_board && !(sample.flags & (4 | 8));
             const bool skater_frame = !board_frame_leader;
             auto q = skater_frame ? sample.skater : sample.board;
             a.raw_forward = {pose_matrix(sample.board, {0.f, 0.f, 0.f})[8], pose_matrix(sample.board, {0.f, 0.f, 0.f})[10]};
-            const bool graph_pose = a.leader && a.actor.external && leader_graph_ready();
+            const bool graph_pose = a.actor.external && graph_ready(a);
             // A clip-bridge pose stands on the effective deck frame (82453A58: X / Z negated on the node's flag bit 0).
             if (!graph_pose && !skater_frame && (sample.flags & 1)) q = {-q[2], q[3], q[0], -q[1]};
+            // An ambient graph skater's root (HOST model of a replayed line; retail's AI is a physical skater whose root follows its own
+            // deck):
+            // - its attitude is the recorded SKATER frame's, on the ground and in the air. The recorded board is already pitched for
+            //   the pop at the take-off node and still settling at the landing node, so the leader's switch between the board frame
+            //   (ground) and the skater frame (air) turned the body 30..40 degrees in one tick there (snaps=1: 185 root turns in two
+            //   minutes of three skaters);
+            // - which way round it stands is its own: it starts along the travel and keeps its facing (of the skater frame and its
+            //   180-degree turn, the one that continues the last tick's), and turns round only when the graph turns the pose round
+            //   under the root (a stance switch: the graph mirrors the pose and its skeleton root is the deck turned 180 degrees
+            //   while bit 31 is set, GetEffectiveTransform 82C01BF8 / GetEffectiveRoot 82BE3650). A physical body does not jump, so
+            //   the test is the body itself: when the pose, on the root as it stands, puts the hips, head, hands and feet far from
+            //   where they were a tick ago and on the root turned round puts them back (under a quarter of the squared distance),
+            //   the root turns with the pose. The skater's own deck, for the controller rules, is the root turned back while bit 31
+            //   is set.
+            //   The recorded deck's direction and the node's flag bit 0 are the recorded player's stance and the recorded trick's: an
+            //   ambient skater redraws its flips (RandomSwap), so a recorded kickflip can be its shove-it and the recorded deck no
+            //   longer says which way its own deck points (taking the facing from it, or from the graph's bits alone, turned the
+            //   body 180 degrees in one tick about every 30 s of riding).
+            const bool ambient_root = !a.leader && graph_ready(a);
+            if (ambient_root) {
+                q = sample.skater;
+                const Mat4 have = pose_matrix(q, {0.f, 0.f, 0.f});
+                const auto& along = a.skel_valid ? a.skel_forward : std::array<float, 2>{a.line->nodes[a.node].velocity[0], a.line->nodes[a.node].velocity[2]};
+                if (have[8] * along[0] + have[10] * along[1] < 0.f) q = {-q[2], q[3], q[0], -q[1]};
+                if (graph_pose) {
+                    if (ai_body_bones_[0] == -2)
+                        for (std::size_t j = 0; j < ai_body_bones_.size(); ++j)
+                            ai_body_bones_[j] = bone_index(*skater_bank_, std::array<const char*, 6>{"Hips", "Head", "LeftHand", "RightHand", "LeftFoot", "RightFoot"}[j]);
+                    const auto globals = skater_bank_->globals(a.actor.locals(*skater_bank_));
+                    const auto body = [&](const std::array<float, 4>& r) { // the body bones about the root, in world axes
+                        const Mat4 m = render::multiply(pose_matrix(r, {0.f, 0.f, 0.f}), a.actor.binding.alignment);
+                        std::array<std::array<float, 3>, 6> out{};
+                        for (std::size_t j = 0; j < out.size(); ++j) {
+                            if (ai_body_bones_[j] < 0) continue;
+                            const auto& g = globals[static_cast<std::size_t>(ai_body_bones_[j])];
+                            out[j] = {m[0] * g[12] + m[4] * g[13] + m[8] * g[14], m[1] * g[12] + m[5] * g[13] + m[9] * g[14], m[2] * g[12] + m[6] * g[13] + m[10] * g[14]};
+                        }
+                        return out;
+                    };
+                    auto now = body(q);
+                    if (a.body_valid) {
+                        const std::array<float, 4> round{-q[2], q[3], q[0], -q[1]};
+                        const auto other = body(round);
+                        float keep = 0.f, turn = 0.f;
+                        for (std::size_t j = 0; j < now.size(); ++j)
+                            for (unsigned c = 0; c < 3; ++c) {
+                                keep += (now[j][c] - a.body_last[j][c]) * (now[j][c] - a.body_last[j][c]);
+                                turn += (other[j][c] - a.body_last[j][c]) * (other[j][c] - a.body_last[j][c]);
+                            }
+                        if (turn < keep * 0.25f) { q = round; now = other; ++ai_root_turns_; }
+                    }
+                    a.body_last = now;
+                    a.body_valid = true;
+                    a.root_backward = a.graph->board_backward();
+                } else a.body_valid = false;
+            }
             auto p = sample.position;
             if (a.join_time >= 0.f) { // easing from the previous line's last pose
                 const float w = std::clamp(a.join_time / policy_.ai_join_blend, 0.f, 1.f);
@@ -2716,7 +3196,7 @@ private:
             // (GetEffectiveTransform 82C01BF8) and effective root = skeleton root turned 180 degrees while mirrored (GetEffectiveRoot 82BE3650). With
             // board_flipped = bit31 != mirrored the two cancel to: skeleton root = deck, turned 180 degrees while bit 31 is set. Both bits belong to the graph, so root
             // and pose always change together.
-            if (graph_pose && !skater_frame && leader_graph_->board_backward()) q = {-q[2], q[3], q[0], -q[1]};
+            if (graph_pose && !skater_frame && !ambient_root && a.graph->board_backward()) q = {-q[2], q[3], q[0], -q[1]};
             // The recorded skater quaternion carries the recorded actor's own mirrored state, so it can be turned 180 degrees against what this actor needs: keep
             // whichever of the two turns continues the skeleton's facing through takeoff, flips, landing and off-board stretches.
             if (a.leader && skater_frame && a.skel_valid) {
@@ -2724,6 +3204,9 @@ private:
                 if (fm[8] * a.skel_forward[0] + fm[10] * a.skel_forward[1] < 0.f) q = {-q[2], q[3], q[0], -q[1]};
             }
             { const Mat4 fm = pose_matrix(q, {0.f, 0.f, 0.f}); a.skel_forward = {fm[8], fm[10]}; a.skel_valid = true; }
+            // An ambient graph skater's deck is its own too: the skeleton root turned back while bit 31 is set. The controller rules
+            // (the push direction, riding fakie: graph_locomotion) read it next tick instead of the recorded deck.
+            if (ambient_root) { const float sign = a.root_backward ? -1.f : 1.f; a.raw_forward = {a.skel_forward[0] * sign, a.skel_forward[1] * sign}; }
             const Mat4 placed = pose_matrix(q, p);
             if (dt > 0.f) for (unsigned c = 0; c < 3; ++c) a.velocity[c] = (placed[12 + c] - a.actor.world[12 + c]) / dt;
             a.actor.world = placed;
@@ -2763,6 +3246,14 @@ private:
             a.at_end = false;
             a.join_time = -1.f;
             a.fade = 0.f; // a new Actor (SkaterManager::SpawnAi 82598600)
+            reset_graph_state(a);
+            a.graph.reset(); // a new actor: a new animation component
+            a.graph_failed = false;
+            ensure_graph(a);
+            a.actor.base_mirror = graph_ready(a) && regular_for(a); // clip bridges of a regular rider on the goofy-authored bank (as the leader)
+            // Spawned on the node's effective frame (Node::GetMatrix 82453AD0: the deck with X / Z negated on flag bit 0): a recording that
+            // starts flagged is read turned 180 degrees, so the new actor starts un-switched, riding the way its deck points.
+            a.deck_turn = graph_ready(a) && (a.line->nodes.front().flags & 1) != 0;
             ride(a, 0.f);
             const auto sample = sample_path(*a.line, 0.f);
             a.actor.world = pose_matrix(sample.skater, sample.position);
@@ -2776,23 +3267,35 @@ private:
     // without a blend, a mirrored / wrong-frame pose), or the root turning or moving implausibly fast (a frame switch, a
     // teleport). kind 0 pedestrian, 1 AI skater. Limits (HOST diagnostics): pedestrians 9 m/s, 500 deg/s, 8 m/s; AI skaters
     // 16 m/s, 720 deg/s, 30 m/s.
+    // A bone's position for the snap test: a pedestrian's in its own frame; an AI skater's in world axes about its root (the root's
+    // rotation applied), so that a root turn and the pose's answer to it are measured together.
+    static std::array<float, 3> snap_point(std::size_t kind, const Mat4& w, const Mat4& g) {
+        if (kind != 1) return {g[12], g[13], g[14]};
+        return {w[0] * g[12] + w[4] * g[13] + w[8] * g[14], w[1] * g[12] + w[5] * g[13] + w[9] * g[14], w[2] * g[12] + w[6] * g[13] + w[10] * g[14]};
+    }
     void note_snap(std::size_t kind, const std::string& name, SnapTrack& t, const Pedestrian& actor, const ClipBank& bank, const std::vector<Mat4>& globals, int state) const {
         if (!(last_dt_ > 0.f)) return; // posed again without an update
         const auto& w = actor.world;
         if (t.valid && t.bones.size() == globals.size()) {
             float bone = 0.f;
             std::size_t worst = 0, fast = 0;
-            const float bone_limit = diag_.snap_bone > 0.f ? diag_.snap_bone : kind == 0 ? 9.f : 16.f;
+            // (a pedestrian's chase-run and attack clips swing the hands at up to 11 m/s on their own: BUM_CHASE_RUN_N_0_CYC frame 6 -> 7)
+            const bool fast_clip = kind == 0 && actor.clip && (actor.clip->name.find("CHASE") != std::string::npos || actor.clip->name.find("ATCK") != std::string::npos);
+            const float bone_limit = diag_.snap_bone > 0.f ? diag_.snap_bone : kind == 0 ? (fast_clip ? 16.f : 9.f) : 16.f;
             for (const int skinned : actor.binding.bone) { // the bones the bundle's skin uses (a helper bone never shows)
                 const auto b = static_cast<std::size_t>(skinned);
                 if (skinned < 1 || b >= globals.size()) continue;
-                const auto& g = globals[b];
-                const float d = std::hypot(g[12] - t.bones[b][0], g[13] - t.bones[b][1], g[14] - t.bones[b][2]) / last_dt_;
+                const auto g = snap_point(kind, w, globals[b]);
+                const float d = std::hypot(g[0] - t.bones[b][0], g[1] - t.bones[b][1], g[2] - t.bones[b][2]) / last_dt_;
                 if (d > bone) { bone = d; worst = b; }
                 fast += d > bone_limit * 0.5f ? 1u : 0u;
             }
-            const float hips = globals.size() > 1 ? std::hypot(globals[1][12] - t.bones[1][0], globals[1][13] - t.bones[1][1], globals[1][14] - t.bones[1][2]) / last_dt_ : 0.f;
-            const float root = std::hypot(w[12] - t.world[12], w[13] - t.world[13], w[14] - t.world[14]) / last_dt_;
+            const auto hips_at = globals.size() > 1 ? snap_point(kind, w, globals[1]) : std::array<float, 3>{};
+            const float hips = globals.size() > 1 ? std::hypot(hips_at[0] - t.bones[1][0], hips_at[1] - t.bones[1][1], hips_at[2] - t.bones[1][2]) / last_dt_ : 0.f;
+            // The root's horizontal speed. A height step is counted apart ("ground steps"): a pedestrian's feet take the ground line
+            // test's height in one tick, as in TU3 (a kerb, each riser of a stair), which is not a pose or placement fault.
+            const float root = std::hypot(w[12] - t.world[12], w[14] - t.world[14]) / last_dt_;
+            const float rise = std::abs(w[13] - t.world[13]) / last_dt_;
             float trace = 0.f; // the rotation between the two placements: cos = (trace(R0^T R1) - 1) / 2
             for (unsigned c = 0; c < 3; ++c) for (unsigned r = 0; r < 3; ++r) trace += t.world[c * 4 + r] * w[c * 4 + r];
             const float turn = std::acos(std::clamp((trace - 1.f) * 0.5f, -1.f, 1.f)) * 57.29578f / last_dt_;
@@ -2801,9 +3304,13 @@ private:
             snap_turn_max_[kind] = std::max(snap_turn_max_[kind], turn);
             const float turn_limit = diag_.snap_turn > 0.f ? diag_.snap_turn : kind == 0 ? 500.f : 720.f;
             const float root_limit = diag_.snap_root > 0.f ? diag_.snap_root : kind == 0 ? 8.f : 30.f;
-            if (bone > bone_limit || turn > turn_limit || root > root_limit) {
+            if (rise > root_limit) ++ground_steps_[kind];
+            // An AI skater's root turn is not a cause of its own: its bones are measured in world axes, so a turn the pose does not
+            // answer shows as fast bones, and a stance switch (the pose mirrors while the root turns 180 degrees) shows as nothing.
+            const bool turned = kind == 0 && turn > turn_limit;
+            if (bone > bone_limit || turned || root > root_limit) {
                 ++snaps_[kind];
-                ++snap_by_cause_[kind][bone > bone_limit ? 0 : turn > turn_limit ? 1 : 2];
+                ++snap_by_cause_[kind][bone > bone_limit ? 0 : turned ? 1 : 2];
                 if (snaps_[kind] <= 400)
                     std::cout << "LIVING_WORLD_SNAP frame " << frame_ << (kind == 0 ? " pedestrian " : " ai_skater ") << name << " state " << state << " clip "
                               << (t.clip ? t.clip->name : std::string("-")) << " -> " << actor.clip->name << " t " << actor.time << " blend " << actor.blend
@@ -2812,7 +3319,7 @@ private:
             }
         }
         t.bones.resize(globals.size());
-        for (std::size_t b = 0; b < globals.size(); ++b) t.bones[b] = {globals[b][12], globals[b][13], globals[b][14]};
+        for (std::size_t b = 0; b < globals.size(); ++b) t.bones[b] = snap_point(kind, w, globals[b]);
         t.world = w;
         t.clip = actor.clip;
         t.valid = true;
@@ -2820,7 +3327,8 @@ private:
     void snap_summary() const {
         for (std::size_t kind = 0; kind < 2; ++kind) {
             std::cout << "LIVING_WORLD_SNAPS frame " << frame_ << (kind == 0 ? " pedestrians: " : " ai_skaters: ") << snaps_[kind] << " snaps in " << snap_samples_[kind]
-                      << " poses (bone " << snap_by_cause_[kind][0] << ", turn " << snap_by_cause_[kind][1] << ", root " << snap_by_cause_[kind][2] << "), max turn "
+                      << " poses (bone " << snap_by_cause_[kind][0] << ", turn " << snap_by_cause_[kind][1] << ", root " << snap_by_cause_[kind][2] << "), "
+                      << ground_steps_[kind] << " ground steps, max turn "
                       << snap_turn_max_[kind] << " deg/s; fastest-bone histogram (2 m/s bins):";
             for (const auto n : snap_hist_[kind]) std::cout << ' ' << n;
             std::cout << '\n';
@@ -2931,15 +3439,30 @@ private:
                 if ((f == "ped_avoid" && p.mode == Mode::avoid && at(p.actor, 0.4f)) || (f == "ped_fall" && p.mode == Mode::fall && at(p.actor, 0.6f)) ||
                     (f == "ped_down" && p.mode == Mode::down) ||
                     (f == "ped_getup" && p.mode == Mode::getup && at(p.actor, 0.5f))) return true;
+                if (f == "ped_attack" && p.chase == PedSlot::Chase::attempt && p.attempt_hit && at(p.actor, 0.7f)) { focus_ped_ = k; return true; } // a zombie's takedown landing
             }
         if (f.starts_with("ai_"))
             for (std::size_t k = 0; k < ais_.size(); ++k) {
                 const auto& a = ais_[k];
                 if (!a.active) continue;
                 const bool flip = !a.trick.starts_with("OLLIE") && !a.trick.starts_with("NOLLIE");
-                if ((f == "ai_air" && a.move == Move::air && a.airborne && at(a.actor, 0.35f)) || (f == "ai_push" && a.move == Move::push && at(a.actor, 0.4f)) ||
-                    (f == "ai_flip" && flip && a.move == Move::air && a.airborne && at(a.actor, 0.3f)) ||
-                    (f == "ai_grab" && a.move == Move::trick_cycle && a.actor.time > 0.3f)) { focus_ai_ = k; return true; }
+                bool hit = (f == "ai_air" && a.move == Move::air && a.airborne && at(a.actor, 0.35f)) || (f == "ai_push" && a.move == Move::push && at(a.actor, 0.4f)) ||
+                           (f == "ai_flip" && flip && a.move == Move::air && a.airborne && at(a.actor, 0.3f)) ||
+                           (f == "ai_grab" && a.move == Move::trick_cycle && a.actor.time > 0.3f);
+                if (a.graph && a.actor.external) { // the stock-graph pose: the moment from the controller's own state
+                    const bool graph_flip = a.trick_active && a.gesture != "Ollie" && a.gesture != "Nollie";
+                    hit = (f == "ai_air" && a.airborne && a.air_time >= 0.25f) || (f == "ai_flip" && graph_flip && a.airborne && a.air_time >= 0.2f) ||
+                          (f == "ai_push" && a.push_time >= 0.35f) || (f == "ai_grab" && !a.grab_intents.empty() && a.airborne && a.air_time >= 0.3f) ||
+                          (f == "ai_grind" && a.grind_time >= 0.4f) || (f == "ai_land" && !a.airborne && a.ground_time >= 0.05f && a.ground_time < 0.12f && a.trick_seen_air);
+                }
+                if (!hit) { ais_[k].freeze_seen = false; continue; }
+                if (!std::exchange(ais_[k].freeze_seen, true)) ++freeze_moments_; // each moment counted once
+                if (freeze_moments_ <= diag_.freeze_after) continue;
+                focus_ai_ = k;
+                std::cout << "LIVING_WORLD_DIAG freeze " << f << " on " << a.model.stem().string() << " at frame " << frame_ << ": "
+                          << (a.graph && a.actor.external ? "graph " + a.graph->tree_name() + " / " + a.graph->state_name() + " gesture " + a.gesture : a.actor.clip ? a.actor.clip->name : std::string("-"))
+                          << " air " << a.air_time << " s\n";
+                return true;
             }
         if (f == "car_stop")
             for (const auto& c : cars_) if (c.active && c.braking_for_skater && c.speed < 0.5f) return true;
@@ -2963,7 +3486,7 @@ private:
             for (const auto& s : ais_) if (!a && s.active) a = &s;
             if (a) return view(a->actor.world, 3.f, 1.f, 1.1f, 0.8f, 0.f);
         } else if (diag_.follow == "ped") {
-            const PedSlot* p = test_ped_ && peds_[*test_ped_].active ? &peds_[*test_ped_] : nullptr;
+            const PedSlot* p = focus_ped_ && peds_[*focus_ped_].active ? &peds_[*focus_ped_] : test_ped_ && peds_[*test_ped_].active ? &peds_[*test_ped_] : nullptr;
             for (const auto& s : peds_) if (!p && s.active) p = &s;
             if (p) return view(p->actor.world, 3.f, -2.f, 1.3f, 0.8f, 0.f);
         } else if (diag_.follow == "car") {
@@ -2976,12 +3499,13 @@ private:
     }
     Diagnostics diag_ = Diagnostics::from_environment();
     float last_dt_ = 0.f; // the last update's step (diagnostics snaps=1)
-    mutable std::array<std::size_t, 2> snaps_{}, snap_samples_{};
+    mutable std::array<std::size_t, 2> snaps_{}, snap_samples_{}, ground_steps_{};
     mutable std::array<std::array<std::size_t, 3>, 2> snap_by_cause_{};
     mutable std::array<std::array<std::size_t, 16>, 2> snap_hist_{};
     mutable std::array<float, 2> snap_turn_max_{};
     bool frozen_ = false;
-    std::optional<std::size_t> test_ped_, focus_ai_, test_car_;
+    int freeze_moments_ = 0; // diagnostics freeze_after
+    std::optional<std::size_t> test_ped_, focus_ai_, test_car_, focus_ped_;
     std::optional<std::array<float, 3>> stand_in_start_;
     float stand_in_travel_ = 0.f;
 
@@ -3009,6 +3533,8 @@ private:
     double update_ms_ = 0.0;                             // diagnostics: time spent in update()
     std::size_t updates_ = 0;
     mutable std::array<int, 3> ai_bones_{-2, -2, -2};      // the skater bank's HIPS, HEAD, SKATEBOARD_ROOT (ai_collision)
+    std::array<int, 6> ai_body_bones_{-2, -2, -2, -2, -2, -2}; // hips, head, hands, feet (the ambient graph skaters' root test)
+    std::size_t ai_root_turns_ = 0;                        // diagnostics: roots turned round with the pose
     bool mini_ = false, hover_ = false;                  // ==== cheat codes ==== miniskaters / mcfly on the AI skaters (Settings)
     mutable std::optional<std::vector<std::pair<std::size_t, float>>> ai_mini_bones_; // the skater bank's scaled bones (0x8278DEA0 by name)
     mutable int ai_mini_hips_ = -1;
@@ -3017,6 +3543,13 @@ private:
     std::array<int, 6> collision_bones_{-1, -1, -1, -1, -1, -1}; // Hips, Neck, RightArm, RightForeArm, LeftArm, LeftForeArm
     bool physics_contacts_ = false;
     std::size_t contacts_ = 0;
+    // ==== cheat codes ==== zombie chase / takedown data (load_chase_data; the row values are the retail ones until db.big is read)
+    std::vector<Takedown> takedowns_;
+    float takedown_lag_ = 0.06f, takedown_width_ = 0.2f, zombie_hearing_ = 5.f;
+    ChaseRow chase_zombie_{8.f, 1u}, chase_pedestrians_{65.f, 2u};
+    bool skater_down_ = false;
+    std::optional<std::array<float, 3>> takedown_push_;
+    std::size_t chases_ = 0, attempts_ = 0, takedown_hits_ = 0, takedown_misses_ = 0;
     const ClipBank* skater_bank_ = nullptr;
     const AiPaths* lines_ = nullptr;
     std::vector<const AiPath*> leader_route_; // ==== missions ==== the leader's challenge line chain and its current link
@@ -3043,7 +3576,9 @@ private:
     float toward_min_ = 1e9f;
     float ai_clock_ = 1.f;
     npc_intents::AiSkaterAttributes attrs_;
-    std::unique_ptr<npc_graph::GraphDriver> leader_graph_; // the stock graphs for the leader's ground riding
+    std::shared_ptr<const npc_graph::GraphAssets> graph_shared_; // the stock graphs every AI skater's driver runs on (AiSlot::graph)
+    std::unordered_map<std::string, bool> stances_;               // model stem -> natural stance regular (set_skater_stances)
+    bool ai_graph_logged_ = false;
     std::filesystem::path graph_assets_, graph_data_;
     bool graph_failed_ = false;
     float ai_dt_ = 0.f;

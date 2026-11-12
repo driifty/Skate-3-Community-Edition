@@ -2131,6 +2131,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             <<", hips "<<std::hypot(ga[1][12]-gb[1][12],ga[1][13]-gb[1][13],ga[1][14]-gb[1][14])<<" m; nearest frame "<<best_frame<<" at "<<best<<" m; "<<b<<" first step "<<step<<" m\n";}}
             }
             lw_system.emplace(policy,lw_census?&*lw_census:nullptr,lw_roads?&*lw_roads:nullptr,"private/livingworld/peds","private/livingworld/vehicles",ais,"private/retail-board/board.s3skater",called,lw_leader_model);
+            { // ==== AI skaters ==== what every AI skater's stock-graph pose needs (npc_graph_skater.hpp; the leader re-reads its own at the
+              // challenge start): the graph assets, each roster character's natural stance, the scorable names of the lines' trick ids
+              // (TU3 image) and ai_skater / default (db.big).
+                if(options.game_big_dir)lw_system->set_leader_graph_assets(anim_assets,options.game_big_dir->parent_path());
+                std::unordered_map<std::string,bool> stances;
+                {skate3::io::ifstream roster(viewer::host::resolve_demo_asset("private/menu/freeplay-roster.txt"));
+                 for(std::string line;std::getline(roster,line);){if(!line.empty()&&line.back()=='\r')line.pop_back();std::vector<std::string> row;std::istringstream cells(line);for(std::string c;std::getline(cells,c,'|');)row.push_back(c);
+                    if(row.size()==6)stances[row[1]]=row[4]=="1";}}
+                lw_system->set_skater_stances(std::move(stances));
+                if(const auto scorables=lw::load_scorables("private/menu/tu3-mapped.bin");!scorables.empty()){
+                    std::unordered_map<int,std::string> names;for(const auto& [id,s]:scorables)names[id]=s.name;lw_system->set_leader_trick_names(std::move(names));}
+                else std::cout<<"LIVING_WORLD AI skater tricks: private/menu/tu3-mapped.bin missing (tools/prepare_tu3.py): recorded trick names unknown, pops are ollies / random flips"<<'\n';
+                if(options.game_big_dir)try{const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                    if(const auto* c=db.find_collection("ai_skater","default")){
+                        const auto f=[&](std::uint64_t key)->float{const auto* v=c->own(key);if(!v||v->raw.size()<4)throw std::runtime_error("ai_skater field missing");
+                            const std::uint32_t u=(std::uint32_t(v->raw[0])<<24)|(std::uint32_t(v->raw[1])<<16)|(std::uint32_t(v->raw[2])<<8)|v->raw[3];return std::bit_cast<float>(u);};
+                        skate3::viewer::npc_intents::AiSkaterAttributes attrs; // the same fields the leader reads at its challenge start
+                        attrs.turn_normalisation_deg=f(0xFED24A60BD8606F7ull);attrs.speed_gain=f(0x156A65932386B08Aull);
+                        attrs.rubber_scale=f(0xDCD5DE4BE3FC0942ull);attrs.rubber_min=f(0x0FCC7FAFFA888C9Aull);attrs.rubber_max=f(0x50442DAE22B63160ull);attrs.rubber_wipeout=f(0x3DA612F5835FD79Cull);
+                        attrs.push_steer_gate_deg=f(0x86923C104D12B528ull);attrs.brake_steer_gate_deg=f(0x8AC7C8337D661E2Eull);attrs.brake_strength_range=f(0x7E7024BDA5C28868ull);
+                        attrs.follow_bail_seconds=f(0xD77CC010017FCCD0ull);attrs.race_bail_seconds=f(0x0C7F6466F4191E92ull);attrs.ambient_bail_seconds=f(0xECEC585830D72610ull);
+                        lw_system->set_leader_attributes(attrs);}
+                }catch(const std::exception& e){std::cout<<"LIVING_WORLD AI skater attributes (db.big ai_skater / default) unavailable: "<<e.what()<<'\n';}
+            }
             if(!lw_leader_model.empty()){ // the leader's natural stance from the retail character records (tools/cas/export_freeplay_roster.py: characters_marquee)
                 skate3::io::ifstream roster(viewer::host::resolve_demo_asset("private/menu/freeplay-roster.txt"));bool found=false;const auto recipe=lw_leader_model.stem().string();
                 for(std::string line;std::getline(roster,line);){if(!line.empty()&&line.back()=='\r')line.pop_back();std::vector<std::string> row;std::istringstream cells(line);for(std::string c;std::getline(cells,c,'|');)row.push_back(c);
@@ -3050,7 +3074,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== living world ==== the test actors: 3 m ahead of the spawn, 1.5 m apart, carried by their clip's root motion.
         std::vector<lw::Pedestrian> lw_pedestrians;std::uint64_t lw_last_tick=0,lw_trace_due=0;bool lw_posed=false; // posed since the last physics tick
         // ==== skater contact ==== each DeckLab external shape's owner: kind 0 a pedestrian, 1 an AI skater, 2 a vehicle, and its slot
-        struct LwShapeOwner{int kind=0;std::size_t index=0;};std::vector<LwShapeOwner> lw_shape_owners;std::size_t lw_shapes_given=0,lw_boxes_given=0;unsigned lw_box_trace=0;(void)lw_box_trace;
+        // ==== zombie takedown ==== a pedestrian's takedown succeeded (lw::System::take_takedown): the unit vector pedestrian -> skater,
+        // consumed by the next physics tick as TU3's Actor+0x770 bit 30 + ExternalPlayerImpulse (Processed 2468 bits 2 and 18, +0x5F0).
+        std::optional<std::array<float,3>> lw_takedown;
+        struct LwShapeOwner{int kind=0;std::size_t index=0;bool arm=false;};std::vector<LwShapeOwner> lw_shape_owners;std::size_t lw_shapes_given=0,lw_boxes_given=0;unsigned lw_box_trace=0;(void)lw_box_trace;
         std::vector<lw::Vehicle> lw_vehicles; // --lw-test-cars: 10 m ahead of the spawn, 5 m apart, 8 m/s along their +Z
         for(std::size_t k=0;k<lw_car_count&&lw_car_first+k<viewer.extra_actor_count();++k){
             lw::Vehicle v;v.instance=lw_car_first+k;v.bind(viewer.extra_actor_joint_names(v.instance),viewer.extra_actor_inverse_bind(v.instance));
@@ -5406,6 +5433,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 ++surface_mode_ticks[processed_2540];
                 if((flags_2488&0x4000'0000u)!=0u)++water_ticks;
                 if(offboard)offboard_p.surface_mode_2540=processed_2540;
+            }
+            if(wipeout&&lw_takedown){ // ==== zombie takedown ==== PhysicalPlayerHiLOD::ProcessAnimOut 82DB5C50 (2468 bit 2 + the direction at
+                // +0x5F0) and Skeleton::ProcessAnimAttributes 82BDC628 (the same byte sets 2468 bit 18, the Wipeout attribute's flag)
+                flags_2468|=0x0004'0004u;
+                wipeout_p.living_world_push_1520={(*lw_takedown)[0],(*lw_takedown)[1],(*lw_takedown)[2],0.f};
+                std::cout<<"WIPEOUT tick "<<lab.ticks()<<": living-world takedown, push direction "<<(*lw_takedown)[0]<<','<<(*lw_takedown)[1]<<','<<(*lw_takedown)[2]<<" (Processed2468 bits 2 and 18)\n";
+                lw_takedown.reset();
             }
             if(wipeout){flags_2468|=out.wipeout_flags_2468;flags_2472|=out.wipeout_flags_2472;flags_2484|=out.wipeout_flags_2484; // ==== wipeout attributes ====
                 if(wipeout_teleport_pending)flags_2472|=0x0004'0000u; // the completed State69 (publication.rs replace_byte 2472 byte 18)
@@ -10592,7 +10626,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         lw_system->set_physics_contacts(lab.skater()!=nullptr);
                         if(dt>0.f){const auto& touches=lab.external_touches();
                             for(std::size_t k=0;k<touches.size()&&k<lw_shape_owners.size();++k)if(touches[k].board||touches[k].skater){const auto& owner=lw_shape_owners[k];
-                                if(owner.kind==0)lw_system->touched(owner.index,touches[k].board&&!touches[k].skater,lw_at,lw_velocity);
+                                if(owner.kind==0)lw_system->touched(owner.index,touches[k].board&&!touches[k].skater,lw_at,lw_velocity,owner.arm);
                                 else if(owner.kind==1)lw_system->ai_touched(owner.index);
                                 else lw_system->vehicle_touched(owner.index);}}
 #endif
@@ -10613,9 +10647,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 [&](float x,float y,float z,float depth)->std::optional<float>{if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y;return std::nullopt;},
                                 running&&keep_others.contains(running->id));}
 #endif
+                        lw_system->set_skater_down(state==PS::WipeoutGround||state==PS::Teleporting); // ==== zombie takedown ==== Actor::IsWipedOut (ChaseeIsWipedOut)
                         lw_system->update(dt,lw_at,lw_velocity,settings,[&](float x,float y,float z,float depth)->std::optional<float>{
                             if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
                             return std::nullopt;});
+                        if(const auto taken=lw_system->take_takedown())lw_takedown=taken; // ==== zombie takedown ==== the next tick bails the skater
                         if(dt>0.f||!lw_posed){lw_system->pose(viewer);lw_posed=true;} // nothing moves between physics ticks
                         viewer.set_zombie_look(lw_system->zombie_mode()); // ==== cheat codes ==== the yellow grade (PostFX 0x827F4D28 / VisualFX_Animation 0x827F5450)
                         { // diagnostics (with SKATE3_GPU_TIMING / SKATE3_RENDER_STATS): pedestrians drawn at LOD 2 (research/RENDER_CULL_LOD.md 1.4)
@@ -10628,7 +10664,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(dt>0.f&&lab.skater()){ // ==== skater contact ==== the bodies near the skater for the next ticks (HOST ranges: 5 m, vehicles 12 m)
                             std::vector<research::DeckLab::ExternalCapsule> capsules;std::vector<research::DeckLab::ExternalBox> boxes;lw_shape_owners.clear();
                             const auto capsule=[&](const lw::System::Capsule& c,int kind){
-                                capsules.push_back({{c.a[0],c.a[1],c.a[2]},{c.b[0],c.b[1],c.b[2]},c.radius,c.mass,{c.velocity[0],c.velocity[1],c.velocity[2]},c.group});lw_shape_owners.push_back({kind,c.ped});};
+                                capsules.push_back({{c.a[0],c.a[1],c.a[2]},{c.b[0],c.b[1],c.b[2]},c.radius,c.mass,{c.velocity[0],c.velocity[1],c.velocity[2]},c.group});lw_shape_owners.push_back({kind,c.ped,c.arm});};
                             for(const auto& c:lw_system->skater_collision(lw_at,5.f))capsule(c,0);
                             for(const auto& c:lw_system->ai_collision(lw_at,5.f))capsule(c,1);
                             for(const auto& b:lw_system->vehicle_collision(lw_at,12.f)){

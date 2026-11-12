@@ -98,8 +98,9 @@ public:
         "WipeoutBackFall", "WipeoutFwdFall", "WipeoutLeftFall", "WipeoutBackGroundCyc", "WipeoutFwdGroundCyc", "WipeoutLeftGroundCyc",
         "WipeoutBackGetUp", "WipeoutFwdGetUp", "WipeoutLeftGetUp", "ZombieChannel"};
 
-    // The collection read from the retail attribute database (db.big). Throws when the collection is missing.
-    static AnimSet load(const assets::AttribDatabase& db, std::string_view collection, const ClipBank& bank) {
+    // The collection read from the retail attribute database (db.big). Throws when the collection is missing. `extra`: more keys
+    // to read besides kKeys (the takedown records' animation names, System::load_chase_data).
+    static AnimSet load(const assets::AttribDatabase& db, std::string_view collection, const ClipBank& bank, std::span<const std::string> extra = {}) {
         const auto* c = db.find_collection("livingworld_entity_animation", collection);
         if (!c) throw std::runtime_error("living world: no livingworld_entity_animation collection " + std::string(collection));
         const auto be32 = [](std::span<const std::uint8_t> b, std::size_t at) {
@@ -121,9 +122,9 @@ public:
         // RecoveryTimer down from it; INFERRED: the field whose key ends 63CE2BEC, the attribute key that state reads).
         if (const auto f = db.resolve_field(*c, 0xA062915263CE2BECull); f && f->value && !f->value->array && f->value->raw.size() >= 4)
             set.recovery = std::clamp(f->value->as_float(), 0.f, 10.f);
-        for (const char* key : kKeys) {
+        const auto load_key = [&](const std::string& key) {
             const auto f = db.resolve_field(*c, std::string_view(key));
-            if (!f || !f->value) continue;
+            if (!f || !f->value) return;
             const auto& v = *f->value;
             std::vector<AnimClip> clips;
             const auto add = [&](std::span<const std::uint8_t> item) {
@@ -142,7 +143,9 @@ public:
             if (v.array) for (const auto& item : v.array->items) add(item);
             else add(v.raw);
             if (!clips.empty()) set.keys_[key] = std::move(clips);
-        }
+        };
+        for (const char* key : kKeys) load_key(key);
+        for (const auto& key : extra) load_key(key);
         return set;
     }
     // Without db.big: the retail `default` collection's rows and the core keys, with `prefix` (NPC / FEM / BUM) clips
@@ -198,7 +201,9 @@ public:
     // cycle: a base state's cycle; into_wait / into: entering another base state (its Into: branch-window wait, then the
     // transition clip); turn_wait / turn: a turn inside the base state; packet: an Avoid / Collision packet owns the pose.
     enum class Phase : std::uint8_t { cycle, into_wait, into, turn_wait, turn, packet };
-    enum class Packet : std::uint8_t { none, avoid, stumble, fall, down, getup };
+    // attack / attack_out: the takedown intent packet (TU3 monitored intent "ActiveTakedown": stage 0 the attack clip, stage 1 its
+    // Success or Fail clip; AttemptTakeDownTargetable::Begin 826A49D8).
+    enum class Packet : std::uint8_t { none, avoid, stumble, fall, down, getup, attack, attack_out };
     // What the navigation asks for this tick.
     struct Drive {
         float speed = 0.f;          // the desired speed (the nav's |steer| + 0.4, or a nav modifier's suggested speed)
@@ -300,6 +305,22 @@ public:
         return true;
     }
     // Collision packet, standing (Collision.Standing.Colliding.From*): pushed toward `side`, the pedestrian staggers and stays up.
+    // The motion graph's Attack<direction> state (motiongraph/template/attack.xml): PlayAttack plays the attack animation with
+    // blendTime 0.1 and its mirrorOverride until it will expire in 0.03 s (kAttackExit); then TakedownSuccessful / TakedownFailed
+    // plays the Success / Fail animation, blendTime 0.1, to its end.
+    static constexpr float kAttackExit = 0.03f;
+    bool attack(Pedestrian& actor, const ClipBank& bank, const AnimClip& clip, bool mirror) {
+        if (phase_ == Phase::packet) return false;
+        actor.play(bank, clip.name, 0.f, false, mirror, 0.1f);
+        begin_packet(Packet::attack, &clip);
+        return true;
+    }
+    // TakedownSuccessful / TakedownFailed: the Success / Fail clip (none: the packet ends).
+    void attack_out(Pedestrian& actor, const ClipBank& bank, const AnimClip* clip, bool mirror) {
+        if (phase_ != Phase::packet || packet_ != Packet::attack) return;
+        if (clip) { actor.play(bank, clip->name, 0.f, false, mirror, 0.1f); playing_ = clip; }
+        packet_ = Packet::attack_out;
+    }
     bool stumble(Pedestrian& actor, const ClipBank& bank, const AnimSet& set, std::mt19937& rng, char side) {
         if (phase_ == Phase::packet && packet_ != Packet::avoid) return false;
         const AnimClip* clip = set.pick(side == 'F' ? "CollisionFwdStanding" : side == 'B' ? "CollisionBackStanding" : "CollisionLeftStanding", rng);
@@ -481,6 +502,10 @@ private:
             } else end_packet(actor, bank, set, rng, drive, false);
             break;
         case Packet::getup:
+            if (actor.remaining() <= 0.01f) end_packet(actor, bank, set, rng, drive, false);
+            break;
+        case Packet::attack: break; // the system ends stage 0 (the contact, the clip's end or the attempt's timeout)
+        case Packet::attack_out:
             if (actor.remaining() <= 0.01f) end_packet(actor, bank, set, rng, drive, false);
             break;
         case Packet::none: phase_ = Phase::cycle; break;
