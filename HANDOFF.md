@@ -1,3 +1,31 @@
+LIVING WORLD SECOND PASS (2026-11-12 evening, Claude side session, branch `living-world`; user after playing the first pass: "peds
+look good but ... peds will float, it happens in retail but yours seems to do it more; ai skaters when doing flips or a lot of the
+animations bug out, apparently drifty found a fix for this with the challenge peds ... it was in PCU tour; zombie mode: peds dont
+move their arms when running, no filter (usually theres a yellow filter), peds dont hit the player; cheat code entry should happen on
+a different screen ... the games existing popup system"). NOT merged into main, NOT pushed.
+- **THIS BRANCH NOW CONTAINS DRIFTY'S GITHUB COMMITS** (`origin/main` c2f0208 + 9f04e19 + 6e74bda, merge commit c70d274): his
+  follow-leader graph pose only existed there. Conflicts in 14 files resolved once, here (the merge commit's message lists the rules:
+  his retail-direct front end + this side's `skate3::io`, DLC movies, park pictures; both sides' living-world work). Do NOT merge
+  origin/main into main separately: merging `living-world` brings it. After the merge: full Release build clean, ctest 183 / 183.
+- Pedestrian floating: TU3's ground rule (line test from the pedestrian's own position + 1.6 m to - 2.0 m, the height set to the hit,
+  no easing, no navmesh height: `lw2-ped-ground.md`). Feet over 5 cm off the test: University 0.44% -> 0%, DownTown 0.35% -> 0%.
+- AI skaters: every AI skater runs its own instance of the stock Action / Motion graphs (Drifty's `npc_graph::GraphDriver`, now on
+  shared `GraphAssets`), not only the follow leader; flips are the graph's gesture tricks, pushes / turns / landings its trees.
+  Same run and metric (University, 7200 ticks, three ambient skaters): pose snaps 31 (clip state machine) -> 1, no 180-degree
+  body turn; 0.15 -> 0.69 ms an update. An ambient skater's facing comes from its own body continuity, not from the recorded deck
+  (its flips are random-swapped). Stills: `living-world-pass2-stills.jpg` (notes folder).
+- Zombie mode: the arm layer only within 15 m (a running zombie swings its arms); zombies pass through each other; the yellow grade
+  from db.big `post_fx / colour_matrix_zombiemode`; the attack: within 5 m a zombie chases, plays a takedown (push / check /
+  clothesline record of `livingworld_entity_takedown / zombie`) and on contact the skater wipes out
+  (`lw2-zombie-behaviour.md`, `lw2-zombie-takedown.md`, `lw2-zombie-filter.md`). Hidden runs: standing skater 4 takedowns in
+  1800 ticks, pushing away 3 in 2400, each one `enter WipeoutGround`. Final tree: full Release build clean, ctest 183 / 183.
+- Cheat-code entry: side session [cheat-entry-popup], branch `cheat-entry-popup` (commit 6375dca, worktree `..\skate3-cheat-entry`,
+  test build `.TESTING BUILDS\cheat-entry.bat`), cut from `living-world` 4ba3f7f: the code is typed in a sk8popup text-entry popup
+  over Extras. It merges cleanly into `living-world` (checked with merge-tree) but is NOT merged: the user decides.
+- Write-up: research/LIVING_WORLD.md "Second pass 2026-11-12b"; research/CHEAT_CODES.md section 6. Notes: `living-world-pass2.md`.
+- HOST / open: AI skaters are still replayed lines (no physics, no bails); the zombie chase speed, perception cadence and 0.6 m
+  contact reach; the filter bands in the sky (8-bit scene target); nothing here was played by a person.
+
 LIVING WORLD BUG PASS (2026-11-12, Claude side session, branch `living-world`, worktree `..\skate3-living-world`; user: "all of
 living world is extremely buggy: peds get stuck, collision sometimes doesnt work, the zombie cheat is really buggy with its pathing,
 the animation of the peds skaters is really broken they like snap animations ... aim to get this done as accurate to TU3, use ida

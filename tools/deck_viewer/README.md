@@ -2480,6 +2480,9 @@ a hidden run cannot push the graph skater, `--test-push` is HOST-only and `--scr
 `ped_toward=D` (while the skater is stopped, a pedestrian walks at it from D m away every 15 s; prints the closest approach),
 `freeze=ai_air|ai_flip|ai_push|ai_grab|ped_avoid|ped_fall|ped_down|ped_getup|car_stop` (the population stops at that moment
 for a still screenshot; the player keeps going, so keep `--frames` short). Example (a knockdown):
+Second pass (2026-11-12b) keys: `float=1` (`LIVING_WORLD_FLOAT`: pedestrian feet against TU3's ground line test), `ground=old` (the previous
+height rule, to compare), `ai_graph=off` (ambient AI skaters on the clip state machine instead of the stock-graph pose), `freeze=ai_grind|ai_land|
+ped_attack`, `freeze_after=N` (skip the first N AI moments); with `zombie=1` the trace counts chases and takedowns and `events=1` prints each one.
 `SKATE3_LW_DIAG="follow=ped;ped_ahead=2;stand_in=6;freeze=ped_fall"` with `--living-world --hidden --standard-camera
 --no-retail-camera --advance-ticks 1 --no-controller --frames 3000 --screenshot out.png`.
 

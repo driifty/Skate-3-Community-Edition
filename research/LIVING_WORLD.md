@@ -1294,6 +1294,7 @@ placements `--lw-test-walk N`, `--lw-test-peds a,b`, `--lw-test-cars a,b`, `--lw
 `--lw-list-clips` (both banks' clip names), and `--print-fps` (half-second fps + actor skin time).
 
 ## Bug pass 2026-11-12 (stuck pedestrians, snapping animation, zombie pathing, collisions)
+(Continued in "Second pass 2026-11-12b" at the end of this file: pedestrian height, the AI skaters' graph pose, zombie arms / filter / attack.)
 
 User report: "all of living world is extremely buggy: peds get stuck, collision sometimes doesnt work, the zombie cheat is
 really buggy with its pathing, the animation of the peds / skaters is really broken, they snap animations". Branch
@@ -1507,3 +1508,133 @@ the pop clips' own arm swing.
 - AI skaters as physical actors (PathController intents); until then no AI bails and no reaction to being hit.
 - The entity -> animation set link from `livingworld_entities` (the port uses the recipe name).
 - `RegisteredFrameOffset`, `cycleSwappingPercentage`, the undecoded `tAnimAttributes` words.
+
+## Second pass 2026-11-12b (floating pedestrians, AI skater animation, zombie arms / filter / attack)
+
+User playtest of the first pass: "peds look good but ... theres a bug where peds will float it happens in retail but yours seems to do
+it more; ai skaters when doing flips or a lot of the animations bug out, apparently drifty found a fix for this with the challenge peds
+... it was in PCU tour; zombie mode: peds dont move their arms when running, no filter (usually theres a yellow filter), peds dont hit
+the player". Research reports (headless IDA, quoted asm / decompile / data) in the session notes folder: `lw2-ped-ground.md`,
+`lw2-zombie-behaviour.md`, `lw2-zombie-takedown.md`, `lw2-zombie-filter.md`; dumps `research/private/tu3/symbols/lw2-{a,b,c}`.
+
+### Drifty's GitHub commits are merged into this branch
+The follow-leader graph pose ("PCU Tour") only existed on GitHub (`origin/main` c2f0208, 9f04e19, 6e74bda; local main never merged
+them). `living-world` merges `origin/main` (commit c70d274, 14 conflicted files, see its message): `npc_graph_skater.hpp`,
+`npc_intents.hpp`, the leader's graph controller in `living_world_system.hpp`, sign-up characters, the Kill It grade, the retail-direct
+front end. Merge fixes: Drifty's plain `std::` file opens converted to `skate3::io`; `PauseMenuHost::load` with default options finds
+the game data through `assets::find_cas_game_file`.
+
+### Pedestrian height (RECOVERED rule; `System::update_pedestrian`, `try_pedestrian`)
+TU3: `Pedestrian::UpdateTargetTransform` 82E36D70 -> `cLivingWorldSpatialAdjust::Update` 82E28B78 keeps the animated X / Z and inserts
+only the Y of the ground line test's hit (82E290B8..82E290D8); the test (`sub_82E363F0`, ped vtable +136) runs from the pedestrian's
+own position + 1.6 m down to - 2.0 m; `ForcePositionToGroundPlane` 82E38158 stores the hit; no easing, no tolerance, no navmesh height;
+a test without a hit keeps the height (INFERRED from 82E38158's guards). TU3 batches the tests (80 a call), applies them a frame late
+and runs each pedestrian at 30, 10 or 3 Hz by execution group (`sub_82E24148`): retail's own floating is a stale height on a slope.
+The port tested around the NAVMESH height (+0.5 .. -1.0 m), fell back to the mesh height on a miss and eased the feet at 1.5 m/s:
+a pedestrian floated behind every drop it came down faster than that (running zombies on slopes and stairs) and wherever the mesh sits
+off the ground. Now: the TU3 window around the pedestrian, the height set to the hit; HOST: every pedestrian is tested every tick.
+A kerb or a stair riser is therefore taken in one tick, as in TU3 (counted apart as "ground steps" by `snaps=1`).
+Measured (`float=1`; `ground=old` keeps the previous rule), 2400 ticks standing: University feet over 5 cm off the test 0.44% -> 0%
+(worst 0.24 m), DownTown 0.35% -> 0% (worst 0.20 m), no test without a hit.
+
+### AI skaters: the stock-graph pose for every skater (`npc_graph_skater.hpp`, `living_world_system.hpp`)
+Drifty's fix for the follow leader replaces the hand-picked clips by the game's own Action / Motion graphs (`anim::SkaterAnimation`,
+the player's playback trees) fed with the intents retail's PathController writes (push / brake / turn, AnticMag, the trick gesture
+pulse with DontMirrorTrick, grabs, slides / reverts, grinds, crouch). It ran for the leader only. Now:
+- `npc_graph::GraphAssets` (db.big collections, the graphs, the animation banks) is loaded once; every AI skater owns a
+  `GraphDriver` (`AiSlot::graph`, created at its spawn: retail AI skaters are actors of their own on the shared graphs). Finger poses
+  only for the leader. Natural stance: the roster row of the model (`private/menu/freeplay-roster.txt` column 5), PROVISIONAL regular
+  for the ambient `ai_skater_NN` recipes.
+- The leader-only gates (`a.leader &&`) on riding, pops, grabs, slides, grinds, the switch tracking and the background tick are gone.
+  main.cpp hands the system the graph assets, the scorable names of the lines' trick ids (TU3 image) and `ai_skater / default` at
+  start-up instead of at a challenge start.
+- Ambient TrickSwapMode RandomSwap (WeightGroup::GetRandomTrick 8245FE58): a recorded flip becomes a random flip gesture (HOST:
+  uniform), an ollie stays the ollie / nollie.
+- Held tricks without an EndTrick: a node holds one event, so in University's ambient lines 921 of the 1835 held tricks (grabs,
+  grinds, slides) have no EndTrick before the next StartTrick or the line's end. A new StartTrick, the landing (air grabs) and a
+  join end them (HOST rule for the replayed line; retail's physical skater ends them itself).
+- Root of an ambient graph skater (HOST model of a replayed line; retail's AI is a physical skater whose root follows its own deck).
+  Attitude: the recorded SKATER frame's, on the ground and in the air (the leader's switch between the board frame on the ground and
+  the skater frame in the air turned the body 30..40 degrees in one tick at take-offs and landings of the ambient lines: the
+  recorded board is pitched for the pop there). Which way round it stands is its own: it starts along the travel, keeps its facing,
+  and turns round only when the graph turns the pose round under the root (a stance switch: the pose is mirrored and the skeleton
+  root is the deck turned 180 degrees while bit 31 is set). The test is the body itself: when the pose on the root as it stands puts
+  hips, head, hands and feet far from where they were a tick ago and on the root turned round puts them back (under a quarter of
+  the squared distance), the root turns with the pose. The recorded deck's direction and flag bit 0 are not used for it: they are
+  the recorded player's stance and trick, and an ambient skater redraws its flips, so a recorded kickflip can be its shove-it.
+  Taking the facing from the recorded deck or from the graph's bits alone flipped the body 180 degrees in one tick about every 30 s
+  of riding (10..11 times in two minutes of three skaters). The skater's own deck, for the controller rules (push direction, riding
+  fakie), is the root turned back while bit 31 is set.
+- `ai_graph=off` keeps the clip state machine for the ambient skaters (the pre-pass behaviour, for comparison).
+Measured (`snaps=1`, University, 7200 ticks standing, three ambient skaters, 20866 poses, the same metric for both): pose snaps 31
+(clip state machine, `ai_graph=off`) -> 1 (one hand at 18 m/s); no 180-degree root turn left (max 251 deg/s); update cost 0.15 ->
+0.69 ms an update. DownTown (2400 ticks): 11 snaps, all in the grab clip bridge's blend (`GR_GRAB_N_BS_0_INTO`, hands at 18..19 m/s).
+Stills with the follow camera (a nollie varial heelflip in the air, a landing in BLEND_LAND, a push, a grind):
+`living-world-pass2-stills.jpg` in the session notes folder.
+
+### Zombie mode
+- **Arms** (`zombie_target`): 826A9250 calls PlayChannelAnim("ZombieChannel", 0.2, 0.2, 1.0) at the top of every update, but beyond
+  15 m the same update writes the channel state 5 with 0.2 s, which `Pedestrian::AnimUpdate` 82E3A5A0 turns into
+  `EndAllChannelsPrematurely(0.2)` 82D1D858. So the arm layer plays within 15 m only and fades out over 0.2 s beyond: a zombie running
+  at the skater swings its arms with `BUM_CHASE_RUN_N_0_CYC`. The port kept the layer on at every distance (arms held still).
+- **Pedestrians pass through each other**: Island::Step 82763EE0 / Sync 82764480 skip the `PedestrianCollisionPipeline` (island
+  +0x55C0, named by Island::InitWorld 82764FE8) and `OnEntityCollision` 82E38FB8 gives a pedestrian-pedestrian contact no reaction in
+  zombie mode: the port's separation step is off in zombie mode.
+- **Filter** (`DebugViewer::set_zombie_look`, `load_park_postfx`): PostFX 0x827F4D28 picks the post-effect set 0x113E | 0x2000 and
+  `VisualFX_Animation` 0x827F5450 (0x827F6680) replaces the default grade's FxMatrix rows with ApplyFX_NEW of db.big
+  `post_fx / colour_matrix_zombiemode` (key B77E3259E5AEA4C3: multiply 2 / 1.4 / 1, saturation 0.5, contrast 1.3 near and 1.5 far,
+  far add -0.4), near and far, no blend or fade, behind the Hall of Meat / Kill It / success / failure grades. The port runs the
+  Replay Editor's pass list (`ice_postfx`) with those rows. Known limit: the scene target is 8-bit, so the grade's contrast shows
+  banding in the sky.
+- **Attack** (`zombie_chase`, `takedown_for`, `begin_attempt`, `chase_target`; main.cpp `lw_takedown`; `wipeout_owner.hpp` enter).
+  TU3 has no zombie attack code: `LWPedestrianMan::UpdateMoodables` 82E24B60 posts the mood event `zombiemode` (type 19) for the
+  skater; every pedestrian's reaction table answers with `skaterzombiechase` = angrychase; the ordinary chase graph runs with its
+  IsZombieMode hooks (no 1.25 s hold, chaser state InterceptChasee, no exhaustion, no taunt) and ends in
+  `AttemptTakeDownTargetable` (826A49D8 / 826A4BE8 / 826A4E50). Ported:
+  - Perception (`CanDetect` 82E26F38): the skater within 1 m on the ground plane, or within the category's 5 m of the eye point (no
+    line of sight). HOST: eye 1.6 m above the feet; evaluated every tick (the category's 0.5 s update rate is not traced).
+  - Chase (`InterceptChasee::Update` 826A3BF0): the navigator gets the intercept point every update (lead-time attribute 6 s,
+    maxleaddist 20 m); the nav modifiers Pedestrian and SkaterAvoidance are off. HOST: the chase speed 8.0 (its source, IChaser
+    vt+32, is not recovered; the behaviour's window is 4..10), the lead as distance / speed, straight steering inside 3 m.
+    Ends: the skater farther than the chase row's escape distance (livingworld_entities_chase 240EB11A0CB469C3: zombie 8 m for a
+    pedestrian constructed in zombie mode, pedestrians 65 m for one alive when the cheat was entered: Pedestrian ctor 82E33198),
+    the skater wiped out, or a takedown done.
+  - Record choice (`DetermineTakeDownType` 82E3C000, `ChaseeTargetAvailable` 82E3B548), read from db.big
+    `livingworld_entity_takedown / zombie` (7 `Anim::tAnimTakedown` records: PushCatch, CheckFront, CheckRight / CheckLeft,
+    ClothesLineR / L, PushR135 / L135, PushFront, PushR90 / L90; lagTime 0.06, pedWidth 0.2): the first record whose type fits the
+    skater's closing speed and whose window holds his position predicted Time + lagTime ahead. The record's name is the intent of an
+    attack state of `motiongraph_takedown.xml` (animation key, mirror; `kAttackStates`), template `attack.xml`: the attack animation
+    with blendTime 0.1 until it will expire in 0.03 s, then the Success or Fail animation.
+  - Success (Update 826A4BE8): a contact between the pedestrian and the skater while the attack animation plays. Arm contacts
+    (tags 1 / 2) are Light outside an attempt (`DetermineOverallCollisionType` 82E38400: no stagger, no fall; the flinch channels are
+    not ported) and count during one (INFERRED: the attack states' `SetAttemptingTakedown`). HOST: the skater within 0.6 m of the
+    pedestrian's root counts too. A miss: the Fail animation, the chase goes on.
+  - The skater (`TakeDownTargetableSuccess` -> Actor `sub_82592390`): Actor+0x770 bit 30 and the unit vector pedestrian -> skater in
+    ExternalPlayerImpulse reach the physics as Processed 2468 bit 2 + the vector at +0x5F0 (ProcessAnimOut 82DB5C50) and the Wipeout
+    attribute's bit 18 (`Skeleton::ProcessAnimAttributes` 82BDC628): the skater wipes out, and `PhysState_WipeoutGround::Enter`
+    (82D3B7CC..82D3B830) displaces part 12 (PART_SPINE2) by the direction x `physics_wipeout LivingWorldPushForce` (0.01). The
+    zombie then ignores the skater for 5.5 s (SuppressMoodAboutChasee) and returns to ZombieFollow.
+Measured (`zombie=1;events=1`): a standing skater, 1800 ticks: 19 chases and 4 takedowns, each one a `WIPEOUT ... living-world
+takedown` and `enter WipeoutGround` line (the other chasers end their chase: the skater is down), the next after his recovery; a skater
+pushing away, 2400 ticks: 3 takedowns, feet off the ground test 0.15..0.40% -> 0%. Before the arm-contact rule the chasers fell over
+on the skater (their outstretched arms counted as a full contact at running speed). Stills (the push; the grade):
+`living-world-pass2-stills.jpg`. Final tree: full Release build clean (/W4 /WX), ctest 183 / 183.
+
+### Diagnostics added
+`SKATE3_LW_DIAG`: `float=1` (`LIVING_WORLD_FLOAT`), `ground=old`, `ai_graph=off`, `freeze=ai_grind|ai_land|ped_attack`,
+`freeze_after=N`; `snaps=1` now measures an AI skater's bones in world axes about its root (a stance switch, where the pose mirrors
+and the root turns 180 degrees together, is no snap), leaves out its first invisible ticks, counts height steps apart and allows a
+running / attacking pedestrian's hands 16 m/s (the chase run's own arm swing reaches 11 m/s); the zombie trace prints chases, takedown
+attempts, hits and misses; `events=1` prints each chase and takedown.
+
+### HOST / PROVISIONAL in this pass (each labelled in the code)
+Pedestrians tested for ground every tick; the ambient skaters' regular stance, uniform RandomSwap, held-trick endings and skater-frame
+root; the zombie chase speed, lead, eye height, last-metres steering and the 0.6 m contact; perception every tick; a takedown record
+whose attack state or animation is missing is passed over.
+
+### Open after this pass
+- AI skaters are still replayed lines: no physics, no bails, no reaction to being hit; grind names the Motion graph does not know and
+  the grab kinds without a mapped intent (mute, nose, tail, stale, seatbelt) use the clip bridge.
+- The Light arm-hit flinch channels; pedestrians alive when the cheat is entered use the zombie takedown table (TU3: their own
+  entity's); the chase rows' other fields (alert, formation) and the non-zombie angry chase (security guards) are not ported.
+- The zombie filter's banding (8-bit scene target); zombie audio.
