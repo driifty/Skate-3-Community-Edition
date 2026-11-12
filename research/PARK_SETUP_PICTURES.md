@@ -1,10 +1,10 @@
 # skate.Park > New Park: the Park Setup picture
 
-Branch `park-setup-pictures` (2026-11-11). Bug from the playtest of build 654014: Create > skate.Park > New Park opens Park Setup
+Branch `park-setup-pictures` (2026-11-11), merged into main 69a775b. Bug from the playtest of build 654014: Create > skate.Park > New Park opens Park Setup
 on Lot "Zen Plaza", Template "Zen Plaza - Empty", and the picture box above them is empty.
 
-Labels: R = RECOVERED (read in TU3 code or retail data), I = INFERRED, P = PROVISIONAL. Addresses are TU3 (partial-symbol IDB copy
-`research/private/tu3/symbols/sk83_tu3-parksetup.i64`, dumps in `research/private/tu3/symbols/parksetup/`).
+Labels: R = RECOVERED (read in TU3 code or retail data), I = INFERRED, P = PROVISIONAL. Addresses are TU3 (read in a partial-symbol IDB copy,
+deleted after the merge; the decompiled dumps are kept in `research/private/tu3/symbols/parksetup/`).
 
 ## Cause
 

@@ -1,7 +1,10 @@
 PARK SETUP PICTURES (2026-11-11, Claude side session, branch `park-setup-pictures` off main d2b340c, worktree
 `..\skate3-park-setup-pictures`, build `.TESTING BUILDS\builds\park-setup-pictures`, launcher `.TESTING BUILDS\park-setup-pictures.bat`;
 playtest-654014 bug: Create > skate.Park > New Park opens on Lot Zen Plaza / Template Zen Plaza - Empty with an empty picture box).
-NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: research/PARK_SETUP_PICTURES.md.
+MERGED into main (69a775b) on the user's "merge and clean up your branch and folder", NOT pushed; rebased onto 56a2a61 first
+(over long-paths, trick-analyzer, challenge-map-panel). Branch, worktree, test build, launcher, the scratch playtest copies
+(M:\S3T\park-setup, park-setup-aside) and the IDA copy sk83_tu3-parksetup.i64 removed (dumps kept in symbols\parksetup).
+Write-up with addresses and R / I / P labels: research/PARK_SETUP_PICTURES.md.
 - Not a playtest data gap: the dev tree (main) shows the same empty box. The port read the pictures from the converted
   work/retail-ui/authored/source/images/skatepark (16 base pictures from fedynamic.big); the DLC lots' pictures are in their packs
   (Zen Plaza: play_00000000.big; Downtown Night Park, Back Lot Park: creator_00000000.big). The DLC lots join once park_db (db.big
@@ -21,10 +24,11 @@ NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: research/P
   (research/private/park_setup_pictures/sheet_2026-11-11.png; the before shots beside it). Dev tree: the same 16 + 2 + 4. Problem
   lines 10 before / 10 after, SHUTDOWN clean, 0 validation messages. Fresh Release build of
   `.TESTING BUILDS\builds\park-setup-pictures` clean (0 errors, no new warnings in pause_menu_host.hpp); ctest -j 1 168/168.
+  After the rebase onto a1ce141 (main = that + a HANDOFF line): Release build clean, ctest -j 1 175/175, the lot sweep repeated in
+  the playtest copy with the rebased exe: the same 16 + 2 + 4 pictures, 14 shots identical, 10 problem lines, SHUTDOWN clean.
 - Playtest: ships nothing new (fedynamic.big and the 9 DLC packs are already in _internal\private\game-data); it may drop
   _internal\work\retail-ui\authored\source\images\skatepark (16 files, 0.8 MB). build-dist not touched.
-- Not done: no TU3 capture of this screen to compare (the match is by file name + archive). M:\S3T\park-setup (4.6 GB) and
-  M:\S3T\park-setup-aside are this session's scratch copies: delete them when done.
+- Not done: no TU3 capture of this screen to compare (the match is by file name + archive).
 
 CHALLENGE MAP PANEL + TEXT WRAP (2026-11-11, Claude side session, branch `challenge-map-panel` off main d2b340c, worktree
 `..\skate3-challenge-map-panel`, build `.TESTING BUILDS\builds\challenge-map-panel`, launcher `.TESTING BUILDS\challenge-map-panel.bat`;
