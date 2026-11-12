@@ -1,6 +1,8 @@
 CLOTH / HAIR (2026-11-12, Claude side session, branch `cloth-hair` off main 2ac5194, worktree `..\skate3-cloth-hair`, build
 `.TESTING BUILDS\builds\cloth-hair`, launcher `.TESTING BUILDS\cloth-hair.bat`; coordinator relaying the user: "a thing looking
-into getting cloths and hair moving"). Not merged, not pushed. Write-up with every TU3 address, the r2b layout and the solver:
+into getting cloths and hair moving"). MERGED into main c67b49b (2026-11-12, user: "ye merge it looks good"; rebased on
+b752fd9 first, Release build clean, ctest 185/185); branch, worktree, test build, launcher and IDA copy removed (the worktree
+folder moved to the session scratchpad). Not pushed. Write-up with every TU3 address, the r2b layout and the solver:
 research/CLOTH_HAIR.md.
 - TU3 (R): skater clothes and long hair move with ROPA, EA's particle cloth (ROPA::Effect / ConstraintsSet in the partial
   symbols), not jiggle bones or a shader. A part whose chosen MATERIAL is a *_ropa effect (cac_cloth_ropa, cac_hair_ropa,
