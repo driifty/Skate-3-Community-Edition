@@ -627,8 +627,9 @@ public:
     void set_trick(std::span<const std::array<float, 2>> samples_newest_first, std::optional<std::string> gesture, bool regular);
     void reset_data();           // 0x8266B4D8 (no quads, no gesture, isRegular false) then MakeDirty: GameInputManager reset 82694A30
     // One game tick: the component Tick 0x82669950 (new data restarts the reveal and, when the previous trail had been drawn
-    // completely, shows the new gesture at once), then on every second tick one TU3 render frame of 0x82669A08 (INFERRED: TU3
-    // renders at 30 fps against 60 game ticks per second).
+    // completely, shows the new gesture at once), then one TU3 render frame of 0x82669A08: TU3 presents every vblank
+    // (PresentationInterval 1, 60 Hz) and runs one 1/60 sim tick per presented frame, so a frame per tick and one more quad
+    // every second tick.
     void game_tick();
     // player_tool_colours.trick_analyzer_user_gesture Hash_5CCF6D6EB3511F3D (0..255; the component divides by 255).
     void set_colour(const std::array<float, 3>& rgb255);
@@ -654,7 +655,6 @@ private:
     int revealed_ = 1, phase_ = 0;             // + 52 quads to draw, + 56 frame toggle
     bool done_ = false;                        // + 60
     std::size_t drawn_ = 0;                    // vertices the last render frame drew
-    std::uint32_t ticks_ = 0;
     std::optional<std::array<float, 4>> colour_; // + 64..+ 72 and alpha 1.0
 };
 

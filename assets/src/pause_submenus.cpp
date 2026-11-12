@@ -2237,7 +2237,10 @@ void TrickAnalyzerHud::game_tick() {
         phase_ = 0; revealed_ = 1; done_ = false; drawn_ = 0;
         dirty_ = false;          // vtable + 12
     }
-    if (enabled_ && (++ticks_ & 1u) == 0u) render_frame();
+    // One TU3 frame per game tick: the device presents every vblank (PresentationInterval 1 at 60 Hz, XBox2GraphicsMan::Init
+    // 0x8280A200) and the simulation runs one fixed 1/60 tick per presented frame without catch-up (TU3Trace recordings), so
+    // 0x82669A08 runs once per tick: one more quad every second tick.
+    if (enabled_) render_frame();
 }
 void TrickAnalyzerHud::render_frame() {
     // 0x82669A08, per rendered frame of the custom control: nothing without a trail (data + 16 null).

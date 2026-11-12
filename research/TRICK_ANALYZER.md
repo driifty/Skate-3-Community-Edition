@@ -2,8 +2,9 @@
 
 Bug from the playtest of build 654014: "trick analyzer is really wrong": the overlay did not flip for stance and drew no
 stick line. This note is what TU3 does (read in the partial-symbol IDB copy
-`research/private/tu3/symbols/sk83_tu3-trickanalyzer.i64`; dumps in `research/private/tu3/symbols/trickanalyzer1..13/`,
-script `trickanalyzer_dump.py` / `trickanalyzer_bytes.py`) and how the port follows it. Labels: R = RECOVERED (read in TU3
+`research/private/tu3/symbols/sk83_tu3-trickanalyzer2.i64`, a fresh copy after the first one broke; dumps in
+`research/private/tu3/symbols/trickanalyzer1..23/`, scripts `trickanalyzer_dump.py` / `trickanalyzer_bytes.py` /
+`trickanalyzer_callers.py`) and how the port follows it. Labels: R = RECOVERED (read in TU3
 code or data), I = INFERRED, P = PROVISIONAL. Names in quotes are the IDB's (some are wrong "S2 match" names).
 
 ## 1. The pieces
@@ -88,9 +89,22 @@ when true, research/PAUSE_SUBMENUS.md); the trail itself is never mirrored: it i
   `Hash_5CCF6D6EB3511F3D`, Vector3 = (248, 148, 28), times `1/255` (`0x82140F5C`); without the record `flt_830D0850` = (0, 0, 0);
   alpha 1.0, not scaled by the movie's alpha (R).
 - Render `82669A08`, per rendered frame of the control: nothing without vertices; `+56` toggles, every second frame `+52 += 1`;
-  draws `min(4 * (+52), count)` vertices; when `4 * (+52) == count`: `+60 = 1` and `SetScreenState(42, 3)` (R). TU3 renders at
-  30 fps against 60 game ticks per second (I, research/REPLAY_EDITOR.md), so one quad every 4 game ticks; the port advances it
-  once every second game tick while shown (I).
+  draws `min(4 * (+52), count)` vertices; when `4 * (+52) == count`: `+60 = 1` and `SetScreenState(42, 3)` (R; the compare is
+  `cmpwi r11, 1` at `82669A38`). How often it runs (2026-11-12, after the user's "so delayed" report on the first port, which
+  advanced it every second tick on a 30 fps guess):
+  - TU3 presents every vblank: `XBox2GraphicsMan::Init 8280A200` fills `renderengine::Device::Parameters` with refresh 60
+    (`+0x30`) and presentation interval 1 (`+0x34`), copied by `Device::InitPresentParameters 82A7A6B0` into
+    `D3DPRESENT_PARAMETERS.FullScreen_RefreshRateInHz` / `PresentationInterval` for `Direct3D_CreateDevice 82B762D0` (R).
+  - The simulation runs one fixed 1/60 tick per presented frame, without catch-up: in the 18 TU3Trace recordings
+    (`Skate3Recomp-Windows/Mods/TU3Trace/recordings`, 116,721 ticks, `dt` always 0.0166667) ticks are 15 / 16 ms apart, and
+    after a 31 / 32 ms tick the next one still comes 15 / 16 ms later (7,458 of 7,623) (R from TU3 code run in the recomp;
+    the recomp's pacing, not 360 hardware).
+  - The control is drawn once per frame: `GameModule::Render 826D7E20` -> `827FF1D0` -> `827FF7D0` -> `825D9168` ->
+    `825D4E50` renders the Apt list once per pass with level masks 8 (movie), 2, 1, 4 (`82E66CB0` -> `AptRenderListSet::Render
+    82E85D00`, the latest completed of 3 lists), and `AptRenderElement::Render 82E852D0` draws an element only in the pass whose
+    mask has its level bit (`(1 << level) & mask`) (R).
+  So the trail gets one more quad every second game tick (30 quads a second against 60 stick samples a second). The port runs
+  0x82669A08's counters once per game tick while shown. A real 360 dropping frames would slow the sim and the trail alike.
 - `Draw_QuadList 824FA4A0`: `PRIMTYPE_QUAD_LIST`, non-indexed, the colour and the `VertexMatrix`, so the vertices are the
   control's local units: `mTrickAnalyzer` at stage (640, 571.5), scale 0.95, over `mBacker` at (592, 523.6) (R). Each quad is
   drawn as the triangles (v0, v1, v2), (v0, v2, v3) (I: Xenos quad lists as Xenia expands them; the first quad's vertices are in
@@ -102,7 +116,7 @@ when true, research/PAUSE_SUBMENUS.md); the trail itself is never mirrored: it i
   `SetGestureType(d[0])`, visible, `gestureOn`.
 
 Timeline of one flick: the gesture matches (slot), the trick begins (trail + art + dirty), the next Tick restarts the reveal, the
-trail grows one quad every 4 ticks, the art animates in when the last quad is drawn, and 181 ticks after the trick began
+trail grows one quad every 2 ticks, the art animates in when the last quad is drawn, and 181 ticks after the trick began
 (or at the next right-stick match) everything clears; the clear makes the data dirty, so a completed trail is followed by
 `gestureOff` (R).
 
@@ -141,7 +155,11 @@ trail grows one quad every 4 ticks, the art animates in when the last quad is dr
   art now follows the stance; the switch runs also show the clear 181 ticks after the ollie (reset at 347, empty circle at 368).
   Sheet: `research/private/trick_analyzer/analyzer_stances_2026-11-11.png` (crops at ticks 170 / 178 / 186 / 215 and
   368 / 384 / 396 / 425); full frames and logs beside it. Before this change the art took `!--camera-goofy` and ignored switch,
-  so the regular-switch kickflip art pointed up-left against an up-right flick.
+  so the regular-switch kickflip art pointed up-left against an up-right flick. (Those runs used the first port's reveal, one
+  quad every 4 ticks: "drawn by" 184 / 394.)
+- Reveal rate fixed to one quad every 2 ticks (2026-11-12): the same regular / normal run now logs the trick at 166 and
+  "drawn 24 vertices" at 175 (was 184); strip `research/private/trick_analyzer/analyzer_rate_2026-11-12.png` (ticks 156, 166,
+  168 .. 178, 190: one more segment every second tick, the art at 190).
 - Other runs: a grind after an ollie (`fs_50_50`, `fs_nosegrind`, `fs_willy`) logged "no recorded gesture maps to it"; in
   the same run a later Kickflip flick began `nollie` (a rotated group maps the Kickflip gesture to Nollie) and showed the
   `nollie` art with the Kickflip trail.
@@ -151,7 +169,11 @@ trail grows one quad every 4 ticks, the art animates in when the last quad is dr
 - `826941B8`'s second condition (`*(*(obj + 28) + 75) == 0`, obj = a vfunc of the UI input) is not identified (I: not ported).
 - The handler's position in the frame (when `cMsgTrickBegun` is dispatched) is not traced; the port runs it after the tick's
   scoring with the same tick number.
-- 30 fps rendering and the quad-list triangulation are INFERRED.
+- The quad-list triangulation is INFERRED. The frame rate is TU3's code (interval 1, one tick per frame) as the recomp runs it;
+  the render thread's lists are triple-buffered, so a render pass that lags the main thread could draw a list twice or skip one
+  (not observed; one pass per tick assumed).
+- The trail only starts when the scorable begins (cMsgTrickBegun), 15 ticks after the Kickflip gesture in the runs (when the
+  scoring port begins it; not checked against a TU3 trace): TU3's order, not changed.
 - The gesture art still comes from `private/menu/analyzer.txt` (export of scoring_trick TrickButtonInputs[0]; listed in
   research/RETAIL_DIRECT.md); not moved to a db.big read here.
 - Not verified against a TU3 capture of the overlay (none in the repo).
