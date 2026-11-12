@@ -48,6 +48,15 @@ Last reviewed: 2026-10-27.
 - **Cleanup 2026-11-09:** user: "if its been merged get rid of it and remove all the random builds". Merged
   branches + their worktrees and every stray `build-*` folder were deleted; kept: `build-main`, `build-vulkan-debug`,
   `build-dist`, and the unmerged branches' worktrees.
+- **Living world: measure it, and where its animation data is (2026-11-12):** check the population with hidden runs, not
+  by eye: `--script-input FILE --script-live` (one tick a frame, the population live; a script of `7200 end` stands
+  still) and `SKATE3_LW_DIAG="events=1;snaps=1"` (+ `zombie=1`, `car_ahead=D`, `ped_ahead=D;no_avoid=1`). A stuck
+  pedestrian is a `LIVING_WORLD_PED` track that does not move in mode 0; a pose snap is a `LIVING_WORLD_SNAP` line.
+  The pedestrian clips, branch windows and speed rows are in db.big `livingworld_entity_animation` (read at run time),
+  the pedestrian motion graph is readable XML in miscload.big `data/state/livingworldentities/pedestrian/`
+  (ported as code: tools/deck_viewer/living_world_locomotion.hpp). Headless IDA for all of it: `idat.exe -A -L<log>
+  -S<symbols>\cheats_dump.py <own copy>.i64` started with `-WindowStyle Hidden` and the `SKATE_SYMBOL_*` variables.
+  research/LIVING_WORLD.md "Bug pass 2026-11-12".
 
 ## Reference locations on Manni's machine
 
