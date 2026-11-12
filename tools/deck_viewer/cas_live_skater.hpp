@@ -91,6 +91,7 @@ public:
         }
     }
     bool ready() const { return db_ && banks_; }
+    const assets::CasBankContext* banks() const { return banks_.get(); } // ==== Free Play characters ==== marquee_skater.hpp builds pros with them
     bool busy() const { return job_.valid(); }
     std::shared_ptr<const assets::CasDb> db() const { return db_; } // ==== saves ==== Edit Skater's recipe rebuild (CasSession::recipe_db)
 

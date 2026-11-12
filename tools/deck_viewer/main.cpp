@@ -63,6 +63,7 @@
 #include "skate3/assets/game_data.hpp" // ==== missions ==== ai_skater rubber-band fields
 #include "session_marker.hpp" // ==== session marker ====
 #include "cas_live_skater.hpp" // ==== Create-A-Skater ====
+#include "marquee_skater.hpp" // ==== Free Play characters ====
 #include "cas_photo.hpp" // ==== skater photo ====
 #include "skate3/assets/skater_photo.hpp" // ==== skater photo ====
 #include "skate3/render/png_writer.hpp" // ==== skater photo ==== SKATE3_PHOTO_DUMP
@@ -895,6 +896,32 @@ static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_d
     else cas_live.open(cac,data,"private");
     return cas_live.ready();
 }
+// ==== Free Play characters ==== a pro / story skater (named by its private/npcs/pros_f/<recipe>.s3skater path, the picker's and
+// Go Skate's argument) is built from the game's marquee.big recipe at run time (marquee_skater.hpp: parts, textures and native banks
+// as TU3 composes the character; cached as private/cas/marquee/<recipe>.s3skater + its own .native.s3matx). The converted bundle
+// is kept only when marquee.big or the bank inputs are missing (logged).
+static std::filesystem::path marquee_character(const std::filesystem::path& bundle,const std::optional<std::filesystem::path>& game_big_dir){
+    const auto folder=bundle.parent_path().filename();
+    if(folder!="pros_f"&&folder!="pros")return bundle;
+    std::error_code ec;
+    std::filesystem::path marquee=game_big_dir?game_big_dir->parent_path()/"content/marquee.big":std::filesystem::path{};
+    if(marquee.empty()||!std::filesystem::exists(marquee,ec))
+        for(auto dir=std::filesystem::absolute(".",ec);;dir=dir.parent_path()){
+            if(std::filesystem::exists(dir/"skate 3 data/game/data/content/marquee.big",ec)){marquee=dir/"skate 3 data/game/data/content/marquee.big";break;}
+            if(dir==dir.parent_path()){marquee.clear();break;}
+        }
+    if(marquee.empty()){std::cout<<"MARQUEE_SKATER no content/marquee.big: "<<bundle.string()<<" (converted) plays\n";return bundle;}
+    // his own board (S3SKTR09) takes the stock board's four physics settings (global physics_skeleton values, not per character)
+    static const std::optional<std::array<float,4>> board_settings=[]()->std::optional<std::array<float,4>>{
+        for(const char* stock:{"private/retail-board/board-nativeframes.s3skater","private/retail-board/board.s3skater"})
+            try{const auto b=assets::load_skater_model(stock);if(b.board_rig)return b.board_rig->settings;}catch(const std::exception&){}
+        std::cout<<"MARQUEE_SKATER no stock board settings: the pros hold the stock board\n";return std::nullopt;}();
+    const auto built=viewer::host::marquee_skater_cached(bundle.stem().string(),marquee,
+        [&]()->const assets::CasBankContext*{return open_cas_live(game_big_dir)?cas_live_skater().banks():nullptr;},std::filesystem::path("private/cas/marquee"),board_settings);
+    if(!built){std::cout<<"MARQUEE_SKATER "<<bundle.string()<<" (converted) plays\n";return bundle;}
+    std::cout<<"MARQUEE_SKATER "<<bundle.stem().string()<<" from marquee.big ("<<built->string()<<")\n";
+    return *built;
+}
 // ==== Create-A-Skater ==== the game's big/ folder the character-creator set (miscload.big, assets/cas_set.hpp) and the gesture banks
 // come from: --game-data, else the game data assets::find_cas_game_file finds.
 static std::filesystem::path cas_big_dir(const std::optional<std::filesystem::path>& game_big_dir){
@@ -1662,11 +1689,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(!std::isfinite(push_acceleration)||push_acceleration<0.f||!std::isfinite(steer_degrees)||steer_degrees<0.f||
            !std::isfinite(automatic_push)||std::abs(automatic_push)>1.f||!std::isfinite(automatic_steer)||std::abs(automatic_steer)>1.f||!std::isfinite(inspection_height))
             throw std::invalid_argument("Invalid explicit host test control input");
+        if(physical_skater&&draw_character)character_model=marquee_character(character_model,options.game_big_dir); // ==== Free Play characters ====
         if(scene_picker&&!explicit_board_model&&std::filesystem::exists("private/retail-board/board-nativeframes.s3skater"))
             board_model="private/retail-board/board-nativeframes.s3skater";
         const auto recipe_board=std::filesystem::path("private/npcs/boards")/(character_model.stem().string()+".s3skater");
         if(!explicit_board_model&&(character_model.parent_path().filename()=="pros_f"||character_model.parent_path().filename()=="pros")&&std::filesystem::exists(recipe_board))
             board_model=recipe_board;
+        // ==== Free Play characters ==== a marquee-built pro holds and rides his own board (marquee_skater.hpp), in the set and in game
+        if(const auto own=character_model.parent_path()/(character_model.stem().string()+".board.s3skater");
+           !explicit_board_model&&character_model.parent_path().filename()=="marquee"&&std::filesystem::exists(own))board_model=own;
         if (explicit_board_model && (!profile.board || !std::filesystem::exists(board_model)))
             throw std::invalid_argument("--board-model needs a full-board profile and an existing model bundle");
         if (load_retail_board && profile.board && std::filesystem::exists(board_model)) {
