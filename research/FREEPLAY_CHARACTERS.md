@@ -81,12 +81,59 @@ before / after; gameplay shots differ by run-to-run noise only (the same exe twi
 `research/private/freeplay_characters/freeplay_characters_{picker,picker_head,game,game_head}.png` (left before, right after),
 plus `cuz_picker_{before_main,after}.png`. ctest 168/168 (-j 1).
 
+## Materials and boards: the pros built from marquee.big (2026-11-12)
+
+User, with retail screenshots of Benny Fairfax, Chris Haslam, Dan Drehobl and Terry Kennedy against ours: every pro wore the default
+skater's grey jeans, white shoes and skin (Terry Kennedy white) and held the stock blue CAS board.
+
+Cause (R, by experiment): the bundles' own textures were right (Benny's pants black, shoes blue/black in pros_f). The native character
+shader takes its textures from the material map (`attach_material_maps`, kinds 5-10), matched by slot name only, and for a pro that map
+was the default skater's (`private/cas/character-native-scene.s3matx`): Retail_Pants / Retail_Feet / Retail_Rostral got the default
+skater's. Drifty's fix (0b5e024, 2026-10-31) is in main and reads per-pro `private/npcs/native-inputs/<recipe>.s3matx` and
+`private/npcs/boards/<recipe>.s3skater`, but those came from his converter scripts (export_pro_materials.py, export_pro_boards.py) on
+his PC and were never in the team pack or on this PC, so the code fell back silently. `--no-world-textures` (no texture swap) gave the
+same grey jeans: not the 2026-11-10 texture-original pass.
+
+What TU3 reads (R, marquee.big): `data/content/recipe/marquee/<recipe>.xml` ("Skate Character Recipe v6.0", the cas_db schema: `<mat>`
+variants with channel textures, `<comp>` parts with LOD 0 / 2 models and their material variant), the part models
+`data/content/marquee/model/<recipe>/<Slot>/0x<arena>.rx2` (each names its runtime shader `character.<variant>`), the textures
+`data/content/marquee/texture/0x<id>.rx2`. All 41 Free Play roster entries have a recipe (the 7 without a converted bundle too:
+Lizard King, the Deerman, Dem Bones, Reda, Steak, the Skate Ambassador, Dr Pepper).
+
+The port (tools/deck_viewer/marquee_skater.hpp), the way Edit Skater builds the player (cas_live_skater.hpp):
+- `assets::parse_cas_db` on the recipe; per part `read_cas_part_geometry` (LOD 0; marquee parts skip the CAS hair's TEXCOORD_1
+  requirement: the Deerman's head has none), `decode_cas_texture` for diffuse / normal / specular / alpha / decal / decal2,
+  `build_cas_part_material` (the RX2's character.<variant> -> VLT material_character effect + m_params -> the effect's translated
+  program and bank). `compose_cas_skater` with no morphs. A part whose bank cannot be built keeps its own diffuse (never white).
+- His board: the SkateBoard part's seven RX2 bones (Right/Left_WheelFront / Back, Truck_Front / Back, Skateboard_Root) in the physical
+  body order, positions and bind frames relative to Skateboard_Root, the RX2's four blend weights per vertex, the stock board's four
+  physics settings (global): S3SKTR09, the weighted board the viewer already loads. A one-piece board (the Deerman's) puts the missing
+  bodies on the root frame.
+- Cached at run time (AGENTS.md allows runtime caches of retail files): `private/cas/marquee/<recipe>.s3skater` + `.native.s3matx` +
+  an empty `.materials.s3matx` + `.board.s3skater` + `.key` (marquee.big path / size / time, builder version); ~140 ms per skater.
+  main.cpp `marquee_character()` swaps a `private/npcs/pros_f/<recipe>.s3skater` argument (the picker's and Go Skate's) for it; the
+  existing "a built skater carries its own banks" path then keeps the default skater's maps off him, and his own board is used in the
+  set and in game. The converted bundle plays only when marquee.big or the bank inputs are missing (logged `MARQUEE_SKATER`).
+- The picker enables a row whose recipe is in marquee.big (pause_menu_host.hpp), not only one with a converted bundle.
+- Shader programs: the pros use four effects the generated character shader did not translate: `defaulthair` (48 parts),
+  `defaultcharacter_ropa` (32), `defaulthair_ropa` (3), `defaultcharacter_light` (1, Isaac). No Edit Skater part (base game + the 9 DLC
+  packs) uses them. `src/generated/character_native.glsl` regenerated with them (generate_character_shader.py --extra-programs, the
+  shader-math bundle %TEMP%/skate3-cpp/shader-math-20261026-verified): a strict superset (0 lines removed, 7,428 added; the 12 old
+  programs' metadata byte-identical) and `private/character-native-programs.json` updated to the 16 (old copy in the session scratchpad).
+  Main's src/generated must be regenerated the same way when this branch merges (installer_manifest.json has the command).
+- PROVISIONAL: modulate colours white (no recipe colour record recovered; the .recipe binary beside each .xml is not read); no CAS
+  morphs on marquee parts.
+- Check: `marquee_skater_tests` builds all 41 roster recipes from the retail marquee.big: every part its own native bank, a base colour,
+  a skin on every vertex, 41 boards on seven bodies with normalised weights, S3SKTR09 round trip (87,585 checks).
+
 ## Not done / seen on the way
 
 - Call Skater and other living-world skaters: `living_world.hpp` `Binding::make` gets the stored parents
   (`extra_actor_joint_parents`); a root face joint with no OnBoard bone is set to the actor `base` (line ~283) unless the actor is the
   mission leader (Reda's head bridge). Called pros with a 101 / 97-joint palette will show the same stretch. Passing
-  `presentation_skin_parents` there is the same fix (call-skater session's area; not changed here).
-- The bundles stay converted files (research/RETAIL_DIRECT.md "Character models"); this fix is at run time and leaves them alone.
-- In gameplay the pros ride the default board (private/npcs/boards is not in the tree); in the picker they hold the retail CAS board.
-  Pro materials fall back to `private/character-native.s3matx` (private/npcs/native-inputs is not in the tree). Not changed.
+  `presentation_skin_parents` there is the same fix (call-skater session's area; not changed here). Called pros also still use the
+  converted pros_f bundles and the shared default maps (living world: the bundle's own <name>.s3matx else the shared maps), so they
+  wear the default skater's trousers / shoes / skin; `marquee_character()` + its .native.s3matx would fix them the same way.
+- The face fix (first section) is at run time and leaves the converted bundles alone; the picker and gameplay no longer read them
+  (marquee.big), Call Skater and the leaders still do (research/RETAIL_DIRECT.md "Character models").
+- Boards and materials: fixed 2026-11-12 (section above).

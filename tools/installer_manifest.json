@@ -175,6 +175,16 @@
           "producer": "tools/prepare_retail_water.py"
         },
         {
+          "path": "data/content/marquee.big (recipe/marquee/<recipe>.xml, marquee/model/<recipe>/<Slot>/*.rx2, marquee/texture/*.rx2), data/big/db.big + shaders_final.big (native banks)",
+          "status": "retail-direct",
+          "used_by": "the Free Play / pro skaters: tools/deck_viewer/marquee_skater.hpp builds each one (parts, textures, native banks, his own S3SKTR09 board) at run time into the cache private/cas/marquee/<recipe>.* (rebuilt when marquee.big changes); replaces private/npcs/pros_f, npcs/native-inputs and npcs/boards (tools/cas/convert_fingers.py, export_pro_materials.py, export_pro_boards.py) for the picker and gameplay; check: marquee_skater_tests (all 41 roster recipes)"
+        },
+        {
+          "path": "src/generated/character_native.glsl + private/character-native-programs.json (16 programs: the 12 Edit Skater ones + defaulthair, defaulthair_ropa, defaultcharacter_ropa, defaultcharacter_light for the pros)",
+          "status": "manual",
+          "producer": "tools/generate_character_shader.py <shader-math bundle> private/character-native-inputs.json src/generated/character_native.glsl <scratch>/private/x.s3matx --extra-programs cac_alpha,cac_cloth,cac_cloth_ropa,cac_face,cac_hair,cac_hair_ropa,cacstamp_cloth,cacstamp_cloth_ropa,cacstamp_shift,cacstamp_skin,character_skin,defaultcharacter,defaulthair,defaulthair_ropa,defaultcharacter_ropa,defaultcharacter_light --programs-meta <scratch>/private/character-native-programs.json (research/FREEPLAY_CHARACTERS.md)"
+        },
+        {
           "path": "src/generated/{character,world,shadow}_native.glsl",
           "status": "manual",
           "producer": "tools/generate_*_shader.py"

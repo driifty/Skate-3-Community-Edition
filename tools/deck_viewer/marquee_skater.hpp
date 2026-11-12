@@ -74,6 +74,9 @@ inline assets::SkaterModel marquee_board_model(std::span<const assets::CasPartGe
                 root = std::array<float, 3>{b[12], b[13], b[14]};
             }
     if (!root) throw std::runtime_error("marquee board: no skateboard_root bone");
+    for (const auto& g : parts) // the root's frame first: a body the board has no bone for falls back to it below
+        if (g.model.skin) for (std::size_t j = 0; j < g.model.skin->joint_names.size(); ++j)
+            if (lower(g.model.skin->joint_names[j]) == "skateboard_root") { auto b = invert(g.model.skin->inverse_bind[j]); for (unsigned a = 0; a < 3; ++a) b[12 + a] -= (*root)[a]; rig.bind[6] = b; }
     auto& skin = out.skin.emplace();
     for (const auto* n : kMarqueeBoardBones) { skin.joint_names.emplace_back(n); skin.joint_parents.push_back(-1); }
     for (const auto& g : parts) {
@@ -118,8 +121,10 @@ inline assets::SkaterModel marquee_board_model(std::span<const assets::CasPartGe
         }
         for (const auto i : g.model.indices) out.indices.push_back(i + base);
     }
-    for (std::size_t k = 0; k < have.size(); ++k)
-        if (!have[k]) throw std::runtime_error(std::string("marquee board: no ") + kMarqueeBoardBones[k] + " bone");
+    // A one-piece board (the Deerman's: only Skateboard_Root) has no truck / wheel bones: those bodies take the root frame (no
+    // vertex is on them, so nothing is drawn with it).
+    for (std::size_t k = 0; k + 1 < have.size(); ++k)
+        if (!have[k]) rig.bind[k] = rig.bind[6];
     return out;
 }
 
@@ -176,7 +181,7 @@ inline MarqueeSkater build_marquee_skater(const assets::BigArchive& marquee, std
         if (!m.lod0_arena) continue;
         const std::string folder = "data/content/marquee/model/" + std::string(recipe) + "/" + m.slot + "/";
         assets::CasPartGeometry g;
-        try { g = assets::read_cas_part_geometry(read(marquee_id_path(folder, m.lod0_arena)), m.slot); }
+        try { g = assets::read_cas_part_geometry(read(marquee_id_path(folder, m.lod0_arena)), m.slot, false); }
         catch (const std::exception& e) { out.notes.push_back(m.slot + ": " + e.what()); continue; }
         g.morphs.clear();
         const assets::CasDbMaterial* material = nullptr;
@@ -233,7 +238,7 @@ std::optional<std::filesystem::path> marquee_skater_cached(const std::string& re
     const auto model = dir / (recipe + ".s3skater");
     const auto base = (dir / recipe).string();
     std::ostringstream key;
-    key << "marquee_skater 2\n" << std::filesystem::absolute(marquee_big, ec).string() << '\n' << std::filesystem::file_size(marquee_big, ec) << '\n'
+    key << "marquee_skater 3\n" << std::filesystem::absolute(marquee_big, ec).string() << '\n' << std::filesystem::file_size(marquee_big, ec) << '\n'
         << std::filesystem::last_write_time(marquee_big, ec).time_since_epoch().count() << '\n' << (board_settings ? "board\n" : "no board\n");
     {
         std::ifstream in(base + ".key", std::ios::binary);

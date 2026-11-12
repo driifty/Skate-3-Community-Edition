@@ -72,7 +72,9 @@ struct CasPartGeometry {
     std::vector<CasMorphTarget> morphs;
     std::string shader_variant;                     // the RX2's "character.<variant>" (VLT material_character key)
 };
-CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::string_view slot);
+// hair_uv2: a Hair part must carry TEXCOORD_1 (the CAS hair's secondary UVs, glb_to_skater); a marquee character's "Hair" slot may
+// be anything (the Deerman's head has none: it gets zero secondary UVs like every other slot without the stream).
+CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::string_view slot, bool hair_uv2 = true);
 
 // The record's morph values (Record::morphs by cac_morph_params name, fat / thin from Body Shape) and the weight a target gets
 // (retail_character.morph_weight; HOST: TU3's own CASMorph blend is not traced).
