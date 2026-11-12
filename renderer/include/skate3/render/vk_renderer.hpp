@@ -214,8 +214,14 @@ struct FrameParams {
     // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
     std::span<const LineVertex> debug_tested, debug_on_top;
     BloomParams bloom;
-    // Used while park_items.skatepark is set, bloom runs (enabled or native_output) and map_view is lit; otherwise the fast uber.
+    // Used while park_items.skatepark (or ice_postfx) is set, bloom runs (enabled or native_output) and map_view is lit; otherwise
+    // the fast uber.
     ParkPostFxParams park_postfx;
+    // ==== replay-camera-menu ==== the ICE editor's post-effect set: PostFX 0x827F4D28 picks 4414 (0x113E) while
+    // ICELITEManager::IsEditorOn (the Replay Editor) and clears 0x10; 827F50B0 runs the same passes as park set 286 (bloom 4, visualfx
+    // 0x100, effect 8, full uber 2; bits 0x20 / 0x1000 have no branch there). The park post effects run with park_postfx's constants
+    // (the host overrides the colour matrix rows from the take). Green Screen: (set & ~0x17) | 2 = no bloom (bloom.enabled false).
+    bool ice_postfx = false;
     // SetParameters_MotionBlur 0x827F3418's previous camera (research/park_editor/remaining.md 6.2.5, R): GetMatrixPrevious 827E1E30
     // returns the interpolated CameraFrame's mMatrixPrevious, i.e. the camera one camera-sim tick earlier at this frame's
     // interpolation phase (DoSimRestore 827A0080 lerps mMatrix and mMatrixPrevious with the same t, 828E1588), and the current matrix
@@ -233,6 +239,11 @@ struct FrameParams {
     // 0xFFFFFFFF), drawn at the end of the scene pass, with depth state 0x83067B48 (z test LESSEQUAL = reverse-Z GREATER_OR_EQUAL,
     // z write), the FE alpha blend 0x83068094 and no culling (simpledraw's 830782DC). Needs upload_ui_textures.
     std::span<const RibbonVertex> park_gizmo;
+    // ==== replay-camera-menu ==== CLIP-space triangles (x, y in -1..1; drawn with an identity matrix) blended over the scene at the
+    // end of the scene pass, after the park gizmo: the Replay Editor's tint quad (RenderMan 0x827FF7D0 -> 0x827FE770 draws it there,
+    // after 0x8277F838 and before RenderTarget::End and the post effects: Draw_QuadList full screen, blend 0x83068094 = SRC_ALPHA /
+    // ONE_MINUS_SRC_ALPHA, no depth test and no depth write (so the post passes keep the scene depth). The white texture 0xFFFFFFFF.
+    std::span<const RibbonVertex> scene_overlay;
     // ==== skater photo ==== (research/CAS_SKATER_PHOTO.md) world-space triangles with UI textures drawn FIRST in the scene pass
     // (before the map and the characters) with the park gizmo's pipeline: the photo's background behind the skater.
     // Needs upload_ui_textures.

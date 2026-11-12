@@ -590,6 +590,8 @@ struct VulkanRenderer::Impl {
     std::array<Buffer, frames_in_flight> ribbon_vertices{};
     VkPipeline gizmo_pipeline = VK_NULL_HANDLE;             // the skate.Park axis gizmo pass (ribbon layout / shaders)
     std::array<Buffer, frames_in_flight> gizmo_vertices{};
+    VkPipeline overlay_pipeline = VK_NULL_HANDLE;           // ==== replay-camera-menu ==== FrameParams::scene_overlay
+    std::array<Buffer, frames_in_flight> overlay_vertices{};
     std::array<Buffer, frames_in_flight> backdrop_vertices{}; // ==== skater photo ==== FrameParams::backdrop
     // TU3's spline_defaultVS (RibbonBatch::spline_block, ribbon_spline.vert): set 2 = the frame's SplineBlock storage buffer;
     // the same [program - 1][foreground] pipelines as above as triangle strips, and the strip version of the stencil-128 mark.
@@ -2240,7 +2242,7 @@ struct VulkanRenderer::Impl {
     // target: Begin / f_source_texture / End all +0xEC) and ApplyUber 827F2DC8 (offscreen, DOF, stencil -> the frame). Elsewhere
     // (set 21) the fast uber of record_bloom runs.
     bool park_post_on(const FrameParams& p) const {
-        return p.park_items.skatepark && p.park_postfx.loaded && park_post_pipeline && park_post_mapped && park_post_images[0] &&
+        return (p.park_items.skatepark || p.ice_postfx) && p.park_postfx.loaded && park_post_pipeline && park_post_mapped && park_post_images[0] &&
                (p.bloom.enabled || p.bloom.native_output) && p.map_view == MapView::lit;
     }
     void create_park_postfx() {
@@ -2753,7 +2755,7 @@ struct VulkanRenderer::Impl {
 
 
     void destroy_ui() {
-        for (VkPipeline* p : {&ribbon_blend, &ribbon_add, &gizmo_pipeline, &ribbon_mark_pipeline, &ribbon_spline_pipelines[0][0],
+        for (VkPipeline* p : {&ribbon_blend, &ribbon_add, &gizmo_pipeline, &overlay_pipeline, &ribbon_mark_pipeline, &ribbon_spline_pipelines[0][0],
                               &ribbon_spline_pipelines[0][1], &ribbon_spline_pipelines[1][0], &ribbon_spline_pipelines[1][1]}) {
             if (*p) vkDestroyPipeline(device, *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -3972,6 +3974,11 @@ struct VulkanRenderer::Impl {
         // rasterizer state 830782DC (cullmode 4, cull/techs.json + the factory 82CF5A10: RECOVERED).
         gizmo_pipeline = make_pipeline(ribbon_vert_spv, ribbon_frag_spv, ribbon_binding, ribbon_attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
                                        true, false, ribbon_layout, true, true, VK_CULL_MODE_NONE);
+        // ==== replay-camera-menu ==== FrameParams::scene_overlay (the Replay Editor tint quad 0x827FE770): the gizmo's blend, no depth
+        // test (ALWAYS) and no depth write.
+        overlay_pipeline = make_pipeline(ribbon_vert_spv, ribbon_frag_spv, ribbon_binding, ribbon_attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                         false, false, ribbon_layout, true, true, VK_CULL_MODE_NONE, false, VK_NULL_HANDLE, false, false,
+                                         VK_COMPARE_OP_ALWAYS);
         // skate.Park location ribbons: the `spline` effect's techniques, pass 0 only (0x827AFBE8: SetTechnique then SetPass(0); RECOVERED,
         // research/park_editor/remaining.md 6.3). Rasterizers 830782DC / 830782E8: no culling. Depth-stencil 8307DDE4 / 8307DDF0
         // (LESSEQUAL -> reverse-Z GREATER_OR_EQUAL, no write; 8307DDF0's NOTEQUAL 0x80 is the push constant mask) and 8307DDB8 (ALWAYS,
@@ -4927,6 +4934,26 @@ struct VulkanRenderer::Impl {
             vkCmdPushConstants(cb, ribbon_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof gp, &gp);
             vkCmdDraw(cb, static_cast<std::uint32_t>(p.park_gizmo.size()), 1, 0, 0);
         }
+        if (!p.scene_overlay.empty() && overlay_pipeline && ui_set) { // ==== replay-camera-menu ==== the tint quad 0x827FE770
+            Buffer& ob = overlay_vertices[frame];
+            const VkDeviceSize need = p.scene_overlay.size_bytes();
+            if (ob.size < need) {
+                destroy(ob);
+                ob = make_buffer(std::max<VkDeviceSize>(need, 4 * 1024), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            }
+            void* mapped = nullptr;
+            check(vkMapMemory(device, ob.memory, 0, need, 0, &mapped), "vkMapMemory(overlay)");
+            std::memcpy(mapped, p.scene_overlay.data(), static_cast<std::size_t>(need));
+            vkUnmapMemory(device, ob.memory);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_pipeline);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ribbon_layout, 0, 1, &ui_set, 0, nullptr);
+            vkCmdBindVertexBuffers(cb, 0, 1, &ob.buffer, &zero);
+            struct { float view_projection[16]; std::uint32_t sampler_id, pad[3]; } op{};
+            for (int i = 0; i < 4; ++i) op.view_projection[i * 5] = 1.f; // identity: the vertices are clip-space
+            vkCmdPushConstants(cb, ribbon_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof op, &op);
+            vkCmdDraw(cb, static_cast<std::uint32_t>(p.scene_overlay.size()), 1, 0, 0);
+        }
         checkpoint(15);
         if (!p.park_labels.empty() && label_pipeline && ui_set &&
             p.park_labels.front().texture < ui_textures.size() - 1) {
@@ -5375,6 +5402,7 @@ struct VulkanRenderer::Impl {
                 destroy(ui_vertices[i]);
                 destroy(ribbon_vertices[i]);
                 destroy(gizmo_vertices[i]);
+                destroy(overlay_vertices[i]); // ==== replay-camera-menu ====
                 destroy(backdrop_vertices[i]); // ==== skater photo ====
                 destroy(spline_blocks[i]);
                 destroy(label_vertices[i]);

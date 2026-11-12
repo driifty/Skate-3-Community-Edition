@@ -43,6 +43,10 @@ enum UnlockCategory : std::uint32_t {
     unlock_skatepark_set, unlock_entitlements, unlock_worlds, unlock_challenges, unlock_movie, unlock_dlc_product, unlock_category_count
 };
 const char* unlock_category_name(std::uint32_t category);
+// ==== replay-camera-menu ==== whether a DLC pack's data/unlocks/*.unlock grants {category, name} (LoadUnlocksFromFiles
+// 0x82505220), without opening the Create-A-Skater sources. E.g. sub_82518AD0(.., "CCF0007") = the Skate.Create product
+// (unlock_dlc_product, "creator0_product00000000.unlock": DLC_PRODUCT,CCF0007).
+bool dlc_unlock_granted(std::span<const std::filesystem::path> dlc_bigs, std::uint32_t category, std::string_view name);
 
 struct CasSources {
     // [0] the base createacharacter.big, then one per DLC .big (path order). A path is looked up in that order: the DLC packs

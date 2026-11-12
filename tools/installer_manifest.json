@@ -199,6 +199,11 @@
           "used_by": "the Create-A-Skater part thumbnails (viewer/examples/pause_menu_host.hpp cas_image_bytes; replaces private/menu/cas/thumbs from tools/cas/cas_export.py)"
         },
         {
+          "path": "the Skate.Create pack creator_00000000.big: data/unlocks/creator0_product00000000.unlock (DLC_PRODUCT,CCF0007) and data/fe/source/screens/replay2/replay_editor3.* / replay_help2.*",
+          "status": "retail-direct",
+          "used_by": "the Replay Editor's Skate.Create variant (TU3 screens 71 / 74): assets::dlc_unlock_granted, the DLC fallback of PauseMenuHost's movie loader, assets/src/replay_editor.cpp (research/REPLAY_EDITOR_SKATE_CREATE.md)"
+        },
+        {
           "path": "work/retail-ui/*",
           "status": "scripted",
           "producer": "tools/prepare_pause_menu.py",

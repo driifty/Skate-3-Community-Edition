@@ -498,6 +498,19 @@ public:
         const auto eye=replay_screen_->resolve_collision(pose,av);
         const auto c=replay_camera(pose,eye,take,replay_screen_->shake_takes);
         viewer.set_gameplay_camera(c);
+        { // ==== replay-camera-menu ==== the editor's look: the ICELITE user channels' UpdateFrameEnd at the playhead (a value counts only
+          // while its interval's *_OVERRIDE is on: 0x82686DF0 / 0x82687FD8 / 0x826888B8 / 0x82688E78) and the Replay Mode flags
+            DebugViewer::ReplayLook look;
+            const double p=take.param;
+            const auto on=[&](const auto& ch){return ch.intervals[static_cast<std::size_t>(ch.at(p))].selectors.on!=0;};
+            if(on(take.brightness)){const auto k=take.brightness.value(p);look.brightness_near=k.near_value;look.brightness_far=k.far_value;}
+            if(on(take.contrast)){const auto k=take.contrast.value(p);look.contrast_near=k.near_value;look.contrast_far=k.far_value;}
+            if(on(take.saturation))look.saturate=take.saturation.value(p).near_value;
+            if(on(take.tint)){const auto k=take.tint.value(p);look.tint=std::array<float,4>{k.near_x,k.near_y,k.far_y,k.far_x};} // 65 66 69 68
+            const auto& mode=replay_screen_->replay_mode_flags();
+            look.green_screen=mode[0];look.player_visible=mode[1]; // [2] skaters visible: the port replays no other skater (MISSING)
+            viewer.set_replay_look(look);
+        }
         ++replay_frames_;
         if(replay_trace_&&replay_frames_==1)std::cout<<"REPLAY_RECORDING "<<replay_rec_.size()<<" frames, "<<replay_rec_.seconds()<<" s, in time order "<<(replay_rec_.ordered()?"yes":"NO")<<'\n';
         if(replay_trace_){
@@ -860,6 +873,21 @@ private:
         }
         std::unordered_map<std::string,std::shared_ptr<assets::AptMovieContext>> movie_cache;
         std::function<std::shared_ptr<assets::AptMovieContext>(const std::string&)> load_movie;
+        // ==== replay-camera-menu ==== a movie the base front end does not have is read straight from the installed DLC packs'
+        // .big files at run time (TU3 mounts each pack under dlcbig:, Sk8::DLC::Manager::EnumerateContent 0x825810B0): e.g. the
+        // Skate.Create pack's data/fe/source/screens/replay2/replay_editor3 / replay_help2 (screens 71 / 74). Nothing is copied.
+        std::vector<std::shared_ptr<const assets::BigArchive>> dlc_fe_packs;
+        bool dlc_fe_opened=false;
+        const auto dlc_fe_file=[&](const std::string& entry)->std::optional<std::pair<std::vector<std::uint8_t>,std::string>>{
+            if(!dlc_fe_opened){
+                dlc_fe_opened=true;
+                for(const auto& big:assets::find_dlc_bigs())try{dlc_fe_packs.push_back(std::make_shared<const assets::BigArchive>(big));}
+                    catch(const std::exception& e){std::cerr<<"DLC pack "<<big.string()<<" unavailable for the front end: "<<e.what()<<'\n';}
+            }
+            for(const auto& pack:dlc_fe_packs)if(const auto* e=pack->find(entry))try{return std::pair{pack->read(*e),pack->path().string()+":"+entry};}
+                catch(const std::exception& ex){std::cerr<<"DLC FE file "<<entry<<" unreadable: "<<ex.what()<<'\n';}
+            return std::nullopt;
+        };
         load_movie=[&](const std::string& key)->std::shared_ptr<assets::AptMovieContext>{
             const auto normalized=std::filesystem::path(key).generic_string();
             if(const auto it=movie_cache.find(normalized);it!=movie_cache.end()) return it->second;
@@ -867,20 +895,33 @@ private:
             auto const_path=apt_path; const_path.replace_extension(".const");
             auto geo_path=apt_path; geo_path.replace_extension(".geo");
             auto rx2_path=apt_path; rx2_path.replace_extension(".rx2");
-            if(!std::filesystem::exists(apt_path)||!std::filesystem::exists(const_path)) return {};
+            std::optional<std::vector<std::uint8_t>> dlc_geo,dlc_rx2;std::string dlc_source;
+            std::shared_ptr<assets::AptAsset> asset;
+            if(std::filesystem::exists(apt_path)&&std::filesystem::exists(const_path))
+                asset=std::make_shared<assets::AptAsset>(assets::parse_apt(read(apt_path),read(const_path),apt_path.string()));
+            else if(const auto apt=dlc_fe_file("data/fe/"+normalized+".apt")){
+                const auto constants=dlc_fe_file("data/fe/"+normalized+".const");
+                if(!constants)return {};
+                asset=std::make_shared<assets::AptAsset>(assets::parse_apt(apt->first,constants->first,apt->second));
+                if(auto g=dlc_fe_file("data/fe/"+normalized+".geo"))dlc_geo=std::move(g->first);
+                if(auto t=dlc_fe_file("data/fe/"+normalized+".rx2")){dlc_rx2=std::move(t->first);dlc_source=t->second;}
+                std::cout<<"FE movie "<<normalized<<" from DLC "<<apt->second<<'\n';
+            }else return {};
             auto context=std::make_shared<assets::AptMovieContext>();
-            context->asset=std::make_shared<assets::AptAsset>(assets::parse_apt(read(apt_path),read(const_path),apt_path.string()));
-            if(std::filesystem::exists(geo_path)) context->geometry=std::make_shared<assets::AptGeometry>(assets::parse_apt_geo(read(geo_path)));
+            context->asset=std::move(asset);
+            if(dlc_geo) context->geometry=std::make_shared<assets::AptGeometry>(assets::parse_apt_geo(*dlc_geo));
+            else if(std::filesystem::exists(geo_path)) context->geometry=std::make_shared<assets::AptGeometry>(assets::parse_apt_geo(read(geo_path)));
             else context->geometry=std::make_shared<assets::AptGeometry>();
             context->fonts=pause_fonts;
             context->fallback_font="Futura Std Medium";
             context->localization_owner=pause_localization;
             context->localization=pause_localization.get();
             movie_cache.emplace(normalized,context);
-            if(std::filesystem::exists(rx2_path)) {
-                const auto rx2_bytes=read(rx2_path);
-                const auto rx2=assets::parse_rx2(rx2_bytes,rx2_path.string());
-                auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,rx2_path.string());
+            if(dlc_rx2||std::filesystem::exists(rx2_path)) {
+                const auto rx2_bytes=dlc_rx2?std::move(*dlc_rx2):read(rx2_path);
+                const auto rx2_name=dlc_rx2?dlc_source:rx2_path.string();
+                const auto rx2=assets::parse_rx2(rx2_bytes,rx2_name);
+                auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,rx2_name);
                 const auto slot_base=static_cast<std::uint32_t>(pause_textures.size());
                 pause_textures.insert(pause_textures.end(),std::make_move_iterator(decoded.begin()),std::make_move_iterator(decoded.end()));
                 for(std::size_t i=0;i<rx2.textures.size()&&i<decoded.size();++i) {
@@ -1001,13 +1042,21 @@ private:
         // ==== pause submenus ==== each remaining offline crossbar row and the FE screen template it pushes (the registry in
         // the TU3 image: Options = options/options.swf, TrickTutorial = tricks/trickguide.swf, MusicPlayer =
         // musicplayer/musicplayertest.swf, Extras = main/extras.swf, OfflineProfile = profile/offline_skateProfile.swf,
-        // TeamManagement = TeamSkater_Selection/team_management.swf, Replay2 = replay2/replay_editor2.swf (Replay3's movie is
-        // not in this game data), ParkSetup = skatepark/parksetup.swf).
+        // TeamManagement = TeamSkater_Selection/team_management.swf, Replay2 = replay2/replay_editor2.swf, Replay3 =
+        // replay2/replay_editor3.swf, ParkSetup = skatepark/parksetup.swf).
+        // ==== replay-camera-menu ==== FE state 12 OnEnter 0x826102A8 loads screen 71 (replay_editor3, the Skate.Create pack's
+        // movie) when sub_82518AD0(.., "CCF0007") holds, else 72 (replay_editor2); the help 0x82616AD0 74 / 73 the same way.
+        // CCF0007 is the pack's DLC_PRODUCT unlock (data/unlocks/creator0_product00000000.unlock); retail TU3 with the pack shows
+        // the "Camera" panel the playtest of 654014 lacked.
+        const bool skate_create=[&]{try{return assets::dlc_unlock_granted(assets::find_dlc_bigs(),assets::unlock_dlc_product,"CCF0007");}
+                                   catch(const std::exception&){return false;}}();
+        const char* replay_movie=skate_create?"source/screens/replay2/replay_editor3":"source/screens/replay2/replay_editor2";
+        std::cout<<"REPLAY_EDITOR "<<(skate_create?"Skate.Create (CCF0007) granted: replay_editor3 + replay_help2":"stock: replay_editor2 + replay_help")<<'\n';
         for(const auto& [row,movie]:std::initializer_list<std::pair<const char*,const char*>>{
                 {"GameSettings","source/screens/options/options"},{"TrickGuide","source/screens/tricks/trickguide"},
                 {"MusicPlayer","source/screens/musicplayer/musicplayertest"},{"Extras","source/screens/main/extras"},
                 {"SkateProfileOffline","source/screens/profile/offline_skateProfile"},{"MyCareerTeam","source/screens/TeamSkater_Selection/team_management"},
-                {"ReplayEditor","source/screens/replay2/replay_editor2"},{"EnterSkatePark","source/screens/skatepark/parksetup"}}){
+                {"ReplayEditor",replay_movie},{"EnterSkatePark","source/screens/skatepark/parksetup"}}){
             const auto context=load_movie(movie);
             if(!context){std::cerr<<"Missing FE movie "<<movie<<" ("<<row<<")\n";continue;}
             try{
@@ -1019,7 +1068,7 @@ private:
                 else if(name=="SkateProfileOffline")screen=std::make_unique<assets::ProfileScreen>(context);
                 else if(name=="Extras"){auto extras=std::make_unique<assets::ExtrasScreen>(context);extras_=extras.get();screen=std::move(extras);}
                 else if(name=="MyCareerTeam"){auto team=std::make_unique<assets::TeamManagementScreen>(context);team_=team.get();screen=std::move(team);}
-                else if(name=="ReplayEditor"){auto replay=std::make_unique<assets::ReplayEditorScreen>(context,replay_model_);replay_screen_=replay.get();screen=std::move(replay);}
+                else if(name=="ReplayEditor"){auto replay=std::make_unique<assets::ReplayEditorScreen>(context,replay_model_,skate_create);replay_screen_=replay.get();screen=std::move(replay);}
                 else screen=std::make_unique<assets::RetailScreen>(context,row,std::vector<std::string>{});
                 configure_screen(*screen);
                 submenus_.push_back(std::move(screen));
@@ -1027,7 +1076,7 @@ private:
         }
         if(replay_screen_){ // ==== replay editor ==== FE state 13 help, popups, marker glyphs, shake takes, the recording
             replay_screen_->marker_textures=replay_screen_->textures;
-            if(const auto help=load_movie("source/screens/replay2/replay_help"))try{
+            if(const auto help=load_movie(replay_screen_->skate_create?"source/screens/replay2/replay_help2":"source/screens/replay2/replay_help"))try{
                 replay_help_=std::make_unique<assets::ReplayHelpScreen>(help);configure_screen(*replay_help_);
                 replay_help_->help_mode=[this]{return replay_screen_->help_mode_value();};replay_screen_->help_screen=replay_help_.get();
             }catch(const std::exception& e){std::cerr<<"FE screen ReplayHelp unavailable: "<<e.what()<<'\n';}
