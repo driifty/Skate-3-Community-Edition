@@ -203,6 +203,28 @@ watch=cam_pz f32 gm +4 * +8 * +A4 * +110 * +0 * +48
 Comparison planned: the camera's yaw / pitch at the wobble frequency divided by the deck's yaw at that frequency (robust to
 different rides); port at 40 m/s, 0.30 trucks, no speed shake: camera yaw 1.17 / deck yaw 2.9 deg p-p = 0.40.
 
+**First TU3 camera recording** (`tu3-20261112-094126`, user ride 2026-11-12, Easy, 0.30 trucks; installed ini lines above;
+scripts `research/private/speed-wobble/cam_buzz.py`, `cam_fast.py`): the fast ground stretches are 1581..1773 (23..27 m/s)
+and 1853..1969 (22..24 m/s), with landings and steering in them; the board barely wobbles there (TU3's start speed ~25.9 m/s;
+deck roll ~0.001 deg on the calm part). Calm part 1620..1686 (26.3 -> 25.0 m/s, no input, deck yaw steady at ~20 deg):
+- TU3's camera **sways hard with the board steady**: yaw 10 -> 31 -> 10 -> 18 deg within ~1.3 s, roll +-1.5 deg: the speed
+  shake (amplitude 6 from 26 m/s), as the code says (R, measured).
+- Fast band (9-tick high-pass) and tick-to-tick, same speed (port: boost run, 0.30 trucks, same road):
+
+  | | yaw fast rms | yaw step-change rms | pitch fast rms | roll |
+  |---|---|---|---|---|
+  | TU3 25-26 m/s (1620..1686) | 0.58 deg | 0.26 deg | 0.28 deg | +-1.5 deg |
+  | TU3 22-23 m/s (1900..1968) | 0.36 | 0.26 | 0.28 | +-1.5 |
+  | port 25-26 m/s | 0.11 | 0.04 | 0.09 | 0 |
+  | port 39-40 m/s (wobble on) | 0.17 (0.14 without shake) | 0.05 | 0.10 | 0 |
+
+- **Port difference found (R):** the port draws its camera from the orientation trackers (`CameraRig::update` sets
+  `view_.yaw / pitch / roll` from `orientation`), not from `frame.basis`, where finish_frame applied the shake rotation; TU3
+  draws CameraMan+16, the shaken frame (82DFFEB0..FEBC). So the port's view has the shake only through the translation (Rig+320
+  -> the positioner moves -> the trackers re-aim) and no roll at all. Not yet changed: it would make the port's camera rougher
+  (towards TU3), and the user's complaint is the opposite, so the high-speed TU3 ride comes first.
+- Not covered yet: TU3 at 35-45 m/s, where the port's camera follows the board's ~4 Hz wobble (the "buzz" the user means).
+
 No difference between the port and TU3's code was found in either path. Retail evidence for the camera is thin: the TU3
 traces have no camera fields, the DRK clips are Replay Editor footage, and `M:\videos\Videos\2026-10-29 18-04-46.mp4`
 (retail cannonball speed glitch, live camera) has only ~1.5 s rides after each landing at unknown speed; there the camera
