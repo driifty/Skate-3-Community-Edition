@@ -14,6 +14,7 @@
 // PROVISIONAL: modulate colours white (no recipe colour record recovered; tools/cas/export_pro_materials.py did the same); no CAS
 // morphs (a marquee part's morph targets are not applied; TU3's CASMorph runs on Create-A-Skater records).
 #include "skate3/assets/big_archive.hpp"
+#include "skate3/assets/ropa.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/skater_model.hpp"
@@ -173,6 +174,7 @@ inline MarqueeSkater build_marquee_skater(const assets::BigArchive& marquee, std
     const auto db = assets::parse_cas_db(std::string_view(reinterpret_cast<const char*>(xml.data()), xml.size()));
     MarqueeSkater out;
     std::vector<assets::CasPartGeometry> parts;
+    std::vector<std::uint8_t> ropa; // ==== cloth / hair ==== per part: its material is a *_ropa effect (TU3 InitCloth)
     std::vector<std::pair<std::string, assets::SkateTexture>> albedo;
     std::vector<std::string> masked; // Retail_<slot> whose material binds an alpha map: MASK at 0.5 (as CasLiveSkater)
     auto order = db.model_order;     // slot-name order, as Edit Skater composes (the joint table follows it)
@@ -213,12 +215,15 @@ inline MarqueeSkater build_marquee_skater(const assets::BigArchive& marquee, std
             }
         } else out.notes.push_back(m.slot + ": no material variant");
         if (marquee_board_slot(m.slot)) out.board.push_back(std::move(g));
-        else parts.push_back(std::move(g));
+        else {
+            parts.push_back(std::move(g));
+            ropa.push_back(material && material->shader.size() > 5 && material->shader.ends_with("_ropa"));
+        }
     }
     if (parts.empty()) throw std::runtime_error("marquee recipe " + std::string(recipe) + ": no part model could be read");
     std::vector<const assets::CasPartGeometry*> raw;
     for (const auto& p : parts) raw.push_back(&p);
-    out.model = assets::compose_cas_skater(raw, assets::CasMorphValues{});
+    out.model = assets::compose_cas_skater(raw, assets::CasMorphValues{}, {}, ropa);
     out.parts = parts.size();
     for (auto& mat : out.model.materials)
         if (std::find(masked.begin(), masked.end(), mat.name) != masked.end()) { mat.alpha_mode = 1; mat.alpha_cutoff = .5f; }
@@ -246,7 +251,7 @@ std::optional<std::filesystem::path> marquee_skater_cached(const std::string& re
         std::stringstream had;
         had << in.rdbuf();
         if (in && had.str() == key.str() && skate3::io::exists(model, ec) && skate3::io::exists(base + ".native.s3matx", ec) &&
-            skate3::io::exists(base + ".materials.s3matx", ec))
+            skate3::io::exists(base + ".materials.s3matx", ec) && assets::ropa::cloth_sidecar_current(model)) // ==== cloth / hair ====
             return model;
     }
     try {
@@ -257,6 +262,7 @@ std::optional<std::filesystem::path> marquee_skater_cached(const std::string& re
         const auto built = build_marquee_skater(big, recipe, *context);
         skate3::io::create_directories(dir, ec);
         assets::save_skater_model(built.model, model);
+        assets::ropa::save_cloth_sidecar(built.model, model); // ==== cloth / hair ==== its ROPA parts (ropa.hpp)
         assets::save_material_maps(built.maps, base + ".native.s3matx");
         assets::save_material_maps({}, base + ".materials.s3matx");
         skate3::io::remove(base + ".board.s3skater", ec);
