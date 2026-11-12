@@ -1,6 +1,8 @@
-EDIT SKATER PHOTO OFF SCREEN (2026-11-11, Claude side session, branch `cas-photo-offscreen` off main d2b340c, worktree
-`..\skate3-cas-photo-offscreen`, build `.TESTING BUILDS\builds\cas-photo-offscreen`, launcher `.TESTING BUILDS\cas-photo-offscreen.bat`;
-playtest 654014 bug: "when Edit Skater finishes, the game briefly flashes the skater photo on screen. Retail never shows it"). NOT merged.
+EDIT SKATER PHOTO OFF SCREEN (2026-11-11 / 12, Claude side session, branch `cas-photo-offscreen`; playtest 654014 bug: "when Edit
+Skater finishes, the game briefly flashes the skater photo on screen. Retail never shows it"). MERGED into main as b9ed530
+(user 2026-11-12: "merge and clean up your branch and folder"; rebased onto 69a775b first as d2250e2 + 83d2875), NOT pushed. Branch,
+worktree `..\skate3-cas-photo-offscreen`, test build `.TESTING BUILDS\builds\cas-photo-offscreen`, launcher
+`.TESTING BUILDS\cas-photo-offscreen.bat` and the scratch run folder `..\skate3-cas-offscreen-run` removed.
 - Cause: the port drew TU3's Edit Skaters card photo as frames of the window: after Finish, 3 pose-hold frames with the photo camera /
   pose, the photo frame itself (grey clear colour + teal background + skater), and 1 more frame with the photo camera were presented
   (research/CAS_SKATER_PHOTO.md 4 "When" was HOST). TU3 renders into RenderMan +664 and reads that texture back (827E2738
@@ -25,8 +27,13 @@ playtest 654014 bug: "when Edit Skater finishes, the game briefly flashes the sk
   (VK_LAYER_KHRONOS_validation): validation_messages 0 in all 6 scenes, photo and photo frame byte-identical to the run above.
 - Not tried by hand: a visible window (the user's playtest is where the flash showed; the hidden run's presented-frame dump is the
   evidence). A non-16:9 window still stretches TU3's 1280 x 720 frame (unchanged, logged): the target keeps the internal image's size.
-- Scratch run folder `M:\Skate 3 Modding and saves\Native build\skate3-cas-offscreen-run` (junctions + copies): delete with the branch
-  (`cmd /c rmdir` the junctions first).
+- Rebase (onto 9c32e5a, then 69a775b): replay-camera-menu reuses the viewer's `photo_params` as the Replay Editor's per-frame look (presented), so
+  only a frame with a PhotoFrame set goes off screen (`photo_frame && photo_params`); draw_offscreen also clears ice_postfx /
+  scene_overlay; the present dump creates its folder through skate3::io (long_paths_runtime_opens, 83d2875).
+  On 9c32e5a: the hidden Finish run again (5 frames held, photo off screen, slot 1 saved, byte-identical to 654014's, and shown;
+  no presented frame near the photo frame; validation 0) and a hidden Replay Editor run (`--menu-input 300:replay`, --validation):
+  every frame presented, 0 held, validation 0. On 69a775b: Release build clean, ctest 175 / 175 (-j 1); the merge b9ed530 adds
+  only main's d967918 docs to that tree.
 
 PARK SETUP PICTURES (2026-11-11, Claude side session, branch `park-setup-pictures` off main d2b340c, worktree
 `..\skate3-park-setup-pictures`, build `.TESTING BUILDS\builds\park-setup-pictures`, launcher `.TESTING BUILDS\park-setup-pictures.bat`;
