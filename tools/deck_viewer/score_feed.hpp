@@ -50,8 +50,9 @@ struct ScoreFrame {
 // semantics, INFERRED for Skate 3). Produced from the scoring module, never from controller input.
 struct MissionTelemetry {
     bool in_sequence = false, sequence_completed = false, wiping_out = false, went_off_board = false;
+    std::vector<std::string> tricks_begun;
     std::vector<std::string> tricks_completed; // scoring_trick collections of this tick's valid, non-tap ended tricks
-    bool off_board = false, on_ground = false, grinding = false, manualing = false, nose_manual = false;
+    bool off_board = false, on_ground = false, in_air = false, grinding = false, manualing = false, nose_manual = false;
     float manual_length = 0, manual_time = 0, grind_length = 0, current_spin_degrees = 0;
     std::optional<float> grind_finished_length;           // a grind ended this tick (PhysOut mFinishedGrindLength)
     bool air_finished = false;                             // air reward banked this tick (mAirFinished)
@@ -64,10 +65,10 @@ public:
     using Localize = std::function<std::string(std::string_view)>;
     // Loads tuning and tricks from db.big and the scorable table from the user's TU3 image. `names` supplies the
     // localized trick names (tricks.csv). Returns false (scoring off) when either source is missing.
-    bool load(const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, const TrickFeed* names) {
+    bool load(const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, const TrickFeed* names, std::span<const std::uint8_t> image = {}) {
         names_ = names;
         retail_ = std::make_unique<viewer::RetailScoring>();
-        viewer::load_retail_scoring(db_big, tu3_image, *retail_);
+        viewer::load_retail_scoring(db_big, tu3_image, *retail_, image);
         if (!retail_->ready()) { why_ = !retail_->catalog.loaded() ? "TU3 scorable table not found in " + tu3_image.string()
                                                                      : "scoring vault incomplete in " + db_big.string();
                                  module_.reset(); return false; }
@@ -86,6 +87,7 @@ public:
     }
     bool loaded() const { return module_ != nullptr; }
     const scoring::ScoreModule& module() const { return *module_; }
+    const scoring::ScorableCatalog& catalog() const { return retail_->catalog; }
     const std::string& last_log() const { return log_; }
     const std::string& current_identifier() const { return current_identifier_; }
     const MissionTelemetry& telemetry() const { return telemetry_; }
@@ -173,6 +175,7 @@ public:
         telemetry_.went_off_board = off_board && !was_off_board_; // WentOffBoard: on board / hippy jumping -> off board
         telemetry_.off_board = off_board;
         telemetry_.on_ground = s.collector == scoring::CollectorState::ground;
+        telemetry_.in_air = s.collector == scoring::CollectorState::air;
         telemetry_.grinding = s.grinding; telemetry_.manualing = s.manualing; telemetry_.nose_manual = s.nose_manual;
         telemetry_.manual_length = s.manual_length; telemetry_.manual_time = s.manual_time; telemetry_.grind_length = s.grind_length;
         telemetry_.current_spin_degrees = s.air_spin_degrees;
@@ -186,6 +189,7 @@ public:
             }
             if (e.type == scoring::EventType::metrics_finished && static_cast<scoring::MetricKind>(static_cast<int>(e.value)) == scoring::MetricKind::grind)
                 telemetry_.grind_finished_length = s.finished.grind_length;
+            if (e.type == scoring::EventType::trick_begun && !e.name.empty()) telemetry_.tricks_begun.push_back(e.name);
             if (e.type == scoring::EventType::trick_ended && !e.tap && !e.name.empty()) telemetry_.tricks_completed.push_back(e.name);
         }
         bool bailed = false;

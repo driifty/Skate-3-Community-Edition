@@ -4,7 +4,11 @@
 // gives it (research/PAUSE_SUBMENUS.md has the evidence: FE states, natives, return shapes).
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/trick_analyzer.hpp"
+#include "skate3/assets/stats_backend.hpp"
+#include "skate3/assets/profile_progression.hpp"
+#include "skate3/assets/native_challenge_status_save.hpp"
 #include <array>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -90,10 +94,14 @@ public:
     // Cheat code entry (option 0): the host feeds typed characters while entering() is true.
     bool entering() const { return entering_ && RetailScreen::is_open(); }
     bool code_empty() const { return code_.empty(); }
-    void type(char c);
+    void type(char c); // as typed: TU3 compares the code case-sensitively (StringCompare 0x82AE89B0), so the host passes Shift
     void erase();
     void submit();
-    std::string last_result; // the TU3 popup text of the last code (English), for the host to show
+    // The accepted text (KeyboardAcceptCallback 0x82655F98, at most 32 characters) goes to the host, which runs the compare and the
+    // effect handler (cheat_codes.hpp: they need the game mode, the profile and the world) and shows TU3's popup. Unset (screen-only
+    // use): the compare runs here with free skate assumed and the popup text goes to the header.
+    std::function<void(const std::string& code)> on_code;
+    std::string last_result; // the popup text id of the last code (cheats::Outcome::text when the host leaves on_code unset)
 protected:
     void on_open() override { entering_ = videos_ = false; code_.clear(); }
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
@@ -119,23 +127,22 @@ private:
 };
 
 // SinglePlayer > Profile: Career: profile/offline_skateProfile.swf (FE state 61): progression, stats, personal bests.
-// There is no career save in the port yet: counts and values read zero (the rows, titles and milestones are the game's).
+// Statistics and personal bests use the local profile backend.
 class ProfileScreen final : public RetailScreen {
 public:
-    explicit ProfileScreen(std::shared_ptr<const AptMovieContext>);
-    std::int64_t board_sales = 0;
+    ProfileScreen(std::shared_ptr<const AptMovieContext>, ProfileSave&, ProfileProgression);
+    std::function<StatsRows(bool)> statistics;
 protected:
-    void on_prepare() override { if (!loaded_) load(); }
+    void on_prepare() override;
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
-    void load();
-    bool loaded_ = false;
-    struct Row { std::string title, icon; int total = 0; std::array<bool, 3> icons{}; }; // icons: skater / park / challenge
-    std::vector<std::string> stats_, bests_;
-    Row career_, challenges_;
-    std::vector<Row> milestones_, groups_; // progression_summary_group leaves (private/menu/progression.txt)
+    ProfileSave& profile_;
+    ProfileProgression progression_;
+    std::optional<NativeChallengeStatusChunk> status_;
+    std::vector<const ProfileProgression::Row*> milestones_, groups_;
+    std::uint64_t board_sales_ = 0;
     int tab_ = 0;
 };
 
@@ -566,6 +573,7 @@ public:
     ObjectQuickMenuScreen(std::shared_ptr<const AptMovieContext>, ParkEditModel&);
     AptValue global(std::string_view) override; // _global.FEObjectQuickMenuScreenMode_* (table 0x8302C4B8, value = index)
     std::function<void()> closed;                // after PopState: the editor's SetMode(E+528)
+    int submenu() const { return sub_; }         // ==== career chain ==== Q+112 (ObjectDropper.IsInVisualCustomization)
 protected:
     void on_open() override;
     bool on_input(FeInput) override;

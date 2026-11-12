@@ -10,6 +10,7 @@ void EntryController::update(Point point){
     nearby_.clear();
     for(const auto& m:catalog_.missions){
         if(admission_&&!admission_(m.id))continue;
+        if(walk_in_&&!walk_in_(m.id))continue;
         // Only source-backed objective entries in this initial local test flow;
         // online/mode/teleport-only definitions require different admission.
         if(m.district!=district_||!m.start||(m.owned_objectives.empty()&&(m.family!="tutorial"||m.objectives.empty()))||m.signup_half_extent<=0)continue;

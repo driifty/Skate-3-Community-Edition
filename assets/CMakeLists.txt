@@ -9,9 +9,14 @@ add_library(skate3_assets STATIC
   src/challenge_map.cpp
   src/mission_entry.cpp
   src/loading_screen.cpp
+  src/stats_backend.cpp
+  src/bail_damage.cpp
+  src/profile_progression.cpp
+  src/retail_frontend_files.cpp
   src/trick_display.cpp
   src/hud_central.cpp
   src/end_challenge.cpp
+  src/reward_summary.cpp
   src/hud_timer.cpp
   src/welcome_setup.cpp
   src/freeskate_options.cpp
@@ -19,6 +24,7 @@ add_library(skate3_assets STATIC
   src/retail_screen.cpp
   src/pause_submenus.cpp
   src/trick_analyzer.cpp
+  src/cheat_codes.cpp
   src/replay_editor.cpp
   src/create_skater.cpp
   src/cas_attrib.cpp
@@ -67,7 +73,8 @@ add_library(skate3_assets STATIC
   src/world_cull.cpp
   src/world_district.cpp
   src/world_list.cpp
-  src/world_frames.cpp)
+  src/world_frames.cpp
+  src/particles.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)
@@ -99,6 +106,9 @@ endif()
 
 # Read-only inventory of extracted character-creator RX2 arenas.
 add_executable(skate3_cas_inspect tools/cas_inspect.cpp)
+# ==== saves ==== read-only: the saved skaters (part ids per slot) of profile folders
+add_executable(skate3_cac_dump tools/cac_dump.cpp)
+target_link_libraries(skate3_cac_dump PRIVATE skate3_assets)
 target_link_libraries(skate3_cas_inspect PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_cas_inspect PRIVATE /W4 /WX /permissive-)
@@ -248,6 +258,14 @@ endif()
 if(_save_sample_args)
   add_test(NAME memcard_save_tests COMMAND skate3_memcard_save_tests ${_save_sample_args})
 endif()
+
+# ==== cheat codes ==== the TU3 cheat table 0x83025F00 / compare 0x82656080 / handler 0x82656198 (cheat_codes.hpp); no data needed.
+add_executable(skate3_cheat_codes_tests tests/cheat_codes_tests.cpp)
+target_link_libraries(skate3_cheat_codes_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_cheat_codes_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME cheat_codes_tests COMMAND skate3_cheat_codes_tests)
 
 # ==== saves ==== the baseline JPEG codec (jpeg.hpp): synthetic round trips always; then the save samples' thumbnails and park
 # screenshots (the same folder list; it skips the --cas-db / --cas options and the real-save part when no folder is present).

@@ -236,6 +236,8 @@ public:
     void set_gizmos_visible(bool visible);
     // Host text entry (e.g. a cheat code typed on the keyboard): suspends the viewer's own key controls (Esc, letters, digits).
     void set_text_input(bool active);
+    // ==== cheat codes ==== mcfly (hoverboards): draw the board's trucks and wheels at zero scale, the deck as usual.
+    void set_board_trucks_hidden(bool hidden);
 
     // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
     void follow(std::optional<std::uint32_t> stable_id);
@@ -266,6 +268,8 @@ public:
     std::vector<std::string> extra_actor_joint_names(std::size_t instance) const;
     std::vector<std::int32_t> extra_actor_joint_parents(std::size_t instance) const;
     std::vector<render::Mat4> extra_actor_inverse_bind(std::size_t instance) const;
+    // The bundle's bounds in its own (bind) space: minimum x, y, z, then maximum (a living-world vehicle's collision box).
+    std::array<float, 6> extra_actor_bind_bounds(std::size_t instance) const;
     void set_extra_actor_poses(std::size_t instance, std::vector<render::Mat4> poses);
     // Its look: the colourise mask colours (i_colorize_red / i_colorize_blue) and the opacity. Instances of one bundle
     // share a look; the default is the identity (red, blue, opaque).
@@ -340,6 +344,14 @@ public:
     void set_status(std::string);
     // HOST user exposure from the next frame on: linear scale 2^EV (1 = the retail image); see render::FrameParams::user_exposure.
     void set_user_exposure(float scale);
+    // ==== Killed It effect ==== the FxMatrix rows (ApplyFX_NEW of tKilledItEffect) and the blend (0 = off); see render::FrameParams.
+    void set_killed_it_effect(const std::array<std::array<float, 4>, 3>& rows, float mix);
+    // ==== cheat codes ==== zombie mode's picture, on until set false (research/CHEAT_CODES.md "Zombie filter"). TU3 (RECOVERED):
+    // PostFX 0x827F4D28 picks the post-effect set 0x113E | 0x2000 while IsZombieMode (the Replay Editor's pass list instead of the
+    // open world's fast uber: FrameParams::ice_postfx), and VisualFX_Animation 0x827F5450 (0x827F6680: the mask's bit 0x2000)
+    // replaces the default grade's FxMatrix rows with ApplyFX_NEW 0x827F13D8 of db.big post_fx / colour_matrix_zombiemode, near
+    // and far, with no blend or fade. The Hall of Meat, Kill It, success and failure grades come before it in that function.
+    void set_zombie_look(bool on);
     // The presentation clock for the NEXT frame: the 60 Hz sim frame count and the interpolation fraction the drawn poses use. TU3's
     // Sk8::WorldPresentation::Update 0x82791628 steps g_fAnimationTime (the UV scroll of scrollincandescent materials, the water) by its
     // change (research/UV_SCROLL_TICKER.md). Without it the viewer steps the time by the frame's real time (HOST).
@@ -349,6 +361,9 @@ public:
     void upload_ui_textures(std::span<const assets::SkateTexture>);
     void set_ui_frame(std::vector<render::UiVertex>, std::vector<render::UiBatch>);
     void set_world_ribbons(std::vector<render::RibbonVertex>, std::vector<render::RibbonBatch>); // visual-indicator ribbons (world space)
+    // Retail particles (research/PARTICLES.md): RibbonProgram::particle batches, drawn in the ribbon pass BEFORE the world ribbons
+    // (TU3 RenderMan 0x827FF7D0 draws the particles 0x82799418 before the VI ribbons 827AFC80). Kept until changed.
+    void set_particles(std::vector<render::RibbonVertex>, std::vector<render::RibbonBatch>);
     // The skate.Park axis gizmo (FrameParams::park_gizmo: end of the scene pass, depth tested and written), kept until changed.
     void set_park_gizmo(std::vector<render::RibbonVertex>);
     // The constant blocks of the RibbonBatch::spline_block ribbons (FrameParams::ribbon_splines), kept until changed.

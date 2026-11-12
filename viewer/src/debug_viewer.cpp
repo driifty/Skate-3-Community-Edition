@@ -308,6 +308,13 @@ std::string character_name(const std::filesystem::path& bundle) {
     if (s.ends_with(".lod2")) s.resize(s.size() - 5);
     return s;
 }
+// A run-time built skater's files share one base name: <dir>/<name> for <name>.s3skater and its board <name>.board.s3skater
+// (marquee_skater.hpp: <name>.materials.s3matx, <name>.native.s3matx).
+std::filesystem::path built_skater_base(const std::filesystem::path& bundle) {
+    auto base = bundle.parent_path() / bundle.stem();
+    if (base.extension() == ".board") base.replace_extension();
+    return base;
+}
 void report_originals(const std::string& what, const assets::CasOriginalStats& s) {
     std::cout << "CHARACTER_TEXTURES " << what << ": " << s.matched << " of " << s.textures << " from the game's originals ("
               << (s.rgba_bytes >> 10) << " KB RGBA -> " << (s.original_bytes >> 10) << " KB stored with mips), " << s.candidates
@@ -635,6 +642,9 @@ struct DebugViewer::Impl {
     std::vector<render::RibbonVertex> replay_overlay;
     struct ColourInputs { float c = 1.f, m = 0.5f, s = 1.f; std::array<float, 4> b{}, k{1.f, 1.f, 1.f, 0.f}; };
     std::array<ColourInputs, 2> colour_defaults{}; // near, far
+    // ==== cheat codes ==== zombie mode's grade (set_zombie_look): post_fx / colour_matrix_zombiemode (near, far), when the database has it
+    std::optional<std::array<ColourInputs, 2>> zombie_colour;
+    bool zombie_look = false, zombie_look_logged = false;
     // ApplyFX_NEW 0x827F13D8 (the port's re-expression; see load_park_postfx): contrast c, midpoint m, saturation s, add b, modulate k.
     static void apply_fx(float c, float m, float s, std::array<float, 4> b, std::array<float, 4> k, std::array<float, 4>* rows) {
         const float sat[3][3] = {{0.3f + 0.7f * s, 0.6f * (1.f - s), 0.1f * (1.f - s)},
@@ -721,6 +731,10 @@ struct DebugViewer::Impl {
     std::vector<UiBatch> ui_batches;
     std::vector<RibbonVertex> ribbon_vertices;
     std::vector<RibbonBatch> ribbon_batches;
+    std::vector<RibbonVertex> particle_vertices; // set_particles (retail particles, before the ribbons)
+    std::vector<RibbonBatch> particle_batches;
+    std::vector<RibbonVertex> merged_ribbon_vertices; // the frame's particles + ribbons (FrameParams::ribbons)
+    std::vector<RibbonBatch> merged_ribbon_batches;
     std::vector<RibbonVertex> park_gizmo; // set_park_gizmo (the skate.Park axis gizmo pass)
     std::vector<SplineBlock> ribbon_splines; // set_ribbon_splines (spline_defaultVS constants)
     std::vector<LabelVertex> park_labels;    // set_park_labels (the skate.Park ribbon labels)
@@ -740,6 +754,7 @@ struct DebugViewer::Impl {
     std::chrono::steady_clock::time_point frame_times_last{};
     bool low_camera = false;
     bool text_input = false; // host text entry: the viewer's own key controls are suspended
+    bool board_trucks_hidden = false; // ==== cheat codes ==== mcfly: the trucks and wheels drawn at zero scale (0x8278E270)
     bool low_camera_initialized = false;
     Vec3 low_camera_position{};
     float follow_speed = 0.f;
@@ -1507,14 +1522,35 @@ struct DebugViewer::Impl {
                     std::for_each(std::execution::par, order.begin(), order.end(), [&](std::size_t i) {
                         try {
                             auto m = assets::load_skater_model(unique_paths[i]);
+                            // A skater built from the game's files at run time (marquee_skater.hpp: an AI skater, a called pro) has
+                            // its own maps as the player's has: <name>.materials.s3matx (the HOST maps, empty) then
+                            // <name>.native.s3matx (each part's native bank); its board <name>.board.s3skater takes the same pair.
+                            // The player character's maps (the default skater's slots) never land on such a bundle.
+                            const auto built = built_skater_base(unique_paths[i]);
+                            const std::filesystem::path built_material = built.string() + ".materials.s3matx", built_native = built.string() + ".native.s3matx";
+                            const bool has_own = skate3::io::exists(built_native);
+                            std::vector<assets::MaterialMap> own_maps;
+                            if (has_own) {
+                                if (skate3::io::exists(built_material)) own_maps = assets::load_material_maps(built_material);
+                                auto native = assets::load_material_maps(built_native);
+                                own_maps.insert(own_maps.end(), std::make_move_iterator(native.begin()), std::make_move_iterator(native.end()));
+                                // the skater's file carries its board's maps too: each bundle keeps (and matches) only its own materials'
+                                std::erase_if(own_maps, [&](const assets::MaterialMap& map) {
+                                    return std::none_of(m.materials.begin(), m.materials.end(), [&](const auto& mat) { return mat.name == map.material; }); });
+                            }
                             if (originals) {
-                                const auto st = assets::attach_archive_originals(archives, character_name(unique_paths[i]), &m, nullptr);
+                                const auto st = assets::attach_archive_originals(archives, has_own ? built.filename().string() : character_name(unique_paths[i]), &m,
+                                                                                 has_own ? &own_maps : nullptr);
                                 bool board = false;
                                 for (const auto& mat : m.materials) board = board || mat.name.starts_with("Retail_Skate");
-                                if (board && st.matched < st.textures) // an AI skater's board: createacharacter's board parts
-                                    if (const auto sources = assets::cas_sources()) assets::attach_cas_originals(*sources, &m, nullptr);
+                                // an AI skater's stock board: createacharacter's board parts. A skater built from a Create-A-Skater record
+                                // (Call Skater's teammate, private/cas/teammates) matches nothing in the character archives: its model
+                                // and its own maps take createacharacter's textures, as the player's do.
+                                if ((board || (has_own && st.matched == 0)) && st.matched < st.textures)
+                                    if (const auto sources = assets::cas_sources()) assets::attach_cas_originals(*sources, &m, has_own ? &own_maps : nullptr);
                                 reports[i] = std::to_string(st.matched) + "/" + std::to_string(st.textures);
                             }
+                            if (has_own) assets::attach_material_maps(m, own_maps);
                             out[i] = std::move(m);
                         } catch (const std::exception& e) { errors[i] = e.what(); }
                     });
@@ -1541,7 +1577,9 @@ struct DebugViewer::Impl {
                         auto own = path;
                         own.replace_extension(".s3matx");
                         if (!skate3::io::exists(own) && own.stem().extension() == ".lod2") own = own.parent_path() / (own.stem().stem().string() + ".s3matx");
-                        if (skate3::io::exists(own)) assets::attach_material_maps(model, assets::load_material_maps(own));
+                        // A skater built at run time got its own maps in the read above (with their originals).
+                        if (skate3::io::exists(built_skater_base(path).string() + ".native.s3matx")) {}
+                        else if (skate3::io::exists(own)) assets::attach_material_maps(model, assets::load_material_maps(own));
                         else if (!maps.empty()) assets::attach_material_maps(model, maps);
                         const auto material_base = static_cast<std::uint32_t>(skater->materials.size());
                         const auto texture_base = static_cast<std::uint32_t>(skater->textures.size());
@@ -1909,6 +1947,7 @@ struct DebugViewer::Impl {
     void load_park_postfx(const Db& db, const Collection* bloom) {
         auto& pp = params.park_postfx;
         pp = {};
+        zombie_colour.reset();
         char fast_uber[4]{};
         if (GetEnvironmentVariableA("SKATE3_FAST_UBER", fast_uber, sizeof fast_uber) && fast_uber[0] && fast_uber[0] != '0') { // HOST A / B: set 21 everywhere
             std::cout << "PARK_POSTFX off: SKATE3_FAST_UBER (comparison)\n";
@@ -1940,6 +1979,15 @@ struct DebugViewer::Impl {
                                   read(matrix, 0x04394C39632A1F2Dull, 3), read(matrix, 0x5F75DF46F653CE96ull, 3)};
             colour_defaults[1] = {read(matrix, 0xF7B10B6E4ABB612Cull, 1)[0], read(matrix, 0xAB5872D5385F99B2ull, 1)[0], read(matrix, 0xAB72F15930ED87F1ull, 1)[0],
                                   read(matrix, 0x81713A2D07544613ull, 3), read(matrix, 0x671BA9AB8E163C3Bull, 3)};
+            // ==== cheat codes ==== the same ten fields of colour_matrix_zombiemode (child of colour_matrix: resolve_field gives the
+            // inherited midpoints). Retail: multiply (2, 1.4, 1), saturation 0.5, contrast 1.3 near / 1.5 far, far add -0.4.
+            if (const auto* zombie = db.find_collection("post_fx", "colour_matrix_zombiemode")) try {
+                zombie_colour = std::array<ColourInputs, 2>{{
+                    {read(zombie, 0x297A6D21445AE451ull, 1)[0], read(zombie, 0xF50A2257B30758CAull, 1)[0], read(zombie, 0xEB1A6826B18E44A3ull, 1)[0],
+                     read(zombie, 0x04394C39632A1F2Dull, 3), read(zombie, 0x5F75DF46F653CE96ull, 3)},
+                    {read(zombie, 0xF7B10B6E4ABB612Cull, 1)[0], read(zombie, 0xAB5872D5385F99B2ull, 1)[0], read(zombie, 0xAB72F15930ED87F1ull, 1)[0],
+                     read(zombie, 0x81713A2D07544613ull, 3), read(zombie, 0x671BA9AB8E163C3Bull, 3)}}};
+            } catch (const std::exception&) { zombie_colour.reset(); }
             apply_fx(colour_defaults[0].c, colour_defaults[0].m, colour_defaults[0].s, colour_defaults[0].b, colour_defaults[0].k, &v[7]);
             std::array<float, 4> far_rows[3];
             apply_fx(colour_defaults[1].c, colour_defaults[1].m, colour_defaults[1].s, colour_defaults[1].b, colour_defaults[1].k, far_rows);
@@ -2223,8 +2271,21 @@ struct DebugViewer::Impl {
         on_top.insert(on_top.end(), bodies_draw.on_top().begin(), bodies_draw.on_top().end());
         params.debug_tested = tested;
         params.ui = {ui_vertices, ui_batches};
-        params.ribbons = ribbon_vertices;
-        params.ribbon_batches = ribbon_batches;
+        if (particle_batches.empty()) {
+            params.ribbons = ribbon_vertices;
+            params.ribbon_batches = ribbon_batches;
+        } else { // the particles first (TU3 0x82799418 before 827AFC80), then the ribbons with their vertex offsets moved
+            merged_ribbon_vertices.assign(particle_vertices.begin(), particle_vertices.end());
+            merged_ribbon_vertices.insert(merged_ribbon_vertices.end(), ribbon_vertices.begin(), ribbon_vertices.end());
+            merged_ribbon_batches.assign(particle_batches.begin(), particle_batches.end());
+            const auto base = static_cast<std::uint32_t>(particle_vertices.size());
+            for (RibbonBatch b : ribbon_batches) { // every batch indexes params.ribbons (the spline_defaultVS ones too)
+                b.first_vertex += base;
+                merged_ribbon_batches.push_back(b);
+            }
+            params.ribbons = merged_ribbon_vertices;
+            params.ribbon_batches = merged_ribbon_batches;
+        }
         params.park_gizmo = park_gizmo;
         params.ribbon_splines = ribbon_splines;
         params.park_labels = park_labels;
@@ -2360,6 +2421,13 @@ struct DebugViewer::Impl {
                                             board_wobble_tilt, board_wobble_squish);
                 }
                 else for(std::size_t i=0;i<7;++i) poses[i]=multiply(poses[i],options.board_inverse_rest[i]);
+                // ==== cheat codes ==== hoverboards (mcfly): TU3's pose pass 0x8278E270 sets the local scale of Truck_Front and
+                // Truck_Back to (0, 0, 0, 1), and the wheels below them in the skater presentation hierarchy go with them. The port's
+                // board is seven independent rigid bodies (0..3 wheels, 4 / 5 trucks, 6 deck), so the six non-deck bodies get the zero
+                // scale about their own pose origin; the deck and the physics are untouched.
+                if (board_trucks_hidden)
+                    for (std::size_t i = 0; i < 6; ++i)
+                        for (unsigned c = 0; c < 3; ++c) for (unsigned r = 0; r < 3; ++r) poses[i][c * 4 + r] = 0.f;
                 if (extra_actors.empty()) {
                     posed_board = skin_rigid_vertices(*rigid_board, poses);
                     if (character) {
@@ -2559,6 +2627,26 @@ struct DebugViewer::Impl {
                 q.deck_occlusion.enabled = false;
             }
         }
+        // ==== cheat codes ==== zombie mode's picture (set_zombie_look): the Replay Editor's pass list with the zombie grade's rows,
+        // near (7..9) and far (10..12), in place of the default grade's. Not over a skater photo or the Replay Editor's own look,
+        // and not while the Kill It grade runs (VisualFX_Animation 0x827F5450 tests Kill It before the zombie bit).
+        if (zombie_look && !photo_frame && !photo_params && params.killed_it_mix <= 0.f) {
+            if (zombie_colour && params.park_postfx.loaded) {
+                auto& q = photo_params.emplace(params); // a copy: `params` persists
+                q.ice_postfx = true;
+                const auto& n = (*zombie_colour)[0];
+                const auto& f = (*zombie_colour)[1];
+                apply_fx(n.c, n.m, n.s, n.b, n.k, &q.park_postfx.visualfx[7]);
+                apply_fx(f.c, f.m, f.s, f.b, f.k, &q.park_postfx.visualfx[10]);
+            }
+            if (!std::exchange(zombie_look_logged, true)) {
+                if (zombie_colour && params.park_postfx.loaded)
+                    std::cout << "CHEAT zombie filter on: post_fx/colour_matrix_zombiemode near multiply " << (*zombie_colour)[0].k[0] << ',' << (*zombie_colour)[0].k[1] << ','
+                              << (*zombie_colour)[0].k[2] << " saturation " << (*zombie_colour)[0].s << " contrast " << (*zombie_colour)[0].c << " / far " << (*zombie_colour)[1].c
+                              << " far add " << (*zombie_colour)[1].b[0] << " (post-effect set 0x313E)\n";
+                else std::cout << "CHEAT zombie filter unavailable: " << (zombie_colour ? "the post-fx data did not load" : "db.big has no post_fx/colour_matrix_zombiemode") << '\n';
+            }
+        } else if (!zombie_look) zombie_look_logged = false;
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
         const auto stream_began = std::chrono::steady_clock::now();
         stream_world_textures();
@@ -2762,6 +2850,7 @@ void DebugViewer::set_body_shape(std::uint32_t id, BodyShape shape) { impl_->sha
 void DebugViewer::set_body_debug_visible(bool visible) { impl_->body_debug_visible = visible; }
 void DebugViewer::set_gizmos_visible(bool visible) { impl_->params.show_gizmos = visible; }
 void DebugViewer::set_text_input(bool active) { impl_->text_input = active; }
+void DebugViewer::set_board_trucks_hidden(bool hidden) { impl_->board_trucks_hidden = hidden; }
 void DebugViewer::clear_bodies() {
     impl_->snapshot.reset();
     impl_->follow_id.reset();
@@ -2812,6 +2901,14 @@ std::vector<Mat4> DebugViewer::extra_actor_inverse_bind(std::size_t i) const {
     const auto& model = *impl_->extra_actors.at(i).model;
     if (!model.skin) return std::vector<Mat4>(rigid_body_count(model), Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
     return {model.skin->inverse_bind.begin(), model.skin->inverse_bind.end()};
+}
+std::array<float, 6> DebugViewer::extra_actor_bind_bounds(std::size_t i) const {
+    const auto& model = *impl_->extra_actors.at(i).model;
+    if (model.vertices.empty()) return {};
+    std::array<float, 6> b{1e30f, 1e30f, 1e30f, -1e30f, -1e30f, -1e30f};
+    for (const auto& v : model.vertices)
+        for (unsigned k = 0; k < 3; ++k) { b[k] = std::min(b[k], v.position[k]); b[3 + k] = std::max(b[3 + k], v.position[k]); }
+    return b;
 }
 void DebugViewer::set_extra_actor_poses(std::size_t i, std::vector<Mat4> poses) {
     auto& actor = impl_->extra_actors.at(i);
@@ -2910,9 +3007,14 @@ bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
 void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
 void DebugViewer::set_presentation_clock(std::uint32_t frame, float fraction) { impl_->presentation_clock = std::pair{frame, fraction}; }
 void DebugViewer::set_user_exposure(float scale) { if (std::isfinite(scale) && scale > 0.f) impl_->params.user_exposure = scale; }
+void DebugViewer::set_killed_it_effect(const std::array<std::array<float, 4>, 3>& rows, float mix) {
+    impl_->params.killed_it_rows = rows;
+    impl_->params.killed_it_mix = std::isfinite(mix) ? std::clamp(mix, 0.f, 1.f) : 0.f;
+}
 void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
 void DebugViewer::set_world_ribbons(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->ribbon_vertices = std::move(vertices); impl_->ribbon_batches = std::move(batches); }
+void DebugViewer::set_particles(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->particle_vertices = std::move(vertices); impl_->particle_batches = std::move(batches); }
 void DebugViewer::set_park_gizmo(std::vector<RibbonVertex> vertices) { impl_->park_gizmo = std::move(vertices); }
 void DebugViewer::set_ribbon_splines(std::vector<SplineBlock> blocks) { impl_->ribbon_splines = std::move(blocks); }
 void DebugViewer::set_park_labels(std::vector<LabelVertex> vertices) { impl_->park_labels = std::move(vertices); }
@@ -2924,6 +3026,7 @@ void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_s
 void DebugViewer::request_capture(std::function<void(const render::Capture&)> done) { impl_->pending_capture = std::move(done); }
 void DebugViewer::set_photo_frame(std::optional<PhotoFrame> photo) { impl_->photo_frame = std::move(photo); } // ==== skater photo ====
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
+void DebugViewer::set_zombie_look(bool on) { impl_->zombie_look = on; } // ==== cheat codes ====
 void DebugViewer::set_presentation_held(bool held) { impl_->presentation_held = held; }
 float DebugViewer::render_aspect() const {
     const auto e = impl_->renderer->render_extent();

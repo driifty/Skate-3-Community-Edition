@@ -240,7 +240,7 @@ enum class MetricKind : std::uint8_t { air, manual, grind, powerslide, sequence,
 struct FinishedMetrics {
     float air_horizontal = 0, air_height = 0, air_total_height_gain = 0, air_time = 0, grab_time = 0;
     std::array<float, 4> gaps{}; // grass, stairs, small drop, large drop: accumulated distance
-    float manual_length = 0, grind_length = 0, powerslide_length = 0, handplant_height = 0;
+    float manual_length = 0, grind_length = 0, powerslide_length = 0, handplant_height = 0, handplant_time = 0;
     int sequence_size = 0;       // tricks minus taps in the finished sequence
     int air_spin_180 = 0, air_body_flips = 0;
 };

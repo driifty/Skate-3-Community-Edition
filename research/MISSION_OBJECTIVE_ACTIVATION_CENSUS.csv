@@ -1,0 +1,289 @@
+﻿mission_id,mission_title,objective_id,objective_name,activation_raw_hex
+film_anyw_01,Team Film Part 09,data/db/challengebanks/main::59A34A6C5074F88A/6BC1ED4E417B9FCB,film_anyw_11_1,00000000
+film_anyw_01,Team Film Part 09,data/db/challengebanks/main::59A34A6C5074F88A/705498494E24AC0A,film_anyw_11_0_5,00000000
+film_anyw_01,Team Film Part 09,data/db/challengebanks/main::59A34A6C5074F88A/939F0F9074F2CE93,film_anyw_11_2,00000000
+film_anyw_02,Team Film Part 10,data/db/challengebanks/main::59A34A6C5074F88A/6BC1ED4E417B9FCB,film_anyw_11_1,00000000
+film_anyw_02,Team Film Part 10,data/db/challengebanks/main::59A34A6C5074F88A/81504F02D612633D,film_anyw_11_0_6,00000000
+film_anyw_02,Team Film Part 10,data/db/challengebanks/main::59A34A6C5074F88A/939F0F9074F2CE93,film_anyw_11_2,00000000
+film_anyw_11,Team Film Part 01,data/db/challengebanks/main::59A34A6C5074F88A/4EC0D36043E9669F,film_anyw_11_3,00000000
+film_anyw_12,Team Film Part 02,data/db/challengebanks/main::59A34A6C5074F88A/6BC1ED4E417B9FCB,film_anyw_11_1,00000000
+film_anyw_12,Team Film Part 02,data/db/challengebanks/main::59A34A6C5074F88A/939F0F9074F2CE93,film_anyw_11_2,00000000
+film_anyw_12,Team Film Part 02,data/db/challengebanks/main::59A34A6C5074F88A/E185A4721A154F7B,film_anyw_11_0_2,00000000
+film_anyw_21,Team Film Part 03,data/db/challengebanks/main::59A34A6C5074F88A/6BC1ED4E417B9FCB,film_anyw_11_1,00000000
+film_anyw_21,Team Film Part 03,data/db/challengebanks/main::59A34A6C5074F88A/939F0F9074F2CE93,film_anyw_11_2,00000000
+film_anyw_21,Team Film Part 03,data/db/challengebanks/main::59A34A6C5074F88A/E185A4721A154F7B,film_anyw_11_0_2,00000000
+film_anyw_22,Team Film Part 04,data/db/challengebanks/main::59A34A6C5074F88A/6BC1ED4E417B9FCB,film_anyw_11_1,00000000
+film_anyw_22,Team Film Part 04,data/db/challengebanks/main::59A34A6C5074F88A/939F0F9074F2CE93,film_anyw_11_2,00000000
+film_anyw_22,Team Film Part 04,data/db/challengebanks/main::59A34A6C5074F88A/C9B768AB9D2A648C,film_anyw_11_0_3,00000000
+film_anyw_31,Team Film Part 05,data/db/challengebanks/main::59A34A6C5074F88A/6BC1ED4E417B9FCB,film_anyw_11_1,00000000
+film_anyw_31,Team Film Part 05,data/db/challengebanks/main::59A34A6C5074F88A/939F0F9074F2CE93,film_anyw_11_2,00000000
+film_anyw_31,Team Film Part 05,data/db/challengebanks/main::59A34A6C5074F88A/C9B768AB9D2A648C,film_anyw_11_0_3,00000000
+film_anyw_32,Team Film Part 06,data/db/challengebanks/main::59A34A6C5074F88A/6BC1ED4E417B9FCB,film_anyw_11_1,00000000
+film_anyw_32,Team Film Part 06,data/db/challengebanks/main::59A34A6C5074F88A/939F0F9074F2CE93,film_anyw_11_2,00000000
+film_anyw_32,Team Film Part 06,data/db/challengebanks/main::59A34A6C5074F88A/F58C2325C93F15BD,film_anyw_11_0_4,00000000
+film_anyw_41,Team Film Part 07,data/db/challengebanks/main::59A34A6C5074F88A/6BC1ED4E417B9FCB,film_anyw_11_1,00000000
+film_anyw_41,Team Film Part 07,data/db/challengebanks/main::59A34A6C5074F88A/939F0F9074F2CE93,film_anyw_11_2,00000000
+film_anyw_41,Team Film Part 07,data/db/challengebanks/main::59A34A6C5074F88A/F58C2325C93F15BD,film_anyw_11_0_4,00000000
+film_anyw_42,Team Film Part 08,data/db/challengebanks/main::59A34A6C5074F88A/6BC1ED4E417B9FCB,film_anyw_11_1,00000000
+film_anyw_42,Team Film Part 08,data/db/challengebanks/main::59A34A6C5074F88A/705498494E24AC0A,film_anyw_11_0_5,00000000
+film_anyw_42,Team Film Part 08,data/db/challengebanks/main::59A34A6C5074F88A/939F0F9074F2CE93,film_anyw_11_2,00000000
+film_dwtn_01,Rip That Line,data/db/challengebanks/main::59A34A6C5074F88A/02093EC55E7894DD,film_dwtn_01_0,00000000
+film_dwtn_01,Rip That Line,data/db/challengebanks/main::59A34A6C5074F88A/593509EBA9218A1E,film_dwtn_01_2,00000005
+film_dwtn_01,Rip That Line,data/db/challengebanks/main::59A34A6C5074F88A/6AF8D297FBB6C71F,film_dwtn_01_1,00000000
+film_dwtn_01,Rip That Line,data/db/challengebanks/main::59A34A6C5074F88A/B49B0434950E1FDB,film_dwtn_01_3,00000005
+film_dwtn_02,Rail on the Roof,data/db/challengebanks/main::59A34A6C5074F88A/1F5CF92DA46CD6F2,film_dwtn_02_2,00000000
+film_dwtn_02,Rail on the Roof,data/db/challengebanks/main::59A34A6C5074F88A/AC6210419C3DFE3B,film_dwtn_02_0,00000000
+film_dwtn_02,Rail on the Roof,data/db/challengebanks/main::59A34A6C5074F88A/F620450887AABE3F,film_dwtn_02_1,00000000
+film_dwtn_03,The Fan-table-ous 4,data/db/challengebanks/main::59A34A6C5074F88A/25D45593E3F505B5,film_dwtn_cplaza_01_04,00000000
+film_dwtn_03,The Fan-table-ous 4,data/db/challengebanks/main::59A34A6C5074F88A/3149E5DFEE738775,film_dwtn_cplaza_01_01,00000000
+film_dwtn_03,The Fan-table-ous 4,data/db/challengebanks/main::59A34A6C5074F88A/4D2EAEFE55BAE2D6,film_dwtn_cplaza_01_03,00000000
+film_dwtn_03,The Fan-table-ous 4,data/db/challengebanks/main::59A34A6C5074F88A/D183F5B9E607528C,film_dwtn_cplaza_01_00,00000000
+film_dwtn_03,The Fan-table-ous 4,data/db/challengebanks/main::59A34A6C5074F88A/D8D6F5F0327D018D,film_dwtn_cplaza_01_02,00000000
+film_dwtn_04,Ripple Threat,data/db/challengebanks/main::59A34A6C5074F88A/340863D06121C1EB,film_dwtn_04_0,00000000
+film_dwtn_05,Eric Koston - Film,data/db/challengebanks/main::59A34A6C5074F88A/4034E9702C78B354,film_dwtn_05_0,00000000
+film_dwtn_05,Eric Koston - Film,data/db/challengebanks/main::59A34A6C5074F88A/791C08D90BAAAABE,film_dwtn_05_3,00000005
+film_dwtn_05,Eric Koston - Film,data/db/challengebanks/main::59A34A6C5074F88A/B94FA676FA48AADF,film_dwtn_05_2,00000000
+film_dwtn_05,Eric Koston - Film,data/db/challengebanks/main::59A34A6C5074F88A/CAE1A8CED32BD4D6,film_dwtn_05_1,00000005
+film_dwtn_06,Andrew Reynolds - Film,data/db/challengebanks/main::59A34A6C5074F88A/1F55F5839E11D877,film_dwtn_06_0,00000005
+film_dwtn_06,Andrew Reynolds - Film,data/db/challengebanks/main::59A34A6C5074F88A/8A0D59D3A85760CF,film_dwtn_06_2,00000005
+film_dwtn_06,Andrew Reynolds - Film,data/db/challengebanks/main::59A34A6C5074F88A/CBAB5967B1D2B54B,film_dwtn_06_1,00000000
+film_dwtn_07,Gaps of Solitude,data/db/challengebanks/main::59A34A6C5074F88A/62F913A0D307C4A0,film_dwtn_07_0,00000005
+film_dwtn_07,Gaps of Solitude,data/db/challengebanks/main::59A34A6C5074F88A/7718CFBA66E0BDCC,film_dwtn_07_3,00000005
+film_dwtn_07,Gaps of Solitude,data/db/challengebanks/main::59A34A6C5074F88A/B237B6991CAC664D,film_dwtn_07_2,00000005
+film_dwtn_07,Gaps of Solitude,data/db/challengebanks/main::59A34A6C5074F88A/EC87CA8D64366065,film_dwtn_07_1,00000005
+film_dwtn_08,Dr. Pepper Film,data/db/challengebanks/main::59A34A6C5074F88A/1A68F071ED33314E,film_dwtn_08_0,00000000
+film_dwtn_08,Dr. Pepper Film,data/db/challengebanks/main::59A34A6C5074F88A/594B47B3B036E6B4,film_dwtn_08_2,00000005
+film_dwtn_08,Dr. Pepper Film,data/db/challengebanks/main::59A34A6C5074F88A/6C38C5348CC16633,film_dwtn_08_1,00000005
+film_dwtn_cplaza_01,The Fantabulous Four,data/db/challengebanks/main::59A34A6C5074F88A/25D45593E3F505B5,film_dwtn_cplaza_01_04,00000000
+film_dwtn_cplaza_01,The Fantabulous Four,data/db/challengebanks/main::59A34A6C5074F88A/3149E5DFEE738775,film_dwtn_cplaza_01_01,00000000
+film_dwtn_cplaza_01,The Fantabulous Four,data/db/challengebanks/main::59A34A6C5074F88A/4D2EAEFE55BAE2D6,film_dwtn_cplaza_01_03,00000000
+film_dwtn_cplaza_01,The Fantabulous Four,data/db/challengebanks/main::59A34A6C5074F88A/D183F5B9E607528C,film_dwtn_cplaza_01_00,00000000
+film_dwtn_cplaza_01,The Fantabulous Four,data/db/challengebanks/main::59A34A6C5074F88A/D8D6F5F0327D018D,film_dwtn_cplaza_01_02,00000000
+film_ind_01,#Film Challenge,data/db/challengebanks/main::59A34A6C5074F88A/C0F31F9866B1BF70,film_ind_01_1,00000000
+film_ind_01,#Film Challenge,data/db/challengebanks/main::59A34A6C5074F88A/C4B61BC99AD1F128,film_ind_01_0,00000000
+film_indu_01,Very Metal,data/db/challengebanks/main::59A34A6C5074F88A/584D999A0BA5C1DE,film_indu_01_0,00000000
+film_indu_01,Very Metal,data/db/challengebanks/main::59A34A6C5074F88A/785F810CC1206814,film_indu_01_1,00000000
+film_indu_01,Very Metal,data/db/challengebanks/main::59A34A6C5074F88A/A28E24FEBC836212,film_indu_01_6,00000000
+film_indu_01,Very Metal,data/db/challengebanks/main::59A34A6C5074F88A/A4AD6DA1652B07FF,film_indu_01_2,00000005
+film_indu_02,Lizard King - Film,data/db/challengebanks/main::59A34A6C5074F88A/0AF5035E2E5013D2,film_indu_02_3,00000000
+film_indu_02,Lizard King - Film,data/db/challengebanks/main::59A34A6C5074F88A/8802A9CAAE3742E6,film_indu_02_1,00000000
+film_indu_02,Lizard King - Film,data/db/challengebanks/main::59A34A6C5074F88A/C7B63E568708AE5B,film_indu_02_2,00000000
+film_indu_02,Lizard King - Film,data/db/challengebanks/main::59A34A6C5074F88A/CD19396286E6ACD8,film_indu_02_9,00000000
+film_indu_02,Lizard King - Film,data/db/challengebanks/main::59A34A6C5074F88A/D20EA9557226CB3A,film_indu_02_0,00000000
+film_indu_03,Lucas Puig - Film,data/db/challengebanks/main::59A34A6C5074F88A/2C2A1D8F6C002FD6,film_indu_03_5,00000000
+film_indu_03,Lucas Puig - Film,data/db/challengebanks/main::59A34A6C5074F88A/3408AFCEC96D369F,film_indu_03_4,00000000
+film_indu_03,Lucas Puig - Film,data/db/challengebanks/main::59A34A6C5074F88A/3BF0688260D14625,film_indu_03_3,00000000
+film_indu_03,Lucas Puig - Film,data/db/challengebanks/main::59A34A6C5074F88A/60B3FAF521EDA6AD,film_indu_03_0,00000000
+film_indu_03,Lucas Puig - Film,data/db/challengebanks/main::59A34A6C5074F88A/70CD32CB7DF47963,film_indu_03_2,00000000
+film_indu_03,Lucas Puig - Film,data/db/challengebanks/main::59A34A6C5074F88A/7127718D64E78F21,film_indu_03_1,00000000
+film_indu_03,Lucas Puig - Film,data/db/challengebanks/main::59A34A6C5074F88A/948488A06E153AA3,film_indu_03_6,00000000
+film_indu_03,Lucas Puig - Film,data/db/challengebanks/main::59A34A6C5074F88A/DA983243BA4B144E,film_indu_03_14,00000000
+film_indu_04,Rooftop Madness,data/db/challengebanks/main::59A34A6C5074F88A/4DE98685CEA84EE5,film_indu_04_2,00000000
+film_indu_04,Rooftop Madness,data/db/challengebanks/main::59A34A6C5074F88A/940C032895935485,film_indu_04_6,00000000
+film_indu_04,Rooftop Madness,data/db/challengebanks/main::59A34A6C5074F88A/CB64D55AF61BA711,film_indu_04_0,00000000
+film_indu_04,Rooftop Madness,data/db/challengebanks/main::59A34A6C5074F88A/E39CF0819735C036,film_indu_04_1,00000000
+film_indu_05,Terry Kennedy - Film,data/db/challengebanks/main::59A34A6C5074F88A/14C307F6DC30E873,film_indu_05_0,00000000
+film_indu_05,Terry Kennedy - Film,data/db/challengebanks/main::59A34A6C5074F88A/9861410882D97F49,film_indu_05_2,00000000
+film_indu_05,Terry Kennedy - Film,data/db/challengebanks/main::59A34A6C5074F88A/B3CFDD3DC8841667,film_indu_05_6,00000000
+film_indu_05,Terry Kennedy - Film,data/db/challengebanks/main::59A34A6C5074F88A/EFB9B11FB7044EF2,film_indu_05_1,00000000
+film_indu_06,Curtains,data/db/challengebanks/main::59A34A6C5074F88A/62E6E0A1ED4DFC16,film_indu_06_0,00000000
+film_indu_06,Curtains,data/db/challengebanks/main::59A34A6C5074F88A/EF456B8DED38B1D3,film_indu_06_2,00000000
+film_indu_06,Curtains,data/db/challengebanks/main::59A34A6C5074F88A/F2756A2FDDFB6159,film_indu_06_1,00000000
+film_indu_06,Curtains,data/db/challengebanks/main::59A34A6C5074F88A/FFFC8F3044510DBE,film_indu_06_6,00000000
+film_skpk_univ_01,DIY Skate Park,data/db/challengebanks/main::59A34A6C5074F88A/258BE1EB4568E1DA,tut_skpk_univ_01_3,00000000
+film_skpk_univ_01,DIY Skate Park,data/db/challengebanks/main::59A34A6C5074F88A/B5CDF70828B28EF4,tut_skpk_univ_01_1,00000000
+film_skpk_univ_01,DIY Skate Park,data/db/challengebanks/main::59A34A6C5074F88A/C069330416EAA8DA,tut_skpk_univ_01_0,00000001
+film_skpk_univ_01,DIY Skate Park,data/db/challengebanks/main::59A34A6C5074F88A/CEEB735B1D5426EA,tut_skpk_univ_01_2,00000000
+film_univ_01,Tour de Stade,data/db/challengebanks/main::59A34A6C5074F88A/0001DCB355677CAA,film_univ_01_4b,00000000
+film_univ_01,Tour de Stade,data/db/challengebanks/main::59A34A6C5074F88A/578723F6DF89C819,film_univ_01_1,00000000
+film_univ_01,Tour de Stade,data/db/challengebanks/main::59A34A6C5074F88A/8B7E7527EBDB2631,film_univ_01_4,00000000
+film_univ_01,Tour de Stade,data/db/challengebanks/main::59A34A6C5074F88A/8DB970AC359BB177,film_univ_01_0,00000000
+film_univ_01,Tour de Stade,data/db/challengebanks/main::59A34A6C5074F88A/AC2850D4B12805D1,film_univ_01_3,00000000
+film_univ_01,Tour de Stade,data/db/challengebanks/main::59A34A6C5074F88A/CA11677058738959,film_univ_01_2,00000000
+film_univ_02,"Easy as 1, 2, 3.",data/db/challengebanks/main::59A34A6C5074F88A/61DFEA3C17E13755,film_univ_02_0,00000000
+film_univ_02,"Easy as 1, 2, 3.",data/db/challengebanks/main::59A34A6C5074F88A/EB16D5EFE12ED409,film_univ_02_2,00000000
+film_univ_02,"Easy as 1, 2, 3.",data/db/challengebanks/main::59A34A6C5074F88A/F64B78A7C85FD9E4,film_univ_02_1,00000005
+film_univ_03,Josh Kalis - Film,data/db/challengebanks/main::59A34A6C5074F88A/618756721178FA80,film_univ_03_0,00000000
+film_univ_03,Josh Kalis - Film,data/db/challengebanks/main::59A34A6C5074F88A/E1A3AD1838E6317F,film_univ_03_1,00000000
+film_univ_04,Solar System,data/db/challengebanks/main::59A34A6C5074F88A/37FC0735EF4AD2CC,film_univ_04_0,00000000
+film_univ_04,Solar System,data/db/challengebanks/main::59A34A6C5074F88A/B01412E339BDD897,film_univ_04_2,00000000
+film_univ_04,Solar System,data/db/challengebanks/main::59A34A6C5074F88A/F889202DECB24613,film_univ_04_1,00000005
+film_univ_05,This Is How We Do It,data/db/challengebanks/main::59A34A6C5074F88A/1CDD053DEDB43F67,film_univ_05_1,00000005
+film_univ_05,This Is How We Do It,data/db/challengebanks/main::59A34A6C5074F88A/486B6E54906A3B83,film_univ_05_0,00000000
+film_univ_06,Don't Sweat The Tech,data/db/challengebanks/main::59A34A6C5074F88A/833B4E819E4D2707,film_univ_06_0,00000000
+film_univ_06,Don't Sweat The Tech,data/db/challengebanks/main::59A34A6C5074F88A/EB717797ED108D2F,film_univ_06_1,00000000
+film_univ_07,Darren Navarrette - Film,data/db/challengebanks/main::59A34A6C5074F88A/76AA0499D6493ECA,film_univ_07_0,00000000
+film_univ_07,Darren Navarrette - Film,data/db/challengebanks/main::59A34A6C5074F88A/C783D5C09ADCAD89,film_univ_07_2,00000005
+film_univ_07,Darren Navarrette - Film,data/db/challengebanks/main::59A34A6C5074F88A/DD1EEE510367FDC3,film_univ_07_1,00000000
+film_univ_08,Ditch Hits,data/db/challengebanks/main::59A34A6C5074F88A/7E27E4FAF343A10E,film_univ_08_2,00000005
+film_univ_08,Ditch Hits,data/db/challengebanks/main::59A34A6C5074F88A/A0E356E006FEF2DA,film_univ_08_1,00000000
+film_univ_08,Ditch Hits,data/db/challengebanks/main::59A34A6C5074F88A/DC3AF3169C3984C5,film_univ_08_0,00000000
+film_univ_09,Movin' On Up,data/db/challengebanks/main::59A34A6C5074F88A/04E1963540949E74,tut_univ_01_0,00000000
+film_univ_09,Movin' On Up,data/db/challengebanks/main::59A34A6C5074F88A/14AA935D3F62A8D2,tut_univ_01_1,00000000
+film_univ_09,Movin' On Up,data/db/challengebanks/main::59A34A6C5074F88A/479D1AB3DB6FF1AF,tut_univ_01_3,00000000
+film_univ_09,Movin' On Up,data/db/challengebanks/main::59A34A6C5074F88A/5738C2D0107CBAC9,tut_univ_01_2,00000001
+ftl_dwtn_01,Chris Haslam - Follow,data/db/challengebanks/main::59A34A6C5074F88A/E8955F053D72030F,ftl_dwtn_01_0,00000000
+ftl_ind_01,Mike Carroll - Follow,data/db/challengebanks/main::59A34A6C5074F88A/4BA0EFD797BDA270,ftl_ind_01_0,00000000
+ftl_indu_01,Mike Carroll - Follow,data/db/challengebanks/main::59A34A6C5074F88A/BD111FAB794F32F7,ftl_indu_01_0,00000000
+ftl_indu_02,Lizard King - Follow,data/db/challengebanks/main::59A34A6C5074F88A/FA5F8578AA63EA08,ftl_indu_02_0,00000000
+ftl_univ_01,Rob Dyrdek - Follow,data/db/challengebanks/main::59A34A6C5074F88A/E130AFDEB0CC8654,ftl_univ_01_0,00000000
+ftl_univ_02,PCU Tour,data/db/challengebanks/main::59A34A6C5074F88A/823BBB3733299CA0,ftl_univ_02_0,00000000
+ftl_univ_03,Shingo's Turn,data/db/challengebanks/main::59A34A6C5074F88A/EDC7B50BE272A385,ftl_univ_03_0,00000000
+hom_dwtn_01_sp,Meat Chute,data/db/challengebanks/main::59A34A6C5074F88A/1A0DDFD060280A87,hom_dwtn_01_sp_0,00000005
+hom_dwtn_01_sp,Meat Chute,data/db/challengebanks/main::59A34A6C5074F88A/62E89E6DBFB98390,hom_dwtn_01_sp_1,00000000
+hom_dwtn_02_sp,Spilled Meat,data/db/challengebanks/main::59A34A6C5074F88A/AB6A7B5443CFB6BA,hom_dwtn_02_sp_0,00000000
+hom_dwtn_03_sp,Bone Kubes,data/db/challengebanks/main::59A34A6C5074F88A/0F581F94CCBFCD79,hom_dwtn_03_sp_9,00000004
+hom_dwtn_03_sp,Bone Kubes,data/db/challengebanks/main::59A34A6C5074F88A/1831631066164F98,hom_dwtn_03_sp_7,00000000
+hom_dwtn_03_sp,Bone Kubes,data/db/challengebanks/main::59A34A6C5074F88A/1EB8A7C49F5356C7,hom_dwtn_03_sp_8,00000000
+hom_dwtn_03_sp,Bone Kubes,data/db/challengebanks/main::59A34A6C5074F88A/2D654DF9902487B6,hom_dwtn_03_sp_3,00000000
+hom_dwtn_03_sp,Bone Kubes,data/db/challengebanks/main::59A34A6C5074F88A/3D8171A838ADA6A6,hom_dwtn_03_sp_0,00000004
+hom_dwtn_03_sp,Bone Kubes,data/db/challengebanks/main::59A34A6C5074F88A/5A83C10FBAC59EC3,hom_dwtn_03_sp_4,00000000
+hom_dwtn_03_sp,Bone Kubes,data/db/challengebanks/main::59A34A6C5074F88A/6A3F7C60945FD003,hom_dwtn_03_sp_1,00000000
+hom_dwtn_03_sp,Bone Kubes,data/db/challengebanks/main::59A34A6C5074F88A/732F8DEFF8E1BFA1,hom_dwtn_03_sp_2,00000000
+hom_dwtn_03_sp,Bone Kubes,data/db/challengebanks/main::59A34A6C5074F88A/A3C752CC99A17114,hom_dwtn_03_sp_6,00000000
+hom_dwtn_03_sp,Bone Kubes,data/db/challengebanks/main::59A34A6C5074F88A/F36C61170736F735,hom_dwtn_03_sp_5,00000000
+hom_dwtn_04_sp,Wings of Meat,data/db/challengebanks/main::59A34A6C5074F88A/AE08A93F5D6DA141,hom_dwtn_04_sp_0,00000004
+hom_dwtn_05_sp,PH What a Drag!,data/db/challengebanks/main::59A34A6C5074F88A/33B514E32F2E22A6,hom_dwtn_05_sp_0,00000000
+hom_dwtn_05_sp,PH What a Drag!,data/db/challengebanks/main::59A34A6C5074F88A/421DE7691D4D8BA6,hom_dwtn_05_sp_5,00000000
+hom_dwtn_05_sp,PH What a Drag!,data/db/challengebanks/main::59A34A6C5074F88A/62870016044C120F,hom_dwtn_05_sp_2,00000000
+hom_dwtn_05_sp,PH What a Drag!,data/db/challengebanks/main::59A34A6C5074F88A/9CFBE8D939270E55,hom_dwtn_05_sp_1,00000005
+hom_dwtn_05_sp,PH What a Drag!,data/db/challengebanks/main::59A34A6C5074F88A/C7E0D14742D1A916,hom_dwtn_05_sp_3,00000000
+hom_dwtn_06_sp,Sherwin Shred,data/db/challengebanks/main::59A34A6C5074F88A/50B33598896EFB88,hom_dwtn_06_sp_0,00000004
+hom_dwtn_07_sp,Deadly Dr. Pepper,data/db/challengebanks/main::59A34A6C5074F88A/17F3EE87AE23D8F2,hom_dwtn_07_sp_01,00000000
+hom_dwtn_07_sp,Deadly Dr. Pepper,data/db/challengebanks/main::59A34A6C5074F88A/3ACDD340E194825C,hom_dwtn_07_sp_00,00000000
+hom_dwtn_07_sp,Deadly Dr. Pepper,data/db/challengebanks/main::59A34A6C5074F88A/541D75BCEB304011,hom_dwtn_07_sp_7,00000000
+hom_dwtn_07_sp,Deadly Dr. Pepper,data/db/challengebanks/main::59A34A6C5074F88A/66464675DF1B6D86,hom_dwtn_07_sp_4,00000000
+hom_dwtn_07_sp,Deadly Dr. Pepper,data/db/challengebanks/main::59A34A6C5074F88A/6D8A5C74B0969DEF,hom_dwtn_07_sp_6,00000000
+hom_dwtn_07_sp,Deadly Dr. Pepper,data/db/challengebanks/main::59A34A6C5074F88A/F85ECCA9C4FD6722,hom_dwtn_07_sp_2,00000000
+hom_dwtn_07_sp,Deadly Dr. Pepper,data/db/challengebanks/main::59A34A6C5074F88A/F8F470B5A2B6CA67,hom_dwtn_07_sp_1,00000000
+hom_dwtn_07_sp,Deadly Dr. Pepper,data/db/challengebanks/main::59A34A6C5074F88A/FB3FB55FAAEF25C8,hom_dwtn_07_sp_3,00000000
+hom_dwtn_07_sp,Deadly Dr. Pepper,data/db/challengebanks/main::59A34A6C5074F88A/FC1F1951522E64E2,hom_dwtn_07_sp_5,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/143CE9EDBE43154C,hom_dwtn_08_sp_6,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/783C5EB64EE9B263,hom_dwtn_08_sp_3,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/8F81C880760E52DF,hom_dwtn_08_sp_0,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/933DFBC7121B76C0,hom_dwtn_08_sp_4,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/95B14AE8EF856333,hom_dwtn_08_sp_7,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/A695E7282DEC9319,hom_dwtn_08_sp_10,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/BDBB46C1BD62D0A3,hom_dwtn_08_sp_1,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/BF6E18397D06E34D,hom_dwtn_08_sp_9,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/C73A6A20D402775E,hom_dwtn_08_sp_8,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/DFB90D37D5A01259,hom_dwtn_08_sp_2,00000000
+hom_dwtn_08_sp,Body Bag Tag,data/db/challengebanks/main::59A34A6C5074F88A/E5EE5A42B7A9BA2D,hom_dwtn_08_sp_5,00000000
+hom_dwtn_09_sp,ID_CHALLENGE_HOM_DWTN_09_TITLE,data/db/challengebanks/main::59A34A6C5074F88A/7A6D0EBB3BB53C87,hom_dwtn_09_sp_0,00000000
+hom_indu_01,Free Ride,data/db/challengebanks/main::59A34A6C5074F88A/ADD01599781CBD5C,hom_indu_01_0,00000004
+hom_indu_02,Commuter Calamity,data/db/challengebanks/main::59A34A6C5074F88A/06FC964F67B0FFD0,hom_indu_02_0,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/0E4EC24034BDD269,hom_indu_03_6,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/1134ACAC1B87625E,hom_indu_03_4,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/18C80460B7121943,hom_indu_03_7,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/3569A82B6BC7ACB7,hom_indu_03_3,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/3BB129003EEB35B2,hom_indu_03_17,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/68FC1CB93C4DB17C,hom_indu_03_11,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/6F2C53DE28CFB387,hom_indu_03_12,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/86401A3B6E20D260,hom_indu_03_8,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/A92CCB1620314044,hom_indu_03_0,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/C2B47C19DE68850D,hom_indu_03_15,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/C61798400D007CDD,hom_indu_03_5,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/F3BD37CD6B057BA6,hom_indu_03_9,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/F56020BE090EC939,hom_indu_03_10,00000000
+hom_indu_03,Thorax Crunch,data/db/challengebanks/main::59A34A6C5074F88A/F5EB00DA21BEF2F1,hom_indu_03_13,00000000
+hom_indu_04,Stuntman,data/db/challengebanks/main::59A34A6C5074F88A/09B0B555F577DFEF,hom_indu_04_0,00000004
+hom_indu_05,##ID_CHALLENGE_HOM_INDU_04_TITLE,data/db/challengebanks/main::59A34A6C5074F88A/09B0B555F577DFEF,hom_indu_04_0,00000004
+hom_indu_06,Wrecking Ball,data/db/challengebanks/main::59A34A6C5074F88A/5A3EF572C4B4F53C,hom_indu_06_0,00000000
+hom_indu_07,Falling Rocks!,data/db/challengebanks/main::59A34A6C5074F88A/6F26E89668F47A20,hom_indu_07_0,00000004
+hom_indu_08,Man Overboard,data/db/challengebanks/main::59A34A6C5074F88A/AAC895ACC10B0A5F,hom_indu_08_0,00000000
+hom_univ_01_sp,Balcony Bailing,data/db/challengebanks/main::59A34A6C5074F88A/22C08E1005AB7087,hom_univ_01_sp_1,00000004
+hom_univ_01_sp,Balcony Bailing,data/db/challengebanks/main::59A34A6C5074F88A/9CDF62815D4582EE,hom_univ_01_sp_0,00000000
+hom_univ_02_sp,Clock-Knocker,data/db/challengebanks/main::59A34A6C5074F88A/53451C9DB64B50F7,hom_univ_02_sp_1,00000000
+hom_univ_02_sp,Clock-Knocker,data/db/challengebanks/main::59A34A6C5074F88A/5AF924D826545508,hom_univ_02_sp_2,00000000
+hom_univ_02_sp,Clock-Knocker,data/db/challengebanks/main::59A34A6C5074F88A/687E46FB5BA556D2,hom_univ_02_sp_0,00000000
+hom_univ_02_sp,Clock-Knocker,data/db/challengebanks/main::59A34A6C5074F88A/83472DC796314253,hom_univ_02_sp_4,00000000
+hom_univ_02_sp,Clock-Knocker,data/db/challengebanks/main::59A34A6C5074F88A/98464BC7ABA434F1,hom_univ_02_sp_3,00000000
+hom_univ_03_sp,Meateor Shower,data/db/challengebanks/main::59A34A6C5074F88A/8F0FFFE6AC7CA414,hom_univ_03_sp_0,00000004
+hom_univ_04_sp,Meat in Training,data/db/challengebanks/main::59A34A6C5074F88A/074FBBC51DA9B27B,hom_univ_04_sp_1,00000000
+hom_univ_04_sp,Meat in Training,data/db/challengebanks/main::59A34A6C5074F88A/339F30886EF35622,hom_univ_04_sp_8,00000000
+hom_univ_04_sp,Meat in Training,data/db/challengebanks/main::59A34A6C5074F88A/5E5DEFB27B6DDE0D,hom_univ_04_sp_6,00000000
+hom_univ_04_sp,Meat in Training,data/db/challengebanks/main::59A34A6C5074F88A/A09BFDDE0BC33870,hom_univ_04_sp_4,00000000
+hom_univ_04_sp,Meat in Training,data/db/challengebanks/main::59A34A6C5074F88A/AD82FBF60D6C9863,hom_univ_04_sp_3,00000000
+hom_univ_04_sp,Meat in Training,data/db/challengebanks/main::59A34A6C5074F88A/DE6E16621D0C7E79,hom_univ_04_sp_0,00000000
+hom_univ_05_sp,Studious Skydive,data/db/challengebanks/main::59A34A6C5074F88A/330072ADADEA047A,hom_univ_05_sp_0,00000000
+hom_univ_06_sp,Going…going…Gone!,data/db/challengebanks/main::59A34A6C5074F88A/7349E70EE2A55694,hom_univ_06_sp_2,00000000
+hom_univ_06_sp,Going…going…Gone!,data/db/challengebanks/main::59A34A6C5074F88A/A19E8771E6E9A485,hom_univ_06_sp_0,00000000
+hom_univ_07_sp,Bridges of Meat,data/db/challengebanks/main::59A34A6C5074F88A/D0A6728A27A2E23A,hom_univ_07_sp_0,00000004
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/01E2836D3B730867,hom_univ_08_sp_8,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/0B06B92201390D8A,hom_univ_08_sp_2,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/0B7FEA149EB4FD46,hom_univ_08_sp_11,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/0D5B3A79270CB397,hom_univ_08_sp_0,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/1ABD7B8EE83DFDC8,hom_univ_08_sp_6,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/2D4DD89467E9BD87,hom_univ_08_sp_12,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/330DF2F33F0C3712,hom_univ_08_sp_14,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/42EEEF95CAA5DA18,hom_univ_08_sp_4,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/593C3138531808C8,hom_univ_08_sp_7,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/631E12DE170D1AA5,hom_univ_08_sp_3,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/6C41F5E5C7A62CE2,hom_univ_08_sp_5,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/81A8B63390F537E4,hom_univ_08_sp_1,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/81E576EA38BEDAA0,hom_univ_08_sp_9,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/83EB9B05777031A9,hom_univ_08_sp_13,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/8B8C2D8F25ACDBDD,hom_univ_08_sp_10,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/DB4DBFBC7C2A0946,hom_univ_08_sp_15,00000000
+hom_univ_08_sp,Tumbleweed,data/db/challengebanks/main::59A34A6C5074F88A/DE1AC21509A68B46,hom_univ_08_sp_00,00000000
+ots_dwtn_01,Planter Madness,data/db/challengebanks/main::59A34A6C5074F88A/112CF06635C03D54,ots_dwtn_01_0,00000005
+ots_dwtn_02,Wrong Hole,data/db/challengebanks/main::59A34A6C5074F88A/D94D86D7AF390BC8,ots_dwtn_02_0,00000005
+ots_dwtn_03,Ender's Stair,data/db/challengebanks/main::59A34A6C5074F88A/777F0D28270CB9C3,ots_dwtn_03_0,00000005
+ots_dwtn_04,The Ninth Dimension,data/db/challengebanks/main::59A34A6C5074F88A/A5218CFF22F1AFDD,ots_dwtn_04_0,00000005
+ots_dwtn_05,Aletown Alley,data/db/challengebanks/main::59A34A6C5074F88A/AB7110306BBEE95B,ots_dwtn_05_0,00000005
+ots_dwtn_06,Arbor Ledge,data/db/challengebanks/main::59A34A6C5074F88A/98E3E310B952FD47,ots_dwtn_06_0,00000005
+ots_ind_01,#OTSTransition,data/db/challengebanks/main::59A34A6C5074F88A/32AD0CE9A843FD06,ots_ind_01_0,00000005
+ots_indu_01,Grinds of Destiny,data/db/challengebanks/main::59A34A6C5074F88A/F3EA9F92B1648DB9,ots_indu_01_0,00000005
+ots_indu_02,Rock Blocks,data/db/challengebanks/main::59A34A6C5074F88A/3A807A363BCFDD6E,ots_indu_02_0,00000000
+ots_indu_03,Park This,data/db/challengebanks/main::59A34A6C5074F88A/7560C949F79E560D,ots_indu_03_0,00000000
+ots_indu_04,Splitter,data/db/challengebanks/main::59A34A6C5074F88A/38CAF4753053F271,ots_indu_04_0,00000000
+ots_indu_05,Concrete Playground,data/db/challengebanks/main::59A34A6C5074F88A/0AE0985CBCD6AB37,ots_indu_05_0,00000000
+ots_univ_01,The Kink,data/db/challengebanks/main::59A34A6C5074F88A/D5E47DD231563745,ots_univ_01_0,00000005
+ots_univ_02,Stadium Bank,data/db/challengebanks/main::59A34A6C5074F88A/412196DEFC31D2FE,ots_univ_02_0,00000005
+ots_univ_03,Drainage Ditch,data/db/challengebanks/main::59A34A6C5074F88A/96BA26A3E3CDC016,ots_univ_03_0,00000005
+ots_univ_04,Library Exit,data/db/challengebanks/main::59A34A6C5074F88A/4A2B616B4B144E1C,ots_univ_04_0,00000005
+ots_univ_05,The Wall,data/db/challengebanks/main::59A34A6C5074F88A/832C021A8257BEA2,ots_univ_05_0,00000005
+photo_anyw_01,Billboard Photo 5,data/db/challengebanks/main::59A34A6C5074F88A/3A4E0C456B030851,photo_anyw_11_0,00000000
+photo_anyw_01,Billboard Photo 5,data/db/challengebanks/main::59A34A6C5074F88A/CAEA868D0719BE97,photo_anyw_11_1,00000000
+photo_anyw_02,Ad Photo 5,data/db/challengebanks/main::59A34A6C5074F88A/3A4E0C456B030851,photo_anyw_11_0,00000000
+photo_anyw_02,Ad Photo 5,data/db/challengebanks/main::59A34A6C5074F88A/CAEA868D0719BE97,photo_anyw_11_1,00000000
+photo_anyw_11,Billboard Photo 1,data/db/challengebanks/main::59A34A6C5074F88A/62A0A75AD47F5E19,photo_anyw_11_2,00000000
+photo_anyw_11,Billboard Photo 1,data/db/challengebanks/main::59A34A6C5074F88A/CAEA868D0719BE97,photo_anyw_11_1,00000000
+photo_anyw_12,Ad Photo 1,data/db/challengebanks/main::59A34A6C5074F88A/3A4E0C456B030851,photo_anyw_11_0,00000000
+photo_anyw_12,Ad Photo 1,data/db/challengebanks/main::59A34A6C5074F88A/CAEA868D0719BE97,photo_anyw_11_1,00000000
+photo_anyw_21,Billboard Photo 2,data/db/challengebanks/main::59A34A6C5074F88A/3A4E0C456B030851,photo_anyw_11_0,00000000
+photo_anyw_21,Billboard Photo 2,data/db/challengebanks/main::59A34A6C5074F88A/CAEA868D0719BE97,photo_anyw_11_1,00000000
+photo_anyw_22,Ad Photo 2,data/db/challengebanks/main::59A34A6C5074F88A/3A4E0C456B030851,photo_anyw_11_0,00000000
+photo_anyw_22,Ad Photo 2,data/db/challengebanks/main::59A34A6C5074F88A/CAEA868D0719BE97,photo_anyw_11_1,00000000
+photo_anyw_31,Billboard Photo 3,data/db/challengebanks/main::59A34A6C5074F88A/3A4E0C456B030851,photo_anyw_11_0,00000000
+photo_anyw_31,Billboard Photo 3,data/db/challengebanks/main::59A34A6C5074F88A/CAEA868D0719BE97,photo_anyw_11_1,00000000
+photo_anyw_32,Ad Photo 3,data/db/challengebanks/main::59A34A6C5074F88A/3A4E0C456B030851,photo_anyw_11_0,00000000
+photo_anyw_32,Ad Photo 3,data/db/challengebanks/main::59A34A6C5074F88A/CAEA868D0719BE97,photo_anyw_11_1,00000000
+photo_anyw_41,Billboard Photo 4,data/db/challengebanks/main::59A34A6C5074F88A/3A4E0C456B030851,photo_anyw_11_0,00000000
+photo_anyw_41,Billboard Photo 4,data/db/challengebanks/main::59A34A6C5074F88A/CAEA868D0719BE97,photo_anyw_11_1,00000000
+photo_anyw_42,Ad Photo 4,data/db/challengebanks/main::59A34A6C5074F88A/3A4E0C456B030851,photo_anyw_11_0,00000000
+photo_anyw_42,Ad Photo 4,data/db/challengebanks/main::59A34A6C5074F88A/CAEA868D0719BE97,photo_anyw_11_1,00000000
+photo_dwtn_01,Parkade Entry Gap,data/db/challengebanks/main::59A34A6C5074F88A/73A8E69F633F98EA,photo_dwtn_01_0,00000005
+photo_dwtn_02,Garage Grind,data/db/challengebanks/main::59A34A6C5074F88A/FC78DE5AC5032E45,photo_dwtn_02_0,00000000
+photo_dwtn_03,Over Troubled Waters,data/db/challengebanks/main::59A34A6C5074F88A/975041A41BBAFA26,photo_dwtn_03_0,00000005
+photo_dwtn_04,Wayward Waterfall,data/db/challengebanks/main::59A34A6C5074F88A/BFD3BF7491EBD1F6,photo_dwtn_04_0,00000000
+photo_dwtn_05,Thar She Blaows!,data/db/challengebanks/main::59A34A6C5074F88A/9AE689E707282CB6,photo_dwtn_05_0,00000000
+photo_dwtn_06,Sign of the Grinds,data/db/challengebanks/main::59A34A6C5074F88A/D3EEDF8B829CE1EA,photo_dwtn_06_0,00000000
+photo_dwtn_07,T-Mobile Storefront Photo,data/db/challengebanks/main::59A34A6C5074F88A/C50E1DCB8D7B66F5,photo_dwtn_07_0,00000000
+photo_ind_01,ID_CHALLENGE_M_1A_05_PHOTO_RAIL_TITLE,data/db/challengebanks/main::59A34A6C5074F88A/A2BD329F81187E8E,photo_ind_01_0,00000000
+photo_indu_01,Dozer Grind,data/db/challengebanks/main::59A34A6C5074F88A/FDA3F19DED818EEB,photo_indu_01_0,00000000
+photo_indu_02,Tunnel Blasting,data/db/challengebanks/main::59A34A6C5074F88A/BA699B571CFF5630,photo_indu_02_0,00000000
+photo_indu_03,The Easy Spot,data/db/challengebanks/main::59A34A6C5074F88A/7E9194989A3EE1C9,photo_indu_03_0,00000000
+photo_indu_04,Launch Party,data/db/challengebanks/main::59A34A6C5074F88A/ACF8DC7604675479,photo_indu_04_0,00000000
+photo_indu_05,Little Bit of Danger,data/db/challengebanks/main::59A34A6C5074F88A/843ABA8491BE11EA,photo_indu_05_0,00000000
+photo_indu_06,TSM Cover,data/db/challengebanks/main::59A34A6C5074F88A/5A8489A099A594BE,photo_indu_06_0,00000000
+photo_univ_01,Hip Hop,data/db/challengebanks/main::59A34A6C5074F88A/3074A0E75DED8864,photo_univ_01_0,00000005
+photo_univ_02,First TSM Photo,data/db/challengebanks/main::59A34A6C5074F88A/A2213A8772F8C194,photo_univ_02_0,00000000
+photo_univ_03,Speed Gap,data/db/challengebanks/main::59A34A6C5074F88A/301C5937A7960C27,photo_univ_03_0,00000000
+photo_univ_04,Jump The Shark,data/db/challengebanks/main::59A34A6C5074F88A/37CD0A1EAF1D5C07,photo_univ_04_0,00000005
+photo_univ_05,First Thrasher Photo,data/db/challengebanks/main::59A34A6C5074F88A/1AFB8C4FE16A2017,photo_univ_05_0,00000005
+photo_univ_06,Bridging the Gap,data/db/challengebanks/main::59A34A6C5074F88A/097FD675D0A84E98,photo_univ_06_0,00000000
+photo_univ_07,Dan Drehobl - Photo,data/db/challengebanks/main::59A34A6C5074F88A/3CB2FD496CCC1EB2,photo_univ_07_0,00000000
+photo_univ_07,Dan Drehobl - Photo,data/db/challengebanks/main::59A34A6C5074F88A/4A0C4569243A4B7F,photo_univ_07_1,00000000
+photo_univ_08,Get Your Trick On,data/db/challengebanks/main::59A34A6C5074F88A/96436E205E61070E,photo_univ_08_0,00000000
+photo_univ_09,Check The Gap,data/db/challengebanks/main::59A34A6C5074F88A/8A975FC2093297B2,photo_univ_09_0,00000000

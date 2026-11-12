@@ -150,7 +150,15 @@ public:
     // the owner places them once per frame, they move on at their velocity between ticks, the solve's push on them
     // is dropped, their contact material is the world's and the pairs are culled by boxes (no native broadphase).
     struct ExternalCapsule{Vec3 a{},b{};float radius{},mass{};Vec3 velocity{};std::uint32_t group{11};};
-    void set_external_capsules(const std::vector<ExternalCapsule>&);
+    // A box body: a living-world vehicle's skater collision body (TU3 cLWVehicleCollision::InitCollisionBodies 82C37458,
+    // one body of collision group 8; LWVehicleModel::CreateFromMesh 82C37018 gives it a box of half the model's
+    // dimensions, mass 500 kg/m^3 x its volume, FillWorldCollisionMasses 82C37630). Its centre, unit axes and the half
+    // extents along them. HOST as the capsules: placed by the owner, moved on at its velocity, the solve's push dropped.
+    struct ExternalBox{Vec3 centre{},x{1.f,0.f,0.f},y{0.f,1.f,0.f},z{0.f,0.f,1.f},half{};float mass{};Vec3 velocity{};std::uint32_t group{8};};
+    void set_external_capsules(const std::vector<ExternalCapsule>& capsules){set_external_shapes(capsules,{});}
+    // The capsules, then the boxes: external_touches() has one entry per shape in that order (every shape given must have
+    // a positive size and mass, or the entries after it shift).
+    void set_external_shapes(const std::vector<ExternalCapsule>&,const std::vector<ExternalBox>&);
     std::size_t external_count()const{return external_.size();}
     // Per capsule, since the last set_external_capsules: a contact row with a board volume / a skater part was built.
     struct ExternalTouch{bool board{},skater{};};
@@ -247,7 +255,7 @@ public:
     void set_hand_drives(const std::array<std::optional<HandDrive>,2>& drives){hand_drives_=drives;}
     // ==== end offboard ====
 private:
-    struct ExternalBody{BodyWords body{};InertiaWords inertia{};std::uint32_t half{},radius{},group{};}; // ==== living world ====
+    struct ExternalBody{BodyWords body{};InertiaWords inertia{};std::uint32_t half{},radius{},group{};bool box{};std::array<std::uint32_t,3> extents{};}; // ==== living world ====
     std::vector<ExternalBody> external_;std::vector<ExternalTouch> external_touches_; // ==== living world ====
     BodyPool* pool_{};std::size_t pool_rejected_{}; // ==== DMO physics ====
     std::array<std::optional<HandDrive>,2> hand_drives_{}; // ==== offboard ====

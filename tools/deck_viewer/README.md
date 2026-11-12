@@ -2455,8 +2455,11 @@ present. Geometry, textures and provenance remain ignored/private. See
 `--living-world` adds the population: census pedestrians, traffic on the RAIN roads and ambient AI skaters on the
 district's recorded lines, at the Free Play sliders' density (pause menu > Free Play > X Settings). Inputs, TU3 rules,
 what is still HOST, verification and the other `--lw-*` flags: research/LIVING_WORLD.md "Port (deck viewer)".
-Regenerate the inputs with tools/livingworld/convert_{peds,vehicles,aiskaters}.py, pack_population.py and pack_aipaths.py
-(research/LIVING_WORLD.md "Data" / "Models"). `--lw-list-clips` prints the pedestrian and skater bank clip names (to check
+Regenerate the inputs with tools/livingworld/convert_{peds,vehicles}.py, pack_population.py and pack_aipaths.py
+(research/LIVING_WORLD.md "Data" / "Models"). The ambient AI skaters need no converted input: their characters are the
+game's usable `characters_marquee` records (db.big: the pros, Cuz, Seb), a cast of 5 drawn at start-up and built from
+`content/marquee.big` at run time into the cache `private/cas/marquee` (`--lw-ai-cast a,b,c` fixes the cast for a test;
+research/LIVING_WORLD.md "Third request 2026-11-12c"). `--lw-list-clips` prints the pedestrian and skater bank clip names (to check
 the clip names the population plays). Each spawn draws its clothing / paint colours from the model's colour lists (the
 S3CENSUS2 `model` lines) and fades with the camera distance (pedestrians 45 -> 55 m, vehicles 65 -> 75 m; dithered, HOST);
 AI skaters fade in over a second and join another line within 4 m at the end of theirs. The `LIVING_WORLD tick` trace
@@ -2480,8 +2483,28 @@ a hidden run cannot push the graph skater, `--test-push` is HOST-only and `--scr
 `ped_toward=D` (while the skater is stopped, a pedestrian walks at it from D m away every 15 s; prints the closest approach),
 `freeze=ai_air|ai_flip|ai_push|ai_grab|ped_avoid|ped_fall|ped_down|ped_getup|car_stop` (the population stops at that moment
 for a still screenshot; the player keeps going, so keep `--frames` short). Example (a knockdown):
+Second pass (2026-11-12b) keys: `float=1` (`LIVING_WORLD_FLOAT`: pedestrian feet against TU3's ground line test), `ground=old` (the previous
+height rule, to compare), `ai_graph=off` (ambient AI skaters on the clip state machine instead of the stock-graph pose), `freeze=ai_grind|ai_land|
+ped_attack`, `freeze_after=N` (skip the first N AI moments); with `zombie=1` the trace counts chases and takedowns and `events=1` prints each one.
 `SKATE3_LW_DIAG="follow=ped;ped_ahead=2;stand_in=6;freeze=ped_fall"` with `--living-world --hidden --standard-camera
 --no-retail-camera --advance-ticks 1 --no-controller --frames 3000 --screenshot out.png`.
+
+Since the 2026-11-12 bug pass (research/LIVING_WORLD.md "Bug pass 2026-11-12"): pedestrians start, stop and turn with the
+game's transition clips (TU3's IntentGen and pedestrian motion graph, living_world_locomotion.hpp; the clips, branch windows
+and speed rows come from db.big `livingworld_entity_animation` at run time: the `LIVING_WORLD animation set` lines), cross the
+navmesh's tile borders (`navmesh N polygons (M tile-border bridges)`), give way by TU3's rules of the road; vehicles are solid
+boxes in the board / skater solve (collision group 8: a hit over 9 m/s bails, a slower one bumps) and AI skaters solid
+capsules; a contact staggers a pedestrian under a 3 m/s closing speed and knocks it down above; in zombie mode the
+pedestrians take the `zombie` animation set with the zombie arm layer, run at the skater beyond 15 m and walk within.
+More diagnostics keys: `snaps=1` (a `LIVING_WORLD_SNAP` line whenever a pedestrian's or AI skater's pose or placement jumps
+between two updates, with the clips, and a `LIVING_WORLD_SNAPS` summary every 600 updates; limits `snap_bone` m/s,
+`snap_turn` deg/s, `snap_root` m/s), `zombie=1` (zombie mode without the cheat code or Free Play), `car_ahead=D` (a census
+car parked D m ahead of the moving skater, side on); `events=1` also prints `stuck pedestrian` lines (the HOST safety net)
+and the update's cost. Two more environment probes: `SKATE3_LW_CLIP_PROBE=<clip>[,<bone>...]` (every stored frame's trajectory
+and bone positions of a pedestrian clip) and `SKATE3_LW_CLIP_LINKS=<clip>,<clip>,...` (for every ordered pair, how far the
+first clip's last frame is from the second's first, and its nearest frame: which clips chain). A hidden run that needs the
+population to react to live input plays its script with `--script-input FILE --script-live` (one tick a frame).
+The `LIVING_WORLD tick` trace also counts `vehicles hit`, `AI skater contacts` and the contact shapes in the solve.
 
 ## Session marker
 
@@ -2517,8 +2540,13 @@ The pause crossbar rows open the game's own screens (research/PAUSE_SUBMENUS.md 
   The **HUD** setting (free skate video settings) hides the trick display. Other values are kept for the session only.
 - **Options > Music Player**: volume, Interactive / Playlist mode and the song list (Down enters the list, X turns a song
   on / off, A marks it playing). Song names are not decoded yet and there is no music playback.
-- **Options > Extras**: Enter Cheat Code (type the code on the keyboard, Enter to submit, Backspace to erase, Esc to cancel;
-  the game's message is shown, the cheat itself is not applied yet), Credits, Videos list.
+- **Options > Extras**: Enter Cheat Code (type the code on the keyboard, Shift for capitals: codes are case-sensitive as in TU3;
+  Enter to submit, Backspace to erase, Esc to cancel). TU3's popup shows and the cheat is applied (research/CHEAT_CODES.md):
+  `streetsweeper` (moved world objects back, their SKATER.P records cleared), `zombie` (Free Play only: pedestrians chase you,
+  needs `--living-world`), `miniskaters` / `mcfly` (Free Play only: small big-headed skater / board without trucks and wheels;
+  enter again to switch off; leaving Free Play switches them off), `deadspacetoo` (Isaac Clarke unlocked), `dontbesomayo`
+  (Miracle Whip park objects and clothing unlocked). Unlocks are saved to the profile; the switches last the session. Credits,
+  Videos list.
 
 - **Create > Replay Editor**: the last 3 minutes of play are recorded (30 fps). RB plays / pauses, LT / RT scrub, D-pad
   left / right jump to the start / end, A opens the Pro Edit Menu (Follow / Tripod / Game camera, Speed, Shake), B leaves.
@@ -2573,7 +2601,8 @@ deck, reckoning and root headings).
 
 Test flags: `--menu-screen ROW` opens a row's screen at start and prints its missing native calls at exit;
 `--menu-input "frame:action,..."` sends FE inputs (up down left right select back option legend tab_next tab_previous pause
-type=TEXT enter_code); `--menu-trace` adds the movies' trace output and the live clip tree; `--on-screen-help analyzer|meter`
+type=TEXT enter_code screen=ROW spawn_picker; a `career/`, `picker/` or `freeplay/` prefix runs a token only in that mode, so one
+script survives the Free Play picker's trip through the character-creator set); `--menu-trace` adds the movies' trace output and the live clip tree; `--on-screen-help analyzer|meter`
 presets On Screen Help. Menu data comes from `python tools/menus/export_menu_data.py` (writes `private/menu/*.txt`).
 
 ## Controls and automation

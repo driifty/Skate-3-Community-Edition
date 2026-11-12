@@ -25,7 +25,7 @@ RUNTIME = ['board-v4.s3deck', 'skater-drives.s3skel', 'skater-rig.s3rig', 'skate
 # The retail game files, copied unchanged from --game-data (the game's data folder) to private/game-data, where the viewer
 # finds them from the repository root (debug_viewer find_district_stream, assets::find_cas_game_file): the worlds and their
 # proxies, world objects, Edit Skater's set / parts / poses, the skater photo and CAS thumbnails, menus, missions, parks.
-GAME_DATA = ['big/db.big', 'big/miscboot.big', 'big/miscload.big', 'big/scene.big', 'big/shaders_final.big', 'big/fedynamic.big',
+GAME_DATA = ['big/db.big', 'big/fedata.big', 'big/miscboot.big', 'big/miscload.big', 'big/scene.big', 'big/shaders_final.big', 'big/fedynamic.big',
     'content/createacharacter.big', 'content/livingworld.big', 'content/marquee.big', 'content/missions.big',
     'content/parkassets.big', 'content/worlddmo.big', 'anim/cac_edit_male.abin', 'anim/cac_edit_female.abin']
 GAME_DATA_GLOBS = ['content/worldDIST_*.big', 'content/proxy*_100_Proxy.big']
