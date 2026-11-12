@@ -1316,21 +1316,56 @@ std::string CasSession::colour_value(int colour_slot) const {
     const auto* c = attrib.find("cac_colour", name);
     return c ? attrib.field(*c, kColourValue) : std::string();
 }
-cac::Record CasSession::built(bool going_into_game) const {
-    auto r = record;
-    if (preview >= 0) r.installed[static_cast<std::size_t>(parts.parts[static_cast<std::size_t>(preview)].slot)] = preview;
+namespace {
+// CasSession::colour_value for any record (the session's own record, or another CAC slot's: slot_profile_text)
+std::string record_colour_value(const AttribDb& attrib, const Record& r, int colour_slot) {
+    if (colour_slot < 0 || static_cast<std::size_t>(colour_slot) >= r.colours.size()) return {};
+    const auto& name = r.colours[static_cast<std::size_t>(colour_slot)];
+    if (name.empty()) return {};
+    const auto* c = attrib.find("cac_colour", name);
+    return c ? attrib.field(*c, kColourValue) : std::string();
+}
+// built()'s correction of a record: CASAssembler::Correct 0x8253F648 (HAIR / SKIN colours), then Correct's stamp tail
+// (sub_8253F9D0): a hat / shirt / board graphic needs its slot's part, and that part IsLogoable
+Record corrected_record(const PartDb& parts, const AttribDb& attrib, Record r, bool going_into_game) {
     Player pl = r.installed;
-    Assembler{parts}.correct(pl, r, parts.index(colour_value(1)), parts.index(colour_value(2)), going_into_game); // HAIR / SKIN colours
+    Assembler{parts}.correct(pl, r, parts.index(record_colour_value(attrib, r, 1)), parts.index(record_colour_value(attrib, r, 2)), going_into_game);
     r.installed = pl;
-    // Correct's stamp tail (sub_8253F9D0): a hat / shirt / board graphic needs its slot's part, and that part IsLogoable
     for (const int key : {0, 1, 2}) {
         const int i = r.installed[static_cast<std::size_t>(key == 0 ? hat : key == 1 ? outer_torso : skate_board)];
         if (i < 0 || !parts.parts[static_cast<std::size_t>(i)].flag(is_logoable)) r.remove_stamp(key);
     }
     return r;
 }
-std::string CasSession::profile_text(bool going_into_game) const {
-    const auto r = built(going_into_game);
+} // namespace
+
+cac::Record CasSession::built(bool going_into_game) const {
+    auto r = record;
+    if (preview >= 0) r.installed[static_cast<std::size_t>(parts.parts[static_cast<std::size_t>(preview)].slot)] = preview;
+    return corrected_record(parts, attrib, std::move(r), going_into_game);
+}
+namespace {
+std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, const Record& r);
+} // namespace
+std::string CasSession::profile_text(bool going_into_game) const { return record_profile_text(parts, attrib, built(going_into_game)); }
+std::optional<std::string> CasSession::slot_profile_text(int slot) const {
+    if (!loaded || !profile || slot < 0 || slot > 4) return std::nullopt;
+    std::optional<CacBackEndData> cac;
+    try { cac = profile->skaters(); } catch (const std::exception&) { return std::nullopt; }
+    const auto& data = cac ? cac->records[static_cast<std::size_t>(slot)] : std::optional<CacRecordData>{};
+    if (!data || !data->unparsed.empty() || !cac_record_valid(*data)) return std::nullopt;
+    Record defaults; // the authored morph defaults, as ensure_loaded (zones the save does not carry keep them)
+    for (const auto* m : attrib.of_class("cac_morph_params")) {
+        const auto zone = attrib.field(*m, kMorphZone);
+        if (!m->parent.empty() && !zone.empty()) {
+            const auto z = static_cast<std::size_t>(std::atoi(zone.c_str()));
+            if (z < defaults.morphs.size()) defaults.morphs[z] = field_float(attrib, *m, kMorphDefault);
+        }
+    }
+    return record_profile_text(parts, attrib, corrected_record(parts, attrib, record_from_save(*data, parts, attrib, defaults), true));
+}
+namespace {
+std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, const Record& r) {
     std::ostringstream out;
     for (int s = 0; s < slot_count; ++s)
         if (const int i = r.installed[static_cast<std::size_t>(s)]; i >= 0)
@@ -1365,6 +1400,7 @@ std::string CasSession::profile_text(bool going_into_game) const {
     out << "male\t" << (r.male ? 1 : 0) << "\ncorrected\n"; // tools/cas/cas_build.py builds these parts as they are
     return out.str();
 }
+} // namespace
 std::vector<cac::Colour> CasSession::colours_for_zone(int colour_slot) const {
     // CASColourHelper::GetColoursAvailableForZone: the cac_colour family under the zone's default colour, by sort order.
     std::vector<Colour> out;

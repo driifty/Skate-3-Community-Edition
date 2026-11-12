@@ -149,6 +149,9 @@ public:
     bool open_screen(std::string_view row);
     // The row's screen as its own FE state, with no crossbar under it (Edit Skater: FrontEndState_CaC, not a pause screen).
     bool open_screen_alone(std::string_view row);
+    // ==== Call Skater ==== the row's screen over the character-creator set (the set is its own scene here): when it closes the
+    // front end closes too, and the host returns to the world with the crossbar (TU3 827064D8 pops state 62 to the crossbar).
+    bool open_screen_over_set(std::string_view row);
     const FeScreen* current_screen() const { return state_ == State::screen ? current_ : nullptr; }
     // The Free Play skater picker (cas/spawnskater.apt, eScreenMode_Freeskate) shown between the Free Play row and the options screen.
     // INFERRED order: the user reports the picker sits between the pause menu and the traffic / pedestrian screen.
@@ -173,6 +176,7 @@ public:
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     bool active() const;               // any pause screen open (the game is paused)
+    bool closed() const { return state_ == State::closed; } // no FE state pushed (a screen may still be playing its outro)
     bool in_challenge_map() const { return state_ == State::challenge_map; }
     const FeBlur& blur() const { return crossbar_.blur(); }
     void hold_pause_blur() { crossbar_.hold_blur(); } // ==== trick guide ==== the crossbar a Trick Guide return keeps, blurred again
@@ -195,6 +199,7 @@ private:
     bool options_from_picker_ = false, resume_career_ = false;
     bool picker_in_set_ = false; // the picker was opened by open_spawn_picker (the character-creator set scene)
     std::string challenge_action_;
+    bool screen_over_set_ = false; // current_ was opened by open_screen_over_set
     State state_ = State::closed;
 };
 

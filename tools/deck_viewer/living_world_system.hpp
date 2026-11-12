@@ -511,6 +511,9 @@ public:
         }
         return mask;
     }
+    // ==== Call Skater ==== the parents a skater actor's binding takes for its palette joints (names, stored parents); unset: as stored.
+    // The host repairs palette roots through the presentation skeleton (presentation_helpers.hpp presentation_skin_parents).
+    std::function<std::vector<std::int32_t>(const std::vector<std::string>&, const std::vector<std::int32_t>&)> skater_skin_parents;
     template <class Viewer>
     void bind(Viewer& viewer, std::size_t first, const ClipBank* pedestrian_bank, const ClipBank* skater_bank, const AiPaths* lines) {
         ped_bank_ = pedestrian_bank;
@@ -553,12 +556,10 @@ public:
             const auto board = i++;
             if (skater_bank_) {
                 a.joint_names = viewer.extra_actor_joint_names(a.actor.instance);
-                a.actor.binding = Binding::make(*skater_bank_, viewer.extra_actor_joint_names(a.actor.instance), viewer.extra_actor_joint_parents(a.actor.instance),
-                                                viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips", true);
-                // `true`: every AI skater is a retail marquee skin now (built from marquee.big), whose face / hair / hat joints are
-                // rooted apart from the body and have no OnBoard bone: they ride the head (Binding::make, PROVISIONAL presentation
-                // rule, first used for the follow leader). Without it they stay at the actor's root: a strip of hair pulled from
-                // the head of a crouching skater (still p3-cuz, 2026-11-12).
+                auto skin_parents = viewer.extra_actor_joint_parents(a.actor.instance); // ==== Call Skater ==== skater_skin_parents
+                if (skater_skin_parents) skin_parents = skater_skin_parents(viewer.extra_actor_joint_names(a.actor.instance), skin_parents);
+                a.actor.binding = Binding::make(*skater_bank_, viewer.extra_actor_joint_names(a.actor.instance), skin_parents,
+                                                viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips", a.leader);
                 a.actor.attachment = Pedestrian::Attachment{board, viewer.extra_actor_joint_names(board).size(), bone_index(*skater_bank_, "SKATEBOARD_ROOT")};
                 // mcfly: the board's truck joints and everything under them (the wheels), by name (cheats::kHoverboardZeroScale).
                 const auto& names = viewer.extra_actor_joint_names(board);

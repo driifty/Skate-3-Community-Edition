@@ -451,6 +451,7 @@ bool PauseFrontEnd::open_screen(std::string_view row) {
     if (crossbar_.is_open()) crossbar_.leave(sound_hash(sound_crossbar_leave));
     current_ = found->second;
     current_->open();
+    screen_over_set_ = false;
     state_ = State::screen;
     events.push_back("FE push " + std::string(row));
     return true;
@@ -461,8 +462,16 @@ bool PauseFrontEnd::open_screen_alone(std::string_view row) {
     if (found == screens_.end() || !found->second) return false;
     current_ = found->second;
     current_->open();
+    screen_over_set_ = false;
     state_ = State::screen;
     events.push_back("FE push " + std::string(row) + " (no crossbar)");
+    return true;
+}
+
+bool PauseFrontEnd::open_screen_over_set(std::string_view row) {
+    if (!open_screen_alone(row)) return false;
+    screen_over_set_ = true;
+    events.back() += " over the set";
     return true;
 }
 
@@ -470,6 +479,7 @@ void PauseFrontEnd::toggle() {
     switch (state_) {
     case State::screen:
         if (current_) current_->close();
+        screen_over_set_ = false;
         crossbar_.release_blur();
         state_ = State::closed;
         events.push_back("FE pop all");
@@ -565,6 +575,7 @@ void PauseFrontEnd::input(FeInput input) {
                 crossbar_.leave(sound_hash(sound_crossbar_leave));
                 current_ = found->second;
                 current_->open();
+                screen_over_set_ = false;
                 state_ = State::screen;
                 events.push_back("FE push " + item->name);
             } else {
@@ -622,6 +633,12 @@ void PauseFrontEnd::input(FeInput input) {
     if (state_ == State::screen && current_) {
         if (current_->input(input)) {
             current_->close();
+            if (screen_over_set_) { // ==== Call Skater ==== the host leaves the set for the world, where the crossbar re-enters
+                screen_over_set_ = false;
+                state_ = State::closed;
+                events.push_back("FE pop screen (set): leaving the set for the crossbar");
+                return;
+            }
             crossbar_.open(false); // the pause blur stays up
             state_ = State::crossbar;
             events.push_back("FE pop screen");

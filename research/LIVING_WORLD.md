@@ -1694,15 +1694,19 @@ dumps `research/private/tu3/symbols/lw2-a/run30..run34`.
 - viewer/src/debug_viewer.cpp, the actor loader: a built skater (`<name>.native.s3matx` beside it) gets its own
   `<name>.materials.s3matx` + `<name>.native.s3matx`, its board `<name>.board.s3skater` the same pair, both matched to the game's
   stored textures with the model (`attach_archive_originals`); the player character's maps no longer land on such a bundle.
-- Every AI skater's binding lets the face / hair / hat joints ride the head (`Binding::make`, the follow leader's rule): the
-  marquee skins root those joints apart from the body and the OnBoard bank has no bone for them (still: a strip of Cuz's hair
-  stayed at the actor's root).
+- Face / hair / hat joints: the marquee skins root those joints apart from the body and the OnBoard bank has no bone for them
+  (first Cuz still: a strip of his hair stayed at the actor's root). On the branch they rode the head (`Binding::make`'s
+  follow-leader rule for every AI skater); since main was merged in (2026-11-12 night) main's Call Skater rule does it instead,
+  for every skater actor: `System::skater_skin_parents` puts the palette roots under their presentation-skeleton ancestor, as
+  the player's skin (`SKIN_ANCESTRY skater actor: 31 palette roots under their presentation-skeleton ancestor`), and the
+  head rule is the leader's only again. The Cuz still was taken again on the merged tree: clean.
 
 ### HOST in this change
 The cast is fixed for the session (TU3: 2 or 3 loaded, one swapped at most every 1800 ticks); uniform draws (TU3 prefers a
-character whose AI profile fits the paths in range, and the lowest (recipe, path) score at the spawn); no teammates (the profile's
-team members are not built) and no community skaters (no network); a pro whose `_prop` stands in the world (a challenge sign-up)
-can also ride; the face / hair joints ride the head rigidly (PROVISIONAL, no FACE stream). Still converted: the mission leaders
+character whose AI profile fits the paths in range, and the lowest (recipe, path) score at the spawn); no teammates in the draw
+(TU3 takes a created team member; main's Call Skater builds one from its CAC record, `call_skater_model`, which the draw does not
+use yet) and no community skaters (no network); a pro whose `_prop` stands in the world (a challenge sign-up) can also ride;
+the face / hair joints ride their skeleton ancestor rigidly (no FACE stream). Still converted: the mission leaders
 and sign-up characters (`private/npcs/leaders`, Drifty's missions), the stock board (`private/retail-board`), pedestrians and
 vehicles (research/RETAIL_DIRECT.md); `private/livingworld/aiskaters` is only read by the `--lw-test-ai` test flag.
 
@@ -1724,3 +1728,7 @@ vehicles (research/RETAIL_DIRECT.md); `private/livingworld/aiskaters` is only re
   session notes folder. The first Cuz still showed a strip of hair pulled from his head to the actor's root (the face / hair
   joints); gone with the head rule.
 - Final tree: full Release build clean (/W4 /WX), ctest 183 / 183. Nothing was played by a person.
+- After merging main 2ac5194 into the branch (Call Skater in the character-creator set, loading times, ticker / tree animation;
+  7 conflicted files): full Release build clean, ctest 183 / 183; a random cast (lucas_puig, dan_drehobl, brayden_szafranski,
+  darren_navarette, attiba_jefferson) 0 AI skater snaps in 5123 poses over 1800 ticks; `--lw-skate-with chris_cole` beside the
+  ambient jason_dill / seb: 2 snaps in 5153 poses.

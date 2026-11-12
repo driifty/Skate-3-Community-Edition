@@ -257,6 +257,12 @@ public:
     }
     const std::string& active_district()const{return active_district_;}
     const missions::Mission* catalog_mission(std::string_view id)const{return catalog_.find(id);}
+    // ==== loading times ==== the Challenge Map's location rows as "id=world" (SKATE3_TEST_TELEPORT list)
+    std::vector<std::string> location_ids()const{
+        std::vector<std::string> out;
+        for(const auto& d:catalog_.map_districts)for(const auto& location:d.locations)out.push_back(location.id+"="+location_world(d,location));
+        return out;
+    }
     std::string destination_district(std::string_view id)const{
         for(const auto& location:catalog_.locations)if(location.id==id)return catalog_.district;
         for(const auto& d:catalog_.map_districts)for(const auto& location:d.locations)if(location.id==id)return location_world(d,location);

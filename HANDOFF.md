@@ -96,6 +96,164 @@ hand-over note in the session notes folder: `lw-fix-ped-locomotion.md`, `lw-fix-
   world block: `lw_at` / `lw_velocity`, `lw_shape_owners` replaces `lw_capsule_peds`, the clip probes after the bank loads, the
   `LIVING_WORLD tick` trace line), `tools/deck_viewer/CMakeLists.txt` (+ skate3_living_world_tests).
 
+PLAYTEST BUILD 612390 (2026-11-12, Claude coordinator; user: "make a new playtest build with all the shi the bug testing
+sesions did"): build-dist\Skate3Native-playtest refreshed in place, NOT zipped. Main 6f70d9c, not pushed (origin/main has
+2 commits from frdriifty, c2f0208 + merge 9f04e19, follow-mission audit, not in main or this build).
+- Contents: every playtest-654014 bug branch was already merged by its session except loading-times, merged here
+  (6f70d9c; see LOADING TIMES below), plus ticker + tree-animate. Release build-main clean, ctest 175/175 (-j 1).
+- _internal\skate3_deck_viewer.exe md5 9edb79121643 (was 0b331f0b8378 = 654014); skate3_controller_config.exe f81c9525ff48
+  (long-paths manifest; was the 9 Nov build).
+- launch.bat (LF): BUILD_ID 612390; the long-paths edits from research/LONG_PATHS.md (a second installation check through
+  "\\?\", the folder warning at 226 characters instead of 60). README: title / console line, setup step 1 "unzip anywhere",
+  a NEW in 612390 list. game_data\HOW_TO_ADD_GAME_DATA.txt: the short-path paragraph removed. config.ini unchanged.
+- Removed (to the coordinator scratchpad playtest-before-612390, with the old exes / launch.bat / README / config.ini):
+  _internal\work\retail-ui\authored\source\images\skatepark (16 converted pictures, now read from fedynamic.big) and a stale
+  _internal\private\vulkan-map-*.cache from the user's 654014 runs (130 MB; the new exe uses one ...-L16384x64.cache).
+- Verified on M:\S3T\slim (outside the dev tree, robocopy-mirrored, profile kept), launch.bat's arguments, hidden + muted +
+  scratch profile: University; SKATE3_TEST_TELEPORT travel University -> DownTown -> Industrial -> MegaPark -> SanitariumDLC ->
+  University (6 scenes; MegaPark 5.7 s, the rest 3.9 - 12.9 s); Edit Skater Finish (CAS_PHOTO saved); Free Play picker ->
+  University arrival -> back; --living-world. All exit 0 / SHUTDOWN clean / validation 0; PARK_SETUP pictures 16 + 2 + 4;
+  problem lines vs 654014's runs of the same scenario: 0 new. run.bat --hidden --no-controller --frames 300: console = the
+  build line only, exit 0. The FIRST launch of the new exe took 88 s (Vulkan instance 35 s cold + the one-time map
+  pipeline compile ~47 s at Idle priority with other sessions' builds and a viewer running); later launches 6.8 - 11 s.
+  Not driven: Trick Guide, Trick Analyzer, Replay Editor, Challenge Map panel, Call Skater (their sessions checked them;
+  scene.big / miscload.big / fedynamic.big / marquee.big / the DLC packs they read are all in _internal\private\game-data).
+
+LOADING TIMES (2026-11-11 / 12, Claude side session, branch `loading-times` off main d2b340c, worktree `..\skate3-loading-times`,
+build `.TESTING BUILDS\builds\loading-times`, launcher `.TESTING BUILDS\loading-times.bat`; user, playtest 654014: "loading screens
+seem to take ages sometimes"). DONE. MERGED into main by the coordinator for the next playtest (user, 2026-11-12: "make a new playtest build with all
+the shi the bug testing sesions did"); conflicts resolved: HANDOFF / PROJECT_MEMORY kept both, vk_renderer.cpp took this
+branch's make_map_set_layout with main's binding 10 vertex stage (the ticker's UV scroll). Not pushed. Write-up with TU3 addresses, method and the before / after tables:
+research/LOADING_TIMES.md. Commits 47632b9 (instrumentation), 3dc8e49 (fixed layout + start-up compile + texture memo + A/B +
+test hook), ec70566 (park lookup), d04eda7 (park pieces + graph timing), b3057f9 (compile starts behind the loading screen), docs
+on top. Measuring copy M:\S3LT\playtest
+(4.6 GB) deleted 2026-11-12 at the user's request; the logs are in research/private/loading-times/.
+- Cause of "ages" (R, measured): the 11 map pipelines take ~21 s to compile with no app cache, and their descriptor layout was
+  sized per map (texture count rounded to a power of two, exact cube count), so every new size compiled them all again: University
+  4096/6, the CAS set 512/1, Industrial 4096/3, MegaPark / DLC 2048/2 ... On a new build (shader change = new cache file) the first
+  launch, the first Edit Skater / picker and the first visit to each other-sized world each took ~20 s more. And the cache did not
+  stay warm: it stopped at ~54.6 MB (4 layout sets) and MegaPark then recompiled ~16 s on every visit (31.7 - 40 s loads, warm).
+- TU3 (R): shaders_final.big is loaded once at boot (Sk8AppMan::Init 0x826D5980 -> 0x826D35F8 -> render init 0x826DD6B8 ->
+  0x8280A0C8 FileLoader::SyncLoad), never per world. IDA copy research/private/tu3/symbols/sk83_tu3-loading.i64.
+- Fixes (HOST, no shader / state / draw / descriptor content change): (1) one fixed map layout, 16384 textures / 64 cubes (spare
+  slots white as before; largest seen DownTown 3822 / 5), one pipeline set and one 13.7 MB cache file (`...-L16384x64.cache`) for
+  every scene; (2) its compile starts on worker threads as soon as the loading screen shows (DebugViewer / VulkanRenderer::
+  prepare_map_pipelines) and the first map waits only for the rest; (3) the skater / board / material-map texture matches to the
+  createacharacter originals are kept per process (0.45 - 1.4 s every scene -> ~5 ms); (4) the park projected-lightmap lookup (all 9
+  DLC packs' vaults parsed every load, ~0.25 s) is kept per process; (5) a skate.Park reads each distinct piece model once in one
+  load step (MegaPark: 57 models for 451 pieces in 0.2 s; one step per piece cost a loading frame each, ~15 s hidden).
+- Numbers (hidden runs, request -> first frame, s; RTX 4070 Ti SUPER, other sessions' viewers and builds running). Playtest-layout
+  copy M:\S3LT\playtest: first launch of a build 34.5 -> 22.5; first Edit Skater 22.7 -> 3.6; Industrial first visit 26.8 -> 6.9;
+  MegaPark first 36.5 -> 3.7, warm 31.7 -> 3.5 (median of 2); warm launch 8.4 -> 6.8; warm picker 2.8 -> 1.6; warm Edit Skater
+  3.7 -> 2.9; district returns 0.2 - 0.8 lower. Dev tree (repo root): MegaPark warm 16.4 -> 3.2, Industrial 7.1 -> 5.5, picker
+  4.4 -> 1.9, Edit Skater 3.7 -> 2.6. Full tables in research/LOADING_TIMES.md 4 (one launch outlier explained there).
+- A / B: SKATE3_LOADING_AB=old gives the old behaviour from the same exe. Test hook: SKATE3_TEST_TELEPORT="FRAME:ID;..." (Challenge
+  Map location ids; `list` prints them). Instrumentation: LOAD_TIMING (begin / loading_screen / menu / viewer / ready / first_frame
+  from_request_ms), LOADING renderer_init, LOADING pipeline_create (> 25 ms), GRAPH_SKATER load_ms, offload `at_ms`.
+- Checked: Release build clean (all targets), ctest 168/168 (-j 1, idle) on b3057f9. Hidden runs (copy and dev tree, 2 warm
+  passes each, interleaved A/B): launch, travel University -> DownTown -> Industrial -> MegaPark -> Sanitarium DLC -> University,
+  Team > Edit Skater > Back > Yes, Career > Free Play picker > Go Skate: all exit 0, same scene sequence old vs new; the map
+  pipelines are reused in every scene after the first. `--validation` on the travel chain: 0 validation messages (12 viewers).
+- Not done / open: the first launch after a new build or driver still compiles ~19 - 21 s once (inherent to the 2.7 / 3.3 MB uber
+  shaders; now behind the loading screen); per-scene animation graph load (~0.2 s, StockAnimation ~175 ms: const and internally
+  locked, could be shared per process) and the geometry upload (0.1 - 0.4 s) left as they are (research/LOADING_TIMES.md 5); no
+  visible-window run (hidden runs present at ~30 fps, so their per-step costs are pessimistic).
+
+CALL SKATER IN THE CHARACTER-CREATOR SET (2026-11-11 / 12, Claude side session, branch `call-skater`; playtest 654014 bug: "Call
+Skater should take you to the Free Play / Edit Skater set, like retail"). MERGED into main as 3f32c55 on the user's "merge and delete
+yo shit" (2026-11-12), NOT pushed: rebased onto dc10ae3 first, then Release build clean, long_paths check clean, ctest 175/175 (-j 1),
+hidden Call Skater run on the rebased exe (Andrew -> Atiba swapped in place, A -> attiba_jefferson called, crossbar open). Branch,
+worktree `..\skate3-call-skater`, test build, launcher `.TESTING BUILDS\call-skater.bat`, the IDA copy sk83_tu3-callskater.i64 and the
+teammate caches in private/cas/teammates removed; the dumps in research/private/tu3/symbols/call-skater stay. Write-up with addresses
+and R / I / P labels: research/CALL_SKATER.md.
+- TU3 (R): the crossbar row (StartHub 8261BC30 kind 37) sends Flow message 82 like the Free Play rows (27 / 28) and pushes FE state 62
+  in mode 100: StateCAC's picker sub-state (82706138 -> 827061D8) pauses the game and loads DIST_CreateSakter as a loose world; every
+  highlight sends 0x8D (8264DD68) and 82705E88 / 82706370 load that skater's preview. A (8264DB30): the ID_CALL_SKATER_LIMIT_REACHED popup
+  when the 3 SkateWith slots are taken (screen stays), else call (827C5C50, no-op for one already called); X (8264DF18 key 5) dismisses;
+  A / X / B all send message 140: 827064D8 unloads the set and the crossbar under state 62 re-enters over the paused world.
+- The list (R, cSpawnableSkaterManager 82558438): groups You / Teammates / Community / Pro / IP / Presets; mode 100 clears You and Presets
+  (Community needs Live). Teammates = members 0 .. active-2, member i -> characters_marquee teammate_0<i+1> -> CAC slot (0xF31C8877),
+  label member i's name. Pros / IP pass 8264D4C8 (flag 0x1B05CA19, pros also need the unlock): no Coach Frank (as the retail screenshot),
+  IP only Cuz / Seb. 146 of 148 sample saves: members 0..3 = the four teammates' names, member 4 "Teammate" (the port's collect_team
+  writing the player's name into member 0 is a follow-up, not changed).
+- Port: Call Skater from the crossbar carries the window to the set (MapTravelRequest::call_skater, `--call-skater`) with the highlighted
+  row's skater; in the set it runs over the set (PauseFrontEnd::open_screen_over_set), each resting highlight swaps the preview (as Free
+  Play), A / X / B return to the saved spot with the crossbar open and the new `--lw-skate-with`. Rows from db.big at run time
+  (pause_menu_host build_call_skater_rows, refreshed on every open); teammates' skaters built at run time from their CAC record
+  (CasSession::slot_profile_text + the live builder, cached in private/cas/teammates) and usable as called living-world skaters.
+  Also: the set runs no living world and no longer restores the profile's dropped props (an oil drum in front of the camera with some
+  saves, and the set registered as a world for profile writes); prepare_mode no longer opens the crossbar while a screen plays its outro.
+- Checked: hidden muted runs on save copies (scratchpad): the set with the list + Andrew Reynolds (user save, --all-skaters; list = the
+  retail order without Coach Frank), Teammates 1..4 + teammate 1 / 2 built from CAC slots 1 / 2 (sample save), A -> world + crossbar +
+  andrew_reynolds called, X -> dismissed, B -> unchanged, A on a teammate -> teammate_01 loaded as a living-world actor; validation 0.
+  freeskate_options_authored_ui gains the Call Skater route / list / limit checks. The headings come from the retail localisation
+  (ID_CIC_TEAMMATES / _PRO_SKATERS / _IP_SKATERS). Fresh Release build of `.TESTING BUILDS\builds\call-skater` clean (--parallel 4, Idle);
+  ctest -j 1: 168/168 passed. Launcher checked hidden (own save and `team`). The two teammates built in the runs are cached in
+  private/cas/teammates (runtime cache, safe to delete).
+- 2026-11-12, on the new Free Play pipeline (user: "use the latest freeplay shit now cause the freeplay pipeline is different"):
+  rebased on main 39e8c01 (freeplay-characters merged). Pros are named as the Free Play picker names them (freeplay_row_model) and built
+  from marquee.big at load (marquee_character); Call Skater's rows in the set use the picker's in-place swap (worker read +
+  DebugViewer::replace_character; reload only when a swap fails); rows enabled by the marquee.big recipe (Deer Man / Lizard King now
+  listed on); called pros in the living world are built from marquee.big and every skater actor's palette roots go through
+  presentation_skin_parents (lw::System::skater_skin_parents: Andrew 31 face joints repaired, no stretched face). main's trick-guide
+  arrival check (`!menu->active()`) skipped the crossbar while Call Skater played its outro: now `front_end_closed()`.
+  Checked hidden: Andrew -> Atiba -> Benny swapped in place (read 2.5 s on the worker, swap 125 ms), teammate 1 -> 2 in place (1.1 s /
+  85 ms), A on Andrew -> world with andrew_reynolds built from marquee.big and the crossbar open (world paused), limit popup;
+  validation 0. Fresh Release build clean; long_paths_runtime_opens clean; ctest -j 1: 175/175 passed.
+
+TREE ANIMATION (2026-11-11, Claude side session; branch `tree-animate` off `ticker` a4d95b5 (so it carries the ticker work),
+worktree `..\skate3-tree-animate`, build `.TESTING BUILDS\builds\tree-animate`, launcher `.TESTING BUILDS\tree-animate.bat`; user:
+"Do this task here: Animate TU3 trees from g_fAnimationTime"). MERGED into main (with the ticker branch) as a083058 on the user's
+"Merge both" (2026-11-12), NOT pushed: rebased onto 39e8c01 first, then Release build clean, ctest 175/175 (-j 1), hidden band and
+tree record runs repeated on the rebased exe (same numbers). Branches `ticker` / `tree-animate`, both worktrees, both test builds
+and launchers and the IDA copy sk83_tu3-ticker.i64 removed; the dumps in research/private/tu3/symbols/ticker stay. Write-up:
+research/TREE_ANIMATION.md.
+- TU3: `animated.tree` (effect `treeanimate`, db.big m_params (0,1,0,.025), (10,10,10,.025), (1,2,4,.025)) moves each vertex in
+  treeanimate_defaultVS by three sines of g_fAnimationTime.x (10 rad/s) with per-vertex weights = TEXCOORD1.zw (16_16_16_16 signed
+  normalized; the port's loader read only x / y as the lightmap uv), and drags the i_noise uv by the sway x g_fAnimationTime.y.
+  g_fAnimationTime.y = db.big rendering / tree field 0xA5EBB314832D0BBB = 1.0 (WorldPresentation ctor 0x82790FA0 builds the
+  rendering / tree instance at +0x1D4; Update 0x82791628 copies the field). treeanimate has no shadow program (shadows stay still).
+- Port: world_district.cpp (weights into decal_uv for animated.* meshes, `SKATE3_DECL_DUMP=<prefix>` declaration diagnostic),
+  retail_world.cpp (m_params[1..2] -> bank words 48 / 52, `tree_animation`, g_fAnimationTime.y from db.big, `TREE_ANIMATION` log),
+  visual_map (flag tree_animate, bit 12), map.vert (the sway in TU3's instruction order; o2 at location 12), map.frag (o2 as the
+  treeanimate program's noise uv; the frozen bridge stays for trees without inputs), debug_viewer.cpp (water_time.y).
+- Checked: University 148 animated.tree materials sway, 0 left still; fixed camera on the plaza tree by the spawn, `--record`: the
+  canopy differs most at half periods (+19 / 56 / 94 ticks, ~2.4 levels mean) and returns at whole periods (+38 / 75 / 113 ticks,
+  0.14 -> 0.07), the 37.7-tick period of 10 rad/s; sky / pines / plaza 0 px; the ticker build (frozen trees) changes 0 px there.
+  Fresh Release build clean; ctest 168/168 (-j 1; rendering_scene has test_tree_animate_material). Evidence:
+  research/private/tree-animate-2026-11-11/ (tree_sheet.png).
+- Not done: vertexanimate (flags; no University mesh), other worlds not looked at, the `--skate-package` path keeps still trees.
+
+STADIUM TICKER SCROLL (2026-11-11, Claude side session; branch `ticker` off main d2b340c, worktree `..\skate3-ticker`, build
+`.TESTING BUILDS\builds\ticker`, launcher `.TESTING BUILDS\ticker.bat`; user: University's "PORT CARVERTON LAND SHARKS" band is
+static, "should move", suspected a missing material). MERGED into main as a083058 with tree-animate (see the entry above), NOT
+pushed; branch, worktree, test build and launcher removed. Write-up with TU3 addresses and R / I / H labels:
+research/UV_SCROLL_TICKER.md.
+- Cause: the band's meshes use `incandescent.backlituvscroll` (effect `scrollincandescent`); TU3 scrolls it in the VERTEX shader
+  (scrollincandescent_defaultVS: o0.xy = uv0 + g_fAnimationTime.x * (i_uAnimationSpeed.x, i_vAnimationSpeed.x)). The port drew it
+  with the stored UVs. Not marquee.big (that is the pro / AI character recipes). Speeds per instance = the mesh material's RX2
+  floats uAnimationSpeed / vAnimationSpeed (University: 0.25 / 0 on all 5 materials; zero default 0x8307DF80; instance code
+  0x82CE4EF8 / bind 0x82CE4E60). g_fAnimationTime = device parameter 0xE5A76988 at XBox2GraphicsMan+0x443D0, written only by
+  Sk8::WorldPresentation::Update 0x82791628: += |((fraction - prev) + (frame - prevFrame)) / 60| of the presentation's 60 Hz clock
+  (0 for a jump of 15+ frames), no wrap; the same step drives the PCA water.
+- Port: viewer/src/retail_world.cpp (speeds -> world bank words 28 / 29, SkateMaterial::uv_scroll_params, `UV_SCROLL` log with
+  bounds), renderer visual_map (flag uv_scroll, bit 11), map.vert (the scroll; reads the frame block's g_fAnimationTime =
+  `water_time`, offset 336; binding 10 now vertex-visible), renderer/include/skate3/render/animation_time.hpp (the 0x82791628 step),
+  DebugViewer::set_presentation_clock + tools/deck_viewer/main.cpp (completed ticks + alpha each frame). The water's time and PCA
+  frames now follow the same game clock (they stop while paused, as the band). Hosts that never set a clock keep real time (HOST).
+  The band's pixel shading is unchanged (diagnostic path). No new runtime input; nothing converted.
+- Checked: fresh Release build of `.TESTING BUILDS\builds\ticker` clean; ctest 168/168 (-j 1; rendering_scene has the new
+  test_uv_scroll_material / test_world_presentation_step). The hidden runs below used the branch build from just before the step
+  was moved into animation_time.hpp (same arithmetic; the final exe's re-run was skipped because the user had the playtest open).
+  Hidden runs (`--hidden --mute-audio --no-controller --no-character`,
+  scratch profile, University from worldDIST_University.big): `--fixed-camera 325,91,-70 366,88,-60` + `--record` of an idle
+  300-tick script (one tick per frame): the text scrolls right to left, reads correctly; frames N ticks apart differ for every N
+  tried except N = 240 (4 s = 1 / 0.25 UV/s), where the band matches to 2 levels. Live play: 2 ticks per hidden frame, time held
+  while paused, resumes after back. Evidence: research/private/ticker-2026-11-11/ (band_sheet.png, frame_00060 / 00120.png).
+- Not done / follow-ups: treeanimate / vertexanimate VS also read g_fAnimationTime (the port freezes treeanimate at 0); the
+  incandescent pixel programs are not in the native world set; NIS time branch and g_fAnimationTime.y not ported; DLC worlds and
+  skate.Park scroll materials not searched; not compared with retail footage.
+
 EDIT SKATER PHOTO OFF SCREEN (2026-11-11 / 12, Claude side session, branch `cas-photo-offscreen`; playtest 654014 bug: "when Edit
 Skater finishes, the game briefly flashes the skater photo on screen. Retail never shows it"). MERGED into main as b9ed530
 (user 2026-11-12: "merge and clean up your branch and folder"; rebased onto 69a775b first as d2250e2 + 83d2875), NOT pushed. Branch,

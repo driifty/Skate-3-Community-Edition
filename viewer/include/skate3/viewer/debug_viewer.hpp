@@ -129,6 +129,9 @@ struct DebugViewerOptions {
     float skater_scale = 1.f;
     bool include_surfaceless = false;
     bool validation = false, vsync = true;
+    // HOST (loading times): a renderer this viewer creates starts compiling the map pipelines at once (VulkanRenderer::Options::
+    // prepare_map_pipelines): the loading screen's placeholder renderer, kept for every later scene, has them ready for the first map.
+    bool prepare_map_pipelines = true;
     // --max-frame-rate N: frame() holds each frame to at least 1 / N s (0 = uncapped); F3 turns the cap off and on.
     float max_frame_rate = 0.f;
     // Create the window without ever showing it (scripted runs, screenshots and
@@ -216,6 +219,8 @@ public:
     // The window this viewer renders into; pass it as DebugViewerOptions::reuse_window to the next viewer before this one is destroyed.
     std::shared_ptr<void> share_window() const;
     std::shared_ptr<void> share_renderer() const;
+    // HOST (loading times): the renderer starts compiling its map pipelines (VulkanRenderer::prepare_map_pipelines).
+    void prepare_map_pipelines();
 
     // Debug geometry for the NEXT frame() call (cleared after each frame).
     render::DebugDraw& draw();
@@ -347,6 +352,10 @@ public:
     // replaces the default grade's FxMatrix rows with ApplyFX_NEW 0x827F13D8 of db.big post_fx / colour_matrix_zombiemode, near
     // and far, with no blend or fade. The Hall of Meat, Kill It, success and failure grades come before it in that function.
     void set_zombie_look(bool on);
+    // The presentation clock for the NEXT frame: the 60 Hz sim frame count and the interpolation fraction the drawn poses use. TU3's
+    // Sk8::WorldPresentation::Update 0x82791628 steps g_fAnimationTime (the UV scroll of scrollincandescent materials, the water) by its
+    // change (research/UV_SCROLL_TICKER.md). Without it the viewer steps the time by the frame's real time (HOST).
+    void set_presentation_clock(std::uint32_t frame, float fraction);
 
     // Frontend integration: decoded original RX2 textures and authored APT batches.
     void upload_ui_textures(std::span<const assets::SkateTexture>);

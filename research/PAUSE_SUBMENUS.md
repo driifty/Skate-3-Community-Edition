@@ -43,7 +43,7 @@ Fixes to the shared Apt runtime found by these movies:
 | Options > Game Settings | options/options | 45 | OptionsScreen | TU3 tables (36 rows 0x83026EC8, 13 screens 0x83026FE8, titles 0x83026E90), every value row, Play Mode, Video Calibration | settings persist for the session (carried across reloads), not to disk; popups (auto sign-in warning) not shown |
 | Game Settings > Video Calibration | options/videocal | 51 | VideoCalibrationScreen | three pages stepped by A / B | the final Yes/No popup: A finishes as Yes |
 | Learn > On Screen Help | (crossbar sub-options) + hud2/trickanalyser, hud2/manualmeter | 56 / HUD 42, 43 | crossbar sub-options, TrickAnalyzerHud, ManualMeterHud | toggles (+0x9F / +0xA1, mutually exclusive), the whole pause stack closes (0x8261EC50), HUD overlays driven per tick | trick analyzer ported (research/TRICK_ANALYZER.md); manual-meter skater flags INFERRED |
-| SinglePlayer > Call Skater | cas/spawnskater (mode 100) | 62 | SkateWithScreen | (earlier work: research/LIVING_WORLD.md) | - |
+| SinglePlayer > Call Skater | cas/spawnskater (mode 100) | 62 | SkateWithScreen | the character-creator set with the highlighted skater (Flow 82, as Free Play); Teammates / Pro / IP groups from db.big; A calls, X dismisses, B back, all to the crossbar over the world (research/CALL_SKATER.md) | pros from converted models |
 | Create > skate.Park | (crossbar sub-options) + skatepark/parksetup | 58 | sub-options; parksetup movie | New Park / My Parks / Community / Tutorial (Tutorial only in Career, 0x8261DB48) | see "Not ported" |
 | Create > Replay Editor | replay2/replay_editor2, or replay2/replay_editor3 from the Skate.Create pack when CCF0007 is granted (REPLAY_EDITOR_SKATE_CREATE.md) | 12 | ReplayEditorScreen + host recorder | records the presentation at 30 fps (5400 frames, DataSysMan 82726170), timeline, play / pause (RB), scrub (LT / RT), start / end (D-pad), Pro Edit Menu (cameras, Speed, Shake) or with Skate.Create the channel panels (Y: Camera / Speed / Shake / Brightness / Contrast / Saturate / Tint, X menu, B quit), Follow / Tripod / Game cameras | living-world actors not recorded; markers / clips, free and advanced cameras, shake jitter, photos and export not ported; speed steps HOST |
 | SinglePlayer > Party Play | partyplay/partyplay (DLC data) | 31 | PartyPlayScreen | player count, each player's pro, event (Spot Battle / S.K.A.T.E. / Hall of Meat / 1-Up), location; see "Party Play" | the rounds (GM_PartyPlay challenges, partyplay_start) |
@@ -269,7 +269,7 @@ the 49-entry table at 0x83027558 (row action jump table 0x8261BD24). Each row on
 | ChallengeMap (SinglePlayer) | yes | excluded by the task (already implemented) |
 | MyCareerTeam (SinglePlayer) | yes | done: team name, logos, Edit Skater (Create-A-Skater), Change Name, Import Skater |
 | SkateProfileOffline (SinglePlayer) | yes | done |
-| SkateWith / Call Skater (SinglePlayer) | yes | done (research/LIVING_WORLD.md) |
+| SkateWith / Call Skater (SinglePlayer) | yes | done (research/CALL_SKATER.md) |
 | SoloFreeskate, SoloFreeskateOptions, ResumeCareer (SinglePlayer) | yes | Free Play: excluded by the task (already implemented) |
 | PartyPlay (SinglePlayer, Career) | yes | done: the four setup pages; A takes you to the challenge's spot |
 | RestartChallenge, ExitPartyPlay (#Party Play mode) | yes | only exist inside party rounds (GM_PartyPlay challenges): challenge runtime |
