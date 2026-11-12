@@ -262,6 +262,11 @@
           "producer": "tools/livingworld/*"
         },
         {
+          "path": "data/big/db.big class livingworld_entity_animation (collections default, female, bum, zombie: the tLocomotionSpeedIntentMapping rows 9C9A4F2CB1CC45DE, the clip keys with their Anim::tAnimAttributes branch windows, the recovery time A062915263CE2BEC)",
+          "status": "retail-direct",
+          "used_by": "tools/deck_viewer/living_world_locomotion.hpp AnimSet::load via living_world_system.hpp System::load_animation_sets (main.cpp, with --living-world): the pedestrians' locomotion and reaction clips, read at startup; without db.big AnimSet::builtin (a copy of the default rows and core keys) is used. The pedestrian motion graph (miscload.big data/state/livingworldentities/pedestrian/MotionGraph_Pedestrian.xml) is ported as code, not read (research/LIVING_WORLD.md \"Bug pass 2026-11-12\")."
+        },
+        {
           "path": "data/big/scene.big",
           "status": "retail-direct",
           "used_by": "Replay Editor camera shake takes: data/scene/ICELite.bin context 1000, read by replay::load_shake_takes (assets/src/replay_editor.cpp); tools/replay/export_shake.py is a research cross-check only"

@@ -233,6 +233,15 @@ if(EXISTS "${_air_reckoning_db}")
 endif()
 get_filename_component(_foot_ik_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/foot-ik-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME foot_ik_vs_rust COMMAND skate3_foot_ik_tests --vs-rust "${_foot_ik_trace}")
+# ==== living world ==== the navmesh's tile-border bridges (a mesh built by the test) and the pedestrian locomotion
+# (living_world_locomotion.hpp) on the retail pedestrian bank and db.big's livingworld_entity_animation.
+add_executable(skate3_living_world_tests living_world_tests.cpp)
+target_link_libraries(skate3_living_world_tests PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_assets)
+target_compile_definitions(skate3_living_world_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME living_world_navmesh COMMAND skate3_living_world_tests)
+if(EXISTS "${SKATE3_STOCK_ASSET_ROOT}/private/stock/data/anim/PedestrianSkeletonPres.abin" AND EXISTS "${_air_reckoning_db}")
+  add_test(NAME living_world_locomotion_stock COMMAND skate3_living_world_tests --stock "${SKATE3_STOCK_ASSET_ROOT}" "${_air_reckoning_db}")
+endif()
 # Board physics-to-animation blend port (board_animation.hpp: capture 82C04368,
 # blend 82C041C0, target velocity 82C04270) against the Rust reference trace in
 # the private research/private/board-animation-ref-stage (skips without it).

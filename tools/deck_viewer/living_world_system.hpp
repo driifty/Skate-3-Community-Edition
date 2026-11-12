@@ -35,6 +35,7 @@
 #include "presentation_helpers.hpp"
 #include "skate3/assets/cheat_codes.hpp" // ==== cheat codes ==== zombie mode
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
@@ -445,6 +446,13 @@ public:
 
     void update(float dt, const std::array<float, 3>& real_player, const std::array<float, 3>& real_velocity, const Settings& settings, const GroundProbe& ground) {
         if (dt <= 0.f || frozen_) return;
+        const auto started = std::chrono::steady_clock::now(); // diagnostics events=1: the update's cost
+        struct Timed {
+            std::chrono::steady_clock::time_point from;
+            double& total;
+            ~Timed() { total += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(); }
+        } timed{started, update_ms_};
+        ++updates_;
         auto player = real_player;
         auto velocity = real_velocity;
         auto skater = player;
@@ -542,6 +550,7 @@ public:
                                                          << ", separations " << separations_ << " (walk/walk "
                                                          << separations_by_state_[0] << ", walk/stand " << separations_by_state_[1] << ", stand/stand "
                                                          << separations_by_state_[2] << ")\n";
+        if (diag_.events && frame_ % 600 == 0) std::cout << "LIVING_WORLD_EVENT frame " << frame_ << " update cost " << (updates_ ? update_ms_ / static_cast<double>(updates_) : 0.0) << " ms an update over " << updates_ << " updates\n";
         if (diag_.snaps && frame_ % 600 == 0) snap_summary();
         if (diag_.events && frame_ % 30 == 0) // diagnostics: pedestrian tracks (x z mode) to plot over the navmesh
             for (std::size_t k = 0; k < peds_.size(); ++k)
@@ -1548,7 +1557,10 @@ private:
             auto on = nav_->locate(p.actor.world[12], previous[13], p.actor.world[14], policy_.nav_snap, 1.5f);
             if (was && !nav_->inside(was->polygon, was->position[0], was->position[2], 0.f)) was = nav_->inset(*was);
             if (on && !nav_->inside(on->polygon, p.actor.world[12], p.actor.world[14], 0.f)) {
-                on = nav_->inset(*on);
+                // 5 mm inside the border: less than a tick's walk (2 cm), so a walker whose line to its next corner grazes
+                // the border slides along it. (The 5 cm used before 2026-11-12 was more than a step: such a walker was put
+                // back further than it had walked, every tick, and stayed there: one pinned for 27 s in a 2 minute run.)
+                on = nav_->inset(*on, 0.005f);
                 p.actor.world[12] = on->position[0];
                 p.actor.world[14] = on->position[2];
             }
@@ -2347,6 +2359,8 @@ private:
     std::array<float, 3> skater_{};                      // the skater the pedestrians last reacted to
     std::size_t stumbles_ = 0, oncomings_ = 0, unstucks_ = 0; // diagnostics
     std::size_t vehicle_hits_ = 0, ai_contacts_ = 0;
+    double update_ms_ = 0.0;                             // diagnostics: time spent in update()
+    std::size_t updates_ = 0;
     mutable std::array<int, 3> ai_bones_{-2, -2, -2};      // the skater bank's HIPS, HEAD, SKATEBOARD_ROOT (ai_collision)
     bool mini_ = false, hover_ = false;                  // ==== cheat codes ==== miniskaters / mcfly on the AI skaters (Settings)
     mutable std::optional<std::vector<std::pair<std::size_t, float>>> ai_mini_bones_; // the skater bank's scaled bones (0x8278DEA0 by name)

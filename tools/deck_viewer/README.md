@@ -2483,6 +2483,23 @@ for a still screenshot; the player keeps going, so keep `--frames` short). Examp
 `SKATE3_LW_DIAG="follow=ped;ped_ahead=2;stand_in=6;freeze=ped_fall"` with `--living-world --hidden --standard-camera
 --no-retail-camera --advance-ticks 1 --no-controller --frames 3000 --screenshot out.png`.
 
+Since the 2026-11-12 bug pass (research/LIVING_WORLD.md "Bug pass 2026-11-12"): pedestrians start, stop and turn with the
+game's transition clips (TU3's IntentGen and pedestrian motion graph, living_world_locomotion.hpp; the clips, branch windows
+and speed rows come from db.big `livingworld_entity_animation` at run time: the `LIVING_WORLD animation set` lines), cross the
+navmesh's tile borders (`navmesh N polygons (M tile-border bridges)`), give way by TU3's rules of the road; vehicles are solid
+boxes in the board / skater solve (collision group 8: a hit over 9 m/s bails, a slower one bumps) and AI skaters solid
+capsules; a contact staggers a pedestrian under a 3 m/s closing speed and knocks it down above; in zombie mode the
+pedestrians take the `zombie` animation set with the zombie arm layer, run at the skater beyond 15 m and walk within.
+More diagnostics keys: `snaps=1` (a `LIVING_WORLD_SNAP` line whenever a pedestrian's or AI skater's pose or placement jumps
+between two updates, with the clips, and a `LIVING_WORLD_SNAPS` summary every 600 updates; limits `snap_bone` m/s,
+`snap_turn` deg/s, `snap_root` m/s), `zombie=1` (zombie mode without the cheat code or Free Play), `car_ahead=D` (a census
+car parked D m ahead of the moving skater, side on); `events=1` also prints `stuck pedestrian` lines (the HOST safety net)
+and the update's cost. Two more environment probes: `SKATE3_LW_CLIP_PROBE=<clip>[,<bone>...]` (every stored frame's trajectory
+and bone positions of a pedestrian clip) and `SKATE3_LW_CLIP_LINKS=<clip>,<clip>,...` (for every ordered pair, how far the
+first clip's last frame is from the second's first, and its nearest frame: which clips chain). A hidden run that needs the
+population to react to live input plays its script with `--script-input FILE --script-live` (one tick a frame).
+The `LIVING_WORLD tick` trace also counts `vehicles hit`, `AI skater contacts` and the contact shapes in the solve.
+
 ## Session marker
 
 The game's marker, using the same buttons as TU3 (input.cfg):

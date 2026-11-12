@@ -647,7 +647,7 @@ public:
     // whenever the picker opens). False when it is already listed or not in the roster.
     bool add_unlocked_skater(const std::string& recipe){
         for(const auto& r:spawn_model.rows)if(!r.header&&r.recipe==recipe)return false;
-        std::ifstream roster(resolve_demo_asset("private/menu/freeplay-roster.txt"));
+        skate3::io::ifstream roster(resolve_demo_asset("private/menu/freeplay-roster.txt"));
         for(std::string line;std::getline(roster,line);){
             if(!line.empty()&&line.back()=='\r')line.pop_back();
             std::vector<std::string> fields;std::istringstream stream(line);for(std::string field;std::getline(stream,field,'|');)fields.push_back(std::move(field));
@@ -655,7 +655,7 @@ public:
             std::u16string fallback;for(char c:fields[1])fallback.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));
             assets::SpawnSkaterModel::Row row;row.recipe=fields[1];row.regular_stance=fields[4]=="1";
             row.name=pause_localization?pause_localization->find(fields[2]).value_or(fallback):fallback;
-            row.enabled=std::filesystem::exists(resolve_demo_asset(std::filesystem::path("private/npcs/pros_f")/(row.recipe+".s3skater")));
+            row.enabled=skate3::io::exists(resolve_demo_asset(std::filesystem::path("private/npcs/pros_f")/(row.recipe+".s3skater")));
             const std::u16string title=fields[0]=="pro"?u"Pro Skaters:":u"Other Skaters:";
             auto& rows=spawn_model.rows;
             auto header=std::find_if(rows.begin(),rows.end(),[&](const auto& r){return r.header&&r.name==title;});
