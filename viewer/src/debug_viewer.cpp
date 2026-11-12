@@ -611,7 +611,7 @@ struct DebugViewer::Impl {
     void flush_present_dump() {
         if (present_dump.folder.empty()) return;
         std::error_code ec;
-        std::filesystem::create_directories(present_dump.folder, ec);
+        skate3::io::create_directories(present_dump.folder, ec);
         for (const auto& [k, c] : present_dump.frames) {
             const auto file = present_dump.folder / ("scene" + std::to_string(present_dump.scene) + "_presented" + std::to_string(k) + ".png");
             write_png_rgba(file, c.rgba, c.width, c.height);
