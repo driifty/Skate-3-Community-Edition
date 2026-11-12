@@ -4,8 +4,9 @@ Bug from the user's playtest of build 654014: "grind friction is wrong" (grinds 
 Branch `grind-friction` off main d2b340c (worktree `..\skate3-grind-friction`, build `.TESTING BUILDS\builds\grind-friction`,
 launcher `.TESTING BUILDS\grind-friction.bat`). Easy physics throughout.
 
-**Result: the port's grind friction already matches TU3's code and data; no grind-friction difference was found, so no grind
-behaviour was changed.** Everything TU3 does to a grind's speed along the rail was read in the TU3 image
+**Result: the grind friction itself already matched TU3's code and data (sections 1-4). The one difference found is a caveman into
+a grind (section 6, fixed 2026-11-12): the released board's 0.36 contact friction stayed on the board through the grind, so it
+stopped about three times faster than TU3's and bailed.** Everything TU3 does to a grind's speed along the rail was read in the TU3 image
 (`private/menu/tu3-mapped.bin`, base 0x82000000; listings with `research/private/tu3/feature_dis.py`) and compared with
 `tools/deck_viewer/grind_*.cpp`. Hidden scripted runs then measured the port's grinds against TU3's own recordings
 (`Skate3Recomp-Windows/Mods/TU3Trace/recordings`). The commit adds a regression test for the TU3 values, a per-tick grind
@@ -112,11 +113,56 @@ mass independently (I):
 ## 5. Open
 
 - **User, 2026-11-11 night: grind friction is still wrong when cavemanning** (off board, throw the board under you, land in a
-  grind); to start on 2026-11-12. Leads: in a run mount the board is pulled in at 9..22 m/s while the COM runs at 7..10 m/s
-  (research/SKATE3_PHYS_REPORT.md section 5), and a grind's entry velocity 1184 comes from the COM velocity 608: check what TU3
-  feeds there, the grind entry from 200 / 201 straight after a 500 / 501 mount, and the TU3 run mounts in tu3-20261031-182128
-  (rows 1130..1213, 1731..1818, 32238..32286, 8434..). None of the grinds measured above started from a caveman.
-- What the user saw is not identified beyond that. Candidates outside the grind state: the approach (the port's air phase and KnownAir
+  grind). FIXED 2026-11-12, section 6.
+- The approach (air phase, KnownAir lock-on) still gives TU3 replays a different line and entry speed (182128 row 1240 sails over
+  the ledge TU3 lands on): not friction, not changed here.
+
+## 6. Caveman grinds (2026-11-12): the released board's friction survived into the grind (FIXED)
+
+A caveman is BipedAir 501 -> PhysicsAir 200 (the air mount, `Motion.Mount.Air.*`): 94 in the TU3 recordings, none straight into a
+grind, so the TU3 side is code (R) and the port side is hidden runs.
+
+**TU3 (R).**
+- Off board the possession code lets go of the board with LetGoOfSkateboard 0x82D75440: the released board, collision group 7
+  and SkateboardFriction (0.36 / 0.36 / 0) on every volume (the port: `Effects::released_board`, `publish_board` -> DeckLab
+  `board_material_override`).
+- SetStandard 0x82C03AF8 (group 4, standard materials 0x82C090C0, standard drag 0x82C091F8, released bit cleared) is called by
+  PhysicsGround Enter 0x82D37538 and four off-board / wipeout functions (0x82D3B990, 0x82D4D418, 0x82D75370, 0x82D75AC8); no air
+  or grind state calls it, so a caveman (501 -> 200 -> 201 -> 40x) never runs it.
+- It does not need to: GrindManager PreUpdate 0x82D8A828 calls the material mode 0x82D89DC0 unconditionally every tick
+  (0x82D8A9F8). It returns early only in state 300 or category 500; otherwise it WRITES every board volume's material and
+  group 4: Grind (0x82D89EA8..9F48: deck +8328, wheels +8316, trucks +8340, all 0.0 from Skateboard init 0x82C08C28) or Standard
+  (tail call 0x82C090C0: deck +8292, wheels +8280, trucks +8304). From the first on-board tick after a caveman the released
+  material is gone.
+
+**Port (before).** `DeckLab::tick` applies `board_material_override_` AFTER the zero grind triplet, and the material-mode hook
+(main.cpp `grind_materials`) only set the grind flag and group 4. The override was cleared only by the 100 Enter's SetStandard
+and a few teleport / wipeout paths, so after a caveman the board kept 0.36 friction through the air and the grind.
+
+**Fix (main.cpp `grind_materials`).** The hook now does what 0x82D89DC0 writes: clear the override, Standard puts the standard
+wheel material back (ground riding re-sets the surface wheels later in the tick, as TU3's Update does), and the off-board
+owner's material slots (in TU3 the same volume pointers) go back to the standard set so a later off-board publish does not
+restore the released material. `--host-caveman-materials` keeps the old path for A/B.
+
+**Check** (hidden, muted, Easy; `tools/deck_viewer/scripts/offboard_air_mount.txt` with `--advance-ticks 60 --spawn
+274.6,73.09,-451.3 --spawn-yaw 43`: get off, run, jump, Y in the air, a 50-50 on the round planter's edge, owner 1627):
+
+| | board materials in the grind | speed in the 50-50 | end |
+| --- | --- | --- | --- |
+| before (`--host-caveman-materials`) | `OVERRIDE 0.36/0.36/0` | 4.67 -> 0.0 m/s in 56 ticks (~5 m/s2) | stalls, wipeout request 17 at tick 352 |
+| after | grind triplets (0) | 4.78 -> 0.38 m/s in 112 ticks (~2.4 m/s2) | rolls off the end, 701 -> 100 |
+
+After the fix the slowdown is the friction model (|F| 20.7 -> 26 N on 11.56 kg = 1.8 -> 2.3 m/s2, material 2 x1.7, kind 2) plus
+the round planter's 0.98 m segments; TU3's own grind on this planter (181930 rows 3723..3736) shows the same excess (1.98 vs
+1.79 m/s2). (`research/grind_friction/caveman_planter.txt`.)
+
+Regression, the same exe with and without `--host-caveman-materials` (`research/grind_friction/ab_caveman_materials.sh`):
+ride_ollie_kickflip, grind_ledge, wipeout_bad_landing, boneless, manual_roll, rail1923_side178 and offboard_gestures_roll are
+identical tick for tick. The other off-board scripts (air mount, drop / pickup, gestures, grind runout, jump, throw mount, walk
+remount) keep the same state sequences; their board positions differ by millimetres from the mount on (standard instead of the
+released friction at the landing contacts; offboard_air_mount ends at 4.26 instead of 4.33 m/s). The TU3 run-mount replays
+(182128 rows 8434.. and 2300..) keep the same state runs (500 x186, 200, 201 x24, 100 x22, 103 x6, 201 x17, 501 against TU3's
+500 x185, 200, 201 x22, 100 x24, 103 x6, 201 x17, 501), end speeds within 0.01 m/s. Candidates outside the grind state: the approach (the port's air phase and KnownAir
   lock-on give a different line and COM velocity than TU3 in replays: 182128 row 1240 sails over the ledge TU3 lands on), and
   the speed a grind starts with. A grind logged with the test build (time and place) would show whether friction is involved.
 - TU3Trace `yaw_deg` is 180 degrees from the port's deck +Z while riding forward (`make_replay.py` spawns along the travel).

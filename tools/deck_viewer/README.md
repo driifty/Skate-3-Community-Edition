@@ -147,7 +147,10 @@ TU3 recording's speed; with `--spawn` on a rail or ledge it starts a grind at a 
 (`research/grind_friction/`: `make_replay.py` cuts TU3 recordings that way, `sweep.py`
 launches along University's grind runs). `--grind-friction-trace` prints a `GRIND_FRICTION`
 line for each grind friction op (TU3 82D3FD88: family, kind, material and its multiplier,
-curb bit, strength, load, FrictionVsTime, speed, force, board mass; research/GRIND_FRICTION.md). `--hidden` creates the window without ever
+curb bit, strength, load, FrictionVsTime, speed, force, board mass, and the board's contact materials;
+research/GRIND_FRICTION.md). The grind material mode (82D89DC0, every on-board tick) replaces the released board's
+material, as TU3's write does, so a caveman into a grind no longer scrapes with SkateboardFriction;
+`--host-caveman-materials` keeps the old path (the released material on top of the grind triplets). `--hidden` creates the window without ever
 showing it (no pop-up, no focus change; screenshots and `--record` frames are
 byte-identical to a visible run), for scripted runs in the background. Combine
 with `--start-paused --frames 5 --screenshot PNG` to capture the scripted state,

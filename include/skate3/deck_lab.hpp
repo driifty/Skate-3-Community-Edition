@@ -104,6 +104,7 @@ public:
     // Enter: wheel, truck and deck materials = physics_wipeout SkateboardFriction /
     // SkateboardRestitution (all three parts); nullopt (Exit) restores the part materials.
     void set_board_material_override(std::optional<ContactMaterialWords> material){board_material_override_=material;}
+    const std::optional<ContactMaterialWords>& board_material_override()const{return board_material_override_;}
     // The compiled contact rows after the last tick's iterations (64 words each, the
     // solver's accumulated impulse in words 20..23), for the post-physics reports
     // (contact_feedback board_reports.rs / skeleton_feedback.rs collect). Row words 31 / 43

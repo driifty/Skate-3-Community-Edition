@@ -1,7 +1,7 @@
 GRIND FRICTION (2026-11-11, Claude side session, branch `grind-friction` off main d2b340c, worktree `..\skate3-grind-friction`, build
 `.TESTING BUILDS\builds\grind-friction`, launcher `.TESTING BUILDS\grind-friction.bat`; playtest 654014 bug "grind friction is wrong").
 NOT merged, NOT pushed. Write-up with every TU3 address: research/GRIND_FRICTION.md; tools and results: research/grind_friction/.
-- Finding: the port's grind friction already equals TU3; no grind behaviour changed. Read in the TU3 image: the friction op
+- Finding: the port's grind friction already equals TU3 for ordinary grinds (caveman grinds: fixed, below). Read in the TU3 image: the friction op
   0x82D3FD88 (formula, -0.48, curb x1.9, material jump table 0x82D3FDF8: 2/13 1.7, 3 2.6, 4 0.6, 5 4, 6 5, else 1.3), the six
   family callers' strengths (boardslide / darkslide 55,55,60; 50-50 and 5-0 50,40,40; tipslide 60; backslash 70,80,80), their
   op lists, align / pin / coping / exit lean, the FrictionVsTime clock (PreUpdate 0x82D8A828), the surface material + curb test
@@ -15,10 +15,16 @@ NOT merged, NOT pushed. Write-up with every TU3 address: research/GRIND_FRICTION
   `--grind-friction-trace` (GRIND_FRICTION lines; the launcher turns it on), script command `TICK launch SPEED [HEADING]`.
 - Checked: Release build clean, ctest 168/168 (-j 1), the rail1923_side178 script identical to build-main's exe for all 420
   ticks, the launcher hidden for 240 frames (clean shutdown, 0 validation messages).
-- NEXT (user, 2026-11-11 night: "when cavemanning its still wrong well start on this tmr"): grinds entered by a caveman (off
-  board, throw the board under you, land in a grind) still feel wrong; start 2026-11-12. Leads: the run mount pulls the board in
-  at 9..22 m/s while the COM runs at 7..10 m/s, and the grind entry velocity 1184 comes from the COM velocity 608; TU3 run mounts
-  in tu3-20261031-182128 rows 1130..1213, 1731..1818, 32238..32286, 8434.. (research/GRIND_FRICTION.md section 5).
+- CAVEMAN GRINDS FIXED (2026-11-12, user: "when cavemanning its still wrong ... get back to it"): a caveman (BipedAir 501 ->
+  PhysicsAir 200 -> grind) kept the released board's SkateboardFriction (0.36 / 0.36 / 0, LetGoOfSkateboard 0x82D75440) on every
+  board volume through the grind: DeckLab's override outranks the zero grind triplets and only the 100 Enter's SetStandard
+  0x82C03AF8 cleared it. TU3's material mode 0x82D89DC0 (GrindManager PreUpdate 0x82D8A9F8, every tick except state 300 /
+  category 500) WRITES the grind triplets (82D89EA8) or the standard ones (82C090C0) on every volume, so the released material is
+  gone from the first on-board tick. main.cpp `grind_materials` now does the same (clears the override, standard wheels in
+  Standard, the off-board owner's slots back to standard); `--host-caveman-materials` = the old path. Caveman onto the University
+  planter (offboard_air_mount.txt, --spawn 274.6,73.09,-451.3 --spawn-yaw 43): before OVERRIDE 0.36 in the 50-50, 4.67 -> 0 m/s in
+  56 ticks and a bail (request 17); after 4.78 -> 0.38 m/s over 112 ticks (friction model + the planter's segments, as TU3's own
+  grind there) and rolls off. Fix vs --host-caveman-materials, same exe: riding / grind scripts and the TU3 run-mount replays unchanged in state, off-board scripts differ by millimetres after the mount; Release build clean, ctest 168/168 (-j 1). research/GRIND_FRICTION.md section 6.
 - Open: the approach / air phase and KnownAir lock-on give TU3 replays a different line and entry speed. Seen in passing: main.cpp's revert calls 82C040F0(0) "zero
   linear drag" and zeroes the board's linear drag, but TU3's 0x82C040F0 only filters the truck steer angles.
 REPLAY EDITOR COLOUR EFFECTS + REPLAY SETTINGS DRAWN (2026-11-11 / 12, same side session, branch `replay-camera-menu`, on top of
