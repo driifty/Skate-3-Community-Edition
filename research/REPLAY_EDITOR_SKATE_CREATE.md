@@ -160,6 +160,16 @@ the side-session notes `replay-colour-fx.md`).
   threshold / intensity, NIS distances, motion-blur intensity, the ICE camera's focus / CoC, fisheye) stay the set-286 defaults.
 - I: Green Screen hides the static world and the sky with the other entities (not traced whether they pass 0x827F9D40); the port's
   living-world actors are pedestrians / AI skaters it does not replay, so Green Screen hides them all.
+- I: Player Visible off also drops the skater's shadow: 0x827F9FE0 builds the frame's entity list with the predicate (entity byte
+  +321), so a skipped entity has no draw at all (the cascades' caster lists were not traced). The port turns its dynamic shadow pass
+  off for that frame (its casters are the skater, the board and the frozen living-world actors).
+- Checks (2026-11-12): hidden muted runs (University, Brightness +60 / Contrast 2.0 / Saturate +50 / Tint R 250 A 100 applied with A
+  on the whole clip, Green Screen, Player Visible off), all SHUTDOWN clean, 0 validation; screenshots and a sheet
+  `research/private/replay_camera_menu/fx_*.png`, `fx_sheet.png`. Scene-box means against the baseline: brightness 95 -> 222,
+  contrast std 71-87 -> 91-114, saturation 83 -> 114, tint red (R 193, G 67); the editor's menus stay untinted (the quad is under the
+  UI, as 0x827FF7D0 orders it). The editor now draws with the set-286 passes (visualfx 1.414 scene multiplier, motion blur, full uber)
+  instead of the fast uber, as TU3's set 4414 does; no retail capture of an edited colour clip to compare with. Release build clean,
+  ctest -j 1 168 / 168.
 - M: Skaters Visible (the port replays no other skater); the set-4414 bits 0x20 / 0x1000 (no consumer found).
 
 ## 6. Open questions

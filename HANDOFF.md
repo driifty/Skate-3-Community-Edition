@@ -1,17 +1,24 @@
-IN PROGRESS - REPLAY EDITOR COLOUR EFFECTS + REPLAY SETTINGS (2026-11-11, same side session / branch `replay-camera-menu`, WIP commit
-after f0be197; user: "Do this task here", then "note down where you're at and we'll start off tomorrow").
-- Done: TU3 research (research/REPLAY_EDITOR_SKATE_CREATE.md section 7; agent report in the side-session notes `replay-colour-fx.md`).
-  Code: `FrameParams::ice_postfx` (set 4414 = the park post path outside parks), `FrameParams::scene_overlay` + `overlay_pipeline` (the
-  tint quad 0x827FE770 at the end of the scene pass, no depth), `DebugViewer::set_replay_look` (ApplyFX_NEW colour rows from
-  post_fx/colour_matrix + the keyed values, far saturate = near; Green Screen; Player Visible), `PauseMenuHost::replay_frame` builds the
-  look from the take at the playhead; Replay Mode flags now TU3's defaults (green 0, player 1, skaters 1) and not reset per session.
-- Checked: Release build clean (build-4); 7 hidden muted runs SHUTDOWN clean / 0 validation (shots `fx_*.png` in the session
-  scratchpad `shots\`): Green Screen = the skater over (0, 1, 0) with the editor UI on top (looks right).
-- NOT yet checked: the fx_brightness / fx_contrast / fx_saturate / fx_tint / fx_player_off / fx_baseline screenshots (compare each
-  with fx_baseline and with the earlier `timeline_dlc` shot: the editor now uses the set-286 post path, i.e. visualfx + motion blur
-  + full uber, instead of the fast uber); ctest; refreshing the test build note / .bat text; then commit the final state.
-- Open (research section 7): TU3 block A's fill (the un-keyed inputs use post_fx/colour_matrix, PROVISIONAL), set bits 0x20 / 0x1000,
-  Skaters Visible (MISSING: no other skater replayed).
+REPLAY EDITOR COLOUR EFFECTS + REPLAY SETTINGS DRAWN (2026-11-11 / 12, same side session, branch `replay-camera-menu`, on top of
+f0be197; user: "Do this task here"). NOT merged, NOT pushed. research/REPLAY_EDITOR_SKATE_CREATE.md section 7 (addresses, labels);
+the research agent's report: side-session notes `replay-colour-fx.md`.
+- TU3: while ICELITE::EditorOn the post-effect set is 4414 (= park set 286's passes: bloom, visualfx, effect 8, full uber);
+  ICELITEUserChannelBrightness / Contrast / Saturate::UpdateFrameEnd write the keyed values (interval *_OVERRIDE on) into post-fx
+  block B, which SetParameters' ICE branch turns into the visualfx colour matrix (ApplyFX_NEW near / far, far saturate = the near
+  one); Tint = a full-screen alpha quad 0x827FE770 in the scene before the post effects (under the UI); Green Screen (RenderMan
+  +0x347AC): no bloom, default post branch, every non-skater entity skipped, opaque green quad first; Player / Skaters Visible
+  (+0x347B4 / +0x347B0) skip the local / other skaters (predicate 0x827F9D40); defaults 0 / 1 / 1, never reset by the editor.
+- Port: `FrameParams::ice_postfx`, `FrameParams::scene_overlay` + `overlay_pipeline` (clip-space quads at the end of the scene pass,
+  no depth), `DebugViewer::set_replay_look` (one frame; colour rows from the stored post_fx/colour_matrix inputs + the keyed values;
+  Green Screen; Player Visible incl. its shadow), `PauseMenuHost::replay_frame` (the take's values at the playhead), Replay Mode flags
+  with TU3's defaults kept across sessions.
+- P: the un-keyed inputs are post_fx/colour_matrix's (TU3's block A fill not traced) and the other ICE-branch constants stay set 286's.
+  I: Green Screen hides the static world / sky; a hidden skater drops its shadow. M: Skaters Visible (no other skater is replayed),
+  set bits 0x20 / 0x1000.
+- Checks: Release build clean (build-5); hidden muted runs (Brightness +60, Contrast 2.0, Saturate +50, Tint R 250 A 100, Green
+  Screen, Player Visible off) all SHUTDOWN clean / 0 validation, each visibly right (sheet `research/private/replay_camera_menu/
+  fx_sheet.png`; menus untinted); ctest -j 1 168 / 168 (build-5).
+- The editor's plain picture changes too: it now uses the set-286 passes (visualfx x1.414, motion blur, full uber) like TU3's 4414,
+  not the fast uber.
 
 REPLAY EDITOR MENUS = TU3's SKATE.CREATE EDITOR (2026-11-11, Claude side session, branch `replay-camera-menu` off main d2b340c,
 worktree `..\skate3-replay-camera-menu`, build `.TESTING BUILDS\builds\replay-camera-menu`, launcher

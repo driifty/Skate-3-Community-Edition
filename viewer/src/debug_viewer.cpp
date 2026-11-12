@@ -2404,7 +2404,14 @@ struct DebugViewer::Impl {
                     q.scene_overlay = replay_overlay;
                 }
             }
-            if (!look.player_visible) { q.show_skater = false; q.show_board = false; } // RenderMan +0x347B4: the local player's skater
+            if (!look.player_visible) { // RenderMan +0x347B4: the local player's skater. 0x827F9FE0 builds the frame's entity list with
+                // the predicate (entity byte +321): a skipped entity has no draw at all. INFERRED: so no shadow either (the cascades'
+                // caster lists were not traced); the port's dynamic casters are the board stream (skater, board, frozen actors).
+                q.show_skater = false;
+                q.show_board = false;
+                q.shadows.enabled = false;
+                q.deck_occlusion.enabled = false;
+            }
         }
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
         const auto stream_began = std::chrono::steady_clock::now();

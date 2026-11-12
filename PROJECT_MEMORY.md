@@ -342,7 +342,10 @@ ignored and local; no commits/uploads without explicit instruction.
   (`data/unlocks/creator0_product00000000.unlock` in `creator_00000000.big`) it loads `replay2/replay_editor3` + `replay_help2`
   from that pack and runs the `sub_82518AD0(.., "CCF0007")` branches (channel tabs on Y, "Camera" / Speed / Shake / colour panels,
   X = menu, B = quit); without it the stock `replay_editor2` "Pro Edit Menu". Retail with the pack (the user's setup and the
-  playtest, which ships every DLC) shows editor3: research/REPLAY_EDITOR_SKATE_CREATE.md. Pass `--menu-input` scripts with
+  playtest, which ships every DLC) shows editor3: research/REPLAY_EDITOR_SKATE_CREATE.md. While the editor is on, TU3 renders with
+  post-effect set 4414 (the park set-286 passes; port: `FrameParams::ice_postfx`), the colour channels feed the visualfx colour matrix,
+  Tint is a scene quad under the UI, and Replay Settings (Green Screen / visibility) are RenderMan flags (`DebugViewer::set_replay_look`).
+  Pass `--menu-input` scripts with
   `rpad=` from PowerShell, not through `cmd` arguments (cmd splits them at `;` and `=`); `--replay-trace` must not be the last
   argument (the parser then asks it for a value).
 - FE text: in a multiline Apt text field `^` is a forced line break (TU3 FE text builder 0x82CA14D0, gated on
