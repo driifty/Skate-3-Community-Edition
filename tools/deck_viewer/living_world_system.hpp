@@ -93,6 +93,9 @@ inline std::string environment_text(const char* name) {
 //   zombie=1            zombie mode on without the cheat code or Free Play (a hidden run cannot type the code).
 //   car_ahead=D         one census vehicle is parked D m ahead of the moving skater, side on (a vehicle collision test:
 //                       the district may have no road near the spawn); placed once.
+//   float=1             a LIVING_WORLD_FLOAT summary every 600 updates: how far each pedestrian's feet were from the ground
+//                       line test TU3 runs (its own position + 1.6 m down to - 2.0 m), the tests without a hit, the worst case.
+//   ground=old          the pre-2026-11-12b height rule (probe around the navmesh height, 1.5 m/s easing), to compare float=1.
 //   snaps=1             prints a LIVING_WORLD_SNAP line whenever a pedestrian's or AI skater's pose or placement jumps
 //                       between two updates (a bone faster than snap_bone m/s in the actor's own frame, the root turning
 //                       faster than snap_turn deg/s or moving faster than snap_root m/s), with the clips involved, and a
@@ -118,6 +121,7 @@ struct Diagnostics {
     float snap_bone = 0.f, snap_turn = 0.f, snap_root = 0.f; // 0: the per-kind defaults (System::note_snap)
     float car_ahead = 0.f;
     int zombie_trace_every = 0;
+    bool floating = false, ground_old = false; // float=1, ground=old
     static Diagnostics from_environment() {
         Diagnostics d;
         std::istringstream in(environment_text("SKATE3_LW_DIAG"));
@@ -151,6 +155,8 @@ struct Diagnostics {
             else if (key == "zombie") d.zombie = value == "1";
             else if (key == "car_ahead") d.car_ahead = std::stof(value);
             else if (key == "snaps") d.snaps = value == "1";
+            else if (key == "float") d.floating = value == "1";
+            else if (key == "ground") d.ground_old = value == "old";
             else if (key == "snap_bone") d.snap_bone = std::stof(value);
             else if (key == "snap_turn") d.snap_turn = std::stof(value);
             else if (key == "snap_root") d.snap_root = std::stof(value);
@@ -191,6 +197,8 @@ struct Policy {
     // sub_82E2D260 floors to 2.0; a Full collision knocks down above a part speed of 3.0 m/s (System::hit).
     // INFERRED: the goal snap radius of a Goto (rig parameter +64 = 0.25, x the NavPower world scale 1.3).
     float wander_speed = 2.f, zombie_near_speed = 2.f, knockdown_speed = 3.f, zombie_goal_snap = 0.325f;
+    // The pedestrian ground line test (TU3 ped vtable +136, sub_82E363F0): from 1.6 m above its position to 2.0 m below.
+    float ground_ray_up = 1.6f, ground_ray_down = 2.f;
     float vision_half_width = 1.3f, vision_min_distance = 2.f;
     float push_high_speed = 6.f, high_air = 0.6f, ai_blend = 0.15f;
     // RECOVERED (stock MotionGraph_OnBoard, research/follow_mission_animation/18_R0_EXTRACTION_RESULTS.md): the authored
@@ -674,6 +682,13 @@ public:
                                                          << separations_by_state_[2] << ")\n";
         if (diag_.events && frame_ % 600 == 0) std::cout << "LIVING_WORLD_EVENT frame " << frame_ << " update cost " << (updates_ ? update_ms_ / static_cast<double>(updates_) : 0.0) << " ms an update over " << updates_ << " updates\n";
         if (diag_.snaps && frame_ % 600 == 0) snap_summary();
+        if (diag_.floating && frame_ % 600 == 0 && float_.tests) {
+            const double n = static_cast<double>(float_.tests);
+            std::cout << "LIVING_WORLD_FLOAT frame " << frame_ << ": " << float_.tests << " pedestrian ground tests, feet off the hit by over 5 cm "
+                      << 100.0 * static_cast<double>(float_.over_5cm) / n << "%, over 15 cm " << 100.0 * static_cast<double>(float_.over_15cm) / n << "%, no hit "
+                      << 100.0 * static_cast<double>(float_.misses) / n << "%, worst " << float_.worst << " m at " << float_.worst_at[0] << ',' << float_.worst_at[1] << ','
+                      << float_.worst_at[2] << (diag_.ground_old ? " [ground=old]" : "") << '\n';
+        }
         if (diag_.events && frame_ % 30 == 0) // diagnostics: pedestrian tracks (x z mode) to plot over the navmesh
             for (std::size_t k = 0; k < peds_.size(); ++k)
                 if (peds_[k].active) std::cout << "LIVING_WORLD_PED " << frame_ << ' ' << k << ' ' << peds_[k].actor.world[12] << ' ' << peds_[k].actor.world[14]
@@ -1341,7 +1356,9 @@ private:
             if (!on) return false;
             px = on->position[0];
             pz = on->position[2];
-            y = ground(px, on->position[1] + 0.5f, pz, 1.5f).value_or(on->position[1]);
+            // the first ground line test, around the mesh point (the pedestrian has no height of its own yet)
+            y = diag_.ground_old ? ground(px, on->position[1] + 0.5f, pz, 1.5f).value_or(on->position[1])
+                                 : ground(px, on->position[1] + policy_.ground_ray_up, pz, policy_.ground_ray_up + policy_.ground_ray_down).value_or(on->position[1]);
         }
         auto* slot = pick(*key, peds_);
         if (!slot) return false;
@@ -1864,11 +1881,32 @@ private:
                 ++nav_off_mesh_;
                 if (walking) { p.path.clear(); p.last_failed = true; }
             } else {
-                // HOST: the feet reach a new ground height (a kerb, a terrace step) at 1.5 m/s instead of in one tick (TU3 applies
-                // its batched ground line tests a frame late through cLivingWorldSpatialAdjust; its smoothing is not traced).
-                const float y = ground(p.actor.world[12], on->position[1] + 0.5f, p.actor.world[14], 1.5f).value_or(on->position[1]);
-                const float reach = 1.5f * dt;
-                p.actor.world[13] = std::abs(y - previous[13]) > 0.6f ? y : previous[13] + std::clamp(y - previous[13], -reach, reach);
+                // TU3 (lw2-ped-ground.md, RECOVERED): Pedestrian::UpdateTargetTransform 82E36D70 -> cLivingWorldSpatialAdjust::Update
+                // 82E28B78 keeps the animated X / Z and takes only the Y of the ground line test's hit (82E290B8..82E290D8: vrlimi128
+                // of GroundPos.y): no easing, no tolerance, no navmesh height. The test (sub_82E363F0) runs from the pedestrian's
+                // own position + 1.6 m down to - 2.0 m; ForcePositionToGroundPlane 82E38158 stores the hit. A test without a hit
+                // keeps the height (INFERRED from 82E38158's guards). HOST: TU3 batches the tests, applies them a frame late and
+                // runs a pedestrian 30, 10 or 3 times a second by execution group (retail's floating on slopes: a stale height
+                // between two tests); here every pedestrian is tested every tick.
+                // Before 2026-11-12b the test ran around the NAVMESH height (+ 0.5 .. - 1.0 m), fell back to the mesh height when
+                // it missed and eased the feet at 1.5 m/s: a pedestrian floated wherever the mesh sits off the ground and behind
+                // every kerb, step and slope it came down faster than that (diagnostics float=1; ground=old keeps that rule).
+                const auto hit = ground(p.actor.world[12], previous[13] + policy_.ground_ray_up, p.actor.world[14], policy_.ground_ray_up + policy_.ground_ray_down);
+                if (diag_.ground_old) {
+                    const float y = ground(p.actor.world[12], on->position[1] + 0.5f, p.actor.world[14], 1.5f).value_or(on->position[1]);
+                    const float reach = 1.5f * dt;
+                    p.actor.world[13] = std::abs(y - previous[13]) > 0.6f ? y : previous[13] + std::clamp(y - previous[13], -reach, reach);
+                } else p.actor.world[13] = hit.value_or(previous[13]);
+                if (diag_.floating) {
+                    ++float_.tests;
+                    if (!hit) ++float_.misses;
+                    else {
+                        const float gap = p.actor.world[13] - *hit;
+                        float_.over_5cm += std::abs(gap) > 0.05f;
+                        float_.over_15cm += std::abs(gap) > 0.15f;
+                        if (std::abs(gap) > std::abs(float_.worst)) { float_.worst = gap; float_.worst_at = {p.actor.world[12], p.actor.world[13], p.actor.world[14]}; }
+                    }
+                }
             }
         } else {
             const auto y = ground(p.actor.world[12], previous[13] + 1.5f, p.actor.world[14], 4.f);
@@ -2950,6 +2988,7 @@ private:
     RayProbe ray_;
     const NavMesh* nav_ = nullptr;
     std::size_t nav_paths_ = 0, nav_failures_ = 0, nav_off_mesh_ = 0; // diagnostics
+    struct FloatStats { std::uint64_t tests = 0, misses = 0, over_5cm = 0, over_15cm = 0; float worst = 0.f; std::array<float, 3> worst_at{}; } float_; // diagnostics float=1
     std::size_t give_ways_ = 0, turn_asides_ = 0, separations_ = 0, overlap_updates_ = 0; // diagnostics: pedestrian-pedestrian situations
     std::array<std::size_t, 3> separations_by_state_{}; // pairs pushed apart: both walking, one standing, both standing
     static float cross(float ux, float uz, float vx, float vz) { return ux * vz - uz * vx; } // > 0: v is left of u (x / z)
