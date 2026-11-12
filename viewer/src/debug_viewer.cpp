@@ -307,6 +307,13 @@ std::string character_name(const std::filesystem::path& bundle) {
     if (s.ends_with(".lod2")) s.resize(s.size() - 5);
     return s;
 }
+// A run-time built skater's files share one base name: <dir>/<name> for <name>.s3skater and its board <name>.board.s3skater
+// (marquee_skater.hpp: <name>.materials.s3matx, <name>.native.s3matx).
+std::filesystem::path built_skater_base(const std::filesystem::path& bundle) {
+    auto base = bundle.parent_path() / bundle.stem();
+    if (base.extension() == ".board") base.replace_extension();
+    return base;
+}
 void report_originals(const std::string& what, const assets::CasOriginalStats& s) {
     std::cout << "CHARACTER_TEXTURES " << what << ": " << s.matched << " of " << s.textures << " from the game's originals ("
               << (s.rgba_bytes >> 10) << " KB RGBA -> " << (s.original_bytes >> 10) << " KB stored with mips), " << s.candidates
@@ -1471,14 +1478,32 @@ struct DebugViewer::Impl {
                     std::for_each(std::execution::par, order.begin(), order.end(), [&](std::size_t i) {
                         try {
                             auto m = assets::load_skater_model(unique_paths[i]);
+                            // A skater built from the game's files at run time (marquee_skater.hpp: an AI skater, a called pro) has
+                            // its own maps as the player's has: <name>.materials.s3matx (the HOST maps, empty) then
+                            // <name>.native.s3matx (each part's native bank); its board <name>.board.s3skater takes the same pair.
+                            // The player character's maps (the default skater's slots) never land on such a bundle.
+                            const auto built = built_skater_base(unique_paths[i]);
+                            const std::filesystem::path built_material = built.string() + ".materials.s3matx", built_native = built.string() + ".native.s3matx";
+                            const bool has_own = skate3::io::exists(built_native);
+                            std::vector<assets::MaterialMap> own_maps;
+                            if (has_own) {
+                                if (skate3::io::exists(built_material)) own_maps = assets::load_material_maps(built_material);
+                                auto native = assets::load_material_maps(built_native);
+                                own_maps.insert(own_maps.end(), std::make_move_iterator(native.begin()), std::make_move_iterator(native.end()));
+                                // the skater's file carries its board's maps too: each bundle keeps (and matches) only its own materials'
+                                std::erase_if(own_maps, [&](const assets::MaterialMap& map) {
+                                    return std::none_of(m.materials.begin(), m.materials.end(), [&](const auto& mat) { return mat.name == map.material; }); });
+                            }
                             if (originals) {
-                                const auto st = assets::attach_archive_originals(archives, character_name(unique_paths[i]), &m, nullptr);
+                                const auto st = assets::attach_archive_originals(archives, has_own ? built.filename().string() : character_name(unique_paths[i]), &m,
+                                                                                 has_own ? &own_maps : nullptr);
                                 bool board = false;
                                 for (const auto& mat : m.materials) board = board || mat.name.starts_with("Retail_Skate");
                                 if (board && st.matched < st.textures) // an AI skater's board: createacharacter's board parts
                                     if (const auto sources = assets::cas_sources()) assets::attach_cas_originals(*sources, &m, nullptr);
                                 reports[i] = std::to_string(st.matched) + "/" + std::to_string(st.textures);
                             }
+                            if (has_own) assets::attach_material_maps(m, own_maps);
                             out[i] = std::move(m);
                         } catch (const std::exception& e) { errors[i] = e.what(); }
                     });
@@ -1505,7 +1530,9 @@ struct DebugViewer::Impl {
                         auto own = path;
                         own.replace_extension(".s3matx");
                         if (!skate3::io::exists(own) && own.stem().extension() == ".lod2") own = own.parent_path() / (own.stem().stem().string() + ".s3matx");
-                        if (skate3::io::exists(own)) assets::attach_material_maps(model, assets::load_material_maps(own));
+                        // A skater built at run time got its own maps in the read above (with their originals).
+                        if (skate3::io::exists(built_skater_base(path).string() + ".native.s3matx")) {}
+                        else if (skate3::io::exists(own)) assets::attach_material_maps(model, assets::load_material_maps(own));
                         else if (!maps.empty()) assets::attach_material_maps(model, maps);
                         const auto material_base = static_cast<std::uint32_t>(skater->materials.size());
                         const auto texture_base = static_cast<std::uint32_t>(skater->textures.size());

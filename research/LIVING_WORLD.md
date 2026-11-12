@@ -189,6 +189,8 @@ vending machine; walk speed 2.0 then 1.0; `sit` +1.0) - full table in `Universit
 ### A.I. skaters
 
 * **Census**: none. A.I. skaters are not census entities (the `skater_*` census entities are walking pedestrians).
+* **CORRECTION 2026-11-12c**: these nine are challenge characters, not the ambient free-skate skaters; TU3 draws those from the
+  usable `characters_marquee` records (the pros, Cuz, Seb): "Third request 2026-11-12c" at the end of this file.
 * **Characters (RECOVERED, vault)**: `ai_character_groups/ambient_skaters` lists 9 `ai_characters` `ambient_skater_01..09`; each references an
   `ai_skater_profiles` collection (06 -> `ambient_skater_05`, 07 -> `ambient_skater_05`, 08 -> `ambient_skater_04`, 09 -> `ambient_skater_03`; every one
   resolves to `Sk8::AIPath::EAISkater` = 51 through its parent chain) and a
@@ -240,7 +242,7 @@ data: a public build has to run these converters at setup against the user's own
 |---|---|---|
 | `private/livingworld/peds/` | 51 `<recipe>.s3skater` (LOD0), 50 `<recipe>.lod2.s3skater`, 51 `<recipe>.s3matx`, `manifest.json` | `content/livingworld.big` recipes `recipe/livingworld/*.xml` (zprop_* props skipped), models `livingworld/model/<name>/<slot>/<arenaid>.rx2`, textures `livingworld/texture/<id>.rx2` |
 | `private/livingworld/vehicles/` | 18 `<recipe>.s3skater`, 1 `.lod2.s3skater` (z_pipeline_lw_vih), 18 `.s3matx`, `manifest.json` | `content/livingworld.big` recipes `recipe/vehicle/*.xml`, models `vehicle/model/<name>/<slot>/<arenaid>.rx2`, textures `vehicle/texture/<id>.rx2` |
-| `private/livingworld/aiskaters/` | 9 `ai_skater_NN.s3skater`, `manifest.json` (+ `work/`, `library/` caches of the pro pipeline) | `content/marquee.big` recipes `recipe/marquee/ai_skater_01..09.xml` |
+| `private/livingworld/aiskaters/` (no longer read by the population since 2026-11-12c: the ambient skaters are built from marquee.big at run time; only `--lw-test-ai`) | 9 `ai_skater_NN.s3skater`, `manifest.json` (+ `work/`, `library/` caches of the pro pipeline) | `content/marquee.big` recipes `recipe/marquee/ai_skater_01..09.xml` |
 | `private/livingworld/` | `validation.txt/json`, `peds-contact.png`, `peds-lod2-contact.png`, `vehicles-contact.png`, `aiskaters-contact.png` | validators / eyeball sheets |
 
 All 129 bundles are **S3SKTR06** (the retail RX2 skin the pros use; `tools/glb_to_skater.py --native-frames`,
@@ -1638,3 +1640,87 @@ whose attack state or animation is missing is passed over.
 - The Light arm-hit flinch channels; pedestrians alive when the cheat is entered use the zombie takedown table (TU3: their own
   entity's); the chase rows' other fields (alert, formation) and the non-zombie angry chase (security guards) are not ported.
 - The zombie filter's banding (8-bit scene target); zombie audio.
+
+
+## Third request 2026-11-12c (the ambient AI skaters' characters, from the game's files)
+
+User: "ped skaters should be using correct models atm its using the debug one, make sure you use the game files properly like
+stated in the rules". Evidence report with the quoted decompiles: `lw3-ambient-characters.md` (session notes folder); headless IDA
+dumps `research/private/tu3/symbols/lw2-a/run30..run34`.
+
+### What was wrong
+- The port's ambient skaters were the generic `ai_skater_01..03`: converted bundles (`private/livingworld/aiskaters`,
+  tools/livingworld/convert_aiskaters.py), always the first three of nine, each on the stock board, and (no `<name>.s3matx` beside
+  them) drawn with the PLAYER character's material maps: the default skater's skin and cloth shading on another body.
+- RECOVERED: TU3 never spawns those characters as ambient free-skate skaters (below). They are the `ai_characters` of the challenge
+  groups (`ai_character_groups` `generic`, `ambient_skaters`, `ambient_street_group`, `ambient_vert_group`, `ambient_race_group`).
+  The "A.I. skaters / Characters" paragraph near the top of this file described them as the ambient set: that was an inference
+  from the group's name, not from code.
+
+### The pool (RECOVERED; `ambient_skater_pool`, main.cpp)
+- The marquee list 830C1220 is every leaf `characters_marquee` collection (sub_82C2BCB8: `AttribSysUtils::GetLeafCollections`,
+  class 91BCA6693EFC9AA7), built by the SkaterAssetManager's constructor 824611B8.
+- `SkaterAssetManager::GetAnUnlockedUsableSkater` 82461B68 draws `list[rand % count]` from the candidates of sub_82461948: a list
+  entry that `IsRecipeUsable` 82461878 accepts, that is not loaded and has no registered asset.
+- `IsRecipeUsable`: the record's layout byte +9 (`Hash_9A19F602E62EC9E0`) is set (sub_82461550); a teammate
+  (`Hash_46437782A3CDBAEA`, sub_82458228) only when the profile has that team member (index `Hash_337CF781F31C8877`); not the
+  character a player rides as (`IsRecipeUsedByPlayer` 82461790); not a model the living world tracks, nor a pro whose `_prop`
+  record (`Hash_4FAFF7D80EAF9779`) it tracks (82461690). A community skater (`Hash_31A41CDD1EE6C5AC`, sub_82C2C168) only with
+  the network up (sub_8245B348).
+- db.big: +9 is set on 31 of the 32 `pro_skaters` (not coach_frank), on cuz and seb (`ip`), on the 4 `teammates` and the 5
+  `community_skaters`; clear on the 9 `ambient_skaters` (ai_skater_NN), every `_prop`, reda, shingo, dem_bones, isaak,
+  skate_ambassador, dr_pepper, steak, tutorial_skater. So offline, without team members: **31 pros, Cuz and Seb**.
+- Loading (sub_8245B400, every AISkaterManager update): 2 recipes loaded with the A.I. option at 1, 3 at 2; an unused loaded recipe
+  is replaced by another draw at most every 1800 ticks; the SkaterAssetManager holds at most 5 assets (`LoadSkaterRecipe` 82461450)
+  for ambient, called and challenge skaters together. The draw (sub_8245B068) scores a candidate
+  `(n == 0 ? 0 : 500) + 5 n + rand % 160`, n = the paths in range that fit its `aiprofile`; the highest wins.
+- The spawn (`UpdateAmbientSkatersSpawning` 8245C548) takes one of the currently unused loaded recipes
+  (`GetCurrentlyUnusedRecipeIds` 82461D28) under the ambient cap; every (recipe, path) pair is scored
+  (`CalculateAmbientPathScore` 8245C018), the lowest wins.
+
+### The port now
+- `ambient_skater_pool(db)` reads the pool from `big/db.big` at start-up (leaf `characters_marquee`, +9 set, not a teammate, not a
+  community skater; the recipe text 6C9F05D8DBE7A492 and the stance bool A43E91B7F8380244): 33 characters.
+- A cast of 5 is drawn uniformly (`--lw-ai-cast a,b,c` fixes it for a test), leaving out the player's start-up character and the
+  called pros, and each one is **built from `content/marquee.big` at run time** by the Free Play pros' builder
+  (`marquee_recipe_model` -> marquee_skater.hpp: the recipe XML, each part's RX2 model and textures, each part's native bank from
+  its own RX2 `character.<variant>`, the recipe's own board), cached in `private/cas/marquee/<recipe>.*` (rebuilt when marquee.big
+  changes; about 140 ms a character). No converted bundle is read; without db.big or marquee.big no ambient skater spawns (logged).
+- Call Skater's pros (`--lw-skate-with`) come from the same build (`marquee_character`), no longer from `private/npcs/pros_f`.
+- `lw::System`: one slot per cast member, each with its own board (`board_for`); at most `policy.ambient_ai` (3) ride; a spawn
+  takes a uniformly random unused cast member; `Settings::player_character` (the Free Play picker's recipe) is never spawned, and
+  an ambient skater whose character the player becomes leaves at once (HOST: what TU3 does with one already riding is not
+  recovered).
+- viewer/src/debug_viewer.cpp, the actor loader: a built skater (`<name>.native.s3matx` beside it) gets its own
+  `<name>.materials.s3matx` + `<name>.native.s3matx`, its board `<name>.board.s3skater` the same pair, both matched to the game's
+  stored textures with the model (`attach_archive_originals`); the player character's maps no longer land on such a bundle.
+- Every AI skater's binding lets the face / hair / hat joints ride the head (`Binding::make`, the follow leader's rule): the
+  marquee skins root those joints apart from the body and the OnBoard bank has no bone for them (still: a strip of Cuz's hair
+  stayed at the actor's root).
+
+### HOST in this change
+The cast is fixed for the session (TU3: 2 or 3 loaded, one swapped at most every 1800 ticks); uniform draws (TU3 prefers a
+character whose AI profile fits the paths in range, and the lowest (recipe, path) score at the spawn); no teammates (the profile's
+team members are not built) and no community skaters (no network); a pro whose `_prop` stands in the world (a challenge sign-up)
+can also ride; the face / hair joints ride the head rigidly (PROVISIONAL, no FACE stream). Still converted: the mission leaders
+and sign-up characters (`private/npcs/leaders`, Drifty's missions), the stock board (`private/retail-board`), pedestrians and
+vehicles (research/RETAIL_DIRECT.md); `private/livingworld/aiskaters` is only read by the `--lw-test-ai` test flag.
+
+### Verified (hidden, muted; the living-world test build)
+- Start-up log, every run: `LIVING_WORLD AI skaters: 33 usable ambient characters in db.big (characters_marquee), cast of 5 built
+  from marquee.big: ...`; two launches without `--lw-ai-cast` drew chris_haslam / pj_ladd / josh_kalis / michael_burnette /
+  benny_fairfax (University) and lizard_king / jerry_hsu / john_rattray / ryan_smith / darren_navarette (DownTown).
+- Own materials: the actor loader's report (matched to the game's stored textures / looked at) andrew_reynolds 29 / 29, chris_cole
+  35 / 36, danny_way 29 / 30, cuz 33 / 34, seb 30 / 30, each one's board all of its own.
+- Pose snaps (`snaps=1`, the second pass's metric; University, 7200 ticks standing, cast andrew_reynolds, chris_cole, danny_way,
+  cuz, seb, up to three riding): 2 in 20789 poses (two bone snaps, no root turn; the second pass's generic skaters 1 in 20866),
+  max root turn 251 deg/s, 0.64 ms an update. DownTown, 2400 ticks, a random cast: 5 in 6906 poses (second pass 11).
+- Call Skater (`--lw-skate-with chris_cole --lw-ai-cast chris_cole,jason_dill`): chris_cole is the marquee build (35 / 36, own
+  board) and is left out of the ambient draw (`... is not in the ambient draw`), jason_dill rides as the ambient skater.
+- The player as danny_way (`--character private/npcs/pros_f/danny_way.s3skater --lw-ai-cast danny_way,jason_dill,seb`): the
+  draw leaves him out (cast jason_dill, seb), 0 snaps in 3521 poses over 1800 ticks.
+- Stills (follow camera, `freeze=ai_push` / `ai_land`, one character per run): Danny Way, Terry Kennedy, Seb, Cuz, Chris Cole
+  with their own faces, clothes and boards, beside the generic skater of the second pass: `living-world-pass3-stills.jpg` in the
+  session notes folder. The first Cuz still showed a strip of hair pulled from his head to the actor's root (the face / hair
+  joints); gone with the head rule.
+- Final tree: full Release build clean (/W4 /WX), ctest 183 / 183. Nothing was played by a person.

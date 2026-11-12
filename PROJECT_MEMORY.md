@@ -67,6 +67,14 @@ Last reviewed: 2026-10-27.
   (ported as code: tools/deck_viewer/living_world_locomotion.hpp). Headless IDA for all of it: `idat.exe -A -L<log>
   -S<symbols>\cheats_dump.py <own copy>.i64` started with `-WindowStyle Hidden` and the `SKATE_SYMBOL_*` variables.
   research/LIVING_WORLD.md "Bug pass 2026-11-12".
+- **The ambient AI skaters are the pros (2026-11-12):** TU3 draws its ambient free-skate skaters from the usable
+  `characters_marquee` records of db.big (layout byte +9, `Hash_9A19F602E62EC9E0`: the 31 pros, Cuz, Seb; plus created
+  teammates and, online, community skaters), not from the generic `ai_skater_NN` (those are challenge characters, whatever
+  the group name `ambient_skaters` suggests). The port reads that pool at start-up and builds a cast from
+  `content/marquee.big` at run time (the Free Play pros' builder, cache `private/cas/marquee`); do not read
+  `private/livingworld/aiskaters` again. An extra actor without its own material maps silently gets the PLAYER
+  character's maps (viewer/src/debug_viewer.cpp): check that first when an NPC looks wrong.
+  research/LIVING_WORLD.md "Third request 2026-11-12c".
 
 ## Reference locations on Manni's machine
 

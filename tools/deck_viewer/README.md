@@ -2455,8 +2455,11 @@ present. Geometry, textures and provenance remain ignored/private. See
 `--living-world` adds the population: census pedestrians, traffic on the RAIN roads and ambient AI skaters on the
 district's recorded lines, at the Free Play sliders' density (pause menu > Free Play > X Settings). Inputs, TU3 rules,
 what is still HOST, verification and the other `--lw-*` flags: research/LIVING_WORLD.md "Port (deck viewer)".
-Regenerate the inputs with tools/livingworld/convert_{peds,vehicles,aiskaters}.py, pack_population.py and pack_aipaths.py
-(research/LIVING_WORLD.md "Data" / "Models"). `--lw-list-clips` prints the pedestrian and skater bank clip names (to check
+Regenerate the inputs with tools/livingworld/convert_{peds,vehicles}.py, pack_population.py and pack_aipaths.py
+(research/LIVING_WORLD.md "Data" / "Models"). The ambient AI skaters need no converted input: their characters are the
+game's usable `characters_marquee` records (db.big: the pros, Cuz, Seb), a cast of 5 drawn at start-up and built from
+`content/marquee.big` at run time into the cache `private/cas/marquee` (`--lw-ai-cast a,b,c` fixes the cast for a test;
+research/LIVING_WORLD.md "Third request 2026-11-12c"). `--lw-list-clips` prints the pedestrian and skater bank clip names (to check
 the clip names the population plays). Each spawn draws its clothing / paint colours from the model's colour lists (the
 S3CENSUS2 `model` lines) and fades with the camera distance (pedestrians 45 -> 55 m, vehicles 65 -> 75 m; dithered, HOST);
 AI skaters fade in over a second and join another line within 4 m at the end of theirs. The `LIVING_WORLD tick` trace

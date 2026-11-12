@@ -245,7 +245,10 @@ struct Policy {
 // is already free-skate gated by the host).
 // zombie / miniskaters / hoverboards: the cheat codes' switches (assets/cheat_codes.hpp; TU3 runs the pose pass 0x8278E270 on
 // every skater's local pose from the SkaterPresentation job 0x8278ABE0, so the AI skaters shrink and lose their trucks too).
-struct Settings { int traffic = 10, pedestrians = 10; bool ai_skaters = true; bool zombie = false, miniskaters = false, hoverboards = false; };
+struct Settings { int traffic = 10, pedestrians = 10; bool ai_skaters = true; bool zombie = false, miniskaters = false, hoverboards = false;
+                  // The marquee recipe the player rides as ("player" / a file stem that is no recipe: none). RECOVERED: such a character
+                  // is not usable as an ambient skater (SkaterAssetManager::IsRecipeUsable 82461878 -> IsRecipeUsedByPlayer 82461790).
+                  std::string player_character; };
 // Height of the first surface below (x, y, z), searching `depth` metres down; nullopt when there is none.
 using GroundProbe = std::function<std::optional<float>(float x, float y, float z, float depth)>;
 // Distance to the first collision surface from `from` along the unit `direction` within `length`; nullopt when clear.
@@ -271,8 +274,14 @@ class System {
 public:
     System(Policy policy, const Census* census, const Roads* roads, const std::filesystem::path& pedestrian_dir,
            const std::filesystem::path& vehicle_dir, const std::vector<std::filesystem::path>& ai_skaters, const std::filesystem::path& board,
-           const std::vector<std::filesystem::path>& called = {}, const std::filesystem::path& leader = {})
+           const std::vector<std::filesystem::path>& called = {}, const std::filesystem::path& leader = {},
+           const std::function<std::filesystem::path(const std::filesystem::path&)>& board_for = {})
         : policy_(policy), census_(census), roads_(roads) {
+        // `board`: the stock board; `board_for`: a skater's own (a character built from marquee.big carries its recipe's board).
+        const auto own_board = [&](const std::filesystem::path& model) {
+            if (board_for) if (const auto b = board_for(model); !b.empty() && skate3::io::exists(b)) return b;
+            return board;
+        };
         if (census_) {
             for (const auto& recipe : census_->recipes(false)) {
                 const auto model = pedestrian_dir / (recipe + ".s3skater");
@@ -289,12 +298,14 @@ public:
                     if (skate3::io::exists(model) && cars_.size() < policy.vehicle_cap) { cars_.push_back({recipe, model}); cars_.back().look.model = census_->look(recipe); }
                 }
         }
+        // The ambient pool: one slot per character the caller found (TU3: the SkaterAssetManager's loaded recipes, AISkaterManager + 64,
+        // at most 5 assets, LoadSkaterRecipe 82461450); at most policy.ambient_ai of them ride at a time (update_ai's spawn pass).
         if (skate3::io::exists(board))
-            for (std::size_t k = 0; k < policy.ambient_ai && k < ai_skaters.size(); ++k) ais_.push_back({ai_skaters[k], board});
+            for (const auto& model : ai_skaters) ais_.push_back({model, own_board(model)});
         // Call Skater: up to 3 reserved recipes (the living-world SkateWith slots, TU3 LivingMan+8). The ambient spawn pass
         // (AISkaterManager::UpdateAmbientSkatersSpawning 8245C548) accepts a slot recipe even with the Free Play AI option off.
         if (skate3::io::exists(board))
-            for (std::size_t k = 0; k < called.size() && k < 3; ++k) { AiSlot slot{called[k], board}; slot.reserved = true; ais_.push_back(std::move(slot)); }
+            for (std::size_t k = 0; k < called.size() && k < 3; ++k) { AiSlot slot{called[k], own_board(called[k])}; slot.reserved = true; ais_.push_back(std::move(slot)); }
         // ==== missions ==== the follow-the-leader host character: a reserved slot that only start_leader places.
         if (skate3::io::exists(board) && !leader.empty()) { AiSlot slot{leader, board}; slot.reserved = slot.leader = slot.was_leader = true; ais_.push_back(std::move(slot)); }
     }
@@ -543,7 +554,11 @@ public:
             if (skater_bank_) {
                 a.joint_names = viewer.extra_actor_joint_names(a.actor.instance);
                 a.actor.binding = Binding::make(*skater_bank_, viewer.extra_actor_joint_names(a.actor.instance), viewer.extra_actor_joint_parents(a.actor.instance),
-                                                viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips", a.leader);
+                                                viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips", true);
+                // `true`: every AI skater is a retail marquee skin now (built from marquee.big), whose face / hair / hat joints are
+                // rooted apart from the body and have no OnBoard bone: they ride the head (Binding::make, PROVISIONAL presentation
+                // rule, first used for the follow leader). Without it they stay at the actor's root: a strip of hair pulled from
+                // the head of a crouching skater (still p3-cuz, 2026-11-12).
                 a.actor.attachment = Pedestrian::Attachment{board, viewer.extra_actor_joint_names(board).size(), bone_index(*skater_bank_, "SKATEBOARD_ROOT")};
                 // mcfly: the board's truck joints and everything under them (the wheels), by name (cheats::kHoverboardZeroScale).
                 const auto& names = viewer.extra_actor_joint_names(board);
@@ -3046,9 +3061,12 @@ private:
             auto& a = ais_[k];
             if (!a.active) continue;
             const float dx = a.actor.world[12] - origin[0], dy = a.actor.world[13] - origin[1], dz = a.actor.world[14] - origin[2];
-            if (!allowed(a) || (!a.leader && dx * dx + dy * dy + dz * dz > policy_.ai_unspawn * policy_.ai_unspawn)) { // 3D (8245D520)
+            // HOST: an ambient skater whose character the player has just become (the Free Play picker) goes at once. TU3 never
+            // draws a recipe a player uses (IsRecipeUsedByPlayer 82461790); what it does with one already riding is not recovered.
+            const bool players_double = !a.leader && !a.reserved && !settings.player_character.empty() && a.model.stem().string() == settings.player_character;
+            if (!allowed(a) || players_double || (!a.leader && dx * dx + dy * dy + dz * dz > policy_.ai_unspawn * policy_.ai_unspawn)) { // 3D (8245D520)
                 a.active = false;
-                a.gone = allowed(a) ? "unspawn 120 m" : "not allowed";
+                a.gone = !allowed(a) ? "not allowed" : players_double ? "the player's character" : "unspawn 120 m";
                 continue;
             }
             a.fade = std::min(1.f, a.fade + dt);
@@ -3220,10 +3238,23 @@ private:
         ai_clock_ += dt;
         if (ai_clock_ < policy_.ai_spawn_period) return; // spawning once a second
         ai_clock_ = 0.f;
-        for (int pass = 0; pass < 2; ++pass) // called skaters first
-        for (std::size_t k = 0; k < ais_.size(); ++k) {
-            auto& a = ais_[k];
-            if (a.active || a.leader || !allowed(a) || a.reserved != (pass == 0)) continue;
+        for (int pass = 0; pass < 2; ++pass) { // called skaters first
+            // RECOVERED (UpdateAmbientSkatersSpawning 8245C548): an ambient spawn needs fewer ambient skaters than the cap
+            // (GetPlayerTypeCount(2) < AISkaterManager + 592 / 596) and takes one of the currently unused loaded recipes
+            // (SkaterAssetManager::GetCurrentlyUnusedRecipeIds 82461D28: status 4, usage count 0); every (recipe, path) pair is
+            // scored and the lowest wins, the score carrying rand % 400 (CalculateAmbientPathScore 8245C018). HOST: a uniformly
+            // random unused character (the score is not ported), and every character stays loaded (TU3 keeps 2 or 3 loaded and
+            // swaps an unused one at most every 1800 ticks, sub_8245B400).
+            std::vector<std::size_t> open;
+            std::size_t riding = 0;
+            for (std::size_t k = 0; k < ais_.size(); ++k) {
+                const auto& a = ais_[k];
+                if (a.leader || a.reserved != (pass == 0)) continue;
+                if (a.active) ++riding;
+                else if (allowed(a) && (pass == 0 || a.model.stem().string() != settings.player_character)) open.push_back(k);
+            }
+            if (open.empty() || (pass == 1 && riding >= policy_.ambient_ai)) continue;
+            auto& a = ais_[pass == 1 ? open[std::uniform_int_distribution<std::size_t>(0, open.size() - 1)(rng_)] : open.front()];
             std::vector<const AiPath*> candidates; // lines starting on the 60..90 m ring, not in use
             for (const auto& path : lines_->paths) {
                 if (path.nodes.size() < 2 || !lines_->first_copy(path)) continue; // GetPathsInDistanceRange walks the path map: one entry per AIPathID

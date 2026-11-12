@@ -382,6 +382,11 @@
           "used_by": "zombie mode (research/LIVING_WORLD.md \"Second pass 2026-11-12b\"): tools/deck_viewer/living_world_system.hpp System::load_chase_data (the zombies' chase and takedown), viewer/src/debug_viewer.cpp load_park_postfx / set_zombie_look (the yellow grade); read at startup, the chase rows fall back to the retail values and the takedown / grade are off when db.big lacks them. The attack states of miscload.big data/state/livingworldentities/pedestrian/motiongraph/motiongraph_takedown.xml and template/attack.xml are ported as code (kAttackStates)."
         },
         {
+          "path": "data/big/db.big class characters_marquee (every leaf record: layout byte +9 Hash_9A19F602E62EC9E0 = usable as an ambient AI skater, Hash_46437782A3CDBAEA teammate, Hash_31A41CDD1EE6C5AC community skater, recipe 6C9F05D8DBE7A492, Hash_A43E91B7F8380244 regular stance) + data/content/marquee.big (the cast's recipes, part models, textures, boards)",
+          "status": "retail-direct",
+          "used_by": "the living world's ambient AI skaters and Call Skater's pros (research/LIVING_WORLD.md \"Third request 2026-11-12c\"): tools/deck_viewer/main.cpp ambient_skater_pool reads the pool at startup (31 pros, Cuz, Seb), marquee_recipe_model builds a cast of 5 through tools/deck_viewer/marquee_skater.hpp into the cache private/cas/marquee/<recipe>.* (model, native banks, own board); viewer/src/debug_viewer.cpp attaches each built skater's own maps. Replaces private/livingworld/aiskaters (tools/livingworld/convert_aiskaters.py), which only the --lw-test-ai test flag still reads; without db.big or marquee.big no ambient AI skater spawns (logged)."
+        },
+        {
           "path": "data/big/scene.big",
           "status": "retail-direct",
           "used_by": "Replay Editor camera shake takes: data/scene/ICELite.bin context 1000, read by replay::load_shake_takes (assets/src/replay_editor.cpp); tools/replay/export_shake.py is a research cross-check only"

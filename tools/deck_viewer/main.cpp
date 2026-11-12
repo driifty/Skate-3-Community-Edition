@@ -1022,23 +1022,58 @@ static const assets::CasBankContext* marquee_worker_banks(const std::optional<st
 // parts, textures and native banks as TU3 composes the character; cached as private/cas/marquee/<recipe>.s3skater + its own
 // .native.s3matx). The converted bundle is kept only when marquee.big or the bank inputs are missing (logged). `banks`: where a
 // build takes its bank inputs (default: Edit Skater's, opened on this thread).
-static std::filesystem::path marquee_character(const std::filesystem::path& bundle,const std::optional<std::filesystem::path>& game_big_dir,
-                                               const std::function<const assets::CasBankContext*()>& banks={}){
-    const auto folder=bundle.parent_path().filename();
-    if(folder!="pros_f"&&folder!="pros")return bundle;
+// marquee_recipe_model: the same build by recipe name (an ambient AI skater, a called pro); nullopt (logged) without marquee.big,
+// without the bank inputs or when the build fails.
+static std::optional<std::filesystem::path> marquee_recipe_model(const std::string& recipe,const std::optional<std::filesystem::path>& game_big_dir,
+                                                                 const std::function<const assets::CasBankContext*()>& banks={}){
     const auto marquee=marquee_big_path(game_big_dir);
-    if(marquee.empty()){std::cout<<"MARQUEE_SKATER no content/marquee.big: "<<bundle.string()<<" (converted) plays\n";return bundle;}
+    if(marquee.empty()){std::cout<<"MARQUEE_SKATER no content/marquee.big: "<<recipe<<" is not built\n";return std::nullopt;}
     // his own board (S3SKTR09) takes the stock board's four physics settings (global physics_skeleton values, not per character)
     static const std::optional<std::array<float,4>> board_settings=[]()->std::optional<std::array<float,4>>{
         for(const char* stock:{"private/retail-board/board-nativeframes.s3skater","private/retail-board/board.s3skater"})
             try{const auto b=assets::load_skater_model(stock);if(b.board_rig)return b.board_rig->settings;}catch(const std::exception&){}
         std::cout<<"MARQUEE_SKATER no stock board settings: the pros hold the stock board\n";return std::nullopt;}();
-    const auto built=viewer::host::marquee_skater_cached(bundle.stem().string(),marquee,
+    const auto built=viewer::host::marquee_skater_cached(recipe,marquee,
         [&]()->const assets::CasBankContext*{if(banks)return banks();return open_cas_live(game_big_dir)?cas_live_skater().banks():nullptr;},
         std::filesystem::path("private/cas/marquee"),board_settings);
-    if(!built){std::cout<<"MARQUEE_SKATER "<<bundle.string()<<" (converted) plays\n";return bundle;}
-    std::cout<<"MARQUEE_SKATER "<<bundle.stem().string()<<" from marquee.big ("<<built->string()<<")\n";
-    return *built;
+    if(built)std::cout<<"MARQUEE_SKATER "<<recipe<<" from marquee.big ("<<built->string()<<")\n";
+    return built;
+}
+static std::filesystem::path marquee_character(const std::filesystem::path& bundle,const std::optional<std::filesystem::path>& game_big_dir,
+                                               const std::function<const assets::CasBankContext*()>& banks={}){
+    const auto folder=bundle.parent_path().filename();
+    if(folder!="pros_f"&&folder!="pros")return bundle;
+    if(const auto built=marquee_recipe_model(bundle.stem().string(),game_big_dir,banks))return *built;
+    std::cout<<"MARQUEE_SKATER "<<bundle.string()<<" (converted) plays\n";
+    return bundle;
+}
+// ==== AI skaters ==== the characters an ambient AI skater can be, read from db.big at run time. RECOVERED (TU3): the marquee list
+// 830C1220 is every leaf characters_marquee collection (sub_82C2BCB8, AttribSysUtils::GetLeafCollections);
+// SkaterAssetManager::GetAnUnlockedUsableSkater 82461B68 draws rand % count from those of it that IsRecipeUsable 82461878 accepts
+// (sub_82461948): the record's layout byte +9 (Hash_9A19F602E62EC9E0) is set (sub_82461550); a teammate (Hash_46437782A3CDBAEA,
+// sub_82458228) only with a created team member; not the character a player rides as (IsRecipeUsedByPlayer 82461790); a community
+// skater (Hash_31A41CDD1EE6C5AC, sub_82C2C168) only with the network up (sub_8245B348). In the retail db.big that leaves the 31
+// pros, Cuz and Seb. The generic ai_skater_NN (characters_marquee ambient_skater_NN: +9 clear) are never ambient skaters: they are
+// the challenge groups' ai_characters (ai_character_groups generic / ambient_*_group). `regular`: Hash_A43E91B7F8380244.
+// HOST: no teammates (the profile's team members are not built) and no community skaters (no network).
+struct AmbientCharacter{std::string recipe;bool regular=false;};
+static std::vector<AmbientCharacter> ambient_skater_pool(const assets::AttribDatabase& db){
+    std::vector<AmbientCharacter> out;
+    const auto* root=db.find_collection("characters_marquee","default");
+    if(!root)return out;
+    std::unordered_set<std::uint64_t> parents;
+    for(const auto& c:db.collections())if(c.class_key==root->class_key)parents.insert(c.parent);
+    for(const auto& c:db.collections()){
+        if(c.class_key!=root->class_key||parents.contains(c.key))continue; // leaves only
+        try{
+            const auto set=[&](std::uint64_t field){const auto f=db.resolve_field(c,field);return f&&f->value&&!f->value->raw.empty()&&f->value->raw[0]!=0;};
+            if(!set(0x9A19F602E62EC9E0ull)||set(0x46437782A3CDBAEAull)||set(0x31A41CDD1EE6C5ACull))continue;
+            const auto recipe=db.resolve_field(c,0x6C9F05D8DBE7A492ull);
+            if(recipe&&recipe->value&&!recipe->value->text().empty())out.push_back({recipe->value->text(),set(0xA43E91B7F8380244ull)});
+        }catch(const std::exception&){}
+    }
+    std::sort(out.begin(),out.end(),[](const AmbientCharacter& a,const AmbientCharacter& b){return a.recipe<b.recipe;});
+    return out;
 }
 // ==== Free Play characters ==== the model a picker row names (the picker's swap and Go Skate's argument): the player's skater for The
 // Legend, else private/npcs/pros_f/<recipe>.s3skater (pros/ when only that converted file exists). A pro needs no converted file:
@@ -1368,6 +1403,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         unsigned lw_test_walkers=0; // --lw-test-walk N: copies of the character skin walking NPC_WNDR_WLK_N_0_CYC (bank / root motion check)
         bool lw_enabled=false; // --living-world: pedestrians / traffic / AI skaters (living_world.hpp, research/LIVING_WORLD.md)
         std::vector<std::string> lw_skate_with; // --lw-skate-with a,b,c: Call Skater's called pros (recipes; reserved AI slots, max 3)
+        std::vector<std::string> lw_ai_cast; // --lw-ai-cast a,b,c: HOST test flag, the ambient AI skaters' characters (marquee recipes) instead of a random draw
         bool controller_enabled=true;
         std::filesystem::path input_configs_dir;      // ==== controllers ==== --input-configs
         std::string controller_profile;               // ==== controllers ==== config.ini controller_profile / --controller-profile
@@ -1506,6 +1542,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--no-character"){draw_character=false;continue;}
             if(arg=="--actor-test"&&i+1<argc){actor_test_copies=static_cast<unsigned>(std::stoul(argv[++i]));continue;}
             if(arg=="--living-world"){lw_enabled=true;continue;}
+            if(arg=="--lw-ai-cast"&&i+1<argc){std::istringstream list(argv[++i]);for(std::string r;std::getline(list,r,',');)if(!r.empty())lw_ai_cast.push_back(r);continue;}
             if(arg=="--lw-skate-with"&&i+1<argc){std::istringstream list(argv[++i]);for(std::string r;std::getline(list,r,',');)if(!r.empty())lw_skate_with.push_back(r);continue;} // ==== Call Skater ==== the called pros
             if(arg=="--lw-camera-ai"){lw_camera_ai=true;continue;}
             if(arg=="--lw-list-clips"){lw_list_clips=true;lw_enabled=true;continue;}
@@ -2099,15 +2136,41 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(skate3::io::exists(stem.string()+".s3census"))lw_census=lw::Census::load(stem.string()+".s3census");
             if(skate3::io::exists(stem.string()+".s3rain"))lw_roads=lw::Roads::load(stem.string()+".s3rain");
             if(skate3::io::exists(stem.string()+".s3navmesh"))lw_nav=lw::NavMesh::load(stem.string()+".s3navmesh"); // pedestrians walk the game's navmesh
-            std::vector<std::filesystem::path> ais;
-            if(skate3::io::exists("private/livingworld/aiskaters"))for(const auto& e:skate3::io::directory_iterator("private/livingworld/aiskaters"))
-                if(e.path().extension()==".s3skater")ais.push_back(std::filesystem::path("private/livingworld/aiskaters")/e.path().filename());
-            std::sort(ais.begin(),ais.end());
             lw::Policy policy;policy.pedestrian_cap=lw_policy_peds;policy.ambient_ai=lw_policy_ai;
             if(lw_called_only){policy.pedestrian_cap=0;policy.vehicle_cap=0;policy.ambient_ai=0;} // Call Skater without --living-world
-            std::vector<std::filesystem::path> called; // ==== Call Skater ==== the pros' converted models (pros_f carries the finger rig)
+            // ==== Call Skater ==== a called pro is built from the game's marquee.big at run time (marquee_character), as the Free
+            // Play picker's; a converted bundle only plays when that build is not possible (logged).
+            std::vector<std::filesystem::path> called;
             for(const auto& r:lw_skate_with){const auto f=std::filesystem::path("private/npcs/pros_f")/(r+".s3skater"),p=std::filesystem::path("private/npcs/pros")/(r+".s3skater");
-                if(skate3::io::exists(f))called.push_back(f);else if(skate3::io::exists(p))called.push_back(p);else std::cout<<"SKATE_WITH no converted model for "<<r<<'\n';}
+                const auto model=marquee_character(!skate3::io::exists(f)&&skate3::io::exists(p)?p:f,options.game_big_dir);
+                if(skate3::io::exists(model))called.push_back(model);else std::cout<<"SKATE_WITH no model for "<<r<<'\n';}
+            // ==== AI skaters ==== the ambient skaters' characters: drawn from the game's own pool (ambient_skater_pool: db.big) and
+            // built from marquee.big at run time (marquee_recipe_model: parts, textures, native banks and the recipe's own board, cached
+            // under private/cas/marquee). No converted bundle is read. HOST: the cast is drawn once at start-up, kAmbientCast
+            // characters (TU3's SkaterAssetManager holds 5 assets, keeps 2 or 3 ambient recipes loaded and swaps an unused one for
+            // another draw at most every 1800 ticks, sub_8245B400; its draw prefers a character whose AI profile fits the paths in
+            // range, sub_8245B068, not ported); the player's start-up character and the called pros are left out of the draw.
+            std::vector<std::filesystem::path> ais;std::unordered_map<std::string,bool> lw_cast_regular;
+            if(policy.ambient_ai){
+                constexpr std::size_t kAmbientCast=5;
+                std::vector<AmbientCharacter> pool;
+                if(options.game_big_dir)try{pool=ambient_skater_pool(assets::load_attrib_database(*options.game_big_dir/"db.big"));}
+                    catch(const std::exception& e){std::cout<<"LIVING_WORLD AI skaters: db.big unreadable: "<<e.what()<<'\n';}
+                const std::size_t usable=pool.size();
+                std::erase_if(pool,[&](const AmbientCharacter& c){return c.recipe==character_model.stem().string()||std::find(lw_skate_with.begin(),lw_skate_with.end(),c.recipe)!=lw_skate_with.end();});
+                if(!lw_ai_cast.empty()){std::vector<AmbientCharacter> chosen;
+                    for(const auto& r:lw_ai_cast){const auto it=std::find_if(pool.begin(),pool.end(),[&](const AmbientCharacter& c){return c.recipe==r;});
+                        if(it!=pool.end())chosen.push_back(*it);else std::cout<<"LIVING_WORLD AI skaters: --lw-ai-cast "<<r<<" is not in the ambient draw (no usable characters_marquee record, the player's character or a called pro)\n";}
+                    pool=std::move(chosen);}
+                else{std::mt19937 draw(std::random_device{}());std::shuffle(pool.begin(),pool.end(),draw);}
+                std::string cast;
+                for(const auto& c:pool){
+                    if(ais.size()>=kAmbientCast)break;
+                    const auto model=marquee_recipe_model(c.recipe,options.game_big_dir);
+                    if(!model)continue;
+                    ais.push_back(*model);lw_cast_regular[c.recipe]=c.regular;cast+=(cast.empty()?"":", ")+c.recipe;}
+                std::cout<<"LIVING_WORLD AI skaters: "<<usable<<" usable ambient characters in db.big (characters_marquee), cast of "<<ais.size()<<" built from marquee.big: "<<(cast.empty()?"none":cast)<<'\n';
+            }
             if((policy.ambient_ai&&!ais.empty()||!called.empty()||!lw_leader_model.empty())&&!lw_skaters){
                 auto bank_path=anim_assets/"private/stock/data/anim/OnBoard.abin";
                 if(!skate3::io::exists(bank_path)&&skate3::io::exists("private/stock/data/anim/OnBoard.abin"))bank_path="private/stock/data/anim/OnBoard.abin";
@@ -2130,7 +2193,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::cout<<"LW_CLIP_LINK "<<a<<" ("<<ca.frames.size()<<" frames @ "<<lw::ClipBank::fps(ca)<<") -> "<<b<<": last-to-first "<<worst<<" m at "<<bank->bone_names()[at]
                             <<", hips "<<std::hypot(ga[1][12]-gb[1][12],ga[1][13]-gb[1][13],ga[1][14]-gb[1][14])<<" m; nearest frame "<<best_frame<<" at "<<best<<" m; "<<b<<" first step "<<step<<" m\n";}}
             }
-            lw_system.emplace(policy,lw_census?&*lw_census:nullptr,lw_roads?&*lw_roads:nullptr,"private/livingworld/peds","private/livingworld/vehicles",ais,"private/retail-board/board.s3skater",called,lw_leader_model);
+            lw_system.emplace(policy,lw_census?&*lw_census:nullptr,lw_roads?&*lw_roads:nullptr,"private/livingworld/peds","private/livingworld/vehicles",ais,"private/retail-board/board.s3skater",called,lw_leader_model,
+                [](const std::filesystem::path& model){return character_board(model,"private/retail-board/board.s3skater");}); // a built skater's own board
             { // ==== AI skaters ==== what every AI skater's stock-graph pose needs (npc_graph_skater.hpp; the leader re-reads its own at the
               // challenge start): the graph assets, each roster character's natural stance, the scorable names of the lines' trick ids
               // (TU3 image) and ai_skater / default (db.big).
@@ -2139,6 +2203,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 {skate3::io::ifstream roster(viewer::host::resolve_demo_asset("private/menu/freeplay-roster.txt"));
                  for(std::string line;std::getline(roster,line);){if(!line.empty()&&line.back()=='\r')line.pop_back();std::vector<std::string> row;std::istringstream cells(line);for(std::string c;std::getline(cells,c,'|');)row.push_back(c);
                     if(row.size()==6)stances[row[1]]=row[4]=="1";}}
+                for(const auto& [recipe,regular]:lw_cast_regular)stances[recipe]=regular; // the cast's own records (db.big)
                 lw_system->set_skater_stances(std::move(stances));
                 if(const auto scorables=lw::load_scorables("private/menu/tu3-mapped.bin");!scorables.empty()){
                     std::unordered_map<int,std::string> names;for(const auto& [id,s]:scorables)names[id]=s.name;lw_system->set_leader_trick_names(std::move(names));}
@@ -2199,7 +2264,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }else std::cout<<"LIVING_WORLD character LOD distances unavailable: pedestrians stay LOD 0\n";
             }catch(const std::exception& e){std::cout<<"LIVING_WORLD character LOD distances unavailable: "<<e.what()<<'\n';}
             std::cout<<"LIVING_WORLD population: census "<<(lw_census?lw_census->keys.size():0)<<" keys, roads "<<(lw_roads?lw_roads->roads.size():0)<<", navmesh "<<(lw_nav?lw_nav->polygons.size():0)<<" polygons ("<<(lw_nav?lw_nav->bridges:0)<<" tile-border bridges); slots: "
-                     <<lw_system->pedestrian_slots()<<" pedestrians, "<<lw_system->vehicle_slots()<<" vehicles, "<<lw_system->ai_skater_slots()<<" ambient AI skaters\n";
+                     <<lw_system->pedestrian_slots()<<" pedestrians, "<<lw_system->vehicle_slots()<<" vehicles, "<<lw_system->ai_skater_slots()<<" AI skater characters (at most "<<policy.ambient_ai<<" ambient riding)\n";
         }catch(const std::exception& e){std::cout<<"LIVING_WORLD population unavailable: "<<e.what()<<'\n';lw_system.reset();}
         // Normal/roughness maps + dynamically lit board/skater (HOST shading stand-in).
         if(options.articulated_board_model&&skate3::io::exists("private/skater-materials.s3matx"))options.material_maps="private/skater-materials.s3matx";
@@ -10608,6 +10673,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         lw::Settings settings;
                         settings.zombie=session.cheats.zombie&&session.active; // ==== cheat codes ==== IsZombieMode 826C1438 (free skate && flag)
                         settings.miniskaters=session.cheats.miniskaters&&session.active;settings.hoverboards=session.cheats.hoverboards&&session.active; // the pose pass 0x8278E270 runs on every skater
+                        settings.player_character=session.active?session.recipe:character_model.stem().string(); // IsRecipeUsedByPlayer 82461790
                         if(menu){auto& m=menu->freeskate_options_model(); // normalized densities -> the sliders' ten bars (825AD680 / 825AD6F8)
                             settings.traffic=assets::FreeSkateOptionsScreen::displayed_bars(m.traffic);settings.pedestrians=assets::FreeSkateOptionsScreen::displayed_bars(m.pedestrians);settings.ai_skaters=m.ai_skaters;}
                         const auto& d=lab.body();

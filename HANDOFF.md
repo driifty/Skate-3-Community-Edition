@@ -1,3 +1,23 @@
+LIVING WORLD THIRD REQUEST (2026-11-12 night, Claude side session, branch `living-world`; user: "ped skaters should be using
+correct models atm its using the debug one, make sure you use the game files properly like stated in the rules"). NOT merged into
+main, NOT pushed.
+- RECOVERED (headless IDA, `lw3-ambient-characters.md` in the notes folder): TU3's ambient free-skate skaters are drawn at random
+  from the usable `characters_marquee` records (layout byte +9, `Hash_9A19F602E62EC9E0`): the 31 pros, Cuz and Seb (plus created
+  teammates, and community skaters online). The generic `ai_skater_NN` the port showed are challenge characters and never ambient.
+- The port: the pool is read from db.big at start-up, a cast of 5 is drawn (`--lw-ai-cast a,b,c` fixes it) and built from
+  `content/marquee.big` at run time (the Free Play pros' builder: own parts, textures, native banks, own board; cache
+  `private/cas/marquee`); at most 3 ride, a random unused cast member per spawn, never the character the player rides as. Call
+  Skater's pros use the same build. The actor loader gives a built skater and its board their own material maps (before: the
+  player's maps on the converted bundles). No converted AI skater bundle is read any more.
+- Hidden runs: `33 usable ambient characters in db.big`, a different cast of 5 each launch; stills of Danny Way, Terry Kennedy,
+  Seb, Cuz and Chris Cole with their own faces, clothes and boards (`living-world-pass3-stills.jpg`, notes folder); pose snaps on
+  the second pass's metric (University, 7200 ticks) 2 in 20789 poses (generic skaters: 1 in 20866), DownTown 5 (was 11); the
+  player's own character and a called pro are left out of the draw. Final tree: full Release build clean, ctest 183 / 183.
+  Nothing was played by a person.
+- HOST: cast fixed for the session, uniform draws, no teammates / community skaters; details and the still-converted list:
+  research/LIVING_WORLD.md "Third request 2026-11-12c", research/RETAIL_DIRECT.md. Open: mission leaders / sign-up characters are
+  still converted bundles (Drifty's missions).
+
 LIVING WORLD SECOND PASS (2026-11-12 evening, Claude side session, branch `living-world`; user after playing the first pass: "peds
 look good but ... peds will float, it happens in retail but yours seems to do it more; ai skaters when doing flips or a lot of the
 animations bug out, apparently drifty found a fix for this with the challenge peds ... it was in PCU tour; zombie mode: peds dont
