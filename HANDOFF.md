@@ -24,9 +24,10 @@ NOT merged / pushed. Write-up with addresses and R / I / P labels: research/CHAL
   capture of this panel to pixel-compare (the 4-line Campus wrap matches the user's description). The playtest exe in build-dist
   renders the trick guide differently from build-main (its folder's config), so build-main is the "before" in the sheet.
 
-TRICK ANALYZER (2026-11-11, Claude side session "Bug work", branch `trick-analyzer` off main d2b340c, worktree
-`..\skate3-trick-analyzer`, build `.TESTING BUILDS\builds\trick-analyzer`, launcher `.TESTING BUILDS\trick-analyzer.bat`; playtest
-654014 bug: "trick analyzer is really wrong": no flip for stance, no stick line). NOT merged, NOT pushed. Write-up with the TU3
+TRICK ANALYZER (2026-11-11, Claude side session "Bug work", branch `trick-analyzer` off main d2b340c; playtest 654014 bug: "trick
+analyzer is really wrong": no flip for stance, no stick line). MERGED into main as b3de588 on the user's "merge and clean up your
+branch and folder" (2026-11-12; rebased onto 9c32e5a first, build clean, ctest 174/174 serial), NOT pushed; the branch, worktree
+..\skate3-trick-analyzer, test build and launcher .TESTING BUILDS\trick-analyzer.bat removed. Write-up with the TU3
 addresses and R / I / P labels: research/TRICK_ANALYZER.md; IDB copy `research/private/tu3/symbols/sk83_tu3-trickanalyzer2.i64`
 (the first copy broke: IDA internal error 1228; moved to the session scratchpad), dumps `trickanalyzer1..23/`; run evidence
 `research/private/trick_analyzer/`.
