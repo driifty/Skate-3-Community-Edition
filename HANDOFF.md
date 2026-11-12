@@ -4,7 +4,10 @@ playtest's save); playtest 654014 bug "freeplay characters are really broken" (C
 Benny Fairfax / Chris Haslam / Dan Drehobl / Terry Kennedy ("youve made terry kenedy white"; "were doing this": read each pro's
 materials and board from marquee.big at run time). MERGED into main as ad81ada on the user's "Merge it" (rebased onto 106b456 first:
 Release build clean, ctest 170 / 170 serial, hidden picker swap rerun; the merged tree is that tree), NOT pushed. Branch, worktree,
-test build and launcher kept (the worktree's src/generated is a junction to main's again). research/FREEPLAY_CHARACTERS.md.
+test build and launcher removed on the user's "Remove them" (junctions unlinked first; main's private / work / research\private /
+src\generated intact). Kept: research/private/freeplay_characters (the before / after sheets and shots), the IDA copy
+research/private/tu3/symbols/sk83_tu3-fpchars.i64 + fpchars/ + fpchars_dump.py (deletable) and the runtime cache private/cas/marquee
+(rebuilt on demand). Write-up: research/FREEPLAY_CHARACTERS.md.
 - Shader include (done at the merge): main's src/generated/character_native.glsl regenerated with the tools/installer_manifest.json
   command (16 programs: + defaulthair, defaulthair_ropa, defaultcharacter_ropa, defaultcharacter_light; strict superset, byte-identical
   to the branch's tested copy; pre-merge copy in the session scratchpad). private/character-native-programs.json (shared) already
