@@ -30,7 +30,10 @@ explode or bail it). MERGED into main at the user's request ("merge it", 2026-11
   ledge); the real bails use a script `boost` in the air. ctest 168 / 168 (`-j 1`; cas_material_tests once lost a temp file to
   another session's run and passed alone). Riding scripts without a teleport (ride_ollie_kickflip,
   trick_tour, grind_ledge, offboard_walk_remount, powerslide, wallride): baseline vs fixed 6 / 6 identical.
-- Test build `.TESTING BUILDS\builds\teleport-respawn` (exe = commit 281bbc8), launcher `.TESTING BUILDS\teleport-respawn.bat`
+- Rebased onto main f369201 for the merge (code a9059e8; only HANDOFF.md conflicted): Release build of every target clean,
+  ctest 171 / 171 (`-j 1`), 8 teleport re-checks on that exe clean (from 500, 200, 403, 300 to on- and off-board marks, a bail
+  auto-respawn, a Challenge Map location and an on-board location arrival).
+- Test build `.TESTING BUILDS\builds\teleport-respawn` (exe = the rebased a9059e8), launcher `.TESTING BUILDS\teleport-respawn.bat`
   (--mute-audio, a copy of the playtest save + config.ini in builds\teleport-respawn\test-data).
 
 TRICK GUIDE DEMONSTRATION (2026-11-11, Claude side session, branch `trick-guide` off main d2b340c, worktree `..\skate3-trick-guide`,
