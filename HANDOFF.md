@@ -1,5 +1,7 @@
 REPLAY EDITOR COLOUR EFFECTS + REPLAY SETTINGS DRAWN (2026-11-11 / 12, same side session, branch `replay-camera-menu`, on top of
-f0be197; user: "Do this task here"). NOT merged, NOT pushed. research/REPLAY_EDITOR_SKATE_CREATE.md section 7 (addresses, labels);
+f0be197; user: "Do this task here"). MERGED into main as 421f526 on the user's "ye merge and clean up your code workspace and
+branch" (rebased onto 0e0287d first: Release build clean, ctest 168 / 168, a hidden smoke run of the Camera panel), NOT pushed;
+branch, worktree, test build and launcher removed. research/REPLAY_EDITOR_SKATE_CREATE.md section 7 (addresses, labels);
 the research agent's report: side-session notes `replay-colour-fx.md`.
 - TU3: while ICELITE::EditorOn the post-effect set is 4414 (= park set 286's passes: bloom, visualfx, effect 8, full uber);
   ICELITEUserChannelBrightness / Contrast / Saturate::UpdateFrameEnd write the keyed values (interval *_OVERRIDE on) into post-fx
@@ -22,7 +24,8 @@ the research agent's report: side-session notes `replay-colour-fx.md`.
 
 REPLAY EDITOR MENUS = TU3's SKATE.CREATE EDITOR (2026-11-11, Claude side session, branch `replay-camera-menu` off main d2b340c,
 worktree `..\skate3-replay-camera-menu`, build `.TESTING BUILDS\builds\replay-camera-menu`, launcher
-`.TESTING BUILDS\replay-camera-menu.bat`; playtest-654014 bug: "the Replay Editor uses pre-patch menus"). NOT merged, NOT pushed.
+`.TESTING BUILDS\replay-camera-menu.bat`; playtest-654014 bug: "the Replay Editor uses pre-patch menus"). MERGED into main as
+421f526 with the colour-effects follow-up above (not pushed); branch, worktree, test build and launcher removed.
 Write-up with addresses and R / I / H / M labels: research/REPLAY_EDITOR_SKATE_CREATE.md.
 - TU3 has two editors. FE state 12 OnEnter 0x826102A8 loads screen 71 `replay2/replay_editor3` when `sub_82518AD0(.., "CCF0007")`
   (an unlocked DLC_PRODUCT unlockable = the Skate.Create pack's `data/unlocks/creator0_product00000000.unlock`), else 72
