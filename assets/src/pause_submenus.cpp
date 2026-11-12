@@ -49,6 +49,16 @@ std::string utf8(const std::u16string& s) {
     }
     return out;
 }
+// The characters TU3's keyboard state takes for masks 0 / 1: the accepted text is checked against the localized
+// ALL_VALID_ALPHANUMERIC_CHARACTERS (0x82639590); a miss shows popup 0x107 (ID_COMMON_WARNING_TITLE /
+// ID_VIRTUALKEYBOARD_ALPHA_NUMERIC_STRING_ERROR / ID_COMMON_OK) and the keyboard again. HOST: the entry popup checks each typed
+// key against the set instead (TextEdit::valid_characters). Empty without that string: letters, digits and space.
+template <class Localize> std::string keyboard_characters(const Localize& localize) {
+    constexpr std::string_view id = "ALL_VALID_ALPHANUMERIC_CHARACTERS";
+    if (!localize) return {};
+    const std::string set = utf8(localize(id));
+    return set == id ? std::string() : set;
+}
 // gFETrickGuideGestures (TU3 0x830273C8): the gesture_item symbol suffix per eSk8ControllerGesture; 58/59 map to "".
 constexpr std::array<const char*, 58> kGestures{
     "", "grind_5_0_Grind", "grind_fs_5_0", "grind_fs_bluntslide", "grind_fs_boardslide", "grind_fs_crooks", "grind_fs_lipslide",
@@ -309,43 +319,66 @@ constexpr std::array<const char*, 7> kExtrasOptions{"ID_EXTRA_CHEAT_CODE", "ID_E
 constexpr std::array<const char*, 2> kVideos{"ID_ATTRACT_VIDEO", "ID_EXTRA_VIDEO_1"}; // fe_movie entries shown in Extras
 } // namespace
 ExtrasScreen::ExtrasScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Extras", {}) {}
-bool ExtrasScreen::is_open() const { return RetailScreen::is_open() || (credits_ && credits_->is_open()); }
-void ExtrasScreen::update(double seconds) { RetailScreen::update(seconds); if (credits_ && credits_->is_open()) credits_->update(seconds); }
+bool ExtrasScreen::is_open() const {
+    return RetailScreen::is_open() || (credits_ && credits_->is_open()) || (code_popup && code_popup->is_open()) || accepted_code_;
+}
+void ExtrasScreen::close() { // the pause stack popped (Start) under the entry popup: it goes too, with nothing entered
+    if (code_popup && code_popup->is_open() && !accepted_code_) code_popup->close();
+    RetailScreen::close();
+}
+void ExtrasScreen::update(double seconds) {
+    RetailScreen::update(seconds);
+    if (credits_ && credits_->is_open()) credits_->update(seconds);
+    if (code_popup && code_popup->is_open()) code_popup->update(seconds);
+    if (accepted_code_ && !(code_popup && code_popup->is_open())) { // the keyboard state has popped: FE event 0x416E18F6
+        const std::string code = std::move(*accepted_code_);
+        accepted_code_.reset();
+        run_code(code);
+    }
+}
 void ExtrasScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
     if (credits_ && credits_->is_open()) credits_->render(v, b); // state 25 replaces the extras screen
     else RetailScreen::render(v, b);
+    if (code_popup && code_popup->is_open()) code_popup->render(v, b); // the keyboard stand-in, over this screen
 }
-void ExtrasScreen::show_code() {
-    const AptValue args[] = {AptValue::of("#Enter Cheat Code: " + code_ + "_"), AptValue::of("Normal")};
-    call_on("mExtras.panel", "SetHeader", args);
+// OnMenuSelect 0x826558E8 option 0 (RECOVERED): Keyboard::SetData(title = Localizer(hash33(GetOptionTitle 0x82655708 (0))), text =
+// 0x820627D7 "", byte +0x64C = 1 (callbacks, not flow messages 124 / 125), accept = KeyboardAcceptCallback, cancel = 0, mask = 0,
+// length = 0x200, byte +0x64D = 1 (an empty text is accepted)) and PushState(46). XboxKeyboard::Open 0x82639CD8 gives XShowKeyboardUI
+// that title, no description and flags 1 for mask 0. The popup stands in for the console's keyboard (HOST): one line "<title>:
+// <text>" with the caret, A = ID_COMMON_CONTINUE, B cancels.
+void ExtrasScreen::open_code_entry() {
+    if (!code_popup) { events.push_back("Extras cheat code: no popup/sk8popup movie, the code cannot be entered"); return; }
+    code_popup->title_id = kExtrasOptions[0];
+    code_popup->initial_text = nullptr;
+    // HOST: the keyboard takes 0x200 characters and the callback keeps the first 32; a longer text never equals a code either way.
+    code_popup->max_length = cheats::kMaxCodeLength;
+    code_popup->valid_characters = keyboard_characters(localize); // mask 0
+    code_popup->accepted = [this](const std::string& text) { accepted_code_ = text.substr(0, cheats::kMaxCodeLength); };
+    accepted_code_.reset();
+    code_popup->open();
+    events.push_back("Extras cheat code: entry popup open (keyboard state 46)");
 }
-void ExtrasScreen::type(char c) { if (entering_ && code_.size() < cheats::kMaxCodeLength) { code_.push_back(c); show_code(); } }
-void ExtrasScreen::erase() { if (entering_ && !code_.empty()) { code_.pop_back(); show_code(); } }
-void ExtrasScreen::submit() { // KeyboardAcceptCallback 0x82655F98 -> event 0x416E18F6 -> 0x82655288 -> the compare 0x82656080
-    if (!entering_) return;
-    entering_ = false;
-    const AptValue title[] = {AptValue::of("ID_MAIN_MENU_EXTRAS"), AptValue::of("Normal")}; // the system keyboard closes
-    call_on("mExtras.panel", "SetHeader", title);
+void ExtrasScreen::run_code(const std::string& code) { // KeyboardAcceptCallback 0x82655F98 -> event 0x416E18F6 -> 0x82655288 -> the compare 0x82656080
     if (on_code) {
         last_result.clear();
-        events.push_back("Extras code '" + code_ + "' accepted (keyboard)");
-        on_code(code_);
+        events.push_back("Extras code '" + code + "' accepted (entry popup)");
+        on_code(code);
         return;
     }
     cheats::State local;
-    last_result = cheats::enter(code_, true, local).text;
-    events.push_back("Extras code '" + code_ + "': " + last_result + " (no host: free skate assumed, nothing applied)");
+    last_result = cheats::enter(code, true, local).text;
+    events.push_back("Extras code '" + code + "': " + last_result + " (no host: free skate assumed, nothing applied)");
+    if (!ready()) return;
     const AptValue args[] = {AptValue::of(last_result), AptValue::of("Normal")};
     call_on("mExtras.panel", "SetHeader", args);
 }
 bool ExtrasScreen::input(FeInput in) {
     if (credits_ && credits_->is_open()) { if (credits_->input(in)) credits_->close(); return false; }
-    if (!ready()) return false;
-    if (entering_) {
-        if (in == FeInput::back) { entering_ = false; const AptValue args[] = {AptValue::of("ID_MAIN_MENU_EXTRAS"), AptValue::of("Normal")}; call_on("mExtras.panel", "SetHeader", args); }
-        else if (in == FeInput::select) submit();
+    if (code_popup && code_popup->is_open()) { // A: the accepted text waits for the popup's outro; B: nothing changes (TU3: no cancel callback)
+        if (code_popup->input(in)) { code_popup->close(); events.push_back(accepted_code_ ? "Extras cheat code: accepted" : "Extras cheat code: cancelled"); }
         return false;
     }
+    if (accepted_code_ || !ready()) return false;
     if (in == FeInput::back && videos_) { videos_ = false; call_on("mExtras.mMenu", "Clear"); queue_state(10); flush_states(); return false; }
     return RetailScreen::input(in);
 }
@@ -362,7 +395,7 @@ std::optional<AptValue> ExtrasScreen::native(std::string_view object, std::strin
         const int option = static_cast<int>(arg_number(args, 1));
         if (videos_) { events.push_back("Extras video " + std::to_string(option) + ": not played (no VP6 movie player in the port)"); return AptValue{}; }
         switch (option) {
-        case 0: entering_ = true; code_.clear(); show_code(); break;
+        case 0: open_code_entry(); break;
         case 1: case 2: case 3: events.push_back("Extras promo code: validated online in TU3 (Flow 134..136), not available offline"); break;
         case 4: if (credits_) credits_->open(); break;
         case 5: events.push_back("Extras licenses: the TOS text screen is not ported"); break;
@@ -790,49 +823,53 @@ void TeamManagementScreen::save() const {
 }
 void TeamManagementScreen::on_open() { // OnEnter 0x82651900: mode 0, ShowTeammates, then UpdateTeammateInfo
     selected_ = mode_ = 0;
-    entry_ = Entry::none;
     queue_state(team_show_teammates);
     queue_state(team_update_teammate);
 }
-void TeamManagementScreen::refresh_entry() { queue_state(entry_ == Entry::team ? team_update_info : team_update_teammate); }
-bool TeamManagementScreen::is_open() const { return RetailScreen::is_open() || (import_ && import_->is_open()); }
-void TeamManagementScreen::update(double seconds) { RetailScreen::update(seconds); if (import_ && import_->is_open()) import_->update(seconds); }
+bool TeamManagementScreen::is_open() const {
+    return RetailScreen::is_open() || (import_ && import_->is_open()) || (name_popup && name_popup->is_open());
+}
+void TeamManagementScreen::close() { // the pause stack popped (Start) under the entry popup: it goes too, the name unchanged
+    if (name_popup && name_popup->is_open()) name_popup->close();
+    RetailScreen::close();
+}
+void TeamManagementScreen::update(double seconds) {
+    RetailScreen::update(seconds);
+    if (import_ && import_->is_open()) import_->update(seconds);
+    if (name_popup && name_popup->is_open()) name_popup->update(seconds);
+}
 void TeamManagementScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
     if (import_ && import_->is_open()) import_->render(v, b); // state 68 replaces the team screen
     else RetailScreen::render(v, b);
+    if (name_popup && name_popup->is_open()) name_popup->render(v, b); // the keyboard stand-in, over this screen
 }
 bool TeamManagementScreen::input(FeInput in) {
     if (import_ && import_->is_open()) { if (import_->input(in)) import_->close(); return false; } // PopState back to 63
-    return RetailScreen::input(in);
-}
-void TeamManagementScreen::type(char c) {
-    if (entry_ == Entry::none || typed_.size() >= kMaxName || static_cast<unsigned char>(c) < 32) return;
-    typed_ += c;
-    refresh_entry();
-}
-void TeamManagementScreen::erase() {
-    if (entry_ == Entry::none || typed_.empty()) return;
-    typed_.pop_back();
-    refresh_entry();
-}
-void TeamManagementScreen::submit() { // the keyboard's accept: the new name replaces the old one (an empty one is ignored)
-    if (entry_ == Entry::none) return;
-    const auto entry = std::exchange(entry_, Entry::none);
-    if (!typed_.empty()) (entry == Entry::team ? team_name_ : player_name) = typed_;
-    save();
-    queue_state(entry == Entry::team ? team_update_info : team_update_teammate);
-}
-void TeamManagementScreen::cancel() {
-    if (entry_ == Entry::none) return;
-    const auto entry = std::exchange(entry_, Entry::none);
-    queue_state(entry == Entry::team ? team_update_info : team_update_teammate);
-}
-bool TeamManagementScreen::on_input(FeInput in) { // ReceiveInput 0x82651EE0
-    if (entry_ != Entry::none) { // the keyboard owns the pad: A accepts, B cancels
-        if (in == FeInput::select) submit();
-        else if (in == FeInput::back) cancel();
+    if (name_popup && name_popup->is_open()) { // the keyboard owns the pad: A accepts, B cancels
+        if (name_popup->input(in)) name_popup->close();
         return false;
     }
+    return RetailScreen::input(in);
+}
+// The keyboard state 46 for the team's name (X, 0x82652118) or the selected teammate's (Change Name, 0x82651C70), RECOVERED:
+// Keyboard::SetData(title = Localizer(hash33(id)), text = the current name, callbacks 0x826521E0 / 0x826522A0, mask 0, length 0x10,
+// "an empty text is accepted"), PushState(46). HOST: the entry popup; an empty name keeps the old one.
+void TeamManagementScreen::open_name_entry(bool team) {
+    if (!name_popup) { events.push_back("TeamManagement: no popup/sk8popup movie, the name cannot be changed"); return; }
+    name_popup->title_id = team ? "ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME" : "ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME";
+    name_popup->initial_text = [this, team] { return team ? team_name_ : player_name; };
+    name_popup->max_length = kMaxName;
+    name_popup->valid_characters = keyboard_characters(localize); // mask 0
+    name_popup->accepted = [this, team](const std::string& name) {
+        if (!name.empty()) (team ? team_name_ : player_name) = name;
+        save();
+        queue_state(team ? team_update_info : team_update_teammate);
+        events.push_back(std::string("TeamManagement: ") + (team ? "team" : "teammate") + " name '" + name + "' accepted (entry popup)");
+    };
+    name_popup->open();
+    events.push_back(std::string("TeamManagement: ") + (team ? "team" : "teammate") + " name entry popup open (keyboard state 46)");
+}
+bool TeamManagementScreen::on_input(FeInput in) { // ReceiveInput 0x82651EE0
     switch (in) {
     case FeInput::back:
         if (mode_ == 1) { mode_ = 0; queue_state(team_show_teammates); queue_state(team_update_teammate); return false; }
@@ -841,7 +878,7 @@ bool TeamManagementScreen::on_input(FeInput in) { // ReceiveInput 0x82651EE0
         if (mode_ == 0) { mode_ = 1; queue_state(team_show_logos); }
         return false;
     case FeInput::option: // X: a new team name (0x82652118, ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME)
-        if (mode_ == 0) { entry_ = Entry::team; typed_ = team_name_; refresh_entry(); }
+        if (mode_ == 0) open_name_entry(true);
         return false;
     default:
         update_input(key_of(in)); // the cards / Edit Skater menu, or the logo grid (A -> SelectLogo)
@@ -862,17 +899,16 @@ std::optional<AptValue> TeamManagementScreen::native(std::string_view object, st
     if (object == "Game" && method == "OnMenuSelect") { // menu 1 = the Edit Skater menu (kEditSkaterMenuId), 0x82651C70
         const auto option = static_cast<int>(arg_number(args, 1));
         if (option == 0 && edit_skater) edit_skater();
-        else if (option == 1) { entry_ = Entry::teammate; typed_ = player_name; refresh_entry(); } // ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME
+        else if (option == 1) open_name_entry(false); // ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME
         else if (option == 2 && import_) import_->open(); // state 68 for the selected slot (+744)
         return AptValue{};
     }
     if (object != "TeamManagement") return std::nullopt;
-    const std::string& team = entry_ == Entry::team ? typed_ : team_name_;
     if (method == "GetTeamData") // 825C36B0: [numTeammates, teamName, teamLogoAssetId, assetIds...] (the movie adds '#')
-        return array({AptValue::of(1), AptValue::of(team), AptValue::of(logo_asset_.empty() ? std::string("0") : logo_asset_),
+        return array({AptValue::of(1), AptValue::of(team_name_), AptValue::of(logo_asset_.empty() ? std::string("0") : logo_asset_),
                       AptValue::of(portrait_image.empty() ? "0" : "portrait")});
     if (method == "GetSelectedTeammateData") // 825C38F0
-        return array({AptValue::of(selected_), AptValue::of(entry_ == Entry::teammate ? typed_ : player_name)});
+        return array({AptValue::of(selected_), AptValue::of(player_name)});
     if (method == "GetEditSkaterOptions") // 825C39E8: the option ids at 0x83025ECC
         return array({AptValue::of(3), AptValue::of("ID_CAC_EDITSKATER_TITLE"), AptValue::of("ID_TEAM_MANAGEMENT_CHANGE_NAME"), AptValue::of("ID_TEAM_MANAGEMENT_IMPORT_SKATER")});
     if (method == "GetNumTeamLogos") return AptValue::of(static_cast<int>(logos_.size())); // 825C3BA0
@@ -1159,35 +1195,33 @@ std::optional<AptValue> CommonBrowserScreen::native(std::string_view object, std
 // ================================================================ The keyboard stand-in (popup/sk8popup)
 TextEntryPopup::TextEntryPopup(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Popup", {"Popup"}) {}
 void TextEntryPopup::on_open() { // SetState 0: Refresh (the description and the button row)
-    text_ = initial_text ? initial_text() : std::string();
-    if (text_.size() > max_length) text_.resize(max_length);
+    edit_.max_length = max_length;
+    edit_.valid_characters = valid_characters;
+    edit_.set(initial_text ? initial_text() : std::string()); // the caret after it
+    done_ = false;
     queue_state(0);
     // The movie hides its clip in the constructor; the popup manager shows it with ScreenManager.ShowScreen(id, 'true')
     // (screenmanager.apt 0x678: the loaded clip's _visible), which the port does here.
     if (auto* p = player()) p->root().set_visible(true);
 }
-void TextEntryPopup::type(char c) {
-    if (!entering() || text_.size() >= max_length || !std::isalnum(static_cast<unsigned char>(c)) && c != ' ') return; // eAlphaNumeric
-    text_ += c;
-    queue_state(1);
-}
-void TextEntryPopup::erase() {
-    if (!entering() || text_.empty()) return;
-    text_.pop_back();
-    queue_state(1);
+void TextEntryPopup::key(const TextKey& key, const TextClipboard& clipboard) {
+    if (entering() && edit_.apply(key, clipboard)) queue_state(1); // the description again
 }
 bool TextEntryPopup::on_input(FeInput in) {
     if (in == FeInput::select) { // the keyboard's accept (an empty name keeps the old one)
-        if (accepted) accepted(text_); // message 124: the host keeps the old name for an empty entry, then saves
+        done_ = true;
+        if (accepted) accepted(edit_.text()); // message 124: the host keeps the old name for an empty entry, then saves
         return true;
     }
-    return in == FeInput::back; // cancel
+    if (in != FeInput::back) return false;
+    done_ = true; // cancel
+    return true;
 }
 std::optional<AptValue> TextEntryPopup::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
     if (object != "Popup") return std::nullopt;
     if (method == "GetDescription") { // one line: the movie spaces its rows by body.maxscroll, 1 for an autosized field here
         const std::string title = localize ? utf8(localize(title_id)) : title_id;
-        return AptValue::of("#" + title + ": " + text_ + "_");
+        return AptValue::of("#" + title + ": " + edit_.display()); // the caret / the selection marked (TextEdit::display)
     }
     if (method == "GetNumOptions") return AptValue::of(1); // one option: the A button reads Continue
     if (method == "GetOption") return AptValue::of("ID_COMMON_CONTINUE");

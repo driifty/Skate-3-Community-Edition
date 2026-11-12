@@ -1,3 +1,20 @@
+CHEAT ENTRY POPUP MERGED (2026-11-12 night, Claude side session "living world"; user, asked whether to merge the
+`cheat-entry-popup` branch into main as well: "Merge it too"): the branch (6375dca the code typed in the game's sk8popup over
+Extras, f88fa88 the one text-entry framework) is in main, NOT pushed. Its own entries are further down this file: TEXT ENTRY
+FRAMEWORK and CHEAT CODE ENTRY POPUP (above CHEAT CODES).
+- Done in the `living-world` worktree (= main 89aa392 before): `git merge --no-ff cheat-entry-popup`, conflicts only in AGENTS.md
+  (both rules kept: test runs never read the user's pads; typed text goes through the one text-entry framework) and
+  PROJECT_MEMORY.md (the mission-audit sections, then "Text entry"); then main was fast-forwarded to that merge commit, so main's
+  tree is the tested one.
+- Checked on the merged tree (test build `.TESTING BUILDS\builds\living-world`): full Release build clean (/W4 /WX), ctest
+  184 / 184 (+ text_edit_tests); hidden muted runs with `--menu-input`: Career `screen=Extras, select, type=zombie, enter_code`
+  -> "Invalid Code: This cheat can only be entered when in Freeplay Mode."; Free Play (through the Spawn Skater picker) the same
+  entry -> "Valid Code: Zombie Mode Enabled", toggles zombie 1, profile copy saved; a plain living-world run: 0 AI skater snaps in
+  5123 poses. `build-main` and the playtest were NOT rebuilt. Nothing was played by a person.
+- Left in place (nobody asked to remove them): branch `cheat-entry-popup`, worktree `..\skate3-cheat-entry`, test build
+  `.TESTING BUILDS\builds\cheat-entry` + `cheat-entry.bat` (all fully contained in main now), and the living-world ones
+  listed under LIVING WORLD MERGED.
+
 LIVING WORLD MERGED (2026-11-12 night, Claude side session; user, after the third living-world request: "Merge into main"):
 branch `living-world` is in main as 459f1b4 (`git merge --no-ff`), NOT pushed.
 - Main 2ac5194 was merged into the branch first (6a10b13; 7 conflicted files, resolution rules in that commit's message: main's
@@ -11,8 +28,8 @@ branch `living-world` is in main as 459f1b4 (`git merge --no-ff`), NOT pushed.
   (/W4 /WX), ctest 183 / 183; hidden muted runs: a random ambient cast of 5 pros (0 AI skater snaps in 5123 poses, 1800 ticks),
   Call Skater's chris_cole beside two ambient skaters (2 in 5153), the Cuz still clean. `build-main` was NOT rebuilt and the
   playtest was NOT rebuilt (the user does that). Nothing was played by a person.
-- NOT part of the merge: `cheat-entry-popup` (f88fa88, worktree `..\skate3-cheat-entry`: the cheat entry in the game's popup; it
-  was cut from living-world 4ba3f7f and conflicts only in AGENTS.md). The user decides.
+- NOT part of that merge: `cheat-entry-popup` (f88fa88, worktree `..\skate3-cheat-entry`: the cheat entry in the game's popup; it
+  was cut from living-world 4ba3f7f). Merged afterwards: CHEAT ENTRY POPUP MERGED above.
 - Left in place (nobody asked to remove them): branch `living-world` (= main 459f1b4 after the fast-forward), worktree
   `..\skate3-living-world`, test build `.TESTING BUILDS\builds\living-world` + `living-world.bat`, IDA copies
   `sk83_tu3-lw*.i64`, dumps `research\private\tu3\symbols\lw-fix`, `lw2-{a,b,c}`. The `cheat-codes` branch / worktree
@@ -64,7 +81,7 @@ a different screen ... the games existing popup system"). MERGED into main 459f1
   1800 ticks, pushing away 3 in 2400, each one `enter WipeoutGround`. Final tree: full Release build clean, ctest 183 / 183.
 - Cheat-code entry: side session [cheat-entry-popup], branch `cheat-entry-popup` (commit 6375dca, worktree `..\skate3-cheat-entry`,
   test build `.TESTING BUILDS\cheat-entry.bat`), cut from `living-world` 4ba3f7f: the code is typed in a sk8popup text-entry popup
-  over Extras. It merges cleanly into `living-world` (checked with merge-tree) but is NOT merged: the user decides.
+  over Extras. Merged into main later that night (CHEAT ENTRY POPUP MERGED, top of this file).
 - Write-up: research/LIVING_WORLD.md "Second pass 2026-11-12b"; research/CHEAT_CODES.md section 6. Notes: `living-world-pass2.md`.
 - HOST / open: AI skaters are still replayed lines (no physics, no bails); the zombie chase speed, perception cadence and 0.6 m
   contact reach; the filter bands in the sky (8-bit scene target); nothing here was played by a person.
@@ -2126,6 +2143,84 @@ TU3 table and the before / after numbers: research/park_editor/held_items.md.
   Logs + the run script / summary script: private/dropper-held/ (before2/3, after2/3, after4_validation, after6_dmo). The detached
   worktree ..\skate3-dropper-held-before (the before exe, build dir build-before) can be deleted: rmdir its four junctions
   (private, work, research\private, src\generated) first so nothing in main's folders is touched.
+TEXT ENTRY FRAMEWORK (2026-11-12, the same Claude side session and branch `cheat-entry-popup` as the block below, its second
+commit; user, after playing the cheat-entry build: "holding keys doesnt do anything it just types it once / copy and paste doesnt
+work / selecting all doesnt work / home/end button / also make a note in thing that any ui that requires typing now uses this
+framework"). MERGED into main 2026-11-12 night (CHEAT ENTRY POPUP MERGED, top of this file), not pushed. THE RULE is now in AGENTS.md (Project rules) and PROJECT_MEMORY.md "Text entry": any UI that
+needs typing uses this framework; no per-screen key handling, no typing on the menu screen itself.
+- The framework: `assets::TextEdit` (new, assets/include/skate3/assets/text_edit.hpp: text, caret, selection, clipboard keys,
+  length limit, valid characters; ctest `text_edit_tests`), shown by `assets::TextEntryPopup` (popup/sk8popup over the asking
+  screen) and fed by the window's key queue (`Win32Window::set_text_keys / consume_text_keys / text_clipboard`, through
+  `DebugViewer::set_text_input / consume_text_keys / text_clipboard`): WM_CHAR characters (the keyboard layout, so every character
+  of TU3's valid set types) and WM_KEYDOWN editing keys in the order typed, auto-repeat included (a held key repeats at the
+  Windows rate; before, keys were edge-detected per frame). Keys: Backspace, Delete, Left, Right, Home, End (Shift selects),
+  Ctrl+A, Ctrl+C / Ctrl+Insert, Ctrl+X / Shift+Delete, Ctrl+V / Shift+Insert, Enter = A, Esc = B. The popup line is
+  "<title>: <text>" with the caret as `|` or the selection in `[...]` (HOST; the glyphs are in the game font and none is in
+  TU3's valid character set). ASCII only.
+- Every typed entry uses it now. Extras' cheat code and Save Park's name already were `TextEntryPopup`. Edit Skaters' team name
+  (X) and teammate name (Change Name) were typed in place on the team screen and are now `TeamManagementScreen::name_popup`
+  (`PauseMenuHost::name_entry_`): TU3 (RECOVERED from 0x82652118 / 0x82651C70, IDA copy sk83_tu3-cheatentry.i64, dumps
+  symbols/cheatentry/run3) calls Keyboard::SetData with the titles ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME / ..._TEAMMATE_NAME, the
+  current name, callbacks 0x826521E0 / 0x826522A0, mask 0, length 0x10, empty accepted; `TeamManagementScreen::type / erase /
+  submit / cancel / entering` are gone. The new career's team / profile names (skate3_startup_viewer) keep their framed popup
+  rows but edit through the same TextEdit and key queue (`Win32Window::begin_text_entry / text_entry_value / end_text_entry` are
+  gone). main.cpp has ONE keyboard block for all entries (`PauseMenuHost::typing()`), replacing three copies.
+- `--menu-input`: `key=NAME` (backspace delete left right home end, `shift+` before the last four, selectall copy cut paste; each
+  prints the text with its caret) and `paste=TEXT`; a script's clipboard is its own, the system clipboard is never touched by a
+  script. `type=` / `enter_code` act on whichever entry is open (`enter_code` on a team name now presses A on the popup and, like
+  the others, is ignored while its intro plays, about 24 frames).
+- Checked: Release build in `.TESTING BUILDS\builds\cheat-entry` (incremental over the first commit's build, every changed file
+  and its dependants rebuilt, /W4 /WX clean), `ctest -C Release --parallel 8` 179 / 179 (the new `text_edit_tests` included; run again after the last rebuild). Hidden runs (`--hidden --no-controller
+  --mute-audio --living-world`, scratch save copies, University): cheat popup caret mid-text "zomb|ie" and select-all "[zombie]"
+  (screenshots); one script of select all / copy / End / paste / Home / type / Shift+End / cut / paste / Delete / Backspace x6 /
+  Shift+Home / paste=mc%fly gave the expected text at every step and `CHEAT code 'mcfly'` (the `%` dropped); a 32-character code
+  with the title still fits between the popup's frame lines; B with a selection up cancels; team name: X opens
+  "New Team Name: ..." over the team screen, Home + Shift+Right x4 = "[Test] Crew", accepted name shown on the screen and saved;
+  teammate name: Change Name opens "Enter Skater's Name: The Legend|", B leaves it unchanged, an accepted paste is saved, Start
+  with the popup up closes it with the screen. (The team runs write private/cas/team.txt: kept and restored byte-identical.)
+  skate3_startup_viewer `--hidden --mute --test-profile-name-direct` / `--test-team-logo-screen-direct`: same picture as the
+  build before the change except the caret after the name.
+- Not verified: no real key was pressed and the system clipboard was not used (hidden runs cannot press keys, and a test must
+  not overwrite the user's clipboard): the WM_KEYDOWN / WM_CHAR queue and the Win32 clipboard calls are checked by reading and
+  by the build only; the editing itself is covered by the unit test and the scripted runs. Nobody has played it.
+- Seen in passing, not changed: the startup viewer's direct name-entry test modes draw the two name rows at the bottom of the
+  frame and "undefined" in the popup (the same in the build before this change).
+CHEAT CODE ENTRY POPUP (2026-11-12, Claude side session, branch `cheat-entry-popup`, worktree `..\skate3-cheat-entry` off
+`living-world` 4ba3f7f, build dir `.TESTING BUILDS\builds\cheat-entry`, launcher `.TESTING BUILDS\cheat-entry.bat` (living world on,
+muted, save copy in the build's test-data); user, after playing the cheat-codes build: "cheat code entry should happen on a different
+screen, look into the way drifty did it he used the games existing popup system (eg the controller disconnected/backout of edit
+skater confirmation)"). MERGED into main 2026-11-12 night (CHEAT ENTRY POPUP MERGED, top of this file), not pushed. Write-up: research/CHEAT_CODES.md 1a.
+- TU3 (RECOVERED; IDA copy sk83_tu3-cheatentry.i64, dumps symbols/cheatentry/run1..2 + the older cheats2 / pe-save / pe-fe / casdlc
+  dumps, strings from private/menu/tu3-mapped.bin): Extras OnMenuSelect 0x826558E8 option 0 = Keyboard::SetData 0x826397D8 (title =
+  Localizer(GetOptionTitle(0)) = `ID_EXTRA_CHEAT_CODE` "Enter Cheat Code" from off_83025EE0, default text "" (0x820627D7), accept =
+  KeyboardAcceptCallback, no cancel callback, mask 0, length 0x200, empty text accepted) + PushState(46); XboxKeyboard::Open
+  0x82639CD8 passes no description. Accept: the text is checked against the localized `ALL_VALID_ALPHANUMERIC_CHARACTERS`
+  (0x82639590; a miss = popup 0x107 ID_VIRTUALKEYBOARD_ALPHA_NUMERIC_STRING_ERROR, then the keyboard again), then the callback, then
+  the keyboard state pops and Extras handles the event. Cancel: the state pops, nothing else.
+- Port: the code is no longer typed on the Extras screen. The cheat row opens `assets::TextEntryPopup` (Save Park's class, on the
+  retail popup/sk8popup movie) over Extras: `ExtrasScreen::code_popup` (opened, updated, drawn and fed A / B by the screen, the way
+  `CreateSkaterScreen::popup_screen` works), owned by `PauseMenuHost::cheat_entry_` / `code_entry()`. Title `ID_EXTRA_CHEAT_CODE`,
+  empty, 32 characters, only characters of TU3's valid set (read from the localization at run time; HOST: per key instead of popup
+  0x107). A closes it and, once its outro has finished, the text goes to the unchanged `on_code` handler (compare, effect, TU3's
+  result popup); B / Esc closes it with nothing changed; Start closes it with the screen. `ExtrasScreen::type / erase / submit /
+  entering` removed. `TextEntryPopup` gained `valid_characters` and stops taking keys once A / B is pressed. HOST: the popup itself
+  (stand-in for the console keyboard), its one-line "<title>: <text>_" layout and A = Continue button.
+- `--menu-input`: `type=TEXT` types into the open popup, `enter_code` presses A on it (logged and ignored while the popup's intro
+  plays, about 24 frames after the row's `select`); README updated.
+- Checked: Release build in `.TESTING BUILDS\builds\cheat-entry` (fresh full build of the branch tip, then every changed file
+  rebuilt; /W4 /WX clean), `ctest -C Release --parallel 8` 178 / 178. Hidden runs (`--hidden --no-controller --mute-audio
+  --living-world`, scratch save copies, University): the row opens the popup ("Enter Cheat Code: zombie_" over Extras); career mode
+  `zombie` -> "This cheat can only be entered when in Freeplay Mode."; `notacode` and an empty code -> "Verification failed..."; `back`
+  -> Extras as before, no code run; `Zo%Mb^ie~` typed -> `ZoMbie` (invalid characters dropped, case kept) -> failed; Start with the
+  popup up, then the row again, works; Free Play: `zombie` -> "Valid Code: Zombie Mode Enabled", `LIVING_WORLD zombie mode on`, 21
+  zombies closing in (mean distance 19.6 m -> 10.3 m), then `mcfly` through the popup again -> hoverboard; Save Park's entry
+  (StartPark) still opens and types. Screenshots in the session notes folder (`cheat-entry-popup-*.png`).
+- Not done / unverified: nothing was played by a person (no pad, no real keyboard: the key path is the Save Park one with the
+  target changed); popup 0x107 is not ported (unreachable); the result popup still replaces Extras on the FE stack and reopens it
+  (unchanged). Merge care: viewer/examples/pause_menu_host.hpp `build` gets three lines in the sk8popup block (before Save Park's
+  entry), tools/deck_viewer/main.cpp the keyboard block and the `type=` / `enter_code` actions.
+- Seen in passing, not changed: TU3 calls SetData for Save Park with the "empty text accepted" byte 0, so an empty park name shows
+  the keyboard again there (0x82639890); the port's Save Park accepts an empty name and keeps the old one.
 CHEAT CODES (2026-11-09, Claude side session, branch `cheat-codes`, worktree `..\skate3-cheats` off main df7608b, build dir
 `.TESTING BUILDS\builds\cheat-codes`, launcher `.TESTING BUILDS\cheat-codes.bat` (living world on, plays on a save copy in the build's
 test-data); coordinator's task: the user wants cheat codes implemented "including what they do"). Not merged, not pushed. The

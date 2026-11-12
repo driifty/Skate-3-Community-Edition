@@ -72,6 +72,11 @@ and `HANDOFF.md` before substantive work. Claude reads the same files through
   is for listening to audio. Playtest builds pass `--mute-audio` too.
 - Test runs must not read the user's controllers either: `--hidden` turns real gamepads off (`--hidden-controller`
   only for input work), so a test skater never moves or accepts anything from the user's pad.
+- Typed text goes through the one text-entry framework (user rule, 2026-11-12):
+  any UI that needs typing opens `assets::TextEntryPopup` (the game's own
+  `popup/sk8popup` movie) over its screen and edits through `assets::TextEdit`.
+  No per-screen key handling, no typing on the menu screen itself. How it works
+  and how to add an entry: `PROJECT_MEMORY.md` "Text entry".
 - Never convert game files. Read every asset straight from the retail `.big`
   archives (and the retail audio / movie files) at runtime: no offline
   extract / convert / bake step whose output the game then loads. Caches the

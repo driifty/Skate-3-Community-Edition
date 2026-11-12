@@ -2849,7 +2849,9 @@ const std::string& DebugViewer::last_snapshot_error() const { return impl_->snap
 void DebugViewer::set_body_shape(std::uint32_t id, BodyShape shape) { impl_->shapes[id] = std::move(shape); }
 void DebugViewer::set_body_debug_visible(bool visible) { impl_->body_debug_visible = visible; }
 void DebugViewer::set_gizmos_visible(bool visible) { impl_->params.show_gizmos = visible; }
-void DebugViewer::set_text_input(bool active) { impl_->text_input = active; }
+void DebugViewer::set_text_input(bool active) { impl_->text_input = active; impl_->window->set_text_keys(active); }
+std::vector<assets::TextKey> DebugViewer::consume_text_keys() { return impl_->window->consume_text_keys(); }
+assets::TextClipboard DebugViewer::text_clipboard() { return impl_->window->text_clipboard(); }
 void DebugViewer::set_board_trucks_hidden(bool hidden) { impl_->board_trucks_hidden = hidden; }
 void DebugViewer::clear_bodies() {
     impl_->snapshot.reset();

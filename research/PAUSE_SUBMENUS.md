@@ -36,7 +36,7 @@ Fixes to the shared Apt runtime found by these movies:
 | Crossbar row | Movie | FE state | Port class | Real behaviour | HOST / not ported |
 |---|---|---|---|---|---|
 | Learn > Trick Guide | tricks/trickguide | 14 | TrickGuideScreen | 8 categories / sub-categories / 217 tricks with titles, descriptions, gesture + button rows (scoring_trickcategory / tricksubcategory / scoring_trick, gFETrickGuideGestures 0x830273C8, buttons 0x83027350); the menu is read from db.big at run time | the demonstration on the DIST_TrickGuide stage: research/TRICK_GUIDE.md (HOST: a travel to the stage, TU3 keeps the world loaded) |
-| Options > Extras | main/extras | 18 | ExtrasScreen | 7 options; cheat code entry (PC keyboard, case-sensitive; table 0x83025F00, handler 0x82656198, TU3's popups; the effects: research/CHEAT_CODES.md); Videos list | promo codes are online (Flow 134..136); videos need a VP6 player; licences text screen; cheat effects partly ported (CHEAT_CODES.md section 7) |
+| Options > Extras | main/extras | 18 | ExtrasScreen | 7 options; cheat code entry in a TextEntryPopup over the screen (popup/sk8popup titled ID_EXTRA_CHEAT_CODE, the stand-in for TU3's keyboard state 46: CHEAT_CODES.md 1a; PC keyboard, case-sensitive; table 0x83025F00, handler 0x82656198, TU3's popups; the effects: research/CHEAT_CODES.md); Videos list | promo codes are online (Flow 134..136); videos need a VP6 player; licences text screen; cheat effects partly ported (CHEAT_CODES.md section 7) |
 | Extras > Credits | extras/credits | 25 | CreditsScreen | rolls the retail data/credits/credits.txt (FECredits natives) | - |
 | SinglePlayer > Profile: Career | profile/offline_skateProfile | 61 | ProfileScreen | progression (6 milestone rows + 15 challenge groups with real totals, 159 overall), 47 stats, 35 personal bests, tabs | no career save: values 0; milestone lock rule INFERRED; group icons (LoadAssetByName names) not resolved; gamer card / achievements are Xbox LIVE |
 | Options > Music Player | musicplayer/musicplayertest | 26 | MusicPlayerScreen | 45 songs (aud_playlists ipod_playlist), volume, Interactive / Playlist, edit mode, on/off (never empty), play marker | song names live in audio\music\ipod.mpf (not decoded): "Track N / Unknown Artist"; no audio playback |
@@ -47,7 +47,7 @@ Fixes to the shared Apt runtime found by these movies:
 | Create > skate.Park | (crossbar sub-options) + skatepark/parksetup | 58 | sub-options; parksetup movie | New Park / My Parks / Community / Tutorial (Tutorial only in Career, 0x8261DB48) | see "Not ported" |
 | Create > Replay Editor | replay2/replay_editor2, or replay2/replay_editor3 from the Skate.Create pack when CCF0007 is granted (REPLAY_EDITOR_SKATE_CREATE.md) | 12 | ReplayEditorScreen + host recorder | records the presentation at 30 fps (5400 frames, DataSysMan 82726170), timeline, play / pause (RB), scrub (LT / RT), start / end (D-pad), Pro Edit Menu (cameras, Speed, Shake) or with Skate.Create the channel panels (Y: Camera / Speed / Shake / Brightness / Contrast / Saturate / Tint, X menu, B quit), Follow / Tripod / Game cameras | living-world actors not recorded; markers / clips, free and advanced cameras, shake jitter, photos and export not ported; speed steps HOST |
 | SinglePlayer > Party Play | partyplay/partyplay (DLC data) | 31 | PartyPlayScreen | player count, each player's pro, event (Spot Battle / S.K.A.T.E. / Hall of Meat / 1-Up), location; see "Party Play" | the rounds (GM_PartyPlay challenges, partyplay_start) |
-| SinglePlayer > Edit Skaters | TeamSkater_Selection/team_management (+ import_skater) | 63 (+ 46 keyboard, 68 import) | TeamManagementScreen, ImportSkaterScreen | the team cards (player + 4 locked), team name (X), logo grid (Y), Edit Skater (Create-A-Skater) / Change Name / Import Skater; see "Edit Skaters" | the PC keyboard stands in for the Xbox keyboard; no card portraits; Import lists nothing (no other profiles' saves) |
+| SinglePlayer > Edit Skaters | TeamSkater_Selection/team_management (+ import_skater) | 63 (+ 46 keyboard, 68 import) | TeamManagementScreen, ImportSkaterScreen | the team cards (player + 4 locked), team name (X), logo grid (Y), Edit Skater (Create-A-Skater) / Change Name / Import Skater; see "Edit Skaters" | the names are typed in a TextEntryPopup over the screen (the stand-in for the Xbox keyboard, "Text entry" below); no card portraits; Import lists nothing (no other profiles' saves) |
 
 ### Game Settings (V unless marked)
 
@@ -238,6 +238,11 @@ Fixes to the shared Apt runtime found by these movies:
   (cards) 0x82652118 pushes the keyboard state 46 titled ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME with the current name.
 - Edit Skater menu: 0 Create-A-Skater (state 15); 1 Change Name = the keyboard titled ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME
   for the selected teammate (index 0 = the profile name +40); 2 Import Skater pushes state 68 for that slot.
+- Both keyboards (R, 2026-11-12, dumps symbols/cheatentry/run3): Keyboard::SetData with callbacks (accept 0x826521E0 team /
+  0x826522A0 teammate, cancel = the empty stub 0x82B61BB8), mask 0, length 0x10, "an empty text is accepted". Port: the names are
+  typed in `TextEntryPopup` over the team screen (`TeamManagementScreen::name_popup`; until 2026-11-12 they were typed in place on
+  the screen): those titles, the current name to start from, 16 characters, the mask-0 character set; A sets the name and saves,
+  B cancels. HOST: an empty accepted name keeps the old one (what 0x826521E0 / 0x826522A0 do with it is not read).
 - Logos: GetNumTeamLogos 825C3BA0, GetLogoAssetID 825C3BC0 (out of range: the current logo), SelectLogo 825C3C48 -> 0x826524B8
   (the team takes it, SetState 21, the grid stays until B). The list (0x82640BB8) = every leaf `challenge_team_logos` whose
   Hash_261A8CE4321B29A6 (user-generated) is off; asset id Hash_C25F26D48CEABD7C. Art: fedynamic.big
@@ -303,12 +308,37 @@ research/CAS_SKATER_PHOTO.md. (The earlier HOST stand-in, a gameplay frame captu
 
 - Save Park (row 18, 0x8261C238) posts flow message 120; its flow 0x8270A278 pushes the keyboard state 46 titled
   ID_SKATEPARK_NAME_PARK (alphanumeric, the park's current name), then saves (0x8270A398). Port: TextEntryPopup on
-  popup/sk8popup (Popup.GetDescription / GetNumOptions / GetOption / IsPopupCancelable) shows "Name your park: <name>_" for the
-  PC keyboard (HOST: TU3 shows the console's keyboard); A writes `private/parks/<park>.name` (and an empty layout if none), My
+  popup/sk8popup (Popup.GetDescription / GetNumOptions / GetOption / IsPopupCancelable) shows "Name your park: <name>" with the
+  caret for the PC keyboard (HOST: TU3 shows the console's keyboard; "Text entry" below); A writes `private/parks/<park>.name` (and an empty layout if none), My
   Parks lists it under that name. The movie hides its clip until the popup manager's ScreenManager.ShowScreen (screenmanager.apt
   0x678); the port shows it on open.
 - skate.Reel kind 3: 0 My Replays (CommonBrowser content 1, LocalVideoDataReady), 1 My Photos (content 0, LocalPhotoDataReady),
   2 / 3 community (online). The retail browser shows its own "There is no content." for the empty lists.
+
+### Text entry: TU3's keyboard state 46 and the port's one stand-in (2026-11-12)
+
+TU3 never types on a screen. A screen calls `FrontEndState_Keyboard::SetData` 0x826397D8 (r4 title, r5 text, r6 -> +0x64C
+"callbacks instead of flow messages 124 / 125", r7 accept callback, r8 cancel callback, r9 mask, r10 length, a stack byte ->
++0x64D "an empty text is accepted") and pushes FE state 46, which shows the console's keyboard (XboxKeyboard::Open 0x82639CD8,
+XShowKeyboardUI). On accept 0x82639590 checks the text of a mask 0 / 1 keyboard against the localized
+`ALL_VALID_ALPHANUMERIC_CHARACTERS`; a miss shows popup 0x107 and the keyboard again. The callers read so far (R):
+
+| Caller | Title | Text to start from | Mask | Length | Empty accepted | Result |
+|---|---|---|---|---|---|---|
+| Extras option 0, 0x826558E8 | `ID_EXTRA_CHEAT_CODE` | "" | 0 | 0x200 | yes | callback 0x82655F98 (keeps 32 bytes) |
+| Team name, X, 0x82652118 | `ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME` | the team's name | 0 | 0x10 | yes | callback 0x826521E0 |
+| Teammate name, Change Name, 0x82651C70 | `ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME` | the selected teammate's name | 0 | 0x10 | yes | callback 0x826522A0 |
+| Save Park flow, 0x8270A278 | `ID_SKATEPARK_NAME_PARK` | the park's name | 0 | 0x10 | no (the keyboard again) | flow messages 124 / 125 |
+
+Port (HOST, the console keyboard is not reproduced): every one of them is `assets::TextEntryPopup` on popup/sk8popup over the
+screen that asked, editing through `assets::TextEdit` (assets/include/skate3/assets/text_edit.hpp: caret, selection, clipboard,
+length limit, valid characters; ctest `text_edit_tests`) and fed by the window's key queue (`Win32Window::consume_text_keys`:
+characters and editing keys in the order typed, with the system's key repeat). `PauseMenuHost::typing()` is the entry taking
+keys; the deck viewer has one keyboard block for all of them. The caret shows as `|`, a selection between `[` and `]`. The new
+career's team / profile names (`skate3_startup_viewer`) keep their own sk8popup rows but use the same `TextEdit` and key queue.
+A new typed entry is added to this table and to `typing()`; it gets no key handling of its own (rule: AGENTS.md,
+PROJECT_MEMORY.md "Text entry"). Not ported: popup 0x107 (the valid set is checked per key), Save Park's "the keyboard again" on
+an empty name (the port keeps the old name), characters outside ASCII.
 
 ## Not ported (each is its own subsystem)
 
@@ -322,7 +352,7 @@ research/CAS_SKATER_PHOTO.md. (The earlier HOST stand-in, a gameplay frame captu
 ## Test flags (deck viewer)
 
 `--menu-screen ROW` opens a row's screen at start and prints its missing natives / events at exit; `--menu-input
-"frame:action,..."` (up down left right select back option legend tab_next tab_previous pause type=TEXT enter_code screen=ROW
-spawn_picker; `career/` / `picker/` / `freeplay/` prefixes limit a token to that mode); `--menu-trace`
+"frame:action,..."` (up down left right select back option legend tab_next tab_previous pause type=TEXT key=NAME paste=TEXT
+enter_code screen=ROW spawn_picker; `career/` / `picker/` / `freeplay/` prefixes limit a token to that mode); `--menu-trace`
 adds the movies' trace() output and the live instance tree (with shape texture ids); `--on-screen-help analyzer|meter` presets the
 On Screen Help flags. Always run hidden (`--hidden`).

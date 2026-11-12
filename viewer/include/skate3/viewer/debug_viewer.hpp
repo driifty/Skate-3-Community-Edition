@@ -2,6 +2,7 @@
 #include "skate3/collision.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include "skate3/assets/object_dropper.hpp"
+#include "skate3/assets/text_edit.hpp"
 #include "skate3/render/debug_draw.hpp"
 #include "skate3/render/snapshot.hpp"
 #include "skate3/render/vk_renderer.hpp"
@@ -234,8 +235,11 @@ public:
     void clear_bodies();
     void set_body_debug_visible(bool visible);
     void set_gizmos_visible(bool visible);
-    // Host text entry (e.g. a cheat code typed on the keyboard): suspends the viewer's own key controls (Esc, letters, digits).
+    // Host text entry (a TextEntryPopup is up): suspends the viewer's own key controls (Esc, letters, digits) and queues the
+    // typed keys for it (Win32Window::set_text_keys: characters and editing keys in order, with the system's key repeat).
     void set_text_input(bool active);
+    std::vector<assets::TextKey> consume_text_keys(); // the keys typed since the last call, for TextEntryPopup::key
+    assets::TextClipboard text_clipboard();           // the system clipboard's text (Ctrl+C / X / V)
     // ==== cheat codes ==== mcfly (hoverboards): draw the board's trucks and wheels at zero scale, the deck as usual.
     void set_board_trucks_hidden(bool hidden);
 

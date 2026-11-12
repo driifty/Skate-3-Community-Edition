@@ -267,6 +267,14 @@ if(MSVC)
 endif()
 add_test(NAME cheat_codes_tests COMMAND skate3_cheat_codes_tests)
 
+# ==== text entry ==== the editor behind every typed entry (text_edit.hpp: caret, selection, clipboard); no data needed.
+add_executable(skate3_text_edit_tests tests/text_edit_tests.cpp)
+target_link_libraries(skate3_text_edit_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_text_edit_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME text_edit_tests COMMAND skate3_text_edit_tests)
+
 # ==== saves ==== the baseline JPEG codec (jpeg.hpp): synthetic round trips always; then the save samples' thumbnails and park
 # screenshots (the same folder list; it skips the --cas-db / --cas options and the real-save part when no folder is present).
 add_executable(skate3_jpeg_tests tests/jpeg_tests.cpp)

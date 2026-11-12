@@ -2525,9 +2525,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(open_menu&&menu_enabled&&menu->front_end_closed()) menu->toggle();
             if(menu)menu->set_trick_analyzer_trace(trick_analyzer_trace); // ==== trick analyzer ====
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
-            // ==== cheat codes ==== Options > Extras > Enter Cheat Code (assets/cheat_codes.hpp, research/CHEAT_CODES.md): the accepted
-            // text runs TU3's compare 0x82656080 and effect handler 0x82656198 with this run's game mode (free skate = Free Play), the
-            // profile and the world, then TU3's popup. Set for every map's menu (a reused menu gets this map's handler).
+            // ==== cheat codes ==== Options > Extras > Enter Cheat Code (assets/cheat_codes.hpp, research/CHEAT_CODES.md): the text
+            // accepted in the entry popup (PauseMenuHost::code_entry, over Extras) runs TU3's compare 0x82656080 and effect handler
+            // 0x82656198 with this run's game mode (free skate = Free Play), the profile and the world, then TU3's popup. Set for
+            // every map's menu (a reused menu gets this map's handler).
             if(menu&&menu->extras_screen())menu->extras_screen()->on_code=[&session,host=menu.get()](const std::string& code){
                 const auto outcome=assets::cheats::enter(code,session.active,session.cheats);
                 const auto english=[host](const std::string& id){ // the log's text (the popup localizes the ids itself)
@@ -9623,42 +9624,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
             if(menu) {
                 WORD menu_buttons=found_slot>=0?pad_state.Gamepad.wButtons:0;
-                // The menus take the pad only: the keyboard types in the name / cheat-code boxes below and nothing else.
+                // The menus take the pad only: the keyboard types in the open text entry below and nothing else.
                 if(!menu->active())viewer.set_text_input(false);
                 if(menu->active()) {
-                    // ==== pause submenus ==== Extras > Cheat Code takes the PC keyboard (TU3 pushes the system keyboard): letters and
-                    // digits type, Backspace erases (and cancels once the code is empty), Enter submits (A), pad B cancels. The
-                    // viewer's own letter / Esc keys are suspended meanwhile.
-                    auto* extras=menu->extras_screen();
-                    const bool typing=extras&&extras->entering();
-                    // Edit Skaters > team / teammate name: letters (Shift for capitals), digits and space type, Backspace erases,
-                    // Enter accepts (A), Esc or pad B cancels.
-                    auto* team=menu->team_screen();
-                    const bool naming=team&&team->entering();
-                    auto* park_name=menu->text_entry(); // Create > Save Park: the same keys type the park's name (Esc cancels)
-                    const bool park_naming=park_name&&park_name->entering();
-                    viewer.set_text_input(typing||naming||park_naming);
-                    if((typing||naming||park_naming)&&viewer.key_down(VK_RETURN))menu_buttons|=XINPUT_GAMEPAD_A; // Enter accepts the name / code
-                    if(park_naming){
-                        const bool shift=viewer.key_down(VK_SHIFT);
-                        for(int k='A';k<='Z';++k)if(viewer.key_pressed(k))park_name->type(static_cast<char>(shift?k:k-'A'+'a'));
-                        for(int k='0';k<='9';++k)if(viewer.key_pressed(k))park_name->type(static_cast<char>(k));
-                        if(viewer.key_pressed(VK_SPACE))park_name->type(' ');
-                        if(viewer.key_pressed(VK_BACK))park_name->erase();
+                    // ==== text entry ==== Every typed entry is a TextEntryPopup over its screen (Extras' cheat code, Edit Skaters'
+                    // team / teammate name, Save Park's name; TU3 pushes the console's keyboard): while one is up it takes the PC
+                    // keyboard through the window's key queue, in the order typed and with the system's key repeat (a held key
+                    // repeats): characters as the layout gives them, Backspace / Delete, Left / Right / Home / End (Shift selects),
+                    // Ctrl+A, Ctrl+C / X / V. Enter accepts (A), Esc or pad B cancels. The viewer's own keys are suspended meanwhile.
+                    auto* entry=menu->typing();
+                    viewer.set_text_input(entry!=nullptr);
+                    if(entry){
+                        const auto clipboard=viewer.text_clipboard();
+                        for(const auto& key:viewer.consume_text_keys())entry->key(key,clipboard);
+                        if(viewer.key_down(VK_RETURN))menu_buttons|=XINPUT_GAMEPAD_A;
                         if(viewer.key_pressed(VK_ESCAPE))menu_buttons|=XINPUT_GAMEPAD_B;
-                    }
-                    if(typing){ // the code as typed: lower case, Shift for capitals (TU3's compare 0x82AE89B0 is case-sensitive)
-                        const bool shift=viewer.key_down(VK_SHIFT);
-                        for(int k='A';k<='Z';++k)if(viewer.key_pressed(k))extras->type(static_cast<char>(shift?k:k-'A'+'a'));
-                        for(int k='0';k<='9';++k)if(viewer.key_pressed(k))extras->type(static_cast<char>(k));
-                        if(viewer.key_pressed(VK_BACK)){if(extras->code_empty())menu_buttons|=XINPUT_GAMEPAD_B;else extras->erase();}
-                    }else if(naming){
-                        const bool shift=viewer.key_down(VK_SHIFT);
-                        for(int k='A';k<='Z';++k)if(viewer.key_pressed(k))team->type(static_cast<char>(shift?k:k-'A'+'a'));
-                        for(int k='0';k<='9';++k)if(viewer.key_pressed(k))team->type(static_cast<char>(k));
-                        if(viewer.key_pressed(VK_SPACE))team->type(' ');
-                        if(viewer.key_pressed(VK_BACK))team->erase();
-                        if(viewer.key_pressed(VK_ESCAPE))team->cancel();
                     }
                 }
                 if(menu_test_pad.frames>0&&--menu_test_pad.frames==0)std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" pad released\n";
@@ -9695,14 +9675,35 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             while(k<5&&std::getline(values,v,';'))f[k++]=std::stof(v);
                             cas_test_stick={f[0],f[1],f[2],f[3],static_cast<int>(f[4])};
                         }
-                        else if(action.starts_with("type=")){
-                            if(auto* team=menu->team_screen();team&&team->entering()){for(char c:action.substr(5))team->type(c=='_'?' ':c);}
-                            else if(auto* park=menu->text_entry();park&&park->entering()){for(char c:action.substr(5))park->type(c=='_'?' ':c);}
-                            else if(auto* extras=menu->extras_screen())for(char c:action.substr(5))extras->type(c);
+                        else if(action.starts_with("type=")){ // into the open text entry ('_' = a space, except in a cheat code: typed as given)
+                            if(auto* entry=menu->typing()){for(char c:action.substr(5))entry->type(c=='_'&&entry!=menu->code_entry()?' ':c);}
+                            else std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" type: no text entry is open\n";
                         }
-                        else if(action=="enter_code"){
-                            if(auto* team=menu->team_screen();team&&team->entering())team->submit();
-                            else if(auto* extras=menu->extras_screen())extras->submit();
+                        else if(action.starts_with("key=")||action.starts_with("paste=")){ // ==== text entry ==== an editing key on the open entry
+                            // key=backspace|delete|left|right|home|end ("shift+" before left / right / home / end selects) |selectall|copy|cut|
+                            // paste; paste=TEXT pastes TEXT. The clipboard is the script's own: the user's clipboard is never read or written.
+                            static std::string script_clipboard;
+                            const assets::TextClipboard clipboard{[]{return script_clipboard;},[&](const std::string& text){
+                                script_clipboard=text;std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" clipboard '"<<text<<"'\n";}};
+                            static const std::map<std::string,assets::TextKey::Kind,std::less<>> kinds{{"backspace",assets::TextKey::Kind::backspace},
+                                {"delete",assets::TextKey::Kind::del},{"left",assets::TextKey::Kind::left},{"right",assets::TextKey::Kind::right},
+                                {"home",assets::TextKey::Kind::home},{"end",assets::TextKey::Kind::end},{"selectall",assets::TextKey::Kind::select_all},
+                                {"copy",assets::TextKey::Kind::copy},{"cut",assets::TextKey::Kind::cut},{"paste",assets::TextKey::Kind::paste}};
+                            std::string name=action.starts_with("key=")?action.substr(4):std::string("paste");
+                            if(action.starts_with("paste="))script_clipboard=action.substr(6);
+                            const bool shift=name.starts_with("shift+");if(shift)name.erase(0,6);
+                            auto* entry=menu->typing();const auto kind=kinds.find(name);
+                            if(!entry)std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" "<<action<<": no text entry is open\n";
+                            else if(kind==kinds.end())std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" "<<action<<": unknown key\n";
+                            else{entry->key({kind->second,0,shift},clipboard);
+                                std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" "<<action<<" -> '"<<entry->edit().display()<<"'\n";}
+                        }
+                        else if(action=="enter_code"){ // A on the open text entry (ignored while its intro plays)
+                            if(auto* entry=menu->typing()){
+                                if(!entry->ready())std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" enter_code: the entry popup is still opening, A ignored\n";
+                                else std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" enter_code '"<<entry->edit().text()<<"'\n";
+                                menu->input(assets::FeInput::select);}
+                            else std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" enter_code: no entry is open\n";
                         }
                         else if(action.starts_with("lstick=")||action.starts_with("rstick=")){ // the park editor's sticks, held until changed ("lstick=0/1")
                             auto& stick=action[0]=='l'?menu_test_sticks[0]:menu_test_sticks[1];

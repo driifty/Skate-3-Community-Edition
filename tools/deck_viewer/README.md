@@ -2540,8 +2540,10 @@ The pause crossbar rows open the game's own screens (research/PAUSE_SUBMENUS.md 
   The **HUD** setting (free skate video settings) hides the trick display. Other values are kept for the session only.
 - **Options > Music Player**: volume, Interactive / Playlist mode and the song list (Down enters the list, X turns a song
   on / off, A marks it playing). Song names are not decoded yet and there is no music playback.
-- **Options > Extras**: Enter Cheat Code (type the code on the keyboard, Shift for capitals: codes are case-sensitive as in TU3;
-  Enter to submit, Backspace to erase, Esc to cancel). TU3's popup shows and the cheat is applied (research/CHEAT_CODES.md):
+- **Options > Extras**: Enter Cheat Code opens an entry popup over Extras (the game's `popup/sk8popup` movie, titled with TU3's
+  `ID_EXTRA_CHEAT_CODE`; HOST: it stands in for the console keyboard TU3 pushes there, research/CHEAT_CODES.md 1a). Type the code
+  on the keyboard (codes are case-sensitive as in TU3; the keys are under **Typing** below), Enter or A accepts, Esc or B cancels
+  and leaves Extras as it was. After the popup has closed TU3's result popup shows and the cheat is applied (research/CHEAT_CODES.md):
   `streetsweeper` (moved world objects back, their SKATER.P records cleared), `zombie` (Free Play only: pedestrians chase you,
   needs `--living-world`), `miniskaters` / `mcfly` (Free Play only: small big-headed skater / board without trucks and wheels;
   enter again to switch off; leaving Free Play switches them off), `deadspacetoo` (Isaac Clarke unlocked), `dontbesomayo`
@@ -2569,13 +2571,21 @@ old recomp project's package-venv python, `python tools/menus/prepare_party_play
 strings from the extracted DLC), then `python tools/menus/export_menu_data.py`.
 
 - **SinglePlayer > Edit Skaters**: your card shows a picture of your skater (taken from one frame about 1.5 s after a map
-  loads, so you may see a one-frame camera cut then). X names the team (type on the keyboard, Enter accepts, Esc cancels), Y picks a team logo,
-  Change Name renames your skater, Import Skater shows the import list (empty: there are no other profiles' saves). Kept in
+  loads, so you may see a one-frame camera cut then). X names the team and Change Name renames your skater: each opens the name
+  popup over the screen (TU3's titles `ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME` / `..._TEAMMATE_NAME`, the current name to start
+  from, 16 characters; **Typing** below). Y picks a team logo, Import Skater shows the import list (empty: there are no other profiles' saves). Kept in
   `private/cas/team.txt`.
-- **Create > Save Park** (in a park): type a name for the park (Enter saves, Esc cancels); My Parks then lists it under that
-  name. **Create > skate.Reel > My Replays / My Photos** open the game's browser (empty: replays and photos are not saved yet).
+- **Create > Save Park** (in a park): type a name for the park in the name popup (Enter saves, Esc cancels; **Typing** below);
+  My Parks then lists it under that name. **Create > skate.Reel > My Replays / My Photos** open the game's browser (empty: replays and photos are not saved yet).
 - **Create > skate.Park > My Parks** lists the parks you have placed objects in (A loads one); **Tutorial** takes you to the
   park tutorial's sign-up spot in StartPark.
+- **Typing** (the cheat code, the team and skater names, a park's name): every text entry is the same popup over the screen
+  that asked (HOST: TU3 shows the console keyboard there), and they all take the same keys. `|` is the caret; a selection
+  shows between `[` and `]`. Characters type as your keyboard layout gives them, and a held key repeats at your Windows rate.
+  Backspace and Delete erase, Left / Right / Home / End move the caret (hold Shift to select), Ctrl+A selects all, Ctrl+C
+  copies and Ctrl+X cuts the selection, Ctrl+V pastes (only the characters the entry takes, as many as fit; Ctrl+Insert,
+  Shift+Delete and Shift+Insert work too). Enter or A accepts, Esc or B cancels. The pad itself only has A and B. A new text
+  entry must use this popup (AGENTS.md, PROJECT_MEMORY.md "Text entry").
 
 Not available: the Party Play rounds, the park tutorial's challenge, Community parks, and the online rows.
 
@@ -2601,8 +2611,15 @@ deck, reckoning and root headings).
 
 Test flags: `--menu-screen ROW` opens a row's screen at start and prints its missing native calls at exit;
 `--menu-input "frame:action,..."` sends FE inputs (up down left right select back option legend tab_next tab_previous pause
-type=TEXT enter_code screen=ROW spawn_picker; a `career/`, `picker/` or `freeplay/` prefix runs a token only in that mode, so one
-script survives the Free Play picker's trip through the character-creator set); `--menu-trace` adds the movies' trace output and the live clip tree; `--on-screen-help analyzer|meter`
+type=TEXT key=NAME paste=TEXT enter_code screen=ROW spawn_picker; a `career/`, `picker/` or `freeplay/` prefix runs a token only
+in that mode, so one script survives the Free Play picker's trip through the character-creator set). `type=TEXT` types into the
+open text entry (a team / skater name or Save Park's name, where `_` is a space, or the cheat code popup, where the characters go
+in as given), `key=NAME` sends it an editing key (`backspace delete left right home end`, with `shift+` before the last four to
+select, `selectall copy cut paste`; each prints the text with its caret), `paste=TEXT` pastes TEXT and `enter_code` presses A
+on it. `copy` / `cut` / `paste` use a clipboard of the script's own: a script never reads or writes the system clipboard. For
+a cheat code: `screen=Extras`, `select` (the Enter Cheat Code row opens the popup), `type=zombie`, `enter_code` once the popup's
+intro has played (about 30 frames after the row's `select`; earlier it is ignored with a `MENU_INPUT ... still opening` line),
+then `select` on the result popup; `back` instead of `enter_code` cancels. `--menu-trace` adds the movies' trace output and the live clip tree; `--on-screen-help analyzer|meter`
 presets On Screen Help. Menu data comes from `python tools/menus/export_menu_data.py` (writes `private/menu/*.txt`).
 
 ## Controls and automation
