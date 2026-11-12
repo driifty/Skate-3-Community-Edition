@@ -184,20 +184,20 @@ Two things move the Low camera at speed. Both are in TU3's code and the port run
   `from + wrap(to - from) x weight` (82DF3428..349C): 90 % per tick, as in the port.
 
 Recording TU3's camera (no rebuild: the installed TU3Trace has `context_hook=826D78B0`, chain start `gm` = GameModule):
-GameModule+8 Simulation, Simulation+164 CameraManager (SimUpdate2 8285A5F0), CameraManager+272 GameCameraManager (8252FFCC),
+GameModule+4 SimController, +8 the Simulation (as the gesture watch: `gm +4 * +8 *`), Simulation+164 CameraManager (SimUpdate2 8285A5F0), CameraManager+272 GameCameraManager (8252FFCC),
 GameCameraManager+0 the CameraMan (82DF6934 -> PreUpdate 82DFEAA8), CameraMan+16 the drawn frame (rows X +16, Y +32, Z +48,
 position +64; 82DFFEB0..FEBC). Lines for `Mods\TU3Trace\tu3_trace.ini`:
 
 ```
-watch=cam_xy f32 gm +8 * +A4 * +110 * +0 * +14
-watch=cam_yx f32 gm +8 * +A4 * +110 * +0 * +20
-watch=cam_yy f32 gm +8 * +A4 * +110 * +0 * +24
-watch=cam_zx f32 gm +8 * +A4 * +110 * +0 * +30
-watch=cam_zy f32 gm +8 * +A4 * +110 * +0 * +34
-watch=cam_zz f32 gm +8 * +A4 * +110 * +0 * +38
-watch=cam_px f32 gm +8 * +A4 * +110 * +0 * +40
-watch=cam_py f32 gm +8 * +A4 * +110 * +0 * +44
-watch=cam_pz f32 gm +8 * +A4 * +110 * +0 * +48
+watch=cam_xy f32 gm +4 * +8 * +A4 * +110 * +0 * +14
+watch=cam_yx f32 gm +4 * +8 * +A4 * +110 * +0 * +20
+watch=cam_yy f32 gm +4 * +8 * +A4 * +110 * +0 * +24
+watch=cam_zx f32 gm +4 * +8 * +A4 * +110 * +0 * +30
+watch=cam_zy f32 gm +4 * +8 * +A4 * +110 * +0 * +34
+watch=cam_zz f32 gm +4 * +8 * +A4 * +110 * +0 * +38
+watch=cam_px f32 gm +4 * +8 * +A4 * +110 * +0 * +40
+watch=cam_py f32 gm +4 * +8 * +A4 * +110 * +0 * +44
+watch=cam_pz f32 gm +4 * +8 * +A4 * +110 * +0 * +48
 ```
 
 Comparison planned: the camera's yaw / pitch at the wobble frequency divided by the deck's yaw at that frequency (robust to
