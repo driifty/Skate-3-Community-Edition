@@ -12,7 +12,7 @@ Port code: `assets/include/skate3/assets/cheat_codes.hpp` (+ `.cpp`, test `asset
 
 | Step | TU3 | What it does |
 |---|---|---|
-| Option 0 "Enter Cheat Code" | FrontEndState_Extras OnMenuSelect 0x826557D0 / 0x826558E8 | pushes the system keyboard (FE state 46) |
+| Option 0 "Enter Cheat Code" | FrontEndState_Extras OnMenuSelect 0x826557D0 / 0x826558E8 | `FrontEndState_Keyboard::SetData` 0x826397D8, then `PushState(46)`: the console's keyboard over Extras (section 1a) |
 | Accept | `KeyboardAcceptCallback` 0x82655F98 | copies at most 32 bytes of the typed text into the Extras state (+92, +124 = 0) and posts FE event 0x416E18F6 |
 | Message | 0x82655288 (registered in StateManagerFrontEnd::Initialize 0x825E8C40) | calls the compare |
 | Compare | 0x82656080 | scans the 8-record table at 0x83025F00 with `rw::core::stdc::StringCompare` 0x82AE89B0 |
@@ -23,6 +23,65 @@ are invalid. The port used to lowercase the typed code; it now keeps it as typed
 
 No match: record 0 (id -1) -> popup title `ID_VALIDATE_CODE_TITLE` ("Validating code"), text `ID_UNLOCK_CODE_FAILED` ("Verification
 failed. Key is invalid. Please check that the code was entered correctly."), one option `ID_COMMON_CONTINUE`. Nothing else happens.
+
+### 1a. The entry: TU3's keyboard state and the port's popup (2026-11-12, branch `cheat-entry-popup`)
+
+IDA copy `sk83_tu3-cheatentry.i64`, dumps `symbols/cheatentry/run1..2`; earlier dumps `symbols/cheats2/826558E8-*`,
+`symbols/pe-save/run4/826397D8-r.txt` / `82639CD8-r.txt` / `82639E30-r.txt`, `symbols/pe-fe/run13/82639B00-r.txt`,
+`symbols/casdlc/82639590-r.txt`. Strings and tables read from `private/menu/tu3-mapped.bin`.
+
+**TU3 (R).** OnMenuSelect 0x826558E8, option 0, register by register (0x82655B18..0x82655BB0):
+
+| SetData argument | value | meaning |
+|---|---|---|
+| r3 | `StateManagerFrontEnd` states[46] (+0xB8) | the keyboard state |
+| r4 title | `Localizer(hash33(GetOptionTitle(0)))`; GetOptionTitle 0x82655708 = `off_83025EE0[index]` (the videos list aside), entry 0 = **`ID_EXTRA_CHEAT_CODE`** ("Enter Cheat Code") | the keyboard's title is the row's own text |
+| r5 text | 0x820627D7 = `""` | no default text |
+| r6 -> +0x64C | 1 | results go to the callbacks (0: flow messages 124 accept / 125 cancel, as Save Park) |
+| r7 -> +0x650 | `KeyboardAcceptCallback` 0x82655F98 | accept |
+| r8 -> +0x654 | 0 | no cancel callback |
+| r9 -> +0x640 | 0 | keyboard mask 0 (`XboxKeyboard::Open` 0x82639CD8: `XShowKeyboardUI` flags 1) |
+| r10 -> +0x644 | 0x200 | result length (`cchResultText` 0x201) |
+| stack byte -> +0x64D | 1 | an empty text is accepted (0: an empty text shows the keyboard again, +0x64E = 1) |
+
+`XboxKeyboard::Open` passes the title, the default text and an **empty description** (`mDescriptionText[0] = 0`) to
+`XShowKeyboardUI`. So the cheat row shows the console keyboard titled "Enter Cheat Code", empty, with no description.
+
+On accept (`XboxKeyboard::OnUpdate` 0x82639E30 -> 0x82639C40 -> 0x82639890): the text is checked by 0x82639590, which for masks 0
+and 1 requires every character to be in the localized string **`ALL_VALID_ALPHANUMERIC_CHARACTERS`** (English:
+`a-z A-Z 0-9 ' , . ? ! @ # $ * ( ) " / _ - space`). A miss (or a failed UCS-2 conversion) opens popup template 0x107
+(`0x83028050 + 0x107 * 0x38`: title `ID_COMMON_WARNING_TITLE`, text `ID_VIRTUALKEYBOARD_ALPHA_NUMERIC_STRING_ERROR` "You have
+entered invalid characters, please enter only alpha numeric characters.", option `ID_COMMON_OK`), whose callback 0x82639CB0 sets
++0x64E = 1: the keyboard opens again (state update 0x82639710). A valid text goes to the accept callback, then the keyboard state
+pops itself (+0x658 / +0x65C both 73: `PopState(46)`), Extras is the top state again and handles the event (the compare, the
+effect, the result popup). Cancel (B / the keyboard's own cancel, 0x82639C80 -> 0x82639B00): `PopState(46)`, and with +0x64C = 1
+and no cancel callback nothing else: back on Extras, nothing changed.
+
+**Port.** The console keyboard is not reproduced (HOST); its stand-in is `assets::TextEntryPopup` on the retail
+`popup/sk8popup` movie (the class of Save Park's name entry), owned by `PauseMenuHost` (`cheat_entry_`, `code_entry()`) and
+opened, updated and drawn over the Extras screen by `ExtrasScreen` itself (`code_popup`, as `CreateSkaterScreen::popup_screen`
+does for Edit Skater's confirmation).
+
+| Part | Port | Label |
+|---|---|---|
+| Title | `ID_EXTRA_CHEAT_CODE`, localized by the retail table | R |
+| Default text | empty | R |
+| Description | none | R |
+| One line "`<title>: <text>_`", button row A `ID_COMMON_CONTINUE` / B cancel (the movie's own `IsPopupCancelable`) | `TextEntryPopup` as Save Park uses it | HOST (stands in for the system keyboard) |
+| Characters | only those in `ALL_VALID_ALPHANUMERIC_CHARACTERS` (read from the localization at run time) are typed; others are dropped per key | set R; per-key check HOST (TU3 checks after accept and shows popup 0x107, which the port therefore never needs) |
+| Length | 32 characters (`cheats::kMaxCodeLength`) | HOST: TU3's keyboard takes 0x200 and the callback keeps the first 32; a longer text equals no code either way |
+| Empty text | accepted, runs the compare (the failed popup) | R |
+| A | closes the popup; once its outro has finished the text goes to `on_code` (the compare 0x82656080, the effect handler, the result popup) | order R (the event is handled after the keyboard state popped); the outro wait HOST |
+| B / Esc | closes the popup, Extras as it was | R |
+| Start (pause stack popped) while the popup is up | the popup closes with the screen, nothing entered | HOST |
+
+PC keyboard while the popup is up (HOST, `tools/deck_viewer/main.cpp`): letters (Shift for capitals), digits and space type,
+Backspace erases, Enter = A, Esc = B. The pad only has A and B (Save Park's entry is the same). `--menu-input`: `type=TEXT` types
+into the open popup (characters as given), `enter_code` presses A on it (ignored, with a log line, while the popup's intro plays).
+The Extras screen no longer takes characters: `ExtrasScreen::type / erase / submit / entering` are gone.
+
+Not ported: popup 0x107 (unreachable with the per-key check); characters outside letters, digits and space from the PC keyboard
+(`type=` passes any character of the set).
 
 ## 2. The table 0x83025F00 (R)
 

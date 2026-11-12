@@ -77,36 +77,40 @@ private:
     double send_delay_ms_ = 60.0;                     // this + 332
 };
 
-// Options > Extras: main/extras.swf, FrontEndState_Extras (18). Cheat codes are typed on the PC keyboard (TU3 pushes the
-// system keyboard, state 46); Credits pushes CreditsScreen (state 25); videos lists the fe_movie entries.
+// Options > Extras: main/extras.swf, FrontEndState_Extras (18). Enter Cheat Code pushes the keyboard state 46 in TU3 (the
+// console's keyboard); the port's stand-in is the host's TextEntryPopup on popup/sk8popup, drawn over this screen. Credits
+// pushes CreditsScreen (state 25); videos lists the fe_movie entries.
 class CreditsScreen;
+class TextEntryPopup;
 class ExtrasScreen final : public RetailScreen {
 public:
     explicit ExtrasScreen(std::shared_ptr<const AptMovieContext>);
     void set_credits(CreditsScreen* credits) { credits_ = credits; }
+    void close() override;
     bool input(FeInput) override;
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
     bool is_open() const override;
-    // Cheat code entry (option 0): the host feeds typed characters while entering() is true.
-    bool entering() const { return entering_ && RetailScreen::is_open(); }
-    bool code_empty() const { return code_.empty(); }
-    void type(char c); // as typed: TU3 compares the code case-sensitively (StringCompare 0x82AE89B0), so the host passes Shift
-    void erase();
-    void submit();
-    // The accepted text (KeyboardAcceptCallback 0x82655F98, at most 32 characters) goes to the host, which runs the compare and the
+    // Cheat code entry (option 0, OnMenuSelect 0x826558E8): Keyboard::SetData 0x826397D8 with the title Localizer(GetOptionTitle(0))
+    // = ID_EXTRA_CHEAT_CODE, the default text "" (0x820627D7), KeyboardAcceptCallback, no cancel callback, mask 0, length 0x200 and
+    // "an empty text is accepted" (+0x64D), then PushState(46). The host's sk8popup entry (as CreateSkaterScreen::popup_screen): the
+    // code is typed there, A accepts, B cancels (TU3: the keyboard pops, nothing else). Null: the row reports that it cannot open.
+    TextEntryPopup* code_popup = nullptr;
+    // The accepted text (KeyboardAcceptCallback 0x82655F98 keeps at most 32 bytes) goes to the host once the entry popup has closed
+    // (TU3: the callback posts FE event 0x416E18F6, handled after the keyboard state popped). The host runs the compare and the
     // effect handler (cheat_codes.hpp: they need the game mode, the profile and the world) and shows TU3's popup. Unset (screen-only
     // use): the compare runs here with free skate assumed and the popup text goes to the header.
     std::function<void(const std::string& code)> on_code;
     std::string last_result; // the popup text id of the last code (cheats::Outcome::text when the host leaves on_code unset)
 protected:
-    void on_open() override { entering_ = videos_ = false; code_.clear(); }
+    void on_open() override { videos_ = false; accepted_code_.reset(); }
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
-    void show_code();
+    void open_code_entry();
+    void run_code(const std::string& code);
     CreditsScreen* credits_ = nullptr;
-    bool videos_ = false, entering_ = false;
-    std::string code_;
+    bool videos_ = false;
+    std::optional<std::string> accepted_code_; // waits for the entry popup's outro
 };
 
 // Extras > Credits: extras/credits.swf (FE state 25) rolling the retail data/credits/credits.txt (FECredits natives).
@@ -382,7 +386,11 @@ public:
     std::function<std::string()> initial_text;     // asked on every open
     std::function<void(const std::string&)> accepted;
     std::size_t max_length = 16;
-    bool entering() const { return RetailScreen::is_open(); }
+    // The characters type() takes; empty = letters, digits and space (Save Park). TU3's keyboard state checks an accepted text of
+    // mask 0 / 1 against the localized ALL_VALID_ALPHANUMERIC_CHARACTERS (0x82639590; a miss opens popup 0x107 and the keyboard
+    // again): an owner that sets that string here gets the same texts through, checked per key (HOST) instead of after accept.
+    std::string valid_characters;
+    bool entering() const { return RetailScreen::is_open() && !done_; } // false once A / B has been taken (the outro)
     void type(char c);
     void erase();
 protected:
@@ -391,6 +399,7 @@ protected:
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
     std::string text_;
+    bool done_ = false;
 };
 
 // Edit Skaters > Edit Skater (Create-A-Skater, FE state 15): assets/create_skater.hpp.

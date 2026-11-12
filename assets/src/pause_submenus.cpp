@@ -307,43 +307,70 @@ constexpr std::array<const char*, 7> kExtrasOptions{"ID_EXTRA_CHEAT_CODE", "ID_E
 constexpr std::array<const char*, 2> kVideos{"ID_ATTRACT_VIDEO", "ID_EXTRA_VIDEO_1"}; // fe_movie entries shown in Extras
 } // namespace
 ExtrasScreen::ExtrasScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Extras", {}) {}
-bool ExtrasScreen::is_open() const { return RetailScreen::is_open() || (credits_ && credits_->is_open()); }
-void ExtrasScreen::update(double seconds) { RetailScreen::update(seconds); if (credits_ && credits_->is_open()) credits_->update(seconds); }
+bool ExtrasScreen::is_open() const {
+    return RetailScreen::is_open() || (credits_ && credits_->is_open()) || (code_popup && code_popup->is_open()) || accepted_code_;
+}
+void ExtrasScreen::close() { // the pause stack popped (Start) under the entry popup: it goes too, with nothing entered
+    if (code_popup && code_popup->is_open() && !accepted_code_) code_popup->close();
+    RetailScreen::close();
+}
+void ExtrasScreen::update(double seconds) {
+    RetailScreen::update(seconds);
+    if (credits_ && credits_->is_open()) credits_->update(seconds);
+    if (code_popup && code_popup->is_open()) code_popup->update(seconds);
+    if (accepted_code_ && !(code_popup && code_popup->is_open())) { // the keyboard state has popped: FE event 0x416E18F6
+        const std::string code = std::move(*accepted_code_);
+        accepted_code_.reset();
+        run_code(code);
+    }
+}
 void ExtrasScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
     if (credits_ && credits_->is_open()) credits_->render(v, b); // state 25 replaces the extras screen
     else RetailScreen::render(v, b);
+    if (code_popup && code_popup->is_open()) code_popup->render(v, b); // the keyboard stand-in, over this screen
 }
-void ExtrasScreen::show_code() {
-    const AptValue args[] = {AptValue::of("#Enter Cheat Code: " + code_ + "_"), AptValue::of("Normal")};
-    call_on("mExtras.panel", "SetHeader", args);
+// OnMenuSelect 0x826558E8 option 0 (RECOVERED): Keyboard::SetData(title = Localizer(hash33(GetOptionTitle 0x82655708 (0))), text =
+// 0x820627D7 "", byte +0x64C = 1 (callbacks, not flow messages 124 / 125), accept = KeyboardAcceptCallback, cancel = 0, mask = 0,
+// length = 0x200, byte +0x64D = 1 (an empty text is accepted)) and PushState(46). XboxKeyboard::Open 0x82639CD8 gives XShowKeyboardUI
+// that title, no description and flags 1 for mask 0. The popup stands in for the console's keyboard (HOST): one line "<title>:
+// <text>_", A = ID_COMMON_CONTINUE, B cancels.
+void ExtrasScreen::open_code_entry() {
+    if (!code_popup) { events.push_back("Extras cheat code: no popup/sk8popup movie, the code cannot be entered"); return; }
+    code_popup->title_id = kExtrasOptions[0];
+    code_popup->initial_text = nullptr;
+    // HOST: the keyboard takes 0x200 characters and the callback keeps the first 32; a longer text never equals a code either way.
+    code_popup->max_length = cheats::kMaxCodeLength;
+    // Mask 0: the accepted text is checked against this localized set (0x82639590); a miss shows popup 0x107 (ID_COMMON_WARNING_TITLE
+    // / ID_VIRTUALKEYBOARD_ALPHA_NUMERIC_STRING_ERROR / ID_COMMON_OK) and the keyboard again. HOST: checked per typed key instead.
+    code_popup->valid_characters.clear();
+    constexpr std::string_view valid_id = "ALL_VALID_ALPHANUMERIC_CHARACTERS";
+    if (localize) if (const auto set = utf8(localize(valid_id)); set != valid_id) code_popup->valid_characters = set;
+    code_popup->accepted = [this](const std::string& text) { accepted_code_ = text.substr(0, cheats::kMaxCodeLength); };
+    accepted_code_.reset();
+    code_popup->open();
+    events.push_back("Extras cheat code: entry popup open (keyboard state 46)");
 }
-void ExtrasScreen::type(char c) { if (entering_ && code_.size() < cheats::kMaxCodeLength) { code_.push_back(c); show_code(); } }
-void ExtrasScreen::erase() { if (entering_ && !code_.empty()) { code_.pop_back(); show_code(); } }
-void ExtrasScreen::submit() { // KeyboardAcceptCallback 0x82655F98 -> event 0x416E18F6 -> 0x82655288 -> the compare 0x82656080
-    if (!entering_) return;
-    entering_ = false;
-    const AptValue title[] = {AptValue::of("ID_MAIN_MENU_EXTRAS"), AptValue::of("Normal")}; // the system keyboard closes
-    call_on("mExtras.panel", "SetHeader", title);
+void ExtrasScreen::run_code(const std::string& code) { // KeyboardAcceptCallback 0x82655F98 -> event 0x416E18F6 -> 0x82655288 -> the compare 0x82656080
     if (on_code) {
         last_result.clear();
-        events.push_back("Extras code '" + code_ + "' accepted (keyboard)");
-        on_code(code_);
+        events.push_back("Extras code '" + code + "' accepted (entry popup)");
+        on_code(code);
         return;
     }
     cheats::State local;
-    last_result = cheats::enter(code_, true, local).text;
-    events.push_back("Extras code '" + code_ + "': " + last_result + " (no host: free skate assumed, nothing applied)");
+    last_result = cheats::enter(code, true, local).text;
+    events.push_back("Extras code '" + code + "': " + last_result + " (no host: free skate assumed, nothing applied)");
+    if (!ready()) return;
     const AptValue args[] = {AptValue::of(last_result), AptValue::of("Normal")};
     call_on("mExtras.panel", "SetHeader", args);
 }
 bool ExtrasScreen::input(FeInput in) {
     if (credits_ && credits_->is_open()) { if (credits_->input(in)) credits_->close(); return false; }
-    if (!ready()) return false;
-    if (entering_) {
-        if (in == FeInput::back) { entering_ = false; const AptValue args[] = {AptValue::of("ID_MAIN_MENU_EXTRAS"), AptValue::of("Normal")}; call_on("mExtras.panel", "SetHeader", args); }
-        else if (in == FeInput::select) submit();
+    if (code_popup && code_popup->is_open()) { // A: the accepted text waits for the popup's outro; B: nothing changes (TU3: no cancel callback)
+        if (code_popup->input(in)) { code_popup->close(); events.push_back(accepted_code_ ? "Extras cheat code: accepted" : "Extras cheat code: cancelled"); }
         return false;
     }
+    if (accepted_code_ || !ready()) return false;
     if (in == FeInput::back && videos_) { videos_ = false; call_on("mExtras.mMenu", "Clear"); queue_state(10); flush_states(); return false; }
     return RetailScreen::input(in);
 }
@@ -360,7 +387,7 @@ std::optional<AptValue> ExtrasScreen::native(std::string_view object, std::strin
         const int option = static_cast<int>(arg_number(args, 1));
         if (videos_) { events.push_back("Extras video " + std::to_string(option) + ": not played (no VP6 movie player in the port)"); return AptValue{}; }
         switch (option) {
-        case 0: entering_ = true; code_.clear(); show_code(); break;
+        case 0: open_code_entry(); break;
         case 1: case 2: case 3: events.push_back("Extras promo code: validated online in TU3 (Flow 134..136), not available offline"); break;
         case 4: if (credits_) credits_->open(); break;
         case 5: events.push_back("Extras licenses: the TOS text screen is not ported"); break;
@@ -1141,13 +1168,16 @@ TextEntryPopup::TextEntryPopup(std::shared_ptr<const AptMovieContext> movie) : R
 void TextEntryPopup::on_open() { // SetState 0: Refresh (the description and the button row)
     text_ = initial_text ? initial_text() : std::string();
     if (text_.size() > max_length) text_.resize(max_length);
+    done_ = false;
     queue_state(0);
     // The movie hides its clip in the constructor; the popup manager shows it with ScreenManager.ShowScreen(id, 'true')
     // (screenmanager.apt 0x678: the loaded clip's _visible), which the port does here.
     if (auto* p = player()) p->root().set_visible(true);
 }
 void TextEntryPopup::type(char c) {
-    if (!entering() || text_.size() >= max_length || !std::isalnum(static_cast<unsigned char>(c)) && c != ' ') return; // eAlphaNumeric
+    if (!entering() || text_.size() >= max_length) return;
+    if (valid_characters.empty() ? !std::isalnum(static_cast<unsigned char>(c)) && c != ' ' // eAlphaNumeric
+                                 : c == '\0' || valid_characters.find(c) == std::string::npos) return;
     text_ += c;
     queue_state(1);
 }
@@ -1158,10 +1188,13 @@ void TextEntryPopup::erase() {
 }
 bool TextEntryPopup::on_input(FeInput in) {
     if (in == FeInput::select) { // the keyboard's accept (an empty name keeps the old one)
+        done_ = true;
         if (accepted) accepted(text_); // message 124: the host keeps the old name for an empty entry, then saves
         return true;
     }
-    return in == FeInput::back; // cancel
+    if (in != FeInput::back) return false;
+    done_ = true; // cancel
+    return true;
 }
 std::optional<AptValue> TextEntryPopup::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
     if (object != "Popup") return std::nullopt;

@@ -1521,6 +1521,42 @@ TU3 table and the before / after numbers: research/park_editor/held_items.md.
   Logs + the run script / summary script: private/dropper-held/ (before2/3, after2/3, after4_validation, after6_dmo). The detached
   worktree ..\skate3-dropper-held-before (the before exe, build dir build-before) can be deleted: rmdir its four junctions
   (private, work, research\private, src\generated) first so nothing in main's folders is touched.
+CHEAT CODE ENTRY POPUP (2026-11-12, Claude side session, branch `cheat-entry-popup`, worktree `..\skate3-cheat-entry` off
+`living-world` 4ba3f7f, build dir `.TESTING BUILDS\builds\cheat-entry`, launcher `.TESTING BUILDS\cheat-entry.bat` (living world on,
+muted, save copy in the build's test-data); user, after playing the cheat-codes build: "cheat code entry should happen on a different
+screen, look into the way drifty did it he used the games existing popup system (eg the controller disconnected/backout of edit
+skater confirmation)"). Not merged, not pushed; the lead session merges it into `living-world`. Write-up: research/CHEAT_CODES.md 1a.
+- TU3 (RECOVERED; IDA copy sk83_tu3-cheatentry.i64, dumps symbols/cheatentry/run1..2 + the older cheats2 / pe-save / pe-fe / casdlc
+  dumps, strings from private/menu/tu3-mapped.bin): Extras OnMenuSelect 0x826558E8 option 0 = Keyboard::SetData 0x826397D8 (title =
+  Localizer(GetOptionTitle(0)) = `ID_EXTRA_CHEAT_CODE` "Enter Cheat Code" from off_83025EE0, default text "" (0x820627D7), accept =
+  KeyboardAcceptCallback, no cancel callback, mask 0, length 0x200, empty text accepted) + PushState(46); XboxKeyboard::Open
+  0x82639CD8 passes no description. Accept: the text is checked against the localized `ALL_VALID_ALPHANUMERIC_CHARACTERS`
+  (0x82639590; a miss = popup 0x107 ID_VIRTUALKEYBOARD_ALPHA_NUMERIC_STRING_ERROR, then the keyboard again), then the callback, then
+  the keyboard state pops and Extras handles the event. Cancel: the state pops, nothing else.
+- Port: the code is no longer typed on the Extras screen. The cheat row opens `assets::TextEntryPopup` (Save Park's class, on the
+  retail popup/sk8popup movie) over Extras: `ExtrasScreen::code_popup` (opened, updated, drawn and fed A / B by the screen, the way
+  `CreateSkaterScreen::popup_screen` works), owned by `PauseMenuHost::cheat_entry_` / `code_entry()`. Title `ID_EXTRA_CHEAT_CODE`,
+  empty, 32 characters, only characters of TU3's valid set (read from the localization at run time; HOST: per key instead of popup
+  0x107). A closes it and, once its outro has finished, the text goes to the unchanged `on_code` handler (compare, effect, TU3's
+  result popup); B / Esc closes it with nothing changed; Start closes it with the screen. `ExtrasScreen::type / erase / submit /
+  entering` removed. `TextEntryPopup` gained `valid_characters` and stops taking keys once A / B is pressed. HOST: the popup itself
+  (stand-in for the console keyboard), its one-line "<title>: <text>_" layout and A = Continue button.
+- `--menu-input`: `type=TEXT` types into the open popup, `enter_code` presses A on it (logged and ignored while the popup's intro
+  plays, about 24 frames after the row's `select`); README updated.
+- Checked: Release build in `.TESTING BUILDS\builds\cheat-entry` (fresh full build of the branch tip, then every changed file
+  rebuilt; /W4 /WX clean), `ctest -C Release --parallel 8` 178 / 178. Hidden runs (`--hidden --no-controller --mute-audio
+  --living-world`, scratch save copies, University): the row opens the popup ("Enter Cheat Code: zombie_" over Extras); career mode
+  `zombie` -> "This cheat can only be entered when in Freeplay Mode."; `notacode` and an empty code -> "Verification failed..."; `back`
+  -> Extras as before, no code run; `Zo%Mb^ie~` typed -> `ZoMbie` (invalid characters dropped, case kept) -> failed; Start with the
+  popup up, then the row again, works; Free Play: `zombie` -> "Valid Code: Zombie Mode Enabled", `LIVING_WORLD zombie mode on`, 21
+  zombies closing in (mean distance 19.6 m -> 10.3 m), then `mcfly` through the popup again -> hoverboard; Save Park's entry
+  (StartPark) still opens and types. Screenshots in the session notes folder (`cheat-entry-popup-*.png`).
+- Not done / unverified: nothing was played by a person (no pad, no real keyboard: the key path is the Save Park one with the
+  target changed); popup 0x107 is not ported (unreachable); the result popup still replaces Extras on the FE stack and reopens it
+  (unchanged). Merge care: viewer/examples/pause_menu_host.hpp `build` gets three lines in the sk8popup block (before Save Park's
+  entry), tools/deck_viewer/main.cpp the keyboard block and the `type=` / `enter_code` actions.
+- Seen in passing, not changed: TU3 calls SetData for Save Park with the "empty text accepted" byte 0, so an empty park name shows
+  the keyboard again there (0x82639890); the port's Save Park accepts an empty name and keeps the old one.
 CHEAT CODES (2026-11-09, Claude side session, branch `cheat-codes`, worktree `..\skate3-cheats` off main df7608b, build dir
 `.TESTING BUILDS\builds\cheat-codes`, launcher `.TESTING BUILDS\cheat-codes.bat` (living world on, plays on a save copy in the build's
 test-data); coordinator's task: the user wants cheat codes implemented "including what they do"). Not merged, not pushed. The
