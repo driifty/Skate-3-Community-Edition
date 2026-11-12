@@ -82,10 +82,16 @@ inline std::string environment_text(const char* name) {
 //                       to check that walkers go round a stopped skater; prints the closest approach.
 //   zombie_trace=N      ==== cheat codes ==== a LIVING_WORLD_ZOMBIE line every N updates (zombie mode, pedestrian distances
 //                       to the skater, vehicles, AI skaters) and one per knocked-down zombie.
+//   zombie=1            zombie mode on without the cheat code or Free Play (a hidden run cannot type the code).
+//   snaps=1             prints a LIVING_WORLD_SNAP line whenever a pedestrian's or AI skater's pose or placement jumps
+//                       between two updates (a bone faster than snap_bone m/s in the actor's own frame, the root turning
+//                       faster than snap_turn deg/s or moving faster than snap_root m/s), with the clips involved, and a
+//                       LIVING_WORLD_SNAPS summary every 600 updates (counts and the bone-speed histogram).
 struct Diagnostics {
     std::string follow, freeze;
     float ahead = 0.f, side = 0.f, face = 0.f, stand_in = 0.f, stand_in_heading = 0.f, toward = 0.f;
-    bool drive = false, events = false, no_give_way = false, no_avoid = false;
+    bool drive = false, events = false, no_give_way = false, no_avoid = false, zombie = false, snaps = false;
+    float snap_bone = 0.f, snap_turn = 0.f, snap_root = 0.f; // 0: the per-kind defaults (System::note_snap)
     int zombie_trace_every = 0;
     static Diagnostics from_environment() {
         Diagnostics d;
@@ -107,6 +113,11 @@ struct Diagnostics {
             else if (key == "no_avoid") d.no_avoid = value == "1";
             else if (key == "ped_toward") d.toward = std::stof(value);
             else if (key == "zombie_trace") d.zombie_trace_every = std::stoi(value);
+            else if (key == "zombie") d.zombie = value == "1";
+            else if (key == "snaps") d.snaps = value == "1";
+            else if (key == "snap_bone") d.snap_bone = std::stof(value);
+            else if (key == "snap_turn") d.snap_turn = std::stof(value);
+            else if (key == "snap_root") d.snap_root = std::stof(value);
         }
         return d;
     }
@@ -441,7 +452,8 @@ public:
         // ceiling of 30 (826B8038); the vehicle spawns stop (826B7760) and the flagged entities are culled every pass (826BAAB8,
         // INFERRED: the ambient vehicles); ShouldPreventAmbientSkatersCurrently 8245C4A8 = 1 (the ambient AI skaters go, as with the
         // Free Play AI-skater option off).
-        if (settings.zombie != zombie_) set_zombie(settings.zombie, skater);
+        last_dt_ = dt;
+        if ((settings.zombie || diag_.zombie) != zombie_) set_zombie(settings.zombie || diag_.zombie, skater);
         mini_ = settings.miniskaters;
         hover_ = settings.hoverboards;
         Settings effective = settings;
@@ -503,6 +515,7 @@ public:
                                                          << ", turn-asides " << turn_asides_ << ", separations " << separations_ << " (walk/walk "
                                                          << separations_by_state_[0] << ", walk/stand " << separations_by_state_[1] << ", stand/stand "
                                                          << separations_by_state_[2] << ")\n";
+        if (diag_.snaps && frame_ % 600 == 0) snap_summary();
         if (diag_.events && frame_ % 30 == 0) // diagnostics: pedestrian tracks (x z mode) to plot over the navmesh
             for (std::size_t k = 0; k < peds_.size(); ++k)
                 if (peds_[k].active) std::cout << "LIVING_WORLD_PED " << frame_ << ' ' << k << ' ' << peds_[k].actor.world[12] << ' ' << peds_[k].actor.world[14]
@@ -562,10 +575,11 @@ public:
             }
             if (lod != p.drawn_lod) { ++lod_switches_; p.drawn_lod = lod; }
             std::vector<Mat4> palette;
-            if (o > 0.f && p.actor.clip) {
+            if ((o > 0.f || diag_.snaps) && p.active && p.actor.clip) {
                 const auto globals = ped_bank_->globals(p.actor.locals(*ped_bank_));
-                palette = (lod == 2 ? p.lod2_binding : p.actor.binding).palette(p.actor.world, globals);
-            }
+                if (o > 0.f) palette = (lod == 2 ? p.lod2_binding : p.actor.binding).palette(p.actor.world, globals);
+                if (diag_.snaps) note_snap(0, p.recipe, p.snap, p.actor, *ped_bank_, globals, static_cast<int>(p.mode));
+            } else p.snap.valid = false;
             viewer.set_extra_actor_poses(p.actor.instance, lod == 0 ? palette : std::vector<Mat4>{});
             viewer.set_extra_actor_look(p.actor.instance, p.look.red, p.look.blue, lod == 0 ? o : 0.f);
             if (p.lod2_instance) {
@@ -604,6 +618,8 @@ public:
         for (const auto& a : ais_) {
             auto [body, board] = !a.active ? std::pair<std::vector<Mat4>, std::vector<Mat4>>{}
                                : mini_ && ai_mini_bones_ ? a.actor.palettes(*skater_bank_, mini_pass) : a.actor.palettes(*skater_bank_);
+            if (diag_.snaps && a.active && a.actor.clip) note_snap(1, a.model.stem().string(), a.snap, a.actor, *skater_bank_, skater_bank_->globals(a.actor.locals(*skater_bank_)), static_cast<int>(a.move));
+            else a.snap.valid = false;
             if (a.active && a.leader) apply_leader_helpers(a, body);
             if (a.active && a.leader && !board.empty()) leader_board(a, board);
             if (hover_ && a.active) { // mcfly: the trucks (and the wheels under them) at zero scale, the deck kept
@@ -734,6 +750,13 @@ private:
         std::array<float, 3> red{1.f, 0.f, 0.f}, blue{0.f, 0.f, 1.f};
         float spawn_fade = 1.f; // cLivingWorldPresEntity +576 (0 at creation only for Model_Type != 0, +1/30 a frame)
     };
+    // Diagnostics snaps=1: the pose and placement an actor was last drawn with.
+    struct SnapTrack {
+        std::vector<std::array<float, 3>> bones; // bone positions in the actor's own frame
+        Mat4 world{};
+        const anim::ClipFrames* clip = nullptr;
+        bool valid = false;
+    };
     struct PedSlot {
         std::string recipe;
         std::filesystem::path model;
@@ -767,6 +790,7 @@ private:
         float zombie_replan = 0.f;       // seconds to the next path to its ZombieFollow target (HOST re-plan interval)
         NavMesh::Vec zombie_want{};      // the ZombieFollow target before the mesh projection (the re-plan test)
         float zombie_speed = 0.f;        // > 0: an in-place clip, moved at this navigator speed along its heading
+        mutable SnapTrack snap;          // diagnostics snaps=1
     };
     struct CarSlot {
         std::string recipe;
@@ -792,6 +816,7 @@ private:
         mutable std::optional<Mat4> board_rest;
         bool regular_stance = true;                 // leader: board pose relative to the body root while riding
         Move move = Move::ride;
+        bool push_stroke = false;    // Move::push: the stroke (CYC1) is playing, else the swing forward (CYC2)
         std::string trick, trick_cycle, trick_out, push_set; // current line action's source clips; push set for line locomotion
         bool reserved = false;       // a called skater (Call Skater), not an ambient one
         bool at_end = false;         // at its line's last node with no line to join yet
@@ -806,6 +831,7 @@ private:
         std::array<float, 3> join_p{};
         float join_time = -1.f;      // < 0: not blending
         std::vector<std::size_t> truck_slots; // the board actor's joints under Truck_Front / Truck_Back (mcfly draws them at zero scale)
+        mutable SnapTrack snap;      // diagnostics snaps=1
     };
     struct LeaderHelperRig {
         std::vector<anim::Sqt> bind;
@@ -1029,7 +1055,7 @@ private:
                     const float x = m[12] + sign * dx * push, z = m[14] + sign * dz * push;
                     const auto from = nav_->locate(m[12], m[13], m[14], policy_.nav_snap, 1.5f);
                     const auto to = nav_->locate(x, m[13], z, 0.25f, 1.5f);
-                    if (from && to && (from->polygon == to->polygon || nav_->raycast(*from, *to))) { m[12] = x; m[14] = z; }
+                    if (from && to && nav_->connected(*from, *to)) { m[12] = x; m[14] = z; }
                 }
                 ++separations_;
                 ++separations_by_state_[(a.mode == Mode::walk ? 0 : 1) + (b.mode == Mode::walk ? 0 : 1)];
@@ -1272,7 +1298,7 @@ private:
                 p.actor.world[12] = on->position[0];
                 p.actor.world[14] = on->position[2];
             }
-            if (on && was && was->polygon != on->polygon && !nav_->raycast(*was, *on)) {
+            if (on && was && !nav_->connected(*was, *on)) {
                 if (diag_.events && nav_off_mesh_ < 12) {
                     bool linked = false;
                     for (const auto& l : nav_->links[was->polygon]) linked = linked || l.to == on->polygon;
@@ -1634,17 +1660,32 @@ private:
             a.move = Move::push_into;
             ++ai_pushes_;
             break;
+        // The push trees' clips chain INTO -> CYC1 (the stroke) -> CYC2 (the foot swinging forward again) -> CYC1 ...
+        // (B_PUSH_INTO / CYC1 / CYC2; each one's last frame is the next one's first within 3 cm, measured with
+        // SKATE3_LW_CLIP_LINKS). Before 2026-11-12 this played INTO -> CYC2 -> CYC2: every stroke started 0.4 m off the pose
+        // before it (the hips 0.2 m), a snap on each push.
         case Move::push_into:
-            if (a.actor.finished()) { a.actor.play(*skater_bank_, a.push_set + "CYC2", 0.f, false); a.move = Move::push; }
+            if (a.actor.finished()) { a.actor.play(*skater_bank_, a.push_set + "CYC1", 0.f, false); a.move = Move::push; a.push_stroke = true; }
             break;
-        case Move::push:
-            if (!a.actor.finished()) break;
-            if (push) a.actor.play(*skater_bank_, a.push_set + "CYC2", 0.f, false); // another stroke
-            else {
-                a.actor.play(*skater_bank_, a.push_set.starts_with("R_PUSHHSP") ? "R_PUSH_H_N_OUT_BACK" : "R_PUSH_L_N_OUT_BACK", 0.f, false, false, policy_.ai_blend);
+        case Move::push: {
+            // Leaving the push: the OUT clips start from a point of the swing (R_PUSH_<L|H>_N_OUT_BACK / MIDBACK / MIDFRONT /
+            // FRONT, by where the pushing foot is). Measured against CYC2 (SKATE3_LW_CLIP_LINKS, nearest frame): the low-speed
+            // swing's frame 12 of 27 is OUT_MIDBACK's first frame within 3 cm, the high-speed swing's frame 17 of 60 is
+            // OUT_BACK's within 14 cm; the other variants start further from any frame (DERIVED exit points; TU3 picks the
+            // variant in its push tree).
+            const bool high = a.push_set.starts_with("R_PUSHHSP");
+            const std::string out = high ? "R_PUSH_H_N_OUT_BACK" : "R_PUSH_L_N_OUT_MIDBACK";
+            const float out_at = (high ? 17.f : 12.f) / 60.f;
+            if (!a.push_stroke && !push && a.actor.time >= out_at && a.actor.time < out_at + 0.05f && skater_bank_->has_clip(out)) {
+                a.actor.play(*skater_bank_, out, 0.f, false, false, 0.05f);
                 a.move = Move::push_out;
+                break;
             }
+            if (!a.actor.finished()) break;
+            if (a.push_stroke) { a.actor.play(*skater_bank_, a.push_set + "CYC2", 0.f, false); a.push_stroke = false; }
+            else { a.actor.play(*skater_bank_, a.push_set + "CYC1", 0.f, false); a.push_stroke = true; } // the swing ran out: another stroke
             break;
+        }
         case Move::push_out:
             if (a.actor.finished()) ride(a, policy_.ai_blend);
             break;
@@ -1663,12 +1704,12 @@ private:
         std::size_t best_node = 0;
         float best_d2 = r2;
         for (const auto& path : lines_->paths) {
-            if (&path == a.line || path.nodes.size() < 2) continue;
+            if (path.alias == a.line->alias || !lines_->first_copy(path) || path.nodes.size() < 2) continue; // one recording is one path (824586E0)
             bool outside = false;
             for (unsigned k = 0; k < 3; ++k) outside = outside || at[k] < path.aabb_min[k] - r || at[k] > path.aabb_max[k] + r;
             if (outside || d2(path.nodes.back().position) <= r2) continue;
             bool taken = false;
-            for (const auto& other : ais_) taken = taken || (other.active && other.line == &path);
+            for (const auto& other : ais_) taken = taken || (other.active && other.line && other.line->alias == path.alias);
             if (taken) continue;
             for (std::size_t k = 0; k + 1 < path.nodes.size(); ++k) {
                 const auto& n = path.nodes[k];
@@ -1682,7 +1723,7 @@ private:
         }
         if (!best) return false;
         const auto last = sample_path(*a.line, a.line->seconds());
-        a.join_q = a.airborne ? last.skater : last.board;
+        a.join_q = last.skater;
         a.join_p = last.position;
         a.join_time = 0.f;
         a.line = best;
@@ -1711,7 +1752,7 @@ private:
     bool next_leader_link(AiSlot& a) {
         if (leader_link_ + 1 >= leader_route_.size()) return false;
         const auto last = sample_path(*a.line, a.line->seconds());
-        a.join_q = a.airborne ? last.skater : last.board;
+        a.join_q = last.skater;
         a.join_p = last.position;
         a.join_time = 0.f;
         a.seconds -= a.line->seconds();
@@ -1762,19 +1803,18 @@ private:
             ai_locomotion(a, i, air);
             a.airborne = air;
             a.actor.advance(*skater_bank_, dt);
-            // On the ground the body rides the board frame (slopes, banks); in the air the skater frame (level, along the
-            // travel), so the clip's board flips without turning the body.
+            // The body is rooted in the line's recorded skater frame, on the ground and in the air. It is the recorded
+            // actor's own frame: it tilts with slopes and transitions (ground nodes up to 90 deg from vertical in vert),
+            // stays level through pops and flips, and faces against the travel when the recording rolls fakie (University:
+            // 15% of the ground nodes). Node::GetMatrix (TU3 82453AD0 / 82453C58) gives the effective board frame (X and Z
+            // negated on bit 0, 82453A58) only as the spawn / teleport / desired-deck transform of a physical skater; the
+            // skater quaternion for bit-3 off-board samples.
+            // Before 2026-11-12 an ambient skater rode the board frame on the ground and switched to the skater frame at the
+            // first airborne node: the board is already pitched for the pop there, so the body snapped (University lines:
+            // over 10 deg at 45% of the take-offs and landings, 180 deg at 12%); the leader has always used the skater frame
+            // (its board follows the recorded board quaternion, leader_board).
             const auto sample = sample_path(*a.line, a.seconds);
-            // Node::GetMatrix (TU3 82453AD0 / 82453C58) uses the skater quaternion for bit-3 off-board samples.
-            // The effective board basis negates X and Z on switch/fakie bit 0 (82453A58).
-            // INFERRED (Claude 2026-11-03): airborne samples (bit 2) also use the skater quaternion. The recorded board
-            // quaternion carries the flip/shuvit spin, and the pop clips already animate the board, so rooting the body
-            // in the board frame folded Reda over mid-kickflip (work/ftl-claude-verify-20261103/leadercam/dense).
-            // The leader is always rooted in the recorded skater frame and its board follows the recorded board
-            // quaternion (leader_board): slides, grinds and flips turn the board under a body that faces the travel.
-            const bool skater_frame = a.leader || (sample.flags & 8) || (sample.flags & 4);
-            auto q = skater_frame ? sample.skater : sample.board;
-            if (!skater_frame && (sample.flags & 1)) q = {-q[2], q[3], q[0], -q[1]};
+            auto q = sample.skater;
             auto p = sample.position;
             if (a.join_time >= 0.f) { // easing from the previous line's last pose
                 const float w = std::clamp(a.join_time / policy_.ai_join_blend, 0.f, 1.f);
@@ -1801,9 +1841,9 @@ private:
             if (a.active || a.leader || !allowed(a) || a.reserved != (pass == 0)) continue;
             std::vector<const AiPath*> candidates; // lines starting on the 60..90 m ring, not in use
             for (const auto& path : lines_->paths) {
-                if (path.nodes.size() < 2) continue;
+                if (path.nodes.size() < 2 || !lines_->first_copy(path)) continue; // GetPathsInDistanceRange walks the path map: one entry per AIPathID
                 bool taken = false;
-                for (const auto& other : ais_) taken = taken || (other.active && other.line == &path);
+                for (const auto& other : ais_) taken = taken || (other.active && other.line && other.line->alias == path.alias);
                 const auto& n = path.nodes.front().position;
                 // GetPathsInDistanceRange 82459480: the 3D distance^2 to node 0 (824595CC vmsum3fp128), min^2 <= d^2 <= max^2
                 const float dx = n[0] - origin[0], dy = n[1] - origin[1], dz = n[2] - origin[2], r2 = dx * dx + dy * dy + dz * dz;
@@ -1823,13 +1863,67 @@ private:
             a.fade = 0.f; // a new Actor (SkaterManager::SpawnAi 82598600)
             ride(a, 0.f);
             const auto sample = sample_path(*a.line, 0.f);
-            a.actor.world = pose_matrix(sample.board, sample.position);
+            a.actor.world = pose_matrix(sample.skater, sample.position);
             a.active = true;
             return; // one a second
         }
     }
 
     // ==== capture diagnostics (Diagnostics above) ====
+    // snaps=1: a visible snap is a bone moving implausibly fast in the actor's own frame between two updates (a clip change
+    // without a blend, a mirrored / wrong-frame pose), or the root turning or moving implausibly fast (a frame switch, a
+    // teleport). kind 0 pedestrian, 1 AI skater. Limits (HOST diagnostics): pedestrians 9 m/s, 500 deg/s, 8 m/s; AI skaters
+    // 16 m/s, 720 deg/s, 30 m/s.
+    void note_snap(std::size_t kind, const std::string& name, SnapTrack& t, const Pedestrian& actor, const ClipBank& bank, const std::vector<Mat4>& globals, int state) const {
+        if (!(last_dt_ > 0.f)) return; // posed again without an update
+        const auto& w = actor.world;
+        if (t.valid && t.bones.size() == globals.size()) {
+            float bone = 0.f;
+            std::size_t worst = 0, fast = 0;
+            const float bone_limit = diag_.snap_bone > 0.f ? diag_.snap_bone : kind == 0 ? 9.f : 16.f;
+            for (const int skinned : actor.binding.bone) { // the bones the bundle's skin uses (a helper bone never shows)
+                const auto b = static_cast<std::size_t>(skinned);
+                if (skinned < 1 || b >= globals.size()) continue;
+                const auto& g = globals[b];
+                const float d = std::hypot(g[12] - t.bones[b][0], g[13] - t.bones[b][1], g[14] - t.bones[b][2]) / last_dt_;
+                if (d > bone) { bone = d; worst = b; }
+                fast += d > bone_limit * 0.5f ? 1u : 0u;
+            }
+            const float hips = globals.size() > 1 ? std::hypot(globals[1][12] - t.bones[1][0], globals[1][13] - t.bones[1][1], globals[1][14] - t.bones[1][2]) / last_dt_ : 0.f;
+            const float root = std::hypot(w[12] - t.world[12], w[13] - t.world[13], w[14] - t.world[14]) / last_dt_;
+            float trace = 0.f; // the rotation between the two placements: cos = (trace(R0^T R1) - 1) / 2
+            for (unsigned c = 0; c < 3; ++c) for (unsigned r = 0; r < 3; ++r) trace += t.world[c * 4 + r] * w[c * 4 + r];
+            const float turn = std::acos(std::clamp((trace - 1.f) * 0.5f, -1.f, 1.f)) * 57.29578f / last_dt_;
+            ++snap_samples_[kind];
+            ++snap_hist_[kind][std::min<std::size_t>(snap_hist_[kind].size() - 1, static_cast<std::size_t>(bone / 2.f))];
+            snap_turn_max_[kind] = std::max(snap_turn_max_[kind], turn);
+            const float turn_limit = diag_.snap_turn > 0.f ? diag_.snap_turn : kind == 0 ? 500.f : 720.f;
+            const float root_limit = diag_.snap_root > 0.f ? diag_.snap_root : kind == 0 ? 8.f : 30.f;
+            if (bone > bone_limit || turn > turn_limit || root > root_limit) {
+                ++snaps_[kind];
+                ++snap_by_cause_[kind][bone > bone_limit ? 0 : turn > turn_limit ? 1 : 2];
+                if (snaps_[kind] <= 400)
+                    std::cout << "LIVING_WORLD_SNAP frame " << frame_ << (kind == 0 ? " pedestrian " : " ai_skater ") << name << " state " << state << " clip "
+                              << (t.clip ? t.clip->name : std::string("-")) << " -> " << actor.clip->name << " t " << actor.time << " blend " << actor.blend
+                              << " bone " << (worst < bank.bone_names().size() ? bank.bone_names()[worst] : std::string("?")) << ' ' << bone << " m/s (" << fast
+                              << " skinned bones over half the limit, hips " << hips << " m/s) turn " << turn << " deg/s root " << root << " m/s\n";
+            }
+        }
+        t.bones.resize(globals.size());
+        for (std::size_t b = 0; b < globals.size(); ++b) t.bones[b] = {globals[b][12], globals[b][13], globals[b][14]};
+        t.world = w;
+        t.clip = actor.clip;
+        t.valid = true;
+    }
+    void snap_summary() const {
+        for (std::size_t kind = 0; kind < 2; ++kind) {
+            std::cout << "LIVING_WORLD_SNAPS frame " << frame_ << (kind == 0 ? " pedestrians: " : " ai_skaters: ") << snaps_[kind] << " snaps in " << snap_samples_[kind]
+                      << " poses (bone " << snap_by_cause_[kind][0] << ", turn " << snap_by_cause_[kind][1] << ", root " << snap_by_cause_[kind][2] << "), max turn "
+                      << snap_turn_max_[kind] << " deg/s; fastest-bone histogram (2 m/s bins):";
+            for (const auto n : snap_hist_[kind]) std::cout << ' ' << n;
+            std::cout << '\n';
+        }
+    }
     void stand_in(float dt, const std::array<float, 3>& player, std::array<float, 3>& at, std::array<float, 3>& velocity) {
         const float h = diag_.stand_in_heading * 0.017453293f, dx = std::sin(h), dz = std::cos(h);
         if (!stand_in_start_) stand_in_start_ = player;
@@ -1958,6 +2052,11 @@ private:
         return std::nullopt;
     }
     Diagnostics diag_ = Diagnostics::from_environment();
+    float last_dt_ = 0.f; // the last update's step (diagnostics snaps=1)
+    mutable std::array<std::size_t, 2> snaps_{}, snap_samples_{};
+    mutable std::array<std::array<std::size_t, 3>, 2> snap_by_cause_{};
+    mutable std::array<std::array<std::size_t, 16>, 2> snap_hist_{};
+    mutable std::array<float, 2> snap_turn_max_{};
     bool frozen_ = false;
     std::optional<std::size_t> test_ped_, focus_ai_;
     std::optional<std::array<float, 3>> stand_in_start_;

@@ -1918,6 +1918,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(lw_list_clips){std::cout<<"LIVING_WORLD pedestrian clips:";for(const auto n:lw_peds->clip_names())std::cout<<' '<<n;std::cout<<'\n';}
                 std::cout<<"LIVING_WORLD pedestrian bank "<<bank_path.string()<<": "<<lw_peds->bone_names().size()<<" bones (trajectory "<<lw_peds->has_trajectory()<<"), "<<lw_peds->clip_names().size()<<" clips\n";
                 std::cout<<"LIVING_WORLD bones:";for(std::size_t b=0;b<lw_peds->bone_names().size();++b)std::cout<<' '<<b<<':'<<lw_peds->bone_names()[b]<<'<'<<lw_peds->parents()[b];std::cout<<'\n';
+                // HOST diagnostic SKATE3_LW_CLIP_PROBE=<clip>[,<bone>...]: every stored frame's trajectory and the named bones' positions
+                // in the trajectory's frame (a looping clip's first and last frames, the loop transform).
+                if(const auto probe=lw::environment_text("SKATE3_LW_CLIP_PROBE");!probe.empty()){
+                    std::vector<std::string> parts;{std::istringstream in(probe);for(std::string t;std::getline(in,t,',');)parts.push_back(t);}
+                    if(!parts.empty()&&lw_peds->has_clip(parts[0])){const auto& c=lw_peds->clip(parts[0]);
+                        std::vector<int> bones;for(std::size_t k=1;k<parts.size();++k)bones.push_back(lw::bone_index(*lw_peds,parts[k]));
+                        std::cout<<"LW_CLIP_PROBE "<<c.name<<" frames "<<c.frames.size()<<" fps "<<lw::ClipBank::fps(c)<<" duration "<<lw::ClipBank::duration(c)
+                            <<" loop translation "<<std::bit_cast<float>(c.loop_translation_bits[0])<<','<<std::bit_cast<float>(c.loop_translation_bits[1])<<','<<std::bit_cast<float>(c.loop_translation_bits[2])
+                            <<" rotation "<<std::bit_cast<float>(c.loop_rotation_bits[0])<<','<<std::bit_cast<float>(c.loop_rotation_bits[1])<<','<<std::bit_cast<float>(c.loop_rotation_bits[2])<<','<<std::bit_cast<float>(c.loop_rotation_bits[3])<<'\n';
+                        for(std::size_t f=0;f<c.frames.size();++f){const float t=static_cast<float>(f)/lw::ClipBank::fps(c);
+                            const auto root=anim::sqt_from_words(c.frames[f][0]);const auto g=lw_peds->globals(lw_peds->sample(c,t));
+                            std::cout<<"LW_CLIP_PROBE frame "<<f<<" trajectory "<<root.translation[0]<<','<<root.translation[1]<<','<<root.translation[2];
+                            for(std::size_t k=0;k<bones.size();++k)if(bones[k]>=0){const auto& m=g[static_cast<std::size_t>(bones[k])];std::cout<<' '<<parts[k+1]<<' '<<m[12]<<','<<m[13]<<','<<m[14];}
+                            std::cout<<'\n';}
+                    }else std::cout<<"LW_CLIP_PROBE clip not in the pedestrian bank: "<<(parts.empty()?std::string():parts[0])<<'\n';
+                }
             }catch(const std::exception& e){std::cout<<"LIVING_WORLD unavailable: "<<e.what()<<'\n';}
         }
         // ==== living world ==== HOST test actors (no spawner yet): --lw-test-walk N copies of the character skin, --lw-test-peds
@@ -1977,6 +1993,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!skate3::io::exists(bank_path)&&skate3::io::exists("private/stock/data/anim/OnBoard.abin"))bank_path="private/stock/data/anim/OnBoard.abin";
                 lw_skaters.emplace(bank_path,"RIG_TPOSE");}
             if(lw_list_clips&&lw_skaters){std::cout<<"LIVING_WORLD skater clips:";for(const auto n:lw_skaters->clip_names())std::cout<<' '<<n;std::cout<<'\n';}
+            // HOST diagnostic SKATE3_LW_CLIP_LINKS=<clip>,<clip>,...: for every ordered pair of the listed clips (either bank), how far
+            // the bones move between the first clip's last stored frame and the second's first (which clips follow each other).
+            if(const auto links=lw::environment_text("SKATE3_LW_CLIP_LINKS");!links.empty()){
+                std::vector<std::string> names;{std::istringstream in(links);for(std::string t;std::getline(in,t,',');)names.push_back(t);}
+                for(const lw::ClipBank* bank:{lw_skaters?&*lw_skaters:nullptr,lw_peds?&*lw_peds:nullptr}){if(!bank)continue;
+                    for(const auto& a:names)for(const auto& b:names){if(!bank->has_clip(a)||!bank->has_clip(b))continue;
+                        const auto& ca=bank->clip(a);const auto& cb=bank->clip(b);
+                        const auto key=[&](const anim::ClipFrames& c,std::size_t f){return bank->globals(bank->sample_key(c,f));};
+                        const auto ga=key(ca,ca.frames.size()-1),gb=key(cb,0),g1=key(cb,std::min<std::size_t>(1,cb.frames.size()-1));
+                        const auto apart=[&](const std::vector<lw::Mat4>& u,const std::vector<lw::Mat4>& v,std::size_t* at){float w=0.f;
+                            for(std::size_t k=1;k<u.size()&&k<v.size();++k){const float d=std::hypot(u[k][12]-v[k][12],u[k][13]-v[k][13],u[k][14]-v[k][14]);if(d>w){w=d;if(at)*at=k;}}return w;};
+                        std::size_t at=0;const float worst=apart(ga,gb,&at),step=apart(g1,gb,nullptr);
+                        float best=worst;std::size_t best_frame=ca.frames.size()-1; // the frame of the first clip nearest the second's first frame
+                        for(std::size_t f=0;f<ca.frames.size();++f){const float d=apart(key(ca,f),gb,nullptr);if(d<best){best=d;best_frame=f;}}
+                        std::cout<<"LW_CLIP_LINK "<<a<<" ("<<ca.frames.size()<<" frames @ "<<lw::ClipBank::fps(ca)<<") -> "<<b<<": last-to-first "<<worst<<" m at "<<bank->bone_names()[at]
+                            <<", hips "<<std::hypot(ga[1][12]-gb[1][12],ga[1][13]-gb[1][13],ga[1][14]-gb[1][14])<<" m; nearest frame "<<best_frame<<" at "<<best<<" m; "<<b<<" first step "<<step<<" m\n";}}
+            }
             lw_system.emplace(policy,lw_census?&*lw_census:nullptr,lw_roads?&*lw_roads:nullptr,"private/livingworld/peds","private/livingworld/vehicles",ais,"private/retail-board/board.s3skater",called,lw_leader_model);
             for(const auto& m:lw_system->models())options.extra_actor_models.push_back(m);
             // TU3 character LOD (research/RENDER_CULL_LOD.md 1.4): rendering/renderview 0xF412FC7B191F16C8, the distances
@@ -1993,7 +2026,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"LIVING_WORLD character LOD distances "<<d[0]<<' '<<d[1]<<' '<<d[2]<<" m (rendering/renderview)\n";
                 }else std::cout<<"LIVING_WORLD character LOD distances unavailable: pedestrians stay LOD 0\n";
             }catch(const std::exception& e){std::cout<<"LIVING_WORLD character LOD distances unavailable: "<<e.what()<<'\n';}
-            std::cout<<"LIVING_WORLD population: census "<<(lw_census?lw_census->keys.size():0)<<" keys, roads "<<(lw_roads?lw_roads->roads.size():0)<<", navmesh "<<(lw_nav?lw_nav->polygons.size():0)<<" polygons; slots: "
+            std::cout<<"LIVING_WORLD population: census "<<(lw_census?lw_census->keys.size():0)<<" keys, roads "<<(lw_roads?lw_roads->roads.size():0)<<", navmesh "<<(lw_nav?lw_nav->polygons.size():0)<<" polygons ("<<(lw_nav?lw_nav->bridges:0)<<" tile-border bridges); slots: "
                      <<lw_system->pedestrian_slots()<<" pedestrians, "<<lw_system->vehicle_slots()<<" vehicles, "<<lw_system->ai_skater_slots()<<" ambient AI skaters\n";
         }catch(const std::exception& e){std::cout<<"LIVING_WORLD population unavailable: "<<e.what()<<'\n';lw_system.reset();}
         // Normal/roughness maps + dynamically lit board/skater (HOST shading stand-in).
