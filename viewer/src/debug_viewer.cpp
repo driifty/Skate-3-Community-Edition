@@ -311,7 +311,7 @@ std::string character_name(const std::filesystem::path& bundle) {
 void report_originals(const std::string& what, const assets::CasOriginalStats& s) {
     std::cout << "CHARACTER_TEXTURES " << what << ": " << s.matched << " of " << s.textures << " from the game's originals ("
               << (s.rgba_bytes >> 10) << " KB RGBA -> " << (s.original_bytes >> 10) << " KB stored with mips), " << s.candidates
-              << " candidates, " << s.ms << " ms";
+              << " candidates, " << s.memo << " from an earlier load, " << s.ms << " ms";
     for (const auto& u : s.unmatched) std::cout << " | kept RGBA: " << u;
     std::cout << '\n';
 }
@@ -536,6 +536,7 @@ render::MapResidency merge_proxy_world(assets::SkateMap& map, const assets::Dist
 } // namespace
 
 struct DebugViewer::Impl {
+    std::chrono::steady_clock::time_point constructed_at = std::chrono::steady_clock::now(); // ==== loading times ==== offload at_ms
     DebugViewerOptions options;
     std::shared_ptr<CollisionWorld> world;
     std::map<std::string, std::uint32_t> dropper_material_bases; // object dropper palette: name -> material count before it
@@ -1013,7 +1014,10 @@ struct DebugViewer::Impl {
         auto result = std::async(std::launch::async, std::forward<F>(work));
         while (result.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready) options.loading_tick();
         auto value=result.get();
-        std::cout<<"LOADING cpu line="<<site.line()<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<'\n';
+        const auto now=std::chrono::steady_clock::now();
+        // ==== loading times ==== at_ms: since this viewer's construction began (the gaps between steps are main-thread work)
+        std::cout<<"LOADING cpu line="<<site.line()<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(now-began).count()
+                 <<" at_ms="<<std::chrono::duration<double,std::milli>(now-constructed_at).count()<<'\n';
         return value;
     }
 
@@ -1272,6 +1276,30 @@ struct DebugViewer::Impl {
                 } catch (const std::exception& e) { std::cout << "PARK_COLLISION " << stem << " unreadable: " << e.what() << '\n'; out.clear(); entry.meshes.clear(); }
                 return entry;
             };
+            // ==== loading times ==== each distinct park piece model is read once, all in one load step: a park repeats its piece types
+            // (MegaPark: 450 pieces), and one step per piece cost a loading-screen frame each (15 s of a 19 s MegaPark load in hidden
+            // runs). load_park_object_model depends only on the library, the path and the decode flag; merge_skate_object only reads
+            // the model. SKATE3_LOADING_AB=old reads every piece in its own step, as before.
+            struct ParkPart { std::optional<assets::SkateMap> map; std::string error; };
+            std::map<std::pair<std::string, bool>, ParkPart> park_parts;
+            static const bool park_parts_ab_old = [] { char* v = nullptr; std::size_t len = 0; const bool old = _dupenv_s(&v, &len, "SKATE3_LOADING_AB") == 0 && v && std::string_view(v) == "old"; std::free(v); return old; }();
+            if (!park_parts_ab_old) {
+                std::vector<std::pair<std::filesystem::path, bool>> wanted;
+                for (const auto& object : options.map_objects)
+                    if (!object.retail && park_parts.try_emplace({object.path.string(), object.static_render}).second) wanted.push_back({object.path, object.static_render});
+                if (!wanted.empty()) {
+                    const auto began = std::chrono::steady_clock::now();
+                    offload([&] {
+                        for (const auto& [path, static_render] : wanted) {
+                            auto& part = park_parts.at({path.string(), static_render});
+                            try { part.map = load_park_object_model(options, path, 0, static_render); } catch (const std::exception& e) { part.error = e.what(); }
+                        }
+                        return true;
+                    });
+                    std::cout << "PARK_PIECES " << wanted.size() << " distinct models for " << options.map_objects.size() << " objects read in "
+                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms\n";
+                }
+            }
             for (std::size_t n = 0; n < options.map_objects.size(); ++n) { // HOST skate.Park objects: drawn with the map, solid in its collision, grindable
                 const auto& object = options.map_objects[n];
                 if (object.retail) { // ==== object dropper ==== retail parkassets.big object (research/OBJECT_DROPPER.md)
@@ -1332,7 +1360,16 @@ struct DebugViewer::Impl {
                     continue;
                 }
                 try {
-                    const auto part = offload([&] { return load_park_object_model(options, object.path, 0, object.static_render); });
+                    std::optional<assets::SkateMap> own_part; // SKATE3_LOADING_AB=old: this piece's own load step
+                    const assets::SkateMap* part_model = nullptr;
+                    if (const auto found = park_parts.find({object.path.string(), object.static_render}); found != park_parts.end()) {
+                        if (!found->second.map) throw std::runtime_error(found->second.error);
+                        part_model = &*found->second.map;
+                    } else {
+                        own_part = offload([&] { return load_park_object_model(options, object.path, 0, object.static_render); });
+                        part_model = &*own_part;
+                    }
+                    const auto& part = *part_model;
                     const auto instance = std::to_string(n) + ":" + object.path.stem().string();
                     // A live park piece is drawn by the host (dynamic props) and its rails are NOT the map's: TU3 queries the committed
                     // pieces' splines through the terrain manager (82868860) and the DMOs' through LWDynamicObjectMan (82C4C4E0) at their
@@ -1681,7 +1718,7 @@ struct DebugViewer::Impl {
         if(options.reuse_renderer){renderer=std::static_pointer_cast<VulkanRenderer>(options.reuse_renderer);std::cout<<"LOADING renderer retained\n";}
         else renderer = std::make_shared<VulkanRenderer>(window->native(), window->width(), window->height(),
                                                     VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
-                                                                            options.msaa_samples, options.upscale});
+                                                                            options.msaa_samples, options.upscale, options.prepare_map_pipelines});
         assets::set_apt_screen(renderer->render_extent()); // widescreen: the UI the host builds lays out on this image
         renderer->upload_collision(mesh.vertices,options.loading_tick);
         renderer->upload_lines(lines);
@@ -2707,6 +2744,7 @@ bool DebugViewer::pump_shared_window(const std::shared_ptr<void>& window) {
     return window && std::static_pointer_cast<Win32Window>(window)->pump();
 }
 std::shared_ptr<void> DebugViewer::share_renderer() const { return impl_->renderer; }
+void DebugViewer::prepare_map_pipelines() { if (impl_->renderer) impl_->renderer->prepare_map_pipelines(); }
 DebugDraw& DebugViewer::draw() { return impl_->debug; }
 
 bool DebugViewer::publish(const TransformSnapshot& s) {

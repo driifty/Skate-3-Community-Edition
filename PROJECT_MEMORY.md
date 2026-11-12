@@ -247,6 +247,14 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   by Sk8::WorldPresentation::Update 0x82791628's rule (render::world_presentation_step) from the host's 60 Hz tick count + pose alpha
   (`DebugViewer::set_presentation_clock`), so it stops while the game is held. A new host that draws the world should set that clock
   (without it the viewer falls back to real time). Its .y is db.big rendering / tree field 0xA5EBB314832D0BBB (1.0), read at run time.
+- Map pipelines and load times (2026-11-11, branch `loading-times`; research/LOADING_TIMES.md): every visual map uses ONE
+  fixed descriptor layout (16384 textures / 64 environment cubes, spare slots white); its 11 map pipelines compile once per
+  build / driver, starting when the renderer is created (~21 s with an empty cache on the RTX 4070 Ti SUPER, ~1 s from
+  `private/vulkan-map-*-L16384x64.cache`). Do not size the map layout per map again: each new (textures, cubes) size
+  recompiled all eleven (the user's intermittent "loading takes ages"). TU3 loads shaders_final.big once at boot (render init
+  0x826DD6B8 -> 0x8280A0C8). `SKATE3_LOADING_AB=old` gives the old loading behaviour for A / B; `SKATE3_TEST_TELEPORT=
+  "FRAME:fe:id;..."` drives Challenge Map travel in hidden runs (`list` prints the ids); `LOAD_TIMING ... first_frame
+  from_request_ms` is the request-to-first-frame time of each scene.
 - Back-face culling (2026-11-04): TU3's cull state is per effect / technique / pass, never per material (research/CULLING.md).
   World effects cull back faces (Xenos cullmode 5 = VK BACK here) except tree / treeanimate / vertexanimate / trafficlight /
   park alpha test; `environmentsimple.alphatest` DOES cull, and the user chose to keep that (no host two-sided exception,

@@ -18,6 +18,8 @@
 #include <iostream>
 #include <fstream>
 #include <map>
+#include <mutex>
+#include <chrono>
 #include <set>
 #include <stdexcept>
 
@@ -229,8 +231,21 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         park_state=-1;
         try{
             const auto dlc=assets::find_dlc_bigs();
-            auto plm=park_lightmap_in(db,map.name);
-            if(!plm){ // a DLC park: its world collections are in the pack's own vaults (collections only, base schema)
+            // ==== loading times ==== the lookup below (db.big, then every DLC pack's vaults when db.big has no record: every map that
+            // is not a base park, i.e. every open-world and character-creator load, since the dropper palette's park pieces ask) is a
+            // pure function of the files: its result is kept per process (key: db.big, the map, the DLC packs). HOST.
+            static std::mutex lookup_mutex;
+            static std::map<std::string,std::optional<ParkLightmap>> lookups;
+            std::string lookup_key=big.string()+"|"+map.name;
+            for(const auto& d:dlc)lookup_key+="|"+d.string();
+            std::optional<ParkLightmap> plm;
+            bool looked_up=false;
+            {std::lock_guard lock(lookup_mutex);if(const auto f=lookups.find(lookup_key);f!=lookups.end()){plm=f->second;looked_up=true;}}
+            static const bool ab_old=[]{char* v=nullptr;std::size_t n=0;const bool old=_dupenv_s(&v,&n,"SKATE3_LOADING_AB")==0&&v&&std::string_view(v)=="old";std::free(v);return old;}();
+            if(ab_old)looked_up=false; // SKATE3_LOADING_AB=old (HOST A/B): the lookup every load, as before
+            const auto lookup_began=std::chrono::steady_clock::now();
+            if(!looked_up)plm=park_lightmap_in(db,map.name);
+            if(!looked_up&&!plm){ // a DLC park: its world collections are in the pack's own vaults (collections only, base schema)
                 const assets::BigArchive base(big/"db.big");
                 const auto* sv=base.find("data/db/skaterschema.vlt");const auto* sb=base.find("data/db/skaterschema.bin");
                 if(!sv||!sb)throw std::runtime_error("db.big has no skaterschema");
@@ -249,7 +264,11 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
                     }
                 }
             }
-            if(!plm){std::cout<<"NATIVE_PARK "<<map.name<<" has no projected lightmap (not a park world); park pieces keep the diagnostic path\n";return false;}
+            if(!looked_up){
+                std::lock_guard lock(lookup_mutex);lookups[lookup_key]=plm;
+                std::cout<<"NATIVE_PARK projected lightmap lookup "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-lookup_began).count()<<" ms ("<<dlc.size()<<" DLC packs)\n";
+            }
+            if(!plm){std::cout<<"NATIVE_PARK "<<map.name<<" has no projected lightmap (not a park world); park pieces keep the diagnostic path"<<(looked_up?" (looked up by an earlier load)":"")<<"\n";return false;}
             // TU3 loads the asset through every mounted archive (base boot data, then the DLC packs: dlcbig:).
             const auto path="data/content/textures/"+plm->name+".rx2";
             std::vector<std::filesystem::path> archives{big/"miscboot.big"};archives.insert(archives.end(),dlc.begin(),dlc.end());

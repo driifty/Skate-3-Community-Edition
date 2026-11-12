@@ -1,3 +1,43 @@
+LOADING TIMES (2026-11-11 / 12, Claude side session, branch `loading-times` off main d2b340c, worktree `..\skate3-loading-times`,
+build `.TESTING BUILDS\builds\loading-times`, launcher `.TESTING BUILDS\loading-times.bat`; user, playtest 654014: "loading screens
+seem to take ages sometimes"). DONE. MERGED into main by the coordinator for the next playtest (user, 2026-11-12: "make a new playtest build with all
+the shi the bug testing sesions did"); conflicts resolved: HANDOFF / PROJECT_MEMORY kept both, vk_renderer.cpp took this
+branch's make_map_set_layout with main's binding 10 vertex stage (the ticker's UV scroll). Not pushed. Write-up with TU3 addresses, method and the before / after tables:
+research/LOADING_TIMES.md. Commits 47632b9 (instrumentation), 3dc8e49 (fixed layout + start-up compile + texture memo + A/B +
+test hook), ec70566 (park lookup), d04eda7 (park pieces + graph timing), b3057f9 (compile starts behind the loading screen), docs
+on top. Measuring copy M:\S3LT\playtest
+(4.6 GB) deleted 2026-11-12 at the user's request; the logs are in research/private/loading-times/.
+- Cause of "ages" (R, measured): the 11 map pipelines take ~21 s to compile with no app cache, and their descriptor layout was
+  sized per map (texture count rounded to a power of two, exact cube count), so every new size compiled them all again: University
+  4096/6, the CAS set 512/1, Industrial 4096/3, MegaPark / DLC 2048/2 ... On a new build (shader change = new cache file) the first
+  launch, the first Edit Skater / picker and the first visit to each other-sized world each took ~20 s more. And the cache did not
+  stay warm: it stopped at ~54.6 MB (4 layout sets) and MegaPark then recompiled ~16 s on every visit (31.7 - 40 s loads, warm).
+- TU3 (R): shaders_final.big is loaded once at boot (Sk8AppMan::Init 0x826D5980 -> 0x826D35F8 -> render init 0x826DD6B8 ->
+  0x8280A0C8 FileLoader::SyncLoad), never per world. IDA copy research/private/tu3/symbols/sk83_tu3-loading.i64.
+- Fixes (HOST, no shader / state / draw / descriptor content change): (1) one fixed map layout, 16384 textures / 64 cubes (spare
+  slots white as before; largest seen DownTown 3822 / 5), one pipeline set and one 13.7 MB cache file (`...-L16384x64.cache`) for
+  every scene; (2) its compile starts on worker threads as soon as the loading screen shows (DebugViewer / VulkanRenderer::
+  prepare_map_pipelines) and the first map waits only for the rest; (3) the skater / board / material-map texture matches to the
+  createacharacter originals are kept per process (0.45 - 1.4 s every scene -> ~5 ms); (4) the park projected-lightmap lookup (all 9
+  DLC packs' vaults parsed every load, ~0.25 s) is kept per process; (5) a skate.Park reads each distinct piece model once in one
+  load step (MegaPark: 57 models for 451 pieces in 0.2 s; one step per piece cost a loading frame each, ~15 s hidden).
+- Numbers (hidden runs, request -> first frame, s; RTX 4070 Ti SUPER, other sessions' viewers and builds running). Playtest-layout
+  copy M:\S3LT\playtest: first launch of a build 34.5 -> 22.5; first Edit Skater 22.7 -> 3.6; Industrial first visit 26.8 -> 6.9;
+  MegaPark first 36.5 -> 3.7, warm 31.7 -> 3.5 (median of 2); warm launch 8.4 -> 6.8; warm picker 2.8 -> 1.6; warm Edit Skater
+  3.7 -> 2.9; district returns 0.2 - 0.8 lower. Dev tree (repo root): MegaPark warm 16.4 -> 3.2, Industrial 7.1 -> 5.5, picker
+  4.4 -> 1.9, Edit Skater 3.7 -> 2.6. Full tables in research/LOADING_TIMES.md 4 (one launch outlier explained there).
+- A / B: SKATE3_LOADING_AB=old gives the old behaviour from the same exe. Test hook: SKATE3_TEST_TELEPORT="FRAME:ID;..." (Challenge
+  Map location ids; `list` prints them). Instrumentation: LOAD_TIMING (begin / loading_screen / menu / viewer / ready / first_frame
+  from_request_ms), LOADING renderer_init, LOADING pipeline_create (> 25 ms), GRAPH_SKATER load_ms, offload `at_ms`.
+- Checked: Release build clean (all targets), ctest 168/168 (-j 1, idle) on b3057f9. Hidden runs (copy and dev tree, 2 warm
+  passes each, interleaved A/B): launch, travel University -> DownTown -> Industrial -> MegaPark -> Sanitarium DLC -> University,
+  Team > Edit Skater > Back > Yes, Career > Free Play picker > Go Skate: all exit 0, same scene sequence old vs new; the map
+  pipelines are reused in every scene after the first. `--validation` on the travel chain: 0 validation messages (12 viewers).
+- Not done / open: the first launch after a new build or driver still compiles ~19 - 21 s once (inherent to the 2.7 / 3.3 MB uber
+  shaders; now behind the loading screen); per-scene animation graph load (~0.2 s, StockAnimation ~175 ms: const and internally
+  locked, could be shared per process) and the geometry upload (0.1 - 0.4 s) left as they are (research/LOADING_TIMES.md 5); no
+  visible-window run (hidden runs present at ~30 fps, so their per-step costs are pessimistic).
+
 CALL SKATER IN THE CHARACTER-CREATOR SET (2026-11-11 / 12, Claude side session, branch `call-skater`; playtest 654014 bug: "Call
 Skater should take you to the Free Play / Edit Skater set, like retail"). MERGED into main as 3f32c55 on the user's "merge and delete
 yo shit" (2026-11-12), NOT pushed: rebased onto dc10ae3 first, then Release build clean, long_paths check clean, ctest 175/175 (-j 1),

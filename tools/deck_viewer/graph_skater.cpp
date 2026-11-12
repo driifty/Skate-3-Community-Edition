@@ -30,6 +30,9 @@
 #include "skate3/skater_body.hpp"
 #include <algorithm>
 #include <bit>
+#include <chrono>
+#include <iostream>
+#include <sstream>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -345,17 +348,30 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
             return nullptr;
         }
     try {
+        // ==== loading times ==== where the load goes (GRAPH_SKATER load_ms)
+        auto mark = std::chrono::steady_clock::now();
+        std::ostringstream steps;
+        const auto step = [&](const char* name) {
+            const auto now = std::chrono::steady_clock::now();
+            steps << ' ' << name << '=' << std::chrono::duration<double, std::milli>(now - mark).count();
+            mark = now;
+        };
         auto shared_collections = std::make_shared<const StockCollections>(StockCollections::load(paths.db_big));
+        step("collections");
         const StockCollections& collections = *shared_collections;
         auto source = std::make_shared<const StockAnimation>(paths.asset_root);
+        step("animation");
         auto graphs = StockGraphs::load(paths.asset_root);
+        step("graphs");
         const auto misses = input::retail_recognizer_maximum_misses;
         auto impl = std::make_unique<Impl>(source, std::move(graphs),
                                            input::GestureInput::load(stock / "joystick", {misses, misses}));
+        step("gestures");
         impl->collections = shared_collections;
         impl->skater = std::make_unique<SkaterAnimation>(
             source, impl->graphs, collections, motion::load_motion_settings(collections, source->metadata()), "");
         impl->skater->evaluate_initial_pose();
+        step("skater");
         // ==== hands ==== Simulation::InitAnimation 82858810 loads both hand banks with the body's.
         if (skate3::io::exists(stock / "anim" / "SkaterLeftHand.abin") && skate3::io::exists(stock / "anim" / "SkaterRightHand.abin"))
             impl->hands = HandAnimation::load(paths.asset_root);
@@ -422,6 +438,8 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
             if (deck.jump->anim_motion_jumping) impl->jump_settings = research::trick_height_settings(*deck.jump->anim_motion_jumping);
             impl->jump_settings.allow_height_override = ((deck.jump->modes[paths.physics_mode][76 / 4] >> 24) & 0xFFu) != 0;
         }
+        step("rest");
+        std::cout << "GRAPH_SKATER load_ms" << steps.str() << '\n';
         return std::unique_ptr<GraphSkater>(new GraphSkater(std::move(impl)));
     } catch (const std::exception& error) {
         why = error.what();
