@@ -1007,6 +1007,7 @@ public:
     std::size_t nav_paths() const { return nav_paths_; }
     std::size_t nav_failures() const { return nav_failures_; }
     std::size_t active_pedestrians() const { return count_active(peds_); }
+    bool zombie_mode() const { return zombie_; } // ==== cheat codes ==== IsZombieMode as this system runs it (the cheat, or diagnostics zombie=1)
     std::size_t active_vehicles() const { return count_active(cars_); }
     std::size_t active_ai_skaters() const { return count_active(ais_); }
     // Reactions so far (trace): pedestrians that stepped / jumped aside, were knocked down; vehicles braking for the skater.

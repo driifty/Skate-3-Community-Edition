@@ -10617,6 +10617,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
                             return std::nullopt;});
                         if(dt>0.f||!lw_posed){lw_system->pose(viewer);lw_posed=true;} // nothing moves between physics ticks
+                        viewer.set_zombie_look(lw_system->zombie_mode()); // ==== cheat codes ==== the yellow grade (PostFX 0x827F4D28 / VisualFX_Animation 0x827F5450)
                         { // diagnostics (with SKATE3_GPU_TIMING / SKATE3_RENDER_STATS): pedestrians drawn at LOD 2 (research/RENDER_CULL_LOD.md 1.4)
                             static const bool lod_stats=[]{bool on=false;for(const char* name:{"SKATE3_GPU_TIMING","SKATE3_RENDER_STATS"}){char* e=nullptr;std::size_t len=0;
                                 if(_dupenv_s(&e,&len,name)==0&&e&&*e&&*e!='0')on=true;std::free(e);}return on;}();static unsigned lod_ticks=0;

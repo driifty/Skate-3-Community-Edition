@@ -627,6 +627,9 @@ struct DebugViewer::Impl {
     std::vector<render::RibbonVertex> replay_overlay;
     struct ColourInputs { float c = 1.f, m = 0.5f, s = 1.f; std::array<float, 4> b{}, k{1.f, 1.f, 1.f, 0.f}; };
     std::array<ColourInputs, 2> colour_defaults{}; // near, far
+    // ==== cheat codes ==== zombie mode's grade (set_zombie_look): post_fx / colour_matrix_zombiemode (near, far), when the database has it
+    std::optional<std::array<ColourInputs, 2>> zombie_colour;
+    bool zombie_look = false, zombie_look_logged = false;
     // ApplyFX_NEW 0x827F13D8 (the port's re-expression; see load_park_postfx): contrast c, midpoint m, saturation s, add b, modulate k.
     static void apply_fx(float c, float m, float s, std::array<float, 4> b, std::array<float, 4> k, std::array<float, 4>* rows) {
         const float sat[3][3] = {{0.3f + 0.7f * s, 0.6f * (1.f - s), 0.1f * (1.f - s)},
@@ -1870,6 +1873,7 @@ struct DebugViewer::Impl {
     void load_park_postfx(const Db& db, const Collection* bloom) {
         auto& pp = params.park_postfx;
         pp = {};
+        zombie_colour.reset();
         char fast_uber[4]{};
         if (GetEnvironmentVariableA("SKATE3_FAST_UBER", fast_uber, sizeof fast_uber) && fast_uber[0] && fast_uber[0] != '0') { // HOST A / B: set 21 everywhere
             std::cout << "PARK_POSTFX off: SKATE3_FAST_UBER (comparison)\n";
@@ -1901,6 +1905,15 @@ struct DebugViewer::Impl {
                                   read(matrix, 0x04394C39632A1F2Dull, 3), read(matrix, 0x5F75DF46F653CE96ull, 3)};
             colour_defaults[1] = {read(matrix, 0xF7B10B6E4ABB612Cull, 1)[0], read(matrix, 0xAB5872D5385F99B2ull, 1)[0], read(matrix, 0xAB72F15930ED87F1ull, 1)[0],
                                   read(matrix, 0x81713A2D07544613ull, 3), read(matrix, 0x671BA9AB8E163C3Bull, 3)};
+            // ==== cheat codes ==== the same ten fields of colour_matrix_zombiemode (child of colour_matrix: resolve_field gives the
+            // inherited midpoints). Retail: multiply (2, 1.4, 1), saturation 0.5, contrast 1.3 near / 1.5 far, far add -0.4.
+            if (const auto* zombie = db.find_collection("post_fx", "colour_matrix_zombiemode")) try {
+                zombie_colour = std::array<ColourInputs, 2>{{
+                    {read(zombie, 0x297A6D21445AE451ull, 1)[0], read(zombie, 0xF50A2257B30758CAull, 1)[0], read(zombie, 0xEB1A6826B18E44A3ull, 1)[0],
+                     read(zombie, 0x04394C39632A1F2Dull, 3), read(zombie, 0x5F75DF46F653CE96ull, 3)},
+                    {read(zombie, 0xF7B10B6E4ABB612Cull, 1)[0], read(zombie, 0xAB5872D5385F99B2ull, 1)[0], read(zombie, 0xAB72F15930ED87F1ull, 1)[0],
+                     read(zombie, 0x81713A2D07544613ull, 3), read(zombie, 0x671BA9AB8E163C3Bull, 3)}}};
+            } catch (const std::exception&) { zombie_colour.reset(); }
             apply_fx(colour_defaults[0].c, colour_defaults[0].m, colour_defaults[0].s, colour_defaults[0].b, colour_defaults[0].k, &v[7]);
             std::array<float, 4> far_rows[3];
             apply_fx(colour_defaults[1].c, colour_defaults[1].m, colour_defaults[1].s, colour_defaults[1].b, colour_defaults[1].k, far_rows);
@@ -2520,6 +2533,26 @@ struct DebugViewer::Impl {
                 q.deck_occlusion.enabled = false;
             }
         }
+        // ==== cheat codes ==== zombie mode's picture (set_zombie_look): the Replay Editor's pass list with the zombie grade's rows,
+        // near (7..9) and far (10..12), in place of the default grade's. Not over a skater photo or the Replay Editor's own look,
+        // and not while the Kill It grade runs (VisualFX_Animation 0x827F5450 tests Kill It before the zombie bit).
+        if (zombie_look && !photo_frame && !photo_params && params.killed_it_mix <= 0.f) {
+            if (zombie_colour && params.park_postfx.loaded) {
+                auto& q = photo_params.emplace(params); // a copy: `params` persists
+                q.ice_postfx = true;
+                const auto& n = (*zombie_colour)[0];
+                const auto& f = (*zombie_colour)[1];
+                apply_fx(n.c, n.m, n.s, n.b, n.k, &q.park_postfx.visualfx[7]);
+                apply_fx(f.c, f.m, f.s, f.b, f.k, &q.park_postfx.visualfx[10]);
+            }
+            if (!std::exchange(zombie_look_logged, true)) {
+                if (zombie_colour && params.park_postfx.loaded)
+                    std::cout << "CHEAT zombie filter on: post_fx/colour_matrix_zombiemode near multiply " << (*zombie_colour)[0].k[0] << ',' << (*zombie_colour)[0].k[1] << ','
+                              << (*zombie_colour)[0].k[2] << " saturation " << (*zombie_colour)[0].s << " contrast " << (*zombie_colour)[0].c << " / far " << (*zombie_colour)[1].c
+                              << " far add " << (*zombie_colour)[1].b[0] << " (post-effect set 0x313E)\n";
+                else std::cout << "CHEAT zombie filter unavailable: " << (zombie_colour ? "the post-fx data did not load" : "db.big has no post_fx/colour_matrix_zombiemode") << '\n';
+            }
+        } else if (!zombie_look) zombie_look_logged = false;
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
         const auto stream_began = std::chrono::steady_clock::now();
         stream_world_textures();
@@ -2897,6 +2930,7 @@ void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_s
 void DebugViewer::request_capture(std::function<void(const render::Capture&)> done) { impl_->pending_capture = std::move(done); }
 void DebugViewer::set_photo_frame(std::optional<PhotoFrame> photo) { impl_->photo_frame = std::move(photo); } // ==== skater photo ====
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
+void DebugViewer::set_zombie_look(bool on) { impl_->zombie_look = on; } // ==== cheat codes ====
 void DebugViewer::set_presentation_held(bool held) { impl_->presentation_held = held; }
 float DebugViewer::render_aspect() const {
     const auto e = impl_->renderer->render_extent();
