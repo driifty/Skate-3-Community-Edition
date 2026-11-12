@@ -1,3 +1,42 @@
+CALL SKATER IN THE CHARACTER-CREATOR SET (2026-11-11 / 12, Claude side session, branch `call-skater` rebased on main 39e8c01, worktree
+`..\skate3-call-skater`, build `.TESTING BUILDS\builds\call-skater`, launcher `.TESTING BUILDS\call-skater.bat` (`team` as first argument:
+a copy of a sample save with four teammates); playtest 654014 bug: "Call Skater should take you to the Free Play / Edit Skater set, like
+retail"). NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: research/CALL_SKATER.md.
+- TU3 (R): the crossbar row (StartHub 8261BC30 kind 37) sends Flow message 82 like the Free Play rows (27 / 28) and pushes FE state 62
+  in mode 100: StateCAC's picker sub-state (82706138 -> 827061D8) pauses the game and loads DIST_CreateSakter as a loose world; every
+  highlight sends 0x8D (8264DD68) and 82705E88 / 82706370 load that skater's preview. A (8264DB30): the ID_CALL_SKATER_LIMIT_REACHED popup
+  when the 3 SkateWith slots are taken (screen stays), else call (827C5C50, no-op for one already called); X (8264DF18 key 5) dismisses;
+  A / X / B all send message 140: 827064D8 unloads the set and the crossbar under state 62 re-enters over the paused world.
+- The list (R, cSpawnableSkaterManager 82558438): groups You / Teammates / Community / Pro / IP / Presets; mode 100 clears You and Presets
+  (Community needs Live). Teammates = members 0 .. active-2, member i -> characters_marquee teammate_0<i+1> -> CAC slot (0xF31C8877),
+  label member i's name. Pros / IP pass 8264D4C8 (flag 0x1B05CA19, pros also need the unlock): no Coach Frank (as the retail screenshot),
+  IP only Cuz / Seb. 146 of 148 sample saves: members 0..3 = the four teammates' names, member 4 "Teammate" (the port's collect_team
+  writing the player's name into member 0 is a follow-up, not changed).
+- Port: Call Skater from the crossbar carries the window to the set (MapTravelRequest::call_skater, `--call-skater`) with the highlighted
+  row's skater; in the set it runs over the set (PauseFrontEnd::open_screen_over_set), each resting highlight swaps the preview (as Free
+  Play), A / X / B return to the saved spot with the crossbar open and the new `--lw-skate-with`. Rows from db.big at run time
+  (pause_menu_host build_call_skater_rows, refreshed on every open); teammates' skaters built at run time from their CAC record
+  (CasSession::slot_profile_text + the live builder, cached in private/cas/teammates) and usable as called living-world skaters.
+  Also: the set runs no living world and no longer restores the profile's dropped props (an oil drum in front of the camera with some
+  saves, and the set registered as a world for profile writes); prepare_mode no longer opens the crossbar while a screen plays its outro.
+- Checked: hidden muted runs on save copies (scratchpad): the set with the list + Andrew Reynolds (user save, --all-skaters; list = the
+  retail order without Coach Frank), Teammates 1..4 + teammate 1 / 2 built from CAC slots 1 / 2 (sample save), A -> world + crossbar +
+  andrew_reynolds called, X -> dismissed, B -> unchanged, A on a teammate -> teammate_01 loaded as a living-world actor; validation 0.
+  freeskate_options_authored_ui gains the Call Skater route / list / limit checks. The headings come from the retail localisation
+  (ID_CIC_TEAMMATES / _PRO_SKATERS / _IP_SKATERS). Fresh Release build of `.TESTING BUILDS\builds\call-skater` clean (--parallel 4, Idle);
+  ctest -j 1: 168/168 passed. Launcher checked hidden (own save and `team`). The two teammates built in the runs are cached in
+  private/cas/teammates (runtime cache, safe to delete).
+- 2026-11-12, on the new Free Play pipeline (user: "use the latest freeplay shit now cause the freeplay pipeline is different"):
+  rebased on main 39e8c01 (freeplay-characters merged). Pros are named as the Free Play picker names them (freeplay_row_model) and built
+  from marquee.big at load (marquee_character); Call Skater's rows in the set use the picker's in-place swap (worker read +
+  DebugViewer::replace_character; reload only when a swap fails); rows enabled by the marquee.big recipe (Deer Man / Lizard King now
+  listed on); called pros in the living world are built from marquee.big and every skater actor's palette roots go through
+  presentation_skin_parents (lw::System::skater_skin_parents: Andrew 31 face joints repaired, no stretched face). main's trick-guide
+  arrival check (`!menu->active()`) skipped the crossbar while Call Skater played its outro: now `front_end_closed()`.
+  Checked hidden: Andrew -> Atiba -> Benny swapped in place (read 2.5 s on the worker, swap 125 ms), teammate 1 -> 2 in place (1.1 s /
+  85 ms), A on Andrew -> world with andrew_reynolds built from marquee.big and the crossbar open (world paused), limit popup;
+  validation 0. Fresh Release build clean; long_paths_runtime_opens clean; ctest -j 1: 175/175 passed.
+
 TREE ANIMATION (2026-11-11, Claude side session; branch `tree-animate` off `ticker` a4d95b5 (so it carries the ticker work),
 worktree `..\skate3-tree-animate`, build `.TESTING BUILDS\builds\tree-animate`, launcher `.TESTING BUILDS\tree-animate.bat`; user:
 "Do this task here: Animate TU3 trees from g_fAnimationTime"). MERGED into main (with the ticker branch) as a083058 on the user's

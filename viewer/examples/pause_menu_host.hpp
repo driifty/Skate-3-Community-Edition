@@ -24,6 +24,7 @@
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_hooks.hpp"
+#include "skate3/assets/save_components.hpp" // ==== Call Skater ==== TeamData
 #include "skate3/assets/save_indicator.hpp"
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/welcome_setup.hpp"
@@ -269,9 +270,27 @@ public:
         });
     }
     std::string crossbar_mode()const{return crossbar_model->mode().key;} // carried to the next district's menu
-    // ==== Call Skater ==== the called pros (recipes) shown as spawned; the host reads skate_with_model().chosen / dismissed.
+    // ==== Call Skater ==== the called skaters (recipes; a teammate is its characters_marquee name teammate_0N) shown as spawned;
+    // the host reads skate_with_model().chosen / dismissed. The list is rebuilt each time the screen opens (build_call_skater_rows).
     assets::SpawnSkaterModel& skate_with_model(){return called_model_;}
-    void set_called_skaters(const std::vector<std::string>& recipes){for(auto& r:called_model_.rows)r.spawned=!r.header&&std::find(recipes.begin(),recipes.end(),r.recipe)!=recipes.end();}
+    void set_called_skaters(const std::vector<std::string>& recipes){
+        called_=recipes;
+        if(skate_with)skate_with->called=static_cast<int>(recipes.size());
+        for(auto& r:called_model_.rows)r.spawned=!r.header&&std::find(recipes.begin(),recipes.end(),r.recipe)!=recipes.end();}
+    assets::SkateWithScreen* skate_with_screen()const{return skate_with.get();}
+    bool front_end_closed()const{return pause_fe->closed();} // no FE state pushed (a screen may still be playing its outro)
+    bool in_skate_with()const{return skate_with&&skate_with->is_open()&&pause_fe->current_screen()==skate_with.get();}
+    // In the character-creator set (TU3: state 62 over StateCAC's picker sub-state): the screen with row `highlight` selected,
+    // no crossbar under it; it closes the front end when A / X / B leave (skate_with_screen()->left()).
+    bool open_skate_with_over_set(int highlight){
+        if(!skate_with)return false;
+        called_model_.highlight=highlight;keep_skate_with_highlight_=true;
+        const bool opened=pause_fe->open_screen_over_set("SkateWith");
+        keep_skate_with_highlight_=false;
+        return opened;
+    }
+    // The CAC slot of a teammate row (teammate_0N's characters_marquee 0xF31C8877 byte), -1 for a pro.
+    int call_skater_slot(const std::string& recipe)const{const auto f=teammate_slots_.find(recipe);return f==teammate_slots_.end()?-1:f->second;}
     const std::vector<std::unique_ptr<assets::RetailScreen>>& submenus()const{return submenus_;}
     // Extras > Cheat Code: the host types PC keyboard letters into the code while entering() (TU3 pushes the system keyboard).
     assets::ExtrasScreen* extras_screen()const{return extras_;}
@@ -631,8 +650,10 @@ public:
     }
     bool can_reuse_for(const PauseMenuOptions& o)const{return (!o.mission_entries||bool(entry_screen))&&roster_unlocks_==o.unlocked_skater_recipes&&roster_all_==o.all_skaters;}
     void prepare_mode(std::string_view mode){
+        // ==== Call Skater ==== only a stack that is up: a screen still playing its outro (Call Skater leaving the set) left the
+        // front end closed, where toggle() would open the crossbar (and the arrival's --menu-open toggle then closed it again)
         if(std::exchange(keep_crossbar_,false))pause_fe->hold_pause_blur(); // ==== trick guide ==== a Trick Guide return keeps the crossbar (blurred again)
-        else if(pause_fe->active())pause_fe->toggle();
+        else if(pause_fe->active()&&!pause_fe->closed())pause_fe->toggle();
         if(crossbar_model->mode().key!=mode){
             const auto progress=crossbar_model->progression;const auto facts=crossbar_model->facts;
             *crossbar_model=assets::CrossbarMenuModel(*crossbar_tables,pause_localization.get(),std::string(mode));
@@ -1532,11 +1553,12 @@ private:
             std::optional<assets::BigArchive> marquee; // ==== Free Play characters ==== the game's marquee.big (its recipes enable rows)
             {std::error_code ec;std::filesystem::path path=o.game_big_dir?o.game_big_dir->parent_path()/"content/marquee.big":std::filesystem::path{};
                 if(path.empty()||!skate3::io::exists(path,ec))path=resolve_demo_asset("skate 3 data/game/data/content/marquee.big");
-                try{if(skate3::io::exists(path,ec))marquee.emplace(path);}catch(const std::exception& e){std::cout<<"FREEPLAY_ROSTER marquee.big unreadable: "<<e.what()<<'\n';}}
+                try{if(skate3::io::exists(path,ec)){marquee.emplace(path);call_skater_marquee_path_=path;}}catch(const std::exception& e){std::cout<<"FREEPLAY_ROSTER marquee.big unreadable: "<<e.what()<<'\n';}}
             for(std::string line;std::getline(roster,line);){
                 if(!line.empty()&&line.back()=='\r')line.pop_back();
                 std::vector<std::string> fields;std::istringstream stream(line);for(std::string field;std::getline(stream,field,'|');)fields.push_back(std::move(field));
                 if(fields.size()!=6)throw std::runtime_error("Invalid original FreePlay roster; regenerate tools/cas/export_freeplay_roster.py");
+                if(fields[3]=="1")roster_initial_.insert(fields[1]); // ==== Call Skater ==== the native seeds (build_call_skater_rows)
                 const bool unlocked=fields[3]=="1"||o.all_skaters||std::find(o.unlocked_skater_recipes.begin(),o.unlocked_skater_recipes.end(),fields[1])!=o.unlocked_skater_recipes.end();
                 if(!unlocked)continue;
                 assets::SpawnSkaterModel::Row row;row.recipe=fields[1];row.regular_stance=fields[4]=="1";
@@ -1557,13 +1579,14 @@ private:
                 if(const auto up=crossbar_tables->apt_keys.find("AptUp");up!=crossbar_tables->apt_keys.end())spawn_skater->key_up=up->second;
                 if(const auto down=crossbar_tables->apt_keys.find("AptDown");down!=crossbar_tables->apt_keys.end())spawn_skater->key_down=down->second;
                 pause_fe->set_spawn_skater(spawn_skater.get());
-                // ==== Call Skater ==== the same movie in SkateWith mode (100): TU3 clears groups 0 ("You") and 5 for this mode
-                // (OnEnter 8264D958), so the list is the pro skaters only.
-                called_model_.rows.push_back({"",text16("Pro Skaters:"),true,false});
-                for(std::size_t r=3;r<spawn_model.rows.size();++r)called_model_.rows.push_back(spawn_model.rows[r]);
-                called_model_.highlight=1;
+                // ==== Call Skater ==== the same movie in SkateWith mode (100); its rows: build_call_skater_rows, on every open.
+                build_call_skater_rows(called_model_);
                 skate_with=std::make_unique<assets::SkateWithScreen>(picker,called_model_);
                 skate_with->screen().textures=fe_lookup;skate_with->screen().key_up=spawn_skater->key_up;skate_with->screen().key_down=spawn_skater->key_down;
+                skate_with->refresh=[this](assets::SpawnSkaterModel& m){build_call_skater_rows(m);};
+                if(const auto popup=load_movie("source/screens/popup/sk8popup"))try{ // OnMenuSelect 8264DB30: OpenPopup
+                    skate_with_popup_=std::make_unique<assets::ChoicePopup>(popup);configure_screen(*skate_with_popup_);skate_with->popup=skate_with_popup_.get();
+                }catch(const std::exception& e){std::cerr<<"FE screen Call Skater popup unavailable: "<<e.what()<<'\n';}
                 pause_fe->add_screen("SkateWith",skate_with.get());
             }
         }
@@ -1896,6 +1919,110 @@ private:
     std::unique_ptr<assets::SpawnSkaterScreen> spawn_skater;
     assets::SpawnSkaterModel called_model_;
     std::unique_ptr<assets::SkateWithScreen> skate_with;
+    std::unique_ptr<assets::ChoicePopup> skate_with_popup_;  // ==== Call Skater ==== ID_CALL_SKATER_LIMIT_REACHED
+    std::vector<std::string> called_;                        // the living world's called skaters (--lw-skate-with)
+    std::set<std::string> roster_initial_;                   // the native new-profile character seeds (freeplay-roster.txt)
+    std::map<std::string,int> teammate_slots_;               // teammate_0N -> its CAC slot
+    std::filesystem::path call_skater_marquee_path_;         // the game's marquee.big (the Free Play roster's), opened by build_call_skater_rows
+    std::unique_ptr<assets::BigArchive> call_skater_marquee_; // its recipes enable the pro / IP rows
+    bool keep_skate_with_highlight_=false;                   // open_skate_with_over_set keeps the row it was given
+    // ==== Call Skater ==== the SkateWith list, read from the game data at run time (research/CALL_SKATER.md):
+    // cSpawnableSkaterManager 82558438 builds six groups, eScreenMode_SkateWith's OnEnter 8264D958 clears group 0 (You,
+    // ID_FREESKATE_YOU_HEADER) and 5 (presets), and group 2 (community skaters) without Xbox LIVE (8245A2D0); the others list
+    // characters_marquee leaves of db.big, headings only for a group with rows (GetSkatersData 825B8FE8):
+    //   1 ID_CIC_TEAMMATES (82559EB8): team members 0 .. GetNumActiveMembers - 2 (827CAEE8), member i = teammate_0<i+1> (keys
+    //     827CACF8), CAC slot = its 0xF31C8877 byte; label member i's name as typed (82559D10, "#" literal), ordered by the name of
+    //     member [slot] (8255A160, case-insensitive). Listed without the mode's predicate (82559EB8 takes none).
+    //   3 ID_CIC_PRO_SKATERS (82559970) / 4 ID_CIC_IP_SKATERS (82559560): leaves of pro_skaters / ip passing 8264D4C8: flag
+    //     0x1B05CA19 (under pro_skaters also the recipe's character unlock, FNV-1 category 1, or the all-characters unlock), or
+    //     flag 0x1EE6C5AC; ordered by the localized label, case-insensitive (82558C90).
+    // HOST: a row is enabled when its model can be had (a pro's converted private/npcs model, a teammate's valid CAC record).
+    void build_call_skater_rows(assets::SpawnSkaterModel& m){
+        const int keep=m.highlight;
+        m.rows.clear();teammate_slots_.clear();
+        const auto text16=[](std::string_view s){std::u16string out;for(char c:s)out.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));return out;};
+        const auto lower=[](std::u16string s){for(auto& c:s)if(c<128)c=static_cast<char16_t>(std::tolower(static_cast<int>(c)));return s;};
+        const auto heading=[&](std::string_view id,std::u16string_view fallback){
+            auto text=localize(id);
+            if(!text)std::cout<<"CALL_SKATER "<<id<<" is not in the localisation: HOST heading\n";
+            m.rows.push_back({"",text.value_or(std::u16string(fallback)),true,false});};
+        if(!sound_db){ // no db.big: the Free Play roster's groups without You (the old list)
+            for(std::size_t r=2;r<spawn_model.rows.size();++r)m.rows.push_back(spawn_model.rows[r]);
+        }else{
+            const auto& db=*sound_db;
+            const auto flag=[&](const assets::AttribCollection& c,std::uint64_t field){
+                const auto f=db.resolve_field(c,field);if(!f||!f->value)return false;
+                return std::any_of(f->value->raw.begin(),f->value->raw.end(),[](std::uint8_t b){return b!=0;});};
+            const auto text=[&](const assets::AttribCollection& c,std::uint64_t field){const auto f=db.resolve_field(c,field);return f&&f->value?f->value->text():std::string();};
+            constexpr std::uint64_t kLabel=0x174B301910A902C9ull,kListed=0xCABC362B1B05CA19ull,kAlways=0x31A41CDD1EE6C5ACull,
+                                    kSlot=0x337CF781F31C8877ull,kRegular=0xA43E91B7F8380244ull;
+            const auto marquee=assets::attrib_hash64("characters_marquee");
+            // 1: the teammates (the profile's TeamData members and CAC records)
+            std::optional<assets::SaveTeamData> team;std::optional<assets::CacBackEndData> cac;
+            try{auto& profile=profile_save();
+                if(const auto* t=profile.leaf(assets::save_tag::career_group,assets::kSaveTeamDataTag))team=assets::decode_save_team_data(*t);
+                cac=profile.skaters();}
+            catch(const std::exception& e){std::cerr<<"CALL_SKATER the profile's team is unreadable: "<<e.what()<<'\n';}
+            if(team){
+                int active=0;for(const auto& member:team->members)active+=member.active?1:0; // GetNumActiveMembers 827CAEE8
+                std::vector<std::pair<std::u16string,assets::SpawnSkaterModel::Row>> mates;
+                for(int i=0;i+1<active;++i){
+                    const std::string key="teammate_0"+std::to_string(i+1);
+                    const auto* c=db.find_collection(marquee,assets::attrib_hash64(key));
+                    if(!c)continue;
+                    const auto slot_field=db.resolve_field(*c,kSlot);
+                    const int slot=slot_field&&slot_field->value&&!slot_field->value->raw.empty()?slot_field->value->raw[0]:0;
+                    assets::SpawnSkaterModel::Row row;row.recipe=key;
+                    row.name=text16(assets::SaveTeamData::text(team->members[static_cast<std::size_t>(i)].name)); // 82559D10
+                    const auto& rec=cac&&slot>=0&&slot<5?cac->records[static_cast<std::size_t>(slot)]:std::optional<assets::CacRecordData>{};
+                    row.enabled=rec&&rec->unparsed.empty()&&assets::cac_record_valid(*rec);
+                    row.regular_stance=rec?rec->stance==1:true;
+                    teammate_slots_[key]=slot;
+                    const auto& order=team->members[static_cast<std::size_t>(slot>=0&&slot<5?slot:0)].name; // 8255A160
+                    mates.emplace_back(lower(text16(assets::SaveTeamData::text(order))),std::move(row));
+                }
+                std::stable_sort(mates.begin(),mates.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+                if(!mates.empty()){heading("ID_CIC_TEAMMATES",u"Teammates:");for(auto& [order,row]:mates)m.rows.push_back(std::move(row));}
+            }
+            // 3 / 4: the pro skaters and the IP skaters
+            if(!call_skater_marquee_&&!call_skater_marquee_path_.empty())
+                try{call_skater_marquee_=std::make_unique<assets::BigArchive>(call_skater_marquee_path_);}
+                catch(const std::exception& e){std::cout<<"CALL_SKATER marquee.big unreadable: "<<e.what()<<'\n';call_skater_marquee_path_.clear();}
+            const auto group=[&](std::string_view parent,bool pro,std::string_view header,std::u16string_view fallback){
+                const auto* p=db.find_collection("characters_marquee",parent);if(!p)return;
+                std::vector<assets::SpawnSkaterModel::Row> rows;
+                for(const auto& c:db.collections()){
+                    if(c.class_key!=marquee||c.parent!=p->key)continue;
+                    const auto recipe=text(c,assets::attrib_hash64("recipe"));if(recipe.empty())continue;
+                    bool listed=flag(c,kListed);
+                    if(pro&&listed)listed=roster_all_||roster_initial_.count(recipe)||std::find(roster_unlocks_.begin(),roster_unlocks_.end(),recipe)!=roster_unlocks_.end();
+                    if(!listed&&!flag(c,kAlways))continue; // 8264D4C8
+                    assets::SpawnSkaterModel::Row row;row.recipe=recipe;row.regular_stance=flag(c,kRegular);
+                    const auto label=text(c,kLabel);row.name=localize(label).value_or(text16(recipe));
+                    // ==== Free Play characters ==== as the Free Play rows: his marquee.big recipe (the deck viewer builds him from it),
+                    // else a converted bundle
+                    row.enabled=(call_skater_marquee_&&call_skater_marquee_->find("data/content/recipe/marquee/"+recipe+".xml"))
+                              ||skate3::io::exists(resolve_demo_asset(std::filesystem::path("private/npcs/pros_f")/(recipe+".s3skater")))
+                              ||skate3::io::exists(resolve_demo_asset(std::filesystem::path("private/npcs/pros")/(recipe+".s3skater")));
+                    rows.push_back(std::move(row));
+                }
+                std::stable_sort(rows.begin(),rows.end(),[&](const auto& a,const auto& b){return lower(a.name)<lower(b.name);}); // 82558C90
+                if(rows.empty())return;
+                heading(header,fallback);
+                for(auto& r:rows)m.rows.push_back(std::move(r));
+            };
+            group("pro_skaters",true,"ID_CIC_PRO_SKATERS",u"Pro Skaters:");
+            group("ip",false,"ID_CIC_IP_SKATERS",u"Other Skaters:");
+        }
+        for(auto& r:m.rows)r.spawned=!r.header&&std::find(called_.begin(),called_.end(),r.recipe)!=called_.end();
+        // the first selectable row (OnEnter 8264D958 resets the highlight), or the row the set was opened on
+        const auto selectable=[&](int i){return i>=0&&static_cast<std::size_t>(i)<m.rows.size()&&!m.rows[static_cast<std::size_t>(i)].header&&m.rows[static_cast<std::size_t>(i)].enabled;};
+        m.highlight=keep_skate_with_highlight_&&selectable(keep)?keep:-1;
+        for(int i=0;m.highlight<0&&static_cast<std::size_t>(i)<m.rows.size();++i)if(selectable(i))m.highlight=i;
+        if(m.highlight<0)m.highlight=m.rows.size()>1?1:0;
+        std::cout<<"CALL_SKATER list:";for(const auto& r:m.rows){std::string a;for(char16_t ch:r.name)a.push_back(ch<128?static_cast<char>(ch):'?');std::cout<<(r.header?" | ":" ")<<a<<(r.header?"":(r.enabled?"":"(off)"))<<(r.spawned?"(called)":"");}
+        std::cout<<" ; highlight "<<m.highlight<<'\n';
+    }
     std::chrono::steady_clock::time_point loading_clock=std::chrono::steady_clock::now();
     bool loading_outro=false,compact_loading_=false;
     unsigned loading_frames=0;double loading_max_gap=0;
