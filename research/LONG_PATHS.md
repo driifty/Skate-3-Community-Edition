@@ -83,8 +83,8 @@ branch's line and run `--fix` again.
 
 ### launch.bat (playtest, not in the repo: apply when the playtest is next refreshed)
 
-These are changes to `build-dist\Skate3Native-playtest\_internal\launch.bat` (654014). The new file is at
-`.TESTING BUILDS\builds\long-paths\playtest-launch.bat`:
+These are changes to `build-dist\Skate3Native-playtest\_internal\launch.bat` (654014). A copy of the changed file is
+`long-paths-playtest-launch.bat` in the 2026-11-11 side-session notes folder. The two edits below are the whole change:
 
 - After the installation check, add a second check through the `\\?\` form of the path:
 
@@ -95,8 +95,14 @@ These are changes to `build-dist\Skate3Native-playtest\_internal\launch.bat` (65
 - The length warning moves from 60 to 226 characters, with new text. The game reads its files at any depth. What keeps the
   260-character limit on a PC without long paths is starting the program itself: `_internal\skate3_deck_viewer.exe` adds
   33 characters to the root, so the root can be at most 226. The working directory, `_internal\`, can be at most 248.
-  Past 226 the launcher warns ("If the game does not start, move the whole folder up a few folders") and still tries,
-  because a PC with long paths enabled starts it.
+  Past 226 the launcher warns and still tries, because a PC with long paths enabled starts it. The block after
+  `:root_measured` becomes:
+
+      if %_len% LEQ 226 goto root_ok
+      echo WARNING: this build sits in a very long folder path (%_len% characters, Windows starts programs from up to 226):
+      echo   %ROOT%
+      echo If the game does not start, move the whole folder up a few folders and run it from there.
+      echo.
 
 ### README / HOW_TO_ADD_GAME_DATA text for the next playtest
 
