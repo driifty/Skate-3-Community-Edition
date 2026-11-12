@@ -1125,6 +1125,7 @@ void CasSession::save_record() {
         auto cac = profile->skaters().value_or(CacBackEndData{});
         auto& slot = cac.records[0];
         if (!slot || !slot->unparsed.empty()) slot = CacRecordData::fresh(record.male);
+        const bool prior_gender = slot->male;
         const auto old_parts = slot->installed;
         const bool look = record_to_save(record, *slot, parts, attrib);
         std::string recipe = "unchanged";
@@ -1140,6 +1141,11 @@ void CasSession::save_record() {
             }
         }
         profile->set_skaters(cac);
+        // FrontEndState_CaC::UpdateStatsAndAchievements 82603128 and PartCount 82DDF2E0.
+        auto& stats = profile->statistics();
+        if (prior_gender != slot->male) stats.add(Statistic::gender_changes, 1.f);
+        const auto board_count = slot->owned[skate_board].size() + (slot->installed[skate_board].valid() ? 1u : 0u);
+        stats.set(Statistic::boards_owned, static_cast<float>(board_count));
         profile->write();
         from_save = true;
         std::cout << "CAS_SAVE slot 0 written to " << profile->path().string() << " (recipe " << recipe << ")\n";
@@ -1257,16 +1263,30 @@ bool CasSession::ensure_loaded() {
         std::cout << "CAS_RECORD " << slot_name(s) << " " << m->second.name << " / " << material
                   << " is not in TU3's part table (an older build listed it): the slot's default part instead\n";
     }
-    if (!have) { // first run: the profile tools/cas/cas_setup.py wrote (the default skater)
-        record = defaults;
+    // The default skater (private/cas/profile.txt: the retail SavedRecipeFallbackMale preset's parts, cas_setup.py).
+    Record fallback = defaults;
+    {
         skate3::io::ifstream profile_txt(record_path.parent_path() / "profile.txt");
         for (std::string line; std::getline(profile_txt, line);) {
             std::istringstream in(line);
             std::string tag, slot, model, material;
             if (in >> tag >> slot >> model >> material && tag == "select")
-                if (const auto* p = parts.find(model, material)) record.installed[static_cast<std::size_t>(p->slot)] = p->index;
+                if (const auto* p = parts.find(model, material)) fallback.installed[static_cast<std::size_t>(p->slot)] = p->index;
         }
-        if (record.installed[rostral] >= 0) record.male = parts.gender(parts.parts[static_cast<std::size_t>(record.installed[rostral])]) != PartDb::female;
+        if (fallback.installed[rostral] >= 0) fallback.male = parts.gender(parts.parts[static_cast<std::size_t>(fallback.installed[rostral])]) != PartDb::female;
+    }
+    if (!have) record = fallback; // first run: the default skater (the saved record, when there is one, was read above)
+    // ==== saves ==== A record missing a body part (a fresh profile's empty CAC slot 0, edited from nothing: only the worn clothes
+    // listed) would build without a head, arms, skin or feet; a TU3 record always holds them (it starts from the fallback recipe).
+    // Fill each empty body slot from the default skater (INFERRED: CACRecord::Init's own defaults are not recovered).
+    {
+        int filled = 0;
+        for (const int s : {arm, feet, hair, organ, rostral})
+            if (record.installed[static_cast<std::size_t>(s)] < 0 && fallback.installed[static_cast<std::size_t>(s)] >= 0) {
+                record.installed[static_cast<std::size_t>(s)] = fallback.installed[static_cast<std::size_t>(s)];
+                ++filled;
+            }
+        if (filled) std::cout << "CAS_SAVE " << filled << " empty body slot(s) filled from the default skater (private/cas/profile.txt)\n";
     }
     // A record without colours (the profile's default skater): the colours its parts were authored in (INFERRED - CACRecord::Init's
     // own defaults are not recovered): skin from the head's SkinTone, hair from its hairline colour, eyes from the eye part; the

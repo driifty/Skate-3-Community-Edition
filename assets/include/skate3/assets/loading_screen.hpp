@@ -2,6 +2,7 @@
 #pragma once
 #include "skate3/assets/apt_renderer.hpp"
 #include <memory>
+#include "skate3/assets/stats_backend.hpp"
 #include <string>
 #include <vector>
 
@@ -9,16 +10,15 @@ namespace skate3::assets {
 
 // Plays the original loading screen movie (screens/main/tiploader.apt) shown while a district loads.
 // The movie's own script runs: background, "Loading" label, spotlight and the intro/outro timelines.
-// The native TipsLoader (Coach Frank tip, stats, hint, leaderboard, feed, reel) is not ported, so
-// every optional tip module stays disabled; nothing is drawn by the host itself.
+// The retail stats module reads a snapshot of the profile during each load.
 class LoadingScreen final : public AptHost {
 public:
     // `wheel` is the original autosave/loading indicator control (controls/autosave.apt), played on top (bottom-right wheel).
     LoadingScreen(std::shared_ptr<const AptMovieContext> movie, std::shared_ptr<const AptMovieContext> wheel = {});
     ~LoadingScreen() override;
     void restart();                     // OpenScreen(tiploader): intro, then SetState(Populate)
-    // TipsLoader.GetStats rows (name, formatted value). Empty = the stats module stays off.
-    void set_stats(std::vector<std::pair<std::string, std::string>> rows) { stats_ = std::move(rows); }
+    // TipsLoader.GetStats rows (retail title ID, formatted value).
+    void set_stats(StatsRows rows) { stats_ = std::move(rows); }
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     void render_black_transition(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;

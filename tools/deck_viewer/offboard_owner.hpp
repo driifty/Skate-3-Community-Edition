@@ -8,6 +8,7 @@
 // ports offboard_{controller,contacts,possession,air}.hpp; this header only
 // sequences them in the reference's order and adapts the live owners. Where the
 // viewer has no producer the input is named HOST below (and in the README).
+#include "../../viewer/examples/frame_profile.hpp" // HOST diagnostic (SKATE3_FRAME_PROFILE)
 #include "offboard_controller.hpp"
 #include "offboard_contacts.hpp"
 #include "offboard_possession.hpp"
@@ -923,12 +924,12 @@ inline void finish_ground(Owner& o, Context& c, const Frame& animation_frame) {
     gi.timer_2852 = p.secondary_ground_timer_2852;
     gi.context = query_context(p);
     static const bool grab_debug = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_PUSH_TRACE") == 0 && v != nullptr; std::free(v); return on; }(); // HOST diagnostic
-    ob::grab::sync(o.ground, o.grab, o.settings.board, gi, grab_debug);
+    {const ::skate3::viewer::frame_profile::Scope profile_grab(::skate3::viewer::frame_profile::fg_grab);ob::grab::sync(o.ground, o.grab, o.settings.board, gi, grab_debug);}
     const auto& result = *o.result;
     ob::contact_toolkit::Input ti{o.ground.frame_80[3], result.surface_frame[2], result.surface_frame[1], result.surface_frame[0],
                                   result.velocity, animation_frame[1], animation_frame[0]};
-    o.toolkit.submit(ti, static_cast<std::int32_t>(p.actor_query_2952), ob::contact_toolkit::StaticScene(*o.world));
-    o.geometry.submit(*o.world, o.ground.frame_80, result.velocity, query_context(p), p.flags_2488);
+    {const ::skate3::viewer::frame_profile::Scope profile_toolkit(::skate3::viewer::frame_profile::fg_toolkit);o.toolkit.submit(ti, static_cast<std::int32_t>(p.actor_query_2952), ob::contact_toolkit::StaticScene(*o.world));}
+    {const ::skate3::viewer::frame_profile::Scope profile_geometry(::skate3::viewer::frame_profile::fg_geometry);o.geometry.submit(*o.world, o.ground.frame_80, result.velocity, query_context(p), p.flags_2488);}
 }
 
 // 82DB6150..61B0 after the selected state's update (every state, system on).

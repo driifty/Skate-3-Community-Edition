@@ -96,3 +96,114 @@ Log lines: `WORLD_DMOS <world> (...): N tDMOData entries, L locators, M of K mod
 * 826B9D58's priority / overlap rules and the full-pool eviction; new persistence records (AddLocatorToPersistence's safety /
   priority test and the record's world field).
 * Mission DMOs (`content/missions.big` streams) and the DLC worlds' streams: the reader handles any WorldStream, not run on DLC maps.
+
+---
+
+# Merged 2026-11-11: the playtest checkout's local revision (kept whole; it was untracked when main brought the file above)
+
+# World DMOs (the open world's own placed props): reference (2026-11-10)
+
+Status labels: RECOVERED (read from the user's retail data / TU3 binary), INFERRED, PROVISIONAL, HOST. Built from the user's own
+`../data` (content/worldDIST_<District>.big, content/parkassets.big) and their TU3 image (`private/menu/tu3-mapped.bin`, research only).
+No retail bytes are committed. The game was not started for this work. Companion of research/MISSION_DMOS.md (the per-challenge props).
+
+## 1. Where retail keeps them (RECOVERED)
+
+* Each district's world streams `content/worldDIST_<District>.big` (`DIST_<District>_Sim.xst` + one `cSim_<x>_<z>_high.xsf` per 100 m
+  cell) hold `tDMOData` records (arena type 0x00EB001D, Unfix 82961078): 128-byte entries = 4x4 transform rows (local x / y / z axes in
+  world space, origin), world AABB, `+0x60 id_a`, `+0x68 guid`, `+0x70 model_id`, runtime slot, instance name. Byte layout:
+  `tools/livingworld/waypoint_data.py` docstring; research/LIVING_WORLD.md "Pedestrian waypoints, DMO instances and locators".
+* Counts (this user's data, `export_world_dmos.py`): University 479 (49 kinds), DownTown 800 (49), Industrial 180 (33), BlackBoxPark 12,
+  MaloofMoneyCup 31; the skate parks (StartPark, MegaPark, the two district skate parks, SkateSchool) have none (their objects are the
+  park template's). id_a and guid are unique over all 1502 rows.
+* University's biggest kinds: DMO_UN_GarbageCanContemporary 63, SOHO_GarbageCan_DMO 38, NewsPaperBox_DMO 36, DMO_UN_BenchContempSimple 22,
+  Bench_DMO 22, DMO_Glbl_BarrierPlastic 21, DMO_UN_GarbageCanSquare 20, DMO_UN_ADBench 19, DMO_UN_BikeRack 18, ...
+* Models: the LW ModelMan packs (`worlddmo.big` DMO_Global + DMO_<district>, research/park_editor/entry_exit.md 5.12,
+  `world_spawner_host.hpp load_world_dmo_models`) register the same model arena ids as the dynamic catalogue of `parkassets.big`
+  (the object dropper's, research/OBJECT_DROPPER.md), so a row resolves to a catalogue object by `model_id` == the catalogue item's LOD-0
+  arena id, exactly as the mission props do.
+
+## 2. The locator id (RECOVERED)
+
+TU3 makes each streamed DMO entry a LWDynamicObjectLocatorMan locator. `LWDynamicObjectLocatorMan::GetStreamedLocator(cAssetID) const`
+82C50888 walks the loaded locator chunks; for each chunk's tDMOData (`lwz r9,4(r11)` count, `lwz r11,12(r11)` entries) it compares
+`ld r8,96(r11)` (entry +0x60) with the asked id and steps `addi r11,r11,128`. So the locator id of a world prop is its entry's **id_a
+(+0x60)**, not the guid (+0x68, which the waypoint groups use). The persistence table (`tPersistentLocatorData`, SKATER.P
+DynamicObjectsBackEnd::Data, entry_exit.md 5.9) keys its records by that locator id (+64) and keeps the model id (+72) and the initial
+stream transform (+32 / +48). Listing: `work/ppc-listing-build/Release/skate3_ppc_listing.exe private/menu/tu3-mapped.bin 0x82000000
+0x82C50888 0x82C5094C`. Symbols from private/symbol-research/sk83_tu3-functions.json (also `RegDmoLocator` 82586E18,
+`AddStreamedLocatorData` 82C4EFF0, `AddLocatorsForStreamedLocatorChunk` 82C4F228, not traced further).
+
+## 3. What the port does (implemented 2026-11-10)
+
+1. `python -B tools/livingworld/export_world_dmos.py --setup-source "../skate 3 recomp" --game-root ../data` ->
+   `private/livingworld/world-dmos.tsv`: `district instance model_id x y z r00..r22` (the 15 columns of
+   private/missions/mission-dmos.tsv) `+ guid id_a cell`. Every `worldDIST_*.big` (or `--district NAME`, repeatable).
+2. `tools/deck_viewer/main.cpp` `namespace world_dmos`, called from the world spawner block at map load right after
+   `world_spawner::restore` (SKATER.P): for an open world (not a skate.Park world) whose map stem equals the district (case-insensitive),
+   each row becomes a live prop (`dropper_live::Drop`, `at` = footprint centre, `rot` = the row's axes, `locator` = id_a) once per map
+   per process. Log: `WORLD_DMO table: N retail world props ...`, `WORLD_DMO <map>: R retail world props, S spawned (K at their
+   SKATER.P record), A already live from SKATER.P[, not in the dynamic catalogue: ...]`. `SKATE3_WORLD_DMO_LIST=1` adds one line per
+   prop; `SKATE3_WORLD_DMOS=0` turns the system off (HOST A / B switch).
+3. Physics: like every live prop with a collision shape they join the DMO pool frozen (`dropper_live::physics_tick`), so they can be
+   knocked over, pushed (OffBoard_Pushing) and ground on (their tSplineData rails go to the grind provider like dropped props).
+4. Saves: they are world objects (locator != 0), so
+   * the HOST layout never holds them (open-world `dropper_live::save` returns early; mission-style);
+   * `world_spawner::persist` only rewrites an existing SKATER.P record of the same locator id and never adds one: an untouched (or a
+     knocked) world prop is not written to SKATER.P by the port (PROVISIONAL: TU3 adds a record through AddLocatorToPersistence
+     82C50BC0 when a locator gets persistence; when exactly is not traced);
+   * the spawner's Reset All (82884100, null-locator spawns only) and a world unload (828A2A08 -> 82883D48) keep them, as TU3 keeps
+     world objects (entry_exit.md 5.16); the spawner's CanPlace budget no longer counts locator props (the DmoSimManager set holds only
+     null-locator spawns, 82883918..82883988), otherwise 479 world props would block every placement.
+5. **SKATER.P wins (task step 3).** For each row the DynamicObjectsBackEnd records are searched for the same locator id (id_a,
+   RECOVERED above) or, as a HOST fallback, the same model id whose initial stream position is within 5 cm of the authored origin. If
+   `world_spawner::restore` already made that record a live prop (a catalogue model inside the map), the row is not spawned again;
+   otherwise the row spawns at the record's current transform with the record's locator id. Either way the record's transform wins over
+   the authored spot, and later profile saves keep updating that record.
+6. Reset All Props (LB + Back, the phone's reset, `ResetAllLocators` 82C51140 = every locator back to its initial stream transform,
+   entry_exit.md 4.2): world props go back to their authored row (and rejoin the pool frozen there); mission props now stay (their
+   challenge owns them; before this change the host cleared them too); spawned props are removed as before.
+
+## 4. Checks (console, no game run)
+
+* `skate3_mission_dmo_check ../data/content/parkassets.big private/livingworld/world-dmos.tsv University` resolves every row to the
+  catalogue, loads the object and prints bounds, collision size, origin and footprint centre (it reads the 15 leading columns;
+  prints `DMO rows: ...`). Results 2026-11-10: University 479 / 479 resolved, 0 load failures; DownTown 786 / 800 (not in the dynamic
+  catalogue: DMO_RailLong_Low x1, PicnicTable_Wood x2, TrafficBarrier_DMO x2, UR_Bench_DMO x3, UR_MailBox_DMO x6); Industrial 162 / 180
+  (DMO_Glbl_woodenPalette x10, PicnicTable_Wood x5, TrafficBarrier_DMO x3); BlackBoxPark 12 / 12; MaloofMoneyCup 31 / 31. The
+  unresolved names overlap the mission list's (MISSION_DMOS.md sec. 1): their models are in the LW packs but not in the dynamic recipe.
+* The viewer logs the per-map summary above at load.
+
+## 5. PROVISIONAL / open
+
+* Lifetime: retail streams the locators with the cells and the LW census spawns the objects near the player (KDTree FindNear 82C57AF8,
+  research/park_editor/entry_exit.md 5.16); the port spawns the whole district at load and keeps every prop live (drawn with the DMO
+  distance fade, collidable, a frozen pool body). Frame cost of ~500 frozen pool bodies not measured (the pool's pair loop skips
+  frozen-frozen pairs; `dmo_physics::step` returns when all are frozen, but the lab's SkaterPool tick still builds every body's volumes).
+* Records: the port never creates a record for a world prop (sec. 3.4); whether a knocked world prop survives a restart in retail
+  depends on AddLocatorToPersistence's trigger (not traced).
+* Unresolved models (sec. 4): need the LW pack models outside the dynamic recipe (same gap as the mission list's three).
+* Living-world use: waypoint groups (trash bins, vending machines; benches / newspaper boxes from model hotpoints) are decoded
+  (research/LIVING_WORLD.md) but pedestrians do not use the props yet.
+* Not seen in the game: placement, fade and knock behaviour are statically derived only.
+
+## Frame-rate fix (2026-11-10, Claude; user: "I have lost a lot of fps")
+
+With the ~480 world props as live props, three per-frame costs in `tools/deck_viewer/main.cpp` `dropper_live` (HOST code, no retail rule changed):
+1. `fade_tick` re-ran `rebuild()` (re-transform + re-upload every prop's vertices) whenever any prop's distance-fade opacity byte changed,
+   i.e. nearly every frame while the camera moved. The byte is now in 16 steps (0, 17, .., 255), so a rebuild happens only when a prop
+   crosses a step or changes opaque / ghost / hidden.
+2. Props fully faded out (opacity byte 0) were still uploaded and drawn invisible; they are no longer drawn (they still collide), as the
+   living-world actors at opacity 0.
+3. `physics_tick` ran two O(n^2) scans every frame (per prop a linear `dmo_physics::find`; per body a scan of the live list); both are now
+   hash-set lookups.
+Not measured in the game yet. A / B: `SKATE3_WORLD_DMOS=0` (no world props), `SKATE3_DMO_FADE=0` (no distance fade).
+
+## Frame-rate pass 2: the sleeping pool (2026-11-11, Claude)
+
+Measured with SKATE3_FRAME_PROFILE=1 (`viewer/examples/frame_profile.hpp`): `dmo_physics::generate`, called by the DeckLab every
+skater tick, rebuilt the volumes and swept boxes of every body and ran the full i < j pair scan even with every prop frozen
+(~2.7 ms per frame with University's ~480 props). Now a frozen body's volumes / boxes are reused while its body words are
+unchanged (a pure function of them), and the DMO-DMO candidate pairs are built from the awake bodies and sorted into the same
+i, j order, so rows, their order and every result are unchanged (HOST optimisation only). Measured after: 0.12 ms per frame.
+Still open: a fade rebuild (at most 10 Hz) re-uploads the whole prop batch, up to ~6 ms when it runs.

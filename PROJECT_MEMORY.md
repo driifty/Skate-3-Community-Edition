@@ -18,6 +18,16 @@ Last reviewed: 2026-10-27.
   cross-check: IDA has displayed extended-register and operand-order errors.
 - The user wants one shared handoff usable by both Codex and Claude, maintained
   as work progresses. It must include failures and uncertainties, not just wins.
+- **Mission-audit priority (user, 2026-11-05):** mission objective HUDs, ending/result
+  screens, rewards/progression, game modes, and timers/game-time behavior are the
+  highest-priority audit areas. Record mission-by-mission/family evidence and gaps
+  in `research/MISSION_SYSTEM_AUDIT.md`; do not present static handler discovery as
+  a passed runtime test. Keep the single current checkpoint in `HANDOFF.md`.
+- **Mission-audit depth (user, 2026-11-06):** make the audit practical for starting
+  mission implementation and bug testing. Cover mission families and key flows
+  broadly, label evidence and unknowns, and avoid spending another day tracing
+  byte-level internals when the recovered behavior is already sufficient to guide
+  a focused implementation. This is not a byte-for-byte remake requirement.
 - For the startup sequence, the user wants close retail experience parity rather
   than byte-for-byte matching. Their friend will supply the skater editor; keep
   the surrounding team/profile flow on PC keyboard input. Default viewer gain is
@@ -327,6 +337,18 @@ ignored and local; no commits/uploads without explicit instruction.
   inputs: `research/SCORING_1TO1.md`.
 - 2026-11-02: user said the Rust skate-audio build is "way off" and must not be used as an audio reference. Use the retail binary (IDA on a scratch copy of the TU3 i64), retail data files and retail captures instead.
 
+## Mission audit merged scope and preservation rule (2026-11-07)
+
+The user merged the active mission-system audit with the attached master mission architecture/reconstruction/parity specification. The unified target is the complete retail **single-player** mission/career experience: audit, then implement evidence-backed gaps and verify observable behavior. Multiplayer and Party Play are excluded from implementation/parity for now; inspect shared behavior only where a single-player path depends on it or compatibility requires it. See `research/MISSION_AUDIT_SCOPE_MERGE.md` for scope, deliverables crosswalk, current gaps and phased roadmap. The original attachment is specification, not evidence about retail behavior.
+
+**Never delete or overwrite any existing mission-audit text by accident.** The master audit, shared `HANDOFF.md`, and this memory record are append-only. Correct old facts with a dated appended correction, preserving the old statement. Before editing, run `tools/mission_data/snapshot_audit.ps1`; after editing run `tools/mission_data/verify_audit_preservation.ps1 -SnapshotDirectory <verified-snapshot>`, then whitespace/diff checks and a post-edit snapshot. Never prune or overwrite timestamped audit backups. These local copies do not protect against loss of the entire disk/backup directory. The earlier reported ~300 KB uncommitted audit body remains unrecovered; never claim the current reconstruction restores it.
+## Mission-audit scope and preservation rule (user, 2026-11-07)
+- Unified objective and roadmap: `research/MISSION_AUDIT_SCOPE_MERGE.md` merges the existing active audit with the user-supplied “MASTER MISSION SYSTEM AUDIT, RECONSTRUCTION & RETAIL PARITY” prompt. Keep the user's existing priorities (HUD/objectives/results, rewards/progression, modes/timers, signup/spawns/events, FTL, Death Race, indicators/splines, DMOs and retail build provenance) and extend through evidence-backed implementation and observable verification for the complete single-player mission experience. Multiplayer and Party Play implementation remain out of scope.
+- **Never delete, truncate, replace or regenerate over any existing audit finding.** Before editing `research/MISSION_SYSTEM_AUDIT.md`, `HANDOFF.md` or `PROJECT_MEMORY.md`, run `tools/mission_data/snapshot_audit.ps1`; make additive edits only; run `verify_audit_preservation.ps1 -SnapshotDirectory <snapshot>`, `git diff --check`, then create a post-edit snapshot. Keep every backup. Correct old statements by appending a dated correction that references them. If preservation verification fails, stop and restore from the verified snapshot before proceeding.
+## Mission audit preservation (user instruction, 2026-11-07)
+
+The mission audit scope and implementation objective are consolidated in research/MISSION_AUDIT_SCOPE_MERGE.md. **Never accidentally delete, truncate, replace or overwrite existing audit content.** Keep the mission audit, shared handoff and project memory append-only; record corrections as dated addenda that preserve the original. Snapshot before changing these records and verify the full prior text remains present afterward with tools/mission_data/verify_audit_preservation.ps1. This rule is a hard part of the active mission goal.
+
 ## Replay Editor (2026-11-06)
 
 - Create > Replay Editor is a port of TU3's ICELITE take editor (FE state 12, FEReplayMenu natives): evidence, addresses
@@ -360,3 +382,47 @@ ignored and local; no commits/uploads without explicit instruction.
 - FE text: in a multiline Apt text field `^` is a forced line break (TU3 FE text builder 0x82CA14D0, gated on
   AptAllocateStringParameters.bMultiline, not bWordWrap); `AptInstance::text_lines` follows it. A `RetailScreen` whose movie
   reads native state only in its constructor can set `rebuild_each_open_` to load the movie per open, as ScreenManager does.
+
+## Follow leader stance facts (2026-11-10, Claude; research/follow_mission_animation/22, 32, 33)
+* AnimationState starts GOOFY; set_natural_stance(0) toggles bits 31 and 30. board_flipped = bit31 != mirrored. Skeleton root = recorded deck turned 180 degrees while bit 31 is set.
+* Line node flag bits: 0x01 recorded board_flipped, 0x02 crouch, 0x04 air, 0x08 off-board. Retail steers to the EFFECTIVE deck (82453A58: X / Z negated on 0x01).
+* Route links are separate recordings: at a seam the raw deck can turn 180 degrees while the effective deck is continuous; read such a link turned (deck + flag bit 0) so the leader's deck stays continuous.
+* Retail pushes while fakie (GetPushDirection negates the deck Z while IsRidingFakie); HoldPattern is only for swapped tricks; SkaterFacePres holds one face pose per character.
+* Console check without starting the game: `skate3_npc_line_replay . ../data private/menu/tu3-mapped.bin regular <ftl ids>`.
+
+## World DMOs (2026-11-10, Claude; research/WORLD_DMOS.md)
+* The open world's own placed props (benches, bins, newspaper boxes, vending machines) are the tDMOData (0x00EB001D) of each `content/worldDIST_<District>.big` cSim cell: University 479, DownTown 800, Industrial 180. Table `private/livingworld/world-dmos.tsv` from `tools/livingworld/export_world_dmos.py`; the viewer spawns them at map load (`world_dmos` in tools/deck_viewer/main.cpp) as live props with a locator, frozen in the DMO pool.
+* A streamed DMO's locator id is its tDMOData entry +0x60 (`id_a`), RECOVERED from GetStreamedLocator 82C50888; the SKATER.P persistence records are keyed by it and win over the authored spot. The +0x68 guid is what waypoint groups reference.
+* Console check: `skate3_mission_dmo_check ../data/content/parkassets.big private/livingworld/world-dmos.tsv University` (479/479 resolve).
+
+
+## Active mission implementation scope (2026-11-10)
+
+- User requested the early career mission chain through the skate.Park editor challenges. Scope includes the first four University missions, the post-Shingo transition to Movin' On Up and DIY Skate Park, and all challenges in skate.Park / editor worlds. Do not launch the game or viewer unless asked. Preserve the shared audit by appending only and snapshotting before audit updates.
+
+## Startup mission HUD follow-up (2026-11-10)
+
+Get Your Trick On (`photo_univ_08`) has a retail-authored objective call to `ObjectivePoints.IsSequenceNewlyCompletePoints()`. The runtime now maps it to the one-tick `sequence_points` event from the score feed; this is INFERRED and requires retail runtime comparison. Audit detail is in `research/MISSION_SYSTEM_AUDIT.md`, section â€œ2026-11-10 startup-chain implementation: Get Your Trick On sequence event.â€
+## Mission result HUD host fix (2026-11-10)
+
+Before clearing its runtime on completion/failure, MissionHost now preserves the retail authored central message and success/failure audio hook so the existing hudcentral movie can display them after teardown. The end-screen delay/options remain provisional and this path still needs user-visible verification. See `research/MISSION_SYSTEM_AUDIT.md` for build evidence and limits.
+## Sequence-gated mission HUD rows (2026-11-10)
+
+The objective HUD host now represents mode-5 rows as inactive until the score feed reports an active sequence, while keeping completion latched separately. This is INFERRED from the candidate TU3 activation mapping; native indexed-state writer and in-game visibility are still unverified. See the latest startup-chain HUD section in `research/MISSION_SYSTEM_AUDIT.md`.
+## Start Park native stream census (2026-11-10)
+
+The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 45 textures; Sim has 18 arenas including 6 model/instance/collision groups. Native parsing works, but no first-party assembler joins those to a playable SkateMap yet. Details and reproduction command are in the latest Start Park section of `research/MISSION_SYSTEM_AUDIT.md`.
+
+## Particles (2026-11-11)
+
+- TU3 has one particle system; its catalogue is the leaf `particleeffects` collections in db.big and effects are created by the
+  collection's `type` field, not the enum names (type 9 = `splash`). No sparks / rain / exhaust / HoM / HUD particles exist.
+  World-placed emitters (record 0x00EB001C) have no placements in the base game. Evidence, port map and gaps: research/PARTICLES.md.
+- The IDA symbol types for AudioSurfaceMap-adjacent records drift: AudioPresentation::SkaterData is 544 bytes in TU3 (type says
+  512) and PhysOut_Collision fields after +0xCC0 sit 0x20 later than the type says. Trust code offsets over symbol layouts.
+
+- Career chain (2026-11-11, research/CAREER_CHAIN.md): objective activation follows challenges.ObjectiveFlow (attrib CE53161A0E754F51, TU3 82C6D168); the objective list under attrib ECAEB8E619A68AF3 is the hint list (presentation only), the real FailureObjectives key is 40D40861DD9A6CC6. APT PushByte is signed (hudtutorial's 246 / 236 are SetState -10 / -20). Mission bundle is S3MIS020 (prepare_district.py --all-worlds).
+
+- Mission bundle must be S3MIS020 (2026-11-11): tools/private_build_bundle.py imports missions/University.s3mission from the team pack and can overwrite it with an older format; the viewer prints MISSION_BUNDLE WARNING. Regenerate with prepare_district.py --all-worlds. Retail FTL failures are FailureObjectives (attrib 40D40861DD9A6CC6): PCU >= 100 m, Shingo >= 50 m.
+
+- Team bundle import (tools/private_build_bundle.py) also replaces src/generated/world_native.glsl and character_native.glsl with the pack's copies: after an import re-run `python -B tools/generate_world_shader.py "G:/Skate 3 recomp/private/shader-math-20261110" src/generated/world_native.glsl` (47 programs; the pack's 45 lack the incandescent signs, which then draw magenta) and prepare_district.py --all-worlds for the S3MIS020 mission bundle. Playable copy for the user: G:\Skate 3 recomp\Skate 3 Playtest\Play Skate 3.bat (exe + rexruntime.dll copied from work\audio-focus-build; runs from the repo).

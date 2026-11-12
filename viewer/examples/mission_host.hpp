@@ -11,6 +11,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <functional>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -29,12 +30,28 @@ namespace skate3::viewer::host {
 struct GameplayTelemetry {
     std::uint64_t tick = 0;      // producer tick; a tick is consumed once
     bool in_sequence = false, sequence_completed = false, wiping_out = false, went_off_board = false;
+    std::set<std::string> begun_tricks, begun_trick_groups;
+    std::optional<bool> wipeout_over;
     std::vector<std::set<std::string>> completed_trick_groups; // groups of each trick completed this tick
     std::vector<std::string> completed_tricks;                 // their scoring_trick collection names
-    bool off_board = false, on_ground = false, grinding = false, manualing = false, nose_manual = false;
+    bool off_board = false, on_ground = false, in_air = false, riding_fakie = false, grinding = false, manualing = false, nose_manual = false;
     float manual_length = 0, manual_time = 0, grind_length = 0, current_spin_degrees = 0;
     std::optional<float> grind_finished_length, sequence_points;
     bool air_finished = false; float air_spin_degrees = 0, air_height = 0; int air_body_flips = 0;
+};
+// ==== career chain ==== what the park / DMO natives read, refreshed by the viewer every tick (HOST adapters over the port's own
+// park editor, live props and grind owner; the native calls themselves are the retail scripts').
+struct MissionWorldView {
+    struct Prop { std::string name; std::array<float,3> at{}, lo{}, hi{}; };      // the challenge's placed props (world AABB)
+    struct Piece { std::uint32_t handle{}; std::uint64_t recipe{}; std::array<float,3> at{}; };
+    std::vector<Prop> props;
+    std::vector<Prop> park_objects;                   // the park's DMOs (park_session::park.objects), in list order
+    int quick_menu_sub{-1};                           // the editor's quick menu submenu while open (0 main, 2 colour, 3 branding, 4 style)
+    bool grabbing{};                                  // off-board grab / push of a prop (PhysState_OffBoard_Pushing 502)
+    std::array<float,3> player{};
+    std::optional<std::array<std::uint64_t,2>> grind_guids; // the grind's spline GUIDs while grinding (GrindOutputFields +224 / +232)
+    bool in_dropper{}; int fe_mode{};                 // object dropper open; its FE mode (1 free cam, 2 catalog, 3 manipulate, 4 group select)
+    std::vector<Piece> held, highlighted, pieces;     // held / highlighted items and the park's placed pieces
 };
 class MissionHost {
     missions::Catalog catalog_;
@@ -50,6 +67,9 @@ class MissionHost {
     WORD previous_buttons_{};
     std::string requested_id_;
     bool wiping_=false;float out_of_range_seconds_=0.f;
+    bool sequence_active_=false;
+    std::set<std::string> sequence_trick_groups_, sequence_tricks_;
+    bool kill_it_replay_{};
     // cChallengeObjective::mCompletedTricks: the last 32 tricks completed while the objective is active (S2
     // objectives.rs TrickCompleteMsg; INFERRED for Skate 3), held here as their trick-group sets.
     std::deque<std::set<std::string>> completed_groups_;
@@ -61,6 +81,27 @@ class MissionHost {
                           float air_spin=0,air_height=0; int air_flips=0; } acc_{};
     std::uint64_t telemetry_tick_=(std::numeric_limits<std::uint64_t>::max)();
     std::string completed_title_;
+    bool last_completed_killed_it_{};
+    std::optional<std::uint64_t> owned_pending_tick_;
+    // ==== career chain ==== the running challenge's presentation output: the tutorial callout (hud2/hudtutorial, event 20 / 21), the last
+    // speech line (event 3: speaker + line id; speech playback is not ported), and the scripts' host requests.
+    std::optional<std::string> callout_;
+    std::vector<std::string> callout_buttons_; // events 56 (clear) / 57 (add a park-editor action) -> button names
+    // A started presentation group plays its events in order; Wait (4, arg1 = seconds) holds the rest of that group
+    // (cChallengePresentationDirector::StartPresentation 0x82DBACA0 runs a group's event list; RECOVERED event names, timing INFERRED).
+    struct PresentationGroup { std::string objective, source; std::vector<missions::PresentationEvent> events; std::size_t next{}; float wait{}; };
+    std::vector<PresentationGroup> presentations_;
+    std::string last_speech_;
+    std::vector<std::pair<std::string,std::vector<missions::NativeValue>>> requests_;
+    std::function<std::optional<missions::NativeValue>(std::string_view,const std::vector<missions::NativeValue>&)> native_host_;
+    bool marker_set_{};
+    bool objectives_view_{};
+    bool evaluation_=true;
+    MissionWorldView view_;
+    std::vector<std::size_t> testers_; std::vector<std::string> tester_guids_; // DMOs.AddDMOVolumeTester handles -> prop index
+    static constexpr std::size_t park_tester_base=1u<<20;                          // tester targets at and above: the park's DMOs
+    std::string completed_central_message_, completed_audio_hook_;
+    std::string failed_audio_hook_;
     bool freeplay_{};
     const WorldDirectory* worlds_{}; // ==== worlds ==== every world's map (set by the host; null keeps the University / city-maps lookup)
     // ==== worlds ==== walk-in travel: the `teleports` challenge (ChallengeType 45, Lua stategraph `teleport`) whose TeleporterTrigger
@@ -131,9 +172,17 @@ private:
     // ==== missions ==== follow the leader (deck viewer, challenge_ai_lines.hpp): Leader.GetDistanceToSkater /
     // GetDistanceToNearestAISkater inputs and a session-marker use, held until the next objective tick consumes them.
     std::optional<float> leader_distance_,nearest_ai_distance_;
+    // ==== Anywhere photos ==== the photographer the LB quick menu placed (matrix: X, Y, Z axes and position, column-major 16), the
+    // player's last point and the bumpers (Input.IsLeft/RightBumperHeld).
+    std::optional<std::array<float,16>> photographer_;std::uint64_t photographer_version_{};
+    missions::Point last_point_{};bool left_bumper_{},right_bumper_{};
     bool marker_used_{};
     std::uint64_t accepts_{},completions_{};
     std::string last_completed_id_;
+public:
+    struct CareerResult { std::string id; unsigned tier; };
+private:
+    std::vector<CareerResult> accepted_career_results_;
     // ==== missions ==== objectives_shared volume handler h_7D651E5976F7947C (RECOVERED): when the leader enters
     // FTLEndVolume the AI is pinned, the DistanceMeter hidden and FollowTheLeaderRemainingTimer =
     // ChallengeTimer.AddHUDCountdownTimer(10.0) starts with the TimerHUD; its expiry is the challenge timer end, evaluated
@@ -154,8 +203,16 @@ private:
 public:
     MissionHost(const std::filesystem::path& bundle,std::string_view id,std::string district="DIST_University",bool content_browser=false,bool freeplay=false):catalog_(missions::Catalog::read(bundle)),career_(catalog_),content_browser_(content_browser),active_district_(std::move(district)),entries_(catalog_,active_district_),freeplay_(freeplay){
         if(!content_browser_&&catalog_.career_start.empty())throw std::runtime_error("Career startup data missing; regenerate the mission bundle");
+        if(catalog_.format_version<20)std::cout<<"MISSION_BUNDLE WARNING "<<bundle.string()<<" is S3MIS0"<<catalog_.format_version
+            <<": no objective flow, hints, failure handlers or park missions' world data (career chain). Regenerate it: "
+               "python -B tools/mission_data/prepare_district.py --all-worlds (research/CAREER_CHAIN.md)"<<std::endl;
+        else if(catalog_.format_version<21)std::cout<<"MISSION_BUNDLE WARNING "<<bundle.string()
+            <<": regenerate as S3MIS021 to load the retail Kill It objective groups (research/CAREER_CHAIN.md)"<<std::endl;
         read_map_info(bundle.parent_path().parent_path()/"mission-data"/"world-mapinfo.tsv");
         entries_.set_admission([this](std::string_view mission){return content_browser_||career_.available(mission);});
+        // ==== career chain ==== a completed challenge drops its walk-in sign-up, marker and sign-up character (user request
+        // 2026-11-11; HOST policy: retail keeps completed challenges replayable, here through the Challenge Map / Retry).
+        entries_.set_walk_in_filter([this](std::string_view mission){return content_browser_||!career_.completed(mission);});
         requested_id_=std::string(id);
         initial_=catalog_.find(id);
         if(id.empty()||location_id(id)||(!content_browser_&&!career_.available(id)))for(const auto& m:catalog_.missions)if((content_browser_||career_.available(m.id))&&m.district==active_district_&&m.start&&!m.owned_objectives.empty()){initial_=&m;break;}
@@ -166,6 +223,18 @@ public:
         std::cout<<"MISSION_ENTRY district="<<active_district_<<" initial="<<initial_->id<<"; original signup HUD/poster; native progression admission and mission completion pending\n";
     }
     missions::CareerProgression::Snapshot career_snapshot() const { return career_.snapshot(); }
+    // ==== career chain ==== SKATER.P RewardData totals (board sales / cash) into the career's kind 0 / 4 / 5 triggers (the board-sales
+    // milestones: milestone_01_complete at 15000 opens photo_anyw_11). Fires what now holds; true when the career changed.
+    bool career_rewards(std::uint64_t board_sales,std::uint64_t cash,std::uint64_t lifetime_cash){
+        career_.set_reward_totals(board_sales,cash,lifetime_cash);
+        const auto before=career_.snapshot().fired;
+        if(!career_.evaluate())return false;
+        for(const auto& id:career_.snapshot().fired)if(!before.contains(id))std::cout<<"CAREER_ACTION fired "<<id<<" (board sales "<<board_sales<<", cash "<<cash<<")"<<std::endl;
+        for(const auto& reward:career_.take_rewards())std::cout<<"CAREER_REWARD "<<reward<<" (Unlock.UnlockProgressionReward; the reward unlock is not ported)"<<std::endl;
+        return true;
+    }
+    const std::vector<CareerResult>& accepted_career_results() const { return accepted_career_results_; }
+    void clear_accepted_career_results() { accepted_career_results_.clear(); }
     // ==== worlds ==== TU3 re-activates every persistent progression action that has not fired whenever a career starts or loads
     // (827CEA60, research/SAVE_CAREER.md 3.1), so a save made before a DLC pack's starting action fired still gets that pack's challenges
     // (Danny Way's walk-in teleports among them). The port keeps no DLC starting-action ids: on a restore it re-applies the DLC part of
@@ -180,11 +249,14 @@ public:
         }
         if(challenges||actions)std::cout<<"CAREER_DLC_START re-applied challenges="<<challenges<<" actions="<<actions<<" (unfired DLC starting actions, TU3 827CEA60)\n";
         career_.restore(merged);
+        // Actions a save left pending whose triggers already hold (e.g. photo_univ_05_complete, packed since 2026-11-12) fire now.
+        if(career_.evaluate()){std::cout<<"CAREER_RESTORE fired pending actions that already hold"<<std::endl;for(const auto& reward:career_.take_rewards())std::cout<<"CAREER_REWARD "<<reward<<'\n';}
         // --mission-inspect of a challenge the restored save has unlocked: open it (it was locked before the restore).
         if(const auto* wanted=catalog_.find(requested_id_);wanted&&wanted!=initial_&&!runtime_&&career_.available(wanted->id)&&wanted->start){
             initial_=wanted;std::cout<<"MISSION_ENTRY initial="<<initial_->id<<" (unlocked by the restored career)"<<std::endl;}
     }
     const std::string& active_district()const{return active_district_;}
+    const missions::Mission* catalog_mission(std::string_view id)const{return catalog_.find(id);}
     std::string destination_district(std::string_view id)const{
         for(const auto& location:catalog_.locations)if(location.id==id)return catalog_.district;
         for(const auto& d:catalog_.map_districts)for(const auto& location:d.locations)if(location.id==id)return location_world(d,location);
@@ -205,6 +277,10 @@ public:
     }
     // The running challenge (after accept, until completion / leaving), and how many accepts there have been.
     const missions::Mission* active_mission()const{return runtime_?&runtime_->mission():nullptr;}
+    // ==== challenge sign-up characters ==== a challenge whose prerequisites are met in the career (not in Free Play).
+    bool challenge_available(std::string_view id)const{return !freeplay_&&(content_browser_||career_.available(id));}
+    // Shown in the world (sign-up marker, sign-up character, walk-in sign-up): available and not completed yet.
+    bool challenge_signup_shown(std::string_view id)const{return challenge_available(id)&&(content_browser_||!career_.completed(id));}
     std::uint64_t accepts()const{return accepts_;}
     // The follow countdown (seconds left) while it runs; leader_arrived() starts it once per attempt.
     std::optional<float> follow_remaining()const{return follow_remaining_;}
@@ -226,10 +302,141 @@ public:
     const std::string& last_failed_id()const{return last_failed_id_;}
     const std::string& failed_message()const{return failed_message_;}
     std::uint64_t completions()const{return completions_;} // MISSION_COMPLETE count (the central message edge)
-    std::string central_complete_message()const{return runtime_?runtime_->mission().central_complete:std::string{};}
+    std::string central_complete_message()const{return completed_central_message_;}
+    std::string central_complete_audio_hook()const{return completed_audio_hook_;}
+    std::string central_failed_audio_hook()const{return failed_audio_hook_;}
     std::optional<int> follow_indicator()const{return runtime_?runtime_->follow_indicator():std::nullopt;}
     void set_leader_telemetry(std::optional<float> leader,std::optional<float> nearest_ai){leader_distance_=leader;nearest_ai_distance_=nearest_ai;}
+    // Objectives.SetEvaluationStatus: false holds the objective group (scripts not run) - a follow challenge before its countdown ends.
+    void set_objective_evaluation(bool on){evaluation_=on;}
     void note_session_marker_used(){marker_used_=true;}
+    // ==== Anywhere photos ==== (photo_anyw_*: Billboard / Ad photos). Retail: started from the Challenge Map where the player is; the LB
+    // quick menu's B row reads ID_PHONELIST_PLACE_PHOTOGRAPHER while HUDComponents.GetPhoneListCanShowPhotographerOption is true
+    // (hudphonelist.apt, RECOVERED) and places the photographer (AnywherePhotoManager, native, not traced).
+    static bool anywhere(const missions::Mission& m){return m.family=="anywhere_photos";}
+    bool photographer_option()const{return runtime_&&anywhere(runtime_->mission());}
+    const std::optional<std::array<float,16>>& photographer()const{return photographer_;}
+    std::uint64_t photographer_version()const{return photographer_version_;}
+    void set_bumpers(bool left,bool right){left_bumper_=left;right_bumper_=right;}
+    // INFERRED placement: where the player stands, facing the player's heading (the skater then rides past in front of the lens).
+    void place_photographer(const missions::Point& at,float heading){
+        if(!photographer_option())return;
+        const float c=std::cos(heading),s=std::sin(heading);
+        photographer_=std::array<float,16>{c,0.f,-s,0.f, 0.f,1.f,0.f,0.f, s,0.f,c,0.f, at[0],at[1],at[2],1.f};++photographer_version_;
+        std::cout<<"ANYWHERE_PHOTO photographer placed at "<<at[0]<<','<<at[1]<<','<<at[2]<<" heading "<<heading<<" ("<<runtime_->mission().id<<")"<<std::endl;}
+    // A Challenge Map selection of an Anywhere challenge starts it where the player is (no location to travel to).
+    bool start_anywhere(std::string_view id){
+        const auto* m=catalog_.find(id);if(freeplay_||!m||!anywhere(*m)||(!content_browser_&&!career_.available(id)))return false;
+        entries_.leave();initial_=m;reset();
+        runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);
+        kill_it_replay_=career_.completed(m->id)&&!m->killed_it_groups.empty();
+        photographer_.reset();++photographer_version_;
+        ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
+        last_tick_=(std::numeric_limits<std::uint64_t>::max)();
+        std::cout<<"MISSION_ENTRY anywhere "<<m->id<<" ("<<m->title<<"): place the photographer (LB + B)"<<std::endl;return true;}
+    bool is_anywhere(std::string_view id)const{const auto* m=catalog_.find(id);return m&&anywhere(*m);}
+    void note_session_marker_set(){marker_set_=true;} // ==== career chain ==== ObjectiveSessionMarker.JustSetSessionMarker (cMsgSetMarker)
+    // ==== career chain ==== the host's answers to the park / DMO natives (DMOs.*, ObjectDropper.*, Terrain.*, Grind.IsGrindingGUID).
+    void set_native_host(std::function<std::optional<missions::NativeValue>(std::string_view,const std::vector<missions::NativeValue>&)> host){native_host_=std::move(host);}
+    void set_world_view(MissionWorldView v){view_=std::move(v);}
+    const MissionWorldView& world_view()const{return view_;}
+    // The park / DMO natives answered from the world view (Frame::host when the viewer sets no other host). HOST adapters; the
+    // GUID -> prop join, the entity typing of props and the dropper mode reads are PROVISIONAL (research/CAREER_CHAIN.md).
+    // A packed trigger volume of the running challenge (script volumes included) containing `at`; nullopt when unknown / unsupported.
+    std::optional<bool> volume_contains(std::uint64_t id,const std::array<float,3>& at)const{
+        const auto* mission=active_mission();if(!mission)return std::nullopt;
+        for(const auto& v:mission->volumes)if(v.id==id){if(!v.supported)return std::nullopt;try{return v.contains({at[0],at[1],at[2]});}catch(const std::exception&){return std::nullopt;}}
+        return std::nullopt;}
+    std::optional<missions::NativeValue> native(std::string_view api,const std::vector<missions::NativeValue>& args){
+        using V=missions::NativeValue;
+        // ==== Anywhere photos ==== (TU3 AnywherePhotoManager natives; HOST answers: the placed photographer and the pad)
+        if(api=="AnywherePhoto.HasUserPlacedPhotographer")return V{photographer_.has_value()};
+        if(api=="AnywherePhoto.GetDistanceToPhotographer"){
+            if(!photographer_)return V{1000.0};
+            const auto& m=*photographer_;const double dx=last_point_[0]-m[12],dy=last_point_[1]-m[13],dz=last_point_[2]-m[14];
+            return V{std::sqrt(dx*dx+dy*dy+dz*dz)};}
+        if(api=="Input.IsLeftBumperHeld")return V{left_bumper_};
+        if(api=="Input.IsRightBumperHeld")return V{right_bumper_};
+        const auto text=[&](std::size_t i)->std::string{if(i>=args.size())return {};if(const auto* s=std::get_if<std::string>(&args[i]))return *s;
+            if(const auto* d=std::get_if<double>(&args[i])){std::ostringstream o;o<<std::setprecision(17)<<*d;return o.str();}return {};};
+        const auto number=[&](std::size_t i)->double{if(i>=args.size())return 0.;if(const auto* d=std::get_if<double>(&args[i]))return *d;if(const auto* s=std::get_if<std::string>(&args[i]))try{return std::stod(*s);}catch(...){}return 0.;};
+        const auto u64=[&](std::size_t i)->std::uint64_t{const auto t=text(i);try{return std::stoull(t);}catch(...){return 0;}};
+        const auto* mission=active_mission();
+        const auto volume_has=[&](std::uint64_t id,const std::array<float,3>& at)->std::optional<bool>{
+            if(!mission)return std::nullopt;
+            for(const auto& v:mission->volumes)if(v.id==id){if(!v.supported)return std::nullopt;return v.contains({at[0],at[1],at[2]});}
+            return std::nullopt;};
+        const auto entity=[](const std::string& name,int type){ // Sk8::Score::EEntityType by the prop's catalogue name (PROVISIONAL)
+            std::string n;for(char c:name)n+=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            switch(type){case 18:return n.find("dumpster")!=std::string::npos;case 28:return n.find("rail")!=std::string::npos;case 29:return n.find("ramp")!=std::string::npos||n.find("kicker")!=std::string::npos;
+                         case 15:return n.find("bench")!=std::string::npos;case 30:return n.find("table")!=std::string::npos;default:return false;}};
+        if(api=="Dmo.GetGuid")return V{"parkobj:"+text(0)}; // a world-scripting DMO handle (WorldScripting.GetSharedVars dmoHandleN) -> its token
+        if(api=="DMOs.AddDMOVolumeTester"&&text(0).starts_with("parkobj:")){ // the park's n-th DMO (handle n, 1-based; PROVISIONAL)
+            std::size_t n=0;try{n=std::stoul(text(0).substr(8));}catch(...){}
+            if(!n)return V{-1.0};testers_.push_back(park_tester_base+n-1);return V{static_cast<double>(testers_.size()-1)};}
+        if(api=="DMOs.AddDMOVolumeTester"){ // the k-th distinct GUID -> the challenge's k-th placed prop (PROVISIONAL join; see the doc)
+            const auto guid=text(0);auto it=std::find(tester_guids_.begin(),tester_guids_.end(),guid);
+            const auto prop=static_cast<std::size_t>(it==tester_guids_.end()?tester_guids_.size():it-tester_guids_.begin());
+            if(it==tester_guids_.end())tester_guids_.push_back(guid);
+            testers_.push_back(prop);return V{static_cast<double>(testers_.size()-1)};}
+        const auto tester_prop=[&]()->const MissionWorldView::Prop*{const auto id=number(0);if(id<0||id>=static_cast<double>(testers_.size()))return nullptr;
+            const auto k=testers_[static_cast<std::size_t>(id)];
+            if(k>=park_tester_base){const auto j=k-park_tester_base;return j<view_.park_objects.size()?&view_.park_objects[j]:nullptr;}
+            return k<view_.props.size()?&view_.props[k]:nullptr;};
+        if(api=="DMOs.IsDMOTesterReady")return V{tester_prop()!=nullptr};
+        if(api=="DMOs.IsDMOInVolume"){const auto* p=tester_prop();if(!p)return V{false};if(const auto in=volume_has(u64(1),p->at))return V{*in};return std::nullopt;}
+        if(api=="DMOs.ReleaseDMOVolumeTester")return V{true};
+        if(api=="DMOs.IsGrabbingDMO")return V{view_.grabbing};
+        if(api=="DMOs.IsTemporaryDMOInVolume"){ // a held (temporary) or placed DMO by its dropper handle
+            const auto handle=static_cast<std::uint32_t>(number(0));
+            for(const auto& p:view_.held)if(handle&&p.handle==handle){if(const auto in=volume_contains(u64(1),p.at))return V{*in};return std::nullopt;}
+            for(const auto& p:view_.park_objects)if(handle&&p.name=="#"+std::to_string(handle)){if(const auto in=volume_contains(u64(1),p.at))return V{*in};return std::nullopt;}
+            return V{false};}
+        if(api=="DMOs.IsOverDMO"||api=="DMOs.IsOnDMO"){
+            const int type=static_cast<int>(number(0));const auto& q=view_.player;bool hit=false;
+            for(const auto& p:view_.props)if(entity(p.name,type)&&q[0]>=p.lo[0]&&q[0]<=p.hi[0]&&q[2]>=p.lo[2]&&q[2]<=p.hi[2])
+                hit=hit||(api=="DMOs.IsOverDMO"?q[1]>=p.hi[1]-.1f:std::fabs(q[1]-p.hi[1])<.6f);
+            return V{hit};}
+        if(api=="ObjectDropper.IsInDropper")return V{view_.in_dropper};
+        if(api=="ObjectDropper.IsInFreeCamMode")return V{view_.in_dropper&&view_.fe_mode==1};
+        if(api=="ObjectDropper.IsInCatalogMode")return V{view_.in_dropper&&view_.fe_mode==2};
+        if(api=="ObjectDropper.IsInManipulateMode")return V{view_.in_dropper&&view_.fe_mode==3};
+        if(api=="ObjectDropper.IsInGroupSelectMode")return V{view_.in_dropper&&view_.fe_mode==4};
+        if(api=="ObjectDropper.IsInQuickMenu")return V{view_.in_dropper&&view_.quick_menu_sub>=0};
+        // The quick menu's colour / branding / style submenus (Q+112 = 2..4; INFERRED from the tutorials' "test for in colour menu").
+        if(api=="ObjectDropper.IsInVisualCustomization")return V{view_.in_dropper&&view_.quick_menu_sub>=2&&view_.quick_menu_sub<=4};
+        const auto has_model=[&](const std::vector<MissionWorldView::Piece>& list){const auto m=u64(0);return std::any_of(list.begin(),list.end(),[&](const auto& p){return p.recipe==m;});};
+        if(api=="ObjectDropper.IsHoldingItemOfModelID")return V{has_model(view_.held)};
+        if(api=="ObjectDropper.IsHighlightingItemOfModelID")return V{has_model(view_.highlighted)};
+        if(api=="ObjectDropper.GetNumberOfItemsSelected")return V{static_cast<double>(view_.held.size())};
+        if(api=="ObjectDropper.GetNumberOfItemsHighlighted")return V{static_cast<double>(view_.highlighted.size())};
+        if(api=="ObjectDropper.GetSelectedItemTerrainID"||api=="ObjectDropper.GetSelectedItemObjectID")return V{view_.held.empty()?0.:static_cast<double>(view_.held.front().handle)};
+        if(api=="ObjectDropper.GetHighlightedItemTerrainID")return V{view_.highlighted.empty()?0.:static_cast<double>(view_.highlighted.front().handle)};
+        if(api=="Terrain.IsInVolume"){
+            const auto handle=static_cast<std::uint32_t>(number(0));const auto volume=u64(1);
+            for(const auto* list:{&view_.held,&view_.pieces})for(const auto& p:*list)if(handle&&p.handle==handle){if(const auto in=volume_has(volume,p.at))return V{*in};return std::nullopt;}
+            return V{false};}
+        if(api=="Grind.IsGrindingGUID"){const auto g=u64(0);return V{view_.grind_guids&&((*view_.grind_guids)[0]==g||(*view_.grind_guids)[1]==g)};}
+        if(native_host_)return native_host_(api,args);
+        return std::nullopt;
+    }
+    // The tutorial callout text id to show (nullopt = hidden) and the scripts' side-effect requests since the last call.
+    const std::optional<std::string>& callout()const{return callout_;}
+    const std::vector<std::string>& callout_buttons()const{return callout_buttons_;}
+    // A park-editor control action (the editor's action table at 0x8302C56C: General_Back, General_QuickMenu, ...) -> the controller
+    // glyph (buttons.rx2 "button_<name>") of the input the object dropper routes it from (research/park_editor/fe.md routing and the
+    // port's park_editor::read_input: left stick moves, D-pad up/down elevates, L-stick click resets; INFERRED pairing).
+    static std::string editor_action_button(std::string_view a){
+        static const std::map<std::string,std::string,std::less<>> table{{"General_Back","B"},{"General_QuickMenu","Back"},{"General_Delete","Y"},{"General_NewObject","X"},
+            {"Manipulate_Place","A"},{"Manipulate_Rotate","R_Trigger"},{"Manipulate_LockAxesLR","R_Bumper"},{"Manipulate_LockAxesUD","R_Bumper"},{"Manipulate_Reset","L3_Click"},
+            {"Manipulate_PlaceAndClone","L_Bumper"},{"Catalog_Browse","R_Bumper"},{"Catalog_Select","A"},{"FreeCam_PickUp","A"},{"FreeCam_GroupSelect","A"},
+            {"FreeCam_Clone","L_Trigger"},{"GroupSelect_Confirm","A"},{"GroupSelect_Add","A"},{"GroupSelect_Remove","Y"},{"GroupSelect_Clone","L_Trigger"},
+            {"General_Pan","Stick_Left"},{"General_Elevate","DPad_UpDown"},{"QuickMenu_Back","B"},{"ColorMenu_Select","A"},{"ColorMenu_Apply","A"},
+            {"ColorMenu_Back","B"},{"ColorMenu_ApplyAll","X"},{"General_AdvancedModifier","L_Trigger"}};
+        const auto it=table.find(a);return it==table.end()?std::string{}:it->second;}
+    std::vector<std::pair<std::string,std::vector<missions::NativeValue>>> take_requests(){return std::exchange(requests_,{});}
+    // The objective status of a running challenge's objective (by index into Mission::objectives).
+    std::optional<missions::ObjectiveStatus> objective_status(std::size_t index)const{if(!runtime_)return std::nullopt;return runtime_->status(index);}
     const missions::Mission& definition()const{return runtime_?runtime_->mission():entries_.selected()?*entries_.selected():*initial_;}
     // The authored challenge start is recovered from the retail mission bundle's locator transform.
     std::optional<std::array<float,16>> active_spawn_transform()const{
@@ -248,10 +455,22 @@ public:
         assets::HudObjectiveModel model;
         const auto* mission=active_mission();if(!mission)return model;
         model.visible=true;model.activity_title=mission->title;
-        for(auto index:mission->owned_objectives)if(index<mission->objectives.size()){
+        model.skatepark_tutorial=mission->family=="tutorial"&&iequals(mission->district,"DIST_StartPark"); // Mission.IsInSkateParkTutorial (INFERRED)
+        const auto& objective_rows=kill_it_replay_?mission->killed_it_groups.front().objectives:mission->owned_objectives;
+        for(auto index:objective_rows)if(index<mission->objectives.size()){
             model.objectives.push_back(format_objective(mission->objectives[index].label_hint,mission->follow_max_distance_meters));
-            model.completed.push_back(latched_.contains(mission->objectives[index].name));
-            model.checkbox_rows.push_back(mission->follow_max_distance_meters.has_value());
+            const auto st=runtime_->status(index,kill_it_replay_);
+            model.completed.push_back(st==missions::ObjectiveStatus::complete);
+            // RECOVERED row states (native row builder, audit 2026-11-10): Disabled 1 -> APT DISABLED 4, Enabled 2 -> INACTIVE 2,
+            // Active 4 -> ACTIVE 3, Complete 8 -> SUCCESS 1, Failed 16 -> FAIL 0. A mode-5 objective is Active while its sequence runs
+            // (OnSequenceBegin), so an Enabled mode-5 row shows ACTIVE during a sequence.
+            const bool sequence_live=st==missions::ObjectiveStatus::enabled&&mission->objectives[index].trigger_activation_mode==5u&&sequence_active_;
+            model.states.push_back(st==missions::ObjectiveStatus::complete?1:st==missions::ObjectiveStatus::failed?0:st==missions::ObjectiveStatus::active||sequence_live?3:st==missions::ObjectiveStatus::enabled?2:4);
+            model.active_rows.push_back(st==missions::ObjectiveStatus::active||sequence_live);
+            // RECOVERED TU3 row type is carried per objective by S3MIS017, directly from the
+            // retail Int16 field and constructor default. Do not infer checkbox/fraction layout
+            // from FTL, Photo, Film or any mission ID.
+            model.checkbox_rows.push_back(mission->objectives[index].checkbox_row);
         }
         return model;
     }
@@ -276,13 +495,13 @@ public:
             assets::ChallengeMapModel::Item done_category=category; // map_listing completed predicate: the career's completed challenges
             for(const auto& m:catalog_.missions){
                 if(!content_browser_&&!career_.available(m.id))continue;
-                if(!m.start||m.title.empty()||m.id=="ots_ind_01")continue;
+                if((!m.start&&!anywhere(m))||m.title.empty()||m.id=="ots_ind_01")continue; // Anywhere photos: no location, started in place
                 const auto match=missions::evaluate_map_filter(m,filter);
                 if(!match.error.empty())throw std::runtime_error("Original map filter "+filter.id+" failed: "+match.error);
                 if(!match.value.value_or(false))continue;
                 // No helper text: TU3's HasHelper (826485A0) is true only for map_filter / map_listing rows (the category above).
                 assets::ChallengeMapModel::Item row;row.mission_id=m.id;row.text=text(m.title);row.description=text(m.description);
-                row.can_travel=m.district==active_district_||!district_map(m.district).empty();row.can_sign_up=row.can_travel&&(!m.owned_objectives.empty()||(m.family=="tutorial"&&!m.objectives.empty()));
+                row.can_travel=anywhere(m)||m.district==active_district_||!district_map(m.district).empty();row.can_sign_up=row.can_travel&&(!m.owned_objectives.empty()||(m.family=="tutorial"&&!m.objectives.empty()));
                 for(auto index:m.owned_objectives)if(index<m.objectives.size()&&!m.objectives[index].label_hint.empty())row.objectives.push_back(text(m.objectives[index].label_hint));
                 if(m.start)row.map_offset=map_offset(m.district,(*m.start)[12],(*m.start)[14]); // the cursor; its ChallengeIcon is not ported
                 (!content_browser_&&career_.completed(m.id)?done_category:category).children.push_back(std::move(row));
@@ -337,20 +556,49 @@ public:
     bool restart(std::string_view id){
         const auto* m=catalog_.find(id);if(freeplay_||!m)return false;
         entries_.leave();initial_=m;reset();
-        runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
+        runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);
+        kill_it_replay_=career_.completed(m->id)&&!m->killed_it_groups.empty();
+        ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
         last_tick_=(std::numeric_limits<std::uint64_t>::max)();
         std::cout<<"MISSION_ENTRY retry "<<m->id<<'\n';return true;}
     const std::string& last_completed_id()const{return last_completed_id_;}
+    bool last_completed_killed_it()const{return last_completed_killed_it_;}
+    // ==== career chain ==== Quit Challenge: global/abandonchallenge (objectives_shared aa5b0744 / tutorials 5371e93a) plays
+    // AudioPlayerQuitChallenge and goes to `complete` without a pass, so the career does not advance and no end screen opens.
+    bool quit(){
+        if(!runtime_)return false;
+        const auto& m=runtime_->mission();
+        std::cout<<"MISSION_QUIT "<<m.id<<" (global/abandonchallenge; quit speech "<<(m.audio_player_quit.empty()?std::string("-"):m.audio_player_quit)<<" not played)"<<std::endl;
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
+        sequence_active_=false;callout_.reset();presentations_.clear();return true;}
     // ==== missions ==== SignUp.SetAutoSignUp (completion scripts, RECOVERED): the challenge whose sign-up opens after the
-    // end screen's Continue. Taken once; the viewer moves the player to its sign-up and opens the poster (user retail
+    // end screen's Continue. Kept pending until the viewer can route to its sign-up and open the poster (user retail
     // captures 2026-11-03: Get Your Trick On after PCU Tour, This Is How We Do It after Get Your Trick On).
-    std::optional<std::string> take_auto_signup(){
-        auto id=career_.take_auto_signup();if(!id||freeplay_)return std::nullopt;
-        const auto* m=catalog_.find(*id);if(!m||m->district!=active_district_||!m->start)return std::nullopt;
-        return id;}
+    std::optional<std::string> pending_auto_signup()const{
+        if(freeplay_)return std::nullopt;
+        const auto id=career_.pending_auto_signup();if(!id)return std::nullopt;
+        const auto* m=catalog_.find(*id);if(!m||!m->start)return std::nullopt;
+        return id;
+    }
+    void consume_auto_signup(){(void)career_.take_auto_signup();}
+    // The open sign-up poster's challenge starts (the A press; also a world-switch arrival).
+    bool accept_selected(){
+        if(!modal()||!entries_.selected())return false;
+        owned_pending_tick_.reset();callout_.reset();presentations_.clear();testers_.clear();tester_guids_.clear();
+        const auto& mission=*entries_.selected();
+        runtime_=std::make_unique<missions::ObjectiveRuntime>(mission);
+        kill_it_replay_=career_.completed(mission.id)&&!mission.killed_it_groups.empty();
+        entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;sequence_active_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();
+        std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)"<<std::endl;return true;}
     void map_signup(std::string_view id){if(freeplay_||!entries_.open(id))throw std::runtime_error("Map challenge has no source-backed signup in this mode");std::cout<<"MISSION_ENTRY map confirmation "<<id<<'\n';}
     bool modal()const{return entries_.state()==missions::EntryController::State::confirmation;}
-    void reset(){if(runtime_)runtime_->reset();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();completed_groups_.clear();latched_.clear();completed_names_.clear();acc_={};follow_remaining_.reset();leader_end_volume_reached_=false;}
+    // ==== career chain ==== Challenge Objectives (Career Challenge pause row): the running challenge's challenge_info (title, description,
+    // objectives) in the original challenge_signup poster, read only; A or B closes it. INFERRED stand-in for the retail
+    // challenge/challenge_objectives screen, which builds its panel around the same challenge_info control (its constants:
+    // mChallengeInfo, mState_UpdateObjectives, ID_COMMON_BACK). The game stays paused while it is open.
+    bool objectives_view_open()const{return objectives_view_;}
+    void open_objectives_view(){if(runtime_){objectives_view_=true;std::cout<<"MISSION_PAUSE Challenge Objectives "<<runtime_->mission().id<<std::endl;}}
+    void reset(){if(runtime_)runtime_->reset();owned_pending_tick_.reset();callout_.reset();presentations_.clear();requests_.clear();testers_.clear();tester_guids_.clear();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();completed_groups_.clear();latched_.clear();completed_names_.clear();acc_={};follow_remaining_.reset();leader_end_volume_reached_=false;sequence_active_=false;}
     bool input(WORD buttons,bool key_accept,bool key_decline,bool paused,std::string_view scripted={},bool suppress_actions=false){
         if(freeplay_)return false;
         const auto pressed=[&](WORD bit){return (buttons&bit)&&!(previous_buttons_&bit);};
@@ -362,10 +610,21 @@ public:
         // Synchronize the edge latch but consume this transition tick so the
         // held button cannot accept the newly opened poster on the next tick.
         if(suppress_actions)return true;
+        if(objectives_view_){if(accept||decline){objectives_view_=false;std::cout<<"MISSION_PAUSE Challenge Objectives closed"<<std::endl;}return true;}
         if(paused)return false;
+        // HOST test hook (--mission-entry-input FRAME:force_objective / force_complete): TU3's debug ForceObjectiveComplete on the running
+        // challenge; the completion then runs exactly as a predicate's would (presentation events, flow, career progression, end screen).
+        if(runtime_&&(scripted=="force_objective"||scripted=="force_complete"||scripted=="force_kill")){
+            const bool killed_it=scripted=="force_kill";
+            do{
+                if(!runtime_->force_next(killed_it))break;
+                std::cout<<"MISSION_TEST force "<<(killed_it?"Kill It":"Owned It")<<" objective ("<<definition().id<<")"<<std::endl;
+                take_presentation();
+            }while(scripted!="force_objective"&&!(killed_it?runtime_->killed_it_complete():runtime_->group_complete()));
+            check_completion();return true;}
         if(modal()){
             if(decline){std::cout<<"MISSION_ENTRY decline "<<definition().id<<'\n';entries_.decline();}
-            else if(accept){runtime_=std::make_unique<missions::ObjectiveRuntime>(*entries_.selected());entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)\n";}
+            else if(accept)accept_selected();
             return true;
         }
         if(open&&park_teleport_nearby_){teleport_matrix_=park_teleports_[*park_teleport_nearby_].end;park_teleport_taken_=true;std::cout<<"TELEPORT park slot "<<*park_teleport_nearby_<<'\n';return true;}
@@ -380,6 +639,11 @@ public:
     std::optional<std::array<float,16>> take_teleport_matrix(){return std::exchange(teleport_matrix_,std::nullopt);}
     void fill(assets::MissionEntryModel& model)const{
         model={};if(freeplay_)return;
+        if(objectives_view_&&runtime_){const auto& m=runtime_->mission();model.view=assets::MissionEntryModel::View::confirmation;
+            model.title=m.title;model.description=m.description;model.family=m.family;model.can_accept=false;
+            const auto& objective_rows=kill_it_replay_?m.killed_it_groups.front().objectives:m.owned_objectives;
+            for(auto index:objective_rows)if(index<m.objectives.size()&&!m.objectives[index].label_hint.empty())model.objectives.push_back(format_objective(m.objectives[index].label_hint,m.follow_max_distance_meters));
+            return;}
         const auto* selected=entries_.selected();
         if(!selected&&park_teleport_nearby_){model.view=assets::MissionEntryModel::View::nearby;model.title="ID_COMMON_TELEPORT";return;}
         if(runtime_)return;
@@ -387,11 +651,14 @@ public:
         if(!selected)return;
         model.view=modal()?assets::MissionEntryModel::View::confirmation:assets::MissionEntryModel::View::nearby;
         model.title=selected->title;model.description=selected->description;model.family=selected->family;model.can_accept=!selected->objectives.empty();
-        for(auto index:selected->owned_objectives)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(format_objective(selected->objectives[index].label_hint,selected->follow_max_distance_meters));
+        const auto& objective_rows=career_.completed(selected->id)&&!selected->killed_it_groups.empty()?
+            selected->killed_it_groups.front().objectives:selected->owned_objectives;
+        for(auto index:objective_rows)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(format_objective(selected->objectives[index].label_hint,selected->follow_max_distance_meters));
     }
     void step(missions::Point point,std::uint64_t tick,const GameplayTelemetry* telemetry=nullptr){
         if(freeplay_)return;
-        if(tick==last_tick_)return;last_tick_=tick;entries_.update(point);
+        if(tick==last_tick_)return;last_tick_=tick;entries_.update(point);last_point_=point;
+        if(photographer_&&!photographer_option()){photographer_.reset();++photographer_version_;} // the challenge ended: he leaves
         const auto* was=teleport_nearby_;teleport_nearby_=nullptr;
         if(!runtime_&&!modal())for(const auto& m:catalog_.missions){
             if(!m.teleport||!iequals(m.district,active_district_)||!(content_browser_||career_.available(m.id)))continue;
@@ -408,8 +675,15 @@ public:
             missions::Frame frame;frame.position=point;
             frame.distance_to_leader=leader_distance_;frame.distance_to_nearest_ai_skater=nearest_ai_distance_;
             frame.used_session_marker=std::exchange(marker_used_,false);
+            frame.set_session_marker=std::exchange(marker_set_,false);
+            frame.host=[this](std::string_view api,const std::vector<missions::NativeValue>& args){return native(api,args);};
             if(telemetry&&telemetry->tick!=telemetry_tick_){ // fresh scoring tick: every ObjectiveLocomotion/Wipeout/Tricks input is real
                 telemetry_tick_=telemetry->tick;
+                if(telemetry->in_sequence&&!sequence_active_){
+                    sequence_trick_groups_.clear();
+                    sequence_tricks_.clear();
+                }
+                sequence_active_=telemetry->in_sequence;
                 frame.in_sequence=telemetry->in_sequence;frame.sequence_completed=telemetry->sequence_completed;
                 frame.wiping_out=telemetry->wiping_out;frame.went_off_board=telemetry->went_off_board;
                 std::set<std::string> this_frame;
@@ -419,10 +693,19 @@ public:
                     completed_groups_.push_back(groups);
                 }
                 std::set<std::string> current;for(const auto& g:completed_groups_)current.insert(g.begin(),g.end());
+                if(telemetry->in_sequence||telemetry->sequence_completed){
+                    sequence_trick_groups_.insert(this_frame.begin(),this_frame.end());
+                    sequence_tricks_.insert(telemetry->completed_tricks.begin(),telemetry->completed_tricks.end());
+                    frame.sequence_trick_groups=sequence_trick_groups_;
+                    frame.sequence_tricks=sequence_tricks_;
+                }
                 frame.trick_groups=std::move(current);frame.trick_groups_this_frame=std::move(this_frame);
                 fill_natives(*telemetry,frame);
             }
-            try{results_=runtime_->update(frame);error_.clear();}catch(const std::exception& e){error_=e.what();}
+            if(evaluation_)try{results_=runtime_->update(frame);error_.clear();}catch(const std::exception& e){error_=e.what();}
+            take_presentation();
+            if(!runtime_){const auto next=status();if(next!=last_log_){std::cout<<next<<'\n';last_log_=next;}return;} // the challenge failed this tick
+            play_presentation(1.f/60.f);
             check_completion();
             if(runtime_&&follow_remaining_){ // one 60 Hz objective tick of the remaining timer
                 *follow_remaining_-=1.f/60.f;
@@ -434,7 +717,7 @@ public:
             // while the player wipes out and recovers, and needs 1 s continuously out of range.
             if(telemetry)wiping_=telemetry->wiping_out;
             if(wiping_)out_of_range_seconds_=0.f;
-            else if(runtime_&&!follow_remaining_&&!leader_end_volume_reached_&&runtime_->mission().follow_max_distance_meters&&
+            else if(runtime_&&!has_failure_objectives()&&!follow_remaining_&&!leader_end_volume_reached_&&runtime_->mission().follow_max_distance_meters&&
                     leader_distance_&&*leader_distance_>*runtime_->mission().follow_max_distance_meters){
                 out_of_range_seconds_+=1.f/60.f;
                 if(out_of_range_seconds_>=1.f){out_of_range_seconds_=0.f;fail_follow("PROVISIONAL leader beyond FTLMaxFollowDistance for 1 s (not wiping out)");}
@@ -451,13 +734,20 @@ public:
         const auto value=[&](const char* key,double v){frame.values[key]=v;};
         const auto flag=[&](const char* key,bool v){frame.values[key]=v?1.0:0.0;frame.booleans.insert(key);};
         flag("Grind.IsGrinding",t.grinding);
+        flag("ObjectiveLocomotion.IsInAir",t.in_air);
+        flag("Stance.IsFakie",t.riding_fakie);
+        if(t.wipeout_over)flag("Wipeout.IsWipeoutOver",*t.wipeout_over);
+        frame.memberships["Tricks.BeganTrick"]=t.begun_tricks;
+        frame.memberships["Tricks.BeganTrickGroup"]=t.begun_trick_groups;
         value("Grind.GetLastGrindLength",acc_.last_grind);value("Grind.GetMaxGrindLengthInSequence",(std::max)(acc_.max_grind_seq,t.grind_length));
         value("Grind.GetTotalGrindLengthInSequence",acc_.total_grind_seq+t.grind_length);value("Grind.GetTotalGrindLength",acc_.total_grind+t.grind_length);
         flag("ObjectiveAir.AirCompleted",t.air_finished);value("ObjectiveAir.GetDegreesOfSpin",acc_.air_spin);
         value("ObjectiveAir.GetCurrentDegreesOfSpin",t.current_spin_degrees);value("ObjectiveAir.GetNumBodyFlips",acc_.air_flips);value("ObjectiveAir.GetAirHeight",acc_.air_height);
         value("ObjectivePoints.GetSequencePoints",acc_.last_sequence_points);value("ObjectivePoints.GetFinishedSequenceScore",t.sequence_points.value_or(0.f));
         value("ObjectivePoints.GetAccumulatedPoints",acc_.accumulated_points);
-        value("ObjectiveInfo.GetTotalNumCompletedObjectives",static_cast<double>(latched_.size()));
+        // INFERRED: the retail ObjectivePoints.IsSequenceNewlyCompletePoints predicate is true on
+        // the one scoring-feed tick that carries a newly finished (non-tap) sequence's points.
+        flag("ObjectivePoints.IsSequenceNewlyCompletePoints",t.sequence_points.has_value());
         value("ObjectiveInfo.NumUniqueTrickDone",static_cast<double>(std::set<std::string>(completed_names_.begin(),completed_names_.end()).size()));
         flag("ObjectiveGameInfo.IsOnlineGame",false);value("ObjectiveGameInfo.GetNumSkaters",1.0);
         flag("Manual.IsManualing",t.manualing);flag("Manual.IsNoseManualing",t.manualing&&t.nose_manual);flag("Manual.IsTailManualing",t.manualing&&!t.nose_manual);
@@ -471,21 +761,98 @@ public:
     // cChallengeObjective leaves Active); the challenge completes when every owned objective is complete and its
     // points requirement is met (PointRequirement 0 for these). INFERRED from the S2 objective-group flow; the S3
     // challenge state graph / message handlers that also run on completion are not ported.
+    void fail_challenge(std::string_view reason,const std::string& message){
+        if(!runtime_)return;
+        const auto& m=runtime_->mission();last_failed_id_=m.id;failed_message_=message.empty()?m.central_failed:message;failed_audio_hook_=m.audio_player_failed;++failures_;
+        std::cout<<"MISSION_FAILED "<<m.id<<" ("<<reason<<")"<<std::endl;
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();sequence_active_=false;callout_.reset();presentations_.clear();}
+    // A running challenge that authors retail FailureObjectives (the FTL distance handlers: PCU Tour >= 100 m, Shingo >= 50 m).
+    bool has_failure_objectives()const{
+        if(!runtime_)return false;const auto& m=runtime_->mission();
+        for(auto i:m.owned_objectives)if(i<m.objectives.size()&&!m.objectives[i].failures.empty())return true;return false;}
     void fail_follow(std::string_view reason){
         if(!runtime_)return;
-        const auto& m=runtime_->mission();last_failed_id_=m.id;failed_message_=m.central_failed;++failures_;
+        const auto& m=runtime_->mission();last_failed_id_=m.id;failed_message_=m.central_failed;failed_audio_hook_=m.audio_player_failed;++failures_;
         std::cout<<"MISSION_FAILED "<<m.id<<" ("<<reason<<")"<<'\n';
-        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();}
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();sequence_active_=false;callout_.reset();presentations_.clear();}
+    // ==== career chain ==== the objectives' presentation events (activation events, hint callbacks): 20 ShowTutorialCalloutHUD shows the
+    // HAL text (arg2) in hud2/hudtutorial, 21 HideTutorialCalloutHUD hides it, 3 SpeechNoWait names a speaker / line (playback not
+    // ported). Other event types (Wait 4, values above the recovered enum's Count 38) are logged and otherwise not run.
+    void take_presentation(){
+        if(!runtime_)return;
+        for(auto& r:runtime_->take_requests())requests_.push_back(std::move(r));
+        for(auto& e:runtime_->take_events()){
+            if(e.event.type==missions::kObjectiveFailedEvent){ // EvaluateFailureObjectives -> objectivefailed (0x2DB67C46)
+                const auto& m=runtime_->mission();
+                if(m.family=="tutorial"){ // tutorials e4473d6f: Objectives.ResetObjective(group, ObjectiveIndex, true, false)
+                    for(std::size_t i=0;i<m.objectives.size();++i)if(m.objectives[i].name==e.objective){runtime_->reset_objective(i);break;}
+                    std::cout<<"MISSION_OBJECTIVE failed "<<m.id<<" "<<e.objective<<" ("<<e.source<<"): reset (tutorials objectivefailed)"<<std::endl;continue;}
+                // objectives_shared 94c965c0: FailAllObjectiveStatus, the failure HAL text as a modified central message (the challenge's
+                // CentralMessageHALIDChallengeFailed when the handler has none), the result selector, cleanup.
+                fail_challenge("objectivefailed: "+e.objective+" "+e.source+" (leader "+(leader_distance_?std::to_string(*leader_distance_):std::string("-"))
+                               +" m, nearest AI "+(nearest_ai_distance_?std::to_string(*nearest_ai_distance_):std::string("-"))+" m)",e.event.arg2);
+                return;
+            }
+            if(presentations_.empty()||presentations_.back().objective!=e.objective||presentations_.back().source!=e.source||presentations_.back().next!=0||presentations_.back().wait>0.f)
+                presentations_.push_back({e.objective,e.source,{},0,0.f});
+            presentations_.back().events.push_back(std::move(e.event));
+        }
+        play_presentation(0.f);
+    }
+    // ==== career chain ==== the presentation events: 20 ShowTutorialCalloutHUD shows the HAL text (arg2) in hud2/hudtutorial, 21
+    // HideTutorialCalloutHUD hides it, 3 SpeechNoWait names a speaker / line (playback not ported), 4 Wait holds the group for arg1
+    // seconds. Other types (values above the recovered enum's Count 38 among them) are logged and otherwise not run.
+    void play_presentation(float dt){
+        for(auto& g:presentations_){
+            if(g.wait>0.f){g.wait-=dt;if(g.wait>0.f)continue;}
+            while(g.next<g.events.size()){
+                const auto& ev=g.events[g.next++];
+                if(ev.type==56u){callout_buttons_.clear();continue;}
+                if(ev.type==57u){const auto b=editor_action_button(ev.arg1.empty()?ev.arg2:ev.arg1);if(!b.empty())callout_buttons_.push_back(b);continue;}
+                if(ev.type==20u){if(g.source=="activate"||!callout_)callout_buttons_.clear();callout_=ev.arg2.empty()?ev.arg1:ev.arg2;std::cout<<"MISSION_CALLOUT show "<<*callout_<<" ("<<g.objective<<" "<<g.source<<")\n";}
+                else if(ev.type==21u){if(callout_)std::cout<<"MISSION_CALLOUT hide ("<<g.objective<<" "<<g.source<<")\n";callout_.reset();callout_buttons_.clear();}
+                else if(ev.type==3u){last_speech_=ev.arg1+" "+ev.arg2;std::cout<<"MISSION_SPEECH "<<ev.arg1<<" line "<<ev.arg2<<" ("<<g.objective<<" "<<g.source<<"; speech playback not ported)\n";}
+                else if(ev.type==4u){float seconds=0.f;try{seconds=std::stof(ev.arg1);}catch(...){}if(seconds>0.f){g.wait=seconds;break;}}
+                else std::cout<<"MISSION_PRESENTATION event "<<ev.type<<(ev.arg1.empty()?"":" "+ev.arg1)<<(ev.arg2.empty()?"":" "+ev.arg2)<<" ("<<g.objective<<" "<<g.source<<"; not run)\n";
+            }
+        }
+        std::erase_if(presentations_,[](const PresentationGroup& g){return g.next>=g.events.size()&&g.wait<=0.f;});
+    }
     void check_completion(){
+        if(!runtime_)return;
         const auto& m=runtime_->mission();
-        for(const auto& r:results_)if(r.error.empty()&&r.value.value_or(false))
-            for(auto index:m.owned_objectives)if(index<m.objectives.size()&&m.objectives[index].name==r.objective&&latched_.insert(r.objective).second)
-                std::cout<<"MISSION_OBJECTIVE complete "<<m.id<<" "<<r.objective<<" ("<<latched_.size()<<"/"<<m.owned_objectives.size()<<")\n";
-        if(m.owned_objectives.empty()||latched_.size()<m.owned_objectives.size())return;
+        for(auto index:m.owned_objectives){
+            if(index>=m.objectives.size())continue;
+            const auto& name=m.objectives[index].name;
+            if(runtime_->status(index)!=missions::ObjectiveStatus::complete)latched_.erase(name);
+            else if(latched_.insert(name).second)
+                std::cout<<"MISSION_OBJECTIVE complete "<<m.id<<" "<<name<<" ("<<latched_.size()<<"/"<<m.owned_objectives.size()<<")\n";
+        }
+        const bool killed_it=runtime_->killed_it_complete();
+        if(!killed_it){
+            // The retail setup selects a replay objective group based on stored completion (bcdc99d4).
+            // INFERRED host default: a replay of an owned challenge targets its Kill It group.
+            if(kill_it_replay_)return;
+            if(!runtime_->group_complete()){owned_pending_tick_.reset();return;}
+            // objectives_shared allobjectivecomplete (7c2a044f) gives a Kill It completion
+            // precedence during the 0.5-second Owned Pending window. Objective ticks are 60 Hz.
+            if(!m.killed_it_groups.empty()){
+                if(!owned_pending_tick_)owned_pending_tick_=last_tick_;
+                if(last_tick_-*owned_pending_tick_<30)return;
+            }
+        }
+        owned_pending_tick_.reset();
+        callout_.reset();presentations_.clear();
         const std::string id=m.id,title=m.title;
+        completed_central_message_=m.central_complete;
+        completed_audio_hook_=m.audio_player_succeed;
         const bool advanced=career_.complete(id);
-        std::cout<<"MISSION_COMPLETE "<<id<<(advanced?" (career progression applied)":" (no career change: already completed or not admissible)")<<'\n';
-        completed_title_=title;last_completed_id_=id;++completions_;follow_remaining_.reset();runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();
+        // A replay may upgrade the saved tier without repeating Observatory actions.
+        if(advanced||(killed_it&&career_.completed(id)))accepted_career_results_.push_back({id,killed_it?1u:0u});
+        last_completed_killed_it_=killed_it;
+        for(const auto& reward:career_.take_rewards())std::cout<<"CAREER_REWARD "<<reward<<" (Unlock.UnlockProgressionReward; the reward unlock is not ported)"<<std::endl;
+        std::cout<<"MISSION_COMPLETE "<<id<<(killed_it?" Killed It":" Owned It")<<(advanced?" (career progression applied)":" (no career change: already completed or not admissible)")<<'\n';
+        completed_title_=title;last_completed_id_=id;++completions_;follow_remaining_.reset();runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();sequence_active_=false;
     }
     std::string status()const{
         if(freeplay_)return "Free Play";

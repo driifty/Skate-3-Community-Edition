@@ -9,9 +9,14 @@ add_library(skate3_assets STATIC
   src/challenge_map.cpp
   src/mission_entry.cpp
   src/loading_screen.cpp
+  src/stats_backend.cpp
+  src/bail_damage.cpp
+  src/profile_progression.cpp
+  src/retail_frontend_files.cpp
   src/trick_display.cpp
   src/hud_central.cpp
   src/end_challenge.cpp
+  src/reward_summary.cpp
   src/hud_timer.cpp
   src/welcome_setup.cpp
   src/freeskate_options.cpp
@@ -68,7 +73,8 @@ add_library(skate3_assets STATIC
   src/world_cull.cpp
   src/world_district.cpp
   src/world_list.cpp
-  src/world_frames.cpp)
+  src/world_frames.cpp
+  src/particles.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)
@@ -100,6 +106,9 @@ endif()
 
 # Read-only inventory of extracted character-creator RX2 arenas.
 add_executable(skate3_cas_inspect tools/cas_inspect.cpp)
+# ==== saves ==== read-only: the saved skaters (part ids per slot) of profile folders
+add_executable(skate3_cac_dump tools/cac_dump.cpp)
+target_link_libraries(skate3_cac_dump PRIVATE skate3_assets)
 target_link_libraries(skate3_cas_inspect PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_cas_inspect PRIVATE /W4 /WX /permissive-)

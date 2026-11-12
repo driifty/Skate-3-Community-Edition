@@ -41,6 +41,11 @@ for record in progression:
     name=call['args'][0];targets=members(name) if call['call'].endswith('Group') else [name]
     for target in targets:
      if target in mission_info:mission_info[target]['activations'].append({'handler':item['name'],'logic':file,**call})
+action_callers=collections.defaultdict(list)
+for handler in handlers:
+ for call in handler['calls']:
+  if call['call']=='Actions.ActivateAction' and call['args'] and isinstance(call['args'][0],str):
+   action_callers[call['args'][0]].append({'handler':handler['name'],'logic':handler['logic'],'pc':call['pc'],'prototype':call.get('prototype'),'has_control_flow':call['has_control_flow']})
 actions=[];bykey=collections.defaultdict(list)
 for row in progression:
  if row['class']=='progression_group':bykey[row['id'].split('/')[-1]].append({'class':row['class'],'name':row['name']})
@@ -50,7 +55,7 @@ for row in progression:
  fields=row['fields'];graph=fields.get('StateGraph',{}).get('value',{}).get('name');triggers=[]
  for trigger in fields.get('Hash_40417FF1EFEFD7DB',{}).get('value',[]):
   raw=bytes.fromhex(trigger['raw_hex']);key=raw[8:16].hex().upper();triggers.append({'raw':trigger['raw_hex'],'kind':int.from_bytes(raw[:4],'big'),'target_key':key,'target_candidates':bykey.get(key,[]),'argument_words':[int.from_bytes(raw[i:i+4],'big') for i in range(16,len(raw),4)],'semantics':'Raw typed Observatory trigger; comparison/state enum meanings not assumed.'})
- actions.append({'name':row['name'],'stategraph':graph,'triggers':triggers,'handlers':[h['name'] for h in handlers if graph and '/'+graph+'/' in h['name']]})
+ actions.append({'name':row['name'],'stategraph':graph,'triggers':triggers,'literal_activation_callers':action_callers.get(row['name'],[])})
 write('mission-types.json',{'types':dict(type_index),'missions':list(mission_info.values())});write('map-filters.json',filters);write('progression-handlers.json',handlers);write('progression-actions.json',actions);write('progression-groups.json',[{'name':name,'members':members(name),'record':r['id']} for name,r in groups.items()]);write('availability.json',list(mission_info.values()))
 lines=['# Original mission activation index','','Static evidence only. Calls in branched prototypes are candidates, not executed paths. A listed call does not prove its state is reachable or prerequisites pass. Boolean arguments have not been assigned semantics. Missing calls do not mean always unlocked. No save state is evaluated.','']
 for row in mission_info.values():
@@ -58,4 +63,4 @@ for row in mission_info.values():
  lines+=['- '+call['handler']+' | '+call['call']+' '+json.dumps(call['args'])+' | PC '+str(call['pc'])+' | control flow: '+str(call['has_control_flow']) for call in row['activations']] or ['No literal activation found in the decoded handlers.']
  lines+=['']
 (out/'AVAILABILITY.md').write_text('\n'.join(lines)+'\n',encoding='utf-8')
-summary={'missions':len(missions),'map_filters':len(filters),'progression_records':len(progression),'groups':len(groups),'decoded_handlers':len(handlers),'literal_calls':sum(len(h['calls']) for h in handlers),'activation_links':sum(len(m['activations']) for m in mission_info.values()),'actions':len(actions),'scope':'Original database and bytecode evidence only. Activation reachability, action counters, profile mode and save state must be executed before claiming current unlock availability.'};write('summary.json',summary);print(json.dumps(summary))
+summary={'missions':len(missions),'map_filters':len(filters),'progression_records':len(progression),'groups':len(groups),'decoded_handlers':len(handlers),'literal_calls':sum(len(h['calls']) for h in handlers),'activation_links':sum(len(m['activations']) for m in mission_info.values()),'actions':len(actions),'actions_with_literal_activation_callers':sum(bool(action_callers.get(row['name'])) for row in progression if row['class']=='progression_action'),'literal_action_activation_calls':sum(len(action_callers.get(row['name'],[])) for row in progression if row['class']=='progression_action'),'scope':'Original database and bytecode evidence only. Activation reachability, action counters, profile mode and save state must be executed before claiming current unlock availability.'};write('summary.json',summary);print(json.dumps(summary))

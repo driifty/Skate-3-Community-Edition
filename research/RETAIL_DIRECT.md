@@ -23,6 +23,13 @@ Update this file when an item is fixed. Mark it done with the commit, or delete 
 - **Startup movie containers** (EA MVhd, EA-XA audio), **the SPLC sound banks and MixMap**, and **the save profile**
   (`SKATER.P`).
 
+- **Pause and loading base frontend:** `PauseMenuHost` now reads movies, imports,
+  fonts, base language and glyphs from original `fedata.big`, `fedynamic.big` and
+  `miscboot.big`, including `core_menu` discovery. `startup_preview.cpp` and legacy thumbnails still use copies.
+- **Career stats, crossbar and ScoreModule:** the deck viewer maps the owner's
+  XEX and TU3 at runtime when built with the existing SDK. The legacy image
+  override and FTL AI reader remain. See `research/RETAIL_STATS.md`.
+
 ## In progress elsewhere
 
 - **CAS leftovers** (session cas-retail-direct): `private/menu/cas/attrib.txt` + `collections.jsonl`,

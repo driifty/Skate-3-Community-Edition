@@ -16,6 +16,8 @@ public:
     void decline();
     void leave();
     void set_admission(std::function<bool(std::string_view)> check){admission_=std::move(check);}
+    // Walk-in sign-ups only (update): e.g. completed challenges are left out there but stay open to the Challenge Map (open(id)).
+    void set_walk_in_filter(std::function<bool(std::string_view)> check){walk_in_=std::move(check);}
     State state()const{return state_;}
     const Mission* selected()const{return selected_;}
     const std::vector<const Mission*>& nearby()const{return nearby_;}
@@ -26,5 +28,6 @@ private:
     const Mission* selected_{};
     std::vector<const Mission*> nearby_;
     std::function<bool(std::string_view)> admission_;
+    std::function<bool(std::string_view)> walk_in_;
 };
 }

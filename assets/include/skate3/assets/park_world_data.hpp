@@ -101,6 +101,9 @@ std::vector<ParkLocation> parse_arena_locations(std::span<const std::uint8_t> ar
 // <LocationTable><Location><Name>..</Name><Category/><Transform>16 floats, row major</Transform></Location>...</LocationTable>.
 // Locations with a missing name or fewer than 16 numbers are skipped.
 std::vector<ParkLocation> parse_location_table_xml(std::string_view xml);
+// ==== career chain ==== every 0x00EB0009 location of a mission group's Sim stream (<content>/missions.big
+// data/content/missions/<group>/cSim_Global.xsf ...: the park tutorials' spawn / rotate points). Empty when the group is absent.
+std::vector<ParkLocation> load_group_locations(const std::filesystem::path& content_dir, std::string_view group);
 
 // What a loader looked at and could not find (for the log / tests).
 struct ParkWorldReport {

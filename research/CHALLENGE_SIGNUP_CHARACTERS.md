@@ -1,0 +1,107 @@
+# Challenge sign-up characters: the NPCs standing at mission entrances (2026-11-10)
+
+Status labels: RECOVERED (read from the user's retail data / TU3), INFERRED, PROVISIONAL. Built from the user's own db.big, miscload.big
+and TU3 image; no retail bytes committed. No game run for the audit.
+
+## 1. Data (RECOVERED)
+
+* `challenge_global_data` field `555C505A36C3353A` = `Sk8::Challenge::tGlobalSpawnCharacterInfo` (40-byte records: LivingWorldEntity,
+  Location, OnStartType, AlternateLocation), exported by `tools/mission_data/export_character_spawns.py` into
+  `private/mission-data/character-spawns.json`: **90 records, 23 entities**; 76 have a unique locator matrix; 14 do not (hub records such as
+  `contests`, `photos`, `vert`, `street` and a few photo / FTL second characters).
+* OnStartType: 0 Remove (61), 1 Keep (2), 2 AlternateLocation (27). The AlternateLocation locator is empty in every record.
+* Each entity's `livingworld_entity_animation` (skatercollections): `marquee_board` 51 (stands holding the board), `marquee_photographer` 23
+  (attiba_jefferson, michael_burnette), `marquee_horn` 14 (seb, the street contest host), `marquee` 2 (giovanni_reda).
+* Idles (`IdleBasicCyc` remap, `private/living-world/animation/remaps.json`): marquee `IP_WNDR_STND_IDLE1..6_0_CYC`; marquee_board
+  `IP_WNDR_STNDWBOARD_IDLE1..3_0_CYC`; marquee_horn `IP_WNDR_STNDWHORN_IDLE1..2_0_CYC`; marquee_photographer `PHOT_STAND_IDLE_N_0_CYC`. All are
+  in `PedestrianSkeletonPres.abin` (`skate3_clip_bank_list private/stock/data/anim/PedestrianSkeletonPres.abin IP_ PHOT_`: 55 clips, incl.
+  the `IP_HRL_*` / `PHOT_HRL_*` turn clips and `PHOT_SHOOT_*`).
+* Behaviour graphs (`private/stock/data/state/livingworldentities/marquee/`): `marquee.xml` AI.Marquee = DisableNavigation +
+  LockToCurrentPosition; Colliding (bumped); `TrackingSkater` when `IsFacingSkater FOVAngle 1.4 Distance 6.0` -> `ProTrackSkater RecTimer 16`;
+  else `HoldAtSpawn` -> `ProWaitingForSkater`. `motiongraph_marquee.xml`: Motion.Default.Idle plays `IdleBasicCyc` (blend 0.1), plus the
+  standing collision states (`CollisionBack/Fwd/Left/RightStanding`, speech `PedestrianCollisionStanding`). `Photographer.xml` adds
+  PictureTaking (`IsPhotographerTakingPictures`, `PhotographSkater`, speech `PictureTaking`) and CheckOutPictures; its motion graph plays
+  `PHOT_SHOOT_FROMSTAND_*` / `PHOTO_SHOOT_BLEND` / review.
+
+## 2. When they appear (RECOVERED, TU3 cChallengeCharacterManager)
+
+* `ReevaluateActivityPrereqs 82553DD0`: `ActivityUtils::EvaluateActivitiesForPrereqs`; activities whose prerequisites are met get their
+  entries (`AddActivityEntries 825543E0`), the others' entries are released. So a character stands there while its challenge is available.
+* `GenerateLivingWorldSpawnActivityBBox 82554698`: the spawn box is the locator +- r on every axis, r = max of the pedestrian census cull
+  distances (`livingworld_census_ranges` "pedestrians": 70 walking, 90 fast) = **90 m**, + 10 m (constant 821963E4) when the model's
+  `eLivingWorldModelCategory` is 1.
+* `IsAllowedToSpawnWithCurrentChallengeState 82556A68`: while the character's own challenge is the running one, an OnStart 0 character is
+  not allowed (it is removed; the challenge spawns its own AI, e.g. the FTL leader); OnStart 1 / 2 are.
+* `RunMainActivity 82556B38`: at the challenge start, OnStart 1 (Keep) characters get a flag (bit 0x40 set, 0x20 cleared at actor+3276) and stay.
+* Also present, not traced: `ResetAlternateLocationCharacters 82556848`, `ForceCullChallengeSpawnedLivingWorld 825563A0`,
+  `SpotTestCharactersAgainstLocalPlayer 82554AA8`.
+
+## 3. Port (implemented 2026-11-10, unverified in the game)
+
+* `python -B tools/mission_data/export_signup_characters.py` -> `private/missions/signup-characters.tsv` (challenge, index, entity,
+  on_start_type, anim_set, model_category, district, locator, 16 matrix values, livingworld_models name). 76 rows (University 22,
+  Industrial 26, DownTown 22, MMCP 3, BlackBox 2, SkateSchool 1).
+* `tools/deck_viewer/main.cpp`: after the living world is built, the current district's rows are added
+  (`lw::System::add_signup_character`); the model is `private/npcs/{leaders,pros_f,pros}/<entity or model name>.s3skater` (`drehobl` ->
+  `dan_drehobl`). Missing: `lizard_king`, `skate_ambassador_marquee` (logged `SIGNUP_CHARACTERS ... without a converted model`).
+* `living_world_system.hpp` `update_signups`: shown while `MissionHost::challenge_available(id)` (career prerequisites; never in Free Play)
+  and the player is inside the +-90 m box; hidden while their own challenge runs unless OnStart 1; plays a random variant of the set's
+  idle cycle from the pedestrian bank, locked to the locator; fades in over 1 s. Posed through the pedestrian bank on the pro's skinned
+  model (`Binding` by joint name: the 25 shared body bones; the pedestrian rig's finger / twist / face / prop bones are not in the pro model).
+* The living world runs when `--living-world` is given or a mission leader model is present (career sessions with a mission bundle).
+
+## 4. Not done (PROVISIONAL / gaps)
+
+* `ProTrackSkater` (turn toward the skater within 6 m and 1.4 rad, `IP_HRL_*` / `PHOT_HRL_*` clips) and `ProWaitingForSkater`.
+* Photographer shooting / reviewing; held props (board for marquee_board, horn, camera: hand-prop bones `LEFTHANDPROP` / `RIGHTHANDPROP`,
+  `ip_with_skateboard` post-adjust).
+* Collision reactions and speech; the +10 m box for model category 1 (the category lookup through the model's inherited fields is not
+  resolved: every row exports 0).
+* OnStart 2 characters simply leave while their challenge runs (the alternate locator is empty); OnStart 1 keep standing.
+* The 14 records without a unique locator.
+
+## 5. Playtest 1 (2026-11-10): "animation looks good" but the body is distorted; face features float
+
+Reda at the PCU Tour entrance: idle animation right; shoulders / upper arms pinched, wrists pinched, hands off, face features staying in
+place while the head moves. Cause: `Binding::make` bound every model joint whose name exists in the pedestrian bank, so the pro bundle's
+twist, finger and face joints (skinned against the skater rig) followed the pedestrian rig's twist / finger / face bones. The 25 shared body
+bones themselves match (`skate3_clip_bank_list <bank> --pose`: same bone lengths, rest rotations within 0-4 deg except RightShoulder 11 deg,
+LeftHand 10 deg). Fix: `Binding::make(..., attach_unbound_face_to_head = true, only = 25 shared body bones)`: only the shared body bones follow
+the pedestrian clips, the other joints ride their bound ancestor, the face joints ride the head (the follow leader's validated rule).
+Not yet re-tested. Remaining small mismatch: the 10-11 deg rest differences of RightShoulder / LeftHand (a rest-delta retarget would remove it).
+
+## 6. Playtest 2 (2026-11-10): jitter, floating, the emblem above the entrance
+
+**Jitter / floating (fixed, unverified).** The character applied the idle clip's root motion and reset to the locator every tick; now the
+clip time advances without root motion (`Pedestrian::advance_in_place`, marquee.xml LockToCurrentPosition). The locator can sit above the
+ground: the stand position's height comes from the ground probe like the ambient pedestrians (from 0.5 m above, 1.5 m deep).
+
+**Sign-up indicator (RECOVERED data, implemented).** Every challenge's global `SignUpIndicator` is a ribbon_indicator: `signup` (229, the
+generic emblem; its spline resolves to the default `missing` spline GUID 00018E2B03E38707, the same as `skull`), `hallofmeat` (25),
+`spotphoto` -> cameraarrow (21), `pro` -> 5pointstar (19), `tutorial` -> lightbulb (17), `spotfilm` -> filmstriparrow (17), `teleport` (16, offset
+1 m), `arrow` (16, own lesswiggle style, not a billboard), `race` -> skull (12), `ownthelot` (12), `jam` -> 8pointstar (12), `1up` (11),
+`besttrick` -> crownontrucks (10, offset 2.5 m), `follow` -> followarrow (PCU Tour, ftl_univ_03), `gvr` (1). Inherited from the `signup` parent
+(302B1E5ED44C90B2): Offset (0, 2, 0), field 6C09761AE6E69545 = 1 (INFERRED: billboard), visualindicators `smallarrow`
+(PointNegGraphData4 words 4..7 = 4.23, 13.36, 100, 100: fades in from 4.2 to 13.4 m, drawn up to 100 m). All 14 spline GUIDs load from
+visual_indicators_sk82.rx2 (`skate3_indicator_spline_check ../data/big <guid>...`).
+`tools/mission_data/export_signup_indicators.py` -> `private/missions/signup-indicators.tsv` (420 challenges with a sign-up locator; 73 hub
+/ anywhere records without one skipped). `main.cpp` mission ribbon pass: each available challenge's emblem in the current district at
+locator + Offset, facing the camera (billboard), drawn while the camera is between g0 and g3; hidden while a challenge runs.
+PROVISIONAL: no alpha fade (on / off at 4.2 m and 100 m; the SplineIndicator clip-value fade is not ported), the follow trail's blue strip
+style instead of SplineIndicator's three crossed strips and the indicator's ribbon_spline_colour, hiding while any challenge runs.
+
+## 7. Full review pass (2026-11-10, unverified in the game)
+
+* Emblems now use the retail SplineIndicator path (as the skate.Park markers): visualindicators settings from db.big
+  (`park_editor::ribbon_settings_of`), i_clipvalues fade (4.2 -> 13.4 m fade-in, hard cut at 100 m: Xenos rcp(0)), crossed strips,
+  blue ribbon_spline_colour (colour key -1). Selection RECOVERED: GetVisibleIndicators 82D5D478 / AddIndicatorsFromGroup 82D4F8A8 =
+  active indicators within 400 m (constants 400.0 / 0.0), nearest first, max 22; while a challenge runs only groups with byte +8777.
+  The billboard flag is the spline header bit 0 (all 14 emblem splines); PROVISIONAL yaw-only turn toward the camera.
+* Retail RemapAnim 82E39FA8 picks a variant with Random % count per play: matches the random idle per spawn.
+* ProTrackSkater 826A2C80: within 6 m / FOV 1.4 it plays the entity's `GreetChannel` channel anim every RecTimer (16 s); the marquee motion
+  graph has no turn states, so these characters never turn. GreetChannel has no remap / clip in the pedestrian bank: not playable.
+* Spawn box +10 m for model category 1 (Reda, joey_brezinski, skate_ambassador; INFERRED category via shared-key parent chain).
+* While another challenge runs, characters are hidden unless the running challenge's local Bool 16E7E79B28332502 is false (only the 18
+  Own the Spot challenges): `private/missions/signup-characters-keep-others.txt`.
+* Rig: the 25 shared bones have equal lengths; the 10-11 deg RightShoulder / LeftHand rest differences are rest-pose differences, so the
+  pedestrian rotations are used directly (no retarget).

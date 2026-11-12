@@ -181,7 +181,10 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
       "environmentparkdecal_defaultPS","environmentparkdiffuse_defaultPS","environmentparkalphatest_defaultPS",
       // ==== proxy world ==== material proxyworld.default (TU3's far LOD, research/RENDER_CULL_LOD.md 1.6): i_diffuse, m_params,
       // g_envattributes[2]; proxyworld_defaultVS passes uv (o0) and fog (o1): map.frag layout 5 (bank word 25)
-      "proxyworld_defaultPS"};
+      "proxyworld_defaultPS",
+      // ==== incandescent ==== material_incandescent default / backlituvscroll (effects baseincandescent / scrollincandescent):
+      // emissive signs and lights, i_diffuse + m_params + g_envattributes[2] (map.frag layout 8)
+      "baseincandescent_defaultPS","scrollincandescent_defaultPS"};
     std::map<std::string,std::optional<assets::AttribMaterial>> resolved;
     const auto bank_id=static_cast<std::uint32_t>(map.textures.size()+1);
     // 96 words: 0..63 as before, 64..95 the skate.Park programs' inputs (written for those materials only).
@@ -444,7 +447,8 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         const bool simple=program=="alphatestdefaultenvironment_defaultPS"||program=="environmentdiffuse_defaultPS";
         if(still_water&&!lighting.has_water)continue;
         const bool sky=program=="sky_defaultPS";const bool tree=program=="tree_defaultPS"||program=="treeanimate_defaultPS";
-        const bool proxy=program=="proxyworld_defaultPS"; // samples i_diffuse only
+        const bool incandescent=program=="baseincandescent_defaultPS"||program=="scrollincandescent_defaultPS"; // i_diffuse only
+        const bool proxy=program=="proxyworld_defaultPS"||incandescent; // samples i_diffuse only
         bool complete=true;for(unsigned k=0;k<(sky?0u:proxy?1u:(tree||simple)?2u:4u);++k)if(!r.binding(roles[k])||!r.binding(roles[k])->texture)complete=false;
         if(program=="treeanimate_defaultPS"&&(!r.binding("noise")||!r.binding("noise")->texture))complete=false;
         if(water||program.find("reflective")!=std::string::npos){
@@ -476,7 +480,16 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
             number(i,20,anchor);
             std::cout<<"NATIVE_SKY "<<map.materials[i].name<<" anchor "<<anchor<<(complete?"":" (inputs incomplete)")<<'\n';}
         if(!complete)continue;
-        word(i,25,proxy?5u:(simple||still_water)?1u:0u);
+        word(i,25,incandescent?8u:proxy?5u:(simple||still_water)?1u:0u);
+        if(incandescent){
+            // scrollincandescent_defaultVS (RECOVERED, translated listing 10..14): o0.xy = uv + g_fAnimationTime x (i_uAnimationSpeed,
+            // i_vAnimationSpeed), o0.zw the second uv set, o1 fog. The speeds are the material's authored uAnimationSpeed /
+            // vAnimationSpeed (University's stadium ticker obj_SignsAds_SP_UN_scrltxt_01: 0.25 / 0); baseincandescent_defaultVS has no
+            // offset (0 / 0). map.frag reads words 20 / 21.
+            const auto speed=[&](const char* name){const auto* p=r.parameter(name);return p&&!p->values.empty()?std::stof(p->values.front()):0.f;};
+            const bool scroll=program=="scrollincandescent_defaultPS";
+            number(i,20,scroll?speed("uAnimationSpeed"):0.f);number(i,21,scroll?speed("vAnimationSpeed"):0.f);
+        }
         // The alpha water programs blend over what is below (the pool floor); the converted map stores them opaque (alpha_mode 0).
         // Blend factors SRC_ALPHA / ONE_MINUS_SRC_ALPHA and the sorted blend pass are INFERRED.
         if(program=="wateralpha_defaultPS"||program=="flowingwateralpha_defaultPS")m.alpha_mode=2;

@@ -94,6 +94,9 @@ const std::uint32_t ribbon_vert_spv[] =
 const std::uint32_t ribbon_frag_spv[] =
 #include "ribbon.frag.spv.inc"
     ;
+const std::uint32_t particle_frag_spv[] = // retail particles: lionREC_RenderPS + its alpha test (RibbonProgram::particle)
+#include "particle.frag.spv.inc"
+    ;
 const std::uint32_t ribbon_spline_frag_spv[] = // skate.Park location ribbons: spline_defaultPS / spline_darkenPS + the 0x80 mask
 #include "ribbon_spline.frag.spv.inc"
     ;
@@ -590,6 +593,7 @@ struct VulkanRenderer::Impl {
     std::array<Buffer, frames_in_flight> ui_vertices{};
     VkPipelineLayout ribbon_layout = VK_NULL_HANDLE; // visual-indicator ribbons (set 0 = the APT texture table)
     VkPipeline ribbon_blend = VK_NULL_HANDLE, ribbon_add = VK_NULL_HANDLE;
+    VkPipeline particle_pipeline = VK_NULL_HANDLE; // RibbonProgram::particle: lionREC `default` (ribbon layout / vertex shader)
     // skate.Park location ribbons (RibbonProgram::spline_*): set 0 the APT table, set 1 the stencil-128 mark (blur_sets[1]);
     // [program - 1][depth-stencil: 0 = 8307DDE4 / 8307DDF0 (the mask in the push constants), 1 = 8307DDB8]; ribbon_mark_pipeline
     // writes the foreground ones' stencil 128 into the colour mark (single-sampled, ribbon_layout).
@@ -2244,7 +2248,7 @@ struct VulkanRenderer::Impl {
         const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,18};VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pool.maxSets=6;pool.poolSizeCount=1;pool.pPoolSizes=&size;check(vkCreateDescriptorPool(device,&pool,nullptr,&bloom_pool),"bloom pool");
         const std::array<VkDescriptorSetLayout,6> layouts{bloom_set_layout,bloom_set_layout,bloom_set_layout,bloom_set_layout,bloom_set_layout,bloom_set_layout};
         VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};alloc.descriptorPool=bloom_pool;alloc.descriptorSetCount=6;alloc.pSetLayouts=layouts.data();check(vkAllocateDescriptorSets(device,&alloc,bloom_sets.data()),"bloom sets");
-        const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT,0,32};VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};layout_info.setLayoutCount=1;layout_info.pSetLayouts=&bloom_set_layout;layout_info.pushConstantRangeCount=1;layout_info.pPushConstantRanges=&push;check(vkCreatePipelineLayout(device,&layout_info,nullptr,&bloom_layout),"bloom layout");
+        const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT,0,80};VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};layout_info.setLayoutCount=1;layout_info.pSetLayouts=&bloom_set_layout;layout_info.pushConstantRangeCount=1;layout_info.pPushConstantRanges=&push;check(vkCreatePipelineLayout(device,&layout_info,nullptr,&bloom_layout),"bloom layout");
         bloom_pipeline=make_shadow_fullscreen(bloom_frag_spv,bloom_layout,render_format);
     }
     // composite = false (set 286, park worlds): stop at the bloom result bloom_images[0] (f_bloom_texture of postfx_visualfxPS) and
@@ -2258,7 +2262,8 @@ struct VulkanRenderer::Impl {
             VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};attachment.imageView=view;attachment.imageLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;attachment.loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachment.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
             VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};info.renderArea={{0,0},{extent.width,extent.height}};info.layerCount=1;info.colorAttachmentCount=1;info.pColorAttachments=&attachment;vkCmdBeginRendering(cb,&info);
             const VkViewport viewport{0,0,float(extent.width),float(extent.height),0,1};const VkRect2D scissor{{0,0},{extent.width,extent.height}};vkCmdSetViewport(cb,0,1,&viewport);vkCmdSetScissor(cb,0,1,&scissor);
-            const float data[8]={float(extent.width),float(extent.height),stage,multiply,p.bloom.threshold,p.bloom.saturation,p.bloom.medium,p.bloom.fine};
+            float data[20]={float(extent.width),float(extent.height),stage,multiply,p.bloom.threshold,p.bloom.saturation,p.bloom.medium,p.bloom.fine};
+            for(int r=0;r<3;++r)for(int k=0;k<4;++k){const float id=(r==k)?1.f:0.f;data[8+4*r+k]=id+(p.killed_it_rows[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)]-id)*p.killed_it_mix;}
             vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,bloom_pipeline);vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,bloom_layout,0,1,&source,0,nullptr);vkCmdPushConstants(cb,bloom_layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof data,data);vkCmdDraw(cb,3,1,0,0);vkCmdEndRendering(cb);
             image_barrier(cb,target,aspect,colour,VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,fs,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         };
@@ -2269,7 +2274,7 @@ struct VulkanRenderer::Impl {
         pass(bloom_sets[3],bloom_images[2],bloom_views[2],bloom_sizes[2],3,1);
         pass(bloom_sets[4],bloom_images[0],bloom_views[0],bloom_sizes[0],4,1);
         if(!composite)return;
-        pass(bloom_sets[5],blur_images[0],blur_views[0],render_size,5,float((p.bloom.colour_grade?1u:0u)|(p.bloom.enabled?2u:0u)));
+        pass(bloom_sets[5],blur_images[0],blur_views[0],render_size,5,float((p.bloom.colour_grade?1u:0u)|(p.bloom.enabled?2u:0u)|(p.killed_it_mix>0.f?4u:0u)));
         image_barrier(cb,blur_images[0],aspect,fs,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,transfer,VK_ACCESS_2_TRANSFER_READ_BIT,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         image_barrier(cb,colour_image,aspect,fs,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,transfer,VK_ACCESS_2_TRANSFER_WRITE_BIT,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkImageCopy copy{};copy.srcSubresource=copy.dstSubresource={aspect,0,0,1};copy.extent={render_size.width,render_size.height,1};vkCmdCopyImage(cb,blur_images[0],VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,colour_image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
@@ -2495,6 +2500,11 @@ struct VulkanRenderer::Impl {
         const ParkPostFxParams& pp = p.park_postfx;
         for (std::size_t i = 0; i < 17; ++i) std::memcpy(u.vfx[i], pp.visualfx[i].data(), sizeof u.vfx[i]);
         for (std::size_t i = 0; i < 6; ++i) std::memcpy(u.uber[i], pp.uber[i].data(), sizeof u.uber[i]);
+        if (p.killed_it_mix > 0.f) // VisualFX_Animation 827F607C: both FxMatrix sets (near 7..9, far 10..12) lerp to the Killed It rows
+            for (std::size_t set : {std::size_t{7}, std::size_t{10}})
+                for (std::size_t r = 0; r < 3; ++r)
+                    for (std::size_t k = 0; k < 4; ++k)
+                        u.vfx[set + r][k] = pp.visualfx[set + r][k] + (p.killed_it_rows[r][k] - pp.visualfx[set + r][k]) * p.killed_it_mix;
         const double n = pp.near_plane, f = pp.far_plane, X = -(f * n) / (f - n), Y = f / (f - n);
         for (int k = 0; k < 4; ++k) { u.vfx[3][k] = static_cast<float>(X); u.vfx[4][k] = static_cast<float>(Y); }
         double vp[16], previous[16];
@@ -2796,7 +2806,8 @@ struct VulkanRenderer::Impl {
 
 
     void destroy_ui() {
-        for (VkPipeline* p : {&ribbon_blend, &ribbon_add, &gizmo_pipeline, &overlay_pipeline, &ribbon_mark_pipeline, &ribbon_spline_pipelines[0][0],
+        for (VkPipeline* p : {&ribbon_blend, &ribbon_add, &particle_pipeline, &gizmo_pipeline, &overlay_pipeline, &ribbon_mark_pipeline,
+                              &ribbon_spline_pipelines[0][0],
                               &ribbon_spline_pipelines[0][1], &ribbon_spline_pipelines[1][0], &ribbon_spline_pipelines[1][1]}) {
             if (*p) vkDestroyPipeline(device, *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -4008,6 +4019,25 @@ struct VulkanRenderer::Impl {
                                      false, false, ribbon_layout, true, true);
         ribbon_add = make_pipeline(ribbon_vert_spv, ribbon_frag_spv, ribbon_binding, ribbon_attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
                                    false, false, ribbon_layout, false, true, VK_CULL_MODE_NONE, false, VK_NULL_HANDLE, false, true);
+        {
+            // Retail particles (research/PARTICLES.md): lionREC `default` (82CDE0F8): depth-stencil 8307DDE4 (LESSEQUAL -> reverse-Z
+            // GREATER_OR_EQUAL, no z write), rasterizer 830782DC (no culling), blend 8307DECC (82CF74F0: BLENDCONTROL colour
+            // SRC_ALPHA / INV_SRC_ALPHA, alpha fields at the defaults ONE / ZERO, write mask RGBA; its alpha test is particle.frag's discard).
+            VkPipelineColorBlendAttachmentState particle_blend{};
+            particle_blend.blendEnable = VK_TRUE;
+            particle_blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            particle_blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            particle_blend.colorBlendOp = VK_BLEND_OP_ADD;
+            particle_blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            particle_blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            particle_blend.alphaBlendOp = VK_BLEND_OP_ADD;
+            particle_blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+            particle_pipeline = make_pipeline(ribbon_vert_spv, particle_frag_spv, ribbon_binding, ribbon_attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                              false, false, ribbon_layout, false, true, VK_CULL_MODE_NONE, false, VK_NULL_HANDLE, false, false,
+                                              VK_COMPARE_OP_GREATER_OR_EQUAL,
+                                              VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+                                              &particle_blend);
+        }
         // The skate.Park axis gizmo (0x8277F838, FrameParams::park_gizmo): a scene pipeline (TU3 draws it into the scene render target,
         // before the post effects: research/park_editor/remaining.md 6.4); depth state 0x83067B48 (z enable, LESSEQUAL -> reverse-Z
         // GREATER_OR_EQUAL, z write), blend 0x83068094 (the FE alpha blend: SRC_ALPHA / ONE_MINUS_SRC_ALPHA). The ribbon shaders with the
@@ -4479,7 +4509,7 @@ struct VulkanRenderer::Impl {
         };
         bool spline_ribbons = false, foreground_ribbons = false;
         for (const RibbonBatch& batch : p.ribbon_batches) {
-            if (batch.program == RibbonProgram::indicator || !drawable(batch)) continue;
+            if (batch.program == RibbonProgram::indicator || batch.program == RibbonProgram::particle || !drawable(batch)) continue;
             spline_ribbons = true;
             foreground_ribbons = foreground_ribbons || batch.depth_stencil == RibbonDepthStencil::foreground;
         }
@@ -4524,7 +4554,8 @@ struct VulkanRenderer::Impl {
             std::memcpy(rp.view_projection, p.view_projection.data(), sizeof rp.view_projection);
             int bound = -1; // 0 ribbon_mark_pipeline, 1 the spline_defaultVS strip version
             for (const RibbonBatch& batch : p.ribbon_batches) {
-                if (batch.program == RibbonProgram::indicator || batch.depth_stencil != RibbonDepthStencil::foreground ||
+                if (batch.program == RibbonProgram::indicator || batch.program == RibbonProgram::particle ||
+                    batch.depth_stencil != RibbonDepthStencil::foreground ||
                     !drawable(batch) || !batch.vertex_count) continue;
                 if (spline_vs(batch)) {
                     if (bound != 1) {
@@ -4925,6 +4956,17 @@ struct VulkanRenderer::Impl {
                 RibbonPush rp{};
                 std::memcpy(rp.view_projection, push.view_projection, sizeof rp.view_projection);
                 rp.sampler_id = batch.wrapped ? 1u : 0u;
+                if (batch.program == RibbonProgram::particle) { // retail particles (TU3 0x82799418, before the VI ribbons)
+                    if (!particle_pipeline) continue;
+                    if (spline_sets_bound) {
+                        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ribbon_layout, 0, 1, &ui_set, 0, nullptr);
+                        spline_sets_bound = false;
+                    }
+                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, particle_pipeline);
+                    vkCmdPushConstants(cb, ribbon_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof rp, &rp);
+                    vkCmdDraw(cb, batch.vertex_count, 1, batch.first_vertex, 0);
+                    continue;
+                }
                 if (batch.program != RibbonProgram::indicator) {
                     // skate.Park location ribbons (0x827AFBE8, pass 0 of the technique 0x827AEF08 chose): the batches arrive in TU3's
                     // order (every ribbon's darken-family pass, then every ribbon's default-family pass: 0x827AFC80's two loops).

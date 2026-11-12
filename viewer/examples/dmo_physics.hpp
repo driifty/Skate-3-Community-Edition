@@ -75,6 +75,7 @@
 //  * the rows' order across pipelines (the kick order, I) and the TerrainPool's piece order (the fuse's view order, I);
 //  * the y < -50 reset to the spawn matrix (TU3: the locator);
 //  * the eigen-decomposition is a host Jacobi in double precision (82AE8388 JacobiRowCyclic not transcribed).
+#include "frame_profile.hpp" // HOST diagnostic (SKATE3_FRAME_PROFILE)
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/object_dropper.hpp"
 #include "skate3/assets/park.hpp"
@@ -711,12 +712,26 @@ inline rs::DeckLab::PoolContacts generate(const skate3::CollisionWorld& world, s
     };
     // The hull boxes (the box entries): GP instances, their 82777E70 boxes, the assembly box = their union (I: the header box 82DC1530 of
     // SerialisedAssembly::Create 82DC3A68 is the union of the box entries' boxes; the mesh entry adds none).
-    std::vector<std::vector<rs::GpInstance>> gps(n);
-    std::vector<std::vector<rs::WorldQueryBox>> boxes(n);
-    std::vector<rs::WorldQueryBox> assembly(n, empty_box());
+    // HOST (frame rate, 2026-11-11): a frozen body's volumes and boxes are a pure function of its body words, so they are kept from the
+    // last step while the body is frozen with identical words (the open world's ~480 sleeping props were rebuilt every tick). Same
+    // values as recomputing; the static buffers are indexed by the body's place in `bodies`, checked by key and words.
+    static std::vector<std::vector<rs::GpInstance>> gps;
+    static std::vector<std::vector<rs::WorldQueryBox>> boxes;
+    static std::vector<rs::WorldQueryBox> assembly;
+    static std::vector<rs::BodyWords> cached_words;
+    static std::vector<std::uint64_t> cached_key;
+    static std::vector<char> cached_valid;
+    gps.resize(n); boxes.resize(n); assembly.resize(n); cached_words.resize(n); cached_key.resize(n); cached_valid.resize(n, 0);
     for (std::size_t i = 0; i < n; ++i) {
-        gps[i] = volumes(bodies[i]);
-        for (const auto& gp : gps[i]) { boxes[i].push_back(swept_box(gp, bodies[i].body, q)); assembly[i] = merged(assembly[i], boxes[i].back()); }
+        const auto& b = bodies[i];
+        if (cached_valid[i] && frozen(b) && cached_key[i] == b.key && cached_words[i] == b.body) continue;
+        gps[i] = volumes(b);
+        boxes[i].clear();
+        assembly[i] = empty_box();
+        for (const auto& gp : gps[i]) { boxes[i].push_back(swept_box(gp, b.body, q)); assembly[i] = merged(assembly[i], boxes[i].back()); }
+        cached_key[i] = b.key;
+        cached_words[i] = b.body;
+        cached_valid[i] = frozen(b) ? 1 : 0;
     }
     std::vector<bool> thaw_list(n, false);
     // 1. DmoGroundCollisionPipeline (worker 8277C5D8 -> 8277BC58): the active bodies' boxes against the world's triangles (the pool's
@@ -828,9 +843,19 @@ inline rs::DeckLab::PoolContacts generate(const skate3::CollisionWorld& world, s
     //    state copy stays 2, so it does not move in this solve (it is active from the next step).
     const rs::FixupSettings fix{settings.bend, settings.epsilon, false, settings.face_tolerance, settings.edgeless_tolerance}; // job ConstantData 0.999 / 0.01 (8277AB70), = the profile's
     const auto limit = uw((settings.volume_padding + settings.volume_padding) + settings.dmo_dmo_padding);
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = i + 1; j < n; ++j) {
-            if (frozen(bodies[i]) && frozen(bodies[j])) continue;                                                   // 8277AEF8..AF18
+    // HOST (frame rate, 2026-11-11): the pairs (i < j) with at least one awake side (8277AEF8..AF18 skips the both-frozen ones), listed from
+    // the awake bodies and sorted, so they are visited in the same i, j order as the full double loop without its n^2 frozen checks.
+    std::vector<std::pair<std::size_t, std::size_t>> dmo_pairs;
+    for (std::size_t a = 0; a < n; ++a) {
+        if (frozen(bodies[a])) continue;
+        for (std::size_t j = 0; j < n; ++j) {
+            if (j == a) continue;
+            if (frozen(bodies[j])) dmo_pairs.emplace_back(std::min(a, j), std::max(a, j));
+            else if (a < j) dmo_pairs.emplace_back(a, j);
+        }
+    }
+    std::sort(dmo_pairs.begin(), dmo_pairs.end());
+    for (const auto& [i, j] : dmo_pairs) {
             if (!meet(assembly[i], assembly[j]) || !groups_allow(bodies[i].shape.group, bodies[j].shape.group)) continue; // 8277AE98..AFD4
             const auto& ma = bodies[i].shape.material;
             const auto& mb = bodies[j].shape.material;
@@ -973,6 +998,7 @@ public:
     bool owns_triangle(std::uint32_t index) const override { return owns(index); }
     rs::DeckLab::PoolContacts contacts(const rs::DeckLab::PoolTick& t) override {
         const Lab lab{t.inputs, t.board, t.skater, t.board_group, t.skater_group};
+        const skate3::viewer::frame_profile::Scope profile(skate3::viewer::frame_profile::pool_contacts);
         return generate(t.world, t.base, t.world_id, &lab);
     }
     void integrate(std::span<rs::ReactionWords> reactions) override { finish(reactions); ++lab_steps; }

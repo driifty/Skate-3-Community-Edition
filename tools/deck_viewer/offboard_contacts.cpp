@@ -3,6 +3,7 @@
 // skate-game StaticScene (physics/offboard/contact_toolkit/world.rs), the Ground geometry
 // scene (physics/offboard/ground_query.rs + ground_query/*.rs, ground_sync.rs SceneService)
 // and ground_geometry.rs State.
+#include "../../viewer/examples/frame_profile.hpp" // HOST diagnostic (SKATE3_FRAME_PROFILE)
 #include "offboard_contacts.hpp"
 
 #include <algorithm>
@@ -138,6 +139,50 @@ BoardWorld::BoardWorld(std::vector<WorldTriangle> triangles, QueryMetadata metad
     order_.resize(metadata_.meshes.size());
     for (std::size_t i = 0; i < order_.size(); ++i) order_[i] = i;
     if (!order_.empty()) build(0, order_.size());
+    triangle_mesh_.resize(triangles_.size());
+    for (std::size_t m = 0; m < metadata_.meshes.size(); ++m)
+        for (std::size_t i = metadata_.meshes[m].triangle_range.start; i < metadata_.meshes[m].triangle_range.end; ++i)
+            triangle_mesh_[i] = static_cast<std::uint32_t>(m);
+    triangle_order_.resize(triangles_.size());
+    for (std::size_t i = 0; i < triangle_order_.size(); ++i) triangle_order_[i] = static_cast<std::uint32_t>(i);
+    std::vector<float> centres(triangles_.size() * 3);
+    for (std::size_t i = 0; i < triangles_.size(); ++i) {
+        const auto& v = triangles_[i].vertices;
+        centres[3 * i] = (v[0].x + v[1].x + v[2].x) / 3.f;
+        centres[3 * i + 1] = (v[0].y + v[1].y + v[2].y) / 3.f;
+        centres[3 * i + 2] = (v[0].z + v[1].z + v[2].z) / 3.f;
+    }
+    triangle_nodes_.reserve(triangles_.size() / 4 + 1);
+    if (!triangle_order_.empty()) build_triangles(0, triangle_order_.size(), centres);
+}
+std::size_t BoardWorld::build_triangles(std::size_t begin, std::size_t end, const std::vector<float>& centres) {
+    Bounds bounds = triangle_bounds_[triangle_order_[begin]];
+    float lo[3] = {centres[3 * triangle_order_[begin]], centres[3 * triangle_order_[begin] + 1], centres[3 * triangle_order_[begin] + 2]};
+    float hi[3] = {lo[0], lo[1], lo[2]};
+    for (std::size_t k = begin; k < end; ++k) {
+        const Bounds& b = triangle_bounds_[triangle_order_[k]];
+        bounds.min = {std::min(bounds.min.x, b.min.x), std::min(bounds.min.y, b.min.y), std::min(bounds.min.z, b.min.z)};
+        bounds.max = {std::max(bounds.max.x, b.max.x), std::max(bounds.max.y, b.max.y), std::max(bounds.max.z, b.max.z)};
+        for (int a = 0; a < 3; ++a) {
+            lo[a] = std::min(lo[a], centres[3 * triangle_order_[k] + a]);
+            hi[a] = std::max(hi[a], centres[3 * triangle_order_[k] + a]);
+        }
+    }
+    const std::size_t id = triangle_nodes_.size();
+    triangle_nodes_.push_back(Node{bounds, 0, 0, true, begin, end});
+    if (end - begin > 8) {
+        const int axis = hi[0] - lo[0] >= hi[1] - lo[1] && hi[0] - lo[0] >= hi[2] - lo[2] ? 0 : hi[1] - lo[1] >= hi[2] - lo[2] ? 1 : 2;
+        const std::size_t mid = begin + (end - begin) / 2;
+        std::nth_element(triangle_order_.begin() + static_cast<std::ptrdiff_t>(begin), triangle_order_.begin() + static_cast<std::ptrdiff_t>(mid),
+                         triangle_order_.begin() + static_cast<std::ptrdiff_t>(end),
+                         [&](std::uint32_t a, std::uint32_t b) { return centres[3 * a + axis] < centres[3 * b + axis]; });
+        const std::size_t left = build_triangles(begin, mid, centres);
+        const std::size_t right = build_triangles(mid, end, centres);
+        triangle_nodes_[id].leaf = false;
+        triangle_nodes_[id].left = left;
+        triangle_nodes_[id].right = right;
+    }
+    return id;
 }
 std::size_t BoardWorld::build(std::size_t begin, std::size_t end) {
     const auto& meshes = metadata_.meshes;
@@ -173,6 +218,7 @@ std::size_t BoardWorld::build(std::size_t begin, std::size_t end) {
     return id;
 }
 std::vector<std::size_t> BoardWorld::query_index(const Bounds& bounds) const {
+    const ::skate3::viewer::frame_profile::Scope profile_mesh(::skate3::viewer::frame_profile::mesh_query); // HOST diagnostic
     std::vector<std::size_t> result;
     if (nodes_.empty()) return result;
     std::vector<std::size_t> stack{0};
@@ -211,6 +257,36 @@ std::vector<std::pair<std::size_t, std::size_t>> BoardWorld::candidate_ranges(co
     return ranges;
 }
 std::vector<std::size_t> BoardWorld::line_candidates(const Vector3& start, const Vector3& end, float radius) const {
+    const ::skate3::viewer::frame_profile::Scope profile_lc(::skate3::viewer::frame_profile::line_candidates); // HOST diagnostic
+    const std::optional<Bounds> bounds = line_candidate_bounds(start, end, radius);
+    std::vector<std::size_t> out;
+    if (bounds && bounds->valid() && !triangle_nodes_.empty()) { // the same set as the mesh walk (see triangle_nodes_)
+        float scale = 1.f;
+        for (const float v : {bounds->min.x, bounds->min.y, bounds->min.z, bounds->max.x, bounds->max.y, bounds->max.z})
+            scale = max_rs(scale, std::fabs(v));
+        const Bounds expanded = bounds->expanded(maximum_fatness_ + maximum_triangle_margin_ + scale * kEightEpsilon);
+        std::size_t stack[128];
+        std::size_t top = 0;
+        stack[top++] = 0;
+        while (top) {
+            const Node& node = triangle_nodes_[stack[--top]];
+            if (!node.bounds.overlaps(*bounds)) continue;
+            if (!node.leaf) {
+                stack[top++] = node.right;
+                stack[top++] = node.left;
+                continue;
+            }
+            for (std::size_t k = node.begin; k < node.end; ++k) {
+                const std::uint32_t i = triangle_order_[k];
+                if (triangle_bounds_[i].overlaps(*bounds) && metadata_.meshes[triangle_mesh_[i]].local_bounds.overlaps(expanded)) out.push_back(i);
+            }
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+    return line_candidates_mesh_walk(start, end, radius);
+}
+std::vector<std::size_t> BoardWorld::line_candidates_mesh_walk(const Vector3& start, const Vector3& end, float radius) const {
     const std::optional<Bounds> bounds = line_candidate_bounds(start, end, radius);
     std::vector<std::size_t> out;
     for (const auto& [first, last] : candidate_ranges(bounds))
@@ -685,12 +761,16 @@ void State::submit(const board_world::BoardWorld& world, const Frame& frame, con
     const ground_query::Frame f = query_frame(frame);
     const ground_query::EdgeSearch search = ground_query::edge_search(f, context, xyz(velocity), flags_2488);
     const ground_query_scene::SceneService service{&world};
+    std::optional<::skate3::viewer::frame_profile::Scope> profile_edges;profile_edges.emplace(::skate3::viewer::frame_profile::geo_edges); // HOST diagnostic
     const std::vector<ground_query::Edge> candidates = service.edge_candidates(search);
+    profile_edges.reset();
     if (const auto selection = ground_query::select_edge(search, candidates)) {
         if (const auto packet = ground_query::prepare_packet(f, context, *selection, collision_offset_)) {
             // 82C20BF0 starts the real batch during Sync. Host execution may be synchronous,
             // but interpretation / publication waits for PreUpdate.
+            std::optional<::skate3::viewer::frame_profile::Scope> profile_lines;profile_lines.emplace(::skate3::viewer::frame_profile::geo_lines); // HOST diagnostic
             const auto hits = service.query_lines(*packet);
+            profile_lines.reset();
             pending_.emplace(*packet, hits);
         }
     }

@@ -16,6 +16,12 @@ the ones already recorded in `tools/livingworld/aipath_data.py` and `research/LI
 | Local data: `FTLEndVolume` = `ftl_univ_02_spotvolume_01` (GUID 2C70170600260329), `FTLMaxFollowDistance` 100.0, `ResetAILinesOnBail`, `ResetAILinesOnPlayerUseSessionMarker`, `ResetObjectivesOnPlayerUseSessionMarker` true, `AllowObjectiveFailure` false | RECOVERED | challenge_local_data `ftl_univ_02` |
 | Follow indicator = `ribbon_indicator` "follow" (parent "signup") whose ribbon spline is `ribbon_spline` "followarrow" (field 1AFE1B981FB92727 = 0x00019AF003E38707) | RECOVERED (data identity only) | `private/npcs/follow-indicator.json`, `followarrow.json` |
 
+## Shingo's Turn player/leader spawn pair (2026-11-07)
+
+- **RECOVERED authored transform data:** the retained retail export `private/mission-data/mission-locators.json` has `ftl_univ_03_startlocator_01` in group `ftl_univ_03`, source `content/missions.big` / `cSim_Global.xsf`, source offset `0x710`. Its base locator position is `(118.149307, 64.164375, -231.350708)`. It has two spawn matrices: slot 0 at `(115.320877, 64.164375, -232.764923)` and slot 1 at the base position. Both have the same orientation basis.
+- **INFERRED host role mapping, supported by user observation:** `tools/mission_data/prepare_district.py` currently packs slot 0 as the player start and slot 1 as `leader_start` for FTL records; `MissionHost` exposes those as separate transforms. The user reports Shingo's leader starts slightly ahead of the player. The authored slot displacement (slot 1 minus slot 0) is `(2.828430, 0, 1.414215)` m, horizontal separation `3.1623 m` (`10.37 ft`); its projection onto the locator matrix's local +Z basis `(0.707107, 0, 0.707107)` is `3.0000 m`. This matches the reported ahead placement if local +Z is the forward convention. The matrices prove two nearby positions; the exact retail actor-to-slot assignment and forward-axis convention are not independently recovered here.
+- **Parity status:** the S3MIS017 University bundle contains separate player and leader transforms for Shingo, but no viewer runtime/capture was performed in this audit pass. This does not resolve the separate multi-branch AIPath selection or Reda animation gaps. Mission locator export and bundle generation still require the sibling Rust reader pipeline, so this authored data is not yet buildable from ISO/default.xex + TU3 alone.
+
 ## Route
 
 INFERRED from the data shape: a challenge file's paths form chains (each link's first node lies within
@@ -30,6 +36,24 @@ Other FTL files do not reduce to one chain: `ftl_univ_03` (one path off the chai
 `ftl_indu_01` (4 heads), `ftl_indu_02` (12 branch tables), `ftl_dwtn_01` (21 paths, 7 heads). Those need
 the branch tables / per-leader selection (Competitors, AIPathID index) before they play correctly; the log
 marks such a route PROVISIONAL.
+
+### FTL route support audit (2026-11-05)
+
+- **RECOVERED, retail format:** `tools/livingworld/aipath_data.py::parse_record` decodes each path's
+  branch records (path-relative branch table, source-node index, and 24-byte AIPathID/node/fraction destinations).
+  `research/LIVING_WORLD.md` records the TU3 destination checks against the district paths.
+- **RECOVERED, current host limitation:** `ChallengeLines` in `tools/deck_viewer/challenge_ai_lines.hpp` stores only
+  decoded nodes, node times, serials and a synthetic `route` vector. Its archive reader does not read the 16-byte
+  AIPathID beyond the trailing serial, and does not parse branch tables or the challenge `Competitors` field. Route
+  construction instead picks a single un-fed head, then repeatedly takes the first unused path whose first node is
+  within 2 m of the previous path's last node. This loses authored branch destinations and all alternate heads.
+- **INFERRED impact:** that heuristic may appear correct for the single-chain PCU Tour, but cannot represent the
+  recovered multi-path cases (`ftl_univ_03`, `ftl_indu_01`, `ftl_indu_02`, `ftl_dwtn_01`) or establish which line
+  belongs to which leader. Exact per-challenge competitor-to-AIPathID selection and the native branch-choice
+  conditions remain open; do not claim those missions' leader routes are correct.
+- **PROVISIONAL:** all non-PCU FTL route selection in the current viewer. No runtime test was performed for this audit
+  pass. The data parser is a research/export tool; the runtime path still needs a retail-produced representation that
+  survives the strict ISO/default.xex + TU3 build gate.
 
 ## Port (deck viewer)
 
@@ -106,6 +130,38 @@ marks such a route PROVISIONAL.
   still load. Viewer applies the player's existing +1 m HOST board lift and passes Reda's matrix to `start_leader`.
   **RECOVERED** source data / **INFERRED** host placement equivalence. Generated private output is ignored and not
   shipped.
+
+### Cross-mission authored FTL start-slot census (2026-11-06)
+
+**RECOVERED data:** the current private export of the user's `content/missions.big` has 18 mission-local locator records across six FTL groups. Each has a named `*_startlocator_01` record with spawn matrices; the current in-repo packer selects matrix 0 for the player and matrix 1 for the leader when `FTLMaxFollowDistance` is nonzero. Only the PCU Tour role assignment has been tied directly to retail evidence; other slot roles below remain **INFERRED** from the shared layout and packer convention.
+
+| Mission | Start locator matrices | Slot 0–1 distance | Notes |
+|---|---:|---:|---|
+| `ftl_dwtn_01` — Chris Haslam | 2 | 4.778 m | two raw indexed transforms |
+| `ftl_indu_01` — Mike Carroll | 2 | 4.800 m | two raw indexed transforms |
+| `ftl_indu_02` — Lizard King | 3 | 6.664 m | slot 2 is 105.377 m from slot 0; role/selection unknown. Separate `ftl_indu_02_spawnloc_01` has one matrix. |
+| `ftl_univ_01` — Rob Dyrdek | 2 | 3.162 m | separate `ftl_univ_01_kalis_locator_01` has one matrix; role/selection unknown |
+| `ftl_univ_02` — PCU Tour / Reda | 2 | 2.891 m | slot 0 player / slot 1 Reda **RECOVERED**, detailed above |
+| `ftl_univ_03` — Shingo's Turn | 2 | 3.162 m | slot 0 `(115.321, 64.164, -232.765)`; slot 1 `(118.149, 64.164, -231.351)` |
+| `ftl_ind_01` — Mike Carroll | no record in this export | — | global `Location` string also has no exact locator match; this is an export gap, not proof the retail mission has no start |
+
+**INFERRED with user corroboration:** Shingo's slot 1 minus slot 0 is `(2.828, 0, 1.414)` m. In the shared authored matrix basis this is 3.000 m along local +Z and 1.000 m along local +X, 3.162 m Euclidean. If the PCU Tour slot order carries over (slot 0 player, slot 1 leader), this matches the user's observation that Shingo starts slightly ahead with a small lateral offset. It is the strongest current source-backed spawn lead for that complaint, but no per-mission retail capture has independently assigned Shingo to slot 1. The three-slot Industrial `ftl_indu_02` record and the separate `spawnloc_01` / Kalis matrices are not consumed by the current two-slot host path and need a later targeted check only if that mission is implemented. Matrix positions/counts: `private/mission-data/mission-locators.json`; authored world archive and offsets are retained there. The exporter still has a sibling-reader dependency, so this is not yet an ISO/default.xex + TU3 installer output. No gameplay test was performed.
+
+### Cross-mission distance and end-volume census (2026-11-07)
+
+**RECOVERED cached retail-derived local-data fields:** joined the current seven `follow_the_leaders` catalog rows to their effective `challenge_local_data` records in `private/mission-data/missions/*.json`. The values below are authored mission data; they do not prove the host distance origin or failure behavior.
+
+| Mission | `FTLMaxFollowDistance` | TU3 HUD red threshold (`>0.6 × max`) | Effective `FTLEndVolume` in export |
+|---|---:|---:|---|
+| `ftl_dwtn_01` — Chris Haslam | 40 m | >24 m | present |
+| `ftl_ind_01` — Mike Carroll | 50 m | >30 m | no value in effective record |
+| `ftl_indu_01` — Mike Carroll | 50 m | >30 m | present |
+| `ftl_indu_02` — Lizard King | 50 m | >30 m | present |
+| `ftl_univ_01` — Rob Dyrdek | 50 m | >30 m | present |
+| `ftl_univ_02` — PCU Tour | 100 m | >60 m | present |
+| `ftl_univ_03` — Shingo's Turn | 50 m | >30 m | present |
+
+All seven effective local-data chains have `OutOfBoundsTime=5`, `AllowObjectiveFailure=false`, both AI/objective session-marker reset flags true, and `AllowSessionMarkersToBeSet=false`. The 5-second value belongs to the separately authored `ChallengeBoundary` path; it must not be substituted for the distance warning threshold or treated as a proven FTL distance-failure timer. The `ftl_ind_01` missing end-volume value is an export/data-join gap until checked against fresh retail archive parsing and its actual end transition. Source export is dated 2026-11-03 and requires sibling Rust readers; this cross-mission table is not a fresh ISO-only regeneration or a runtime comparison. The host's >maximum/1-second failure guard remains **PROVISIONAL** for all records.
 
 ### Auto sign-up input edge
 
@@ -231,6 +287,11 @@ marks such a route PROVISIONAL.
   from challenge_local_data `VisualIndicators`. PCU Tour resolves `ribbon_indicator`/`ribbon_spline` `arrow_medium`,
   Offset `(0,1,0)`, `visualindicators` `smallarrow`, and `ribbon_spline_colour` `default` with
   `visual_indicator_blue.Texture`, `visual_indicator_bg_blue.Texture`, tint `(1,1,1,1)`.
+- Native AddFollowIndicator route RECOVERED: Leader method callback `0x82C6CC00` resolves the current activity's
+  `cVisualIndicatorGroup` and adds a PlayerID record (`tFollowIndicator`) via `0x82D4F470`; that list's recovered direct
+  consumer is VisualDirector replay serialization (`VD_FollowTargetInfo`), not an on-screen render call. Keep this
+  target-indicator route separate from the blue ribbon until a native draw/source join is recovered. Full addresses and
+  active-list limits are in `research/MISSION_SYSTEM_AUDIT.md`.
 - RECOVERED (TU3 AddPoint 827B24F8): append only when squared distance exceeds 0.0625 (0.25 m); retain at most 71 points;
   a squared jump above 5.0 resets the indicator. RECOVERED (TU3 Update 827B2720 / Render 827B2BA8 and retail `db.big`
   `visualindicators/smallarrow` layout): width reads fields +60/+64 (0.2/0.15 m), and Render uses a sample count capped at
@@ -287,9 +348,16 @@ marks such a route PROVISIONAL.
   retail; that banner has been removed and the original `hud2/hudobjective2` movie is wired for the bottom-right card.
 - The previous ribbon's `(0,1,0)` database Offset was incorrectly treated as a world-up metre. Current geometry uses
   zero added offset so it sits at the leader root / board height. Its oldest-to-newest alpha ramp is INFERRED from the
-  user's decay reference. Exact retail spline age/fade and visible history length remain PROVISIONAL; the renderer still
-  retains the recovered 71-point maximum. Reda's root transform has not yet been proven to coincide with the board deck
-  at all animations, so this board-level placement is a screenshot-guided correction pending native pose recovery.
+  user's decay reference. Exact retail spline age/fade and visible history length remain PROVISIONAL. TU3
+  `DynamicIndicator::AddPoint` (`0x827B24F8`) confirms a 71-node storage ceiling with oldest-node eviction. The only
+  direct caller is an unnamed VIPresentation helper (`0x827AEC80–0x827AEF04`), called each frame from
+  `VIPresentation::Update` (`0x827AFA28`); `UpdateCustomizedSplines` is a separate sibling. Initialization at
+  `0x827ADA30–0x827ADCE8` populates the helper's `this+400/+404` collection with four DynamicIndicators. Symbol data
+  names both `mDynamicIndicator` and a `kRenderType_FollowTheLeader` category, but the exact entry/category and FTL AI
+  producer joins remain unproven. The cap does not establish ordinary visible length or alpha fade. See
+  `research/MISSION_SYSTEM_AUDIT.md` for the full trace.
+  Reda's root transform has not yet been proven to coincide with the board deck at all animations, so this board-level
+  placement is a screenshot-guided correction pending native pose recovery.
 - The reference `Done Proper!`/Continue/Retry and failure/respawn paths are not implemented yet. The current generic
   `hudcentral` completion text says `Challenge Complete!`, which does not match this screenshot. Retail `endchallenge_small`
   source uses `Mission.Results_GetKilledIt` and `GetEndMissionOptionText`; an adapter for that movie and retry/respawn
@@ -302,7 +370,7 @@ marks such a route PROVISIONAL.
 
 ## HUD (2026-11-03)
 
-- RECOVERED: hudobjective2 at action offsets 0x3A70–0x3A7C branches on the truthiness of Objective_GetObjectiveType (TU3 translator 0x8265CFA0). Active and inactive checkbox rows play normal at 0x3B04–0x3B09, while a false value plays fraction at 0x3B44–0x3B49. The supplied retail close-up shows the checkbox at the right of the PCU Tour objective. The host selects the checkbox timeline for missions carrying the authored follow-distance limit. This mapping is INFERRED for other FTL objectives and adds no runtime input. Verified in scratch frame 150 under work/mission-hud-audit-20261103/checkbox. The 170-frame viewer run exited 0. VS 2026 MSBuild built viewer/assets/skate3_assets.vcxproj and tools/deck_viewer/skate3_deck_viewer.vcxproj under work/audio-focus-build with /t:Build /p:Configuration=Release /p:Platform=x64 /p:BuildProjectReferences=false /nr:false /v:minimal. The five requested CTests passed using the scratch temp setup below.
+- RECOVERED: `hudobjective2` at action offsets `0x3A70–0x3A7C` branches on the truthiness of `Objective_GetObjectiveType` (TU3 getter `0x8265CFA0`); active/inactive checkbox rows play `normal`, while type zero selects the fraction row. The mapped-TU3 row producer at `0x82664CC8` copies `cChallengeObjective+1284` to the APT type slot. Its constructor defaults that word to 1 and clears it only when hash-keyed Int16 field `2B245EC6D20A64AA` exceeds 1. The owned `ftl_univ_02_0` retail record omits that field throughout its inherited chain, so the default checkbox type is recovered for this exact PCU Tour row, matching the supplied retail close-up. The current host's follow-distance-based type selection happens to match this record but remains a PROVISIONAL shortcut for other missions; do not treat follow-distance as the retail row-type rule. The updater's runtime dispatcher and all other FTL records remain open. Historical verification for the host screenshot was scratch frame 150 under `work/mission-hud-audit-20261103/checkbox`; the 170-frame viewer run exited 0. The earlier build and five requested CTests verify that older snapshot only, not the later row-type source recovery.
 
 - RECOVERED, source movie/action contract: `hud2/hudobjective2` uses `SetState(1)` for `introCycle`, `SetState(100)` for
   `Show + SetupObjectives`, `SetState(4..7)` to populate rows and `SetState(2)` for `outroCycle`. The adapter now enters
@@ -324,10 +392,9 @@ marks such a route PROVISIONAL.
   correcting the movie's flag polarity. Vertical placement matches the reference after accounting for the Xenia title
   bar (reference content area begins ~50 px lower); the viewer render has no title bar. Earlier samples were red because
   the host supplied the wrong flag polarity.
-- INFERRED / not TU3-confirmed: host red threshold is currently 60% of `FTLMaxFollowDistance` (100 m -> 60 m / 180 ft),
-  cross-checked only against Skate 2 `DistanceMeter::Refresh` (`turn_hud.rs`). The screenshots establish white below that
-  distance but do not establish the actual Skate 3 red transition. Do not describe 60 m as recovered; exact S3 color
-  threshold still needs the TU3 `DistanceMeter` update path or a controlled retail capture.
+- RECOVERED TU3 threshold (native refresh trace below): `mDistance / mMaxDistance > 0.6` sets the warning flag to 0
+  (red); otherwise it is 1 (white). For PCU Tour's 100 m maximum the strict transition is above 60 m. The screenshots
+  establish movie polarity/placement and white/red samples, but do not independently locate the transition frame.
 - RECOVERED movie audit: `hud2/hudtimer` reads `Timer_GetData` and is not selected by PCU Tour's local data;
   `hud2/hudcountdown` reads `Countdown_GetCountdownTime`, uses `#3/#2/#1/#0`, checks `Countdown_IsInStadium` and calls
   original FE countdown sounds. The retail challenge Lua bytecode `0523ffd1...` only adds a HUD countdown in its
@@ -369,7 +436,7 @@ marks such a route PROVISIONAL.
 
 - RECOVERED cutoff: TU3 refresh at `0x826647E8` reads current distance (+0xC) and maximum (+0x10) from the data pointer at object +8. At `0x8266481C` it divides with `fdivs`, and at `0x82664824` loads `0x3F19999A` (0.6f) from `0x821EE79C`. The strict greater-than branch stores 0 (red) at object +0x5C, otherwise 1 (white). For PCU Tour's positive 100 m limit, this confirms the existing 60 m threshold and supersedes the earlier Skate 2 inference below. The host still guards against zero limits, while TU3's compare at `0x82664814` skips division only for negative limits. The cutoff is a recovered code constant, so there is no new installer input. This trace does not establish the host distance origin or exact display conversion.
 
-- RECOVERED: countdown Lua prototype `h_1194EBF421D1AC5E` (listing `3f374581…txt`), instructions 139–169, gates distance setup on challenge type Follow. It sets the actor IDs, shows the DistanceMeter for the active group, calls `HUD2.SetupDistanceHUDData(group, FTLMaxFollowDistance, FollowTheLeader.GetDistance())`, then starts distance updates. TU3 binding `0x82850320` parses the two numeric arguments into f30 (maximum) and f31 (current), resolves the group's HUD record, writes current distance at +0xC (`0x82850428`) and maximum at +0x10 (`0x8285043C`), and invokes vtable slot +0x10 after each write. Follow that data object into its display consumer to recover the color predicate. This setup path establishes which values feed the meter and when it is shown. The exact color predicate remains open.
+- RECOVERED: countdown Lua prototype `h_1194EBF421D1AC5E` (listing `3f374581…txt`), instructions 139–169, gates distance setup on challenge type Follow. It sets the actor IDs, shows the DistanceMeter for the active group, calls `HUD2.SetupDistanceHUDData(group, FTLMaxFollowDistance, FollowTheLeader.GetDistance())`, then starts distance updates. TU3 binding `0x82850320` parses the two numeric arguments into f30 (maximum) and f31 (current), resolves the group's HUD record, writes current distance at +0xC (`0x82850428`) and maximum at +0x10 (`0x8285043C`), and invokes vtable slot +0x10 after each write. These inputs feed the native component refresh and its recovered `>0.6` color predicate documented above.
 
 - RECOVERED: `FTLMaxFollowDistance=100.0` and `OutOfBoundsTime=5.0` for PCU Tour come from the retail `db.big`
   `challenge_local_data` export. `tools/mission_data/prepare_district.py` now writes S3MIS010 and
@@ -388,8 +455,9 @@ marks such a route PROVISIONAL.
   not yet connected to the host.
 - PROVISIONAL viewer distance inputs: the 3D display uses player physics root and Reda root, not native
   `cTriggerTester` base points. The UI conversion `3.0 ft/m` is INFERRED from the reference's 300.0 ft and retail 100 m
-  limit. Distance status polarity is RECOVERED from the APT branch; exact S3 transition threshold and warning/recovery
-  speech triggers remain open. No value is published when leader distance is unavailable.
+  limit. Distance status polarity is RECOVERED from the APT branch, and the strict TU3 `>0.6` transition is RECOVERED
+  from the native component refresh above; warning/recovery speech triggers remain open. No value is published when
+  leader distance is unavailable.
 
 ## Teleports (2026-11-03)
 
@@ -419,9 +487,9 @@ marks such a route PROVISIONAL.
   `work/mission-hud-audit-20261103/final-completion-2/frame-700.png`, `frame-1450.png`.
 - White comparison: reference `9.5 ft` / `47.4 ft`; viewer `37.1 ft`, `48.5 ft`, `90.5 ft`, `109.8 ft` are white.
   Red probe: viewer `264.6 ft` is red (`work/mission-hud-audit-20261103/distance-red-probe/frame-500.png`).
-  These confirm the movie flag polarity and placement, but do not locate the exact S3 color transition. The implementation
-  uses `meters/max_meters > 0.6`, i.e. 60 m / 180 ft with PCU's 100 m max; this remains INFERRED from the S2 `DistanceMeter`
-  cross-check, not RECOVERED from S3 or established by the supplied reference images.
+  The screenshots confirm movie flag polarity and placement, but do not independently locate the transition. The exact
+  strict `> 0.6` native predicate and 60 m cutoff for PCU Tour are RECOVERED from TU3 `DistanceMeter` refresh at
+  `0x826647E8–0x82664844` (see the native refresh trace above), not inferred from Skate 2.
 - RECOVERED input settings remain in the generated `S3MIS010` retail bundle. Distance formatting stays INFERRED at 3.0
   HUD feet per game metre (retail 100 m / screenshot 300.0 ft). The viewer uses host physics-root distance, not TU3
   `cTriggerTester` bases, and its 1.5 s follower is a host teleport stand-in; the run does not verify human gameplay.
@@ -455,7 +523,7 @@ marks such a route PROVISIONAL.
   CMake stalled at `Checking File Globs` for about 60 seconds and was interrupted. Direct VS 2026 `MSBuild.exe` Release
   Build passed for `missions/skate3_missions.vcxproj`, `assets/skate3_assets.vcxproj`, and
   `tools/deck_viewer/skate3_deck_viewer.vcxproj`, all with `/p:Platform=x64 /p:BuildProjectReferences=false /nr:false /v:minimal`.
-- Remaining requirements from the pasted goal: TU3 exact color cutoff and native distance bases; warning/speech and
+- Remaining requirements from the pasted goal: native distance bases; warning/speech and
   too-far failure/return/teleport path; challenge countdown/team-intro event routing; actual retry/result `endchallenge_small`
   movie; exact `hudcentral` hide and `PlayGenCentralMsge` success/fail sound behavior; AI reset target; and screenshots of
   those missing states. Do not infer them from `OutOfBoundsTime=5`, which belongs to physical `ChallengeBoundary` per the
@@ -468,8 +536,11 @@ marks such a route PROVISIONAL.
   `PlaceNameStringTime` leaderboard columns, the win / fail speech, `OpenContinueRetryDialog(won, killed)` and
   `ChangeState("complete")`. Enum order from `BindEnum<eSk8BEEndMissionOptions>` 82853BA8 (names at 0x821937D8..).
 - RECOVERED (TU3): `GetNumEndMissionOptions` 825BC6A0 (counts up to 4 until 12), `GetEndMissionOptionText` 825BC700 +
-  resolver 825ECF80 (win flag at +61: Continue_Retry -> Continue / Retry, Retry_Quit -> Retry / Quit) + 128-byte ID table
-  at 0x8221EB28.
+  resolver 825ECF80 and 128-byte ID table at 0x8221EB28. The `OpenContinueRetryDialog(won, killed)` binding writes `won`
+  directly to the end-options state's +61 byte. Raw resolver behavior: `Continue_Retry` -> Continue when +61=0 / Retry
+  when +61=1; `Retry_Quit` -> Quit when +61=0 / Retry when +61=1. The first combined option is therefore reversed
+  against the stategraph's expected win/loss route; reason remains unresolved. See `research/MISSION_SYSTEM_AUDIT.md`
+  before treating any port behavior as retail-confirmed.
 - RECOVERED (movie bytecode `hudComponents/endchallenge_small`): option 0 on A, 1 on B, 2 on X; random
   `ID_CHALLENGE_COMPLETE_COMMENT0..18`; `Mission.Results_GetKilledIt` picks the killed / owned panel; FE_SOUND_RESULTS_SCREEN.
 - Port: `assets/src/end_challenge.cpp` (EndChallengeScreen runs the original movie), hosted by `PauseMenuHost`
@@ -533,6 +604,14 @@ marks such a route PROVISIONAL.
   retail behavior. The recovered objectives_shared audit above found no distance-only loss callback, and the 100.0 m
   limit is distinct from the inferred 300 ft card display conversion. Keep this branch labelled PROVISIONAL until the
   native FTL failure/warning path is found.
+- **Current host guard (source recheck 2026-11-07):** `viewer/examples/mission_host.hpp` accumulates 1 second while
+  player-root/Reda-root separation is strictly greater than the bundled maximum; it resets the accumulation while the
+  player is wiping out or back in range, and disables this check after the leader-end transition or during the 10 s
+  remaining timer. This is a PROVISIONAL implementation of the user's out-of-range failure report, not a recovered
+  retail failure rule. Keep it separate from the RECOVERED HUD warning: TU3 makes the distance text red when
+  `distance / maximum > 0.6` (for PCU Tour, strictly over 60 m), and separate again from the 5 s
+  `OutOfBoundsTime` physical challenge-boundary timer. Retail tester-base distance, warning/recovery speech timing, and
+  an actual native too-far loss callback remain unresolved.
 - Verified after the change: Release `skate3_deck_viewer` built successfully with the command below. A muted, hidden,
   scratch-profile run (1,200 frames, no follow stand-in) logged `MISSION_FAILED ftl_univ_02 (PROVISIONAL leader distance
   exceeded FTLMaxFollowDistance)` and `MISSION_END_SCREEN challengefailed_small opened`; `SHUTDOWN clean presented=1200`
@@ -573,7 +652,7 @@ marks such a route PROVISIONAL.
 
 - Reset point: the leader goes back to the start of its current link; which point TU3 resets AI lines to
   is not recovered.
-- Exact distance meter red threshold, native `cTriggerTester` base-point producer, warning/recovery speech timing,
+- Native `cTriggerTester` base-point producer, warning/recovery speech timing,
   follow-distance failure/return behavior and physical challenge-boundary event routing are not recovered. The S3MIS010
   retail bundle now carries the relevant local fields, but carrying data is not proof the runtime behavior is ported.
 - Leader tricks are not animated (the line's trick class comes from the TU3 scorable table, not read here).
@@ -624,8 +703,11 @@ first test run had already completed PCU Tour in the real `private/` career save
 - The 10 pops seen in one run were kickflip, ollie, pop shuvit, nollie FS pop shuvit, heelflip and FS pop shuvit
   (several twice). Not reviewed: grab and grind leaves (class 4/5) and the landing (straight back to ride, no land clip).
 - Playtest fixes, later the same day (INFERRED unless marked):
-  - The end arrow shows for the whole challenge (user's retail observation).
-  - The PROVISIONAL distance loss was removed: RECOVERED scripts have no distance fail.
+  - Superseded by the user's latest retail-reference correction: show the endpoint arrow when Reda reaches the authored FTLEndVolume; host visibility is now gated on that event but still needs a live comparison.
+  - **Historical note superseded:** a pass removed the PROVISIONAL distance loss because the scanned
+    `objectives_shared` scripts did not show a distance-failure callback. A later user correction reported that retail
+    does fail a follower out of range, and the host guard was restored with a 1 s hold. Current source behavior and its
+    evidence limit are recorded in “Current host guard” above; the retail loss rule itself remains unverified.
   - The distance meter text refreshes at most every 0.5 s (PROVISIONAL).
   - The leader's air board follows the recorded line board quaternion, and the pop `_A` clip is time-fitted to the
     line's air. This fixes the "dark catch" look on kickflips: `work/ftl-claude-verify-20261103/fix4/sheet.png`.

@@ -1049,6 +1049,7 @@ struct ModuleImpl {
             if (plant_s.valid_id() != kInvalidId) plant_end_current();
             end_trick(id::generic_metric, plant_height_points);
             m.state_.finished.handplant_height = plant_max_height;
+            m.state_.finished.handplant_time = static_cast<float>(plant_frames) * kDt;
             emit(EventType::metrics_finished, kInvalidId, static_cast<float>(MetricKind::handplant));
         } else if (plant_s.valid_id() != kInvalidId) announce_cancelled(plant_s);
     }

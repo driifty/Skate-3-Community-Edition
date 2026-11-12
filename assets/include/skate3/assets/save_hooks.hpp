@@ -68,8 +68,8 @@ void on_online(const SaveOnline&);
 // ------------------------------------------------------------------ statistics (group 0xF20E404A, SAVE_SKATER_TEAM_GRAPHICS.md 4)
 // StatsBackEnd::Data (0x128302A4 v21; Load 0x8250ED50): 65 career counters, 13 DMO accumulators, 35 personal bests, 52 object
 // move times, bail totals, ten Hall of Meat records, 332 trick counter triples. TU3 shows them on the pause menu's Statistics
-// pages and raises personal bests in UpdatePersonalBests 0x8250EB78. The port has no StatsBackEnd: empty. To implement: keep a
-// SaveStats in the session, update it from gameplay, and write it with encode_save_stats into leaf kSaveStatsTag.
+// pages and raises personal bests in UpdatePersonalBests 0x8250EB78. ProfileSave owns the live stats backend and collects
+// the dirty fields before saving. This hook reports the loaded component.
 void on_stats(const SaveStats&);
 
 // ------------------------------------------------------------------ world (group 0x1CF68BAE, same doc section 5)

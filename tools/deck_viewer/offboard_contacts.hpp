@@ -1244,6 +1244,8 @@ public:
     std::optional<Bounds> line_candidate_bounds(const Vector3& start, const Vector3& end, float radius) const;
     // Ascending candidate triangle indices (candidate_ranges then the triangle-bounds filter).
     std::vector<std::size_t> line_candidates(const Vector3& start, const Vector3& end, float radius) const;
+    // The mesh walk line_candidates replaced (the triangle hierarchy returns the same set; checked by skate3_board_world_index_tests).
+    std::vector<std::size_t> line_candidates_mesh_walk(const Vector3& start, const Vector3& end, float radius) const;
     // ZIP hierarchy results in canonical mesh order.
     std::vector<std::size_t> candidate_mesh_indices(const std::optional<Bounds>& bounds) const;
     float maximum_triangle_margin() const { return maximum_triangle_margin_; }
@@ -1274,6 +1276,12 @@ private:
     std::vector<Node> nodes_;
     std::vector<std::size_t> order_;
     std::size_t build(std::size_t begin, std::size_t end);
+    // HOST (frame rate): a hierarchy over the triangle bounds. line_candidates returns exactly the set the mesh walk returns (a
+    // triangle whose bounds overlap the query and whose mesh's bounds overlap the expanded query), ascending. The mesh walk scanned
+    // every triangle of each overlapping cluster; the off-board toolkit issues ~100 such queries per tick (~1.7 ms on foot).
+    std::vector<Node> triangle_nodes_;
+    std::vector<std::uint32_t> triangle_order_, triangle_mesh_;
+    std::size_t build_triangles(std::size_t begin, std::size_t end, const std::vector<float>& centres);
     GrindBoxTest grind_box_test_;
 };
 // skate-game skate_world.rs retail_collision_world over the viewer's RWCM decode: one Ground

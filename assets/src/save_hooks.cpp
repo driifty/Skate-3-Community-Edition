@@ -68,7 +68,7 @@ void on_god_hand(const SaveGodHand&) { log("god_hand", "8 bytes (consumer NF: no
 void on_online(const SaveOnline& o) { log("online", "flags " + std::to_string(o.flags) + " (inert offline)"); }
 void on_stats(const SaveStats& s) {
     log("stats", std::to_string(s.statistics.size()) + " statistics, " + std::to_string(s.personal_bests.size()) + " personal bests, " +
-                     std::to_string(s.tricks.size()) + " trick counters (no port StatsBackEnd: not applied)");
+                     std::to_string(s.tricks.size()) + " trick counters (ProfileSave stats backend)");
 }
 void on_dynamic_objects(const SaveDynamicObjects& d) {
     log("dynamic_objects", std::to_string(d.locators.size()) + " moved objects (no living-world persistence: not applied)");

@@ -9,6 +9,7 @@
 #include "skate3/assets/native_challenge_status_save.hpp"
 #include "skate3/assets/native_unlock_save.hpp"
 #include "skate3/assets/save_cac.hpp"
+#include "skate3/assets/stats_backend.hpp"
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -57,6 +58,10 @@ public:
     std::optional<CacBackEndData> skaters() const;      // CACBackEnd::Data (throws when the component is malformed)
     void set_skaters(const CacBackEndData&);
 
+    void configure_statistics(StatsDefinitions definitions);
+    StatsBackend& statistics() { return stats_; }
+    const StatsBackend& statistics() const { return stats_; }
+
     void mark_dirty() { dirty_ = true; }
     bool dirty() const { return dirty_; }
     // Writes SKATER.P (Xbox layout: the MC02 wrapper, like the game's own Xbox saves) atomically, if anything changed. The
@@ -72,6 +77,7 @@ public:
 
 private:
     MemcardSave save_ = make_profile_skeleton();
+    StatsBackend stats_;
     std::filesystem::path dir_, path_;
     std::string problem_;
     bool from_file_ = false, dirty_ = false, write_aside_ = false;
