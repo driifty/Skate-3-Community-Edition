@@ -2,7 +2,7 @@ PLAYTEST BUILD 612390 (2026-11-12, Claude coordinator; user: "make a new playtes
 sesions did"): build-dist\Skate3Native-playtest refreshed in place, NOT zipped. Main 6f70d9c, not pushed (origin/main has
 2 commits from frdriifty, c2f0208 + merge 9f04e19, follow-mission audit, not in main or this build).
 - Contents: every playtest-654014 bug branch was already merged by its session except loading-times, merged here
-  (6f70d9c; see LOADING TIMES above), plus ticker + tree-animate. Release build-main clean, ctest 175/175 (-j 1).
+  (6f70d9c; see LOADING TIMES below), plus ticker + tree-animate. Release build-main clean, ctest 175/175 (-j 1).
 - _internal\skate3_deck_viewer.exe md5 9edb79121643 (was 0b331f0b8378 = 654014); skate3_controller_config.exe f81c9525ff48
   (long-paths manifest; was the 9 Nov build).
 - launch.bat (LF): BUILD_ID 612390; the long-paths edits from research/LONG_PATHS.md (a second installation check through
