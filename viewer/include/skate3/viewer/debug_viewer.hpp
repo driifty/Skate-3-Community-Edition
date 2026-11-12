@@ -180,7 +180,7 @@ struct DebugViewerOptions {
     bool screenshot_window = false; // the screenshot is the presented window image (after the upscale), not the internal one
     bool resize_test = false;
     bool defer_character_presentation = false; // keep prior pixels until host publishes initial character pose
-    // Create-A-Skater: keep the set and the board in memory so replace_character can swap the skater in place.
+    // Create-A-Skater and the Free Play picker: keep the set and the board in memory so replace_character can swap the skater in place.
     bool live_character = false;
     bool pick_test = false; // deterministic 3x3 click grid through the normal inspection handler
 };
@@ -270,8 +270,16 @@ public:
     // Create-A-Skater (DebugViewerOptions::live_character): the skinned character replaced in the running scene, as TU3 swaps
     // the CAS character's parts in place (no scene reload). `maps` are the character's own material maps (Retail_<slot>);
     // the set's scene lighting is applied to them here. Its joint table must start with the current one (new joints
-    // appended); false (and nothing changed) otherwise.
-    bool replace_character(assets::SkaterModel character, std::vector<assets::MaterialMap> maps);
+    // appended); false (and nothing changed) otherwise. ==== Free Play characters ==== `board`: his own board replaces the
+    // one on show too (the picker's in-place swap); it must be articulated like the loaded board.
+    bool replace_character(assets::SkaterModel character, std::vector<assets::MaterialMap> maps,
+                           std::optional<assets::SkaterModel> board = std::nullopt);
+    // ==== Free Play characters ==== a skater, his board and their material maps read as the scene's load reads them (the
+    // bundles, then the game's own textures in place of their RGBA), for replace_character. Pure CPU: any thread.
+    struct CharacterSwap { assets::SkaterModel character; std::optional<assets::SkaterModel> board; std::vector<assets::MaterialMap> maps; };
+    CharacterSwap load_character_swap(const std::filesystem::path& character, const std::optional<std::filesystem::path>& board,
+                                      const std::optional<std::filesystem::path>& material_maps,
+                                      const std::optional<std::filesystem::path>& native_maps) const;
     // The same character with new bind-space positions (morph weights changed): one per vertex, in the loaded order.
     bool set_character_positions(std::span<const std::array<float, 3>> positions);
     // Create-A-Skater: the dynamic shadows take the active cac_camera's rendering collection (csm_cas_*, csm_freeskate);

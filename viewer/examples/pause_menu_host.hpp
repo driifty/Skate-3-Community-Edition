@@ -4,6 +4,7 @@
 // playtest and the deck viewer; presentation and FE state only, never simulation.
 #include "skate3/viewer/debug_viewer.hpp"
 #include "skate3/assets/apt.hpp"
+#include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/crossbar_menu.hpp"
 #include "skate3/assets/challenge_map.hpp"
@@ -1450,6 +1451,10 @@ private:
             spawn_model.rows.push_back({"",text16("You"),true,false});
             spawn_model.rows.push_back({"player",text16("The Legend"),false,false});
             std::vector<assets::SpawnSkaterModel::Row> pros,others;
+            std::optional<assets::BigArchive> marquee; // ==== Free Play characters ==== the game's marquee.big (its recipes enable rows)
+            {std::error_code ec;std::filesystem::path path=o.game_big_dir?o.game_big_dir->parent_path()/"content/marquee.big":std::filesystem::path{};
+                if(path.empty()||!std::filesystem::exists(path,ec))path=resolve_demo_asset("skate 3 data/game/data/content/marquee.big");
+                try{if(std::filesystem::exists(path,ec))marquee.emplace(path);}catch(const std::exception& e){std::cout<<"FREEPLAY_ROSTER marquee.big unreadable: "<<e.what()<<'\n';}}
             for(std::string line;std::getline(roster,line);){
                 if(!line.empty()&&line.back()=='\r')line.pop_back();
                 std::vector<std::string> fields;std::istringstream stream(line);for(std::string field;std::getline(stream,field,'|');)fields.push_back(std::move(field));
@@ -1459,7 +1464,9 @@ private:
                 assets::SpawnSkaterModel::Row row;row.recipe=fields[1];row.regular_stance=fields[4]=="1";
                 row.name=pause_localization->find(fields[2]).value_or(text16(fields[1]));
                 const auto native=resolve_demo_asset(std::filesystem::path("private/npcs/pros_f")/(row.recipe+".s3skater"));
-                row.enabled=std::filesystem::exists(native); // Missing local conversion must never select a different/broken character.
+                // ==== Free Play characters ==== a skater the game can build: his marquee recipe (the deck viewer builds him from
+                // marquee.big, marquee_skater.hpp), else a converted bundle. Never another character in his place.
+                row.enabled=std::filesystem::exists(native)||(marquee&&marquee->find("data/content/recipe/marquee/"+row.recipe+".xml"));
                 if(fields[0]=="pro")pros.push_back(std::move(row));else if(fields[0]=="other")others.push_back(std::move(row));
             }
             const auto append_group=[&](auto& rows,std::u16string title){if(rows.empty())return;std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.name<b.name;});spawn_model.rows.push_back({"",std::move(title),true,false});for(auto& row:rows)spawn_model.rows.push_back(std::move(row));};

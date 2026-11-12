@@ -197,7 +197,7 @@ void bake_positions(std::span<SkateVertex> out, const CasPartGeometry& part, con
 
 } // namespace
 
-CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::string_view slot) {
+CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::string_view slot, bool hair_uv2) {
     const Be be{rx2};
     static constexpr std::uint8_t kMagic[12]{0x89, 'R', 'W', '4', 'x', 'b', '2', 0, '\r', '\n', 0x1a, '\n'};
     if (rx2.size() < 0x60 || std::memcmp(rx2.data(), kMagic, sizeof kMagic) != 0) throw fail(slot, "not an RW4 .rx2 file");
@@ -285,7 +285,7 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
             throw std::runtime_error("triangle list does not cover the index buffer (RX2 topology mismatch)");
         if (uvs.width != 2) throw std::runtime_error("mesh has no TEXCOORD0");
         if (uvs2.width && uvs2.width != 2) throw std::runtime_error("malformed secondary UV stream");
-        if (!uvs2.width && slot == "Hair") throw std::runtime_error("Retail_Hair requires TEXCOORD_1"); // secondary_uvs
+        if (!uvs2.width && slot == "Hair" && hair_uv2) throw std::runtime_error("Retail_Hair requires TEXCOORD_1"); // secondary_uvs
         if (tangents.width != 3 || binormals.width != 3) throw std::runtime_error("Missing authored frame Retail_" + out.slot);
         if (weights.width != 4 || joints.width != 4 || palette.empty() || joints.v.size() < count)
             throw std::runtime_error("Missing authored RX2 skin Retail_" + out.slot);

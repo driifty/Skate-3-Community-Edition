@@ -311,6 +311,45 @@ void report_originals(const std::string& what, const assets::CasOriginalStats& s
     for (const auto& u : s.unmatched) std::cout << " | kept RGBA: " << u;
     std::cout << '\n';
 }
+// A skin joint past the host's posed table (the first `posed` joints) rides on its nearest ancestor inside it: joints that
+// replace_character appended (their parents may be appended too), identity when no ancestor is posed.
+Mat4 ride_on_posed_ancestor(const std::vector<std::int32_t>& parents, std::size_t joint, const std::vector<Mat4>& poses, std::size_t posed) {
+    std::int32_t p = joint < parents.size() ? parents[joint] : -1;
+    for (std::size_t hop = 0; p >= 0 && static_cast<std::size_t>(p) >= posed && static_cast<std::size_t>(p) < parents.size() && hop < parents.size(); ++hop)
+        p = parents[static_cast<std::size_t>(p)];
+    return p >= 0 && static_cast<std::size_t>(p) < posed && static_cast<std::size_t>(p) < poses.size() ? poses[static_cast<std::size_t>(p)]
+                                                                                                     : Mat4{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+}
+// ==== world streaming ==== the board / character bundles and their material maps as the load reads them (any thread): the maps
+// in order (the HOST maps, then the native ones), and with `originals` the textures matched to the game's own (cas_originals.hpp:
+// stored format and mips in place of the bundles' RGBA; a texture the bundle changed keeps its RGBA). Also the Free Play
+// picker's in-place swap (DebugViewer::load_character_swap).
+struct LoadedBundles { std::optional<assets::SkaterModel> board, character; std::vector<assets::MaterialMap> maps; };
+LoadedBundles load_bundles(const std::optional<std::filesystem::path>& board, const std::optional<std::filesystem::path>& character,
+                           const std::optional<std::filesystem::path>& material, const std::optional<std::filesystem::path>& native,
+                           bool originals, const std::optional<std::filesystem::path>& big_dir) {
+    LoadedBundles b;
+    if (board) b.board = assets::load_skater_model(*board);
+    if (material) b.maps = assets::load_material_maps(*material);
+    if (native) { // appended after the HOST maps, as the viewer combines them
+        auto n = assets::load_material_maps(*native);
+        b.maps.insert(b.maps.end(), std::make_move_iterator(n.begin()), std::make_move_iterator(n.end()));
+    }
+    if (character) b.character = assets::load_skater_model(*character);
+    if (!originals) return b;
+    // a pro / AI skater as the player: its own part models first (marquee.big), then createacharacter for the rest
+    if (b.character && character) {
+        const auto archives = character_archives(big_dir);
+        report_originals("character (marquee / livingworld)", assets::attach_archive_originals(archives, character_name(*character), &*b.character, nullptr));
+    }
+    std::shared_ptr<const assets::CasSources> sources;
+    try { sources = assets::cas_sources(); } catch (const std::exception& e) { std::cout << "CHARACTER_TEXTURES no createacharacter.big: " << e.what() << '\n'; }
+    if (!sources) return b;
+    if (b.board) report_originals("board", assets::attach_cas_originals(*sources, &*b.board, nullptr));
+    // the character and every map in one pass: they share the slots' candidates
+    report_originals("character + material maps", assets::attach_cas_originals(*sources, b.character ? &*b.character : nullptr, b.maps.empty() ? nullptr : &b.maps));
+    return b;
+}
 // `cull`: the district's frustum-cull data (assets/world_cull.hpp), collected from the same read (DistrictLoadOptions::on_asset).
 // `proxy`: the district's proxy world (the stream its world row names, assets::load_proxy_district), when it has one.
 struct NativeDistrict { assets::District district; std::optional<assets::DistrictStart> start; std::optional<assets::WorldSky> sky; std::string sky_error;
@@ -845,10 +884,15 @@ struct DebugViewer::Impl {
     // Create-A-Skater (options.live_character): the set and the board as loaded, for replace_character.
     std::optional<assets::SkateMap> live_map;
     std::optional<assets::SkaterModel> live_board;
-    bool replace_character(assets::SkaterModel next, std::vector<assets::MaterialMap> maps) {
+    bool replace_character(assets::SkaterModel next, std::vector<assets::MaterialMap> maps, std::optional<assets::SkaterModel> board) {
         if (!live_map || !live_board || !character || !next.skin || !extra_actors.empty() || !renderer) return false;
         for (const auto& m : next.materials)
             if (m.name.starts_with("Retail_Skate")) return false;
+        if (board) { // ==== Free Play characters ==== his own board: the load's checks (articulated, board parts only, the same rig kind)
+            if (board->rigid_bodies.empty() || board->board_rig.has_value() != live_board->board_rig.has_value() || !rigid_board) return false;
+            for (const auto& m : board->materials)
+                if (!m.name.starts_with("Retail_Skate")) return false;
+        }
         // The live joint table stays as it is (the host's pose mapping is by index): the new skin is renumbered onto it by
         // name, joints it lacks keep their slot, joints it adds go after.
         const auto& names = character->skin->joint_names;
@@ -884,11 +928,19 @@ struct DebugViewer::Impl {
         if (retail) skin.inverse_bind = std::move(inverse);
         if (options.game_big_dir && options.shadow_location == "cas") apply_character_scene_lighting(maps, *options.game_big_dir, "cas", scene_sun_yaw_degrees);
         if (!maps.empty()) assets::attach_material_maps(next, maps);
+        const bool new_board = board.has_value();
+        if (new_board) live_board = std::move(*board); // the new maps go on it below, as the load attaches its maps to the board
         auto merged = *live_board;
         // The build's Retail_SkateBoard / Truck / Wheel banks (the deck, trucks and wheels picked, CorrectSkateboard's editor
         // twin) go on the board too: attaching them to the skater alone kept the board as loaded.
         if (!maps.empty()) try { assets::attach_material_maps(merged, maps); }
         catch (const std::exception& e) { std::cout << "CAS board banks not attached (board kept): " << e.what() << '\n'; merged = *live_board; }
+        std::optional<assets::SkaterModel> next_rigid; // the posed board's CPU copy, as the load makes it (GPU material ids after the set's)
+        if (new_board) {
+            next_rigid = merged;
+            next_rigid->textures.clear();
+            for (auto& v : next_rigid->vertices) v.material += static_cast<std::uint32_t>(live_map->materials.size());
+        }
         merge_character(merged, next);
         auto data = build_visual_map(*live_map, &merged);
         attach_map_islands(data, *live_map);
@@ -904,13 +956,16 @@ struct DebugViewer::Impl {
             renderer->flush_streamed_textures();
         }
         for (auto& v : next.vertices) v.material += static_cast<std::uint32_t>(live_map->materials.size());
-        // Joints the new parts add ride on their parent's pose until the host poses them (it re-reads the joint table).
-        if (character_poses.size() == names.size())
-            for (std::size_t j = names.size(); j < next.skin->joint_names.size(); ++j) {
-                const auto parent = next.skin->joint_parents[j];
-                character_poses.push_back(parent >= 0 && static_cast<std::size_t>(parent) < character_poses.size()
-                                              ? character_poses[static_cast<std::size_t>(parent)] : Mat4{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1});
-            }
+        if (next_rigid) {
+            board_vertex_count = next_rigid->vertices.size();
+            rigid_board = std::move(next_rigid);
+        }
+        // Joints the new parts add ride on their nearest ancestor in the posed table until the host poses them.
+        if (character_poses.size() == names.size()) {
+            const auto posed = character_poses.size();
+            for (std::size_t j = posed; j < next.skin->joint_names.size(); ++j)
+                character_poses.push_back(ride_on_posed_ancestor(next.skin->joint_parents, j, character_poses, posed));
+        }
         character = std::move(next);
         return true;
     }
@@ -933,34 +988,13 @@ struct DebugViewer::Impl {
         // ==== world streaming ==== the board / character bundles and their material maps, read on a worker while the district
         // loads, their textures matched to the game's own createacharacter textures (cas_originals.hpp: stored format and mips in
         // place of the bundles' RGBA; a texture the bundle changed keeps its RGBA). --no-world-textures keeps every RGBA.
-        struct Bundles { std::optional<assets::SkaterModel> board, character; std::vector<assets::MaterialMap> maps; };
+        using Bundles = LoadedBundles;
         std::future<Bundles> bundles;
         if (options.articulated_board_model && !options.skater_model)
             bundles = std::async(std::launch::async, [board = *options.articulated_board_model, character = options.skinned_character_model,
                                                       material = options.material_maps, native = options.native_material_maps,
                                                       originals = options.world_textures && !model_textures_rgba(), big_dir = options.game_big_dir] {
-                Bundles b;
-                b.board = assets::load_skater_model(board);
-                if (material) b.maps = assets::load_material_maps(*material);
-                if (native) { // appended after the HOST maps, as the viewer combines them
-                    auto n = assets::load_material_maps(*native);
-                    b.maps.insert(b.maps.end(), std::make_move_iterator(n.begin()), std::make_move_iterator(n.end()));
-                }
-                if (character) b.character = assets::load_skater_model(*character);
-                if (!originals) return b;
-                // a pro / AI skater as the player: its own part models first (marquee.big), then createacharacter for the rest
-                if (b.character && character) {
-                    const auto archives = character_archives(big_dir);
-                    report_originals("character (marquee / livingworld)", assets::attach_archive_originals(archives, character_name(*character), &*b.character, nullptr));
-                }
-                std::shared_ptr<const assets::CasSources> sources;
-                try { sources = assets::cas_sources(); } catch (const std::exception& e) { std::cout << "CHARACTER_TEXTURES no createacharacter.big: " << e.what() << '\n'; }
-                if (!sources) return b;
-                const auto report = [](const char* what, const assets::CasOriginalStats& s) { report_originals(what, s); };
-                report("board", assets::attach_cas_originals(*sources, &*b.board, nullptr));
-                // the character and every map in one pass: they share the slots' candidates
-                report("character + material maps", assets::attach_cas_originals(*sources, b.character ? &*b.character : nullptr, b.maps.empty() ? nullptr : &b.maps));
-                return b;
+                return load_bundles(board, character, material, native, originals, big_dir);
             });
         DecodeOptions decode;
         decode.include_surfaceless_meshes = options.include_surfaceless;
@@ -2608,13 +2642,12 @@ std::vector<Mat4> DebugViewer::character_joint_inverse_bind() const {
     return {impl_->character->skin->inverse_bind.begin(), impl_->character->skin->inverse_bind.end()};
 }
 void DebugViewer::set_character_joint_poses(std::vector<Mat4> poses) {
-    // Joints added by replace_character after the host read the joint table ride on their parent.
-    if (const auto& c = impl_->character; c && !poses.empty() && poses.size() < c->skin->joint_names.size())
-        for (std::size_t j = poses.size(); j < c->skin->joint_names.size(); ++j) {
-            const auto parent = c->skin->joint_parents[j];
-            poses.push_back(parent >= 0 && static_cast<std::size_t>(parent) < poses.size() ? poses[static_cast<std::size_t>(parent)]
-                                                                                           : Mat4{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1});
-        }
+    // Joints added by replace_character after the host read the joint table ride on their nearest ancestor the host posed.
+    if (const auto& c = impl_->character; c && !poses.empty() && poses.size() < c->skin->joint_names.size()) {
+        const auto posed = poses.size();
+        for (std::size_t j = posed; j < c->skin->joint_names.size(); ++j)
+            poses.push_back(ride_on_posed_ancestor(c->skin->joint_parents, j, poses, posed));
+    }
     impl_->character_poses = std::move(poses);
 }
 void DebugViewer::set_character_hand_curl(float radians) { impl_->character_hand_curl = radians; }
@@ -2643,8 +2676,16 @@ void DebugViewer::set_extra_actor_poses(std::size_t i, std::vector<Mat4> poses) 
     actor.dirty = true;
 }
 void DebugViewer::set_cas_graphics(const std::array<render::FrameParams::CasGraphic, 5>& graphics) { impl_->cas_graphics = graphics; }
-bool DebugViewer::replace_character(assets::SkaterModel character, std::vector<assets::MaterialMap> maps) {
-    return impl_->replace_character(std::move(character), std::move(maps));
+bool DebugViewer::replace_character(assets::SkaterModel character, std::vector<assets::MaterialMap> maps, std::optional<assets::SkaterModel> board) {
+    return impl_->replace_character(std::move(character), std::move(maps), std::move(board));
+}
+DebugViewer::CharacterSwap DebugViewer::load_character_swap(const std::filesystem::path& character, const std::optional<std::filesystem::path>& board,
+                                                            const std::optional<std::filesystem::path>& material_maps,
+                                                            const std::optional<std::filesystem::path>& native_maps) const {
+    const auto& o = impl_->options;
+    auto b = load_bundles(board, character, material_maps, native_maps, o.world_textures && !model_textures_rgba(), o.game_big_dir);
+    if (!b.character) throw std::runtime_error("no character read from " + character.string());
+    return CharacterSwap{std::move(*b.character), std::move(b.board), std::move(b.maps)};
 }
 void DebugViewer::set_shadow_collection(std::string_view name) {
     auto& shadows = impl_->retail_shadows;

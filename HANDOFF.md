@@ -1,3 +1,52 @@
+FREE PLAY CHARACTERS (2026-11-11 / 12, Claude side session, branch `freeplay-characters`, rebased onto main 899d8d2, worktree
+`..\skate3-freeplay-characters`, build `.TESTING BUILDS\builds\freeplay-characters`, launcher `.TESTING BUILDS\freeplay-characters.bat`
+(--all-skaters, a copy of the playtest's save); playtest 654014 bug "freeplay characters are really broken" (Cuz's head a spike), then
+the user's retail shots of Benny Fairfax / Chris Haslam / Dan Drehobl / Terry Kennedy ("youve made terry kenedy white"; "were doing
+this": read each pro's materials and board from marquee.big at run time). NOT merged, NOT pushed. research/FREEPLAY_CHARACTERS.md.
+- MERGE WATCH: this branch's src/generated is a COPY with character_native.glsl regenerated (16 programs, strict superset: +defaulthair,
+  defaulthair_ropa, defaultcharacter_ropa, defaultcharacter_light). On merge, regenerate main's src/generated/character_native.glsl with
+  the command in tools/installer_manifest.json ("src/generated/character_native.glsl + private/character-native-programs.json") and
+  rebuild; private/character-native-programs.json (shared) already lists the 16 (no Edit Skater part, base or DLC, uses the 4 new
+  effects, so other builds are unaffected; old copy in the session scratchpad). The playtest needs the new programs json + exe.
+- 1) Face (R): 27 of the 35 pros_f bundles have no Face / Offset_Jaw joint, so 27 face joints were stored as roots and fell on the
+  physics skater (picker spike, gameplay "beak"). TU3 SkaterPresEntity::InitSkinning 82782178 -> Sk8::RemapBones 827A53A0 binds
+  every RX2 bone by NAME to the presentation hierarchy (SkaterPresentationDB, InitAnimation 82787EA8; posed whole by 8278CBA0 /
+  PoseWithMatMult 828CF000). Fix: helpers::presentation_skin_parents (presentation_helpers.hpp) + main.cpp presentation_skeleton()
+  (log SKIN_ANCESTRY). IDA copy sk83_tu3-fpchars.i64, dumps research/private/tu3/symbols/fpchars/.
+- 2) Materials and boards: the native shader took a pro's textures from the default skater's slot maps by name (grey jeans, white
+  shoes, his skin) and he held the stock board: Drifty's 0b5e024 code is in main, but its inputs (npcs/native-inputs, npcs/boards,
+  from his converter scripts on his PC) never reached this PC or the team pack. Now tools/deck_viewer/marquee_skater.hpp builds
+  every Free Play skater from marquee.big at run time as Edit Skater builds the player: recipe data/content/recipe/marquee/<r>.xml
+  (parse_cas_db), each part's LOD 0 RX2 + textures, build_cas_part_material per part, compose_cas_skater; his SkateBoard part ->
+  his own S3SKTR09 weighted board (7 bodies, RX2 blends, stock physics settings). Runtime cache private/cas/marquee/<r>.* (key:
+  marquee.big path / size / time, builder version), ~140 ms per skater, main.cpp marquee_character() swaps the pros_f argument for
+  it; the converted bundle plays only if marquee.big / the bank inputs are missing (log MARQUEE_SKATER). The picker enables any
+  roster row with a marquee recipe (pause_menu_host.hpp): Lizard King, the Deerman, Dem Bones, Reda, Steak, the Skate Ambassador,
+  Dr Pepper are now pickable when unlocked. read_cas_part_geometry gained hair_uv2 (default true = Edit Skater unchanged; marquee
+  parts may lack the hair's TEXCOORD_1: the Deerman's head). P: modulate colours white; no CAS morphs on marquee parts.
+- Checked: Release build (all targets) clean; ctest 169/169 (-j 1) incl. new marquee_skater_tests (all 41 roster recipes from the
+  retail marquee.big: every part its own native bank and base colour, 41 boards on 7 bodies, S3SKTR09 round trip; 87,585 checks).
+  Hidden muted sweep (scratch save copy): The Legend + all 41 roster skaters x picker + gameplay (University, fixed front camera):
+  84 shots, every run SHUTDOWN clean, 0 validation messages; the user's four retail references match (clothes, shoes, skin, hair,
+  decks; research/private/freeplay_characters/benny_haslam_drehobl_tk_2026-11-12.png). Sheets (left main d2b340c, right this
+  branch): research/private/freeplay_characters/freeplay_characters_{picker,picker_head,game,game_head}.png; yesterday's face-only
+  sheets face_fix_2026-11-11_*.png. 7 runs over the two days lost the GPU (VK_ERROR_DEVICE_LOST) at nvlddmkm event 153 times, also
+  with none of this session's viewers running (shared GPU): rerun clean. Not tried: a visible window.
+- 3) Picker scrolling + the seven new skaters (user: "i cant scroll without it freezing on every skater", "some skaters are missing
+  like the dear man"): each rested highlight reloaded the whole set (~1 s frozen), and the picker's swap and Go Skate still required a
+  converted pros_f/pros file, so the seven without one were listed but never shown or pickable. Now a rested row (30 frames, HOST
+  value) is read on a worker (marquee_character, character_board, skater_material_maps, DebugViewer::load_character_swap = the load's
+  own bundle reader) and swapped in place by DebugViewer::replace_character, which now also swaps the board; the menu never waits,
+  a read for a row already left is dropped, the set reloads only for a skater the swap cannot take. Joints the live table lacks
+  ride on their nearest posed presentation ancestor (ride_on_posed_ancestor). freeplay_row_model / freeplay_model_available name and
+  test a row (file or marquee.big recipe) for the swap and Go Skate. Checked hidden (SKATE3_SCENE_INPUT): fast scroll = no reads,
+  stop = one read (0.6-1.4 s on the worker) + 34-69 ms swap; Deerman / Busenitz / Dill / Steak / Andrew Reynolds / The Legend in
+  place and the same as their reloaded sets; a dropped read; Career > Pause > Free Play > Deerman > Go Skate plays him on his board.
+- Not done: Call Skater / living-world copies of the pros still use the converted pros_f bundles + the shared maps (default
+  clothes) and the stored joint parents (face at the actor base): marquee_character() + presentation_skin_parents would fix them the
+  same way (call-skater's area; shared note freeplay-characters.md). FACE blend-pose stream / facebinds poses not ported (faces at
+  bind). pros_f is still read by Call Skater and the leaders (RETAIL_DIRECT.md "Character models" updated).
+
 SPEED WOBBLE (2026-11-11, Claude side session, branch `speed-wobble` off main d2b340c, worktree `..\skate3-speed-wobble`, build
 `.TESTING BUILDS\builds\speed-wobble`, launcher `.TESTING BUILDS\speed-wobble.bat`; playtest 654014 bug "speed wobble is off").
 MERGED into main as bf06843 on the user's "Merge it" (rebased onto 8fb3158 first: Release build clean, ctest 169 / 169 serial,
