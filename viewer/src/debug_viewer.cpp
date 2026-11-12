@@ -4,6 +4,7 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
+#include "skate3/assets/ropa.hpp" // ==== cloth / hair ==== TU3 ROPA (research/CLOTH_HAIR.md)
 #include "skate3/render/animation_time.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/park_collision.hpp"
@@ -22,6 +23,7 @@
 #include "skate3/assets/cas_originals.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include <mutex>
+#include <sstream>
 #include <deque>
 #include <limits>
 #include "skate3/assets/cas_sources.hpp"
@@ -346,7 +348,12 @@ LoadedBundles load_bundles(const std::optional<std::filesystem::path>& board, co
         auto n = assets::load_material_maps(*native);
         b.maps.insert(b.maps.end(), std::make_move_iterator(n.begin()), std::make_move_iterator(n.end()));
     }
-    if (character) b.character = assets::load_skater_model(*character);
+    if (character) {
+        b.character = assets::load_skater_model(*character);
+        // ==== cloth / hair ==== the cloth parts the run-time builder wrote beside the bundle (ropa.hpp; none for an old bundle)
+        try { if (auto cloth = assets::ropa::load_cloth_sidecar(*character, *b.character)) b.character->cloth = std::move(*cloth); }
+        catch (const std::exception& e) { std::cout << "ROPA sidecar ignored: " << e.what() << '\n'; }
+    }
     if (!originals) return b;
     // a pro / AI skater as the player: its own part models first (marquee.big), then createacharacter for the rest
     if (b.character && character) {
@@ -564,6 +571,12 @@ struct DebugViewer::Impl {
     // +0x54) to step the animation time by their difference.
     std::optional<std::pair<std::uint32_t,float>> presentation_clock;
     bool presentation_clock_seen=false;
+    // ==== cloth / hair ==== (research/CLOTH_HAIR.md) the skinned character's ROPA effects, rebuilt when the character changes;
+    // cloth_step: this frame's presentation step (TU3 0x82782C48: |frame change + fraction change| / 60); cloth_reset: TU3
+    // SkaterPresEntity+0x40C clear (a new character, new positions).
+    std::optional<assets::ropa::SkaterCloth> character_cloth;
+    bool character_cloth_dirty=true,cloth_reset=true;
+    float cloth_step=0.f;
     float clock_previous_frame=0.f,clock_previous_fraction=0.f;
     FrameParams params;
     std::optional<assets::SkaterModel> rigid_board;
@@ -934,6 +947,47 @@ struct DebugViewer::Impl {
     // Create-A-Skater (options.live_character): the set and the board as loaded, for replace_character.
     std::optional<assets::SkateMap> live_map;
     std::optional<assets::SkaterModel> live_board;
+    // ==== cloth / hair ==== TU3 ROPA over the posed character (research/CLOTH_HAIR.md): after the skinning, before the upload.
+    void apply_character_cloth(std::vector<assets::SkateVertex>& posed) {
+        if (character_cloth_dirty) {
+            character_cloth.reset();
+            if (character && !character->cloth.empty()) {
+                character_cloth.emplace(*character, assets::ropa::Store::process());
+                std::cout << "ROPA character cloth: " << character_cloth->effect_count() << " effect(s) of " << character->cloth.size() << " ropa part(s)\n";
+                if (character_cloth->empty()) character_cloth.reset();
+            }
+            character_cloth_dirty = false;
+            cloth_reset = true;
+        }
+        if (!character_cloth) return;
+        // HOST diagnostics: SKATE3_NO_ROPA=1 leaves the character rigid (A/B captures); SKATE3_ROPA_TRACE=1 prints, per frame, the step
+        // and the largest distance a cloth vertex was moved from its skinned position.
+        static const auto env_on = [](const char* name) { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, name) == 0 && v && *v && *v != '0'; std::free(v); return on; };
+        static const bool no_cloth = env_on("SKATE3_NO_ROPA"), trace = env_on("SKATE3_ROPA_TRACE");
+        if (no_cloth) return;
+        std::vector<std::array<float, 3>> before;
+        if (trace) { before.resize(posed.size()); for (std::size_t i = 0; i < posed.size(); ++i) before[i] = {posed[i].position[0], posed[i].position[1], posed[i].position[2]}; }
+        character_cloth->apply(*character, character_poses, posed, cloth_step, cloth_reset);
+        if (trace) {
+            float worst = 0.f;
+            std::ostringstream parts;
+            for (const auto& part : character->cloth) {
+                float w = 0.f;
+                for (std::size_t i = part.first_vertex; i < part.first_vertex + std::size_t{part.vertex_count} && i < posed.size(); ++i) {
+                    const float dx = posed[i].position[0] - before[i][0], dy = posed[i].position[1] - before[i][1], dz = posed[i].position[2] - before[i][2];
+                    w = std::max(w, std::sqrt(dx * dx + dy * dy + dz * dz));
+                }
+                worst = std::max(worst, w);
+                char key[24];
+                std::snprintf(key, sizeof key, "%llx", static_cast<unsigned long long>(part.key));
+                parts << ' ' << key << '=' << w * 100.f;
+            }
+            std::cout << "ROPA_TRACE frame " << presented << " step " << cloth_step << (cloth_reset ? " reset" : "") << " max_offset_cm " << worst * 100.f
+                      << " parts_cm" << parts.str() << '\n';
+        }
+        cloth_reset = false;
+    }
+
     bool replace_character(assets::SkaterModel next, std::vector<assets::MaterialMap> maps, std::optional<assets::SkaterModel> board) {
         if (!live_map || !live_board || !character || !next.skin || !extra_actors.empty() || !renderer) return false;
         for (const auto& m : next.materials)
@@ -1019,6 +1073,7 @@ struct DebugViewer::Impl {
                 character_poses.push_back(ride_on_posed_ancestor(next.skin->joint_parents, j, character_poses, posed));
         }
         character = std::move(next);
+        character_cloth_dirty = true;
         return true;
     }
 
@@ -2352,12 +2407,19 @@ struct DebugViewer::Impl {
           // sets a clock (the other viewers) keeps the old real-time step; once set, a frame without a new pair steps 0 (the world
           // presentation not updated). HOST: the first pair only sets the baseline (TU3's constructor value for mPrevFrame was not read).
           float step=0.f;
+          cloth_step=0.f;
           if(presentation_clock){
               const float frame_f=render::presentation_frame_float(presentation_clock->first);
               if(presentation_clock_seen)step=render::world_presentation_step(frame_f,presentation_clock->second,clock_previous_frame,clock_previous_fraction);
+              // ==== cloth / hair ==== 0x82782C48 (normal play): dt = |((frame - prev frame) + (fraction - prev fraction)) * 1/60|.
+              if(presentation_clock_seen)cloth_step=std::fabs(((frame_f-clock_previous_frame)+(presentation_clock->second-clock_previous_fraction))*std::bit_cast<float>(0x3C888889u));
               presentation_clock_seen=true;clock_previous_frame=frame_f;clock_previous_fraction=presentation_clock->second;
               presentation_clock.reset();
-          }else if(!presentation_clock_seen)step=dt;
+          }else if(!presentation_clock_seen)step=dt,cloth_step=dt; // HOST: no host clock, the real frame time
+          // ==== cloth / hair ==== the character-creator set (Create-A-Skater, the Free Play picker, Call Skater) and the trick guide
+          // stage show a preview while the sim stands still: TU3's CACPresEntity steps its cloth by the frame's own time (0x82782C48
+          // mode 3: the dt its caller passes, not the sim clock), so the set's cloth follows the preview's animation.
+          if(options.live_character||options.shadow_location=="trick_guide")cloth_step=dt;
           water_time+=step;water_frame_time+=step;
           static const bool trace_clock=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_ANIM_TIME_TRACE")==0&&v&&*v&&*v!='0';std::free(v);return on;}();
           if(trace_clock)std::cout<<"ANIM_TIME frame "<<presented<<" clock "<<clock_previous_frame<<'+'<<clock_previous_fraction<<" step "<<step<<" g_fAnimationTime "<<water_time<<'\n';
@@ -2432,7 +2494,8 @@ struct DebugViewer::Impl {
                     posed_board = skin_rigid_vertices(*rigid_board, poses);
                     if (character) {
                         const bool posed = character_poses.size() == character->skin->joint_names.size();
-                        const auto body_vertices = posed ? skin_character_vertices(*character, character_poses, character_hand_curl) : character->vertices;
+                        auto body_vertices = posed ? skin_character_vertices(*character, character_poses, character_hand_curl) : character->vertices;
+                        if (posed) apply_character_cloth(body_vertices);
                         posed_board.insert(posed_board.end(), body_vertices.begin(), body_vertices.end());
                         params.board_stream_includes_actor = posed;
                         params.show_skater = false;
@@ -2447,6 +2510,7 @@ struct DebugViewer::Impl {
                     if (character) {
                         const bool posed = character_poses.size() == character->skin->joint_names.size();
                         body_vertices = posed ? skin_character_vertices(*character, character_poses, character_hand_curl) : character->vertices;
+                        if (posed) apply_character_cloth(body_vertices);
                         params.board_stream_includes_actor = posed;
                         params.show_skater = false;
                     }
@@ -2940,6 +3004,7 @@ bool DebugViewer::set_character_positions(std::span<const std::array<float, 3>> 
     if (!impl_->character || positions.size() != impl_->character->vertices.size()) return false;
     for (std::size_t i = 0; i < positions.size(); ++i)
         for (unsigned k = 0; k < 3; ++k) impl_->character->vertices[i].position[k] = positions[i][k];
+    impl_->cloth_reset = true; // ==== cloth / hair ==== new body shape: the particles start again from their drivers
     return true;
 }
 void DebugViewer::set_extra_actor_look(std::size_t i, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity) {

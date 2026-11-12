@@ -34,6 +34,7 @@ add_library(skate3_assets STATIC
   src/cas_sources.cpp
   src/cas_part_geometry.cpp
   src/cas_part_material.cpp
+  src/ropa.cpp
   src/cas_originals.cpp
   src/memcard_save.cpp
   src/stfs_package.cpp
@@ -173,6 +174,18 @@ foreach(cas_test cas_geometry_tests cas_material_tests)
     add_test(NAME ${cas_test} COMMAND skate3_${cas_test} "${_cas_game_data}" "${CMAKE_SOURCE_DIR}")
   endif()
 endforeach()
+# ==== cloth / hair ==== TU3 ROPA (skate3/assets/ropa.hpp): every retail r2b, the db.big tuning, the CAS / marquee cloth parts and a
+# simulated shirt; the synthetic checks run without game data.
+add_executable(skate3_ropa_tests tests/ropa_tests.cpp)
+target_link_libraries(skate3_ropa_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_ropa_tests PRIVATE /W4 /WX /permissive-)
+endif()
+if(_cas_game_data)
+  add_test(NAME ropa_tests COMMAND skate3_ropa_tests "${_cas_game_data}")
+else()
+  add_test(NAME ropa_tests COMMAND skate3_ropa_tests)
+endif()
 # ==== Create-A-Skater ==== the screen's attribute collections (db.big) and the character-creator set (miscload.big) read at run time,
 # compared with the converted files they replace (private/menu/cas/attrib.txt, private/cas/CreateSkater.skate) when present.
 add_executable(skate3_cas_retail_tests tests/cas_retail_tests.cpp)

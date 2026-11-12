@@ -340,6 +340,12 @@
           "verification": "skate3_cas_retail_tests: 612 collections / 13496 fields identical to attrib.txt, the set field-identical to CreateSkater.skate (7 materials, 17 textures' texels, 170 vertices bit-identical); skate3_cas_bank_tests: 8 loops, 88 gesture clips, 2 posture tables bit-identical to the baked files. research/CREATE_A_SKATER.md 'Runtime data'; skate3_cas_dlc_tests: the .recipe part tables (4593 / 5094 records) equal the .xml rows minus the two pedestrian_low variants, spellings and part hacks aside (research/CAS_PART_TABLE.md)"
         },
         {
+          "path": "Cloth / hair (TU3 ROPA): data/big/miscload.big (data/ropa2/0x<part model id>.r2b, ROPA2FILE_0.5), data/big/db.big (skatercollections animation 'ropa' tuning curves), the part models' RX2 (0x00EB000D model id, the position's w, the 11:11:10 normal) from createacharacter.big / marquee.big; runtime cache <bundle stem>.ropa (S3ROPA02) beside the built .s3skater bundles",
+          "status": "retail-direct",
+          "used_by": "assets/src/ropa.cpp (parse_r2b, load_tuning, SkaterCloth, the sidecar), assets/src/cas_part_geometry.cpp, tools/deck_viewer/cas_live_skater.hpp + marquee_skater.hpp (write the sidecar), viewer/src/debug_viewer.cpp (apply_character_cloth). The sidecar is a cache the game writes itself from the retail files when it builds a skater; without it the builders rebuild (research/CLOTH_HAIR.md)",
+          "verification": "skate3_ropa_tests: all 141 r2b parse to their exact size, every particle pair packed once with no particle twice per octet, the db.big curves, all 47 createacharacter + 44 marquee *_ropa parts map every particle, a simulated shirt stays on the skater, the sidecar round-trips and is ignored for another build"
+        },
+        {
           "path": "private/mission-data/*",
           "status": "scripted-external",
           "producer": "tools/mission_data/export.py (requires --reference-root from sibling Rust tree)",

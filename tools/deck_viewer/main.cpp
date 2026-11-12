@@ -22,6 +22,7 @@
 #include "cas_bank.hpp" // ==== Create-A-Skater ==== the CAS banks decoded at run time
 #include "skate3/assets/trick_guide.hpp" // ==== trick guide ==== the stage, ViewScene camera tracks and clips (research/TRICK_GUIDE.md)
 #include "skate3/assets/cas_set.hpp"
+#include "skate3/assets/ropa.hpp" // ==== cloth / hair ==== the ROPA sidecars of the built skaters
 #include "../../viewer/src/character_scene_lighting.hpp"
 #include "graph_skater.hpp"
 #include "trick_feed.hpp"
@@ -1290,7 +1291,7 @@ static std::filesystem::path call_skater_model(const std::string& recipe,int tea
     std::uint64_t h=0xCBF29CE484222325ull;for(const unsigned char c:*text){h^=c;h*=0x100000001B3ull;} // FNV-1a 64 of the profile text
     std::ostringstream name;name<<recipe<<'_'<<std::hex<<std::setw(16)<<std::setfill('0')<<h<<".s3skater";
     const auto out=std::filesystem::path("private/cas/teammates")/name.str();
-    if(skate3::io::exists(out,ec)&&cas_banks_current(out)){call_skater_models()[recipe]=out;return out;}
+    if(skate3::io::exists(out,ec)&&cas_banks_current(out)&&assets::ropa::cloth_sidecar_current(out)){call_skater_models()[recipe]=out;return out;}
     if(!open_cas_live(game_big_dir))return {};
     skate3::io::create_directories(out.parent_path(),ec);
     const auto began=std::chrono::steady_clock::now();
@@ -11576,7 +11577,7 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
     const auto want=cas.profile_text(true);
     std::ostringstream have;{skate3::io::ifstream in(built_from);have<<in.rdbuf();}
     std::error_code ec;
-    if(have.str()==want&&skate3::io::exists(custom,ec)&&cas_banks_current(custom)){
+    if(have.str()==want&&skate3::io::exists(custom,ec)&&cas_banks_current(custom)&&assets::ropa::cloth_sidecar_current(custom)){ // ==== cloth / hair ==== built with its ROPA sidecar
         std::cout<<"CAS_SAVE playing the saved skater ("<<custom.string()<<")\n";return std::filesystem::absolute(custom);}
     std::cout<<"CAS_SAVE building the saved skater ...\n"<<std::flush;
     if(!open_cas_live(game_big_dir))return std::nullopt;
@@ -11593,6 +11594,20 @@ int main(int argc,char** argv){
     skate3::viewer::console_filter::install(); // HOST: per-tick diagnostics stay out of an interactive console (SKATE3_VERBOSE=1 keeps them)
     // --find-guid BIG_DIR GUID (research tool): every entry of the game's boot / load / park / missions archives and the DLC packs
     // whose bytes hold the 64-bit big-endian GUID, then exit (used to locate the skate.Park marker ribbon splines).
+    // ==== cloth / hair ==== --build-skater PROFILE.txt OUT.s3skater [GAME_BIG_DIR] (test tool): builds a Create-A-Skater skater from a
+    // flat profile (the private/cas/profile.txt format) with the live builder, as the saved skater is built, and writes the bundle,
+    // its .native.s3matx / .materials.s3matx and its ROPA sidecar beside OUT; play it with --character OUT. Writes nothing else.
+    if((argc==4||argc==5)&&std::string_view(argv[1])=="--build-skater"){
+        std::optional<std::filesystem::path> big;if(argc==5)big=std::filesystem::path(argv[4]);
+        if(big){assets::set_cas_createacharacter(assets::find_createacharacter_big(*big));assets::set_cas_game_data(*big);}
+        std::ostringstream text;{skate3::io::ifstream in(argv[2]);text<<in.rdbuf();}
+        if(text.str().empty()){std::cerr<<"BUILD_SKATER no profile text in "<<argv[2]<<'\n';return 1;}
+        if(!open_cas_live(big)){std::cerr<<"BUILD_SKATER no Create-A-Skater data\n";return 1;}
+        const std::filesystem::path out=argv[3];std::error_code ec;skate3::io::create_directories(out.parent_path(),ec);
+        const bool ok=cas_live_skater().save(viewer::host::CasLiveSkater::parse(text.str()),out);
+        std::cout<<"BUILD_SKATER "<<(ok?"built ":"failed ")<<out.string()<<'\n';
+        return ok?0:1;
+    }
     if(argc==3&&std::string_view(argv[1])=="--list-park-recipes"){ // research: every park recipe (name, category, arena, model bounds)
         park_session::set_archives(std::filesystem::path(argv[2]));park_session::load_recipes();
         for(const auto& r:park_session::recipes){

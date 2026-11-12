@@ -1,3 +1,43 @@
+CLOTH / HAIR (2026-11-12, Claude side session, branch `cloth-hair` off main 2ac5194, worktree `..\skate3-cloth-hair`, build
+`.TESTING BUILDS\builds\cloth-hair`, launcher `.TESTING BUILDS\cloth-hair.bat`; coordinator relaying the user: "a thing looking
+into getting cloths and hair moving"). Not merged, not pushed. Write-up with every TU3 address, the r2b layout and the solver:
+research/CLOTH_HAIR.md.
+- TU3 (R): skater clothes and long hair move with ROPA, EA's particle cloth (ROPA::Effect / ConstraintsSet in the partial
+  symbols), not jiggle bones or a shader. A part whose chosen MATERIAL is a *_ropa effect (cac_cloth_ropa, cac_hair_ropa,
+  cac_clothstamp_ropa, ...; every cloth model also has plain materials) loads big/miscload.big data/ropa2/0x<model id>.r2b
+  (InitCloth 82781DE0, path 82C2B930; id = the RW4 0x00EB000D section +0x80). Every cloth vertex is a particle (the short4
+  position's w names it); the skin job writes each particle's driver (skinned position + skinned authored normal, world);
+  per frame: 30-frame averaged step, time-corrected Verlet with gravity (0,-2,0), one pass of particle distance constraints
+  and one of driver tethers (ellipsoid 0.375 vertical / 1.5 normal, half-space by the normal), positions written back.
+  The speed-driven sine flutter (db.big animation 'ropa' curves) reads speed 0 in gameplay (TU3 only updates that position
+  for the CAS preview), so it is zero, as ported.
+- Port: assets/include/skate3/assets/ropa.hpp + assets/src/ropa.cpp (parser, TU3 octet packing, integrator, solvers, Store
+  over miscload.big / db.big, SkaterCloth, the S3ROPA02 sidecar); read_cas_part_geometry decodes the model id, position w and
+  normals; compose_cas_skater lists cloth parts from the builders' material flags (SkaterModel::cloth); the CAS live / saved /
+  teammate and marquee builders write <stem>.ropa beside their cached .s3skater (bundle size + vertex hash: private/ is shared
+  with builds that rewrite bundles without it; the cache checks rebuild a bundle without a current sidecar); DebugViewer runs
+  the cloth after skinning the player's character with the presentation-clock step. Dev switches: SKATE3_NO_ROPA=1 (rigid),
+  SKATE3_ROPA_TRACE=1 (per-frame per-part offset), `--build-skater PROFILE OUT [BIG_DIR]` (a CAS skater + sidecar, nothing else).
+- TU3 quirk kept documented: on 4 r2b the octet packing walks past its array carrying an empty lane (heap read in TU3); the port
+  stops there, no pair is lost.
+- Checked: Release build of all targets clean; ctest 176/176 (175 of build-main + ropa_tests; animation_pose_stock failed once
+  under --parallel 6 and passed alone, the known flake). ropa_tests: 141/141 r2b exact size, packing invariants, db.big curves,
+  47/47 CAS and 44/47 marquee ropa parts map (3 marquee parts have no r2b). Hidden + muted runs, scratch profile copy,
+  push_ollie_kickflip_tre180 script, --record-only 8 ticks, A/B with SKATE3_NO_ROPA: own skater (the saved record with the open
+  windbreaker, built with --build-skater; 1 effect, max 3.75 cm from the skin), Darren Navarrete (jacket + hair, 2 effects,
+  max 3.6 cm), Shingo (hair, max 6.2 cm); steps 1/60, no NaN, no clipping seen. Strips and traces:
+  research/private/cloth-hair/.
+- Not done: living-world actors (ambient pros, peds) and the old converted default skater have no cloth; LODs other than 0;
+  DLC parts' own r2b not checked. Opening the build: the user's saved skater (Caesar cut, tank top) wears no ropa part, so pick
+  Shingo / Darren Navarrete / Koston / Dyrdek in Free Play or a ropa jacket / jersey in Create-A-Skater to see it.
+- Fix after the user's first look (2026-11-12: "in edit skater the parts that do physics are now disconnected also the tickrate
+  ... runs too fast"): (1) the character-creator set (Edit Skater, picker, Call Skater) and the trick guide stage pause the sim
+  clock, so the cloth stood still while the preview animated; they now step on the real frame time, as TU3's CACPresEntity
+  (0x82782C48 mode 3). (2) The solver ran once per drawn frame (300 fps), stiffer and faster than retail; SkaterCloth now steps
+  once per 1/30 s (TU3's presentation, INFERRED) and carries the cloth with the skin between steps. Checked: ropa_tests (60 steps
+  in 2 s at 300 fps, same worst offset as 60 fps), hidden picker-set run with Shingo (hair steps on real time, ~3 cm, attached),
+  gameplay rerun (30 Hz steps, max 3.9 cm).
+
 LIVING WORLD / CHEAT BRANCHES REMOVED (2026-11-12 night, Claude side session "living world"; user, asked whether to remove the
 merged branches, worktrees and test builds: "Remove them"). Main a472b3b is unchanged by this (this entry is the only commit).
 - Branches deleted with `git branch -d` (all contained in main): `living-world` (was a472b3b), `cheat-entry-popup` (was
