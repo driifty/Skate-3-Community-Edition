@@ -32,7 +32,10 @@ struct ChallengeMapModel {
         // as a stage offset from the MapRenderComponent clip; map_icon: fe_map_icons name ("teleport"), empty = cursor only.
         std::optional<std::array<float, 2>> map_offset;
         std::string map_icon;
-
+        // CIC.GetImage (RefreshData 82640380 -> listing node vt+0xC 82D0D4D8 -> item handler 82648108): an fe_locations row's
+        // image field 786A2D24F475342B, e.g. "fe\source\images\locations\campus_entrance"; empty = none (IsImageEnabled false,
+        // as for challenges and skate.Park world rows). When empty, ChallengeMapScreen::location_image is asked for the row.
+        std::string image;
     };
     struct Listing { std::vector<Item> items; int selected=0; };
     std::vector<Listing> listings; // local providers, one per authored tab label
@@ -50,6 +53,12 @@ struct ChallengeMapModel {
     std::string teleport_request; // consumed once by the host
     std::string default_map = "map1024";         // GetDefaultMapTexture (sub_8262E5C8)
 };
+
+// An fe_locations record's image (field 786A2D24F475342B, inherited: the `default` record gives
+// "fe\source\images\locations\locked"), read by TU3's item handler 82648108 for CIC.GetImage. `record` is the collection name
+// (a Challenge Map row id "fe:<name>" without its prefix). "" when the record or the field is missing.
+class AttribDatabase;
+std::string challenge_map_location_image(const AttribDatabase&, std::string_view record);
 
 // FE input events the front-end states receive (crossbar sub_825FFDE0, challenge map sub_82629CD8).
 enum class FeInput { select = 2, back = 3, legend = 4, option = 5, tab_next = 7, tab_previous = 10, up = 12, down = 13, left = 14, right = 15,
@@ -84,6 +93,9 @@ public:
     const std::vector<std::string>& events() const { return events_; }
     AptPlayer* player() const { return screen_.get(); }
     bool showing_details() const { return details_; }
+    // The image name of a row (by Item::mission_id) when Item::image is empty: the host reads the fe_locations record's image
+    // field from db.big at run time (challenge_map_location_image). Unset or "" = no image.
+    std::function<std::string(std::string_view mission_id)> location_image;
 
     // AptHost
     AptValue global(std::string_view name) override;
@@ -115,6 +127,11 @@ private:
     void initialize_listing();
     int next_image_index_ = 0;
     std::map<std::string, const AptTextureBinding*, std::less<>> images_; // by render clip name
+    // CIC.RefreshData's globals (82640380): byte_830B88B0 image enabled, byte_830B88B1 image name (256), byte_830B89B1
+    // description enabled, byte_830B89B2 description (400).
+    bool cic_image_ = false, cic_description_ = false;
+    std::string cic_image_name_, cic_description_text_;
+    void refresh_cic();
     std::vector<std::string> sounds_, events_, traces_;
 };
 

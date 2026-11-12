@@ -1,5 +1,6 @@
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "skate3/assets/spawn_skater.hpp"
 #include "skate3/assets/retail_screen.hpp"
@@ -44,6 +45,16 @@ enum MapState {
 AptValue array(std::vector<AptValue> items) { return AptValue::of(AptScript::make_array(std::move(items))); }
 
 } // namespace
+
+std::string challenge_map_location_image(const AttribDatabase& db, std::string_view record) {
+    // 82648108: the RefSpec's class must be fe_locations (DDCD6BC2 3255E508), then GetData(786A2D24 F475342B) through the
+    // collection (Attrib::Instance resolves the parents); the value is the string pointer the CIC copies (82640380).
+    constexpr std::uint64_t image_field = 0x786A2D24F475342Bull;
+    const auto* c = db.find_collection("fe_locations", record);
+    if (!c) return {};
+    const auto f = db.resolve_field(*c, image_field);
+    return f && f->value && f->value->is_text() ? f->value->text() : std::string{};
+}
 
 ChallengeMapScreen::ChallengeMapScreen(std::shared_ptr<const AptMovieContext> movie, ChallengeMapModel& model,
                                        const CrossbarTables* tables, TextureLookup textures)
@@ -279,11 +290,12 @@ AptValue ChallengeMapScreen::invoke(const AptValue& object, std::string_view met
         return {};
     }
     if (path == "_global.FEChallengeMap") return fe_challenge_map(method, args);
-    if (path == "_global.CIC") {
-        if(method=="RefreshData")return {};
-        if(method=="IsImageEnabled")return AptValue::of(false);
-        if(method=="IsDescriptionEnabled")return AptValue::of(true);
-        if(method=="GetDescription")return model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()?AptValue::of(utf8(model_.items[static_cast<std::size_t>(model_.selected)].description)):AptValue::of("");
+    if (path == "_global.CIC") { // ChallengeInfo component natives (registered by 82640290)
+        if(method=="RefreshData"){if(!args.empty()&&arg(0).to_boolean())refresh_cic();return {};} // 82640380: nothing unless param 0 is true
+        if(method=="IsImageEnabled")return AptValue::of(cic_image_);                       // 826404D8
+        if(method=="GetImage")return AptValue::of(cic_image_name_);                         // 826404E8
+        if(method=="IsDescriptionEnabled")return AptValue::of(cic_description_);           // 826404F8
+        if(method=="GetDescription")return AptValue::of(cic_description_text_);             // 82640508
     }
     if(path=="_global.Mission"){
         if(method=="IsObjectivesEnabled")return AptValue::of(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].objectives.empty());
@@ -298,6 +310,26 @@ AptValue ChallengeMapScreen::invoke(const AptValue& object, std::string_view met
         return AptValue::of(utf8(format_number(static_cast<std::int64_t>(arg(0).to_number()))));
     events_.push_back("unhandled call " + path + "." + std::string(method));
     return {};
+}
+
+// CIC.RefreshData(true), 82640380: the current listing node (the selected row once its details are shown) is asked for its
+// image (node vt+0xC 82D0D4D8 -> handler vt+0xC 82648108: fe_locations only) and its description (node vt+8 82D0D4A0 ->
+// handler 826480A0 -> 826448D8: a challenge's localized Description, an fe_locations Description id; false for other classes).
+// An image is enabled when the handler returns a name; the description flag is GetDescription's result.
+void ChallengeMapScreen::refresh_cic() {
+    cic_image_ = cic_description_ = false;
+    cic_image_name_.clear();
+    cic_description_text_.clear();
+    if (model_.selected < 0 || static_cast<std::size_t>(model_.selected) >= model_.items.size()) return;
+    const auto& item = model_.items[static_cast<std::size_t>(model_.selected)];
+    cic_image_name_ = !item.image.empty() ? item.image : location_image ? location_image(item.mission_id) : std::string{};
+    if (cic_image_name_.size() > 255) cic_image_name_.resize(255); // byte_830B88B1: 256 bytes
+    cic_image_ = !cic_image_name_.empty();
+    // byte_830B89B2 holds 400 bytes of the string id (fe_locations) or localized text (challenges); the port's rows carry the
+    // localized text, so it is not cut here.
+    cic_description_text_ = utf8(item.description);
+    cic_description_ = !cic_description_text_.empty();
+    if (cic_image_) events_.push_back("CIC image " + cic_image_name_);
 }
 
 AptValue ChallengeMapScreen::fe_challenge_map(std::string_view method, std::span<const AptValue> args) {
@@ -344,7 +376,10 @@ AptValue ChallengeMapScreen::fe_challenge_map(std::string_view method, std::span
         return array({AptValue::of(static_cast<double>(static_cast<int>(m.cursor[0]))), AptValue::of(static_cast<double>(static_cast<int>(m.cursor[1])))});
     if (method == "IsSelectAvailable") // sub_8262E778
         return AptValue::of(selected_item&&selected_item->selectable&&(!details_||selected_item->can_travel));
-    if (method == "GetMapHelperInfoString") { // sub_8262EC30
+    // 8264BB10: the current node's row (vt+0x2C) -> HasHelper (node vt+0x34 82D0D5A8 -> handler 826485A0: true only for map_filter
+    // / map_listing rows) -> GetHelper (82D0D5D8 -> 82648608: helper field 5FBB2C3F59FC6F1A), else "#". Challenge and location
+    // rows have no helper (Item::helper empty).
+    if (method == "GetMapHelperInfoString") {
         if (m.selected >= 0 && static_cast<std::size_t>(m.selected) < count && !m.items[static_cast<std::size_t>(m.selected)].helper.empty())
             return AptValue::of(utf8(m.items[static_cast<std::size_t>(m.selected)].helper));
         return AptValue::of("#");

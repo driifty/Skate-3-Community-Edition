@@ -56,6 +56,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -139,7 +140,10 @@ public:
 
     assets::WelcomeSetupScreen* welcome_setup_screen() const {return welcome_setup.get();}
     assets::WelcomeSetupModel& welcome_setup_model() {return welcome_model;}
-    void upload(DebugViewer& viewer) const { viewer.upload_ui_textures(pause_textures); }
+    void upload(DebugViewer& viewer) const {
+        viewer.upload_ui_textures(pause_textures);
+        for(auto& s:map_photo_slots_)s.name.clear(); // ==== challenge map panel ==== the photo slots are blank again
+    }
     std::size_t texture_count() const { return pause_textures.size(); }
     // ==== skate.Park ==== the ribbon labels' font (cFont, 0x82809168 by fe_fonts FileName) and text (LocalizerManager::FormatString):
     // the FE font loaded below by its family / AptName (bmpFont metrics, atlas slot in this table, fe_fonts layout), and a label's
@@ -1071,9 +1075,17 @@ private:
                     pause_textures.push_back(std::move(decoded[t]));
                 }
             }
+            // ==== challenge map panel ==== CIC.GetImage names (a location's photo, "fe\source\images\locations\<name>") are read
+            // from the retail archives at run time into the photo pool (map_photo); the rest from the preloaded FE images.
             challenge_map=std::make_unique<assets::ChallengeMapScreen>(map_context,challenge_map_model,crossbar_tables.get(),
                 [this](std::string_view path)->const assets::AptTextureBinding* {
-                    const auto it=fe_images.find(path); return it==fe_images.end()?nullptr:&it->second; });
+                    const auto it=fe_images.find(path); return it==fe_images.end()?map_photo(path):&it->second; });
+            map_game_big_dir_=o.game_big_dir;
+            challenge_map->location_image=[this](std::string_view id)->std::string{ // fe:<record> rows: the record's image field
+                if(!id.starts_with("fe:"))return {};
+                const auto* db=map_database();
+                return db?assets::challenge_map_location_image(*db,id.substr(3)):std::string{};
+            };
         }
         if(o.mission_entries){
             const auto overlay=load_movie("source/screens/hud2/actionoverlay2");
@@ -1703,11 +1715,93 @@ private:
             names[k].clear();
         }
     }
+    // ==== challenge map panel ==== the location photos (CIC.GetImage -> image_renderer LoadRX2Texture -> Game.ImageRenderer_Load
+    // -> FEImageRenderer::AddTexture 825E1B50 -> FETextureData::Load 825E37F0: Snprintf("%s%s%s", "data\\", name, ".rx2"), '/' ->
+    // '\\', loaded by asset id from the mounted archives). Read at run time from the retail big/fedynamic.big
+    // (data/fe/source/images/locations/*.rx2), then the DLC packs (their own DLC_location_* photos); decoded into a few UI slots
+    // reserved per image size by prepare_map_images (UI slots have a fixed size), least recently used first.
+    struct MapPhotoSlot{assets::AptTextureBinding binding;std::string name;std::uint64_t used=0;};
+    mutable std::vector<MapPhotoSlot> map_photo_slots_; // upload() (const) blanks them
+    bool map_photos_prepared_=false;
+    std::optional<std::filesystem::path> map_game_big_dir_;
+    std::shared_ptr<const assets::BigArchive> map_fe_big_;                 // big/fedynamic.big
+    std::optional<std::vector<std::shared_ptr<const assets::BigArchive>>> map_dlc_bigs_; // opened on first DLC lookup
+    // db.big with the DLC packs' vaults (the DLC fe_locations records live there), else db.big alone.
+    const assets::AttribDatabase* map_database(){
+        if(park_db)return park_db;
+        if(map_game_big_dir_)if(const auto* merged=park_session::database(map_game_big_dir_))return merged;
+        return sound_db.get();
+    }
+    static std::string map_photo_key(std::string_view name){
+        std::string key(name);for(auto& c:key)c=c=='\\'?'/':static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return key;
+    }
+    bool map_photo_bytes(std::string_view name,std::vector<std::uint8_t>& bytes){
+        const auto path="data/"+map_photo_key(name)+".rx2";
+        try{
+            if(!map_fe_big_)map_fe_big_=open_cas_fe_big(map_game_big_dir_);
+            if(const auto* e=map_fe_big_->find(path)){bytes=map_fe_big_->read(*e);return true;}
+        }catch(const std::exception& e){std::cerr<<"MAP_PHOTO fedynamic.big unavailable: "<<e.what()<<'\n';}
+        if(!map_dlc_bigs_){
+            map_dlc_bigs_.emplace();
+            try{for(const auto& big:assets::find_dlc_bigs())try{map_dlc_bigs_->push_back(std::make_shared<const assets::BigArchive>(big));}catch(const std::exception&){}}
+            catch(const std::exception&){}
+        }
+        for(const auto& big:*map_dlc_bigs_)try{if(const auto* e=big->find(path)){bytes=big->read(*e);return true;}}catch(const std::exception&){}
+        return false;
+    }
+    const assets::AptTextureBinding* map_photo(std::string_view name){
+        if(map_photo_slots_.empty()||!(name.starts_with("fe\\")||name.starts_with("fe/")))return nullptr;
+        const auto key=map_photo_key(name);
+        for(auto& s:map_photo_slots_)if(s.name==key){s.used=++cas_thumb_clock_;return &s.binding;}
+        std::vector<std::uint8_t> bytes;
+        if(!map_photo_bytes(name,bytes)){std::cout<<"MAP_PHOTO not found: data/"<<key<<".rx2\n";return nullptr;}
+        std::vector<assets::SkateTexture> decoded;
+        try{decoded=assets::decode_rx2_ui_textures(bytes,key);}catch(const std::exception& e){std::cout<<"MAP_PHOTO undecodable "<<key<<": "<<e.what()<<'\n';return nullptr;}
+        if(decoded.empty())return nullptr;
+        MapPhotoSlot* pick=nullptr;
+        for(auto& s:map_photo_slots_)if(s.binding.width==decoded.front().width&&s.binding.height==decoded.front().height&&(!pick||s.used<pick->used))pick=&s;
+        if(!pick){std::cout<<"MAP_PHOTO no slot of "<<decoded.front().width<<'x'<<decoded.front().height<<" for "<<key<<'\n';return nullptr;}
+        pick->name=key;pick->used=++cas_thumb_clock_;
+        cas_thumb_uploads_.emplace_back(pick->binding.slot,std::move(decoded.front()));
+        std::cout<<"MAP_PHOTO "<<key<<" -> slot "<<pick->binding.slot<<'\n';
+        return &pick->binding;
+    }
 public:
+    // ==== challenge map panel ==== reserves the photo slots before the UI textures are uploaded: the images the map's rows name
+    // (CIC.GetImage), read once for their sizes, two slots per size (the shown photo and the one being replaced). Run once per host.
+    void prepare_map_images(){
+        if(map_photos_prepared_||!challenge_map)return;
+        map_photos_prepared_=true;
+        std::set<std::string> names;
+        const std::function<void(const std::vector<assets::ChallengeMapModel::Item>&)> walk=[&](const auto& items){
+            for(const auto& item:items){
+                const auto name=!item.image.empty()?item.image:challenge_map->location_image?challenge_map->location_image(item.mission_id):std::string{};
+                if(!name.empty())names.insert(map_photo_key(name));
+                walk(item.children);
+            }
+        };
+        for(const auto& listing:challenge_map_model.listings)walk(listing.items);
+        walk(challenge_map_model.items);
+        std::map<std::pair<std::uint32_t,std::uint32_t>,int> sizes;std::size_t found=0;
+        for(const auto& name:names){
+            std::vector<std::uint8_t> bytes;
+            if(!map_photo_bytes(name,bytes)){std::cout<<"MAP_PHOTO not found: data/"<<name<<".rx2\n";continue;}
+            try{const auto rx2=assets::parse_rx2(bytes,name);if(!rx2.textures.empty()){++sizes[{rx2.textures.front().width,rx2.textures.front().height}];++found;}}
+            catch(const std::exception& e){std::cout<<"MAP_PHOTO unreadable "<<name<<": "<<e.what()<<'\n';}
+        }
+        for(const auto& [size,count]:sizes)for(int k=0;k<std::min(count,2);++k){
+            assets::SkateTexture blank;blank.width=size.first;blank.height=size.second;blank.name="map_photo_"+std::to_string(map_photo_slots_.size());
+            blank.rgba.assign(std::size_t(size.first)*size.second*4,0);
+            map_photo_slots_.push_back({{static_cast<std::uint32_t>(pause_textures.size()),size.first,size.second},{},0});
+            pause_textures.push_back(std::move(blank));
+        }
+        std::cout<<"MAP_PHOTO "<<found<<" of "<<names.size()<<" row images in the retail archives, "<<map_photo_slots_.size()<<" slots\n";
+    }
     // ==== Create-A-Skater ==== a host carried into another scene (a rebuilt skater, the set's reloads): the new scene's UI
     // slots hold their placeholders again while the open screen keeps its slot bindings, so the pooled thumbnails, sponsor
     // logos and colour swatches are put back into the same slots.
     void reupload_cas_images(){
+        for(auto& s:map_photo_slots_)s.name.clear(); // ==== challenge map panel ==== reloaded on the next request
         cas_repool(cas_thumb_dir_,cas_thumb_bindings_,cas_thumb_names_);
         cas_repool(cas_logo_dir_,cas_logo_bindings_,cas_logo_names_);
         for(std::size_t k=0;k<cas_swatch_colour_.size();++k){
