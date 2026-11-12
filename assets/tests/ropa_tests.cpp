@@ -186,6 +186,32 @@ void simulate(const CasPartGeometry& shirt, ropa::Store& store) {
     }
     std::cout << "ROPA shirt: worst particle distance from its skinned vertex over 6 s of travel " << worst * 100.0 << " cm\n";
     check(finite && worst < 0.15, "the shirt stays on the skater (worst " + std::to_string(worst) + " m)");
+    // the same travel drawn at 300 fps: the cloth still steps at TU3's 30 Hz presentation, and the frames between steps carry the
+    // cloth with the body (no trailing); a paused clock (dt 0, the last second) keeps it on the body too
+    {
+        ropa::SkaterCloth fast(model, store);
+        double far = 0.0;
+        for (int frame = 0; frame < 900; ++frame) {
+            const float t = static_cast<float>(frame) / 300.f, yaw = 0.8f * std::sin(t * 3.f);
+            const float c = std::cos(yaw), s = std::sin(yaw);
+            for (auto& m : pose) m = {c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 6.f * t, 0, 0, 1};
+            auto posed = model.vertices;
+            for (auto& v : posed) {
+                const float x = v.position[0], z = v.position[2];
+                v.position[0] = c * x + s * z + 6.f * t, v.position[2] = -s * x + c * z;
+            }
+            const auto drivers = posed;
+            fast.apply(model, pose, posed, frame < 600 ? 1.f / 300.f : 0.f, frame == 0);
+            for (std::size_t i = 0; i < posed.size(); ++i) {
+                double d2 = 0.0;
+                for (unsigned k = 0; k < 3; ++k) d2 += std::pow(posed[i].position[k] - drivers[i].position[k], 2.0);
+                far = std::max(far, std::sqrt(d2));
+            }
+        }
+        std::cout << "ROPA shirt at 300 fps: " << fast.step_count() << " cloth steps in 2 s of clock, worst " << far * 100.0 << " cm\n";
+        check(fast.step_count() >= 59 && fast.step_count() <= 62, "300 fps steps the cloth at 30 Hz (" + std::to_string(fast.step_count()) + " steps in 2 s)");
+        check(far < 0.15, "the 300 fps cloth stays on the skater (worst " + std::to_string(far) + " m)");
+    }
     // the sidecar round trip
     const auto dir = fs::temp_directory_path() / "skate3_ropa_tests";
     std::error_code ec;

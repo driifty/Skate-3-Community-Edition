@@ -97,7 +97,11 @@ then the "ropa" job (`DependsOn` the skin job) runs `DoUpdate`:
 * **Step**: `82782C48` computes `dt = |(frame - prev frame) + (fraction - prev fraction)| / 60` from the presentation's data-system
   clock. `827825B0` keeps the cloth going only while `dt < 0.1` and the mode / LOD did not change; otherwise (and for a new
   cloth) `82782DE8` resets: every particle takes its driver's position (the drivers the skin job left last frame), the effect's
-  reset flag is set and the step is 1/60. A step below 1e-5 (paused) simulates nothing.
+  reset flag is set and the step is 1/60. A step below 1e-5 (paused) simulates nothing. That is mode 1 (a playing skater); with
+  its flag argument set (mode 3, the Create-A-Skater preview `CACPresEntity`) the step is the dt its caller passes, the frame's
+  own time, so the preview's cloth runs while the sim is stopped.
+* **Cadence**: ROPA runs once per presented frame. INFERRED: the 360 presents at 30 Hz (the Replay Editor records the presentation
+  at 30 fps; the CAS stand clips are 30 fps), so retail solves the cloth 30 times a second with steps of ~1/30 s.
 * **Average**: `DoUpdate` (the `+152 != 0` path; 82817930 sets +152 = 1 every frame) pushes dt into a 30-slot history and
   integrates once with the mean (summed in three interleaved partial sums, times 0x3D088889 = 1/30).
 * **Integrate** (`TCVIntegrate_Vectorized`, decoded from the VMX128 listing): for each mapped particle with prev.w > 0,
@@ -139,8 +143,15 @@ renderer: the cloth step rewrites the posed positions before the upload.
   `.s3skater` they cache: the cloth parts plus the bundle's size and a vertex hash, because `private/` is shared with builds that
   rewrite the bundle without it; a sidecar that does not match is ignored, and the cache checks rebuild a bundle without one.
   The r2b data itself is always read from miscload.big (AGENTS.md: never convert).
-* `DebugViewer` runs the cloth after `skin_character_vertices` for the player's character (both upload paths), with the step from
-  the host's presentation clock (`set_presentation_clock`; the real frame time when a host gives none).
+* `DebugViewer` runs the cloth after `skin_character_vertices` for the player's character (both upload paths), with the time from
+  the host's presentation clock (`set_presentation_clock`; the real frame time when a host gives none), and in the
+  character-creator set (Create-A-Skater, the Free Play picker, Call Skater: `live_character`) and the trick guide stage the real
+  frame time, as CACPresEntity's mode 3 (fixed 2026-11-12 after the user saw Edit Skater's cloth stand still, detached, while the
+  preview animated: the set's sim clock is paused).
+* Cadence (HOST, after the user saw the cloth run too fast at 300 fps): `SkaterCloth` gathers the time and steps the effects once
+  per whole 1/30 s (`kPresentationStep`) with all of it, so the solve count per second is retail's whatever the frame rate; a frame
+  drawn between two steps carries each particle by its driver's move since the step, so the cloth never trails the interpolated
+  body. `ropa_tests` checks 60 steps in 2 s at a 300 fps call rate and the same worst offset as at 60 fps.
 * Diagnostics (HOST): `SKATE3_NO_ROPA=1` keeps the character rigid; `SKATE3_ROPA_TRACE=1` prints each frame's step and the
   largest cloth offset from the skinned mesh. `--build-skater PROFILE OUT [BIG_DIR]` builds a Create-A-Skater skater (bundle,
   banks and sidecar) from a flat profile without touching the saved skater.

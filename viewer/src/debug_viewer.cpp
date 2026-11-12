@@ -2416,6 +2416,10 @@ struct DebugViewer::Impl {
               presentation_clock_seen=true;clock_previous_frame=frame_f;clock_previous_fraction=presentation_clock->second;
               presentation_clock.reset();
           }else if(!presentation_clock_seen)step=dt,cloth_step=dt; // HOST: no host clock, the real frame time
+          // ==== cloth / hair ==== the character-creator set (Create-A-Skater, the Free Play picker, Call Skater) and the trick guide
+          // stage show a preview while the sim stands still: TU3's CACPresEntity steps its cloth by the frame's own time (0x82782C48
+          // mode 3: the dt its caller passes, not the sim clock), so the set's cloth follows the preview's animation.
+          if(options.live_character||options.shadow_location=="trick_guide")cloth_step=dt;
           water_time+=step;water_frame_time+=step;
           static const bool trace_clock=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_ANIM_TIME_TRACE")==0&&v&&*v&&*v!='0';std::free(v);return on;}();
           if(trace_clock)std::cout<<"ANIM_TIME frame "<<presented<<" clock "<<clock_previous_frame<<'+'<<clock_previous_fraction<<" step "<<step<<" g_fAnimationTime "<<water_time<<'\n';

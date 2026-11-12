@@ -30,6 +30,13 @@ research/CLOTH_HAIR.md.
 - Not done: living-world actors (ambient pros, peds) and the old converted default skater have no cloth; LODs other than 0;
   DLC parts' own r2b not checked. Opening the build: the user's saved skater (Caesar cut, tank top) wears no ropa part, so pick
   Shingo / Darren Navarrete / Koston / Dyrdek in Free Play or a ropa jacket / jersey in Create-A-Skater to see it.
+- Fix after the user's first look (2026-11-12: "in edit skater the parts that do physics are now disconnected also the tickrate
+  ... runs too fast"): (1) the character-creator set (Edit Skater, picker, Call Skater) and the trick guide stage pause the sim
+  clock, so the cloth stood still while the preview animated; they now step on the real frame time, as TU3's CACPresEntity
+  (0x82782C48 mode 3). (2) The solver ran once per drawn frame (300 fps), stiffer and faster than retail; SkaterCloth now steps
+  once per 1/30 s (TU3's presentation, INFERRED) and carries the cloth with the skin between steps. Checked: ropa_tests (60 steps
+  in 2 s at 300 fps, same worst offset as 60 fps), hidden picker-set run with Shingo (hair steps on real time, ~3 cm, attached),
+  gameplay rerun (30 Hz steps, max 3.9 cm).
 
 LIVING WORLD / CHEAT BRANCHES REMOVED (2026-11-12 night, Claude side session "living world"; user, asked whether to remove the
 merged branches, worktrees and test builds: "Remove them"). Main a472b3b is unchanged by this (this entry is the only commit).

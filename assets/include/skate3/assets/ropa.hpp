@@ -134,23 +134,30 @@ public:
     SkaterCloth(const SkaterModel&, Store&);
     bool empty() const { return effects_.empty(); }
     std::size_t effect_count() const { return effects_.size(); }
+    std::uint64_t step_count() const { return steps_; } // cloth steps taken (resets included), for tests and traces
     // After skin_character_vertices: `skinned` are the model's vertices posed in world space by `joints` (bind-space -> world,
-    // column-major). Writes the particle positions over the cloth vertices. dt: the presentation step in seconds (TU3 0x82782C48:
-    // the sim frame count change / 60). reset: TU3 SkaterPresEntity+0x40C clear (also forced for the first call and whenever
-    // dt >= 0.1). A dt < 1e-5 (paused) moves nothing and writes the last particle positions again.
+    // column-major). Writes the particle positions over the cloth vertices. dt: the time since the last call in seconds (a playing
+    // skater: TU3 0x82782C48's sim frame count change / 60; a set's preview: the real frame time, as CACPresEntity passes it). The
+    // effects step once per whole TU3 presentation frame (kPresentationStep) with the time gathered; a drawn frame between steps
+    // carries the particles with their drivers. reset: TU3 SkaterPresEntity+0x40C clear (also forced for the first call and for a
+    // step of 0.1 s or more).
     void apply(const SkaterModel&, std::span<const std::array<float, 16>> joints, std::span<SkateVertex> skinned, float dt, bool reset);
 private:
     struct Bound {
         std::size_t part{};                  // SkaterModel::cloth index
         std::vector<std::uint32_t> vertex;   // per particle: the model vertex that drives it (the last one naming it, ClothInit)
         Effect effect;
-        std::vector<Driver> previous;        // last frame's drivers (what a reset snaps to)
+        std::vector<Driver> at_update;       // the drivers of the last step (what a reset snaps to, what drawn frames carry from)
     };
     std::vector<Bound> effects_;
     Store* store_{};
     Clock* clock_{};
     bool started_ = false;
+    float pending_ = 0.f;  // presentation time not yet stepped
+    std::uint64_t steps_ = 0;
 };
+// TU3's presentation frame, 1/30 s (0x3D088889; INFERRED rate, see SkaterCloth::apply).
+inline constexpr float kPresentationStep = 1.f / 30.f;
 Clock& process_clock(); // flt_830CFD68 for the viewer's skaters
 
 // ------------------------------------------------------------------ the runtime cache beside a built skater bundle

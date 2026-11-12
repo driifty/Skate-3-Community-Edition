@@ -474,8 +474,22 @@ void SkaterCloth::apply(const SkaterModel& model, std::span<const std::array<flo
     if (effects_.empty() || skinned.size() != model.vertices.size() || !model.skin) return;
     const Tuning* tuning = store_->tuning();
     if (!tuning) return;
-    // 0x827825B0: the cloth carries on only while the step stays inside (-0.1, 0.1) s (the step is |change| / 60, so >= 0).
-    if (!started_ || dt >= 0.1f) reset = true;
+    // TU3 runs ROPA once per presented frame, i.e. at the 360's 30 Hz presentation (INFERRED: the Replay Editor records the
+    // presentation at 30 fps, the CAS stand clips are 30 fps), with that frame's step. The port presents far more often, and a
+    // position solver run once per drawn frame gets stiffer and faster with the frame rate, so the elapsed time is gathered and
+    // the effects step once per whole 1/30 s with all of it (several presentation frames' worth after a hitch, as one TU3 frame).
+    if (!started_) reset = true;
+    if (dt > 0.f) pending_ += dt;
+    bool step = false;
+    float step_dt = 0.f;
+    if (!reset && pending_ >= kPresentationStep) {
+        step_dt = std::floor(pending_ / kPresentationStep) * kPresentationStep;
+        pending_ -= step_dt;
+        step = true;
+        if (step_dt >= 0.1f) reset = true; // 0x827825B0: the cloth carries on only while the step stays inside (-0.1, 0.1) s
+    }
+    if (reset) pending_ = 0.f;
+    if (reset || step) ++steps_;
     const auto& skin = *model.skin;
     for (auto& b : effects_) {
         const auto& part = model.cloth[b.part];
@@ -500,21 +514,26 @@ void SkaterCloth::apply(const SkaterModel& model, std::span<const std::array<flo
         if (reset) {
             // 0x82782DE8: the particles take the drivers the skinning job left last frame (the job for this frame runs after; the
             // first time, InitCloth's synchronous skin), the effect's reset flag is set and the step is 1/60.
-            effect.snap_to(started_ && b.previous.size() == current.size() ? std::span<const Driver>(b.previous) : std::span<const Driver>(current));
+            effect.snap_to(started_ && b.at_update.size() == current.size() ? std::span<const Driver>(b.at_update) : std::span<const Driver>(current));
             effect.update(std::bit_cast<float>(0x3C888889u), current, 0.f, 0.f, *tuning, *clock_);
-        } else {
+            b.at_update = current;
+        } else if (step) {
             // speed 0: SkaterPresEntity +0x370 (the position 0x82782DE8 differences) is written only by CACPresEntity::Update
             // 0x82793B70, so a playing skater's flutter curves read x = 0 (RECOVERED; research/CLOTH_HAIR.md).
-            effect.update(dt, current, 0.f, 0.f, *tuning, *clock_);
+            effect.update(step_dt, current, 0.f, 0.f, *tuning, *clock_);
+            b.at_update = current;
         }
-        b.previous = std::move(current);
         // WriteDestination 0x82818548: every vertex of the part takes its particle's position (TU3 writes it back to model space
-        // through the inverse world matrix and the 2^-14 m short4 quantisation, HOST: kept in world space unquantised).
+        // through the inverse world matrix and the 2^-14 m short4 quantisation, HOST: kept in world space unquantised). HOST: a frame
+        // drawn between two cloth steps carries each particle with its driver's move since the step (TU3 draws only stepped frames),
+        // so the cloth never trails the interpolated body.
         const auto& ps = effect.particles();
+        const bool carried = b.at_update.size() == current.size();
         for (std::uint32_t v = 0; v < part.vertex_count; ++v) {
-            const auto& pp = ps[part.particle[v]].pos;
+            const auto i = part.particle[v];
+            const auto& pp = ps[i].pos;
             auto& out = skinned[part.first_vertex + v];
-            out.position[0] = pp[0], out.position[1] = pp[1], out.position[2] = pp[2];
+            for (unsigned c = 0; c < 3; ++c) out.position[c] = pp[c] + (carried ? current[i].pos[c] - b.at_update[i].pos[c] : 0.f);
         }
     }
     started_ = true;
