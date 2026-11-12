@@ -2,7 +2,7 @@ TELEPORT / RESPAWN LANDS STANDING (2026-11-11, Claude side session, branch `tele
 `..\skate3-teleport-respawn`, build `.TESTING BUILDS\builds\teleport-respawn`, launcher `.TESTING BUILDS\teleport-respawn.bat`; bugs
 from playtest 654014: Go To Marker sometimes explodes the skater or walks it forward; Challenge Map locations / walk-in teleports
 explode or bail it). MERGED into main as 4bba4ad at the user's request ("merge it", 2026-11-12, rebased onto f369201), NOT pushed; branch,
-worktree, test build and launcher kept. Write-up with every TU3 address and R / I / P label: research/TELEPORT_RESPAWN.md.
+worktree, test build and launcher removed on the user's "Yes, clean up" (junctions unlinked first). Write-up with every TU3 address and R / I / P label: research/TELEPORT_RESPAWN.md.
 - TU3: every arrival (marker, map location, walk-in, bail recovery) is AdjustSpawnPosition -> Actor::Teleport -> Teleporting 702 ->
   TeleportPlayerNow 82DB8998; inside it, after the board reset: 82BE3508 (board offset, SkeletonIK::Reset 82BED780), ResetSystems
   82DB92D0 (the Reckoning re-seeded from the NEW board: +1200 = its Z at 82DB9348), ProcessData on this tick's AnimOut,
