@@ -52,6 +52,13 @@ inline constexpr std::uint32_t colorize = 1u << 9;
 // TU3 draws the material's effect with back faces culled (RECOVERED, research/CULLING.md: Xenos cullmode raw 5 in its default
 // technique = VK_CULL_MODE_BACK_BIT here). Opaque ranges are drawn in cull runs; the sorted blend draw drops those back faces in map.frag.
 inline constexpr std::uint32_t culls_back = 1u << 10;
+// The material's effect scrolls its first UV set in the vertex shader (TU3 scrollincandescent_defaultVS: uv + g_fAnimationTime.x x
+// (i_uAnimationSpeed.x, i_vAnimationSpeed.x)); reserved[1] = the world bank holding the speeds (words 28 / 29), map.vert.
+// research/UV_SCROLL_TICKER.md.
+inline constexpr std::uint32_t uv_scroll = 1u << 11;
+// TU3 treeanimate_defaultVS's sway (research/TREE_ANIMATION.md): map.vert moves the vertex by the three sine terms of m_params[0..2] (world
+// bank words 0, 48, 52), g_fAnimationTime and the TEXCOORD1.zw weights the vertex carries in decal_uv; o2 (the noise uv) goes to map.frag.
+inline constexpr std::uint32_t tree_animate = 1u << 12;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

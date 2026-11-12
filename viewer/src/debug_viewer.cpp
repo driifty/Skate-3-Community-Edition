@@ -4,6 +4,7 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
+#include "skate3/render/animation_time.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/park_collision.hpp"
 #include "skate3/render/gizmos.hpp"
@@ -550,6 +551,12 @@ struct DebugViewer::Impl {
     bool host_gameplay_camera = false;
     std::optional<RetailWorldLighting> world_lighting;
     float water_time=0,water_frame_time=0;std::uint16_t water_frame=0;
+    // ==== g_fAnimationTime ==== (research/UV_SCROLL_TICKER.md) the host's presentation clock (set_presentation_clock): the 60 Hz sim
+    // frame and its interpolation fraction. TU3's WorldPresentation keeps the previous pair (mPrevFrame +0x50 as a float, mPrevDelta
+    // +0x54) to step the animation time by their difference.
+    std::optional<std::pair<std::uint32_t,float>> presentation_clock;
+    bool presentation_clock_seen=false;
+    float clock_previous_frame=0.f,clock_previous_fraction=0.f;
     FrameParams params;
     std::optional<assets::SkaterModel> rigid_board;
     std::vector<assets::SkateVertex> posed_board;
@@ -2239,9 +2246,29 @@ struct DebugViewer::Impl {
             }
             drawn_previous = camera;
         }
-        water_time+=dt;water_frame_time+=dt;
+        { // ==== g_fAnimationTime ==== Sk8::WorldPresentation::Update 0x82791628 (RECOVERED from its listing, research/UV_SCROLL_TICKER.md):
+          // dT = render::world_presentation_step (the 15-frame cut, |((fraction - mPrevDelta) + d) / 60|); then g_fAnimationTime.x += dT
+          // (vaddfp), .y = a world collection field (0xA5EBB314832D0BBB; no port program reads .y), mPrevFrame / mPrevDelta = this pair.
+          // The same dT steps the PCA water (cPCAWaterAnimationData::Update 0x82791824). The frame pair is the presentation's data-system
+          // time (Presentation+0x70, IDataSysClient; INFERRED: its time controller's 60 Hz sim frame + fraction). HOST: a host that never
+          // sets a clock (the other viewers) keeps the old real-time step; once set, a frame without a new pair steps 0 (the world
+          // presentation not updated). HOST: the first pair only sets the baseline (TU3's constructor value for mPrevFrame was not read).
+          float step=0.f;
+          if(presentation_clock){
+              const float frame_f=render::presentation_frame_float(presentation_clock->first);
+              if(presentation_clock_seen)step=render::world_presentation_step(frame_f,presentation_clock->second,clock_previous_frame,clock_previous_fraction);
+              presentation_clock_seen=true;clock_previous_frame=frame_f;clock_previous_fraction=presentation_clock->second;
+              presentation_clock.reset();
+          }else if(!presentation_clock_seen)step=dt;
+          water_time+=step;water_frame_time+=step;
+          static const bool trace_clock=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_ANIM_TIME_TRACE")==0&&v&&*v&&*v!='0';std::free(v);return on;}();
+          if(trace_clock)std::cout<<"ANIM_TIME frame "<<presented<<" clock "<<clock_previous_frame<<'+'<<clock_previous_fraction<<" step "<<step<<" g_fAnimationTime "<<water_time<<'\n';
+        }
         if(water_frame_time>1.f/30.f){water_frame_time-=1.f/30.f;++water_frame;}
-        params.water_time={water_time,water_time,water_time,water_time};
+        // g_fAnimationTime: x the accumulated time (water, the UV scroll, the tree sway); y the rendering / tree field 0xA5EBB314832D0BBB
+        // (0x82791628 copies it every frame; treeanimate_defaultVS scales the noise uv's sway by it; research/TREE_ANIMATION.md); z / w
+        // untouched by 0x82791628 and read by no port program, 0 here.
+        params.water_time={water_time,world_lighting?world_lighting->animation_time_y:0.f,0.f,0.f};
         params.cas_graphics=cas_graphics;
         params.park_items=park_items;
         params.park_items.skatepark=world_skatepark; // RenderMan+0x34786: only 8279EBA0 writes it, from the world load (not the editor)
@@ -2843,6 +2870,7 @@ const std::vector<assets::SkateExtension>& DebugViewer::map_grind_extensions() c
 bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(vk); }
 bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
 void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
+void DebugViewer::set_presentation_clock(std::uint32_t frame, float fraction) { impl_->presentation_clock = std::pair{frame, fraction}; }
 void DebugViewer::set_user_exposure(float scale) { if (std::isfinite(scale) && scale > 0.f) impl_->params.user_exposure = scale; }
 void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }

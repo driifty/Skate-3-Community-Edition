@@ -1,3 +1,51 @@
+TREE ANIMATION (2026-11-11, Claude side session; branch `tree-animate` off `ticker` a4d95b5 (so it carries the ticker work),
+worktree `..\skate3-tree-animate`, build `.TESTING BUILDS\builds\tree-animate`, launcher `.TESTING BUILDS\tree-animate.bat`; user:
+"Do this task here: Animate TU3 trees from g_fAnimationTime"). NOT merged, NOT pushed. Write-up: research/TREE_ANIMATION.md.
+- TU3: `animated.tree` (effect `treeanimate`, db.big m_params (0,1,0,.025), (10,10,10,.025), (1,2,4,.025)) moves each vertex in
+  treeanimate_defaultVS by three sines of g_fAnimationTime.x (10 rad/s) with per-vertex weights = TEXCOORD1.zw (16_16_16_16 signed
+  normalized; the port's loader read only x / y as the lightmap uv), and drags the i_noise uv by the sway x g_fAnimationTime.y.
+  g_fAnimationTime.y = db.big rendering / tree field 0xA5EBB314832D0BBB = 1.0 (WorldPresentation ctor 0x82790FA0 builds the
+  rendering / tree instance at +0x1D4; Update 0x82791628 copies the field). treeanimate has no shadow program (shadows stay still).
+- Port: world_district.cpp (weights into decal_uv for animated.* meshes, `SKATE3_DECL_DUMP=<prefix>` declaration diagnostic),
+  retail_world.cpp (m_params[1..2] -> bank words 48 / 52, `tree_animation`, g_fAnimationTime.y from db.big, `TREE_ANIMATION` log),
+  visual_map (flag tree_animate, bit 12), map.vert (the sway in TU3's instruction order; o2 at location 12), map.frag (o2 as the
+  treeanimate program's noise uv; the frozen bridge stays for trees without inputs), debug_viewer.cpp (water_time.y).
+- Checked: University 148 animated.tree materials sway, 0 left still; fixed camera on the plaza tree by the spawn, `--record`: the
+  canopy differs most at half periods (+19 / 56 / 94 ticks, ~2.4 levels mean) and returns at whole periods (+38 / 75 / 113 ticks,
+  0.14 -> 0.07), the 37.7-tick period of 10 rad/s; sky / pines / plaza 0 px; the ticker build (frozen trees) changes 0 px there.
+  Fresh Release build clean; ctest 168/168 (-j 1; rendering_scene has test_tree_animate_material). Evidence:
+  research/private/tree-animate-2026-11-11/ (tree_sheet.png).
+- Not done: vertexanimate (flags; no University mesh), other worlds not looked at, the `--skate-package` path keeps still trees.
+
+STADIUM TICKER SCROLL (2026-11-11, Claude side session; branch `ticker` off main d2b340c, worktree `..\skate3-ticker`, build
+`.TESTING BUILDS\builds\ticker`, launcher `.TESTING BUILDS\ticker.bat`; user: University's "PORT CARVERTON LAND SHARKS" band is
+static, "should move", suspected a missing material). NOT merged, NOT pushed. Write-up with TU3 addresses and R / I / H labels:
+research/UV_SCROLL_TICKER.md.
+- Cause: the band's meshes use `incandescent.backlituvscroll` (effect `scrollincandescent`); TU3 scrolls it in the VERTEX shader
+  (scrollincandescent_defaultVS: o0.xy = uv0 + g_fAnimationTime.x * (i_uAnimationSpeed.x, i_vAnimationSpeed.x)). The port drew it
+  with the stored UVs. Not marquee.big (that is the pro / AI character recipes). Speeds per instance = the mesh material's RX2
+  floats uAnimationSpeed / vAnimationSpeed (University: 0.25 / 0 on all 5 materials; zero default 0x8307DF80; instance code
+  0x82CE4EF8 / bind 0x82CE4E60). g_fAnimationTime = device parameter 0xE5A76988 at XBox2GraphicsMan+0x443D0, written only by
+  Sk8::WorldPresentation::Update 0x82791628: += |((fraction - prev) + (frame - prevFrame)) / 60| of the presentation's 60 Hz clock
+  (0 for a jump of 15+ frames), no wrap; the same step drives the PCA water.
+- Port: viewer/src/retail_world.cpp (speeds -> world bank words 28 / 29, SkateMaterial::uv_scroll_params, `UV_SCROLL` log with
+  bounds), renderer visual_map (flag uv_scroll, bit 11), map.vert (the scroll; reads the frame block's g_fAnimationTime =
+  `water_time`, offset 336; binding 10 now vertex-visible), renderer/include/skate3/render/animation_time.hpp (the 0x82791628 step),
+  DebugViewer::set_presentation_clock + tools/deck_viewer/main.cpp (completed ticks + alpha each frame). The water's time and PCA
+  frames now follow the same game clock (they stop while paused, as the band). Hosts that never set a clock keep real time (HOST).
+  The band's pixel shading is unchanged (diagnostic path). No new runtime input; nothing converted.
+- Checked: fresh Release build of `.TESTING BUILDS\builds\ticker` clean; ctest 168/168 (-j 1; rendering_scene has the new
+  test_uv_scroll_material / test_world_presentation_step). The hidden runs below used the branch build from just before the step
+  was moved into animation_time.hpp (same arithmetic; the final exe's re-run was skipped because the user had the playtest open).
+  Hidden runs (`--hidden --mute-audio --no-controller --no-character`,
+  scratch profile, University from worldDIST_University.big): `--fixed-camera 325,91,-70 366,88,-60` + `--record` of an idle
+  300-tick script (one tick per frame): the text scrolls right to left, reads correctly; frames N ticks apart differ for every N
+  tried except N = 240 (4 s = 1 / 0.25 UV/s), where the band matches to 2 levels. Live play: 2 ticks per hidden frame, time held
+  while paused, resumes after back. Evidence: research/private/ticker-2026-11-11/ (band_sheet.png, frame_00060 / 00120.png).
+- Not done / follow-ups: treeanimate / vertexanimate VS also read g_fAnimationTime (the port freezes treeanimate at 0); the
+  incandescent pixel programs are not in the native world set; NIS time branch and g_fAnimationTime.y not ported; DLC worlds and
+  skate.Park scroll materials not searched; not compared with retail footage.
+
 EDIT SKATER PHOTO OFF SCREEN (2026-11-11 / 12, Claude side session, branch `cas-photo-offscreen`; playtest 654014 bug: "when Edit
 Skater finishes, the game briefly flashes the skater photo on screen. Retail never shows it"). MERGED into main as b9ed530
 (user 2026-11-12: "merge and clean up your branch and folder"; rebased onto 69a775b first as d2250e2 + 83d2875), NOT pushed. Branch,
