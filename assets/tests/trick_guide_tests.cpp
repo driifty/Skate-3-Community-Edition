@@ -78,6 +78,17 @@ int main(int argc, char** argv) {
                                                                                    std::to_string(map.geometry.indices.size() / 3) + " triangles");
         if (unresolved != 0) fail("stage: unresolved texture slots");
         if (map.geometry.collision.empty() || map.name != trick_guide::kSetName) fail("stage collision / name");
+        // the sky.default dome (skybox1) is drawn as a sky: family 40, position and uv only (as load_world_sky), no collision
+        bool dome = false;
+        for (std::size_t m = 0; m < map.materials.size(); ++m)
+            if (map.materials[m].retail && map.materials[m].retail->shader.starts_with("sky.")) {
+                dome = true;
+                if (map.materials[m].retail->family != 40) fail("stage sky: family");
+                for (const auto& v : map.geometry.vertices)
+                    if (v.material == m + 1 && (v.normal[0] != 0.f || v.normal[1] != 0.f || v.normal[2] != 0.f)) { fail("stage sky: vertex kept its normal"); break; }
+            }
+        if (!dome) fail("stage: no sky.* material");
+        if (map.geometry.collision.size() >= map.geometry.indices.size() / 3) fail("stage: the dome is collision");
     }
     std::cout << (failures ? "TRICK_GUIDE_TESTS FAILED " + std::to_string(failures) : std::string("TRICK_GUIDE_TESTS OK")) << '\n';
     return failures ? 1 : 0;

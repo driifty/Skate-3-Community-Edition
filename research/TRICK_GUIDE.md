@@ -18,7 +18,7 @@ inferred, **P** provisional, **H** HOST (port-only). IDB copy `research/private/
 | `8285F628` NISManager::SetTrickGuideAnim(const char*, int) | message 0x58B0BD5C `cMsgSetSceneCharacterViewAnim` |
 
 The menu (categories, sub-categories, tricks, gestures, buttons) was already ported (research/PAUSE_SUBMENUS.md); it now reads
-db.big at run time (`TrickGuideScreen::load_db`, export_menu_data.py's queries; trickguide.txt is the H fallback).
+db.big at run time (`TrickGuideScreen::load_db`, export_menu_data.py's queries; trickguide.txt is the H fallback). Item names: see 5.
 
 Camera tracks in the data (db.big): 0 trickguide_default (136 collections, e.g. flip tricks, revert), 1 fe_front (grinds,
 the OnEnter default), 3 trickguide_airs (grabs, flips in the air), 18 jump, 19 ambient (Terminology / concepts, clip
@@ -80,7 +80,25 @@ The skater is the player's character (I: TU3's SceneCharacterManager builds the 
 DIST_TrickGuide (miscload.big): 7 materials (one `sky.default` dome, `environment.default`, `environmentsimple.default`), 1122
 triangles, bounds +-1719 m, y -66..1029: an enclosed stage (concrete ditch with yellow stripes, ledges, rails, a quarter pipe,
 walls, a sky dome). Render location `trick_guide` (6568F34643066684; sun (0, 0.8, 0.1), fog_trickguide, no world-onto-object
-shadow) R. The sky material's skyAnchor: the location's field 0x2E9AAECD1C29F81F as for a world's sky (I).
+shadow) R.
+
+The sky (fixed 2026-11-12, the user: "also no skybox??"): the dome is mesh `skybox1` with material `sky.default` (diffuse
+`sky_gradient_university` 2048 x 256, specular `sun_gradient`, detail `default_gray`): University's own sky dome (230 vertices, the
+same uvs as `world/models/DIST_skybox`) scaled to 0.29 (+-1719 m, y -66..1029 against +-5944 m, y -228..3568) R (data). TU3 draws
+it as part of the loose-world model: a `LooseWorldPresEntity` (Update 82791CC0 only sets the technique) at its authored place, unlike
+the world's `SkyPresEntity` (82792900) which sits at the camera with y = the location's sky field 0x2E9AAECD1C29F81F (165)
+(research/SHADOWS.md 10.1) R. The port had drawn it as ordinary world geometry, clipped by the far plane (a white sky), and the
+native world path rejected the material (an unused `detail` binding without detailNormalUVScale). Now: the dome's material is
+family 40 (the sky path: far plane, never culled, no fog), its vertices keep position and uv only (as load_world_sky), it is no
+collision, its anchor is 0 (the authored height), and the sky program takes it without the detail check (sky_defaultPS samples
+i_diffuse / i_specular: I, the world sky's material binds just those). H: map.vert centres every sky on the camera's x / z, so the
+dome follows the camera instead of staying centred on the origin (< 4 % parallax at 1.7 km inside the stage).
+
+Names (fixed 2026-11-12, the user: "using code names instead of language files"): GetString 0x826191B0 / GetStringByIndex
+0x82619100 return the collections' Text unchanged; grinds carry keys such as `GRIND_BS_50_50` (flip tricks `ID_TRICK_FLIP_KICKFLIP`).
+Both are keys of the retail english table (`GRIND_BS_50_50` -> "BS 50-50", hash h * 33 + c) R, so TU3's FE localizes keys without
+the ID_ prefix too (I). The port's FE text rule localizes only ID_ keys (apt_script.cpp / apt_renderer.cpp); TrickGuideScreen
+resolves the others itself and hands the movie literal text ('#'). The global rule is unchanged (other screens untouched).
 
 ## 6. Port
 

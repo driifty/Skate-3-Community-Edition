@@ -251,9 +251,17 @@ bool TrickGuideScreen::on_input(FeInput in) { // ReceiveInput 0x82618F38
     update_input(key_of(in));
     return false;
 }
+// GetString 0x826191B0 / GetStringByIndex 0x82619100 hand the movie the collections' Text as it is: "ID_TRICK_FLIP_KICKFLIP" for flip
+// tricks, "GRIND_BS_50_50" for grinds. Both are keys of the retail english table (GRIND_BS_50_50 -> "BS 50-50"), so TU3's FE localizes
+// keys without the ID_ prefix too (I). The port's FE text rule localizes only ID_ keys; the others are resolved here and passed as
+// literal text ('#'), a key the table lacks stays as it is.
+std::string TrickGuideScreen::shown(const std::string& key) const {
+    if (key.empty() || key.front() == '#' || key.starts_with("ID_") || !localize) return key;
+    return "#" + utf8(localize(key));
+}
 std::optional<AptValue> TrickGuideScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     if (object == "Game") {
-        if (method == "GetMenuItems") { std::vector<AptValue> items; if (const auto* r = rows()) for (const auto& i : *r) items.push_back(AptValue::of(i.title)); return array(std::move(items)); }
+        if (method == "GetMenuItems") { std::vector<AptValue> items; if (const auto* r = rows()) for (const auto& i : *r) items.push_back(AptValue::of(shown(i.title))); return array(std::move(items)); }
         if (method == "OnMenuGetItemEnabled") return AptValue::of(rows() && !rows()->empty());
         if (method == "OnMenuSelect") { select(static_cast<int>(arg_number(args, 1))); return AptValue{}; }
         if (method == "OnMenuHilight") { // 0x82618E98
@@ -269,7 +277,7 @@ std::optional<AptValue> TrickGuideScreen::native(std::string_view object, std::s
         }
     }
     if (object == "FETrickTutorial") {
-        if (method == "GetMenuItemData") { const auto* item = highlighted(); return array({AptValue::of(level_), AptValue::of(has_sub_menu()), AptValue::of(item && !item->desc.empty() ? item->desc : std::string("#"))}); }
+        if (method == "GetMenuItemData") { const auto* item = highlighted(); return array({AptValue::of(level_), AptValue::of(has_sub_menu()), AptValue::of(item && !item->desc.empty() ? shown(item->desc) : std::string("#"))}); }
         if (method == "GetCurrentMenuItem") return AptValue::of(selection_);
         if (method == "IsGoofy") return AptValue::of(false); // 0x825AEBF0 is a stub returning false
         if (method == "GetMenuItemGesturesButtons") { // 0x825AE968

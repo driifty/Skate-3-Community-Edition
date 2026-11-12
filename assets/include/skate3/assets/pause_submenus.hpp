@@ -67,6 +67,7 @@ private:
     bool skipped_level1_ = false;                     // a category with one sub-category lists its tricks directly
     std::array<int, 12> slots_{};                     // SetNewTrickName 0x82619D38
     bool load_db();                                   // the db.big path of load()
+    std::string shown(const std::string& key) const;  // a menu Text as the movie shows it (non-ID_ keys localized here)
     Demo demo_, selected_;                            // mLastSelectedTrickName / mSelectedTrickName (+ camera track +8)
     double send_delay_ms_ = 60.0;                     // this + 332
 };

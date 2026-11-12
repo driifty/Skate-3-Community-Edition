@@ -26,17 +26,16 @@ NOT merged, NOT pushed.
   Screenshots research/private/trick_guide/*.png. The launcher was run (hidden) through the travel.
 - Not done (research/TRICK_GUIDE.md 7): the world staying loaded, the loading tag, the character probe 0xACA07C1F37518686,
   DUTCH roll, depth of field, the demo flag sub_82743FC0; no retail footage to compare framing / timing.
-
-FREE PLAY CHARACTERS (2026-11-11 / 12, Claude side session, branch `freeplay-characters`, rebased onto main 899d8d2, worktree
-`..\skate3-freeplay-characters`, build `.TESTING BUILDS\builds\freeplay-characters`, launcher `.TESTING BUILDS\freeplay-characters.bat`
-(--all-skaters, a copy of the playtest's save); playtest 654014 bug "freeplay characters are really broken" (Cuz's head a spike), then
-the user's retail shots of Benny Fairfax / Chris Haslam / Dan Drehobl / Terry Kennedy ("youve made terry kenedy white"; "were doing
-this": read each pro's materials and board from marquee.big at run time). NOT merged, NOT pushed. research/FREEPLAY_CHARACTERS.md.
-- MERGE WATCH: this branch's src/generated is a COPY with character_native.glsl regenerated (16 programs, strict superset: +defaulthair,
-  defaulthair_ropa, defaultcharacter_ropa, defaultcharacter_light). On merge, regenerate main's src/generated/character_native.glsl with
-  the command in tools/installer_manifest.json ("src/generated/character_native.glsl + private/character-native-programs.json") and
-  rebuild; private/character-native-programs.json (shared) already lists the 16 (no Edit Skater part, base or DLC, uses the 4 new
-  effects, so other builds are unaffected; old copy in the session scratchpad). The playtest needs the new programs json + exe.
+- 2026-11-12 follow-up (user, on the test build: "using code names instead of language files" / "also no skybox??"):
+  - Names: grind collections carry keys like GRIND_BS_50_50 (no ID_ prefix) that the retail english table holds ("BS 50-50");
+    the port's FE localizes only ID_ keys, so TrickGuideScreen::shown resolves the others and passes literal text. Global rule unchanged.
+  - Sky: the stage's sky.default dome (University's dome at 0.29 scale) was drawn as plain geometry past the far plane (white) and
+    the native path rejected its material (unused detail binding). trick_guide::load_set makes it a sky (family 40, position + uv,
+    no collision); retail_world.cpp gives a model's own sky anchor 0 (a LooseWorldPresEntity stays at its authored place; the world's
+    SkyPresEntity takes the location's 165) and skips the detail check for sky_defaultPS. Log line NATIVE_SKY per sky material.
+    H: the dome follows the camera's x / z like the world sky (< 4 % parallax). research/TRICK_GUIDE.md 5.
+  - Checked: Release build clean, ctest 169/169 (-j 1, trick_guide_tests now checks the dome); hidden runs: grinds read "BS 50-50",
+    blue sky with the skyline on entry / Terminology, University's own sky still anchor 165, the round trip unchanged.
 
 FREE PLAY CHARACTERS (2026-11-11 / 12, Claude side session, branch `freeplay-characters`, worktree `..\skate3-freeplay-characters`,
 build `.TESTING BUILDS\builds\freeplay-characters`, launcher `.TESTING BUILDS\freeplay-characters.bat` (--all-skaters, a copy of the

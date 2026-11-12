@@ -163,9 +163,31 @@ SkateMap load_set(const std::filesystem::path& big_dir, bool rgba, std::size_t* 
     map.heading = 0.f;
     map.environment.assign(std::begin(kEnvironment), std::end(kEnvironment)); // HOST (map_writer's fixed block, as the CAS set)
     map.frames_applied = false;
+    // the stage's sky.default dome (skybox1: sky_gradient_university + sun_gradient) as the world's own sky is read
+    // (load_world_sky: position and uv only, the rest zero), so the sky program sees the same inputs
+    // and family 40 (the world sky's: a SkyPresEntity, drawn at the far plane around the camera, never culled, no fog; visual_map.cpp)
+    std::vector<bool> sky(map.materials.size() + 1, false);
+    for (std::size_t m = 0; m < map.materials.size(); ++m) {
+        auto& mat = map.materials[m];
+        sky[m + 1] = mat.retail && mat.retail->shader.starts_with("sky.");
+        if (sky[m + 1]) {
+            mat.retail->family = 40;
+            mat.retail_definition = retail_material_bytes(*mat.retail);
+        }
+    }
+    for (auto& v : map.geometry.vertices)
+        if (v.material < sky.size() && sky[v.material]) {
+            SkateVertex o{};
+            for (int k = 0; k < 3; ++k) o.position[k] = v.position[k];
+            o.uv[0] = v.uv[0];
+            o.uv[1] = v.uv[1];
+            o.material = v.material;
+            v = o;
+        }
     // HOST (render_only_collision, as the CAS set): the visible triangles stand in for collision so the physical skater stands
     const auto& g = map.geometry;
     for (std::size_t i = 0; i + 2 < g.indices.size(); i += 3) {
+        if (const auto mat = g.vertices.at(g.indices[i]).material; mat < sky.size() && sky[mat]) continue; // the dome is no collision
         SkateCollision c;
         for (std::size_t k = 0; k < 3; ++k) {
             const auto& v = g.vertices.at(g.indices[i + k]);
