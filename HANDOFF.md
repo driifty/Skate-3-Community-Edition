@@ -1,7 +1,10 @@
 CHALLENGE MAP PANEL + TEXT WRAP (2026-11-11, Claude side session, branch `challenge-map-panel` off main d2b340c, worktree
 `..\skate3-challenge-map-panel`, build `.TESTING BUILDS\builds\challenge-map-panel`, launcher `.TESTING BUILDS\challenge-map-panel.bat`;
 user's playtest-654014 report: Campus Entrance shows the title and one description line, no photo; "descriptions don't word-wrap").
-NOT merged / pushed. Write-up with addresses and R / I / P labels: research/CHALLENGE_MAP_PANEL.md.
+MERGED into main 6aee3c9 on the user's "merge and clean up your branch and folder" (2026-11-12), NOT pushed: rebased onto 9c32e5a,
+Release build clean, ctest 174/174 serial, hidden Campus Entrance run identical; the merge picked up trick-analyzer (b3de588), and
+the merged tree built clean with ctest 175/175 serial. Branch, worktree, test build, launcher and the IDA copy sk83_tu3-cmpanel.i64
+removed (dumps kept: research/private/tu3/symbols/cmpanel). Write-up with addresses and R / I / P labels: research/CHALLENGE_MAP_PANEL.md.
 - TU3 (R): challenge_info's map mode asks CIC (82640380) for the current listing node's image and description; for an fe_locations
   row the handler (82648108) returns the db.big field 786A2D24F475342B (e.g. `fe\source\images\locations\campus_entrance`, default
   `...\locked`), loaded by FETextureData::Load (825E37F0) as `data\<name>.rx2`: big/fedynamic.big (44 photos) or a DLC pack's own
@@ -64,6 +67,7 @@ addresses and R / I / P labels: research/TRICK_ANALYZER.md; IDB copy `research/p
   gesture in the runs; TU3's order, not checked against a trace); 826941B8's second
   condition and the handler's place in the frame not traced; the art still comes from private/menu/analyzer.txt (RETAIL_DIRECT
   list); not compared with a TU3 capture.
+
 LONG FOLDER PATHS (2026-11-11, Claude side session, branch `long-paths` off main d2b340c; playtester bug: the game breaks when
 the playtest folder sits deep, e.g. Downloads\...\..., so the README told testers to unzip to C:\Games). MERGED into main as
 3ffe2d2 on the user's "merge and clean up your branch and folder" (2026-11-12; rebased onto d8d72b1 first), NOT pushed; the
