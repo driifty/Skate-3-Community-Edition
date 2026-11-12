@@ -1,7 +1,10 @@
-CALL SKATER IN THE CHARACTER-CREATOR SET (2026-11-11 / 12, Claude side session, branch `call-skater` rebased on main 39e8c01, worktree
-`..\skate3-call-skater`, build `.TESTING BUILDS\builds\call-skater`, launcher `.TESTING BUILDS\call-skater.bat` (`team` as first argument:
-a copy of a sample save with four teammates); playtest 654014 bug: "Call Skater should take you to the Free Play / Edit Skater set, like
-retail"). NOT merged, NOT pushed. Write-up with addresses and R / I / P labels: research/CALL_SKATER.md.
+CALL SKATER IN THE CHARACTER-CREATOR SET (2026-11-11 / 12, Claude side session, branch `call-skater`; playtest 654014 bug: "Call
+Skater should take you to the Free Play / Edit Skater set, like retail"). MERGED into main as 3f32c55 on the user's "merge and delete
+yo shit" (2026-11-12), NOT pushed: rebased onto dc10ae3 first, then Release build clean, long_paths check clean, ctest 175/175 (-j 1),
+hidden Call Skater run on the rebased exe (Andrew -> Atiba swapped in place, A -> attiba_jefferson called, crossbar open). Branch,
+worktree `..\skate3-call-skater`, test build, launcher `.TESTING BUILDS\call-skater.bat`, the IDA copy sk83_tu3-callskater.i64 and the
+teammate caches in private/cas/teammates removed; the dumps in research/private/tu3/symbols/call-skater stay. Write-up with addresses
+and R / I / P labels: research/CALL_SKATER.md.
 - TU3 (R): the crossbar row (StartHub 8261BC30 kind 37) sends Flow message 82 like the Free Play rows (27 / 28) and pushes FE state 62
   in mode 100: StateCAC's picker sub-state (82706138 -> 827061D8) pauses the game and loads DIST_CreateSakter as a loose world; every
   highlight sends 0x8D (8264DD68) and 82705E88 / 82706370 load that skater's preview. A (8264DB30): the ID_CALL_SKATER_LIMIT_REACHED popup

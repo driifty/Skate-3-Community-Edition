@@ -1,9 +1,11 @@
 # Call Skater (pause menu > SinglePlayer > Call Skater)
 
-Date: 2026-11-11. Target: Skate 3 Xbox 360 TU3 (the base-XEX / TU3 identity warning in AGENTS.md still applies). Branch `call-skater`.
+Date: 2026-11-11. Target: Skate 3 Xbox 360 TU3 (the base-XEX / TU3 identity warning in AGENTS.md still applies). Branch `call-skater`,
+merged into main as 3f32c55 (2026-11-12).
 Labels: **R** recovered from TU3 code or retail data, **I** inferred, **HOST** a port stand-in. Addresses are the mapped image
-(base 0x82000000) as seen in the partial-symbol IDB copy `research/private/tu3/symbols/call-skater/sk83_tu3-callskater.i64`; the
-decompiler dumps used below are beside it (`d1` .. `d14`, scripts `cs_dump.py`, `cs_scan.py`, `cs_pat.py`).
+(base 0x82000000) as seen in a partial-symbol IDB copy (sk83_tu3-callskater.i64, removed after the merge; make a fresh copy under
+research/private/tu3/symbols to re-check); the decompiler dumps used below stay in `research/private/tu3/symbols/call-skater`
+(`d1` .. `d14`, scripts `cs_dump.py`, `cs_scan.py`, `cs_pat.py`).
 
 User bug (playtest 654014): Call Skater should open the Free Play / Edit Skater set like retail. Retail screenshot: the
 "Call Skater" panel on the left with "Teammates:" (Skater 2 .. 5) then "Pro Skaters:" (Andrew Reynolds, Atiba Jefferson, Benny
