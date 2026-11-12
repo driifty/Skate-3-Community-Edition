@@ -300,7 +300,9 @@ static viewer::host::CasLiveSkater& cas_live_skater(){static viewer::host::CasLi
 // ==== skater photo ==== TU3's Edit Skaters card photo (research/CAS_SKATER_PHOTO.md). Edit Skater's Finish (825372F8) requests the
 // player's `team_profile_00` photo before the set closes; SkaterPresentationPhoto renders it (pose, camera, background, no post)
 // and TeamManager 827CB700 stores it in TeamData slot 1, saved with the profile; the team screen shows the saved slot (82640EB0).
-// Here: the pose is held for a few frames (the presentation interpolates), then one frame is drawn as the photo and captured.
+// Here: the pose is held for a few frames (the presentation interpolates), then the photo is drawn into the renderer's own
+// off-screen target and read back (DebugViewer::PhotoFrame -> VulkanRenderer::draw_offscreen). Those frames present nothing
+// (DebugViewer::set_presentation_held): the window keeps the last frame before Finish until the set is left.
 struct CasPhotoJob {
     static constexpr int kHold = 4;  // frames with the photo pose before the photo frame
     int step = 0;                    // 0 idle, 1..kHold posing (the photo frame at kHold), kHold + 1 waiting for the capture
@@ -10271,7 +10273,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 auto& job=cas_photo();
                 if(job.photo&&menu&&menu->portrait_slot()){ // the capture came back: TeamManager 827CB700 -> slot 1, saved
-                    viewer.set_photo_frame(std::nullopt);
                     assets::SkateTexture t;t.name="portrait:player";t.width=pw;t.height=ph;t.rgba=std::move(*job.photo);job.photo.reset();
                     viewer.update_ui_texture(*menu->portrait_slot(),t);
                     auto& save=viewer::host::PauseMenuHost::profile_save();
@@ -10281,13 +10282,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }catch(const std::exception& e){std::cout<<"CAS_PHOTO not saved: "<<e.what()<<'\n';}
                     job.step=0;job.done=true;
                 }else if(job.step>0&&job.step<CasPhotoJob::kHold)++job.step; // the pose settles in the presentation
-                else if(job.step==CasPhotoJob::kHold&&job.camera&&menu&&menu->photo_backdrop_slot()){ // the photo frame
+                else if(job.step==CasPhotoJob::kHold&&job.camera&&menu&&menu->photo_backdrop_slot()){ // the photo frame, off screen
                     viewer::DebugViewer::PhotoFrame frame;
                     frame.clear_colour={job.spec.clear_rgba[0],job.spec.clear_rgba[1],job.spec.clear_rgba[2]};
                     frame.backdrop=cas_photo_backdrop(*job.camera,viewer.render_aspect(),job.spec,*menu->photo_backdrop_slot());
-                    viewer.set_photo_frame(std::move(frame));
-                    ++job.step;
-                    viewer.request_capture([&job,aspect=viewer.render_aspect()](const render::Capture& c){
+                    // TU3 8278E960 renders the photo into RenderMan +664 and 827E2738 reads that target back (TextureHelper::Extract):
+                    // the viewer draws it into its own off-screen target (draw_offscreen) and nothing of it reaches the window.
+                    frame.done=[&job,aspect=viewer.render_aspect()](const render::Capture& c){
                         try{
                             if(c.width==0||c.height==0||c.rgba.size()<static_cast<std::size_t>(c.width)*c.height*4)throw std::runtime_error("empty capture");
                             if(std::abs(aspect-16.f/9.f)>0.01f)std::cout<<"CAS_PHOTO the frame is "<<c.width<<'x'<<c.height<<", not 16:9: TU3's 1280 x 720 frame is stretched\n";
@@ -10296,7 +10297,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto rect=assets::photo_crop_pixels(job.spec.crop,1280,720);
                             job.photo=assets::photo_extract(target,1280,720,rect,job.spec.width,job.spec.height);
                             for(std::size_t i=3;i<job.photo->size();i+=4)(*job.photo)[i]=255; // A8R8G8B8 of the 8888 target: opaque (the capture's alpha is 255)
-                            std::cout<<"CAS_PHOTO captured "<<c.width<<'x'<<c.height<<" -> crop "<<rect.x<<','<<rect.y<<' '<<rect.w<<'x'<<rect.h<<" of 1280x720 -> "
+                            std::cout<<"CAS_PHOTO captured off screen "<<c.width<<'x'<<c.height<<" -> crop "<<rect.x<<','<<rect.y<<' '<<rect.w<<'x'<<rect.h<<" of 1280x720 -> "
                                      <<job.spec.width<<'x'<<job.spec.height<<'\n';
                             static const auto dump=[]{char* e=nullptr;std::size_t n=0;std::string s;if(_dupenv_s(&e,&n,"SKATE3_PHOTO_DUMP")==0&&e)s=e;std::free(e);return s;}();
                             if(!dump.empty()){ // HOST diagnostic: the full frame and the photo as PNGs (SKATE3_PHOTO_DUMP=<path stem>)
@@ -10304,12 +10305,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 render::write_png_rgba(dump+".png",*job.photo,job.spec.width,job.spec.height);
                             }
                         }catch(const std::exception& e){std::cout<<"CAS_PHOTO capture failed: "<<e.what()<<'\n';job.step=0;job.done=true;}
-                    });
-                }else if(job.step>CasPhotoJob::kHold&&viewer.presented_frames()>0&&!job.photo&&!job.done){
+                    };
+                    viewer.set_photo_frame(std::move(frame));
+                    ++job.step;
+                }else if(job.step>CasPhotoJob::kHold&&!job.photo&&!job.done){
                     static int waited=0; // HOST safety: a capture that never returns must not hold Edit Skater's exit
                     if(++waited>30){waited=0;std::cout<<"CAS_PHOTO no capture; Edit Skater exits without a new photo\n";viewer.set_photo_frame(std::nullopt);job.step=0;job.done=true;}
                 }
-                if(job.done&&job.step==0)viewer.set_photo_frame(std::nullopt);
+                // While the photo's pose and camera stand in for the set's (job.step > 0) and until Edit Skater leaves the set after it,
+                // nothing is presented: the window keeps the last frame before Finish. TU3 never shows the photo (rendered off screen above).
+                viewer.set_presentation_held(job.step>0||(job.exit_after&&job.done));
             }
             // ==== exposure ==== shown while it is not 0, and for 3 s after Up / Down changed it (so a return to 0 shows too)
             const std::string exposure_status=exposure_ev!=0.f||now<exposure_shown_until?" | exposure "+playtest_config::format_exposure_ev(exposure_ev)+" EV (Up/Down)":"";

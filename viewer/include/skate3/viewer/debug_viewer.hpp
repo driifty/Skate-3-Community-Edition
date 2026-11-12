@@ -357,10 +357,16 @@ public:
     void request_screenshot(std::filesystem::path);
     // Capture the next frame's internal render image into memory; the callback runs once that frame is drawn.
     void request_capture(std::function<void(const render::Capture&)>);
-    // ==== skater photo ==== (research/CAS_SKATER_PHOTO.md) while set, frames draw TU3's photo: the skater and board only (no map,
-    // UI, ribbons, shadows or post effects), cleared to `clear_colour` with `backdrop` (world-space UI-textured triangles) drawn
-    // first. The host sets the camera and the pose, requests a capture, then clears it with std::nullopt.
-    struct PhotoFrame { std::array<float, 3> clear_colour{}; std::vector<render::RibbonVertex> backdrop; };
+    // ==== skater photo ==== (research/CAS_SKATER_PHOTO.md) the next frame also draws TU3's photo OFF SCREEN (its own target at the
+    // internal image's size, VulkanRenderer::draw_offscreen; TU3: RenderMan +664): the skater and board only (no map, UI, ribbons,
+    // shadows or post effects), cleared to `clear_colour` with `backdrop` (world-space UI-textured triangles) drawn first, with the
+    // camera and pose the host set. `done` receives the image; then the photo frame is cleared (one shot). That frame presents
+    // nothing: the window keeps its last presented frame.
+    struct PhotoFrame {
+        std::array<float, 3> clear_colour{};
+        std::vector<render::RibbonVertex> backdrop;
+        std::function<void(const render::Capture&)> done;
+    };
     void set_photo_frame(std::optional<PhotoFrame>);
     // ==== replay-camera-menu ==== the Replay Editor's look for the NEXT frame only (the host sets it every frame the editor shows the
     // take; research/REPLAY_EDITOR_SKATE_CREATE.md 7). TU3 with ICELITE::EditorOn: post-effect set 4414 (FrameParams::ice_postfx);
@@ -376,6 +382,9 @@ public:
         bool green_screen = false, player_visible = true;
     };
     void set_replay_look(std::optional<ReplayLook>);
+    // While held, frames update as usual but draw and present nothing (the window keeps its last presented frame). The photo host
+    // holds it while the photo's camera and pose stand in for the scene's, so they are never shown.
+    void set_presentation_held(bool);
     float render_aspect() const; // internal image width / height (the projection's aspect)
     // Replace the pixels of an uploaded UI texture slot (zero-based, same dimensions).
     void update_ui_texture(std::uint32_t slot, const assets::SkateTexture&);
