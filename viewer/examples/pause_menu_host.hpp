@@ -642,6 +642,39 @@ public:
     }
     assets::SpawnSkaterScreen* spawn_skater_screen()const{return spawn_skater.get();}
     assets::SpawnSkaterModel& spawn_skater_model(){return spawn_model;}
+    // ==== cheat codes ==== a character unlocked while this menu is up (deadspacetoo: Unlock(1, "z_legend")): its roster row joins the
+    // Spawn Skater list in its group, by name, as the load-time build above would place it (TU3 rebuilds the list from the unlocks
+    // whenever the picker opens). False when it is already listed or not in the roster.
+    bool add_unlocked_skater(const std::string& recipe){
+        for(const auto& r:spawn_model.rows)if(!r.header&&r.recipe==recipe)return false;
+        std::ifstream roster(resolve_demo_asset("private/menu/freeplay-roster.txt"));
+        for(std::string line;std::getline(roster,line);){
+            if(!line.empty()&&line.back()=='\r')line.pop_back();
+            std::vector<std::string> fields;std::istringstream stream(line);for(std::string field;std::getline(stream,field,'|');)fields.push_back(std::move(field));
+            if(fields.size()!=6||fields[1]!=recipe)continue;
+            std::u16string fallback;for(char c:fields[1])fallback.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));
+            assets::SpawnSkaterModel::Row row;row.recipe=fields[1];row.regular_stance=fields[4]=="1";
+            row.name=pause_localization?pause_localization->find(fields[2]).value_or(fallback):fallback;
+            row.enabled=std::filesystem::exists(resolve_demo_asset(std::filesystem::path("private/npcs/pros_f")/(row.recipe+".s3skater")));
+            const std::u16string title=fields[0]=="pro"?u"Pro Skaters:":u"Other Skaters:";
+            auto& rows=spawn_model.rows;
+            auto header=std::find_if(rows.begin(),rows.end(),[&](const auto& r){return r.header&&r.name==title;});
+            if(header==rows.end()){ // a new group: pros before others
+                auto at=rows.end();
+                if(fields[0]=="pro")at=std::find_if(rows.begin(),rows.end(),[](const auto& r){return r.header&&r.name==u"Other Skaters:";});
+                at=rows.insert(at,{"",title,true,false});
+                rows.insert(at+1,std::move(row));
+            } else {
+                auto at=header+1;
+                while(at!=rows.end()&&!at->header&&at->name<row.name)++at;
+                rows.insert(at,std::move(row));
+            }
+            // the same sorted list saved_character_unlocks gives the next load (can_reuse_for compares them)
+            if(const auto at=std::lower_bound(roster_unlocks_.begin(),roster_unlocks_.end(),recipe);at==roster_unlocks_.end()||*at!=recipe)roster_unlocks_.insert(at,recipe);
+            return true;
+        }
+        return false;
+    }
     bool take_resume_career_request(){return pause_fe->take_resume_career_request();}
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     bool in_crossbar()const{return pause_fe->in_crossbar();}

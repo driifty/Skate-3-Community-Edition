@@ -2517,8 +2517,13 @@ The pause crossbar rows open the game's own screens (research/PAUSE_SUBMENUS.md 
   The **HUD** setting (free skate video settings) hides the trick display. Other values are kept for the session only.
 - **Options > Music Player**: volume, Interactive / Playlist mode and the song list (Down enters the list, X turns a song
   on / off, A marks it playing). Song names are not decoded yet and there is no music playback.
-- **Options > Extras**: Enter Cheat Code (type the code on the keyboard, Enter to submit, Backspace to erase, Esc to cancel;
-  the game's message is shown, the cheat itself is not applied yet), Credits, Videos list.
+- **Options > Extras**: Enter Cheat Code (type the code on the keyboard, Shift for capitals: codes are case-sensitive as in TU3;
+  Enter to submit, Backspace to erase, Esc to cancel). TU3's popup shows and the cheat is applied (research/CHEAT_CODES.md):
+  `streetsweeper` (moved world objects back, their SKATER.P records cleared), `zombie` (Free Play only: pedestrians chase you,
+  needs `--living-world`), `miniskaters` / `mcfly` (Free Play only: small big-headed skater / board without trucks and wheels;
+  enter again to switch off; leaving Free Play switches them off), `deadspacetoo` (Isaac Clarke unlocked), `dontbesomayo`
+  (Miracle Whip park objects and clothing unlocked). Unlocks are saved to the profile; the switches last the session. Credits,
+  Videos list.
 
 - **Create > Replay Editor**: the last 3 minutes of play are recorded (30 fps). RB plays / pauses, LT / RT scrub, D-pad
   left / right jump to the start / end, A opens the Pro Edit Menu (Follow / Tripod / Game camera, Speed, Shake), B leaves.
@@ -2573,7 +2578,8 @@ deck, reckoning and root headings).
 
 Test flags: `--menu-screen ROW` opens a row's screen at start and prints its missing native calls at exit;
 `--menu-input "frame:action,..."` sends FE inputs (up down left right select back option legend tab_next tab_previous pause
-type=TEXT enter_code); `--menu-trace` adds the movies' trace output and the live clip tree; `--on-screen-help analyzer|meter`
+type=TEXT enter_code screen=ROW spawn_picker; a `career/`, `picker/` or `freeplay/` prefix runs a token only in that mode, so one
+script survives the Free Play picker's trip through the character-creator set); `--menu-trace` adds the movies' trace output and the live clip tree; `--on-screen-help analyzer|meter`
 presets On Screen Help. Menu data comes from `python tools/menus/export_menu_data.py` (writes `private/menu/*.txt`).
 
 ## Controls and automation

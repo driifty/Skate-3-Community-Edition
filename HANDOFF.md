@@ -1471,6 +1471,59 @@ TU3 table and the before / after numbers: research/park_editor/held_items.md.
   Logs + the run script / summary script: private/dropper-held/ (before2/3, after2/3, after4_validation, after6_dmo). The detached
   worktree ..\skate3-dropper-held-before (the before exe, build dir build-before) can be deleted: rmdir its four junctions
   (private, work, research\private, src\generated) first so nothing in main's folders is touched.
+CHEAT CODES (2026-11-09, Claude side session, branch `cheat-codes`, worktree `..\skate3-cheats` off main df7608b, build dir
+`.TESTING BUILDS\builds\cheat-codes`, launcher `.TESTING BUILDS\cheat-codes.bat` (living world on, plays on a save copy in the build's
+test-data); coordinator's task: the user wants cheat codes implemented "including what they do"). Not merged, not pushed. The
+user was away: no questions asked; the calls made are marked below. Write-up with every TU3 address: research/CHEAT_CODES.md.
+- TU3 (RECOVERED): Extras option 0 -> system keyboard -> KeyboardAcceptCallback 0x82655F98 (max 32 chars) -> 0x82656080 scans the
+  8-record table 0x83025F00 with StringCompare 0x82AE89B0 = a plain strcmp: CASE-SENSITIVE ("MCFLY" is invalid; the port used to
+  lowercase, now it keeps the text, Shift = capitals) -> effect handler 0x82656198 -> popup (title / enabled-or-disabled text /
+  ID_COMMON_OK) -> a profile save for every valid code. No match: "Validating code / Verification failed. Key is invalid..." with
+  Continue. Ids 5..7 only in free skate (gameMode 0 / 3 / 4), else "This cheat can only be entered when in Freeplay Mode." and
+  nothing changes. Unlocks are saved; the three switches are session globals (not saved) and go off outside free skate (0x8278E270,
+  0x826BDB50). Nothing found that disables achievements or career saving (no reader of the switches outside the effects; the FE+0x1A0
+  flag the handler sets is a generic one). Telemetry 'CHET'/'ENBL'/'DSBL' is online only (not ported).
+
+  | code | TU3 effect (address) | port | status |
+  |---|---|---|---|
+  | (anything else) | ID_VALIDATE_CODE_TITLE / ID_UNLOCK_CODE_FAILED, Continue (0x82656080) | same popup, back to Extras | done |
+  | `streetsweeper` | DynamicObjectsBackEnd::ResetAllDynamicObjects 0x82510850: LW locator persistence cleared, every locator destroyed and the streamed ones recreated (moved / knocked / deleted world objects back where the map put them), profile saved | SKATER.P DYNAMICOBJECTS records cleared + saved; restored world objects (locator != 0) moved to their record's initial stream transform, deleted ones re-added; dropped DMOs (null locator) untouched (INFERRED in TU3 too) | partial: the port has no streamed world DMOs, so unmoved map props are not shown before or after |
+  | `zombie` | LW manager +0x21640 toggled (vt+0xA4 -> SetZombieMode 0x826C1490); peds run ZombieFollow (0x826A9250: > 8 m target = skater, else a random point 1..8 m around him; <= 15 m speed 3 + ZombieChannel `ZOMBIE_WNDR_CHN_N_0_CYC`, beyond speed 8); census ceiling 30 unscaled; vehicles / props not spawned and culled; no ambient AI skaters (0x8245C4A8); knocked-down zombies removed after 0.5 s (0x8269E170); off: behaviour reset, all but 15 removed in 0.5 s; zombie post-FX bit 0x2000 (colour_matrix_zombiemode); chase / audio changes | living_world_system.hpp: all of the pedestrian / census / vehicle / AI-skater / knock-down / switch-off parts (needs `--living-world`); the channel clip played as the base clip and moved at the navigator speed (it has no root motion); ZombieFollow targets projected onto the ped navmesh | partial: no colour matrix (the code that picks matrix +2832 from bit 0x2000 is in PostFX::SetParameters, not found), no audio / chase-music / collision-pipeline / teleport-check branches, no ped motion graph (the 13 graph uses of IsZombieMode) |
+  | `miniskaters` | pose pass 0x8278E270: local scale x hips 0.75, Spine 2/3, Neck1 3, Up legs 2/3, feet / toes / hands 2, arms / forearms 1.2, Left/RightNose 1.5; hips translation x 0.55 (-> 1.0 over the first 15 ticks of a wipeout) | the player's gameplay render pose in main.cpp (after the physics part override, before compose), wipeout ticks from the port's Air::wipeout; the living world's AI skaters (TU3 runs the pass per skater from 0x8278ABE0): living_world_system.hpp `pose()` scales their bank's local SQT pose the same way, hips translation x 0.55 (they never wipe out) | done except LeftNose / RightNose (not in the port's rigs, logged); the wipeout ramp (units = ticks, INFERRED) not checked in a run |
+  | `mcfly` | same pass: Truck_Front / Truck_Back scale (0,0,0,1), so trucks and wheels vanish; no physics change | DebugViewer::set_board_trucks_hidden: the board's bodies 0..5 (wheels, trucks) drawn at zero scale, deck and physics untouched; AI skaters' boards: joints under Truck_Front / Truck_Back, else (retail-board/board.s3skater names none) its 7 rigid-body joints 0..5 like the player's | done |
+  | `deadspacetoo` | Unlock(1, FNV-1 "z_legend") = Isaac Clarke | unlock chunk + SKATER.P write; Spawn Skater gets the "Isaac Clarke" row at once (PauseMenuHost::add_unlocked_skater); model converted 2026-11-09 (`tools/cas/convert_fingers.py --only z_legend` -> `private/npcs/pros_f/z_legend.s3skater`), so the row is enabled | done (loads as the player with `--character`; not picked from the list in a scripted run); a playtest refresh must copy the new file into its private |
+  | `dontbesomayo` | Unlock(7, "skatepark_unlock_miraclewhip_dlc") + Unlock(5, "cac_dlc_unlock_clothing_miraclewhip"); the popup really says "Shouldn't see this!" (the record's literal) | both unlocks + SKATER.P write (park catalogue unlock_query and CasSession::unlocked read them); TU3's literal text kept (the old port's "Miracle Whip items unlocked" was invented) | done |
+- Code: assets/include/skate3/assets/cheat_codes.hpp + assets/src/cheat_codes.cpp (table, compare, handler, constants), test
+  assets/tests/cheat_codes_tests.cpp (new ctest `cheat_codes_tests`); ExtrasScreen (pause_submenus.*: case kept, `on_code` to the host,
+  header back to the title); main.cpp (the handler on every map's menu, profile write, popup that reopens Extras, the free-skate gate,
+  the mini-skater pass, the hoverboard switch, `--menu-input` `screen=ROW` / `spawn_picker` / `career|picker|freeplay/` prefixes, Shift
+  in the cheat box); living_world_system.hpp (zombie mode, `SKATE3_LW_DIAG=zombie_trace=N`); debug_viewer (hoverboard draw);
+  world_spawner_host.hpp (reset_world_objects); pause_menu_host.hpp (add_unlocked_skater); README / PAUSE_SUBMENUS.md updated.
+- Checked: Release (all modules ON, fresh worktree build; rebuilt into .TESTING BUILDS: 161 passed in the full `--parallel 8`
+  pass, animation_pose_candidate lost a race for its shared temp file with animation_pose_stock and passed alone; the launcher
+  checked once with `--hidden`: miniskaters accepted in Free Play, mini skater on screen), ctest 162 / 162 (main's 161 + cheat_codes_tests; a first
+  `--parallel 8` pass had cas_animation_owned_edit_idle fail once with "Accepted NaN fps", it passes alone and in the second full
+  pass: load flake, nothing here touches CAS animation). Hidden runs (`--hidden --no-controller`, scratch profile /
+  career copies, University; scripts and logs in the session scratchpad):
+  career mode: `MCFLY` -> "Validating code: Verification failed..." (case), `miniskaters` / `zombie` -> "Invalid Code: This cheat can
+  only be entered when in Freeplay Mode.", `deadspacetoo` -> "Valid Code: Isaac Clarke Unlocked", `CHEAT unlock z_legend category 1
+  ... granted (new)`, `CHEAT Spawn Skater now lists z_legend`, profile saved; reload: `UNLOCK_SAVE loaded from SKATER.P active=1`.
+  Free Play (picker -> The Legend): mcfly / miniskaters / zombie / streetsweeper / dontbesomayo popups, `CHEAT miniskaters pose pass:
+  15 of 17 bones scaled, hips translation x 0.55; not in this rig: LeftNose RightNose`, both Miracle Whip unlocks granted (reload:
+  active=2); the end screenshot shows the mini skater (big head / hands / feet), the deck without trucks or wheels and arms-out zombie
+  peds (notes folder `cheat-codes-mini-hover-zombie.png`). Zombie on / off with the living world: peds 15 -> 19..21, within 8 m up to
+  15, nearest ~1 m, AI skaters 3 -> 0, knocked-down zombies `removed in 0.5 s`; off: `behaviour reset 20, removed in 0.5 s 5`, then
+  15 peds wandering off, AI skaters 3 again. Streetsweeper on a copy of a sample save (2 Pixel Black Box): `512 SKATER.P locator records
+  cleared, 510 world objects of University back at their initial stream transform (mean 0.24 m, farthest 47.9 m)`; reload reads 0
+  records.
+- AI skaters (2026-11-11): Free Play with miniskaters + mcfly and the camera on an AI skater (`SKATE3_LW_DIAG=follow=ai`,
+  `--standard-camera --no-retail-camera --advance-ticks 1`): `CHEAT miniskaters AI skater pose pass: 15 of 17 bones in the skater
+  bank`, `CHEAT mcfly AI skater boards: 6 of 7 board joints hidden`; the screenshot shows a mini AI skater on a deck with no trucks or
+  wheels; the same run with two invalid codes shows her full size with wheels. Isaac: `--character private\npcs\pros_f\z_legend.s3skater`
+  loads (19115 vertices, 81 joints) and renders.
+- Not checked / open: vehicles (none spawn near the University start in these runs, so the zombie cull is not shown); the miniskater
+  wipeout ramp in a run; CAS / park editor screens showing the Miracle Whip items (the profile chunk has them); the Free Play arrival
+  crossbar ignores `pause` and keeps the sim paused until popped (pre-existing, worked around with `back` in the scripts).
 
 NEXT UP 2026-11-09 (2026-11-08, Claude coordinator; user: "right notes these down dont worry about implementing them well
 start off with these tmr"): four bugs from the user's playtest, not looked at yet. Start here tomorrow:

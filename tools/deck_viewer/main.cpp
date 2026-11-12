@@ -105,6 +105,7 @@ static const skate3::viewer::host::CareerNames& career_names(){
 #include "../../viewer/examples/world_spawner_host.hpp" // ==== world spawner ==== FE state 55, the open-world object spawner
 #include "../../viewer/examples/dmo_physics.hpp" // ==== DMO physics ==== the placed props' rigid bodies (fall, settle, topple, freeze)
 #include "skate3/assets/jpeg.hpp"
+#include "skate3/assets/cheat_codes.hpp" // ==== cheat codes ====
 #include <optional>
 #include <utility>
 #include <fstream>
@@ -249,6 +250,8 @@ struct FreePlaySession { bool active=false; assets::FreeSkateOptionsModel settin
     // ==== worlds ==== every map folder this run has loaded a map from: the installed base maps stay searchable after travel into a
     // DLC world (whose map is in private/maps); without them every base-world row lost can_travel and its "Teleport" option.
     std::vector<std::filesystem::path> map_dirs;
+    // ==== cheat codes ==== the session toggles (zombie / mini skaters / hoverboards): TU3 globals, never saved; gated on free skate
+    assets::cheats::State cheats;
 #if defined(SKATE3_HAS_MISSIONS)
     std::optional<missions::CareerProgression::Snapshot> career_progress;
     std::filesystem::path career_progress_save_path;
@@ -2174,6 +2177,43 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(open_menu&&menu_enabled&&!menu->active()) menu->toggle(); // ==== trick guide ==== a reused host may already show the crossbar
             if(menu)menu->set_trick_analyzer_trace(trick_analyzer_trace); // ==== trick analyzer ====
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
+            // ==== cheat codes ==== Options > Extras > Enter Cheat Code (assets/cheat_codes.hpp, research/CHEAT_CODES.md): the accepted
+            // text runs TU3's compare 0x82656080 and effect handler 0x82656198 with this run's game mode (free skate = Free Play), the
+            // profile and the world, then TU3's popup. Set for every map's menu (a reused menu gets this map's handler).
+            if(menu&&menu->extras_screen())menu->extras_screen()->on_code=[&session,host=menu.get()](const std::string& code){
+                const auto outcome=assets::cheats::enter(code,session.active,session.cheats);
+                const auto english=[host](const std::string& id){ // the log's text (the popup localizes the ids itself)
+                    if(!id.empty()&&id[0]=='#')return id.substr(1);
+                    std::string a;if(const auto t=host->localize(id))for(const char16_t c:*t)a.push_back(c<128?static_cast<char>(c):'?');
+                    return a.empty()?id:a;};
+                std::cout<<"CHEAT code '"<<code<<"' id "<<outcome.id<<(outcome.refused?" refused (not free skate)":"")<<" popup "<<outcome.title<<" / "<<outcome.text
+                         <<" ["<<outcome.option<<"]: \""<<english(outcome.title)<<": "<<english(outcome.text)<<"\" toggles zombie "<<session.cheats.zombie
+                         <<" miniskaters "<<session.cheats.miniskaters<<" hoverboards "<<session.cheats.hoverboards<<'\n';
+                auto& profile=viewer::host::PauseMenuHost::profile_save();
+#if defined(SKATE3_HAS_MISSIONS)
+                for(const auto& u:outcome.unlocks){ // UnlockablesBackEndCore::Unlock(category, FNV-1(name), false) 82503C30
+                    const auto hash=assets::native_unlock_name_hash(u.name);
+                    const bool fresh=session.saved_unlocks.unlock(u.category,hash);
+                    session.unlock_component_dirty=session.unlock_component_dirty||fresh;
+                    std::cout<<"CHEAT unlock "<<u.name<<" category "<<u.category<<" ("<<assets::unlock_category_name(u.category)<<") FNV-1 0x"<<std::hex<<hash<<std::dec
+                             <<(fresh?" granted (new)":" already granted")<<'\n';
+                    if(u.category==assets::unlock_characters&&host->add_unlocked_skater(u.name))std::cout<<"CHEAT Spawn Skater now lists "<<u.name<<'\n';
+                }
+#endif
+                if(outcome.reset_dynamic_objects)world_spawner::reset_world_objects(profile);
+                if(outcome.save_profile){ // the SaveLoadManager request after the popup (82656658..826566DC), when a profile save is in use
+                    if(profile.path().empty())std::cout<<"CHEAT profile save skipped: no SKATER.P in use\n";
+                    else try{
+#if defined(SKATE3_HAS_MISSIONS)
+                        if(session.unlock_component_writable){profile.set_unlocks(session.saved_unlocks);session.unlock_component_dirty=false;}
+#endif
+                        profile.write();std::cout<<"CHEAT profile saved to "<<profile.path().string()<<'\n';
+                    }catch(const std::exception& e){std::cerr<<"CHEAT profile save failed: "<<e.what()<<'\n';}
+                }
+                // OpenPopup: one option, A closes it. TU3's popup sits over the Extras state and closing it shows Extras again; the
+                // port's FE stack has no overlay (the popup replaces the screen), so its choice reopens Extras.
+                host->show_park_popup(outcome.text,{outcome.option},0,[host](int){if(!host->open_screen("Extras"))std::cout<<"CHEAT Extras not reopened\n";},outcome.title);
+            };
             if(menu&&arrival&&!arrival->open_screen.empty()&&!menu->open_screen(arrival->open_screen))std::cout<<"MENU no screen for row "<<arrival->open_screen<<'\n'; // ==== Create-A-Skater ==== back to Edit Skaters
             if(menu&&!open_menu_screen.empty()&&!menu->open_screen(open_menu_screen))std::cout<<"MENU no screen for row "<<open_menu_screen<<'\n';
             if(open_freeskate_options&&menu&&menu->freeskate_options_screen())menu->freeskate_options_screen()->open();
@@ -3057,6 +3097,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::vector<int> cas_rigid_ancestor;     // per joint without a CAC bone: nearest skin ancestor that has one (-1 none)
         std::vector<Mat4> cas_locals; // scene_picker: local matrices of the retail CAS_STAND frame (rig bones; the rest pose elsewhere)
         bool render_pose_ready=false;
+        // ==== cheat codes ==== mini skaters: the bones 0x8278DEA0 resolves by name (index into the render bones, factor), the hips,
+        // the ones this rig lacks; the tick the current wipeout began (the hips translation ramp, 0x827897B0 record +0xC0)
+        std::vector<std::pair<std::size_t,float>> cheat_mini_bones;int cheat_hips_bone=-1;std::vector<std::string> cheat_mini_missing;
+        std::optional<std::uint64_t> cheat_wipeout_since;bool cheat_mini_logged=false,cheat_hover_logged=false;
         // ==== hands ==== skin joint per hand bank bone ([0] left, [1] right; -1 unmapped) and this tick's hand locals.
         std::array<std::vector<int>,2> render_hand_joint;std::array<std::vector<Mat4>,2> render_hand_locals;bool retail_hands_ready=false;
         const auto mat_of=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
@@ -3079,6 +3123,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             const auto lower=[](std::string t){for(auto& c:t)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return t;};
             for(std::size_t b=0;b<bones.size();++b){const auto n=lower(bones[b]);if(n=="lefthand")render_left_hand_bone=static_cast<int>(b);if(n=="righthand")render_right_hand_bone=static_cast<int>(b);}
+            cheat_mini_bones.clear();cheat_mini_missing.clear();cheat_hips_bone=-1; // ==== cheat codes ==== (0x8278DEA0)
+            for(const auto& m:assets::cheats::kMiniSkaterScales){int found=-1;
+                for(std::size_t b=0;b<bones.size();++b)if(lower(bones[b])==lower(m.bone)){found=static_cast<int>(b);break;}
+                if(found<0){cheat_mini_missing.push_back(m.bone);continue;}
+                cheat_mini_bones.push_back({static_cast<std::size_t>(found),m.scale});if(lower(m.bone)=="hips")cheat_hips_bone=found;}
             render_joint_bone.assign(names.size(),-1);
             for(std::size_t j=0;j<names.size();++j){auto n=names[j];if(const auto at=n.find("_REPARENTED");at!=std::string::npos)n=n.substr(0,at);
                 for(std::size_t b=0;b<bones.size();++b)if(lower(bones[b])==lower(n)){render_joint_bone[j]=static_cast<int>(b);break;}}
@@ -8730,8 +8779,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(viewer.key_pressed(VK_BACK))park_name->erase();
                         if(viewer.key_pressed(VK_ESCAPE))menu_buttons|=XINPUT_GAMEPAD_B;
                     }
-                    if(typing){
-                        for(int k='A';k<='Z';++k)if(viewer.key_pressed(k))extras->type(static_cast<char>(k));
+                    if(typing){ // the code as typed: lower case, Shift for capitals (TU3's compare 0x82AE89B0 is case-sensitive)
+                        const bool shift=viewer.key_down(VK_SHIFT);
+                        for(int k='A';k<='Z';++k)if(viewer.key_pressed(k))extras->type(static_cast<char>(shift?k:k-'A'+'a'));
                         for(int k='0';k<='9';++k)if(viewer.key_pressed(k))extras->type(static_cast<char>(k));
                         if(viewer.key_pressed(VK_BACK)){if(extras->code_empty())menu_buttons|=XINPUT_GAMEPAD_B;else extras->erase();}
                     }else if(naming){
@@ -8747,6 +8797,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!menu_inputs.empty()){ // ==== pause submenus ==== --menu-input test script ("|" ends this scene's part: a CAS reload runs the rest)
                     std::istringstream commands(menu_inputs.substr(0,menu_inputs.find('|')));std::string token;
                     while(std::getline(commands,token,',')){
+                        // "mode/frame:action" runs only in that mode (career / picker / freeplay, as SKATE3_SCENE_INPUT), so one script
+                        // survives the Free Play picker's round trip through the character-creator set (which restores the arguments)
+                        if(const auto slash=token.find('/');slash!=std::string::npos&&slash<token.find(':')){
+                            if(token.substr(0,slash)!=(scene_picker?"picker":session.active?"freeplay":"career"))continue;
+                            token=token.substr(slash+1);}
                         const auto colon=token.find(':');
                         if(colon==std::string::npos||std::stoull(token.substr(0,colon))!=viewer.presented_frames())continue;
                         const auto action=token.substr(colon+1);
@@ -8759,6 +8814,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(action=="pause")menu->toggle();
                         else if(action=="quit")replay_test_quit=true; // ==== replay editor ==== end a hidden automated run
                         else if(action=="replay"){if(!menu->active())menu->toggle();menu->open_screen("ReplayEditor");} // ==== replay editor ==== Create > Replay Editor (StartHub option 0)
+                        else if(action.starts_with("screen=")){if(!menu->active())menu->toggle();if(!menu->open_screen(action.substr(7)))std::cout<<"MENU_INPUT no screen "<<action.substr(7)<<'\n';} // a crossbar row's screen (e.g. Extras)
+                        else if(action=="spawn_picker"){if(!menu->active())menu->toggle();menu->open_spawn_picker();} // Career > Free Play's skater picker (SoloFreeskate): A enters Free Play
                         else if(action.starts_with("rpad=")){ // ==== replay editor ==== held editor pad: buttons hex; LT; RT; LX; LY; RX; RY; frames
                             std::istringstream values(action.substr(5));std::string v;std::vector<std::string> f;while(std::getline(values,v,';'))f.push_back(v);
                             if(f.size()>=8){replay_test_pad.wButtons=static_cast<WORD>(std::stoul(f[0],nullptr,16));replay_test_pad.bLeftTrigger=static_cast<BYTE>(std::stoi(f[1]));
@@ -9647,6 +9704,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(mission_host&&!menu_open)mission_host->draw(draw);
 #endif
             const auto volumes=lab.volumes();const auto bindings=lab.volume_bodies();
+            // ==== cheat codes ==== outside free skate the toggles go off (0x8278E270 / 0x826BDB50); mcfly: the board without its
+            // trucks and wheels (0x8278E270); the wipeout clock for the mini skater's hips (GetTimeInState while IsWipingOut)
+            if(assets::cheats::enforce_free_skate(session.active,session.cheats))std::cout<<"CHEAT toggles cleared: not free skate (0x8278E270 / 0x826BDB50)\n";
+            viewer.set_board_trucks_hidden(session.cheats.hoverboards);
+            if(cheat_hover_logged!=session.cheats.hoverboards){cheat_hover_logged=session.cheats.hoverboards;
+                std::cout<<"CHEAT hoverboards "<<(cheat_hover_logged?"on: Truck_Front / Truck_Back (and the wheels) drawn at zero scale":"off")<<" (frame "<<viewer.presented_frames()<<")\n";}
+            if(air==Air::wipeout){if(!cheat_wipeout_since)cheat_wipeout_since=lab.ticks();}else cheat_wipeout_since.reset();
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(lab.skater()&&!character_part.empty()){ // HOST skinning: M = P_live x inverse(physics frame) x inverse(RIG bind)
                 std::vector<Mat4> joints(character_part.size());std::array<Mat4,24> live{},part_world{};
@@ -9717,6 +9781,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     for(unsigned i=0;i<24;++i)globals[render_part_bone[i]]=multiply(w2a,multiply(part_world[i],render_inverse_physics[i]));
                     for(int i=23;i>=0;--i){const auto bone=render_part_bone[static_cast<std::size_t>(i)];const int parent=render_parent_part[static_cast<std::size_t>(i)];
                         locals[bone]=parent<0?globals[bone]:multiply(rigid_inverse(globals[render_part_bone[static_cast<std::size_t>(parent)]]),globals[bone]);}
+                    // ==== cheat codes ==== mini skaters (0x8278E270 on the presentation pose before it is composed): each bone's local
+                    // scale x the factor (children inherit it), the hips' local translation x 0.55 .. 1 (the wipeout ramp)
+                    if(session.cheats.miniskaters){
+                        for(const auto& [b,factor]:cheat_mini_bones){auto& m=locals[b];for(unsigned c=0;c<3;++c)for(unsigned r=0;r<3;++r)m[c*4+r]*=factor;}
+                        const auto t=cheat_wipeout_since?static_cast<unsigned>(std::min<std::uint64_t>(lab.ticks()-*cheat_wipeout_since,0xFFFFu)):0u;
+                        const float lift=assets::cheats::miniskater_hips_translation(t);
+                        if(cheat_hips_bone>=0)for(unsigned r=0;r<3;++r)locals[static_cast<std::size_t>(cheat_hips_bone)][12+r]*=lift;
+                        if(!cheat_mini_logged){cheat_mini_logged=true;std::cout<<"CHEAT miniskaters pose pass: "<<cheat_mini_bones.size()<<" of "<<assets::cheats::kMiniSkaterScales.size()
+                            <<" bones scaled, hips translation x "<<lift<<(cheat_mini_missing.empty()?"":"; not in this rig:");for(const auto& n:cheat_mini_missing)std::cout<<' '<<n;std::cout<<'\n';}
+                    }else if(cheat_mini_logged){cheat_mini_logged=false;std::cout<<"CHEAT miniskaters pose pass off\n";}
                     compose(locals);
                     for(std::size_t j=0;j<joints.size();++j){const int b=render_joint_bone[j];
                         if(b<0)joints[j]=live[character_part[j]];
@@ -9771,6 +9845,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto ticks=lab.ticks();const float dt=static_cast<float>(ticks-std::min(ticks,lw_last_tick))*lab.timestep();lw_last_tick=ticks;
                     if(lw_system){ // the population at the Free Play sliders' density (pause menu FreeSkateOption model)
                         lw::Settings settings;
+                        settings.zombie=session.cheats.zombie&&session.active; // ==== cheat codes ==== IsZombieMode 826C1438 (free skate && flag)
+                        settings.miniskaters=session.cheats.miniskaters&&session.active;settings.hoverboards=session.cheats.hoverboards&&session.active; // the pose pass 0x8278E270 runs on every skater
                         if(menu){auto& m=menu->freeskate_options_model(); // normalized densities -> the sliders' ten bars (825AD680 / 825AD6F8)
                             settings.traffic=assets::FreeSkateOptionsScreen::displayed_bars(m.traffic);settings.pedestrians=assets::FreeSkateOptionsScreen::displayed_bars(m.pedestrians);settings.ai_skaters=m.ai_skaters;}
                         const auto& d=lab.body();
