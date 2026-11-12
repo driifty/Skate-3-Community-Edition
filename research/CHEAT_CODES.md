@@ -67,7 +67,7 @@ does for Edit Skater's confirmation).
 | Title | `ID_EXTRA_CHEAT_CODE`, localized by the retail table | R |
 | Default text | empty | R |
 | Description | none | R |
-| One line "`<title>: <text>_`", button row A `ID_COMMON_CONTINUE` / B cancel (the movie's own `IsPopupCancelable`) | `TextEntryPopup` as Save Park uses it | HOST (stands in for the system keyboard) |
+| One line "`<title>: <text>`" with the caret as `|` (a selection between `[` and `]`), button row A `ID_COMMON_CONTINUE` / B cancel (the movie's own `IsPopupCancelable`) | `TextEntryPopup` as Save Park uses it; the editing is `assets::TextEdit` | HOST (stands in for the system keyboard, which does its own editing) |
 | Characters | only those in `ALL_VALID_ALPHANUMERIC_CHARACTERS` (read from the localization at run time) are typed; others are dropped per key | set R; per-key check HOST (TU3 checks after accept and shows popup 0x107, which the port therefore never needs) |
 | Length | 32 characters (`cheats::kMaxCodeLength`) | HOST: TU3's keyboard takes 0x200 and the callback keeps the first 32; a longer text equals no code either way |
 | Empty text | accepted, runs the compare (the failed popup) | R |
@@ -75,13 +75,26 @@ does for Edit Skater's confirmation).
 | B / Esc | closes the popup, Extras as it was | R |
 | Start (pause stack popped) while the popup is up | the popup closes with the screen, nothing entered | HOST |
 
-PC keyboard while the popup is up (HOST, `tools/deck_viewer/main.cpp`): letters (Shift for capitals), digits and space type,
-Backspace erases, Enter = A, Esc = B. The pad only has A and B (Save Park's entry is the same). `--menu-input`: `type=TEXT` types
-into the open popup (characters as given), `enter_code` presses A on it (ignored, with a log line, while the popup's intro plays).
-The Extras screen no longer takes characters: `ExtrasScreen::type / erase / submit / entering` are gone.
+PC keyboard while the popup is up (HOST; user, 2026-11-12, after playing the first popup build: "holding keys doesnt do anything
+it just types it once / copy and paste doesnt work / selecting all doesnt work / home/end button"). The popup edits through
+`assets::TextEdit` (text_edit.hpp: caret, selection, clipboard) and takes the window's key queue (`Win32Window::consume_text_keys`:
+WM_CHAR characters and WM_KEYDOWN editing keys in the order typed, repeats included), fed by one block in
+`tools/deck_viewer/main.cpp` for every text entry (`PauseMenuHost::typing()`):
 
-Not ported: popup 0x107 (unreachable with the per-key check); characters outside letters, digits and space from the PC keyboard
-(`type=` passes any character of the set).
+- characters as the keyboard layout types them, so every character of the valid set can be typed; a held key repeats at the
+  Windows rate;
+- Backspace / Delete; Left / Right / Home / End move the caret, with Shift they select; Ctrl+A selects all;
+- Ctrl+C (Ctrl+Insert) copies and Ctrl+X (Shift+Delete) cuts the selection to the system clipboard; Ctrl+V (Shift+Insert) pastes
+  the clipboard's accepted characters, as many as fit, over the selection;
+- Enter = A, Esc = B. The pad only has A and B.
+
+`--menu-input`: `type=TEXT` types into the open popup (characters as given), `key=NAME` sends an editing key (`backspace delete
+left right home end`, `shift+` before the last four, `selectall copy cut paste`), `paste=TEXT` pastes TEXT (the script's own
+clipboard, never the system one), `enter_code` presses A (ignored, with a log line, while the popup's intro plays). The Extras
+screen itself takes no characters. The same popup and keys serve the team / teammate names and Save Park's name: the rule that
+every typed entry uses them is in AGENTS.md and PROJECT_MEMORY.md "Text entry".
+
+Not ported: popup 0x107 (unreachable with the per-key check); characters outside ASCII.
 
 ## 2. The table 0x83025F00 (R)
 

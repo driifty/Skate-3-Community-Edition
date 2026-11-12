@@ -327,6 +327,34 @@ ignored and local; no commits/uploads without explicit instruction.
   inputs: `research/SCORING_1TO1.md`.
 - 2026-11-02: user said the Rust skate-audio build is "way off" and must not be used as an audio reference. Use the retail binary (IDA on a scratch copy of the TU3 i64), retail data files and retail captures instead.
 
+## Text entry (2026-11-12)
+
+- RULE (user, 2026-11-12): any UI that needs typing uses the one text-entry framework. Do not add per-screen key handling and
+  do not type on a menu screen. The framework is three parts:
+  - `assets::TextEntryPopup` (pause_submenus.hpp): the port's stand-in for TU3's keyboard state 46 (which shows the console's
+    keyboard), on the retail `popup/sk8popup` movie, drawn over the screen that asked. A accepts, B cancels.
+  - `assets::TextEdit` (assets/include/skate3/assets/text_edit.hpp, ctest `text_edit_tests`): the editing behind it: caret,
+    selection, clipboard, length limit, valid characters.
+  - the key queue: `Win32Window::set_text_keys / consume_text_keys / text_clipboard` (through `DebugViewer::set_text_input /
+    consume_text_keys / text_clipboard`): characters (WM_CHAR, so the user's keyboard layout) and editing keys in the order
+    typed, with Windows' key repeat.
+- Users today: Extras > Enter Cheat Code (`ExtrasScreen::code_popup`), Edit Skaters' team name and teammate name
+  (`TeamManagementScreen::name_popup`), Create > Save Park (`PauseMenuHost::save_park_`). The new career's team / profile names
+  (`skate3_startup_viewer`, viewer/src/startup_preview.cpp) keep their own framed sk8popup rows but edit through the same
+  `TextEdit` and key queue.
+- Adding one: recover what TU3 passes `FrontEndState_Keyboard::SetData` 0x826397D8 (r4 title, r5 text, r6 callbacks instead of
+  flow messages 124 / 125, r7 accept callback, r8 cancel callback, r9 mask, r10 length, stack byte "an empty text is accepted";
+  masks 0 / 1 take the localized `ALL_VALID_ALPHANUMERIC_CHARACTERS`; table of the recovered callers in
+  research/PAUSE_SUBMENUS.md "Text entry"). Give the screen a `TextEntryPopup*` it opens, updates, draws after itself and routes
+  A / B to (as `ExtrasScreen` does), create the popup in `PauseMenuHost::build`'s sk8popup block and add it to
+  `PauseMenuHost::typing()`. The deck viewer's one keyboard block and the `--menu-input` actions (`type=`, `key=`, `paste=`,
+  `enter_code`) then work for it with no further code.
+- HOST parts (TU3 leaves the editing to the console keyboard): the caret shown as `|` and a selection as `[...]` in the popup's
+  one text line (none of the three is in TU3's valid set, so they are never mistaken for typed text), ASCII only, the valid
+  characters checked per key instead of TU3's popup 0x107 after accept.
+- Testing: hidden runs cannot press keys, so drive entries with `--menu-input`; its `key=copy / cut / paste` and `paste=TEXT`
+  use a clipboard of the script's own. Never read or write the user's clipboard from a test.
+
 ## Replay Editor (2026-11-06)
 
 - Create > Replay Editor is a port of TU3's ICELITE take editor (FE state 12, FEReplayMenu natives): evidence, addresses

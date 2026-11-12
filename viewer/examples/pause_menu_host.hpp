@@ -273,11 +273,16 @@ public:
     assets::SpawnSkaterModel& skate_with_model(){return called_model_;}
     void set_called_skaters(const std::vector<std::string>& recipes){for(auto& r:called_model_.rows)r.spawned=!r.header&&std::find(recipes.begin(),recipes.end(),r.recipe)!=recipes.end();}
     const std::vector<std::unique_ptr<assets::RetailScreen>>& submenus()const{return submenus_;}
-    // Extras > Enter Cheat Code: the code is typed in the entry popup over Extras (code_entry(), TU3 pushes the system keyboard);
-    // the accepted text reaches extras_screen()->on_code.
+    // ==== text entry ==== Every typed entry of the front end is a TextEntryPopup on popup/sk8popup over the screen that asked
+    // (TU3 pushes the keyboard state 46): Extras' cheat code, Edit Skaters' team / teammate name, Save Park's name. typing() is
+    // the one taking keys now (null: none); the host feeds it the window's key queue (TextEntryPopup::key). A new typed entry
+    // goes in this list, not into its own key handling.
+    assets::TextEntryPopup* typing()const{
+        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get()})if(entry&&entry->entering())return entry;
+        return nullptr;}
+    // Extras > Enter Cheat Code: the accepted text reaches extras_screen()->on_code.
     assets::ExtrasScreen* extras_screen()const{return extras_;}
     assets::TextEntryPopup* code_entry()const{return cheat_entry_.get();}
-    // Edit Skaters > team / teammate name: the same PC keyboard path while entering() (TU3 pushes the keyboard state 46).
     assets::TeamManagementScreen* team_screen()const{return team_;}
     // ==== trick guide ==== (FE state 14, research/TRICK_GUIDE.md) Learn > Trick Guide opened over the world asks main.cpp to carry
     // the window to the trick guide stage (take_trick_guide_enter; the pause stack is popped first); there open_trick_guide runs the
@@ -629,6 +634,7 @@ public:
         if(my_parks_)report(*my_parks_);
         if(save_park_)report(*save_park_);
         if(cheat_entry_)report(*cheat_entry_);
+        if(name_entry_)report(*name_entry_);
         if(import_skater_)report(*import_skater_);
         if(create_skater_)report(*create_skater_);
     }
@@ -1356,6 +1362,9 @@ private:
             if(extras_)try{ // ==== cheat codes ==== Extras > Enter Cheat Code: the keyboard stand-in, drawn over Extras by the screen itself
                 cheat_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*cheat_entry_);extras_->code_popup=cheat_entry_.get();
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (cheat code entry) unavailable: "<<e.what()<<'\n';}
+            if(team_)try{ // ==== text entry ==== Edit Skaters > team / teammate name: the same stand-in, drawn over the team screen
+                name_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*name_entry_);team_->name_popup=name_entry_.get();
+            }catch(const std::exception& e){std::cerr<<"FE screen Popup (name entry) unavailable: "<<e.what()<<'\n';}
             if(!o.map_stem.empty())try{
                 save_park_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*save_park_);
                 save_park_->title_id="ID_SKATEPARK_NAME_PARK";
@@ -1679,6 +1688,7 @@ private:
     std::size_t park_thumb_next_=0;
     std::unique_ptr<assets::TextEntryPopup> save_park_;
     std::unique_ptr<assets::TextEntryPopup> cheat_entry_; // ==== cheat codes ==== owned here, opened and drawn by ExtrasScreen (code_popup)
+    std::unique_ptr<assets::TextEntryPopup> name_entry_;  // ==== text entry ==== the team / teammate name, TeamManagementScreen::name_popup
     std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows
     std::unique_ptr<assets::ObjectQuickMenuScreen> quick_menu_; // ==== skate.Park editor ==== FE state 54 (objectdropper/objectquickmenu)
     bool catalog_is_park_=false;                          // the dropper catalogue holds the park worlds' (terrain + DMO) items

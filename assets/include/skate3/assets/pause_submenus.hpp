@@ -3,6 +3,7 @@
 // The pause crossbar's offline submenus, each the retail movie run by RetailScreen with the native side TU3's FE state
 // gives it (research/PAUSE_SUBMENUS.md has the evidence: FE states, natives, return shapes).
 #include "skate3/assets/retail_screen.hpp"
+#include "skate3/assets/text_edit.hpp"
 #include "skate3/assets/trick_analyzer.hpp"
 #include <array>
 #include <functional>
@@ -212,15 +213,18 @@ private:
 // and logos are career-save data; without a save the team is the player alone with the empty team name.
 // TeamManagement is FE state 63 (vtable 0x82305898, OnEnter 0x82651900 opens screen 108, ReceiveInput 0x82651EE0, OnMenuSelect
 // 0x82651C70). X / Change Name push the keyboard state 46 (team name / the selected teammate's name); Y shows the logo grid
-// (SetState 20); Import Skater pushes state 68. HOST: the PC keyboard types the name in place (Enter accepts, Esc / B cancels);
-// the team name, logo and player name are kept in `save_path` (the port has no career save).
+// (SetState 20); Import Skater pushes state 68. HOST: the keyboard's stand-in is the host's TextEntryPopup on popup/sk8popup,
+// drawn over this screen (name_popup, as ExtrasScreen::code_popup); the team name, logo and player name are kept in
+// `save_path` (the port has no career save).
 class ImportSkaterScreen;
+class TextEntryPopup;
 class TeamManagementScreen final : public RetailScreen {
 public:
     explicit TeamManagementScreen(std::shared_ptr<const AptMovieContext>);
     std::function<void()> edit_skater;   // "Edit Skater": the host pushes Create-A-Skater
     // "Import Skater" pushes state 68 over this one; B there pops back here.
     void set_import(ImportSkaterScreen* screen) { import_ = screen; }
+    void close() override;
     bool is_open() const override;
     bool input(FeInput) override;
     void update(double seconds) override;
@@ -233,26 +237,23 @@ public:
     // The player card's portrait: TU3 renders each teammate's profile photo (FrontEndState_TeamManagement_Profile_%d.Texture,
     // 0x82640EB0); HOST: an image the host captures (empty: no portrait).
     std::string portrait_image;
-    // Name entry (the keyboard state 46): the host feeds typed characters while entering().
-    bool entering() const { return entry_ != Entry::none && RetailScreen::is_open(); }
-    void type(char c);
-    void erase();
-    void submit();
-    void cancel();
-    static constexpr std::size_t kMaxName = 16; // the 17-byte name buffers (0x827C7418)
+    // Name entry (RECOVERED: X 0x82652118 / Change Name 0x82651D80.. call Keyboard::SetData 0x826397D8 with the title
+    // ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME / ..._TEAMMATE_NAME, the current name as the text, callbacks 0x826521E0 / 0x826522A0,
+    // mask 0, length 0x10 and "an empty text is accepted", then PushState(46)). The host's sk8popup entry: the name is typed
+    // there, A accepts (HOST: an empty name keeps the old one), B cancels. Null: the name cannot be changed.
+    TextEntryPopup* name_popup = nullptr;
+    static constexpr std::size_t kMaxName = 16; // the 17-byte name buffers (0x827C7418); the keyboard's length 0x10
 protected:
     void on_prepare() override;
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
-    enum class Entry { none, team, teammate };
     struct Logo { std::string name, asset; };
     void save() const;
-    void refresh_entry();
+    void open_name_entry(bool team);
     std::vector<Logo> logos_;   // private/menu/teamlogos.txt
-    std::string team_name_, logo_asset_, typed_;
-    Entry entry_ = Entry::none;
+    std::string team_name_, logo_asset_;
     int selected_ = 0;          // dword_83083A04
     int mode_ = 0;              // +68: 0 teammates, 1 logos
     ImportSkaterScreen* import_ = nullptr;
@@ -346,9 +347,13 @@ private:
     int index_ = 0, window_ = 0; // +80 selected item, +96 window of 8
 };
 
-// A typed name over popup/sk8popup (the Popup natives: GetDescription, GetNumOptions, GetOption, IsPopupCancelable): the port's
+// A typed text over popup/sk8popup (the Popup natives: GetDescription, GetNumOptions, GetOption, IsPopupCancelable): the port's
 // stand-in for TU3's keyboard state 46, which shows the console's keyboard. The description is the title and the text typed so
-// far; A accepts, B cancels. Used by Save Park (0x8270A278: ID_SKATEPARK_NAME_PARK, alphanumeric, the park's current name).
+// far; A accepts, B cancels. EVERY typed entry of the front end is one of these (a new one included: recover the title id TU3
+// gives Keyboard::SetData 0x826397D8 and open this popup over the screen that asked, never type on the screen itself): Save
+// Park (0x8270A278: ID_SKATEPARK_NAME_PARK, the park's current name), Extras' cheat code (ExtrasScreen::code_popup) and Edit
+// Skaters' team / teammate names (TeamManagementScreen::name_popup). The editing is TextEdit (text_edit.hpp): a caret, a
+// selection and the clipboard, fed by the host's key queue (HOST: the console keyboard does its own editing).
 // How a TU3 popup ends besides its options (sPopupInfo, StateManagerFrontEndBase::OpenPopup 82D0A8D0): B when mIsCancellable
 // (the select callback with -1, e.g. StateOnlineSignIn::CancelPopupCallback 826EF678), or its owner closing it after an event
 // (ClosePopup 82D0A628 from the owner's update; the host runs `elapsed` after `after_ms` of frames while it is shown).
@@ -391,14 +396,16 @@ public:
     // again): an owner that sets that string here gets the same texts through, checked per key (HOST) instead of after accept.
     std::string valid_characters;
     bool entering() const { return RetailScreen::is_open() && !done_; } // false once A / B has been taken (the outro)
-    void type(char c);
-    void erase();
+    void type(char c) { key(TextKey{TextKey::Kind::character, c}); }
+    // One typed key (a character, an editing key, a clipboard key): ignored unless entering().
+    void key(const TextKey&, const TextClipboard& = {});
+    const TextEdit& edit() const { return edit_; }
 protected:
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
-    std::string text_;
+    TextEdit edit_;
     bool done_ = false;
 };
 

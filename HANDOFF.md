@@ -1521,6 +1521,48 @@ TU3 table and the before / after numbers: research/park_editor/held_items.md.
   Logs + the run script / summary script: private/dropper-held/ (before2/3, after2/3, after4_validation, after6_dmo). The detached
   worktree ..\skate3-dropper-held-before (the before exe, build dir build-before) can be deleted: rmdir its four junctions
   (private, work, research\private, src\generated) first so nothing in main's folders is touched.
+TEXT ENTRY FRAMEWORK (2026-11-12, the same Claude side session and branch `cheat-entry-popup` as the block below, its second
+commit; user, after playing the cheat-entry build: "holding keys doesnt do anything it just types it once / copy and paste doesnt
+work / selecting all doesnt work / home/end button / also make a note in thing that any ui that requires typing now uses this
+framework"). Not merged, not pushed. THE RULE is now in AGENTS.md (Project rules) and PROJECT_MEMORY.md "Text entry": any UI that
+needs typing uses this framework; no per-screen key handling, no typing on the menu screen itself.
+- The framework: `assets::TextEdit` (new, assets/include/skate3/assets/text_edit.hpp: text, caret, selection, clipboard keys,
+  length limit, valid characters; ctest `text_edit_tests`), shown by `assets::TextEntryPopup` (popup/sk8popup over the asking
+  screen) and fed by the window's key queue (`Win32Window::set_text_keys / consume_text_keys / text_clipboard`, through
+  `DebugViewer::set_text_input / consume_text_keys / text_clipboard`): WM_CHAR characters (the keyboard layout, so every character
+  of TU3's valid set types) and WM_KEYDOWN editing keys in the order typed, auto-repeat included (a held key repeats at the
+  Windows rate; before, keys were edge-detected per frame). Keys: Backspace, Delete, Left, Right, Home, End (Shift selects),
+  Ctrl+A, Ctrl+C / Ctrl+Insert, Ctrl+X / Shift+Delete, Ctrl+V / Shift+Insert, Enter = A, Esc = B. The popup line is
+  "<title>: <text>" with the caret as `|` or the selection in `[...]` (HOST; the glyphs are in the game font and none is in
+  TU3's valid character set). ASCII only.
+- Every typed entry uses it now. Extras' cheat code and Save Park's name already were `TextEntryPopup`. Edit Skaters' team name
+  (X) and teammate name (Change Name) were typed in place on the team screen and are now `TeamManagementScreen::name_popup`
+  (`PauseMenuHost::name_entry_`): TU3 (RECOVERED from 0x82652118 / 0x82651C70, IDA copy sk83_tu3-cheatentry.i64, dumps
+  symbols/cheatentry/run3) calls Keyboard::SetData with the titles ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME / ..._TEAMMATE_NAME, the
+  current name, callbacks 0x826521E0 / 0x826522A0, mask 0, length 0x10, empty accepted; `TeamManagementScreen::type / erase /
+  submit / cancel / entering` are gone. The new career's team / profile names (skate3_startup_viewer) keep their framed popup
+  rows but edit through the same TextEdit and key queue (`Win32Window::begin_text_entry / text_entry_value / end_text_entry` are
+  gone). main.cpp has ONE keyboard block for all entries (`PauseMenuHost::typing()`), replacing three copies.
+- `--menu-input`: `key=NAME` (backspace delete left right home end, `shift+` before the last four, selectall copy cut paste; each
+  prints the text with its caret) and `paste=TEXT`; a script's clipboard is its own, the system clipboard is never touched by a
+  script. `type=` / `enter_code` act on whichever entry is open (`enter_code` on a team name now presses A on the popup and, like
+  the others, is ignored while its intro plays, about 24 frames).
+- Checked: Release build in `.TESTING BUILDS\builds\cheat-entry` (incremental over the first commit's build, every changed file
+  and its dependants rebuilt, /W4 /WX clean), `ctest -C Release --parallel 8` 179 / 179 (the new `text_edit_tests` included; run again after the last rebuild). Hidden runs (`--hidden --no-controller
+  --mute-audio --living-world`, scratch save copies, University): cheat popup caret mid-text "zomb|ie" and select-all "[zombie]"
+  (screenshots); one script of select all / copy / End / paste / Home / type / Shift+End / cut / paste / Delete / Backspace x6 /
+  Shift+Home / paste=mc%fly gave the expected text at every step and `CHEAT code 'mcfly'` (the `%` dropped); a 32-character code
+  with the title still fits between the popup's frame lines; B with a selection up cancels; team name: X opens
+  "New Team Name: ..." over the team screen, Home + Shift+Right x4 = "[Test] Crew", accepted name shown on the screen and saved;
+  teammate name: Change Name opens "Enter Skater's Name: The Legend|", B leaves it unchanged, an accepted paste is saved, Start
+  with the popup up closes it with the screen. (The team runs write private/cas/team.txt: kept and restored byte-identical.)
+  skate3_startup_viewer `--hidden --mute --test-profile-name-direct` / `--test-team-logo-screen-direct`: same picture as the
+  build before the change except the caret after the name.
+- Not verified: no real key was pressed and the system clipboard was not used (hidden runs cannot press keys, and a test must
+  not overwrite the user's clipboard): the WM_KEYDOWN / WM_CHAR queue and the Win32 clipboard calls are checked by reading and
+  by the build only; the editing itself is covered by the unit test and the scripted runs. Nobody has played it.
+- Seen in passing, not changed: the startup viewer's direct name-entry test modes draw the two name rows at the bottom of the
+  frame and "undefined" in the popup (the same in the build before this change).
 CHEAT CODE ENTRY POPUP (2026-11-12, Claude side session, branch `cheat-entry-popup`, worktree `..\skate3-cheat-entry` off
 `living-world` 4ba3f7f, build dir `.TESTING BUILDS\builds\cheat-entry`, launcher `.TESTING BUILDS\cheat-entry.bat` (living world on,
 muted, save copy in the build's test-data); user, after playing the cheat-codes build: "cheat code entry should happen on a different
