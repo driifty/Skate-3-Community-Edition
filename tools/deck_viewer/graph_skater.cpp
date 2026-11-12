@@ -458,6 +458,31 @@ void GraphSkater::reset_host_trackers() {
     impl_->steering_damped_turn = 0.f;
 }
 
+// ==== teleport-respawn ==== (graph_skater.hpp) ResetSystems 82DB92D0: Reckoning::Reset 82D8C3A8, heading = the board's Z (82DB9348),
+// dynamic up = J (82DB9344), then UpdateGroundStatesFixedHeading 82D8C8F0 (82DB9350). RECOVERED: the Reset words, the re-seed and the order.
+// PROVISIONAL (HOST): 82D8C8F0's GroundOrientation step on 82D8E5C0's Processed inputs is not run here (those are the completed
+// tick's values; from the reset up = J the step moves the up vector by at most one UpVectorMaxDeltaVsSpeed / MaxAcceleration
+// step); its CalculateTransform / dynamic lean on the reset vectors are.
+std::array<std::array<float, 4>, 4> GraphSkater::reset_reckoning(const std::array<float, 4>& board_forward) {
+    auto& I = *impl_;
+    V4 up = ref::kUp, ground = ref::kUp, dynamic_up = ref::kUp;
+    if (I.reckoning) {
+        auto& r = *I.reckoning;
+        r.dynamic_up = r.up = r.target = r.ground_normal = ref::kUp;
+        r.up_velocity = {};
+        r.ground_blend = 0.f;
+        up = r.up;
+        ground = r.ground_normal;
+        dynamic_up = r.dynamic_up;
+    }
+    I.air_state.reset_spin();
+    I.before_ground_update.reset(); // the held pre-ground-update frames belong to the old place
+    I.frames.heading = V4{board_forward[0], board_forward[1], board_forward[2], 0.f};
+    I.frames.calculate_transform(up, ground);
+    I.frames.calculate_dynamic_lean(up, dynamic_up);
+    return I.frames.system;
+}
+
 // ==== wipeout: WipeoutGround Enter 82D3B5E8 writes ground.steering.targets = 0 ====
 void GraphSkater::zero_truck_steering() { impl_->truck_steering.targets = {}; }
 // ==== plants ====
