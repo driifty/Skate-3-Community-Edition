@@ -84,7 +84,7 @@ and the offload lines' `at_ms` (since the viewer's construction).
 ## 4. Measurements
 
 Method: hidden, muted, no-controller runs of the loading-times exe (the final one, b3057f9) in a playtest-layout copy outside
-the repo (`M:\S3LT\playtest`, a robocopy of build-dist\Skate3Native-playtest with this exe, launch.bat's own arguments), seconds
+the repo (`M:\S3LT\playtest`, deleted 2026-11-12: a robocopy of build-dist\Skate3Native-playtest with this exe, launch.bat's own arguments), seconds
 from the request to the scene's first frame (`LOAD_TIMING ... first_frame from_request_ms`). Before = `SKATE3_LOADING_AB=old`
 in the same exe (identical to main's code path). Cold = no app pipeline cache for that mode (the first session of a new build or
 driver: later loads of the same session reuse what earlier ones compiled, as a player's would). Warm = the caches the cold pass

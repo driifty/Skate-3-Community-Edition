@@ -4,7 +4,7 @@ seem to take ages sometimes"). DONE, NOT merged, not pushed. Write-up with TU3 a
 research/LOADING_TIMES.md. Commits 47632b9 (instrumentation), 3dc8e49 (fixed layout + start-up compile + texture memo + A/B +
 test hook), ec70566 (park lookup), d04eda7 (park pieces + graph timing), b3057f9 (compile starts behind the loading screen), docs
 on top. A dry-run merge into main (2026-11-12) conflicts only in HANDOFF.md (keep both entries). Measuring copy M:\S3LT\playtest
-(4.6 GB, this session's): delete when no longer needed.
+(4.6 GB) deleted 2026-11-12 at the user's request; the logs are in research/private/loading-times/.
 - Cause of "ages" (R, measured): the 11 map pipelines take ~21 s to compile with no app cache, and their descriptor layout was
   sized per map (texture count rounded to a power of two, exact cube count), so every new size compiled them all again: University
   4096/6, the CAS set 512/1, Industrial 4096/3, MegaPark / DLC 2048/2 ... On a new build (shader change = new cache file) the first
