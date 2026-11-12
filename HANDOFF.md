@@ -1,3 +1,26 @@
+PLAYTEST BUILD 612390 (2026-11-12, Claude coordinator; user: "make a new playtest build with all the shi the bug testing
+sesions did"): build-dist\Skate3Native-playtest refreshed in place, NOT zipped. Main 6f70d9c, not pushed (origin/main has
+2 commits from frdriifty, c2f0208 + merge 9f04e19, follow-mission audit, not in main or this build).
+- Contents: every playtest-654014 bug branch was already merged by its session except loading-times, merged here
+  (6f70d9c; see LOADING TIMES above), plus ticker + tree-animate. Release build-main clean, ctest 175/175 (-j 1).
+- _internal\skate3_deck_viewer.exe md5 9edb79121643 (was 0b331f0b8378 = 654014); skate3_controller_config.exe f81c9525ff48
+  (long-paths manifest; was the 9 Nov build).
+- launch.bat (LF): BUILD_ID 612390; the long-paths edits from research/LONG_PATHS.md (a second installation check through
+  "\\?\", the folder warning at 226 characters instead of 60). README: title / console line, setup step 1 "unzip anywhere",
+  a NEW in 612390 list. game_data\HOW_TO_ADD_GAME_DATA.txt: the short-path paragraph removed. config.ini unchanged.
+- Removed (to the coordinator scratchpad playtest-before-612390, with the old exes / launch.bat / README / config.ini):
+  _internal\work\retail-ui\authored\source\images\skatepark (16 converted pictures, now read from fedynamic.big) and a stale
+  _internal\private\vulkan-map-*.cache from the user's 654014 runs (130 MB; the new exe uses one ...-L16384x64.cache).
+- Verified on M:\S3T\slim (outside the dev tree, robocopy-mirrored, profile kept), launch.bat's arguments, hidden + muted +
+  scratch profile: University; SKATE3_TEST_TELEPORT travel University -> DownTown -> Industrial -> MegaPark -> SanitariumDLC ->
+  University (6 scenes; MegaPark 5.7 s, the rest 3.9 - 12.9 s); Edit Skater Finish (CAS_PHOTO saved); Free Play picker ->
+  University arrival -> back; --living-world. All exit 0 / SHUTDOWN clean / validation 0; PARK_SETUP pictures 16 + 2 + 4;
+  problem lines vs 654014's runs of the same scenario: 0 new. run.bat --hidden --no-controller --frames 300: console = the
+  build line only, exit 0. The FIRST launch of the new exe took 88 s (Vulkan instance 35 s cold + the one-time map
+  pipeline compile ~47 s at Idle priority with other sessions' builds and a viewer running); later launches 6.8 - 11 s.
+  Not driven: Trick Guide, Trick Analyzer, Replay Editor, Challenge Map panel, Call Skater (their sessions checked them;
+  scene.big / miscload.big / fedynamic.big / marquee.big / the DLC packs they read are all in _internal\private\game-data).
+
 LOADING TIMES (2026-11-11 / 12, Claude side session, branch `loading-times` off main d2b340c, worktree `..\skate3-loading-times`,
 build `.TESTING BUILDS\builds\loading-times`, launcher `.TESTING BUILDS\loading-times.bat`; user, playtest 654014: "loading screens
 seem to take ages sometimes"). DONE. MERGED into main by the coordinator for the next playtest (user, 2026-11-12: "make a new playtest build with all
