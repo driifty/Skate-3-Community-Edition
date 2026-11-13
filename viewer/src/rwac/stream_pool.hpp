@@ -15,6 +15,7 @@
 // C++ port's own `skate3::assets::BigArchive` (the Rust uses skate2_formats' `MountedBig`).
 #pragma once
 
+#include "skate3/io/long_path.hpp"
 #include "decoder.hpp"
 
 #include "skate3/assets/big_archive.hpp"
@@ -451,7 +452,7 @@ namespace stream_pool_detail {
 // An archive `GameStreamFiles` opened: its table and its data file.
 struct OpenArchive {
     std::mutex file_mutex;
-    std::ifstream file;
+    skate3::io::ifstream file;
     skate3::assets::BigArchive table;
     // PC port (Skate 3 data): entries the archive stores compressed, decompressed once on first read. The Rust
     // reads every `<archive>|<entry>` raw ("streamed entries are stored raw").
@@ -575,7 +576,7 @@ public:
                                                   : std::uint64_t{found->entry->unpacked_size};
         }
         std::error_code error;
-        const auto bytes = std::filesystem::file_size(local(path), error);
+        const auto bytes = skate3::io::file_size(local(path), error);
         if (error) return std::nullopt;
         return static_cast<std::uint64_t>(bytes);
     }
@@ -601,7 +602,7 @@ public:
             open.file.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
             return static_cast<std::size_t>(open.file.gcount()) == buf.size();
         }
-        std::ifstream file(local(path), std::ios::binary);
+        skate3::io::ifstream file(local(path), std::ios::binary);
         if (!file) return false;
         file.seekg(static_cast<std::streamoff>(offset));
         if (!file) return false;

@@ -345,6 +345,12 @@ inline void refresh_world_inverse_inertia(research::BodyWords& b, const research
         b[28 + k] = std::bit_cast<std::uint32_t>(full[k]);
         b[32 + k] = std::bit_cast<std::uint32_t>(split[k]);
     }
+    // ==== bail physics ==== RECOVERED: both set-ups then splat the Inertia's inverse mass (+16) into the W lane of
+    // body+112 (word 31): SetUpRagdoll 82BE6FA4..6FB8, SetUpNormal 82BE7438..744C (lwz +92; lvlx +16; vspltw; vrlimi 1,0).
+    // Word 31 is the inverse mass every row builder reads (contacts words 35 / 39, joints, drives 82AE23F4 lvlx body+124),
+    // and the per-tick integrator never rewrites it, so without this the ragdoll kept the ANIMATED masses in the solve
+    // (hips 99.9 kg instead of the ragdoll 3.1 kg) while its inertia tensors were the ragdoll ones.
+    b[31] = inertia[4];
 }
 // rigid_body spherical: 1 / the minimum inverse tensor lane.
 inline std::uint32_t spherical_word(const research::InertiaWords& w) {
@@ -377,6 +383,9 @@ struct Owner {
     float landing_angle_2736{};       // Processed2736 <- Skateboard172 of the completed tick
     wo::Output output{};              // Fill 82D3EEE8 of the completed tick (state 300)
     std::uint64_t wipeouts{}, ragdoll_requests{};
+    // ==== bail physics ==== the skater's self-collision table SetUpNormal goes back to (82BE7294: the normal table the
+    // SkaterAssembly was built with, TU3's 82BE82C0 in the viewer; captured at the first ragdoll set-up: research/BAILS.md 8)
+    std::optional<std::array<std::array<bool, 26>, 26>> normal_self_culling;
 
     // Constructor 82BD5F48 / 6038 + the final Body constructor Reset (priority cleared until SetUpNormal).
     explicit Owner(StockSettings settings) : s(std::move(settings)), feedback(s.feedback) {
@@ -393,6 +402,10 @@ struct Owner {
 // Physical part of 82BE6D60 (the caller installs the joint limits first). The viewer's
 // constructor byte 8227 culls every self pair, so the ragdoll keeps the all-culled table.
 inline void apply_ragdoll_properties(Owner& o, research::SkaterAssembly& a) {
+    // ==== bail physics ==== 82BE6DBC..6DCC: the assembly's culling table = SkeletonBody+3036, the ragdoll table 82BE8728 (68 colliding
+    // part pairs in single player); the port's riding table is restored by restore_normal.
+    if (!o.normal_self_culling) o.normal_self_culling = a.self_culling;
+    a.self_culling = research::skater_ragdoll_culling();
     a.assembly_group = 6;
     a.part_group = {}; // set_group(6) writes every part (SkaterAssembly::part_group): the off-board biped's leg / torso groups go
     for (auto& part : a.state.parts) {
@@ -418,8 +431,10 @@ inline void finish_ragdoll_request(Owner& o, research::SkaterAssembly& a, std::u
     if (mode == 7 || mode == 10) {
         o.partial_ragdoll = false; // 82BE3350: the root and extra volumes stay disabled (SkaterAssembly::collision_enabled)
     } else if (mode == 8) {
-        // 82D915A0..C4: the constructor material 3076 for all bones.
-        for (std::size_t part = 1; part < 24; ++part) a.material_override[part] = material_words({0.5f, 0.3f, 0.4f});
+        // 82D915A0..C4: the material at SkeletonBody+3076 for all bones. ==== bail physics ==== RECOVERED: the constructor's
+        // {0.5, 0.3, 0.4} (82BE457C..8C) is overwritten by body init 82BE4900 with f29 = 0.0 (82BE4A48 lfs 82165A10; stores
+        // 82BE5130 / 5138 / 5140), so the live material is {0, 0, 0}.
+        for (std::size_t part = 1; part < 24; ++part) a.material_override[part] = material_words({0.f, 0.f, 0.f});
     } else if (mode == 9) {
         a.assembly_group = 7;
     } else {
@@ -469,6 +484,7 @@ inline void restore_normal(Owner& o, research::SkaterAssembly& a) {
     for (std::size_t j = 0; j < 22; ++j)
         for (std::size_t k = 0; k < 4; ++k) a.joints[j].parameters[10 + k] = std::bit_cast<std::uint32_t>(o.s.normal_limits[j][k]);
     o.feedback.set_up_normal();
+    if (o.normal_self_culling) a.self_culling = *o.normal_self_culling; // ==== bail physics ==== SetUpNormal's table (see the Owner field)
     a.assembly_group = 5;
     a.part_group = {}; // the normal group on every part: a respawn from off board kept the biped's 17 / 18 until the next air Enter
     for (std::size_t part = 0; part < 26; ++part) {
@@ -508,6 +524,7 @@ struct Processed {
     Frame effective_192 = rf::kIdentity; // the previous skeleton root, X/Z negated under 2476 bit 2
     std::array<float, 2> wipeout_control_2824{}, wipeout_gesture_2916{};
     float collision_scalar_2924{};       // ==== surfaces ==== REF Collision28 (82DB8120's water height); 0 with --host-surfaces
+    V living_world_push_1520{};          // Processed+0x5F0: the takedown's unit direction (Actor ExternalPlayerImpulse), read under 2468 bit 2
     std::int32_t jump_fix_frames{};      // Player1308
     wo::RequestInput request_input() const { return {flags_2468, flags_2476, flags_2480, flags_2484, up_544[1], category_2512}; }
 };
@@ -768,8 +785,12 @@ inline void enter(Owner& o, EnterContext& c) {
     set_angular_root(o, a, 0.5f);
     set_linear_root(o, a, 0.f);
     auto sk = read_skeleton(a);
-    // HOST: Processed2488 bit 21 / 944 (external impulse), 2468 bit 2 / 1520 (living world push) and the
-    // 1792 interaction probe have no producer in the viewer.
+    // HOST: Processed2488 bit 21 / 944 (external impulse) and the 1792 interaction probe have no producer in the viewer.
+    // 82D3B7CC..82D3B830: Processed2468 bit 2, a living-world takedown (TakeDownTargetableSuccess -> Actor sub_82592390: Actor+0x770
+    // bit 30 and the unit vector pedestrian -> skater -> AnimOutPhysIn+0x2900 / +0x28F0 -> ProcessAnimOut 82DB5C50): part 12
+    // (PART_SPINE2) is displaced by that direction x physics_wipeout LivingWorldPushForce (0.01). Its producer is the zombie
+    // takedown (tools/deck_viewer/living_world_system.hpp zombie_chase).
+    if ((p.flags_2468 & 4u) != 0u) sk.apply_part_displacement(12, wo::math::scale(p.living_world_push_1520, o.s.push_force));
     if (o.requests.reasons[6]) { // a landing too fast into the ground
         const V normal = p.up_544;
         wo::body::remove_normal_velocity(sk, normal);

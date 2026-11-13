@@ -71,6 +71,8 @@ struct CrossbarFacts {
     bool demo = false;               // GetIsDemo: hides the DLC panel
     // On Screen Help labels (GetSubOptionName 0x8261DE88 swaps ON -> OFF): settings +0x9F / +0xA1.
     bool trick_analyzer = false, manual_meter = false;
+    // HOST: in a running challenge, the SinglePlayer tab uses the mission pause rows.
+    bool challenge_active = false;
 };
 
 class CrossbarMenuModel {
@@ -79,6 +81,7 @@ public:
     const CrossbarMode& mode() const { return *mode_; }
     // Another crossbar mode's tabs (Career <-> FreePlay); false when the tables have no such mode.
     bool set_mode(std::string_view key);
+    void set_challenge_active(bool active);
 
     // GetNumMenus .. GetCurrentMenuLevel, as core_menu.apt uses them.
     int num_menus() const;
@@ -116,9 +119,11 @@ public:
 
 private:
     std::vector<const CrossbarItem*> rows(int menu) const;
+    std::vector<const CrossbarTab*> visible_tabs() const;
     const CrossbarTables* tables_;
     const AptLocalization* localization_;
     const CrossbarMode* mode_;
+    CrossbarItem challenge_objectives_item_, quit_challenge_item_;
     int menu_ = 0, level_ = 1, sub_option_ = 0;
     std::vector<int> option_;
 };
@@ -162,6 +167,7 @@ public:
     // OnLeave for a pushed FE state (sub_825FF880): CloseScreen and its leave cue, blur kept.
     void leave(std::string sound);
     void release_blur() { blur_.request(false, false); }
+    void hold_blur() { blur_.request(true, false); } // the pause blur for an already open crossbar (==== trick guide ==== return)
     void play_native_sound(std::string sound) { sounds_.push_back(std::move(sound)); }
     bool is_open() const { return static_cast<bool>(screen_); }
     bool closing() const { return closing_; }

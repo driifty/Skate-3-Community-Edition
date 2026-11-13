@@ -1091,6 +1091,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::puts("hand-made unit checks passed");
+    // ==== bug-scan ==== the recording predates TeleportPlayerNow's second Stop pass (82DB8D6C..8DA4); see rust_parity.hpp.
+    skate3::viewer::reference::rust_parity::teleport_keeps_throw_countdown = true;
     if (argc < 2) {
         std::puts("SKIP: no trace argument");
         return 0;

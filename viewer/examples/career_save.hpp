@@ -10,6 +10,7 @@
 // the way TU3's 0x82C1D878 does (into tier 0 unless already completed, off the active list) and is never undone, the scores,
 // online-bonus and "NEW" lists stay as the game wrote them.
 #include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_components.hpp"
 #include "skate3/missions/runtime.hpp"
@@ -31,14 +32,14 @@ struct CareerNames {
 // missions.csv (the challenge ids, first column) and progression.json (the "name" of every progression_action) under `dir`.
 inline CareerNames load_career_names(const std::filesystem::path& dir) {
     CareerNames n;
-    std::ifstream csv(dir / "missions.csv");
+    skate3::io::ifstream csv(dir / "missions.csv");
     std::string line;
     for (bool header = true; std::getline(csv, line); header = false) {
         if (header) continue;
         const auto name = line.substr(0, line.find(','));
         if (!name.empty() && name != "default") n.challenge.emplace(skate3::assets::attrib_hash64(name), name);
     }
-    std::ifstream json(dir / "progression.json");
+    skate3::io::ifstream json(dir / "progression.json");
     const std::string text{std::istreambuf_iterator<char>(json), std::istreambuf_iterator<char>()};
     for (auto at = text.find("\"class\": \"progression_action\""); at != std::string::npos; at = text.find("\"class\": \"progression_action\"", at + 1)) {
         const auto key = text.find("\"name\": \"", at);
@@ -90,7 +91,7 @@ inline bool career_to_save(const skate3::missions::CareerProgression::Snapshot& 
     bool changed = false;
     auto status = save.challenge_status().value_or(NativeChallengeStatusChunk{});
     const auto before = status;
-    for (const auto& name : s.completed) // 0x82C1D878: absent -> tier 0 (the port has no tier), off the active list
+    for (const auto& name : s.completed) // Legacy sidecar completions without a saved tier are imported as tier 0.
         if (const auto id = attrib_hash64(name); status.prior_status(id) == 2) status.record_result(id, 0);
     sync(status.initial_ids, names.challenge, s.available);
     if (!(status == before) || !save.challenge_status()) { save.set_challenge_status(status); changed = true; }

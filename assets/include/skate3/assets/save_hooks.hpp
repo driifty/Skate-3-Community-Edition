@@ -68,8 +68,8 @@ void on_online(const SaveOnline&);
 // ------------------------------------------------------------------ statistics (group 0xF20E404A, SAVE_SKATER_TEAM_GRAPHICS.md 4)
 // StatsBackEnd::Data (0x128302A4 v21; Load 0x8250ED50): 65 career counters, 13 DMO accumulators, 35 personal bests, 52 object
 // move times, bail totals, ten Hall of Meat records, 332 trick counter triples. TU3 shows them on the pause menu's Statistics
-// pages and raises personal bests in UpdatePersonalBests 0x8250EB78. The port has no StatsBackEnd: empty. To implement: keep a
-// SaveStats in the session, update it from gameplay, and write it with encode_save_stats into leaf kSaveStatsTag.
+// pages and raises personal bests in UpdatePersonalBests 0x8250EB78. ProfileSave owns the live stats backend and collects
+// the dirty fields before saving. This hook reports the loaded component.
 void on_stats(const SaveStats&);
 
 // ------------------------------------------------------------------ world (group 0x1CF68BAE, same doc section 5)
@@ -136,6 +136,11 @@ struct TeamProfile {
 std::optional<TeamProfile> read_team(const ProfileSave&); // nullopt: the save has no TeamData
 // Writes them into TeamData / ProfileData (creating the leaves with TU3's defaults when missing); dirty only on a change.
 void collect_team(const TeamProfile&, ProfileSave&);
+// ==== skater photo ==== TeamData texture slot `slot` (2 x member + 1 = that teammate's A8R8G8B8 photo, research/CAS_SKATER_PHOTO.md):
+// read (nullopt without TeamData) and written as TU3's TeamManager 827CB700 / 827CBC80 copies a finished photo into it (the leaf is
+// created with TU3's defaults when missing; dirty only on a change).
+std::optional<SaveTeamData::Slot> read_team_slot(const ProfileSave&, unsigned slot);
+void collect_team_slot(unsigned slot, const SaveTeamData::Slot&, ProfileSave&);
 
 // ------------------------------------------------------------------ startup / new career (research/NEW_CAREER_PROFILE_SETUP.md)
 // What the first-run flow asks, and the SKATER.P field TU3 keeps each answer in, so the startup screens (welcome_setup.hpp, the

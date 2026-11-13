@@ -5,6 +5,10 @@
 // data/content/world/stream, which the map converter names the map after: DIST_MegaPark -> MegaPark.skate), render_locations,
 // start locator and its transform, IsSkatePark, AllowInSkateParksTab and title. Park variants (dist_megapark_full, _empty, ...)
 // inherit the park's stream, so they all load the same map. See research/WORLDS.md.
+#include "skate3/viewer/debug_viewer.hpp" // find_district_stream (==== world streaming ====)
+#include "skate3/io/long_path.hpp"
+#include "skate3/assets/cas_sources.hpp"  // find_dlc_bigs
+#include "skate3/assets/world_list.hpp"   // load_world_rows
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -40,11 +44,29 @@ public:
     static std::string map_stem(std::string_view stream) {
         return lower(stream.substr(0, 5)) == "dist_" ? std::string(stream.substr(5)) : std::string(stream);
     }
+    // ==== world streaming ==== the same rows read from the game data at run time (assets/world_list.hpp: db.big + the DLC packs'
+    // vaults, their string tables and locators); kept for the process (one data folder). Empty when db.big is not there.
+    static WorldDirectory from_game_data(const std::filesystem::path& data_dir, std::vector<std::filesystem::path> map_dirs) {
+        static std::filesystem::path loaded_from;
+        static std::vector<WorldEntry> rows;
+        WorldDirectory d;
+        d.dirs_ = std::move(map_dirs);
+        std::error_code ec;
+        if (!skate3::io::is_regular_file(data_dir / "big" / "db.big", ec)) return d;
+        if (rows.empty() || loaded_from != data_dir) {
+            rows.clear();
+            for (auto& r : assets::load_world_rows(data_dir, assets::find_dlc_bigs()))
+                rows.push_back(WorldEntry{r.world, r.package, r.stream, r.render_location, r.start_locator, r.title, r.park, r.skate_park, r.parks_tab, r.start});
+            loaded_from = data_dir;
+        }
+        d.worlds_ = rows;
+        return d;
+    }
     // Missing table: an empty directory (every lookup fails and callers keep their old behaviour).
     static WorldDirectory load(const std::filesystem::path& table, std::vector<std::filesystem::path> map_dirs) {
         WorldDirectory d;
         d.dirs_ = std::move(map_dirs);
-        std::ifstream in(table);
+        skate3::io::ifstream in(table);
         for (std::string line; std::getline(in, line);) {
             if (line.empty() || line[0] == '#') continue;
             std::vector<std::string> f;
@@ -76,15 +98,21 @@ public:
         for (const auto& w : worlds_) if (!w.stream.empty() && lower(map_stem(w.stream)) == key) return &w;
         return nullptr;
     }
-    // The converted map of a world, a stream or a stem: <stem>.skate in the first map folder that has it (matched without case, the
-    // file's own spelling returned), or empty.
+    // The map of a world, a stream or a stem: <stem>.skate in the first map folder that has it (matched without case, the file's own
+    // spelling returned); else, when the district's retail world stream exists (skate3::viewer::find_district_stream), the path
+    // <first map folder>/<stem>.skate, which the viewer reads from the stream without the file; else empty.
     std::filesystem::path map(std::string_view name) const {
         const auto* w = find(name);
-        const auto stem = lower(w ? map_stem(w->stream) : map_stem(name)) + ".skate";
+        const auto proper = w ? map_stem(w->stream) : map_stem(name);
+        const auto stem = lower(proper) + ".skate";
         for (const auto& dir : dirs_) {
             std::error_code ec;
-            for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
-                if (it->is_regular_file(ec) && lower(it->path().filename().string()) == stem) return it->path();
+            for (skate3::io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+                if (it->is_regular_file(ec) && lower(it->path().filename().string()) == stem) return dir / it->path().filename();
+        }
+        if (!proper.empty()) { // ==== world streaming ====
+            const auto virtual_map = (dirs_.empty() ? std::filesystem::path("private/maps") : dirs_.front()) / (proper + ".skate");
+            if (skate3::viewer::find_district_stream(virtual_map)) return virtual_map;
         }
         return {};
     }

@@ -14,6 +14,7 @@
 // skater, which on this data is the next link. The trick class of the nodes (TU3 scorable table) is not read here, so a
 // leader's tricks are not animated (PROVISIONAL; the ambient lines get it from tools/livingworld/pack_aipaths.py).
 #include "living_world.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/big_archive.hpp"
 
 #include <cstring>
@@ -89,28 +90,44 @@ inline std::optional<ChallengeLines> load_challenge_lines(const std::filesystem:
             p.time.push_back(t);
         }
     }
-    // The chain: a link's first node lies on another path's last node (2 m: the data's joins are under 0.7 m).
-    const auto joined = [&](std::size_t from, std::size_t to) {
+    // The chain: a link's first node lies on another path's last node. TU3's FindNewPath (8246C7F8) searches the paths within the
+    // ai_skater path search radius of 4 m (LIVING_WORLD.md R7); the retail challenge files' joins are up to ~3 m apart (ftl_indu_01 2.3-2.8 m,
+    // ftl_dwtn_01 up to ~3.7 m), so the earlier 2 m threshold split those routes (indu_01 played 1 of 7 paths, dwtn_01 had 7 heads;
+    // research/follow_mission_animation/21 L-16). The nearest unused path within the radius is taken, every un-fed head is tried and the
+    // longest chain wins (ftl_indu_02's extra paths belong to another skater profile: skater mask, PathManager 82456970).
+    constexpr float join_radius = 4.f;
+    const auto gap2 = [&](std::size_t from, std::size_t to) {
         const auto& a = out.lines.paths[from].nodes.back().position;
         const auto& b = out.lines.paths[to].nodes.front().position;
         const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
-        return dx * dx + dy * dy + dz * dz < 4.f;
+        return dx * dx + dy * dy + dz * dz;
     };
-    std::optional<std::size_t> head;
-    for (std::size_t i = 0; i < path_count && !head; ++i) {
-        if (out.lines.paths[i].nodes.size() < 2) continue;
+    const auto joined = [&](std::size_t from, std::size_t to) { return gap2(from, to) < join_radius * join_radius; };
+    const auto usable = [&](std::size_t i) { return out.lines.paths[i].nodes.size() >= 2; };
+    const auto chain_from = [&](std::size_t head) {
+        std::vector<std::size_t> chain;
+        std::vector<bool> used(path_count, false);
+        for (std::optional<std::size_t> at = head; at;) {
+            chain.push_back(*at);
+            used[*at] = true;
+            std::optional<std::size_t> next;
+            float best = 0.f;
+            for (std::size_t j = 0; j < path_count; ++j)
+                if (!used[j] && usable(j) && joined(*at, j) && (!next || gap2(*at, j) < best)) { next = j; best = gap2(*at, j); }
+            at = next;
+        }
+        return chain;
+    };
+    float best_seconds = -1.f;
+    for (std::size_t i = 0; i < path_count; ++i) {
+        if (!usable(i)) continue;
         bool fed = false;
-        for (std::size_t j = 0; j < path_count; ++j) fed = fed || (j != i && !out.lines.paths[j].nodes.empty() && joined(j, i));
-        if (!fed) head = i;
-    }
-    if (!head) return out; // a loop or no usable path: no route
-    std::vector<bool> used(path_count, false);
-    for (std::optional<std::size_t> at = head; at;) {
-        out.route.push_back(*at);
-        used[*at] = true;
-        std::optional<std::size_t> next;
-        for (std::size_t j = 0; j < path_count && !next; ++j) if (!used[j] && out.lines.paths[j].nodes.size() >= 2 && joined(*at, j)) next = j;
-        at = next;
+        for (std::size_t j = 0; j < path_count; ++j) fed = fed || (j != i && usable(j) && joined(j, i));
+        if (fed) continue;
+        auto chain = chain_from(i);
+        float seconds = 0.f;
+        for (const auto k : chain) seconds += out.lines.paths[k].seconds();
+        if (seconds > best_seconds) { best_seconds = seconds; out.route = std::move(chain); }
     }
     return out;
 }
@@ -121,7 +138,7 @@ inline std::optional<ChallengeLines> load_challenge_lines(const std::filesystem:
 struct Scorable { std::uint32_t category = 0, cls = 0; std::string name; };
 inline std::unordered_map<int, Scorable> load_scorables(const std::filesystem::path& image) {
     std::unordered_map<int, Scorable> out;
-    std::ifstream in(image, std::ios::binary);
+    skate3::io::ifstream in(image, std::ios::binary);
     if (!in) return out;
     const std::vector<std::uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     constexpr std::uint32_t base = 0x82000000u, table = 0x820862A8u;

@@ -292,6 +292,69 @@ void capsule_gp(QueryOps q) {
             "Static path copies centre and axis");
 }
 
+// ==== cylinder (GP type 5) ==== 82ADB780 layout, 82ADB4B0 interval, 82ADA958 feature cases (the session notes' cylinder-gp.md).
+void cylinder_gp(QueryOps q) {
+    const auto w = [](double x) { return u(static_cast<float>(x)); };
+    const VectorWords P{w(1.0), w(2.0), w(3.0), w(1.0)}, X{w(1.0), 0, 0, 0}, Y{0, 0, w(-1.0), 0}, Z{0, w(1.0), 0, 0}; // axis = +Y
+    GpInstance gp;
+    gp.words[30] = 0xABCDu; gp.words[20] = 0x1234u; // +0x78 lane 2 and +0x50 must survive
+    cylinder_gp_instance(P, X, Y, Z, w(0.64), w(0.28), w(0.0), 1u, 7u, gp);
+    require(gp.type() == GpType::cylinder && gp.normal_count() == 1 && gp.edge_count() == 1, "Cylinder GP type and counts");
+    require(gp.words[4] == Z[0] && gp.words[5] == Z[1] && gp.words[16 + 1] == Z[1] && gp.words[8 + 2] == Y[2] && gp.words[12] == X[0], "Cylinder GP axes at +0x10 / +0x20 / +0x30 / +0x40");
+    require(gp.words[28] == w(0.64) && gp.words[29] == w(0.28) && gp.words[30] == 0xABCDu && gp.words[20] == 0x1234u, "Cylinder dims lanes 0 / 1 only, +0x50 untouched");
+    const auto along = project_gp(gp, {0, w(1.0), 0, 0}, false, q);
+    require(near(along.min[0], 2.0 - 0.64, 1e-5) && near(along.max[0], 2.0 + 0.64, 1e-5), "Cylinder interval along the axis = +-hh");
+    const auto across = project_gp(gp, {w(1.0), 0, 0, 0}, true, q);
+    require(near(across.min[0], 1.0 - 0.28, 1e-5) && near(across.max[0], 1.0 + 0.28, 1e-5), "Cylinder interval across the axis = +-R");
+    const double s = std::sqrt(0.5);
+    const auto diagonal = project_gp(gp, {w(s), w(s), 0, 0}, false, q);
+    require(near(diagonal.max[0], (1.0 + 2.0) * s + 0.64 * s + 0.28 * s, 1e-4), "Cylinder interval hh |k| + R sqrt(1 - k^2)");
+    GpFeatureScratch scratch;
+    MaximumFeature cap;
+    maximum_feature(gp, 1, {0, w(1.0), 0, 0}, 0, cap, q, &scratch);
+    require(cap.count() == 8 && near3(cap.words.data() + 132, {0.0, 1.0, 0.0}, 1e-6), "Cylinder top cap: 8 edges, normal +axis");
+    for (unsigned i = 0; i < 8; ++i) require(near(cap.words[4 + 16 * i + 1], 2.64, 1e-5), "Cap vertices on the top rim");
+    MaximumFeature bottom;
+    maximum_feature(gp, 1, {0, w(-1.0), 0, 0}, 0, bottom, q, &scratch);
+    require(bottom.count() == 8 && near3(bottom.words.data() + 132, {0.0, -1.0, 0.0}, 1e-6) && near(bottom.words[4 + 1], 1.36, 1e-5), "Cylinder bottom cap");
+    MaximumFeature point;
+    maximum_feature(gp, 1, {w(1.0), w(0.3), 0, 0}, 0, point, q, &scratch);
+    require(point.count() == 0 && near3(point.words.data() + 136, {1.28, 2.64, 3.0}, 1e-5), "Cylinder oblique: the top rim support point");
+    MaximumFeature side;
+    scratch.cylinder_edge_plane = {0x11u, 0x22u, 0x33u, 0x44u};
+    maximum_feature(gp, 1, {w(1.0), 0, 0, 0}, 0, side, q, &scratch);
+    require(side.count() == 1 && near3(side.words.data() + 4, {1.28, 2.64, 3.0}, 1e-5) && near3(side.words.data() + 8, {0.0, -1.0, 0.0}, 1e-6) &&
+            near(side.words[16], 1.28, 1e-5) && side.words[12] == 0x11u, "Cylinder side edge: top rim point, down the axis, length 2 hh, plane = caller scratch");
+    // GetCandidates 82AD15D0 + ChooseBestCandidate 82AD2710 through the world pair query: an upright bin 1 cm above the floor triangle
+    // rests on its bottom cap (the 8-gon against the face), normal +Y (B toward A).
+    const auto floor = world_triangle(floor_triangle(), q);
+    GpInstance bin;
+    cylinder_gp_instance({w(1.2), w(0.65), w(1.2), w(1.0)}, X, Y, Z, w(0.64), w(0.28), 0, 0, 0xC0C0C0C0u, bin);
+    {
+        PairQueryRecord out;
+        GpFeatureScratch fs;
+        const auto sep = pair_separating_direction(bin, floor, q);
+        require(near(sep.separation[0], 0.01, 1e-5) && near3(sep.normal, {0.0, -1.0, 0.0}, 1e-6), "Upright cylinder over a face: separation 1 cm along -Y (cylinder toward the floor)");
+        const auto r = world_pair_query_candidate(bin, floor, w(0.1), settings(), tu3_words::crt_normal_threshold, out, q, &fs);
+        require(r.native_return == 8 && near3(out.words.data() + 8, {0.0, 1.0, 0.0}, 1e-5), "Upright cylinder: 8 cap contacts, normal +Y");
+        for (std::uint32_t i = 0; i < 8; ++i)
+            require(near(out.words[12 + 8 * i + 1], 0.01, 1e-5) && near(out.words[16 + 8 * i + 1], 0.0, 1e-5), "Cap contacts 1 cm above the floor points");
+        const auto reverse = pair_separating_direction(floor, bin, q); // VolCyl 82ACFEC8: the cylinder second, the normal negated
+        require(near(reverse.separation[0], 0.01, 1e-5) && near3(reverse.normal, {0.0, 1.0, 0.0}, 1e-6), "Floor then cylinder: normal from the floor up");
+    }
+    {   // tipped 40 degrees about Z: the lowest rim point alone touches (oblique support point, one contact)
+        const double a = 40.0 * 3.14159265358979 / 180.0, ca = std::cos(a), sa = std::sin(a);
+        const VectorWords tz{w(-sa), w(ca), 0, 0}, tx{w(ca), w(sa), 0, 0}, ty{0, 0, w(-1.0), 0};
+        const double low = 0.64 * ca + 0.28 * sa; // the centre height that puts the lowest rim point on the floor
+        GpInstance tipped;
+        cylinder_gp_instance({w(1.6), w(low + 0.005), w(1.6), w(1.0)}, tx, ty, tz, w(0.64), w(0.28), 0, 0, 0, tipped);
+        PairQueryRecord out;
+        GpFeatureScratch fs;
+        const auto r = world_pair_query_candidate(tipped, floor, w(0.1), settings(), tu3_words::crt_normal_threshold, out, q, &fs);
+        require(r.native_return == 1 && near3(out.words.data() + 8, {0.0, 1.0, 0.0}, 1e-4) && near(out.words[12 + 1], 0.005, 1e-4), "Tipped cylinder: one rim contact");
+    }
+}
+
 void kernels(QueryOps q) {
     const auto tri = world_triangle(floor_triangle(), q);
     {   const auto i = project_gp(tri, vec(1, 0, 0), true, q);
@@ -354,8 +417,9 @@ void kernels(QueryOps q) {
     GpInstance box; box.words[36] = 4;
     GpInstance cylinder; cylinder.words[36] = 5;
     require(pair_separating_direction(box,box,q).axis_count==16,"Box/box 82ACF448 recovered ordered axes");
-    rejects([&] { pair_separating_direction(cylinder, tri, q); }, "Type-5 entries not recovered");
-    rejects([&] { project_gp(cylinder, vec(1, 0, 0), true, q); }, "Type-5 projection not recovered");
+    // Type-5 entries are recovered (82ACFE70 / 82ACFEC8): cylinder_gp checks them
+    (void)cylinder;
+    // Type-5 projection is recovered (GPCylinder::GetInterval 82ADB4B0): cylinder_gp checks it
     QueryOps missing = q; missing.vector_min = nullptr;
     rejects([&] { project_gp(tri, vec(1, 0, 0), true, missing); }, "Incomplete backend rejected");
 }
@@ -592,6 +656,7 @@ int main(int argc, char** argv) {
         axes(reference); axes(rust);
         kernels(reference); kernels(rust);
         capsule_gp(reference); capsule_gp(rust);
+        cylinder_gp(reference); cylinder_gp(rust);
         native_compare_fixes(reference, rust);
         capsule_callbacks(reference);capsule_callbacks(rust);
         const auto corpus = synthetic_corpus();

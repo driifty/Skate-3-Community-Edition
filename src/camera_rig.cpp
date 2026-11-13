@@ -1,6 +1,7 @@
 // C++ port of the Skate 3 normal-camera candidate (Rust: skate-core/src/camera/*, skate-game/src/camera/*). Collision queries,
 // avoidance, shake and drop prediction follow the candidate; see research/CAMERA.md for remaining native-parity gaps.
 #include "skate3/camera_rig.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/camera_compass.hpp" // ==== camera ==== exact compass headings 6 / 7 / 8
 #include <algorithm>
 #include <bit>
@@ -249,7 +250,7 @@ ShotDefinition shot_from(const std::string& name, const Col& c) {
 } // namespace
 
 CameraProfile CameraProfile::read(const std::filesystem::path& path) {
-    std::ifstream in(path);
+    skate3::io::ifstream in(path);
     std::string line;
     if (!in || !std::getline(in, line) || line.rfind("S3CAM01", 0) != 0) throw std::runtime_error("camera profile: need S3CAM01 " + path.string());
     std::map<std::string, Col> cols;
@@ -970,7 +971,7 @@ struct CameraRig::Impl {
             state.landing_incline = std::acos(clampf(state.landing_normal[1], -1.f, 1.f));
             state.signed_landing_incline = state.landing_incline;
             if (dot(s.transform.c[2], state.landing_normal) > 0.f) state.signed_landing_incline = -state.landing_incline;
-            if (state.launch_incline > 1.2217f && state.landing_incline > 0.5236f) state.flags |= 0x10;
+            if (state.launch_incline > 1.2217305f && state.landing_incline > 0.5235988f) state.flags |= 0x10; // 82DFE0E0: 70 / 30 degrees
             update_slope_relation(s);
         }
         rig.h_weight = (!ground && s.trajectory_valid) ? clampf(s.trajectory_time / s.trajectory_duration, 0.f, 1.f) : 0.f;
@@ -1442,7 +1443,8 @@ struct CameraRig::Impl {
                     c.movement_heading = blend_angle(c.movement_heading, target, weight);
                 }
             }
-            const auto heading = [](const V& v) { return v[1] > 0.99999f ? 0.f : atan_ratio(-v[0], v[2]); };
+            // HeadingFromDirection 82DF3888: y > 822F8B98 (0x3F7FF2E5, 0.9998) -> heading 0 (82DF38A8..38BC)
+            const auto heading = [](const V& v) { return v[1] > 0.9998f ? 0.f : atan_ratio(-v[0], v[2]); };
             float launch = heading(ground_normal), landing = heading(landing_normal);
             if (std::fabs(launch - landing) > kPi) { if (launch >= landing) landing += kTau; else launch += kTau; }
             c.headings[1] = wrap(std::fma(landing - launch, trajectory_fraction, launch));
@@ -1631,7 +1633,7 @@ CameraRig::~CameraRig() = default;
 void CameraRig::set_collision(CameraCollisionFn fn) { impl_->collision = std::move(fn); }
 void CameraRig::set_shake_samples(int index, const std::vector<std::array<float, 8>>& rows) { if (index == 0 || index == 1) impl_->shake_samples[index] = ShakeSamples::from_rows(rows); }
 bool CameraRig::load_shake_file(int index, const std::filesystem::path& path) {
-    std::ifstream in(path);
+    skate3::io::ifstream in(path);
     std::size_t count = 0;
     if (!in || !(in >> count) || count == 0) return false;
     std::vector<std::array<float, 8>> rows(count);

@@ -222,6 +222,23 @@ void capsule_gp_instance(const V& center, const V& axis, std::uint32_t half_leng
     gp.words[37] = volume_flags;              // +148
 }
 
+void cylinder_gp_instance(const V& position, const V& x, const V& y, const V& z, std::uint32_t half_height, std::uint32_t radius,
+                          std::uint32_t fatness, std::uint32_t volume_flags, std::uint32_t volume_word, GpInstance& gp) {
+    store(gp.words.data(), position);       // +0x00 P
+    store(gp.words.data() + 4, z);          // +0x10 Z (the axis)
+    store(gp.words.data() + 8, y);          // +0x20 Y
+    store(gp.words.data() + 12, x);         // +0x30 X
+    store(gp.words.data() + 16, z);         // +0x40 Z (face normal 0); +0x50 / +0x60 are not written
+    gp.words[28] = half_height;             // +0x70 lane 0 (read-modify-write: lanes 2 / 3 keep the previous words)
+    gp.words[29] = radius;                  // +0x70 lane 1
+    gp.words[32] = fatness;                 // +0x80
+    gp.words[33] = volume_word;             // +0x84
+    gp.words[34] = 0;                       // +0x88
+    gp.words[35] = (gp.words[35] & 0x0000FFFFu) | 0x01010000u; // stb 1 -> +0x8C, stb 1 -> +0x8D
+    gp.words[36] = static_cast<std::uint32_t>(GpType::cylinder);
+    gp.words[37] = volume_flags;            // +0x94
+}
+
 GpInstance triangle_gp_instance(const GpTriangle& t, std::uint32_t volume_word) {
     GpInstance gp;
     store(gp.words.data(), t.vertices[0]);
@@ -334,6 +351,16 @@ GpInterval project_gp(const GpInstance& gp, const V& direction, bool batch, Quer
         const V d2 = splat(q.op.dot(direction, gp_vector(gp, 48)));
         return {q.vmin(q.vmin(d0, d1), d2), q.vmax(q.vmax(d0, d1), d2)};
     }
+    case GpType::cylinder: { // GPCylinder::GetInterval 82ADB4B0 (read instruction by instruction); GetIntervals 82ADB608 per direction
+        const auto& s = backend.feature.scalar;
+        const auto c = q.op.dot(gp_vector(gp, 0), direction);   // vmsum3fp P . d
+        const auto k = q.op.dot(gp_vector(gp, 64), direction);  // vmsum3fp Z(+0x40) . d
+        const auto x = u(std::fabs(s.fused_multiply_add(-f(k), f(k), 1.f))); // fnmsubs f13 = 1 - k k (8231A844 = 1.0); fabs
+        const auto root = q.op.eq(zero, x) ? zero : q.op.mul(x, q.op.rsqrt(x, 2)); // vrsqrtefp + 2 steps, x * e, vsel on (0 == x)
+        const auto half_extent = q.op.madd(gp.words[28], u(std::fabs(f(k))), q.op.mul(gp.words[29], root)); // vmaddfp: hh |k| + (R s)
+        const float h = std::fabs(f(half_extent));
+        return {splat(u(s.add(f(c), -h))), splat(u(s.add(h, f(c))))}; // fsubs c - |half|; fadds |half| + c
+    }
     default:
         throw std::domain_error("GP projection callback not recovered for this primitive type");
     }
@@ -364,6 +391,201 @@ SeparatingDirection generic_separating_direction(const GpInstance& a, const GpIn
     return r;
 }
 
+// ==== cylinder separating direction ==== FindBestSeparatingDirCylVol 82ACFE70 = GetCandidates 82AD15D0 then ChooseBestCandidate
+// 82AD2710 (cylinder-gp.md 4d). `cyl` is the cylinder, `other` the second GP; the normal points from the cylinder toward the other.
+namespace cylinder_sat {
+struct Candidates { std::array<V, 19> dirs{}; std::uint32_t count{}; void push(const V& v) { if (count >= dirs.size()) throw std::length_error("Cylinder candidate buffer (19) exceeded"); dirs[count++] = v; } };
+// ChooseBestCandidate 82AD2710 (RECOVERED): best starts at MIN_WET_DRY_MIX (0.0); the cylinder's and the other GP's batch intervals;
+// s1 = other.min - cyl.max, s2 = cyl.min - other.max, the larger (flip when s2 > s1, fcmpu) unless the first; the direction negated
+// when flipped; the separation splatted.
+SeparatingDirection choose_best(const Q& q, const GpInstance& cyl, const GpInstance& other, const Candidates& c) {
+    SeparatingDirection r;
+    std::uint32_t best = zero;
+    bool have = false;
+    for (std::uint32_t i = 0; i < c.count; ++i) {
+        const auto ic = project_gp(cyl, c.dirs[i], true, q.q), io = project_gp(other, c.dirs[i], true, q.q);
+        const auto s1 = q.op.sub(io.min[0], ic.max[0]), s2 = q.op.sub(ic.min[0], io.max[0]);
+        const bool flip = fgt(s2, s1);
+        const auto s = flip ? s2 : s1;
+        if (!have || fgt(s, best)) { best = s; r.selected = i; r.flipped = flip; have = true; }
+        if (i < r.axes.size()) r.axes[i] = c.dirs[i];
+    }
+    r.axis_count = std::min<std::uint32_t>(c.count, static_cast<std::uint32_t>(r.axes.size()));
+    r.normal = r.flipped ? negate(c.dirs[r.selected]) : c.dirs[r.selected];
+    r.separation = splat(best);
+    return r;
+}
+
+// The candidate helpers (RECOVERED register by register from the asm, the session notes' cylinder-gp-helpers.md 7.0..7.4; not
+// replayed against the game). T = FLT_MIN (830BDDB0 = splat of 0x00800000, CRT init 82F83868).
+constexpr std::uint32_t flt_min = 0x00800000u;
+constexpr V unit_i{one, zero, zero, zero}, unit_j{zero, one, zero, zero}; // gIVector / gJVector
+V lanes_nmsub(const Ops& op, const V& a, std::uint32_t s, const V& c) { return {op.nmsub(a[0], s, c[0]), op.nmsub(a[1], s, c[1]), op.nmsub(a[2], s, c[2]), op.nmsub(a[3], s, c[3])}; } // c - a s
+V axpy(const Ops& op, const V& a, std::uint32_t s, const V& b) { return op.vmadd(a, splat(s), b); } // vmaddfp: a s + b
+std::uint32_t recip(const Ops& op, std::uint32_t x, unsigned steps) { // vrefp, then r + r (1 - r x)
+    std::uint32_t r = op.o.reciprocal_estimate(x);
+    for (unsigned i = 0; i < steps; ++i) r = op.madd(r, op.nmsub(r, x, one), r);
+    return r;
+}
+V perpendicular(const Ops& op, const V& w, const V& n) { return lanes_nmsub(op, n, op.dot(w, n), w); } // w - n (w . n)
+V unit_or_raw(const Ops& op, const V& v, unsigned steps) { const auto x = op.dot(v, v); return op.gt(flt_min, x) ? v : op.scaled(v, op.rsqrt(x, steps)); }
+// RimToEdge 82AD02A8 (7.1): the direction from the rim of (c, n, R) to the segment p0..p1 (one rsqrt step: about unit length).
+V rim_to_edge(const Ops& op, const V& c, const V& n, std::uint32_t R, const V& p0, const V& p1) {
+    const V E = op.vsub(p1, p0);
+    const bool swap = op.gt(zero, op.dot(E, n));
+    const V Pu = swap ? p0 : p1, Pl = swap ? p1 : p0;
+    const V Ep = op.cross(op.cross(n, E), n);
+    const V dl = perpendicular(op, op.vsub(Pl, c), n);
+    const auto den = op.dot(E, Ep);
+    const auto r = recip(op, den, 1);
+    const auto inv = op.gt(den, zero) ? r : den;
+    const auto tp = op.mul(op.dot(op.vsub(c, p0), Ep), inv);
+    const auto xl = op.dot(dl, dl);
+    const bool mid_in = op.gt(tp, zero) && op.gt(one, tp);
+    const V Pc = mid_in ? axpy(op, E, tp, p0) : Pu;
+    const V dc = perpendicular(op, op.vsub(Pc, c), n);
+    const V Ru = axpy(op, unit_or_raw(op, dc, 1), R, c);
+    const V Rl = axpy(op, op.gt(flt_min, xl) ? dl : op.scaled(dl, op.rsqrt(xl, 1)), R, c);
+    const auto du = op.dot(op.vsub(Ru, Pc), E), dlE = op.dot(op.vsub(Rl, Pl), E);
+    const auto finish = [&](const V& rim, const V& edge) { // the three-way select
+        const V u0 = op.vsub(edge, rim);
+        const V cr = op.cross(op.cross(op.vsub(rim, c), n), E);
+        if (op.gt(op.dot(u0, u0), flt_min)) return op.scaled(u0, op.rsqrt(op.dot(u0, u0), 1));
+        if (op.gt(op.dot(cr, cr), flt_min)) return op.scaled(cr, op.rsqrt(op.dot(cr, cr), 1));
+        return n;
+    };
+    if (op.gt(op.mul(du, dlE), zero)) { // closed form (82AD03FC)
+        const bool k = op.gt(dlE & sign_mask, du & sign_mask);
+        return finish(k ? Ru : Rl, k ? Pc : Pl);
+    }
+    // the bracket (82AD04A4..05D4): hi / lo by value with their rim and edge points
+    const bool l_high = op.gt(dlE, du);
+    std::uint32_t hiV = l_high ? dlE : du, loV = l_high ? du : dlE;
+    V hiRim = l_high ? Rl : Ru, hiEdge = l_high ? Pl : Pc, loRim = l_high ? Ru : Rl, loEdge = l_high ? Pc : Pl;
+    std::uint32_t s = one;
+    for (unsigned i = 0; op.gt(hiV, loV);) {
+        const auto d1 = recip(op, op.sub(hiV, loV), 2), k1 = recip(op, op.add(s, one), 2); // the denominator takes the old s
+        s = op.mul(s, half);
+        const auto lam = op.mul(k1, op.madd(d1, hiV, s));
+        const V P = op.vmadd(loEdge, splat(lam), op.scaled(hiEdge, op.sub(one, lam)));
+        const V Rn = axpy(op, unit_or_raw(op, perpendicular(op, op.vsub(P, c), n), 1), R, c);
+        const auto g = op.dot(op.vsub(Rn, P), E);
+        if (op.gt(zero, g)) { loEdge = P; loRim = Rn; loV = g; } else { hiEdge = P; hiRim = Rn; hiV = g; }
+        if (++i >= 10) break;
+    }
+    return op.gt(hiV, flip(loV)) ? finish(loRim, loEdge) : finish(hiRim, hiEdge);
+}
+// AddRimToEdgeCandidate 82AD1148 (7.2): the segment base + dir (mid +- half), p0 = the + end.
+void add_rim_to_edge(const Q& q, Candidates& c, const V& centre, const V& normal, std::uint32_t R, const V& base, const V& dir,
+                     std::uint32_t mid, std::uint32_t half_length) {
+    const auto& s = q.q.feature.scalar;
+    const V plus = axpy(q.op, dir, u(s.add(f(mid), f(half_length))), base);   // fadds
+    const V minus = axpy(q.op, dir, u(s.add(f(mid), -f(half_length))), base); // fsubs
+    c.push(rim_to_edge(q.op, centre, normal, R, plus, minus));
+}
+// NearestRimToEdge 82AD1520 (7.2): the cap facing the edge, then RimToEdge.
+V nearest_rim_to_edge(const Ops& op, const V& c, const V& n, std::uint32_t half_length, std::uint32_t R, const V& p0, const V& p1) {
+    const V E = op.vsub(p1, p0);
+    const V X = op.cross(E, op.cross(E, op.vsub(p0, c)));
+    const V np = op.gt(zero, op.dot(X, n)) ? n : negate(n);
+    return rim_to_edge(op, axpy(op, np, half_length, c), np, R, p0, p1);
+}
+// AddLineToEdgeCandidate 82ACFF30 (7.3): the infinite line (lineP, lineD) against the segment edgeB + edgeD [mid - half, mid + half].
+// Native asymmetry kept: the clamped cases use the absolute end point Q (not Q - lineP).
+void add_line_to_edge(const Q& q, Candidates& c, const V& lineP, const V& lineD, const V& edgeB, const V& edgeD, std::uint32_t mid,
+                      std::uint32_t half_length) {
+    const Ops& op = q.op;
+    const auto& s = q.q.feature.scalar;
+    const V C0 = op.cross(lineD, edgeD);
+    const auto d2 = op.dot(C0, C0);
+    if (op.gt(flt_min, d2)) { // parallel
+        const V perp = op.cross(op.cross(lineD, op.vsub(lineP, edgeB)), lineD);
+        const auto q2 = op.dot(perp, perp);
+        c.push(op.gt(flt_min, q2) ? lineD : op.scaled(perp, op.rsqrt(q2, 2)));
+        return;
+    }
+    const V qv = op.cross(lineD, C0);
+    const auto t0 = op.mul(recip(op, op.dot(qv, edgeD), 2), op.dot(qv, op.vsub(lineP, edgeB)));
+    const float dt = s.add(f(t0), -f(mid));
+    const auto clamped = [&](float t) {
+        const V Q = axpy(op, edgeD, u(t), edgeB);
+        const V cand = op.cross(lineD, op.cross(Q, lineD));
+        c.push(op.scaled(cand, op.rsqrt(op.dot(cand, cand), 2)));
+    };
+    if (dt > f(half_length)) clamped(s.add(f(mid), f(half_length)));
+    else if (-f(half_length) > dt) clamped(s.add(f(mid), -f(half_length)));
+    else c.push(op.scaled(C0, op.rsqrt(d2, 2)));
+}
+// GetCandidates 82AD15D0 (7.4): A = the cylinder, B = the other GP, in the native push order.
+void get_candidates(const Q& q, const GpInstance& a, const GpInstance& b, Candidates& c) {
+    const Ops& op = q.op;
+    const V P = gp_vector(a, 0), Z = gp_vector(a, 64);
+    const auto hh = a.words[28], R = a.words[29];
+    const V Ct = axpy(op, Z, hh, P), Cb = lanes_nmsub(op, Z, hh, P);
+    const V Bp = gp_vector(b, 0);
+    c.push(Z);
+    for (std::uint32_t i = 0; i < b.normal_count(); ++i) c.push(gp_vector(b, 16 + 16 * i));
+    if (b.type() == GpType::sphere) {
+        V w = op.cross(Z, op.vsub(Bp, P));
+        if (op.gt(flt_min, op.dot(w, w))) w = op.cross(Z, op.gt(Z[0], half) ? unit_j : unit_i);
+        c.push(op.cross(Z, op.scaled(w, op.rsqrt(op.dot(w, w), 2))));
+    }
+    if (b.type() == GpType::cylinder) {
+        const V Z2 = gp_vector(b, 64);
+        const auto hh2 = b.words[28], R2 = b.words[29];
+        add_rim_to_edge(q, c, axpy(op, Z2, hh2, Bp), Z2, R2, P, Z, zero, hh);
+        add_rim_to_edge(q, c, lanes_nmsub(op, Z2, hh2, Bp), Z2, R2, P, Z, zero, hh);
+        // AddRimToRimCandidates 82AD1208: PROVISIONAL, not ported (RimToRim 82AD0708's second branch is not transcribed): a
+        // cylinder pair chooses among the other candidates.
+    }
+    if (b.edge_count() == 1) { // capsule or cylinder B as its axis segment
+        const V dirB = gp_vector(b, 64);
+        const auto hB = b.words[28];
+        add_rim_to_edge(q, c, Ct, Z, R, Bp, dirB, zero, hB);
+        add_rim_to_edge(q, c, Cb, negate(Z), R, Bp, dirB, zero, hB);
+        add_line_to_edge(q, c, P, Z, Bp, dirB, zero, hB);
+        return;
+    }
+    if (b.type() == GpType::box) {
+        const std::array<V, 3> ub{gp_vector(b, 64), gp_vector(b, 80), gp_vector(b, 96)};
+        const std::array<std::uint32_t, 3> hb{b.words[28], b.words[29], b.words[30]};
+        const auto corner = [&](const V& centre, std::array<std::uint32_t, 3>& e) {
+            const V g = op.vsub(centre, Bp);
+            for (unsigned i = 0; i < 3; ++i) e[i] = op.gt(zero, op.dot(g, ub[i])) ? flip(hb[i]) : hb[i];
+            return op.vadd(axpy(op, ub[2], e[2], axpy(op, ub[1], e[1], op.scaled(ub[0], e[0]))), Bp);
+        };
+        std::array<std::uint32_t, 3> e{}, eb{};
+        const V Cn = corner(Ct, e);
+        for (unsigned i = 0; i < 3; ++i) add_rim_to_edge(q, c, Ct, Z, R, Cn, ub[i], flip(e[i]), hb[i]);
+        const V Cnb = corner(Cb, eb);
+        for (unsigned i = 0; i < 3; ++i) add_rim_to_edge(q, c, Cb, Z, R, Cnb, ub[i], flip(eb[i]), hb[i]); // the normal stays +Z
+        std::array<std::uint32_t, 3> m{};
+        for (unsigned i = 0; i < 3; ++i) m[i] = op.gt(zero, op.dot(Z, ub[i])) ? flip(hb[i]) : hb[i];
+        const V Ea = op.vadd(axpy(op, ub[2], m[2], axpy(op, ub[1], m[1], op.scaled(ub[0], flip(m[0])))), Bp);
+        const V Eb = op.vadd(axpy(op, ub[2], m[2], lanes_nmsub(op, ub[1], m[1], op.scaled(ub[0], m[0]))), Bp);
+        const V Ec = op.vadd(lanes_nmsub(op, ub[2], m[2], axpy(op, ub[1], m[1], op.scaled(ub[0], m[0]))), Bp);
+        add_line_to_edge(q, c, P, Z, Ea, ub[1], flip(m[1]), hb[1]);
+        add_line_to_edge(q, c, P, Z, Ea, ub[2], flip(m[2]), hb[2]);
+        add_line_to_edge(q, c, P, Z, Eb, ub[2], flip(m[2]), hb[2]);
+        add_line_to_edge(q, c, P, Z, Eb, ub[0], flip(m[0]), hb[0]);
+        add_line_to_edge(q, c, P, Z, Ec, ub[0], flip(m[0]), hb[0]);
+        add_line_to_edge(q, c, P, Z, Ec, ub[1], flip(m[1]), hb[1]);
+        return;
+    }
+    if (b.type() == GpType::triangle) { // edges +0x00 -> +0x30 -> +0x20 -> +0x00, directions +0x40 / +0x50 / +0x60, lengths +0x70
+        const V v0 = gp_vector(b, 0), v30 = gp_vector(b, 48), v20 = gp_vector(b, 32);
+        c.push(nearest_rim_to_edge(op, P, Z, hh, R, v0, v30));
+        c.push(nearest_rim_to_edge(op, P, Z, hh, R, v30, v20));
+        c.push(nearest_rim_to_edge(op, P, Z, hh, R, v20, v0));
+        const std::array<V, 3> base{v0, v30, v20};
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto mh = op.mul(b.words[28 + i], half); // vmulfp(splat(length), splat(0.5))
+            add_line_to_edge(q, c, P, Z, base[i], gp_vector(b, 64 + 16 * i), mh, mh);
+        }
+    }
+}
+} // namespace cylinder_sat
+
 SeparatingDirection pair_separating_direction(const GpInstance& a, const GpInstance& b, QueryOps backend) {
     const auto ta = static_cast<std::uint32_t>(a.type()), tb = static_cast<std::uint32_t>(b.type());
     if (ta > 5 || tb > 5) throw std::invalid_argument("GP type outside the 82FD56F0 dispatch table");
@@ -381,9 +603,84 @@ SeparatingDirection pair_separating_direction(const GpInstance& a, const GpInsta
         auto r=world_kernels::triangle_box(b,a,backend);r.normal=negate(r.normal);return r;
     }
     if (ta == 4 && tb == 4) return world_kernels::box_box(a,b,backend);
-    if (ta == 5 || tb == 5)
-        throw std::domain_error("Specialized separating-direction entry not recovered");
+    if (ta == 5) { // 82ACFE70 FindBestSeparatingDirCylVol (cyl = A)
+        const Q q = checked(backend);
+        cylinder_sat::Candidates c;
+        cylinder_sat::get_candidates(q, a, b, c);
+        return cylinder_sat::choose_best(q, a, b, c);
+    }
+    if (tb == 5) { // 82ACFEC8 FindBestSeparatingDirVolCyl: cyl = B, then out = -out (A toward B)
+        const Q q = checked(backend);
+        cylinder_sat::Candidates c;
+        cylinder_sat::get_candidates(q, b, a, c);
+        auto r = cylinder_sat::choose_best(q, b, a, c);
+        r.normal = negate(r.normal);
+        return r;
+    }
     return generic_separating_direction(a, b, backend);
+}
+
+// GPCylinder::GetMaximumFeature 82ADA958 (method table 82FD5870 entry 5; the session notes' cylinder-gp.md 4c). RECOVERED: the three
+// cases by |local z| against 0.9998 (3F7FF2E5 @822F8B98) and 0.02 (3CA3D70A @821E9580), the cap's 8-gon (0.70710677 3F3504F3 @820ED414)
+// with its vertex and edge order per ccw (= r4 `mode`, flipped for the bottom cap), the edge records, the single support point and the
+// single side edge (its plane word unwritten: the caller's scratch), the local -> world step (rotation for directions, + P for points).
+// INFERRED: the scalar operation order inside each case (formulas from the notes, not re-read instruction by instruction).
+static void cylinder_maximum_feature(const Ops& op, const GpInstance& gp, std::uint32_t mode, const V& d, MaximumFeature& out,
+                                     const V& stale_plane) {
+    const V P = gp_vector(gp, 0), Z = gp_vector(gp, 16), Y = gp_vector(gp, 32), X = gp_vector(gp, 48);
+    const float hh = f(gp.words[28]), R = f(gp.words[29]);
+    const float lx = f(op.dot(d, X)), ly = f(op.dot(d, Y)), lz = f(op.dot(d, Z)); // the local direction (not normalised)
+    const auto rotate = [&](float x, float y, float z) { // v = x X + y Y + z Z
+        V r{};
+        for (unsigned i = 0; i < 4; ++i) r[i] = u(f(X[i]) * x + f(Y[i]) * y + f(Z[i]) * z);
+        return r;
+    };
+    const auto place = [&](float x, float y, float z) { V r = rotate(x, y, z); for (unsigned i = 0; i < 3; ++i) r[i] = u(f(r[i]) + f(P[i])); return r; };
+    const float az = std::fabs(lz);
+    if (az > f(0x3F7FF2E5u)) { // a cap face
+        bool ccw = mode != 0;
+        float nz = 1.f, zc = hh;
+        if (lz < 0.f) { nz = -1.f; zc = -hh; ccw = !ccw; } // own normal (-0,-0,-1,-0): the sign of every lane flipped
+        store(out.words.data() + 132, nz > 0.f ? rotate(0.f, 0.f, 1.f) : negate(rotate(0.f, 0.f, 1.f)));
+        const float c = f(0x3F3504F3u) * R;
+        const std::array<std::array<float, 2>, 8> v{{{R, 0.f}, {c, c}, {0.f, R}, {-c, c}, {-R, 0.f}, {-c, -c}, {0.f, -R}, {c, -c}}}; // 0, 45 .. 315 degrees
+        static constexpr std::array<std::array<unsigned, 2>, 8> forward{{{3, 4}, {4, 5}, {5, 6}, {6, 7}, {7, 0}, {0, 1}, {1, 2}, {2, 3}}};
+        static constexpr std::array<std::array<unsigned, 2>, 8> backward{{{2, 1}, {1, 0}, {0, 7}, {7, 6}, {6, 5}, {5, 4}, {4, 3}, {3, 2}}};
+        const auto& order = ccw ? forward : backward;
+        for (unsigned i = 0; i < 8; ++i) {
+            const auto& s = v[order[i][0]];
+            const auto& e = v[order[i][1]];
+            const float dx = e[0] - s[0], dy = e[1] - s[1];
+            const float len = std::sqrt(dx * dx + dy * dy);
+            const float inv = len > 0.f ? 1.f / len : 0.f;
+            // plane = (d x n) / len if ccw, (n x d) / len otherwise; n = (0, 0, nz): d x n = (dy nz, -dx nz, 0)
+            const float px = (ccw ? dy * nz : -dy * nz) * inv, py = (ccw ? -dx * nz : dx * nz) * inv;
+            auto* segment = out.words.data() + 4 + 16 * i;
+            store(segment, place(s[0], s[1], zc));
+            store(segment + 4, rotate(dx * inv, dy * inv, 0.f));
+            store(segment + 8, rotate(px, py, 0.f));
+            store(segment + 12, splat(u(len)));
+        }
+        out.words[140] = 8;
+        return;
+    }
+    store(out.words.data() + 132, rotate(lx, ly, lz)); // own normal = the local direction, rotated back
+    if (az > f(0x3CA3D70Au)) { // one support point on a rim
+        const float r2 = lx * lx + ly * ly;
+        const float inv = r2 > 0.f ? 1.f / std::sqrt(r2) : 0.f;
+        store(out.words.data() + 136, place(R * lx * inv, R * ly * inv, lz < 0.f ? -hh : hh));
+        out.words[140] = 0;
+        return;
+    }
+    // near-perpendicular: one side edge from the top rim point down the axis
+    const float l2 = lx * lx + ly * ly + lz * lz;
+    const float inv = l2 > 0.f ? 1.f / std::sqrt(l2) : 0.f;
+    auto* segment = out.words.data() + 4;
+    store(segment, place(R * lx * inv, R * ly * inv, hh));
+    store(segment + 4, rotate(0.f, 0.f, -1.f));
+    store(segment + 8, stale_plane);
+    store(segment + 12, splat(u(2.f * hh)));
+    out.words[140] = 1;
 }
 
 void maximum_feature(const GpInstance& gp, std::uint32_t mode, const V& direction, std::uint32_t normal_threshold,
@@ -405,6 +702,10 @@ void maximum_feature(const GpInstance& gp, std::uint32_t mode, const V& directio
         return;
     case GpType::triangle:
         triangle_maximum_feature(q.op, gp, mode, direction, normal_threshold, out);
+        return;
+    case GpType::cylinder:
+        if(!scratch)throw std::invalid_argument("Cylinder feature requires explicit caller scratch (the side edge's unwritten plane)");
+        cylinder_maximum_feature(q.op, gp, mode, direction, out, scratch->cylinder_edge_plane);
         return;
     default:
         throw std::domain_error("GP maximum-feature callback not recovered for this primitive type");

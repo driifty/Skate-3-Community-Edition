@@ -86,6 +86,7 @@ struct WorldShadowSettings {
 struct WorldShadowBlock {
     std::uint32_t first{}, count{}; // index range in the uploaded index buffer
     Vec3 minimum{}, maximum{};
+    std::uint16_t residency = 0; // its triangles' MapResidency set (visibility.hpp): only resident world entities cast (0: always)
 };
 // Blocks over indices[first, first + count) of `positions` (xyz per vertex); `casts(triangle_first_index)` filters
 // triangles (the sky is a SkyPresEntity, not a WorldPresentation entity: no caster).

@@ -15,12 +15,48 @@ endif()
 # manager / trajectory grind evaluator and the grind physical states (Grinds).
 add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp grind_world.cpp grind_core.cpp grind_game.cpp
                grind_state.cpp)
+if(MSVC)
+  target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../long_paths/long_path_aware.manifest") # research/LONG_PATHS.md
+endif()
+# The game's Windows icon (Explorer, the title bar, the taskbar; the playtest ships this exe as _internal\skate3.exe).
+# Icon resource 1, which viewer/src/win32_window.cpp loads for the window class. The .ico is the user's artwork, kept in the
+# ignored private/ folder: without it the exe builds as before, with Windows' default icon.
+set(SKATE3_APP_ICON "${CMAKE_SOURCE_DIR}/private/branding/skate3.ico" CACHE FILEPATH "Icon embedded in the deck viewer (skipped when missing)")
+if(WIN32 AND EXISTS "${SKATE3_APP_ICON}")
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/skate3_app_icon.rc" CONTENT "1 ICON \"${SKATE3_APP_ICON}\"\n")
+  target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/skate3_app_icon.rc")
+endif()
 set(SKATE3_DECK_VIEWER_OUTPUT_NAME "" CACHE STRING "Optional alternate output filename for the deck viewer")
 if(SKATE3_DECK_VIEWER_OUTPUT_NAME)
   set_target_properties(skate3_deck_viewer PROPERTIES OUTPUT_NAME "${SKATE3_DECK_VIEWER_OUTPUT_NAME}")
 endif()
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_pad_input Xinput9_1_0 winmm)
 target_compile_definitions(skate3_deck_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+# The runtime reader uses the same XEX mapper as tools/xex_dump.cpp. Legacy
+# builds without the SDK can still accept their existing explicit --exe-image.
+find_package(rexglue CONFIG QUIET PATHS "${CMAKE_SOURCE_DIR}/private/tools/rexglue-sdk/win-amd64")
+if(TARGET rex::system AND TARGET rex::kernel)
+  add_library(skate3_retail_tu3 STATIC retail_tu3.cpp)
+  target_compile_features(skate3_retail_tu3 PRIVATE cxx_std_23)
+  target_compile_definitions(skate3_retail_tu3 INTERFACE SKATE3_RUNTIME_TU3)
+  target_link_libraries(skate3_retail_tu3 PRIVATE skate3_assets rex::system rex::kernel)
+  if(MSVC)
+    target_compile_options(skate3_retail_tu3 PRIVATE /utf-8)
+    set_property(TARGET skate3_retail_tu3 PROPERTY MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+  endif()
+endif()
+
+add_executable(skate3_retail_stats_tests retail_stats_tests.cpp)
+target_link_libraries(skate3_retail_stats_tests PRIVATE skate3_assets skate3_core)
+if(TARGET skate3_retail_tu3)
+  foreach(_stats_consumer IN ITEMS skate3_deck_viewer skate3_retail_stats_tests)
+    target_link_libraries(${_stats_consumer} PRIVATE skate3_retail_tu3)
+    add_custom_command(TARGET ${_stats_consumer} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${_stats_consumer}> $<TARGET_FILE_DIR:${_stats_consumer}>
+      COMMAND_EXPAND_LISTS)
+  endforeach()
+endif()
 add_executable(skate3_grain_player_tests grain_player_tests.cpp)
 add_test(NAME grain_player_runtime COMMAND skate3_grain_player_tests)
 add_executable(skate3_grain_audio_assets_tests grain_audio_assets_tests.cpp)
@@ -30,6 +66,22 @@ target_link_libraries(skate3_collision_audio_probe PRIVATE skate3_assets winmm)
 target_compile_definitions(skate3_collision_audio_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_executable(skate3_attrib_field_probe attrib_field_probe.cpp)
 target_link_libraries(skate3_attrib_field_probe PRIVATE skate3_assets)
+# Retail particle data probe (research/PARTICLES.md): catalogue, waypoint emitters, particle textures.
+add_executable(skate3_particle_probe particle_probe.cpp)
+target_link_libraries(skate3_particle_probe PRIVATE skate3_assets)
+# Headless checks of the retail particle runtime (particle_system.hpp); with SKATE3_GAME_DATA_DIR also the user's catalogue.
+add_executable(skate3_particle_system_tests particle_system_tests.cpp)
+target_link_libraries(skate3_particle_system_tests PRIVATE skate3_assets)
+target_include_directories(skate3_particle_system_tests PRIVATE ${CMAKE_SOURCE_DIR}/renderer/include)
+add_test(NAME particle_system_runtime COMMAND skate3_particle_system_tests)
+# The TU3 trick-name display port (trick_display_manager.hpp: PhysOutModule_Hud feed + TrickDisplayManager).
+add_executable(skate3_trick_display_name_tests trick_display_manager_tests.cpp)
+target_link_libraries(skate3_trick_display_name_tests PRIVATE skate3_core)
+add_test(NAME trick_display_name COMMAND skate3_trick_display_name_tests)
+# The deck viewer's console line filter (console_filter.hpp).
+add_executable(skate3_console_filter_tests console_filter_tests.cpp)
+target_compile_definitions(skate3_console_filter_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME console_filter COMMAND skate3_console_filter_tests)
 add_executable(skate3_grind_audio_probe grind_audio_probe.cpp)
 target_link_libraries(skate3_grind_audio_probe PRIVATE skate3_assets winmm)
 target_compile_definitions(skate3_grind_audio_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -72,13 +124,56 @@ add_test(NAME cas_animation_playback COMMAND skate3_cas_animation_tests)
 if(EXISTS "${CMAKE_SOURCE_DIR}/private/cas/cas_edit_male.clip")
   add_test(NAME cas_animation_owned_edit_idle COMMAND skate3_cas_animation_tests "${CMAKE_SOURCE_DIR}/private/cas/cas_edit_male.clip")
 endif()
+# ==== Create-A-Skater ==== the CAS banks decoded at run time (cas_bank.hpp: cac_edit_<gender>.abin, the miscload.big gestures)
+# against the baked clips they replace, when the game data (and those files) are present.
+add_executable(skate3_cas_bank_tests cas_bank_tests.cpp)
+target_link_libraries(skate3_cas_bank_tests PRIVATE skate3_anim_host skate3_assets)
+set(_cas_bank_data "${SKATE3_GAME_DATA_DIR}")
+if(NOT _cas_bank_data AND EXISTS "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/anim/cac_edit_male.abin")
+  get_filename_component(_cas_bank_data "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data" ABSOLUTE)
+endif()
+if(_cas_bank_data)
+  add_test(NAME cas_bank_tests COMMAND skate3_cas_bank_tests "${_cas_bank_data}" "${CMAKE_SOURCE_DIR}")
+endif()
+# ==== Free Play characters ==== every roster skater built from the game's marquee.big (marquee_skater.hpp)
+add_executable(skate3_marquee_skater_tests marquee_skater_tests.cpp)
+target_link_libraries(skate3_marquee_skater_tests PRIVATE skate3_assets)
+if(_cas_bank_data AND EXISTS "${_cas_bank_data}/content/marquee.big" AND EXISTS "${CMAKE_SOURCE_DIR}/private/menu/freeplay-roster.txt")
+  add_test(NAME marquee_skater_tests COMMAND skate3_marquee_skater_tests "${_cas_bank_data}" "${CMAKE_SOURCE_DIR}")
+endif()
 add_executable(skate3_presentation_pose_tests presentation_pose_tests.cpp)
 target_link_libraries(skate3_presentation_pose_tests PRIVATE skate3_debug_viewer skate3_core)
 add_test(NAME presentation_pose_interpolation COMMAND skate3_presentation_pose_tests)
 # ==== helpers ==== TU3 presentation twist / helper joints (presentation_helpers.hpp, 82474A80).
+add_executable(skate3_npc_intents_tests npc_intents_tests.cpp)
+add_test(NAME npc_intents_retail_rules COMMAND skate3_npc_intents_tests)
+add_executable(skate3_challenge_route_tests challenge_route_tests.cpp)
+target_link_libraries(skate3_challenge_route_tests PRIVATE skate3_assets skate3_anim_host skate3_core)
+add_test(NAME challenge_route_chains COMMAND skate3_challenge_route_tests "${SKATE3_GAME_DATA_DIR}/big")
+add_executable(skate3_npc_graph_smoke npc_graph_smoke.cpp)
+target_link_libraries(skate3_npc_graph_smoke PRIVATE skate3_anim_host)
+add_test(NAME npc_graph_smoke COMMAND skate3_npc_graph_smoke "${SKATE3_STOCK_ASSET_ROOT}" "${SKATE3_GAME_DATA_DIR}")
+add_executable(skate3_npc_line_replay npc_line_replay.cpp)
+add_executable(skate3_mission_dmo_check mission_dmo_check.cpp)
+target_link_libraries(skate3_mission_dmo_check PRIVATE skate3_assets)
+add_executable(skate3_indicator_spline_check indicator_spline_check.cpp)
+target_link_libraries(skate3_indicator_spline_check PRIVATE skate3_assets)
+add_executable(skate3_clip_bank_list clip_bank_list.cpp)
+target_link_libraries(skate3_clip_bank_list PRIVATE skate3_anim_host skate3_core)
+add_executable(skate3_save_dmo_probe save_dmo_probe.cpp)
+target_link_libraries(skate3_save_dmo_probe PRIVATE skate3_assets)
+target_link_libraries(skate3_npc_line_replay PRIVATE skate3_assets skate3_anim_host skate3_core)
 add_executable(skate3_presentation_helpers_tests presentation_helpers_tests.cpp)
 target_link_libraries(skate3_presentation_helpers_tests PRIVATE skate3_anim_host)
 add_test(NAME presentation_helpers_units COMMAND skate3_presentation_helpers_tests)
+# ==== exposure ==== config.ini exposure_ev: read, clamp, and the Up / Down write-back (playtest_config.hpp).
+add_executable(skate3_playtest_config_tests playtest_config_tests.cpp)
+target_compile_features(skate3_playtest_config_tests PRIVATE cxx_std_20)
+add_test(NAME playtest_config_exposure COMMAND skate3_playtest_config_tests)
+# ==== debug leftovers ==== TU3's Manual Cam step (manual_cam.hpp, CameraPresentation::UpdateManualCam 827A0490).
+add_executable(skate3_manual_cam_tests manual_cam_tests.cpp)
+target_compile_features(skate3_manual_cam_tests PRIVATE cxx_std_20)
+add_test(NAME manual_cam_step COMMAND skate3_manual_cam_tests)
 get_filename_component(_deck_viewer_private "${CMAKE_CURRENT_SOURCE_DIR}/../../private" ABSOLUTE)
 # Evaluated graph pose -> 24 physical parts, word-exact against the S3POSE03
 # export that fed the drives before (owned stock data; data-gated).
@@ -142,7 +237,13 @@ if(_air_trajectory_university)
 else()
   set(_grind_university "${CMAKE_CURRENT_SOURCE_DIR}/../../private/University.skate")
 endif()
-add_test(NAME grind_vs_rust COMMAND skate3_grind_tests "${_grind_trace}" "${_air_reckoning_db}" "${_grind_university}")
+# Fourth argument: the user's TU3 image for the grind friction check against TU3's own table (skipped when absent).
+if(SKATE3_SCORING_TU3_IMAGE)
+  set(_grind_tu3_image "${SKATE3_SCORING_TU3_IMAGE}")
+else()
+  set(_grind_tu3_image "${CMAKE_SOURCE_DIR}/private/menu/tu3-mapped.bin")
+endif()
+add_test(NAME grind_vs_rust COMMAND skate3_grind_tests "${_grind_trace}" "${_air_reckoning_db}" "${_grind_university}" "${_grind_tu3_image}")
 # KnownAir port (known_air.hpp: InitTrajectoryInfo 82D35508, CalculateBodyFlipSpeed
 # 82D35F40, CalculateBodySpinSpeed 82D360B0, Update 82D35C58, Enter 82D352D0)
 # word-exact against the private Rust trace (research/private/known-air-ref-stage,
@@ -203,6 +304,15 @@ if(EXISTS "${_air_reckoning_db}")
 endif()
 get_filename_component(_foot_ik_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/foot-ik-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME foot_ik_vs_rust COMMAND skate3_foot_ik_tests --vs-rust "${_foot_ik_trace}")
+# ==== living world ==== the navmesh's tile-border bridges (a mesh built by the test) and the pedestrian locomotion
+# (living_world_locomotion.hpp) on the retail pedestrian bank and db.big's livingworld_entity_animation.
+add_executable(skate3_living_world_tests living_world_tests.cpp)
+target_link_libraries(skate3_living_world_tests PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_assets)
+target_compile_definitions(skate3_living_world_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME living_world_navmesh COMMAND skate3_living_world_tests)
+if(EXISTS "${SKATE3_STOCK_ASSET_ROOT}/private/stock/data/anim/PedestrianSkeletonPres.abin" AND EXISTS "${_air_reckoning_db}")
+  add_test(NAME living_world_locomotion_stock COMMAND skate3_living_world_tests --stock "${SKATE3_STOCK_ASSET_ROOT}" "${_air_reckoning_db}")
+endif()
 # Board physics-to-animation blend port (board_animation.hpp: capture 82C04368,
 # blend 82C041C0, target velocity 82C04270) against the Rust reference trace in
 # the private research/private/board-animation-ref-stage (skips without it).
@@ -215,6 +325,13 @@ add_executable(skate3_board_animation_tests board_animation_tests.cpp)
 target_link_libraries(skate3_board_animation_tests PRIVATE skate3_anim_host skate3_core)
 get_filename_component(_board_animation_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/board-animation-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME board_animation_vs_rust COMMAND skate3_board_animation_tests "${_board_animation_trace}")
+# ==== world DMOs ==== the dynamic-object census rules (world_dmos.hpp, research/WORLD_DMOS.md); data-free
+add_executable(skate3_world_dmos_tests world_dmos_tests.cpp)
+target_link_libraries(skate3_world_dmos_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_world_dmos_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME world_dmos_census COMMAND skate3_world_dmos_tests)
 
 if(TARGET skate3_missions)
   target_link_libraries(skate3_deck_viewer PRIVATE skate3_missions)
@@ -243,6 +360,10 @@ target_link_libraries(skate3_ground_riding_tests PRIVATE skate3_anim_host skate3
 get_filename_component(_ground_riding_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/ground-riding-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME ground_riding_vs_rust COMMAND skate3_ground_riding_tests "${_ground_riding_trace}")
 add_test(NAME ground_riding_stock_settings COMMAND skate3_ground_riding_tests --stock "${_air_reckoning_db}")
+# Speed wobble (SpeedWobble 82C0DBE8 / UpdateSpeedWobble 82C03638, research/SPEED_WOBBLE.md): the stock values per
+# physics mode and the port's speed_wobble against two TU3 recordings' deck roll (private stretches; skipped when absent).
+get_filename_component(_speed_wobble_tu3 "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/speed-wobble/tu3-wobble-stretches.txt" ABSOLUTE)
+add_test(NAME speed_wobble_tu3 COMMAND skate3_ground_riding_tests --tu3-wobble "${_air_reckoning_db}" "${_speed_wobble_tu3}")
 
 # Wipeout owner port (wipeout.hpp: the request checks Ground 82D8F9E0 / Air 82D90358 /
 # plants / grind Post 82D43098 and WipeoutGround 300's state functions; skeleton_feedback.hpp:

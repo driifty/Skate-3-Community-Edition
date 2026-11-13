@@ -9,6 +9,7 @@
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace skate3 {
 namespace {
@@ -55,6 +56,88 @@ std::uint8_t park_fuse_edge_byte(float m, bool matched) { // 0x82AC2438 -> 0x82A
     if (m > -0.2f + 2.0f) b |= 0x1A;      // concave beyond 1.8 (OR, as the code does)
     if (!matched) b |= 0x9A;              // unmatched edge
     return b;
+}
+
+std::vector<std::uint32_t> park_fuse_weld(std::span<const Vec3> pos, float tol) {
+    std::vector<std::uint32_t> map(pos.size());
+    for (std::uint32_t i = 0; i < map.size(); ++i) map[i] = i;
+    const float tol2 = tol * tol;
+    if (pos.empty() || !(tol2 > 0.f)) return map; // no pair has d2 < tol2
+    const auto d2 = [&](std::uint32_t a, std::uint32_t b) {
+        const float dx = pos[a].x - pos[b].x, dy = pos[a].y - pos[b].y, dz = pos[a].z - pos[b].z;
+        return std::fma(dz, dz, std::fma(dy, dy, dx * dx));
+    };
+    Vec3 lo = pos[0], hi = pos[0];
+    for (const auto& p : pos) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; }
+    const float dx = hi.x - lo.x, dy = hi.y - lo.y, dz = hi.z - lo.z, volume = dx * dy * dz;
+    const float s = volume == 0.f ? 0.1f : std::max(std::pow(volume, 0.33333334f), tol * 5.0f);
+    const float inv = 1.0f / s;
+    const Vec3 origin{lo.x - 0.2345f * s, lo.y - 0.2345f * s, lo.z - 0.2345f * s};
+    const auto bits = [](int n) { int b = 0; while (n > 0) { ++b; n >>= 1; } return b; };
+    const int bx = bits(static_cast<int>(dx * inv)), by = bits(static_cast<int>(dy * inv));
+    const auto cell = [&](float p, float o) { return static_cast<std::int64_t>(static_cast<int>((p - o) * inv)); };
+    const auto key_of = [&](std::int64_t cx, std::int64_t cy, std::int64_t cz) { return (cz << (bx + by)) + (cy << bx) + cx; };
+    // The builder's cells are its keys (two cells whose key collides are one cell, and the cube walk then visits it twice).
+    std::vector<std::int64_t> key(pos.size());
+    std::unordered_set<std::int64_t> keys;
+    for (std::uint32_t i = 0; i < pos.size(); ++i) {
+        key[i] = key_of(cell(pos[i].x, origin.x), cell(pos[i].y, origin.y), cell(pos[i].z, origin.z));
+        keys.insert(key[i]);
+    }
+    // Every vertex's partners within tol (d2 < tol2), ascending: a pair that close is less than tol apart on each axis, so it lies in
+    // neighbouring cells of a grid of 4 tol (double precision floor). Scanning a builder cell in its list order (key, then index)
+    // and keeping the vertices within tol gives the same vertices in the same (ascending) order.
+    struct FineKey { std::int64_t x, y, z; bool operator==(const FineKey&) const = default; };
+    struct FineHash { std::size_t operator()(const FineKey& k) const {
+        return std::hash<std::int64_t>{}(k.x * 73856093ll ^ k.y * 19349663ll ^ k.z * 83492791ll); } };
+    const double g = 4.0 * static_cast<double>(tol);
+    const auto fine = [&](const Vec3& p) {
+        return FineKey{static_cast<std::int64_t>(std::floor(static_cast<double>(p.x) / g)), static_cast<std::int64_t>(std::floor(static_cast<double>(p.y) / g)),
+                       static_cast<std::int64_t>(std::floor(static_cast<double>(p.z) / g))};
+    };
+    std::unordered_map<FineKey, std::vector<std::uint32_t>, FineHash> grid;
+    grid.reserve(pos.size());
+    for (std::uint32_t i = 0; i < pos.size(); ++i) grid[fine(pos[i])].push_back(i);
+    std::vector<std::uint32_t> first(pos.size() + 1, 0), partners;
+    for (std::uint32_t v = 0; v < pos.size(); ++v) {
+        first[v] = static_cast<std::uint32_t>(partners.size());
+        const auto f = fine(pos[v]);
+        for (std::int64_t z = -1; z <= 1; ++z) for (std::int64_t y = -1; y <= 1; ++y) for (std::int64_t x = -1; x <= 1; ++x) {
+            const auto it = grid.find(FineKey{f.x + x, f.y + y, f.z + z});
+            if (it == grid.end()) continue;
+            for (const auto w : it->second) if (w != v && d2(v, w) < tol2) partners.push_back(w);
+        }
+        std::sort(partners.begin() + first[v], partners.end());
+    }
+    first[pos.size()] = static_cast<std::uint32_t>(partners.size());
+    // 0x82AC0CE0: per cell, each vertex takes the first earlier vertex of its cell within tol (cells are independent; ascending index
+    // within a cell is the builder's list order).
+    for (std::uint32_t v = 0; v < pos.size(); ++v)
+        for (auto k = first[v]; k < first[v + 1]; ++k) {
+            const auto w = partners[k];
+            if (w >= v) break;
+            if (key[w] != key[v]) continue;
+            map[v] = std::min(w, map[w]);
+            break;
+        }
+    // 0x82AC0EB8: the cells the cube pos +- tol overlaps (z, y, x ascending), each cell's vertices within tol in list order
+    for (std::uint32_t v = 0; v < pos.size(); ++v) {
+        if (first[v] == first[v + 1]) continue; // no partner: no update in any cell
+        const auto x0 = cell(pos[v].x - tol, origin.x), x1 = cell(pos[v].x + tol, origin.x);
+        const auto y0 = cell(pos[v].y - tol, origin.y), y1 = cell(pos[v].y + tol, origin.y);
+        const auto z0 = cell(pos[v].z - tol, origin.z), z1 = cell(pos[v].z + tol, origin.z);
+        for (auto cz = z0; cz <= z1; ++cz) for (auto cy = y0; cy <= y1; ++cy) for (auto cx = x0; cx <= x1; ++cx) {
+            const auto k = key_of(cx, cy, cz);
+            if (!keys.count(k)) continue;
+            for (auto at = first[v]; at < first[v + 1]; ++at) {
+                const auto w = partners[at];
+                if (key[w] != k) continue;
+                map[w] = std::min(map[w], std::min(v, map[v]));
+                map[v] = std::min(map[v], std::min(w, map[w]));
+            }
+        }
+    }
+    return map;
 }
 
 std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces, float tol, ParkFuseStats* stats) {
@@ -109,53 +192,7 @@ std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces,
     st.vertices = pos.size();
 
     // ---- 0x82AC10E8: weld (lowest index within tol, one pass over a cell hash) -------------------------------------------------
-    const float tol2 = tol * tol;
-    const auto d2 = [&](std::uint32_t a, std::uint32_t b) {
-        const float dx = pos[a].x - pos[b].x, dy = pos[a].y - pos[b].y, dz = pos[a].z - pos[b].z;
-        return std::fma(dz, dz, std::fma(dy, dy, dx * dx));
-    };
-    std::vector<std::uint32_t> map(pos.size());
-    for (std::uint32_t i = 0; i < map.size(); ++i) map[i] = i;
-    if (!pos.empty()) {
-        Vec3 lo = pos[0], hi = pos[0];
-        for (const auto& p : pos) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; }
-        const float dx = hi.x - lo.x, dy = hi.y - lo.y, dz = hi.z - lo.z, volume = dx * dy * dz;
-        const float s = volume == 0.f ? 0.1f : std::max(std::pow(volume, 0.33333334f), tol * 5.0f);
-        const float inv = 1.0f / s;
-        const Vec3 origin{lo.x - 0.2345f * s, lo.y - 0.2345f * s, lo.z - 0.2345f * s};
-        const auto bits = [](int n) { int b = 0; while (n > 0) { ++b; n >>= 1; } return b; };
-        const int bx = bits(static_cast<int>(dx * inv)), by = bits(static_cast<int>(dy * inv));
-        const auto cell = [&](float p, float o) { return static_cast<std::int64_t>(static_cast<int>((p - o) * inv)); };
-        const auto key_of = [&](std::int64_t cx, std::int64_t cy, std::int64_t cz) { return (cz << (bx + by)) + (cy << bx) + cx; };
-        std::vector<std::pair<std::int64_t, std::uint32_t>> list(pos.size());
-        for (std::uint32_t i = 0; i < pos.size(); ++i) list[i] = {key_of(cell(pos[i].x, origin.x), cell(pos[i].y, origin.y), cell(pos[i].z, origin.z)), i};
-        std::sort(list.begin(), list.end());
-        std::unordered_map<std::int64_t, std::pair<std::size_t, std::size_t>> cells; // key -> [first, end) in list
-        for (std::size_t i = 0; i < list.size();) {
-            std::size_t j = i;
-            while (j < list.size() && list[j].first == list[i].first) ++j;
-            cells[list[i].first] = {i, j};
-            for (std::size_t k = i; k < j; ++k) // 0x82AC0CE0: the first earlier vertex of the cell within tol
-                for (std::size_t p = i; p < k; ++p)
-                    if (d2(list[k].second, list[p].second) < tol2) { map[list[k].second] = std::min(list[p].second, map[list[p].second]); break; }
-            i = j;
-        }
-        for (std::uint32_t v = 0; v < pos.size(); ++v) { // 0x82AC0EB8: the cells the cube pos +- tol overlaps
-            const auto x0 = cell(pos[v].x - tol, origin.x), x1 = cell(pos[v].x + tol, origin.x);
-            const auto y0 = cell(pos[v].y - tol, origin.y), y1 = cell(pos[v].y + tol, origin.y);
-            const auto z0 = cell(pos[v].z - tol, origin.z), z1 = cell(pos[v].z + tol, origin.z);
-            for (auto cz = z0; cz <= z1; ++cz) for (auto cy = y0; cy <= y1; ++cy) for (auto cx = x0; cx <= x1; ++cx) {
-                const auto found = cells.find(key_of(cx, cy, cz));
-                if (found == cells.end()) continue;
-                for (std::size_t k = found->second.first; k < found->second.second; ++k) {
-                    const auto w = list[k].second;
-                    if (w == v || !(d2(v, w) < tol2)) continue;
-                    map[w] = std::min(map[w], std::min(v, map[v]));
-                    map[v] = std::min(map[v], std::min(w, map[w]));
-                }
-            }
-        }
-    }
+    const std::vector<std::uint32_t> map = park_fuse_weld(pos, tol);
     for (auto& t : tris) for (auto& v : t.v) v = map[v];
     for (std::uint32_t i = 0; i < map.size(); ++i) st.welded += map[i] != i;
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "ambience_pcm.hpp"
+#include "skate3/io/long_path.hpp"
 #include "world_ambience_assets.hpp"
 #include "world_ambience_state.hpp"
 #include "mixmap_runtime.hpp"
@@ -24,7 +25,7 @@ class WorldAmbienceEngine {
     bool shared_{};
     std::int32_t input_{},shared_level_{},shared_pitch_{4096},shared_filter_{25000};
     static MixMapRuntime load_mixmap(const std::filesystem::path& path) {
-        std::ifstream f(path,std::ios::binary);
+        skate3::io::ifstream f(path,std::ios::binary);
         if(!f) throw std::runtime_error("Missing ambience MixMap");
         std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(f)),{});
         return MixMapRuntime::from_bytes(bytes);

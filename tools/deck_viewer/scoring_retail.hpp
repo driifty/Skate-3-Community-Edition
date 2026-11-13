@@ -6,6 +6,7 @@
 //    (private/menu/tu3-mapped.bin, written by tools/prepare_tu3.py).
 // Joins skate3_assets (vault reader) and skate3_core (scoring engine), which do not depend on each other.
 #include "skate3/assets/scoring_vault.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/scoring.hpp"
 
 #include <filesystem>
@@ -62,11 +63,8 @@ private:
 
 // gScorableInfo (RECOVERED layout: u32 id, i32 link0 (convert-from), i32 link1, u32 category, u32 trick type,
 // char* name). Returns an empty catalog when the image is missing or does not hold the table at that address.
-inline scoring::ScorableCatalog load_scorable_catalog(const std::filesystem::path& tu3_image) {
+inline scoring::ScorableCatalog load_scorable_catalog(std::span<const std::uint8_t> d) {
     scoring::ScorableCatalog out;
-    std::ifstream in(tu3_image, std::ios::binary);
-    if (!in) return out;
-    const std::vector<std::uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     constexpr std::uint32_t base = 0x82000000u, table = 0x820862A8u;
     const auto u32 = [&](std::uint32_t a) -> std::optional<std::uint32_t> {
         if (a < base || a - base + 4 > d.size()) return std::nullopt;
@@ -88,6 +86,13 @@ inline scoring::ScorableCatalog load_scorable_catalog(const std::filesystem::pat
         built.set(s);
     }
     return built;
+}
+
+inline scoring::ScorableCatalog load_scorable_catalog(const std::filesystem::path& tu3_image) {
+    skate3::io::ifstream in(tu3_image, std::ios::binary);
+    if (!in) return {};
+    const std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>(in), {});
+    return load_scorable_catalog(bytes);
 }
 
 struct RetailScoring {
@@ -135,9 +140,9 @@ inline void fill_retail_scoring(const assets::ScoringVault& v, RetailScoring& ou
     }
 }
 
-inline void load_retail_scoring(const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, RetailScoring& out) {
+inline void load_retail_scoring(const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, RetailScoring& out, std::span<const std::uint8_t> image = {}) {
     fill_retail_scoring(assets::load_scoring_vault(db_big), out);
-    out.catalog = load_scorable_catalog(tu3_image);
+    out.catalog = image.empty() ? load_scorable_catalog(tu3_image) : load_scorable_catalog(image);
 }
 
 } // namespace skate3::viewer

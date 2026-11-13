@@ -28,6 +28,12 @@ struct ParkFuseStats {
 // stable order, not the KD leaf order) and the VMX acos / log2 / rsqrt estimate bits at exact code boundaries (INFERRED).
 std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces, float weld_tolerance = 0.02f, ParkFuseStats* stats = nullptr);
 
+// The weld stage (0x82AC10E8): each vertex's representative (an index <= its own). The builder's cell hash (cells of the cube root of
+// the bounding volume) and its two passes as fuse_park_collision runs them: per cell the first earlier vertex within the tolerance,
+// then every pair within the tolerance in the cube's cells, in the builder's order. The within-tolerance pairs are found through a
+// fine grid (exact: the same pairs in the same order as scanning each cell, without the O(n^2) cell scan).
+std::vector<std::uint32_t> park_fuse_weld(std::span<const Vec3> positions, float weld_tolerance);
+
 // One edge byte (0x82AC2438 -> 0x82AC2390 / 0x82AC0140) from the edge value m and whether the edge found a partner.
 std::uint8_t park_fuse_edge_byte(float m, bool matched);
 // The builder's edge value of two unit normals across edge direction e (0x82AC00A0): flat / convex in [-1, 1], concave in [1, 3].

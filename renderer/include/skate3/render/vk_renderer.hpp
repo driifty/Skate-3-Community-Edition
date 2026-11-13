@@ -55,6 +55,12 @@ struct ScreenBlur {
     float radius[2]{};
     float tint[4]{1.f, 1.f, 1.f, 1.f};
     bool masked = false;
+    // The session-marker TV static (TU3 postfx_basictex_fisheye_noisePS, research/SESSION_MARKER.md "The noise pass"), applied in
+    // the last (vertical) pass: out = scene * noise_fade[0] + grain * noise_fade[1]; the f_NoiseDotP1 / P2 channel weights and the
+    // f_NoiseScroll offsets come from PostFX::SetNoiseParameters 827EDE58 (PauseMenuHost::marker_noise). Not with `masked`.
+    bool noise = false;
+    float noise_fade[2]{1.f, 0.f};
+    float noise_p1[4]{}, noise_p2[4]{}, noise_scroll[4]{};
 };
 
 struct ShadowParams {
@@ -126,6 +132,24 @@ struct FrameParams {
     std::uint32_t filter_value{};
     bool show_collision = true, show_gizmos = true, gizmos_on_top = true;
     bool show_map = true;
+    // View-frustum culling of the static map (research/RENDER_CULL_LOD.md): only the clusters whose world box meets the view frustum
+    // are drawn (frustum_cull false: the whole map, the pre-culling path). detail_cull: TU3's island area test (DoFrustumCulling
+    // 82817048) for clusters that carry retail island areas; renderview's parameters.
+    bool frustum_cull = true;
+    bool detail_cull = true;
+    // Anti-frustum (viz curtain) selection radius: rendering/viz_curtains 0x26E595493AC54662 (300 m; AntiFrustumManager::
+    // Select_Antifrustums 827FD548 reads it). 0: no occluder culling.
+    float curtain_radius = 0.f;
+    // ==== proxy world ==== TU3's Pres cell residency (VisualMapData::residency, research/RENDER_CULL_LOD.md 1.6): full-detail cells in
+    // the 5 x 5 block around the stream focus, the district's proxy world for the cells outside it. The focus is the local skater
+    // (Pres_LocalPlayerStreamerController 8272AA88; the camera in ICE / replay scenes); without one the camera position is used.
+    // proxy_world false: every full-detail cell and no proxy (the draw before streaming, for comparisons).
+    bool proxy_world = true;
+    bool has_stream_focus = false;
+    Vec3 stream_focus{};
+    // The loaded full-detail cells (CellStreamPump::pres, MapResidency::cells order): TU3's one-request-per-update timing. Empty: the
+    // cells around stream_focus, all at once.
+    std::span<const std::uint8_t> resident_cells{};
     bool show_skater = true;
     bool glass_response = true; // false: previous diffuse-only family 13/16 response (comparison)
     Mat4 skater_view_projection{};
@@ -135,6 +159,12 @@ struct FrameParams {
     // pass. Already in world space, material ids already rebased. Copied into the
     // current frame's host-coherent buffer after its fence; no simulation writes.
     std::span<const assets::SkateVertex> board_vertices;
+    // Per extra actor instance of the stream (VisualMapData::actor_instances order): whether it is posed this frame (a hidden one's slice
+    // holds collapsed vertices) and the world box of its posed vertices. The renderer leaves out hidden instances and those outside the
+    // view (scene: the camera frustum + anti-frustums) or a cascade tile (x / y planes): TU3's per-entity scene / CSM culls
+    // (research/RENDER_CULL_LOD.md 1.1). Empty: every instance is drawn as before.
+    struct ActorView { bool shown = false; Vec3 minimum{}, maximum{}; };
+    std::span<const ActorView> actor_instances;
     // board_vertices also covers the character (actor) ranges of the model:
     // draw them from the same dynamic stream with board_view_projection.
     bool board_stream_includes_actor = false;
@@ -174,12 +204,31 @@ struct FrameParams {
     MapView map_view = MapView::lit;
     float world_exposure = 1.f; // explicit frame scale, independent of character baseline
     float exposure = 1.f;                              // basic-lit lightmap scale (approximation)
+    // HOST user exposure (the deck viewer's config.ini exposure_ev / --exposure-ev / Up and Down in play; not a TU3 setting): a
+    // linear scale, 2^EV, on the frame exposure the game feeds its lit programs (g_envattributes[2].x = world_exposure x exposure:
+    // every native world program incl. the sky, and the native character), so the brighter or darker scene still runs through the
+    // game's own tone chain, bloom threshold and colour grade. The stand-in shaders without that input take the same scale
+    // (map.frag host_exposure). 1 = the retail image, bit for bit.
+    float user_exposure = 1.f;
     std::array<float, 3> clear_colour{0.075f, 0.08f, 0.095f}; // diagnostic background, not the sky
     // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
     std::span<const LineVertex> debug_tested, debug_on_top;
     BloomParams bloom;
-    // Used while park_items.skatepark is set, bloom runs (enabled or native_output) and map_view is lit; otherwise the fast uber.
+    // ==== Killed It effect ==== (Effects.StartKilledItEffect 82D5B8B8 -> cMsgKilledItEffect 0xD9F0E119 -> 82727E50 -> PostFX+0xD46..0xD58;
+    // VisualFX_Animation 827F607C, RECOVERED): while on, the FxMatrix is lerped from the default rows to ApplyFX_NEW 827F13D8 of the
+    // challenge's tKilledItEffect (saturation, add, contrast, frames) by min(frames since on / its frame count, 1). killed_it_rows are
+    // ApplyFX_NEW's three rows (r, g, b, offset) for (rgb, 1); killed_it_mix 0 = off. Park worlds lerp their visualfx FxMatrix rows; the
+    // open world's fast uber applies lerp(identity, rows) to its scene x 1.41 + bloom (HOST: TU3 switches to set 4414 there).
+    float killed_it_mix = 0.f;
+    std::array<std::array<float, 4>, 3> killed_it_rows{};
+    // Used while park_items.skatepark (or ice_postfx) is set, bloom runs (enabled or native_output) and map_view is lit; otherwise
+    // the fast uber.
     ParkPostFxParams park_postfx;
+    // ==== replay-camera-menu ==== the ICE editor's post-effect set: PostFX 0x827F4D28 picks 4414 (0x113E) while
+    // ICELITEManager::IsEditorOn (the Replay Editor) and clears 0x10; 827F50B0 runs the same passes as park set 286 (bloom 4, visualfx
+    // 0x100, effect 8, full uber 2; bits 0x20 / 0x1000 have no branch there). The park post effects run with park_postfx's constants
+    // (the host overrides the colour matrix rows from the take). Green Screen: (set & ~0x17) | 2 = no bloom (bloom.enabled false).
+    bool ice_postfx = false;
     // SetParameters_MotionBlur 0x827F3418's previous camera (research/park_editor/remaining.md 6.2.5, R): GetMatrixPrevious 827E1E30
     // returns the interpolated CameraFrame's mMatrixPrevious, i.e. the camera one camera-sim tick earlier at this frame's
     // interpolation phase (DoSimRestore 827A0080 lerps mMatrix and mMatrixPrevious with the same t, 828E1588), and the current matrix
@@ -197,6 +246,15 @@ struct FrameParams {
     // 0xFFFFFFFF), drawn at the end of the scene pass, with depth state 0x83067B48 (z test LESSEQUAL = reverse-Z GREATER_OR_EQUAL,
     // z write), the FE alpha blend 0x83068094 and no culling (simpledraw's 830782DC). Needs upload_ui_textures.
     std::span<const RibbonVertex> park_gizmo;
+    // ==== replay-camera-menu ==== CLIP-space triangles (x, y in -1..1; drawn with an identity matrix) blended over the scene at the
+    // end of the scene pass, after the park gizmo: the Replay Editor's tint quad (RenderMan 0x827FF7D0 -> 0x827FE770 draws it there,
+    // after 0x8277F838 and before RenderTarget::End and the post effects: Draw_QuadList full screen, blend 0x83068094 = SRC_ALPHA /
+    // ONE_MINUS_SRC_ALPHA, no depth test and no depth write (so the post passes keep the scene depth). The white texture 0xFFFFFFFF.
+    std::span<const RibbonVertex> scene_overlay;
+    // ==== skater photo ==== (research/CAS_SKATER_PHOTO.md) world-space triangles with UI textures drawn FIRST in the scene pass
+    // (before the map and the characters) with the park gizmo's pipeline: the photo's background behind the skater.
+    // Needs upload_ui_textures.
+    std::span<const RibbonVertex> backdrop;
     // The constant blocks of the RibbonBatch::spline_block batches (spline_defaultVS run on the GPU, ribbon_spline.vert).
     std::span<const SplineBlock> ribbon_splines;
     // The skate.Park ribbon labels (0x82869488, after the gizmo in 0x8277F838: the scene target, before the post effects): glyph quads as
@@ -237,9 +295,15 @@ public:
         // the FE blur and UI run single-sampled on the resolved image.
         std::uint32_t msaa_samples = 1;
         UpscaleFilter upscale = UpscaleFilter::bicubic; // presentation only
+        // HOST (loading times): build the map pipelines on worker threads from the renderer's start, on one fixed descriptor layout
+        // shared by every visual map that fits it, so no later map load compiles or waits for them (research/LOADING_TIMES.md).
+        bool prepare_map_pipelines = false;
     };
     VulkanRenderer(NativeWindow, std::uint32_t width, std::uint32_t height, Options);
     ~VulkanRenderer();
+    // HOST (loading times): start compiling the fixed layout's map pipelines on worker threads now (Options::prepare_map_pipelines;
+    // once; without this call the first map that uses the layout starts it).
+    void prepare_map_pipelines();
     VulkanRenderer(const VulkanRenderer&) = delete;
     VulkanRenderer& operator=(const VulkanRenderer&) = delete;
 
@@ -250,12 +314,31 @@ public:
     // caster_indices: how many of the first indices also cast into the dynamic shadow maps (default: all).
     void upload_dynamic_props(std::span<const assets::SkateVertex>, std::span<const std::uint32_t> indices, std::size_t caster_indices = ~std::size_t{0},
                               DynamicPropRanges ranges = {});
+    // Rewrites vertices [first, first + n) of the last upload_dynamic_props in place (same indices, ranges and casters), copied at the
+    // start of the next frame's command buffer behind pipeline barriers: no device wait, no reallocation (the skate.Park editor's held
+    // items moving). False (nothing queued) when the range is outside that upload or too much is queued: upload again instead.
+    bool update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex>);
     // Uploads visual map geometry, materials and RGBA8 mip-0 textures; mips are
     // generated on the GPU with a box filter (approximation: original mips are
     // not in the .skate intermediate). Texture ids are one-based; slot 0 = white.
     // Progress runs on the render thread between completed transfer batches.
     // It may present UI-only frames; it must not start another scene upload.
     VisualMapStats upload_visual_map(const VisualMapData&, std::span<const assets::SkateTexture>, const std::function<void()>& progress = {});
+    // ---- world texture streaming (research/WORLD_STREAMING_TEXTURES.md)
+    // Shows `texture` (the original stored format and mips) for map texture `id` (one-based, as the materials use it) instead of
+    // the copy upload_visual_map uploaded; nullptr returns to that copy. The upload runs inside the next frames' command buffers
+    // (a per-frame byte budget) and the descriptor follows each frame in flight, so nothing waits for the GPU. No-op without a map.
+    void stream_map_texture(std::uint32_t id, std::shared_ptr<const assets::GpuTexture> texture);
+    // Uploads every queued stream texture now (one blocking submit): before the first frame, after a teleport.
+    void flush_streamed_textures();
+    struct StreamedTextureStats {
+        std::uint64_t map_texture_bytes{};  // upload_visual_map's images (GPU allocation sizes)
+        std::uint64_t streamed_bytes{};     // swapped-in stream images now
+        std::size_t streamed{}, queued{};
+        std::uint64_t uploaded_last_frame{}; // bytes copied in the last frame
+        std::uint64_t uploaded_total{};
+    };
+    StreamedTextureStats streamed_texture_stats() const;
     // The retail deck occlusion sprite (globaltextures.rx2 board_occlusion.Texture).
     // Until set, a white texture is bound (no occlusion).
     void set_board_occlusion_texture(const assets::SkateTexture&);
@@ -276,6 +359,11 @@ public:
     // swapchain). With `capture`, the INTERNAL render image (unscaled, before
     // presentation) is read back as RGBA8.
     bool draw_frame(const FrameParams&, Capture* capture = nullptr);
+    // ==== skater photo ==== Draws the frame's scene into the renderer's own off-screen target of `size` (colour + depth, the
+    // scene's MSAA) and reads it back into `capture` (RGBA8, `size`). Nothing is acquired from, drawn into or presented to the
+    // swapchain: the window keeps its last presented frame. No bloom, FE blur, park post effects or UI (TU3 renders the
+    // Edit Skaters photo into RenderMan +664 this way, research/CAS_SKATER_PHOTO.md 3). The target is released afterwards.
+    bool draw_offscreen(const FrameParams&, Extent size, Capture& capture);
     void wait_idle();
 
     const std::string& device_name() const;

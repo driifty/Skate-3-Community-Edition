@@ -63,6 +63,9 @@ struct ParkModelOptions {
     bool decode_textures = true;       // false: texture names / sizes only (rgba empty), as SkateLoadOptions::decode_textures
     bool render_only_collision = true; // HOST: geometry.collision = the visible triangles (what the viewer loads the .skate with)
     bool cache_textures = true;        // ParkModelLibrary: keep each decoded texture for later models (clear_texture_cache frees)
+    // The game's own texture data instead of RGBA: SkateTexture::original (stored format and mips, rows flipped like the RGBA
+    // copy, xenos_texture.hpp) with rgba empty; a texture whose format extract_xenos_texture does not read keeps the RGBA decode.
+    bool original_textures = false;
 };
 
 // How one texture of a model was decoded (diagnostics; the comparison test uses it to label documented deviations).
@@ -105,7 +108,7 @@ private:
     std::unordered_map<std::uint64_t, std::vector<Located>> textures_; // id -> copies, archive order
     mutable std::mutex mutex_;
     mutable std::unordered_map<std::uint64_t, std::unordered_map<std::size_t, std::shared_ptr<const Cached>>> cache_;
-    std::shared_ptr<const Cached> texture(std::uint64_t id, std::size_t model_archive, bool decode, bool cache) const;
+    std::shared_ptr<const Cached> texture(std::uint64_t id, std::size_t model_archive, bool decode, bool cache, bool original = false) const;
 };
 
 // One model without a library (indexes the archives for this call). `recipe_item.arena_id` names the model file.

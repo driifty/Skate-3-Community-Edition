@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Native sides of the pause crossbar's offline submenus (evidence: research/PAUSE_SUBMENUS.md).
 #include "skate3/assets/pause_submenus.hpp"
+#include "skate3/io/long_path.hpp"
+#include "skate3/assets/cheat_codes.hpp"
+#include "skate3/assets/profile_save.hpp"
+#include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/game_data.hpp"
 #include "skate3/assets/save_hooks.hpp"
 #include <algorithm>
 #include <iostream>
@@ -13,11 +18,12 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <tuple>
 namespace skate3::assets {
 namespace {
 std::vector<std::vector<std::string>> read_records(const std::filesystem::path& file) {
     std::vector<std::vector<std::string>> out;
-    std::ifstream in(file);
+    skate3::io::ifstream in(file);
     for (std::string line; std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
@@ -43,6 +49,16 @@ std::string utf8(const std::u16string& s) {
     }
     return out;
 }
+// The characters TU3's keyboard state takes for masks 0 / 1: the accepted text is checked against the localized
+// ALL_VALID_ALPHANUMERIC_CHARACTERS (0x82639590); a miss shows popup 0x107 (ID_COMMON_WARNING_TITLE /
+// ID_VIRTUALKEYBOARD_ALPHA_NUMERIC_STRING_ERROR / ID_COMMON_OK) and the keyboard again. HOST: the entry popup checks each typed
+// key against the set instead (TextEdit::valid_characters). Empty without that string: letters, digits and space.
+template <class Localize> std::string keyboard_characters(const Localize& localize) {
+    constexpr std::string_view id = "ALL_VALID_ALPHANUMERIC_CHARACTERS";
+    if (!localize) return {};
+    const std::string set = utf8(localize(id));
+    return set == id ? std::string() : set;
+}
 // gFETrickGuideGestures (TU3 0x830273C8): the gesture_item symbol suffix per eSk8ControllerGesture; 58/59 map to "".
 constexpr std::array<const char*, 58> kGestures{
     "", "grind_5_0_Grind", "grind_fs_5_0", "grind_fs_bluntslide", "grind_fs_boardslide", "grind_fs_crooks", "grind_fs_lipslide",
@@ -66,7 +82,110 @@ constexpr std::array<const char*, 4> kConnectors{"", "Plus", "Arrow", "Or"};
 // ================================================================ Trick Guide
 TrickGuideScreen::TrickGuideScreen(std::shared_ptr<const AptMovieContext> movie)
     : RetailScreen(std::move(movie), "TrickGuide", {"FETrickTutorial", "Tricks"}) {}
+// ==== trick guide ==== the menu straight from the game's db.big (tools/menus/export_menu_data.py's export, done at run time):
+// categories in gFETrickGuideCategories order (0x830274B0), each one's sub-category refs (Hash_57035D975F71D506), a sub-category's
+// tricks = the scoring_trick collections whose MenuCategory names it, sorted by Hash_F9E5D2F69066E925 (then by key).
+bool TrickGuideScreen::load_db() {
+    std::error_code ec;
+    if (db_big.empty() || !skate3::io::is_regular_file(db_big, ec)) return false;
+    try {
+        const auto db = load_attrib_database(db_big);
+        constexpr std::uint64_t kTitle = 0x7296FFD6010D73EFull, kDesc = 0x273DF7D4EE7A4C1Cull, kSubs = 0x57035D975F71D506ull,
+                                kHasTricks = 0xA990472B974734C3ull, kSlots = 0x03ACC9F200807B87ull, kTrickTitle = 0x843613E915014627ull,
+                                kTrickDesc = 0x4663ADFED2CD5EF7ull, kTrickSort = 0xF9E5D2F69066E925ull,
+                                kAnim = 0x3B71EA27D53D7C4Full, kCamera = 0x3D3A79F16DCB54BBull, kTrack = 0xFB37E863C5C1700Dull;
+        const auto field = [&](const AttribCollection& c, std::uint64_t key) -> const AttribValue* {
+            const auto f = db.resolve_field(c, key);
+            return f ? f->value : nullptr;
+        };
+        const auto text_of = [&](const AttribCollection& c, std::uint64_t key) {
+            const auto* v = field(c, key);
+            std::string s;
+            if (v && v->is_text() && !v->array) s = v->text();
+            return s == "#ATTRIB_MISSING_STRING" ? std::string() : s;
+        };
+        const auto int_of = [&](const AttribCollection& c, std::uint64_t key, int fallback) {
+            const auto* v = field(c, key);
+            if (!v || v->array || v->raw.empty()) return fallback;
+            const auto& r = v->raw;
+            if (v->def && v->def->size == 1) return static_cast<int>(r[0]);
+            if (v->def && v->def->size == 2) return static_cast<int>(static_cast<std::int16_t>(r[0] << 8 | r[1]));
+            return r.size() >= 4 ? v->as_int32() : fallback;
+        };
+        const auto slots_of = [&](const AttribCollection& c) {
+            std::array<int, 12> out{};
+            const auto* v = field(c, kSlots);
+            if (!v || !v->array) return out;
+            std::size_t k = 0;
+            for (const auto& item : v->array->items) {
+                for (std::size_t w = 0; w < 3 && k < 12 && item.size() >= 4 * (w + 1); ++w, ++k)
+                    out[k] = static_cast<int>(item[4 * w] << 24 | item[4 * w + 1] << 16 | item[4 * w + 2] << 8 | item[4 * w + 3]);
+                if (k >= 12) break;
+            }
+            return out;
+        };
+        const std::uint64_t camera_class = attrib_hash64("trickbook_camera_tracks");
+        const auto demo_of = [&](const AttribCollection& c, Item& item) { // SetNewTrickName: the clip and its camera track
+            item.anim = text_of(c, kAnim);
+            // Attrib::Gen::ClassRefSpec_trickbook_camera_tracks: 16 bytes {u64 key, u64}, the class implied by the type
+            if (const auto* ref = field(c, kCamera); ref && !ref->array && ref->raw.size() >= 8) {
+                std::uint64_t key = 0;
+                for (std::size_t b = 0; b < 8; ++b) key = key << 8 | ref->raw[b];
+                if (key)
+                    if (const auto* tracks = db.find_collection(camera_class, key)) item.camera = int_of(*tracks, kTrack, -1);
+            }
+        };
+        const std::uint64_t trick_class = attrib_hash64("scoring_trick"), menu_category = attrib_hash64("MenuCategory");
+        std::vector<Item> categories;
+        for (const char* name : {"flip_tricks", "air_tricks", "grinds", "manuals", "hall_of_meat", "other_tricks", "actions", "terminology"}) {
+            const auto* cat = db.find_collection("scoring_trickcategory", name);
+            if (!cat) continue;
+            Item c{text_of(*cat, kTitle), text_of(*cat, kDesc)};
+            if (const auto* subs = field(*cat, kSubs); subs && subs->array)
+                for (const auto& ref : subs->array->items) {
+                    if (ref.size() < 16) continue;
+                    std::uint64_t class_key = 0, key = 0;
+                    for (int b = 0; b < 8; ++b) { class_key = class_key << 8 | ref[static_cast<std::size_t>(b)]; key = key << 8 | ref[static_cast<std::size_t>(8 + b)]; }
+                    const auto* sub = db.find_collection(class_key, key);
+                    if (!sub) continue;
+                    Item s{text_of(*sub, kTitle), text_of(*sub, kDesc)};
+                    s.has_tricks = int_of(*sub, kHasTricks, 0) != 0;
+                    s.slots = slots_of(*sub);
+                    demo_of(*sub, s);
+                    if (s.has_tricks) {
+                        std::vector<std::tuple<int, std::uint64_t, const AttribCollection*>> tricks;
+                        for (const auto& t : db.collections()) {
+                            if (t.class_key != trick_class) continue;
+                            const auto* mc = field(t, menu_category);
+                            if (mc && !mc->array && mc->raw.size() >= 24 && mc->refspec().key == sub->key) tricks.emplace_back(int_of(t, kTrickSort, 0), t.key, &t);
+                        }
+                        std::sort(tricks.begin(), tricks.end(), [](const auto& a, const auto& b) {
+                            return std::get<0>(a) != std::get<0>(b) ? std::get<0>(a) < std::get<0>(b) : std::get<1>(a) < std::get<1>(b);
+                        });
+                        for (const auto& [sort, key2, t] : tricks) {
+                            Item ti{text_of(*t, kTrickTitle), text_of(*t, kTrickDesc)};
+                            ti.slots = slots_of(*t);
+                            demo_of(*t, ti);
+                            s.children.push_back(std::move(ti));
+                        }
+                    }
+                    c.children.push_back(std::move(s));
+                }
+            categories.push_back(std::move(c));
+        }
+        if (categories.empty()) return false;
+        categories_ = std::move(categories);
+        std::size_t tricks = 0;
+        for (const auto& c : categories_) for (const auto& s : c.children) tricks += s.children.size();
+        events.push_back("TrickGuide: " + std::to_string(categories_.size()) + " categories, " + std::to_string(tricks) + " tricks from " + db_big.string());
+        return true;
+    } catch (const std::exception& e) {
+        events.push_back(std::string("TrickGuide: db.big unreadable: ") + e.what());
+        return false;
+    }
+}
 void TrickGuideScreen::load() {
+    if (load_db()) return;
     for (const auto& r : read_records(data_dir / "trickguide.txt")) {
         if (r.size() < 3) continue;
         Item item{r[1], r[2]};
@@ -75,7 +194,19 @@ void TrickGuideScreen::load() {
         else if (r[0] == "sub" && !categories_.empty()) { item.has_tricks = r.size() > 3 && r[3] == "1"; slots_from(4); categories_.back().children.push_back(std::move(item)); }
         else if (r[0] == "trick" && !categories_.empty() && !categories_.back().children.empty()) { slots_from(3); categories_.back().children.back().children.push_back(std::move(item)); }
     }
-    if (categories_.empty()) events.push_back("TrickGuide: no private/menu/trickguide.txt (run tools/menus/export_menu_data.py)");
+    if (categories_.empty()) events.push_back("TrickGuide: no db.big and no private/menu/trickguide.txt (run tools/menus/export_menu_data.py)");
+    else events.push_back("TrickGuide: HOST fallback private/menu/trickguide.txt (no db.big): no demonstration clips");
+}
+void TrickGuideScreen::update(double seconds) { // OnUpdate_CC 0x82619A20 state 2: send a changed selection once the delay ran out
+    RetailScreen::update(seconds);
+    if (!is_open()) return;
+    if (send_delay_ms_ > 0.0) send_delay_ms_ -= seconds * 1000.0;
+    if (send_delay_ms_ <= 0.0 && !selected_.anim.empty() && selected_.anim != demo_.anim) { // StringCompare of the names only
+        demo_.anim = selected_.anim;
+        demo_.camera = selected_.camera;
+        ++demo_.serial;
+        send_delay_ms_ = 60.0;
+    }
 }
 const std::vector<TrickGuideScreen::Item>* TrickGuideScreen::rows() const {
     if (level_ == 0) return &categories_;
@@ -115,6 +246,10 @@ void TrickGuideScreen::select(int index) { // OnMenuSelect 0x82618D98 -> Populat
 }
 void TrickGuideScreen::on_open() {
     level_ = 0; selection_ = 0; history_ = {}; skipped_level1_ = false; slots_ = {};
+    // OnEnter 0x82618A40: trickguide_fs_noseblunt_01 on camera track 1, the send delay 60
+    selected_ = Demo{"trickguide_fs_noseblunt_01", 1, 0};
+    demo_ = Demo{selected_.anim, selected_.camera, demo_.serial + 1};
+    send_delay_ms_ = 60.0;
     queue_state(0);
     queue_state(10);
 }
@@ -130,21 +265,33 @@ bool TrickGuideScreen::on_input(FeInput in) { // ReceiveInput 0x82618F38
     update_input(key_of(in));
     return false;
 }
+// GetString 0x826191B0 / GetStringByIndex 0x82619100 hand the movie the collections' Text as it is: "ID_TRICK_FLIP_KICKFLIP" for flip
+// tricks, "GRIND_BS_50_50" for grinds. Both are keys of the retail english table (GRIND_BS_50_50 -> "BS 50-50"), so TU3's FE localizes
+// keys without the ID_ prefix too (I). The port's FE text rule localizes only ID_ keys; the others are resolved here and passed as
+// literal text ('#'), a key the table lacks stays as it is.
+std::string TrickGuideScreen::shown(const std::string& key) const {
+    if (key.empty() || key.front() == '#' || key.starts_with("ID_") || !localize) return key;
+    return "#" + utf8(localize(key));
+}
 std::optional<AptValue> TrickGuideScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     if (object == "Game") {
-        if (method == "GetMenuItems") { std::vector<AptValue> items; if (const auto* r = rows()) for (const auto& i : *r) items.push_back(AptValue::of(i.title)); return array(std::move(items)); }
+        if (method == "GetMenuItems") { std::vector<AptValue> items; if (const auto* r = rows()) for (const auto& i : *r) items.push_back(AptValue::of(shown(i.title))); return array(std::move(items)); }
         if (method == "OnMenuGetItemEnabled") return AptValue::of(rows() && !rows()->empty());
         if (method == "OnMenuSelect") { select(static_cast<int>(arg_number(args, 1))); return AptValue{}; }
         if (method == "OnMenuHilight") { // 0x82618E98
             selection_ = static_cast<int>(arg_number(args, 1));
             const auto* item = highlighted();
-            if (item && (level_ == 2 || (level_ == 1 && !item->has_tricks))) { slots_ = item->slots; queue_state(11); }
+            if (item && (level_ == 2 || (level_ == 1 && !item->has_tricks))) { // SetNewTrickName 0x82619D38
+                slots_ = item->slots;
+                if (!item->anim.empty()) { selected_.anim = item->anim; selected_.camera = item->camera; }
+                queue_state(11);
+            }
             else queue_state(10);
             return AptValue{};
         }
     }
     if (object == "FETrickTutorial") {
-        if (method == "GetMenuItemData") { const auto* item = highlighted(); return array({AptValue::of(level_), AptValue::of(has_sub_menu()), AptValue::of(item && !item->desc.empty() ? item->desc : std::string("#"))}); }
+        if (method == "GetMenuItemData") { const auto* item = highlighted(); return array({AptValue::of(level_), AptValue::of(has_sub_menu()), AptValue::of(item && !item->desc.empty() ? shown(item->desc) : std::string("#"))}); }
         if (method == "GetCurrentMenuItem") return AptValue::of(selection_);
         if (method == "IsGoofy") return AptValue::of(false); // 0x825AEBF0 is a stub returning false
         if (method == "GetMenuItemGesturesButtons") { // 0x825AE968
@@ -170,46 +317,68 @@ namespace {
 constexpr std::array<const char*, 7> kExtrasOptions{"ID_EXTRA_CHEAT_CODE", "ID_EXTRA_EMERICA_SHOE_CODE", "ID_EXTRA_ETNIES_SHOE_CODE",
                                                     "ID_EXTRA_PRE_SELL_CODE", "ID_EXTRA_CREDITS", "ID_EXTRA_LICENSES", "ID_SKATE_REEL_VIDEOS"};
 constexpr std::array<const char*, 2> kVideos{"ID_ATTRACT_VIDEO", "ID_EXTRA_VIDEO_1"}; // fe_movie entries shown in Extras
-// The cheat table at 0x83025F00 (code -> the popup the effect handler 0x82656198 shows, English).
-struct Cheat { const char* code; const char* result; };
-constexpr std::array<Cheat, 6> kCheats{{
-    {"streetsweeper", "All object locations have been reset"},
-    {"zombie", "Zombie Mode Enabled"},
-    {"miniskaters", "Mini Skater Mode Enabled"},
-    {"mcfly", "Hoverboard Mode Enabled"},
-    {"deadspacetoo", "Isaac Clarke Unlocked"},
-    {"dontbesomayo", "Miracle Whip items unlocked"}}};
 } // namespace
 ExtrasScreen::ExtrasScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Extras", {}) {}
-bool ExtrasScreen::is_open() const { return RetailScreen::is_open() || (credits_ && credits_->is_open()); }
-void ExtrasScreen::update(double seconds) { RetailScreen::update(seconds); if (credits_ && credits_->is_open()) credits_->update(seconds); }
+bool ExtrasScreen::is_open() const {
+    return RetailScreen::is_open() || (credits_ && credits_->is_open()) || (code_popup && code_popup->is_open()) || accepted_code_;
+}
+void ExtrasScreen::close() { // the pause stack popped (Start) under the entry popup: it goes too, with nothing entered
+    if (code_popup && code_popup->is_open() && !accepted_code_) code_popup->close();
+    RetailScreen::close();
+}
+void ExtrasScreen::update(double seconds) {
+    RetailScreen::update(seconds);
+    if (credits_ && credits_->is_open()) credits_->update(seconds);
+    if (code_popup && code_popup->is_open()) code_popup->update(seconds);
+    if (accepted_code_ && !(code_popup && code_popup->is_open())) { // the keyboard state has popped: FE event 0x416E18F6
+        const std::string code = std::move(*accepted_code_);
+        accepted_code_.reset();
+        run_code(code);
+    }
+}
 void ExtrasScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
     if (credits_ && credits_->is_open()) credits_->render(v, b); // state 25 replaces the extras screen
     else RetailScreen::render(v, b);
+    if (code_popup && code_popup->is_open()) code_popup->render(v, b); // the keyboard stand-in, over this screen
 }
-void ExtrasScreen::show_code() {
-    const AptValue args[] = {AptValue::of("#Enter Cheat Code: " + code_ + "_"), AptValue::of("Normal")};
-    call_on("mExtras.panel", "SetHeader", args);
+// OnMenuSelect 0x826558E8 option 0 (RECOVERED): Keyboard::SetData(title = Localizer(hash33(GetOptionTitle 0x82655708 (0))), text =
+// 0x820627D7 "", byte +0x64C = 1 (callbacks, not flow messages 124 / 125), accept = KeyboardAcceptCallback, cancel = 0, mask = 0,
+// length = 0x200, byte +0x64D = 1 (an empty text is accepted)) and PushState(46). XboxKeyboard::Open 0x82639CD8 gives XShowKeyboardUI
+// that title, no description and flags 1 for mask 0. The popup stands in for the console's keyboard (HOST): one line "<title>:
+// <text>" with the caret, A = ID_COMMON_CONTINUE, B cancels.
+void ExtrasScreen::open_code_entry() {
+    if (!code_popup) { events.push_back("Extras cheat code: no popup/sk8popup movie, the code cannot be entered"); return; }
+    code_popup->title_id = kExtrasOptions[0];
+    code_popup->initial_text = nullptr;
+    // HOST: the keyboard takes 0x200 characters and the callback keeps the first 32; a longer text never equals a code either way.
+    code_popup->max_length = cheats::kMaxCodeLength;
+    code_popup->valid_characters = keyboard_characters(localize); // mask 0
+    code_popup->accepted = [this](const std::string& text) { accepted_code_ = text.substr(0, cheats::kMaxCodeLength); };
+    accepted_code_.reset();
+    code_popup->open();
+    events.push_back("Extras cheat code: entry popup open (keyboard state 46)");
 }
-void ExtrasScreen::type(char c) { if (entering_ && code_.size() < 32) { code_.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c)))); show_code(); } }
-void ExtrasScreen::erase() { if (entering_ && !code_.empty()) { code_.pop_back(); show_code(); } }
-void ExtrasScreen::submit() { // KeyboardAcceptCallback 0x82655F98 -> the code table compare (0x82656080)
-    if (!entering_) return;
-    entering_ = false;
-    last_result = "Verification failed. Key is invalid. Please check that the code was entered correctly.";
-    for (const auto& cheat : kCheats) if (code_ == cheat.code) last_result = cheat.result;
-    events.push_back("Extras code '" + code_ + "': " + last_result);
-    const AptValue args[] = {AptValue::of("#" + last_result), AptValue::of("Normal")};
+void ExtrasScreen::run_code(const std::string& code) { // KeyboardAcceptCallback 0x82655F98 -> event 0x416E18F6 -> 0x82655288 -> the compare 0x82656080
+    if (on_code) {
+        last_result.clear();
+        events.push_back("Extras code '" + code + "' accepted (entry popup)");
+        on_code(code);
+        return;
+    }
+    cheats::State local;
+    last_result = cheats::enter(code, true, local).text;
+    events.push_back("Extras code '" + code + "': " + last_result + " (no host: free skate assumed, nothing applied)");
+    if (!ready()) return;
+    const AptValue args[] = {AptValue::of(last_result), AptValue::of("Normal")};
     call_on("mExtras.panel", "SetHeader", args);
 }
 bool ExtrasScreen::input(FeInput in) {
     if (credits_ && credits_->is_open()) { if (credits_->input(in)) credits_->close(); return false; }
-    if (!ready()) return false;
-    if (entering_) {
-        if (in == FeInput::back) { entering_ = false; const AptValue args[] = {AptValue::of("ID_MAIN_MENU_EXTRAS"), AptValue::of("Normal")}; call_on("mExtras.panel", "SetHeader", args); }
-        else if (in == FeInput::select) submit();
+    if (code_popup && code_popup->is_open()) { // A: the accepted text waits for the popup's outro; B: nothing changes (TU3: no cancel callback)
+        if (code_popup->input(in)) { code_popup->close(); events.push_back(accepted_code_ ? "Extras cheat code: accepted" : "Extras cheat code: cancelled"); }
         return false;
     }
+    if (accepted_code_ || !ready()) return false;
     if (in == FeInput::back && videos_) { videos_ = false; call_on("mExtras.mMenu", "Clear"); queue_state(10); flush_states(); return false; }
     return RetailScreen::input(in);
 }
@@ -226,7 +395,7 @@ std::optional<AptValue> ExtrasScreen::native(std::string_view object, std::strin
         const int option = static_cast<int>(arg_number(args, 1));
         if (videos_) { events.push_back("Extras video " + std::to_string(option) + ": not played (no VP6 movie player in the port)"); return AptValue{}; }
         switch (option) {
-        case 0: entering_ = true; code_.clear(); show_code(); break;
+        case 0: open_code_entry(); break;
         case 1: case 2: case 3: events.push_back("Extras promo code: validated online in TU3 (Flow 134..136), not available offline"); break;
         case 4: if (credits_) credits_->open(); break;
         case 5: events.push_back("Extras licenses: the TOS text screen is not ported"); break;
@@ -241,7 +410,7 @@ std::optional<AptValue> ExtrasScreen::native(std::string_view object, std::strin
 CreditsScreen::CreditsScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Credits", {"FECredits"}) {}
 void CreditsScreen::load() { // cCreditsManager::ExtractCreditEntry 0x82D07C40
     lines_.clear();
-    std::ifstream in(data_dir / "credits.txt");
+    skate3::io::ifstream in(data_dir / "credits.txt");
     for (std::string line; std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const auto q0 = line.find('"'), q1 = line.rfind('"');
@@ -280,20 +449,35 @@ std::optional<AptValue> CreditsScreen::native(std::string_view object, std::stri
 }
 
 // ================================================================ Profile: Career
-ProfileScreen::ProfileScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "SkateProfileOffline", {"Progression", "Stats"}) {}
-void ProfileScreen::load() {
-    loaded_ = true;
-    for (const auto& r : read_records(data_dir / "profile.txt")) {
-        if (r.size() < 2) continue;
-        (r[0] == "stat" ? stats_ : bests_).push_back(r[1]);
+ProfileScreen::ProfileScreen(std::shared_ptr<const AptMovieContext> movie, ProfileSave& profile, ProfileProgression progression)
+    : RetailScreen(std::move(movie), "SkateProfileOffline", {"Progression", "Stats"}),
+      profile_(profile), progression_(std::move(progression)) {}
+
+void ProfileScreen::on_prepare() {
+    board_sales_ = 0;
+    if (const auto* rewards = profile_.leaf(save_tag::career_group, kSaveRewardDataTag); rewards && rewards->version == 1) {
+        try { board_sales_ = decode_save_reward_data(*rewards).total_board_sales(); }
+        catch (const std::exception& error) { events.push_back(error.what()); }
     }
-    for (const auto& r : read_records(data_dir / "progression.txt")) {
-        if (r[0] == "career" && r.size() >= 3) career_ = {r[1], r[2]};
-        else if (r[0] == "challenges" && r.size() >= 4) challenges_ = {r[1], r[2], std::atoi(r[3].c_str())};
-        else if (r[0] == "milestone" && r.size() >= 6) milestones_.push_back({r[1], r[2], 0, {r[3] == "1", r[4] == "1", r[5] == "1"}});
-        else if (r[0] == "group" && r.size() >= 5) groups_.push_back({r[2], r[3], std::atoi(r[4].c_str())});
+    status_.reset();
+    try { status_ = profile_.challenge_status(); }
+    catch (const std::exception& error) { events.push_back(error.what()); }
+
+    milestones_.clear();
+    groups_.clear();
+    std::optional<NativeUnlockChunk> unlocks;
+    try { unlocks = profile_.unlocks(); }
+    catch (const std::exception& error) { events.push_back(error.what()); }
+    const auto sources = cas_sources();
+    for (const auto& row : progression_.rows) {
+        if (row.unlock) {
+            const auto& [category, name] = *row.unlock;
+            const auto id = native_unlock_name_hash(name);
+            const bool admitted = (unlocks && unlocks->contains(category, id)) || (sources && sources->dlc_granted(category, id));
+            if (!admitted) continue;
+        }
+        (row.milestone ? milestones_ : groups_).push_back(&row);
     }
-    if (milestones_.empty()) events.push_back("Profile: no private/menu/progression.txt (run tools/menus/export_menu_data.py)");
 }
 void ProfileScreen::on_open() { tab_ = 0; queue_state(5); }
 bool ProfileScreen::on_input(FeInput in) { // ReceiveInput 0x8264C608
@@ -309,42 +493,45 @@ bool ProfileScreen::on_input(FeInput in) { // ReceiveInput 0x8264C608
     return false;
 }
 std::optional<AptValue> ProfileScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
-    static constexpr std::array<std::int64_t, 6> kMilestones{15000, 50000, 100000, 300000, 600000, 1000000}; // progression_action milestone_*
     if (object == "Progression") {
-        if (method == "GetSummaryGroupData") { // 0x825B0AC0
-            // Milestone row: title, icon, board sales, target, skater / park / challenge icon flags, locked. Challenge row: title,
-            // icon, total, completed, killed total, killed (no career save: nothing completed; the killed counter is not traced).
+        const auto challenge = [&](const ProfileProgression::Row& row) {
+            const auto count = row.counts(status_ ? &*status_ : nullptr);
+            return array({AptValue::of(row.title), AptValue::of(row.icon), AptValue::of(count.total),
+                          AptValue::of(count.completed), AptValue::of(count.killable), AptValue::of(count.killed)});
+        };
+        const auto milestone = [&](const ProfileProgression::Row& row, bool locked) {
+            return array({AptValue::of(row.title), AptValue::of(row.icon), AptValue::of(static_cast<double>(board_sales_)),
+                          AptValue::of(static_cast<double>(row.target)), AptValue::of(row.icons[0]), AptValue::of(row.icons[1]),
+                          AptValue::of(row.icons[2]), AptValue::of(locked)});
+        };
+        if (method == "GetSummaryGroupData") { // 825B0AC0
             std::vector<AptValue> milestones, challenges;
-            for (std::size_t m = 0; m < milestones_.size() && m < kMilestones.size(); ++m) {
-                const auto& row = milestones_[m];
-                const bool locked = m > 0 && board_sales < kMilestones[m - 1]; // INFERRED: a milestone opens when the previous one is reached
-                milestones.push_back(array({AptValue::of(row.title), AptValue::of(row.icon), AptValue::of(static_cast<double>(board_sales)),
-                                            AptValue::of(static_cast<double>(kMilestones[m])), AptValue::of(row.icons[0]), AptValue::of(row.icons[1]),
-                                            AptValue::of(row.icons[2]), AptValue::of(locked)}));
+            for (std::size_t i = 0; i < milestones_.size(); ++i) {
+                // Current milestone follows the saved board sales here. TU3 also consults Observatory action state.
+                const bool locked = i > 0 && board_sales_ < milestones_[i - 1]->target;
+                milestones.push_back(milestone(*milestones_[i], locked));
             }
-            for (const auto& row : groups_)
-                challenges.push_back(array({AptValue::of(row.title), AptValue::of(row.icon), AptValue::of(row.total), AptValue::of(0), AptValue::of(0), AptValue::of(0)}));
+            for (const auto* row : groups_) challenges.push_back(challenge(*row));
             return array({array(std::move(milestones)), array(std::move(challenges))});
         }
-        if (method == "GetOverallCareerData")
-            return array({AptValue::of(career_.title), AptValue::of(career_.icon), AptValue::of(static_cast<double>(board_sales)),
-                          AptValue::of(static_cast<double>(kMilestones.back())), AptValue::of(false), AptValue::of(false), AptValue::of(false), AptValue::of(false)});
-        if (method == "GetOverallChallengeData") return array({AptValue::of(challenges_.title), AptValue::of(challenges_.icon), AptValue::of(challenges_.total), AptValue::of(0)});
+        if (method == "GetOverallCareerData") return milestone(progression_.overall_career, false);
+        if (method == "GetOverallChallengeData") return challenge(progression_.overall_challenges);
         if (method == "GetMilestoneDotData") {
             std::vector<AptValue> dots;
-            for (std::size_t m = 0; m < kMilestones.size(); ++m)
-                dots.push_back(array({AptValue::of(static_cast<double>(m + 1) / static_cast<double>(kMilestones.size())), AptValue::of(static_cast<double>(kMilestones[m]))}));
+            for (std::size_t i = 0; i < milestones_.size(); ++i) {
+                const auto position = static_cast<float>(i + 1) / static_cast<float>(milestones_.size());
+                dots.push_back(array({AptValue::of(static_cast<double>(position)), AptValue::of(static_cast<double>(milestones_[i]->target))}));
+            }
             return array(std::move(dots));
         }
     }
     if (object == "Stats") {
-        auto chunk = [&](const std::vector<std::string>& titles) {
+        if (method == "GetStatsChunk" || method == "GetPersonalBestChunk") {
             std::vector<AptValue> rows;
-            for (const auto& t : titles) rows.push_back(array({AptValue::of(t), AptValue::of("#0")})); // no career save: zero values
+            if (statistics) for (const auto& [title, value] : statistics(method == "GetPersonalBestChunk"))
+                rows.push_back(array({AptValue::of(title), AptValue::of("#" + value)}));
             return array(std::move(rows));
-        };
-        if (method == "GetStatsChunk") return chunk(stats_);
-        if (method == "GetPersonalBestChunk") return chunk(bests_);
+        }
         if (method == "GetCareerProfileSelectedTab") return AptValue::of(tab_);
     }
     if (object == "ScreenManager" && method == "CalculateFontHeight") return AptValue::of(24);
@@ -412,15 +599,19 @@ bool MusicPlayerScreen::on_input(FeInput in) { // ReceiveInput 0x8260B6F0
     // FE cues (GlobalFEPlaySound, fe key low halves): core_b_button 0x4CC8B818, core_x_button 0x55E36C95, core_tab
     // 0x38C118E1, core_music_volume_left / _right 0x8D5597BC / 0x06CEC261 (sounds-fe-coverage F; the list's own
     // navigation sounds come from the movie).
-    case FeInput::back:
+    case FeInput::back: // keycode 3: leave edit mode (8260BC50) and then always the exit path 8260BCF8
         play_sound("FE sound 0x4CC8B818");
-        if (edit_) { edit_ = false; queue_state(tab_ == 0 ? 61 : 60); return false; }
+        if (edit_) { edit_ = false; queue_state(tab_ == 0 ? 61 : 60); }
         return true;
-    case FeInput::tab_previous: if (tab_ == 0) return false; play_sound("FE sound 0x38C118E1"); edit_ = false; settings_.music_mode = 1; tab_ = 0; queue_state(0); return false;
+    case FeInput::tab_previous: if (tab_ != 0) play_sound("FE sound 0x38C118E1"); edit_ = false; settings_.music_mode = 1; tab_ = 0; queue_state(0); return false;
     case FeInput::tab_next: if (tab_ == 1) return false; play_sound("FE sound 0x38C118E1"); edit_ = false; settings_.music_mode = 2; tab_ = 1; queue_state(1); queue_state(63); return false;
-    case FeInput::left: case FeInput::right:
-        if (edit_) return false;
+    case FeInput::left: case FeInput::right: {
+        // keycodes 14 / 15 change the volume only outside edit mode on a row whose 83026E70[tab * 4 + row] entry is 2:
+        // {2,0,0,0, 2,1,0,0}, i.e. row 0 of either tab.
+        static constexpr std::array<std::array<int, 4>, 2> kRowKind{{{2, 0, 0, 0}, {2, 1, 0, 0}}};
+        if (edit_ || highlighted_ < 0 || highlighted_ > 3 || kRowKind[static_cast<std::size_t>(tab_ != 0)][static_cast<std::size_t>(highlighted_)] != 2) return false;
         play_sound(in == FeInput::right ? "FE sound 0x06CEC261" : "FE sound 0x8D5597BC");
+    }
         settings_.music_volume = std::clamp(settings_.music_volume + (in == FeInput::right ? 0.1f : -0.1f), 0.f, 1.f);
         if (settings_.music_volume < 0.05f) settings_.music_volume = 0.f;
         queue_state(tab_ == 0 ? 61 : 60);
@@ -711,8 +902,8 @@ void TeamManagementScreen::on_prepare() {
 }
 void TeamManagementScreen::save() const {
     std::error_code ec;
-    std::filesystem::create_directories(save_path.parent_path(), ec);
-    std::ofstream out(save_path, std::ios::trunc);
+    skate3::io::create_directories(save_path.parent_path(), ec);
+    skate3::io::ofstream out(save_path, std::ios::trunc);
     out << "name\t" << team_name_ << "\nlogo\t" << logo_asset_ << "\nplayer\t" << player_name << '\n';
     if (!profile) return;
     try {
@@ -727,49 +918,53 @@ void TeamManagementScreen::save() const {
 }
 void TeamManagementScreen::on_open() { // OnEnter 0x82651900: mode 0, ShowTeammates, then UpdateTeammateInfo
     selected_ = mode_ = 0;
-    entry_ = Entry::none;
     queue_state(team_show_teammates);
     queue_state(team_update_teammate);
 }
-void TeamManagementScreen::refresh_entry() { queue_state(entry_ == Entry::team ? team_update_info : team_update_teammate); }
-bool TeamManagementScreen::is_open() const { return RetailScreen::is_open() || (import_ && import_->is_open()); }
-void TeamManagementScreen::update(double seconds) { RetailScreen::update(seconds); if (import_ && import_->is_open()) import_->update(seconds); }
+bool TeamManagementScreen::is_open() const {
+    return RetailScreen::is_open() || (import_ && import_->is_open()) || (name_popup && name_popup->is_open());
+}
+void TeamManagementScreen::close() { // the pause stack popped (Start) under the entry popup: it goes too, the name unchanged
+    if (name_popup && name_popup->is_open()) name_popup->close();
+    RetailScreen::close();
+}
+void TeamManagementScreen::update(double seconds) {
+    RetailScreen::update(seconds);
+    if (import_ && import_->is_open()) import_->update(seconds);
+    if (name_popup && name_popup->is_open()) name_popup->update(seconds);
+}
 void TeamManagementScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
     if (import_ && import_->is_open()) import_->render(v, b); // state 68 replaces the team screen
     else RetailScreen::render(v, b);
+    if (name_popup && name_popup->is_open()) name_popup->render(v, b); // the keyboard stand-in, over this screen
 }
 bool TeamManagementScreen::input(FeInput in) {
     if (import_ && import_->is_open()) { if (import_->input(in)) import_->close(); return false; } // PopState back to 63
-    return RetailScreen::input(in);
-}
-void TeamManagementScreen::type(char c) {
-    if (entry_ == Entry::none || typed_.size() >= kMaxName || static_cast<unsigned char>(c) < 32) return;
-    typed_ += c;
-    refresh_entry();
-}
-void TeamManagementScreen::erase() {
-    if (entry_ == Entry::none || typed_.empty()) return;
-    typed_.pop_back();
-    refresh_entry();
-}
-void TeamManagementScreen::submit() { // the keyboard's accept: the new name replaces the old one (an empty one is ignored)
-    if (entry_ == Entry::none) return;
-    const auto entry = std::exchange(entry_, Entry::none);
-    if (!typed_.empty()) (entry == Entry::team ? team_name_ : player_name) = typed_;
-    save();
-    queue_state(entry == Entry::team ? team_update_info : team_update_teammate);
-}
-void TeamManagementScreen::cancel() {
-    if (entry_ == Entry::none) return;
-    const auto entry = std::exchange(entry_, Entry::none);
-    queue_state(entry == Entry::team ? team_update_info : team_update_teammate);
-}
-bool TeamManagementScreen::on_input(FeInput in) { // ReceiveInput 0x82651EE0
-    if (entry_ != Entry::none) { // the keyboard owns the pad: A accepts, B cancels
-        if (in == FeInput::select) submit();
-        else if (in == FeInput::back) cancel();
+    if (name_popup && name_popup->is_open()) { // the keyboard owns the pad: A accepts, B cancels
+        if (name_popup->input(in)) name_popup->close();
         return false;
     }
+    return RetailScreen::input(in);
+}
+// The keyboard state 46 for the team's name (X, 0x82652118) or the selected teammate's (Change Name, 0x82651C70), RECOVERED:
+// Keyboard::SetData(title = Localizer(hash33(id)), text = the current name, callbacks 0x826521E0 / 0x826522A0, mask 0, length 0x10,
+// "an empty text is accepted"), PushState(46). HOST: the entry popup; an empty name keeps the old one.
+void TeamManagementScreen::open_name_entry(bool team) {
+    if (!name_popup) { events.push_back("TeamManagement: no popup/sk8popup movie, the name cannot be changed"); return; }
+    name_popup->title_id = team ? "ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME" : "ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME";
+    name_popup->initial_text = [this, team] { return team ? team_name_ : player_name; };
+    name_popup->max_length = kMaxName;
+    name_popup->valid_characters = keyboard_characters(localize); // mask 0
+    name_popup->accepted = [this, team](const std::string& name) {
+        if (!name.empty()) (team ? team_name_ : player_name) = name;
+        save();
+        queue_state(team ? team_update_info : team_update_teammate);
+        events.push_back(std::string("TeamManagement: ") + (team ? "team" : "teammate") + " name '" + name + "' accepted (entry popup)");
+    };
+    name_popup->open();
+    events.push_back(std::string("TeamManagement: ") + (team ? "team" : "teammate") + " name entry popup open (keyboard state 46)");
+}
+bool TeamManagementScreen::on_input(FeInput in) { // ReceiveInput 0x82651EE0
     switch (in) {
     case FeInput::back:
         if (mode_ == 1) { mode_ = 0; queue_state(team_show_teammates); queue_state(team_update_teammate); return false; }
@@ -778,7 +973,7 @@ bool TeamManagementScreen::on_input(FeInput in) { // ReceiveInput 0x82651EE0
         if (mode_ == 0) { mode_ = 1; queue_state(team_show_logos); }
         return false;
     case FeInput::option: // X: a new team name (0x82652118, ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME)
-        if (mode_ == 0) { entry_ = Entry::team; typed_ = team_name_; refresh_entry(); }
+        if (mode_ == 0) open_name_entry(true);
         return false;
     default:
         update_input(key_of(in)); // the cards / Edit Skater menu, or the logo grid (A -> SelectLogo)
@@ -799,17 +994,16 @@ std::optional<AptValue> TeamManagementScreen::native(std::string_view object, st
     if (object == "Game" && method == "OnMenuSelect") { // menu 1 = the Edit Skater menu (kEditSkaterMenuId), 0x82651C70
         const auto option = static_cast<int>(arg_number(args, 1));
         if (option == 0 && edit_skater) edit_skater();
-        else if (option == 1) { entry_ = Entry::teammate; typed_ = player_name; refresh_entry(); } // ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME
+        else if (option == 1) open_name_entry(false); // ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME
         else if (option == 2 && import_) import_->open(); // state 68 for the selected slot (+744)
         return AptValue{};
     }
     if (object != "TeamManagement") return std::nullopt;
-    const std::string& team = entry_ == Entry::team ? typed_ : team_name_;
     if (method == "GetTeamData") // 825C36B0: [numTeammates, teamName, teamLogoAssetId, assetIds...] (the movie adds '#')
-        return array({AptValue::of(1), AptValue::of(team), AptValue::of(logo_asset_.empty() ? std::string("0") : logo_asset_),
+        return array({AptValue::of(1), AptValue::of(team_name_), AptValue::of(logo_asset_.empty() ? std::string("0") : logo_asset_),
                       AptValue::of(portrait_image.empty() ? "0" : "portrait")});
     if (method == "GetSelectedTeammateData") // 825C38F0
-        return array({AptValue::of(selected_), AptValue::of(entry_ == Entry::teammate ? typed_ : player_name)});
+        return array({AptValue::of(selected_), AptValue::of(player_name)});
     if (method == "GetEditSkaterOptions") // 825C39E8: the option ids at 0x83025ECC
         return array({AptValue::of(3), AptValue::of("ID_CAC_EDITSKATER_TITLE"), AptValue::of("ID_TEAM_MANAGEMENT_CHANGE_NAME"), AptValue::of("ID_TEAM_MANAGEMENT_IMPORT_SKATER")});
     if (method == "GetNumTeamLogos") return AptValue::of(static_cast<int>(logos_.size())); // 825C3BA0
@@ -996,16 +1190,16 @@ void CommonBrowserScreen::on_prepare() { // the saved parks, read again on every
         const auto stem = r[3].starts_with("DIST_") ? r[3].substr(5) : r[3];
         const auto layout = parks_dir / (stem + ".layout"), saved = parks_dir / (stem + ".name");
         std::error_code ec;
-        const bool named = std::filesystem::exists(saved, ec);
-        if (!named && (!std::filesystem::exists(layout, ec) || std::filesystem::file_size(layout, ec) == 0)) continue;
+        const bool named = skate3::io::exists(saved, ec);
+        if (!named && (!skate3::io::exists(layout, ec) || skate3::io::file_size(layout, ec) == 0)) continue;
         // [13] the saved date (0x825B7AF0: gmtime of the save, month / day / year outside Europe)
         const auto& dated = named ? saved : layout;
-        const auto written = std::chrono::clock_cast<std::chrono::system_clock>(std::filesystem::last_write_time(dated, ec));
+        const auto written = std::chrono::clock_cast<std::chrono::system_clock>(skate3::io::last_write_time(dated, ec));
         const std::chrono::year_month_day day{std::chrono::floor<std::chrono::days>(written)};
         char date[32];
         std::snprintf(date, sizeof date, "%u/%u/%d", static_cast<unsigned>(day.month()), static_cast<unsigned>(day.day()), static_cast<int>(day.year()));
         std::string name;
-        if (named) std::getline(std::ifstream(saved) >> std::ws, name);
+        if (named) std::getline(skate3::io::ifstream(saved) >> std::ws, name);
         parks_.push_back({r[1], r[2], r[3], date, name});
     }
 }
@@ -1096,35 +1290,33 @@ std::optional<AptValue> CommonBrowserScreen::native(std::string_view object, std
 // ================================================================ The keyboard stand-in (popup/sk8popup)
 TextEntryPopup::TextEntryPopup(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Popup", {"Popup"}) {}
 void TextEntryPopup::on_open() { // SetState 0: Refresh (the description and the button row)
-    text_ = initial_text ? initial_text() : std::string();
-    if (text_.size() > max_length) text_.resize(max_length);
+    edit_.max_length = max_length;
+    edit_.valid_characters = valid_characters;
+    edit_.set(initial_text ? initial_text() : std::string()); // the caret after it
+    done_ = false;
     queue_state(0);
     // The movie hides its clip in the constructor; the popup manager shows it with ScreenManager.ShowScreen(id, 'true')
     // (screenmanager.apt 0x678: the loaded clip's _visible), which the port does here.
     if (auto* p = player()) p->root().set_visible(true);
 }
-void TextEntryPopup::type(char c) {
-    if (!entering() || text_.size() >= max_length || !std::isalnum(static_cast<unsigned char>(c)) && c != ' ') return; // eAlphaNumeric
-    text_ += c;
-    queue_state(1);
-}
-void TextEntryPopup::erase() {
-    if (!entering() || text_.empty()) return;
-    text_.pop_back();
-    queue_state(1);
+void TextEntryPopup::key(const TextKey& key, const TextClipboard& clipboard) {
+    if (entering() && edit_.apply(key, clipboard)) queue_state(1); // the description again
 }
 bool TextEntryPopup::on_input(FeInput in) {
     if (in == FeInput::select) { // the keyboard's accept (an empty name keeps the old one)
-        if (accepted) accepted(text_); // message 124: the host keeps the old name for an empty entry, then saves
+        done_ = true;
+        if (accepted) accepted(edit_.text()); // message 124: the host keeps the old name for an empty entry, then saves
         return true;
     }
-    return in == FeInput::back; // cancel
+    if (in != FeInput::back) return false;
+    done_ = true; // cancel
+    return true;
 }
 std::optional<AptValue> TextEntryPopup::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
     if (object != "Popup") return std::nullopt;
     if (method == "GetDescription") { // one line: the movie spaces its rows by body.maxscroll, 1 for an autosized field here
         const std::string title = localize ? utf8(localize(title_id)) : title_id;
-        return AptValue::of("#" + title + ": " + text_ + "_");
+        return AptValue::of("#" + title + ": " + edit_.display()); // the caret / the selection marked (TextEdit::display)
     }
     if (method == "GetNumOptions") return AptValue::of(1); // one option: the A button reads Continue
     if (method == "GetOption") return AptValue::of("ID_COMMON_CONTINUE");
@@ -1373,14 +1565,8 @@ void ObjectDropperScreen::on_open() {
         model_.set_spawner_mode(1);
         return;
     }
-    if (model_.sim && !model_.world_spawner) { // OnEnter 825C79E0, then SetMode(1)
-        if (std::exchange(model_.popup_resume, false)) { // HOST: back from a popup (its callback E+52 = 0): the movie was rebuilt, E+68 resumes
-            const int mode = model_.fe_mode;
-            model_.fe_mode = 0; model_.control = 2;
-            model_.set_fe_mode(mode >= 1 && mode <= 3 ? mode : 1);
-            if (model_.fe_mode == 2 && !model_.selecting_sub) queue_state(29); // the items list again (GotoItems)
-            return;
-        }
+    if (model_.sim && !model_.world_spawner) { // OnEnter 825C79E0, then SetMode(1). (A popup or the quick menu over the editor
+        // does not come through here: the movie stays open under it, PauseFrontEnd::push_overlay.)
         model_.fe_paused = false; model_.input_on = true; // UpdateOnEnter 82D09998: E+52 = 0; OnEnter 825C79E0: E+708 = 1 (825C7A24)
         model_.preview_asset.clear(); model_.preview_pending = model_.preview_kept = model_.info_pending = false; // G.Leave dropped it
         model_.fe_mode = 0; model_.control = 2; model_.hint = 0; model_.duplicate = model_.fine_tune = model_.a_armed = false;
@@ -1452,8 +1638,10 @@ static bool dropper_tu3_input(ParkEditModel& m, int key, const std::function<voi
         switch (key) {
         case 9: if (call(s.has_hover)) { sound(0x1DAA5144); m.duplicate = true; send(22); } break;
         case 53: if (m.duplicate) { m.duplicate = false; send(22); } break;
-        case 0: sound(0x1A5383D3); if (s.leave) s.leave(true); m.set_fe_mode(0); return true;   // 825CB440 to the pause menu
-        case 3: if (m.lockout_ms > 0.f) break; if (s.leave) s.leave(false); m.set_fe_mode(0); return true; // 825CB440 (flow 119)
+        // 825CB440(E, toPause, flow, pop): both keys leave the editor (the screen closes); the host's leave(to_pause) decides where
+        // to: Start -> the pause menu (E+709 = 1: slot 12 825C8410 pushes state 56), B -> the game (Flow message 119, no pause menu)
+        case 0: sound(0x1A5383D3); if (s.leave) s.leave(true); m.set_fe_mode(0); return true;
+        case 3: if (m.lockout_ms > 0.f) break; if (s.leave) s.leave(false); m.set_fe_mode(0); return true;
         case 1: if (s.open_quick_menu) { sound(0x31D866E5); s.open_quick_menu(); } break;
         case 5: if (!call(s.holding) || !m.lt_held) m.set_fe_mode(2); break;
         case 4:
@@ -1925,8 +2113,14 @@ std::optional<AptValue> ObjectDropperScreen::native(std::string_view object, std
             if (const auto at = out.find(token); at != std::string::npos) out.replace(at, token.size(), value);
         }
         static std::string last;
-        if (out != last) { last = out; std::cout << "PARK_EDITOR size info '" << out << "' (" << text.size() << " chars localized)\n"; }
-        return AptValue::of(out.empty() ? std::string("#") : "#" + out);
+        if (out != last) { last = out; std::cout << "PARK_EDITOR size info '" << out << "' (" << text.size() << " chars localized; not drawn: no '#', see below)\n"; }
+        // What the player sees (RECOVERED): 825B64E0 returns CreateString(FormatString(..)) with NO leading '#'. The movie's
+        // RefreshInfo (objectdropper.apt SetState) puts it in mScaleText.scaleText.text and shows the clip, and the text field
+        // renderer 82CA14D0 draws a string that does not start with '#' as the localizer id it hashes to (33 h + c from -1 ->
+        // GetPackedString 8290C1C0): "Width:18.0 ft ..." is no id, so it gets LocalizerManager::mDefaultStringFormat, " ". The
+        // retail game therefore never shows the size line (its native forgot the '#'). The port returns TU3's string as it is:
+        // this screen's text fields follow TU3's rule (strict_field_text, AptInstance::set_field_text), which draws the blank.
+        return AptValue::of(out);
     }
     // GetSize 825B60C8 / 8287EBA8: the model name's third token when the first '_' is at index 2: sm/sml 1, md/med 2, lg/lrg 3, else 0
     const auto token3 = [&]() -> std::string {
@@ -2018,12 +2212,12 @@ bool ObjectQuickMenuScreen::on_input(FeInput in) { // ReceiveInput 825CFEE8
             switch (row_) {
             case 0: sound(0xEA167A71); if (!(s.holding && s.holding()) && s.snapshot) s.snapshot();
                     sub_ = 2; colour_saved_ = colour_; tint_saved_ = s.selection_tint ? s.selection_tint() : std::nullopt; queue_state(10); queue_state(23); break;
-            case 1: if (s.snapshot) s.snapshot(); sub_ = 3; brand_saved_ = brand_ = s.brand ? s.brand() : 0; queue_state(12); break;
+            case 1: if (s.snapshot) s.snapshot(); sub_ = 3; picker_armed_ = false; brand_saved_ = brand_ = s.brand ? s.brand() : 0; queue_state(12); break;
             case 2: // the style menu: Q+136 = the selection's visual type (the catalogue's when opened from it), Q+140 = saved
                     sound(0xEA167A71);
                     if (!(s.holding && s.holding()) && s.snapshot && model_.resume_mode != 2) s.snapshot();
                     style_ = model_.resume_mode == 2 ? model_.style_index : std::max(0, s.selection_style ? s.selection_style() : 0);
-                    style_saved_ = style_; sub_ = 4; queue_state(11); break;
+                    style_saved_ = style_; sub_ = 4; picker_armed_ = false; queue_state(11); break;
             case 3: sub_ = 1; queue_state(8); send_option(); break;
             case 4: if (s.copy) s.copy(); return close();
             case 5: if (s.paste && s.paste()) return close();
@@ -2062,40 +2256,65 @@ bool ObjectQuickMenuScreen::on_input(FeInput in) { // ReceiveInput 825CFEE8
         else if (n && (key == 14 || key == 15)) { colour_ = ((colour_ + (key == 14 ? -1 : 1)) % n + n) % n; sound(key == 14 ? 0xB4997B49 : 0x1C45EA28); preview(false); }
         return false;
     }
-    case 3: // branding: rows 0 off, 1 local (2..6 need the online service)
-        if (key == 12 || key == 13) { brand_ = std::clamp(brand_ + (key == 12 ? -1 : 1), 0, 1); }
-        else if (key == 2) { sound(0xEA167A71); if (s.set_brand) s.set_brand(brand_); sub_ = 0; queue_state(9); }
+    case 3: // branding (inline in 825CFEE8, RECOVERED): rows 0 off, 1 local (2..6 need the online service). Only A and B are the
+        // state's; ReceiveInput returns 0 for every other key, which then reaches the movie: its UpdateInput hands it to the
+        // list's menu_picker (mbAllowMenuPickerInput), which moves the highlight and reports the row (menu_hilight below).
+        if (key == 2) { sound(0xEA167A71); if (s.set_brand) s.set_brand(brand_); sub_ = 0; queue_state(9); send_row(); }
         else if (key == 3) { brand_ = brand_saved_; if (s.set_brand) s.set_brand(brand_); sound(0x4CC8B818); sub_ = 0; queue_state(9); send_row(); }
+        else { picker_armed_ = true; update_input(key_of(in)); }
         return false;
-    case 4: { // style 825D0120: highlight previews on the selection (825D0A98(Q, 0)); A applies (825D0B20: from the catalogue the
-        // catalogue's type 825CCA18, else 828772A8 on the selection); B restores Q+140; X applies to every held / grouped piece
-        const int n_types = static_cast<int>(model_.visual_types.size());
+    case 4: { // style (825CFEE8's default case, RECOVERED): only B and X are the state's. Every other key goes on to the movie
+        // (ReceiveInput returns 0): the list is its menu_picker, which moves the highlight and reports it: a highlighted row
+        // previews the style (menu_hilight 825D0288), A on a row applies it and returns to the main menu (menu_select
+        // 825D0120). B restores Q+140; X applies Q+136 to every held / grouped piece.
         const bool catalogue = model_.resume_mode == 2;
-        const auto apply = [&](int type, bool all) {
-            if (catalogue) { model_.style_index = type; model_.refilter(); model_.refresh_item(); return; } // 825CCA18 -> 825D1480
-            if (s.apply_style) s.apply_style(type, all);
-        };
-        if (n_types && (key == 12 || key == 13)) {
-            style_ = ((style_ + (key == 12 ? -1 : 1)) % n_types + n_types) % n_types;
-            sound(key == 12 ? 0xFE21DBE9 : 0x64259AC2);
-            if (!catalogue) apply(style_, false);
-        } else if (key == 2) {
-            if (catalogue || (s.style_allowed && s.style_allowed())) { sound(0xEA167A71); apply(style_, false); }
-            sub_ = 0; queue_state(9); send_row();
-        } else if (key == 3) {
+        if (key == 3) {
             sound(0x4CC8B818);
-            if (style_ != style_saved_ && !catalogue) apply(style_saved_, false);
+            if (style_ != style_saved_) apply_style(style_saved_, false);
             style_ = style_saved_;
             sub_ = 0; queue_state(9); send_row();
-        } else if (key == 5 && !catalogue) { apply(style_, true); return true; }
+        } else if (key == 5) { if (!catalogue) { apply_style(style_, true); return true; } }
+        else { picker_armed_ = true; update_input(key_of(in)); }
         return false;
     }
     default: sub_ = 0; return false;
     }
 }
+// 825D0B20 (RECOVERED): opened from the catalogue (G+0x17A0) the catalogue's visual type 825CCA18 (-> 825D1480, the previewed
+// item is re-requested), else 825D0A98 on the selection.
+void ObjectQuickMenuScreen::apply_style(int type, bool all) {
+    if (!model_.sim) return;
+    if (model_.resume_mode == 2) { model_.style_index = type; model_.refilter(); model_.refresh_item(); return; }
+    if (model_.sim->apply_style) model_.sim->apply_style(type, all);
+}
+// Game.OnMenuHilight -> state vtable 82301C58 slot 17 = 825D0288 (RECOVERED): Q+112 == 3: Q+148 = row, *(P1+2780) = row,
+// 82515708(); Q+112 == 4: Q+136 = row, 825D0B20(Q). The highlighted brand / style is applied at once.
+void ObjectQuickMenuScreen::menu_hilight(int row) {
+    if (!model_.sim || !picker_armed_) return;
+    if (sub_ == 3) { brand_ = row; if (model_.sim->set_brand) model_.sim->set_brand(brand_); }
+    else if (sub_ == 4 && row >= 0 && row < static_cast<int>(model_.visual_types.size()) && row != style_) { style_ = row; apply_style(style_, false); }
+}
+// Game.OnMenuSelect -> slot 16 = 825D0120 (RECOVERED): Q+112 == 4 and 825D0BA8(): sound EA167A71, Q+136 = row, 825D0B20(Q),
+// Q+112 = 0, SetState(9), 825CE5E0(Q). HOST: a row that is already applied is not applied again.
+void ObjectQuickMenuScreen::menu_select(int row) {
+    if (!model_.sim || sub_ != 4 || !picker_armed_) return;
+    auto& s = *model_.sim;
+    if (!(model_.resume_mode == 2 || (s.style_allowed && s.style_allowed()))) return; // 825D0BA8
+    if (s.sound) s.sound(std::uint64_t(0xEA167A71) << 32);
+    if (row >= 0 && row < static_cast<int>(model_.visual_types.size()) && row != style_) { style_ = row; apply_style(style_, false); }
+    sub_ = 0; queue_state(9); send_row();
+}
 std::optional<AptValue> ObjectQuickMenuScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     const auto i = static_cast<int>(std::max(0.0, arg_number(args, 0)));
     if (object == "Game") {
+        // the lists' menu_picker (controls/menu_picker: Game.OnMenuGetItemEnabled / OnMenuHilight / OnMenuSelect(menu, row))
+        if (method == "OnMenuHilight") { menu_hilight(static_cast<int>(arg_number(args, 1))); return AptValue{}; }
+        if (method == "OnMenuSelect") { menu_select(static_cast<int>(arg_number(args, 1))); return AptValue{}; }
+        if (method == "OnMenuGetItemEnabled") { // slot 18 = 825D01C8 (RECOVERED): Q+112 != 3 or row < 2 or row >= 7 -> 1;
+            // brands 2..6 need 8245A2D0() (the online service; the port has none: HOST false)
+            const int row = static_cast<int>(arg_number(args, 1));
+            return AptValue::of(!(sub_ == 3 && row >= 2 && row < 7));
+        }
         if (!model_.sim) return std::nullopt;
         if (method == "ColourPicker_GetColourIndex") return AptValue::of(colour_);
         if (method == "ColourPicker_GetNumColours") return AptValue::of(std::min(64, static_cast<int>(model_.sim->palette.size())));
@@ -2169,17 +2388,70 @@ std::string TrickAnalyzerHud::gesture_name(int input) { return input > 0 && inpu
 void TrickAnalyzerHud::set_enabled(bool on) {
     if (on == enabled_ || !is_open()) return;
     enabled_ = on;
-    set_state(on ? 1 : 2);
-    // mTrickAnalyzer is the native `trickanalyzer` custom control (_type, stream 3728): the component draws the stick trail
-    // there (0x82669A08) instead of the clip's placeholder rectangle. The trail is not drawn here, so neither is the placeholder.
-    if (auto* control = player() ? player()->root().find("mTrickAnalyzer") : nullptr) control->for_each_child([](AptInstance& c) { c.set_visible(false); });
-    if (on && pending_) { set_state(3); pending_ = false; }
+    set_state(on ? 1 : 2); // the movie's Show(true / false): mBacker, mTrickAnalyzer (the trail's control) and mGestureAnim
+    revealed_ = 1; phase_ = 0; done_ = false; drawn_ = 0; // OnShow 0x82669878 / OnHide 0x826698D8: + 56 = 0, + 52 = 1, + 60 = 0
 }
-void TrickAnalyzerHud::show_trick(std::string gesture, bool regular) {
-    gesture_ = std::move(gesture);
-    regular_ = regular;
-    pending_ = true;
-    if (enabled_ && is_open()) { set_state(3); pending_ = false; } // the native stick trail (render 0x82669A08) is not drawn: the gesture shows at once
+void TrickAnalyzerHud::set_trick(std::span<const std::array<float, 2>> samples, std::optional<std::string> gesture, bool regular) {
+    regular_ = regular;                       // + 24 = a4 (82693EA0: cMsgTrickBegun +28 == 0)
+    if (gesture) gesture_ = std::move(*gesture); // + 20 = gFETrickGuideGestures[TrickButtonInputs[0]] when the scoring_trick exists
+    if (samples.size() > 1) quads_ = trick_analyzer_quads(samples);
+    dirty_ = true;                            // vtable + 16 MakeDirty
+}
+void TrickAnalyzerHud::reset_data() {
+    quads_.clear(); gesture_.clear(); regular_ = false; // 0x8266B4D8 (its own vtable + 12 clears the dirty flag)
+    dirty_ = true;                                      // 82694A30 then calls MakeDirty
+}
+void TrickAnalyzerHud::set_colour(const std::array<float, 3>& c) {
+    constexpr float k = 0.003921569f; // 0x82140F5C = 1 / 255
+    colour_ = std::array<float, 4>{c[0] * k, c[1] * k, c[2] * k, 1.f};
+}
+void TrickAnalyzerHud::game_tick() {
+    if (!is_open()) return;
+    // Tick 0x82669950: only while shown, when the data is dirty.
+    if (enabled_ && dirty_) {
+        if (done_) set_state(3); // the previous trail was drawn completely: UpdateGesture now (the new gesture, or gestureOff)
+        phase_ = 0; revealed_ = 1; done_ = false; drawn_ = 0;
+        dirty_ = false;          // vtable + 12
+    }
+    // One TU3 frame per game tick: the device presents every vblank (PresentationInterval 1 at 60 Hz, XBox2GraphicsMan::Init
+    // 0x8280A200) and the simulation runs one fixed 1/60 tick per presented frame without catch-up (TU3Trace recordings), so
+    // 0x82669A08 runs once per tick: one more quad every second tick.
+    if (enabled_) render_frame();
+}
+void TrickAnalyzerHud::render_frame() {
+    // 0x82669A08, per rendered frame of the custom control: nothing without a trail (data + 16 null).
+    if (quads_.empty()) { drawn_ = 0; return; }
+    if (phase_ >= 1) { phase_ = 0; ++revealed_; } else ++phase_;
+    const std::size_t count = quads_.size();
+    std::size_t n = 4u * static_cast<std::size_t>(revealed_);
+    if (n == count) { done_ = true; set_state(3); } // the whole trail is drawn: SetScreenState(42, 3) -> UpdateGesture
+    drawn_ = std::min(n, count);
+}
+bool TrickAnalyzerHud::custom_control(std::string_view type, const CustomControlDraw& d) const {
+    // CustomControlRender 0x825D4828: `trickanalyzer` -> the HUD instance's component vtable + 20 (0x82669A08) with the Apt
+    // VertexMatrix, so the vertices are the control's local units; nothing at all while ColourScale.a <= 0. The component draws
+    // Draw_QuadList 0x824FA4A0 (PRIMTYPE_QUAD_LIST, non-indexed) in one colour, alpha 1.0, not scaled by the movie's alpha.
+    // The control's placeholder shape is never drawn (the custom control replaces the sprite).
+    if (type != "trickanalyzer") return false;
+    if (d.alpha <= 0.f || drawn_ < 4) return true;
+    const std::array<float, 4> c = colour_.value_or(std::array<float, 4>{0.f, 0.f, 0.f, 1.f}); // flt_830D0850 (0, 0, 0)
+    constexpr std::uint32_t untextured = 0xFFFFFFFFu;
+    const auto first = static_cast<std::uint32_t>(d.vertices.size());
+    const auto put = [&](const std::array<float, 4>& p) {
+        render::UiVertex v;
+        d.place(p[0], p[1], v);
+        v.uv[0] = v.uv[1] = 0.f;
+        for (std::size_t k = 0; k < 4; ++k) v.colour[k] = c[k];
+        v.texture = untextured;
+        d.vertices.push_back(v);
+    };
+    // Each quad (v0, v1, v2, v3) as the triangles (v0, v1, v2) and (v0, v2, v3) (INFERRED: Xenos quad list as Xenia expands it).
+    for (std::size_t q = 0; q + 3 < drawn_; q += 4) {
+        put(quads_[q]); put(quads_[q + 1]); put(quads_[q + 2]);
+        put(quads_[q]); put(quads_[q + 2]); put(quads_[q + 3]);
+    }
+    d.batches.push_back({first, static_cast<std::uint32_t>(d.vertices.size()) - first, false});
+    return true;
 }
 std::optional<AptValue> TrickAnalyzerHud::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
     if (object == "HUDComponents" && method == "TrickAnalyzer_GetTrickData") return array({AptValue::of(gesture_), AptValue::of(regular_)}); // 0x82663350

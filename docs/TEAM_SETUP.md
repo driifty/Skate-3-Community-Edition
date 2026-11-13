@@ -22,43 +22,52 @@ never extracts over repository source. Match the bundle's source checkpoint to
 the current handoff when updating physics; a bundle is not automatically valid
 for future physics revisions.
 
-The exporter includes generated physics transcriptions, all three native shader
-includes, paired character materials, board/skater/ollie profiles and models,
-University map/collision, sky, joystick PATs, retail menu assets, TU3 menu-table
-image and the required db.big/miscboot.big. Runtime discovery now supports
-private/game-data/big, private/joystick and private/menu/tu3-mapped.bin locally;
-no M: drive, sibling Rust install or TEMP shader cache is needed to play.
+Bundle schema 2 (11 November; the importer refuses older packs, so import a new
+one with `--replace`). The game reads the retail `.big` files directly now, so the
+pack carries those unchanged instead of converted copies (rule: AGENTS.md, list of
+what is still converted: research/RETAIL_DIRECT.md). It is about 4.5 GB, almost
+all retail game files. What it holds (tools/private_build_bundle.py):
+
+- src/generated: the generated physics transcriptions and the three native shader
+  includes (world_native.glsl regenerated on 10 November) with their program tables.
+- private/game-data: the retail files from the game's data folder, unchanged:
+  big/{db, miscboot, miscload, scene, shaders_final, fedynamic}.big,
+  content/worldDIST_*.big, the proxy*_100_Proxy.big, createacharacter.big,
+  livingworld.big, marquee.big, missions.big, parkassets.big, worlddmo.big,
+  content/global_locators and content/world, anim/cac_edit_{male,female}.abin,
+  and the DLC packs as dlc/<hash>/<name>.big. The viewer finds them from the
+  repository root: every world, world objects, Edit Skater (set, parts, poses,
+  thumbnails, the skater photo), menus, missions and parks.
+- private/stock/data/{anim,state,joystick,camera} and private/joystick: the
+  graph skater's stock banks, stategraphs, PATs and camera shakes from the recomp
+  installation.
+- private: the skater / board / camera profiles and materials, the TU3
+  menu-table image (menu/tu3-mapped.bin), menu tables and team logos, missions and
+  mission data, HUD trick names, the pros, and the living world's packed paths,
+  census, navmesh, rain, roads and its peds / vehicles / AI skaters (with the
+  pedestrians' low-detail models).
+- work/retail-ui: the retail front-end assets.
+- private/third-party/lua-5.1.5: the Lua source the missions runtime builds from.
+  BUILD_VIEWER.cmd then configures with SKATE3_BUILD_MISSIONS=ON (the deck viewer
+  needs it) and points the stock / scoring tests at the imported data.
+
+Converted inputs the game no longer reads are no longer exported: University.skate
+and the other maps, retail-sky, *.s3frames, the CAS clips / set map / thumbnails,
+parks, startup audio, the old deck / ollie profiles. VIEW_SKATER.cmd runs
+University from the retail world .big without a University.skate and passes
+`--game-data private/game-data/big` as the playtest does (without it the park
+dropper, park templates, world objects and the Replay Editor's shakes look in
+../data, and a DLC world like Zen can crash while loading). Saves, the
+source machine's own skater and team, park layouts, previews, caches and the
+converters' json / png sidecars are never included. No M: drive, sibling Rust
+install or TEMP shader cache is needed to play.
 
 On the source machine, `MAKE_PACK.cmd` (repository root) makes the bundle for the current
 commit as private/sharing/skate3-build-inputs-<commit>.zip. It runs:
 
 ```powershell
-python -B tools/private_build_bundle.py export --zip private/sharing/skate3-build-inputs.zip --map "OWNED/maps/University.skate" --game-data "OWNED/game/data" --joystick "INSTALLED/assets/private/stock/data/joystick" --exe-image "TU3/tu3-mapped.bin"
+python -B tools/private_build_bundle.py export --zip private/sharing/skate3-build-inputs.zip --game-data "OWNED/game/data" --joystick "INSTALLED/assets/private/stock/data/joystick" --exe-image "TU3/tu3-mapped.bin" --dlc "XENIA/Skate_3_DLC/454108E6/00000002"
 ```
-
-Since 27 October the export also carries the graph-driven skater's inputs: the
-stock animation banks and the ActionGraph/MotionGraph stategraphs (the `anim` and
-`state` folders beside `--joystick`, about 39 MB) as private/stock/data/{anim,state},
-and the retail Low camera (private/camera.s3cam, camera-names.txt and
-stock/data/camera/1.shk, 2.shk). The joystick PATs are also copied to
-private/stock/data/joystick, where the graph skater reads them. The viewer uses
-private/stock/data when the installed recomp assets are absent. Without
-anim/state it still runs but shows the static skater pose.
-
-Since 1 November the export also carries the data for the features added since
-(tools/private_build_bundle.py FEATURE_FILES / FEATURE_GLOBS / FEATURE_TREES):
-Free Play menus (private/menu), missions and their career names
-(private/missions, mission-data/{missions.csv, progression.json,
-challenge-rewards.json, character-unlocks.tsv}), Edit Skater clips and scene
-(private/cas), the pro skaters (npcs/pros_f), park objects (parks/objects), the
-living world (livingworld/{peds, vehicles, aiskaters} and the packed University
-aipath / census / navmesh / rain), HUD trick names (hud-data/tricks.csv),
-startup audio, the board's native frames and character-native-programs.json.
-Each is optional on export. Saves, the source machine's own skater and team,
-park layouts, previews and converter caches are never included. A checkout that
-imported an older bundle needs `--replace`: the character shader
-(src/generated/character_native.glsl), character-native.s3matx,
-skater-skinned.s3skater and retail-board/board.s3skater have changed since.
 
 Existing archive outputs are refused. This is a private local package; it is not
 uploaded by the script and does not contain compiler binaries or build outputs.

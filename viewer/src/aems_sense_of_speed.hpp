@@ -17,6 +17,7 @@
 //  * Tuning: aud_senseofspeed `default`, fields matched by TU3's 32-bit GetData hash = the low half of the key.
 //  * MixMap object: SFXObj_SenseOfSpeed = state 1 object 8 (0x40010080).
 // HOST: rendered on its own stereo stream like the other AEMS classes (no shared bus / reverb send yet).
+#include "skate3/io/long_path.hpp"
 #include "aems_flip_audio.hpp"
 #include "grain_audio_output.hpp"
 
@@ -112,7 +113,7 @@ public:
           rattle_(bank_, "SenseOfSpeed_rattle", 0), wind_(bank_, "SenseOfSpeed_wind", 0),
           tuning_(load_sense_of_speed_tuning(db_big)), base_gain_(std::clamp(gain, 0.f, 1.f)) {
         if (rattle_.use_engine(audiofiles, "data/audio/sense_of_speed.abk")) wind_.use_engine(audiofiles, "data/audio/sense_of_speed.abk");
-        if (std::filesystem::is_regular_file(jet_wav)) jet_ = PcmMono::load_pcm16_wav(jet_wav);
+        if (skate3::io::is_regular_file(jet_wav)) jet_ = PcmMono::load_pcm16_wav(jet_wav);
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
         std::cout << "AEMS_SENSE_OF_SPEED tuning rattle " << tuning_.rattle_min << '-' << tuning_.rattle_max << " km/h vol " << tuning_.rattle_volume
                   << ", tone " << tuning_.tone_min << '-' << tuning_.tone_max << " (bail " << tuning_.bail_min << '-' << tuning_.bail_max

@@ -24,7 +24,14 @@ namespace sa = skate3::assets;
 inline std::unique_ptr<sa::GodHand> hand;
 inline std::array<sa::GodHandTuning, 4> tunings{};
 inline bool tuned = false;
-inline std::set<sa::GodHandHandle> hidden;                    // pieces / objects held in the editor (drawn as the held copy instead)
+inline std::set<sa::GodHandHandle> hidden;
+// ==== career chain ==== the skate.Park tutorial scripts' editor controls (ObjectDropper / Terrain Lua natives, research/CAREER_CHAIN.md):
+// Terrain.Lock / LockTerrainPiecesInVolume pieces cannot be picked up or deleted; ObjectDropper.SetCatalogFilter limits the catalogue
+// to the listed models; ObjectDropper.SetCachedOrientation turns new catalogue items to a locator's axes. INFERRED semantics (the
+// TU3 manager behind the bindings at 0x823237E0.. has no recovered symbols); cleared when a challenge ends.
+inline std::set<sa::GodHandHandle> locked;
+inline std::optional<std::set<std::uint64_t>> catalog_filter;
+inline std::optional<std::array<std::array<float, 3>, 3>> cached_orientation;                    // pieces / objects held in the editor (drawn as the held copy instead)
 struct NewItem { std::uint64_t recipe = 0; std::array<float, 3> tint{1, 1, 1}; bool terrain = true; };
 inline std::map<sa::GodHandHandle, NewItem> fresh;           // held items that are not in the park yet (catalogue / clones)
 inline sa::GodHandHandle next_fresh = 0x40000000u;
@@ -185,12 +192,16 @@ inline std::vector<skate3::render::RibbonVertex> gizmo(const sa::GodHand& g) {
 }
 
 // The editor's FE blur (TU3: the FE manager's ramp 825D8E68 over +461, which 0x8288DB00 = GodHand +6048 requests with the reset on a
-// rising edge: per 30 Hz FE update radius +0.8 to 8, tint -15 to 90 / 85 / 81), masked by 0x8288DF10 (mailbox +300 = +6048 ->
+// rising edge: per 30 Hz FE update radius +0.8 to 8, tint -15 to a floor), masked by 0x8288DF10 (mailbox +300 = +6048 ->
 // RenderMan+0xDDE: hBlurMasked keeps the stencil-128 state-4 item sharp). One ramp for states 53 and 55 (TU3 has one FE manager);
 // HOST: kept apart from the port's pause FE blur, which the dropper hides. `dt` = the frame time.
+// The tint floor (RECOVERED, 825D8E68): 30 / 30 / 30 while Presentation+0x7FFC is set, else 90 / 85 / 81. Presentation+0x7FFC is
+// the render mailbox +300 = GodHand+6048, the catalogue's UI mode, i.e. this very request: behind the catalogue the world goes
+// down to 30 / 255 (the pause menu's blur stops at 90 / 85 / 81). Before 2026-11-13 the port left the flag clear here.
 inline skate3::render::ScreenBlur fe_blur_tick(bool request, double dt) {
     static sa::FeBlur ramp;
     static double carry = 0.0;
+    ramp.dark = request;
     ramp.request(request, true);
     carry = std::min(carry + dt, 16.0 / 30.0);
     while (carry >= 1.0 / 30.0) { carry -= 1.0 / 30.0; ramp.update(); }
@@ -268,8 +279,8 @@ inline void apply(Snapshot s) {
                 if (p.id == *id) { spawner_serial = p.serial; break; }
     hidden.clear();
     park_session::park.dirty = true;
-    park_session::rebuild_collision();
-    if (rebuild) rebuild(true);
+    const bool now = park_session::request_collision(); // the fuserJob (park_session.hpp)
+    if (rebuild) rebuild(now);
 }
 inline bool step(std::deque<Snapshot>& from, std::deque<Snapshot>& to) {
     if (from.empty()) return false;
@@ -527,6 +538,7 @@ inline std::optional<std::set<std::uint64_t>> world_dmo_models;
 // host makes it a falling rigid body (dmo_physics.hpp); its rows follow the body until it freezes.
 inline std::function<void(std::uint32_t serial)> dmo_committed;
 inline std::string catalogue_row_hidden(const sa::DropperCatalogItem& item, int world_mode) {
+    if (catalog_filter && !catalog_filter->count(item.id)) return "ObjectDropper.SetCatalogFilter (challenge)";
     if (item.terrain && world_mode != 0) return "terrain outside a park world";
     if (!item.terrain && world_mode != 0 && world_mode != 1) return "no DMO rows in this mode";
     if (!item.terrain && world_mode == 1 && world_dmo_models && !world_dmo_models->count(item.arena_id)) // 82BF3BD8(db, row) = the LOD arena id (I)
@@ -715,49 +727,56 @@ struct RibbonSettings {
 };
 struct TerrainVi { std::uint32_t type = 0, index = 0; std::uint64_t recipe = 0, spline = 0; RibbonSettings ribbon; };
 inline std::vector<TerrainVi> terrain_vi;
+// The visualindicators settings of one ribbon_indicator (its field 66FC5F54E2D8B317): what SplineIndicator::Update 0x827B1B70 reads
+// (see RibbonSettings). Also used for the challenge sign-up indicators (tools/deck_viewer/main.cpp, research/CHALLENGE_SIGNUP_CHARACTERS.md).
+inline RibbonSettings ribbon_settings_of(const sa::AttribDatabase& db, const sa::AttribCollection& indicator) {
+    const auto refspec = [&](const sa::AttribCollection& c, std::uint64_t field) -> std::uint64_t {
+        const auto f = db.resolve_field(c, field);
+        return f && f->value && f->value->raw.size() >= 24 ? f->value->refspec().key : 0;
+    };
+    RibbonSettings s;
+    const auto key = refspec(indicator, 0x66FC5F54E2D8B317ull);
+    const auto* vi = key ? db.find_collection(0x2F57F64DD2B4F257ull, key) : nullptr;
+    if (!vi) return s;
+    const auto word = [](std::span<const std::uint8_t> raw, std::size_t i) {
+        return std::bit_cast<float>(std::uint32_t{raw[4 * i]} << 24 | std::uint32_t{raw[4 * i + 1]} << 16 | std::uint32_t{raw[4 * i + 2]} << 8 | raw[4 * i + 3]);
+    };
+    const auto number = [&](std::uint64_t field) -> std::optional<float> {
+        const auto f = db.resolve_field(*vi, field);
+        if (!f || !f->value || f->value->raw.size() < 4) return std::nullopt;
+        return f->value->as_float();
+    };
+    const auto flag = [&](std::uint64_t field) {
+        const auto f = db.resolve_field(*vi, field);
+        return f && f->value && !f->value->raw.empty() && f->value->raw[0] != 0;
+    };
+    const auto graph = db.resolve_field(*vi, 0x51573D0DA2F211E1ull);
+    const auto w60 = number(0x284E9294277D21DCull), w64 = number(0xA6313118DF989363ull);
+    const auto i68 = number(0x031DE0F2619E2697ull), i92 = number(0x1643BB6ADCDC41ADull);
+    if (!graph || !graph->value || graph->value->raw.size() < 32 || !w60 || !w64 || !i68 || !i92) return s;
+    for (std::size_t k = 0; k < 4; ++k) s.graph[k] = word(graph->value->raw, 4 + k);
+    s.half_width = (*w64 * 0.5f + *w60 * 0.5f) * 0.5f;
+    s.intensity = {*i68, *i92};
+    s.cross = flag(0x5D92E494915216BDull);
+    s.flicker = flag(0x73C438B920B596A9ull);
+    const auto int16 = [&](std::uint64_t field, int fallback) {
+        const auto f = db.resolve_field(*vi, field);
+        if (!f || !f->value || f->value->raw.size() < 2) return fallback;
+        return static_cast<int>(static_cast<std::int16_t>(std::uint16_t{f->value->raw[0]} << 8 | f->value->raw[1]));
+    };
+    s.samples = int16(0x4FFE9C7FA608319Cull, 10);
+    s.chunks = int16(0x445E0BFC57EC196Bull, 1);
+    s.jitter = {number(0x9E86CDA499416E79ull).value_or(0.f), number(0x7AD41C916657963Aull).value_or(0.f)};
+    s.valid = true;
+    return s;
+}
 inline void load_terrain_vi(const sa::AttribDatabase& db) {
     terrain_vi.clear();
     const auto refspec = [&](const sa::AttribCollection& c, std::uint64_t field) -> std::uint64_t {
         const auto f = db.resolve_field(c, field);
         return f && f->value && f->value->raw.size() >= 24 ? f->value->refspec().key : 0;
     };
-    const auto ribbon_settings = [&](const sa::AttribCollection& indicator) {
-        RibbonSettings s;
-        const auto key = refspec(indicator, 0x66FC5F54E2D8B317ull);
-        const auto* vi = key ? db.find_collection(0x2F57F64DD2B4F257ull, key) : nullptr;
-        if (!vi) return s;
-        const auto word = [](std::span<const std::uint8_t> raw, std::size_t i) {
-            return std::bit_cast<float>(std::uint32_t{raw[4 * i]} << 24 | std::uint32_t{raw[4 * i + 1]} << 16 | std::uint32_t{raw[4 * i + 2]} << 8 | raw[4 * i + 3]);
-        };
-        const auto number = [&](std::uint64_t field) -> std::optional<float> {
-            const auto f = db.resolve_field(*vi, field);
-            if (!f || !f->value || f->value->raw.size() < 4) return std::nullopt;
-            return f->value->as_float();
-        };
-        const auto flag = [&](std::uint64_t field) {
-            const auto f = db.resolve_field(*vi, field);
-            return f && f->value && !f->value->raw.empty() && f->value->raw[0] != 0;
-        };
-        const auto graph = db.resolve_field(*vi, 0x51573D0DA2F211E1ull);
-        const auto w60 = number(0x284E9294277D21DCull), w64 = number(0xA6313118DF989363ull);
-        const auto i68 = number(0x031DE0F2619E2697ull), i92 = number(0x1643BB6ADCDC41ADull);
-        if (!graph || !graph->value || graph->value->raw.size() < 32 || !w60 || !w64 || !i68 || !i92) return s;
-        for (std::size_t k = 0; k < 4; ++k) s.graph[k] = word(graph->value->raw, 4 + k);
-        s.half_width = (*w64 * 0.5f + *w60 * 0.5f) * 0.5f;
-        s.intensity = {*i68, *i92};
-        s.cross = flag(0x5D92E494915216BDull);
-        s.flicker = flag(0x73C438B920B596A9ull);
-        const auto int16 = [&](std::uint64_t field, int fallback) {
-            const auto f = db.resolve_field(*vi, field);
-            if (!f || !f->value || f->value->raw.size() < 2) return fallback;
-            return static_cast<int>(static_cast<std::int16_t>(std::uint16_t{f->value->raw[0]} << 8 | f->value->raw[1]));
-        };
-        s.samples = int16(0x4FFE9C7FA608319Cull, 10);
-        s.chunks = int16(0x445E0BFC57EC196Bull, 1);
-        s.jitter = {number(0x9E86CDA499416E79ull).value_or(0.f), number(0x7AD41C916657963Aull).value_or(0.f)};
-        s.valid = true;
-        return s;
-    };
+    const auto ribbon_settings = [&](const sa::AttribCollection& indicator) { return ribbon_settings_of(db, indicator); };
     for (const auto& c : db.collections()) {
         const auto* recipe = c.own(0xBCFAA75D7A7A5918ull);
         if (!recipe || recipe->raw.size() < 8) continue;
@@ -808,6 +827,49 @@ inline skate3::render::RibbonDepthStencil ribbon_depth_stencil(int state, bool u
 inline const TerrainVi* marker_of(std::uint64_t recipe) {
     for (const auto& v : terrain_vi) if (static_cast<std::uint32_t>(v.recipe) == static_cast<std::uint32_t>(recipe)) return &v;
     return nullptr;
+}
+// ---- the teleporter's door while skating (remaining.md 7.4) ----
+// 0x8286D6E8 (RECOVERED) turns every COMPLETE teleporter slot (a start and an end) into a challenge entry cloned from `teleports`
+// (challenges / challenge_global_data key hash64("teleports") = E16794A9142BEEB5; label ID_COMMON_TELEPORT) whose sign-up location is
+// the slot's START matrix. That entry's global data names its SignUpIndicator: the ribbon_indicator `teleport` (class
+// 3297556BECB605E2, key 3A6EF9FB9B0381CF: billboard, Offset (0, 1, 0), ribbon_spline `teleport`). So while skating a teleporter is
+// ONE camera-facing door at its start, drawn like any challenge's sign-up emblem (the user, from retail: "the end ... dont render
+// in park just the starts"); an end, or a start without its end, shows nothing. The marker pieces' own ribbons (0x82866AD8) are
+// what the editor shows.
+struct TeleportDoor { std::uint64_t spline = 0; RibbonSettings ribbon; std::array<float, 3> offset{}; bool valid = false; };
+inline TeleportDoor teleport_door;
+inline void load_teleport_door(const sa::AttribDatabase& db) {
+    teleport_door = {};
+    const auto refspec = [&](const sa::AttribCollection& c, std::uint64_t field) -> std::uint64_t {
+        const auto f = db.resolve_field(c, field);
+        return f && f->value && f->value->raw.size() >= 24 ? f->value->refspec().key : 0;
+    };
+    const auto* global = db.find_collection(0xA4F35B159D7432B5ull, sa::attrib_hash64("teleports")); // challenge_global_data
+    std::uint64_t indicator_key = global ? refspec(*global, sa::attrib_hash64("SignUpIndicator")) : 0;
+    const char* how = "the `teleports` challenge's SignUpIndicator";
+    if (!indicator_key) { // the data's value (RECOVERED DATA): ribbon_indicator `teleport`
+        indicator_key = 0x3A6EF9FB9B0381CFull;
+        how = global ? "ribbon_indicator `teleport` by its key (no SignUpIndicator read from the global data)"
+                     : "ribbon_indicator `teleport` by its key (challenge_global_data `teleports` not in this database)";
+    }
+    const auto* indicator = db.find_collection(0x3297556BECB605E2ull, indicator_key);
+    if (!indicator) { std::cout << "PARK_EDITOR teleport door: ribbon_indicator " << std::hex << indicator_key << std::dec << " not found\n"; return; }
+    teleport_door.ribbon = ribbon_settings_of(db, *indicator);
+    if (const auto spline_key = refspec(*indicator, 0x8D090C8B5931547Aull))
+        if (const auto* spline = db.find_collection(0xFB5FDAB5DC2BD228ull, spline_key))
+            if (const auto f = db.resolve_field(*spline, 0x1AFE1B981FB92727ull); f && f->value && f->value->raw.size() >= 8)
+                for (std::size_t b = 0; b < 8; ++b) teleport_door.spline = teleport_door.spline << 8 | f->value->raw[b];
+    if (const auto f = db.resolve_field(*indicator, sa::attrib_hash64("Offset")); f && f->value && f->value->raw.size() >= 12)
+        for (std::size_t k = 0; k < 3; ++k) {
+            const auto& raw = f->value->raw;
+            teleport_door.offset[k] = std::bit_cast<float>(std::uint32_t{raw[4 * k]} << 24 | std::uint32_t{raw[4 * k + 1]} << 16 |
+                                                          std::uint32_t{raw[4 * k + 2]} << 8 | raw[4 * k + 3]);
+        }
+    teleport_door.valid = teleport_door.spline != 0 && teleport_door.ribbon.valid;
+    std::cout << "PARK_EDITOR teleport door: " << how << ", ribbon_indicator " << std::hex << indicator_key << ", spline " << teleport_door.spline << std::dec << ", Offset "
+              << teleport_door.offset[0] << ',' << teleport_door.offset[1] << ',' << teleport_door.offset[2] << ", graph " << teleport_door.ribbon.graph[0] << ' '
+              << teleport_door.ribbon.graph[1] << ' ' << teleport_door.ribbon.graph[2] << ' ' << teleport_door.ribbon.graph[3] << ", half-width "
+              << teleport_door.ribbon.half_width << (teleport_door.ribbon.cross ? ", three strips" : ", one strip") << (teleport_door.valid ? "" : " (INCOMPLETE)") << '\n';
 }
 // ---- the location ribbons' labels (RECOVERED, remaining.md 6.3.2) ----
 // T+0x3BA4 (ribbon labels): 1 in the terrain manager ctor 0x82865898; SetMode 0x825CC4F8 (and its inlined copies) writes 0 entering
@@ -952,6 +1014,8 @@ inline void ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std:
             const auto db = sa::load_attrib_database(*game_big_dir / "db.big");
             tunings = sa::load_godhand_tunings(db);
             load_terrain_vi(db);
+            park_session::has_locator = [](std::uint64_t id) { return marker_of(id) != nullptr; }; // T+0x3B2C (0x82865CF0)
+            load_teleport_door(db);
             load_label_font(db); // the ribbon labels' futuraheavy base scale (fe_fonts)
             styles.visual_types = park_session::visual_types(db);
             load_budget(park_session::database(game_big_dir));
@@ -1072,10 +1136,15 @@ inline void ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std:
     };
     world.pick_up = [](const sa::GodHandItem& hover) {
         // terrain vt+48 0x8287BF78: AddPiece(ghost 1) of a held copy (a serial), then 0x82866838 of the committed piece (view rebuilt);
-        // the port hides its record until the commit re-keys it (ParkState::recommit)
+        // the port hides its record until the commit re-keys it (ParkState::recommit). The removal is a view change, so the fuserJob
+        // re-fuses the park without the piece (collision_bake.md 2.4, operations.md 8): the held copy is a ghost with no collision,
+        // and the committed piece's collision leaves the world once the job is done (before: it stayed where the piece was picked up,
+        // and the editor camera's sphere casts from the held item hit it). A DMO (82882988: 828839A0 removes it, the held copy is a
+        // SelectableObject) leaves its own-mesh part at once.
         if (park_session::park.piece(static_cast<std::uint32_t>(hover.handle))) { park_session::park.take_terrain_key(); park_session::park.rebuild_view(); }
         hidden.insert(hover.handle);
-        if (rebuild) rebuild(true);
+        const bool now = park_session::request_collision();
+        if (rebuild) rebuild(now);
         return std::vector<sa::GodHandItem>{hover};
     };
     world.commit = [](std::span<const sa::GodHandItem> held) { // provider vt+52 (terrain 0x8287BE50 / DMO 0x82882918)
@@ -1098,13 +1167,14 @@ inline void ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std:
         }
         rebuild_teleporters();
         park_session::park.dirty = true;
-        park_session::rebuild_collision();
-        if (rebuild) rebuild(true);
+        const bool now = park_session::request_collision(); // the Add marks the view dirty: the fuserJob (park_session.hpp)
+        if (rebuild) rebuild(now);
         std::cout << "PARK_EDITOR placed " << held.size() << " item(s); park " << park_session::park.pieces.size() << " pieces, " << park_session::park.objects.size() << " objects\n";
     };
     world.release = [](std::span<const sa::GodHandItem> held) { // vt+32: drop the held copy (new items vanish, picked ones come back)
         for (const auto& i : held) { fresh.erase(i.handle); hidden.erase(i.handle); }
-        if (rebuild) rebuild(false);
+        const bool now = park_session::request_collision(); // a picked-up piece is solid again (the fuse before the pick-up comes back)
+        if (rebuild) rebuild(now);
     };
     world.remove = [](std::span<const sa::GodHandItem> items) { // vt+36: delete
         bool any = false;
@@ -1114,7 +1184,7 @@ inline void ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std:
             any |= park_session::park.remove(static_cast<std::uint32_t>(i.handle));
             hidden.erase(i.handle);
         }
-        if (any) { rebuild_teleporters(); park_session::park.dirty = true; park_session::rebuild_collision(); if (rebuild) rebuild(true); }
+        if (any) { rebuild_teleporters(); park_session::park.dirty = true; const bool now = park_session::request_collision(); if (rebuild) rebuild(now); }
         return any;
     };
     hand = std::make_unique<sa::GodHand>(tunings, std::move(world));
@@ -1269,8 +1339,10 @@ inline std::array<float, 16> leave_editor(const skate3::viewer::DebugViewer& vie
                 for (const auto& p : park_session::park.pieces)
                     if (const auto* r = park_session::recipe(p.id))
                         if (const auto* model = park_session::validity_model(r->arena_id)) pool.push_back({p.serial, p.id, p.rows, sa::park_piece_flags(*r, false), model});
-                const sa::ParkVec3 down{w[0], w[1] - 20.f, w[2]};
-                const auto r1 = sa::park_line_test(pool, w, down, sa::kParkFacingFront, 0), r2 = sa::park_line_test(pool, w, down, sa::kParkFacingBack, 0);
+                // 8286E504..E554: end = hit + kNavRigJumpHeightDistance (20.0) x gJVector (0,1,0): both rays go UP from the hit
+                // (vmaddcfp128 v0 = v13 * v0 + v127), facing 1 then 2 (82D6E534 / 8286E580).
+                const sa::ParkVec3 up{w[0], w[1] + 20.f, w[2]};
+                const auto r1 = sa::park_line_test(pool, w, up, sa::kParkFacingFront, 0), r2 = sa::park_line_test(pool, w, up, sa::kParkFacingBack, 0);
                 ok = (r1 && r2) ? (r1->t < r2->t && r1->t > 0.1f) : (!r1 && !r2);
             }
         }
@@ -1299,11 +1371,11 @@ inline sa::ParkEditModel::Sim make_sim(skate3::viewer::DebugViewer& viewer, std:
     s.set_preview = [](bool on) { if (hand) hand->set_preview(on); };                                                     // 8288DB00
     s.holding = [] { return hand && hand->holding(); };
     s.has_hover = [] { return hand && hand->hover().has_value(); };
-    s.pick_up = [] { return hand && hand->pick_up_hover(); };
+    s.pick_up = [] { if (hand && hand->hover() && locked.count(hand->hover()->handle)) return false; return hand && hand->pick_up_hover(); };
     s.place = [] { return hand && hand->place(); };
     s.cancel = [] { if (hand) hand->cancel(); };
     s.delete_held = [] { return hand && hand->delete_held(); };
-    s.delete_hover = [] { return hand && hand->delete_hover(); };
+    s.delete_hover = [] { if (hand && hand->hover() && locked.count(hand->hover()->handle)) return false; return hand && hand->delete_hover(); };
     // The catalogue preview (825D15C8 -> 0x82888FE8): the item is created as a held "fresh" item at the cursor (provider vt+24 with
     // the catalogue tint: the palette default, 0x828662B8) and shown in the preview pose; A keeps it (the FE's cat+16).
     s.preview = [&viewer](const std::string& asset, bool unlocked) {
@@ -1312,7 +1384,9 @@ inline sa::ParkEditModel::Sim make_sim(skate3::viewer::DebugViewer& viewer, std:
         if (!r) { std::cout << "PARK_EDITOR preview: no recipe for " << asset << '\n'; return false; }
         const auto h = next_fresh++;
         fresh[h] = {r->id, default_tint(r->id), r->terrain};
-        const auto item = item_of(viewer, h, r->terrain ? 1 : 0, r->id, sa::ParkRows{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, hand->cursor_position()}});
+        sa::ParkRows start{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, hand->cursor_position()}};
+        if (cached_orientation) for (int a = 0; a < 3; ++a) start[a] = (*cached_orientation)[a]; // ObjectDropper.SetCachedOrientation
+        const auto item = item_of(viewer, h, r->terrain ? 1 : 0, r->id, start);
         if (!hand->hold_preview(item, unlocked)) { fresh.erase(h); return false; }
         if (r->terrain) park_session::park.take_terrain_key(); // provider vt+24 0x8287BD28: AddPiece(ghost 1) takes a serial
         const auto f = hand->held_frame();
@@ -1391,7 +1465,8 @@ inline sa::ParkEditModel::Sim make_sim(skate3::viewer::DebugViewer& viewer, std:
             if (park_session::park.piece(static_cast<std::uint32_t>(i.handle))) { park_session::park.take_terrain_key(); terrain = true; }
         if (terrain) park_session::park.rebuild_view();
         for (const auto& i : items) hidden.insert(i.handle);
-        if (rebuild) rebuild(true);
+        const bool now = park_session::request_collision(); // as a single pick-up: the members leave the collision (fuserJob)
+        if (rebuild) rebuild(now);
         return hand->hold_new(items, true);
     };
     s.spawner_selected = [] { // 0x8288DCC8: a held or highlighted record is the start marker
@@ -1445,7 +1520,7 @@ inline sa::ParkEditModel::Sim make_sim(skate3::viewer::DebugViewer& viewer, std:
             std::cout << "PARK_EDITOR style " << r->name << " -> " << sibling->name << '\n';
             changed = true;
         }
-        if (changed) { park_session::park.dirty = true; park_session::rebuild_collision(); if (rebuild) rebuild(true); }
+        if (changed) { park_session::park.dirty = true; const bool now = park_session::request_collision(); if (rebuild) rebuild(now); }
         return changed;
     };
     s.snapshot = [] { snapshot(); };
@@ -1502,7 +1577,12 @@ inline sa::ParkEditModel::Sim make_sim(skate3::viewer::DebugViewer& viewer, std:
     };
     s.can_undo = [] { return !undo.empty(); };
     s.can_redo = [] { return !redo.empty(); };
-    s.undo = [] { return step(undo, redo); };
+    s.undo = [] {
+        // 82517260: an undo from the head (nothing to redo) first pushes the current state through 82516F10, which evicts the
+        // oldest entry when six are held, so a full history gives five undos, not six.
+        if (redo.empty() && undo.size() >= 6) undo.pop_front();
+        return step(undo, redo);
+    };
     s.redo = [] { return step(redo, undo); };
     s.brand = [] { return static_cast<int>(park_session::park.graphic_source); };
     s.set_brand = [](int b) { park_session::park.graphic_source = static_cast<std::uint32_t>(b); park_session::park.dirty = true; };

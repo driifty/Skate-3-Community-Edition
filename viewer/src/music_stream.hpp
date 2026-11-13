@@ -7,6 +7,7 @@
 // master voice (AudioCore::CreateMusicMasterVoice); the port decodes at install time (no native XMA2 decoder) and
 // plays here. What plays, when, and how loud is decided by the caller (the MusicSystem port); this class only
 // renders the queue it is given. Output goes through s3_waveOut* (audio_device.hpp), so --audio-out applies.
+#include "skate3/io/long_path.hpp"
 #include "audio_capture.hpp"
 #include "audio_device.hpp"
 
@@ -42,7 +43,7 @@ struct MusicPcm {
 };
 
 inline std::shared_ptr<const MusicPcm> load_music_wav(const std::filesystem::path& path) {
-    std::ifstream f(path, std::ios::binary);
+    skate3::io::ifstream f(path, std::ios::binary);
     if (!f) return nullptr;
     std::vector<std::uint8_t> b((std::istreambuf_iterator<char>(f)), {});
     const auto le32 = [&](std::size_t o) { return o + 4 <= b.size() ? std::uint32_t(b[o]) | (std::uint32_t(b[o + 1]) << 8) | (std::uint32_t(b[o + 2]) << 16) | (std::uint32_t(b[o + 3]) << 24) : 0u; };
@@ -81,7 +82,7 @@ class MusicSegmentLibrary {
 public:
     explicit MusicSegmentLibrary(std::filesystem::path root) : root_(std::move(root)) {}
     const std::filesystem::path& root() const { return root_; }
-    bool has_set(const std::string& set) const { return std::filesystem::is_directory(root_ / set); }
+    bool has_set(const std::string& set) const { return skate3::io::is_directory(root_ / set); }
     std::filesystem::path segment_path(const std::string& set, std::uint32_t subsong) const {
         char name[16]; std::snprintf(name, sizeof name, "%05u.wav", subsong);
         return root_ / set / name;

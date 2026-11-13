@@ -325,15 +325,16 @@ void check_content(const std::filesystem::path& path, ContentKind kind) {
 }
 
 // Edit Skater's load / Finish through a profile folder (CasSession): from a real save, and from no save at all.
-// dlc: the session's part database comes from the --cas-db as CasSession::sources (the viewer's DLC path) instead of parts.txt.
+// The session's part database is the --cas-db as CasSession::sources (the viewer's path: the game's cas_db; the converted
+// parts.txt is no longer read), its Attrib collections the game's db.big (--db-big, else assets::find_cas_game_file).
+// dlc: also check that the part database is the --cas-db's own rows.
+std::filesystem::path g_db_big;
 void check_cas_session(const std::filesystem::path& cas_dir, const std::vector<std::uint8_t>* real_save, bool dlc = false) {
-    std::shared_ptr<CasSources> sources;
-    if (dlc) {
-        sources = std::make_shared<CasSources>();
-        sources->db = std::shared_ptr<const CasDb>(g_recipe_db, [](const CasDb*) {});
-        sources->recipes.push_back({"cas_db", 0, 0, 0});
-        sources->chosen = 0;
-    }
+    if (!g_recipe_db) throw std::runtime_error("cas session: no --cas-db (the session reads the game's part database)");
+    auto sources = std::make_shared<CasSources>();
+    sources->db = std::shared_ptr<const CasDb>(g_recipe_db, [](const CasDb*) {});
+    sources->recipes.push_back({"cas_db", 0, 0, 0});
+    sources->chosen = 0;
     const auto dir = std::filesystem::temp_directory_path() / "skate3_cas_session_test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
@@ -345,6 +346,7 @@ void check_cas_session(const std::filesystem::path& cas_dir, const std::vector<s
         CasSession s;
         s.data_dir = cas_dir;
         s.record_path = dir / "record.txt";
+        s.db_big = g_db_big;
         s.profile = &profile;
         if (g_recipe_db) s.recipe_db = std::shared_ptr<const CasDb>(g_recipe_db, [](const CasDb*) {}); // Finish rebuilds the recipe
         s.sources = sources;
@@ -364,6 +366,7 @@ void check_cas_session(const std::filesystem::path& cas_dir, const std::vector<s
     (void)decode_memcard_save(again_bytes); // CRCs and tree valid
     CasSession s2;
     s2.data_dir = cas_dir;
+    s2.db_big = g_db_big;
     s2.record_path = dir / "missing.txt"; // the record must come from SKATER.P
     s2.profile = &again;
     s2.sources = sources;
@@ -403,6 +406,11 @@ static int run(int argc, char** argv) {
                 g_attrib = &attrib;
                 cas_dir = argv[a + 1];
             } else std::printf("skip the Record mapping (no parts.txt / attrib.txt in %s)\n", argv[a + 1]);
+            argv[a][0] = argv[a + 1][0] = '\0';
+        }
+    for (int a = 1; a + 1 < argc; ++a)
+        if (argv[a][0] && std::string(argv[a]) == "--db-big") { // the game's db.big: the CasSession check's Attrib collections
+            g_db_big = argv[a + 1];
             argv[a][0] = argv[a + 1][0] = '\0';
         }
     std::optional<CasDb> recipe_db;
@@ -512,7 +520,8 @@ static int run(int argc, char** argv) {
             }
         }
     }
-    if (!cas_dir.empty()) {
+    if (!cas_dir.empty() && !g_recipe_db) std::printf("skip the cas session check (no --cas-db: the session reads the game's part database)\n");
+    if (!cas_dir.empty() && g_recipe_db) {
         try { check_cas_session(cas_dir, nullptr); std::printf("cas session: Finish into a new SKATER.P and back: ok\n"); }
         catch (const std::exception& e) { ++failures; std::printf("FAIL cas session (no save): %s\n", e.what()); }
         if (!first_save.empty()) try { check_cas_session(cas_dir, &first_save); std::printf("cas session: a real save's skater edited, saved and read back: ok\n"); }

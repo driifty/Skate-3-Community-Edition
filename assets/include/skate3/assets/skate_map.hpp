@@ -13,6 +13,8 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -67,17 +69,32 @@ struct SkateMaterial {
     std::vector<std::uint8_t> retail_definition; // raw v12+ retail block, empty if absent
     std::optional<RetailMaterial> retail;        // decoded form of retail_definition
     std::uint32_t native_world_params{}; // HOST bank attachment; not a wire field
+    // HOST bank attachment, not a wire field: a material of TU3's `scrollincandescent` effect (incandescent.backlituvscroll) whose
+    // scrollincandescent_defaultVS UV scroll map.vert runs. The bank (viewer/src/retail_world.cpp) holds i_uAnimationSpeed /
+    // i_vAnimationSpeed in words 28 / 29 (research/UV_SCROLL_TICKER.md).
+    std::uint32_t uv_scroll_params{};
+    // HOST, not wire fields (research/TREE_ANIMATION.md): the district loader stored this `animated.*` mesh's TEXCOORD1 z / w (TU3's
+    // per-vertex sway weights, signed normalized) in the vertices' decal_uv; retail_world.cpp sets tree_animation for a `treeanimate`
+    // material whose bank holds m_params[0..2] (words 0, 48, 52), so map.vert runs treeanimate_defaultVS's sway.
+    bool host_animation_weights = false;
+    bool tree_animation = false;
     // HOST (skate.Park piece instance, merge_skate_object): the piece's stored paint tint (park block A r, g, b), TU3's
     // i_tint_colour of the environmentpark programs. Not a wire field; nullopt for everything else.
     std::optional<std::array<float, 3>> park_tint;
     bool host_dynamic_lit = false;       // HOST, not a wire field: draw with the sun + ambient path (object dropper props have no lightmap)
 };
 
+struct GpuTexture; // xenos_texture.hpp
+
 struct SkateTexture {
     std::string name;
     std::uint32_t width{}, height{};
     std::uint32_t colour_space{};
     std::vector<std::uint8_t> rgba; // RGBA8 mip 0, rows as stored (flipped by the writer)
+    // HOST (not a wire field): the original texture this entry stands for, read from the game's world streams (stored format and
+    // every stored mip, rows flipped like `rgba`; world_texture_stream.hpp). When set the renderer uploads it instead of `rgba`
+    // (which may then be empty), so the GPU keeps TU3's BC data and mip chain.
+    std::shared_ptr<const GpuTexture> original;
 };
 
 // Exactly the 56-byte v12+ wire layout (44 bytes before v12 is widened on read).
@@ -157,12 +174,17 @@ struct SkateMap {
     // HOST (not a wire field): the map's own vertex and index counts before the first merge_skate_object appended an object
     // after them. Sidecars made for the original district (the .s3frames fingerprint) cover only that leading part.
     std::optional<std::array<std::size_t, 2>> unmerged_geometry;
+    // HOST (not a wire field): read from the retail world stream with every vertex's RX2 frame already applied
+    // (world_district.hpp load_district); the .s3frames sidecar made for the converted package does not apply to it.
+    bool frames_applied = false;
 };
 
 struct SkateLoadOptions {
     unsigned decode_workers = 0;  // 0 = hardware concurrency (capped at 8)
     bool decode_textures = true;  // false: keep texture headers only (fast inspection)
     bool render_only_collision = false; // HOST: a map without collision (character-creator set) uses its visible triangles instead of failing
+    // HOST: textures (by name) left undecoded (rgba empty) because the game's original replaces them (world_texture_stream.hpp).
+    std::function<bool(std::string_view name)> skip_texture_decode;
 };
 
 // Throws std::runtime_error ("SKATE: ...") on malformed or unsupported input.

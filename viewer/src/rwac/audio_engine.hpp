@@ -11,6 +11,7 @@
 // R = FR + SR + 0.707 C, LFE dropped), as Wispp's PC port does.
 #pragma once
 
+#include "skate3/io/long_path.hpp"
 #include "core.hpp"
 #include "global_effects.hpp"
 #include "random.hpp"
@@ -70,7 +71,7 @@ public:
     // Opens db.big once. Caller holds lock().
     bool open_db(const std::filesystem::path& db_big) {
         if (vault_open_) return true;
-        if (!std::filesystem::is_regular_file(db_big)) return false;
+        if (!skate3::io::is_regular_file(db_big)) return false;
         vault = Vault::load(db_big);
         vault_open_ = true;
         return true;
@@ -92,7 +93,7 @@ public:
     // `AudioSystem::Initialize` 0x82509c18 loads the event systems. Caller holds lock(). Returns false when missing.
     bool open_game_audio(const std::filesystem::path& audiofiles_big) {
         if (audiofiles_) return true;
-        if (!std::filesystem::is_regular_file(audiofiles_big)) return false;
+        if (!skate3::io::is_regular_file(audiofiles_big)) return false;
         audiofiles_ = std::make_unique<skate3::assets::BigArchive>(audiofiles_big);
         std::vector<std::pair<std::string, const skate3::assets::BigEntry*>> interfaces;
         for (const auto& e : audiofiles_->entries())

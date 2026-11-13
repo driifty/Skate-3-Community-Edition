@@ -9,6 +9,7 @@
 // No field is left unpublished: the families throw on absent producers.
 // Physics state is only read (const DeckLab&).
 #include "graph_skater.hpp"
+#include "skate3/io/long_path.hpp"
 #include "air_reckoning.hpp"
 #include "known_air.hpp"
 #include "anim_parts.hpp"
@@ -29,7 +30,11 @@
 #include "skate3/skater_body.hpp"
 #include <algorithm>
 #include <bit>
+#include <chrono>
+#include <iostream>
+#include <sstream>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <limits>
 #include <map>
@@ -109,7 +114,7 @@ struct FilteredState {
         switch (physics_state) {
         case 100: category = wall_ride_exit ? 2u : 1u; break; // ==== wallride ==== Ground316 (HOST false: --host-wallride)
         case 101: case 102: case 103: case 104: case 105: case 602: category = 1; break;
-        case 201: // targeting_grind: KnownAir 213 (publication; false without one)
+        case 201: // targeting_grind: Air+443, the selector's 9653 of the completed tick (publication; false without one)
             category = anything_in_contact && !targeting_grind && air_count > 5 ? 1u : 2u;
             break;
         case 400: case 401: case 402: case 403: case 404: case 405:
@@ -248,6 +253,9 @@ struct GraphSkater::Impl {
     // the selected physics_mode) and the board-at-Y history of publish_adjusted_board (skeleton_motion.rs).
     ref::ground::Settings ground_settings;
     ref::ground::SpeedWobbleState wobble;
+    // ==== speed wobble ==== HOST tuning (set_speed_wobble_tuning): the mode's stock activation / amplitude multiplier and the
+    // strength on SpeedWobble+36 for the turn conditioner. 1 / 0 = TU3.
+    float wobble_stock_activation{}, wobble_stock_amplitude{}, wobble_strength{1.f};
     float previous_board_at_y{};
     float heading_adjust_factor{}; // Processed2740 (82DB5E10)
     // ==== slide/revert ==== SlideGround's own SteeringTilt pair (SlideState steering_push / damped_turn;
@@ -281,6 +289,7 @@ struct GraphSkater::Impl {
     V4 previous_lateral_tilt{}; // AnimationFeedback 82DEFB6C..FB7C
     std::optional<ref::Frame> skeleton_root; // previous physics tick's animation_to_world (set_skeleton_root)
     std::optional<bool> manual_on_board;     // ==== skate3-phys ==== set_manual_board_target
+    bool pose_trace{};                       // ==== mount-stance DIAGNOSTIC ==== set_pose_trace (--board-offset-trace)
     // ProcessAnimAttributes scalar/flag subset of the previous animation tick.
     struct Processed {
         float turn{}, balance{}, hard_turn{};
@@ -336,24 +345,37 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
     for (const auto& required : {stock / "anim" / "OnBoard.abin", stock / "state" / "ActionGraph_OnBoard.stategraph",
                                  stock / "state" / "MotionGraph_OnBoard.stategraph", stock / "joystick" / "skater.pat",
                                  paths.db_big})
-        if (!std::filesystem::exists(required)) {
+        if (!skate3::io::exists(required)) {
             why = "missing " + required.string();
             return nullptr;
         }
     try {
+        // ==== loading times ==== where the load goes (GRAPH_SKATER load_ms)
+        auto mark = std::chrono::steady_clock::now();
+        std::ostringstream steps;
+        const auto step = [&](const char* name) {
+            const auto now = std::chrono::steady_clock::now();
+            steps << ' ' << name << '=' << std::chrono::duration<double, std::milli>(now - mark).count();
+            mark = now;
+        };
         auto shared_collections = std::make_shared<const StockCollections>(StockCollections::load(paths.db_big));
+        step("collections");
         const StockCollections& collections = *shared_collections;
         auto source = std::make_shared<const StockAnimation>(paths.asset_root);
+        step("animation");
         auto graphs = StockGraphs::load(paths.asset_root);
+        step("graphs");
         const auto misses = input::retail_recognizer_maximum_misses;
         auto impl = std::make_unique<Impl>(source, std::move(graphs),
                                            input::GestureInput::load(stock / "joystick", {misses, misses}));
+        step("gestures");
         impl->collections = shared_collections;
         impl->skater = std::make_unique<SkaterAnimation>(
             source, impl->graphs, collections, motion::load_motion_settings(collections, source->metadata()), "");
         impl->skater->evaluate_initial_pose();
+        step("skater");
         // ==== hands ==== Simulation::InitAnimation 82858810 loads both hand banks with the body's.
-        if (std::filesystem::exists(stock / "anim" / "SkaterLeftHand.abin") && std::filesystem::exists(stock / "anim" / "SkaterRightHand.abin"))
+        if (skate3::io::exists(stock / "anim" / "SkaterLeftHand.abin") && skate3::io::exists(stock / "anim" / "SkaterRightHand.abin"))
             impl->hands = HandAnimation::load(paths.asset_root);
         impl->part_map = research::AnimationPartMap::build(skater_profile, source->frames().bone_names,
                                                            research::reference_skater_spawn_candidate());
@@ -381,6 +403,8 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
         // prefix (ground::steer: SteeringTilt, SpeedWobble, truck targets) reads only physics_steering /
         // physics_speed_wobble / physics_mode bindings; main.cpp selects the Processed2540 profile for the rest.
         impl->ground_settings = ref::ground::Settings::load(collections, physics_mode_key(paths.physics_mode), "smooth");
+        impl->wobble_stock_activation = impl->ground_settings.wobble_activation;
+        impl->wobble_stock_amplitude = impl->ground_settings.wobble_amplitude;
         impl->dynamic_normal_settings = ref::DynamicNormalSettings::load(collections);
         impl->bump_settings = {collections.real("anim_motion", "bumps", "scale_x_acc"),
                                collections.real("anim_motion", "bumps", "min_bump_mag")};
@@ -416,6 +440,8 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
             if (deck.jump->anim_motion_jumping) impl->jump_settings = research::trick_height_settings(*deck.jump->anim_motion_jumping);
             impl->jump_settings.allow_height_override = ((deck.jump->modes[paths.physics_mode][76 / 4] >> 24) & 0xFFu) != 0;
         }
+        step("rest");
+        std::cout << "GRAPH_SKATER load_ms" << steps.str() << '\n';
         return std::unique_ptr<GraphSkater>(new GraphSkater(std::move(impl)));
     } catch (const std::exception& error) {
         why = error.what();
@@ -453,6 +479,31 @@ void GraphSkater::reset_host_trackers() {
     impl_->steering_damped_turn = 0.f;
 }
 
+// ==== teleport-respawn ==== (graph_skater.hpp) ResetSystems 82DB92D0: Reckoning::Reset 82D8C3A8, heading = the board's Z (82DB9348),
+// dynamic up = J (82DB9344), then UpdateGroundStatesFixedHeading 82D8C8F0 (82DB9350). RECOVERED: the Reset words, the re-seed and the order.
+// PROVISIONAL (HOST): 82D8C8F0's GroundOrientation step on 82D8E5C0's Processed inputs is not run here (those are the completed
+// tick's values; from the reset up = J the step moves the up vector by at most one UpVectorMaxDeltaVsSpeed / MaxAcceleration
+// step); its CalculateTransform / dynamic lean on the reset vectors are.
+std::array<std::array<float, 4>, 4> GraphSkater::reset_reckoning(const std::array<float, 4>& board_forward) {
+    auto& I = *impl_;
+    V4 up = ref::kUp, ground = ref::kUp, dynamic_up = ref::kUp;
+    if (I.reckoning) {
+        auto& r = *I.reckoning;
+        r.dynamic_up = r.up = r.target = r.ground_normal = ref::kUp;
+        r.up_velocity = {};
+        r.ground_blend = 0.f;
+        up = r.up;
+        ground = r.ground_normal;
+        dynamic_up = r.dynamic_up;
+    }
+    I.air_state.reset_spin();
+    I.before_ground_update.reset(); // the held pre-ground-update frames belong to the old place
+    I.frames.heading = V4{board_forward[0], board_forward[1], board_forward[2], 0.f};
+    I.frames.calculate_transform(up, ground);
+    I.frames.calculate_dynamic_lean(up, dynamic_up);
+    return I.frames.system;
+}
+
 // ==== wipeout: WipeoutGround Enter 82D3B5E8 writes ground.steering.targets = 0 ====
 void GraphSkater::zero_truck_steering() { impl_->truck_steering.targets = {}; }
 // ==== plants ====
@@ -474,6 +525,11 @@ void GraphSkater::set_customisation(bool regular, int style) {
 }
 void GraphSkater::set_posture(int posture) { impl_->skater->set_posture(static_cast<std::uint32_t>(posture < 0 ? 0 : posture)); }
 void GraphSkater::set_truck_tightness(float tightness) { impl_->truck_tightness_2760 = tightness; }
+void GraphSkater::set_speed_wobble_tuning(float strength, float start_offset) { // ==== speed wobble ==== HOST (config.ini [dev])
+    impl_->wobble_strength = strength;
+    impl_->ground_settings.wobble_amplitude = impl_->wobble_stock_amplitude * strength;
+    impl_->ground_settings.wobble_activation = impl_->wobble_stock_activation + start_offset;
+}
 void GraphSkater::set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right) { impl_->gesture_selections = up_down_left_right; }
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater ? impl_->skater->checkpoint_stance() : 0u; } // a stopped graph has no skater
 void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { if (impl_->skater) impl_->skater->request_checkpoint_stance(foot); }
@@ -514,6 +570,7 @@ void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& a
 }
 void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { impl_->foot_ik = observation; }
 void GraphSkater::set_manual_board_target(std::optional<bool> on_board) { impl_->manual_on_board = on_board; }
+void GraphSkater::set_pose_trace(bool on) { impl_->pose_trace = on; }
 // ==== wallride ====
 void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
 void GraphSkater::set_host_reckoning_order(bool host) { impl_->host_reckoning_order = host; } // ==== nocomply-speed ====
@@ -696,7 +753,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             published_grind.crouch = publication->grind_crouch_132;
         }
         I.filtered.update(static_cast<std::int32_t>(category_12), static_cast<std::int32_t>(state_16), anything_in_contact,
-                          publication && state_16 == 201u && publication->targeting_grind_213, published_grind,
+                          // 82DE5BA0 (82DE5F30 lbz Air+443): ProcessOutput 82DB6EC0 copies selector 9653 there every tick
+                          publication && state_16 == 201u && publication->air_443, published_grind,
                           publication && publication->ground_wall_ride_exit_316, // ==== wallride ==== Ground316
                           publication && publication->offboard.flag_320, publication && publication->offboard.flag_315, // ==== offboard ====
                           publication && publication->surfaces // ==== surfaces ==== Collision+16 of the completed tick
@@ -975,7 +1033,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     const float lean = (flags_2468 & 0x0010'0000u) ? I.frames.target_lean_angle : -I.frames.target_lean_angle;
     const auto conditioned = input::turn_conditioner::update(
         I.turn_state,
-        {speed_160, I.wobble.amplitude() /* REF SpeedWobble+36 of the completed physics tick */, lean, pa.turn,
+        {speed_160, I.wobble.amplitude() * I.wobble_strength /* REF SpeedWobble+36 of the completed physics tick (HOST x [dev] strength, 1 = TU3) */, lean, pa.turn,
          static_cast<std::uint8_t>((flags_2468 >> 31) & 1u), static_cast<std::uint8_t>(skater.packet.mirrored ? 1 : 0)},
         I.turn_settings);
     // REF ground acceleration 82DF0508 / IsBumped 82BA7310 (anim_motion/bumps).
@@ -1298,6 +1356,105 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.pose_globals.assign(skater.hierarchy.begin(), skater.hierarchy.end()); // foot IK originals / targets
     out.pose_locals.reserve(skater.pose.size());
     for (const auto& s : skater.pose) out.pose_locals.push_back(sqt_to_matrix(s));
+    // ==== mount-stance DIAGNOSTIC (set_pose_trace, --board-offset-trace) ==== this tick's pose commands and the bones the off-board
+    // hand adjust reads (the board's record bone, both hands, both Hand_Reparented targets), for the blended pose and,
+    // when the list ends in a transition blend, for its two operands alone (the last Blend's weight forced to 0 / 1).
+    {
+        if (I.pose_trace) {
+            const auto& names = I.source->frames().bone_names;
+            const auto parents = I.source->parents();
+            const auto find = [&](std::string_view want) -> std::size_t {
+                for (std::size_t i = 0; i < names.size(); ++i) {
+                    if (names[i].size() != want.size()) continue;
+                    bool same = true;
+                    for (std::size_t k = 0; k < want.size() && same; ++k)
+                        same = std::tolower(static_cast<unsigned char>(names[i][k])) == std::tolower(static_cast<unsigned char>(want[k]));
+                    if (same) return i;
+                }
+                return names.size();
+            };
+            const std::size_t board = I.part_map.bone_indices[0], lh = I.part_map.bone_indices[3], rh = I.part_map.bone_indices[7];
+            const std::size_t lhr = find("LeftHand_Reparented"), rhr = find("RightHand_Reparented");
+            static bool once = false;
+            if (!once) {
+                once = true;
+                const auto chain = [&](std::size_t b) {
+                    std::string s;
+                    for (std::int32_t i = static_cast<std::int32_t>(b), n = 0; i >= 0 && static_cast<std::size_t>(i) < names.size() && n < 12; i = parents[static_cast<std::size_t>(i)], ++n)
+                        s += (s.empty() ? "" : " < ") + names[static_cast<std::size_t>(i)] + "#" + std::to_string(i);
+                    return s;
+                };
+                std::cout << "POSE_SKELETON board " << chain(board) << " | left hand " << chain(lh) << " | right hand " << chain(rh)
+                          << " | left target " << chain(lhr) << " | right target " << chain(rhr) << '\n';
+            }
+            const auto show = [&](const char* tag, const std::vector<Matrix>& g) {
+                const auto bone = [&](const char* label, std::size_t b) {
+                    if (b >= g.size()) return;
+                    const auto& m = g[b];
+                    std::cout << " | " << label << ' ' << m[3][0] << ',' << m[3][1] << ',' << m[3][2] << " z " << m[2][0] << ',' << m[2][1] << ',' << m[2][2]
+                              << " y " << m[1][0] << ',' << m[1][1] << ',' << m[1][2];
+                };
+                std::cout << tag << " tick " << lab.ticks();
+                bone("board", board); bone("lh", lh); bone("lhr", lhr); bone("rh", rh); bone("rhr", rhr);
+                std::cout << '\n';
+            };
+            std::cout << "POSE_CMDS tick " << lab.ticks() << ':';
+            for (const auto& c : skater.pose_commands) {
+                switch (c.kind) {
+                case PoseCommand::Kind::Clip: std::cout << " [clip " << c.name << " t " << c.time << " prev " << c.previous_time << " loops " << c.loops << ']'; break;
+                case PoseCommand::Kind::Blend: std::cout << " [blend " << c.weight << ']'; break;
+                case PoseCommand::Kind::ChannelBlend: std::cout << " [channelblend " << c.weight << (c.flag ? " from-weights" : "") << ']'; break;
+                case PoseCommand::Kind::WeightedBlend: std::cout << " [weighted"; for (const float w : c.weights) std::cout << ' ' << w; std::cout << ']'; break;
+                case PoseCommand::Kind::Pose: std::cout << " [pose " << c.name << ']'; break;
+                case PoseCommand::Kind::Add: std::cout << " [add" << (c.flag ? " motion-a" : "") << ']'; break;
+                case PoseCommand::Kind::Mirror: std::cout << " [mirror " << c.trajectory_mode << ']'; break;
+                }
+            }
+            std::cout << '\n';
+            show("POSE_BONES", skater.hierarchy);
+            std::size_t last = skater.pose_commands.size();
+            // The FIRST Blend is the base tree's transition while a clip blends in (later ones belong to channel subtrees).
+            for (std::size_t i = 0; i < skater.pose_commands.size(); ++i)
+                if (skater.pose_commands[i].kind == PoseCommand::Kind::Blend) { last = i; break; }
+            const auto variant = [&](const std::string& tag, const std::vector<PoseCommand>& commands) {
+                try {
+                    show(tag.c_str(), skater.evaluator.hierarchy(skater.evaluator.evaluate(commands)));
+                } catch (const std::exception& e) { std::cout << "POSE_TRACE error " << tag << ' ' << e.what() << '\n'; }
+            };
+            if (last < skater.pose_commands.size()) {
+                for (int side = 0; side < 2; ++side) {
+                    auto commands = skater.pose_commands;
+                    commands[last].weight = side == 0 ? 0.f : 1.f;
+                    variant(side == 0 ? "POSE_FROM" : "POSE_TO", commands);
+                }
+            }
+            // Each channel switched off (its ChannelBlend weight forced to 0), in list order.
+            std::size_t channel = 0;
+            for (std::size_t i = 0; i < skater.pose_commands.size(); ++i) {
+                if (skater.pose_commands[i].kind != PoseCommand::Kind::ChannelBlend) continue;
+                auto commands = skater.pose_commands;
+                commands[i].weight = 0.f;
+                variant("POSE_CH" + std::to_string(channel++) + "_OFF", commands);
+            }
+            if (channel > 1) { // every channel off: the base tree alone
+                auto commands = skater.pose_commands;
+                for (auto& c : commands) if (c.kind == PoseCommand::Kind::ChannelBlend) c.weight = 0.f;
+                variant("POSE_BASE", commands);
+            }
+            // The other foot's mount clip (BR_LF_AIR_INTO_MOUNT_* <-> BR_RF_AIR_INTO_MOUNT_*), same times and weights.
+            {
+                auto commands = skater.pose_commands;
+                bool swapped = false;
+                for (auto& c : commands) {
+                    if (c.kind != PoseCommand::Kind::Clip || c.name.find("AIR_INTO_MOUNT") == std::string::npos) continue;
+                    const auto lf = c.name.find("_LF_"), rf = c.name.find("_RF_");
+                    if (lf != std::string::npos) { c.name.replace(lf, 4, "_RF_"); swapped = true; }
+                    else if (rf != std::string::npos) { c.name.replace(rf, 4, "_LF_"); swapped = true; }
+                }
+                if (swapped) variant("POSE_SWAP", commands);
+            }
+        }
+    }
     // ==== hands ==== SkaterManager::UpdateAnimation3 82596DB8 runs DispatchHandsFaceAnim after the
     // body's evaluation: the same tree state writes the blend-pose buffer, then each hand's stream runs.
     if (I.hands) {
@@ -1633,6 +1790,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.steering_balance = I.processed.balance;
     out.balance_2720 = I.processed.balance; // Processed2720 (grind manager)
     out.riding_fakie = skater.packet.riding_fakie;
+    out.regular_stance = skater.packet.regular_stance; // ==== trick analyzer ====
     out.riding_switch = skater.packet.riding_switch; // ==== scoring ==== stance for the Score2 takeoff/landing scales and the HUD
     out.push_contact = I.processed.push_contact;
     // REF truck steering for this tick's physics (steering.hpp). PhysicsGround runs
@@ -1663,14 +1821,22 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             wobble_input.speed = speed_2612;
             wobble_input.center_of_mass_height = ref::length(com_to_deck);
             wobble_input.truck_tightness = I.truck_tightness_2760; // Processed2760 (equipment 82593988)
+            ref::ground::SpeedWobbleInput traced{};
             out.ground.wobble_tilt = ref::ground::steer(
                 I.ground_settings,
                 {I.processed.turn, I.processed.hard_turn, absolute, switched ? -1.f : 1.f, I.processed.balance,
                  I.truck_tightness_2760 /* Processed2760: equipment truck tightness 82593988 */,
                  I.processed.push_contact},
                 wobble_input, I.steering_push_scalar, I.steering_damped_turn, I.wobble, I.truck_steering, truck_flags_2468,
-                truck_flags_2472);
+                truck_flags_2472, &traced);
             out.ground.wobble_active = I.wobble.active();
+            out.ground.wobble_tilt_in = traced.tilt;
+            out.ground.wobble_speed = traced.speed;
+            out.ground.wobble_com_height = traced.center_of_mass_height;
+            out.ground.wobble_threshold = ref::ground::speed_wobble_threshold(I.ground_settings.wobble, traced);
+            out.ground.wobble_time = I.wobble.time();
+            out.ground.wobble_amplitude = I.wobble.amplitude();
+            out.ground.wobble_displacement = I.wobble.displacement();
         }
         // ==== slide/revert ====
         else if (slide_phase) {
@@ -1736,6 +1902,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         std::snprintf(text, sizeof text, "%s stick%u strength %.2f", g.name.c_str(), g.stick, g.strength);
         out.gestures.emplace_back(text);
     }
+    if (const auto& gi = I.listener.gestures()) { // ==== trick analyzer ====
+        out.right_stick_sample = gi->samples()[1];
+        for (const auto& g : intents.gestures) if (g.stick == 1) out.right_stick_matches.push_back(g.name);
+    }
     for (const auto& p : intents.published)
         if (std::fabs(p.value) > .01f) out.intents.push_back(p.name + "=" + std::to_string(p.value));
     const auto& frame = skater.motion_controller.frame;
@@ -1767,6 +1937,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.wheel_normal = I.wheel_normal;
     out.reckoning_ground = I.frames.ground;
     out.body_flipping = I.air_state.flip_active;
+    out.body_flip_side = I.air_state.flip_side;
     out.flip_requested_speed = I.air_state.flip_requested_speed; // ==== wipeout: the air check's flip request ====
     out.body_spin_2640 = I.processed.body_spin;
     out.reckoning_heading = I.frames.heading;

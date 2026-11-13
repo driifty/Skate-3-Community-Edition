@@ -58,6 +58,11 @@ public:
     const std::string& name() const { return name_; }
     std::vector<std::string> tree() const; // the live instance tree (name, depth, character, frame, visibility, position), for --menu-trace
     std::function<const AptTextureBinding*(std::string_view)> textures; // FE images and button glyphs (host lookup)
+    // swatch_renderer.apt (SwatchRenderComponent): Game.SwatchRenderer_SetColour(ImageIndex, red, green, blue) asks the host for
+    // a UI texture of that one colour (RGBA8, 0xRRGGBBAA; the host's pooled slots) and binds it to the index; AptRenderer draws
+    // it in the component's bounds. Unset = no swatch is drawn. Used by Create-A-Skater's colour rows and the park editor's
+    // Properties box (objectdropper.apt mAppearance.mSwatch).
+    std::function<const AptTextureBinding*(std::uint32_t)> solid_texture;
     AptKeys keys;
     std::function<std::u16string(std::string_view)> localize; // ID_... -> text (the host's localization table)
     std::filesystem::path data_dir = "private/menu";          // tools/menus/export_menu_data.py output

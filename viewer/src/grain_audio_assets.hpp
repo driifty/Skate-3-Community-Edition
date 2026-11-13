@@ -4,6 +4,7 @@
 #pragma once
 
 #include "skate3/assets/game_data.hpp"
+#include "skate3/io/long_path.hpp"
 #include "grain_player.hpp"
 
 #include <algorithm>
@@ -164,7 +165,7 @@ inline GrainAudioAssets load_grain_audio_assets(const std::filesystem::path& db_
         const auto key = is_default ? std::string("default") : stem(surface.grain_file);
         if (!is_default && decode_pcm) {
             const auto wav = decoded_grains / (key + ".wav");
-            if (!std::filesystem::is_regular_file(wav)) {
+            if (!skate3::io::is_regular_file(wav)) {
                 out.unresolved_members.push_back(key);
                 continue;
             }

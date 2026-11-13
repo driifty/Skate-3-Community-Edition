@@ -13,7 +13,8 @@ add_library(skate3_render_scene STATIC
   src/visual_map.cpp
   src/debug_draw.cpp
   src/snapshot.cpp
-  src/shadows.cpp)
+  src/shadows.cpp
+  src/visibility.cpp)
 target_include_directories(skate3_render_scene PUBLIC include)
 target_link_libraries(skate3_render_scene PUBLIC skate3_core skate3_assets)
 
@@ -23,7 +24,7 @@ set(SKATE3_SHADER_SOURCES
   shaders/map.vert
   shaders/shadow_caster.vert shaders/shadow_quad.vert shaders/shadow_alias.frag shaders/shadow_post.frag
   shaders/ui.vert shaders/ui.frag
-  shaders/ribbon.vert shaders/ribbon.frag shaders/ribbon_spline.frag shaders/ribbon_mark.frag shaders/ribbon_spline.vert
+  shaders/ribbon.vert shaders/ribbon.frag shaders/ribbon_spline.frag shaders/ribbon_mark.frag shaders/ribbon_spline.vert shaders/particle.frag
   shaders/font_label.vert shaders/font_label.frag
   shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/present.frag
   shaders/park_mask.frag shaders/park_edge.frag shaders/blur_masked.frag

@@ -13,6 +13,7 @@
 // Mono / stereo streams go to FL/FR (WinMM's own up-mix), 6-channel streams map 1:1, other rates are
 // resampled linearly. HOST test plumbing only: TU3 renders its single 5.1 mix in rw::audio::core; the
 // virtual mixer has no retail meaning and changes nothing in the device path.
+#include "skate3/io/long_path.hpp"
 #include <Windows.h>
 #include <mmsystem.h>
 
@@ -296,7 +297,7 @@ private:
     std::thread thread_;
     bool running_{}, finished_{}; // finished_: finish() ran (at exit); a late writer must not reopen the WAV
     std::chrono::steady_clock::time_point t0_{};
-    std::ofstream wav_;
+    skate3::io::ofstream wav_;
     std::uint64_t frames_{}, nonzero_frames_{}, opened_{};
     double sum_squares_{};
     float peak_{};

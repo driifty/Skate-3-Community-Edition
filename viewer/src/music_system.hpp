@@ -28,6 +28,7 @@
 // TU3's RandomImpl; the PATH latency (3 s) is modelled as one queued segment ahead; Music Player next / previous wrap
 // at the ends of the enabled list (TU3's rule is not recovered); world DJ zones, chase / race (game.mpf), challenge
 // songs and replay excerpts are not wired yet.
+#include "skate3/io/long_path.hpp"
 #include "music_stream.hpp"
 #include "path_mpf.hpp"
 
@@ -72,7 +73,7 @@ public:
                 const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, Localize localize)
         : library_(decoded_root), localize_(std::move(localize)), rng_(static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count())) {
         ipod_ = MpfProject::parse(read(music_dir / "ipod.mpf"));
-        if (std::filesystem::is_regular_file(music_dir / "world.mpf") && library_.has_set("world")) {
+        if (skate3::io::is_regular_file(music_dir / "world.mpf") && library_.has_set("world")) {
             try { world_ = MpfProject::parse(read(music_dir / "world.mpf")); }
             catch (const std::exception& e) { std::cout << "MUSIC world.mpf unavailable (no DJ zones): " << e.what() << '\n'; world_ = {}; }
         }
@@ -338,7 +339,7 @@ private:
 
     static int state_for(int mode) { return mode == 0 ? kNone : mode == 2 ? kPlayer : kEnvironment; }
     static std::vector<std::uint8_t> read(const std::filesystem::path& p) {
-        std::ifstream f(p, std::ios::binary);
+        skate3::io::ifstream f(p, std::ios::binary);
         if (!f) throw std::runtime_error("missing " + p.string());
         return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(f)), {});
     }

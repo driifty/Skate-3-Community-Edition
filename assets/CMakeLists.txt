@@ -9,21 +9,33 @@ add_library(skate3_assets STATIC
   src/challenge_map.cpp
   src/mission_entry.cpp
   src/loading_screen.cpp
+  src/stats_backend.cpp
+  src/bail_damage.cpp
+  src/profile_progression.cpp
+  src/retail_frontend_files.cpp
   src/trick_display.cpp
   src/hud_central.cpp
   src/end_challenge.cpp
+  src/reward_summary.cpp
   src/hud_timer.cpp
   src/welcome_setup.cpp
   src/freeskate_options.cpp
   src/phone_list.cpp
   src/retail_screen.cpp
   src/pause_submenus.cpp
+  src/trick_analyzer.cpp
+  src/cheat_codes.cpp
   src/replay_editor.cpp
   src/create_skater.cpp
+  src/cas_attrib.cpp
+  src/cas_set.cpp
+  src/trick_guide.cpp
   src/cas_db.cpp
   src/cas_sources.cpp
   src/cas_part_geometry.cpp
   src/cas_part_material.cpp
+  src/ropa.cpp
+  src/cas_originals.cpp
   src/memcard_save.cpp
   src/stfs_package.cpp
   src/profile_save.cpp
@@ -33,6 +45,7 @@ add_library(skate3_assets STATIC
   src/save_indicator.cpp
   src/content_save.cpp
   src/save_hooks.cpp
+  src/skater_photo.cpp
   src/native_unlock_save.cpp
   src/native_challenge_status_save.cpp
   src/native_profile_data_save.cpp
@@ -56,7 +69,13 @@ add_library(skate3_assets STATIC
   src/xenos_shader.cpp
   src/game_data.cpp
   src/rx2_world.cpp
-  src/world_frames.cpp)
+  src/xenos_texture.cpp
+  src/world_texture_stream.cpp
+  src/world_cull.cpp
+  src/world_district.cpp
+  src/world_list.cpp
+  src/world_frames.cpp
+  src/particles.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)
@@ -88,6 +107,9 @@ endif()
 
 # Read-only inventory of extracted character-creator RX2 arenas.
 add_executable(skate3_cas_inspect tools/cas_inspect.cpp)
+# ==== saves ==== read-only: the saved skaters (part ids per slot) of profile folders
+add_executable(skate3_cac_dump tools/cac_dump.cpp)
+target_link_libraries(skate3_cac_dump PRIVATE skate3_assets)
 target_link_libraries(skate3_cas_inspect PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_cas_inspect PRIVATE /W4 /WX /permissive-)
@@ -116,6 +138,20 @@ if(MSVC)
   target_compile_options(skate3_rx2_texture_dump PRIVATE /W4 /WX /permissive-)
 endif()
 
+# Original world textures (Pres + Tex streams): Xenos layout / mip checks, optionally against a converted .skate.
+add_executable(skate3_xenos_textures tools/xenos_textures.cpp)
+target_link_libraries(skate3_xenos_textures PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_xenos_textures PRIVATE /W4 /WX /permissive-)
+endif()
+
+# Converted district package vs the retail world stream (the native district loader's verifier).
+add_executable(skate3_district_check tools/district_check.cpp)
+target_link_libraries(skate3_district_check PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_district_check PRIVATE /W4 /WX /permissive-)
+endif()
+
 add_executable(skate3_world_frames tools/world_frames.cpp)
 target_link_libraries(skate3_world_frames PRIVATE skate3_assets)
 if(MSVC)
@@ -138,6 +174,37 @@ foreach(cas_test cas_geometry_tests cas_material_tests)
     add_test(NAME ${cas_test} COMMAND skate3_${cas_test} "${_cas_game_data}" "${CMAKE_SOURCE_DIR}")
   endif()
 endforeach()
+# ==== cloth / hair ==== TU3 ROPA (skate3/assets/ropa.hpp): every retail r2b, the db.big tuning, the CAS / marquee cloth parts and a
+# simulated shirt; the synthetic checks run without game data.
+add_executable(skate3_ropa_tests tests/ropa_tests.cpp)
+target_link_libraries(skate3_ropa_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_ropa_tests PRIVATE /W4 /WX /permissive-)
+endif()
+if(_cas_game_data)
+  add_test(NAME ropa_tests COMMAND skate3_ropa_tests "${_cas_game_data}")
+else()
+  add_test(NAME ropa_tests COMMAND skate3_ropa_tests)
+endif()
+# ==== Create-A-Skater ==== the screen's attribute collections (db.big) and the character-creator set (miscload.big) read at run time,
+# compared with the converted files they replace (private/menu/cas/attrib.txt, private/cas/CreateSkater.skate) when present.
+add_executable(skate3_cas_retail_tests tests/cas_retail_tests.cpp)
+target_link_libraries(skate3_cas_retail_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_cas_retail_tests PRIVATE /W4 /WX /permissive-)
+endif()
+if(_cas_game_data)
+  add_test(NAME cas_retail_tests COMMAND skate3_cas_retail_tests "${_cas_game_data}" "${CMAKE_SOURCE_DIR}")
+endif()
+# ==== trick guide ==== the stage, the ViewScene camera tracks and the clip entries from the user's game data (research/TRICK_GUIDE.md)
+add_executable(skate3_trick_guide_tests tests/trick_guide_tests.cpp)
+target_link_libraries(skate3_trick_guide_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_trick_guide_tests PRIVATE /W4 /WX /permissive-)
+endif()
+if(_cas_game_data)
+  add_test(NAME trick_guide_tests COMMAND skate3_trick_guide_tests "${_cas_game_data}")
+endif()
 # ==== Create-A-Skater / DLC ==== the DLC packs' part data (cas_sources.hpp) and the code-gated unlock policy; the packs as Xenia
 # installs them (SKATE3_DLC_DIR, else the user's Xenia extraction beside the workspace)
 set(SKATE3_DLC_DIR "" CACHE PATH "Folder of the Skate 3 DLC packs' .big files (Xenia content layout) for the CAS DLC test")
@@ -153,6 +220,24 @@ endif()
 if(_cas_game_data AND _cas_dlc_dir)
   add_test(NAME cas_dlc_tests COMMAND skate3_cas_dlc_tests "${_cas_game_data}" "${_cas_dlc_dir}" "${CMAKE_SOURCE_DIR}")
 endif()
+
+# ==== skater photo ==== TU3's Edit Skaters card photo (skater_photo.hpp, research/CAS_SKATER_PHOTO.md): crop / resize / TeamData
+# slot / camera checks always; the skater_photo records from the user's db.big and the backgrounds from fedynamic.big when present.
+add_executable(skate3_skater_photo_tests tests/skater_photo_tests.cpp)
+target_link_libraries(skate3_skater_photo_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_skater_photo_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME skater_photo_tests COMMAND skate3_skater_photo_tests "${_cas_game_data}")
+
+# ==== trick analyzer ==== Learn > On Screen Help > Trick Analyzer (trick_analyzer.hpp, research/TRICK_ANALYZER.md): the trail
+# sampler, quad list and match slots always; the trail colour from the user's db.big when present.
+add_executable(skate3_trick_analyzer_tests tests/trick_analyzer_tests.cpp)
+target_link_libraries(skate3_trick_analyzer_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_trick_analyzer_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME trick_analyzer_tests COMMAND skate3_trick_analyzer_tests "${_cas_game_data}")
 
 # ==== saves ==== SKATER.P round trips over the user's real saves (skipped when the folders are absent).
 add_executable(skate3_memcard_save_tests tests/memcard_save_tests.cpp)
@@ -180,9 +265,28 @@ endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/private/menu/cas/parts.txt")
   list(PREPEND _save_sample_args --cas "${CMAKE_SOURCE_DIR}/private/menu/cas") # the Record mapping check (tools/cas/cas_export.py)
 endif()
+if(_cas_game_data AND EXISTS "${_cas_game_data}/big/db.big")
+  list(PREPEND _save_sample_args --db-big "${_cas_game_data}/big/db.big") # the CasSession check's Attrib collections (cas_attrib.cpp)
+endif()
 if(_save_sample_args)
   add_test(NAME memcard_save_tests COMMAND skate3_memcard_save_tests ${_save_sample_args})
 endif()
+
+# ==== cheat codes ==== the TU3 cheat table 0x83025F00 / compare 0x82656080 / handler 0x82656198 (cheat_codes.hpp); no data needed.
+add_executable(skate3_cheat_codes_tests tests/cheat_codes_tests.cpp)
+target_link_libraries(skate3_cheat_codes_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_cheat_codes_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME cheat_codes_tests COMMAND skate3_cheat_codes_tests)
+
+# ==== text entry ==== the editor behind every typed entry (text_edit.hpp: caret, selection, clipboard); no data needed.
+add_executable(skate3_text_edit_tests tests/text_edit_tests.cpp)
+target_link_libraries(skate3_text_edit_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_text_edit_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME text_edit_tests COMMAND skate3_text_edit_tests)
 
 # ==== saves ==== the baseline JPEG codec (jpeg.hpp): synthetic round trips always; then the save samples' thumbnails and park
 # screenshots (the same folder list; it skips the --cas-db / --cas options and the real-save part when no folder is present).

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ==== skate.Park editor ==== park volumes and screenshot viewports read from the game data at run time (park_world_data.hpp).
 #include "skate3/assets/park_world_data.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include <algorithm>
@@ -108,7 +109,7 @@ public:
         auto opened = std::make_unique<OpenedArchive>();
         opened->path = path;
         std::error_code ec;
-        if (std::filesystem::is_regular_file(path, ec)) {
+        if (skate3::io::is_regular_file(path, ec)) {
             try {
                 opened->big = std::make_unique<BigArchive>(path);
                 for (const auto& e : opened->big->entries()) {
@@ -408,6 +409,46 @@ std::vector<ParkVolume> load_park_volumes(const ParkWorldFields& f, const ParkWo
     return out;
 }
 
+std::vector<WorldDmo> parse_arena_dmos(std::span<const std::uint8_t> a) {
+    std::vector<WorldDmo> out;
+    for (const auto& d : dictionary(a, "DMO data")) {
+        if (d.type != kDmoData) continue;
+        const auto rec = a.subspan(d.ptr, d.size);
+        if (rec.size() < 0x20) throw std::runtime_error("DMO data: record shorter than its header");
+        const std::uint32_t count = be32(rec, 4, "DMO data"), entries = be32(rec, 12, "DMO data");
+        if (std::uint64_t(entries) + 128ull * count > rec.size()) throw std::runtime_error("DMO data: entries past the record");
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const std::uint64_t at = entries + 128ull * i;
+            WorldDmo m;
+            for (std::size_t r = 0; r < 4; ++r) m.rows[r] = vec3(rec, at + 16 * r, "DMO data");
+            m.aabb_min = vec3(rec, at + 0x40, "DMO data");
+            m.aabb_max = vec3(rec, at + 0x50, "DMO data");
+            m.id_a = be64(rec, at + 0x60, "DMO data");
+            m.guid = be64(rec, at + 0x68, "DMO data");
+            m.model = be64(rec, at + 0x70, "DMO data");
+            const std::uint32_t name = be32(rec, at + 0x7C, "DMO data");
+            if (name < rec.size()) m.name = cstring(rec, name, rec.size(), "DMO data");
+            out.push_back(std::move(m));
+        }
+    }
+    return out;
+}
+
+std::vector<WorldDmo> load_world_dmos(const ParkWorldFields& f, const ParkWorldArchives& archives, ParkWorldReport* report) {
+    std::vector<WorldDmo> out;
+    if (f.world_stream.empty()) return out;
+    ParkWorldFields stream_only; // the world stream's directories only (search_plan without the mission volume group)
+    stream_only.world_stream = f.world_stream;
+    ArchiveSet set;
+    for (const auto& dir : search_plan(stream_only, archives)) {
+        const bool found = visit_sim_arenas(set, dir, report, [&](std::span<const std::uint8_t> arena) {
+            for (auto& m : parse_arena_dmos(arena)) out.push_back(std::move(m));
+        });
+        if (found) break; // the first archive that holds the stream (TU3 mounts one copy)
+    }
+    return out;
+}
+
 std::vector<ParkLocation> load_park_viewports(const AttribDatabase& db, std::string_view world, const ParkWorldArchives& archives,
                                               ParkWorldReport* report) {
     const auto fields = read_park_world_fields(db, world);
@@ -476,4 +517,16 @@ std::optional<ParkRows> choose_screenshot_camera(std::span<const ParkLocation> l
     return chosen;
 }
 
+
+std::vector<ParkLocation> load_group_locations(const std::filesystem::path& content_dir, std::string_view group) {
+    std::vector<ParkLocation> out;
+    try {
+        WorldArchive world(WorldStreamLocation{content_dir / "missions.big", "data/content/missions/" + std::string(group)});
+        world.for_each_asset("Sim", 0, [&](const StreamAsset& asset) {
+            if (!is_rx2(asset.data)) return;
+            try { for (auto& l : parse_arena_locations(asset.data)) out.push_back(std::move(l)); } catch (const std::exception&) {}
+        });
+    } catch (const std::exception&) {}
+    return out;
+}
 } // namespace skate3::assets

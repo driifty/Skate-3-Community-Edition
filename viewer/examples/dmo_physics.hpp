@@ -75,6 +75,7 @@
 //  * the rows' order across pipelines (the kick order, I) and the TerrainPool's piece order (the fuse's view order, I);
 //  * the y < -50 reset to the spawn matrix (TU3: the locator);
 //  * the eigen-decomposition is a host Jacobi in double precision (82AE8388 JacobiRowCyclic not transcribed).
+#include "frame_profile.hpp" // HOST diagnostic (SKATE3_FRAME_PROFILE)
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/object_dropper.hpp"
 #include "skate3/assets/park.hpp"
@@ -166,7 +167,9 @@ inline void configure(const rs::DeckProfile& p, const sa::AttribDatabase* db) {
 }
 
 // ---- the body of one DMO model ----
-struct Box { V3 centre{}; M3 axes{}; std::array<float, 3> half{}; float radius{}; }; // axes[j] = local axis j (body frame)
+// A hull entry, body frame: axes[j] = local axis j. type 4 box (half extents, radius = fatness), 5 cylinder (axis = axes[2], half[0] =
+// half-height, half[1] = radius, radius = fatness), 2 capsule (axis = axes[2], half[0] = half-length, radius), 1 sphere (radius).
+struct Box { V3 centre{}; M3 axes{}; std::array<float, 3> half{}; float radius{}; std::uint32_t type = 4; };
 struct Shape {
     float mass = 100.f;
     std::array<float, 3> inverse_inertia{};
@@ -264,7 +267,18 @@ inline std::optional<Shape> make_shape(const sa::DropperObject& o, const sa::Att
         } else if (v.type == 1u) {
             const double r = v.radius;
             dx = dy = dz = 0.4 * r * r; volume = 4.0 / 3.0 * 3.14159265358979 * r * r * r;
-        } else continue; // capsules: not in the parkassets DMOs (the loader would have listed them)
+        } else if (v.type == 5u) { // ComputeSimpleInertia 82AE7228 cylinder branch (RECOVERED, cylinder-gp.md 5): axis = local Z
+            const float rf = v.half[1] + v.radius, h = v.half[0] + v.radius; // R + fat, hh + fat
+            dx = dy = ((h * h) * 4.f + (rf * rf) * 3.f) * std::bit_cast<float>(0x3DAAAAABu); // x 1/12 (822F8BE8)
+            dz = (rf * rf) * .5f;
+            volume = ((h * rf) * rf) * std::bit_cast<float>(0x40C90FDBu); // x 2 pi (820B411C)
+        } else if (v.type == 2u) { // 82AE7228 capsule branch (RECOVERED formulas; the radius guards' fsel operands INFERRED: r = radius,
+                                   // at least 1e-7): axis = local Z, hh = half[0]
+            const float r = std::max(v.radius, 1e-7f), hh = v.half[0];
+            dz = (r * r) * .4f;
+            dx = dy = ((((r * 1.6f + hh * .75f) * r + (hh * hh) * 4.f) * r) + (hh * hh) * hh) / (r * 4.f + hh * 3.f);
+            volume = (((r * std::bit_cast<float>(0x3FAAAAABu) + hh * 2.f) * r) * r) * std::bit_cast<float>(0x40490FDBu); // (4/3 r + 2 hh) r^2 pi
+        } else continue;
         std::array<std::array<double, 4>, 4> L{};
         L[0][0] = ((dy + dz) - dx) * volume * .5;
         L[1][1] = ((dx + dz) - dy) * volume * .5;
@@ -283,8 +297,11 @@ inline std::optional<Shape> make_shape(const sa::DropperObject& o, const sa::Att
                 J[i][j] += sum;
             }
         if (v.mesh) ++s.mesh_bounds;
-        if (v.type == 4u && v.enabled && !v.mesh) {
+        // the hull entries the DMO-ground / DMO-DMO pipelines test: every enabled primitive volume (box 4, cylinder 5, capsule 2, sphere 1;
+        // TU3's ComputeContactPoints takes any GP type, cylinder-gp.md 4), not the ClusteredMesh's bounds box
+        if ((v.type == 4u || v.type == 5u || v.type == 2u || v.type == 1u) && v.enabled && !v.mesh) {
             Box b;
+            b.type = v.type;
             b.centre = {v.frame[3][0], v.frame[3][1], v.frame[3][2]}; // model space for now
             for (std::size_t j = 0; j < 3; ++j) b.axes[j] = {v.frame[j][0], v.frame[j][1], v.frame[j][2]};
             b.half = v.half;
@@ -391,6 +408,41 @@ inline M3 model_rotation(const sa::ParkRows& r) { // columns = rows x / y / z (o
 inline Body* find(std::uint64_t key) { for (auto& b : bodies) if (b.key == key) return &b; return nullptr; }
 inline void remove(std::uint64_t key) { std::erase_if(bodies, [key](const Body& b) { return b.key == key; }); }
 inline bool active() { return !bodies.empty(); }
+// ==== retail object moving ==== the grabbed DMO's push (RECOVERED, IDA copy sk83_tu3-worlddmo.i64, dumps worlddmo/push1..push13):
+// PhysState_OffBoard_Pushing::MoveObject 82D45318 queues ApplyForceToGrabSplineObjectDeferred 8275FF00 {descriptor, force, point,
+// torque, type 1}; GrabSplineQueryManager 827601F0 hands a type-1 message to
+//  * vt+0x48 82760698 -> LWDynamicObjectMan slot +0x10 82C4C370 -> DynamicObject 82C52DC0 -> 82D9CC78: Part::Activate 82ADF7B8, then
+//    RigidBody +0x90 (words 36..38, the external acceleration DynamicUpdate resets to gravity) += force. NOT divided by the mass
+//    (Body::AddForce 82D9CA30 multiplies by mInvm +0x7C; this path does not); the point is not used;
+//  * vt+0x4C 82760710 -> slot +0x14 82C4C3E0 -> DynamicObject 82C52E68 (skipped while the object's +0x10E0 bit 0x40 is set) ->
+//    82C52EE0 -> 82D9CCF0: Part::Activate, RigidBody +0xA0 (words 40..42, cleared by DynamicUpdate) = torque (set, not added).
+// So MoveObject's clamped force (<= 20) and torque (<= 6) are a linear and an angular acceleration of the pool body; its contacts,
+// friction and tipping come from the one simulation. False without a pool body.
+inline bool push(std::uint64_t key, const std::array<float, 3>& force, const std::array<float, 3>& torque) {
+    Body* b = find(key);
+    if (!b || !settings.ready) return false;
+    thaw(*b);
+    for (std::size_t k = 0; k < 3; ++k) {
+        b->body[36 + k] = uw(fw(b->body[36 + k]) + force[k]);
+        b->body[40 + k] = uw(torque[k]);
+    }
+    return true;
+}
+// The body's velocity at a world point (v + w x r: words 8..10, 12..14, centre of mass 4..6): the grab record's object velocity
+// MoveObject reads (+128 -> +848).
+inline std::array<float, 3> point_velocity(const Body& b, const std::array<float, 3>& at) {
+    const float r[3]{at[0] - fw(b.body[4]), at[1] - fw(b.body[5]), at[2] - fw(b.body[6])};
+    const float w[3]{fw(b.body[12]), fw(b.body[13]), fw(b.body[14])};
+    return {fw(b.body[8]) + w[1] * r[2] - w[2] * r[1], fw(b.body[9]) + w[2] * r[0] - w[0] * r[2], fw(b.body[10]) + w[0] * r[1] - w[1] * r[0]};
+}
+// 1 / the world inverse inertia about +Y (sum over the principal axes of axis_y^2 x inverse moment): UpdateSpline's object Y tensor
+// (INFERRED: the grab record's inverse tensor Y of an upright object is this).
+inline float tensor_y(const Body& b) {
+    const auto R = basis(b.body);
+    double inverse = 0;
+    for (std::size_t k = 0; k < 3; ++k) inverse += R[1][k] * R[1][k] * b.shape.inverse_inertia[k];
+    return inverse > 1e-12 ? static_cast<float>(1.0 / inverse) : 1.f;
+}
 // The model rows of a body: R_model = R_body * R_bp^T, origin = position - R_model * com.
 inline sa::ParkRows rows_of(const Body& b) {
     const auto Rm = mul(basis(b.body), transpose(b.shape.principal));
@@ -492,9 +544,28 @@ inline std::vector<rs::GpInstance> volumes(const Body& b) {
     std::vector<rs::GpInstance> out;
     const auto R = basis(b.body);
     const V3 p{fw(b.body[4]), fw(b.body[5]), fw(b.body[6])};
+    const auto q = rs::reference_query_candidate();
     for (const auto& box : b.shape.boxes) {
         rs::GpInstance gp;
         const auto c = mul(R, box.centre);
+        rs::VectorWords centre{}, axis[3]{};
+        for (std::size_t k = 0; k < 3; ++k) centre[k] = uw(static_cast<float>(p[k] + c[k]));
+        centre[3] = 0x3F800000u;
+        for (std::size_t j = 0; j < 3; ++j) { const auto a = mul(R, box.axes[j]); for (std::size_t k = 0; k < 3; ++k) axis[j][k] = uw(static_cast<float>(a[k])); }
+        if (box.type == 5u) { // CylinderVolume::CreateGPInstance 82ADB780 (world space)
+            rs::cylinder_gp_instance(centre, axis[0], axis[1], axis[2], uw(box.half[0]), uw(box.half[1]), uw(box.radius), 0u, 0u, gp);
+            out.push_back(gp);
+            continue;
+        }
+        if (box.type == 2u) { // CapsuleVolume::CreateGPInstance 82AD9B68 (world space: no transform)
+            rs::capsule_gp_instance(centre, axis[2], uw(box.half[0]), uw(box.radius), 0u, 0u, nullptr, gp, q);
+            out.push_back(gp);
+            continue;
+        }
+        if (box.type == 1u) { // SphereVolume 82ADD860
+            out.push_back(rs::sphere_gp_instance(centre, uw(box.radius), 0u, 0u));
+            continue;
+        }
         for (std::size_t k = 0; k < 3; ++k) gp.words[k] = uw(static_cast<float>(p[k] + c[k]));
         gp.words[3] = 0x3F800000u;
         for (std::size_t j = 0; j < 3; ++j) {
@@ -641,12 +712,26 @@ inline rs::DeckLab::PoolContacts generate(const skate3::CollisionWorld& world, s
     };
     // The hull boxes (the box entries): GP instances, their 82777E70 boxes, the assembly box = their union (I: the header box 82DC1530 of
     // SerialisedAssembly::Create 82DC3A68 is the union of the box entries' boxes; the mesh entry adds none).
-    std::vector<std::vector<rs::GpInstance>> gps(n);
-    std::vector<std::vector<rs::WorldQueryBox>> boxes(n);
-    std::vector<rs::WorldQueryBox> assembly(n, empty_box());
+    // HOST (frame rate, 2026-11-11): a frozen body's volumes and boxes are a pure function of its body words, so they are kept from the
+    // last step while the body is frozen with identical words (the open world's ~480 sleeping props were rebuilt every tick). Same
+    // values as recomputing; the static buffers are indexed by the body's place in `bodies`, checked by key and words.
+    static std::vector<std::vector<rs::GpInstance>> gps;
+    static std::vector<std::vector<rs::WorldQueryBox>> boxes;
+    static std::vector<rs::WorldQueryBox> assembly;
+    static std::vector<rs::BodyWords> cached_words;
+    static std::vector<std::uint64_t> cached_key;
+    static std::vector<char> cached_valid;
+    gps.resize(n); boxes.resize(n); assembly.resize(n); cached_words.resize(n); cached_key.resize(n); cached_valid.resize(n, 0);
     for (std::size_t i = 0; i < n; ++i) {
-        gps[i] = volumes(bodies[i]);
-        for (const auto& gp : gps[i]) { boxes[i].push_back(swept_box(gp, bodies[i].body, q)); assembly[i] = merged(assembly[i], boxes[i].back()); }
+        const auto& b = bodies[i];
+        if (cached_valid[i] && frozen(b) && cached_key[i] == b.key && cached_words[i] == b.body) continue;
+        gps[i] = volumes(b);
+        boxes[i].clear();
+        assembly[i] = empty_box();
+        for (const auto& gp : gps[i]) { boxes[i].push_back(swept_box(gp, b.body, q)); assembly[i] = merged(assembly[i], boxes[i].back()); }
+        cached_key[i] = b.key;
+        cached_words[i] = b.body;
+        cached_valid[i] = frozen(b) ? 1 : 0;
     }
     std::vector<bool> thaw_list(n, false);
     // 1. DmoGroundCollisionPipeline (worker 8277C5D8 -> 8277BC58): the active bodies' boxes against the world's triangles (the pool's
@@ -758,9 +843,19 @@ inline rs::DeckLab::PoolContacts generate(const skate3::CollisionWorld& world, s
     //    state copy stays 2, so it does not move in this solve (it is active from the next step).
     const rs::FixupSettings fix{settings.bend, settings.epsilon, false, settings.face_tolerance, settings.edgeless_tolerance}; // job ConstantData 0.999 / 0.01 (8277AB70), = the profile's
     const auto limit = uw((settings.volume_padding + settings.volume_padding) + settings.dmo_dmo_padding);
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = i + 1; j < n; ++j) {
-            if (frozen(bodies[i]) && frozen(bodies[j])) continue;                                                   // 8277AEF8..AF18
+    // HOST (frame rate, 2026-11-11): the pairs (i < j) with at least one awake side (8277AEF8..AF18 skips the both-frozen ones), listed from
+    // the awake bodies and sorted, so they are visited in the same i, j order as the full double loop without its n^2 frozen checks.
+    std::vector<std::pair<std::size_t, std::size_t>> dmo_pairs;
+    for (std::size_t a = 0; a < n; ++a) {
+        if (frozen(bodies[a])) continue;
+        for (std::size_t j = 0; j < n; ++j) {
+            if (j == a) continue;
+            if (frozen(bodies[j])) dmo_pairs.emplace_back(std::min(a, j), std::max(a, j));
+            else if (a < j) dmo_pairs.emplace_back(a, j);
+        }
+    }
+    std::sort(dmo_pairs.begin(), dmo_pairs.end());
+    for (const auto& [i, j] : dmo_pairs) {
             if (!meet(assembly[i], assembly[j]) || !groups_allow(bodies[i].shape.group, bodies[j].shape.group)) continue; // 8277AE98..AFD4
             const auto& ma = bodies[i].shape.material;
             const auto& mb = bodies[j].shape.material;
@@ -903,6 +998,7 @@ public:
     bool owns_triangle(std::uint32_t index) const override { return owns(index); }
     rs::DeckLab::PoolContacts contacts(const rs::DeckLab::PoolTick& t) override {
         const Lab lab{t.inputs, t.board, t.skater, t.board_group, t.skater_group};
+        const skate3::viewer::frame_profile::Scope profile(skate3::viewer::frame_profile::pool_contacts);
         return generate(t.world, t.base, t.world_id, &lab);
     }
     void integrate(std::span<rs::ReactionWords> reactions) override { finish(reactions); ++lab_steps; }

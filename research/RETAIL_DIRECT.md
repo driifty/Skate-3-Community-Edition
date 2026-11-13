@@ -1,0 +1,104 @@
+# Reading straight from the retail game files: what is left to fix
+
+Status 2026-11-11 (main 893adc7 + the AGENTS.md rule). The user's rule: "never convert files and always attempt to read
+directly from the big files". The game must run off a player's own retail Skate 3 data (`game/data/{big,content,dlc,...}`,
+plus `default.xex` / `default.xexp`), reading it at runtime. No offline extract / convert / bake step whose output the game
+then loads. Caches the game builds itself at runtime from the retail files are fine.
+
+Source: a read-only code audit (three agents: world / skater + animation / UI + audio). Nothing was run for it. Line numbers
+are as of this commit. "Fallback" means a direct reader already exists and the converted file is only used when it fails.
+Update this file when an item is fixed. Mark it done with the commit, or delete the row.
+
+## Already direct (for reference)
+
+- **Cities / worlds:** geometry, collision, starts, cull data, proxy world, sky, water models and streaming textures come
+  from `content/worldDIST_<map>.big` and the DLC packs (`find_district_stream` / `load_native_district`,
+  viewer/src/debug_viewer.cpp). The world list comes from db.big (`WorldDirectory::from_game_data`).
+- **World DMOs** (from the world stream) and **park objects / templates** (parkassets.big, miscload.big `.park`, DLC).
+- **Physics attributes:** db.big through `assets/src/attrib_vlt.cpp`. The same goes for scoring (`ScoreFeed::load`) and
+  `fe_fonts`.
+- **Create-A-Skater:** the part catalogue, part meshes and textures, and the built skater (createacharacter.big +
+  DLC, `CasSession::ensure_loaded`, `tools/deck_viewer/cas_live_skater.hpp`).
+- **Character textures** for peds / pros (marquee.big, livingworld.big `attach_archive_originals`).
+- **Startup movie containers** (EA MVhd, EA-XA audio), **the SPLC sound banks and MixMap**, and **the save profile**
+  (`SKATER.P`).
+
+- **Pause and loading base frontend:** `PauseMenuHost` now reads movies, imports,
+  fonts, base language and glyphs from original `fedata.big`, `fedynamic.big` and
+  `miscboot.big`, including `core_menu` discovery. `startup_preview.cpp` and legacy thumbnails still use copies.
+- **Career stats, crossbar and ScoreModule:** the deck viewer maps the owner's
+  XEX and TU3 at runtime when built with the existing SDK. The legacy image
+  override and FTL AI reader remain. See `research/RETAIL_STATS.md`.
+
+## In progress elsewhere
+
+- **CAS leftovers** (session cas-retail-direct): `private/menu/cas/attrib.txt` + `collections.jsonl`,
+  `private/cas/CreateSkater.skate`, `cas_*.clip` / `cas_stand.sqt` / CAS gestures, the `tools/cas/cas_build.py` fallback in
+  `main.cpp` (~8314).
+- **CAS item thumbnails** `private/menu/cas/thumbs` (from fedynamic.big): DONE (cas-skater-photo, 2026-11-11): read from
+  big/fedynamic.big `data/fe/cas/*.rx2` at run time (pause_menu_host.hpp `cas_image_bytes`); the folder is no longer read.
+  The Edit Skaters card photo is retail-direct too (research/CAS_SKATER_PHOTO.md).
+- **Park Setup pictures** `work/retail-ui/authored/source/images/skatepark` (from fedynamic.big, base lots only): DONE
+  (park-setup-pictures, 2026-11-11): read from big/fedynamic.big and the DLC packs' `data/fe/source/images/skatepark/*.rx2` at
+  run time (pause_menu_host.hpp `load_park_setup_pictures`; research/PARK_SETUP_PICTURES.md); the folder is no longer read.
+  The rest of `work/retail-ui` (the medium FE row below) is unchanged.
+
+## Small: remove the fallback or read one more entry
+
+| Converted input | Read at | Fix |
+|---|---|---|
+| `installations/<id>/maps/*.skate` (the map on the command line; the launcher finds the install by `University.skate`) | debug_viewer.cpp `load_skate_map` (~958-1090) | Only the file stem is used when the world stream exists. Pass a map name, not a `.skate` path. Drop the installation search from `launch.bat` and the `--skate-package` / no-stream fallback. |
+| `private/maps/*.skate` (+ `.json`, `.irradiance`, `.triggers`) | world_directory.hpp ~100-115, mission_host.hpp ~198-204, main.cpp ~1367 | Delete the `.skate`. No runtime reader was found for the other three, so check them and drop them. |
+| `private/missions/worlds.tsv` | main.cpp ~1377 | Fallback for `WorldDirectory::from_game_data`. Drop it. |
+| `private/*.s3frames` | retail_world.cpp ~110-131 | Native districts read the RX2 frames. Remove the sidecar branch. |
+| `private/parks/objects/*.skate` (797), `parks/templates/*.layout` | main.cpp ~877, 1438, 1445, 1948 | Readers for parkassets.big / miscload.big exist. Remove the `exists(path)` fallbacks. |
+| `private/retail-sky/<map>.s3skater` | retail_world.cpp ~153-169 | Fallback when `load_world_sky` is empty. Check the three DLC worlds with undefined render locations (Sanitarium, DownTownSkateParkNight, BackLotPark) first. |
+| Camera shake `stock/data/camera/{1,2}.shk` | main.cpp ~7276 | Read the entries from miscload.big. |
+| `skater-rig.s3rig`, `skater-parents.s3parents` | skater_spawn.cpp:69, skater_joints.cpp:47 | The C++ exporter (`tools/anim_export/skater_rig_export.cpp`) is byte-identical. Call it at startup on OnBoard.abin from miscload.big. |
+| `private/hud-data/tricks.csv` (display names) | main.cpp ~2511, trick_feed.hpp:23 | Read the `scoring_trick` rows and localisation from db.big. |
+| `credits.txt` | pause_submenus.cpp | A plain miscload.big read. |
+| `english-dlc_play*.bin` | pause_menu_host.hpp ~807 | DLC strings are already read from the DLC bigs, so the copy is redundant. |
+| `cas_menu.txt`, `skater-roster.txt` | no reader found | Dead. Drop them from the bundle. |
+
+## Medium: move an existing converter into the game
+
+| Converted input | Read at | Made by / from | Fix |
+|---|---|---|---|
+| Animation / state / joystick assets: `--anim-assets <install>\assets\private\stock\data` (`*.abin`, `*.stategraph`, `*.pat`) | graph_skater.cpp ~335-365, animation_banks.cpp:11, state_graph.cpp:127, abin.cpp:227, gesture.cpp:306, hand_animation.cpp:74, main.cpp ~950/1523/1555/2811 | The recomp installer's extraction of miscload.big `data/anim`, `data/state`, `data/joystick` | Give the bank, state-graph, PAT, stock-animation and hand-animation loaders a `BigArchive` source (the parsers already take bytes; about 7 call sites) and drop `--anim-assets`. |
+| `skater-drives.s3skel` | skater_profile.cpp:19, main.cpp ~2482 | `tools/physics_attrib_dump/skater_profile.cpp` (db.big + OnBoard.abin PHYS_TPOSE) | Runtime `SkaterProfile::from_retail(db, onboard)`. The builder is already C++ and verified. |
+| `board-v4.s3deck` (argv[1]) | main.cpp:853, deck_lab.cpp:48 | `skate3_board_profile` on db.big **plus a legacy `deck.s3deck` seed (S3DECK01: deck mass / inertia) with no known generator** | Move the dump into runtime. Recover the seed's deck mass / inertia from retail data or code; this is the one real unknown. |
+| `camera.s3cam` | main.cpp ~7260, camera_rig.cpp:254 | `skate3_camera_profile` (db.big, ~60 lines) | Read db.big at startup. |
+| `skater-skinned.s3skater` (default player) | skater_model.cpp:48, main.cpp ~925/8280 | `tools/glb_to_skater.py` from an old recomp GLB | Compose the default recipe at startup with the CAS code (`read_cas_part_geometry` + `compose_cas_skater`). |
+| `skater-materials.s3matx`, `character-native.s3matx` (+ `native-inputs/*.s3matx`) | main.cpp ~1610-1613, skater_model.cpp:167, cas_part_material.cpp:275 | `tools/material_maps.py`, `export_character_inputs.py` (recipe colours from miscload.big `SavedRecipeFallbackMale.bin`) | Build the material banks in C++ with the CAS material code. `character-native-programs.json` is build-time shader output and can stay. |
+| Frontend / HUD / menu UI: `work/retail-ui/authored/**` (apt, const, geo, rx2), `core_menu.*`, `buttons.rx2`, string tables, fonts | pause_menu_host.hpp ~799-988, startup_preview.cpp ~49-99 | `tools/prepare_pause_menu.py` copies from fedata.big / fedynamic.big / miscboot.big (`data/fe/...`; `provenance.json` lists each entry) | One archive-backed `read(path)` over the three FE bigs plus the DLC overlay, swapped into the ~15 `read(authored_root/..)` sites. Check the priority between duplicate entries. Party-play movies go through `find_dlc_bigs`. |
+| `private/menu/*.txt` (progression, party play, music, team logos, parks, analyzer; trick guide only as a fallback) | pause_submenus.cpp, pause_menu_host.hpp ~1065/1331 | `tools/menus/export_menu_data.py` from `mission-data.sqlite` (a db.big export) | Re-implement each query on the runtime db.big collections. Parks already have a db.big path. DONE for the trick guide (branch trick-guide: TrickGuideScreen::load_db reads db.big at run time; trickguide.txt is read only without db.big). |
+| `mission-data/missions.csv`, `progression.json`, `character-unlocks.tsv`, `challenge-rewards.json`, `world-mapinfo.tsv` | career_save.hpp ~34-41, main.cpp ~84/1685, mission_host.hpp ~94/156 | `tools/mission_data/export*.py` (db.big) | Enumerate the challenge / progression / map-info collections from db.big at runtime. |
+| `retail-water.s3water` (30-frame water colour table) | retail_world.cpp ~135-148 | `tools/prepare_retail_water.py` from the TU3 image (0x830118D8 / 0x83011A40) | It isn't in any `.big`: read it from the retail xex at runtime (see the TU3 image row). |
+| Startup / FE sounds `private/startup-audio/sk8_menu/*.wav`, `ambience/23_Press_start_screen.wav` | pause_menu_host.hpp ~788, startup_preview.cpp ~370/402, startup_fe_sound.hpp | `tools/prepare_startup_audio.py` (vgmstream) | The bank and records are already parsed from audiofiles.big. Only the sample decode is missing (see audio below). Also: the default path is hardcoded to `%USERPROFILE%\Documents\Codex\private\startup-audio`, so the playtest copy may never be found. |
+
+## Large: a new decoder or reader
+
+| Converted input | Read at | Made by / from | What's needed |
+|---|---|---|---|
+| **Missions** `private/missions/*.s3mission` | main.cpp ~1047/1517/1637/1793, missions/src/catalog.cpp:18-30 | `prepare_district.py --all-worlds`, `export*.py` (Python reference tools: db.big challenge banks, missions.big, per-world volumes and locators, Lua tables, DLC) | Port the challenge / Lua / volume / EB-record decoders to C++. |
+| **Living world** `private/livingworld/*.s3census`, `.s3rain`, `.s3navmesh`, `.s3aipath`, `.s3roads` | main.cpp ~1573/2422/2433/7283 | `tools/livingworld/*.py` from worldDIST Sim / Pres streams (records 0x00EB0013 / 0x00EB0014 / 0x00EB0027) + db.big | Port the population, navmesh, AI path and road decoders. The world archive reader already exists. |
+| **Character models** (the Free Play / pro skaters in the picker and in gameplay: DONE 2026-11-12, built from marquee.big at run time by tools/deck_viewer/marquee_skater.hpp with their own materials and boards, research/FREEPLAY_CHARACTERS.md; the living world's ambient AI skaters and Call Skater's pros: DONE 2026-11-12 on branch `living-world`, the same run-time build, the ambient pool read from db.big `characters_marquee`, research/LIVING_WORLD.md "Third request 2026-11-12c"; `private/livingworld/aiskaters` is only read by the `--lw-test-ai` test flag now; still converted below): pedestrians, vehicles (`private/livingworld/{peds,vehicles}`), mission leaders / sign-up characters / converted boards (`private/npcs/*`, 202 MB), the retail board (`retail-board/*.s3skater`), and the cheat-code skater **Isaac Clarke** (`pros_f/z_legend.s3skater`, converted on branch `cheat-codes` 11b90c6) | main.cpp ~947/1471-1590, living_world_system.hpp ~191, debug_viewer.cpp:1347, pause_menu_host.hpp:1399 | `tools/convert_pros.py`, `cas/convert_fingers.py`, `livingworld/convert_*.py`, `retail_board_export.py` (marquee.big, livingworld.big, createacharacter.big, miscload.big, via the old recomp tree) | One skinned RX2 model reader (skeleton, finger rig, LODs) plus a marquee.big recipe parser. Then reuse the `cas_part_*` code. Textures are already direct. Isaac must not merge as a converted file. |
+| **Game audio** `private/game-audio/*` (5.9 GB: grains, collision banks, footsteps, ...) and, on the `sounds` branch, music (3.8 GB), emitters, ambience | main.cpp ~2260-2359; sounds: music_stream.hpp, music_system.hpp, world_emitters.hpp | `tools/prepare_*audio.py` with vgmstream-cli | Native decoders: EA SNR/SNS (codec 3, probably EA-XAS) for the sound banks and XMA2 for music. The only native codec today is EA-XA (movie audio). The banks, MixMap and MPF layout are already read at runtime. |
+| **TU3 image tables** `tu3-mapped.bin` (18 MB: crossbar / scorable tables, `profile.txt`), `freeplay-roster.txt` | pause_menu_host.hpp ~903, main.cpp ~2515/6342, pause_submenus.cpp:286 | `tools/prepare_tu3.py` (`skate3_xex_dump`, ReXGlue SDK) from default.xex + default.xexp | A runtime XEX2 decompress plus xexp patch in C++, reading the player's own executable. The same reader feeds the water table. (Call Skater's list reads characters_marquee from db.big at run time since branch `call-skater`; it still takes the native new-profile seed flag from `freeplay-roster.txt`.) |
+| **Movie video** `data/movies/*.vp6` | startup_movie.hpp:117 | Not converted, but decoded by spawning `ffmpeg.exe` from PATH | A native VP6 decoder, or ship ffmpeg. |
+
+## Fine as is
+
+- Runtime caches: `vulkan-map-*.cache`, `vulkan-pipeline.cache`, the `.s3wsi` world-stream index (built by the game from the big).
+- Build-time code generation: `src/generated/*` (`tools/listing_transcriber`, `prepare_generated_code.py`) and
+  `character-native-programs.json`. This is code, not game data loaded at runtime.
+
+## Not confirmed by the audit
+
+- Whether anything reads `private/maps/*.json`, `private/missions/city-maps`, or the stock folders other than anim / state /
+  joystick / camera.
+- The exact miscload.big entry paths for `.pat` and `.shk` (the names are present).
+- How the `deck.s3deck` seed was made.
+- `load_world_sky` for the three DLC worlds.
+- Which entry wins when fedata / fedynamic / miscboot hold the same file.
+- Whether the playtest finds `private/startup-audio` at all (hardcoded default path; `launch.bat` passes no `--fe-audio`).

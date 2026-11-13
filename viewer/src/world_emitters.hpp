@@ -30,6 +30,7 @@
 //  Not ported: variant lists (C48AB73A227B3B00, also ignored by the Rust host), music / reverb zones (kinds 4 / 5).
 #pragma once
 
+#include "skate3/io/long_path.hpp"
 #include "aems_flip_audio.hpp"
 #include "audio_regions.hpp"
 #include "grain_audio_output.hpp"
@@ -483,7 +484,7 @@ public:
         posts_.clear();
         set_key_ = 0; set_.reset(); slots_.clear(); loaded_at_.clear();
         regions_.reset();
-        if (const auto pack = regions_dir_ / (stem + ".s3argn"); !regions_dir_.empty() && std::filesystem::is_regular_file(pack)) {
+        if (const auto pack = regions_dir_ / (stem + ".s3argn"); !regions_dir_.empty() && skate3::io::is_regular_file(pack)) {
             try { regions_ = AudioRegions::load(pack); }
             catch (const std::exception& e) { std::cout << "WORLD_EMITTERS region layer unavailable: " << e.what() << '\n'; }
         }

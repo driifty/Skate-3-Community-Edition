@@ -87,6 +87,13 @@
     "executable_image": {
       "inputs": [
         {
+          "path": "default.xex + original TU3 STFS package (or retail default.xexp)",
+          "status": "retail-direct",
+          "producer": "Owner's Xbox 360 disc and TU3 package; tools/deck_viewer/retail_tu3.cpp maps original bytes at runtime via ReXGlue SDK 0.10.0 and the native STFS reader",
+          "used_by": "Career profile stats and personal-best table, loading stats, crossbar, ScoreModule",
+          "verification": "Release skate3_retail_stats_tests with original default.xex, TU3 package and BIG directory passed; see research/RETAIL_STATS.md. Legacy explicit mapped image and other consumers remain."
+        },
+        {
           "path": "private/menu/tu3-mapped.bin",
           "status": "scripted",
           "producer": "tools/prepare_tu3.py -> skate3_xex_dump (ReXGlue SDK v0.10.0 win-amd64, sha256 ad4485da853fbe932e9f5dbb643f9b5fe85dc73775ebbad4df6879fe6df0c11b, in private/tools/rexglue-sdk; build: cmake -S . -B work/rex-dump-build -DSKATE3_BUILD_REX_DUMP=ON -Drexglue_DIR=<sdk>/win-amd64/lib/cmake/rexglue, target skate3_xex_dump)",
@@ -98,6 +105,24 @@
           "status": "scripted",
           "producer": "tools/prepare_generated_code.py: tu3-image.json from the image's PE header, function extents from .pdata (leaf helpers: next .pdata start or direct bl target), listings with skate3_ppc_listing (tools/ppc_listing, ReXGlue fork disasm source commit 7eb0faf), then tools/listing_transcriber/transcribe.py per config",
           "verification": "all 9 regenerate byte-identical to the existing src/generated, from both the existing image and a fresh SDK dump"
+        }
+      ]
+    },
+    "particles": {
+      "note": "Retail particle effects (research/PARTICLES.md): loaded at runtime by assets/src/particles.cpp and tools/deck_viewer/main.cpp particles_rt; no preparation step.",
+      "inputs": [
+        {
+          "path": "data/big/db.big",
+          "status": "retail-direct",
+          "used_by": "particleeffects / particleeffects_skater / particleeffects_ambient / particleeffects_locators / particleeffects_dynamicobject collections, aud_general AudioSurfaceMap word 11 (particle sets) and aud_general.wheelslide, livingworld_dynamicobject_characteristics +160 (load_particle_catalog)",
+          "verification": "skate3_particle_probe <data> catalog; skate3_particle_system_tests <data> checks the splash / fluff / dustland / DMO threshold joins"
+        },
+        {
+          "path": "data/big/miscboot.big:data/content/textures/particletextures.rx2",
+          "status": "retail-direct",
+          "used_by": "the 8 descriptor textures (k_8_8_8_8) decoded by decode_rx2_texture into the APT table",
+          "verification": "skate3_particle_probe <data> textures",
+          "gap": "smoke.Texture and missingTexture.Texture are absent from this arena: PROVISIONAL, those types are not drawn"
         }
       ]
     },
@@ -114,6 +139,12 @@
           "status": "scripted-external",
           "producer": "tools/export_collision (Rust): wraps the retail RWCM collision archive + spawn from the .skate package",
           "note": "can be taken straight from the retail world archive; small port"
+        },
+        {
+          "path": "frustum-cull islands / anti-frustum quads (content/worldDIST_<map>.big, DLC packs: the Pres stream)",
+          "status": "retail-direct",
+          "producer": "read at map load by assets::read_world_cull_data (world_cull.cpp, on world-streaming's WorldArchive): the model / simulation assets' CPU sections; mapped onto the converted .skate's triangles by material provenance (renderer map_cull_from_world)",
+          "note": "nothing prepared or written; without the world stream the renderer culls HOST blocks (research/RENDER_CULL_LOD.md)"
         },
         {
           "path": "private/University.s3frames",
@@ -149,6 +180,65 @@
           "verification": "byte-identical (8 pose clips, 4 clip roots)"
         },
         {
+          "path": "private/stock/data/anim/{OnBoard,SkaterLeftHand,SkaterRightHand,SkaterFacePres}.abin",
+          "status": "manual",
+          "producer": "none yet: copied from the user's miscload.big (data/anim/*.abin); tools/prepare_animation_assets.py stages only the clip banks it hashes, under private/anim-stage",
+          "needs": "user miscload.big",
+          "verification": "skate3_npc_graph_smoke prints 'hand 0/1: 17 bones' and 'all passed'; the viewer logs 'MISSION_LEADER face pose <NAME>: ... applied'",
+          "used_by": "follow-mission leader graph (tools/deck_viewer/npc_graph_skater.hpp: stock Action/Motion graphs, finger streams via anim::HandAnimation; living_world_system.hpp: per-character face pose). Missing banks disable fingers / face, not the leader."
+        },
+        {
+          "path": "private/missions/signup-indicators.tsv",
+          "status": "provisional",
+          "needs": "Retail db.big and locator data via sibling-dependent mission export. The spline check verifies shapes. Retail-only table generation and prepare_game.py integration are pending.",
+          "producer": "tools/mission_data/export_signup_indicators.py (from private/mission-data/missions/*.json + collections.jsonl, the user's db.big)",
+          "verification": "skate3_indicator_spline_check ../data/big <the 14 spline GUIDs>: every one found in visual_indicators_sk82.rx2",
+          "used_by": "tools/deck_viewer/main.cpp mission ribbon pass: the emblems over available challenge entrances (research/CHALLENGE_SIGNUP_CHARACTERS.md sec. 6)"
+        },
+        {
+          "path": "private/missions/signup-characters.tsv",
+          "status": "provisional",
+          "needs": "Retail db.big and locator data via sibling-dependent mission and character-spawn exporters. Retail-only table generation and prepare_game.py integration are pending.",
+          "producer": "tools/mission_data/export_signup_characters.py (from private/mission-data/character-spawns.json + collections.jsonl, the user's db.big)",
+          "used_by": "tools/deck_viewer/main.cpp + living_world_system.hpp update_signups: the NPCs standing at challenge entrances (research/CHALLENGE_SIGNUP_CHARACTERS.md); models from private/npcs/{leaders,pros_f,pros}"
+        },
+        {
+          "path": "private/missions/signup-characters-keep-others.txt",
+          "status": "provisional",
+          "producer": "tools/mission_data/export_signup_characters.py writes this table from private/mission-data/missions/*.json by reading challenge_local_data Bool 16E7E79B28332502; the upstream mission JSON export is sibling-reader dependent",
+          "needs": "Retail db.big local-data Bool plus an in-repo mission exporter and prepare_game.py integration; current mission JSON inputs are not regenerated by the user's ISO/default.xex + TU3 path",
+          "used_by": "tools/deck_viewer/main.cpp update_signups: preserves other challenge entrance characters while the listed challenge runs",
+          "verification": "Current retail-derived mission JSON join: 18 unique false Bool values exactly match the 18 IDs in this file; static only, no retail-only regeneration or runtime check"
+        },        {
+          "path": "private/missions/mission-leaders.tsv",
+          "status": "provisional",
+          "producer": "tools/mission_data/export_mission_leaders.py (final table converter only; upstream mission-data and character-spawn exports require sibling BIG/VLT/arena readers and are not wired into tools/prepare_game.py)",
+          "needs": "user db.big plus in-repo catalog/spawn exporters and prepare_game.py integration; until then this runtime table is PROVISIONAL",
+          "used_by": "tools/deck_viewer/main.cpp: the launched follow challenge's leader model (research/follow_mission_animation/33 sec. 10)"
+        },
+        {
+          "path": "private/missions/mission-dmos.tsv",
+          "status": "provisional",
+          "producer": "tools/mission_data/export_mission_dmos.py (final TSV conversion only; no in-repo retail parser currently creates mission-dmo-audit.json from missions.big tDMOData)",
+          "needs": "user missions.big plus a retail-only tDMOData extractor and prepare_game.py integration; current verification checks an existing table, not regeneration",
+          "verification": "Static model-catalog check only: current private table has 980 rows / 966 resolved / 0 load failures; this does not prove retail extraction or installer regeneration.",
+          "used_by": "tools/deck_viewer/main.cpp mission DMOs: the active challenge's retail props (research/MISSION_DMOS.md)"
+        },
+        {
+          "path": "private/livingworld/world-dmos.tsv",
+          "status": "provisional",
+          "producer": "tools/livingworld/export_world_dmos.py and waypoint_data.py decoder; extraction still requires --setup-source from the sibling recomp for BIG/SFIL readers and is not wired into tools/prepare_game.py",
+          "needs": "user content/worldDIST_*.big plus an in-repo BIG/SFIL reader and prepare_game.py integration; until then this runtime table is PROVISIONAL",
+          "verification": "Static exporter/catalog checks only: current table counts and University 479/479 model resolution do not prove extraction without sibling readers or installer regeneration.",
+          "used_by": "tools/deck_viewer/main.cpp world_dmos: the open world's own placed props (benches, bins, newspaper boxes, ...) spawned as live props at map load, locator = tDMOData +0x60 (GetStreamedLocator 82C50888), SKATER.P DynamicObjectsBackEnd records win (research/WORLD_DMOS.md). Missing table: no world props (logged). PROVISIONAL: the whole district is live at once (retail streams locators per cell and the LW census spawns near the player)."
+        },
+        {
+          "path": "private/menu/freeplay-roster.txt (leader natural stance)",
+          "status": "manual",
+          "producer": "tools/cas/export_freeplay_roster.py",
+          "used_by": "tools/deck_viewer/main.cpp: the follow leader's natural stance (column 4 == 1 -> regular) for set_natural_stance; absent -> regular, logged as MISSION_LEADER natural stance"
+        },
+        {
           "path": "private/skater-skinned.s3skater, skater-materials.s3matx, character-native.s3matx",
           "status": "manual",
           "producer": "tools/glb_to_skater.py, tools/cas/*"
@@ -169,6 +259,16 @@
           "producer": "tools/prepare_retail_water.py"
         },
         {
+          "path": "data/content/marquee.big (recipe/marquee/<recipe>.xml, marquee/model/<recipe>/<Slot>/*.rx2, marquee/texture/*.rx2), data/big/db.big + shaders_final.big (native banks)",
+          "status": "retail-direct",
+          "used_by": "the Free Play / pro skaters: tools/deck_viewer/marquee_skater.hpp builds each one (parts, textures, native banks, his own S3SKTR09 board) at run time into the cache private/cas/marquee/<recipe>.* (rebuilt when marquee.big changes); replaces private/npcs/pros_f, npcs/native-inputs and npcs/boards (tools/cas/convert_fingers.py, export_pro_materials.py, export_pro_boards.py) for the picker and gameplay; check: marquee_skater_tests (all 41 roster recipes)"
+        },
+        {
+          "path": "src/generated/character_native.glsl + private/character-native-programs.json (16 programs: the 12 Edit Skater ones + defaulthair, defaulthair_ropa, defaultcharacter_ropa, defaultcharacter_light for the pros)",
+          "status": "manual",
+          "producer": "tools/generate_character_shader.py <shader-math bundle> private/character-native-inputs.json src/generated/character_native.glsl <scratch>/private/x.s3matx --extra-programs cac_alpha,cac_cloth,cac_cloth_ropa,cac_face,cac_hair,cac_hair_ropa,cacstamp_cloth,cacstamp_cloth_ropa,cacstamp_shift,cacstamp_skin,character_skin,defaultcharacter,defaulthair,defaulthair_ropa,defaultcharacter_ropa,defaultcharacter_light --programs-meta <scratch>/private/character-native-programs.json (research/FREEPLAY_CHARACTERS.md)"
+        },
+        {
           "path": "src/generated/{character,world,shadow}_native.glsl",
           "status": "manual",
           "producer": "tools/generate_*_shader.py"
@@ -183,10 +283,50 @@
     "front_end_and_modes": {
       "inputs": [
         {
+          "path": "data/big/{fedata,fedynamic,miscboot}.big (retail APT, CONST, GEO, RX2, fonts and locale)",
+          "status": "retail-direct",
+          "producer": "Owner's retail archives read by assets/src/retail_frontend_files.cpp at runtime",
+          "used_by": "PauseMenuHost retail loading, Career profile, base frontend and HUD movies",
+          "verification": "Release skate3_retail_stats_tests checks archive-backed core_menu discovery, language, tiploader and offline_skateProfile. The headless trick-display test passes through PauseMenuHost."
+        },
+        {
+          "path": "data/big/db.big (skater_photo, photo_effects, cac_body single_pose_*), data/big/fedynamic.big (data/fe/source/images/photo/team_profile_background_*.rx2), data/anim/cac_edit_male.abin, data/anim/cac_edit_female.abin",
+          "status": "retail-direct",
+          "used_by": "the Edit Skaters card photo (assets/skater_photo.hpp, tools/deck_viewer/cas_photo.hpp; research/CAS_SKATER_PHOTO.md); the finished photo is kept in the profile's TeamData slot 1"
+        },
+        {
+          "path": "data/big/fedynamic.big (data/fe/cas/**.rx2) and the DLC packs' data/fe/cas",
+          "status": "retail-direct",
+          "used_by": "the Create-A-Skater part thumbnails (viewer/examples/pause_menu_host.hpp cas_image_bytes; replaces private/menu/cas/thumbs from tools/cas/cas_export.py)"
+        },
+        {
+          "path": "the Skate.Create pack creator_00000000.big: data/unlocks/creator0_product00000000.unlock (DLC_PRODUCT,CCF0007) and data/fe/source/screens/replay2/replay_editor3.* / replay_help2.*",
+          "status": "retail-direct",
+          "used_by": "the Replay Editor's Skate.Create variant (TU3 screens 71 / 74): assets::dlc_unlock_granted, the DLC fallback of PauseMenuHost's movie loader, assets/src/replay_editor.cpp (research/REPLAY_EDITOR_SKATE_CREATE.md)"
+        },
+        {
+          "path": "data/big/db.big (fe_locations field 786A2D24F475342B, with the DLC packs' vaults) and data/big/fedynamic.big (data/fe/source/images/locations/*.rx2), then the DLC packs' data/fe/source/images/locations",
+          "status": "retail-direct",
+          "used_by": "the Challenge Map details panel's location photo (assets/src/challenge_map.cpp challenge_map_location_image, viewer/examples/pause_menu_host.hpp map_photo; research/CHALLENGE_MAP_PANEL.md)"
+        },
+        {
+          "path": "data/big/fedynamic.big (data/fe/source/images/skatepark/*.rx2) and the DLC packs' data/fe/source/images/skatepark",
+          "status": "retail-direct",
+          "used_by": "the skate.Park > New Park (Park Setup) template pictures, DLC lots included (viewer/examples/pause_menu_host.hpp load_park_setup_pictures; research/PARK_SETUP_PICTURES.md; replaces work/retail-ui/authored/source/images/skatepark)"
+        },
+        {
           "path": "work/retail-ui/*",
-          "status": "scripted",
-          "producer": "tools/prepare_pause_menu.py",
-          "used_by": "also the challenge HUD movies: hud2/hudcentral, hud2/huddistance, hud2/hudobjective2 and hudComponents/endchallenge_small (end-of-challenge result, assets/src/end_challenge.cpp)"
+          "status": "scripted-external",
+          "producer": "tools/prepare_pause_menu.py (imports tools.owned_game.big.BigArchive from sibling Rust reference)",
+          "needs": "Sibling Rust reference root plus user fedata.big, fedynamic.big and miscboot.big; not generated by tools/prepare_game.py",
+          "verification": "prepare_pause_menu.py copies FE source assets from retail BIGs, but its required-output check does not require actionoverlay2, challenge_signup, trickdisplay2, hudcentral, hudobjective2, huddistance, hudtimer, endchallenge_small or challengefailed_small. PauseMenuHost passes actionoverlay2/challenge_signup unconditionally to MissionEntryScreen, whose constructor throws if either context is missing; it checks other movies conditionally. No clean ISO/default.xex + TU3-only regeneration is verified.",
+          "used_by": "mission UI movies: hud2/actionoverlay2 and challenge/challenge_signup (required mission entry), hud2/trickdisplay2, hudcentral, hudobjective2, huddistance, hudtimer, and hudComponents/endchallenge_small/challengefailed_small (results)"
+        },
+        {
+          "path": "Learn > Trick Guide: data/big/db.big (scoring_trickcategory / scoring_tricksubcategory / scoring_trick, trickbook_camera_tracks), data/big/miscload.big (data/content/world/models/DIST_TrickGuide.rx2 + _Textures.rx2), data/big/scene.big (data/scene/ice_000.bin ViewScene camera takes, data/scene/trickguide/*.abin clips)",
+          "status": "retail-direct",
+          "used_by": "assets/src/pause_submenus.cpp (TrickGuideScreen: the menu, clips and camera tracks; private/menu/trickguide.txt is only the HOST fallback without db.big), assets/src/trick_guide.cpp (the stage, the camera tracks), tools/deck_viewer/main.cpp (the demonstration on the stage). research/TRICK_GUIDE.md",
+          "verification": "skate3_trick_guide_tests: 21 ViewScene tracks (lens, TIME_SCALE, TrickGuideLoop boundaries, selectors), the stage (7 materials, 1122 triangles), the clip entries"
         },
         {
           "path": "private/menu/*",
@@ -194,9 +334,38 @@
           "producer": "tools/menus, tools/cas/export_freeplay_roster.py"
         },
         {
+          "path": "Edit Skater / Create-A-Skater: data/big/db.big (skatercollections cac_* / sponsor / camera_shots classes), data/big/miscload.big (data/content/world/models/DIST_CreateSakter.rx2 + _Textures.rx2; data/anim/gesture/cac_<gender>_<gesture>.abin), data/anim/cac_edit_male.abin + cac_edit_female.abin (else the same retail file under --anim-assets private/stock/data/anim), data/content/createacharacter.big + DLC packs (the part table from the chosen cas_db_*.recipe, as CACPartDB::Initialize; models / LODs / material textures from its .xml twin)",
+          "status": "retail-direct",
+          "used_by": "assets/src/cas_attrib.cpp (AttribDb), assets/src/cas_set.cpp (the set), tools/deck_viewer/cas_bank.hpp (waiting / posture loops, gestures, posture poses), cas_sources.cpp / cas_live_skater.hpp (parts). Replaces private/menu/cas/attrib.txt + parts.txt + gestures/, private/cas/CreateSkater.skate, private/cas/*.clip (tools/cas/cas_export.py, pack_createskater.py, bake_*.py); the runtime no longer runs tools/cas/cas_build.py",
+          "verification": "skate3_cas_retail_tests: 612 collections / 13496 fields identical to attrib.txt, the set field-identical to CreateSkater.skate (7 materials, 17 textures' texels, 170 vertices bit-identical); skate3_cas_bank_tests: 8 loops, 88 gesture clips, 2 posture tables bit-identical to the baked files. research/CREATE_A_SKATER.md 'Runtime data'; skate3_cas_dlc_tests: the .recipe part tables (4593 / 5094 records) equal the .xml rows minus the two pedestrian_low variants, spellings and part hacks aside (research/CAS_PART_TABLE.md)"
+        },
+        {
+          "path": "Cloth / hair (TU3 ROPA): data/big/miscload.big (data/ropa2/0x<part model id>.r2b, ROPA2FILE_0.5), data/big/db.big (skatercollections animation 'ropa' tuning curves), the part models' RX2 (0x00EB000D model id, the position's w, the 11:11:10 normal) from createacharacter.big / marquee.big; runtime cache <bundle stem>.ropa (S3ROPA02) beside the built .s3skater bundles",
+          "status": "retail-direct",
+          "used_by": "assets/src/ropa.cpp (parse_r2b, load_tuning, SkaterCloth, the sidecar), assets/src/cas_part_geometry.cpp, tools/deck_viewer/cas_live_skater.hpp + marquee_skater.hpp (write the sidecar), viewer/src/debug_viewer.cpp (apply_character_cloth). The sidecar is a cache the game writes itself from the retail files when it builds a skater; without it the builders rebuild (research/CLOTH_HAIR.md)",
+          "verification": "skate3_ropa_tests: all 141 r2b parse to their exact size, every particle pair packed once with no particle twice per octet, the db.big curves, all 47 createacharacter + 44 marquee *_ropa parts map every particle, a simulated shirt stays on the skater, the sidecar round-trips and is ignored for another build"
+        },
+        {
           "path": "private/mission-data/*",
-          "status": "scripted",
-          "producer": "tools/mission_data/export.py"
+          "status": "scripted-external",
+          "producer": "tools/mission_data/export.py (requires --reference-root from sibling Rust tree)",
+          "needs": "Read-only sibling tools/owned_game/big.py, tools/asset_pipeline/vlt.py and arena/volume readers; not produced by tools/prepare_game.py"
+        },
+        {
+          "path": "private/mission-data/world-mapinfo.tsv",
+          "status": "provisional",
+          "producer": "MISSING: no in-repository retail tMapInfo exporter found",
+          "needs": "Must be generated from the user's db.big world attrib collections, including inherited tMapInfo fields; current mission exporter and prepare_game.py do not create it",
+          "used_by": "viewer/examples/mission_host.hpp MissionHost::read_map_info/map_offset: maps authored world X/Z coordinates into challenge-map poster placement",
+          "verification": "Static source search found only the host reader and optional private_build_bundle.py input; file is absent in the current private/mission-data tree. Without rows, map_offset returns no transform."
+        },
+        {
+          "path": "private/mission-data/character-unlocks.tsv",
+          "status": "scripted-external",
+          "producer": "tools/mission_data/export_challenge_rewards.py --catalog private/mission-data --reference <sibling Rust reference> --out private/mission-data/challenge-rewards.json (also emits character-unlocks.tsv)",
+          "needs": "Read-only sibling tools/asset_pipeline/vlt.py; cannot regenerate from the user's ISO/default.xex + TU3 alone",
+          "used_by": "tools/deck_viewer/main.cpp and viewer/examples/pause_menu_host.hpp: persist category-1 character recipe gates for completed challenge IDs only",
+          "verification": "Current output contains 21 category-1 character gates; all resolve from Hash_047ED7FFBB024AB8 (block A). The current TSV matches the generated file byte-for-byte. Host evaluates these gates only at startup; newly completed challenge IDs do not update the unlock chunk until a later launch. Does not implement cash, board-sales, other reward categories, reward UI or RewardTracker delivery."
         },
         {
           "path": "private/hud-data/tricks.csv",
@@ -207,6 +376,21 @@
           "path": "private/livingworld/*",
           "status": "manual",
           "producer": "tools/livingworld/*"
+        },
+        {
+          "path": "data/big/db.big class livingworld_entity_animation (collections default, female, bum, zombie: the tLocomotionSpeedIntentMapping rows 9C9A4F2CB1CC45DE, the clip keys with their Anim::tAnimAttributes branch windows, the recovery time A062915263CE2BEC)",
+          "status": "retail-direct",
+          "used_by": "tools/deck_viewer/living_world_locomotion.hpp AnimSet::load via living_world_system.hpp System::load_animation_sets (main.cpp, with --living-world): the pedestrians' locomotion and reaction clips, read at startup; without db.big AnimSet::builtin (a copy of the default rows and core keys) is used. The pedestrian motion graph (miscload.big data/state/livingworldentities/pedestrian/MotionGraph_Pedestrian.xml) is ported as code, not read (research/LIVING_WORLD.md \"Bug pass 2026-11-12\")."
+        },
+        {
+          "path": "data/big/db.big classes livingworld_entity_takedown (zombie: the Anim::tAnimTakedown records 76AC331FBD5803FF, lagTime 98DA4760B3C62ED7, pedWidth 8B45CA8123AD04D4), livingworld_entities_chase (zombie, pedestrians: escape distance 240EB11A0CB469C3, takedown limit 78E2E1B19721FD4E), livingworld_moodeventcategories (zombiemode: audibility D16BF47CF5417C44), post_fx (colour_matrix_zombiemode)",
+          "status": "retail-direct",
+          "used_by": "zombie mode (research/LIVING_WORLD.md \"Second pass 2026-11-12b\"): tools/deck_viewer/living_world_system.hpp System::load_chase_data (the zombies' chase and takedown), viewer/src/debug_viewer.cpp load_park_postfx / set_zombie_look (the yellow grade); read at startup, the chase rows fall back to the retail values and the takedown / grade are off when db.big lacks them. The attack states of miscload.big data/state/livingworldentities/pedestrian/motiongraph/motiongraph_takedown.xml and template/attack.xml are ported as code (kAttackStates)."
+        },
+        {
+          "path": "data/big/db.big class characters_marquee (every leaf record: layout byte +9 Hash_9A19F602E62EC9E0 = usable as an ambient AI skater, Hash_46437782A3CDBAEA teammate, Hash_31A41CDD1EE6C5AC community skater, recipe 6C9F05D8DBE7A492, Hash_A43E91B7F8380244 regular stance) + data/content/marquee.big (the cast's recipes, part models, textures, boards)",
+          "status": "retail-direct",
+          "used_by": "the living world's ambient AI skaters and Call Skater's pros (research/LIVING_WORLD.md \"Third request 2026-11-12c\"): tools/deck_viewer/main.cpp ambient_skater_pool reads the pool at startup (31 pros, Cuz, Seb), marquee_recipe_model builds a cast of 5 through tools/deck_viewer/marquee_skater.hpp into the cache private/cas/marquee/<recipe>.* (model, native banks, own board); viewer/src/debug_viewer.cpp attaches each built skater's own maps. Replaces private/livingworld/aiskaters (tools/livingworld/convert_aiskaters.py), which only the --lw-test-ai test flag still reads; without db.big or marquee.big no ambient AI skater spawns (logged)."
         },
         {
           "path": "data/big/scene.big",
@@ -249,30 +433,61 @@
           "used_by": "viewer/examples/dmo_physics.hpp + tools/deck_viewer/main.cpp dropper_live::physics_tick (placed DMO rigid bodies: hull boxes, mass / friction / restitution, inertia, gravity; TU3 sleep parameters from 8275DCC8) and world_spawner_host.hpp load_world_dmo_models (the open world's LW ModelMan catalogue filter), research/park_editor/entry_exit.md 5.12. The simulation's dt / world-contact settings come from the deck profile seed (board-v4.s3deck). PROVISIONAL host parts listed in 5.12 (rest guard, no mesh-child contacts, no skater coupling while a prop moves). Check: a University spawner run prints 'WORLD_SPAWNER LW ModelMan (dist_university): DMO_Global (83 Instance_DMO), DMO_University (21 Instance_DMO) -> 104 DMO models', 'DMO_PHYSICS simulation: gravity 0,-9.8,0 (db.big physics/default)' and, for a placed prop, 'DMO_PHYSICS spawn ...' then 'DMO_PHYSICS asleep ...'."
         },
         {
+          "path": "data/content/world<Stream>.big (DLC worlds: the pack .big) data/content/world/stream/<Stream>/cSim_*.xsf tDMOData records (Sim arena type 0x00EB001D: locator id +0x60, model id +0x70, matrix +0x00); data/content/parkassets.big data/content/dynamic/model/dynamic/dmo_*/0x<model id>.rx2; data/big/db.big livingworld_census_ranges/dynamicobjects (tLWCensusCircle low E0C6647F889A71FC / high D993B45FFEB335F6), world WorldStream; the profile's SKATER.P DynamicObjectsBackEnd::Data records",
+          "status": "retail-direct",
+          "used_by": "assets/src/park_world_data.cpp load_world_dmos + tools/deck_viewer/world_dmos.hpp + main.cpp world_dmo_census: the open world's streamed DMOs (locators per entry, SKATER.P records replacing transforms, CensusMan's dynamic-object census: spawn within 90 m nearest first, cull beyond 100 m, budget 49 / 100, cap 49 live), research/WORLD_DMOS.md. PROVISIONAL host parts listed there (no priority / overlap rules, asleep at spawn, no new persistence records). Check: a University run prints 'WORLD_DMOS dist_university (DIST_University, worldDIST_University.big:...): 479 tDMOData entries, 479 locators, 42 of 42 models from parkassets.big; census livingworld_census_ranges/dynamicobjects {inner 0, outer 90, cull 100, ...}' and 'WORLD_DMOS census tick 0 (initial fill): +19 spawned'."
+        },
+        {
           "path": "data/big/db.big classes scoring2_general, scoring2_states, scoring_trick, challenge_trick_group",
           "status": "retail-direct",
           "used_by": "assets/src/scoring_vault.cpp at startup: the scoring2_general / scoring2_states / scoring_trick layout images read at TU3's layout offsets (ScoringTuning::from_layout, TrickDatabase), big-trick thresholds, mission objective trick groups (tools/deck_viewer/score_feed.hpp, research/SCORING_1TO1.md)"
         },
         {
+          "path": "data/big/db.big scoring_wipeouts/default and TU3 original XEX image constants",
+          "status": "retail-direct",
+          "producer": "Original runtime Attrib vault and original XEX + TU3 mapper",
+          "used_by": "assets/src/bail_damage.cpp and assets/src/stats_backend.cpp for the bone connections, injury thresholds and damage arithmetic",
+          "verification": "Release skate3_retail_stats_tests loads both original inputs and checks injury classification, aggregate bytes and the first-over edge"
+        },
+        {
           "path": "private/mission-data/mission-splines.json",
-          "status": "scripted",
-          "producer": "tools/mission_data/export.py spline_records(): EB0021 spline records in every owned content/missions.big challenge arena",
-          "used_by": "tools/mission_data/prepare_district.py packs objective VisualIndicators kind 1 (grind-ledge highlights) into S3MIS016",
+          "status": "scripted-external",
+          "producer": "tools/mission_data/export.py spline_records() (requires sibling Rust reference readers)",
+          "needs": "Sibling tools/owned_game/big.py, tools/asset_pipeline/vlt.py and arena readers; mission export is not wired to prepare_game.py",
+          "used_by": "tools/mission_data/prepare_district.py packs objective VisualIndicators kind 1 (grind-ledge highlights) into the current S3MIS017 bundle",
           "check": "film_univ_05 exports 2C701707002600AB, flags 2, 1 segment from (83.527,64.546,-192.613) to (83.527,64.546,-217.542); bundle arena_spline_indicators 66"
         },
         {
           "path": "private/mission-data/mission-locators.json",
-          "status": "scripted",
-          "producer": "tools/mission_data/export.py reads EB0009 records in every owned content/missions.big challenge arena (all challenge StartLocation slots, 2026-11-03)",
+          "status": "scripted-external",
+          "producer": "tools/mission_data/export.py reads EB0009 records (requires sibling Rust reference readers)",
+          "needs": "Sibling tools/owned_game/big.py, tools/asset_pipeline/vlt.py and arena readers; mission export is not wired to prepare_game.py",
           "used_by": "tools/mission_data/prepare_district.py, which packs authored StartLocation and separate player/Reda spawn slots by mission group and locator name",
           "check": "Regenerate from owned content/missions.big; ftl_univ_02 exports slot 0 player (312.697113,74.117058,-441.032776) and slot 1 Reda (310.058167,74.117058,-439.290405), 9.487 ft apart"
         },
         {
           "path": "private/missions/<District>.s3mission",
-          "status": "scripted",
-          "producer": "tools/mission_data/prepare_district.py (from the private/mission-data export of the retail challenge vaults)",
-          "used_by": "missions/src/catalog.cpp via viewer/examples/mission_host.hpp; S3MIS015 carries retail FTLEndVolume GUIDs, endpoint spline/transform, authored player and leader starts, and sign-up cameras",
-          "check": "Regenerate with prepare_district.py; verify mission_local_starts, ftl_leader_starts, ftl_end_volumes, and mission_endpoints counts; confirm PCU Tour spawns player and Reda at distinct locator slots and carries FTLMaxFollowDistance=100.0 from retail challenge_local_data. Host loss at >100.0 m remains PROVISIONAL."
+          "status": "scripted-external",
+          "producer": "tools/mission_data/prepare_district.py (consumes private/mission-data export; upstream currently requires sibling Rust reference)",
+          "needs": "First run tools/mission_data/export.py with sibling --reference-root; tools/prepare_game.py does not invoke the mission export or packer",
+          "used_by": "missions/src/catalog.cpp via viewer/examples/mission_host.hpp; S3MIS019 carries each objective's recovered checkbox/fraction HUD row type and raw eTriggerActivationMode, alongside FTLEndVolume GUIDs, endpoint spline/transform, authored player/leader starts, and sign-up cameras",
+          "check": "Regenerate with prepare_district.py; verify per-objective HUD row and raw activation-mode counts plus mission_local_starts, ftl_leader_starts, ftl_end_volumes, and mission_endpoints; confirm photo_univ_08_0 and film_univ_05 row types and PCU Tour player/Reda slots. S3MIS020 (2026-11-11, run with --all-worlds): also check objective_flow_type_* / hint_objectives / presentation_events / script_volumes_joined counts, film_univ_09 world dist_startpark_progression + asset group tut_univ_01, and skate3_mission_tests (research/CAREER_CHAIN.md). S3MIS021: verify killed_it_missions and killed_it_groups, both Thrasher Kill It predicates and Planter Madness 1000/1500 point requirements with skate3_mission_tests. Mode-5 evaluation uses available sequence telemetry; exact objective HUD scheduling remains unverified. Host loss at >100.0 m remains PROVISIONAL; upstream export still requires sibling readers and is not wired to prepare_game.py."
+        },
+        {
+          "path": "private/missions/worlds.tsv",
+          "status": "scripted-external",
+          "producer": "tools/mission_data/prepare_district.py writes worlds.tsv beside --out from the exported base and DLC world collections / locators",
+          "needs": "private/mission-data/collections.jsonl and locators.json (plus exported DLC collections); upstream mission export depends on sibling Rust readers and is not wired into tools/prepare_game.py",
+          "used_by": "tools/deck_viewer/main.cpp -> viewer/examples/world_directory.hpp WorldDirectory::load; resolves world streams, map stems, map start transforms, titles and park metadata",
+          "verification": "Current private/missions/worlds.tsv exists (5,786 bytes); private_build_bundle.py includes the missions tree. Rebuild from clean ISO/default.xex + TU3 exports, validate each row has 9 or 10 tab fields, and confirm WorldDirectory loads expected base/DLC stream mappings. Clean retail regeneration remains unverified."
+        },
+        {
+          "path": "private/missions/city-maps/{DownTown,Industrial,SkateSchool}.json; private/missions/city-maps/maps/{DownTown,Industrial,SkateSchool}.skate",
+          "status": "scripted-external",
+          "producer": "tools/mission_data/prepare_city_maps.py -> sibling tools.asset_pipeline.install.convert_map",
+          "needs": "Retail data/content/worldDIST_<District>.big plus the sibling Rust/reference world converter; not wired to tools/prepare_game.py",
+          "used_by": "viewer/examples/mission_host.hpp MissionHost::district_map selects the non-University challenge-map background and its JSON metadata",
+          "verification": "Current checkout has DownTown.json and maps/DownTown.skate; current script preserves existing outputs and cannot regenerate without the sibling converter."
         },
         {
           "path": "data/big/miscload.big entries data/content/aipaths/AIPATH_Challenge_ch_<mission id>.rx2",

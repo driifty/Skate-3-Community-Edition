@@ -37,6 +37,7 @@
 // call except WheelsData::load, which only reads files.
 #pragma once
 
+#include "skate3/io/long_path.hpp"
 #include "audio_engine.hpp"
 
 #include "skate3/assets/big_archive.hpp"
@@ -118,7 +119,7 @@ struct WheelsData {
     static WheelsData load(const std::filesystem::path& wheels_big, const std::array<std::string, 2>& names,
                            const std::array<std::string, 2>& seek_names) {
         WheelsData out;
-        if (!std::filesystem::is_regular_file(wheels_big)) return out;
+        if (!skate3::io::is_regular_file(wheels_big)) return out;
         const skate3::assets::BigArchive archive(wheels_big);
         const auto read = [&](const std::string& name) -> std::optional<DataRef> {
             if (name.empty()) return std::nullopt;

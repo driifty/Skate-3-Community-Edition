@@ -36,7 +36,19 @@ PROGRAMS = ['defaultenvironment_defaultPS', 'baseenvironment_defaultPS',
             # 0xEFCD14BE) while the entity's opacity +0x244 < 1, ahead of the item state; dynamicobject's SetTechnique binds 83084A30
             # for both passes (cull/techs.json): the `default` program recompiled with oC0.w = i_params.x (the opacity). The
             # alphatestdynamicobject effect has no `ghost` (its SetTechnique keeps the previous technique). Same VS: layout 4.
-            'dynamicobject_ghostPS']
+            'dynamicobject_ghostPS',
+            # The proxy world (TU3's far LOD, content/proxy<D>_100_Proxy.big; material proxyworld.default, pass `proxy`): drawn for a
+            # Pres cell while that cell's full-detail collection is not loaded (cAssetStreamSystem::LoadComplete 8247BB50 /
+            # UnloadComplete 8247BD28 hand the cell's proxy to NotifyCollectionPresReg 82C985A8 / PresDReg 82C98850, which deregister /
+            # re-register it; research/RENDER_CULL_LOD.md 1.6). proxyworld_defaultVS: o0.xy = uv, o1 = fog (map.frag layout 5).
+            'proxyworld_defaultPS',
+            # material_incandescent default / backlituvscroll (effects baseincandescent / scrollincandescent): emissive signs and lights.
+            # Same PS math (i_diffuse squared x m_params.y, the exposure curve); the scroll VS offsets o0.xy by g_fAnimationTime x
+            # (i_uAnimationSpeed, i_vAnimationSpeed). map.frag layout 8.
+            'baseincandescent_defaultPS','scrollincandescent_defaultPS',
+            # The world's ocean (the world row's water model, e.g. world/models/DIST_Water: material_ocean default / reflection, effects
+            # ocean / oceanreflection; map.frag layouts 6 / 7)
+            'ocean_defaultPS','oceanreflection_defaultPS']
 # The static world's `skatepark` programs (research/SHADOWS.md 10, round 13). WorldPresEntity / WorldPresEntityOptimesh /
 # LooseWorldPresEntity share Update 0x82791CC0 (vtable +0x10, run for every visible entity by SceneRenderView 0x827FA7F0), which
 # calls SetTechnique 0x827A5A78 with `skatepark` (FNV-1 0x935F85F9) while RenderMan+0x34786 (the world's IsSkatePark) is set and

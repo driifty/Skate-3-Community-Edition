@@ -55,9 +55,13 @@ extracts). Data export: `tools/cas/cas_export.py` -> `private/menu/cas/`.
   WearStyle; 0xFFFF missing). CACPart pointer offsets: +32 slot, +36..+68 flags, +72 + 4 k string field k. Checked against
   GetThumbnailPath (Gender +124, MaterialVariantName +176, ModelName +180), the hair lookup (HairStyle +140) and skin tone
   (SkinNormal +208).
-- Source: the authored part database content/createacharacter.big recipe/createacharacter/cas_db_*.xml (comp -> mod -> lod 0
-  matvar = 4595 parts; model `ud` + material `ud` fields). The shipped .recipe there is the character-recipe format, not the
-  runtime part file. Part order = file order (I: TU3's list order is sorted anyway, SortPartList 0x826035F0).
+- Source (corrected 2026-11-11, research/CAS_PART_TABLE.md): TU3 reads the part table from the binary
+  content/createacharacter.big recipe/createacharacter/cas_db_*.recipe (CACPartDB::Initialize 0x82DDC668: the character-recipe
+  schema, then a string container and 4593 RawPartDataV6 records, sorted by slot then model / material id descending, then
+  the part hacks sub_82DDD2F8). The authored .xml twin (comp -> mod -> lod 0 matvar = 4595 rows; model `ud` + material `ud`
+  fields) has two more rows TU3 has no part for (pedestrian_low materials: the white "Stripes" jacket bug), authoring order,
+  and "on" / "off" / "no" where the table has "1" / "0". The port reads the .recipe (PartDb::load_recipe); the .xml rows
+  (PartDb::load(CasDb)) are the fallback and the comparison in cas_dlc_tests.
 - Thumbnails: `fe\cas\<gender>\<slot>\<ModelName>_<MaterialVariantName>` lower case (feet use the skater's gender), from
   big/fedynamic.big (2099 RX2, uniform size); `fe\cas\general\remove` for the remove entry; tattoos `fe\cas\tattoo\`, logos
   `fe/cas/logos/logo_object_<name>`.
@@ -334,7 +338,84 @@ The port now works as follows:
 - **Gender switch:** this still reloads the set, because the set's animation and posture loops are per gender.
 - **Opening:** `open_cas` opens Edit Skater with no crossbar (`PauseFrontEnd::open_screen_alone`).
 - **Finish:** writes the player's skater from the same assembly (`save_skater_model` / `save_material_maps`).
-- **Fallback:** the Python build stays as the fallback when createacharacter.big or the bank inputs are missing.
+- **No fallback (2026-11-11):** the Python build (`tools/cas/cas_build.py` through the old recomp project's venv) is no longer
+  run. It only ran when the live builder was not ready, i.e. without createacharacter.big / db.big / shaders_final.big, which
+  the Python build needed as well. Without the live builder Edit Skater now keeps the skater it entered with, releases its input
+  and logs `CAS revision N not built`; Finish logs `CAS final build failed (no live builder ...)`.
+
+## Runtime data (2026-11-11, branch cas-retail-direct)
+
+Edit Skater and the Free Play skater picker read every input from the game's own files at run time. Nothing is converted
+first. The table lists what replaced each converted file, the reader, and how it was checked against the file it replaces.
+
+| Input | Read from (retail) | Reader | Replaces (converted, no longer read) | Check |
+| --- | --- | --- | --- | --- |
+| Attrib collections: the 18 classes of cas_export.py `CLASSES` (cac_* tables, sponsor, camera_shots) | `data/big/db.big` skaterschema + skatercollections vault, both summary reports for names | `assets/src/cas_attrib.cpp` `AttribDb::load(AttribDatabase)` | `private/menu/cas/attrib.txt` (cas_export.py from `private/mission-data/collections.jsonl`) | `skate3_cas_retail_tests`: 612 collections in vault order, all 612 named, 13,496 fields with identical text; 33 ms |
+| Part database | `data/content/createacharacter.big` + DLC packs | `cas_sources.cpp` (unchanged); since 2026-11-11 the part table from the chosen `.recipe` (`PartDb::load_recipe`, research/CAS_PART_TABLE.md) | `private/menu/cas/parts.txt` fallback dropped: `ensure_loaded` fails without the cas_db | `memcard_save_tests` CasSession checks now run on the cas_db; `cas_dlc_tests` compares the `.recipe` table with the `.xml` rows |
+| The set (DIST_CreateSakter) | `data/big/miscload.big` `data/content/world/models/DIST_CreateSakter.rx2` + `_Textures.rx2` | `assets/src/cas_set.cpp` `load_cas_set` (the water / sky-scenery reader `load_world_model_map`) | `private/cas/CreateSkater.skate` (pack_createskater.py) | `skate3_cas_retail_tests`: 7 materials (retail blocks, bindings, parameters), 17 textures (every texel of the RGBA decode), 170 vertices bit-identical, 309 indices; 13 ms |
+| Waiting loop CAS_STAND, posture loops CAS_STAND_STIFF / _SLOUCH / _BUFF | `data/anim/cac_edit_<gender>.abin` (loose on the disc), else the same retail file under `--anim-assets` `private/stock/data/anim` | `tools/deck_viewer/cas_bank.hpp` `CasBank::clip` (skate3_anim_data `AnimationFrames`, new `PartCoverage::leading`) | `private/cas/cas_edit_<gender>[_<posture>].clip` (bake_cas_clip.py) | `skate3_cas_bank_tests`: 8 loops x 33,132 SQTs bit-identical, parents and bone names equal |
+| Gestures | `miscload.big` `data/anim/gesture/cac_<gender>_<gesture>.abin` | `CasBank::clip` (the file's one clip, bound to CAC_MALE / CAC_FEMALE) | `private/menu/cas/gestures/*.clip` (+ the extracted `.abin`; bake_gestures.py) | 90 files, 88 with a clip (the two axe files have none, as before), 374,682 SQTs bit-identical |
+| Posture poses (layered on a gesture) | `miscload.big` `cac_<gender>_wave.abin` POSTURE_STIFF_POSE / _SLOUCH_ / _BUFF_ | `CasBank::pose` | `private/menu/cas/gestures/posture_<gender>.casp` | 2 x 198 SQTs bit-identical |
+
+Labels:
+- RECOVERED: the data layouts (vault records, RX2 model / texture records, ABIN parts).
+- HOST, kept for parity with the converted files (not TU3 behaviour):
+  - Attrib value text. Numbers are Python repr, vectors comma joined, refs `class:KEY:name`. The readers parse this text, so
+    it is rebuilt by cas_export.py's rules.
+  - The set's placement. It moves from (-3.5, 200, -7) to the origin and turns 90 degrees about +Y.
+  - The set's render-only collision (its visible triangles) and the converter's texture / material names.
+  - Clip bones: the bakers' first 66 bones, with identity for bone 0 and for bones a clip does not animate.
+- INFERRED: `PartCoverage::leading`. The CAS banks' clips have 16 parts against the hierarchy's 17. Hierarchy part 10 (12
+  bones from bone 70) has no clip part, so clip parts 10..15 do not line up positionally. Decoding stops at the first part that
+  does not line up. Bones 0..69 come from parts 0..8, as the reference decoder's positional placement gave them. TU3's
+  part-id matching for the later parts is not traced (nothing reads those bones).
+
+Choices:
+- **Set frames.** The set keeps the packer's face-averaged normals and zero frames (`CasSetOptions::retail_frames = false`)
+  so it looks as before. The packer decoded no RX2 frames, and the set never had a `.s3frames` sidecar. With `true` the
+  environment.default / .decal / environmentsimple meshes take the RX2 frames a district reads. That is closer to TU3 but
+  changes the set's shading: check it against retail footage before switching.
+- **Set textures.** These are the stored originals (format and mips), like the world districts. With `--no-world-textures`
+  they are the RGBA decode the packed file held. The captures below compare both.
+
+Captures (2026-11-11). Setup:
+- Two scratch copies of the playtest's `_internal` (the playtest itself untouched) under the session scratchpad, outside the
+  repo tree, so no "skate 3 data" folder up the tree is found.
+- "before" keeps the converted files and runs main's build (build-main, 8878408).
+- "after" has `private/cas/{CreateSkater.skate, CreateSkater.source.json, *.clip, *.sqt}`, `private/menu/cas/{attrib.txt,
+  parts.txt, gestures/}` removed (the playtest has no collections.jsonl) and runs this branch.
+- Both use a copy of the playtest save, `--hidden --no-controller --mute-audio --menu-screen MyCareerTeam`, scripted
+  `--menu-input`, and `--screenshot` (fixed 1/60 s scene steps).
+
+Results (1600x900):
+
+| Screen | Default (stored set textures) | `--no-world-textures` (RGBA, as packed) |
+| --- | --- | --- |
+| Edit Skater main (set, saved skater, held board, waiting loop) | 61.0% of pixels differ, max 57: the set's wall / floor texels (BCn decode + mips) and what shows through the translucent menu (panel: 1,055 px, max 3) | 0 of 1,440,000 differ |
+| Body Mods > Body Shape (Size morph row) | 60.8%, max 57, the set | 0 differ |
+| Merchandise > T-Shirts (part list, brand panel, hover preview built in place: revision 1) | 56.9%, max 7, the set | 0 differ |
+
+- The "after" logs show CAS_ATTRIB (612 from `private\game-data\big/db.big`), CAS_SET (miscload.big, 0 unresolved slots),
+  CAS_ANIM (the stock copy of cac_edit_male.abin) and `CAS showing revision N in place`.
+- Every run shut down clean with 0 validation messages.
+- Not covered: a morph value change. The scripted `pad=right/N` hold does not reach the morph rows, which read the left stick
+  X or the held D-pad. The morph table itself is field-identical by test.
+
+Game data lookup:
+- The set and gestures come from `--game-data`'s miscload.big, else `assets::find_cas_game_file`.
+- `find_cas_game_file` searches, in order: the folder of `--game-data`; the folder of the createacharacter.big in use;
+  `private/game-data`, `../game_data[/data]` and `../data`; then `skate 3 data/game/data` up from the working folder.
+- The playtest's `private/game-data` has no `anim/` folder, so it finds `cac_edit_<gender>.abin` in the installation's stock
+  folder (`--anim-assets`). That copy is the same retail file, SHA-256 `9a0e7d01...` for the male bank (see
+  CREATE_A_CHARACTER_POSES_AND_FINGER_ANIMATION.md).
+
+Not changed here:
+- The item thumbnails (`private/menu/cas/thumbs`, from fedynamic.big by cas_export.py). The cas-skater-photo session may move
+  them.
+- `private/cas/profile.txt` (cas_setup.py's default skater). It is used only when neither the save nor record.txt has a
+  skater. CACRecord::Init's own defaults are not recovered.
+- The offline scripts (cas_export.py, pack_createskater.py, bake_*.py, cas_build.py) remain in tools/cas. The runtime no
+  longer needs their outputs.
 
 ## Port
 

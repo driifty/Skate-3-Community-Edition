@@ -24,11 +24,28 @@ if(MSVC)
 endif()
 add_test(NAME asset_loading COMMAND skate3_asset_tests)
 
+# Xenos texture layout / row flip (world textures, research/WORLD_STREAMING_TEXTURES.md): no game data.
+add_executable(skate3_xenos_texture_tests xenos_texture_tests.cpp)
+target_link_libraries(skate3_xenos_texture_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_xenos_texture_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME xenos_textures COMMAND skate3_xenos_texture_tests)
+
 if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/challenge/challenge_signup.apt")
   add_executable(skate3_mission_entry_ui_tests mission_entry_tests.cpp)
   target_link_libraries(skate3_mission_entry_ui_tests PRIVATE skate3_assets skate3_debug_viewer Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
   target_compile_definitions(skate3_mission_entry_ui_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN) # pause_menu_host.hpp includes windows.h (viewer headers use std::min / std::max)
   add_test(NAME mission_entry_authored_ui COMMAND skate3_mission_entry_ui_tests)
+endif()
+
+# ==== challenge map panel ==== the location photo (retail db.big + big/fedynamic.big, found like the CAS: assets::find_cas_game_file)
+# and TU3's text layout in the details panel.
+if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/map/challengemap.apt")
+  add_executable(skate3_challenge_map_panel_tests challenge_map_panel_tests.cpp)
+  target_link_libraries(skate3_challenge_map_panel_tests PRIVATE skate3_assets skate3_debug_viewer Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
+  target_compile_definitions(skate3_challenge_map_panel_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  add_test(NAME challenge_map_panel COMMAND skate3_challenge_map_panel_tests)
 endif()
 
 if(WIN32 AND TARGET skate3_missions AND EXISTS "${SKATE3_REPO_ROOT}/private/missions/University.s3mission")

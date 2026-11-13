@@ -11,8 +11,10 @@
 // Port of skate-3-rust-engine crates/skate-data/src/skate_map.rs (GPL-3.0).
 // See skate_map.hpp for provenance and what the format does/doesn't preserve.
 #include "skate3/assets/skate_map.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/zlib_inflate.hpp"
 #include <algorithm>
+#include <functional>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -164,7 +166,8 @@ private:
     std::size_t at_ = 0;
 };
 
-void decode_textures(std::vector<SkateTexture>& textures, const std::vector<StoredBlock>& blocks, unsigned workers) {
+void decode_textures(std::vector<SkateTexture>& textures, const std::vector<StoredBlock>& blocks, unsigned workers,
+                     const std::function<bool(std::string_view)>& skip) {
     std::size_t total = 0;
     for (const auto& b : blocks) total += b.expected;
     if (workers == 0) workers = std::max(1u, std::thread::hardware_concurrency());
@@ -175,6 +178,7 @@ void decode_textures(std::vector<SkateTexture>& textures, const std::vector<Stor
     auto work = [&](unsigned w) {
         for (std::size_t i; (i = next.fetch_add(1)) < blocks.size();) {
             try {
+                if (skip && skip(textures[i].name)) continue; // the original replaces it (SkateLoadOptions::skip_texture_decode)
                 textures[i].rgba = blocks[i].decode();
             } catch (const std::exception& e) {
                 errors[w] = "texture " + std::to_string(i) + ": " + e.what();
@@ -325,7 +329,7 @@ SkateMap parse_skate_map(std::span<const std::uint8_t> data, const SkateLoadOpti
         }
         map.textures.push_back(std::move(t));
     }
-    if (options.decode_textures) decode_textures(map.textures, blocks, options.decode_workers);
+    if (options.decode_textures) decode_textures(map.textures, blocks, options.decode_workers, options.skip_texture_decode);
 
     const std::array<std::uint32_t, 3> geometry_counts{counts[2], counts[3], counts[4]};
     if (map.version >= 9) {
@@ -452,7 +456,7 @@ SkateMap load_skate_map(const std::filesystem::path& path, const SkateLoadOption
         const void* view=nullptr;
         ~Mapping(){if(view)UnmapViewOfFile(view);if(mapping)CloseHandle(mapping);if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
     } mapped;
-    mapped.file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    mapped.file=CreateFileW(skate3::io::long_path(path).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(mapped.file==INVALID_HANDLE_VALUE)throw std::runtime_error("SKATE: cannot open "+path.string());
     LARGE_INTEGER length{};
     if(!GetFileSizeEx(mapped.file,&length)||length.QuadPart<=0)throw std::runtime_error("SKATE: invalid file size for "+path.string());
@@ -462,7 +466,7 @@ SkateMap load_skate_map(const std::filesystem::path& path, const SkateLoadOption
     if(!mapped.view)throw std::runtime_error("SKATE: cannot view "+path.string());
     const auto bytes=std::span<const std::uint8_t>(static_cast<const std::uint8_t*>(mapped.view),static_cast<std::size_t>(length.QuadPart));
 #else
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    skate3::io::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) throw std::runtime_error("SKATE: cannot open " + path.string());
     const auto size = static_cast<std::size_t>(file.tellg());
     std::vector<std::uint8_t> bytes(size);

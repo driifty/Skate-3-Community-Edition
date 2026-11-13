@@ -2,6 +2,7 @@
 // ==== saves ==== Profile load hooks (skate3/assets/save_hooks.hpp). Empty bodies are deliberate: the system that consumes the
 // data does not exist in the port yet; see each declaration's comment and the component's research file before filling one in.
 #include "skate3/assets/save_hooks.hpp"
+#include "skate3/io/long_path.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <iostream>
@@ -76,7 +77,7 @@ void on_god_hand(const SaveGodHand&) { log("god_hand", "8 bytes (consumer NF: no
 void on_online(const SaveOnline& o) { log("online", "flags " + std::to_string(o.flags) + " (inert offline)"); }
 void on_stats(const SaveStats& s) {
     log("stats", std::to_string(s.statistics.size()) + " statistics, " + std::to_string(s.personal_bests.size()) + " personal bests, " +
-                     std::to_string(s.tricks.size()) + " trick counters (no port StatsBackEnd: not applied)");
+                     std::to_string(s.tricks.size()) + " trick counters (ProfileSave stats backend)");
 }
 void on_dynamic_objects(const SaveDynamicObjects& d) {
     log("dynamic_objects", std::to_string(d.locators.size()) + " moved objects (no living-world persistence: not applied)");
@@ -137,13 +138,13 @@ void on_saved_photos(const ContentContainer& c) {
 }
 void apply_content_saves(const std::filesystem::path& dir) {
     std::error_code ec;
-    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    for (skate3::io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const auto u8 = it->path().filename().u8string(); // string() throws on names outside the code page
         const std::string name(reinterpret_cast<const char*>(u8.data()), u8.size());
         const auto kind = content_kind_of(name);
         if (!kind) continue;
         try {
-            const auto c = ContentContainer::open(it->path(), *kind);
+            const auto c = ContentContainer::open(dir / it->path().filename(), *kind);
             if (*kind == ContentKind::park) {
                 std::vector<SavedParkInfo> infos;
                 std::vector<SavedPark> parks;
@@ -220,6 +221,25 @@ std::optional<TeamProfile> read_team(const ProfileSave& save) {
     if (const auto* data = save.leaf(save_tag::profile_group, kSaveProfileDataTag))
         if (const auto name = decode_save_profile_data(*data).name.text(); !name.empty()) p.player_name = name;
     return p;
+}
+std::optional<SaveTeamData::Slot> read_team_slot(const ProfileSave& save, unsigned slot) {
+    const auto* team = save.leaf(save_tag::career_group, kSaveTeamDataTag);
+    if (!team || slot >= SaveTeamData{}.slots.size()) return std::nullopt;
+    return decode_save_team_data(*team).slots[slot];
+}
+void collect_team_slot(unsigned slot, const SaveTeamData::Slot& value, ProfileSave& save) {
+    if (slot >= SaveTeamData{}.slots.size()) return;
+    auto& team = save.ensure_component(save_tag::career_group, kSaveTeamDataTag, 8);
+    const auto before = team.tuples;
+    SaveTeamData t;
+    if (!before.empty()) t = decode_save_team_data(team);
+    else { // ctor 827CB248 + the new-career reset 827CACF8 (as collect_team)
+        for (auto& m : t.members) SaveTeamData::set_text(m.name, "Teammate");
+        t.members[0].active = 1;
+    }
+    t.slots[slot] = value;
+    encode_save_team_data(t, team);
+    if (team.tuples != before) save.mark_dirty();
 }
 void collect_team(const TeamProfile& p, ProfileSave& save) {
     bool changed = false;

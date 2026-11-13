@@ -191,14 +191,19 @@ struct LuaTableReader {
     }
     std::string text() { std::string out; for (char c; (c = static_cast<char>(byte())) != 0;) out += c; return out; }
     // a value or key after its header byte h; returns the string form of a string key ("" otherwise)
-    std::string payload(std::uint8_t h) {
+    // `depth` bounds nested tables: each level costs one byte of input, so a corrupt blob could otherwise recurse until
+    // the stack overflows (TU3's SharedVars tables nest a few levels).
+    std::string payload(std::uint8_t h, int depth = 0) {
         const bool compact = h & 4;
         switch (h >> 4) {
         case 1: return {};
         case 2: at += 4; return {};
         case 3: at += compact ? 1 : 4; return {};
         case 4: return compact ? identifier() : text();
-        case 5: while (const auto inner = byte()) { payload(inner); payload(byte()); } return {};
+        case 5:
+            if (depth >= 256) throw std::runtime_error("SharedVars table: nested too deeply");
+            while (const auto inner = byte()) { payload(inner, depth + 1); payload(byte(), depth + 1); }
+            return {};
         case 6: { std::uint32_t n = 0; for (int k = 0; k < 4; ++k) n = n << 8 | byte(); at += n; return {}; }
         case 7: { const auto n = byte(); at += n + 4u; return {}; }
         default: throw std::runtime_error("SharedVars table: unknown value type");

@@ -1,5 +1,6 @@
 // HOST input (Windows): the game's pads. See include/skate3/input/pad_manager.hpp.
 #include "skate3/input/pad_manager.hpp"
+#include "skate3/io/long_path.hpp"
 
 #include "skate3/input/hid.hpp"
 
@@ -162,7 +163,18 @@ struct Manager::Impl {
     double reload_check = 0.0;     // seconds since the config files were last checked
     std::string config_signature;  // the *.yml files' paths, times and sizes at the last load
 
-    std::ostream& log() const { return options.log ? *options.log : std::cout; }
+    // ==== bug-scan ==== the worker thread (enumerate: PAD found / lost) and the game / UI thread (config loads, slot
+    // changes) both log; each line is formatted locally and written whole under `log_mutex`, so two threads never write
+    // one stream at once (a data race on the controller_config app's shared std::ostringstream).
+    mutable std::mutex log_mutex;
+    struct LogLine {
+        std::ostream& out;
+        std::unique_lock<std::mutex> lock;
+        std::ostringstream text{};
+        template <class T> LogLine& operator<<(const T& value) { text << value; return *this; }
+        ~LogLine() { out << text.str(); }
+    };
+    LogLine log() const { return LogLine{options.log ? *options.log : std::cout, std::unique_lock<std::mutex>(log_mutex)}; }
     void worker_loop();
     void enumerate();
     void service(HidPad& pad, std::vector<std::uint8_t>& report);
@@ -472,12 +484,12 @@ std::string config_signature(const std::filesystem::path& dir) {
     std::string out;
     if (dir.empty()) return out;
     std::error_code ec;
-    for (std::filesystem::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    for (skate3::io::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         if (it.depth() >= 1) it.disable_recursion_pending();
         if (it->path().extension() != ".yml") continue;
         std::error_code e;
-        const auto time = std::filesystem::last_write_time(it->path(), e).time_since_epoch().count();
-        const auto size = std::filesystem::file_size(it->path(), e);
+        const auto time = skate3::io::last_write_time(it->path(), e).time_since_epoch().count();
+        const auto size = skate3::io::file_size(it->path(), e);
         out += it->path().generic_string() + '|' + std::to_string(time) + '|' + std::to_string(e ? 0 : size) + '\n';
     }
     return out;
@@ -495,7 +507,7 @@ void Manager::load_config(bool reload) {
     }
     const char* verb = reload ? "PAD config reloaded" : "PAD config";
     if (!profile.file.empty()) {
-        std::ifstream in(profile.file, std::ios::binary);
+        skate3::io::ifstream in(profile.file, std::ios::binary);
         std::ostringstream text;
         text << in.rdbuf();
         std::string error;

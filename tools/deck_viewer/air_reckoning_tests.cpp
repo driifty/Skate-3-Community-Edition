@@ -175,6 +175,22 @@ int main(int argc, char** argv) {
         std::printf("FAIL loading settings from %s: %s\n", db.string().c_str(), e.what());
         return 1;
     }
+    // ==== bug-scan ==== TU3: Reckoning+1580 is one float, the air (82D8DC24) and plant (82D8E234) updates zero the
+    // ground update's blend accumulator. The Rust recording below predates that (it keeps the blend through the air).
+    std::size_t tu3_failures = 0;
+    {
+        Sim tu3(world);
+        tu3.orientation.ground_blend = 0.5f;
+        ref::AirReckoningInput a;
+        a.timestep = 1.f / 60.f;
+        a.landing_normal = {0.f, 1.f, 0.f, 0.f};
+        ref::air_reckoning_update(tu3.orientation, tu3.frames, tu3.spin, tu3.air, world.air, a);
+        if (tu3.orientation.ground_blend != 0.f) { std::puts("FAIL TU3 82D8DC24: air update keeps the ground blend"); ++tu3_failures; }
+        tu3.orientation.ground_blend = 0.5f;
+        ref::air_reckoning_plant(tu3.orientation, tu3.frames, tu3.spin, tu3.air, world.air, {0.f, 1.f, 0.f, 0.f}, {0.f, 0.f, 1.f, 0.f}, false);
+        if (tu3.orientation.ground_blend != 0.f) { std::puts("FAIL TU3 82D8E234: plant update keeps the ground blend"); ++tu3_failures; }
+    }
+    ref::rust_parity::keep_ground_blend_in_air = true;
     const auto expected_settings = settings_words(world);
     const auto names = state_names();
     std::ifstream file(trace);
@@ -387,5 +403,5 @@ int main(int argc, char** argv) {
                 words_compared, mismatches, signed_zero_only);
     const bool complete = settings_checked == expected_settings.size() && ticks['A'] > 0;
     if (!complete) std::printf("FAIL incomplete trace\n");
-    return settings_failed == 0 && mismatches == 0 && complete ? 0 : 1;
+    return settings_failed == 0 && mismatches == 0 && complete && tu3_failures == 0 ? 0 : 1;
 }

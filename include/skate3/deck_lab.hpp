@@ -88,9 +88,11 @@ public:
     // (82D3F710 / 82D3F7D0).
     void set_angular_drag(std::size_t body,float drag);
     float angular_drag(std::size_t body)const;
-    // Grind materials (82D89DC0 / 82C090C0, skate-game grind_materials.rs):
-    // while set, the wheel, truck and deck contact materials are the zero
-    // grind triplet; otherwise the profile's standard materials.
+    // Grind materials (GrindMaterialsManager::Update 82D89DC0, skate-game grind_materials.rs):
+    // while set, the wheel, truck and deck contact materials are the grind
+    // triplets (82D89EA8..9F48: Board+8316 / 8328 / 8340, all 0.0, written by
+    // SkateboardBody::Init 82C09084..90A4 from 82165A10); otherwise the standard
+    // ones (82C090C0: Board+8280 / 8292 / 8304, group 4).
     void set_grind_materials(bool grind){grind_materials_=grind;}
     bool grind_materials()const{return grind_materials_;}
     // ---- Wipeout (skate-game physics/wipeout_states lifecycle.rs, Enter 82D3B5E8 / Exit 82D3B990) ----
@@ -102,6 +104,7 @@ public:
     // Enter: wheel, truck and deck materials = physics_wipeout SkateboardFriction /
     // SkateboardRestitution (all three parts); nullopt (Exit) restores the part materials.
     void set_board_material_override(std::optional<ContactMaterialWords> material){board_material_override_=material;}
+    const std::optional<ContactMaterialWords>& board_material_override()const{return board_material_override_;}
     // The compiled contact rows after the last tick's iterations (64 words each, the
     // solver's accumulated impulse in words 20..23), for the post-physics reports
     // (contact_feedback board_reports.rs / skeleton_feedback.rs collect). Row words 31 / 43
@@ -147,7 +150,15 @@ public:
     // the owner places them once per frame, they move on at their velocity between ticks, the solve's push on them
     // is dropped, their contact material is the world's and the pairs are culled by boxes (no native broadphase).
     struct ExternalCapsule{Vec3 a{},b{};float radius{},mass{};Vec3 velocity{};std::uint32_t group{11};};
-    void set_external_capsules(const std::vector<ExternalCapsule>&);
+    // A box body: a living-world vehicle's skater collision body (TU3 cLWVehicleCollision::InitCollisionBodies 82C37458,
+    // one body of collision group 8; LWVehicleModel::CreateFromMesh 82C37018 gives it a box of half the model's
+    // dimensions, mass 500 kg/m^3 x its volume, FillWorldCollisionMasses 82C37630). Its centre, unit axes and the half
+    // extents along them. HOST as the capsules: placed by the owner, moved on at its velocity, the solve's push dropped.
+    struct ExternalBox{Vec3 centre{},x{1.f,0.f,0.f},y{0.f,1.f,0.f},z{0.f,0.f,1.f},half{};float mass{};Vec3 velocity{};std::uint32_t group{8};};
+    void set_external_capsules(const std::vector<ExternalCapsule>& capsules){set_external_shapes(capsules,{});}
+    // The capsules, then the boxes: external_touches() has one entry per shape in that order (every shape given must have
+    // a positive size and mass, or the entries after it shift).
+    void set_external_shapes(const std::vector<ExternalCapsule>&,const std::vector<ExternalBox>&);
     std::size_t external_count()const{return external_.size();}
     // Per capsule, since the last set_external_capsules: a contact row with a board volume / a skater part was built.
     struct ExternalTouch{bool board{},skater{};};
@@ -244,7 +255,7 @@ public:
     void set_hand_drives(const std::array<std::optional<HandDrive>,2>& drives){hand_drives_=drives;}
     // ==== end offboard ====
 private:
-    struct ExternalBody{BodyWords body{};InertiaWords inertia{};std::uint32_t half{},radius{},group{};}; // ==== living world ====
+    struct ExternalBody{BodyWords body{};InertiaWords inertia{};std::uint32_t half{},radius{},group{};bool box{};std::array<std::uint32_t,3> extents{};}; // ==== living world ====
     std::vector<ExternalBody> external_;std::vector<ExternalTouch> external_touches_; // ==== living world ====
     BodyPool* pool_{};std::size_t pool_rejected_{}; // ==== DMO physics ====
     std::array<std::optional<HandDrive>,2> hand_drives_{}; // ==== offboard ====

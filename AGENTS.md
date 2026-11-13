@@ -64,3 +64,29 @@ and `HANDOFF.md` before substantive work. Claude reads the same files through
 - Run checks appropriate to the change. Record the exact build directory,
   configuration, command and result; distinguish a fresh build from running
   existing binaries. Never silently omit optional generated-builder tests.
+- Test runs must be silent: the user games and records on this PC and hears
+  them. `--hidden` viewer runs mute all audio by default (pass `--hidden-audio`
+  only for work on the audio itself; on the `sounds` branch prefer
+  `--audio-out null` or `wav:<path>`, which run the audio but play nothing).
+  `.TESTING BUILDS\<name>.bat` launchers pass `--mute-audio` unless the build
+  is for listening to audio. Playtest builds pass `--mute-audio` too.
+- Test runs must not read the user's controllers either: `--hidden` turns real gamepads off (`--hidden-controller`
+  only for input work), so a test skater never moves or accepts anything from the user's pad.
+- Typed text goes through the one text-entry framework (user rule, 2026-11-12):
+  any UI that needs typing opens `assets::TextEntryPopup` (the game's own
+  `popup/sk8popup` movie) over its screen and edits through `assets::TextEdit`.
+  No per-screen key handling, no typing on the menu screen itself. How it works
+  and how to add an entry: `PROJECT_MEMORY.md` "Text entry".
+- Never convert game files. Read every asset straight from the retail `.big`
+  archives (and the retail audio / movie files) at runtime: no offline
+  extract / convert / bake step whose output the game then loads. Caches the
+  game builds itself at runtime from the retail files are fine. Where a
+  converted input still exists, add a direct reader instead of a new
+  converted file, and list any remaining one in `research/RETAIL_DIRECT.md`.
+- Open files through `skate3::io` (`platform/include/skate3/io/long_path.hpp`):
+  its ifstream / ofstream / filesystem calls use `\\?\` paths, so the game
+  runs from any folder depth (Windows' 260-character limit). Wrap Win32 / CRT
+  path arguments in `skate3::io::long_path(p).c_str()`. The ctest
+  `long_paths_runtime_opens` lists plain opens in shipped code;
+  `skate3_long_paths_check <repo> --fix` rewrites them
+  (`research/LONG_PATHS.md`).

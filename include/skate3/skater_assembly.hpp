@@ -7,6 +7,16 @@ namespace skate3::research {
 using SkaterSelfCulling=std::array<std::array<bool,26>,26>;
 // Explicit constructor input: owner+8227 is not recovered for live TU3 Easy.
 SkaterSelfCulling cull_all_skater_pairs();
+// ==== bail physics ==== (research/BAILS.md section 8) The two code-built SkeletonCullingTable bit tables of the SkeletonBody
+// (rw::BitTable 26 x 26, a set bit culls: RunIntersectionTests 8277A508's same-assembly test 8277A62C..8277A674), as TU3 builds
+// them when SkeletonBody+8227 is 0 (single player: Actor::Actor 82590DC0 passes sGameInfo+0x143 || 0x83082929, the online-game
+// flags). RECOVERED, decoded by emulating the builders' bit stores: all bits set, then the listed symmetric pairs cleared.
+// CreateNormalCullingTable 82BE82C0 (SkeletonBody+3032, installed by SetUpNormal 82BE7280): 6 pairs, each forearm against
+// SPINE, its own upper leg and HIPS. CreateRagdollCullingTable 82BE8728 (SkeletonBody+3036, installed by SetUpRagdoll 82BE6D60
+// at 82BE6DBC..6DCC as the assembly's table): 68 pairs (head, neck, hands, forearms, arms, legs; never part 0, 6, 10, 15, 19, 23,
+// 24 or 25).
+SkaterSelfCulling skater_normal_culling();
+SkaterSelfCulling skater_ragdoll_culling();
 // 82765FF8..827679B0, zero-initialized by82A81E38:21x21 group table.
 bool native_collision_groups_allow(unsigned a,unsigned b);
 VectorWords skater_velocity_clamp_candidate(const VectorWords&,std::uint32_t maximum,const SkaterSpawnOps&);

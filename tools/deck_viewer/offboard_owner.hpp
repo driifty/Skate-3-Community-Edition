@@ -8,6 +8,7 @@
 // ports offboard_{controller,contacts,possession,air}.hpp; this header only
 // sequences them in the reference's order and adapts the live owners. Where the
 // viewer has no producer the input is named HOST below (and in the README).
+#include "../../viewer/examples/frame_profile.hpp" // HOST diagnostic (SKATE3_FRAME_PROFILE)
 #include "offboard_controller.hpp"
 #include "offboard_contacts.hpp"
 #include "offboard_possession.hpp"
@@ -450,6 +451,7 @@ struct Owner {
     ob::landing_on_deck::Runtime landing_runtime;         // State 503
     ob::Vector3 gravity{};                                // simulation gravity acceleration
     rf::wipeout::Requests host_requests;                  // HOST (--host-wipeout): the requests nobody reads
+    bool host_ground_record_board{};                      // HOST (--host-ground-record-board): BipedGround's held-board target from the record board
     std::uint64_t ground_launches{}, air_enters{}, air_updates{}, landing_enters{}, landing_updates{};
 
     Owner(ob::settings::Settings s, ob::ground_lifecycle::CollisionSettings c, ob::ground_geometry::State g, ob::board_manager::Owner p,
@@ -873,9 +875,15 @@ GroundUpdate update_ground(Owner& o, Context& c, std::uint32_t& flags_2468, Appl
     out.animation_frame = ob::ground_job::sync_frames(o.ground, o.contact, *o.result);
     // ---- Skeleton 82BDE060 frame preparation (offboard skeleton_ground/frames.rs prepare_pose)
     auto& roots = *c.roots;
-    // The skeleton's drive frame 0 before IK is the mapped record board (ProcessData 12624 <- 6464).
-    out.target = prepare_pose(roots, o.com_lift, frame_of((*c.parts)[0]), o.retained_board, out.animation_frame, o.result->position, p.flags_2476,
-                              p.flags_2484, flags_2468);
+    // ==== mount-stance ==== RECOVERED (TU3 82BDE060): unless Processed2484 bit 0, the retained board Skeleton16016 <- Skeleton12624,
+    // the skeleton's drive frame 0 as ProcessData 82BD8918 left it: AFTER UpdateSkateboardOffsetTransform has applied the
+    // off-board hand adjust (UpdateOffboardAdjust 82BD8F10, the IK hand to animation hand mapping, state 500). That is
+    // o.drive_frames[0] (main.cpp writes it from drive_part_0 after board_offset.update()), the frame BipedAir / LandingOnDeck
+    // and the possession hand drives already use. The mapped record board ((*c.parts)[0], the argument until now) is that
+    // frame only while no board offset is armed: once the carried board sits in an IK hand (dismount into run, the drop) the
+    // hook target left the hand and the held deck followed the hook instead. --host-ground-record-board restores the old input.
+    out.target = prepare_pose(roots, o.com_lift, o.host_ground_record_board ? frame_of((*c.parts)[0]) : o.drive_frames[0], o.retained_board,
+                              out.animation_frame, o.result->position, p.flags_2476, p.flags_2484, flags_2468);
     const Frame world = roots.animation_to_world;
     o.animation_target = out.target;
     if ((p.flags_2480 & 0x8000u) != 0 || (p.flags_2484 & 1u) != 0) out.applied_board = apply_board(out.target);
@@ -923,12 +931,12 @@ inline void finish_ground(Owner& o, Context& c, const Frame& animation_frame) {
     gi.timer_2852 = p.secondary_ground_timer_2852;
     gi.context = query_context(p);
     static const bool grab_debug = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_PUSH_TRACE") == 0 && v != nullptr; std::free(v); return on; }(); // HOST diagnostic
-    ob::grab::sync(o.ground, o.grab, o.settings.board, gi, grab_debug);
+    {const ::skate3::viewer::frame_profile::Scope profile_grab(::skate3::viewer::frame_profile::fg_grab);ob::grab::sync(o.ground, o.grab, o.settings.board, gi, grab_debug);}
     const auto& result = *o.result;
     ob::contact_toolkit::Input ti{o.ground.frame_80[3], result.surface_frame[2], result.surface_frame[1], result.surface_frame[0],
                                   result.velocity, animation_frame[1], animation_frame[0]};
-    o.toolkit.submit(ti, static_cast<std::int32_t>(p.actor_query_2952), ob::contact_toolkit::StaticScene(*o.world));
-    o.geometry.submit(*o.world, o.ground.frame_80, result.velocity, query_context(p), p.flags_2488);
+    {const ::skate3::viewer::frame_profile::Scope profile_toolkit(::skate3::viewer::frame_profile::fg_toolkit);o.toolkit.submit(ti, static_cast<std::int32_t>(p.actor_query_2952), ob::contact_toolkit::StaticScene(*o.world));}
+    {const ::skate3::viewer::frame_profile::Scope profile_geometry(::skate3::viewer::frame_profile::fg_geometry);o.geometry.submit(*o.world, o.ground.frame_80, result.velocity, query_context(p), p.flags_2488);}
 }
 
 // 82DB6150..61B0 after the selected state's update (every state, system on).

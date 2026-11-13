@@ -358,12 +358,18 @@ struct SpeedWobbleState {
     void reset() { for (std::size_t i : {0u, 2u, 3u, 4u, 5u, 6u}) w[i] = 0u; w[7] &= 0x00FF'FFFFu; }
     bool active() const { return (w[7] >> 24) != 0u; }
     float amplitude() const { return bits(w[5]); } // SpeedWobble+36 (turn conditioner input)
+    float time() const { return bits(w[0]); }      // SpeedWobble+16 (diagnostic)
+    float displacement() const { return bits(w[6]); } // SpeedWobble+40 (FillPhysOut 82C03240 -> PhysOut motion +180)
 };
 struct SpeedWobbleInput { float tilt{}, speed{}, center_of_mass_height{}, truck_tightness{}, activation_threshold{}, amplitude_multiplier{}; };
-inline float speed_wobble(SpeedWobbleState& state, const SpeedWobbleSettings& s, const SpeedWobbleInput& in) {
+// 82C0DC14..DC60: the activation speed (crouch from the COM height, truck tightness, the mode's activation term).
+inline float speed_wobble_threshold(const SpeedWobbleSettings& s, const SpeedWobbleInput& in) {
     const float height = (in.center_of_mass_height - s.height_min) / (s.height_max - s.height_min);
     const float crouch = unit(1.f - height);
-    const float threshold = std::fma(crouch, s.crouch_threshold, s.tightness_threshold * in.truck_tightness) + in.activation_threshold;
+    return std::fma(crouch, s.crouch_threshold, s.tightness_threshold * in.truck_tightness) + in.activation_threshold;
+}
+inline float speed_wobble(SpeedWobbleState& state, const SpeedWobbleSettings& s, const SpeedWobbleInput& in) {
+    const float threshold = speed_wobble_threshold(s, in);
     if (!state.active() && in.speed > threshold) { state.reset(); state.w[7] |= 0x0100'0000u; }
     if (!state.active()) return in.tilt;
     const float time = bits(state.w[0]);
@@ -724,7 +730,9 @@ bool manage_halfpipe_wheel_catches(const HalfpipeWheelCatchInput& in, S& service
 struct PinningInput { std::uint32_t flags_2488{}; std::int32_t frames_since_teleport_2584{}; std::uint32_t flags_2472{}; };
 template <class S>
 void consider_pinning(PhysicsGroundState& st, const PinningInput& in, S& services) { // 82D39A18
-    if ((in.flags_2488 & 1u) != 0u) { st.pinning_2727 = false; st.was_pinning_2728 = false; return; }
+    // 82D39A30 lbz 0x9B8 + clrlwi 31: the low bit of Processed2488's big-endian high byte = word bit 24 (0x01000000,
+    // the off-board packet bit main.cpp publishes with replace_bit(flags_2488, 24, ...)), not bit 0.
+    if ((in.flags_2488 & (::skate3::viewer::reference::rust_parity::pinning_exit_bit0 ? 1u : 0x0100'0000u)) != 0u) { st.pinning_2727 = false; st.was_pinning_2728 = false; return; }
     if (st.human_player_2724 && in.frames_since_teleport_2584 < 90) {
         const bool eligible = st.was_pinning_2728 || in.frames_since_teleport_2584 < 30;
         const bool controls_seen = in.frames_since_teleport_2584 > 0 && (in.flags_2472 & 0x0080'0000u) == 0u;
@@ -1110,11 +1118,13 @@ inline std::pair<std::array<float, 8>, std::array<float, 8>> ground_forces(const
 // Steering prefix of 82D38800: SteeringTilt 82D92440 (push scalar 2640 / damped
 // turn 2644), SpeedWobble with the COM height 82D38838, truck targets 82C040F0.
 inline float steer(const Settings& s, const SteeringInput& steering, SpeedWobbleInput wobble_input, float& push_scalar_2640, float& damped_turn_2644,
-                   SpeedWobbleState& wobble, TruckSteeringState& trucks, std::uint32_t flags_2468, std::uint32_t flags_2472) {
+                   SpeedWobbleState& wobble, TruckSteeringState& trucks, std::uint32_t flags_2468, std::uint32_t flags_2472,
+                   SpeedWobbleInput* traced = nullptr) {
     const float tilt = calculate_tilt(s.steering, steering, &push_scalar_2640, &damped_turn_2644);
     wobble_input.tilt = tilt;
     wobble_input.activation_threshold = s.wobble_activation;
     wobble_input.amplitude_multiplier = s.wobble_amplitude;
+    if (traced) *traced = wobble_input;
     const float wobbled = speed_wobble(wobble, s.wobble, wobble_input);
     trucks.update(wobbled, s.steering.tilt_blending, flags_2468, flags_2472);
     return wobbled;

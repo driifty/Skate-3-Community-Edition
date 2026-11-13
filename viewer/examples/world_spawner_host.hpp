@@ -8,6 +8,7 @@
 // Spec: research/park_editor/entry_exit.md section 5 (2.2 - 2.5 for the entry); the port notes are its section 5.10. Labels: RECOVERED
 // (read in TU3), INFERRED, PROVISIONAL / HOST (the port's own stand-in, marked where it is used).
 #include "park_editor_host.hpp"
+#include "skate3/io/long_path.hpp"
 #include "pause_menu_host.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/save_components.hpp"
@@ -197,14 +198,17 @@ inline sa::ParkBudget compute_budget(const std::vector<std::string>& candidates)
     static std::vector<std::uint64_t> models, selection;
     models.clear();
     selection.clear();
-    const auto live = hooks.live ? hooks.live() : std::vector<Prop>{};
+    // The DmoSimManager's set holds only the null-locator spawns (82883828 inserts only those, 82883918..82883988; 5.16), so the
+    // world objects (a locator: the district's own props, research/WORLD_DMOS.md, and SKATER.P-restored ones) are not counted.
+    auto live = hooks.live ? hooks.live() : std::vector<Prop>{};
+    std::erase_if(live, [](const Prop& p) { return p.locator != 0; });
     for (const auto& p : live) if (const auto* r = item_named(p.name)) models.push_back(r->id);
     for (const auto& n : candidates) if (const auto* r = item_named(n)) selection.push_back(r->id);
     sa::ParkBudgetInput in;
     in.limits = budget.limits;
     in.park_models = models;
     in.selection = selection;
-    in.dmo_count = static_cast<std::uint32_t>(live.size()); // S2[1] DmoSim+0x1908 (INFERRED: the placed props)
+    in.dmo_count = static_cast<std::uint32_t>(live.size()); // S2[1] DmoSim+0x1908 (INFERRED: the placed props spawned with the null locator id)
     in.movable_dmo_models = 0;                               // PROVISIONAL, as the park editor port
     return sa::compute_park_budget(budget.costs, budget.assets, in);
 }
@@ -366,7 +370,7 @@ inline bool ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std:
     { // the props' own collision / bounds come from parkassets.big (an earlier set_archives may have run before --game-data was known)
         const auto parkassets = game_big_dir ? game_big_dir->parent_path() / "content/parkassets.big" : std::filesystem::path{};
         std::error_code ec;
-        if (park_session::archives.empty() || (!parkassets.empty() && std::filesystem::exists(parkassets, ec) &&
+        if (park_session::archives.empty() || (!parkassets.empty() && skate3::io::exists(parkassets, ec) &&
                                                 std::find(park_session::archives.begin(), park_session::archives.end(), parkassets) == park_session::archives.end()))
             park_session::set_archives(game_big_dir);
     }
@@ -928,6 +932,24 @@ inline bool catalogue_model(std::uint64_t model) {
     if (catalog) for (const auto& c : *catalog) if (c.arena_id == model) return true;
     return false;
 }
+// ==== world DMOs ==== every persistence record's transform by locator id (any model, any world): AddLocatorsForStreamedLocatorChunk
+// 82C4F228 replaces a streamed locator's transform with its record's (tPersistentLocatorData mTransform: quaternion + position).
+inline std::map<std::uint64_t, sa::ParkRows> record_transforms() {
+    std::map<std::uint64_t, sa::ParkRows> out;
+    auto& profile = PauseMenuHost::profile_save();
+    if (profile.path().empty()) return out;
+    const auto* leaf = profile.leaf(sa::save_tag::dynamic_objects_group, sa::kSaveDynamicObjectsTag);
+    if (!leaf || leaf->tuples.empty()) return out;
+    try {
+        const auto s = sa::decode_save_dynamic_objects(*leaf);
+        for (const auto& raw : s.locators) {
+            const auto l = sa::read_dynamic_locator(raw);
+            const auto r = sa::park_piece_rotation(l.rotation);
+            out[l.locator_id] = sa::ParkRows{{r[0], r[1], r[2], {l.position[0], l.position[1], l.position[2]}}};
+        }
+    } catch (const std::exception& e) { std::cout << "WORLD_DMOS SKATER.P DynamicObjectsBackEnd::Data unreadable: " << e.what() << '\n'; }
+    return out;
+}
 // Read once per map per process (in-place reloads keep the live list): the records of catalogue DMOs inside this map. nullopt when
 // the profile has none (the host's layout file stays the source).
 inline std::optional<std::vector<Prop>> restore(const std::string& stem, const skate3::CollisionWorld& world, const std::vector<sa::DropperCatalogItem>& items) {
@@ -1011,6 +1033,62 @@ inline void persist(sa::ProfileSave& profile, const std::string& stem, const std
     profile.mark_dirty();
     std::cout << "WORLD_SPAWNER saved " << updated << " moved world objects of " << stem << " to SKATER.P DynamicObjectsBackEnd::Data v4 (" << s.locators.size()
               << " records; the profile save 82510698)\n";
+}
+
+// ==== cheat codes ==== "streetsweeper" (0x82656198 case 4 -> DynamicObjectsBackEnd vt+0x14 = ResetAllDynamicObjects 0x82510850): the
+// LW dynamic-object locator manager empties its persistence queue and table (82C58858), destroys every locator (RemoveAllLocators
+// 82C4F520 -> DestroyLocator) and recreates the streamed ones (RecreateStreamedLocators 82C4F978: 82C4F1A0(chunk, 0, 1, 1, 0) per
+// loaded locator chunk), so every moved, knocked or deleted WORLD object is back where the map placed it and has no record; the
+// cheat's profile save then writes the emptied table (SaveData 82510698). Not touched (I): the spawner's catalogue / cloned DMOs (the
+// null locator id: the DmoSimManager's set, never a locator; their own reset is 82884100 above). The port has no streamed world DMOs:
+// its world objects are the props restored from SKATER.P records (locator != 0), so each goes back to its record's initial stream
+// transform (+32 / +48), a deleted one comes back there too, and the leaf's records are dropped.
+inline void reset_world_objects(sa::ProfileSave& profile) {
+    std::map<std::uint64_t, sa::SaveDynamicLocator> records;
+    std::size_t cleared = 0;
+    if (!profile.path().empty())
+        if (const auto* leaf = profile.leaf(sa::save_tag::dynamic_objects_group, sa::kSaveDynamicObjectsTag); leaf && !leaf->tuples.empty()) try {
+            auto s = sa::decode_save_dynamic_objects(*leaf);
+            for (const auto& raw : s.locators) { const auto l = sa::read_dynamic_locator(raw); records[l.locator_id] = l; }
+            cleared = s.locators.size();
+            s.locators.clear();
+            s.tuples = std::numeric_limits<std::size_t>::max(); // every field (the tick as read)
+            sa::encode_save_dynamic_objects(s, profile.ensure_component(sa::save_tag::dynamic_objects_group, sa::kSaveDynamicObjectsTag, 4));
+            profile.mark_dirty();
+        } catch (const std::exception& e) { std::cout << "CHEAT streetsweeper: DynamicObjectsBackEnd::Data unreadable (" << e.what() << "), records kept\n"; }
+    known_records.clear();
+    const auto initial = [&](const Prop& p) -> std::optional<Prop> {
+        const auto r = records.find(p.locator);
+        if (r == records.end()) return std::nullopt;
+        const auto& l = r->second;
+        const auto rows = sa::park_piece_rotation(l.initial_rotation);
+        auto q = prop_of(p.name, sa::ParkRows{{rows[0], rows[1], rows[2], {l.initial_position[0], l.initial_position[1], l.initial_position[2]}}});
+        q.locator = p.locator; // RecreateStreamedLocators: the same locator, no persistence record
+        return q;
+    };
+    auto live = hooks.live ? hooks.live() : std::vector<Prop>{};
+    std::size_t moved = 0, back = 0;
+    float travel = 0.f, farthest = 0.f; // how far the objects went back (the log)
+    for (auto& p : live)
+        if (p.locator != 0)
+            if (auto q = initial(p)) {
+                const float d = std::hypot(q->at[0] - p.at[0], q->at[1] - p.at[1], q->at[2] - p.at[2]);
+                travel += d; farthest = std::max(farthest, d);
+                p = *q; ++moved;
+            }
+    for (auto it = removed_world_objects.begin(); it != removed_world_objects.end();) {
+        if (it->second.stem != live_stem) { ++it; continue; }
+        auto q = initial(it->second.last_alive);
+        live.push_back(q ? *q : it->second.last_alive);
+        ++back;
+        it = removed_world_objects.erase(it);
+    }
+    // save: the host layout too (without records restore() falls back to it); SKATER.P is written by the cheat's profile save (main.cpp)
+    if (hooks.set_live && (moved || back)) set_live(std::move(live), true);
+    std::cout << "CHEAT streetsweeper: ResetAllDynamicObjects 0x82510850: " << cleared << " SKATER.P locator records cleared, " << moved
+              << " world objects of " << (live_stem.empty() ? std::string("this map") : live_stem) << " back at their initial stream transform (mean "
+              << (moved ? travel / static_cast<float>(moved) : 0.f) << " m, farthest " << farthest << " m), " << back
+              << " deleted ones recreated; spawned DMOs (null locator) untouched\n";
 }
 
 } // namespace world_spawner

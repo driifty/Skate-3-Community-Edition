@@ -26,7 +26,10 @@ struct AnimationBanks;
 // How a clip's parts cover the hierarchy: full = every hierarchy part (the stock skater banks; anything else is
 // an error); prefix = the clip's parts map positionally onto the first hierarchy parts and the remaining bones stay
 // unanimated (living-world banks such as PedestrianSkeletonPres: 6 of 10 parts, no fingers / face / twist).
-enum class PartCoverage { full, prefix };
+// leading = as prefix, but decoding stops at the first part that does not line up with its hierarchy part (absent, or another
+// channel / frame count): the CAS banks' clips (cac_edit_<gender>, the gestures) leave out the hierarchy's 12-bone part 10, so
+// only their leading parts (bones 0..69: body, board, fingers) map positionally; the bones after stay unanimated.
+enum class PartCoverage { full, prefix, leading };
 
 struct ClipFrames {
     std::string name;
@@ -48,6 +51,8 @@ struct ReferencePose {
     std::string name;
     std::uint64_t source_offset{};
     std::vector<SqtWords> samples; // one per hierarchy bone
+    // PartCoverage::leading only: per bone, whether the pose holds it (empty = every bone).
+    std::vector<bool> animated;
 };
 
 // SqtWords -> Sqt: use the shared sqt_from_words in skate3/anim/sqt.hpp.

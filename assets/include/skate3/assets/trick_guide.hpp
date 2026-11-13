@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+// ==== trick guide ==== Learn > Trick Guide's demonstration, read from the game data at run time (research/TRICK_GUIDE.md):
+//  - the stage: miscload.big data/content/world/models/DIST_TrickGuide.rx2 + DIST_TrickGuide_Textures.rx2, the loose-world model
+//    FrontEndState_TrickGuide's OnEnter (0x82618A40) loads, as a render-only map at its authored place (the scene plays at the origin);
+//  - the camera: the "ViewScene" ICE camera group (scene hash 0x7F298808) of scene.big data/scene/ice_000.bin, one take per
+//    trickbook_camera_tracks number (ICEManager::LoadCameraSet 0x828F51E8, SetPlaybackCamera 0x828F49D0);
+//  - the skater's clip: scene.big data/scene/trickguide/<anim>1.abin (AnimPoolLoader::MakeAnimDBName 0x82826488).
+#include "skate3/assets/replay_editor.hpp"
+#include "skate3/assets/skate_map.hpp"
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace skate3::assets::trick_guide {
+
+inline constexpr const char* kSetModel = "world/models/DIST_TrickGuide";
+inline constexpr const char* kSetTextures = "world/models/DIST_TrickGuide_Textures";
+inline constexpr const char* kSetName = "TrickGuide"; // the map stem the viewer keys the stage on
+
+// `big_dir`: the game's data/big folder. The stage's own frames; `rgba`: RGBA8 mip 0 textures instead of the stored originals.
+bool set_available(const std::filesystem::path& big_dir);
+SkateMap load_set(const std::filesystem::path& big_dir, bool rgba = false, std::size_t* unresolved = nullptr, std::vector<std::string>* notes = nullptr);
+
+// SceneDirectory::ConvertStringToSceneHash: h = 0xFFFFFFFF, h = h * 33 + c per byte (case kept). "ViewScene" -> 0x7F298808.
+constexpr std::uint32_t scene_hash(std::string_view name) {
+    std::uint32_t h = 0xFFFFFFFFu;
+    for (const char c : name) h = h * 33u + static_cast<unsigned char>(c);
+    return h;
+}
+inline constexpr std::uint32_t kViewScene = scene_hash("ViewScene"); // StartSceneCharacterViewMode 0x82820BF0
+static_assert(kViewScene == 0x7F298808u);
+
+// "scene/trickguide/" + anim + "1.abin" under data/ (scene.big).
+std::string anim_entry(std::string_view anim);
+
+// One camera track: an ICE take (ICETakeData, 37 channels; ICE::RegisterElements 0x82903840 for the elements).
+struct CameraTrack {
+    double length = 0.0;                                            // pTakeData->Length as authored (seconds)
+    replay::Channel<replay::CameraKey, replay::CameraSelectors> camera; // channel 0: EYE / LOOK / DUTCH / LENS; SPACE / AVATAR selectors
+    bool cubic = true;                                              // CUBIC_EYE / CUBIC_LOOK on every interval, TANGENT_* 1 (checked)
+    std::optional<replay::Channel<replay::TimeKey>> time;          // channel 5 TIME_SCALE (percent); none: 100
+    std::optional<double> loop_param;                               // channel 34: the FREEZE_CMD 9 (TrickGuideLoop) boundary
+};
+// The camera tracks of `scene` in data/scene/ice_000.bin (index = trickbook_camera_tracks number). Empty when unreadable.
+std::vector<CameraTrack> load_camera_tracks(const std::filesystem::path& scene_big, std::uint32_t scene = kViewScene,
+                                            std::vector<std::string>* notes = nullptr);
+
+// The scene avatars the tracks use (User_ICESceneManager::GetAvatarPosition 0x82673560), skate world space: `player` is scene
+// entity 0's position (the skater: INFERRED the clip's trajectory root). Avatar 4 TrickbookPlayerAtZeroY = player with y = 0.
+struct Avatars {
+    std::array<float, 3> player{};
+};
+struct CameraPose {
+    std::array<float, 3> eye{}, look{}; // skate world space
+    float dutch = 0.f;                   // turns (ICE DUTCH)
+    float lens = 24.f;                   // mm
+    float fov_y_radians() const;         // 2 atan(15.960001 / lens) (ICELITEUserChannelLens 0x82684C68; I: ICE the same)
+};
+// ICECameraMover::UpdateTransformationMatrix / TransformToWorld (0x828F36B0) at take parameter `param` (0..1).
+CameraPose evaluate(const CameraTrack&, double param, const Avatars&);
+// ICECameraMover::UpdateFrameBegin 0x828F1B38: mSimTime = clamp(TIME_SCALE * 0.01, 0.01, 1) (I: the scene's time multiplier).
+double time_scale(const CameraTrack&, double param);
+
+} // namespace skate3::assets::trick_guide

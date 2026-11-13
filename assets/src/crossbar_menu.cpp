@@ -416,6 +416,17 @@ CrossbarMenuModel::CrossbarMenuModel(const CrossbarTables& tables, const AptLoca
     : tables_(&tables), localization_(localization), mode_(tables.mode(mode_key)) {
     if (!mode_) throw std::runtime_error("crossbar mode not found: " + mode_key);
     option_.assign(mode_->tabs.size(), 0);
+    // Mission-only rows are based on the supplied retail Career Challenge pause
+    // reference. Reuse the retail icons while keeping their host action IDs distinct.
+    if (const auto* objective_source = tables.item("SkateProfileOffline")) challenge_objectives_item_ = *objective_source;
+    challenge_objectives_item_.name = "ChallengeObjectives";
+    challenge_objectives_item_.label = "##Challenge Objectives";
+    challenge_objectives_item_.help = "##View challenge objectives";
+    if (const auto* quit_source = tables.item("ExitPartyPlay")) quit_challenge_item_ = *quit_source;
+    else if (const auto* resume_source = tables.item("ResumeCareer")) quit_challenge_item_ = *resume_source;
+    quit_challenge_item_.name = "QuitChallenge";
+    quit_challenge_item_.label = "##Quit Challenge";
+    quit_challenge_item_.help = "##Quit the current challenge";
 }
 
 bool CrossbarMenuModel::set_mode(std::string_view key) {
@@ -425,6 +436,14 @@ bool CrossbarMenuModel::set_mode(std::string_view key) {
     menu_ = 0;
     option_.assign(mode_->tabs.size(), 0);
     return true;
+}
+
+void CrossbarMenuModel::set_challenge_active(bool active) {
+    if (facts.challenge_active == active) return;
+    facts.challenge_active = active;
+    menu_ = 0;
+    level_ = 1;
+    std::fill(option_.begin(), option_.end(), 0);
 }
 
 std::u16string CrossbarMenuModel::localize(std::string_view id) const {
@@ -441,23 +460,42 @@ std::u16string CrossbarMenuModel::localize(std::string_view id) const {
 
 std::vector<const CrossbarItem*> CrossbarMenuModel::rows(int menu) const {
     std::vector<const CrossbarItem*> out;
-    if (menu < 0 || static_cast<std::size_t>(menu) >= mode_->tabs.size()) return out;
-    for (const auto& name : mode_->tabs[static_cast<std::size_t>(menu)].items) {
+    const auto tabs = visible_tabs();
+    if (menu < 0 || static_cast<std::size_t>(menu) >= tabs.size()) return out;
+    const auto& tab = *tabs[static_cast<std::size_t>(menu)];
+    if (facts.challenge_active && tab.category == "SinglePlayer" &&
+        (mode_->key == "Career" || mode_->key == "CareerPark")) {
+        if (const auto* restart = tables_->item("RestartChallenge")) out.push_back(restart);
+        out.push_back(&challenge_objectives_item_);
+        out.push_back(&quit_challenge_item_);
+        return out;
+    }
+    for (const auto& name : tab.items) {
         if (name == "Project10" && !facts.project10_unlocked) continue;
         if (const auto* item = tables_->item(name)) out.push_back(item);
     }
     return out;
 }
 
-int CrossbarMenuModel::num_menus() const { return static_cast<int>(mode_->tabs.size()); }
+std::vector<const CrossbarTab*> CrossbarMenuModel::visible_tabs() const {
+    std::vector<const CrossbarTab*> out;
+    for (const auto& tab : mode_->tabs)
+        if (!(facts.challenge_active && (mode_->key == "Career" || mode_->key == "CareerPark") && tab.category == "Multiplayer"))
+            out.push_back(&tab);
+    return out;
+}
+
+int CrossbarMenuModel::num_menus() const { return static_cast<int>(visible_tabs().size()); }
 std::string CrossbarMenuModel::menu_icon_name(int menu) const {
-    if (menu < 0 || menu >= num_menus()) return {};
-    const auto* c = tables_->category(mode_->tabs[static_cast<std::size_t>(menu)].category);
+    const auto tabs = visible_tabs();
+    if (menu < 0 || static_cast<std::size_t>(menu) >= tabs.size()) return {};
+    const auto* c = tables_->category(tabs[static_cast<std::size_t>(menu)]->category);
     return c ? c->icon : std::string();
 }
 std::u16string CrossbarMenuModel::menu_name(int menu) const {
-    if (menu < 0 || menu >= num_menus()) return {};
-    const auto* c = tables_->category(mode_->tabs[static_cast<std::size_t>(menu)].category);
+    const auto tabs = visible_tabs();
+    if (menu < 0 || static_cast<std::size_t>(menu) >= tabs.size()) return {};
+    const auto* c = tables_->category(tabs[static_cast<std::size_t>(menu)]->category);
     return c ? localize(c->label) : std::u16string();
 }
 int CrossbarMenuModel::num_options(int menu) const { return static_cast<int>(rows(menu).size()); }
@@ -524,7 +562,10 @@ bool CrossbarMenuModel::move_sub_option(int delta) { // StartHub ReceiveInput 0x
     sub_option_ = next;
     return true;
 }
-std::u16string CrossbarMenuModel::mode_title() const { return localize(mode_->title); }
+std::u16string CrossbarMenuModel::mode_title() const {
+    return facts.challenge_active && (mode_->key == "Career" || mode_->key == "CareerPark")
+        ? localize("##Career Challenge") : localize(mode_->title);
+}
 
 bool CrossbarMenuModel::move_menu(int delta) {
     const int n = num_menus();

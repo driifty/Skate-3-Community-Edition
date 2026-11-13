@@ -2,6 +2,7 @@
 #include "skate3/assets/object_dropper.hpp"
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
+#include "skate3/assets/xenos_texture.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -271,7 +272,7 @@ std::vector<std::vector<std::uint8_t>> load_park_model_collision(std::span<const
     return {};
 }
 
-DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCatalogItem& item) {
+DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCatalogItem& item, bool original_textures) {
     DropperObject object;
     object.name = item.name;
     const auto* entry = parkassets.find(id_file(item.arena_id));
@@ -340,7 +341,9 @@ DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCat
                 } else throw std::runtime_error("aggregate type");
                 return;
             }
-            if (type != 1u && type != 2u && type != 4u) throw std::runtime_error("volume type " + std::to_string(type));
+            // types 1 sphere, 2 capsule, 4 box, 5 cylinder (CylinderVolume: +0x44 half-height along local Z, +0x48 radius, +0x50 fatness;
+            // 82ADA4E0 / 82ADB780, session notes cylinder-gp.md): the fields land in half[0] / half[1] / radius
+            if (type != 1u && type != 2u && type != 4u && type != 5u) throw std::runtime_error("volume type " + std::to_string(type));
             DropperObject::HullVolume v;
             v.type = type;
             v.frame = frame;
@@ -363,6 +366,15 @@ DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCat
                 for (std::size_t i = before; i < object.hull.size(); ++i) {
                     auto& v = object.hull[i];
                     v.enabled = false;
+                    if (v.type == 5u) { // CylinderVolume GetBBox 82ADA578 (tight): half_k = (R+f) sqrt|1 - a_k^2| + (hh+f) |a_k|, a = the axis (row z)
+                        for (int k = 0; k < 3; ++k) {
+                            const float a = v.frame[2][static_cast<std::size_t>(k)];
+                            const float h = (v.half[1] + v.radius) * std::sqrt(std::fabs(1.f - a * a)) + (v.half[0] + v.radius) * std::fabs(a);
+                            lo[static_cast<std::size_t>(k)] = std::min(lo[static_cast<std::size_t>(k)], v.frame[3][static_cast<std::size_t>(k)] - h);
+                            hi[static_cast<std::size_t>(k)] = std::max(hi[static_cast<std::size_t>(k)], v.frame[3][static_cast<std::size_t>(k)] + h);
+                        }
+                        continue;
+                    }
                     for (int c = 0; c < 8; ++c)
                         for (int k = 0; k < 3; ++k) {
                             const float e = (c >> 0 & 1 ? v.half[0] : -v.half[0]) * v.frame[0][static_cast<std::size_t>(k)] +
@@ -465,7 +477,15 @@ DropperObject load_dropper_object(const BigArchive& parkassets, const DropperCat
             catch (const std::exception& e) { object.notes.push_back(std::string("diffuse texture not decoded: ") + e.what()); }
             for (const auto& t : tex_arena.textures) {
                 std::optional<SkateTexture> decoded;
-                try { decoded = t.format == 18 ? decode_dxt1(tex_bytes, t) : decode_rx2_texture(tex_bytes, t.name); }
+                if (original_textures) try { // ==== world streaming ==== the stored data (format and mips) as the original; the RGBA decode only as a fallback
+                    auto stored = std::make_shared<GpuTexture>(extract_xenos_texture(tex_bytes, t)); // rows top-down, as the uvs read them
+                    SkateTexture o;
+                    o.width = stored->width;
+                    o.height = stored->height;
+                    o.original = std::move(stored);
+                    decoded = std::move(o);
+                } catch (const std::exception&) {}
+                if (!decoded) try { decoded = t.format == 18 ? decode_dxt1(tex_bytes, t) : decode_rx2_texture(tex_bytes, t.name); }
                 catch (const std::exception& e) { object.notes.push_back(std::string("diffuse texture: ") + e.what()); }
                 if (decoded) {
                     decoded->name = id_file(item.diffuse_id);

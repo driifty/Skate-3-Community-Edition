@@ -7,8 +7,10 @@
 // says where TU3 reads it and whether the viewer supplies the same value (REF), an approximation (HOST) or nothing.
 #pragma once
 #include "graph_skater.hpp"
+#include "skate3/io/long_path.hpp"
 #include "scoring_retail.hpp"
 #include "state_selector.hpp"
+#include "trick_display_manager.hpp"
 #include "trick_feed.hpp"
 #include "skate3/assets/trick_display.hpp"
 
@@ -49,8 +51,9 @@ struct ScoreFrame {
 // semantics, INFERRED for Skate 3). Produced from the scoring module, never from controller input.
 struct MissionTelemetry {
     bool in_sequence = false, sequence_completed = false, wiping_out = false, went_off_board = false;
+    std::vector<std::string> tricks_begun;
     std::vector<std::string> tricks_completed; // scoring_trick collections of this tick's valid, non-tap ended tricks
-    bool off_board = false, on_ground = false, grinding = false, manualing = false, nose_manual = false;
+    bool off_board = false, on_ground = false, in_air = false, grinding = false, manualing = false, nose_manual = false;
     float manual_length = 0, manual_time = 0, grind_length = 0, current_spin_degrees = 0;
     std::optional<float> grind_finished_length;           // a grind ended this tick (PhysOut mFinishedGrindLength)
     bool air_finished = false;                             // air reward banked this tick (mAirFinished)
@@ -61,16 +64,24 @@ struct MissionTelemetry {
 class ScoreFeed {
 public:
     using Localize = std::function<std::string(std::string_view)>;
+    ScoreFeed() = default;
+    ScoreFeed(const ScoreFeed&) = delete; // display_'s lookups capture `this`
+    ScoreFeed& operator=(const ScoreFeed&) = delete;
     // Loads tuning and tricks from db.big and the scorable table from the user's TU3 image. `names` supplies the
     // localized trick names (tricks.csv). Returns false (scoring off) when either source is missing.
-    bool load(const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, const TrickFeed* names) {
+    bool load(const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, const TrickFeed* names, std::span<const std::uint8_t> image = {}) {
         names_ = names;
         retail_ = std::make_unique<viewer::RetailScoring>();
-        viewer::load_retail_scoring(db_big, tu3_image, *retail_);
+        viewer::load_retail_scoring(db_big, tu3_image, *retail_, image);
         if (!retail_->ready()) { why_ = !retail_->catalog.loaded() ? "TU3 scorable table not found in " + tu3_image.string()
                                                                      : "scoring vault incomplete in " + db_big.string();
                                  module_.reset(); return false; }
         module_ = std::make_unique<scoring::ScoreModule>(retail_->catalog, retail_->tricks, retail_->tuning);
+        display_ = std::make_unique<TrickNameDisplay>(TrickNameLookup{
+            [this](std::string_view c) { return retail_->tricks.find(c); },
+            [this](int id) { return retail_->catalog.info(id); },
+            [this](std::string_view c) { return trick_label(c); },
+            [this](std::string_view key) { return text(key); }});
         return true;
     }
     const std::string& why() const { return why_; }
@@ -80,11 +91,13 @@ public:
     void set_units(int units) { units_ = units; }
     // --score-trace: one TSV row per scoring tick (diagnostics).
     void set_trace(const std::filesystem::path& p) {
-        trace_ = std::make_unique<std::ofstream>(p);
-        *trace_ << "tick\tphys\tfiltered\tcollector\tanim\tbits\tgrind\tseq\ttrick\thud\tmult\tline\tline_pts\tmomentum\tsession\tlanding\tland_side\tland_spin\thud_land\tevents\tanim_state\n";
+        trace_ = std::make_unique<skate3::io::ofstream>(p);
+        *trace_ << "tick\tphys\tfiltered\tcollector\tanim\tbits\tgrind\tseq\ttrick\thud\tmult\tline\tline_pts\tmomentum\tsession\tlanding\tland_side\tland_spin\thud_land\tevents\tanim_state"
+                   "\tspin_deg\tspin180\tflips\tflipping\tname\n";
     }
     bool loaded() const { return module_ != nullptr; }
     const scoring::ScoreModule& module() const { return *module_; }
+    const scoring::ScorableCatalog& catalog() const { return retail_->catalog; }
     const std::string& last_log() const { return log_; }
     const std::string& current_identifier() const { return current_identifier_; }
     const MissionTelemetry& telemetry() const { return telemetry_; }
@@ -143,8 +156,11 @@ public:
         in.pumping_acceleration = out.ground.pump_acceleration; // Pumping (Ground +0x10C)
         in.deck_up_y = f.deck_up[1];
         in.air_locked = false; // REF: Air 452 is never set while riding in the viewer (README "Air 452")
-        in.flipping = out.body_flipping;                                   // Air 441
-        in.front_flipping = (out.attribute_flags_2468 & 0x80u) != 0u;     // FrontFlip attribute
+        in.flipping = out.body_flipping;    // Air 441
+        // Air 445 (UpdateFlipMetric 82DA8ECC reads +0x1BD every flipping tick): the side BeginBodyFlip latched at the
+        // flip start (82DB70CC copies reckoning +0x63D), not this tick's FrontFlip attribute, which is gone by the time
+        // the grab is announced (a front flip used to count as a back flip).
+        in.front_flipping = out.body_flip_side;
         in.below_hips = {f.hips_valid, v3(f.hips_start), v3(f.hips_hit), f.hips_surface};
         in.below_deck = {f.deck_valid, v3(f.deck_start), v3(f.deck_hit), 0u};
         in.landing_half_turns = 0; // MISSING: PhysOut_Ground +0x138 is not published (hippy-jump spin points stay 0)
@@ -172,6 +188,7 @@ public:
         telemetry_.went_off_board = off_board && !was_off_board_; // WentOffBoard: on board / hippy jumping -> off board
         telemetry_.off_board = off_board;
         telemetry_.on_ground = s.collector == scoring::CollectorState::ground;
+        telemetry_.in_air = s.collector == scoring::CollectorState::air;
         telemetry_.grinding = s.grinding; telemetry_.manualing = s.manualing; telemetry_.nose_manual = s.nose_manual;
         telemetry_.manual_length = s.manual_length; telemetry_.manual_time = s.manual_time; telemetry_.grind_length = s.grind_length;
         telemetry_.current_spin_degrees = s.air_spin_degrees;
@@ -185,6 +202,7 @@ public:
             }
             if (e.type == scoring::EventType::metrics_finished && static_cast<scoring::MetricKind>(static_cast<int>(e.value)) == scoring::MetricKind::grind)
                 telemetry_.grind_finished_length = s.finished.grind_length;
+            if (e.type == scoring::EventType::trick_begun && !e.name.empty()) telemetry_.tricks_begun.push_back(e.name);
             if (e.type == scoring::EventType::trick_ended && !e.tap && !e.name.empty()) telemetry_.tricks_completed.push_back(e.name);
         }
         bool bailed = false;
@@ -217,10 +235,8 @@ public:
             // TU3 TricksBackEnd +152 sketchy / +153 clean (GetGeneralInfo 825C2D90 [2]/[3]): sub_82773C00 copies
             // AirFinished landing flags when the air finished with just_landed; PhysOutModule_Hud::Update 82775328
             // clears both only when a trick begins. Banking or bailing the combo leaves them up (RECOVERED).
-            if (e.type == EventType::trick_begun || (e.type == EventType::trick_ended && e.tap)) {
-                events.new_trick = true; set_name(e.name);
-                if (e.type == EventType::trick_begun) { clean_ = false; sketchy_ = false; }
-            } else if (e.type == EventType::trick_converted) { events.modified_trick = true; set_name(e.name); }
+            // The trick name itself comes from the TrickDisplayManager port below (display_).
+            if (e.type == EventType::trick_begun) { clean_ = false; sketchy_ = false; }
             else if (e.type == EventType::air_rewarded && e.tap) { sketchy_ = s.landing_sketchy; clean_ = s.landing_clean; }
             else if (e.type == EventType::sequence_finished || e.type == EventType::bailed) {
                 if (e.type == EventType::sequence_finished)
@@ -237,6 +253,18 @@ public:
                 context_trick_landed(static_cast<int>(e.value2) & 3, label);
                 append_log("SCORE cleared " + label + " +" + std::to_string(static_cast<int>(e.value)));
             } else if (e.type == EventType::gap && !bailed) append_log("SCORE gap +" + std::to_string(static_cast<int>(e.value)));
+        }
+        // The trick name: PhysOutModule_Hud::Update 82775328 feeds the trick index, spins and body flips into the
+        // TricksBackEnd, TrickDisplayManager::Update 825E4F40 composes the name and calls RefreshTrickName (a new entry)
+        // or RefreshTrickNameOnly (= CurrentTrickModified, the newest entry renamed) (research/BODY_TRICKS.md).
+        const auto named = display_->tick({&s, &module_->events(), out.riding_switch, out.riding_fakie, out.regular_stance});
+        if (named.new_trick || named.modified_trick) {
+            events.new_trick = named.new_trick; events.modified_trick = named.modified_trick;
+            name_ = display_->name();
+            current_identifier_.clear();
+            if (names_ && !display_->current_trick().empty())
+                if (const auto* r = names_->find(anim::encode_name(display_->current_trick()))) current_identifier_ = r->identifier;
+            append_log(std::string("SCORE trick name ") + (named.new_trick ? "new" : "renamed") + " \"" + name_ + "\"");
         }
         // TricksBackEnd update sub_82500EB0 (vtable +0x14), from FrontEndManager::Update(0x682) once per game tick: 16 ms.
         if (back_end_update(16)) {
@@ -289,7 +317,9 @@ public:
                     << s.sequence_score << '\t' << s.trick_score << '\t' << s.hud_points << '\t' << s.multiplier << '\t' << s.line_score << '\t'
                     << s.line_points << '\t' << s.momentum_points << '\t' << s.session_score << '\t'
                     << (in.landing_analyzed ? std::to_string(in.landing_result) : std::string("-")) << '\t' << in.landing_side_speed << '\t'
-                    << in.landing_anim_scalar << '\t' << (clean_ ? "clean" : sketchy_ ? "sketchy" : "-") << '\t' << ev << '\t' << out.state << '\n';
+                    << in.landing_anim_scalar << '\t' << (clean_ ? "clean" : sketchy_ ? "sketchy" : "-") << '\t' << ev << '\t' << out.state
+                    << '\t' << s.air_spin_degrees << '\t' << s.hud.air_spin_180 << '\t' << s.hud.air_body_flips << '\t' << (in.flipping ? 1 : 0)
+                    << '\t' << display_->name() << '\n';
         }
         input = std::move(next);
         return changed;
@@ -438,17 +468,18 @@ private:
         for (std::size_t i = end; i > first + 3;) { i -= 3; s.insert(i, 1, ','); }
         return s;
     }
-    void set_name(const std::string& collection) {
-        name_.clear(); current_identifier_.clear();
-        if (collection.empty()) return;
-        if (names_) if (const auto* r = names_->find(anim::encode_name(collection))) { name_ = r->display_name; current_identifier_ = r->identifier; return; }
-        if (const auto* t = retail_->tricks.find(collection); t && !t->label.empty()) name_ = text(t->label);
-        else name_ = collection;
+    // A scoring_trick collection's localized name (TrickName_HAL; tricks.csv carries the same localized label).
+    std::string trick_label(std::string_view collection) const {
+        if (collection.empty()) return {};
+        if (names_) if (const auto* r = names_->find(anim::encode_name(collection))) return r->display_name;
+        if (const auto* t = retail_->tricks.find(collection); t && !t->label.empty()) return text(t->label);
+        return std::string(collection);
     }
     const TrickFeed* names_ = nullptr;
     Localize localize_;
     std::unique_ptr<viewer::RetailScoring> retail_;
     std::unique_ptr<scoring::ScoreModule> module_;
+    std::unique_ptr<TrickNameDisplay> display_;
     MissionTelemetry telemetry_;
     bool was_off_board_ = false;
     std::string name_, current_identifier_, log_, why_;
@@ -458,7 +489,7 @@ private:
     int num_big_ = 0, num_context_ = 0, context_counter_ = 0, units_ = 0;
     bool dirty_ = false;
     bool clean_ = false, sketchy_ = false, was_teleporting_ = false;
-    std::unique_ptr<std::ofstream> trace_;
+    std::unique_ptr<skate3::io::ofstream> trace_;
 };
 
 } // namespace skate3::viewer::graph_skater
