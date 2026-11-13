@@ -57,6 +57,7 @@ class AemsSeamsAudio {
     std::shared_ptr<AemsFunctionBus> functions_;
     std::array<std::unique_ptr<AemsFlipPatch>, 4> packets_;
     std::unique_ptr<AemsFlipPatch> utility_;
+    bool engine_{}; // Class_Seams plays on the audio engine
     std::array<std::array<std::int32_t, 28>, 4> words_{};
     std::array<SeamPattern, 16> patterns_{};
     float surface3_scale_{1.f};
@@ -212,6 +213,7 @@ public:
         }
         if (!common_.empty()) {
             utility_ = std::make_unique<AemsFlipPatch>(common_, "Start_up_Play_ctl", 0, 0, globals_, functions_);
+            engine_ = utility_->use_engine(audiofiles, "data/audio/Common.abk") && AemsFlipPatch(bank_, "Class_Seams", 0, 0).use_engine(audiofiles, "data/audio/Seams_Bank.abk");
             std::array<std::int32_t, 28> none{};
             utility_->post(none);
         }
@@ -236,6 +238,7 @@ public:
                 w[10] = std::clamp(surface(f, wheel, false), 0, 8);
                 w[11] = f.soft_wheels ? 1 : 0; w[14] = static_cast<std::int32_t>(wheel); w[19] = 8;
                 packets_[wheel] = std::make_unique<AemsFlipPatch>(bank_, "Class_Seams", 0, 0, globals_, functions_);
+                if (engine_) packets_[wheel]->use_engine({}, "data/audio/Seams_Bank.abk");
                 packets_[wheel]->post(w);
             }
         }

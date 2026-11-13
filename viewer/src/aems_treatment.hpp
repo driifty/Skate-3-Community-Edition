@@ -89,6 +89,7 @@ public:
         packet_[1] = 32767; packet_[4] = 4096; packet_[5] = 25000; packet_[10] = 500;
         for (std::size_t i = 0; i < 3; ++i) packet_[15 + i] = std::clamp(levels_[i], 0, 32767);
         packet_[18] = 0; packet_[19] = 1; packet_[20] = 1; packet_[21] = 8;
+        patch_.use_engine(audiofiles, "data/audio/Treatments.abk");
         patch_.post(packet_);
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
         std::cout << "AEMS_TREATMENT levels " << levels_[0] << ' ' << levels_[1] << ' ' << levels_[2] << " posted=" << patch_.active() << '\n';

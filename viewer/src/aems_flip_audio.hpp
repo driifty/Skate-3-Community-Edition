@@ -14,6 +14,7 @@
 #include "aems_iir2.hpp"
 #include "aems_env_bus.hpp"
 #include "aems_flange_b.hpp"
+#include "rwac/audio_engine.hpp"
 #include "skate3/assets/big_archive.hpp"
 
 #include <Windows.h>
@@ -401,6 +402,11 @@ class AemsFlipPatch {
     std::uint32_t class_data_{}, destructor_{}, max_instances_{3};
     bool posted_{};
     std::array<std::uint32_t, 6> rng_{};
+    // ==== audio engine ==== (rwac/audio_engine.hpp): this patch's class as a TU3 Csis object on the engine.
+    std::string class_name_, engine_bank_;
+    std::size_t module_ordinal_{};
+    bool engine_mode_{}, engine_utility_{};
+    std::optional<skate3::viewer::audio::rwac::aems::ClassObject> engine_object_;
 
     static std::uint64_t symbol_key(const Symbol& s) {
         return (std::uint64_t(s.kind) << 48) | (std::uint64_t(s.project & 0xffffu) << 32) | s.id;
@@ -850,7 +856,7 @@ public:
                            std::size_t expected_player_nodes = 9, std::size_t module_ordinal = 0,
                            std::shared_ptr<std::unordered_map<std::uint64_t, std::int32_t>> global_values = {},
                            std::shared_ptr<AemsFunctionBus> function_bus = {})
-        : bank_(std::move(bank)), global_values_(global_values ? std::move(global_values)
+        : bank_(std::move(bank)), class_name_(class_name), module_ordinal_(module_ordinal), global_values_(global_values ? std::move(global_values)
                                                                : std::make_shared<std::unordered_map<std::uint64_t, std::int32_t>>()),
           function_bus_(function_bus ? std::move(function_bus) : std::make_shared<AemsFunctionBus>()) {
         const auto data = std::span<const std::uint8_t>(bank_);
@@ -940,6 +946,27 @@ public:
             throw std::runtime_error(std::string(class_name) + " Player layout changed (unexpected Player-node count)");
         aems_detail::require(mem_, class_data_, 20, "ClassData state");
     }
+    // Plays this class on the audio engine instead of the patch's own interpreter (unless SKATE3_OLD_AUDIO=1):
+    // post = new Csis::<Class>(member data), redeliver = SetMemberData, release = Class::Release; the AEMS timer and
+    // the TU3 sample players on the engine do the rest, so walk() does nothing and the patch's voices stay silent.
+    // A Csis object starts its class's module in EVERY loaded bank, so only module ordinal 0 posts; the utility
+    // classes are made once by the engine. `bank_member` like "data/audio/Common.abk".
+    bool use_engine(const std::filesystem::path& audiofiles, std::string bank_member) {
+        if (!skate3::viewer::audio::rwac::AudioEngine::enabled()) return false;
+        auto& engine = skate3::viewer::audio::rwac::AudioEngine::get();
+        {
+            auto guard = engine.lock();
+            if (!audiofiles.empty() && !engine.open_game_audio(audiofiles)) return false;
+            if (!audiofiles.empty()) engine.open_db(audiofiles.parent_path().parent_path() / "big" / "db.big");
+            if (!engine.aems_bank(bank_member)) return false;
+        }
+        engine.start_output();
+        engine_bank_ = std::move(bank_member);
+        engine_utility_ = class_name_ == "c_emitter_utility" || class_name_ == "Start_up_Play_ctl" || class_name_ == "c_foley_utility";
+        engine_mode_ = true;
+        return true;
+    }
+    bool engine_mode() const { return engine_mode_; }
     bool active() const { return posted_; }
     // Nothing live and every released instance's destructor tail finished.
     bool idle() const { return !posted_ && retiring_.empty(); }
@@ -1015,6 +1042,15 @@ public:
         return result;
     }
     void post(const std::array<std::int32_t, 28>& payload) {
+        if (engine_mode_) {
+            if (posted_) return;
+            auto& engine = skate3::viewer::audio::rwac::AudioEngine::get();
+            auto guard = engine.lock();
+            if (engine_utility_) engine.ensure_utility(engine_bank_, class_name_);
+            else if (module_ordinal_ == 0) engine_object_ = engine.aems.create_object(class_name_, std::vector<std::int32_t>(payload.begin(), payload.end()));
+            posted_ = true;
+            return;
+        }
         if (posted_ || retiring_.size() >= max_instances_) return;
         mem_ = template_;
         const auto n = aems_detail::u8(mem_, class_data_ + 16);
@@ -1024,10 +1060,29 @@ public:
     }
     void redeliver(const std::array<std::int32_t, 28>& payload) {
         if (!posted_) return;
+        if (engine_mode_) {
+            if (!engine_object_) return;
+            auto& engine = skate3::viewer::audio::rwac::AudioEngine::get();
+            auto guard = engine.lock();
+            engine_object_->data.assign(payload.begin(), payload.end());
+            engine.aems.set_member_data(*engine_object_);
+            return;
+        }
         const auto n = aems_detail::u8(mem_, class_data_ + 16);
         for (std::size_t i = 0; i < n; ++i) aems_detail::put_i32(mem_, class_data_ + 20 + 4 * i, payload[i]);
     }
     void release() {
+        if (engine_mode_) {
+            if (!posted_ || engine_utility_) return;
+            if (engine_object_) {
+                auto& engine = skate3::viewer::audio::rwac::AudioEngine::get();
+                auto guard = engine.lock();
+                engine.aems.release_object(std::move(*engine_object_));
+                engine_object_.reset();
+            }
+            posted_ = false;
+            return;
+        }
         if (!posted_ || destructor_ == 0) return;
         aems_detail::put_i32(mem_, destructor_ + 16, 1);
         retiring_.push_back(std::move(mem_));
@@ -1062,6 +1117,7 @@ public:
         }
     }
     void walk(AemsFlipVoiceMixer& voices) {
+        if (engine_mode_) return;
         // Class::Release delivers the destructor trigger to the still-live
         // program. Its authored envelope and destructor decide when it dies.
         auto current = std::move(mem_);
@@ -1606,6 +1662,13 @@ public:
           cloth_a_patch_(cloth_bank_, "cloth_trick", 0, 0, cloth_globals_, cloth_functions_),
           cloth_b_patch_(cloth_bank_, "cloth_trick", 0, 0, cloth_globals_, cloth_functions_),
           cloth_utility_patch_(cloth_bank_, "c_foley_utility", 0, 0, cloth_globals_, cloth_functions_), master_gain_(std::clamp(gain, 0.f, 1.f)) {
+        if (patch_.use_engine(audiofiles, "data/audio/Sk8_Air_Flip_Tricks.abk")) { // the TU3 engine plays these classes
+            emitter_utility_patch_.use_engine(audiofiles, "data/audio/emitter_utility.abk");
+            common_startup_patch_.use_engine(audiofiles, "data/audio/Common.abk");
+            cloth_a_patch_.use_engine(audiofiles, "data/audio/Foley_Cloth.abk");
+            cloth_b_patch_.use_engine(audiofiles, "data/audio/Foley_Cloth.abk");
+            cloth_utility_patch_.use_engine(audiofiles, "data/audio/Foley_Cloth.abk");
+        }
         std::array<std::int32_t, 28> utility_packet{};
         emitter_utility_patch_.post(utility_packet);
         common_startup_patch_.post(utility_packet);
@@ -1730,6 +1793,7 @@ public:
           voices_(samples_, gain), patch_(bank_, "Class_grind", 0), companion_(bank_, "Class_grind", 0),
           base_gain_(std::clamp(gain, 0.f, 1.f)) {
         if (samples_.size() != 123) throw std::runtime_error("GRINDS.abk S10A layout changed (expected 123 slots)");
+        if (patch_.use_engine(audiofiles, "data/audio/GRINDS.abk")) companion_.use_engine(audiofiles, "data/audio/GRINDS.abk");
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
     }
     void set_user_gain(float gain) {
@@ -1835,6 +1899,7 @@ public:
           }()), samples_(load_aems_flip_samples(bank_, decoded, 0)), voices_(samples_, gain),
           patch_(bank_, "Class_foot_drag", 0), base_gain_(std::clamp(gain, 0.f, 1.f)) {
         if (samples_.size() != 168) throw std::runtime_error("FOOT_DRAG.abk S10A layout changed (expected 168 slots)");
+        patch_.use_engine(audiofiles, "data/audio/FOOT_DRAG.abk");
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
     }
     void set_user_gain(float gain) {
@@ -1935,6 +2000,7 @@ public:
           }()), samples_(load_aems_flip_samples(bank_, decoded, 0)), voices_(samples_, gain),
           patch_(bank_, "Class_Squeaks", 0), base_gain_(std::clamp(gain, 0.f, 1.f)) {
         if (samples_.size() != 18) throw std::runtime_error("Brd_Squeaks.abk S10A layout changed (expected 18 slots)");
+        patch_.use_engine(audiofiles, "data/audio/Brd_Squeaks.abk");
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
     }
     void set_user_gain(float gain) {
@@ -2032,6 +2098,7 @@ public:
           }()), samples_(load_aems_flip_samples(bank_, decoded, 0)), voices_(samples_, gain),
           patch_(bank_, "Class_wheels_skid", 0), base_gain_(std::clamp(gain, 0.f, 1.f)) {
         if (samples_.size() != 96) throw std::runtime_error("WHEEL_SKID_BANK.abk S10A layout changed (expected 96 slots)");
+        patch_.use_engine(audiofiles, "data/audio/WHEEL_SKID_BANK.abk");
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
     }
     void set_user_gain(float gain) {
@@ -2085,6 +2152,8 @@ class AemsRollingAudio {
         std::vector<std::array<std::unique_ptr<AemsFlipPatch>, 5>> patches; // trucks 0 / 1, held layers 0 / 3, layer 5
     };
     std::array<Bank, kBanks.size()> banks_;
+    std::vector<AemsFlipPatch*> engine_mute_; // engine mode: patches that must not post (bank 1..3, module > 0)
+    bool muted(const AemsFlipPatch& p) const { return std::find(engine_mute_.begin(), engine_mute_.end(), &p) != engine_mute_.end(); }
     std::unique_ptr<WinMmStereoBlockOutput> output_;
     std::mutex mutex_;
     float base_gain_{}, user_gain_{1.f};
@@ -2135,6 +2204,11 @@ public:
             for (std::size_t module = 0; module < modules; ++module)
                 for (auto& patch : bank.patches[module])
                     patch = std::make_unique<AemsFlipPatch>(bank.bytes, "Class_rolling", 0, module);
+            // Engine: load the retail bank; one Csis Class_rolling object per truck / layer starts the module in all four
+            // banks (TU3), so only bank 0 module 0 posts.
+            for (std::size_t module = 0; module < modules; ++module)
+                for (auto& patch : bank.patches[module])
+                    if (patch->use_engine({}, std::string("data/audio/") + kBanks[i] + ".abk") && (i != 0 || module != 0)) engine_mute_.push_back(patch.get());
         }
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
     }
@@ -2160,6 +2234,7 @@ public:
             for (auto& bank : banks_) {
               for (auto& module : bank.patches) {
                 auto& patch = *module[truck];
+                if (muted(patch)) continue;
                 if (states[truck].active) {
                     if (!patch.active()) { patch.post(payload); if (patch.active()) ++posts_; }
                     else patch.redeliver(payload);
@@ -2181,6 +2256,7 @@ public:
             for (auto& bank : banks_)
                 for (auto& module : bank.patches) {
                     auto& patch = *module[2 + i];
+                    if (muted(patch)) continue;
                     if (layers[i].active) {
                         if (!patch.active()) { patch.post(payload); if (patch.active()) ++posts_; }
                         else patch.redeliver(payload);

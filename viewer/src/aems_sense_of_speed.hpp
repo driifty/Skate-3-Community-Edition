@@ -111,6 +111,7 @@ public:
           }()), samples_(load_aems_flip_samples(bank_, decoded, 0)), voices_(samples_, gain),
           rattle_(bank_, "SenseOfSpeed_rattle", 0), wind_(bank_, "SenseOfSpeed_wind", 0),
           tuning_(load_sense_of_speed_tuning(db_big)), base_gain_(std::clamp(gain, 0.f, 1.f)) {
+        if (rattle_.use_engine(audiofiles, "data/audio/sense_of_speed.abk")) wind_.use_engine(audiofiles, "data/audio/sense_of_speed.abk");
         if (std::filesystem::is_regular_file(jet_wav)) jet_ = PcmMono::load_pcm16_wav(jet_wav);
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
         std::cout << "AEMS_SENSE_OF_SPEED tuning rattle " << tuning_.rattle_min << '-' << tuning_.rattle_max << " km/h vol " << tuning_.rattle_volume

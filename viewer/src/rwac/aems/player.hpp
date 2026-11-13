@@ -40,9 +40,11 @@ namespace player_ops {
 inline constexpr float Q15 = std::bit_cast<float>(0x3800'0100u);
 // `__real_3bb40000`: 360 / 65536.
 inline constexpr float AZIMUTH_DEGREES = std::bit_cast<float>(0x3BB4'0000u);
-// `Pan2D1::mDefaultConstructorFrontAngle` / `RearAngle`.
-inline constexpr float FRONT_ANGLE = 45.0f;
-inline constexpr float REAR_ANGLE = 135.0f;
+// TU3: the Pan2D1 front / rear angles. Skate 2 used `Pan2D1::mDefaultConstructorFrontAngle` / `RearAngle` (45 /
+// 135); TU3's `SkateSamplePlayerFactory::CreateInstance` 0x824A3140 constructs Pan2D1 with {30, 110, 0} (floats at
+// 0x820D4924 / 0x82235358, MIN_WET_DRY_MIX 0) and `SkateSamplePlayer::SetAzimuth` 0x824A2C58 restores 30 / 110.
+inline constexpr float FRONT_ANGLE = 30.0f;
+inline constexpr float REAR_ANGLE = 110.0f;
 
 // `IAemsSamplePlayer::InputSelector`.
 inline constexpr std::uint8_t INPUT_PITCHMULT = 0;
@@ -99,6 +101,10 @@ struct SamplePlayer {
     bool paused{};
     // +0x45: the default front and rear angles are still to be applied by `SetAzimuth`.
     bool angles_pending{};
+    // TU3 +0x54 / +0x58 / +0x50: the flange send (patches 0x1000 / 0x2000 / 0x4000 with the next user input 1), its
+    // flange sub mix and its level (user input 11, SetInput 0x824A29A8).
+    std::optional<PluginRef> flange_send;
+    float flange_level{};
 };
 
 } // namespace skate3::viewer::audio::rwac::aems
@@ -185,8 +191,14 @@ inline void Aems::player_set_input(AudioCore& core, std::uint32_t id, std::uint8
         p->dry = static_cast<float>(std::clamp(value, 0, 0x7FFF)) * Q15;
         core.set_attribute(p->gain, 0, p->volume * p->dry);
         break;
-    // User inputs 9..=136 reach SetInput, which only uses input 11 for flange patches.
-    default: break;
+    // User inputs 9..=136 reach SetInput, which only uses input 11 for flange patches (TU3 SetInput 0x824A29A8:
+    // with a flange send, input 11 is its level / 32767).
+    default:
+        if (input == 11 && p->flange_send) {
+            p->flange_level = static_cast<float>(value) * 0.00003051851f;
+            core.set_attribute(*p->flange_send, 0, p->flange_level);
+        }
+        break;
     }
 }
 
@@ -210,14 +222,37 @@ inline std::array<std::int32_t, 11> Aems::player_outputs(const AudioCore& core, 
     return outputs;
 }
 
-// `SkateSamplePlayerFactory::CreateInstance` 0x824f91d0 for a sample without a patch:
-// [SndPlayer1, Rechannel, Resample, HighPassIir2, LowPassIir2, Gain, Pan2D1 (6),
-// Send (6) to the dry sub mix], the pan at the sample's azimuth, priority / 100. With
-// `GlobalEffects`, a Send to its reverb sub mix (the wet send, silent until input 5) follows the
-// low pass.
+// `SkateSamplePlayerFactory::CreateInstance` (Skate 2 0x824f91d0; TU3 0x824A3140):
+// [SndPlayer1, Rechannel, Resample, HighPassIir2, LowPassIir2, (Send env), Gain, (Send flange), Pan2D1 (6),
+// Send (6)], the pan at the sample's azimuth, priority / 100. With `GlobalEffects`, a Send to its reverb sub
+// mix (the wet send, silent until input 5) follows the low pass.
+// TU3 (0x824A3140): before building, the player's user inputs (selector >= 9) are scanned in order. A value of
+// 0x1000 / 0x2000 / 0x4000 takes the next two inputs: when the first is 1, a flange Send (level 0) goes after the
+// Gain into GlobalEffects' flange 1 for 0x4000, else flange 0, its level later from input 11. 0x800 / 0x200 route
+// to the moveable-object voices (HOST: not ported, dry). 0x100 / 0x400 do nothing. 0..7 route the last Send into
+// TU3 effect sub mix n (sub_82491108(n, 0)), 10..17 into effect n - 10 switched on for the local player
+// (sub_82491108(n - 10, 1)); 8 and 9 into the mastering mix. Pan2D1 is built {30, 110, 0}.
 inline std::optional<std::uint32_t> Aems::create_sample_player(AudioCore& core, DataRef sample, std::int32_t priority,
-                                                               std::array<std::int32_t, 6> azimuths) {
+                                                               std::array<std::int32_t, 6> azimuths,
+                                                               std::span<const std::pair<std::uint8_t, std::int32_t>> inputs) {
     using namespace player_ops;
+    std::optional<PluginRef> target;
+    std::optional<PluginRef> flange_target;
+    for (std::size_t i = 0; i < inputs.size();) {
+        const auto [selector, value] = inputs[i];
+        ++i;
+        if (selector < 9) continue;
+        if (value == 0x1000 || value == 0x2000 || value == 0x4000) {
+            const auto on = i < inputs.size() ? inputs[i].second : 0;
+            i += 2;
+            if (on == 1 && flange_sub_mix) flange_target = flange_sub_mix(value);
+        } else if (value == 0x800 || value == 0x200 || value == 0x100 || value == 0x400) {
+            // moveable-object voices (0x800 / 0x200) are not ported; 0x100 / 0x400 do nothing
+        } else if (route_effect) {
+            if (static_cast<std::uint32_t>(value) < 8u) target = route_effect(value, false);
+            else if (value >= 10 && value < 18) target = route_effect(value - 10, true);
+        }
+    }
     const auto info = file_info(sample);
     if (!info) return std::nullopt;
     const auto [channels32, rate, samples] = *info;
@@ -241,9 +276,15 @@ inline std::optional<std::uint32_t> Aems::create_sample_player(AudioCore& core, 
     if (env_send_sub_mix) configs.push_back(config(kind::Send{}, channels));
     const auto gain = static_cast<std::uint8_t>(configs.size());
     configs.push_back(config(kind::Gain{}, channels));
+    std::optional<std::uint8_t> flange_index;
+    if (flange_target) {
+        flange_index = static_cast<std::uint8_t>(configs.size());
+        configs.push_back(config(kind::Send{}, channels));
+    }
+    const auto pan_index = static_cast<std::uint8_t>(configs.size());
     configs.push_back(config(kind::Pan2D1{std::array<float, 3>{FRONT_ANGLE, REAR_ANGLE, 0.0f}}, 6));
     configs.push_back(config(kind::Send{}, 6));
-    const auto created = core.create_voice(0, "sk8sampleplayerfactory.cpp", std::span<const PlugInConfig>(configs));
+    const auto created = core.create_voice(0, "Aems Player", std::span<const PlugInConfig>(configs));
     if (!created) return std::nullopt;
     const auto voice = *created;
     const auto plugin = [&](std::uint8_t index) { return PluginRef{voice, index}; };
@@ -255,7 +296,7 @@ inline std::optional<std::uint32_t> Aems::create_sample_player(AudioCore& core, 
     p.low_pass = plugin(4);
     if (env_send_sub_mix) p.send_wet = plugin(5);
     p.gain = plugin(gain);
-    p.pan = plugin(static_cast<std::uint8_t>(gain + 1));
+    p.pan = plugin(pan_index);
     p.pitch = 1.0f;
     p.volume = 1.0f;
     p.dry = 1.0f;
@@ -270,6 +311,11 @@ inline std::optional<std::uint32_t> Aems::create_sample_player(AudioCore& core, 
     params.stream_pool = 0x4145'4D53;
     params.expel_mode = 1.0f;
     p.request_handle = core.play(p.snd, std::move(params));
+    if (flange_index) {
+        p.flange_send = plugin(*flange_index);
+        core.connect_send(*p.flange_send, flange_target);
+        core.set_attribute(*p.flange_send, 0, 0.0f);
+    }
     if (p.send_wet) {
         core.connect_send(*p.send_wet, env_send_sub_mix);
         core.set_attribute(*p.send_wet, 0, 0.0f);
@@ -282,7 +328,7 @@ inline std::optional<std::uint32_t> Aems::create_sample_player(AudioCore& core, 
         core.set_attribute(p.pan, 7, static_cast<float>(azimuths[azimuth_indices[1]]) * AZIMUTH_DEGREES);
         if (channels > 2) core.set_attribute(p.pan, 8, static_cast<float>(azimuths[azimuth_indices[2]]) * AZIMUTH_DEGREES);
     }
-    core.connect_send(plugin(static_cast<std::uint8_t>(gain + 2)), dry_sub_mix);
+    core.connect_send(plugin(static_cast<std::uint8_t>(pan_index + 1)), target ? target : dry_sub_mix);
     std::size_t slot = 0;
     while (slot < players.size() && players[slot]) ++slot;
     if (slot == players.size()) {
@@ -331,8 +377,14 @@ inline std::uint32_t Aems::player_play(AudioCore& core, std::size_t slot, std::s
                      static_cast<int>(sample_number), hash);
     }
     const auto inputs = std::size_t{rd8(instance.data, at + 0xE)};
+    // TU3 CreateInstance reads the PLAYERINPUTSTATEs ({u8 selector, prevvalue, value}) for its routing.
+    std::vector<std::pair<std::uint8_t, std::int32_t>> input_states;
+    for (std::size_t input = 0; input < inputs; ++input) {
+        const auto state = at + 0x1C + 12 * input;
+        input_states.emplace_back(rd8(instance.data, state), rd32(instance.data, state + 8));
+    }
     std::optional<std::uint32_t> id;
-    if (sample) id = create_sample_player(core, std::move(*sample), priority, azimuths);
+    if (sample) id = create_sample_player(core, std::move(*sample), priority, azimuths, input_states);
     if (!id) {
         reset_player_outputs(core, slot, at);
         return 0;

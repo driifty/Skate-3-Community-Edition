@@ -15,6 +15,7 @@
 #include "global_effects.hpp"
 #include "random.hpp"
 #include "splicer.hpp"
+#include "vault.hpp"
 #include "aems/aems.hpp"
 #include "aems/interpret.hpp"
 #include "aems/player.hpp"
@@ -57,6 +58,17 @@ public:
     SpliceManager splicer;
     aems::Aems aems{master_sub_mix};
     RwRandom rng{static_cast<std::uint32_t>(GetTickCount())};
+    // The retail attribute database (db.big) the TU3 effect sub mixes read their filters from (open_db).
+    Vault vault;
+
+    // Opens db.big once. Caller holds lock().
+    bool open_db(const std::filesystem::path& db_big) {
+        if (vault_open_) return true;
+        if (!std::filesystem::is_regular_file(db_big)) return false;
+        vault = Vault::load(db_big);
+        vault_open_ = true;
+        return true;
+    }
 
     static AudioEngine& get() { static AudioEngine engine; return engine; }
 
@@ -127,6 +139,28 @@ public:
         global_effects.reset_skate3_effects();
     }
 
+    // A TU3 utility class object every AEMS bank's helpers rely on (c_emitter_utility, Start_up_Play_ctl,
+    // c_foley_utility): created once with empty member data from `bank_member` and kept, as TU3 creates each once.
+    // Caller holds lock().
+    void ensure_utility(std::string_view bank_member, std::string_view class_name) {
+        const std::string key(class_name);
+        if (utilities_.contains(key)) return;
+        if (!aems_bank(bank_member)) return;
+        utilities_.emplace(key, aems.create_object(class_name, std::vector<std::int32_t>(28, 0)));
+    }
+
+    // HOST: SKATE3_OLD_AUDIO=1 keeps the old per-subsystem mixers (A/B comparisons); otherwise every ported sound
+    // object plays on this engine.
+    static bool enabled() {
+        static const bool on = [] {
+            char* v = nullptr; std::size_t n = 0;
+            const bool old = _dupenv_s(&v, &n, "SKATE3_OLD_AUDIO") == 0 && v && v[0] == '1';
+            std::free(v);
+            return !old;
+        }();
+        return on;
+    }
+
     // Opens the one output stream (idempotent). Call once the first sound object exists.
     void start_output() {
         std::lock_guard guard(mutex_);
@@ -187,7 +221,16 @@ public:
     }
 
 private:
-    AudioEngine() { aems.env_send_sub_mix = global_effects.reverb_sub_mix(); }
+    AudioEngine() {
+        aems.env_send_sub_mix = global_effects.reverb_sub_mix();
+        // TU3 SkateSamplePlayerFactory::CreateInstance 0x824A3140 routes through these.
+        aems.route_effect = [this](std::int32_t index, bool local) -> std::optional<PluginRef> {
+            return global_effects.skate3_effect(core, index, local, vault, rng);
+        };
+        aems.flange_sub_mix = [this](std::int32_t patch) -> std::optional<PluginRef> {
+            return global_effects.flange_sub_mix(static_cast<std::uint32_t>(patch));
+        };
+    }
     AudioEngine(const AudioEngine&) = delete;
     AudioEngine& operator=(const AudioEngine&) = delete;
 
@@ -208,9 +251,11 @@ private:
     }
 
     std::uint64_t frames_called_{};
+    bool vault_open_{};
     std::unique_ptr<skate3::assets::BigArchive> audiofiles_;
     std::map<std::size_t, bool> splice_banks_;
     std::map<std::string, std::optional<std::int32_t>> aems_banks_;
+    std::map<std::string, aems::ClassObject> utilities_;
 
     static constexpr std::size_t kBuffers = 8;
     struct Buffer { WAVEHDR header{}; std::array<std::int16_t, FRAME_SAMPLES * 2> pcm{}; };

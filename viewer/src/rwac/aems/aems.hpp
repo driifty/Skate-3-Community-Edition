@@ -17,6 +17,8 @@
 // both at its end, so including any one of the three gives the whole runtime.
 #pragma once
 
+#include <functional>
+
 #include "../core.hpp"
 #include "../csis.hpp"
 #include "../rwac_math.hpp"
@@ -321,6 +323,11 @@ public:
     // `GlobalEffects::mpEnvSendSubPlugInPtrs[0]`, the reverb sub mix every sample player's wet
     // send feeds (none without `GlobalEffects`).
     std::optional<PluginRef> env_send_sub_mix;
+    // TU3 (host hooks set by the audio engine): `sub_82491108` (GlobalEffects' effect sub mix `index`, switched on
+    // for the local player when `local`) and the flange sub mixes (GlobalEffects mpFlangeSubPluginPtrs[patch ==
+    // 0x4000]) the sample player routes to (`SkateSamplePlayerFactory::CreateInstance` 0x824A3140).
+    std::function<std::optional<PluginRef>(std::int32_t index, bool local)> route_effect;
+    std::function<std::optional<PluginRef>(std::int32_t patch)> flange_sub_mix;
 
 private:
     // The game's `Csis::g<Class>Handle` globals, by class name.
@@ -415,7 +422,8 @@ private:
     void player_set_input(AudioCore& core, std::uint32_t id, std::uint8_t input, std::int32_t value);
     std::array<std::int32_t, 11> player_outputs(const AudioCore& core, std::uint32_t id) const;
     std::optional<std::uint32_t> create_sample_player(AudioCore& core, DataRef sample, std::int32_t priority,
-                                                      std::array<std::int32_t, 6> azimuths);
+                                                      std::array<std::int32_t, 6> azimuths,
+                                                      std::span<const std::pair<std::uint8_t, std::int32_t>> inputs);
     std::uint32_t player_play(AudioCore& core, std::size_t slot, std::size_t at, std::size_t entry);
     std::span<const std::uint8_t> data_of(std::size_t slot) const;
     void reset_player_outputs(AudioCore& core, std::size_t slot, std::size_t at);

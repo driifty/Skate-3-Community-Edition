@@ -160,6 +160,8 @@ public:
         : slide_(read_bank(audiofiles, "Bodyslide.abk"), body_slide_decoded, gain, "c_body_slide"),
           falls_(read_bank(audiofiles, "Foley_Cloth.abk"), cloth_decoded, gain, "c_cloth_falls"),
           tuning_(load_clothing_tuning(db_big)), surface_word10_(std::move(surface_word10)), base_gain_(std::clamp(gain, 0.f, 1.f)) {
+        slide_.patch.use_engine(audiofiles, "data/audio/Bodyslide.abk");
+        falls_.patch.use_engine(audiofiles, "data/audio/Foley_Cloth.abk");
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
         std::cout << "AEMS_CLOTHING tuning slide start " << tuning_.slide_start << " hold " << tuning_.slide_hold << " /" << tuning_.slide_divisor
                   << " body /" << tuning_.slide_body_divisor << ", cloth falls /" << tuning_.falls_divisor << '\n';

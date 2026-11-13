@@ -68,6 +68,7 @@
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "../../viewer/examples/world_directory.hpp" // ==== worlds ====
 #include "../../viewer/src/grain_audio_output.hpp"
+#include "../../viewer/src/rwac/engine_reverb.hpp"
 #include "skate3/assets/object_dropper.hpp"
 #include "../../viewer/src/collision_audio_output.hpp"
 #include "../../viewer/src/aems_flip_audio.hpp"
@@ -6913,6 +6914,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto inputs=env_bus->reverb_inputs();
                     for(std::size_t i=0;i<inputs.size();++i)board_audio->mix_input(rk,i,inputs[i]);
                     env_bus->scale_frame(board_audio->mix_level(rk,4));
+                }
+                if(board_audio&&viewer::audio::rwac::AudioEngine::enabled()){ // the same SFXObj_Reverb on the audio engine's GlobalEffects
+                    static viewer::audio::rwac::EngineReverb engine_reverb;   // (rwac/engine_reverb.hpp); the mixer is read and written
+                    constexpr auto rk=viewer::audio::mixmap_keys::obj(0,5,0);  // outside the engine lock (board mutex -> engine lock order)
+                    const auto key=reverb_regions?reverb_regions->key(spatial.com_position[0],spatial.com_position[2]).value_or(viewer::audio::rwac::EngineReverb::kDefaultPreset)
+                                                 :viewer::audio::rwac::EngineReverb::kDefaultPreset;
+                    auto& engine=viewer::audio::rwac::AudioEngine::get();
+                    std::array<std::int32_t,7> inputs{};
+                    {auto guard=engine.lock();engine_reverb.request(engine,key);engine_reverb.frame(engine,lab.timestep());inputs=engine_reverb.reverb_inputs(engine);}
+                    if(!env_bus)for(std::size_t i=0;i<inputs.size();++i)board_audio->mix_input(rk,i,inputs[i]);
+                    std::array<std::int32_t,5> reverb_out{};
+                    for(std::size_t i=0;i<reverb_out.size();++i)reverb_out[i]=board_audio->mix_level(rk,i);
+                    {auto guard=engine.lock();engine_reverb.process_update(engine,reverb_out);}
                 }
                 if(world_emitters&&board_audio){ // EmitterSystem: the camera is the listener
                     world_emitters->load_map(options.map.stem().string(),*board_audio);

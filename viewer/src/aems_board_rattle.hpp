@@ -109,6 +109,7 @@ public:
           }()), samples_(load_aems_flip_samples(bank_, decoded, 0)), voices_(samples_, gain),
           rattle_(bank_, "Rolling_Rattle_Class", 0), tuning_(load_board_rattle_tuning(db_big)),
           base_gain_(std::clamp(gain, 0.f, 1.f)) {
+        rattle_.use_engine(audiofiles, "data/audio/Rolling_Rattles.abk");
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
         std::cout << "AEMS_BOARD_RATTLE tuning max km/h hard";
         for (std::int32_t s : {1, 2, 3, 4, 5, 6, 9}) std::cout << ' ' << s << '=' << tuning_.max_kmh[static_cast<std::size_t>(s)];
