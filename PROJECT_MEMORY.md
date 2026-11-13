@@ -476,3 +476,29 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
 - Mission bundle must be S3MIS020 (2026-11-11): tools/private_build_bundle.py imports missions/University.s3mission from the team pack and can overwrite it with an older format; the viewer prints MISSION_BUNDLE WARNING. Regenerate with prepare_district.py --all-worlds. Retail FTL failures are FailureObjectives (attrib 40D40861DD9A6CC6): PCU >= 100 m, Shingo >= 50 m.
 
 - Team bundle import (tools/private_build_bundle.py) also replaces src/generated/world_native.glsl and character_native.glsl with the pack's copies: after an import re-run `python -B tools/generate_world_shader.py "G:/Skate 3 recomp/private/shader-math-20261110" src/generated/world_native.glsl` (47 programs; the pack's 45 lack the incandescent signs, which then draw magenta) and prepare_district.py --all-worlds for the S3MIS020 mission bundle. Playable copy for the user: G:\Skate 3 recomp\Skate 3 Playtest\Play Skate 3.bat (exe + rexruntime.dll copied from work\audio-focus-build; runs from the repo).
+
+## FE movies and the park editor: rules found on park-editor-ui (2026-11-13)
+
+- FE text fields (research/FE_TEXT_FIELD_RULE.md): TU3's Apt text renderer 0x82CA14D0 draws a string that starts with `#` as a
+  literal and ANY other string as a localizer id; an unknown id is a blank. So retail never draws authored placeholder text or
+  a native's text that lacks the `#`. One function holds it, `AptInstance::set_field_text`: authored text in every movie,
+  script-set text only in hosts whose `AptHost::strict_field_text()` is true (the park editor's two screens so far). Before
+  making another host strict, mark the display text its natives hand over (the per-host list is in that file, section 4):
+  `SKATE3_TEXT_RULE=tu3` shows what would go blank, `SKATE3_TEXT_AUDIT=1` traces every string the two rules show differently.
+- Script names in the FE movies are compared WITHOUT CASE, as TU3's Apt does (AptNativeHash::Lookup 0x82E81968, hash
+  0x82E63868 folds to lower case): members, methods, variables, child clips (`AptNameLess` orders `AptObject::props`). A movie
+  that calls `SetSubTitle` reaches `SetSubtitle`. Built-in property names and host native names are still matched exactly.
+- A movie's menu_picker list moves its own highlight: keys the FE state does not handle must go on to the movie
+  (`update_input`), and the picker reports through `Game.OnMenuHilight / OnMenuSelect / OnMenuGetItemEnabled(menu, row)`.
+  Its `Update()` reports the current row every time it runs, also while the list is being filled.
+- The park editor's simulation (GodHand 0x8288BAF0, state 53's OnUpdate) is a fixed 1 / 60 tick with per-tick speeds: tick it
+  from a 60 Hz clock, never once per drawn frame (research/park_editor/fe.md 13). Scripted (`--menu-input`) and
+  `--screenshot` runs tick once per frame; `--park-edit-realtime` makes a scripted run use the clock.
+- Marker pieces (the eight teleporter pieces, the start marker) are the terrain_vi collections; TU3 never fuses them into the
+  skater's ground (`park_session::no_fuse`). While skating a complete teleporter pair is a `teleports` challenge entry whose
+  sign-up emblem (ribbon_indicator `teleport`, a camera-facing door) stands at the START; ends show nothing
+  (research/park_editor/remaining.md 7.4).
+- The stencil-128 mark of park items (`renderer/shaders/park_mask.frag`) applies the material's alpha test, so cut-out texels
+  are not kept sharp by the masked FE blur.
+- Testing: hidden runs are held to 30 fps unless `SKATE3_HIDDEN_UNCAPPED=1` (then `--max-frame-rate` applies);
+  `--on-screen-help meter|analyzer` saves that setting into the run's profile directory (use a separate profile for it).
