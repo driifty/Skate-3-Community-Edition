@@ -3122,6 +3122,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::WorldEmitters> world_emitters; // the map's .ems sound emitters (c_emitter)
         if(options.game_big_dir&&!menu_options.mute_audio){
             const auto db_path=*options.game_big_dir/"db.big";
+            // On the audio engine every class below plays from the retail files beside the big folder (audio\audiofiles.big,
+            // grains.big, wheels.big, MixMapSK8.mxb) and db.big: the decoded private/game-audio folders are the old renderers'
+            // input (SKATE3_OLD_AUDIO=1) and are not required, so a playtest that ships only the retail files gets every class.
+            const bool audio_engine=viewer::audio::rwac::AudioEngine::enabled();
+            const auto audiofiles=options.game_big_dir->parent_path()/"audio/audiofiles.big";
             const auto decoded=viewer::host::resolve_demo_asset("private/game-audio/grains");
             if(skate3::io::is_regular_file(db_path)){ // before the voices: they attach their Send A to the current bus
                 try{
@@ -3147,18 +3152,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }else std::cout<<"BOARD_AUDIO unavailable: needs db.big and private/game-audio/grains\n";
             const auto rolling_banks=viewer::host::resolve_demo_asset("private/game-audio/board-rolling");
-            if(skate3::io::is_directory(rolling_banks)){
+            if(audio_engine?skate3::io::is_regular_file(audiofiles):skate3::io::is_directory(rolling_banks)){
                 try{
-                    class_rolling_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsRollingAudio>(rolling_banks,menu_options.audio_volume);});
+                    class_rolling_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsRollingAudio>(rolling_banks,audiofiles,menu_options.audio_volume);});
                     std::cout<<"AEMS_ROLLING ready: four retail Class_rolling banks and decoded S10A samples\n";
                 }catch(const std::exception& e){
                     std::cerr<<"AEMS_ROLLING unavailable: "<<e.what()<<'\n';
                     class_rolling_audio.reset();
                 }
-            }else std::cout<<"AEMS_ROLLING unavailable: needs prepared private/game-audio/board-rolling banks\n";
-            const auto audiofiles=options.game_big_dir->parent_path()/"audio/audiofiles.big";
+            }else std::cout<<"AEMS_ROLLING unavailable: needs audiofiles.big (old renderer: prepared private/game-audio/board-rolling banks)\n";
             const auto collision_decoded=viewer::host::resolve_demo_asset("private/game-audio/collision-banks");
-            if(skate3::io::is_regular_file(db_path)&&skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(collision_decoded)){
+            if(skate3::io::is_regular_file(db_path)&&skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(collision_decoded))){
                 try{
                     collision_audio=loading_work([&]{return std::make_unique<viewer::audio::CollisionAudioOutput>(db_path,audiofiles,collision_decoded);});
                     const auto& tuning=collision_audio->tuning();
@@ -3180,7 +3184,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto trick_decoded=viewer::host::resolve_demo_asset("private/game-audio/flip-tricks");
             const auto cloth_decoded=viewer::host::resolve_demo_asset("private/game-audio/cloth-tricks");
             if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_regular_file(mixmap_path)&&
-               skate3::io::is_directory(trick_decoded)&&skate3::io::is_directory(cloth_decoded)){
+               (audio_engine||(skate3::io::is_directory(trick_decoded)&&skate3::io::is_directory(cloth_decoded)))){
                 try{
                     trick_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsFlipAudio>(audiofiles,mixmap_path,trick_decoded,cloth_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_TRICKS ready: Class_Flips and Foley_Cloth classes with decoded S10A samples volume="<<menu_options.audio_volume<<'\n';
@@ -3199,35 +3203,35 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }else std::cout<<"AEMS_TRICKS unavailable: needs audiofiles.big, MixMapSK8.mxb, and decoded private/game-audio/flip-tricks plus cloth-tricks banks\n";
             const auto shoe_decoded=viewer::host::resolve_demo_asset("private/game-audio/footsteps");
-            if(board_audio&&skate3::io::is_directory(shoe_decoded)){
+            if(board_audio&&skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(shoe_decoded))){
                 try{
                     shoe_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsPlayerFootstepAudio>(db_path,audiofiles,shoe_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_SHOES ready: retail two-foot shoe packets and owned tuning\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_SHOES unavailable: "<<e.what()<<'\n';}
             }
             const auto grind_decoded=viewer::host::resolve_demo_asset("private/game-audio/grinds");
-            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(grind_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(grind_decoded))){
                 try{
                     grind_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsGrindAudio>(db_path,audiofiles,grind_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_GRIND ready: retail Class_grind loop with decoded GRINDS samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_GRIND unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_GRIND unavailable: needs audiofiles.big and decoded private/game-audio/grinds bank\n";
             const auto foot_drag_decoded=viewer::host::resolve_demo_asset("private/game-audio/foot-drag");
-            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(foot_drag_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(foot_drag_decoded))){
                 try{
                     foot_drag_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsFootDragAudio>(audiofiles,foot_drag_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_FOOT_DRAG ready: retail Class_foot_drag and decoded FOOT_DRAG samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_FOOT_DRAG unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_FOOT_DRAG unavailable: needs audiofiles.big and decoded private/game-audio/foot-drag bank\n";
             const auto squeaks_decoded=viewer::host::resolve_demo_asset("private/game-audio/squeaks");
-            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(squeaks_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(squeaks_decoded))){
                 try{
                     squeaks_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSqueaksAudio>(audiofiles,squeaks_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_SQUEAKS ready: retail Class_Squeaks and decoded Brd_Squeaks samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_SQUEAKS unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_SQUEAKS unavailable: needs audiofiles.big and decoded private/game-audio/squeaks bank\n";
             const auto sense_decoded=viewer::host::resolve_demo_asset("private/game-audio/sense-of-speed");
-            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(sense_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(sense_decoded))){
                 try{
                     sense_of_speed_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSenseOfSpeedAudio>(audiofiles,sense_decoded,db_path,
                         viewer::host::resolve_demo_asset("private/game-audio/grains/x_jet_rolling.wav"),menu_options.audio_volume);});
@@ -3235,7 +3239,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }catch(const std::exception& e){std::cerr<<"AEMS_SENSE_OF_SPEED unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_SENSE_OF_SPEED unavailable: needs decoded private/game-audio/sense-of-speed (tools/prepare_audio.py --only sense-of-speed)\n";
             const auto rattle_decoded=viewer::host::resolve_demo_asset("private/game-audio/rolling-rattles");
-            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(rattle_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(rattle_decoded))){
                 try{
                     board_rattle_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsBoardRattleAudio>(audiofiles,rattle_decoded,db_path,menu_options.audio_volume);});
                     std::cout<<"AEMS_BOARD_RATTLE ready: retail Rolling_Rattle_Class and decoded Rolling_Rattles samples\n";
@@ -3244,7 +3248,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             {
                 const auto slide_decoded=viewer::host::resolve_demo_asset("private/game-audio/body-slide");
                 const auto falls_decoded=viewer::host::resolve_demo_asset("private/game-audio/cloth-tricks");
-                if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(slide_decoded)&&skate3::io::is_directory(falls_decoded)){
+                if(skate3::io::is_regular_file(audiofiles)&&(audio_engine||(skate3::io::is_directory(slide_decoded)&&skate3::io::is_directory(falls_decoded)))){
                     try{
                         auto* surfaces=board_audio.get();
                         clothing_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsClothingAudio>(audiofiles,slide_decoded,falls_decoded,db_path,
@@ -3254,7 +3258,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }else std::cout<<"AEMS_CLOTHING unavailable: needs decoded private/game-audio/body-slide and cloth-tricks\n";
             }
             if(const auto seams_decoded=viewer::host::resolve_demo_asset("private/game-audio/seams");
-               skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(seams_decoded)){
+               skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(seams_decoded))){
                 try{
                     auto* surfaces=board_audio.get();
                     seams_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSeamsAudio>(audiofiles,seams_decoded,db_path,
@@ -3263,27 +3267,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }catch(const std::exception& e){std::cerr<<"AEMS_SEAMS unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_SEAMS unavailable: needs decoded private/game-audio/seams (tools/prepare_audio.py --only seams)\n";
             if(const auto treatment_decoded=viewer::host::resolve_demo_asset("private/game-audio/treatments");
-               skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(treatment_decoded)){
+               skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(treatment_decoded))){
                 try{
                     treatment_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsTreatmentAudio>(audiofiles,treatment_decoded,db_path,menu_options.audio_volume);});
                     std::cout<<"AEMS_TREATMENT ready: retail Class_Treatment and decoded Treatments samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_TREATMENT unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_TREATMENT unavailable: needs decoded private/game-audio/treatments (tools/prepare_audio.py --only treatments)\n";
-            if(const auto wheels_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheels");skate3::io::is_directory(wheels_decoded)){
+            if(const auto wheels_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheels");audio_engine||skate3::io::is_directory(wheels_decoded)){
                 try{
                     wheels_audio=loading_work([&]{return std::make_unique<viewer::audio::WheelsAudio>(wheels_decoded,menu_options.audio_volume,viewer::audio::load_wheels_tuning(db_path));});
                     std::cout<<"WHEELS ready: retail wheel-spin voices (wheels.big) + submix EQ\n";
                 }catch(const std::exception& e){std::cerr<<"WHEELS unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"WHEELS unavailable: needs decoded private/game-audio/wheels (tools/prepare_audio.py --only wheels)\n";
             const auto wheel_skid_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheel-skid");
-            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(wheel_skid_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(wheel_skid_decoded))){
                 try{
                     wheel_skid_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSkidAudio>(audiofiles,wheel_skid_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_WHEEL_SKID ready: retail Class_wheels_skid and decoded WHEEL_SKID_BANK samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_WHEEL_SKID unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_WHEEL_SKID unavailable: needs audiofiles.big and decoded private/game-audio/wheel-skid bank\n";
             const auto board_slide_decoded=viewer::host::resolve_demo_asset("private/game-audio/board-scrapes");
-            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(board_slide_decoded)){
+            if(skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(board_slide_decoded))){
                 try{
                     board_slide_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsBoardSlideAudio>(audiofiles,board_slide_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_BOARD_SLIDE ready: retail c_board_slide and decoded board_scrapes samples\n";
@@ -3300,11 +3304,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }catch(const std::exception& e){std::cerr<<"WORLD_AMBIENCE unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"WORLD_AMBIENCE unavailable: needs prepared beds, region pack and MixMap\n";
             if(const auto emitters_decoded=viewer::host::resolve_demo_asset("private/game-audio/emitters");
-               skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(emitters_decoded)){
+               skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(emitters_decoded))){
                 try{
                     world_emitters=loading_work([&]{return std::make_unique<viewer::audio::WorldEmitters>(audiofiles,emitters_decoded,db_path,
                         viewer::host::resolve_demo_asset("private/game-audio/regions-emitters"),menu_options.audio_volume);});
-                    std::cout<<"WORLD_EMITTERS ready: retail .ems sound emitters, c_emitter banks and c_emitter_utility\n";
+                    std::cout<<"WORLD_EMITTERS ready: retail .ems sound emitters, c_emitter banks and c_emitter_utility"
+                             <<(skate3::io::is_directory(emitters_decoded)?"":" (no decoded emitter samples: reverb volumes and music zones only)")<<'\n';
                 }catch(const std::exception& e){std::cerr<<"WORLD_EMITTERS unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"WORLD_EMITTERS unavailable: needs decoded private/game-audio/emitters (tools/prepare_audio.py --only emitters)\n";
             // ==== music ==== Sk8::Audio::MusicSystem (viewer/src/music_system.hpp): one per process, so the song carries across

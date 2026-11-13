@@ -167,7 +167,7 @@ public:
             }
         }
         constexpr const char* names[4]={"Skate_Collisions","Skate_Metal","HOM_Set_1","sk8_foley"};
-        for(int b=0;b<4;++b){
+        if(!rwac::AudioEngine::enabled())for(int b=0;b<4;++b){ // the old renderer's decoded banks; the engine plays the retail ones below
             const auto decoded=b==3?root/"sk8_foley":root/"collision-banks"/names[b];
             banks_[b]=std::make_unique<skate3::viewer::FrontendSound>(audiofiles,decoded,std::string("data/audio/")+names[b]+".bnk");
         }

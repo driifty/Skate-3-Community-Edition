@@ -1205,6 +1205,10 @@ inline std::vector<AemsTrickPcm> load_aems_flip_samples(std::span<const std::uin
         if (std::memcmp(bank.data() + base, "S10A", 4) != 0) throw std::runtime_error("Flip bank has no S10A directory");
         const auto capacity = u32(bank, base + 8);
         if (capacity > (bank.size() - base - 12) / 4) throw std::runtime_error("Invalid flip bank S10A capacity");
+        // On the audio engine every class plays its samples from the retail bank (audiofiles.big); the decoded WAV folder
+        // is the old renderers' input (SKATE3_OLD_AUDIO=1) and is not needed, so a playtest without private/game-audio
+        // starts every class. The slot table keeps its size and rates (the classes check the layout).
+        const bool engine = skate3::viewer::audio::rwac::AudioEngine::enabled();
         std::vector<AemsTrickPcm> result;
         for (std::uint32_t slot = 0; slot < capacity; ++slot) {
             const auto relative = u32(bank, base + 12 + 4 * slot);
@@ -1217,6 +1221,7 @@ inline std::vector<AemsTrickPcm> load_aems_flip_samples(std::span<const std::uin
             // Any rate up to 48 kHz: the voice mixer resamples by the sample's own rate (sense_of_speed.abk has 22.05 kHz slots).
             if (codec != 3 || channels < 1 || channels > 8 || rate < 8000 || rate > 48000 || frames == 0)
                 throw std::runtime_error("Unsupported Class_Flips sample format at slot " + std::to_string(slot));
+            if (engine) { AemsTrickPcm silent; silent.rate = rate; result.push_back(std::move(silent)); continue; }
             const auto wav = decoded / (std::to_string(slot) + ".wav");
             result.push_back(load_aems_mono_wav(wav, rate, frames));
         }
@@ -2214,14 +2219,26 @@ class AemsRollingAudio {
         }
     }
 public:
-    explicit AemsRollingAudio(const std::filesystem::path& root, float gain)
+    // `root`: the prepared folder of the old renderer (a copy of each bank beside its decoded samples). On the audio engine
+    // the banks are read from `audiofiles` (the retail audiofiles.big) and `root` is not opened.
+    explicit AemsRollingAudio(const std::filesystem::path& root, const std::filesystem::path& audiofiles, float gain)
         : base_gain_(std::clamp(std::isfinite(gain) ? gain : 0.f, 0.f, 1.f)) {
+        const bool engine = skate3::viewer::audio::rwac::AudioEngine::enabled();
+        std::unique_ptr<skate3::assets::BigArchive> archive;
+        if (engine) archive = std::make_unique<skate3::assets::BigArchive>(audiofiles);
         for (std::size_t i = 0; i < banks_.size(); ++i) {
             auto& bank = banks_[i];
             const auto dir = root / kBanks[i];
-            skate3::io::ifstream f(dir / "bank.abk", std::ios::binary);
-            if (!f) throw std::runtime_error("Missing rolling AEMS bank " + (dir / "bank.abk").string());
-            bank.bytes.assign(std::istreambuf_iterator<char>(f), {});
+            if (engine) {
+                const auto member = std::string("data/audio/") + kBanks[i] + ".abk";
+                const auto* entry = archive->find(member);
+                if (!entry) throw std::runtime_error("audiofiles.big has no " + member);
+                bank.bytes = archive->read(*entry);
+            } else {
+                skate3::io::ifstream f(dir / "bank.abk", std::ios::binary);
+                if (!f) throw std::runtime_error("Missing rolling AEMS bank " + (dir / "bank.abk").string());
+                bank.bytes.assign(std::istreambuf_iterator<char>(f), {});
+            }
             bank.samples = load_aems_flip_samples(bank.bytes, dir, 0);
             bank.voices = std::make_unique<AemsFlipVoiceMixer>(bank.samples, base_gain_);
             const auto modules = AemsFlipPatch::class_module_count(bank.bytes, "Class_rolling");
@@ -2234,7 +2251,7 @@ public:
             // banks (TU3), so only bank 0 module 0 posts.
             for (std::size_t module = 0; module < modules; ++module)
                 for (auto& patch : bank.patches[module])
-                    if (patch->use_engine({}, std::string("data/audio/") + kBanks[i] + ".abk") && (i != 0 || module != 0)) engine_mute_.push_back(patch.get());
+                    if (patch->use_engine(audiofiles, std::string("data/audio/") + kBanks[i] + ".abk") && (i != 0 || module != 0)) engine_mute_.push_back(patch.get());
         }
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
     }
