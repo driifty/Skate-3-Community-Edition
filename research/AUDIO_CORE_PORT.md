@@ -138,6 +138,31 @@ samples were pre-decoded to WAV by vgmstream (against "never convert game files"
   its output device's; the XMA tables and the reverb primes are immortal (a decode on the worker after their
   destruction crashed every engine run at exit, losing the capture and truncating --audio-out WAVs); AudioOut never
   reopens its WAV after finish().
+- Rest of the player's sounds on the engine (this commit):
+  - Rolling bed: rwac/skate3_skateboard.hpp = SFXObj_SkateBoard (port of Wispp skateboard.rs, checked against TU3
+    asm; dumps symbols\sounds\rolling1..7, IDA copy sk83_tu3-rolling.i64): voice 1 stage 2 `Sub0, HI20, LI20, FSS0,
+    Sen0, Gai0, Sen0`, voice 2 stage 5 `Sub0, Sen0 (flange 0), Sen0 (env), Pn21, Sen0 (effect A5D3ADA63608617F = 8 =
+    master in the retail db)`, the local distortion voice; grains straight from audio/grains.big; TU3's alternating
+    update groups (AudioSystem::Update 0x82485190). No Master x0.444 and no -9 dB `kRollingCalibration`.
+    INFERRED: the last grounded surface is held per truck in the air (the port's tags drop to 0 off the ground).
+  - Wheels / rail grind contacts: rwac/skate3_wheels.hpp (SFXObj_Wheels from wheels.big .snr + .sek, sub mix into
+    effect 55E6488906A2E330 local 0; TU3's first spin is the Jump recording), rwac/skate3_rail.hpp (voices A / B,
+    0x824C3FC8 / 0x824C4138 / 0x824C42A8; note: gain-A key is AA81C2EC8304ADF0, not the routing note's). Dumps
+    symbols\sounds\wheelsrail1, IDA copy sk83_tu3-wheelsrail.i64. Hand-over notes: rolling-engine.md,
+    wheels-rail-engine.md (side-session notes).
+  - SFXObj_Collision: 10 states, CreateCollisionVoice 824D25E0 into sub_82497BF8's effect (SurfaceMapping words
+    12..16 by level and the other material's GetAdjustedHardness 82497910 = the port's collision_class); push
+    plant / lift into 748CBC9727A5347F (output 6); leg foley into AEA5BA7E64515945; off-board cloth / rattle / jump
+    into the master (spread 1); footstep splices in TU3's FootStep SubMix voices (sub_82494188).
+  - SFX slider: SFXObj_Master 824D5160 writes it to Master DMix input 2; an offline MixMap probe shows every SFX
+    object's outputs scale linearly with it, so engine sounds take it from the MixMap only (no second multiply;
+    world ambience, not a MixMap object, keeps the direct gain).
+  - Levels (hidden ride, 11.5 s of gameplay): the engine rolling bed is -34.5 dB RMS (A/B with
+    SKATE3_ENGINE_MUTE=SkateBoard), world ambience -46.6. The 2026-11-02 retail-clip comparison had rolling at or
+    just below the ambience, so either TU3's levels put rolling 12 dB over the bed or the port's ambience is ~10 dB
+    quiet (the landing-vs-ambience gap points the same way). Not resolved; TU3's code has no further gain on these
+    (82493300 = the in-world speaker voices, Master outputs 7 / 8).
+  - Diagnostics: SKATE3_ENGINE_MUTE=<voice name> silences that voice's Sends (rwac/plugins/send.hpp).
 - NEXT: Collision CreateCollisionVoice (body / deck / rail-land messages), the other Contacts helpers (824BB8D8,
   824BBA00, 824C01E8, 824C07D8, 824C0DA8), Rail voices (824C3FC8, 824C4138), SkateBoard CreateSkateBoardVoice
   (grain bed, GrainPlayer AudBoard), Wheels CreateWheelsSubmix, footstep splices (classes A/B/C), ambience, emitters,

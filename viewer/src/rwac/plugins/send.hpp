@@ -14,12 +14,28 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
+#include <string>
 #include <span>
 #include <utility>
 #include <vector>
 
 namespace skate3::viewer::audio::rwac {
+
+// HOST diagnostics: SKATE3_ENGINE_MUTE=<voice name> silences that voice's Sends (A/B level measurements of one sound
+// object in a capture). Never destroyed: read on the engine worker, which may outlive the statics at exit.
+inline const std::string& engine_mute_voice() {
+    static const std::string* const name = [] {
+        char* v = nullptr;
+        std::size_t n = 0;
+        auto* s = new std::string();
+        if (_dupenv_s(&v, &n, "SKATE3_ENGINE_MUTE") == 0 && v) *s = v;
+        std::free(v);
+        return s;
+    }();
+    return *name;
+}
 
 class Send : public PlugIn {
     // `mSubMixConnector`: the SubMix slot and its channel count.
@@ -86,8 +102,8 @@ public:
         }
     }
 
-    BufferStatus process(VoiceCore& /*voice*/, Services& services, bool discontinuity) override {
-        const float gain = base.attr(0);
+    BufferStatus process(VoiceCore& voice, Services& services, bool discontinuity) override {
+        const float gain = !engine_mute_voice().empty() && engine_mute_voice() == voice.name ? 0.f : base.attr(0);
         if (discontinuity || reset_ramp) {
             previous_gain = gain;
             reset_ramp = false;

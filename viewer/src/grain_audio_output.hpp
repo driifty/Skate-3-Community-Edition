@@ -1,6 +1,12 @@
 // Continuous WinMM output and the first live board rolling-grain producer.
 // Asset selection, GrainPlayer behavior and rolling A/B gain equations are RECOVERED;
 // per-surface turn tuning, wheel softness, and primary-truck handoff are still provisional.
+//
+// Engine mode (the default; SKATE3_OLD_AUDIO=1 keeps the old renderer): BoardRollingAudio keeps the MixMap and the
+// per-frame PlayerPhysics inputs, and drives TU3's SFXObj_SkateBoard grain bed (rwac/skate3_skateboard.hpp) on the
+// audio engine: its UpdateParams before the frame's MixMap tick, its ProcessUpdate after it, its four grain players as
+// engine timer clients. The .grain files are read from the retail grains.big; no Master scaling, no calibration, no
+// decoded WAVs.
 #pragma once
 
 #include "grain_audio_assets.hpp"
@@ -8,6 +14,9 @@
 #include "mixmap_runtime.hpp"
 #include "audio_capture.hpp"
 #include "audio_device.hpp"
+#include "rwac/audio_engine.hpp"
+#include "rwac/skate3_skateboard.hpp"
+#include "skate3/assets/big_archive.hpp"
 
 #include <Windows.h>
 #include <mmsystem.h>
@@ -15,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -37,6 +47,13 @@ struct BoardAudioSpatialFrame {
     float steering_turn{};
     bool braking{}, special{}, trick_active{}, soft_wheels{}, manual_balance{}, on_foot{};
     bool pushing{}; // PlayerPhysics mbIsGenerallyPushing (the held push)
+    // The SFXCTL_PlayerPhysics fields only the audio-engine SFXObj_SkateBoard (rwac/skate3_skateboard.hpp) reads; their
+    // defaults leave its push ramps, bowl / hill g-force, pattern ducking and second manual latch idle.
+    bool push_contact{};             // the pushing foot's ground contact (audio contact flag bit 25): its rising edge is mbPushStarted (+0x14F)
+    float compression{};             // mCompression (+0x2C8): below 0 a bowl, above 0 a hill (UpdateGForce)
+    std::uint32_t surface_pattern{}; // mSurfacePattern[0] (+0x27C): wheel 0's seam pattern (CheckForPatternScaling)
+    bool flag_174{};                 // PlayerPhysics +0x174 (audio record +0x98 bit 23, unnamed): sets sub_824CA6E0's latch
+    bool feet_on_deck{true};         // mLeftFootOnDeck && mRightFootOnDeck (+0x267 / +0x268): clears that latch
 };
 
 struct ClassRollingPatchUpdate {
@@ -170,6 +187,8 @@ class BoardRollingAudio {
         std::array<GrainPlayer, 2> players{};
         bool bound{};
     };
+    // Engine mode was asked for (AudioEngine::enabled()); engine_ below says whether it started.
+    bool engine_requested_{};
     GrainAudioAssets assets_;
     std::array<Truck, 2> trucks_{};
     GrainRng rng_{};
@@ -189,7 +208,23 @@ class BoardRollingAudio {
     // just below it; flips and landings already matched. Replace with the retail cause when found.
     static constexpr float kRollingCalibration = 0.3548f;
     float user_gain_{1.f};
-    WinMmBlockOutput output_;
+    // The old renderer's stream (none in engine mode).
+    std::unique_ptr<WinMmBlockOutput> output_;
+    // Engine mode: TU3's SFXObj_SkateBoard on the audio engine. engine_board_ is touched only under the engine lock (by
+    // update() and by its grain timers on the engine thread); update() takes that lock while holding mutex_, never the
+    // other way round.
+    bool engine_{};
+    std::unique_ptr<rwac::SkateBoard> engine_board_;
+    std::uint32_t engine_timer_base_{};
+    std::array<float, 3> engine_previous_velocity_{};
+    bool engine_velocity_primed_{};
+    bool engine_push_contact_{};
+    std::array<std::uint32_t, 2> engine_last_tag_{}; // each truck's last grounded surface tag (engine_physics)
+    rwac::SkateBoardPhysics engine_physics_frame_{};
+    float engine_previous_dt_a_{}; // group A's carried time (TU3 AudioSystem +0x1EC; group B's +0x1F0 is the MixMap's, not kept here)
+    std::int32_t engine_toggle_{};
+    float engine_turn_{}, engine_brake_{}, engine_volume_{}, engine_carve_{};
+    std::uint64_t engine_rolling_slots_{};
     std::uint64_t bound_trucks_{};
     std::uint64_t rendered_blocks_{};
     std::uint64_t nonzero_blocks_{};
@@ -377,19 +412,203 @@ private:
         peak_ = std::max(peak_, block_peak);
     }
 
+    // Engine mode: the grains from the retail grains.big (HOST: SyncLoad's bank 3 is the archive's `<name>.grain`
+    // members), db.big for the vault, then TU3's SFXObj_SkateBoard (constructor + InitSFX) with its four grain players
+    // registered as engine timer clients. False (the old renderer then) when anything is missing.
+    bool start_engine(const std::filesystem::path& db_big) {
+        if (!mixmap_) return false;
+        const auto root = db_big.parent_path().parent_path();
+        rwac::SkateBoard::GrainFiles grains;
+        try {
+            const skate3::assets::BigArchive archive(root / "audio" / "grains.big");
+            for (const auto& entry : archive.entries()) {
+                std::string path = entry.path;
+                std::transform(path.begin(), path.end(), path.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (!path.ends_with(".grain")) continue;
+                grains.emplace(rwac::skateboard::grain_name(path),
+                               rwac::GrainData{std::make_shared<const std::vector<std::uint8_t>>(archive.read(entry))});
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "BOARD_ROLLING_ENGINE grains.big: " << e.what() << '\n';
+            return false;
+        }
+        if (grains.empty()) return false;
+        // HOST: a timer id block of its own per instance ('SK' + a running number), so an instance made before the last
+        // one is gone keeps its clients.
+        static std::atomic<std::uint32_t> instances{0};
+        engine_timer_base_ = 0x534B0000u + 4u * (instances.fetch_add(1) & 0x3FFFu);
+        auto& e = rwac::AudioEngine::get();
+        {
+            auto guard = e.lock();
+            if (!e.open_game_audio(root / "audio" / "audiofiles.big") || !e.open_db(db_big)) return false;
+            engine_board_ = std::make_unique<rwac::SkateBoard>(e.vault, grains, engine_timer_base_);
+            engine_board_->init_sfx();
+            auto* board = engine_board_.get();
+            for (std::uint32_t i = 0; i < 4; ++i)
+                e.set_timer_client(engine_timer_base_ + i, [board, i, &e](rwac::AudioCore& core, float period) {
+                    board->grain_timer(i, core, e.rng, period);
+                });
+            for (const auto& name : engine_board_->missing_grains()) std::cout << "BOARD_ROLLING_ENGINE missing grain " << name << '\n';
+        }
+        e.start_output();
+        return true;
+    }
+
+    // `Destroy` 0x824C54F8 at teardown, then the timer clients go.
+    void stop_engine() {
+        if (!engine_board_) return;
+        auto& e = rwac::AudioEngine::get();
+        auto guard = e.lock();
+        engine_board_->destroy(e.core);
+        for (std::uint32_t i = 0; i < 4; ++i) e.clear_timer_client(engine_timer_base_ + i);
+        engine_board_.reset();
+    }
+
+    // The SkateBoard mixer object's outputs SFXObj_SkateBoard reads.
+    rwac::SkateBoardMixerOutputs engine_mixer_outputs() const {
+        constexpr auto board = mixmap_keys::obj(1, 0, 0);
+        rwac::SkateBoardMixerOutputs out{};
+        if (!mixmap_) return out;
+        out.azimuth = mixmap_->raw(board, 0);
+        out.rolling = mixmap_->level(board, 1);
+        out.carve = mixmap_->level(board, 2);
+        out.pitch = mixmap_->pitch_4096(board, 3);
+        out.low_pass = mixmap_->filter_hz(board, 11);
+        out.high_pass = mixmap_->filter_hz(board, 12);
+        out.reverb = mixmap_->level(board, 13);
+        out.rolling_flange = mixmap_->level(board, 21);
+        out.carve_flange = mixmap_->level(board, 22);
+        return out;
+    }
+
+    // HOST: the SFXCTL_PlayerPhysics fields from the port's frame. mvVelocity = the COM velocity (as the old turn code);
+    // mvAcceleration = its change over the frame; both pushing flags = the held push; mbPushStarted = the rising edge of
+    // the pushing foot's contact; mLanded = the solved wheel contacts; the rolling materials through the AudioSurfaceMap
+    // (rolling_id: no material -> 3).
+    rwac::SkateBoardPhysics engine_physics(const std::array<std::uint32_t, 4>& audio_surfaces, const std::array<bool, 4>& wheel_contact,
+                                           float speed, float dt, const BoardAudioSpatialFrame& spatial, bool grinding) {
+        rwac::SkateBoardPhysics p{};
+        p.player_speed = speed;
+        p.velocity = {spatial.com_velocity[0], spatial.com_velocity[1], spatial.com_velocity[2], 0.f};
+        if (engine_velocity_primed_)
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                p.acceleration[axis] = (spatial.com_velocity[axis] - engine_previous_velocity_[axis]) / dt;
+        engine_previous_velocity_ = spatial.com_velocity;
+        engine_velocity_primed_ = true;
+        p.turn = spatial.steering_turn;
+        p.num_wheels_on_ground = static_cast<std::int32_t>(std::count(wheel_contact.begin(), wheel_contact.end(), true));
+        p.pushing_left = p.pushing_right = spatial.pushing;
+        p.push_started = spatial.push_contact && !engine_push_contact_;
+        engine_push_contact_ = spatial.push_contact;
+        p.foot_braking = spatial.braking;
+        p.manual = spatial.manual_balance;
+        p.rail_grind = grinding;
+        p.flag_174 = spatial.flag_174;
+        p.landed = wheel_contact;
+        p.left_foot_on_deck = p.right_foot_on_deck = spatial.feet_on_deck;
+        // INFERRED: PlayerPhysics mWheelMaterial keeps the last contact's material while a wheel is in the air; the port's
+        // tags drop to 0 off the ground, which would switch the grains to smooth asphalt at every take-off and back at
+        // every landing. Hold each truck's last grounded tag instead.
+        for (const std::size_t w : {std::size_t{0}, std::size_t{3}}) {
+            auto& held = engine_last_tag_[w == 0 ? 0 : 1];
+            if (wheel_contact[w] && (audio_surfaces[w] & 0x7fu) != 0) held = audio_surfaces[w] & 0x7fu;
+        }
+        const auto tag = [&](std::size_t w, std::size_t truck) {
+            const auto now = audio_surfaces[w] & 0x7fu;
+            return wheel_contact[w] || engine_last_tag_[truck] == 0 ? now : engine_last_tag_[truck];
+        };
+        p.rolling_material = {rolling_id(tag(0, 0)), rolling_id(tag(3, 1))};
+        p.surface_pattern = static_cast<std::int32_t>(spatial.surface_pattern);
+        p.compression = spatial.compression;
+        p.soft_wheels = spatial.soft_wheels;
+        return p;
+    }
+
+    // AudioSystem::Update 0x82485190's two update groups (RECOVERED; Wispp system.rs `update`): a frame over 0.02 s runs
+    // both; otherwise UpdateParams (group A) and the mixer + ProcessUpdate (group B) alternate, group A with the time of
+    // the frames since its last run. So at 60 Hz the SkateBoard's per-call slews (turn rise / fall, the 0.05 brake step)
+    // run at 30 Hz as in TU3. HOST: only this object follows the toggle; the port's MixMap still ticks every frame.
+    struct EngineGroups { bool a{}, b{}; float a_time{}; };
+    EngineGroups engine_groups(float dt) {
+        const float a_time = engine_previous_dt_a_ + dt;
+        if (static_cast<double>(dt) > 0.02) {
+            engine_toggle_ = 0;
+            engine_previous_dt_a_ = 0.f;
+            return {true, true, a_time};
+        }
+        if (engine_toggle_ != 0) {
+            engine_previous_dt_a_ = dt;
+            engine_toggle_ = (engine_toggle_ - 1) & 1;
+            return {false, true, a_time};
+        }
+        engine_previous_dt_a_ = 0.f;
+        engine_toggle_ = 1;
+        return {true, false, a_time};
+    }
+
+    // SFXObj_SkateBoard::UpdateParams on the engine with the last tick's outputs (read before the engine lock is taken),
+    // then its SetDMixInput writes go into the MixMap for this frame's tick. Caller holds mutex_.
+    void engine_update_params(const rwac::SkateBoardPhysics& physics, float dt) {
+        engine_physics_frame_ = physics;
+        const auto outputs = engine_mixer_outputs();
+        rwac::SkateBoardMixerInputs inputs{};
+        {
+            auto& e = rwac::AudioEngine::get();
+            auto guard = e.lock();
+            if (engine_board_) {
+                rwac::SkateBoardContext ctx{e.core, e.global_effects, e.vault, e.rng, true};
+                engine_board_->update_params(dt, physics, outputs, inputs, ctx);
+            }
+        }
+        constexpr auto board = mixmap_keys::obj(1, 0, 0);
+        for (std::size_t i = 0; i < inputs.value.size(); ++i)
+            if (inputs.written[i]) mixmap_->set_input(board, i, inputs.value[i]);
+    }
+
+    // SFXObj_SkateBoard::ProcessUpdate on the engine with this tick's outputs. Caller holds mutex_.
+    void engine_process_update() {
+        const auto outputs = engine_mixer_outputs();
+        auto& e = rwac::AudioEngine::get();
+        auto guard = e.lock();
+        if (!engine_board_) return;
+        rwac::SkateBoardContext ctx{e.core, e.global_effects, e.vault, e.rng, true};
+        engine_board_->process_update(engine_physics_frame_, outputs, ctx);
+        const std::size_t front = engine_board_->front_left();
+        engine_turn_ = engine_board_->turn_intensity();
+        engine_brake_ = engine_board_->breaking_intensity();
+        engine_volume_ = engine_board_->grains_initialized(front) ? engine_board_->last_rolling(front).volume : 0.f;
+        engine_carve_ = engine_board_->grains_initialized(front) ? engine_board_->last_carve(front).volume : 0.f;
+        engine_rolling_slots_ = static_cast<std::uint64_t>(engine_board_->grains_initialized(0)) +
+                                static_cast<std::uint64_t>(engine_board_->grains_initialized(1));
+    }
+
 public:
     struct CollisionMixOutput { std::int32_t level{}, pitch{4096}; float pan_degrees{}; std::int32_t environment_send{}; };
 
+    // `decoded_grains`: the old renderer's decoded WAVs (not read in engine mode, which reads the retail grains.big).
     BoardRollingAudio(const std::filesystem::path& db_big,
                       const std::filesystem::path& decoded_grains,
                       float master_gain)
-        : assets_(load_grain_audio_assets(db_big, decoded_grains)),
+        : engine_requested_(rwac::AudioEngine::enabled()),
+          assets_(load_grain_audio_assets(db_big, decoded_grains, !engine_requested_)),
           mixmap_(load_mixmap(db_big)),
-          master_gain_(std::clamp(master_gain, 0.f, 1.f) * initialise_mixmap(mixmap_.get())),
-          output_([this](auto& block) { render(block); }) {}
+          master_gain_(std::clamp(master_gain, 0.f, 1.f) * initialise_mixmap(mixmap_.get())) {
+        if (engine_requested_) engine_ = start_engine(db_big);
+        if (!engine_) {
+            if (engine_requested_) assets_ = load_grain_audio_assets(db_big, decoded_grains); // the old renderer's PCM
+            output_ = std::make_unique<WinMmBlockOutput>([this](auto& block) { render(block); });
+        }
+        std::cout << "BOARD_ROLLING_ENGINE " << (engine_ ? "on" : engine_requested_ ? "unavailable (old renderer)" : "off (SKATE3_OLD_AUDIO)")
+                  << '\n';
+    }
+
+    ~BoardRollingAudio() { stop_engine(); }
 
     BoardRollingAudio(const BoardRollingAudio&) = delete;
     BoardRollingAudio& operator=(const BoardRollingAudio&) = delete;
+
+    // Whether the rolling plays on the audio engine (TU3 SFXObj_SkateBoard) rather than the old renderer.
+    bool engine_mode() const { return engine_; }
 
     void set_user_gain(float gain) {
         std::lock_guard lock(mutex_);
@@ -477,18 +696,29 @@ public:
                 previous_surfaces_[truck] = ids[truck];
             }
             const bool on_metal = ids[0] == 9;
-            mixmap_->set_input(board, 0, surface_pulse ? 32767 : 0);
-            mixmap_->set_input(board, 6, on_metal ? 32767 : 0);
-            // UpdateRolling 824C6198: SkateBoard DMix input 4 = 0x7FFF while foot braking or generally pushing.
-            mixmap_->set_input(board, 4, spatial.braking || spatial.pushing ? 32767 : 0);
+            if (!engine_) { // engine mode: the SFXObj_SkateBoard port writes SkateBoard inputs 0 and 2..6 below
+                mixmap_->set_input(board, 0, surface_pulse ? 32767 : 0);
+                mixmap_->set_input(board, 6, on_metal ? 32767 : 0);
+                // UpdateRolling 824C6198: SkateBoard DMix input 4 = 0x7FFF while foot braking or generally pushing.
+                mixmap_->set_input(board, 4, spatial.braking || spatial.pushing ? 32767 : 0);
+            }
             mixmap_->set_input(mixmap_keys::obj(1, 9, 0), 0, spatial.on_foot ? 32767 : 0);
             write_objpos(mixmap_keys::ctl(1, 1, 0), 0, spatial, spatial.com_position, spatial.com_velocity);
             write_objpos(mixmap_keys::ctl(1, 2, 0), 1, spatial, spatial.board_position, spatial.board_velocity);
+            // TU3 order: every object's UpdateParams (group A), the mixer update, then every ProcessUpdate (group B).
+            bool engine_group_b = false;
+            if (engine_) {
+                const auto groups = engine_groups(dt);
+                engine_group_b = groups.b;
+                if (groups.a)
+                    engine_update_params(engine_physics(audio_surfaces, wheel_contact, speed, groups.a_time, spatial, grinding), groups.a_time);
+            }
             mixmap_->tick(dt);
             rail_grind_ = {grinding, mixmap_->raw(rail, 0), mixmap_->level(rail, 1),
                            mixmap_->level(rail, 5), mixmap_->level(rail, 6),
                            mixmap_->pitch_4096(rail, 2), mixmap_->filter_hz(rail, 3),
                            mixmap_->filter_hz(rail, 4)};
+            if (engine_group_b) engine_process_update();
         } else {
             rail_grind_ = {grinding};
         }
@@ -512,6 +742,16 @@ public:
         peak_player_gain_b_ = std::max(peak_player_gain_b_, gain_b);
         peak_brake_intensity_ = std::max(peak_brake_intensity_, brake_intensity_);
         if (brake_intensity_ > 0.f) min_braking_gain_a_ = std::min(min_braking_gain_a_, gain_a);
+        if (engine_) { // the stats follow the engine SkateBoard (its front-left slot's grain parameters)
+            last_turn_intensity_ = engine_turn_;
+            last_brake_intensity_ = engine_brake_;
+            last_player_gain_a_ = engine_volume_;
+            last_player_gain_b_ = engine_carve_;
+            peak_turn_intensity_ = std::max(peak_turn_intensity_, engine_turn_);
+            peak_player_gain_b_ = std::max(peak_player_gain_b_, engine_carve_);
+            peak_brake_intensity_ = std::max(peak_brake_intensity_, engine_brake_);
+            if (engine_brake_ > 0.f) min_braking_gain_a_ = std::min(min_braking_gain_a_, engine_volume_);
+        }
         for (unsigned truck = 0; truck < 2; ++truck) {
             const auto tag = audio_surfaces[wheel[truck]] & 0x7fu;
             const auto id = rolling_id(tag);
@@ -529,6 +769,7 @@ public:
                           << " grounded=" << grounded[truck] << '\n';
                 reported_tags_[truck] = tag;
             }
+            if (engine_) continue; // the old renderer's grain players stay idle in engine mode
             if (!binding.asset || id >= 7 && id != 9) {
                 stop_truck(trucks_[truck]);
                 continue;
@@ -672,6 +913,13 @@ public:
         mixmap_->set_input(key, 0, 0);
         mixmap_->set_input(key, 1, 0);
         return out;
+    }
+
+    // SFXCTL_3DColPos of collision state `slot` (0..9): its 3D position inputs, written without a tick.
+    void collision_slot_position(std::size_t slot, const std::array<float, 3>& position, const BoardAudioSpatialFrame& spatial) {
+        std::lock_guard lock(mutex_);
+        if (!mixmap_ || slot >= 10) return;
+        write_objpos(mixmap_keys::ctl(3, 0, static_cast<std::uint32_t>(slot)), 2 + slot, spatial, position, {0.f, 0.f, 0.f});
     }
 
     float master_gain() const { return master_gain_; }
@@ -891,7 +1139,7 @@ public:
         return row ? (*row)[5] : 0;
     }
 
-    bool output_failed() const { return output_.failed(); }
+    bool output_failed() const { return output_ ? output_->failed() : engine_ && rwac::AudioEngine::get().output_failed(); }
     const std::vector<std::string>& unresolved_members() const { return assets_.unresolved_members; }
     struct Stats {
         std::uint64_t bound_trucks{}, active_trucks{}, grain_starts{}, rendered_blocks{}, nonzero_blocks{};
@@ -937,7 +1185,13 @@ public:
         result.has_mixmap_physics = mixmap_physics_controller_;
         result.mixmap_zero_level = mixmap_zero_level_;
         result.last_grinding = last_grinding_;
-        result.output_failed = output_.failed();
+        result.output_failed = output_failed();
+        if (engine_) { // the engine's mastered output (all its sounds) and the SkateBoard's rolling grain slots
+            const auto& e = rwac::AudioEngine::get();
+            result.rendered_blocks = e.frames_rendered();
+            result.peak = e.peak();
+            result.active_trucks = engine_rolling_slots_;
+        }
         for (const auto& truck : trucks_) result.active_trucks += truck.bound ? 1u : 0u;
         for (const auto& truck : trucks_)
             for (const auto& player : truck.players) {

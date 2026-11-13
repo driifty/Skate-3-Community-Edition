@@ -2090,7 +2090,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     else std::cout<<"ENV_BUS: no audio_reverb region pack for "<<options.map.stem().string()<<" (reverb01 everywhere)\n";
                 }catch(const std::exception& e){std::cerr<<"ENV_BUS unavailable: "<<e.what()<<'\n';env_bus.reset();}
             }
-            if(std::filesystem::is_regular_file(db_path)&&std::filesystem::is_directory(decoded)){
+            // On the audio engine the rolling bed reads the .grain files from audio/grains.big; the decoded WAVs are only for
+            // the old renderer (SKATE3_OLD_AUDIO=1).
+            if(std::filesystem::is_regular_file(db_path)&&(std::filesystem::is_directory(decoded)||viewer::audio::rwac::AudioEngine::enabled())){
                 try{
                     board_audio=loading_work([&]{return std::make_unique<viewer::audio::BoardRollingAudio>(db_path,decoded,menu_options.audio_volume);});
                     std::cout<<"BOARD_AUDIO ready: retail GrainPlayer assets and continuous stereo output";
@@ -6698,6 +6700,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 spatial.manual_balance=audio_manual_balance;
                 spatial.on_foot=is_biped(state);
                 spatial.pushing=graph_pushing&&!is_biped(state);
+                spatial.push_contact=audio_push_contact;                                        // its rising edge = mbPushStarted
+                spatial.surface_pattern=riding?riding->wheel_lines.seam_patterns[0]:0u;        // mSurfacePattern[0] (pattern ducking)
                 if(collision_audio)collision_audio->begin_audio_frame(lab.timestep());
                 if(board_audio)board_audio->update(audio_surfaces,wheel_contact,rf::length(ground_velocity),lab.timestep(),spatial,air==Air::grind);
                 if(foot_drag_audio){
@@ -6726,7 +6730,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     wf.occlusion=board_audio->wheel_occlusion(); // PlayerPhysics +0x2A8 (sub_824B2088), set in this frame's update
                     wf.time_scale=1.f;                            // PlayerPhysics +0xDC: no slow motion in the port
                     wheels_audio->update(wf,{board_audio->mix_level(wk,1),board_audio->mix_level(wk,5),board_audio->mix_level(wk,6),
-                                             board_audio->mix_level(wk,7),board_audio->mix_pitch(wk,2),board_audio->mix_level(wk,3),board_audio->mix_raw(wk,0)});
+                                             board_audio->mix_level(wk,7),board_audio->mix_pitch(wk,2),board_audio->mix_level(wk,3),board_audio->mix_raw(wk,0),
+                                             board_audio->mix_level(wk,4)}); // level 4: the FlangeSub A send
                 }
                 if(board_audio){ // SKATE3_MIXMAP_EXPLAIN=<hex key>:<output>[,<output>...]: the node trees every 6 frames (diagnostics)
                     static const auto spec=[]{char* v=nullptr;std::size_t n=0;std::string s;if(_dupenv_s(&v,&n,"SKATE3_MIXMAP_EXPLAIN")==0&&v)s=v;std::free(v);return s;}();
@@ -6945,6 +6950,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                                            state==PS::BipedAir,spatial.com_velocity[1],
                                                            publication.offboard.flag_311, // board held in hand (CheckForCloth)
                                                            *board_audio);
+                    collision_audio->update_collisions(spatial,lab.timestep(),*board_audio); // TU3 collision states on the audio engine
                 }
                 if(collision_audio&&board_audio&&riding){
                     const std::array<float,3> impact_position{board_position[0],board_position[1],board_position[2]};
@@ -8169,24 +8175,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // physics. Apply the live SFX slider every UI frame to every active
                 // gameplay output, as well as to FE one-shots in PauseMenuHost.
                 const float sfx_gain=std::clamp(menu->game_settings().sfx_volume,0.f,1.f);
-                if(board_audio)board_audio->set_user_gain(sfx_gain);
-                if(class_rolling_audio)class_rolling_audio->set_user_gain(sfx_gain);
-                if(collision_audio)collision_audio->set_user_gain(sfx_gain);
-                if(trick_audio)trick_audio->set_user_gain(sfx_gain);
-                if(shoe_audio)shoe_audio->set_user_gain(sfx_gain);
-                if(grind_audio)grind_audio->set_user_gain(sfx_gain);
-                if(foot_drag_audio)foot_drag_audio->set_user_gain(sfx_gain);
-                if(squeaks_audio)squeaks_audio->set_user_gain(sfx_gain);
-                if(sense_of_speed_audio)sense_of_speed_audio->set_user_gain(sfx_gain);
-                if(board_rattle_audio)board_rattle_audio->set_user_gain(sfx_gain);
-                if(clothing_audio)clothing_audio->set_user_gain(sfx_gain);
-                if(treatment_audio)treatment_audio->set_user_gain(sfx_gain);
-                if(seams_audio)seams_audio->set_user_gain(sfx_gain);
-                if(wheels_audio)wheels_audio->set_user_gain(sfx_gain);
-                if(wheel_skid_audio)wheel_skid_audio->set_user_gain(sfx_gain);
-                if(board_slide_audio)board_slide_audio->set_user_gain(sfx_gain);
+                // SFXObj_Master::UpdateParams 824D5160: the SFX slider is the Master object's DMix input 2; the MixMap
+                // carries it to the SFX objects' outputs, which is how it reaches the sounds on the audio engine.
+                if(board_audio&&viewer::audio::rwac::AudioEngine::enabled())
+                    board_audio->mix_input(viewer::audio::mixmap_keys::master,2,static_cast<std::int32_t>(std::lround(sfx_gain*32767.f)));
+                // On the engine the MixMap already carries the slider into every SFX object's outputs (Master input 2, linear),
+                // so the objects driven by those outputs take no second multiply; world ambience is not a MixMap object.
+                const float object_gain=viewer::audio::rwac::AudioEngine::enabled()?1.f:sfx_gain;
+                if(board_audio)board_audio->set_user_gain(object_gain);
+                if(class_rolling_audio)class_rolling_audio->set_user_gain(object_gain);
+                if(collision_audio)collision_audio->set_user_gain(object_gain);
+                if(trick_audio)trick_audio->set_user_gain(object_gain);
+                if(shoe_audio)shoe_audio->set_user_gain(object_gain);
+                if(grind_audio)grind_audio->set_user_gain(object_gain);
+                if(foot_drag_audio)foot_drag_audio->set_user_gain(object_gain);
+                if(squeaks_audio)squeaks_audio->set_user_gain(object_gain);
+                if(sense_of_speed_audio)sense_of_speed_audio->set_user_gain(object_gain);
+                if(board_rattle_audio)board_rattle_audio->set_user_gain(object_gain);
+                if(clothing_audio)clothing_audio->set_user_gain(object_gain);
+                if(treatment_audio)treatment_audio->set_user_gain(object_gain);
+                if(seams_audio)seams_audio->set_user_gain(object_gain);
+                if(wheels_audio)wheels_audio->set_user_gain(object_gain);
+                if(wheel_skid_audio)wheel_skid_audio->set_user_gain(object_gain);
+                if(board_slide_audio)board_slide_audio->set_user_gain(object_gain);
                 if(ambience_audio)ambience_audio->set_user_gain(sfx_gain);
-                if(world_emitters)world_emitters->set_user_gain(sfx_gain);
+                if(world_emitters)world_emitters->set_user_gain(object_gain);
                 if(music_system){ // ==== music ==== profile mode, FE state, MixMap inputs, then the per-frame update
                     auto& gs=menu->game_settings();
                     music_system->sync_player(gs);

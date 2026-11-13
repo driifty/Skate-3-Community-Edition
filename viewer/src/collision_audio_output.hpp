@@ -8,6 +8,7 @@
 #include "shared_eq_bus0.hpp"
 #include "aems_env_bus.hpp"
 #include "rwac/skate3_splice.hpp"
+#include "rwac/skate3_rail.hpp"
 
 #include <algorithm>
 #include <array>
@@ -149,6 +150,11 @@ class CollisionAudioOutput {
     bool e_ollie_wood_{};
     EngineSplice e_takeoff_scrape_, e_ollie_l4_, e_land_l4_;     // mpScrape, mpOllieL4, mpLandL4
     std::array<EngineSplice, 4> e_hands_{};                      // on (right, left), off (right, left)
+    EngineSplice e_push_down_, e_push_up_;                       // Contacts +0x54 / +0x5C: push foot plant / lift
+    EngineSplice e_push_stroke_, e_push_plant_;                  // SFXObj_Clothing leg foley
+    std::array<EngineSplice, 2> e_cloth_{}, e_rattle_{};         // SFXObj_OffBoard foot cloth / held-board rattle
+    EngineSplice e_jump_up_, e_jump_down_;                       // SFXObj_OffBoard jump cloth
+    rwac::Skate3RailContacts e_rail_;                            // TU3 SFXObj_Rail grind contact voices A / B
     std::uint32_t deck_surface_tag_{};                           // the deck's contact surface (update_deck), 0 = none
     std::uint32_t hit_land_type_{};                              // eOllieLandType of the latest wheel hits
 
@@ -210,7 +216,7 @@ class CollisionAudioOutput {
     void engine_update_jumps_and_lands(float dt, BoardRollingAudio& m) {
         const auto out = [&](std::size_t n) { return m.mix_level(kContactsObj, n); };
         const std::int32_t pitch = m.mix_pitch(kContactsObj, 1), az = m.mix_raw(kContactsObj, 0);
-        const std::int32_t o2 = out(2), o3 = out(3), o7 = out(7), o12 = out(12), o13 = out(13), o15 = out(15);
+        const std::int32_t o2 = out(2), o3 = out(3), o6 = out(6), o7 = out(7), o12 = out(12), o13 = out(13), o15 = out(15);
         auto& e = engine();
         auto guard = e.lock();
         if (e_ollie_) {
@@ -230,11 +236,156 @@ class CollisionAudioOutput {
         rwac::follow(e, e_dark_land_, o3, pitch, az, o15, dt);
         if (e_manual_.sound)
             rwac::follow(e, e_manual_.sound, vol_for_wheel_hit(e.vault, o3, 4, 0, e_manual_.land_type), pitch, az, dt);
+        // 0x824BF268: the push plant / lift follow output 6, pitch output 1.
+        rwac::follow(e, e_push_down_, o6, pitch, az, dt);
+        rwac::follow(e, e_push_up_, o6, pitch, az, dt);
     }
+    // ---- TU3 CSTATEMGR_Collision / SFXObj_Collision on the engine (skate2-audio collision.rs, Wispp, GPL-3.0) ----
+    // AudioSystem::PlayCollisionSound 82486EF0 attaches one of ten states (the oldest attached is detached when none
+    // is free); every frame UpdateParams 824D1E00 sets its object's DMix inputs (0 = 0x7FFF while a splice plays, 1 =
+    // the severity's weight) and ProcessUpdate 824D2318 either starts the pair (StartCollision 824D1F68: per side with
+    // a material and a level, the voice of CreateCollisionVoice 824D25E0 and the splice in it at volume 0) or updates
+    // each playing splice: vol = trunc(trunc(level / 32767 x material volume output) x splice volume / 32767), pitch =
+    // trunc(pitch output x splice pitch / 4096), azimuth output 0, spread 0; the state detaches when both have ended.
+    struct EngineCollision {
+        bool attached{}, started{};
+        std::array<std::int32_t, 2> material{143, 143}, severity{3, 3}, volume{};
+        std::array<float, 3> position{};
+        std::uint64_t tick{};
+        struct Data { EngineSplice splice; std::optional<rwac::VoiceId> voice; std::int32_t volume{}, pitch{4096}; };
+        std::array<Data, 2> data{};
+    };
+    std::array<EngineCollision, 10> e_coll_{};
+    std::uint64_t e_coll_tick_{};
+
+    // sub_82497BF8 (TU3): the collision's effect sub mix from the material's SurfaceMapping words 12..16 (row 94 past
+    // 93): L1 word 12, L3 word 16, otherwise by the other material's GetAdjustedHardness 82497910 (none or soft 13,
+    // medium 14, hard 15).
+    std::int32_t collision_effect(std::int32_t material, std::int32_t level, std::int32_t other) const {
+        const auto row = material >= 0 && material <= 93 ? static_cast<std::size_t>(material) : std::size_t{94};
+        if (row >= tuning_.surface_eq.size()) return 8;
+        const auto& words = tuning_.surface_eq[row];
+        if (level == 0) return words[0];
+        if (level == 1) return words[4];
+        if (other != 143) {
+            const auto hardness = tuning_.collision_class(other);
+            if (hardness == 1) return words[2];
+            if (hardness != 0) return words[3];
+        }
+        return words[1];
+    }
+    void engine_detach_collision(rwac::AudioEngine& e, EngineCollision& c) {
+        for (auto& d : c.data) {
+            rwac::release(e, d.splice);
+            if (d.voice) e.core.release_voice(*d.voice);
+            d = {};
+        }
+        c.attached = c.started = false;
+    }
+    // PlayCollisionSound: GetFreeState (else the oldest attachment, detached) and Attach.
+    bool engine_play_collision(const std::array<std::int32_t, 2>& materials, const std::array<std::int32_t, 2>& tiers,
+                               const std::array<std::int32_t, 2>& levels, const std::array<float, 3>& position) {
+        auto& e = engine();
+        auto guard = e.lock();
+        auto slot = std::find_if(e_coll_.begin(), e_coll_.end(), [](const EngineCollision& c) { return !c.attached; });
+        if (slot == e_coll_.end()) {
+            slot = std::min_element(e_coll_.begin(), e_coll_.end(), [](const EngineCollision& a, const EngineCollision& b) { return a.tick < b.tick; });
+            engine_detach_collision(e, *slot);
+        }
+        *slot = {};
+        slot->attached = true;
+        slot->material = materials;
+        slot->severity = tiers;
+        slot->volume = levels;
+        slot->position = position;
+        slot->tick = ++e_coll_tick_;
+        ++voices_started_;
+        std::cout << "CONTACTS_ENGINE collision slot=" << (slot - e_coll_.begin()) << " materials=" << materials[0] << ',' << materials[1]
+                  << " levels=" << tiers[0] << ',' << tiers[1] << " volumes=" << levels[0] << ',' << levels[1] << '\n';
+        return true;
+    }
+public:
+    // The collision states' frame: UpdateParams (DMix inputs, the slot's 3D position) and ProcessUpdate. Every frame.
+    void update_collisions(const BoardAudioSpatialFrame& spatial, float dt, BoardRollingAudio& mixmap) {
+        if (!engine_) return;
+        const float frame_dt = std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f;
+        for (std::size_t i = 0; i < e_coll_.size(); ++i) {
+            auto& c = e_coll_[i];
+            const auto key = mixmap_keys::obj(3, 0, static_cast<std::uint32_t>(i));
+            if (!c.attached) continue;
+            const bool playing = c.data[0].splice || c.data[1].splice;
+            const auto severity = c.severity[0] > c.severity[1] ? c.severity[0] : c.severity[1];
+            mixmap.mix_input(key, 0, playing ? 0x7FFF : 0);
+            mixmap.mix_input(key, 1, playing ? (severity == 1 ? 0x4E20 : severity == 2 ? 0x7FFF : 0x2710) : 0);
+            mixmap.collision_slot_position(i, c.position, spatial);
+            // GetMaterialVolume / GetWetLevel 824D21D0 / GetPitch 824D22B8: the material's nicotine type's outputs.
+            std::array<std::int32_t, 2> matvol{}, wet{}, pitch{};
+            for (std::size_t s = 0; s < 2; ++s) {
+                const auto out = level_output(c.material[s], tuning_);
+                matvol[s] = mixmap.mix_level(key, out);
+                wet[s] = mixmap.mix_level(key, out - 10);
+                pitch[s] = mixmap.mix_pitch(key, pitch_output(c.material[s], tuning_));
+            }
+            const std::int32_t az = mixmap.mix_raw(key, 0);
+            bool detached = false;
+            {
+            auto& e = engine();
+            auto guard = e.lock();
+            if (!playing && !c.started) {
+                // StartCollision: each side with a material and a level whose splicer info has a sound.
+                c.started = true;
+                for (std::size_t s = 0; s < 2; ++s) {
+                    if (c.material[s] == 143 || c.severity[s] == 3) continue;
+                    const auto info = tuning_.sample(c.material[s], c.material[1 - s], c.severity[s], true);
+                    if (!info || info->at(1) < 0) continue;
+                    c.data[s].volume = info->at(2);
+                    c.data[s].pitch = info->at(3);
+                    const auto bank = static_cast<std::size_t>(std::clamp(info->at(0), 0, 2));
+                    if (!e.splice_bank(bank, bank == 0 ? "data/audio/Skate_Collisions.bnk" : bank == 1 ? "data/audio/Skate_Metal.bnk"
+                                                                                                    : "data/audio/HOM_Set_1.bnk"))
+                        continue;
+                    // CreateCollisionVoice 824D25E0: stage 4, mono "Collision SubMix" and two Sends: GlobalEffects' env
+                    // send at the wet level, the effect sub mix sub_82497BF8 picks (local player).
+                    const auto voice = e.core.create_voice(4, "Collision SubMix", {
+                        rwac::PlugInConfig{rwac::kind::SubMix{"Collision SubMix"}, 1},
+                        rwac::PlugInConfig{rwac::kind::Send{}, 1},
+                        rwac::PlugInConfig{rwac::kind::Send{}, 1},
+                    });
+                    if (!voice) continue;
+                    e.core.connect_send(rwac::PluginRef{*voice, 1}, e.global_effects.reverb_sub_mix());
+                    e.core.set_attribute(rwac::PluginRef{*voice, 1}, 0, static_cast<float>(wet[s]) * kInv32767);
+                    const auto fx = collision_effect(c.material[s], c.severity[s], c.material[1 - s]);
+                    e.core.connect_send(rwac::PluginRef{*voice, 2}, e.global_effects.skate3_effect(e.core, fx, true, e.vault, e.rng));
+                    c.data[s].voice = *voice;
+                    c.data[s].splice = rwac::play_splice(e, bank, info->at(1), rwac::PluginRef{*voice, 0});
+                    std::cout << "CONTACTS_ENGINE collision_start slot=" << i << " side=" << s << " bank=" << bank << " cue=" << info->at(1)
+                              << " effect=" << fx << '\n';
+                }
+                if (!c.data[0].splice && !c.data[1].splice) { engine_detach_collision(e, c); detached = true; }
+            } else {
+                for (std::size_t s = 0; s < 2; ++s) {
+                    auto& d = c.data[s];
+                    if (!d.splice) continue;
+                    const auto base = rwac::fctiwz(static_cast<float>(c.volume[s]) * kInv32767 * static_cast<float>(matvol[s]));
+                    const auto vol = rwac::fctiwz(static_cast<float>(base) * (static_cast<float>(d.volume) * kInv32767));
+                    const auto p = rwac::fctiwz(static_cast<float>(pitch[s]) * (static_cast<float>(d.pitch) * kInv4096));
+                    rwac::follow(e, d.splice, vol, p, az, frame_dt);
+                }
+                if (!c.data[0].splice && !c.data[1].splice) { engine_detach_collision(e, c); detached = true; }
+            }
+            }
+            if (detached) { // CSTATE_Collision::Detach: the object's inputs cleared
+                mixmap.mix_input(key, 0, 0);
+                mixmap.mix_input(key, 1, 0);
+            }
+        }
+    }
+private:
     void engine_release_all() {
         if (!engine_) return;
         auto& e = engine();
         auto guard = e.lock();
+        for (auto& c : e_coll_) if (c.attached) engine_detach_collision(e, c);
         for (auto& s : e_catch_) rwac::release(e, s);
         rwac::release(e, e_dark_land_);
         for (auto& s : e_scrape_) rwac::release(e, s);
@@ -246,6 +397,10 @@ class CollisionAudioOutput {
         rwac::release(e, e_ollie_l4_);
         rwac::release(e, e_land_l4_);
         for (auto& s : e_hands_) rwac::release(e, s);
+        for (auto* s : {&e_push_down_, &e_push_up_, &e_push_stroke_, &e_push_plant_, &e_jump_up_, &e_jump_down_}) rwac::release(e, *s);
+        for (auto& s : e_cloth_) rwac::release(e, s);
+        for (auto& s : e_rattle_) rwac::release(e, s);
+        e_rail_.release_all(e);
     }
 
     void render_contacts_block(std::array<float, 256 * 6>& block) {
@@ -293,12 +448,31 @@ class CollisionAudioOutput {
     }
 public:
     void update_push_foley(bool stroke, bool plant, bool bail, float dt, BoardRollingAudio& mixmap) {
-        if (!foley_bank_) return;
+        if (!foley_bank_ && !engine_) return;
         constexpr auto clothing = mixmap_keys::obj(1, 6, 0);
         const auto level = mixmap.mix_level(clothing, 4), pitch = mixmap.mix_pitch(clothing, 3), raw = mixmap.mix_raw(clothing, 0);
         const float azimuth = static_cast<float>(raw) * (360.f / 65535.f);
         const bool rising = stroke && !was_push_stroke_;
         was_push_stroke_ = stroke;
+        if (engine_) {
+            // HandleLegFoley 824DBBB8: sk8_foley 73 / 74 (splice bank 7) straight into effect AEA5BA7E64515945 (local);
+            // UpdateLegFoley 824DC7D8 follows Clothing output 4, pitch output 3, azimuth output 0.
+            auto& e = engine();
+            auto guard = e.lock();
+            const auto start = [&](EngineSplice& slot, std::int32_t cue) {
+                rwac::release(e, slot);
+                slot = rwac::play_splice(e, 7, cue, effect(e, 0xAEA5BA7E64515945ull));
+                ++push_foley_posts_; ++voices_started_;
+                std::cout << "CONTACTS_ENGINE push_foley cue=" << cue << '\n';
+            };
+            if (!e_push_stroke_) { if (rising) start(e_push_stroke_, 73); }
+            else if (plant || bail) rwac::release(e, e_push_stroke_);
+            if (plant) start(e_push_plant_, 74);
+            else if (bail) rwac::release(e, e_push_plant_);
+            const float frame_dt = std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f;
+            for (auto* slot : {&e_push_stroke_, &e_push_plant_}) rwac::follow(e, *slot, std::clamp(level, 0, 32767), pitch, raw, frame_dt);
+            return;
+        }
         if ((rising || plant) && eq_bus0_) eq_bus0_->resolve(true);
         std::lock_guard lock(foot_tap_mutex_);
         const auto start = [&](std::uint32_t id) {
@@ -678,6 +852,25 @@ private:
     // sub_824BBB28 (skate-audio contacts.rs plant_lift): the push foot planting plays sk8_foley 84 / 88 / 92 / 80 / 76 by
     // wheel 0's material kind, lifting 85 / 89 / 93 / 81 / 77.
     void post_push_plant(std::uint32_t wheel_surface_tag, BoardRollingAudio& mixmap, bool lift = false) {
+        if (engine_) {
+            // 0x824BB8D8 (plant) / 0x824BBA00 (lift): the material's SurfaceMapping word 5 picks the cue (sets B / A),
+            // splice bank 7 (sk8_foley), straight into effect 748CBC9727A5347F; followed by 0x824BF268.
+            const auto kind = static_cast<std::size_t>(std::clamp(mixmap.contact_material_kind(wheel_surface_tag), 0, 4));
+            static constexpr std::array<std::uint64_t, 5> down{0x1A5D3CDBA6C160D0ull, 0x6C93C9BAD7B07C6Bull, 0x9CCABF46584CA16Cull,
+                                                               0x57553DC3A33C9B38ull, 0x4F138972C957C8AFull};
+            static constexpr std::array<std::uint64_t, 5> up{0x2D97D30AEA78BCE2ull, 0x73CB69882A79481Bull, 0x767F6CAEACB748C8ull,
+                                                             0xA17BA1994B766B55ull, 0x8D8EF475983B33A8ull};
+            auto& e = engine();
+            auto guard = e.lock();
+            auto& slot = lift ? e_push_up_ : e_push_down_;
+            rwac::release(e, slot);
+            const auto cue = e.vault.i32(kContactsColl, (lift ? up : down)[kind]);
+            slot = rwac::play_splice(e, 7, cue, effect(e, 0x748CBC9727A5347Full));
+            ++push_plant_posts_;
+            ++voices_started_;
+            std::cout << "CONTACTS_ENGINE " << (lift ? "push_lift" : "push_plant") << " kind=" << kind << " cue=" << cue << '\n';
+            return;
+        }
         if (!foley_bank_) return;
         const auto kind = static_cast<std::size_t>(std::clamp(mixmap.contact_material_kind(wheel_surface_tag), 0, 4));
         const auto output = mixmap.contacts_current_mix_output(6);
@@ -917,6 +1110,7 @@ private:
             tuning_.sample(materials[0], materials[1], tiers[0], true),
             tuning_.sample(materials[1], materials[0], tiers[1], true)};
         if (!samples[0] && !samples[1]) return false;
+        if (engine_) return engine_play_collision(materials, tiers, levels, position);
 
         std::int32_t max_tier = 0;
         if (tiers[0] == 3) max_tier = tiers[1];
@@ -1048,7 +1242,7 @@ public:
             {
                 auto guard = e.lock();
                 ok = e.open_game_audio(audiofiles_big) && e.open_db(db_big) && e.splice_bank(0, "data/audio/Skate_Collisions.bnk") &&
-                     e.splice_bank(7, "data/audio/sk8_foley.bnk");
+                     e.splice_bank(7, "data/audio/sk8_foley.bnk") && rwac::Skate3RailContacts::open(e);
             }
             if (ok) {
                 e.start_output();
@@ -1100,6 +1294,56 @@ public:
     void update_offboard_foley(bool on_foot_ground, const std::array<bool, 2>& foot_down,
                                float com_speed, bool offboard_air, float com_vertical_speed, bool board_in_hand,
                                BoardRollingAudio& mixmap) {
+        if (engine_) {
+            // CheckForCloth 824E9D10 / CheckForJumps / UpdateCloth 824EA9C8 / UpdateRattle 824EAC38 / UpdateJumps 824E9AB8
+            // (skate2-audio offboard.rs `play` / `mixer_update`): each new step replaces its foot's cloth splice (sk8_foley
+            // 62..64 by speed) and, holding the board, its rattle (Skate_Collisions 1121..1123); a jump replaces the
+            // jump-up cloth (65), the fall replaces both with the jump-down cloth (66). Splices straight into the mastering
+            // mix (no effect: these are not sub_82491108 callers), spread 1 for the local player, followed by OffBoard
+            // output 3 (cloth) / 12 (rattle) / 9 (jump up) / 10 (jump down), pitch output 1, azimuth output 0.
+            constexpr auto offboard = mixmap_keys::obj(1, 9, 0);
+            const std::int32_t o3 = mixmap.mix_level(offboard, 3), o9 = mixmap.mix_level(offboard, 9), o10 = mixmap.mix_level(offboard, 10),
+                               o12 = mixmap.mix_level(offboard, 12), pitch = mixmap.mix_pitch(offboard, 1), az = mixmap.mix_raw(offboard, 0);
+            const bool jump_edge = offboard_air && was_on_foot_ && !was_offboard_air_;
+            const bool falling = com_vertical_speed <= 0.f;
+            auto& e = engine();
+            auto guard = e.lock();
+            const auto play = [&](EngineSplice& slot, std::size_t bank, std::int32_t cue, const char* what) {
+                rwac::release(e, slot);
+                slot = rwac::play_splice(e, bank, cue, e.master_sub_mix);
+                ++voices_started_;
+                std::cout << "CONTACTS_ENGINE offboard " << what << " cue=" << cue << '\n';
+            };
+            if (on_foot_ground) {
+                const auto band = com_speed > 7.5f ? 2 : com_speed > 2.5f ? 1 : 0;
+                for (std::size_t foot = 0; foot < 2; ++foot)
+                    if (foot_down[foot] && !was_foot_down_[foot]) {
+                        play(e_cloth_[foot], 7, 62 + band, foot == 0 ? "walk_A" : "walk_B");
+                        if (board_in_hand) play(e_rattle_[foot], 0, 1121 + band, "carry");
+                    }
+            }
+            if (jump_edge) {
+                play(e_jump_up_, 7, 65, "jump");
+                offboard_jump_active_ = true;
+                offboard_jump_held_ = true;
+            }
+            if (offboard_jump_active_ && offboard_air && falling && !was_falling_) {
+                rwac::release(e, e_jump_up_);
+                play(e_jump_down_, 7, 66, "jump_apex");
+                offboard_jump_active_ = false;
+            }
+            if (!offboard_air) offboard_jump_active_ = false;
+            was_falling_ = falling;
+            was_foot_down_ = on_foot_ground ? foot_down : std::array<bool, 2>{};
+            was_on_foot_ = on_foot_ground || offboard_air;
+            was_offboard_air_ = offboard_air;
+            const float dt = 1.f / 60.f; // HOST: the state's delta (the caller passes none); the splices only use it for fades
+            for (auto& s : e_cloth_) rwac::follow(e, s, o3, pitch, az, dt, 1.f);
+            for (auto& s : e_rattle_) rwac::follow(e, s, o12, pitch, az, dt, 1.f);
+            rwac::follow(e, e_jump_up_, o9, pitch, az, dt, 1.f);
+            rwac::follow(e, e_jump_down_, o10, pitch, az, dt, 1.f);
+            return;
+        }
         if (!foley_bank_) return;
         if (on_foot_ground) {
             const auto band = com_speed > 7.5f ? 2u : com_speed > 2.5f ? 1u : 0u;
@@ -1137,6 +1381,24 @@ public:
         const auto layer = family == 1 || family == 2 || family == 4 ? 0 : family == 5 ? 3 : 2;
         if (rail_land_buffer_ > 0.f) rail_land_buffer_ -= std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f;
         if (grinding && !grind_contact_active_) land_rail(audio_material, family, speed_mps, position, spatial, dt, mixmap);
+        if (engine_) {
+            // SFXObj_Rail's grind contact voices (UpdateParams 824C28B0 -> 824C3FC8 / 824C4138, ProcessUpdate 824C39E0 ->
+            // 824C42A8) every frame, from the Rail MixMap outputs BoardRollingAudio read after its tick.
+            rwac::RailFrame f;
+            f.grinding = grinding;
+            f.grind_material = surface;
+            f.grind_type = family;
+            f.board_speed = speed_mps;
+            f.local = true;
+            const rwac::RailOutputs out{mix.raw, mix.level, mix.pitch, mix.level5};
+            {
+                auto& e = engine();
+                auto guard = e.lock();
+                e_rail_.frame(e, f, out, std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f);
+            }
+            grind_contact_active_ = grinding;
+            return;
+        }
         if (surface < 0) grinding = false; // Untagged grind material: no Class_grind on/off layers
         if (grinding && !grind_contact_active_) {
             grind_contact_surface_ = surface; grind_contact_family_ = family;

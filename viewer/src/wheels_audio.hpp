@@ -25,8 +25,19 @@
 // offset. The Pn21 pan (Wheels raw(0)) is folded to stereo with the AEMS mixer's equal-power law on its own stream;
 // the FlangeSub A send (level(4)) is not modelled.
 // HoldingBoard needs the skitch / board-hold state, which the port does not publish yet (never starts).
+// (This old path starts on the Man spin; TU3's InitSFX 0x824CDC38 sets mbPlayData1 = 1, so the engine mode starts on
+// the Jump spin.)
+//
+// ENGINE MODE (default; SKATE3_OLD_AUDIO=1 keeps the renderer above): rwac/skate3_wheels.hpp, TU3's SFXObj_Wheels on the
+// audio engine (port of skate2-audio player/wheels.rs, Wispp, GPL-3.0): the wheel voices are SnP1 voices playing the
+// retail wheels.big samples (read whole at run time, as TU3's eAssetType_Data load) with their seek tables into the
+// Wheels sub mix (PI20, HS20, flange / environment sends, Pn21, the 55E6488906A2E330 effect sub mix). The decoded WAVs
+// and the WinMM stream are not used. update() reads nothing from the MixMap itself: the caller passes the outputs, and
+// the engine lock is taken with no other lock held (mutex_ is released first). HOST: the constructor gain x
+// set_user_gain multiplies the voices' Gain volume (1 keeps TU3's value), as rwac/fe_hud.hpp applies the sliders.
 #include "aems_flip_audio.hpp"
 #include "music_stream.hpp" // load_music_wav
+#include "rwac/skate3_wheels.hpp"
 #include "skate3/assets/game_data.hpp"
 
 namespace skate3::viewer::audio {
@@ -37,16 +48,25 @@ struct WheelsFrame {
     bool balancing{};               // PlayerPhysics +0x154 (manual balance): the gain comes from output 5
     float occlusion{};              // PlayerPhysics +0x2A8 (sub_824B2088)
     float time_scale{1.f};          // PlayerPhysics +0xDC
+    // Engine mode (ProcessUpdate 0x824CDC70): HoldingBoard = local && ((off_board && holding) || skitching).
+    bool off_board{};               // PlayerPhysics +0x2CC
+    bool local{true};               // CSTATE_Player +0x48 (the port's skater is the local player)
 };
 // level3: UpdateSubmix 824CE488 posts the Wheels submix env Sen0 (plugin 4) = GetVolumeFromMixer(3) / 32767.
 // raw0: the Wheels azimuth word, posted to the submix Pn21 as raw0 x 0.005493248 degrees (UpdateSubmix).
-struct WheelsMix { std::int32_t level1{}, level5{}, level6{}, level7{}, pitch2{4096}, level3{}, raw0{}; };
+// level4 (engine mode): the flange Sen0 (plugin 3) = GetVolumeFromMixer(4) / 32767 (ProcessWheels start, UpdateSubmix).
+struct WheelsMix { std::int32_t level1{}, level5{}, level6{}, level7{}, pitch2{4096}, level3{}, raw0{}, level4{}; };
 
 struct WheelsTuning {
     std::array<float, 2> lengths{14.f, 14.f}; // jump / manual recordings: the vault length words (s)
     float full_kmh{50.f};
     float notch_low{800.f}, notch_high{4500.f}, notch_gain{0.1f}, notch_q{20.f};
     float shelf_hz{4000.f}, shelf_hidden{0.5f}, shelf_visible{3.f};
+    // Engine mode: db.big (wheels.big is <db.big>/../../audio/wheels.big, as audiofiles.big) and the Jump / Man sample
+    // and seek-table names of aud_general `wheels` (044FB3ECB9FCB35F / 243117D2CD2EDC70, 82F1E6D5A0300576 /
+    // 6CD2B3AB6ACF77C4; SFXObj_Wheels constructor 0x824CD6F8).
+    std::filesystem::path db_big;
+    std::array<std::string, 2> sample_names, seek_names;
 };
 
 inline WheelsTuning load_wheels_tuning(const std::filesystem::path& db_big) {
@@ -63,6 +83,15 @@ inline WheelsTuning load_wheels_tuning(const std::filesystem::path& db_big) {
     f32(0xFD49261Eu, t.lengths[0]); f32(0xD10F1763u, t.lengths[1]); f32(0x91829954u, t.full_kmh);
     i32(0xA8B931A1u, t.notch_low); i32(0xAC1D35C4u, t.notch_high); f32(0x6EF20A56u, t.notch_gain); f32(0x73765924u, t.notch_q);
     i32(0x690900F2u, t.shelf_hz); f32(0x418A5CF3u, t.shelf_hidden); f32(0xF58EFF7Fu, t.shelf_visible);
+    t.db_big = db_big;
+    const auto text = [&](std::uint64_t key) -> std::string {
+        const auto resolved = db.resolve_field(*c, key);
+        return resolved && resolved->value ? resolved->value->text() : std::string{};
+    };
+    for (std::size_t i = 0; i < 2; ++i) {
+        t.sample_names[i] = text(rwac::wheels_detail::SAMPLE_NAME[i]);
+        t.seek_names[i] = text(rwac::wheels_detail::SEEK_TABLE_NAME[i]);
+    }
     return t;
 }
 
@@ -116,6 +145,34 @@ class WheelsAudio {
     float azimuth_degrees_{};
     std::array<float, 2> pan_applied_{};
     bool pan_primed_{};
+    // Engine mode: TU3's SFXObj_Wheels on the audio engine (only touched under the engine lock, never under mutex_).
+    std::optional<rwac::Skate3Wheels> engine_;
+    bool engine_mode_{};
+
+    // The constructor 0x824CD6F8 and InitSFX 0x824CDC38 on the engine: wheels.big read first (no lock), then the sub mix
+    // under the engine lock. False (old path) when the engine is off or the retail files are missing.
+    bool start_engine() {
+        if (!rwac::AudioEngine::enabled() || tuning_.db_big.empty()) return false;
+        const auto wheels_big = tuning_.db_big.parent_path().parent_path() / "audio" / "wheels.big";
+        auto data = rwac::WheelsData::load(wheels_big, tuning_.sample_names, tuning_.seek_names);
+        if (!data.complete()) {
+            std::cout << "WHEELS_ENGINE unavailable: " << wheels_big.string() << " samples '" << tuning_.sample_names[0] << "', '"
+                      << tuning_.sample_names[1] << "' not found (old renderer)\n";
+            return false;
+        }
+        auto& e = rwac::AudioEngine::get();
+        {
+            auto guard = e.lock();
+            if (!e.open_db(tuning_.db_big)) return false;
+            engine_ = rwac::Skate3Wheels::create(e, std::move(data));
+            if (!engine_) return false;
+            engine_->init_sfx();
+        }
+        e.start_output();
+        engine_mode_ = true;
+        std::cout << "WHEELS_ENGINE on: " << tuning_.sample_names[0] << ", " << tuning_.sample_names[1] << " from wheels.big\n";
+        return true;
+    }
 
     void render(std::array<float, kAemsFlipBlockSamples>& block) {
         std::lock_guard lock(mutex_);
@@ -188,8 +245,10 @@ class WheelsAudio {
         playing = false;
     }
 public:
+    // `decoded` (the old path's WAVs) is not read in engine mode, which needs `tuning` from load_wheels_tuning (db.big).
     WheelsAudio(const std::filesystem::path& decoded, float gain, WheelsTuning tuning = {})
-        : tuning_(tuning), base_gain_(std::clamp(gain, 0.f, 1.f)) {
+        : tuning_(std::move(tuning)), base_gain_(std::clamp(gain, 0.f, 1.f)) {
+        if (start_engine()) return;
         samples_[0] = load_music_wav(decoded / "Whls_spins_Jump_1.wav");
         samples_[1] = load_music_wav(decoded / "Whls_spins_Man_1.wav");
         if (!samples_[0] || !samples_[1]) throw std::runtime_error("decoded wheel-spin samples missing (tools/prepare_audio.py --only wheels)");
@@ -197,9 +256,57 @@ public:
         shelf_.freq = tuning_.shelf_hz; shelf_.gain = tuning_.shelf_visible;
         output_ = std::make_unique<WinMmStereoBlockOutput>([this](auto& block) { render(block); });
     }
+    WheelsAudio(const WheelsAudio&) = delete;
+    WheelsAudio& operator=(const WheelsAudio&) = delete;
+    ~WheelsAudio() {
+        if (!engine_mode_ || !engine_) return;
+        auto& e = rwac::AudioEngine::get();
+        auto guard = e.lock();
+        engine_->release(e);
+    }
     void set_user_gain(float gain) { std::lock_guard lock(mutex_); user_gain_ = std::clamp(std::isfinite(gain) ? gain : 0.f, 0.f, 1.f); }
+    bool engine_mode() const { return engine_mode_; }
     // Once per frame after the MixMap tick (ProcessUpdate: the three ProcessWheels, then UpdateSubmix).
     void update(const WheelsFrame& f, const WheelsMix& mix) {
+        if (engine_mode_) {
+            // ProcessUpdate 0x824CDC70 on the engine: the MixMap outputs arrive in `mix`; only the engine lock is taken.
+            rwac::WheelsInputs in;
+            in.player_speed = f.speed;
+            in.in_air = f.in_air;
+            in.manual = f.balancing || f.in_manual; // both are PlayerPhysics +0x154
+            in.holding = f.holding;
+            in.off_board = f.off_board;
+            in.skitching = f.skitching;
+            in.time_scale = f.time_scale;
+            in.occlusion = f.occlusion;
+            in.local = f.local;
+            rwac::WheelsOutputs out;
+            out.azimuth0 = mix.raw0;
+            out.volume1 = mix.level1;
+            out.pitch2 = mix.pitch2;
+            out.volume3 = mix.level3;
+            out.volume4 = mix.level4;
+            out.volume5 = mix.level5;
+            out.volume6 = mix.level6;
+            out.volume7 = mix.level7;
+            float host_gain = 1.f;
+            {
+                std::lock_guard lock(mutex_); // released before the engine lock: the two are never nested
+                host_gain = base_gain_ * user_gain_;
+            }
+            auto& e = rwac::AudioEngine::get();
+            const auto before = engine_->starts();
+            {
+                auto guard = e.lock();
+                engine_->set_host_gain(host_gain);
+                engine_->process_update(e, in, out);
+            }
+            if (engine_->starts() != before) {
+                starts_ += engine_->starts() - before;
+                std::cout << "WHEELS_ENGINE start kmh " << f.speed * 3.6f << " air " << f.in_air << " manual " << in.manual << '\n';
+            }
+            return;
+        }
         std::lock_guard lock(mutex_);
         // ProcessWheels 824CDD28: controller +0x154 (the manual balance, the same byte that triggers InManual) -> output 5,
         // +0x134 -> 6, +0x2F8 -> 7, else 1. (Not "performing a trick": an ollie's wheel spin uses output 1.)

@@ -4,7 +4,8 @@
 // C++ port of skate2-audio `vault.rs` (Wispp's Skate 2 Rust port, GPL-3.0; license retained in
 // docs/licenses/skate-audio-reference-GPL-3.0.txt)
 //
-// Only the `Vault` / `Collection` reads the global effects need are ported. Wispp's `AttribSource`
+// Only the `Vault` / `Collection` reads the global effects and SFXObj_SkateBoard (`bytes`, `text`) need are ported.
+// Wispp's `AttribSource`
 // (the host's reader behind the vault) is not: this vault reads the port's own attribute database
 // (`skate3::assets::AttribDatabase`, loaded from the retail db.big at run time) directly. A missing
 // collection or attribute returns the native `DefaultDataArea` value, 0 / false, as the Rust does.
@@ -22,7 +23,9 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace skate3::viewer::audio::rwac {
 
@@ -101,6 +104,30 @@ public:
     [[nodiscard]] bool boolean(Collection collection, std::uint64_t key) const {
         const auto bytes = attribute(collection, key, 0);
         return bytes && !bytes->empty() && (*bytes)[0] != 0;
+    }
+
+    // Element `index` of attribute `key` as `size` bytes, zero-padded (Rust `Vault::bytes`; all zero from
+    // `DefaultDataArea`).
+    [[nodiscard]] std::vector<std::uint8_t> bytes(Collection collection, std::uint64_t key, std::uint32_t index, std::size_t size) const {
+        std::vector<std::uint8_t> out;
+        if (const auto found = attribute(collection, key, index)) out.assign(found->begin(), found->end());
+        out.resize(size, 0);
+        return out;
+    }
+
+    // A `char*` attribute's string (Rust `Vault::text`; nullopt for a missing attribute).
+    [[nodiscard]] std::optional<std::string> text(Collection collection, std::uint64_t key) const {
+        if (!source_) return std::nullopt;
+        const auto* found = source_->find_collection(collection.class_key, collection.collection_key);
+        if (!found) return std::nullopt;
+        std::optional<skate3::assets::AttribResolvedField> resolved;
+        try {
+            resolved = source_->resolve_field(*found, key);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        if (!resolved || !resolved->value || !resolved->value->is_text()) return std::nullopt;
+        return resolved->value->text();
     }
 
     [[nodiscard]] bool has_collection(Collection collection) const {
