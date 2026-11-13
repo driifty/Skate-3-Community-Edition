@@ -1,3 +1,30 @@
+BODY SPINS / BODY FLIPS ON THE TRICK DISPLAY (2026-11-13, Claude side session, branch `body-tricks` off main 6f246a0,
+worktree `..\skate3-body-tricks`, build `.TESTING BUILDS\builds\body-tricks`, launcher `.TESTING BUILDS\body-tricks.bat`;
+user: "body rotations dont count" / "body flips dont show up"). NOT merged, not pushed; waiting for the user to try it.
+Write-up with every TU3 address: research/BODY_TRICKS.md.
+- What was missing (baseline runs of 6f246a0): the points were already right (air_body_spin banks ollie 10 + spin 360;
+  a BS grab backflip scores AirPointsPerFlip x the in-air scalar), but the HUD only ever showed the bare trick name.
+- Shared cause (RECOVERED): TU3's trick-name display was never ported. PhysOutModule_Hud::Update 82775328 copies the air
+  collector's spin count / body flips (Scoring2 +0x3018 / +0x301C, hippy +0xD4) into the TricksBackEnd; the sequence's first
+  spin opens its own entry; FE::TrickDisplayManager::Update 825E4F40 / RefreshTrickDisplay 825E51A0 compose "<trick>
+  <n x 180> " + Backflip / Frontflip (spin entry "FS 180" / "BS 360", Half-Cab / Cab when fakie, Miracle Whip) and call
+  RefreshTrickName or RefreshTrickNameOnly. Ported in tools/deck_viewer/trick_display_manager.hpp (score_feed.hpp uses it).
+- Two input defects fixed on the way: the spin tracker's sign was the opposite of TU3's (AngleBetweenVectors 8296EC98;
+  points use |n|, FS / BS did not); front flips counted as back flips because the score feed read this tick's FrontFlip
+  attribute instead of the side BeginBodyFlip 82D8EAB0 latches (Air +0x1BD, TickOutput::body_flip_side).
+- Kept HOST (not TU3, flagged in the write-up): tap tricks still open an entry and conversions still rename it (TU3's feed
+  reads only the announced and cancelled lists). Not ported: the stance display path and the bail CloseTrickDisplay path.
+- Runs (hidden, muted, University, Easy, `--score-trace`, same scripts on a 6f246a0 build and on 96ea6e0): air_body_spin
+  "Ollie", "Air" -> "FS 180" -> "FS 360" (370 both builds); air_spin_left "BS 180" -> "BS 360"; dropbf_1 "BS Grab" ->
+  "BS Grab Backflip", dropff_1 "BS Grab Frontflip" (159 both); controls ride_ollie_kickflip 11 / 110 and
+  push_ollie_kickflip_tre180 11 / 100 / 645 unchanged. Every baseline trace column is identical tick for tick in all nine
+  cases (table: research/BODY_TRICKS.md "Runs"). The profile skater is goofy, so stick right reads FS.
+- Checks: Release build of all targets in builds\body-tricks clean (configured with the gesture-test path); ctest 186/186
+  with --parallel 8 on 96ea6e0 (main's 185 + new `trick_display_name`; an earlier --parallel 4 run under build load had the
+  known animation_pose_stock flake, which passed alone). scoring_rules updated (sign, HUD feed, cancel event).
+- Follow-ups (not done): TU3 does not name tap tricks or conversions (the port still does, HOST); the bail path
+  (CloseTrickDisplay) and TU3's stance display flags are not ported; flips need a long air (the bank case never starts one).
+
 PLAYTEST EXE NAME AND ICON (2026-11-13, Claude coordinator; user: "i want the exe to just be called skate3.exe i want it
 to have a proper icon that shows up in taskbar too" ... "dont rebuild rn just next build"). Nothing rebuilt yet.
 - Icon: private\branding\skate3.ico (ignored folder; 16 - 256 px, made from the user's 256 px icon.ico). When it exists,
