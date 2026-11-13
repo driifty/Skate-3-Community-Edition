@@ -233,6 +233,13 @@ samples were pre-decoded to WAV by vgmstream (against "never convert game files"
     system's DJ controller still ignores the multiplier (aud_interactive times15 / times2 / times3; only audible with
     music on).
   - Diagnostics added: `SKATE3_ENGINE_STEMS=1`, `SKATE3_TEST_MUSIC_OFF=1`, `SKATE3_TEST_COMBO=<hex flags>`.
+- Retail files only (2026-11-13 late, for the playtest): on the engine no class needs the decoded `private/game-audio`
+  folders any more. The engine opens `audio/audiofiles.big`, `audio/grains.big`, `audio/wheels.big`, `audio/MixMapSK8.mxb`
+  and `big/db.big`, nothing else under data/audio. `load_aems_flip_samples` skips the WAVs on the engine, AemsRollingAudio
+  takes its banks from audiofiles.big, PlayerFootstepSplice skips the decoded Splice banks, and the viewer's folder gates are
+  old-renderer only. Still decoded / converted (silent in a playtest): world ambience (beds + region pack), music, the
+  emitters' sounds, the reverb region layer (reverb01 everywhere without it), the sense-of-speed rocket grains, the startup
+  bed. Verified from a playtest-shaped copy outside the dev tree (HANDOFF.md "SOUND FROM THE RETAIL FILES ALONE").
 - NEXT: Collision CreateCollisionVoice (body / deck / rail-land messages), the other Contacts helpers (824BB8D8,
   824BBA00, 824C01E8, 824C07D8, 824C0DA8), Rail voices (824C3FC8, 824C4138), SkateBoard CreateSkateBoardVoice
   (grain bed, GrainPlayer AudBoard), Wheels CreateWheelsSubmix, footstep splices (classes A/B/C), ambience, emitters,

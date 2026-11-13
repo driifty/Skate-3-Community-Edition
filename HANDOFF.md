@@ -1,3 +1,39 @@
+SOUND FROM THE RETAIL FILES ALONE (2026-11-13 late, Claude side session, branch `sound-retail` off main 39a9f7c, worktree
+`..\skate3-sound-retail`, build `.TESTING BUILDS\builds\sound-retail`; coordinator: the playtest is getting sound, testers have no
+decoded `private\game-audio`, and most classes were gated on those folders even on the audio engine). DONE and MERGED into main
+(see the follow-up line above this entry for the hash); branch, worktree and test build removed. build-main / build-dist NOT
+touched (the coordinator rebuilds them).
+- On the engine every player / FE sound class now starts from the retail files only: `audio\audiofiles.big`, `audio\grains.big`,
+  `audio\wheels.big`, `audio\MixMapSK8.mxb` (the folder beside the `--game-data` big folder) and `big\db.big`. Those four audio
+  files are all the engine opens under data\audio.
+  - `load_aems_flip_samples` (viewer/src/aems_flip_audio.hpp, the loader every AEMS class uses) does not read the decoded WAVs
+    on the engine: the samples play from the retail bank. It keeps the slot table (sizes, rates).
+  - `AemsRollingAudio` reads its four Class_rolling banks from audiofiles.big on the engine (it read copies from the prepared
+    folder); `PlayerFootstepSplice` builds its decoded Splice banks only for the old renderer.
+  - tools/deck_viewer/main.cpp: the `is_directory(private/game-audio/<x>)` gates apply only to the old renderers
+    (`SKATE3_OLD_AUDIO=1`). CollisionAudioOutput and WheelsAudio needed nothing else.
+- Checked from a playtest-shaped copy on C: (no private\game-audio anywhere up its path; `private\game-data\audio` with just
+  the four files; started like launch.bat without --mute-audio; hidden, `--audio-out wav:`, `--script-realtime`): "ready" for
+  BOARD_AUDIO, AEMS_ROLLING, COLLISION_AUDIO (CONTACTS_ENGINE on), AEMS_TRICKS, AEMS_SHOES, AEMS_GRIND, AEMS_FOOT_DRAG,
+  AEMS_SQUEAKS, AEMS_SENSE_OF_SPEED, AEMS_BOARD_RATTLE, AEMS_CLOTHING, AEMS_SEAMS, AEMS_TREATMENT, WHEELS (WHEELS_ENGINE on),
+  AEMS_WHEEL_SKID, AEMS_BOARD_SLIDE, WORLD_EMITTERS, FE_AUDIO engine; pops, catches, flips, cloth, wheel spin and seams fired;
+  the WAV has sound; SHUTDOWN clean, nothing on stderr. In the dev tree: the engine run and a `SKATE3_OLD_AUDIO=1` run (decoded
+  folders) both 26 "ready", 0 "unavailable".
+- NOT available without decoded / converted data (silent for testers; each needs real porting, none is quick):
+  - World ambience: the beds are decoded 5-channel WAVs of ambience.big streams and the zones are a converted region pack
+    (`private/game-audio/regions/<map>.s3argn`, made from an old-project extract; no run-time reader of the retail region
+    layer exists). Needs SFXObj_Ambience's stream voices on the engine plus a reader for the map's audio regions.
+  - Music (soundtrack, DJ zones, Music Player songs): MusicSystem reads the retail `audio\music\*.mpf` but plays decoded
+    streams and needs `private/menu/tu3-mapped.bin`.
+  - World emitter SOUNDS: WorldEmitters now starts without the decoded banks (so the map's reverb volumes and music zones
+    work), but its emitters still render on the old voice mixer from decoded samples.
+  - The reverb REGION layer (`regions-reverb/<map>.s3argn`): without it the base preset is reverb01 everywhere; the reverb
+    volumes from the .ems emitters still switch presets.
+  - Sense of speed "rocket" wind grains above 35 km/h: still the old grain renderer on a decoded `grains/x_jet_rolling.wav`
+    (the rattle and wind layers of the same class are on the engine and work).
+  - The startup press-start bed (startup_preview.cpp / FrontendSound): decoded `private/startup-audio`.
+- The "ready" lines of the AEMS classes still say "decoded ... samples": old wording, the engine does not use them.
+
 SOUNDS (2026-11-09 .. 13, Claude side session, branch `sounds` off main a6d32ff, worktree `..\skate3-sounds`, build
 `.TESTING BUILDS\builds\sounds`, launcher `.TESTING BUILDS\sounds.bat`; coordinator brief: all of Skate 3's sounds, TU3-faithful;
 user 2026-11-13: "speaking with wispp, his rust rewrite is already doing the darkcatch sounds see how its doing and then do that

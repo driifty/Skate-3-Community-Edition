@@ -101,6 +101,13 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-13 (late) - sound from the game's own files only (for the playtest)
+
+- Every skating and menu sound now starts from the retail audio files alone (audiofiles.big, grains.big, wheels.big,
+  MixMapSK8.mxb, db.big): no decoded sound folders needed. Checked from a copy shaped like the playtest on another drive.
+- Still silent without the decoded / converted data: world ambience, music, the map's emitter sounds, the per-region reverb
+  layer (one default reverb instead), the high-speed "rocket" wind, the press-start bed.
+
 ### 2026-11-13 (night) - merged into main
 
 - Main was merged into the branch first (252 commits), then the branch into main. In older entries below, `--script-live 1`
