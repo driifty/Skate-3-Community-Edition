@@ -7,7 +7,10 @@ into main aec41a1 (main merged into the branch first as 20b707f: conflicts resol
 sound replay on the merged tree; main's tree = that tree). Removed: the branch, the worktree, the test build and its launcher, the
 session's IDA copies (sk83_tu3-fxroute / -sndbody / -rolling / -wheelsrail / -sounds). The user's save from the test build (their sound
 settings: SFX 10 %, music off) is kept in `private\audio-test-save` for sound checks (use a copy). Not pushed. The playtest was NOT
-rebuilt and no build of main was made (user: "dont rebuild playtest just yet"): build-main / build-dist do not have the sound work yet.
+rebuilt (user: "dont rebuild playtest just yet"): build-dist does not have the sound work yet. `build-main` WAS rebuilt
+afterwards on 0a87177 (user: "Yes, build main"): Release build of all targets, ctest 194 / 194, a hidden sound run (your-save copy,
+`--audio-out wav:`, `--script-realtime`): engine FE audio, flips at the 10 % slider, SHUTDOWN clean. Launcher for it, sound on:
+`.TESTING BUILDS\main.bat` (plays on a save copy in `build-main\test-data`, seeded from `private\audio-test-save`; git-ignored).
 - What it is: 46 commits. The licensed soundtrack and the Music Player (MusicSystem, ipod.mpf / world.mpf PathFinder, zone
   playlists, DJ zones, EA TRAX popup), FE cues for every pause submenu and the Replay Editor, world emitters and region
   one-shots, world ambience, and every player sound class (rolling grains, Class_rolling layers, seams, wheels, rail / grind,
