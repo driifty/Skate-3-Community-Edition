@@ -1,0 +1,114 @@
+# Audio core port: TU3's sound engine the way Wispp's Rust port has it (2026-11-13)
+
+User (2026-11-13): "speaking with wispp, his rust rewrite is already doing the darkcatch sounds see how its
+doing and then do that for all our sound cause you doing some shit wroooonnng".
+
+Reference: `..\skate 2 rust rewrite` (skate6743/skate2-rust-port, 0.3.4, GPL-3.0), crate `crates/skate2-audio`
+(+ `crates/skate2-xma`). Wispp reproduces the whole EA audio stack from the debug executable and TU3:
+RenderWare Audio Core (voices = plug-in chains, SubMix / Send buses, one 5.1 48 kHz master mix in 256-sample
+frames), SndPlayer1 + Rechannel + Resample sample playback decoding the retail EA-XMA banks itself, the Splicer,
+AEMS / Csis, Nicotine, GlobalEffects (env reverb, flanges, TU3's eight effect sub mixes), and the game's SFX
+objects driving them. Its Skate 3 darkcatch sounds (`player/skate3_mix.rs`, `player/contacts.rs`) play in TU3's
+splice voice (0x82497f48: SubMix -> Send env -> Send target) into a TU3 effect sub mix (0x82490CA0: SubMix ->
+DistortionClip -> 2x PeakingIir2 -> Send master), with the Contacts mixer outputs.
+
+What the C++ port did instead (why "everything sounds off"): every subsystem opened its own WinMM stream and
+mixed by hand (stereo folds, approximate pan law and filters, pre-rendered Splices with fixed gains), the
+samples were pre-decoded to WAV by vgmstream (against "never convert game files"), there was no TU3 effect bus
+(no DistortionClip, EQ only per voice), and no single master mix.
+
+## Plan
+
+1. RWAC core in C++ (`viewer/src/rwac/`, namespace `skate3::viewer::audio::rwac`), a line-by-line port:
+   - backbone (done first): `rwac_math.hpp`, `rwac_base.hpp`, `mixer.hpp`, `kernels.hpp`, `plugin_descs.hpp`,
+     then `core.hpp` (AudioCore: voices, command buffer, timers, render_frame).
+   - plug-ins `plugins/*.hpp`: Gain, GainFader, Send, SubMix (+SubMixArena), Route, Rechannel, Resample, Dac,
+     SampleCapture, DistortionClip, Pass/HighShelf/Peaking Iir2, Pan2D1, Delay (+delay_line), ReverbModel1,
+     FrequencyShiftSsb, SndPlayer1, PacketPlayer.
+   - sample data: XMA decoder (`skate2-xma`), `decoder.rs`, `seek.rs`, `stream_pool.rs`, reading the retail
+     BIGs (audiofiles.big etc.) at run time.
+2. Splicer + GrainPlayer on the core; AEMS SkateSamplePlayer chain (engine.md section 2) for AEMS PLAYERs.
+3. GlobalEffects: env reverb (replace `aems_env_bus.hpp`), flanges, the eight TU3 effect sub mixes.
+4. One output: the master voice's Dac frames -> one s3_waveOut stream (5.1, follows --audio-out).
+5. Move every sound object onto it (AEMS classes, grain bed, Contacts / collision splices, footsteps,
+   ambience, emitters, FE, music into "Music Master"), then drop the vgmstream WAV folders.
+
+## Conventions for the port
+
+- One Rust file -> one C++ header, same names (snake_case methods), same order, same doc addresses; keep every
+  fmadd / fnmsub / rounding exactly where the Rust has it (TU3 float behaviour).
+- `PlugIn` is a virtual class (`rwac_base.hpp`); downcasts use dynamic_cast. Rust `Option<T>` -> std::optional.
+- File header: "C++ port of skate2-audio `<path>` (Wispp's Skate 2 Rust port, GPL-3.0; license retained in
+  docs/licenses/skate-audio-reference-GPL-3.0.txt)".
+- EALayer3 (speech only) is not ported yet.
+
+## Progress log
+
+- 2026-11-13: backbone headers written (`rwac_math`, `rwac_base`, `mixer`, `kernels`, `plugin_descs`, `core`).
+  Parallel ports started (subagents, each its own files): plug-ins set 1 (Gain, GainFader, Send, SubMix, Route,
+  Rechannel, Resample, Dac, SampleCapture, DistortionClip), set 2 (Iir2s, Pan2D1, delay_line, Delay,
+  ReverbModel1, FrequencyShiftSsb), sample data (skate2-xma, decoder, seek, stream_pool, SndPlayer1,
+  PacketPlayer; real-data check vs the vgmstream WAVs), Splicer + SPLC + random + GrainPlayer, AEMS + Csis +
+  SkateSamplePlayer, Nicotine (compared against the old mixmap_runtime), GlobalEffects (+ vmx, vault over our
+  attrib DB; compared against aems_env_bus.hpp).
+- Plug-ins set 1 DONE (agent): gain, gain_fader, send, sub_mix (SubMixBuffer / SubMixArena / SubMix), route,
+  rechannel, resample, dac, sample_capture, distortion_clip + `tests/plugins1_tests.cpp`: 51 checks + 17 golden
+  scenarios bit-exact with the unchanged Rust (121,371 values diffed; harness in the session scratchpad
+  `golden/`). Backbone fixes from it: kernels fold-down literals (C4244 under /W4 /WX), `as_i32` (Rust `as i32`:
+  NaN -> 0, saturating) under `round_half_away`. Latent Rust edge cases kept (GainFader far-past start / NaN,
+  Resample history > 6): unreachable in the game.
+- Plug-ins set 2 DONE (agent): iir2 (Coefficients, Iir2, omega, PassIir2, HighShelfIir2, PeakingIir2), pan2d,
+  delay_line, delay, reverb_model1, frequency_shift_ssb + `tests/plugins2_tests.cpp`: the Rust tests plus 22
+  scenario runs (all filter kinds, Pan2D1 over nine in/out layouts, Delay states, ReverbModel1 1..6 outputs,
+  FSS) bit-exact with the unchanged Rust (1340 frame hashes; Rust harness `rsx/`, `gen_scenarios.py` in the
+  scratchpad). Clean under /W4 /WX with /fp:strict and /fp:precise. Module-private helpers live in namespaces named
+  after the Rust module (`rwac::iir2`, `rwac::pan2d`, ...). iir2 / FSS keep their own `fnmsubs` (-fmaf(a, c, -b):
+  opposite zero sign to the backbone fnmsub, as the Rust has it).
+- Splicer DONE (agent): `formats/splc.hpp`, `random.hpp`, `splicer.hpp`, `grain_player.hpp` (+ GrainData) and
+  `tests/splicer_tests.cpp` (the 4 Rust tests pass, /W4 /WX /fp:strict). Retail banks parse straight from
+  audiofiles.big: sk8_foley 62 splices / 111 samples, Skate_Collisions 871 / 1101, sk8_menu 202 / 63. Scratch smoke
+  run through the C++ AudioCore (master SubMix -> SampleCapture -> Dac): menu and collision splices and a
+  wood_ramp_soft grain play from the retail data and stop by themselves. TODO: `trace_elapsed` still reads
+  SKATE2_TRACE_AUDIO (rename to SKATE3_); Result types became std::variant / thrown SplcError inside parse.
+- GlobalEffects DONE (agent): `global_effects.hpp`, `vmx.hpp`, `vault.hpp` (Wispp's small Vault API over our attrib
+  DB, inheritance-resolving) + `tests/global_effects_tests.cpp` (306 checks; the 2 vmx Rust tests). db.big: the
+  eight TU3 effect collections read (0-4 use their attributes; 5-7 take the jitter path Wispp doesn't port; clip
+  100 except effect 3 = 0.1, effect 4 = 0.07). The 24 aud_reverb presets read identically through both layouts.
+  vs the old `aems_env_bus.hpp`: real RWAC voices / stages (EnvSendSub 199, EnvSub 200, RvrbSub 201, rvrbfiltsub 202,
+  rvrbdelaysub 201, FlangeSub 150, TU3 effects 253) in the one mix instead of its own stream; Pan2D1 with the
+  RWAC default constructor (45 / 135 deg, 2 cos 45 centre) instead of +-30 / +-110 with a sqrt 3 centre (the
+  biggest audible difference); Send / Gain ramps from their attributes; Delay lines grown by their timer from 256
+  samples; LFO fused maths; UpdateReverb re-posted every frame. KEEP TU3's game layer for the reverb object: TU3's
+  reverb01 default preset and sub_824DF468's 7 Reverb inputs (Wispp's reverb.rs is Skate 2's 4-input version).
+  The host must call `lfo_timer` from render_frame_with when id == LFO_TIMER_ID.
+- Nicotine DONE (agent): `nicotine/{nicotine,map,shape,tables}.hpp` + `tests/nicotine_tests.cpp` (3 Rust tests + a
+  retail-map smoke test). OLD vs NEW on the retail Skate 3 MixMapSK8.mxb: ~3.5 million output values over four
+  scripted scenarios (idle, skating, all 159 inputs, camera states), 0 differ; every conversion table equal. So
+  the old `mixmap_runtime.hpp` (with explain(), keyed access) was already right and stays in use; the mixer was
+  not the problem. The new evaluator lacks the old one's 16-iteration envelope guard (an AR retrigger event could
+  hang; the Skate 3 map has none). TU3 state counts {1,2,1,10,4,15,5,5,5,3,3,0,5,7} come from the host.
+- AEMS / Csis DONE (agent): `formats/snr.hpp`, `csis.hpp` (rwac::csis), `aems/{aems,interpret,player}.hpp` (rwac::aems)
+  + `tests/aems_tests.cpp`. Retail comparison against a Rust harness linking skate2-audio (scratchpad
+  `aems_ref/`): all 9 .csi, then Common + Sk8_Air_Flip_Tricks (910 lines) and EVERY .abk in audiofiles.big (376
+  banks, 385 modules, 1527 PLAYERs, 42 classes, 900 frames of inputs with a release / re-create): per-frame
+  instance hashes 0 mismatches. Retail uses opcodes 0-39 except MIN (19); Tazer.abk has one ControlClass (38).
+  The OLD interpreter (`aems_flip_audio.hpp`) differs from it in: per-patch RNG (TU3 shares one SNDIrandseed),
+  RANDOM range 0, RANDOMSHUFFLE span <= 0, RANDOMWEIGHTED signedness, DELAYTRIG idle output, DEMUX clears its
+  previous slot only for 1..n (TU3 always), MIN / MAX unimplemented (throws; retail has 42 MAX nodes), TABLE
+  max < min, INT_MIN / -1, ControlClass unimplemented, CallFunction / SetGlobalVariable patch-local instead of
+  Csis-wide, DESTROY not freeing the instance, PLAYER priority / empty group / prevvalue / user outputs. All of
+  these go away when the AEMS classes move onto the new runtime. Wispp's player lacks the flange sends and the
+  patch-1024 notch pair (the old mixer has them): port those from TU3 when moving the classes.
+- Sample data DONE (agent): `xma/{bits,vlc,tables,mdct,decoder,xma}.hpp` (skate2-xma, LGPL-2.1, FFmpeg lines kept;
+  `docs/licenses/skate2-xma-LGPL-2.1.txt`), `decoder.hpp`, `seek.hpp`, `stream_pool.hpp` (+ `GameStreamFiles` over our
+  BigArchive), `plugins/{snd_player,packet_player}.hpp`, `tests/sampledata_tests.cpp`. Byte-identical to the Rust on
+  all 1212 bank samples (full decodes and mid-sample seeks) and the 5-channel press-start bed streamed through
+  StreamPool -> SndPlayer1. Against the old vgmstream WAVs: same counts and rates, max 2 LSB, RMS < 1.2 LSB — the
+  decoding was never the problem; the playing and mixing were. EALayer3 (speech) is a clean failure for now.
+- `audio_engine.hpp` (me): the process-wide engine (core, mastering voice, GlobalEffects, SpliceManager, Aems,
+  RwRandom, timer clients) with one stereo s3_waveOut output thread (RWAC 6-to-2 fold, capture label rwac_master).
+- Found while reading Wispp's output: RWAC's 6-to-2 fold is L = FL + SL + 0.707 C (sFoldDownMaps 28..33,
+  `AudioSystem::render_stereo`); the old FrontendSound / AEMS folds used 0.707 on the surrounds (reverb and rear
+  sounds 3 dB low).
+- Next (me): `audio_system.hpp` (mastering voice stage 255 SubMix "Master" -> SampleCapture -> Dac, music
+  master, GlobalEffects, SpliceManager, Aems, one output thread over s3_waveOut), then move the sound objects.
