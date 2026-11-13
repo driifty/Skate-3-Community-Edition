@@ -1,3 +1,17 @@
+PLAYTEST EXE NAME AND ICON (2026-11-13, Claude coordinator; user: "i want the exe to just be called skate3.exe i want it
+to have a proper icon that shows up in taskbar too" ... "dont rebuild rn just next build"). Nothing rebuilt yet.
+- Icon: private\branding\skate3.ico (ignored folder; 16 - 256 px, made from the user's 256 px icon.ico). When it exists,
+  tools/deck_viewer/CMakeLists.txt writes build/.../skate3_app_icon.rc ("1 ICON ...") into skate3_deck_viewer; without it the
+  exe builds as before. viewer/src/win32_window.cpp loads icon resource 1 for the window class (hIcon / hIconSm at the
+  system sizes), so the title bar and the taskbar button show it; exes without the resource keep Windows' default.
+  Checked without a game build: rc.exe compiles the .rc, a test exe loads resource 1 at 32 and 16 px and Explorer sees one
+  icon; win32_window.cpp compiles (cl /Zs). build-main needs a cmake re-configure before the next playtest build.
+- Name: the dev exe stays skate3_deck_viewer.exe (scripts, tests, sessions). The NEXT playtest build copies it to
+  _internal\skate3.exe (old skate3_deck_viewer.exe out to the scratchpad), launch.bat calls "%~dp0skate3.exe", and the
+  root-length limit goes 226 -> 238 (\_internal\skate3.exe is 21 characters, not 33): the rem, the LEQ and the warning.
+  Not yet asked: the window title still reads "skate3_deck_viewer [seven-body board candidate - not gameplay]"
+  (tools/deck_viewer/main.cpp options.title), which the taskbar shows on hover.
+
 BEAN PLANT LEDGE POP (2026-11-12, Claude side session "beanplant", branch `beanplant-ledge-pop` off main 2ac5194, worktree
 `..\skate3-beanplant`, build `.TESTING BUILDS\builds\beanplant-ledge-pop`, launcher `.TESTING BUILDS\beanplant-ledge-pop.bat`;
 user: "bean plant ledge pops dont work" / "you literally just do a beanplant at the edge of medium ledge like 1/3 to 1/2 and

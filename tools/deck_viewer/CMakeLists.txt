@@ -18,6 +18,14 @@ add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp g
 if(MSVC)
   target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../long_paths/long_path_aware.manifest") # research/LONG_PATHS.md
 endif()
+# The game's Windows icon (Explorer, the title bar, the taskbar; the playtest ships this exe as _internal\skate3.exe).
+# Icon resource 1, which viewer/src/win32_window.cpp loads for the window class. The .ico is the user's artwork, kept in the
+# ignored private/ folder: without it the exe builds as before, with Windows' default icon.
+set(SKATE3_APP_ICON "${CMAKE_SOURCE_DIR}/private/branding/skate3.ico" CACHE FILEPATH "Icon embedded in the deck viewer (skipped when missing)")
+if(WIN32 AND EXISTS "${SKATE3_APP_ICON}")
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/skate3_app_icon.rc" CONTENT "1 ICON \"${SKATE3_APP_ICON}\"\n")
+  target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/skate3_app_icon.rc")
+endif()
 set(SKATE3_DECK_VIEWER_OUTPUT_NAME "" CACHE STRING "Optional alternate output filename for the deck viewer")
 if(SKATE3_DECK_VIEWER_OUTPUT_NAME)
   set_target_properties(skate3_deck_viewer PROPERTIES OUTPUT_NAME "${SKATE3_DECK_VIEWER_OUTPUT_NAME}")

@@ -29,6 +29,10 @@ Win32Window::Win32Window(const std::wstring& title, int client_width, int client
     wc.lpfnWndProc = window_procedure;
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    // The exe's icon resource 1 (tools/deck_viewer/CMakeLists.txt) for the title bar and the taskbar, each at the system's size
+    // (no LR_SHARED: its cache returns the first size loaded). An exe without one keeps Windows' default icon.
+    wc.hIcon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
     wc.lpszClassName = class_name;
     RegisterClassExW(&wc); // a repeat registration fails harmlessly
     HWND parent = static_cast<HWND>(parent_window);
