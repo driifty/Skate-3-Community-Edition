@@ -362,6 +362,8 @@ struct TickOutput {
     std::array<float, 4> wheel_normal{0.f, 1.f, 0.f, 0.f};
     std::array<std::array<float, 4>, 4> reckoning_ground{};
     bool body_flipping{}; // Air 441 (air reckoning flip_active)
+    bool body_flip_side{}; // Air 445 = reckoning +0x63D, BeginBodyFlip 82D8EAB0's side latched at the flip start
+                           // (Processed2468 bit 7, CalculateBodyFlipSpeed 82D36038); published by 82DB70CC
     // Ground propulsion 82D948B8 for the next physics tick: the reference speed
     // change along the effective deck forward, requested by the graph's
     // push_contact event (strength 1). The viewer applies it with lab.add_velocity.

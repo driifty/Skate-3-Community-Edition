@@ -74,6 +74,10 @@ add_executable(skate3_particle_system_tests particle_system_tests.cpp)
 target_link_libraries(skate3_particle_system_tests PRIVATE skate3_assets)
 target_include_directories(skate3_particle_system_tests PRIVATE ${CMAKE_SOURCE_DIR}/renderer/include)
 add_test(NAME particle_system_runtime COMMAND skate3_particle_system_tests)
+# The TU3 trick-name display port (trick_display_manager.hpp: PhysOutModule_Hud feed + TrickDisplayManager).
+add_executable(skate3_trick_display_name_tests trick_display_manager_tests.cpp)
+target_link_libraries(skate3_trick_display_name_tests PRIVATE skate3_core)
+add_test(NAME trick_display_name COMMAND skate3_trick_display_name_tests)
 # The deck viewer's console line filter (console_filter.hpp).
 add_executable(skate3_console_filter_tests console_filter_tests.cpp)
 target_compile_definitions(skate3_console_filter_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

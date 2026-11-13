@@ -223,7 +223,8 @@ struct FrameInput {
 enum class EventType : std::uint8_t {
     trick_begun, trick_ended, trick_converted, sequence_began, sequence_finished, air_rewarded, bailed,
     multiplier_changed, line_finished, line_started, gap, entity_cleared,
-    metrics_finished // value = MetricKind; the numbers are in ScoreState::finished
+    metrics_finished, // value = MetricKind; the numbers are in ScoreState::finished
+    trick_cancelled   // AnnounceTrickCancelled 82DA60F0 (ScoreHolder +0xCD8 -> Scoring2 TricksCancelled +0xD80)
 };
 struct ScoreEvent {
     EventType type{};
@@ -267,6 +268,20 @@ struct ScoreState {
     float ground_manual_distance = 0, ground_powerslide_distance = 0;
     bool landing_clean = false, landing_sketchy = false; // ScoreHolder +0x1C4E / +0x1C4D of the last rewarded air
     FinishedMetrics finished;
+    // The Scoring2 fields TU3's PhysOutModule_Hud::Update 82775328 reads for the trick-name display
+    // (research/BODY_TRICKS.md). Scoring2 is copied from its default every tick (sub_82DE53F0), so each holds only what
+    // this tick's fills wrote (RECOVERED, asm).
+    struct HudFeed {
+        bool air_filled = false;           // +0x392C: AirCollector::FillPhysOut 82DA9A18 ran (the air collector is current)
+        int air_spin_180 = 0;              // +0x3018: AirPeriodData spins (AirCollector +0x928; FillAirPeriodData 82DA8360)
+        int air_body_flips = 0;            // +0x301C: AirPeriodData body flips (AirCollector +0x92C)
+        bool hippy_jumping = false;        // +0x393C: OffboardCollector::UpdateHippyJumps 82DAC170 (hippy jump active)
+        int hippy_spin_180 = 0;            // +0xD4: the hippy jump's landing half turns (UpdateHippyJumps 82DAC088)
+        bool sequence_begun = false;       // +0x3924: Sequence flags bit 29 (Sequence::FillPhysOut 82DA4AA8)
+        bool sequence_completed = false;   // +0x3922: Sequence flags bit 30 (82DA4A94)
+        bool just_entered_wipeout = false; // +0x3926: ScoreModule +0x80 (ScoreModule::FillPhysOut 82DA43C4)
+        bool wipeout_in_sequence = false;  // +0x3930: entered wipeout while the old collector was sequence worthy (82DA4090)
+    } hud;
 };
 
 class ScoreModule {
