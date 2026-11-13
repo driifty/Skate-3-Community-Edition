@@ -1,4 +1,4 @@
-# Bean Plant ledge pop (branch `beanplant-ledge-pop`, 2026-11-12)
+# Bean Plant ledge pop (branch `beanplant-ledge-pop`, 2026-11-12; merged into main 8617af9 on 2026-11-13 after the user's test: "works")
 
 User report (playtest 654014): "bean plant ledge pops dont work". Retail: a Bean Plant done at the edge of a medium ledge
 (user: "you literally just do a beanplant at the edge of medium ledge like 1/3 to 1/2 and it pops you") launches the skater
@@ -14,7 +14,7 @@ code / data / recordings), INFERRED, HOST. Easy mode, University, hidden runs. T
 - In both retail videos the skater rides crouched (ground grab), the trick registers as the board reaches the ledge, then
   the skater and the held board jump in one frame and keep climbing.
 
-## The TU3 launch (all RECOVERED, IDA copy `research/private/tu3/symbols/sk83_tu3-beanplant.i64`, VMX listings via feature_dis.py)
+## The TU3 launch (all RECOVERED; IDA copy removed after the merge, listings kept in `research/private/tu3/symbols/beanplant-out/`, VMX via feature_dis.py)
 
 - Boneless Enter 82D4C900: hook linear hard drive (60 / 0 / 3600 / 2, the animated board reached in one step) + angular
   soft; the planted toe (Processed2468 bit 26: part 19, else 15) anchored at the physical record's toe, Skeleton+8016

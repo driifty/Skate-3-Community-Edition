@@ -1,8 +1,9 @@
 BEAN PLANT LEDGE POP (2026-11-12, Claude side session "beanplant", branch `beanplant-ledge-pop` off main 2ac5194, worktree
 `..\skate3-beanplant`, build `.TESTING BUILDS\builds\beanplant-ledge-pop`, launcher `.TESTING BUILDS\beanplant-ledge-pop.bat`;
 user: "bean plant ledge pops dont work" / "you literally just do a beanplant at the edge of medium ledge like 1/3 to 1/2 and
-it pops you"). DONE: the user tried the test build on a ledge, "works" (2026-11-13); merged into main, not pushed.
-Write-up with TU3 addresses: research/BEANPLANT_LEDGE_POP.md.
+it pops you"). DONE: the user tried the test build on a ledge, "works" (2026-11-13). MERGED into main 8617af9 (rebased on
+e5a8afd first, Release build clean, ctest 185/185); branch, worktree, test build, launcher and IDA copy removed (the worktree
+folder moved to the session scratchpad). Not pushed. Write-up with TU3 addresses: research/BEANPLANT_LEDGE_POP.md.
 - RECOVERED: "Bean Plant" = ID_TRICK_BS_BONELESS, PhysState_Boneless 602 (ground grab + A), not FootPlant 601. The pop:
   Boneless Enter 82D4C900 / UpdateRootTransformsFixedPart 82BDEEB8 anchor THIS tick's animated toe (ProcessData 82BD8918 refills
   Skeleton+12624 before the state update; the IK writes it later in GeneralUpdate 82BDCA38), so on entry the root, the
