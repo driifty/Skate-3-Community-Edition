@@ -3,8 +3,11 @@ SOUNDS (2026-11-09 .. 13, Claude side session, branch `sounds` off main a6d32ff,
 user 2026-11-13: "speaking with wispp, his rust rewrite is already doing the darkcatch sounds see how its doing and then do that
 for all our sound", then two "still off" rounds with a retail and a port recording of the same line, then "the boom sound ... is
 the multiplyer stuff, so ye get that working", then: "pull merge clean up code space, dont rebuild playtest just yet"). MERGED
-into main (main merged into the branch first, conflicts resolved there, all targets rebuilt, ctest 194 / 194 and a sound replay on the merged
-tree); branch, worktree, test build and launcher removed. Not pushed. The playtest was NOT rebuilt (user's instruction).
+into main aec41a1 (main merged into the branch first as 20b707f: conflicts resolved there, all targets rebuilt, ctest 194 / 194 and a
+sound replay on the merged tree; main's tree = that tree). Removed: the branch, the worktree, the test build and its launcher, the
+session's IDA copies (sk83_tu3-fxroute / -sndbody / -rolling / -wheelsrail / -sounds). The user's save from the test build (their sound
+settings: SFX 10 %, music off) is kept in `privateudio-test-save` for sound checks (use a copy). Not pushed. The playtest was NOT
+rebuilt and no build of main was made (user: "dont rebuild playtest just yet"): build-main / build-dist do not have the sound work yet.
 - What it is: 46 commits. The licensed soundtrack and the Music Player (MusicSystem, ipod.mpf / world.mpf PathFinder, zone
   playlists, DJ zones, EA TRAX popup), FE cues for every pause submenu and the Replay Editor, world emitters and region
   one-shots, world ambience, and every player sound class (rolling grains, Class_rolling layers, seams, wheels, rail / grind,
