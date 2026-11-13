@@ -18,7 +18,7 @@
 //   [dev] (do not touch: testing settings, they can change between builds)
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
-//   debug_camera = off   on: F2 flies a debug camera on the controller; B / Esc spawns the skater there (main.cpp)
+//   debug_camera = off   on: F2 flies TU3's Manual Cam on the controller (manual_cam.hpp); B / Esc spawns the skater there (main.cpp)
 //   speed_wobble_strength = 1   ==== speed wobble ==== HOST tuning (research/SPEED_WOBBLE.md): x on the board's speed wobble
 //                        (SpeedWobble 82C0DBE8's displacement through the mode's amplitude multiplier, and SpeedWobble+36 the
 //                        turn conditioner reads), 0 = none, 1 = TU3; 0..5. Above the start speed the steering tilt is still
@@ -114,9 +114,9 @@ inline const char* default_text =
     "# How much faster online_speed runs the game, in percent. 3.33 = the real game online (its timer runs at 62 Hz\n"
     "# instead of 60), 3.17 = the S3Native comp menu (16154 us frame period), 1.56 = the RPCS3 trainer byte (16410 us).\n"
     "online_speed_percent = 3.33\n"
-    "# Debug camera (on / off): F2 flies a free camera with the controller (left stick moves, right stick looks,\n"
-    "# RT / LT up / down, hold A faster, hold X slower). B or Esc puts you on your board there; F2 again goes back\n"
-    "# without moving you.\n"
+    "# Debug camera (on / off): F2 flies the real game's hidden Manual Cam with the controller (left stick flies, hold RT\n"
+    "# to go faster, right stick looks, D-pad up / down rises and sinks, D-pad left / right zooms). B or Esc puts you on\n"
+    "# your board there; F2 again goes back without moving you.\n"
     "debug_camera = off\n"
     "# Speed wobble: how hard the board shakes side to side when you go very fast. 1 = the real game, 0 = no wobble,\n"
     "# 0.5 = half, 2 = double (0 to 5).\n"

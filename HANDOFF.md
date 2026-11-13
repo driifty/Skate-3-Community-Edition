@@ -1,3 +1,28 @@
+RETAIL DEBUG LEFTOVERS -> F2 DEBUG CAMERA = TU3's MANUAL CAM (2026-11-13, Claude side session "debug-leftovers", branch
+`debug-leftovers` off main 6f246a0; coordinator relaying the user, out of curiosity: debug features left in retail that could be
+re-enabled, "it would be cool"; then the user: "debug cam is actually better than our debug cam swap that instead of our current
+one with the button b to spawn you can discard all other stuff, and just keep the write ups then once youve added that camera
+merge and clean up your work"). MERGED into main; branch, worktree, test build, launcher and IDA copies removed. Not pushed.
+Write-up with every address and the ranked list: research/RETAIL_DEBUG_LEFTOVERS.md; agent notes debug-leftovers*.md in the
+side-session notes folder; dumps and scripts kept in research/private/tu3/symbols/dbgleft/ (refindex.py: lis/addi base+offset
+reference index for strings IDA misses).
+- Found: nearly all EA debug UI (Debug Frontend / Pause / Character / Online / Movie menus, AI path options, the debug overlay,
+  Lua Debug.* text, debug animations, debug buttons, the Skate 2 cheat list) is stripped: code gone, strings left. Two features
+  survive whole: TU3's Manual Cam and a build-version line (DisplayGameVersion 8280AF30, "701313  Build Date: 8/13/2010"; built
+  and checked on the branch, commit 989115f, then dropped by the user; the write-up says how to redo it).
+- Merged: the F2 debug camera (`[dev] debug_camera = on`, `--debug-camera`, `--debug-camera-test ON,SPAWN`) now flies TU3's
+  Manual Cam, CameraPresentation::UpdateManualCam 827A0490 (tools/deck_viewer/manual_cam.hpp, units manual_cam_step), with the
+  Vault tuning read at run time (debugmanager D7EDBD362D7D2152: boost 2.0, dead zone 0.01, turn 90, base 0.05): left stick flies
+  (RT faster), right stick looks, D-pad up / down rises / sinks, D-pad left / right zooms; the game frozen as TU3's state 2
+  "Teleport (Game Paused)". B or Esc spawns on board below it (the old route, = TU3's ManualCamTelport TeleportToPosition) and
+  leaves at once (HOST: TU3 waits for the resume); F2 leaves without moving. The old HOST controls (RT / LT up / down, A / X
+  speed) are gone. Motion blur now follows the flight (the previous view, as mMatrixPrevious).
+- The playtest's config.ini (build-dist) still describes the old controls in its debug_camera comment; the next playtest build
+  writes new files with the new text (playtest_config.hpp default_text); existing files keep their comments.
+- Checked (hidden, University, Easy, on the branch): Vault values read; the camera flies 0.05 + 2.0 x RT per 30 Hz frame; B
+  places the deck under the camera (Teleporting 702). Rebased on main a810a38: fresh Release build of all targets clean (configured
+  with the gesture-test path), ctest 187/187 with --parallel 8 (main's 186 + manual_cam_step).
+
 BODY SPINS / BODY FLIPS ON THE TRICK DISPLAY (2026-11-13, Claude side session, branch `body-tricks` off main 6f246a0,
 worktree `..\skate3-body-tricks`, build `.TESTING BUILDS\builds\body-tricks`, launcher `.TESTING BUILDS\body-tricks.bat`;
 user: "body rotations dont count" / "body flips dont show up"). MERGED into main 47d4d24 (2026-11-13, user: "Merge it";
