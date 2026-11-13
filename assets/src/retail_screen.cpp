@@ -193,7 +193,32 @@ AptValue RetailScreen::invoke(const AptValue& object, std::string_view method, s
             return {};
         }
         if (method == "ImageRenderer_Unload" || method == "ImageRenderer_FreeImageIndex") { images_.erase(AptScript::number_to_string(arg(0).to_number())); return {}; }
-        if (method == "ImageRenderer_LockAspectRatio" || method == "SwatchRenderer_SetColour") return {};
+        // swatch_renderer.apt -> Game.SwatchRenderer_SetColour(ImageIndex, red, green, blue), TU3 825A6038 (RECOVERED): the index is
+        // toInteger(param 0); GetParamType(1) == 0 (an integer) -> each lane toInteger x 0.003921569 (1 / 255); == 1 (a float) ->
+        // toFloat as it is; any other type -> 0. The park editor passes SkatePark.GetColour's 0..255 integers, Create-A-Skater
+        // CAC_GetColours' 0..1 floats. Here: a one-colour texture bound to the index, drawn by AptRenderer's
+        // SwatchRenderComponent; without the host's solid_texture nothing is bound (no swatch). INFERRED: a number the script
+        // computed counts as a float (AptValue::integer is set only by natives' integer results and kept by copies).
+        if (method == "SwatchRenderer_SetColour") {
+            if (args.size() >= 4) {
+                const bool number = args[1].kind == AptValue::Kind::number, integers = number && args[1].integer;
+                const auto lane = [&](std::size_t i) {
+                    if (!number) return 0.0;
+                    return integers ? static_cast<double>(static_cast<float>(static_cast<int>(args[i].to_number())) * 0.003921569f) : args[i].to_number();
+                };
+                const auto byte = [&](std::size_t i) { return static_cast<std::uint32_t>(std::clamp(lane(i), 0.0, 1.0) * 255.0 + .5); };
+                const std::uint32_t rgba = byte(1) << 24 | byte(2) << 16 | byte(3) << 8 | 0xFFu;
+                if (solid_texture)
+                    if (const auto* t = solid_texture(rgba)) images_[AptScript::number_to_string(arg(0).to_number())] = t;
+                if (trace_log)
+                    events.push_back("swatch " + AptScript::number_to_string(arg(0).to_number()) + (integers ? " integers " : number ? " floats " : " (not numbers) ") +
+                                     AptScript::number_to_string(arg(1).to_number()) + " " + AptScript::number_to_string(arg(2).to_number()) + " " +
+                                     AptScript::number_to_string(arg(3).to_number()));
+            }
+            return {};
+        }
+        if (method == "SwatchRenderer_FreeIndex") { images_.erase(AptScript::number_to_string(arg(0).to_number())); return {}; }
+        if (method == "ImageRenderer_LockAspectRatio") return {};
     }
     if (name == "Audio" || name == "LetterBox") return {}; // FE sounds and letterbox bars are not routed here
     if (name == "FELanguage" && method == "GetLanguage") return AptValue::of("english");

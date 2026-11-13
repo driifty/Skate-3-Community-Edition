@@ -1470,14 +1470,8 @@ void ObjectDropperScreen::on_open() {
         model_.set_spawner_mode(1);
         return;
     }
-    if (model_.sim && !model_.world_spawner) { // OnEnter 825C79E0, then SetMode(1)
-        if (std::exchange(model_.popup_resume, false)) { // HOST: back from a popup (its callback E+52 = 0): the movie was rebuilt, E+68 resumes
-            const int mode = model_.fe_mode;
-            model_.fe_mode = 0; model_.control = 2;
-            model_.set_fe_mode(mode >= 1 && mode <= 3 ? mode : 1);
-            if (model_.fe_mode == 2 && !model_.selecting_sub) queue_state(29); // the items list again (GotoItems)
-            return;
-        }
+    if (model_.sim && !model_.world_spawner) { // OnEnter 825C79E0, then SetMode(1). (A popup or the quick menu over the editor
+        // does not come through here: the movie stays open under it, PauseFrontEnd::push_overlay.)
         model_.fe_paused = false; model_.input_on = true; // UpdateOnEnter 82D09998: E+52 = 0; OnEnter 825C79E0: E+708 = 1 (825C7A24)
         model_.preview_asset.clear(); model_.preview_pending = model_.preview_kept = model_.info_pending = false; // G.Leave dropped it
         model_.fe_mode = 0; model_.control = 2; model_.hint = 0; model_.duplicate = model_.fine_tune = model_.a_armed = false;
@@ -1549,8 +1543,10 @@ static bool dropper_tu3_input(ParkEditModel& m, int key, const std::function<voi
         switch (key) {
         case 9: if (call(s.has_hover)) { sound(0x1DAA5144); m.duplicate = true; send(22); } break;
         case 53: if (m.duplicate) { m.duplicate = false; send(22); } break;
-        case 0: sound(0x1A5383D3); if (s.leave) s.leave(true); m.set_fe_mode(0); return true;   // 825CB440 to the pause menu
-        case 3: if (m.lockout_ms > 0.f) break; if (s.leave) s.leave(false); m.set_fe_mode(0); return true; // 825CB440 (flow 119)
+        // 825CB440(E, toPause, flow, pop): both keys leave the editor (the screen closes); the host's leave(to_pause) decides where
+        // to: Start -> the pause menu (E+709 = 1: slot 12 825C8410 pushes state 56), B -> the game (Flow message 119, no pause menu)
+        case 0: sound(0x1A5383D3); if (s.leave) s.leave(true); m.set_fe_mode(0); return true;
+        case 3: if (m.lockout_ms > 0.f) break; if (s.leave) s.leave(false); m.set_fe_mode(0); return true;
         case 1: if (s.open_quick_menu) { sound(0x31D866E5); s.open_quick_menu(); } break;
         case 5: if (!call(s.holding) || !m.lt_held) m.set_fe_mode(2); break;
         case 4:
@@ -2022,8 +2018,14 @@ std::optional<AptValue> ObjectDropperScreen::native(std::string_view object, std
             if (const auto at = out.find(token); at != std::string::npos) out.replace(at, token.size(), value);
         }
         static std::string last;
-        if (out != last) { last = out; std::cout << "PARK_EDITOR size info '" << out << "' (" << text.size() << " chars localized)\n"; }
-        return AptValue::of(out.empty() ? std::string("#") : "#" + out);
+        if (out != last) { last = out; std::cout << "PARK_EDITOR size info '" << out << "' (" << text.size() << " chars localized; not drawn: no '#', see below)\n"; }
+        // What the player sees (RECOVERED): 825B64E0 returns CreateString(FormatString(..)) with NO leading '#'. The movie's
+        // RefreshInfo (objectdropper.apt SetState) puts it in mScaleText.scaleText.text and shows the clip, and the text field
+        // renderer 82CA14D0 draws a string that does not start with '#' as the localizer id it hashes to (33 h + c from -1 ->
+        // GetPackedString 8290C1C0): "Width:18.0 ft ..." is no id, so it gets LocalizerManager::mDefaultStringFormat, " ". The
+        // retail game therefore never shows the size line (its native forgot the '#'). The port returns TU3's string as it is:
+        // this screen's text fields follow TU3's rule (strict_field_text, AptInstance::set_field_text), which draws the blank.
+        return AptValue::of(out);
     }
     // GetSize 825B60C8 / 8287EBA8: the model name's third token when the first '_' is at index 2: sm/sml 1, md/med 2, lg/lrg 3, else 0
     const auto token3 = [&]() -> std::string {
@@ -2115,12 +2117,12 @@ bool ObjectQuickMenuScreen::on_input(FeInput in) { // ReceiveInput 825CFEE8
             switch (row_) {
             case 0: sound(0xEA167A71); if (!(s.holding && s.holding()) && s.snapshot) s.snapshot();
                     sub_ = 2; colour_saved_ = colour_; tint_saved_ = s.selection_tint ? s.selection_tint() : std::nullopt; queue_state(10); queue_state(23); break;
-            case 1: if (s.snapshot) s.snapshot(); sub_ = 3; brand_saved_ = brand_ = s.brand ? s.brand() : 0; queue_state(12); break;
+            case 1: if (s.snapshot) s.snapshot(); sub_ = 3; picker_armed_ = false; brand_saved_ = brand_ = s.brand ? s.brand() : 0; queue_state(12); break;
             case 2: // the style menu: Q+136 = the selection's visual type (the catalogue's when opened from it), Q+140 = saved
                     sound(0xEA167A71);
                     if (!(s.holding && s.holding()) && s.snapshot && model_.resume_mode != 2) s.snapshot();
                     style_ = model_.resume_mode == 2 ? model_.style_index : std::max(0, s.selection_style ? s.selection_style() : 0);
-                    style_saved_ = style_; sub_ = 4; queue_state(11); break;
+                    style_saved_ = style_; sub_ = 4; picker_armed_ = false; queue_state(11); break;
             case 3: sub_ = 1; queue_state(8); send_option(); break;
             case 4: if (s.copy) s.copy(); return close();
             case 5: if (s.paste && s.paste()) return close();
@@ -2159,40 +2161,65 @@ bool ObjectQuickMenuScreen::on_input(FeInput in) { // ReceiveInput 825CFEE8
         else if (n && (key == 14 || key == 15)) { colour_ = ((colour_ + (key == 14 ? -1 : 1)) % n + n) % n; sound(key == 14 ? 0xB4997B49 : 0x1C45EA28); preview(false); }
         return false;
     }
-    case 3: // branding: rows 0 off, 1 local (2..6 need the online service)
-        if (key == 12 || key == 13) { brand_ = std::clamp(brand_ + (key == 12 ? -1 : 1), 0, 1); }
-        else if (key == 2) { sound(0xEA167A71); if (s.set_brand) s.set_brand(brand_); sub_ = 0; queue_state(9); }
+    case 3: // branding (inline in 825CFEE8, RECOVERED): rows 0 off, 1 local (2..6 need the online service). Only A and B are the
+        // state's; ReceiveInput returns 0 for every other key, which then reaches the movie: its UpdateInput hands it to the
+        // list's menu_picker (mbAllowMenuPickerInput), which moves the highlight and reports the row (menu_hilight below).
+        if (key == 2) { sound(0xEA167A71); if (s.set_brand) s.set_brand(brand_); sub_ = 0; queue_state(9); send_row(); }
         else if (key == 3) { brand_ = brand_saved_; if (s.set_brand) s.set_brand(brand_); sound(0x4CC8B818); sub_ = 0; queue_state(9); send_row(); }
+        else { picker_armed_ = true; update_input(key_of(in)); }
         return false;
-    case 4: { // style 825D0120: highlight previews on the selection (825D0A98(Q, 0)); A applies (825D0B20: from the catalogue the
-        // catalogue's type 825CCA18, else 828772A8 on the selection); B restores Q+140; X applies to every held / grouped piece
-        const int n_types = static_cast<int>(model_.visual_types.size());
+    case 4: { // style (825CFEE8's default case, RECOVERED): only B and X are the state's. Every other key goes on to the movie
+        // (ReceiveInput returns 0): the list is its menu_picker, which moves the highlight and reports it: a highlighted row
+        // previews the style (menu_hilight 825D0288), A on a row applies it and returns to the main menu (menu_select
+        // 825D0120). B restores Q+140; X applies Q+136 to every held / grouped piece.
         const bool catalogue = model_.resume_mode == 2;
-        const auto apply = [&](int type, bool all) {
-            if (catalogue) { model_.style_index = type; model_.refilter(); model_.refresh_item(); return; } // 825CCA18 -> 825D1480
-            if (s.apply_style) s.apply_style(type, all);
-        };
-        if (n_types && (key == 12 || key == 13)) {
-            style_ = ((style_ + (key == 12 ? -1 : 1)) % n_types + n_types) % n_types;
-            sound(key == 12 ? 0xFE21DBE9 : 0x64259AC2);
-            if (!catalogue) apply(style_, false);
-        } else if (key == 2) {
-            if (catalogue || (s.style_allowed && s.style_allowed())) { sound(0xEA167A71); apply(style_, false); }
-            sub_ = 0; queue_state(9); send_row();
-        } else if (key == 3) {
+        if (key == 3) {
             sound(0x4CC8B818);
-            if (style_ != style_saved_ && !catalogue) apply(style_saved_, false);
+            if (style_ != style_saved_) apply_style(style_saved_, false);
             style_ = style_saved_;
             sub_ = 0; queue_state(9); send_row();
-        } else if (key == 5 && !catalogue) { apply(style_, true); return true; }
+        } else if (key == 5) { if (!catalogue) { apply_style(style_, true); return true; } }
+        else { picker_armed_ = true; update_input(key_of(in)); }
         return false;
     }
     default: sub_ = 0; return false;
     }
 }
+// 825D0B20 (RECOVERED): opened from the catalogue (G+0x17A0) the catalogue's visual type 825CCA18 (-> 825D1480, the previewed
+// item is re-requested), else 825D0A98 on the selection.
+void ObjectQuickMenuScreen::apply_style(int type, bool all) {
+    if (!model_.sim) return;
+    if (model_.resume_mode == 2) { model_.style_index = type; model_.refilter(); model_.refresh_item(); return; }
+    if (model_.sim->apply_style) model_.sim->apply_style(type, all);
+}
+// Game.OnMenuHilight -> state vtable 82301C58 slot 17 = 825D0288 (RECOVERED): Q+112 == 3: Q+148 = row, *(P1+2780) = row,
+// 82515708(); Q+112 == 4: Q+136 = row, 825D0B20(Q). The highlighted brand / style is applied at once.
+void ObjectQuickMenuScreen::menu_hilight(int row) {
+    if (!model_.sim || !picker_armed_) return;
+    if (sub_ == 3) { brand_ = row; if (model_.sim->set_brand) model_.sim->set_brand(brand_); }
+    else if (sub_ == 4 && row >= 0 && row < static_cast<int>(model_.visual_types.size()) && row != style_) { style_ = row; apply_style(style_, false); }
+}
+// Game.OnMenuSelect -> slot 16 = 825D0120 (RECOVERED): Q+112 == 4 and 825D0BA8(): sound EA167A71, Q+136 = row, 825D0B20(Q),
+// Q+112 = 0, SetState(9), 825CE5E0(Q). HOST: a row that is already applied is not applied again.
+void ObjectQuickMenuScreen::menu_select(int row) {
+    if (!model_.sim || sub_ != 4 || !picker_armed_) return;
+    auto& s = *model_.sim;
+    if (!(model_.resume_mode == 2 || (s.style_allowed && s.style_allowed()))) return; // 825D0BA8
+    if (s.sound) s.sound(std::uint64_t(0xEA167A71) << 32);
+    if (row >= 0 && row < static_cast<int>(model_.visual_types.size()) && row != style_) { style_ = row; apply_style(style_, false); }
+    sub_ = 0; queue_state(9); send_row();
+}
 std::optional<AptValue> ObjectQuickMenuScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     const auto i = static_cast<int>(std::max(0.0, arg_number(args, 0)));
     if (object == "Game") {
+        // the lists' menu_picker (controls/menu_picker: Game.OnMenuGetItemEnabled / OnMenuHilight / OnMenuSelect(menu, row))
+        if (method == "OnMenuHilight") { menu_hilight(static_cast<int>(arg_number(args, 1))); return AptValue{}; }
+        if (method == "OnMenuSelect") { menu_select(static_cast<int>(arg_number(args, 1))); return AptValue{}; }
+        if (method == "OnMenuGetItemEnabled") { // slot 18 = 825D01C8 (RECOVERED): Q+112 != 3 or row < 2 or row >= 7 -> 1;
+            // brands 2..6 need 8245A2D0() (the online service; the port has none: HOST false)
+            const int row = static_cast<int>(arg_number(args, 1));
+            return AptValue::of(!(sub_ == 3 && row >= 2 && row < 7));
+        }
         if (!model_.sim) return std::nullopt;
         if (method == "ColourPicker_GetColourIndex") return AptValue::of(colour_);
         if (method == "ColourPicker_GetNumColours") return AptValue::of(std::min(64, static_cast<int>(model_.sim->palette.size())));

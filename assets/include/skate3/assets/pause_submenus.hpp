@@ -493,7 +493,6 @@ struct ParkEditModel {
     // The locked-item popups' callbacks (state 53: 825CAC08 0xC2 / 825CAA38 0xC1 / 825CAB28 0xC0; state 55: 825CAC08 / 825C6280 /
     // 825C6378): option 0 of 0xC0 / 0xC1 = input_on = false (E+708 / S+90 = 0), fe_paused kept; anything else fe_paused = false.
     void locked_popup_choice(int id, int option);
-    bool popup_resume = false;      // E+52: a popup interrupted state 53 (HOST: the movie reopens after the choice and resumes E+68)
     // The two input gates of FE states 53 / 55 (remaining.md 1.6, R). fe_paused = FrontEndStateBase+52 (E+52 / S+52): set when the
     // editor opens a locked-item popup (825CAC18 / 825C6C68); while set the FE input dispatcher 825EC0E8 calls neither the state's
     // ReceiveInput (slot 10) nor SetScreenInput for its movie. Cleared by UpdateOnEnter 82D09998, SetActive(1) 82D09480 (a state
@@ -590,6 +589,7 @@ public:
     AptValue global(std::string_view) override; // _global.FEObjectQuickMenuScreenMode_* (table 0x8302C4B8, value = index)
     std::function<void()> closed;                // after PopState: the editor's SetMode(E+528)
     int submenu() const { return sub_; }         // ==== career chain ==== Q+112 (ObjectDropper.IsInVisualCustomization)
+    bool strict_field_text() const override { return true; } // ==== FE text ==== its natives return ids / '#' literals as TU3's
 protected:
     void on_open() override;
     bool on_input(FeInput) override;
@@ -606,6 +606,15 @@ private:
     bool row_enabled(int) const;        // 825D02C0
     void send_row();                    // 825CE5E0
     void send_option();                 // 825CE718
+    // The Branding / Style lists are the movie's menu_picker (mbAllowMenuPickerInput): it moves the highlight itself and
+    // reports through Game.OnMenuHilight / OnMenuSelect (state vtable 82301C58 slots 17 / 16).
+    void apply_style(int type, bool all); // 825D0B20: the catalogue's type (825CCA18) or the selection's (825D0A98)
+    void menu_hilight(int row);           // 825D0288
+    void menu_select(int row);            // 825D0120
+    // HOST guard: the picker's reports count once the player has pressed a key in the list. menu_picker.Update() reports its
+    // current row every time it runs, also while the list is being filled (before the movie's SetValue(current) call), and
+    // that first report must not restyle the piece (whether TU3's handler sees it before SetValue is not read).
+    bool picker_armed_ = false;
 };
 
 class ObjectDropperScreen final : public RetailScreen {
@@ -613,6 +622,9 @@ public:
     ObjectDropperScreen(std::shared_ptr<const AptMovieContext>, ParkEditModel&);
     AptValue global(std::string_view) override; // _global.FEObjectDropperScreenMode_* (registered natively)
     std::optional<std::array<float, 2>> feng_shui_bar(bool dynamic) const override;
+    // ==== FE text ==== TU3's text rule for everything the editor's movie shows (AptHost::strict_field_text): its natives return
+    // what TU3's return, GetCurrentItemSizeInfo's unmarked text included, which is therefore not drawn, as in retail.
+    bool strict_field_text() const override { return true; }
 protected:
     void on_prepare() override;
     void on_open() override;

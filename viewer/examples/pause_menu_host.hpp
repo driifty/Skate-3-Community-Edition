@@ -236,7 +236,9 @@ public:
     }
     // ==== pause submenus ==== the crossbar rows' screens (retail movies run by RetailScreen subclasses).
     bool open_screen(std::string_view row){return pause_fe->open_screen(row);}
-    bool open_quick_menu(){return quick_menu_&&pause_fe->open_screen("ObjectQuickMenu");} // 825C9F88 (push state 54)
+    // 825C9F88: FE state 54 pushed OVER the editor (state 53), which stays open under it and is the current screen again when 54
+    // pops (PopState, then the editor's SetMode(E+528)): no pause menu in between.
+    bool open_quick_menu(){return quick_menu_&&(pause_fe->push_overlay("ObjectQuickMenu")||pause_fe->open_screen("ObjectQuickMenu"));}
     // ==== career chain ==== the park editor's quick menu while it is open: its submenu (0 main, 1 options, 2 colour, 3 branding, 4 style), else -1.
     int park_quick_menu_sub()const{return quick_menu_&&quick_menu_->is_open()?quick_menu_->submenu():-1;}
     // ==== skate.Park ==== set by the host each world load / once
@@ -262,7 +264,11 @@ public:
             park_popup_->chosen=[this,chosen](int i){park_popup_elapsed_=nullptr;if(chosen)deferred_.push_back([chosen,i]{chosen(i);});};
             park_popup_->cancelled=[this,cancelled=wait.cancelled]{park_popup_elapsed_=nullptr;if(cancelled)deferred_.push_back(cancelled);};
             park_popup_wait_ms_=wait.after_ms;park_popup_elapsed_=wait.elapsed;
-            pause_fe->open_screen("ParkPopup");
+            // ==== skate.Park editor ==== over the TU3 editor (FE state 53 / 55, or its quick menu) the popup is an overlay: the
+            // editor's movie stays under it and is the current screen again after the choice, with no pause menu in between (TU3:
+            // StateManagerFrontEnd's popup list over the state, E+52 / S+52 = 1 until the callback). Elsewhere (Save Park, My Parks)
+            // it replaces the screen as before.
+            if(!((park_editor_on_top()||park_editor_under_overlay())&&pause_fe->push_overlay("ParkPopup")))pause_fe->open_screen("ParkPopup");
             std::cout<<"PARK_POPUP "<<description<<(wait.cancelable?" (B cancels)":"")<<'\n';
         });
     }
@@ -390,6 +396,15 @@ public:
         if(object_dropper_&&park_popups_queued_>0){std::cout<<"FE ObjectDropper held: a queued popup opens first\n";return true;} // reopened after its choice
         return object_dropper_&&pause_fe->open_screen("ObjectDropper");}
     bool object_dropper_open()const{return object_dropper_&&object_dropper_->is_open();}
+    // ==== skate.Park editor ==== where the TU3 editor (FE state 53, or 55 in the open world) is on the FE stack: its movie is
+    // the current screen, or it is under its quick menu (state 54) / a popup. While it is on the stack every key is the stack's:
+    // Start reaches only the editor's ReceiveInput (825C8D38: free cam leaves to the pause menu, the other modes ignore it); the
+    // quick menu (825CFEE8) handles no Start and a popup takes the input alone. So the pause menu never opens over the editor.
+    bool park_editor_on_top()const{return object_dropper_&&park_edit_.sim&&pause_fe->current_screen()==object_dropper_.get();}
+    bool park_editor_under_overlay()const{return object_dropper_&&park_edit_.sim&&pause_fe->overlay_base()==object_dropper_.get();}
+    // 825CB440(toPause = 0), the editor's B: state 53 pops back to the game (Flow message 119), no pause menu. Called while the
+    // editor handles that key; its screen then closes without the crossbar.
+    void park_editor_leave_to_world(){pause_fe->pop_to_world();}
     assets::ParkEditModel& park_edit(){return park_edit_;}
     // ==== object dropper ==== (research/OBJECT_DROPPER.md) the open-world catalogue straight from retail data when no exported
     // park_catalog.txt filled it: super / sub categories = db.big fe_park_categories (super flag Hash_24F106C93466A143, label
@@ -759,7 +774,8 @@ public:
         }
         const auto pressed=[&](WORD b){return (buttons&b)!=0&&(previous_buttons&b)==0;};
         const auto directions=fe_directions(buttons,dt);
-        const bool tu3_editor=object_dropper_&&park_edit_.sim&&pause_fe->current_screen()==object_dropper_.get(); // FE state 53 or 55 (world spawner)
+        const bool tu3_editor=park_editor_on_top(); // FE state 53 or 55 (world spawner)
+        const bool editor_overlay=park_editor_under_overlay(); // its quick menu (state 54) or a popup is up: Start is not a pause
         if (freeskate_options&&freeskate_options->is_open()&&!pause_fe->active()) { // opened without the pause menu (--freeskate-options): the pad drives only this screen
             if (pressed(XINPUT_GAMEPAD_B)) freeskate_options->input(FeInput::back);
             for (const auto d : directions) freeskate_options->input(d);
@@ -783,7 +799,7 @@ public:
             if(park_edit_.fe_mode==2)for(const auto d:directions)pause_fe->input(d); // the catalogue lists (the sticks drive the cursor elsewhere)
             previous_buttons=buttons;
         } else
-        if (pressed(XINPUT_GAMEPAD_START)&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()) pause_fe->toggle(); // the replay editor reads Start itself (help) // Edit Skater: Start is not a pause
+        if (pressed(XINPUT_GAMEPAD_START)&&!editor_overlay&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()) pause_fe->toggle(); // the replay editor reads Start itself (help) // Edit Skater: Start is not a pause // the park editor's quick menu / popups: Start is ignored (825CFEE8, the popup list)
         if(!replay_active())replay_pad_seeded_=false;
         if(!tu3_editor&&pressed(XINPUT_GAMEPAD_BACK)){ // ==== replay editor ==== Back during play (research/REPLAY_EDITOR.md "Back")
             if(const char* refused=back_replay_refusal(buttons)){if(replay_trace_)std::cout<<"BACK_REPLAY refused: "<<refused<<'\n';}
@@ -1461,23 +1477,8 @@ private:
                 if(const auto popup=load_movie("source/screens/popup/sk8popup")){ // Edit Skater's confirmations (OpenPopup)
                     cas_popup_=std::make_unique<assets::ConfirmPopup>(popup);configure_screen(*cas_popup_);create_skater_->popup_screen=cas_popup_.get();}
                 // Colour swatches (SwatchRenderer_SetColour): solid 4x4 UI textures, one reserved slot per distinct colour on show.
-                for(std::size_t k=0;k<cas_swatch_bindings_.size();++k){
-                    cas_swatch_bindings_[k]={static_cast<std::uint32_t>(pause_textures.size()),4,4};
-                    assets::SkateTexture blank;blank.name="cas_swatch_"+std::to_string(k);blank.width=blank.height=4;blank.rgba.assign(64,0);
-                    pause_textures.push_back(std::move(blank));
-                }
-                create_skater_->solid_texture=[this](std::uint32_t rgba)->const assets::AptTextureBinding*{
-                    std::size_t pick=0;
-                    for(std::size_t k=0;k<cas_swatch_colour_.size();++k){
-                        if(cas_swatch_used_[k]&&cas_swatch_colour_[k]==rgba){cas_swatch_used_[k]=++cas_thumb_clock_;return &cas_swatch_bindings_[k];}
-                        if(cas_swatch_used_[k]<cas_swatch_used_[pick])pick=k;
-                    }
-                    cas_swatch_colour_[pick]=rgba;cas_swatch_used_[pick]=++cas_thumb_clock_;
-                    assets::SkateTexture t;t.width=t.height=4;t.rgba.resize(64);
-                    for(std::size_t i=0;i<16;++i){t.rgba[i*4]=static_cast<std::uint8_t>(rgba>>24);t.rgba[i*4+1]=static_cast<std::uint8_t>(rgba>>16);t.rgba[i*4+2]=static_cast<std::uint8_t>(rgba>>8);t.rgba[i*4+3]=static_cast<std::uint8_t>(rgba);}
-                    cas_thumb_uploads_.emplace_back(cas_swatch_bindings_[pick].slot,std::move(t));
-                    return &cas_swatch_bindings_[pick];
-                };
+                ensure_swatch_pool();
+                create_skater_->solid_texture=[this](std::uint32_t rgba){return swatch_texture(rgba);};
                 cas_session().data_dir=resolve_demo_asset("private/menu/cas");cas_session().record_path=resolve_demo_asset("private/cas")/"record.txt";
                 create_skater_->finished=[this]{cas_exit_request_=true;std::cout<<"CAS record saved ("<<cas_session().record_path.string()<<")\n";};
                 // Thumbnails (GetThumbnailFileName "fe\\cas\\..."): the fe/cas RX2s are streamed into a few reserved UI slots on demand,
@@ -1514,12 +1515,18 @@ private:
         }
         // skate.Park editor (FE state 53, objectdropper/objectdropper), opened with LB + B in a park.
         if(const auto context=load_movie("source/screens/objectdropper/objectdropper")){
-            try{object_dropper_=std::make_unique<assets::ObjectDropperScreen>(context,park_edit_);configure_screen(*object_dropper_);}
+            try{object_dropper_=std::make_unique<assets::ObjectDropperScreen>(context,park_edit_);configure_screen(*object_dropper_);
+                // the Properties box's Color swatch (mAppearance.mSwatch, swatch_renderer.apt): the selected piece's colour
+                ensure_swatch_pool();
+                object_dropper_->solid_texture=[this](std::uint32_t rgba){return swatch_texture(rgba);};}
             catch(const std::exception& e){std::cerr<<"FE screen ObjectDropper unavailable: "<<e.what()<<'\n';}
         }
         if(const auto context=load_movie("source/screens/objectdropper/objectquickmenu")){ // ==== skate.Park editor ==== the quick menu (state 54)
             try{quick_menu_=std::make_unique<assets::ObjectQuickMenuScreen>(context,park_edit_);configure_screen(*quick_menu_);
-                quick_menu_->closed=[this]{park_edit_.set_fe_mode(park_edit_.resume_mode);};}
+                quick_menu_->closed=[this]{park_edit_.set_fe_mode(park_edit_.resume_mode);};
+                // the Color grid (mColorGrid: one swatch_renderer per palette colour, Game.SwatchRenderer_SetColour each)
+                ensure_swatch_pool();
+                quick_menu_->solid_texture=[this](std::uint32_t rgba){return swatch_texture(rgba);};}
             catch(const std::exception& e){std::cerr<<"FE screen ObjectQuickMenu unavailable: "<<e.what()<<'\n';}
         }
         // Game Settings > Video Calibration (FE state 51, options/videocal.swf), pushed by the Options screen.
@@ -1782,9 +1789,36 @@ private:
     std::shared_ptr<const assets::BigArchive> cas_fe_big_; // the retail big/fedynamic.big (part thumbnails)
     std::array<assets::AptTextureBinding,40> cas_thumb_bindings_{};
     std::array<std::string,40> cas_thumb_names_;
-    std::array<assets::AptTextureBinding,24> cas_swatch_bindings_{};
-    std::array<std::uint32_t,24> cas_swatch_colour_{};
-    std::array<std::uint64_t,24> cas_swatch_used_{};
+    std::array<assets::AptTextureBinding,96> cas_swatch_bindings_{};
+    std::array<std::uint32_t,96> cas_swatch_colour_{};
+    std::array<std::uint64_t,96> cas_swatch_used_{};
+    bool swatch_pool_ready_=false;
+    // The swatch pool (RetailScreen::solid_texture): 96 reserved 4x4 UI textures, shared by Create-A-Skater's colour rows, the
+    // park editor's Properties box and its quick menu's Color grid (up to 64 colours on screen at once: a slot showing a colour
+    // must not be refilled while that colour is still drawn). Reserved once while the menu's textures are being collected
+    // (before their upload).
+    void ensure_swatch_pool(){
+        if(std::exchange(swatch_pool_ready_,true))return;
+        for(std::size_t k=0;k<cas_swatch_bindings_.size();++k){
+            cas_swatch_bindings_[k]={static_cast<std::uint32_t>(pause_textures.size()),4,4};
+            assets::SkateTexture blank;blank.name="cas_swatch_"+std::to_string(k);blank.width=blank.height=4;blank.rgba.assign(64,0);
+            pause_textures.push_back(std::move(blank));
+        }
+    }
+    // A slot holding `rgba` (0xRRGGBBAA): the one already showing it, else the least recently used one, refilled.
+    const assets::AptTextureBinding* swatch_texture(std::uint32_t rgba){
+        if(!swatch_pool_ready_)return nullptr;
+        std::size_t pick=0;
+        for(std::size_t k=0;k<cas_swatch_colour_.size();++k){
+            if(cas_swatch_used_[k]&&cas_swatch_colour_[k]==rgba){cas_swatch_used_[k]=++cas_thumb_clock_;return &cas_swatch_bindings_[k];}
+            if(cas_swatch_used_[k]<cas_swatch_used_[pick])pick=k;
+        }
+        cas_swatch_colour_[pick]=rgba;cas_swatch_used_[pick]=++cas_thumb_clock_;
+        assets::SkateTexture t;t.width=t.height=4;t.rgba.resize(64);
+        for(std::size_t i=0;i<16;++i){t.rgba[i*4]=static_cast<std::uint8_t>(rgba>>24);t.rgba[i*4+1]=static_cast<std::uint8_t>(rgba>>16);t.rgba[i*4+2]=static_cast<std::uint8_t>(rgba>>8);t.rgba[i*4+3]=static_cast<std::uint8_t>(rgba);}
+        cas_thumb_uploads_.emplace_back(cas_swatch_bindings_[pick].slot,std::move(t));
+        return &cas_swatch_bindings_[pick];
+    }
     std::array<std::uint64_t,40> cas_thumb_used_{};
     std::uint64_t cas_thumb_clock_=0;
     std::vector<std::pair<std::uint32_t,assets::SkateTexture>> cas_thumb_uploads_;

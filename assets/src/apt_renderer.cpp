@@ -4,7 +4,11 @@
 #include <bit>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
+#include <iostream>
 #include <limits>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -355,7 +359,76 @@ void AptInstance::set_text(std::u16string value) {
     literal_blank_line_ = value == u"#";
     if (!value.empty() && value.front() == u'#') value.erase(0, 1);
     text_ = std::move(value);
+    field_string_.reset(); // a native port's text: `text` reads the drawn text back
+    legacy_read_.reset();
     resize_text_anchor(previous_width);
+}
+namespace {
+std::string environment(const char* name) {
+    char* value = nullptr;
+    std::size_t size = 0;
+    std::string out;
+    if (_dupenv_s(&value, &size, name) == 0 && value) out = value;
+    std::free(value);
+    return out;
+}
+}
+AptInstance::TextRule AptInstance::text_rule() {
+    static const TextRule rule = [] {
+        const std::string value = environment("SKATE3_TEXT_RULE");
+        return value == "old" ? TextRule::old : value == "tu3" ? TextRule::tu3 : TextRule::staged;
+    }();
+    return rule;
+}
+// TU3 82CA14D0 (see the header). Which rule draws the string:
+//   authored text ("initial")       TU3's, in every movie
+//   text a script sets ("script")   TU3's in a strict host's movies (AptHost::strict_field_text), else the port's earlier rule
+//                                   (only "ID_" keys found in the tables localized, every other string shown as it is)
+// HOST switches, read once per process: SKATE3_TEXT_RULE (text_rule); SKATE3_TEXT_AUDIT=1 prints, once per movie and string,
+// each string the two rules show differently, with "applied" (TU3's rule drew it) or "kept" (the earlier rule did).
+void AptInstance::set_field_text(std::string_view raw, const std::u16string& wide, std::string_view origin) {
+    const TextRule rule = text_rule();
+    const AptHost* host = player_ ? player_->host() : nullptr;
+    const bool strict = rule == TextRule::tu3 || (rule == TextRule::staged && host && host->strict_field_text());
+    const bool draw_tu3 = strict || (rule == TextRule::staged && origin == "initial");
+    static const bool audit = !environment("SKATE3_TEXT_AUDIT").empty();
+    const AptLocalization* tables = movie_ ? movie_->localization : nullptr;
+    const bool literal = !raw.empty() && raw.front() == '#';
+    std::optional<std::u16string> localized;
+    if (!literal && tables) localized = tables->find(raw);
+    const auto unmarked = [&](std::u16string value) { // the earlier path went through set_text, which drops a leading '#'
+        if (!value.empty() && value.front() == u'#') value.erase(0, 1);
+        return value;
+    };
+    std::u16string before = raw.starts_with("ID_") && localized ? unmarked(*localized) : unmarked(wide);
+    if (origin == "initial" && tables && raw.starts_with("ID_") && !localized) before.clear(); // the earlier authored-text path set nothing then
+    // an empty string stays empty (HOST: nothing is drawn either way, and textWidth stays 0 as before); TU3's path for it is not read
+    const std::u16string tu3 = raw.empty() ? std::u16string() : literal ? wide.substr(1) : localized ? *localized : !tables ? wide : std::u16string(u" ");
+    if (audit) {
+        const auto visible = [](const std::u16string& s) {
+            std::string out;
+            for (const char16_t c : s) if (c != u' ' && c != u'\n' && c != u'\r' && c != u'\t') out += c < 0x80 ? static_cast<char>(c) : '?';
+            return out;
+        };
+        if (visible(before) != visible(tu3)) {
+            static std::set<std::string> seen;
+            const std::string source = movie_ && movie_->asset ? movie_->asset->source : std::string("?");
+            if (seen.insert(source + '\n' + std::string(raw)).second) {
+                std::string path;
+                for (const AptInstance* at = this; at; at = at->parent_) path = "/" + (at->name_.empty() ? std::string("?") : at->name_) + path;
+                const auto ascii = [](const std::u16string& s) { std::string out; for (const char16_t c : s) out += c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '?'; return out; };
+                std::cout << "TEXT_AUDIT " << (localized ? "LOCALIZED" : "BLANK") << ' ' << origin << ' ' << (draw_tu3 ? "applied" : "kept") << ' '
+                          << source << ' ' << path << " raw '" << raw << "' was '" << ascii(before) << "' tu3 '" << ascii(tu3) << "'\n";
+            }
+        }
+    }
+    const bool placed = origin != "initial"; // the authored text is set while the instance is built: no anchor to keep yet
+    const float previous_width = placed ? text_width() + 2.f * text_gutter : 0.f;
+    literal_blank_line_ = raw == "#";
+    text_ = draw_tu3 ? tu3 : before;
+    if (strict) field_string_ = std::string(raw); else field_string_.reset();
+    if (!strict && draw_tu3 && tu3 != before) legacy_read_ = before; else legacy_read_.reset();
+    if (placed) resize_text_anchor(previous_width);
 }
 void AptInstance::resize_text_anchor(float previous_width) {
     const float factor=auto_size_=="center"?.5f:auto_size_=="right"?1.f:0.f;
@@ -610,13 +683,10 @@ std::unique_ptr<AptInstance> AptPlayer::create(AptInstance* parent, const AptMov
     inst->ratio_ = p.ratio;
     inst->born_tick_ = tick_;
     if (const auto* c = inst->character(); c && c->kind == AptCharacter::Kind::text) {
+        // the authored text goes through the same rule as a script's `text` (82CA14D0 reads the field's string, whoever set it):
+        // an authored "#" placeholder is a blank literal, an authored id is localized, any other authored text is not drawn
         const auto& initial = c->text.initial_text;
-        if (initial.starts_with("ID_") && m->localization) {
-            if (auto localized = m->localization->find(initial)) inst->text_ = std::move(*localized);
-        } else { // the same FE rule as set_text: a leading '#' marks a literal and is not displayed (an authored "#" placeholder is blank)
-            inst->literal_blank_line_ = initial == "#";
-            inst->text_ = widen(!initial.empty() && initial.front() == '#' ? initial.substr(1) : initial);
-        }
+        inst->set_field_text(initial, widen(initial), "initial");
     }
     if (p.clip_depth > 0) warn("clip-depth masks are not implemented (" + m->asset->source + ")");
     enter(*inst, 0, true);

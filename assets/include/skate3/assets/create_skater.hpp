@@ -280,8 +280,7 @@ class CreateSkaterScreen final : public RetailScreen {
 public:
     CreateSkaterScreen(std::shared_ptr<const AptMovieContext>, CasSession&);
     ConfirmPopup* popup_screen = nullptr; // the host's sk8popup (drawn over this screen while a popup is open)
-    // SwatchRenderer_SetColour: a UI texture of one colour (RGBA8, 0xRRGGBBAA) for a colour row's swatch (host slots)
-    std::function<const AptTextureBinding*(std::uint32_t)> solid_texture;
+    // (the colour rows' swatches: RetailScreen::solid_texture)
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
     std::function<void()> finished; // B at the top level confirmed (Finish 0x82603290): the record is saved
     bool resume = false;            // the CAS set reloaded with a rebuilt skater: keep the menu where it was

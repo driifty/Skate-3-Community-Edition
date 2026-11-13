@@ -1537,6 +1537,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool host_park_grinds=false; // ==== park grinds ==== --host-park-grinds: the old load-time copy of the live park's rails (no placed providers)
         std::string park_commit_test; // ==== park grinds ==== --park-commit-test NAME,X,Y,Z,YAW,FRAME
         bool park_edit_timing=false; // ==== skate.Park editor ==== --park-edit-timing: one PARK_EDIT_FRAME line per editor frame (wall time, rebuilds; HOST diagnostic)
+        bool park_edit_realtime=false; // ==== skate.Park editor ==== --park-edit-realtime: a scripted run ticks the editor by the clock, as a played one (HOST test switch)
         std::string dropper_live_test;
         std::optional<std::uint64_t> dropper_reset_at;
         std::optional<std::uint64_t> autosave_at; // --autosave-at FRAME: a profile save then (HOST test hook for TU3's cMsgInitAutosave 0x478AA499)
@@ -1754,6 +1755,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--park-unfused-collision"){options.park_unfused_collision=true;continue;} // pieces keep their own meshes (no TU3 fuse)
             if(arg=="--host-park-grinds"){host_park_grinds=true;options.park_rails_in_map=true;continue;} // ==== park grinds ==== diagnostic: the old behaviour
             if(arg=="--park-edit-timing"){park_edit_timing=true;park_session::trace_hash=true;continue;}
+            if(arg=="--park-edit-realtime"){park_edit_realtime=true;continue;}
             if(arg=="--no-world-dmos"){world_dmos::enabled=false;continue;} // ==== world DMOs ==== HOST diagnostic: the open world without its streamed DMOs
             if(arg=="--world-dmo-trace"){world_dmos::trace=true;continue;} // ==== world DMOs ==== one line per census spawn / cull
             if(arg=="--script-live"){script_live=true;continue;}   // HOST diagnostic: the script one tick per frame, no PNGs
@@ -2015,7 +2017,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto arena=park_session::arena_of(id);
                 viewer::DebugViewerOptions::MapObject object;object.static_render=false;object.collide=false; // drawn / collided by the live park
                 // SkateParkView fuses the committed terrain pieces except IgnoreFuser ones (flag 2, 0x828662B8); DMOs collide on their own.
-                const auto* r=park_session::recipe(id);object.park_fuse=r&&r->terrain&&r->ignore_fuser!=1;
+                const auto* r=park_session::recipe(id);object.park_fuse=r&&r->terrain&&!park_session::no_fuse(r,id);
                 object.path=viewer::host::resolve_demo_asset("private/parks/objects/"+park_session::hex_id(arena?arena:id)+".skate");
                 object.position=rows[3];object.rotation=std::array<std::array<float,3>,3>{rows[0],rows[1],rows[2]};object.tint=tint;
                 if(arena&&(park_session::has_model(arena)||skate3::io::exists(object.path)))options.map_objects.push_back(std::move(object));else ++missing;
@@ -2925,16 +2927,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto stem=options.map.stem().string();
                 park_editor::rebuild=[&viewer,stem](bool collision){dropper_live::rebuild(viewer,stem,nullptr,collision);};
                 auto* host=menu.get();
-                // TU3 popups over FE state 53 (E+52 = 1 until the callback). HOST, as world_spawner::popup: the port's FE stack shows one
-                // screen, so the popup replaces the objectdropper movie, which reopens after the choice and resumes E+68 (popup_resume).
+                // TU3 popups over FE state 53 (E+52 = 1 until the callback): the popup is pushed over the editor's movie
+                // (PauseMenuHost::show_park_popup -> PauseFrontEnd::push_overlay), which stays open under it and gets its input back
+                // when the popup closes. Nothing reopens the movie and the pause menu never opens in between.
                 const park_editor::PopupHook editor_popup=[host](std::string text,std::vector<std::string> options,std::string title,std::function<void(int)> chosen,assets::PopupWait wait){
                     if(!host->has_park_popup()){std::cout<<"PARK_EDITOR popup "<<text<<" unavailable (no popup movie)\n";host->park_edit().fe_paused=false;return;} // HOST: nothing shown holds E+52
-                    host->park_edit().popup_resume=true;
-                    host->show_park_popup(std::move(text),std::move(options),0,[host,chosen=std::move(chosen)](int i){if(chosen)chosen(i);host->open_object_dropper();},std::move(title),std::move(wait));};
+                    host->show_park_popup(std::move(text),std::move(options),0,[chosen=std::move(chosen)](int i){if(chosen)chosen(i);},std::move(title),std::move(wait));};
                 if(park_editor::hand)menu->park_edit().sim=park_editor::make_sim(viewer,
                     [editor_popup]{editor_popup("ID_SKATEPARK_TOO_MANY_OBJECTS",{"ID_COMMON_OK"},"ID_SKATEPARK_OBJECTLIMIT_WARNING",{},{});}, // 825C8E20
                     [host]{host->open_quick_menu();},       // 825C9F88: the quick menu (state 54)
-                    [](bool to_pause){std::cout<<"PARK_EDITOR leave"<<(to_pause?" to the pause menu":"")<<'\n';},
+                    // 825CB440: B (toPause 0) pops state 53 back to the game (Flow message 119: no pause menu); Start (toPause 1,
+                    // E+709) leaves the same way and slot 12 825C8410 then pushes state 56, the pause menu (the screen's pop here)
+                    [host](bool to_pause){if(!to_pause)host->park_editor_leave_to_world();
+                        std::cout<<"PARK_EDITOR leave"<<(to_pause?" to the pause menu (state 56)":" to the game (Flow message 119)")<<'\n';},
                     editor_popup,                           // the locked-item popups 0xC0..0xC2 and the store flow's 0x26 / 0x83 / 0x2A
                     &menu->park_edit());                    // their callbacks' E+52 / E+708 (remaining.md 1.6)
                 else menu->park_edit().sim.reset();
@@ -11048,6 +11053,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 
             { // ==== skate.Park editor ==== TU3: the GodHand tick (0x8288BAF0) and FE state 53's OnUpdate (825C84A8) while the editor is open
                 static bool editing=false;static bool editing_highlight_init=false; // the first ShowSelection / HideSelection after entering
+                // ==== frame rate ==== TU3 runs the GodHand (0x8288BAF0) and state 53's OnUpdate (825C84A8) once per 60 Hz frame and every
+                // speed in them is "per tick" (the preview's spin 0.01 rad, the camera and cursor rates, the Y repeat's tick counts), so
+                // the retail game's editor runs faster on an emulator with the frame rate unlocked. HOST: the port ticks them from a
+                // 60 Hz clock instead of once per drawn frame (as state 55 does, world_spawner_host.hpp), keeps the .repeat pulses of
+                // the frames between two ticks for the next tick, and draws the camera and the held items between the last two ticks
+                // by the clock's fraction (as the skater's poses and the follow camera are drawn between two physics ticks).
+                struct EditorShown{assets::GodHandVec3 eye{},z{};std::vector<std::pair<assets::GodHandHandle,assets::ParkRows>> held;
+                    bool operator==(const EditorShown&) const=default;};
+                static double editor_clock=0.0;static assets::GodHandInput editor_pulses{};
+                static EditorShown editor_before,editor_after;static bool editor_shown_valid=false;
+                const auto editor_snapshot=[]{EditorShown e;const auto& c=park_editor::hand->camera();e.eye=c.eye;e.z=c.z_axis;
+                    for(const auto& item:park_editor::hand->held_items())e.held.emplace_back(item.handle,item.rows);return e;};
                 const bool open=menu&&menu->object_dropper_open()&&menu->park_edit().sim&&!menu->park_edit().world_spawner&&park_editor::hand;
                 if(open&&!editing){ // OnEnter 825C79E0 (entry_exit.md 2): the start spot ring (82515A38, object_dropper, lenient), the skater
                     // unspawned (cMsgUnspawnPlayer: not drawn while editing), the start marker piece at the park start matrix, the options
@@ -11060,6 +11077,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     park_editor::load_world_data(park_session::database(options.game_big_dir),options.game_big_dir);
                     enter.volumes=park_editor::volumes;
                     enter.camera_ceiling=true;enter.camera_ceiling_y=park_editor::camera_ceiling; // a6 = 1, f1 = world DDCCAD53668817DD (G+5866 / G+5860)
+                    editor_clock=0.0;editor_pulses={};editor_shown_valid=false;
                     editing_highlight_init=false;park_editor::place_spawner();{const bool collision_now=park_session::request_collision();if(park_editor::rebuild)park_editor::rebuild(collision_now);} // the marker's Add: the fuserJob
                     park_editor::load_budget(park_session::database(options.game_big_dir)); // the world's memory limits
                     menu->park_edit().options|=0xC0;
@@ -11099,6 +11117,149 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                              <<", skater to "<<marker[12]<<','<<marker[13]<<','<<marker[14]<<'\n';
                 }
                 editing=open;
+                // The park's location ribbons as one routine. The editor draws the marker pieces' ribbons by their states (below).
+                // While skating a teleporter is its challenge entry's sign-up emblem instead: one camera-facing door at the START
+                // of each complete pair (park_editor::teleport_door, 0x8286D6E8); `door` entries are those, placed at `at`.
+                // `ui_mode` = Presentation+0x7FFC.
+                struct MarkerRibbon{std::uint64_t recipe;assets::ParkRows rows;std::uint64_t order;int state;bool door=false;std::array<float,3> at{};};
+                const auto draw_marker_ribbons=[&](const std::vector<MarkerRibbon>& marker_ribbons,const assets::GodHandVec3& ribbon_eye,bool ui_mode){
+                    if(!(park_ribbons_ready&&options.game_big_dir))return;
+                    {
+                        // The Spline each location ribbon draws (Spline::InitFromSplineHeader 0x827B0490 from the EB0021 header of its GUID:
+                        // viewer::find_indicator_spline_tu3; the park ribbons are in miscload.big visual_indicators_sk82.rx2, flagged 2).
+                        static std::map<std::pair<std::uint64_t,bool>,std::optional<viewer::IndicatorSplineTu3>> marker_splines;
+                        // world_space: the park markers' splines (flagged 2); a sign-up emblem's is read as it is
+                        const auto spline_of=[&](std::uint64_t guid,bool world_space)->const std::optional<viewer::IndicatorSplineTu3>&{
+                            auto it=marker_splines.find({guid,world_space});
+                            if(it!=marker_splines.end())return it->second;
+                            std::optional<viewer::IndicatorSplineTu3> found;std::string where;
+                            try{
+                                const assets::BigArchive load(*options.game_big_dir/"miscload.big");
+                                if(const auto* e=load.find("data/content/world/models/visual_indicators_sk82.rx2"))
+                                    if((found=viewer::find_indicator_spline_tu3(load.read(*e),guid,world_space)))where="miscload.big visual_indicators_sk82.rx2";
+                            }catch(const std::exception&){}
+                            if(!found)for(const auto* a:park_session::archive_list())if(const auto* e=a->find(park_session::hex_id(guid)+".rx2")){
+                                try{found=viewer::find_indicator_spline_tu3(a->read(*e),guid,world_space);}catch(const std::exception&){} if(found){where=e->path;break;}}
+                            if(!found){ // every *indicator*.rx2 of the boot / load archives and the park packs
+                                std::vector<std::unique_ptr<assets::BigArchive>> extra;
+                                for(const char* n:{"miscload.big","miscboot.big"})try{extra.push_back(std::make_unique<assets::BigArchive>(*options.game_big_dir/n));}catch(const std::exception&){}
+                                std::vector<const assets::BigArchive*> all;for(const auto& a:extra)all.push_back(a.get());
+                                for(const auto* a:park_session::archive_list())all.push_back(a);
+                                for(const auto* a:all){for(const auto& e:a->entries()){
+                                    std::string lower=e.path;for(auto& ch:lower)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                                    const auto id_hex=park_session::hex_id(guid).substr(10); // the low 8 hex digits
+                                    if(lower.find("indicator")==std::string::npos&&lower.find(id_hex)==std::string::npos)continue;
+                                    try{found=viewer::find_indicator_spline_tu3(a->read(e),guid,world_space);}catch(const std::exception&){}
+                                    if(found){where=a->path().filename().string()+" "+e.path;break;}}
+                                    if(found)break;}
+                            }
+                            if(found)std::cout<<"PARK ribbon spline "<<park_session::hex_id(guid)<<": "<<found->segments<<" segments, "<<found->control_points.size()
+                                              <<" control points, "<<found->vertices.size()<<" strip vertices, centre "<<found->centre[0]<<','<<found->centre[1]<<','
+                                              <<found->centre[2]<<" ("<<where<<")\n";
+                            else std::cout<<"PARK ribbon spline "<<park_session::hex_id(guid)<<": not found\n";
+                            return marker_splines.emplace(std::pair{guid,world_space},std::move(found)).first->second;
+                        };
+                        // VIPresentation 0x827AEF08 (each location ribbon: its spline, the indicator matrix, the front / back textures of its
+                        // ribbon_spline_colour, the technique pair of its ribbon_spline_technique key: park_editor::ribbon_depth_stencil),
+                        // SplineIndicator::Update 0x827B1B70 (visualindicators: i_intensity, i_clipvalues, the half-width, i_cp = the Spline's
+                        // control points + a random offset whose variance lerps +48 -> +52 over +84 .. +88 m: 0 for the park indicators
+                        // (smallarrow +48 = +52 = 0), so i_cp = the control points, the first 71 and the copy 71 up), then the VI render
+                        // 0x827AFC80: every indicator's back texture with the darken-family technique (+0x1C7C), then every indicator's front
+                        // texture with the default family (+0x1C78), pass 0 only; SplineIndicator::Render 0x827B2200: per chunk (+0x1C74 =
+                        // visualindicators +98 = 1) the Spline's stream as one triangle strip with i_spline_pos_offset +64, then with the cross
+                        // flag (+0x1C73) again with +96 and +128: (0, 0, -+w), (0, -+w, 0), (-+w, 0, 0) in the indicator's frame. The vertex
+                        // program is TU3's spline_defaultVS (renderer/shaders/ribbon_spline.vert, RibbonBatch::spline_block; RECOVERED,
+                        // remaining.md 6.3.2); HOST there: its clip-space z for the fade (the port's projection, see the shader).
+                        std::vector<render::RibbonVertex> ribbon;std::vector<render::RibbonBatch> ribbon_batches;
+                        std::vector<render::RibbonVertex> front_vertices;std::vector<render::RibbonBatch> front_batches;
+                        std::vector<render::SplineBlock> spline_blocks;
+                        constexpr float park_visible_scale=10.f;          // 0x827B1B70: visualindicators +28 x 10 while RenderMan+0x34786
+                        std::size_t location_ribbons=0;
+                        static std::string ribbon_log;
+                        std::string log_now,log_line; // the states (printed on a change) / with the origins
+                        for(const auto& m:marker_ribbons){
+                            if(location_ribbons==22)break; // VDWriter::AddLocationRibbon 827A9E18: eastl::fixed_vector<VDWriter_LocationRibbon, 22>
+                            const auto* vi=m.door?nullptr:park_editor::marker_of(m.recipe);
+                            if(!m.door&&(!vi||!vi->spline||!vi->ribbon.valid))continue;
+                            const auto& spline=spline_of(m.door?park_editor::teleport_door.spline:vi->spline,!m.door);
+                            if(!spline||spline->control_points.empty()||spline->vertices.empty())continue;
+                            const auto& st=m.door?park_editor::teleport_door.ribbon:vi->ribbon;
+                            if(!st.cross&&!m.door)continue; // INFERRED: every park indicator has the cross (smallarrow); the single strip's
+                                                            // second-half offset (0x827B1B70: + unk_8232F770 x the width) is not ported
+                            // the indicator matrix (0x82866AD8): the piece rows, the origin at the rows applied to piece+0xB0 (the model's
+                            // bounds centre, 0x82865108 / park_model_centre)
+                            auto r=m.rows;
+                            std::array<float,3> origin{};
+                            if(m.door){ // a sign-up emblem (as the challenges' in the missions block): at the location + Offset; a billboard
+                                        // Spline (header bit 0) turns its plane to the camera about world up (PROVISIONAL, as there)
+                                origin=m.at;
+                                float fx=ribbon_eye[0]-origin[0],fz=ribbon_eye[2]-origin[2];const float fl=std::sqrt(fx*fx+fz*fz);
+                                if(fl>1e-4f){fx/=fl;fz/=fl;}else{fx=0.f;fz=1.f;}
+                                if(!(spline->flags&1u)){fx=0.f;fz=1.f;}
+                                r[0]={fz,0.f,-fx};r[1]={0.f,1.f,0.f};r[2]={fx,0.f,fz};
+                            }else{
+                                assets::ParkVec3 centre{};
+                                if(const auto* rec=park_session::recipe(m.recipe))if(const auto* vm=park_session::validity_model(rec->arena_id))centre=assets::park_model_centre(*vm);
+                                for(std::size_t k=0;k<3;++k)origin[k]=r[3][k]+centre[0]*r[0][k]+centre[1]*r[1][k]+centre[2]*r[2][k];
+                            }
+                            const float visible=st.graph[3]*park_visible_scale;
+                            {const float dx=origin[0]-ribbon_eye[0],dy=origin[1]-ribbon_eye[1],dz=origin[2]-ribbon_eye[2];
+                             const float away=std::sqrt(dx*dx+dy*dy+dz*dz);
+                             if(away>visible)continue;           // 0x827B1B70: farther than the visible distance: not drawn
+                             if(m.door&&away>400.f)continue;}    // GetVisibleIndicators 82D5D478: sign-up emblems within 400 m
+                            ++location_ribbons;
+                            // HOST diagnostic: SKATE3_RIBBON_FADE=0 draws every ribbon unfaded (A / B of the clip fade)
+                            static const bool no_fade=[]{char* v=nullptr;std::size_t n=0;const bool off=_dupenv_s(&v,&n,"SKATE3_RIBBON_FADE")==0&&v&&*v=='0';std::free(v);return off;}();
+                            render::SplineBlock block;
+                            for(std::size_t k=0;k<3;++k){ // i_matWorld (SetLocalToWorldMatrix 0x827B14E0: the transposed matrix, +0x1C30)
+                                block.mat_world[k][0]=r[0][k];block.mat_world[k][1]=r[1][k];block.mat_world[k][2]=r[2][k];block.mat_world[k][3]=origin[k];}
+                            block.intensity[0]=st.intensity[0];block.intensity[1]=st.intensity[1];  // i_intensity (vi +68, +92)
+                            const std::array<float,4> clip=no_fade?std::array<float,4>{-1e30f,1.f,1e30f,1.f}
+                                                                  :std::array<float,4>{st.graph[0],st.graph[1]-st.graph[0],st.graph[2],visible-st.graph[2]}; // i_clipvalues
+                            for(std::size_t k=0;k<4;++k)block.clip_values[k]=clip[k];
+                            const float w=st.half_width;
+                            const float offsets[6][3]{{0.f,0.f,-w},{0.f,0.f,w},{0.f,-w,0.f},{0.f,w,0.f},{-w,0.f,0.f},{w,0.f,0.f}}; // +64 .. +144
+                            for(std::size_t k=0;k<6;++k)for(std::size_t a=0;a<3;++a)block.pos_offset[k][a]=offsets[k][a];
+                            for(std::size_t i=0;i<spline->control_points.size()&&i<71;++i)
+                                for(std::size_t a=0;a<4;++a)block.cp[i][a]=block.cp[71+i][a]=spline->control_points[i][a];
+                            const auto block_index=static_cast<std::uint32_t>(spline_blocks.size());
+                            spline_blocks.push_back(block);
+                            const auto colour=park_editor::ribbon_colour(m.state);
+                            const auto& style=park_ribbon_styles[static_cast<std::size_t>(colour)];
+                            const auto depth_stencil=park_editor::ribbon_depth_stencil(m.state,ui_mode);
+                            // Spline::Update 0x827B0BA8: the stream for visualindicators +96 samples per segment (10 for smallarrow: the
+                            // stream InitFromSplineHeader made); +98 chunks, each drawn with its own i_cp (identical here: no random offset)
+                            const auto rebuilt=viewer::indicator_spline_tu3_stream(*spline,st.samples);
+                            const auto& vertices=rebuilt?*rebuilt:spline->vertices;
+                            static bool jitter_logged=false;
+                            if((st.jitter[0]!=0.f||st.jitter[1]!=0.f)&&!jitter_logged){jitter_logged=true;
+                                std::cout<<"PARK ribbon i_cp random offset "<<st.jitter[0]<<" / "<<st.jitter[1]<<" not ported (cParticleRandomManager)\n";}
+                            const auto stream=[&](std::uint32_t texture,std::vector<render::RibbonVertex>& out,std::vector<render::RibbonBatch>& batches,
+                                                  render::RibbonProgram program){
+                                render::RibbonBatch batch;batch.first_vertex=static_cast<std::uint32_t>(out.size());
+                                for(const auto& v:vertices){render::RibbonVertex x;x.position[0]=v[0];x.position[1]=v[1];x.position[2]=v[2];x.texture=texture;out.push_back(x);}
+                                batch.vertex_count=static_cast<std::uint32_t>(out.size())-batch.first_vertex;
+                                batch.program=program;batch.depth_stencil=depth_stencil;batch.spline_block=block_index;
+                                for(int chunk=0;chunk<st.chunks;++chunk)
+                                    for(std::uint32_t s=0;s<(st.cross?3u:1u);++s){batch.strip=s;batches.push_back(batch);} // +64, then +96, +128 (the cross)
+                            };
+                            stream(style.background_texture,ribbon,ribbon_batches,render::RibbonProgram::spline_darken);
+                            stream(style.colour_texture,front_vertices,front_batches,render::RibbonProgram::spline_default);
+                            static constexpr const char* ds_names[3]{"default / darken","default_maskstencil / darken_maskstencil","0xA885326F / 0x9802B3D5"};
+                            char at[64];std::snprintf(at,sizeof at," at %.2f,%.2f,%.2f",origin[0],origin[1],origin[2]);
+                            const std::string entry=" ["+(m.door?"teleport door "+std::to_string(m.order):park_session::hex_id(m.recipe))+" state "+std::to_string(m.state)+": "+(colour==park_editor::RibbonColour::green?"green":colour==park_editor::RibbonColour::red?"red":"blue")+
+                                     ", "+ds_names[static_cast<int>(depth_stencil)];
+                            log_now+=entry+"]";log_line+=entry+at+"]";
+                        }
+                        // 0x827AFC80's second loop: the front (default-family) passes after every back (darken-family) pass
+                        const auto front_base=static_cast<std::uint32_t>(ribbon.size());
+                        ribbon.insert(ribbon.end(),front_vertices.begin(),front_vertices.end());
+                        for(auto b:front_batches){b.first_vertex+=front_base;ribbon_batches.push_back(b);}
+                        if(log_now!=ribbon_log){ribbon_log=log_now;std::cout<<"PARK location ribbons ("<<location_ribbons<<"):"<<(log_line.empty()?std::string(" none"):log_line)<<'\n';}
+                        viewer.set_ribbon_splines(std::move(spline_blocks));
+                        viewer.set_world_ribbons(std::move(ribbon),std::move(ribbon_batches));
+                    }
+                };
                 if(open){
                     auto& pe=menu->park_edit();
                     const double dt=options.screenshot?1.0/60.0:frame_seconds;
@@ -11110,7 +11271,43 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         editor_pad.bRightTrigger=std::max(editor_pad.bRightTrigger,menu_test_pad.rt);}
                     auto input=park_editor::read_input(editor_pad,dt);
                     if(pe.fe_mode==2)input={}; // the catalogue: the sticks browse its lists
-                    park_editor::hand->tick(input);
+                    // a popup (or the quick menu) is over the editor: the pad is the popup's. TU3's popups stop the GodHand first
+                    // (825C8E20 / 825C8F10 / 825C6458: G.SetMode(0), the callback 825C9568 restores it; the quick menu: SetMode 6);
+                    // the port keeps the mode and feeds no input instead (HOST: the same stand-still, nothing to restore).
+                    if(!menu->park_editor_on_top())input={};
+                    // ==== frame rate ==== the 60 Hz ticks of this frame (at most 4: a long frame's backlog is dropped). A scripted run
+                    // (--menu-input) and a screenshot run tick once per frame as before, so their evidence stays frame-exact.
+                    const bool editor_fixed=options.screenshot||(!menu_inputs.empty()&&!park_edit_realtime);
+                    if(pe.fe_mode==2||!menu->park_editor_on_top())editor_pulses={};
+                    editor_pulses.simple_move_left|=input.simple_move_left;editor_pulses.simple_move_right|=input.simple_move_right;
+                    editor_pulses.simple_move_forward|=input.simple_move_forward;editor_pulses.simple_move_back|=input.simple_move_back;
+                    editor_pulses.simple_elevate_up|=input.simple_elevate_up;editor_pulses.simple_elevate_down|=input.simple_elevate_down;
+                    editor_pulses.simple_rotate_left|=input.simple_rotate_left;editor_pulses.simple_rotate_right|=input.simple_rotate_right;
+                    editor_pulses.simple_rotate_up|=input.simple_rotate_up;editor_pulses.simple_rotate_down|=input.simple_rotate_down;
+                    editor_clock=editor_fixed?1.0/60.0:std::min(editor_clock+frame_seconds,4.0/60.0);
+                    int editor_ticks=0;
+                    while(editor_clock>=1.0/60.0){
+                        editor_clock-=1.0/60.0;
+                        auto t=input;
+                        t.simple_move_left=editor_pulses.simple_move_left;t.simple_move_right=editor_pulses.simple_move_right;
+                        t.simple_move_forward=editor_pulses.simple_move_forward;t.simple_move_back=editor_pulses.simple_move_back;
+                        t.simple_elevate_up=editor_pulses.simple_elevate_up;t.simple_elevate_down=editor_pulses.simple_elevate_down;
+                        t.simple_rotate_left=editor_pulses.simple_rotate_left;t.simple_rotate_right=editor_pulses.simple_rotate_right;
+                        t.simple_rotate_up=editor_pulses.simple_rotate_up;t.simple_rotate_down=editor_pulses.simple_rotate_down;
+                        editor_pulses={};
+                        editor_before=editor_snapshot(); // what the FE did since the last tick (a pick, a preview, a mode) is in it
+                        park_editor::hand->tick(t);
+                        editor_after=editor_snapshot();editor_shown_valid=true;
+                        ++editor_ticks;
+                    }
+                    if(editor_fixed)editor_clock=0.0;
+                    if(park_edit_realtime){ // --park-edit-realtime: the ticks against the clock, once a second (HOST test evidence)
+                        static double rate_seconds=0.0,rate_next=1.0;static std::uint64_t rate_frames=0,rate_ticks=0;
+                        rate_seconds+=frame_seconds;++rate_frames;rate_ticks+=static_cast<std::uint64_t>(editor_ticks);
+                        if(rate_seconds>=rate_next){rate_next+=1.0;const auto& c=park_editor::hand->camera();
+                            std::cout<<"PARK_EDIT_RATE "<<rate_seconds<<" s, "<<rate_frames<<" frames, "<<rate_ticks<<" ticks, preview angle "<<park_editor::hand->preview_angle()
+                                     <<", camera yaw "<<std::atan2(c.z_axis[0],c.z_axis[2])<<", eye "<<c.eye[0]<<','<<c.eye[1]<<','<<c.eye[2]<<'\n';}
+                    }
 #if defined(SKATE3_HAS_MISSIONS)
                     // ==== career chain ==== the skater is unspawned while the editor is open (no physics tick, so no mission step): the
                     // running challenge's objectives still evaluate every editor frame (TU3's objective group updates on its own
@@ -11128,7 +11325,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         view.quick_menu_sub=menu->park_quick_menu_sub();
                         const auto at=view.player;mission_host->set_world_view(std::move(view));
                         static std::uint64_t editor_objective_tick=1ull<<60; // a tick key of its own (MissionHost::step runs once per key)
-                        mission_host->step({at[0],at[1],at[2]},++editor_objective_tick,nullptr);
+                        for(int k=0;k<editor_ticks;++k)mission_host->step({at[0],at[1],at[2]},++editor_objective_tick,nullptr); // per 60 Hz tick
                     }
 #endif
                     if(!menu_inputs.empty())park_editor::trace_controls("PARK_EDITOR",*park_editor::hand); // the controls tests' evidence
@@ -11140,7 +11337,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                  <<", at "<<f[3][0]<<','<<f[3][1]<<','<<f[3][2]<<" ("<<std::sqrt(dx*dx+dy*dy+dz*dz)<<" m from the eye), state "<<park_editor::hand->held_state()<<'\n';}
                     // OnUpdate 825C84A8: A held 200 ms in free cam -> group select; Y held repeats the delete (60 ticks, halving); group A / Y
                     if(pe.fe_mode==1&&pe.a_armed){pe.a_held_ms+=static_cast<float>(dt*1000.0);if(pe.a_held_ms>200.f){pe.a_armed=false;pe.a_held_ms=0.f;pe.set_fe_mode(4);}}
-                    if(pe.fe_mode==1&&pe.y_deleting&&park_editor::hand->hover()){
+                    for(int k=0;k<editor_ticks&&pe.fe_mode==1&&pe.y_deleting&&park_editor::hand->hover();++k){ // E+692 counts 60 Hz ticks
                         if(++pe.y_ticks>=pe.y_repeat_ticks){pe.y_ticks=0;pe.y_repeat_ticks=std::max(1,pe.y_repeat_ticks/2);
                             if(park_editor::hand->delete_hover()){pe.dirty=true;if(pe.send_state)pe.send_state(19);}}
                     }
@@ -11162,10 +11359,47 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         pe.terrain_bar=budget.terrain_bar();pe.smackable_bar=budget.smackable_bar();pe.feng_shui_warning=budget.warning;
                         park_editor::achievement_tick(budget.bar_4c);
                     }
+                    // ==== frame rate ==== what this frame draws (HOST): between the last two ticks by the clock's fraction. Whatever the
+                    // FE changed since the last tick (a pick, a new preview, a mode change), a jump of more than 3 m and an axis
+                    // turned by more than ~25 degrees in one tick are cuts. A scripted / screenshot run draws the last tick itself.
+                    const EditorShown editor_raw=editor_snapshot();
+                    EditorShown shown=editor_raw;
+                    if(!editor_fixed&&editor_shown_valid){
+                        if(editor_raw==editor_after){
+                            const float a=static_cast<float>(std::clamp(editor_clock*60.0,0.0,1.0));
+                            const auto mix=[a](const assets::GodHandVec3& from,const assets::GodHandVec3& to){
+                                return assets::GodHandVec3{from[0]+(to[0]-from[0])*a,from[1]+(to[1]-from[1])*a,from[2]+(to[2]-from[2])*a};};
+                            const auto len=[](const assets::GodHandVec3& v){return std::sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);};
+                            const auto turned=[&](const assets::GodHandVec3& from,const assets::GodHandVec3& to){ // more than ~25 degrees apart
+                                const float l=len(from)*len(to);
+                                return !(l>0.f)||(from[0]*to[0]+from[1]*to[1]+from[2]*to[2])/l<0.9f;};
+                            const auto jumped=[&](const assets::GodHandVec3& from,const assets::GodHandVec3& to){
+                                const float dx=to[0]-from[0],dy=to[1]-from[1],dz=to[2]-from[2];return dx*dx+dy*dy+dz*dz>9.f;};
+                            const auto axis=[&](const assets::GodHandVec3& from,const assets::GodHandVec3& to){ // the turned axis at the mixed length
+                                auto v=mix(from,to);const float l=len(v),want=len(from)+(len(to)-len(from))*a;
+                                if(l>0.f)for(auto& c:v)c*=want/l;
+                                return v;};
+                            if(!jumped(editor_before.eye,editor_after.eye)&&!turned(editor_before.z,editor_after.z)){
+                                shown.eye=mix(editor_before.eye,editor_after.eye);shown.z=axis(editor_before.z,editor_after.z);}
+                            for(auto& shown_item:shown.held){
+                                const auto handle=shown_item.first;auto& rows=shown_item.second;
+                                const auto was=std::find_if(editor_before.held.begin(),editor_before.held.end(),[handle](const auto& h){return h.first==handle;});
+                                if(was==editor_before.held.end())continue; // held since this tick
+                                const auto& b=was->second;
+                                if(jumped(b[3],rows[3])||turned(b[0],rows[0])||turned(b[1],rows[1])||turned(b[2],rows[2]))continue;
+                                const auto to=rows;
+                                for(std::size_t r=0;r<3;++r)rows[r]=axis(b[r],to[r]);
+                                rows[3]=mix(b[3],to[3]);
+                            }
+                        }else{editor_before=editor_after=editor_raw;}
+                    }
+                    const auto shown_rows=[&](const assets::GodHandItem& item)->const assets::ParkRows&{
+                        for(const auto& h:shown.held)if(h.first==item.handle)return h.second;
+                        return item.rows;};
                     // the held items drawn at their displayed transforms (ghosts: 0x828662B8 ghost = 1, no collision)
                     std::vector<assets::ParkPiece> ghosts;
                     for(const auto& item:park_editor::hand->held_items()){
-                        assets::ParkPiece g;g.rows=item.rows;
+                        assets::ParkPiece g;g.rows=shown_rows(item);
                         if(const auto fr=park_editor::fresh.find(item.handle);fr!=park_editor::fresh.end()){g.id=fr->second.recipe;g.tint=fr->second.tint;}
                         else if(const auto* p=park_session::park.piece(static_cast<std::uint32_t>(item.handle))){g.id=p->id;g.tint=p->tint;}
                         else if(const auto* o=park_session::park.object(static_cast<std::uint32_t>(item.handle)))g.id=o->id;
@@ -11203,7 +11437,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(park_editor::hand->holding()){const auto f=park_editor::hand->held_frame();std::cout<<" at "<<f[3][0]<<','<<f[3][1]<<','<<f[3][2];}
                         std::cout<<" | fuse "<<c.fuses<<' '<<c.fuse_ms<<" ms, upload "<<c.renders<<' '<<c.render_ms<<" ms, move "<<c.moves<<' '<<c.move_ms<<" ms, collision "<<c.collisions<<' '<<c.collision_ms
                                  <<" ms, sync "<<c.syncs<<' '<<c.sync_ms<<" ms, eye "<<park_editor::hand->camera().eye[0]<<','<<park_editor::hand->camera().eye[1]<<','<<park_editor::hand->camera().eye[2]
-                                 <<" dist "<<park_editor::hand->camera().distance<<'\n';
+                                 <<" dist "<<park_editor::hand->camera().distance<<" drawn eye "<<shown.eye[0]<<','<<shown.eye[1]<<','<<shown.eye[2]
+                                 <<" ticks "<<editor_ticks<<'\n';
                         c={};
                     }
                     // The marker pieces' location ribbons (0x82866AD8, RECOVERED, research/park_editor/remaining.md 6.3): every terrain piece
@@ -11211,7 +11446,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // and the group members 0x82887D50 get cursor+12 != 0, the held items their held state 1..5, the rest 0), in the
                     // location-id order of cVisualIndicatorGroup's map (piece+0x94, TU3's terrain serial = ParkPiece::key; the held
                     // ghosts take the newest serials, so they come last; INFERRED: GetVisibleIndicators and the VD reader keep that order).
-                    struct MarkerRibbon{std::uint64_t recipe;assets::ParkRows rows;std::uint64_t order;int state;};
                     std::vector<MarkerRibbon> marker_ribbons;
                     {
                         std::set<std::uint64_t> group;
@@ -11227,7 +11461,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::stable_sort(marker_ribbons.begin(),marker_ribbons.end(),[](const MarkerRibbon& a,const MarkerRibbon& b){return a.order<b.order;});
                         for(const auto& item:park_editor::hand->held_items())
                             if(const auto rec=park_editor::recipe_of(item.handle);park_editor::marker_of(rec))
-                                marker_ribbons.push_back({rec,item.rows,std::numeric_limits<std::uint64_t>::max(),park_editor::hand->held_state()});
+                                marker_ribbons.push_back({rec,shown_rows(item),std::numeric_limits<std::uint64_t>::max(),park_editor::hand->held_state()});
                     }
                     { // the techniques' constants: `highlight` i_params[1] = selection[1] (xyz only); the outline colour register
                       // RenderMan+0xE00 (selection[0] for state 2, selection[3] for state 5, kept otherwise); the edge pass RenderMan+0xDDF =
@@ -11252,9 +11486,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         viewer.set_park_items(items);
                     }
                     // the editor camera (GodHand+5728: eye, looking along z)
-                    const auto& cam=park_editor::hand->camera();
-                    {auto view=viewer.camera();view.position={cam.eye[0],cam.eye[1],cam.eye[2]};
-                     view.look_at({cam.eye[0]+cam.z_axis[0],cam.eye[1]+cam.z_axis[1],cam.eye[2]+cam.z_axis[2]});viewer.set_gameplay_camera(view);}
+                    {auto view=viewer.camera();view.position={shown.eye[0],shown.eye[1],shown.eye[2]};
+                     view.look_at({shown.eye[0]+shown.z[0],shown.eye[1]+shown.z[1],shown.eye[2]+shown.z[2]});viewer.set_gameplay_camera(view);}
                     // TU3 has no 3D cursor (the reticle is the movie's mCursor clip, remaining.md 6.1). The item states are shown by
                     // their ribbons (0x82866AD8, below) and the model techniques (0x82869008, above). The marker pieces (start marker,
                     // teleporters: no render mesh) show only their location ribbon (TU3 draws no box around them: the former blue HOST debug
@@ -11265,134 +11498,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 
                     // 0x82866AD8: the marker pieces' ribbons (terrain_vi ribbon -> ribbon_spline GUID; AddLocationIndicator at the piece
                     // matrix), ribbon_spline_colour by the piece state: blue (0 / 2..4), green (1, highlighted), red (5, invalid).
-                    if(park_ribbons_ready&&options.game_big_dir){
-                        // The Spline each location ribbon draws (Spline::InitFromSplineHeader 0x827B0490 from the EB0021 header of its GUID:
-                        // viewer::find_indicator_spline_tu3; the park ribbons are in miscload.big visual_indicators_sk82.rx2, flagged 2).
-                        static std::map<std::uint64_t,std::optional<viewer::IndicatorSplineTu3>> marker_splines;
-                        const auto spline_of=[&](std::uint64_t guid)->const std::optional<viewer::IndicatorSplineTu3>&{
-                            auto it=marker_splines.find(guid);
-                            if(it!=marker_splines.end())return it->second;
-                            std::optional<viewer::IndicatorSplineTu3> found;std::string where;
-                            try{
-                                const assets::BigArchive load(*options.game_big_dir/"miscload.big");
-                                if(const auto* e=load.find("data/content/world/models/visual_indicators_sk82.rx2"))
-                                    if((found=viewer::find_indicator_spline_tu3(load.read(*e),guid,true)))where="miscload.big visual_indicators_sk82.rx2";
-                            }catch(const std::exception&){}
-                            if(!found)for(const auto* a:park_session::archive_list())if(const auto* e=a->find(park_session::hex_id(guid)+".rx2")){
-                                try{found=viewer::find_indicator_spline_tu3(a->read(*e),guid,true);}catch(const std::exception&){} if(found){where=e->path;break;}}
-                            if(!found){ // every *indicator*.rx2 of the boot / load archives and the park packs
-                                std::vector<std::unique_ptr<assets::BigArchive>> extra;
-                                for(const char* n:{"miscload.big","miscboot.big"})try{extra.push_back(std::make_unique<assets::BigArchive>(*options.game_big_dir/n));}catch(const std::exception&){}
-                                std::vector<const assets::BigArchive*> all;for(const auto& a:extra)all.push_back(a.get());
-                                for(const auto* a:park_session::archive_list())all.push_back(a);
-                                for(const auto* a:all){for(const auto& e:a->entries()){
-                                    std::string lower=e.path;for(auto& ch:lower)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                                    const auto id_hex=park_session::hex_id(guid).substr(10); // the low 8 hex digits
-                                    if(lower.find("indicator")==std::string::npos&&lower.find(id_hex)==std::string::npos)continue;
-                                    try{found=viewer::find_indicator_spline_tu3(a->read(e),guid,true);}catch(const std::exception&){}
-                                    if(found){where=a->path().filename().string()+" "+e.path;break;}}
-                                    if(found)break;}
-                            }
-                            if(found)std::cout<<"PARK ribbon spline "<<park_session::hex_id(guid)<<": "<<found->segments<<" segments, "<<found->control_points.size()
-                                              <<" control points, "<<found->vertices.size()<<" strip vertices, centre "<<found->centre[0]<<','<<found->centre[1]<<','
-                                              <<found->centre[2]<<" ("<<where<<")\n";
-                            else std::cout<<"PARK ribbon spline "<<park_session::hex_id(guid)<<": not found\n";
-                            return marker_splines.emplace(guid,std::move(found)).first->second;
-                        };
-                        // VIPresentation 0x827AEF08 (each location ribbon: its spline, the indicator matrix, the front / back textures of its
-                        // ribbon_spline_colour, the technique pair of its ribbon_spline_technique key: park_editor::ribbon_depth_stencil),
-                        // SplineIndicator::Update 0x827B1B70 (visualindicators: i_intensity, i_clipvalues, the half-width, i_cp = the Spline's
-                        // control points + a random offset whose variance lerps +48 -> +52 over +84 .. +88 m: 0 for the park indicators
-                        // (smallarrow +48 = +52 = 0), so i_cp = the control points, the first 71 and the copy 71 up), then the VI render
-                        // 0x827AFC80: every indicator's back texture with the darken-family technique (+0x1C7C), then every indicator's front
-                        // texture with the default family (+0x1C78), pass 0 only; SplineIndicator::Render 0x827B2200: per chunk (+0x1C74 =
-                        // visualindicators +98 = 1) the Spline's stream as one triangle strip with i_spline_pos_offset +64, then with the cross
-                        // flag (+0x1C73) again with +96 and +128: (0, 0, -+w), (0, -+w, 0), (-+w, 0, 0) in the indicator's frame. The vertex
-                        // program is TU3's spline_defaultVS (renderer/shaders/ribbon_spline.vert, RibbonBatch::spline_block; RECOVERED,
-                        // remaining.md 6.3.2); HOST there: its clip-space z for the fade (the port's projection, see the shader).
-                        std::vector<render::RibbonVertex> ribbon;std::vector<render::RibbonBatch> ribbon_batches;
-                        std::vector<render::RibbonVertex> front_vertices;std::vector<render::RibbonBatch> front_batches;
-                        std::vector<render::SplineBlock> spline_blocks;
-                        const auto& ribbon_cam=park_editor::hand->camera();
-                        const bool ui_mode=park_editor::hand->preview(); // Presentation+0x7FFC = render mailbox +300 = GodHand+6048 (8288DB00)
-                        constexpr float park_visible_scale=10.f;          // 0x827B1B70: visualindicators +28 x 10 while RenderMan+0x34786
-                        std::size_t location_ribbons=0;
-                        static std::string ribbon_log;
-                        std::string log_now,log_line; // the states (printed on a change) / with the origins
-                        for(const auto& m:marker_ribbons){
-                            if(location_ribbons==22)break; // VDWriter::AddLocationRibbon 827A9E18: eastl::fixed_vector<VDWriter_LocationRibbon, 22>
-                            const auto* vi=park_editor::marker_of(m.recipe);
-                            if(!vi||!vi->spline||!vi->ribbon.valid)continue;
-                            const auto& spline=spline_of(vi->spline);
-                            if(!spline||spline->control_points.empty()||spline->vertices.empty())continue;
-                            const auto& st=vi->ribbon;
-                            if(!st.cross)continue; // INFERRED: every park indicator has the cross (smallarrow); the single strip's second-half
-                                                   // offset (0x827B1B70: + unk_8232F770 x the width) is not ported
-                            // the indicator matrix (0x82866AD8): the piece rows, the origin at the rows applied to piece+0xB0 (the model's
-                            // bounds centre, 0x82865108 / park_model_centre)
-                            const auto& r=m.rows;
-                            assets::ParkVec3 centre{};
-                            if(const auto* rec=park_session::recipe(m.recipe))if(const auto* vm=park_session::validity_model(rec->arena_id))centre=assets::park_model_centre(*vm);
-                            std::array<float,3> origin{};
-                            for(std::size_t k=0;k<3;++k)origin[k]=r[3][k]+centre[0]*r[0][k]+centre[1]*r[1][k]+centre[2]*r[2][k];
-                            const float visible=st.graph[3]*park_visible_scale;
-                            {const float dx=origin[0]-ribbon_cam.eye[0],dy=origin[1]-ribbon_cam.eye[1],dz=origin[2]-ribbon_cam.eye[2];
-                             if(std::sqrt(dx*dx+dy*dy+dz*dz)>visible)continue;} // 0x827B1B70: farther than the visible distance: not drawn
-                            ++location_ribbons;
-                            // HOST diagnostic: SKATE3_RIBBON_FADE=0 draws every ribbon unfaded (A / B of the clip fade)
-                            static const bool no_fade=[]{char* v=nullptr;std::size_t n=0;const bool off=_dupenv_s(&v,&n,"SKATE3_RIBBON_FADE")==0&&v&&*v=='0';std::free(v);return off;}();
-                            render::SplineBlock block;
-                            for(std::size_t k=0;k<3;++k){ // i_matWorld (SetLocalToWorldMatrix 0x827B14E0: the transposed matrix, +0x1C30)
-                                block.mat_world[k][0]=r[0][k];block.mat_world[k][1]=r[1][k];block.mat_world[k][2]=r[2][k];block.mat_world[k][3]=origin[k];}
-                            block.intensity[0]=st.intensity[0];block.intensity[1]=st.intensity[1];  // i_intensity (vi +68, +92)
-                            const std::array<float,4> clip=no_fade?std::array<float,4>{-1e30f,1.f,1e30f,1.f}
-                                                                  :std::array<float,4>{st.graph[0],st.graph[1]-st.graph[0],st.graph[2],visible-st.graph[2]}; // i_clipvalues
-                            for(std::size_t k=0;k<4;++k)block.clip_values[k]=clip[k];
-                            const float w=st.half_width;
-                            const float offsets[6][3]{{0.f,0.f,-w},{0.f,0.f,w},{0.f,-w,0.f},{0.f,w,0.f},{-w,0.f,0.f},{w,0.f,0.f}}; // +64 .. +144
-                            for(std::size_t k=0;k<6;++k)for(std::size_t a=0;a<3;++a)block.pos_offset[k][a]=offsets[k][a];
-                            for(std::size_t i=0;i<spline->control_points.size()&&i<71;++i)
-                                for(std::size_t a=0;a<4;++a)block.cp[i][a]=block.cp[71+i][a]=spline->control_points[i][a];
-                            const auto block_index=static_cast<std::uint32_t>(spline_blocks.size());
-                            spline_blocks.push_back(block);
-                            const auto colour=park_editor::ribbon_colour(m.state);
-                            const auto& style=park_ribbon_styles[static_cast<std::size_t>(colour)];
-                            const auto depth_stencil=park_editor::ribbon_depth_stencil(m.state,ui_mode);
-                            // Spline::Update 0x827B0BA8: the stream for visualindicators +96 samples per segment (10 for smallarrow: the
-                            // stream InitFromSplineHeader made); +98 chunks, each drawn with its own i_cp (identical here: no random offset)
-                            const auto rebuilt=viewer::indicator_spline_tu3_stream(*spline,st.samples);
-                            const auto& vertices=rebuilt?*rebuilt:spline->vertices;
-                            static bool jitter_logged=false;
-                            if((st.jitter[0]!=0.f||st.jitter[1]!=0.f)&&!jitter_logged){jitter_logged=true;
-                                std::cout<<"PARK ribbon i_cp random offset "<<st.jitter[0]<<" / "<<st.jitter[1]<<" not ported (cParticleRandomManager)\n";}
-                            const auto stream=[&](std::uint32_t texture,std::vector<render::RibbonVertex>& out,std::vector<render::RibbonBatch>& batches,
-                                                  render::RibbonProgram program){
-                                render::RibbonBatch batch;batch.first_vertex=static_cast<std::uint32_t>(out.size());
-                                for(const auto& v:vertices){render::RibbonVertex x;x.position[0]=v[0];x.position[1]=v[1];x.position[2]=v[2];x.texture=texture;out.push_back(x);}
-                                batch.vertex_count=static_cast<std::uint32_t>(out.size())-batch.first_vertex;
-                                batch.program=program;batch.depth_stencil=depth_stencil;batch.spline_block=block_index;
-                                for(int chunk=0;chunk<st.chunks;++chunk)
-                                    for(std::uint32_t s=0;s<3;++s){batch.strip=s;batches.push_back(batch);} // +64, then +96, +128 (the cross)
-                            };
-                            stream(style.background_texture,ribbon,ribbon_batches,render::RibbonProgram::spline_darken);
-                            stream(style.colour_texture,front_vertices,front_batches,render::RibbonProgram::spline_default);
-                            static constexpr const char* ds_names[3]{"default / darken","default_maskstencil / darken_maskstencil","0xA885326F / 0x9802B3D5"};
-                            char at[64];std::snprintf(at,sizeof at," at %.2f,%.2f,%.2f",origin[0],origin[1],origin[2]);
-                            const std::string entry=" ["+park_session::hex_id(m.recipe)+" state "+std::to_string(m.state)+": "+(colour==park_editor::RibbonColour::green?"green":colour==park_editor::RibbonColour::red?"red":"blue")+
-                                     ", "+ds_names[static_cast<int>(depth_stencil)];
-                            log_now+=entry+"]";log_line+=entry+at+"]";
-                        }
-                        // 0x827AFC80's second loop: the front (default-family) passes after every back (darken-family) pass
-                        const auto front_base=static_cast<std::uint32_t>(ribbon.size());
-                        ribbon.insert(ribbon.end(),front_vertices.begin(),front_vertices.end());
-                        for(auto b:front_batches){b.first_vertex+=front_base;ribbon_batches.push_back(b);}
-                        if(log_now!=ribbon_log){ribbon_log=log_now;std::cout<<"PARK location ribbons ("<<location_ribbons<<"):"<<(log_line.empty()?std::string(" none"):log_line)<<'\n';}
-                        viewer.set_ribbon_splines(std::move(spline_blocks));
-                        viewer.set_world_ribbons(std::move(ribbon),std::move(ribbon_batches));
-                    }
+                    draw_marker_ribbons(marker_ribbons,park_editor::hand->camera().eye,park_editor::hand->preview()); // +300 = GodHand+6048 (8288DB00)
                     // 0x8277F838 (RenderMan 0x827FF7D0, after SceneRenderView::Render, in the scene target before the post effects): the
                     // rotate tori / move bars at the end of the scene pass, z test + z write (remaining.md 6.4)
-                    viewer.set_park_gizmo(park_editor::gizmo(*park_editor::hand));
+                    {auto gizmo=park_editor::gizmo(*park_editor::hand); // built from the hand: moved with the held item as it is drawn
+                     if(!shown.held.empty()&&!editor_raw.held.empty()){
+                         const auto& to=shown.held.front().second[3];const auto& from=editor_raw.held.front().second[3];
+                         for(auto& v:gizmo)for(int k=0;k<3;++k)v.position[k]+=to[static_cast<std::size_t>(k)]-from[static_cast<std::size_t>(k)];}
+                     viewer.set_park_gizmo(std::move(gizmo));}
                     // 0x82866AD8 / 0x82869488: the marker pieces' labels while T+0x3BA4 (park_editor::ribbon_labels: off in the catalogue),
                     // walked in the terrain hash order (TM+0x18: key % 709 ascending, newest first; the held markers' newest serials:
                     // INFERRED last), at most 32; each at its ribbon origin + (0, piece+0xA0.y * 0.5, 0) (world up), the localised
@@ -11438,6 +11551,32 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::cout<<"PARK ribbon labels "<<(labels_were_on?"on":"off")<<" (T+0x3BA4)\n";}
                         viewer.set_park_labels(std::move(labels));
                     }
+                }
+                { // ==== teleporters while skating ==== one door per complete pair, at its start (0x8286D6E8: the pair's challenge
+                  // entry; its sign-up emblem `teleport`, park_editor::teleport_door); ends and unpaired starts show nothing, and the
+                  // marker pieces' own ribbons / labels are the editor's. As the challenges' sign-up emblems, the doors are not
+                  // drawn while a challenge runs (82D5D478: only the running challenge's groups then).
+                    static bool skating_ribbons=false;
+                    std::vector<MarkerRibbon> doors;
+                    bool challenge_running=false;
+#if defined(SKATE3_HAS_MISSIONS)
+                    challenge_running=mission_host&&mission_host->active_mission();
+#endif
+                    if(!open&&park_session::live&&park_editor::hand&&!challenge_running&&park_editor::teleport_door.valid){
+                        std::uint64_t slot=0;
+                        for(const auto& s:park_session::teleport_slots()){
+                            ++slot;
+                            if(!s.start_set||!s.end_set)continue;
+                            MarkerRibbon d{};d.order=slot;d.door=true;
+                            for(std::size_t k=0;k<3;++k)d.at[k]=s.start[12+k]+park_editor::teleport_door.offset[k];
+                            doors.push_back(d);
+                        }
+                    }
+                    if(!doors.empty()){
+                        const auto eye=viewer.camera().position;
+                        draw_marker_ribbons(doors,assets::GodHandVec3{eye.x,eye.y,eye.z},false);
+                        skating_ribbons=true;
+                    }else if(std::exchange(skating_ribbons,false)&&!open){viewer.set_world_ribbons({},{});viewer.set_ribbon_splines({});}
                 }
             }
             if(park_editor::screenshot_view)viewer.set_gameplay_camera(*park_editor::screenshot_view); // ==== skate.Park ==== Save Park's shot (0x82516598)
@@ -11728,7 +11867,7 @@ int main(int argc,char** argv){
             const auto park=assets::ParkState::from_saved(saved);
             std::vector<skate3::ParkFusePiece> fuse;
             for(const auto index:park.view_order()){const auto& p=park.pieces[index]; // the bake's input order (the view after the load: hash order)
-                const auto* r=park_session::recipe(p.id);if(!r||r->ignore_fuser==1)continue;
+                const auto* r=park_session::recipe(p.id);if(!r||park_session::no_fuse(r,p.id))continue;
                 for(const auto& mesh:park_session::meshes_of(r->arena_id))fuse.push_back({mesh,p.rows});}
             skate3::ParkFuseStats stats;
             std::vector<skate3::Triangle> tris;
