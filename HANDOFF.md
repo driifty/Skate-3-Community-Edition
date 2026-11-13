@@ -3,7 +3,10 @@ build `.TESTING BUILDS\builds\park-editor-ui`, launcher `.TESTING BUILDS\park-ed
 editor); user: "items should rotate in the middle of the selection" + "pressing some submenu then pressing pause the state
 machine for it is not stopping pause menu or other menus from coming up audit the whole ui flow"). DONE: the user tried the
 test build pass by pass and confirmed each fix ("works good now", "menus all good", "works", "Looks right"), then: "it looks
-good merge it and clean up your workspace". Write-ups: research/park_editor/fe.md 11 (who owns Start, overlays), 12 (the
+good merge it and clean up your workspace". MERGED into main e9d80f8 (rebased on 54d1ce7 first: commits 0b7c882 code, 1dc5438
+HANDOFF + research, 0ce22d5 PROJECT_MEMORY; Release build of the rebased tree clean, ctest 187 / 187, the teleporter / quick
+menu / popup runs repeated on it); branch, worktree, test build and launcher removed (the worktree folder moved to the session
+scratchpad). Not pushed. Write-ups: research/park_editor/fe.md 11 (who owns Start, overlays), 12 (the
 catalogue's look), 13 (frame rate), research/park_editor/remaining.md 1.4 (the centring), research/PARK_EDITOR.md rows,
 research/FE_TEXT_FIELD_RULE.md (which strings a text field draws).
 - Bug 1 (R): TU3's catalogue preview create 82888FE8 calls provider vt+24 with a5 = 1 (terrain 8287BD28, DMO 828827C0): the new
@@ -124,7 +127,11 @@ research/FE_TEXT_FIELD_RULE.md (which strings a text field draws).
   skating path feeds one door per complete `park_session::teleport_slots()` slot (not while a challenge runs). Checked with
   test teleporters: 0 fused triangles (was 32 each); four pairs = four doors, nothing at the ends, no door for an unpaired
   start; the editor's ribbons / labels / hover unchanged; a teleporter still places. OPEN: marker pieces' placement flags
-  (park_validity.hpp: TU3 fl = 2, the hosts still pass "no locator"); the test build is build 19.
+  (park_validity.hpp: TU3 fl = 2, the hosts still pass "no locator").
+- Left open at the merge: the marker pieces' placement flags (above); Park Setup opened outside a park shows "undefined"
+  under Lot / Template; TU3's challenge restart / quit popup on Start (fe.md 11.3); what hides the terrain manager's marker
+  ribbons in play and the door's exact height (remaining.md 7.4); making more FE hosts strict about text
+  (research/FE_TEXT_FIELD_RULE.md 4).
 
 THE CARRIED BOARD FOLLOWS THE HAND IN BIPEDGROUND (2026-11-13, Claude side session, branch `mount-stance`;
 user: tricklines report body flips going a different way than in retail, then "Do this task here": the run-jump mount that
