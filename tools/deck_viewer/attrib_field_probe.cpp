@@ -50,13 +50,20 @@ int main(int argc, char** argv) {
         const auto cls = skate3::assets::attrib_hash64(argv[3]);
         for (const auto& c : db.collections()) {
             if (c.class_key != cls) continue;
-            std::printf("coll=%s parent=%s\n", db.name(c.key).c_str(), db.name(c.parent).c_str());
+            std::printf("coll=%s parent=%s key=%016llX\n", db.name(c.key).c_str(), db.name(c.parent).c_str(), static_cast<unsigned long long>(c.key));
             for (const auto& v : c.values) {
                 std::printf("  %s type=%s:", db.name(v.field).c_str(), db.name(v.type).c_str());
                 if (v.is_text()) std::printf(" \"%s\"", v.text().c_str());
-                else for (std::size_t i = 0; i + 4 <= v.raw.size() && i < 64; i += 4) {
-                    const std::uint32_t u = (std::uint32_t(v.raw[i]) << 24) | (std::uint32_t(v.raw[i + 1]) << 16) | (std::uint32_t(v.raw[i + 2]) << 8) | v.raw[i + 3];
-                    float f; std::memcpy(&f, &u, 4); std::printf(" %g", f);
+                else {
+                    for (std::size_t i = 0; i + 4 <= v.raw.size() && i < 64; i += 4) {
+                        const std::uint32_t u = (std::uint32_t(v.raw[i]) << 24) | (std::uint32_t(v.raw[i + 1]) << 16) | (std::uint32_t(v.raw[i + 2]) << 8) | v.raw[i + 3];
+                        float f; std::memcpy(&f, &u, 4); std::printf(" %g", f);
+                    }
+                    static const bool hex = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "PROBE_HEX") == 0 && e; std::free(e); return on; }();
+                    if (hex) { // every raw byte (arrays)
+                        std::printf("\n    raw %zu:", v.raw.size());
+                        for (std::size_t i = 0; i < v.raw.size(); ++i) std::printf("%s%02X", i % 4 ? "" : " ", v.raw[i]);
+                    }
                 }
                 std::printf("\n");
             }

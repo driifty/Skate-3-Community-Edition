@@ -220,7 +220,11 @@ AptValue RetailScreen::invoke(const AptValue& object, std::string_view method, s
         if (method == "SwatchRenderer_FreeIndex") { images_.erase(AptScript::number_to_string(arg(0).to_number())); return {}; }
         if (method == "ImageRenderer_LockAspectRatio") return {};
     }
-    if (name == "Audio" || name == "LetterBox") return {}; // FE sounds and letterbox bars are not routed here
+    if (name == "Audio") { // Sk8::FE::AudioCmdTranslator::sMethod_PlaySound 825A2BC8 -> GlobalFEPlaySound: the host's dispatch
+        if (method == "PlaySound" && !args.empty()) play_sound(args[0].to_string());
+        return {};
+    }
+    if (name == "LetterBox") return {}; // letterbox bars are not routed here
     if (name == "FELanguage" && method == "GetLanguage") return AptValue::of("english");
     if (name == "HUDComponents" && method == "PlayerStance_IsRegular") return AptValue::of(regular_stance);
     if (name == "FELanguage" && method == "GetLocalizedFormatString" && !args.empty()) { // 0x825AA8B8: (key, count, values...)

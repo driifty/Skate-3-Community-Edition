@@ -540,13 +540,54 @@ std::optional<AptValue> ProfileScreen::native(std::string_view object, std::stri
 }
 
 // ================================================================ Music Player
-MusicPlayerScreen::MusicPlayerScreen(std::shared_ptr<const AptMovieContext> movie, GameSettings& settings)
-    : RetailScreen(std::move(movie), "MusicPlayer", {"MusicPlayer"}), settings_(settings) {}
+// TU3 MusicPlayerCmdTranslator (Initialize 825AC8B8; the IDA sMethod_* names are off by one in the middle, the
+// behaviours below are what each native does) over the FE data block: +136 volume, +208 current index, +212 mode,
+// +248 playlist ids, +648 count = GameSettings music_*. The playlist holds every song once; slots [0, count) are the
+// enabled ones in play order (SetNumSongsInPlaylist refills the rest with the missing songs).
+namespace {
+// Song ids cross into the movie as AptInteger (AptInteger::Create in GetDefaultSongList 825AD250 and friends): signed
+// 32-bit, so ids from 0x80000000 up are negative there. Back from the movie they are converted the same way.
+AptValue song_value(std::uint32_t id) { return AptValue::of(static_cast<double>(static_cast<std::int32_t>(id))); }
+std::uint32_t song_id(double v) { return static_cast<std::uint32_t>(static_cast<std::int64_t>(v)); }
+}
+MusicPlayerScreen::MusicPlayerScreen(std::shared_ptr<const AptMovieContext> movie, GameSettings& settings, const MusicPlayerBackend* backend)
+    : RetailScreen(std::move(movie), "MusicPlayer", {"MusicPlayer"}), settings_(settings), backend_(backend) {}
 void MusicPlayerScreen::load() {
     loaded_ = true;
-    for (const auto& r : read_records(data_dir / "music.txt"))
-        if (r.size() >= 2 && r[0] == "song") songs.push_back(static_cast<std::uint32_t>(std::stoul(r[1], nullptr, 16)));
-    enabled.assign(songs.size(), true); // RestorePlaylist 0x825AD160: every song
+    songs.clear();
+    if (backend_ && backend_->default_songs) songs = backend_->default_songs();
+    if (songs.empty())
+        for (const auto& r : read_records(data_dir / "music.txt"))
+            if (r.size() >= 2 && r[0] == "song") songs.push_back(static_cast<std::uint32_t>(std::stoul(r[1], nullptr, 16)));
+    // A playlist that is not a permutation of the songs (none yet, or another soundtrack) starts from the default.
+    auto sorted = settings_.music_playlist, all = songs;
+    std::sort(sorted.begin(), sorted.end()); std::sort(all.begin(), all.end());
+    if (sorted != all || settings_.music_count <= 0 || settings_.music_count > static_cast<int>(songs.size())) restore();
+}
+bool MusicPlayerScreen::enabled(std::size_t song) const {
+    if (song >= songs.size()) return false;
+    const auto end = settings_.music_playlist.begin() + std::min<std::ptrdiff_t>(settings_.music_count, static_cast<std::ptrdiff_t>(settings_.music_playlist.size()));
+    return std::find(settings_.music_playlist.begin(), end, songs[song]) != end;
+}
+void MusicPlayerScreen::restore() {
+    settings_.music_playlist = songs;
+    settings_.music_count = static_cast<int>(songs.size());
+    settings_.music_song_index = 0;
+}
+void MusicPlayerScreen::toggle(std::size_t song) {
+    if (song >= songs.size()) return;
+    auto& list = settings_.music_playlist;
+    const auto it = std::find(list.begin(), list.end(), songs[song]);
+    if (it == list.end()) return;
+    const auto at = static_cast<int>(it - list.begin());
+    if (at < settings_.music_count) {
+        if (settings_.music_count <= 1) return; // the last enabled song stays on
+        std::rotate(it, it + 1, list.begin() + settings_.music_count); // to the end of the enabled slots
+        --settings_.music_count;
+    } else {
+        std::rotate(list.begin() + settings_.music_count, it, it + 1); // to the first disabled slot
+        ++settings_.music_count;
+    }
 }
 void MusicPlayerScreen::on_open() { // intro-complete hook 0x8260B498
     edit_ = false;
@@ -555,28 +596,39 @@ void MusicPlayerScreen::on_open() { // intro-complete hook 0x8260B498
 }
 bool MusicPlayerScreen::on_input(FeInput in) { // ReceiveInput 0x8260B6F0
     switch (in) {
+    // FE cues (GlobalFEPlaySound, fe key low halves): core_b_button 0x4CC8B818, core_x_button 0x55E36C95, core_tab
+    // 0x38C118E1, core_music_volume_left / _right 0x8D5597BC / 0x06CEC261 (sounds-fe-coverage F; the list's own
+    // navigation sounds come from the movie).
     case FeInput::back: // keycode 3: leave edit mode (8260BC50) and then always the exit path 8260BCF8
+        play_sound("FE sound 0x4CC8B818");
         if (edit_) { edit_ = false; queue_state(tab_ == 0 ? 61 : 60); }
         return true;
-    case FeInput::tab_previous: edit_ = false; settings_.music_mode = 1; tab_ = 0; queue_state(0); return false;
-    case FeInput::tab_next: if (tab_ == 1) return false; edit_ = false; settings_.music_mode = 2; tab_ = 1; queue_state(1); queue_state(63); return false;
+    case FeInput::tab_previous: if (tab_ != 0) play_sound("FE sound 0x38C118E1"); edit_ = false; settings_.music_mode = 1; tab_ = 0; queue_state(0); return false;
+    case FeInput::tab_next: if (tab_ == 1) return false; play_sound("FE sound 0x38C118E1"); edit_ = false; settings_.music_mode = 2; tab_ = 1; queue_state(1); queue_state(63); return false;
     case FeInput::left: case FeInput::right: {
         // keycodes 14 / 15 change the volume only outside edit mode on a row whose 83026E70[tab * 4 + row] entry is 2:
         // {2,0,0,0, 2,1,0,0}, i.e. row 0 of either tab.
         static constexpr std::array<std::array<int, 4>, 2> kRowKind{{{2, 0, 0, 0}, {2, 1, 0, 0}}};
         if (edit_ || highlighted_ < 0 || highlighted_ > 3 || kRowKind[static_cast<std::size_t>(tab_ != 0)][static_cast<std::size_t>(highlighted_)] != 2) return false;
+        play_sound(in == FeInput::right ? "FE sound 0x06CEC261" : "FE sound 0x8D5597BC");
     }
         settings_.music_volume = std::clamp(settings_.music_volume + (in == FeInput::right ? 0.1f : -0.1f), 0.f, 1.f);
         if (settings_.music_volume < 0.05f) settings_.music_volume = 0.f;
         queue_state(tab_ == 0 ? 61 : 60);
         return false;
-    case FeInput::select:
-        if (tab_ == 1 && edit_ && highlighted_ >= 0 && static_cast<std::size_t>(highlighted_) < songs.size()) { current = highlighted_; queue_state(63); }
+    case FeInput::select: // A on a song: Play (825E44F8)
+        if (tab_ == 1 && edit_ && highlighted_ >= 0 && static_cast<std::size_t>(highlighted_) < songs.size()) {
+            const auto id = songs[static_cast<std::size_t>(highlighted_)];
+            const auto& list = settings_.music_playlist;
+            if (const auto it = std::find(list.begin(), list.end(), id); it != list.end()) settings_.music_song_index = static_cast<int>(it - list.begin());
+            if (backend_ && backend_->play) backend_->play(id);
+            queue_state(63);
+        }
         return false;
     case FeInput::option: // X: ToggleSongInPlayList 0x8260B5D0 (the last enabled song stays on)
-        if (tab_ == 1 && edit_ && highlighted_ >= 0 && static_cast<std::size_t>(highlighted_) < enabled.size()) {
-            const auto on = std::count(enabled.begin(), enabled.end(), true);
-            if (!enabled[static_cast<std::size_t>(highlighted_)] || on > 1) enabled[static_cast<std::size_t>(highlighted_)] = !enabled[static_cast<std::size_t>(highlighted_)];
+        if (tab_ == 1 && edit_ && highlighted_ >= 0) {
+            play_sound("FE sound 0x55E36C95");
+            toggle(static_cast<std::size_t>(highlighted_));
             update_input(keys("AptMisc")); // the movie refreshes the row's checkbox on AptMisc
             queue_state(63);
         }
@@ -587,22 +639,55 @@ bool MusicPlayerScreen::on_input(FeInput in) { // ReceiveInput 0x8260B6F0
     }
 }
 std::optional<AptValue> MusicPlayerScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
-    auto index_of = [&](double id) { for (std::size_t i = 0; i < songs.size(); ++i) if (static_cast<double>(songs[i]) == id) return static_cast<int>(i); return -1; };
+    const auto info = [&](std::uint32_t id) {
+        std::array<std::u16string, 3> s{u"Unknown Artist", u"Unknown Title", u"Unknown Album"};
+        if (backend_ && backend_->song_info) s = backend_->song_info(id);
+        return array({AptValue::of("#" + utf8(s[0])), AptValue::of("#" + utf8(s[1])), AptValue::of("#" + utf8(s[2]))});
+    };
+    const auto current_id = [&]() -> std::uint32_t { return backend_ && backend_->current_song ? backend_->current_song() : 0u; };
+    const auto playlist = [&] {
+        std::vector<AptValue> ids;
+        for (int i = 0; i < settings_.music_count && i < static_cast<int>(settings_.music_playlist.size()); ++i)
+            ids.push_back(song_value(settings_.music_playlist[static_cast<std::size_t>(i)]));
+        return array(std::move(ids));
+    };
     if (object == "MusicPlayer") {
-        if (method == "GetDefaultSongList") { std::vector<AptValue> ids; for (auto s : songs) ids.push_back(AptValue::of(static_cast<double>(s))); return array(std::move(ids)); }
-        if (method == "GetSongInfo") { // [artist, title, album]; the names live in audio\music\ipod.mpf, not decoded yet (HOST titles)
-            const int i = index_of(arg_number(args, 0));
-            char title[32];
-            std::snprintf(title, sizeof title, "#Track %d", i + 1);
-            return array({AptValue::of("#Unknown Artist"), AptValue::of(title), AptValue::of("#Unknown Album")});
-        }
-        if (method == "IsSongInPlayList") { const auto i = static_cast<std::size_t>(std::max(0.0, arg_number(args, 0))); return AptValue::of(i < enabled.size() && enabled[i]); }
+        if (method == "GetDefaultSongList") { std::vector<AptValue> ids; for (auto s : songs) ids.push_back(song_value(s)); return array(std::move(ids)); }
+        if (method == "GetSongInfo") return info(song_id(arg_number(args, 0))); // [artist, title, album]
+        if (method == "GetCurrentSongInfo") return info(current_id());
+        if (method == "IsSongInPlayList") return AptValue::of(enabled(static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)))));
+        if (method == "ToggleSongInPlayList") { toggle(static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)))); return AptValue{}; }
         if (method == "SetEditMode") { edit_ = args.size() && args[0].to_boolean(); queue_state(edit_ ? 2 : (tab_ == 0 ? 61 : 60)); return AptValue{}; }
-        if (method == "GetMusicPlayerSong") return AptValue::of(current >= 0 && static_cast<std::size_t>(current) < songs.size() ? static_cast<double>(songs[static_cast<std::size_t>(current)]) : 0.0);
+        if (method == "GetMusicPlayerSong" || method == "GetCurrentSongId") return song_value(current_id());
         if (method == "GetMusicVolume") return AptValue::of(static_cast<double>(settings_.music_volume));
         if (method == "SetMusicVolume") { settings_.music_volume = static_cast<float>(std::clamp(arg_number(args, 0), 0.0, 1.0)); return AptValue{}; }
-        if (method == "GetCurrentSongIndex") return AptValue::of(current);
-        if (method == "GetPlaylist" || method == "GetPlayList") { std::vector<AptValue> ids; for (std::size_t i = 0; i < songs.size(); ++i) if (enabled[i]) ids.push_back(AptValue::of(static_cast<double>(songs[i]))); return array(std::move(ids)); }
+        if (method == "GetCurrentSongIndex") return AptValue::of(settings_.music_song_index);
+        if (method == "GetPlaylist" || method == "GetPlayList") return playlist();
+        if (method == "GetNumPlaylists") return AptValue::of(1);       // constant 1 (5 profile slots, one used)
+        if (method == "GetCurrentPlaylistId") return AptValue::of(0);
+        if (method == "SetPlaylistOrder") { // (slot, id)
+            const auto slot = static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)));
+            const auto id = song_id(arg_number(args, 1));
+            auto& list = settings_.music_playlist;
+            if (slot < list.size()) if (const auto it = std::find(list.begin(), list.end(), id); it != list.end()) std::iter_swap(list.begin() + static_cast<std::ptrdiff_t>(slot), it);
+            return AptValue{};
+        }
+        if (method == "SetNumSongsInPlaylist") { settings_.music_count = std::clamp(static_cast<int>(arg_number(args, 0)), 1, static_cast<int>(settings_.music_playlist.size())); return AptValue{}; }
+        if (method == "SetMusicMode") { settings_.music_mode = std::clamp(static_cast<int>(arg_number(args, 0)), 0, 2); return AptValue{}; }
+        if (method == "GetIsShuffle") return AptValue::of(settings_.music_shuffle);
+        if (method == "SetIsShuffle") { settings_.music_shuffle = args.size() && args[0].to_boolean(); return AptValue{}; }
+        if (method == "RestorePlaylist") { restore(); return AptValue{}; }
+        if (method == "Play") {
+            const auto id = song_id(arg_number(args, 0));
+            const auto& list = settings_.music_playlist;
+            if (const auto it = std::find(list.begin(), list.end(), id); it != list.end()) settings_.music_song_index = static_cast<int>(it - list.begin());
+            if (backend_ && backend_->play) backend_->play(id);
+            return AptValue{};
+        }
+        if (method == "PlayPlaylist") { if (backend_ && backend_->play && !settings_.music_playlist.empty()) backend_->play(settings_.music_playlist[static_cast<std::size_t>(std::clamp(settings_.music_song_index, 0, static_cast<int>(settings_.music_playlist.size()) - 1))]); return AptValue{}; }
+        if (method == "PlayNextSong") { if (backend_ && backend_->step) backend_->step(+1); return AptValue{}; }
+        if (method == "PlayPrevSong") { if (backend_ && backend_->step) backend_->step(-1); return AptValue{}; }
+        if (method == "Stop") return AptValue{};
     }
     if (object == "Game" && method == "OnMenuHilight") { highlighted_ = static_cast<int>(arg_number(args, 1)); return AptValue{}; }
     return std::nullopt;
@@ -681,7 +766,17 @@ bool OptionsScreen::on_input(FeInput in) {
         if (screen_ >= 2) { screen_ = 1; queue_state(1); return false; } // back to the top list (in game: screen 1)
         return true; // exit path 0x8260D158: the settings already live in GameSettings
     case FeInput::left: case FeInput::right:
-        if (row >= 0) change(row, in == FeInput::right ? 1 : -1);
+        if (row >= 0) {
+            // GlobalFEPlaySound in the settings input (TU3 8260C258 / 8260D290; fe key low halves): the volume rows have their
+            // own left / right cues, every other row core_nav_left / core_nav_right.
+            const bool right = in == FeInput::right;
+            const char* cue = row == row_sfx_volume ? (right ? "FE sound 0x1F0CEFF2" : "FE sound 0x69301FB5")
+                            : row == row_dialog_volume ? (right ? "FE sound 0x45849A99" : "FE sound 0x4FE39DFF")
+                            : row == row_music_volume ? (right ? "FE sound 0x06CEC261" : "FE sound 0x8D5597BC")
+                            : (right ? "FE sound 0x1C45EA28" : "FE sound 0xB4997B49");
+            play_sound(cue);
+            change(row, right ? 1 : -1);
+        }
         return false;
     default:
         if (row == row_difficulty && (in == FeInput::select || in == FeInput::up || in == FeInput::down)) return false; // Play Mode swallows them

@@ -55,6 +55,7 @@
 #include <fstream>
 #include "skate3/assets/native_unlock_save.hpp"
 #include "../src/mixmap_runtime.hpp"
+#include "../src/rwac/fe_hud.hpp"
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -128,6 +129,14 @@ inline std::vector<std::string> saved_character_unlocks(const assets::NativeUnlo
 
 class PauseMenuHost {
 public:
+    // A native Sk8::FE::GlobalFEPlaySound cue (one 32-bit half of its `fe` record key, see fe_sound_by_hash), played
+    // through the sk8_menu bank on the next frame, e.g. the session marker's cellphone_place_marker 0xB91C828F.
+    // ==== music ==== the music system behind the Music Player screen (set by the gameplay host; empty = settings only).
+    assets::MusicPlayerBackend music_backend;
+    // ==== music ==== Chyron::Display (the now-playing popup), strings as "#literal" text.
+    void show_now_playing(const std::u16string& title,const std::u16string& artist,const std::u16string& album){
+        if(chyron){chyron->display(title,artist,album);std::cout<<"CHYRON display (state "<<static_cast<int>(chyron->state())<<")"<<std::endl;}}
+    void queue_fe_sound(std::uint32_t hash){char b[24];std::snprintf(b,sizeof b,"FE sound 0x%08X",hash);native_sounds_.emplace_back(b);}
     // Returns null when no core_menu movie is available (the host runs without a menu).
     static std::unique_ptr<PauseMenuHost> load(PauseMenuOptions o) {
         auto big_dir = o.game_big_dir.value_or(resolve_demo_asset("private/game-data/big/fedata.big").parent_path());
@@ -799,13 +808,16 @@ public:
             if(park_edit_.fe_mode==2)for(const auto d:directions)pause_fe->input(d); // the catalogue lists (the sticks drive the cursor elsewhere)
             previous_buttons=buttons;
         } else
-        if (pressed(XINPUT_GAMEPAD_START)&&!editor_overlay&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()) pause_fe->toggle(); // the replay editor reads Start itself (help) // Edit Skater: Start is not a pause // the park editor's quick menu / popups: Start is ignored (825CFEE8, the popup list)
+        if (pressed(XINPUT_GAMEPAD_START)&&!editor_overlay&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()){
+            if(!pause_fe->active())queue_fe_sound(0x69374FA0u); // TU3 FE pre-handler 825EB998: fe pause_menu, then the Start hub (state 56)
+            pause_fe->toggle();} // the replay editor reads Start itself (help) // Edit Skater: Start is not a pause // the park editor's quick menu / popups: Start is ignored (825CFEE8, the popup list)
         if(!replay_active())replay_pad_seeded_=false;
         if(!tu3_editor&&pressed(XINPUT_GAMEPAD_BACK)){ // ==== replay editor ==== Back during play (research/REPLAY_EDITOR.md "Back")
             if(const char* refused=back_replay_refusal(buttons)){if(replay_trace_)std::cout<<"BACK_REPLAY refused: "<<refused<<'\n';}
-            else if(pause_fe->open_screen_alone("ReplayEditor")) // Flow message 144 -> StateReplay -> FE state 12, no Start hub under it
-                std::cout<<"BACK_REPLAY open (Flow message 144, FE state 12 alone; FE sound 0x394015B6, record name not recovered: not played; "
-                         <<replay_rec_.size()<<" recorded frames)\n";
+            else if(pause_fe->open_screen_alone("ReplayEditor")){ // Flow message 144 -> StateReplay -> FE state 12, no Start hub under it
+                queue_fe_sound(0x394015B6u); // fe editor_select (key 394015B6'8783BE9E)
+                std::cout<<"BACK_REPLAY open (Flow message 144, FE state 12 alone; FE sound editor_select; "
+                         <<replay_rec_.size()<<" recorded frames)\n";}
         }
         if (!tu3_editor&&pause_fe->active()&&!replay_active()) { // the replay editor reads the pad itself (replay_frame)
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
@@ -821,14 +833,29 @@ public:
         crossbar_model->facts.manual_meter=settings_.manual_meter;
         if(options_)options_->free_play=crossbar_model->mode().key.starts_with("FreePlay");
         pause_fe->update(dt);
+        if(fe_engine){ // UpdateFEHudSplices once per frame: vol = level x Master output 0 / 1 (MixMap 0x40000020) x the sliders
+            auto& engine=viewer::audio::rwac::AudioEngine::get();auto guard=engine.lock();
+            const auto m0=mixmap_audio?mixmap_audio->level(viewer::audio::mixmap_keys::master,0):14568;
+            const auto m1=mixmap_audio?mixmap_audio->level(viewer::audio::mixmap_keys::master,1):14568;
+            engine.frame();fe_hud.update(engine,static_cast<float>(dt),m0,m1,audio_volume*settings_.sfx_volume);}
         auto dispatch_sound=[&](const std::string& cue){
-            if(!frontend_sound||!sound_db||mute_audio||!cue.starts_with("FE_SOUND_"))return;
-            auto record=cue.substr(9);std::transform(record.begin(),record.end(),record.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
-            const auto* c=sound_db->find_collection("fe",record);if(!c){std::cout<<"FE_SOUND_NO_RECORD "<<record<<'\n';return;}
+            if((!frontend_sound&&!fe_engine)||!sound_db||mute_audio)return;
+            std::string record;const assets::AttribCollection* c=nullptr;
+            if(cue.starts_with("FE_SOUND_")){
+                record=cue.substr(9);std::transform(record.begin(),record.end(),record.begin(),[](unsigned char ch){return static_cast<char>(std::tolower(ch));});
+                c=sound_db->find_collection("fe",record);
+            }else if(cue.starts_with("FE sound 0x")){c=fe_sound_by_hash(static_cast<std::uint32_t>(std::stoul(cue.substr(11),nullptr,16)));if(c)record=sound_db->name(c->key);else record=cue;}
+            else return;
+            if(!c){std::cout<<"FE_SOUND_NO_RECORD "<<record<<'\n';return;}
             const auto id=sound_db->resolve_field(*c,0x8FCC7EF9B9208858ull),level=sound_db->resolve_field(*c,0x875BA75341DC8391ull);
             if(!id||!id->value||!level||!level->value){std::cerr<<"FE_SOUND_INVALID_RECORD "<<record<<'\n';return;}
             const auto sample=id->value->as_int32();const float gain=level->value->as_float();if(sample<1||gain<=0.f)return;
             const float master_gain=mixmap_audio?static_cast<float>(mixmap_audio->level(viewer::audio::mixmap_keys::master,0))/32767.f:14568.f/32767.f;
+            if(fe_engine){ // PlayFEHudSplice: bank 5 (sk8_menu), the record's sound and level
+                auto& engine=viewer::audio::rwac::AudioEngine::get();auto guard=engine.lock();
+                const bool queued=fe_hud.play(0,5,sample,gain);
+                std::cout<<"FE_SOUND_PLAY "<<record<<" sample="<<sample<<" level="<<gain<<" engine="<<(queued?"queued":"no free slot")<<'\n';
+                return;}
             frontend_sound->render(static_cast<std::uint32_t>(sample),gain*master_gain*audio_volume*settings_.sfx_volume);
             const auto& pcm=frontend_sound->pcm();
             std::size_t nonzero=0;std::int32_t peak=0;
@@ -837,9 +864,12 @@ public:
             std::cout<<"FE_SOUND_PLAY "<<record<<" sample="<<sample<<" frames="<<pcm.size()/6
                      <<" nonzero_samples="<<nonzero<<" peak="<<peak<<'\n';
         };
+        for(const auto& cue:std::exchange(native_sounds_,{}))dispatch_sound(cue);
         for(const auto& cue:crossbar->take_sounds())dispatch_sound(cue);
         if(challenge_map)for(const auto& cue:challenge_map->take_sounds())dispatch_sound(cue);
         if(hud_central){for(const auto& cue:hud_central->sounds)dispatch_sound(cue);hud_central->sounds.clear();}
+        if(chyron){for(const auto& cue:chyron->sounds)dispatch_sound(cue);chyron->sounds.clear();}
+        if(hud_objective){for(const auto& cue:hud_objective->sounds)dispatch_sound(cue);hud_objective->sounds.clear();}
         if(killed_it_){for(const auto& cue:killed_it_->sounds)dispatch_sound(cue);killed_it_->sounds.clear();
             for(const auto& r:killed_it_->requests)std::cout<<"KILLED_IT movie request "<<r<<" (render effect / camera shake not ported)\n";killed_it_->requests.clear();}
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
@@ -867,6 +897,7 @@ public:
         if(phone_list){if(pause_fe->active())phone_list->close();else if(!loading_outro){phone_list->update(dt);phone_list->render(pause_vertices,pause_batches);}}
         if(entry_screen){entry_screen->update(dt);if(!pause_fe->active())entry_screen->render(pause_vertices,pause_batches);}
         pause_fe->render(pause_vertices,pause_batches);
+        if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
         update_save_indicator(dt);
         if(loading_outro&&loading_screen){
             if(compact_loading_){if(viewer.character_pose_ready())loading_outro=false;else{loading_screen->update(dt);loading_screen->render_black_transition(pause_vertices,pause_batches);}}
@@ -979,8 +1010,16 @@ private:
         const auto& db_path = db_path_;
         if(skate3::io::is_regular_file(db_path)){try{sound_db=std::make_unique<assets::AttribDatabase>(assets::load_attrib_database(db_path));}catch(const std::exception& e){std::cerr<<"FE_AUDIO database unavailable: "<<e.what()<<'\n';}}
         auto audio_big=o.game_big_dir?o.game_big_dir->parent_path()/"audio/audiofiles.big":resolve_demo_asset("../data/audio/audiofiles.big");
+        // tools/prepare_audio.py (step "startup") writes the decoded sk8_menu bank to private/startup-audio/sk8_menu.
+        if(o.decoded_fe_audio.empty()){const auto prepared=resolve_demo_asset("private/startup-audio/sk8_menu");if(skate3::io::is_directory(prepared))o.decoded_fe_audio=prepared;}
         if(o.decoded_fe_audio.empty()){std::array<wchar_t,32768> profile{};const DWORD n=GetEnvironmentVariableW(L"USERPROFILE",profile.data(),static_cast<DWORD>(profile.size()));if(n&&n<profile.size())o.decoded_fe_audio=std::filesystem::path(std::wstring(profile.data(),n))/L"Documents/Codex/private/startup-audio/sk8_menu";}
-        if(sound_db&&skate3::io::is_regular_file(audio_big)&&skate3::io::is_directory(o.decoded_fe_audio)){try{frontend_sound=std::make_unique<viewer::FrontendSound>(audio_big,o.decoded_fe_audio);std::cout<<"FE_AUDIO ready bank="<<audio_big.string()<<" samples="<<o.decoded_fe_audio.string()<<" volume="<<audio_volume<<'\n';}catch(const std::exception& e){std::cerr<<"FE_AUDIO unavailable: "<<e.what()<<'\n';}}else std::cout<<"FE_AUDIO unavailable: need db.big, audiofiles.big, and decoded sk8_menu WAVs"<<'\n';
+        // FE sounds play on the audio engine (rwac/fe_hud.hpp, TU3 UpdateFEHudSplices 824958F0) straight from the retail
+        // sk8_menu bank (SpliceManager slot 5); the decoded WAV folder is no longer needed.
+        if(sound_db&&!mute_audio&&skate3::io::is_regular_file(audio_big)){auto& engine=viewer::audio::rwac::AudioEngine::get();
+            {auto guard=engine.lock();fe_engine=engine.open_game_audio(audio_big)&&engine.splice_bank(5,"data/audio/sk8_menu.bnk");}
+            if(fe_engine){engine.start_output();std::cout<<"FE_AUDIO engine bank="<<audio_big.string()<<" (sk8_menu slot 5) volume="<<audio_volume<<'\n';}
+            else std::cerr<<"FE_AUDIO engine: sk8_menu bank unavailable"<<'\n';}
+        else if(sound_db&&skate3::io::is_regular_file(audio_big)&&skate3::io::is_directory(o.decoded_fe_audio)){try{frontend_sound=std::make_unique<viewer::FrontendSound>(audio_big,o.decoded_fe_audio);std::cout<<"FE_AUDIO ready bank="<<audio_big.string()<<" samples="<<o.decoded_fe_audio.string()<<" volume="<<audio_volume<<'\n';}catch(const std::exception& e){std::cerr<<"FE_AUDIO unavailable: "<<e.what()<<'\n';}}else std::cout<<"FE_AUDIO unavailable: need db.big, audiofiles.big, and decoded sk8_menu WAVs"<<'\n';
         const auto mixmap_path=o.game_big_dir?o.game_big_dir->parent_path()/"audio/MixMapSK8.mxb":resolve_demo_asset("../data/audio/MixMapSK8.mxb");
         if(skate3::io::is_regular_file(mixmap_path)){
             try{
@@ -1207,6 +1246,7 @@ private:
             entry_screen=std::make_unique<assets::MissionEntryScreen>(overlay,poster,entry_model,[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;});
         }
         if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
+        if(const auto movie=load_movie("source/screens/main/chyron"))try{chyron=std::make_unique<assets::ChyronScreen>(movie);}catch(const std::exception& e){std::cout<<"CHYRON unavailable: "<<e.what()<<"\n";}
         if(const auto killed=load_movie("source/screens/challenge/killedit"))try{killed_it_=std::make_unique<assets::KilledItScreen>(killed);}catch(const std::exception& e){std::cout<<"KILLED_IT unavailable: "<<e.what()<<"\n";}
         if(const auto central=load_movie("source/screens/hud2/hudcentral"))try{hud_central=std::make_unique<assets::HudCentralScreen>(central);}catch(const std::exception& e){std::cout<<"HUD_CENTRAL unavailable: "<<e.what()<<"\n";}
         if(const auto tutorial=load_movie("source/screens/hud2/hudtutorial"))try{hud_tutorial_=std::make_unique<assets::HudTutorialScreen>(tutorial);hud_tutorial_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}catch(const std::exception& e){std::cout<<"HUD_TUTORIAL unavailable: "<<e.what()<<"\n";}
@@ -1252,7 +1292,7 @@ private:
                 const std::string_view name=row;
                 if(name=="TrickGuide"){auto guide=std::make_unique<assets::TrickGuideScreen>(context);trick_guide_=guide.get(); // ==== trick guide ====
                     if(o.game_big_dir)guide->db_big=*o.game_big_dir/"db.big";screen=std::move(guide);}
-                else if(name=="MusicPlayer")screen=std::make_unique<assets::MusicPlayerScreen>(context,settings_);
+                else if(name=="MusicPlayer")screen=std::make_unique<assets::MusicPlayerScreen>(context,settings_,&music_backend);
                 else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();screen=std::move(options);}
                 else if(name=="SkateProfileOffline"){
                     auto profile = std::make_unique<assets::ProfileScreen>(context, profile_save(), career_progression());
@@ -1749,6 +1789,7 @@ private:
     }
     std::unique_ptr<assets::TrickDisplayScreen> trick_display;
     std::unique_ptr<assets::HudCentralScreen> hud_central;
+    std::unique_ptr<assets::ChyronScreen> chyron; // ==== music ==== main/chyron: the now-playing popup
     std::unique_ptr<assets::KilledItScreen> killed_it_;
     std::unique_ptr<assets::HudTutorialScreen> hud_tutorial_;
     std::unique_ptr<assets::HudObjectiveScreen> hud_objective;
@@ -2043,6 +2084,7 @@ private:
         screen.data_dir=resolve_demo_asset("private/menu");
         screen.trace_log=trace_screens_;
         screen.regular_stance=!goofy_;
+        screen.sound_sink=[this](const std::string& cue){native_sounds_.push_back(cue);}; // Audio.PlaySound -> dispatch_sound next frame
     }
     assets::PhoneListModel phone_list_model_;
     std::unique_ptr<assets::PhoneListScreen> phone_list;
@@ -2163,7 +2205,20 @@ private:
     WORD previous_buttons=0;
     std::unique_ptr<assets::AttribDatabase> sound_db;
     std::unique_ptr<viewer::FrontendSound> frontend_sound;
+    bool fe_engine=false;viewer::audio::rwac::FeHudSplices fe_hud; // FE sounds on the audio engine
     std::unique_ptr<viewer::audio::MixMapRuntime> mixmap_audio;
+    std::vector<std::string> native_sounds_; // queue_fe_sound: native GlobalFEPlaySound cues, played on the next frame
+    // RECOVERED: TU3 names a native FE cue by the 64-bit key of its `fe` record (GlobalFEPlaySound 825DFAF0; Apt
+    // Audio.PlaySound hashes the lower-cased record name, Attrib::StringToLowerCaseKey). The constants noted from native
+    // callers are one 32-bit half of that key (low for core_b_button / map_legend / core_tab / the cellphone_* marker cues,
+    // high for editor_select), so either half is matched; no half repeats across the 237 records (checked 2026-11-10).
+    const assets::AttribCollection* fe_sound_by_hash(std::uint32_t h) const {
+        if(!sound_db)return nullptr;
+        static const auto fe=assets::attrib_hash64("fe");
+        for(const auto& c:sound_db->collections())
+            if(c.class_key==fe&&(static_cast<std::uint32_t>(c.key)==h||static_cast<std::uint32_t>(c.key>>32)==h))return &c;
+        return nullptr;
+    }
     float audio_volume=1.f;
     bool mute_audio=false;
     std::size_t logged_events=0, logged_map_events=0, logged_fe_events=0;

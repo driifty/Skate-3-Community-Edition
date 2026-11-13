@@ -84,12 +84,22 @@
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "../../viewer/examples/world_directory.hpp" // ==== worlds ====
 #include "../../viewer/src/grain_audio_output.hpp"
+#include "../../viewer/src/rwac/engine_reverb.hpp"
+#include "../../viewer/src/main_mix_objects.hpp"
 #include "skate3/assets/object_dropper.hpp"
 #include "../../viewer/src/collision_audio_output.hpp"
 #include "../../viewer/src/aems_flip_audio.hpp"
 #include "../../viewer/src/aems_board_slide.hpp"
 #include "../../viewer/src/player_footstep_audio.hpp"
 #include "../../viewer/src/world_ambience_output.hpp"
+#include "../../viewer/src/music_system.hpp"
+#include "../../viewer/src/aems_sense_of_speed.hpp"
+#include "../../viewer/src/aems_board_rattle.hpp"
+#include "../../viewer/src/aems_clothing.hpp"
+#include "../../viewer/src/aems_treatment.hpp"
+#include "../../viewer/src/world_emitters.hpp"
+#include "../../viewer/src/aems_seams.hpp"
+#include "../../viewer/src/wheels_audio.hpp"
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
 #include "skate3/missions/career_progress_save.hpp"
@@ -1307,6 +1317,10 @@ static std::filesystem::path call_skater_model(const std::string& recipe,int tea
 // The config is edited outside the game (controller_config.bat, tools/controller_config); the manager reloads it when the
 // files change.
 std::unique_ptr<skate3::input::pad::Manager> g_pads;
+// ==== music ==== the MusicSystem lives for the whole process (map travel re-enters run_viewer); music_menu is the
+// current scene's pause-menu host, whose localization supplies the song names.
+static std::unique_ptr<viewer::audio::MusicSystem> music_system;
+static viewer::host::PauseMenuHost* music_menu=nullptr;
 // ==== loading times ==== LOAD_TIMING lines: each run_viewer (a scene: launch, travel, the set, ...) from its request to its first frame
 const auto g_process_start=std::chrono::steady_clock::now();
 int g_load_run=0;
@@ -1576,6 +1590,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<std::filesystem::path> record_dir; // --record DIR: play the script live, one tick and one PNG per frame
         std::set<std::uint64_t> record_only; // --record-only T1,T2,...: only those ticks' PNGs (HOST test)
         bool script_live=false;  // --script-live: play the script in the frame loop like --record, without the PNGs (HOST diagnostic)
+        bool script_realtime=false; // --script-realtime: --script-live with the ticks on the real-time accumulator (sounds at game speed; audio tests)
         bool frame_timing=false; // --frame-timing: a FRAME_SLOW line for each presented frame over 20 ms, with the host's rebuilds in it (HOST diagnostic)
         std::filesystem::path score_trace; // ==== scoring ==== --score-trace FILE
         bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset; // ==== trick analyzer ====
@@ -1589,6 +1604,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         struct{WORD buttons=0;BYTE lt=0,rt=0;int frames=0;} menu_test_pad;
         std::filesystem::path mission_leader_model="private/npcs/leaders/giovanni_reda.s3skater";std::vector<std::pair<std::uint64_t,std::filesystem::path>> mission_shots;std::optional<std::filesystem::path> mission_complete_shot;std::optional<float> mission_follow_diag; // --mission-follow-diag LAG: every 2 s put the player LAG seconds behind the FTL leader on its line (HOST test stand-in for a human follower)
         std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
+        bool audio_out_chosen=false; // --audio-out given: a --hidden run then keeps its sound objects (into that output, never the speakers by default)
         bool hidden_audio=false; // --hidden-audio: a --hidden run keeps its sound (audio work only); see after the loop
         bool hidden_controller=false; // --hidden-controller: a --hidden run still reads the real gamepads (input work only)
         for (int i = 3; i < argc; ++i) {
@@ -1758,6 +1774,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--park-edit-realtime"){park_edit_realtime=true;continue;}
             if(arg=="--no-world-dmos"){world_dmos::enabled=false;continue;} // ==== world DMOs ==== HOST diagnostic: the open world without its streamed DMOs
             if(arg=="--world-dmo-trace"){world_dmos::trace=true;continue;} // ==== world DMOs ==== one line per census spawn / cull
+            if(arg=="--script-realtime"){script_live=true;script_realtime=true;continue;} // HOST diagnostic: the script on real-time ticks (audio tests)
             if(arg=="--script-live"){script_live=true;continue;}   // HOST diagnostic: the script one tick per frame, no PNGs
             if(arg=="--frame-timing"){frame_timing=true;continue;} // HOST diagnostic: FRAME_SLOW lines
             if(arg=="--park-commit-test"&&i+1<argc){park_commit_test=argv[++i];continue;} // ==== park grinds ==== HOST test hook: commit a catalogue item at FRAME (park_editor::commit_test_item)
@@ -1842,6 +1859,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--spawn-ground") spawn_ground=true;
             else if(arg=="--game-data") options.game_big_dir=argv[++i];
             else if(arg=="--fe-audio") menu_options.decoded_fe_audio=argv[++i];
+            else if(arg=="--audio-out"){audio_out_chosen=true;viewer::audio::AudioOut::get().configure(argv[++i]);} // device | null | wav:<path> (tests: never the speakers)
             else if(arg=="--audio-volume"){menu_options.audio_volume=std::stof(argv[++i]);if(!std::isfinite(menu_options.audio_volume)||menu_options.audio_volume<0.f||menu_options.audio_volume>1.f)throw std::invalid_argument("--audio-volume must be 0..1");}
             else if(arg=="--anim-assets") anim_assets=argv[++i];
             else if(arg=="--anim-db") anim_db=argv[++i];
@@ -1917,7 +1935,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
         // HOST test plumbing (user 2026-11-11: "i keep hearing it"): a --hidden (scripted) run is silent like --mute-audio,
         // so automated runs never reach the speakers. --hidden-audio keeps the sound for work on the audio itself.
-        if (options.hidden && !hidden_audio) menu_options.mute_audio = true;
+        if (options.hidden && !hidden_audio && !audio_out_chosen) menu_options.mute_audio = true;
         // HOST test plumbing (2026-11-11): the user plays on this PC while tests run; a --hidden run reading XInput took their pad
         // (a test skater sprinted / accepted a challenge on its own). Hidden runs ignore real controllers unless --hidden-controller.
         if (options.hidden && !hidden_controller) controller_enabled = false;
@@ -2965,6 +2983,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu->park_edit().world_spawner=true;
                 menu->park_edit().sim=world_spawner::make_sim(*menu);
             } else menu->park_edit().sim.reset();
+            if(auto& sim=menu->park_edit().sim) // GlobalFEPlaySound(hash << 32): the editors' sp_* / core_* fe records
+                sim->sound=[m=menu.get()](std::uint64_t key){m->queue_fe_sound(static_cast<std::uint32_t>(key>>32));};
             menu->park_world_lookup=[worlds](std::uint64_t id)->std::pair<std::string,std::string>{
                 const auto name=park_session::world_of_template(worlds,id);
                 const auto* w=name.empty()?nullptr:worlds.find(name);
@@ -3075,6 +3095,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             while(pending.wait_for(std::chrono::milliseconds(2))!=std::future_status::ready)options.loading_tick();
             return pending.get();
         };
+        std::shared_ptr<viewer::audio::SharedEnvBus> env_bus; // the environment (reverb) network every AEMS voice sends into
+        std::optional<viewer::audio::AudioRegions> reverb_regions; // region layer audio_reverb (the preset at the skater)
         std::unique_ptr<viewer::audio::BoardRollingAudio> board_audio;
         std::unique_ptr<viewer::audio::AemsRollingAudio> class_rolling_audio;
         std::unique_ptr<viewer::audio::CollisionAudioOutput> collision_audio;
@@ -3083,13 +3105,36 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::AemsGrindAudio> grind_audio;
         std::unique_ptr<viewer::audio::AemsFootDragAudio> foot_drag_audio;
         std::unique_ptr<viewer::audio::AemsSqueaksAudio> squeaks_audio;
+        std::unique_ptr<viewer::audio::AemsSenseOfSpeedAudio> sense_of_speed_audio;
+        std::unique_ptr<viewer::audio::AemsBoardRattleAudio> board_rattle_audio;
+        bool board_rattle_was_push_contact=false;
+        std::unique_ptr<viewer::audio::AemsClothingAudio> clothing_audio;
+        bool clothing_was_push_contact=false;
+        float body_com_speed_216=0.f; // the bridge's previous-frame |COM v| (824B0DA8 +216)
+        std::unique_ptr<viewer::audio::AemsTreatmentAudio> treatment_audio;
+        std::unique_ptr<viewer::audio::AemsSeamsAudio> seams_audio; // Class_Seams (sidewalk cracks)
+        float treatment_air_time=0.f; // the bridge's +236 (time in the air phase)
+        float music_speed_kmh=0.f;bool music_bailed=false; // the player speed / bail the music zone gate reads (P+0x6C, P+0x98)
+        std::unique_ptr<viewer::audio::WheelsAudio> wheels_audio;
         std::unique_ptr<viewer::audio::AemsSkidAudio> wheel_skid_audio;
         std::unique_ptr<viewer::audio::AemsBoardSlideAudio> board_slide_audio;
         std::unique_ptr<viewer::audio::WorldAmbienceAudio> ambience_audio;
+        std::unique_ptr<viewer::audio::WorldEmitters> world_emitters; // the map's .ems sound emitters (c_emitter)
         if(options.game_big_dir&&!menu_options.mute_audio){
             const auto db_path=*options.game_big_dir/"db.big";
             const auto decoded=viewer::host::resolve_demo_asset("private/game-audio/grains");
-            if(skate3::io::is_regular_file(db_path)&&skate3::io::is_directory(decoded)){
+            if(skate3::io::is_regular_file(db_path)){ // before the voices: they attach their Send A to the current bus
+                try{
+                    env_bus=std::make_shared<viewer::audio::SharedEnvBus>(db_path);
+                    viewer::audio::SharedEnvBus::make_current(env_bus);
+                    const auto pack=viewer::host::resolve_demo_asset("private/game-audio/regions-reverb")/(options.map.stem().string()+".s3argn");
+                    if(skate3::io::is_regular_file(pack))reverb_regions=viewer::audio::AudioRegions::load(pack);
+                    else std::cout<<"ENV_BUS: no audio_reverb region pack for "<<options.map.stem().string()<<" (reverb01 everywhere)\n";
+                }catch(const std::exception& e){std::cerr<<"ENV_BUS unavailable: "<<e.what()<<'\n';env_bus.reset();}
+            }
+            // On the audio engine the rolling bed reads the .grain files from audio/grains.big; the decoded WAVs are only for
+            // the old renderer (SKATE3_OLD_AUDIO=1).
+            if(skate3::io::is_regular_file(db_path)&&(skate3::io::is_directory(decoded)||viewer::audio::rwac::AudioEngine::enabled())){
                 try{
                     board_audio=loading_work([&]{return std::make_unique<viewer::audio::BoardRollingAudio>(db_path,decoded,menu_options.audio_volume);});
                     std::cout<<"BOARD_AUDIO ready: retail GrainPlayer assets and continuous stereo output";
@@ -3139,6 +3184,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 try{
                     trick_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsFlipAudio>(audiofiles,mixmap_path,trick_decoded,cloth_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_TRICKS ready: Class_Flips and Foley_Cloth classes with decoded S10A samples volume="<<menu_options.audio_volume<<'\n';
+                    // On the engine the flip / cloth levels come from the game's MixMap (TU3 has one DMix): the SFX slider
+                    // (Master input 2), the music inputs and the jitterers reach them like every other player object.
+                    if(viewer::audio::rwac::AudioEngine::enabled())trick_audio->use_shared_mixer(
+                        [&board_audio]{std::array<std::int32_t,12> v{};if(!board_audio)return v;
+                            constexpr auto key=viewer::audio::mixmap_keys::obj(1,5,0);
+                            for(std::size_t i=0;i<9;++i)v[i]=board_audio->mix_level(key,i);
+                            v[9]=board_audio->mix_raw(key,0);v[10]=board_audio->mix_pitch(key,2);v[11]=board_audio->mix_pitch(key,5);return v;},
+                        [&board_audio]{constexpr auto reverb=viewer::audio::mixmap_keys::obj(0,5,0);
+                            return board_audio?std::array<std::int32_t,2>{board_audio->mix_level(reverb,2),board_audio->mix_level(reverb,3)}:std::array<std::int32_t,2>{};});
                 }catch(const std::exception& e){
                     std::cerr<<"AEMS_TRICKS unavailable: "<<e.what()<<'\n';
                     trick_audio.reset();
@@ -3172,6 +3226,55 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"AEMS_SQUEAKS ready: retail Class_Squeaks and decoded Brd_Squeaks samples\n";
                 }catch(const std::exception& e){std::cerr<<"AEMS_SQUEAKS unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_SQUEAKS unavailable: needs audiofiles.big and decoded private/game-audio/squeaks bank\n";
+            const auto sense_decoded=viewer::host::resolve_demo_asset("private/game-audio/sense-of-speed");
+            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(sense_decoded)){
+                try{
+                    sense_of_speed_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSenseOfSpeedAudio>(audiofiles,sense_decoded,db_path,
+                        viewer::host::resolve_demo_asset("private/game-audio/grains/x_jet_rolling.wav"),menu_options.audio_volume);});
+                    std::cout<<"AEMS_SENSE_OF_SPEED ready: retail SenseOfSpeed_rattle / _wind and decoded sense_of_speed samples\n";
+                }catch(const std::exception& e){std::cerr<<"AEMS_SENSE_OF_SPEED unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"AEMS_SENSE_OF_SPEED unavailable: needs decoded private/game-audio/sense-of-speed (tools/prepare_audio.py --only sense-of-speed)\n";
+            const auto rattle_decoded=viewer::host::resolve_demo_asset("private/game-audio/rolling-rattles");
+            if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(rattle_decoded)){
+                try{
+                    board_rattle_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsBoardRattleAudio>(audiofiles,rattle_decoded,db_path,menu_options.audio_volume);});
+                    std::cout<<"AEMS_BOARD_RATTLE ready: retail Rolling_Rattle_Class and decoded Rolling_Rattles samples\n";
+                }catch(const std::exception& e){std::cerr<<"AEMS_BOARD_RATTLE unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"AEMS_BOARD_RATTLE unavailable: needs decoded private/game-audio/rolling-rattles (tools/prepare_audio.py --only rolling-rattles)\n";
+            {
+                const auto slide_decoded=viewer::host::resolve_demo_asset("private/game-audio/body-slide");
+                const auto falls_decoded=viewer::host::resolve_demo_asset("private/game-audio/cloth-tricks");
+                if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(slide_decoded)&&skate3::io::is_directory(falls_decoded)){
+                    try{
+                        auto* surfaces=board_audio.get();
+                        clothing_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsClothingAudio>(audiofiles,slide_decoded,falls_decoded,db_path,
+                            [surfaces](std::uint32_t material){return surfaces?surfaces->surface_map_word(material,10):2;},menu_options.audio_volume);});
+                        std::cout<<"AEMS_CLOTHING ready: retail c_body_slide / c_cloth_falls and decoded Bodyslide / Foley_Cloth samples\n";
+                    }catch(const std::exception& e){std::cerr<<"AEMS_CLOTHING unavailable: "<<e.what()<<'\n';}
+                }else std::cout<<"AEMS_CLOTHING unavailable: needs decoded private/game-audio/body-slide and cloth-tricks\n";
+            }
+            if(const auto seams_decoded=viewer::host::resolve_demo_asset("private/game-audio/seams");
+               skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(seams_decoded)){
+                try{
+                    auto* surfaces=board_audio.get();
+                    seams_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSeamsAudio>(audiofiles,seams_decoded,db_path,
+                        [surfaces](std::uint32_t material,std::size_t word){return surfaces?surfaces->surface_map_word(material,word):0;},menu_options.audio_volume);});
+                    std::cout<<"AEMS_SEAMS ready: retail Class_Seams and decoded Seams_Bank samples\n";
+                }catch(const std::exception& e){std::cerr<<"AEMS_SEAMS unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"AEMS_SEAMS unavailable: needs decoded private/game-audio/seams (tools/prepare_audio.py --only seams)\n";
+            if(const auto treatment_decoded=viewer::host::resolve_demo_asset("private/game-audio/treatments");
+               skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(treatment_decoded)){
+                try{
+                    treatment_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsTreatmentAudio>(audiofiles,treatment_decoded,db_path,menu_options.audio_volume);});
+                    std::cout<<"AEMS_TREATMENT ready: retail Class_Treatment and decoded Treatments samples\n";
+                }catch(const std::exception& e){std::cerr<<"AEMS_TREATMENT unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"AEMS_TREATMENT unavailable: needs decoded private/game-audio/treatments (tools/prepare_audio.py --only treatments)\n";
+            if(const auto wheels_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheels");skate3::io::is_directory(wheels_decoded)){
+                try{
+                    wheels_audio=loading_work([&]{return std::make_unique<viewer::audio::WheelsAudio>(wheels_decoded,menu_options.audio_volume,viewer::audio::load_wheels_tuning(db_path));});
+                    std::cout<<"WHEELS ready: retail wheel-spin voices (wheels.big) + submix EQ\n";
+                }catch(const std::exception& e){std::cerr<<"WHEELS unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"WHEELS unavailable: needs decoded private/game-audio/wheels (tools/prepare_audio.py --only wheels)\n";
             const auto wheel_skid_decoded=viewer::host::resolve_demo_asset("private/game-audio/wheel-skid");
             if(skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(wheel_skid_decoded)){
                 try{
@@ -3196,6 +3299,35 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"WORLD_AMBIENCE ready: native 5-channel beds, retail zones and MixMap controls\n";
                 }catch(const std::exception& e){std::cerr<<"WORLD_AMBIENCE unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"WORLD_AMBIENCE unavailable: needs prepared beds, region pack and MixMap\n";
+            if(const auto emitters_decoded=viewer::host::resolve_demo_asset("private/game-audio/emitters");
+               skate3::io::is_regular_file(audiofiles)&&skate3::io::is_directory(emitters_decoded)){
+                try{
+                    world_emitters=loading_work([&]{return std::make_unique<viewer::audio::WorldEmitters>(audiofiles,emitters_decoded,db_path,
+                        viewer::host::resolve_demo_asset("private/game-audio/regions-emitters"),menu_options.audio_volume);});
+                    std::cout<<"WORLD_EMITTERS ready: retail .ems sound emitters, c_emitter banks and c_emitter_utility\n";
+                }catch(const std::exception& e){std::cerr<<"WORLD_EMITTERS unavailable: "<<e.what()<<'\n';}
+            }else std::cout<<"WORLD_EMITTERS unavailable: needs decoded private/game-audio/emitters (tools/prepare_audio.py --only emitters)\n";
+            // ==== music ==== Sk8::Audio::MusicSystem (viewer/src/music_system.hpp): one per process, so the song carries across
+            // map travel like TU3's (the loading screen pauses it with the pitch ramp and the next scene resumes it).
+            music_menu=menu.get();
+            if(menu)menu->music_backend={ // MusicPlayerCmdTranslator natives that reach the music system
+                []{std::vector<std::uint32_t> ids;if(music_system)for(std::size_t i=1;i<music_system->songs().size();++i)ids.push_back(music_system->songs()[i].id);return ids;},
+                [](std::uint32_t id){std::array<std::u16string,3> s{u"Unknown Artist",u"Unknown Title",u"Unknown Album"};
+                    if(music_system){const auto i=music_system->song_info(id);s={i.artist,i.title,i.album};}return s;},
+                [](std::uint32_t id){if(music_system)music_system->play_player_song(id);},
+                [](int step){if(music_system){if(step>0)music_system->play_next();else music_system->play_prev();}},
+                []{return music_system?music_system->current_song_id():0u;}};
+            if(!music_system){
+                const auto music_decoded=viewer::host::resolve_demo_asset("private/game-audio/music");
+                const auto tu3_image=viewer::host::resolve_demo_asset("private/menu/tu3-mapped.bin");
+                const auto music_dir=options.game_big_dir->parent_path()/"audio/music";
+                if(skate3::io::is_directory(music_decoded/"ipod")&&skate3::io::is_regular_file(music_dir/"ipod.mpf")&&skate3::io::is_regular_file(tu3_image)){
+                    try{
+                        music_system=loading_work([&]{return std::make_unique<viewer::audio::MusicSystem>(music_decoded,music_dir,db_path,tu3_image,
+                            [](std::string_view key){return music_menu?music_menu->localize(key):std::optional<std::u16string>{};});});
+                    }catch(const std::exception& e){std::cerr<<"MUSIC unavailable: "<<e.what()<<'\n';}
+                }else std::cout<<"MUSIC unavailable: needs private/game-audio/music (tools/prepare_audio.py --only music), audio/music/ipod.mpf and private/menu/tu3-mapped.bin\n";
+            }
         }
         if(options.loading_tick)options.loading_tick();
         bool menu_overlays_hidden=false;
@@ -7034,6 +7166,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     score_feed.set_units(menu->game_settings().units); // ProfileBackEnd +0xA8 for "{0:distance.N}" (ProcessDistance 824FE848)
                     assets::TrickDisplayEvents events{};
                     if(score_feed.tick(out,frame,hud_input,events))menu->trick_display_screen()->publish(hud_input,events);
+                    { // TU3's trick display update 82666BC0: when the sequence multiplier changes it posts UpdateMultiplier to the
+                      // movie and, on reaching exactly x2 or x3, plays fe multiplyer_2 (1A67C3E0'088AC43D) / multiplyer_3
+                      // (E7F82666'1375333F) with AudioSystem::PlayMenuSound. Nothing plays for x1.5 or on the way back to x1.
+                        static float last_multiplier=1.f;
+                        if(hud_input.multiplier!=last_multiplier){
+                            if(hud_input.multiplier==2.f)menu->queue_fe_sound(0x1A67C3E0u);
+                            else if(hud_input.multiplier==3.f)menu->queue_fe_sound(0xE7F82666u);
+                            last_multiplier=hud_input.multiplier;
+                        }
+                    }
                     if (record_statistics) stats_feed.scoring(score_feed.module(), score_feed.catalog());
                     // ==== trick analyzer ==== cMsgTrickBegun per begun scorable (GenerateScoringMessages 82DF0878 -> 82693EA0)
                     for(const auto& e:score_feed.module().events())if(e.type==scoring::EventType::trick_begun&&!e.name.empty())
@@ -8154,6 +8296,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 spatial.camera_forward={camera_forward.x,camera_forward.y,camera_forward.z};
                 spatial.followed_position={board_position[0],board_position[1]+1.f,board_position[2]};
                 spatial.followed_facing={board_forward[0],board_forward[1],board_forward[2]};
+                {const rf::V4 up=deck_v4(20);spatial.board_up={up[0],up[1],up[2]};} // deck rows Y / Z for the wheel occlusion (sub_824B2088)
+                spatial.board_forward={board_forward[0],board_forward[1],board_forward[2]};
                 spatial.followed_velocity={velocity[0],velocity[1],velocity[2]};
                 spatial.com_position=spatial.followed_position;
                 spatial.com_velocity=spatial.followed_velocity;
@@ -8174,7 +8318,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 spatial.soft_wheels=wheel_hardness_2764<0.5f;
                 spatial.manual_balance=audio_manual_balance;
                 spatial.on_foot=is_biped(state);
+                spatial.pushing=graph_pushing&&!is_biped(state);
+                spatial.push_contact=audio_push_contact;                                        // its rising edge = mbPushStarted
+                spatial.surface_pattern=riding?riding->wheel_lines.seam_patterns[0]:0u;        // mSurfacePattern[0] (pattern ducking)
                 if(collision_audio)collision_audio->begin_audio_frame(lab.timestep());
+                // The combo multiplier word TU3's audio reads at game + 0x2F0D0 (0x8000 x1.5, 0x4000 x2, 0x2000 x3): the
+                // scoring feed's multiplier (HUD TrickDisplay_GetSequenceMultiplier). Read by SFXObj_Music::UpdateParams
+                // (Music DMix inputs 3 / 6) and SFXObj_Tricks::UpdateFunMeter 824CD170 (the flip sounds' fun meter).
+                const float audio_combo=hud_input.available?hud_input.multiplier:1.f;
+                // HOST diagnostics: SKATE3_TEST_COMBO=<hex flags> pins the word (mix measurements of the x3 state).
+                static const std::int32_t test_combo=[]{char*v=nullptr;std::size_t n=0;std::int32_t f=-1;if(_dupenv_s(&v,&n,"SKATE3_TEST_COMBO")==0&&v)f=static_cast<std::int32_t>(std::strtoul(v,nullptr,16));std::free(v);return f;}();
+                const std::uint32_t audio_combo_flags=test_combo>=0?static_cast<std::uint32_t>(test_combo)
+                                                     :audio_combo>=2.5f?0x2000u:audio_combo>=1.75f?0x4000u:audio_combo>=1.25f?0x8000u:0u;
+                if(board_audio){ // TU3's MAIN mixer objects SFXObj_Jitter / SFXObj_VU / the Music combo inputs, before the MixMap tick
+                    static viewer::audio::MainMixObjects main_mix_objects;
+                    main_mix_objects.update(*board_audio,lab.timestep(),music_system?music_system->vu():0.f,audio_combo_flags);
+                }
                 if(board_audio)board_audio->update(audio_surfaces,wheel_contact,rf::length(ground_velocity),lab.timestep(),spatial,air==Air::grind);
                 if(foot_drag_audio){
                     const auto mix=board_audio?board_audio->foot_drag_mix_update():viewer::audio::FootDragMixUpdate{};
@@ -8191,6 +8350,147 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     frame.wheel_count=static_cast<std::uint32_t>(std::count(wheel_contact.begin(),wheel_contact.end(),true));
                     frame.feet_in_deck_box=feet_in_deck_box;
                     squeaks_audio->update(frame,mix);
+                }
+                if(wheels_audio&&board_audio){ // SFXObj_Wheels (MixMap object state 1 / 2 = 0x40010020)
+                    constexpr auto wk=viewer::audio::mixmap_keys::obj(1,2,0);
+                    viewer::audio::WheelsFrame wf;
+                    wf.speed=rf::length(ground_velocity);
+                    wf.in_air=air==Air::air||air==Air::grind_trick;
+                    wf.in_manual=audio_manual_balance;
+                    wf.balancing=audio_manual_balance; // controller +0x154: picks Wheels output 5
+                    wf.occlusion=board_audio->wheel_occlusion(); // PlayerPhysics +0x2A8 (sub_824B2088), set in this frame's update
+                    wf.time_scale=1.f;                            // PlayerPhysics +0xDC: no slow motion in the port
+                    wheels_audio->update(wf,{board_audio->mix_level(wk,1),board_audio->mix_level(wk,5),board_audio->mix_level(wk,6),
+                                             board_audio->mix_level(wk,7),board_audio->mix_pitch(wk,2),board_audio->mix_level(wk,3),board_audio->mix_raw(wk,0),
+                                             board_audio->mix_level(wk,4)}); // level 4: the FlangeSub A send
+                }
+                if(board_audio){ // SKATE3_MIXMAP_EXPLAIN=<hex key>:<output>[,<output>...]: the node trees every 6 frames (diagnostics)
+                    static const auto spec=[]{char* v=nullptr;std::size_t n=0;std::string s;if(_dupenv_s(&v,&n,"SKATE3_MIXMAP_EXPLAIN")==0&&v)s=v;std::free(v);return s;}();
+                    static std::uint64_t explain_frames=0;
+                    if(!spec.empty()&&explain_frames++%6u==0u){
+                        const auto colon=spec.find(':');
+                        const auto key=static_cast<std::uint32_t>(std::stoul(spec.substr(0,colon),nullptr,16));
+                        std::string rest=colon==std::string::npos?"1":spec.substr(colon+1);
+                        for(std::size_t at=0;at<rest.size();){
+                            const auto comma=rest.find(',',at);
+                            const auto id=static_cast<std::size_t>(std::stoul(rest.substr(at,comma-at)));
+                            std::cout<<"MIXMAP_EXPLAIN frame="<<explain_frames<<" air="<<static_cast<int>(air)<<" key="<<std::hex<<key<<std::dec<<" out="<<id
+                                     <<" level="<<board_audio->mix_level(key,id)<<"\n"<<board_audio->explain(key,id);
+                            if(comma==std::string::npos)break;
+                            at=comma+1;
+                        }
+                    }
+                }
+                if(board_rattle_audio&&board_audio){ // SFXObj_SkateBoard Rolling_Rattle_Class (object state 1 / 0 = 0x40010000)
+                    constexpr auto bk=viewer::audio::mixmap_keys::obj(1,0,0);
+                    const bool strike=audio_push_contact&&!board_rattle_was_push_contact&&!is_biped(state);
+                    board_rattle_was_push_contact=audio_push_contact;
+                    board_rattle_audio->update(board_audio->primary_surface(),spatial.soft_wheels,strike,rf::length(ground_velocity),
+                        {board_audio->mix_raw(bk,0),board_audio->mix_pitch(bk,3),board_audio->mix_level(bk,6),board_audio->mix_level(bk,16),
+                         board_audio->mix_level(bk,14),board_audio->mix_level(bk,15)});
+                }
+                if(board_audio&&(clothing_audio||collision_audio)){ // SFXObj_Clothing (MixMap object state 1 / 6 = 0x40010060)
+                    constexpr auto ck=viewer::audio::mixmap_keys::obj(1,6,0);
+                    const bool bail=air==Air::wipeout;
+                    const bool plant=audio_push_contact&&!clothing_was_push_contact;
+                    clothing_was_push_contact=audio_push_contact;
+                    if(collision_audio)collision_audio->update_push_foley((audio_contact_flags&(1u<<27))!=0,plant,bail,lab.timestep(),*board_audio);
+                    if(collision_audio){ // Contacts::CheckForBodyCollisions 824BC188 (the six body regions' impacts)
+                        std::array<float,6> impacts{};std::array<std::uint32_t,6> tags{};bool face=false;
+                        const auto* actor=lab.skater();
+                        if(wipeout&&actor){
+                            const auto& fb=wipeout->feedback;
+                            for(std::size_t i=0;i<6;++i){
+                                const auto& r=fb.regions[i];
+                                if(!r.part||*r.part>=24)continue;
+                                const auto& dv=actor->record.velocity_changes[*r.part];
+                                const float along=std::abs(f(dv[0])*r.normal[0]+f(dv[1])*r.normal[1]+f(dv[2])*r.normal[2]);
+                                float x=along*f(actor->weights.part[*r.part])*10.f;
+                                if(std::bit_cast<float>(0x3A83126Fu)-x>=0.f)x=std::bit_cast<float>(0x3A83126Fu);
+                                impacts[i]=std::clamp(x,0.f,1.f);
+                                tags[i]=r.material_flags;
+                            }
+                            face=fb.specific[1].current;
+                        }
+                        collision_audio->update_body(false,body_com_speed_216,impacts,tags,face,spatial.com_position,spatial,lab.timestep(),*board_audio);
+                        // Hands on the deck (Skeleton +602 / +603 -> CTL +688 / +689): IK hand limbs 2 / 3 relative to the animated
+                        // board strictly inside the deck box padded by physics_skeleton A28E50D30B0506A4 (0.03, 0.03, 0); cleared on
+                        // foot without the board in hand (OffBoard 311).
+                        std::array<bool,2> hands{};
+                        if(foot_ik&&!(is_biped(state)&&!publication.offboard.flag_311)){
+                            const float pad=std::bit_cast<float>(0x3CF5C28Fu);
+                            const float bx=foot_ik->settings.deck_half_width+pad,by=pad,bz=foot_ik->settings.deck_total_half_length;
+                            for(std::size_t h=0;h<2;++h){
+                                const auto& t=foot_ik->state.frames[2+h].board[3];
+                                hands[h]=bx>t[0]&&t[0]>-bx&&by>t[1]&&t[1]>-by&&bz>t[2]&&t[2]>-bz;
+                            }
+                        }
+                        collision_audio->update_hands(hands,air==Air::air||air==Air::grind_trick,lab.timestep(),*board_audio);
+                        body_com_speed_216=std::sqrt(spatial.com_velocity[0]*spatial.com_velocity[0]+spatial.com_velocity[1]*spatial.com_velocity[1]+spatial.com_velocity[2]*spatial.com_velocity[2]);
+                    }
+                    if(clothing_audio){
+                        viewer::audio::ClothingFrame cf;
+                        cf.bail=bail;
+                        cf.com_speed=std::sqrt(spatial.com_velocity[0]*spatial.com_velocity[0]+spatial.com_velocity[1]*spatial.com_velocity[1]+spatial.com_velocity[2]*spatial.com_velocity[2]);
+                        if(const auto* actor=lab.skater()){
+                            const auto& hips=actor->state.parts[23].body;
+                            cf.body_speed=std::sqrt(f(hips[12])*f(hips[12])+f(hips[13])*f(hips[13])+f(hips[14])*f(hips[14]));
+                            const auto& cv=actor->com.velocity;
+                            float limbs=0.f;
+                            for(const unsigned part:{8u,4u,21u,17u}){
+                                const auto& v=actor->record.velocities[part];
+                                const float x=f(v[0])-f(cv[0]),y=f(v[1])-f(cv[1]),z=f(v[2])-f(cv[2]);
+                                limbs+=std::sqrt(x*x+y*y+z*z);
+                            }
+                            cf.limb_speed=limbs*.25f;
+                        }
+                        if(wipeout){
+                            const auto& fb=wipeout->feedback;
+                            for(std::size_t i=0;i<6;++i){
+                                cf.slide[i]=fb.regions[i].part?fb.regions[i].tangent_speed:0.f;
+                                cf.tag[i]=fb.regions[i].part?fb.regions[i].material_flags:0u;
+                            }
+                            cf.face=fb.specific[1].current;
+                        }
+                        clothing_audio->update(cf,{board_audio->mix_raw(ck,0),board_audio->mix_pitch(ck,1),board_audio->mix_level(ck,2),
+                                                   board_audio->mix_level(ck,5),board_audio->mix_pitch(ck,6)});
+                    }
+                }
+                if(seams_audio&&board_audio){ // Class_Seams (Cracks object state 1 / 4 = 0x40010040)
+                    constexpr auto ck=viewer::audio::mixmap_keys::obj(1,4,0);
+                    viewer::audio::SeamsFrame sf;
+                    const auto bodies=lab.bodies();
+                    for(std::size_t w=0;w<4;++w){
+                        const auto tag=audio_surfaces[w]&0x7Fu;
+                        sf.material[w]=wheel_contact[w]&&tag!=0?tag-1u:143u;
+                        if(w<bodies.size())sf.wheel_position[w]={f(bodies[w][4]),f(bodies[w][5]),f(bodies[w][6])};
+                        sf.pattern[w]=riding&&wheel_contact[w]?riding->wheel_lines.seam_patterns[w]:0u;
+                        sf.wheel_contact[w]=wheel_contact[w];
+                    }
+                    const auto sv=static_cast<int>(rf::state_value(state));
+                    sf.airborne=sv>=200&&sv<300&&std::none_of(wheel_contact.begin(),wheel_contact.end(),[](bool c){return c;});
+                    sf.grinding=air==Air::grind;sf.balance=audio_manual_balance;sf.soft_wheels=spatial.soft_wheels;
+                    sf.push_planted=audio_push_contact;sf.ground_speed=rf::length(ground_velocity);sf.turn=spatial.steering_turn;
+                    const auto in0=seams_audio->update(sf,lab.timestep(),{board_audio->mix_level(ck,1),board_audio->mix_level(ck,6),board_audio->mix_level(ck,5),
+                        board_audio->mix_level(ck,3),board_audio->mix_level(ck,4),board_audio->mix_raw(ck,0),board_audio->mix_pitch(ck,2)});
+                    board_audio->mix_input(ck,0,in0);
+                }
+                music_speed_kmh=rf::length(ground_velocity)*3.6f;music_bailed=air==Air::wipeout;
+                if(treatment_audio&&board_audio){ // Class_Treatment (Treatments object state 1 / 7 = 0x40010070)
+                    const auto sv=static_cast<int>(rf::state_value(state));
+                    treatment_air_time=sv>=200&&sv<300?treatment_air_time+lab.timestep():0.f;
+                    constexpr auto tk=viewer::audio::mixmap_keys::obj(1,7,0);
+                    viewer::audio::TreatmentFrame tf;
+                    tf.air_time=treatment_air_time;
+                    tf.until_landing=game_owner?publication.air_184:0.f;
+                    tf.teleport=marker_progress>0.f;tf.teleport_amount=marker_progress;
+                    treatment_audio->update(tf,{board_audio->mix_level(tk,2),board_audio->mix_raw(tk,0),board_audio->mix_pitch(tk,1)});
+                }
+                if(sense_of_speed_audio&&board_audio){ // SFXObj_SenseOfSpeed (MixMap object state 1 / 8 = 0x40010080)
+                    constexpr auto sos=viewer::audio::mixmap_keys::obj(1,8,0);
+                    viewer::audio::SenseOfSpeedMix mix{board_audio->mix_raw(sos,0),board_audio->mix_level(sos,1),board_audio->mix_pitch(sos,2),
+                                                      board_audio->mix_pitch(sos,3),board_audio->mix_level(sos,4),board_audio->mix_level(sos,5)};
+                    sense_of_speed_audio->update(rf::length(ground_velocity),air==Air::wipeout,mix,lab.timestep());
                 }
                 if(wheel_skid_audio){
                     const auto mix=board_audio?board_audio->skid_mix_update():viewer::audio::SkidMixUpdate{};
@@ -8235,9 +8535,50 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         board_audio?board_audio->master_gain():menu_options.audio_volume*(14568.f/32767.f),
                         {board_position[0],board_position[1],board_position[2]},spatial,lab.timestep(),*board_audio);
                 }
-                if(board_audio&&class_rolling_audio)class_rolling_audio->update(board_audio->class_rolling_updates());
+                if(board_audio&&class_rolling_audio){
+                    class_rolling_audio->update(board_audio->class_rolling_updates());
+                    // CheckForSpiderCracks 824C9F68: wheel 0's seam pattern (wheel 3's while balancing) is 1 = spidercrack.
+                    const auto pattern=riding?(audio_manual_balance?riding->wheel_lines.seam_patterns[3]:riding->wheel_lines.seam_patterns[0]):0u;
+                    class_rolling_audio->update_layers(board_audio->class_rolling_layers(pattern==1u&&wheel_contact[0],air==Air::grind,audio_manual_balance));
+                }
+                if(env_bus&&board_audio){ // SFXObj_Reverb (sub_824DE548): the region preset at the skater, the fade, Reverb in0..in6, the send scale
+                    constexpr auto rk=viewer::audio::mixmap_keys::obj(0,5,0);
+                    const auto key=reverb_regions?reverb_regions->key(spatial.com_position[0],spatial.com_position[2]).value_or(viewer::audio::SharedEnvBus::kDefaultPreset)
+                                                 :viewer::audio::SharedEnvBus::kDefaultPreset;
+                    env_bus->request(key);
+                    env_bus->frame(lab.timestep());
+                    const auto inputs=env_bus->reverb_inputs();
+                    for(std::size_t i=0;i<inputs.size();++i)board_audio->mix_input(rk,i,inputs[i]);
+                    env_bus->scale_frame(board_audio->mix_level(rk,4));
+                }
+                if(board_audio&&viewer::audio::rwac::AudioEngine::enabled()){ // the same SFXObj_Reverb on the audio engine's GlobalEffects
+                    static viewer::audio::rwac::EngineReverb engine_reverb;   // (rwac/engine_reverb.hpp); the mixer is read and written
+                    constexpr auto rk=viewer::audio::mixmap_keys::obj(0,5,0);  // outside the engine lock (board mutex -> engine lock order)
+                    const auto key=reverb_regions?reverb_regions->key(spatial.com_position[0],spatial.com_position[2]).value_or(viewer::audio::rwac::EngineReverb::kDefaultPreset)
+                                                 :viewer::audio::rwac::EngineReverb::kDefaultPreset;
+                    auto& engine=viewer::audio::rwac::AudioEngine::get();
+                    std::array<std::int32_t,7> inputs{};
+                    // SFXObj_Reverb::UpdateParams: the region preset outside the map's reverb volumes, the volumes' distance /
+                    // sphere transitions inside them (the emitter system's eVolumeType 5 statuses, as of its last update).
+                    std::vector<viewer::audio::rwac::ReverbVolume> reverb_volumes;
+                    if(world_emitters)for(const auto& v:world_emitters->reverb_volumes())reverb_volumes.push_back({v.id,v.reverb,v.distance,v.position});
+                    const viewer::audio::rwac::EngineReverb::Board reverb_board{std::pair{spatial.board_position,spatial.board_forward}};
+                    {auto guard=engine.lock();engine_reverb.update(engine,lab.timestep(),key,reverb_volumes,reverb_board);inputs=engine_reverb.reverb_inputs(engine);}
+                    {static std::uint64_t logged_active=0,logged_target=0;
+                     if(engine_reverb.active_key()!=logged_active||engine_reverb.target_key()!=logged_target){
+                         logged_active=engine_reverb.active_key();logged_target=engine_reverb.target_key();
+                         std::cout<<"ENGINE_REVERB active="<<std::hex<<logged_active<<" target="<<logged_target<<std::dec<<" volumes="<<reverb_volumes.size()<<std::endl;}}
+                    if(!env_bus)for(std::size_t i=0;i<inputs.size();++i)board_audio->mix_input(rk,i,inputs[i]);
+                    std::array<std::int32_t,5> reverb_out{};
+                    for(std::size_t i=0;i<reverb_out.size();++i)reverb_out[i]=board_audio->mix_level(rk,i);
+                    {auto guard=engine.lock();engine_reverb.process_update(engine,reverb_out);}
+                }
+                if(world_emitters&&board_audio){ // EmitterSystem: the camera is the listener
+                    world_emitters->load_map(options.map.stem().string(),*board_audio);
+                    world_emitters->update(spatial.camera_position,spatial.camera_forward,spatial.com_position,false,lab.timestep(),*board_audio);
+                }
                 if(ambience_audio){
-                    try{ambience_audio->update(options.map.stem().string(),board_position[0],board_position[2],lab.timestep());}
+                    try{ambience_audio->update(options.map.stem().string(),board_position[0],board_position[2],lab.timestep(),board_audio.get());}
                     catch(const std::exception& e){
                         std::cerr<<"WORLD_AMBIENCE stopped: "<<e.what()<<'\n';ambience_audio.reset();
                     }
@@ -8247,7 +8588,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const float com_speed=std::hypot(spatial.com_velocity[0],spatial.com_velocity[1],spatial.com_velocity[2]);
                     collision_audio->update_offboard_foley(is_biped(state),feet,com_speed,
                                                            state==PS::BipedAir,spatial.com_velocity[1],
+                                                           publication.offboard.flag_311, // board held in hand (CheckForCloth)
                                                            *board_audio);
+                    collision_audio->update_collisions(spatial,lab.timestep(),*board_audio); // TU3 collision states on the audio engine
                 }
                 if(collision_audio&&board_audio&&riding){
                     const std::array<float,3> impact_position{board_position[0],board_position[1],board_position[2]};
@@ -8353,6 +8696,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     frame.airborne=audio_frame_airborne;
                     frame.trick_active=trick_for_audio;
                     frame.local=true;
+                    frame.flags_96=audio_combo_flags; // the fun meter's combo multiplier flags
                     frame.brake=audio_braking;
                     frame.soft_wheels=wheel_hardness_2764<0.5f;
                     frame.on_foot=is_biped(state);
@@ -8826,6 +9170,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // still flailing / sliding may return; once it has settled into its auto respawn it may not (RECOVERED).
             const bool safe=state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604);
             const auto r=session_marker.tick(set,use,here,safe);
+            if(menu){ // UpdateSessionMarker 82898FC8 -> GlobalFEPlaySound: fe cellphone_place_marker / cellphone_marker_error / cellphone_goto_marker
+                using E=viewer::marker::SessionMarker::Event;
+                if(r.event==E::placed)menu->queue_fe_sound(0xB91C828Fu);
+                else if(r.event==E::refused)menu->queue_fe_sound(0xB602918Cu);
+                else if(r.event==E::teleport)menu->queue_fe_sound(0xD28F7F21u);
+            }
             if(r.event==viewer::marker::SessionMarker::Event::placed){
                 if(tu3){marker_return=*tu3;marker_return->on_board=!off_board;}else marker_return.reset();
                 std::cout<<"MARKER tick "<<lab.ticks()<<" placed at "<<here[3][0]<<','<<here[3][1]<<','<<here[3][2]<<(tu3?(off_board?" (off board)":" (on board)"):" (HOST deck)")<<'\n';
@@ -9011,6 +9361,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // HOST capture: the script plays in the frame loop below (one fixed tick per frame).
                 record_script.emplace(script);record_ticks=count;if(record_dir)skate3::io::create_directories(*record_dir);
                 if(record_dir)std::cout<<"RECORD "<<count<<" ticks, one PNG per tick (60 fps) into "<<record_dir->string()<<'\n';
+                else if(script_realtime)std::cout<<"SCRIPT_LIVE "<<count<<" ticks at game speed in the frame loop\n";
                 else std::cout<<"SCRIPT live: "<<count<<" ticks, one per frame\n";
             } else {
             const auto start_tick=lab.ticks();
@@ -9863,17 +10214,82 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // physics. Apply the live SFX slider every UI frame to every active
                 // gameplay output, as well as to FE one-shots in PauseMenuHost.
                 const float sfx_gain=std::clamp(menu->game_settings().sfx_volume,0.f,1.f);
-                if(board_audio)board_audio->set_user_gain(sfx_gain);
-                if(class_rolling_audio)class_rolling_audio->set_user_gain(sfx_gain);
-                if(collision_audio)collision_audio->set_user_gain(sfx_gain);
-                if(trick_audio)trick_audio->set_user_gain(sfx_gain);
-                if(shoe_audio)shoe_audio->set_user_gain(sfx_gain);
-                if(grind_audio)grind_audio->set_user_gain(sfx_gain);
-                if(foot_drag_audio)foot_drag_audio->set_user_gain(sfx_gain);
-                if(squeaks_audio)squeaks_audio->set_user_gain(sfx_gain);
-                if(wheel_skid_audio)wheel_skid_audio->set_user_gain(sfx_gain);
-                if(board_slide_audio)board_slide_audio->set_user_gain(sfx_gain);
-                if(ambience_audio)ambience_audio->set_user_gain(sfx_gain);
+                // SFXObj_Master::UpdateParams 824D5160: the SFX slider is the Master object's DMix input 2; the MixMap
+                // carries it to the SFX objects' outputs, which is how it reaches the sounds on the audio engine.
+                if(board_audio&&viewer::audio::rwac::AudioEngine::enabled())
+                    board_audio->mix_input(viewer::audio::mixmap_keys::master,2,static_cast<std::int32_t>(std::lround(sfx_gain*32767.f)));
+                // On the engine the MixMap already carries the slider into every SFX object's outputs (Master input 2, linear),
+                // so the objects driven by those outputs take no second multiply; world ambience is not a MixMap object.
+                const float object_gain=viewer::audio::rwac::AudioEngine::enabled()?1.f:sfx_gain;
+                if(board_audio)board_audio->set_user_gain(object_gain);
+                if(class_rolling_audio)class_rolling_audio->set_user_gain(object_gain);
+                if(collision_audio)collision_audio->set_user_gain(object_gain);
+                if(trick_audio)trick_audio->set_user_gain(object_gain);
+                if(shoe_audio)shoe_audio->set_user_gain(object_gain);
+                if(grind_audio)grind_audio->set_user_gain(object_gain);
+                if(foot_drag_audio)foot_drag_audio->set_user_gain(object_gain);
+                if(squeaks_audio)squeaks_audio->set_user_gain(object_gain);
+                if(sense_of_speed_audio)sense_of_speed_audio->set_user_gain(object_gain);
+                if(board_rattle_audio)board_rattle_audio->set_user_gain(object_gain);
+                if(clothing_audio)clothing_audio->set_user_gain(object_gain);
+                if(treatment_audio)treatment_audio->set_user_gain(object_gain);
+                if(seams_audio)seams_audio->set_user_gain(object_gain);
+                if(wheels_audio)wheels_audio->set_user_gain(object_gain);
+                if(wheel_skid_audio)wheel_skid_audio->set_user_gain(object_gain);
+                if(board_slide_audio)board_slide_audio->set_user_gain(object_gain);
+                if(ambience_audio)ambience_audio->set_user_gain(ambience_audio->on_engine()?object_gain:sfx_gain); // on the engine it reads the game's MixMap
+                if(world_emitters)world_emitters->set_user_gain(object_gain);
+                if(music_system){ // ==== music ==== profile mode, FE state, MixMap inputs, then the per-frame update
+                    auto& gs=menu->game_settings();
+                    // HOST diagnostics: SKATE3_TEST_MUSIC_OFF=1 puts the music slider at 0 (mix measurements against
+                    // recordings made without music).
+                    static const bool test_music_off=[]{char*v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_TEST_MUSIC_OFF")==0&&v&&v[0]=='1';std::free(v);return on;}();
+                    if(test_music_off)gs.music_volume=0.f;
+                    music_system->sync_player(gs);
+                    music_system->fe_state(menu->replay_active()?viewer::audio::FeMusicState::replay:menu->cas_open()?viewer::audio::FeMusicState::cac
+                                           :viewer::audio::FeMusicState::in_game);
+                    if(world_emitters)music_system->set_zone(world_emitters->music_zone(),music_speed_kmh,music_bailed,static_cast<float>(frame_seconds));
+                    if(board_audio)board_audio->set_music_inputs(music_system->playing(),gs.music_volume,music_system->zone_inside(),music_system->zone_latched());
+                    const auto level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
+                                                :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
+#if defined(SKATE3_HAS_MISSIONS)
+                    { // ==== music ==== challenge music (TriggerMissionMusic -> MusicSystem::ChallengeTrigger) on the challenge runtime's edges.
+                      // HOST bridge: the port has no challenge Lua; accept = Countdown + Start, completion = AlmostOver (3 s fade),
+                      // failure = Over, and Exit (back to the world music) once the fade / pause has run. Races use the game project
+                      // (not ported): their music is left as it was.
+                        using C=viewer::audio::MusicSystem::Challenge;
+                        static bool was_active=false,song_challenge=false;static std::uint64_t seen_complete=0,seen_failed=0;static float exit_in=-1.f;
+                        const bool active=mission_host&&mission_host->follow_active();
+                        if(active&&!was_active){
+                            std::string family=mission_host->definition().family;for(auto& c:family)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            song_challenge=family.find("race")==std::string::npos;
+                            if(song_challenge){music_system->challenge_trigger(C::countdown);music_system->challenge_trigger(C::start);exit_in=-1.f;}
+                        }
+                        if(!active&&was_active&&song_challenge){
+                            const bool completed=mission_host&&mission_host->completions()!=seen_complete;
+                            music_system->challenge_trigger(completed?C::end_round:C::over);exit_in=completed?3.f:1.f;
+                        }
+                        if(exit_in>0.f&&(exit_in-=static_cast<float>(frame_seconds))<=0.f){music_system->challenge_trigger(C::exit);exit_in=-1.f;}
+                        static std::uint64_t seen_timer_end=0;
+                        if(mission_host&&mission_host->timer_ends()!=seen_timer_end){seen_timer_end=mission_host->timer_ends();menu->queue_fe_sound(0xA2855FF0u);} // fe timer_end
+                        if(mission_host){seen_complete=mission_host->completions();seen_failed=mission_host->failures();}
+                        was_active=active;
+                    }
+#endif
+                    music_system->update(static_cast<float>(frame_seconds),level);
+                    // MusicSystem per-frame hook 8249A7E8: a new song in the player state (7) with the FE music volume above
+                    // 0.05 raises the now-playing popup (Chyron::Display). Free-skate (state 4) songs: not seen in the code read.
+                    if(const auto started=music_system->take_song_started();started&&music_system->player_state()&&gs.music_volume>0.05f){
+                        const auto info=music_system->song_info(*started);
+                        menu->show_now_playing(info.title,info.artist,info.album);
+                    }
+                    static bool explained=false; // diagnostics, once: the Music volume output's MixMap tree
+                    if(!explained&&board_audio&&music_system->playing()){explained=true;
+                        std::cout<<"MUSIC volume type "<<music_system->vol_type()<<" level "<<level<<"\n"<<board_audio->music_explain(static_cast<std::size_t>(music_system->vol_type()));}
+                    static int last_vol_type=-1; // diagnostics: the level each time the volume type changes (DJ 3, FE 5, player 6)
+                    if(music_system->playing()&&music_system->vol_type()!=last_vol_type){last_vol_type=music_system->vol_type();
+                        std::cout<<"MUSIC volume type now "<<last_vol_type<<" level "<<level<<'\n';}
+                }
                 session.settings=menu->freeskate_options_model();
 #if defined(SKATE3_HAS_MISSIONS)
                 if(const auto challenge_action=menu->take_challenge_action();!challenge_action.empty()&&mission_host){ // ==== career chain ==== Career Challenge rows
@@ -10381,6 +10797,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool held = paused || menu_open || scene_picker || debug_cam.has_value(); // the debug camera freezes the game
             if (held) {
                 accumulator = 0.0;
+            } else if (record_script && !record_dir && script_realtime) {
+                // --script-realtime: the script feeds the pad of each real-time fixed tick (as a player's pad would), so
+                // sounds play at game speed; the run ends 2 s after the script (HOST test automation).
+                while (accumulator >= step && steps < 8) {
+                    const auto rs=record_tick<record_ticks?record_script->pad(record_tick):viewer::host::ScriptPad{};
+                    record_marker_buttons=rs.buttons;
+                    tick_pads={};tick_pads[0]=gs::PadState{rs.buttons,rs.left_trigger,rs.right_trigger,rs.left_x,rs.left_y,rs.right_x,rs.right_y,false};tick_device=0;
+                    const viewer::host::RawPad raw{rs.left_x,(rs.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(rs.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,rs.left_y,rs.right_x,rs.right_y};
+                    const auto script_pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+                    control_tick(0.f,script_pad.steer,script_pad.brake);camera_tick(0.f,script_pad.steer);
+                    if(record_tick<record_ticks)++record_tick;else ++record_tail;
+                    accumulator -= step; ++steps;
+                }
+                if (record_tail > 120) { std::cout<<"SCRIPT_LIVE done: "<<record_ticks<<" ticks\n"; break; }
             } else if (record_script) {
                 // --record: exactly one scripted tick per frame, drawn at alpha 1, one PNG each.
                 if (record_tick < record_ticks) {
@@ -10594,7 +11024,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(auto* quick=menu->phone_list_screen()){
                         const bool can_use=session_marker.mark().has_value();
                         if(model.can_use_marker!=can_use){model.can_use_marker=can_use;quick->refresh();}
-                        if(lb&&!menu->active())quick->open();else quick->close();
+                        if(lb&&!menu->active()){
+                            if(!quick->is_open())menu->queue_fe_sound(0x61F19941u); // PhoneList ReceiveInput 826682B0: fe cellphone_activate on opening
+                            quick->open();
+                        }else quick->close();
                     }
                     menu->set_teleport_progress(marker_progress);
                 }
@@ -11822,6 +12255,7 @@ int main(int argc,char** argv){
     {char* e=nullptr;std::size_t n=0; // HOST diagnostic: SKATE3_UNBUFFERED=1 flushes every line (a crash keeps the log up to it)
      if(_dupenv_s(&e,&n,"SKATE3_UNBUFFERED")==0&&e&&*e=='1'){std::setvbuf(stdout,nullptr,_IONBF,0);std::cout<<std::unitbuf;std::cerr<<std::unitbuf;}std::free(e);}
     skate3::viewer::console_filter::install(); // HOST: per-tick diagnostics stay out of an interactive console (SKATE3_VERBOSE=1 keeps them)
+    viewer::audio::hidden_runs_discard_audio(argc,argv); // a --hidden run never reaches the speakers (audio_device.hpp)
     // --find-guid BIG_DIR GUID (research tool): every entry of the game's boot / load / park / missions archives and the DLC packs
     // whose bytes hold the 64-bit big-endian GUID, then exit (used to locate the skate.Park marker ribbon splines).
     // ==== cloth / hair ==== --build-skater PROFILE.txt OUT.s3skater [GAME_BIG_DIR] (test tool): builds a Create-A-Skater skater from a
@@ -12008,6 +12442,10 @@ int main(int argc,char** argv){
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;
         const int result=run_viewer(static_cast<int>(raw.size()),raw.data(),session,next,arrival,carried_window,carried_renderer,carried_loader);
         if(result||!next){if(result)if(const HWND c=GetConsoleWindow())ShowWindow(c,SW_SHOW);return result;}
+        std::cout<<"TRAVEL next map="<<next->map.string()<<" id="<<next->id<<" resume_career="<<next->resume_career<<" scene="<<next->scene<<" leave_scene="<<next->leave_scene
+                 <<" character="<<next->character.string()<<" physics_mode="<<next->physics_mode<<" park="<<next->park<<" teleport="<<next->teleport<<" skate_with="<<next->skate_with<<std::endl;
+        if(music_system)music_system->fe_state(viewer::audio::FeMusicState::loading); // FrontEndTrigger(Loading): ALL_PAUSE until the next scene's first frame
+        music_menu=nullptr;
         arrival=std::move(next);if(arguments.size()<3)return 1;
         arguments.erase(std::remove(arguments.begin()+3,arguments.end(),std::string("--spawn-teleport")),arguments.end()); // ==== teleport-respawn ==== once per walk-in arrival
         if(arrival->park){ // ==== skate.Park ==== another map (a park world): its own spawn, no mission bundle

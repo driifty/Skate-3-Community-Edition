@@ -1054,10 +1054,9 @@ void CrossbarScreen::set_screen_state(int state) {
 void CrossbarScreen::navigate_menu(int delta) {
     if (!core_ || !core_->initialised || closing_) return;
     if (model_.move_menu(delta)) {
-        // The owned core_menu does not route an Audio.PlaySound on tab changes.
-        // Keep section switching audible in the native path using the verified
-        // directional navigation records, and only play when the section changes.
-        play_native_sound(delta < 0 ? "FE_SOUND_CORE_NAV_UP" : "FE_SOUND_CORE_NAV_DOWN");
+        // RECOVERED (TU3 StartHub ReceiveInput 8261B560, keys 14 / 15): GlobalFEPlaySound fe crossbar_left (key low half
+        // 0x5DF24641) / crossbar_right (0x4D8283E0) on a section change; core_menu itself plays nothing here.
+        play_native_sound(delta < 0 ? "FE sound 0x5DF24641" : "FE sound 0x4D8283E0");
         set_screen_state(refresh_menu);
     }
 }

@@ -123,3 +123,17 @@ add_executable(skate3_ambience_pcm_tests ambience_pcm_tests.cpp)
 target_compile_features(skate3_ambience_pcm_tests PRIVATE cxx_std_20)
 target_link_libraries(skate3_ambience_pcm_tests PRIVATE skate3_assets)
 add_test(NAME ambience_pcm_runtime COMMAND skate3_ambience_pcm_tests)
+
+# RenderWare Audio Core and the EA middleware on it: a C++ port of Wispp's skate2-audio (research/AUDIO_CORE_PORT.md).
+# Each test runs its port-side checks without data; the retail-data checks take the game files as arguments.
+foreach(rwac_test plugins1 plugins2 splicer nicotine aems global_effects sampledata)
+  add_executable(skate3_rwac_${rwac_test}_tests ../../viewer/src/rwac/tests/${rwac_test}_tests.cpp)
+  target_compile_features(skate3_rwac_${rwac_test}_tests PRIVATE cxx_std_20)
+  target_include_directories(skate3_rwac_${rwac_test}_tests PRIVATE ../../viewer/src)
+  target_compile_definitions(skate3_rwac_${rwac_test}_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  if(MSVC)
+    target_compile_options(skate3_rwac_${rwac_test}_tests PRIVATE /fp:strict /bigobj)
+  endif()
+  target_link_libraries(skate3_rwac_${rwac_test}_tests PRIVATE skate3_assets)
+  add_test(NAME rwac_${rwac_test} COMMAND skate3_rwac_${rwac_test}_tests)
+endforeach()

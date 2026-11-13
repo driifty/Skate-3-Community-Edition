@@ -1131,14 +1131,16 @@ void ReplayEditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x826
         if (k == 6) { set_mode(kPlay); movie_state(kStartPlaybackReplay); }
         // The editor menu 0x82614F38 is X in the edit timeline (0x82612C28 case 5) but Back in the instant replay (0x82613988
         // case 1: SetState 19, show UI, sound 0x5B9C9313; X is not handled there), in both variants; B is 0x82614E58 in both.
-        else if (k == (mode_ == kInstantReplay ? 1 : 5)) { movie_state(kStopPlaybackReplay); show_hide_ui(true); editor_menu(); }
-        else if (k == 3) { movie_state(kStopPlaybackReplay); show_hide_ui(true); quit_or_menu(); }
+        // FE cues: editor_x_button 0x5B9C9313, editor_b_button 0x73920FA7 (0x82612C28).
+        else if (k == (mode_ == kInstantReplay ? 1 : 5)) { movie_state(kStopPlaybackReplay); show_hide_ui(true); play_sound("FE sound 0x5B9C9313"); editor_menu(); }
+        else if (k == 3) { movie_state(kStopPlaybackReplay); show_hide_ui(true); play_sound("FE sound 0x73920FA7"); quit_or_menu(); }
         return;
     }
     switch (k) {
     case 0: open_help(); return;
-    case 3: quit_or_menu(); return; // B: Skate.Create the quit popup; stock the editor menu (the quit popup when it is empty)
-    case 5: // X: Skate.Create the editor menu (0x82612C28 / 0x82613988 case 5); stock TakePhoto 0x826147C8, which needs a signed-in
+    case 3: play_sound("FE sound 0x73920FA7"); quit_or_menu(); return; // B (editor_b_button): Skate.Create the quit popup; stock the editor menu (the quit popup when it is empty)
+    case 5: // X (editor_x_button): Skate.Create the editor menu (0x82612C28 / 0x82613988 case 5); stock TakePhoto 0x826147C8, which needs a signed-in
+        play_sound("FE sound 0x5B9C9313");
         if (skate_create) editor_menu(); // saved profile (CanSaveMedia false here)
         return;
     case 6: end_orbit(); if (mode_ != kPlay) set_mode(kPlay); movie_state(kStartPlaybackReplay); return; // RB: play
@@ -1158,6 +1160,7 @@ void ReplayEditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x826
     switch (k) {
     case 2: { // A
         if (over_marker() == 2) { // on a key: jump onto it; the Camera channel edits it when A is released
+            play_sound("FE sound 0xDFFAA0FE"); // editor_a_button
             const int b = marker_at_cursor();
             if (b > 0) take_.param = on_channel(take_, tab_, [&](const auto& c) { return c.start(b); });
             marker_ = 3;
@@ -1168,7 +1171,8 @@ void ReplayEditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x826
             movie_state(kEffectsMode);
             return;
         }
-        if (marker_at_cursor() != -1 || take_.param <= kMarkerEdge || take_.param >= kMarkerEdgeHigh) return; // buzz
+        if (marker_at_cursor() != -1 || take_.param <= kMarkerEdge || take_.param >= kMarkerEdgeHigh) { play_sound("FE sound 0x2F2CAED4"); return; } // buzz: core_error
+        play_sound("FE sound 0xEA314C92"); // editor_edit_clip
         set_mode(kEditSimpleEffects);
         movie_state(kHideToggle); // 0x82614DC8
         movie_state(kEffectsMode);
@@ -1179,7 +1183,7 @@ void ReplayEditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x826
         tab_ = tab_ == 6 ? 0 : tab_ + 1;
         movie_state(23); // kUpdateMode: mModeText = GetModeText() (OnUpdate's RefreshCursor follows on the next tick)
         return;
-    case 9: show_cursor(false); set_mode(kMoveStartEnd); return; // LB: move the start / end heads
+    case 9: show_cursor(false); set_mode(kMoveStartEnd); play_sound("FE sound 0xD7C5D294"); return; // LB: move the start / end heads (editor_left_marker)
     case 32: if (over_marker() != 0) { // D-pad up released: delete the clip / key marker
             const bool clip = over_marker() == 1;
             open_popup({"ID_COMMON_NO", "ID_COMMON_YES"}, clip ? "ID_REPLAY_EDITOR_DELETE_CLIP_DESC" : "ID_REPLAY_EDITOR_DELETE_KEY_DESC",
@@ -1187,8 +1191,9 @@ void ReplayEditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x826
         }
         return;
     case 33: // D-pad down released: a clip marker
-        if (marker_at_cursor() != -1 || take_.param <= kMarkerEdge || take_.param >= kMarkerEdgeHigh) return;
+        if (marker_at_cursor() != -1 || take_.param <= kMarkerEdge || take_.param >= kMarkerEdgeHigh) { play_sound("FE sound 0x2F2CAED4"); return; } // core_error
         if (marker_limit()) { show_marker_limit(); return; }
+        play_sound("FE sound 0x0CEBD1E8"); // editor_down_marker
         if (any_soft_markers_in_clip()) {
             open_popup({"ID_COMMON_NO", "ID_COMMON_YES"}, "ID_REPLAY_EDITOR_POPUP_CLIPMARKER",
                        [this](int option) { if (option == 1) insert_clip_marker(); refresh_cursor(); }, false); // InsertClipNearSoftKeysCallback
@@ -1197,8 +1202,8 @@ void ReplayEditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x826
         insert_clip_marker();
         refresh_cursor();
         return;
-    case 34: jump_key(-1); refresh_cursor(); return; // D-pad left released
-    case 35: jump_key(1); refresh_cursor(); return;  // D-pad right released
+    case 34: play_sound("FE sound 0xD7C5D294"); jump_key(-1); refresh_cursor(); return; // D-pad left released (editor_left_marker)
+    case 35: play_sound("FE sound 0x6845CADE"); jump_key(1); refresh_cursor(); return;  // D-pad right released (editor_right_marker)
     case 46: // A released: edit the key the A press jumped to
         if (!pending_orbit_edit_) return;
         pending_orbit_edit_ = false;

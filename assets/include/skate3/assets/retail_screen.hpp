@@ -67,6 +67,9 @@ public:
     std::function<std::u16string(std::string_view)> localize; // ID_... -> text (the host's localization table)
     std::filesystem::path data_dir = "private/menu";          // tools/menus/export_menu_data.py output
     std::vector<std::string> events; // what the screen did, for diagnostics
+    std::vector<std::string> audio_cues; // Audio.PlaySound names (FE_SOUND_*) the movie asked for, when no sound_sink is set
+    std::function<void(const std::string&)> sound_sink; // the host's FE sound queue (set by PauseMenuHost::configure_screen)
+    void play_sound(const std::string& cue) { if (sound_sink) sound_sink(cue); else audio_cues.push_back(cue); }
     bool trace_log = false;          // record the movie's trace() output in events (--menu-trace)
     // HUDComponents.PlayerStance_IsRegular (controller-profile byte +120). gesture_item mirrors the gesture art (_xscale -100)
     // when it is true; the kickflip art points to the goofy heelside, so a regular player needs true.

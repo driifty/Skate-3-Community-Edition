@@ -357,6 +357,7 @@ ignored and local; no commits/uploads without explicit instruction.
   per lower-cased scoring_trick collection name, and the scorable table (0x820862A8) from the user's TU3 image
   (`private/menu/tu3-mapped.bin`). Keep TU3's float order (fused ops, fsel, truncation). Rules, evidence and open
   inputs: `research/SCORING_1TO1.md`.
+- 2026-11-13: that older `skate-audio` build is NOT Wispp's Skate 2 Rust rewrite (`..\skate 2 rust rewrite\crates\skate2-audio`), which the user told us to follow for the sound engine ("Sound" section at the end of this file).
 - 2026-11-02: user said the Rust skate-audio build is "way off" and must not be used as an audio reference. Use the retail binary (IDA on a scratch copy of the TU3 i64), retail data files and retail captures instead.
 
 ## Mission audit merged scope and preservation rule (2026-11-07)
@@ -502,3 +503,20 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   are not kept sharp by the masked FE blur.
 - Testing: hidden runs are held to 30 fps unless `SKATE3_HIDDEN_UNCAPPED=1` (then `--max-frame-rate` applies);
   `--on-screen-help meter|analyzer` saves that setting into the run's profile directory (use a separate profile for it).
+
+## Sound (2026-11-13, branch `sounds`, merged)
+- Every gameplay and FE sound plays on `viewer/src/rwac/`: a C++ port of TU3's sound engine (RenderWare Audio Core, Splicer,
+  AEMS, Nicotine MixMap, GlobalEffects) taken from Wispp's Skate 2 Rust rewrite (GPL-3.0, credit Wispp; user 2026-11-13: "see
+  how its doing and then do that for all our sound") and corrected to TU3 where TU3 differs. It reads the retail audio files at
+  run time. `SKATE3_OLD_AUDIO=1` = the old per-class renderers (decoded `private\game-audio`). Music playback, world emitters
+  and the startup FE are still on the old paths. Plan, TU3 addresses and probes: `research/AUDIO_CORE_PORT.md`.
+- TU3 has ONE mixer (the MixMap, `MixMapSK8.mxb`): a sound class must read the game's instance (BoardRollingAudio's). A private
+  copy with pinned inputs misses the SFX slider (Master DMix input 2), the jitterers, the music VU duck and the combo
+  multiplier; that was the "mix is off" bug of 2026-11-13 (flips + cloth 20 dB loud at the user's 10 % SFX).
+- Test sound on a COPY of the user's save (SFX 10 %, music off), not a fresh one, and compare with retail by replaying a
+  TU3Trace pad (`--script-realtime --script-input`, `--hidden --audio-out wav:<file>`; `SKATE3_AUDIO_CAPTURE`,
+  `SKATE3_ENGINE_STEMS=1`). Levels are compared over each recording's ambience floor (capture gains differ).
+- A `--hidden` run is muted unless `--hidden-audio` (the real device, audio work only) or `--audio-out <null | wav:path>`
+  (sound objects live, nothing reaches the speakers). `--script-live` = one scripted tick a frame; `--script-realtime` =
+  scripted ticks at game speed (use this one for anything about sound).
+- The game spells its multiplier FE sounds "multiplyer" (`multiplyer_2`, `multiplyer_3`): search the data for both spellings.

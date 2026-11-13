@@ -189,7 +189,7 @@ private:
     // by h_F391D911B79101B2 as eChallengeFlow.Lose -> CentralMessageHALIDChallengeFailed -> the end screen.
     std::optional<float> follow_remaining_;
     bool leader_end_volume_reached_{};
-    std::uint64_t failures_{};
+    std::uint64_t failures_{}, timer_ends_{};
     std::string last_failed_id_,failed_message_;
     static std::string format_objective(std::string value,std::optional<float> distance_meters){
         constexpr std::string_view token="{0:distance.1}";
@@ -305,6 +305,7 @@ public:
         follow_remaining_=10.f; // AddHUDCountdownTimer(10.0) in h_7D651E5976F7947C
         std::cout<<"MISSION_FOLLOW leader in FTLEndVolume: distance meter hidden, 10 s remaining timer started"<<'\n';}
     std::uint64_t failures()const{return failures_;} // challenge failed count (the failed central message edge)
+    std::uint64_t timer_ends()const{return timer_ends_;} // challenge countdown timers that reached zero (fe timer_end)
     const std::string& last_failed_id()const{return last_failed_id_;}
     const std::string& failed_message()const{return failed_message_;}
     std::uint64_t completions()const{return completions_;} // MISSION_COMPLETE count (the central message edge)
@@ -716,6 +717,7 @@ public:
             if(runtime_&&follow_remaining_){ // one 60 Hz objective tick of the remaining timer
                 *follow_remaining_-=1.f/60.f;
                 if(*follow_remaining_<=0.f){
+                    ++timer_ends_; // TimerHUD::UpdateTime 82663940: GlobalFEPlaySound fe timer_end (0xA2855FF0) when the countdown reaches zero
                     fail_follow("FollowTheLeaderRemainingTimer expired: eChallengeFlow.Lose");}
             }
             // Out of range (PROVISIONAL, user playtest 2026-11-03: retail fails a follower beyond FTLMaxFollowDistance).

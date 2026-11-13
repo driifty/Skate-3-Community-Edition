@@ -120,6 +120,12 @@ public:
           utility_(bank(audiofiles, "Foley_Cloth.abk"), "c_foley_utility", 0, 0, globals_, functions_),
           foot_a_(bank_, "playercharacter_footstep", 0, 0, globals_, functions_),
           foot_b_(bank_, "playercharacter_footstep", 0, 0, globals_, functions_), base_gain_(gain) {
+        if (foot_a_.use_engine(audiofiles, "data/audio/fstep_skateshoe1_sm.abk")) { // the TU3 engine plays the shoe classes
+            foot_b_.use_engine(audiofiles, "data/audio/fstep_skateshoe1_sm.abk");
+            emitter_.use_engine(audiofiles, "data/audio/emitter_utility.abk");
+            common_.use_engine(audiofiles, "data/audio/Common.abk");
+            utility_.use_engine(audiofiles, "data/audio/Foley_Cloth.abk");
+        }
         const PlayerFootstepPacket empty{};
         emitter_.post(empty); common_.post(empty); utility_.post(empty);
         splice_=std::make_unique<PlayerFootstepSplice>(db_big,audiofiles,decoded.parent_path());

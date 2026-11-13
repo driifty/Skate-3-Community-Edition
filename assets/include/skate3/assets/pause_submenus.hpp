@@ -37,7 +37,13 @@ struct GameSettings {
     bool auto_sign_in = true;    // +0xC2
     bool grind_transparency = false;         // +0xC3
     std::array<bool, 5> skatefeed{true, true, true, true, true}; // +0xC4..+0xC8 boot flow, chyron, incoming, outgoing, status
-    int music_mode = 1;          // settings+212: 1 Interactive, 2 Playlist (Music Player)
+    int music_mode = 1;          // settings+212: 0 Off, 1 World (interactive), 2 Music Player (ProfileBackEnd::eMusicMode)
+    // The Music Player playlist (FE data +248 ids / +648 count / +208 index; ProfileBackEnd::MusicPlayer v3): every song
+    // id once, slots [0, music_count) the enabled songs in play order, the rest the disabled ones. Empty = not set yet
+    // (the music system fills in the default: all 46 songs in the static order, profile init 825009F0).
+    std::vector<std::uint32_t> music_playlist;
+    int music_count = 0, music_song_index = 0;
+    bool music_shuffle = false;  // GetIsShuffle / SetIsShuffle (FE data; not in the save chunk as far as recovered)
     bool operator==(const GameSettings&) const = default;
 };
 
@@ -153,20 +159,32 @@ private:
 
 // Options > Music Player: musicplayer/musicplayertest.swf (FE state 26): volume, Interactive / Playlist mode, the song
 // list with on/off and the playing song. No audio plays yet: it edits the settings the music system reads.
+// The music system's side of the Music Player (MusicPlayerCmdTranslator natives that reach Sk8::Audio::MusicSystem),
+// supplied by the host. Any member may be empty (no music system): the screen then only edits GameSettings.
+struct MusicPlayerBackend {
+    std::function<std::vector<std::uint32_t>()> default_songs;           // GetDefaultSongList: the static IPOD order
+    std::function<std::array<std::u16string, 3>(std::uint32_t)> song_info; // GetSongInfo: [artist, title, album]
+    std::function<void(std::uint32_t)> play;                            // Play: cMsgStartMusicPlayerSong
+    std::function<void(int)> step;                                      // PlayNextSong (+1) / PlayPrevSong (-1)
+    std::function<std::uint32_t()> current_song;                        // GetCurrentSongId (0 outside the player state)
+};
 class MusicPlayerScreen final : public RetailScreen {
 public:
-    MusicPlayerScreen(std::shared_ptr<const AptMovieContext>, GameSettings&);
-    int current = 0;       // the playing song (index)
-    std::vector<std::uint32_t> songs;
-    std::vector<bool> enabled;
+    // `backend` is the host's (it may be filled in after the screen exists; null = settings only).
+    MusicPlayerScreen(std::shared_ptr<const AptMovieContext>, GameSettings&, const MusicPlayerBackend* backend = nullptr);
+    std::vector<std::uint32_t> songs; // GetDefaultSongList order (the static IPOD list)
+    bool enabled(std::size_t song) const;  // IsSongInPlayList: in the first music_count playlist slots
 protected:
-    void on_prepare() override { if (!loaded_) load(); }
+    void on_prepare() override { load(); } // every open: the song list comes from the music system once it exists
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
     void load();
-    GameSettings& settings_; // music_volume (settings+136 = +0x88) and music_mode
+    void toggle(std::size_t song);   // ToggleSongInPlayList 0x8260B5D0: across the enabled boundary (the last stays on)
+    void restore();                  // RestorePlaylist 0x825AD160: every song, default order
+    GameSettings& settings_; // music_volume (settings+136 = +0x88), music_mode, the playlist
+    const MusicPlayerBackend* backend_;
     bool loaded_ = false;
     int tab_ = 0, highlighted_ = 0;
     bool edit_ = false;
