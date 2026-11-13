@@ -1,10 +1,11 @@
 # Retail debug leftovers (TU3) and what the port can turn back on
 
-Status 2026-11-13 (branch `debug-leftovers`). The user asked, out of curiosity, for debug features that retail Skate 3 (title
-update 3, "TU3") still contains but ships switched off, and which of them the native port can re-enable ("it would be cool").
+Status 2026-11-13 (branch `debug-leftovers`, merged into main). The user asked, out of curiosity, for debug features that retail
+Skate 3 (title update 3, "TU3") still contains but ships switched off, and which of them the native port can re-enable ("it
+would be cool").
 
-Sources: the partial-symbol IDA database (copies `research/private/tu3/symbols/dbgleft/sk83_tu3-dbgleft-{a,b,c}.i64`; dumps in
-`dbgleft/` folders `menu1`, `mcam1..5`, `ver1`, `font1..8`, `a_*`, `b_*`), the TU3 mapped image `private/menu/tu3-mapped.bin`,
+Sources: the partial-symbol IDA database (three copies of `sk83_tu3-copy.i64`, deleted after the work; make a fresh copy to
+continue; dumps and scripts kept in `research/private/tu3/symbols/dbgleft/`, folders `menu1`, `mcam1..5`, `ver1`, `font1..8`, `a_*`, `b_*`), the TU3 mapped image `private/menu/tu3-mapped.bin`,
 and the retail `.big` archives (scripts and extracts in the ignored `research/private/debug-leftovers/`). Labels: RECOVERED
 (read in TU3 code or data), INFERRED, PROVISIONAL (HOST choice). Already covered elsewhere and not repeated here:
 `RETAIL_CODE_CURIOSITIES.md` (font-test / calibration screens, test DMO free-skate records, DMO asset families),
@@ -14,14 +15,16 @@ debug camera and F1 console toggle are HOST tools, not TU3 features.
 The short version: almost all of EA's debug UI was compiled into the shipping build and then stripped. The linker removed the
 functions that built the menus and drew the overlays, but kept their string literals, and many draw calls now go to one shared
 empty function. Two real features survive whole: a **free-flying Manual Cam that can teleport the skater**, and a **build-version
-line**. Both are now enabled on this branch behind `[dev]` keys.
+line**. The Manual Cam is now the port's F2 debug camera (`[dev] debug_camera`), replacing the HOST camera it had (user,
+2026-11-13: "debug cam is actually better than our debug cam swap that instead of our current one with the button b to spawn").
+The version line was tried on the branch and dropped at the user's request; section 2 keeps how to draw it.
 
 ## Ranking (coolness against cost)
 
 | # | Leftover | Cool | Cost to enable | Port has the pieces | State on this branch |
 |---|---|---|---|---|---|
-| 1 | Manual Cam (free camera + teleport to it) | high | low-medium | yes (camera, Vault, teleport route) | **enabled**: `[dev] manual_cam = on / teleport`, `--manual-cam` |
-| 2 | Build-version line ("701313", 8/13/2010) | medium | low | yes (debug font in miscboot.big, UI quads) | **enabled**: `[dev] version_overlay = on`, `--version-overlay` |
+| 1 | Manual Cam (free camera + teleport to it) | high | low-medium | yes (camera, Vault, teleport route) | **merged**: the F2 debug camera (`[dev] debug_camera = on`) |
+| 2 | Build-version line ("701313", 8/13/2010) | medium | low | yes (debug font in miscboot.big, UI quads) | built and checked on the branch, dropped (user) |
 | 3 | Retail QA screens: font test, calibration shell, music-player test | low-medium | low-medium | mostly (APT player loads any movie) | not done (follow-up) |
 | 4 | Bloom debug grid (`postfx.debug`) | medium | medium-high | partly (the port's bloom chain lacks TU3's targets) | not done |
 | 5 | Pad-sequence unlocks (EasterEggsBackEnd) | medium | medium | partly (unlock saves; button ids and the enable gate not decoded) | not done |
@@ -29,7 +32,7 @@ line**. Both are now enabled on this branch behind `[dev]` keys.
 | 7 | Heap memory overlay | low | n/a | no (TU3's heaps have no port equivalent; it would be invented) | not done |
 | - | Debug menus, debug overlay, Lua debug text, debug animations, debug input events, old cheat list... | - | - | code gone | documented below |
 
-## 1. Manual Cam: TU3's own free camera (RECOVERED, enabled)
+## 1. Manual Cam: TU3's own free camera (RECOVERED, now the F2 debug camera)
 
 What it does: a fly camera inside gameplay. The left stick flies (RT faster), the right stick looks, the D-pad raises / lowers
 it and zooms, and in its "teleport" state B sends the skater to the camera. The world streams around the camera while it is on.
@@ -77,20 +80,24 @@ Gate in retail: nothing posts `cMsgSetManualCamState` on a button and no shipped
 8289AD40 in online spectating with no player, practically never). A vtable slot whose whole body is `SetManualCamMode(true)`
 (824A2180) has no caller.
 
-Port (`tools/deck_viewer/manual_cam.hpp`, wired in `main.cpp`; units `manual_cam_tests`):
-- `[dev] manual_cam = off | on | teleport` (or `--manual-cam`). When set, F2 toggles the Manual Cam instead of the HOST debug
-  camera. `teleport` = state 2: the game is held, B queues the teleport (the session marker's route: AdjustSpawnPosition,
-  `Actor::Teleport`, Teleporting 702), and it runs when F2 resumes the game, as in TU3, where the message waits for the
-  paused game. `on` = state 1: the game keeps running and still reads the pad (INFERRED: nothing blocks game input in TU3
-  while the presentation flies), no teleport.
-- The tuning is read from the user's db.big at run time (no Vault data, no fallback values in the source).
+Port (`tools/deck_viewer/manual_cam.hpp`, wired into the F2 debug camera in `main.cpp`; units `manual_cam_tests`):
+- `[dev] debug_camera = on` (or `--debug-camera`): F2 freezes the game (as TU3's state 2, "Teleport (Game Paused)") and flies
+  the Manual Cam from the current view; the frame's FOV starts at 60 and is kept between uses, as TU3's one CameraFrame.
+- B or Esc spawns the skater on board below the camera, facing its heading, through the spawn-at-position route
+  (AdjustSpawnPosition, `Actor::Teleport`, Teleporting 702: the session marker's), and leaves the camera at once. HOST: in TU3
+  the B message waits until the game resumes, and the camera stays on until it is switched off. F2 again leaves without moving.
+- State 1 ("On (Game Unpaused)", the game keeps running and still reads the pad) is not offered.
+- The tuning is read from the user's db.big at run time (no Vault data, no fallback values in the source): without it the
+  camera does not start.
 - INFERRED: the 360 presents at 30 Hz (CLOTH_HAIR.md), so each frame's step is scaled by its seconds x 30.
 - PROVISIONAL: the pad stage between XInput and cInputMap is not recovered: the sticks are the raw -1..1 values (as the
-  gesture recogniser's), RT 0..1. The teleport passes the view's heading flattened, which is what TeleportPlayerNow makes of
-  the camera matrix anyway (it flattens Z for the deck).
-- `--manual-cam-test ON,B,OFF` (hidden runs): F2 / B / F2 at those presented frames, left stick up and half RT in between.
+  gesture recogniser's), RT 0..1. The spawn passes the view's heading flattened, which is what TeleportPlayerNow makes of the
+  camera matrix anyway (it flattens Z for the deck).
+- `--debug-camera-test ON,SPAWN` (hidden runs): F2 / B at those presented frames, left stick up and half RT in between.
+- Checked 2026-11-13 (hidden, University, Easy): the Vault values read (2 / 0.01 / 90 / 0.05), the camera flies
+  0.05 + 2.0 x RT per 30 Hz frame, B places the deck under the camera (Teleporting 702).
 
-## 2. Build-version line (RECOVERED, enabled)
+## 2. Build-version line (RECOVERED; built on the branch, not merged)
 
 What it shows: `Version (code/char/env): 701313  Build Date: 8/13/2010 12:22:58 PM`, white with a black drop shadow, centred
 near the top of the screen, in the game's debug font. 701313 is `Sk8::kPartsVersionString` (INFERRED: a changelist number);
@@ -107,9 +114,13 @@ pen + xoffset, top = y + yoffset (sub_82808388).
 Gate: its only caller is `DebugFE::Render` 826D3014, behind `byte_830CEC28`, which has exactly one reference in the image
 (that read) and is 0. `DebugFE` itself is unreachable (section 4).
 
-Port (`viewer/examples/pause_menu_host.hpp` `load_version_overlay` / `render_version_overlay`): `[dev] version_overlay = on` or
-`--version-overlay`. The strings are read from the executable image the menus already load (refused if it is not TU3's), the
-font from miscboot.big. It draws on every frame, gameplay and menus, over the UI (retail drew it on the debug front end only).
+Port: built on the `debug-leftovers` branch (commit 3dd394e, `PauseMenuHost::load_version_overlay` / `render_version_overlay`
+behind `[dev] version_overlay`) and checked in a hidden run (screenshot `debug-leftovers-manualcam-version.png` in the
+side-session notes), then dropped at the user's request; it is not in main. To redo it: read the three strings from the
+executable image the pause host already loads (0x821A2108, the pointer at 0x8302C7FC, 0x8222B6FC), load
+`data/fe/fonts/debug.bmpFont` + `debug.rx2` through `RetailFrontendFiles` (it indexes miscboot.big's `data/fe/`), and emit the
+glyph quads into the pause host's UI vertices on TU3's 1280 x 720 grid (the shadow pass first). The debug font has 95 glyphs,
+line height 18.36.
 
 ## 3. Smaller leftovers that still have bodies (not enabled)
 
@@ -185,7 +196,7 @@ font from miscboot.big. It draws on every frame, gameplay and menus, over the UI
   RegisterScreenName / DeregisterScreenName are stubs; orphan strings "%.1f fps", "Free Cam" (gameplay), "profiler",
   "AttribSysProfiler", "Camera Position (%.3f, %.3f, %.3f)", "Skaters:%4d" ... "Terrain:%4d". `StateGameRootFlow::
   DebugMainGameState` is not a debug feature (the online play-now load path under a misleading transferred name).
-- **Data**: a debug bitmap font (`fe/fonts/debug.bmpFont` + `debug.rx2`, now used by item 2), test-only Living World entities
+- **Data**: a debug bitmap font (`fe/fonts/debug.bmpFont` + `debug.rx2`, the version line's font, item 2), test-only Living World entities
   (`state/livingworldentities/test_pro`, an anim-viewer `tester.xml`), test boundaries / streams (`test_gap`, `slap_test`,
   `spotrace_test`, `hall_of_meat_test`, ...), localization placeholders ("... Challenge Title TODO" for ten unfinished challenge
   types, "This is a test for downloadable content. Placeholder.", "subtitle test for skate.3. Peace to all of you."), and an

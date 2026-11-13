@@ -2701,11 +2701,13 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   no brightness row (Video Calibration is three static pages), so there is no pause-menu slider: a row there would be an
   invented label in a retail screen. `--exposure-key-test FRAME,STEPS` (hidden tests) makes STEPS Up (+) / Down (-) presses
   from that presented frame, one a frame, through the same path. ctest `playtest_config_exposure` covers the read / write.
-- **Debug camera (`[dev] debug_camera = on`, HOST tool):** F2 freezes the game and flies a free camera on the controller (left
-  stick moves along the view, right stick looks, RT / LT up / down, hold A x4, hold X x0.25). B or Esc spawns the skater on board
-  below the camera, facing its heading, through the game's spawn-at-position path (the park editor exit's: AdjustSpawnPosition
-  82598428, SpawnPlayer 82598748); F2 again goes back without moving. While it flies the menus, marker and skater see a neutral
-  pad. `--debug-camera-test ON,SPAWN` (hidden tests) presses F2 / B at those presented frames with the stick held forward.
+- **Debug camera (`[dev] debug_camera = on`):** F2 freezes the game and flies TU3's own Manual Cam (`manual_cam.hpp`,
+  CameraPresentation::UpdateManualCam 827A0490, a retail leftover: research/RETAIL_DEBUG_LEFTOVERS.md) with its Vault tuning
+  (debugmanager D7EDBD362D7D2152): left stick flies (RT faster), right stick looks, D-pad up / down rises / sinks, D-pad left /
+  right zooms. B or Esc spawns the skater on board below the camera, facing its heading, through the game's spawn-at-position
+  path (AdjustSpawnPosition 82598428; TU3's Manual Cam B sends the same Flow TeleportToPosition); F2 again goes back without
+  moving. While it flies the menus, marker and skater see a neutral pad. `--debug-camera-test ON,SPAWN` (hidden tests) presses
+  F2 / B at those presented frames with the left stick forward and half RT.
 - **Steering (REF, `steering.hpp`):** with the graph skater the truck targets
   come from the game's ground steering, not the raw stick: SteeringTilt
   82D92440 on the animation's Turn (the ActionGraph's FakieTurn intent through

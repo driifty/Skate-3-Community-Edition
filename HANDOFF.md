@@ -1,31 +1,26 @@
-RETAIL DEBUG LEFTOVERS (2026-11-13, Claude side session "debug-leftovers", branch `debug-leftovers` off main 6f246a0, worktree
-`..\skate3-debug-leftovers`, build `.TESTING BUILDS\builds\debug-leftovers`, launcher `.TESTING BUILDS\debug-leftovers.bat`
-(`debug-leftovers.bat on` for the unpaused mode); coordinator relaying the user, out of curiosity: debug features left in retail
-that could be re-enabled, "it would be cool"). Not merged, not pushed. Write-up with every address and the ranked list:
-research/RETAIL_DEBUG_LEFTOVERS.md; agent notes debug-leftovers*.md in the side-session notes folder; IDA copies and dumps in
-research/private/tu3/symbols/dbgleft/ (refindex.py: lis/addi base+offset reference index).
+RETAIL DEBUG LEFTOVERS -> F2 DEBUG CAMERA = TU3's MANUAL CAM (2026-11-13, Claude side session "debug-leftovers", branch
+`debug-leftovers` off main 6f246a0; coordinator relaying the user, out of curiosity: debug features left in retail that could be
+re-enabled, "it would be cool"; then the user: "debug cam is actually better than our debug cam swap that instead of our current
+one with the button b to spawn you can discard all other stuff, and just keep the write ups then once youve added that camera
+merge and clean up your work"). MERGED into main; branch, worktree, test build, launcher and IDA copies removed. Not pushed.
+Write-up with every address and the ranked list: research/RETAIL_DEBUG_LEFTOVERS.md; agent notes debug-leftovers*.md in the
+side-session notes folder; dumps and scripts kept in research/private/tu3/symbols/dbgleft/ (refindex.py: lis/addi base+offset
+reference index for strings IDA misses).
 - Found: nearly all EA debug UI (Debug Frontend / Pause / Character / Online / Movie menus, AI path options, the debug overlay,
   Lua Debug.* text, debug animations, debug buttons, the Skate 2 cheat list) is stripped: code gone, strings left. Two features
-  survive whole and are now enabled, both off by default:
-- Manual Cam (`[dev] manual_cam = off | on | teleport`, `--manual-cam`, `--manual-cam-test ON,B,OFF`): TU3's own fly camera,
-  CameraPresentation::UpdateManualCam 827A0490 (tools/deck_viewer/manual_cam.hpp, units manual_cam_step). F2 toggles it instead
-  of the HOST debug camera when set. Tuning read at run time from Vault debugmanager D7EDBD362D7D2152 (2.0 / 0.01 / 90 / 0.05).
-  teleport = cMsgSetManualCamState 2 "Teleport (Game Paused)": game held, B queues Flow TeleportToPosition (the marker's route),
-  run on resume; on = state 1 "On (Game Unpaused)": game runs and still reads the pad, no teleport. Streams around the camera.
-- Version line (`[dev] version_overlay = on`, `--version-overlay`): Sk8::Render::DisplayGameVersion 8280AF30, "Version
-  (code/char/env): 701313  Build Date: 8/13/2010 12:22:58 PM" in miscboot.big's debug font, white + 2 px black shadow, centred
-  at y = 0.15 x 720 (viewer/examples/pause_menu_host.hpp load_version_overlay / render_version_overlay; strings read from the
-  executable image).
-- Checked (hidden, University, Easy): Vault values read; the camera flies 0.05 + 2.0 x RT per 30 Hz frame; B at frame 260 then
-  F2 at 320 -> Teleporting 702 places the deck under the camera (289.2, 77.7, -369.8); state 1 ignores B; the version line
-  renders top-centre (screenshots debug-leftovers-*.png in the side-session notes folder). Fresh Release build of all targets
-  (configured with the gesture-test path): clean; ctest 186 tests, 185 passed with --parallel 8, animation_pose_candidate
-  failed there on the shared temp file (skate3-animation-pose-tests.txt "Access is denied") and passed alone.
-- Shared code touched (merge care): tools/deck_viewer/main.cpp (options, the F2 block before the debug camera's, `held`, the
-  camera apply and stream focus), playtest_config.hpp (+ tests), tools/deck_viewer/CMakeLists.txt, pause_menu_host.hpp.
-- Follow-ups (not done): show the QA screens (debug/fonttest, main/calibration_internal, musicplayer/musicplayertest); decode
-  EasterEggsBackEnd's three pad-code unlocks (freeskatecharacters / freeskateworld / freeskateall); the bloom debug grid
-  (postfx.debug) needs TU3's post chain first.
+  survive whole: TU3's Manual Cam and a build-version line (DisplayGameVersion 8280AF30, "701313  Build Date: 8/13/2010"; built
+  and checked on the branch, commit 3dd394e, then dropped by the user; the write-up says how to redo it).
+- Merged: the F2 debug camera (`[dev] debug_camera = on`, `--debug-camera`, `--debug-camera-test ON,SPAWN`) now flies TU3's
+  Manual Cam, CameraPresentation::UpdateManualCam 827A0490 (tools/deck_viewer/manual_cam.hpp, units manual_cam_step), with the
+  Vault tuning read at run time (debugmanager D7EDBD362D7D2152: boost 2.0, dead zone 0.01, turn 90, base 0.05): left stick flies
+  (RT faster), right stick looks, D-pad up / down rises / sinks, D-pad left / right zooms; the game frozen as TU3's state 2
+  "Teleport (Game Paused)". B or Esc spawns on board below it (the old route, = TU3's ManualCamTelport TeleportToPosition) and
+  leaves at once (HOST: TU3 waits for the resume); F2 leaves without moving. The old HOST controls (RT / LT up / down, A / X
+  speed) are gone. Motion blur now follows the flight (the previous view, as mMatrixPrevious).
+- The playtest's config.ini (build-dist) still describes the old controls in its debug_camera comment; the next playtest build
+  writes new files with the new text (playtest_config.hpp default_text); existing files keep their comments.
+- Checked (hidden, University, Easy, on the branch): Vault values read; the camera flies 0.05 + 2.0 x RT per 30 Hz frame; B
+  places the deck under the camera (Teleporting 702). Merged-tree build / ctest: see the merge commit's notes below.
 
 BODY SPINS / BODY FLIPS ON THE TRICK DISPLAY (2026-11-13, Claude side session, branch `body-tricks` off main 6f246a0,
 worktree `..\skate3-body-tricks`, build `.TESTING BUILDS\builds\body-tricks`, launcher `.TESTING BUILDS\body-tricks.bat`;

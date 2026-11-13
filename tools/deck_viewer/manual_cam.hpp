@@ -1,6 +1,7 @@
 #pragma once
-// ==== debug leftovers ==== TU3's Manual Cam: a free camera the retail game still contains but never turns on
-// (research/RETAIL_DEBUG_LEFTOVERS.md; [dev] manual_cam in config.ini, --manual-cam).
+// ==== debug camera ==== TU3's Manual Cam: a free camera the retail game still contains but never turns on
+// (research/RETAIL_DEBUG_LEFTOVERS.md). The port's F2 debug camera ([dev] debug_camera, main.cpp) flies it, with the game
+// frozen as in TU3's state 2 "Teleport (Game Paused)"; its B spawns the skater there.
 //
 // RECOVERED (sk83_tu3 partial-symbol IDB copy, dumps research/private/tu3/symbols/dbgleft/mcam1..5):
 // - Entry: Hermes cMsgSetManualCamState (0xBBE60F48, field ManualCamState) -> Presentation::ReceiveManualCamStateMsg 8279E9D0:
@@ -32,9 +33,6 @@ inline V3 mul(V3 a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }
 inline float dot(V3 a, V3 b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 inline V3 cross(V3 a, V3 b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 inline V3 normalize(V3 a) { const float l = std::sqrt(dot(a, a)); return l > 0.f ? mul(a, 1.f / l) : a; }
-
-// cMsgSetManualCamState.ManualCamState.
-enum class Mode : int { off = 0, on = 1 /* "On (Game Unpaused)" */, teleport = 2 /* "Teleport (Game Paused)" */ };
 
 // The Vault debugmanager collection CameraPresentation reads (field keys = hash64 of names not in the retail data).
 inline constexpr std::uint64_t vault_class = 0xFF1968A5C467BCF9ull, vault_collection = 0xD7EDBD362D7D2152ull;

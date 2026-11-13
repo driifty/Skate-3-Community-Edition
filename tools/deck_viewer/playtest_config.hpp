@@ -18,7 +18,7 @@
 //   [dev] (do not touch: testing settings, they can change between builds)
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
-//   debug_camera = off   on: F2 flies a debug camera on the controller; B / Esc spawns the skater there (main.cpp)
+//   debug_camera = off   on: F2 flies TU3's Manual Cam on the controller (manual_cam.hpp); B / Esc spawns the skater there (main.cpp)
 //   speed_wobble_strength = 1   ==== speed wobble ==== HOST tuning (research/SPEED_WOBBLE.md): x on the board's speed wobble
 //                        (SpeedWobble 82C0DBE8's displacement through the mode's amplitude multiplier, and SpeedWobble+36 the
 //                        turn conditioner reads), 0 = none, 1 = TU3; 0..5. Above the start speed the steering tilt is still
@@ -26,10 +26,6 @@
 //   speed_wobble_start = 0      m/s added to the speed the wobble starts at (the mode's activation term), 0 = TU3; -20..50
 //   speed_camera_shake = 1      x on the camera's speed shake (Iris::ShakeEffect 82E05800 AmplitudeMin / Max; the landing
 //                        impulse is not scaled), 0 = none, 1 = TU3; 0..5
-//   manual_cam = off     ==== debug leftovers ==== on / teleport: F2 runs TU3's own Manual Cam (CameraPresentation::UpdateManualCam
-//                        827A0490, cMsgSetManualCamState 1 "On (Game Unpaused)" / 2 "Teleport (Game Paused)") instead of
-//                        debug_camera's HOST camera (manual_cam.hpp; research/RETAIL_DEBUG_LEFTOVERS.md)
-//   version_overlay = off ==== debug leftovers ==== on: TU3's Sk8::Render::DisplayGameVersion 8280AF30 line in the debug font
 //   [controls] (==== controllers ====, skate3/input/pad_config.hpp)
 //   controller_profile =  a global profile name in _internal\input_configs\global (RPCS3's --input-config); empty = RPCS3's own
 //                        pick (per-game config, the active configuration, Default.yml), or automatic when there is no file
@@ -74,8 +70,6 @@ struct Config {
     std::optional<float> speed_wobble_strength;    // [dev] ==== speed wobble ==== 0..5
     std::optional<float> speed_wobble_start;       // [dev] m/s, -20..50
     std::optional<float> speed_camera_shake;       // [dev] 0..5
-    std::optional<int> manual_cam;                 // [dev] ==== debug leftovers ==== 0 off, 1 on (game unpaused), 2 teleport (game paused)
-    std::optional<bool> version_overlay;           // [dev] ==== debug leftovers ====
 };
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
@@ -120,17 +114,10 @@ inline const char* default_text =
     "# How much faster online_speed runs the game, in percent. 3.33 = the real game online (its timer runs at 62 Hz\n"
     "# instead of 60), 3.17 = the S3Native comp menu (16154 us frame period), 1.56 = the RPCS3 trainer byte (16410 us).\n"
     "online_speed_percent = 3.33\n"
-    "# Debug camera (on / off): F2 flies a free camera with the controller (left stick moves, right stick looks,\n"
-    "# RT / LT up / down, hold A faster, hold X slower). B or Esc puts you on your board there; F2 again goes back\n"
-    "# without moving you.\n"
+    "# Debug camera (on / off): F2 flies the real game's hidden Manual Cam with the controller (left stick flies, hold RT\n"
+    "# to go faster, right stick looks, D-pad up / down rises and sinks, D-pad left / right zooms). B or Esc puts you on\n"
+    "# your board there; F2 again goes back without moving you.\n"
     "debug_camera = off\n"
-    "# The real game's hidden Manual Cam (off / on / teleport), left in the game by its developers: F2 flies it instead\n"
-    "# of the debug camera. Left stick flies (RT faster), right stick looks, D-pad up / down rises and sinks, D-pad\n"
-    "# left / right zooms. on = the game keeps running; teleport = the game stops and B sends you there when you\n"
-    "# leave with F2.\n"
-    "manual_cam = off\n"
-    "# The real game's hidden version line (on / off): its build number and build date at the top of the screen.\n"
-    "version_overlay = off\n"
     "# Speed wobble: how hard the board shakes side to side when you go very fast. 1 = the real game, 0 = no wobble,\n"
     "# 0.5 = half, 2 = double (0 to 5).\n"
     "speed_wobble_strength = 1\n"
@@ -151,14 +138,6 @@ inline std::optional<bool> parse_bool(std::string v) {
     std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (v == "on" || v == "true" || v == "yes" || v == "1") return true;
     if (v == "off" || v == "false" || v == "no" || v == "0") return false;
-    return std::nullopt;
-}
-
-// ==== debug leftovers ==== manual_cam's values: TU3's cMsgSetManualCamState.ManualCamState (0 off, 1 on, 2 teleport).
-inline std::optional<int> parse_manual_cam(std::string v) {
-    std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (v == "teleport" || v == "2") return 2;
-    if (const auto b = parse_bool(v)) return *b ? 1 : 0;
     return std::nullopt;
 }
 
@@ -206,12 +185,6 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "debug_camera") {
             config.debug_camera = parse_bool(value);
             if (!config.debug_camera) std::cout << "CONFIG line " << number << ": debug_camera needs on or off, got \"" << value << "\"\n";
-        } else if (key == "manual_cam") { // ==== debug leftovers ====
-            config.manual_cam = parse_manual_cam(value);
-            if (!config.manual_cam) std::cout << "CONFIG line " << number << ": manual_cam needs off, on or teleport, got \"" << value << "\"\n";
-        } else if (key == "version_overlay") { // ==== debug leftovers ====
-            config.version_overlay = parse_bool(value);
-            if (!config.version_overlay) std::cout << "CONFIG line " << number << ": version_overlay needs on or off, got \"" << value << "\"\n";
         } else if (key == "controller_profile") {
             config.controller_profile = value;
         } else if (key == "pad_trace") {
@@ -259,9 +232,7 @@ inline Config load(const std::filesystem::path& path) {
               << ", exposure_ev " << (config.exposure_ev ? std::to_string(*config.exposure_ev) : "(unset)")
               << ", speed_wobble_strength " << (config.speed_wobble_strength ? std::to_string(*config.speed_wobble_strength) : "(unset)")
               << ", speed_wobble_start " << (config.speed_wobble_start ? std::to_string(*config.speed_wobble_start) : "(unset)")
-              << ", speed_camera_shake " << (config.speed_camera_shake ? std::to_string(*config.speed_camera_shake) : "(unset)")
-              << ", manual_cam " << (config.manual_cam ? (*config.manual_cam == 2 ? "teleport" : *config.manual_cam ? "on" : "off") : "(unset)")
-              << ", version_overlay " << (config.version_overlay ? (*config.version_overlay ? "on" : "off") : "(unset)") << '\n';
+              << ", speed_camera_shake " << (config.speed_camera_shake ? std::to_string(*config.speed_camera_shake) : "(unset)") << '\n';
     return config;
 }
 
