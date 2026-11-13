@@ -42,6 +42,7 @@
 #include "known_air.hpp"
 #include "grind_air_adjust.hpp"
 #include "playtest_config.hpp" // ==== playtest ==== config.ini (max_fps, online_speed, [dev] online_speed_percent / debug_camera)
+#include "manual_cam.hpp" // ==== debug leftovers ==== TU3's Manual Cam ([dev] manual_cam)
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
 #include "board_offset_owners.hpp" // UpdateOffboardAdjust / UpdateLandingOnSkateboardAdjust / UpdateLandingAdjust
 #include "foot_ik.hpp"
@@ -1429,6 +1430,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool online_speed=false; // ==== playtest ==== config.ini online_speed / --online-speed (playtest_config.hpp)
         double online_speed_percent=playtest_config::default_online_speed_percent; // [dev] online_speed_percent / --online-speed-percent
         bool debug_camera_enabled=false; // ==== playtest ==== [dev] debug_camera / --debug-camera: F2 flies a controller camera
+        // ==== debug leftovers ==== [dev] manual_cam / --manual-cam off|on|teleport: F2 runs TU3's Manual Cam (manual_cam.hpp) in
+        // cMsgSetManualCamState 1 ("On (Game Unpaused)") or 2 ("Teleport (Game Paused)") instead of the debug camera.
+        int manual_cam_mode=0;
+        std::optional<std::array<std::uint64_t,3>> manual_cam_test; // --manual-cam-test ON,B,OFF: F2 / B / F2 at those presented frames, LS up + half RT between
         // ==== speed wobble ==== HOST tuning, config.ini [dev] speed_wobble_strength / speed_wobble_start / speed_camera_shake and
         // --speed-wobble-strength X / --speed-wobble-start M/S / --speed-camera-shake X (later flags win): the board's speed wobble
         // strength and start-speed offset (GraphSkater::set_speed_wobble_tuning) and the camera's speed shake (AmplitudeMin / Max).
@@ -1785,7 +1790,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.speed_wobble_strength)speed_wobble_strength=*config.speed_wobble_strength; // ==== speed wobble ==== [dev]
                 if(config.speed_wobble_start)speed_wobble_start=*config.speed_wobble_start;
                 if(config.speed_camera_shake)speed_camera_shake=*config.speed_camera_shake;
+                if(config.manual_cam)manual_cam_mode=*config.manual_cam; // ==== debug leftovers ==== [dev]
+                if(config.version_overlay)menu_options.version_overlay=*config.version_overlay;
                 continue;}
+            if(arg=="--manual-cam"&&i+1<argc){const auto m=playtest_config::parse_manual_cam(argv[++i]); // ==== debug leftovers ====
+                if(!m)throw std::invalid_argument("--manual-cam expects off, on or teleport");manual_cam_mode=*m;continue;}
+            if(arg=="--manual-cam-test"&&i+1<argc){const std::string v=argv[++i];const auto a=v.find(','),b=a==std::string::npos?a:v.find(',',a+1);
+                if(b==std::string::npos)throw std::invalid_argument("--manual-cam-test expects ON,B,OFF");
+                manual_cam_test=std::array<std::uint64_t,3>{std::stoull(v.substr(0,a)),std::stoull(v.substr(a+1,b-a-1)),std::stoull(v.substr(b+1))};
+                if(!manual_cam_mode)manual_cam_mode=2;continue;}
+            if(arg=="--version-overlay"){menu_options.version_overlay=true;continue;} // ==== debug leftovers ==== TU3's DisplayGameVersion line
             if(arg=="--speed-wobble-strength"&&i+1<argc){speed_wobble_strength=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_wobble_strength_max);continue;} // ==== speed wobble ====
             if(arg=="--speed-wobble-start"&&i+1<argc){speed_wobble_start=std::clamp(std::stof(argv[++i]),playtest_config::speed_wobble_start_min,playtest_config::speed_wobble_start_max);continue;}
             if(arg=="--speed-camera-shake"&&i+1<argc){speed_camera_shake=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_camera_shake_max);continue;}
@@ -9076,6 +9090,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool paused = start_paused;
         struct DebugCamera{FreeFlyCamera camera;WORD previous_buttons=0;}; // ==== playtest ==== F2 debug camera (config.ini [dev])
         std::optional<DebugCamera> debug_cam;
+        // ==== debug leftovers ==== TU3's Manual Cam (manual_cam.hpp): the frame while it is on, the frame's FOV kept between uses
+        // (mManualCam is one CameraFrame, 60 from its ctor, that SetManualCamMode does not reset), the Vault tuning (read once)
+        // and the previous presented camera (mMatrixPrevious: the motion blur follows the flight).
+        std::optional<viewer::manual_cam::Frame> manual_cam;float manual_cam_fov=60.f;WORD manual_cam_buttons=0;
+        std::optional<viewer::manual_cam::Tuning> manual_cam_tuning;render::FreeFlyCamera manual_cam_previous{};
+        bool manual_cam_teleport_queued=false;
         std::cout<<"LOAD_TIMING run="<<load_run<<" ready t_ms="<<load_timing_now()<<'\n';
         if(arrival&&(arrival->scene||arrival->leave_scene||arrival->resume_career))std::cout<<"FREEPLAY_LOAD ready_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-run_load_began).count()<<" mode="<<(scene_picker?"picker":session.active?"freeplay":"career")<<'\n';
         if(scene_picker)std::cout<<"CAS_LOAD ready_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-run_load_began).count()<<" replacement="<<(arrival&&arrival->scene_swap)<<'\n';
@@ -9231,8 +9251,80 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(exposure_save_due&&now>=*exposure_save_due)exposure_flush();
                 }
                 const auto test_frame=viewer.presented_frames();
+                { // ==== debug leftovers ==== [dev] manual_cam: F2 toggles TU3's Manual Cam (cMsgSetManualCamState manual_cam_mode / 0).
+                  // SetManualCamMode 827A0260 copies the current camera matrix; each presented frame UpdateManualCam 827A0490 flies it
+                  // (manual_cam.hpp). State 2 ("Teleport (Game Paused)"): the game is held and B (ManualCamTelport) sends
+                  // Flow::StateMessage_TeleportToPosition(the camera matrix, footForward 0, on board) - SkaterManager::OnCommand case 5
+                  // (AdjustSpawnPosition, Actor::Teleport), the session marker's route; it runs when the game resumes (F2). State 1
+                  // ("On (Game Unpaused)"): the game keeps running and still reads the pad, as TU3 (INFERRED: nothing blocks the
+                  // game's input while the presentation flies the camera); no teleport (allowTeleport = state == 2, 826D7F14).
+                    namespace mc=viewer::manual_cam;
+                    const bool t_on=manual_cam_test&&test_frame==(*manual_cam_test)[0],t_b=manual_cam_test&&test_frame==(*manual_cam_test)[1],
+                               t_off=manual_cam_test&&test_frame==(*manual_cam_test)[2];
+                    if(manual_cam_mode&&(viewer.key_pressed(VK_F2)||t_on||t_off)&&(manual_cam||!menu_up)){
+                        if(manual_cam){
+                            manual_cam_fov=manual_cam->fov_degrees;manual_cam.reset();camera_force_reset=true;
+                            std::cout<<"MANUAL_CAM off (F2)"<<(manual_cam_teleport_queued?": the game resumes and the teleport runs":"")<<'\n';
+                            manual_cam_teleport_queued=false;
+                        }else{
+                            if(!manual_cam_tuning&&options.game_big_dir)try{ // mDebugAttribs: debugmanager D7EDBD362D7D2152 (Vault, db.big)
+                                const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                                if(const auto* c=db.find_collection(mc::vault_class,mc::vault_collection)){
+                                    const auto value=[&](std::uint64_t key)->std::optional<float>{const auto v=db.resolve_field(*c,key);if(!v||!v->value)return std::nullopt;return v->value->as_float();};
+                                    const auto v_boost=value(mc::field_boost),v_dead=value(mc::field_dead_zone),v_turn=value(mc::field_turn),v_base=value(mc::field_base);
+                                    if(v_boost&&v_dead&&v_turn&&v_base)manual_cam_tuning=mc::Tuning{*v_boost,*v_dead,*v_turn,*v_base};
+                                }
+                            }catch(const std::exception& e){std::cout<<"MANUAL_CAM Vault unreadable: "<<e.what()<<'\n';}
+                            if(!manual_cam_tuning)std::cout<<"MANUAL_CAM unavailable: no debugmanager D7EDBD362D7D2152 tuning in db.big (needs --game-data)\n";
+                            else{
+                                const auto& c=viewer.camera();const Vec3 fw=c.forward();
+                                Vec3 up{0.f,1.f,0.f};
+                                if(c.roll!=0.f){const float cr=std::cos(c.roll),sr=std::sin(c.roll);const Vec3 k=cross(fw,up);const float d=dot(fw,up)*(1.f-cr);
+                                    up={up.x*cr+k.x*sr+fw.x*d,up.y*cr+k.y*sr+fw.y*d,up.z*cr+k.z*sr+fw.z*d};}
+                                manual_cam=mc::from_view({c.position.x,c.position.y,c.position.z},{fw.x,fw.y,fw.z},{up.x,up.y,up.z},manual_cam_fov);
+                                manual_cam_previous=c;manual_cam_buttons=found_slot>=0?pad_state.Gamepad.wButtons:WORD{0};
+                                std::cout<<"MANUAL_CAM on ("<<(manual_cam_mode==2?"Teleport (Game Paused)":"On (Game Unpaused)")<<") at "<<c.position.x<<','<<c.position.y<<','<<c.position.z
+                                         <<" fov "<<manual_cam_fov<<", Vault boost "<<manual_cam_tuning->boost<<" dead zone "<<manual_cam_tuning->dead_zone
+                                         <<" turn "<<manual_cam_tuning->turn<<" base "<<manual_cam_tuning->base<<'\n';
+                            }
+                        }
+                    }
+                    if(manual_cam){
+                        const XINPUT_GAMEPAD g=found_slot>=0?pad_state.Gamepad:XINPUT_GAMEPAD{};
+                        const auto held=[&](WORD bit){return (g.wButtons&bit)?1.f:0.f;};
+                        mc::Pad p;
+                        p.ls_ud=viewer::host::axis(g.sThumbLY,0);p.ls_lr=viewer::host::axis(g.sThumbLX,0);
+                        p.rs_ud=viewer::host::axis(g.sThumbRY,0);p.rs_lr=viewer::host::axis(g.sThumbRX,0);
+                        p.dpad_ud=held(XINPUT_GAMEPAD_DPAD_UP)-held(XINPUT_GAMEPAD_DPAD_DOWN);
+                        p.zoom=held(XINPUT_GAMEPAD_DPAD_RIGHT)-held(XINPUT_GAMEPAD_DPAD_LEFT);
+                        p.speed=static_cast<float>(g.bRightTrigger)/255.f;
+                        p.teleport=((g.wButtons&XINPUT_GAMEPAD_B)&&!(manual_cam_buttons&XINPUT_GAMEPAD_B))||t_b;
+                        if(manual_cam_test&&test_frame<(*manual_cam_test)[2]){p.ls_ud=1.f;p.speed=.5f;} // scripted flight
+                        manual_cam_buttons=g.wButtons;
+                        const bool teleport_allowed=manual_cam_mode==2&&respawn&&wipeout&&graph&&lab.skater();
+                        if(mc::step(*manual_cam,p,*manual_cam_tuning,static_cast<float>(frame_seconds)*30.f,teleport_allowed)){
+                            // The camera matrix goes to AdjustSpawnPosition (a ray from w + 0.75 m, 500 m down; hit + 0.15 m) and
+                            // Actor::Teleport; TeleportPlayerNow flattens its Z for the deck (TELEPORT_RESPAWN.md), so the port passes the
+                            // view's heading flattened (Ri, Up, At) as the debug camera's B does.
+                            const auto& m=*manual_cam;const float hl=std::hypot(m.z[0],m.z[2]);
+                            const float sn=hl>1e-6f?m.z[0]/hl:0.f,cs=hl>1e-6f?m.z[2]/hl:1.f;
+                            viewer::marker::Mark t=rf::kIdentity;t[0]={cs,0.f,-sn,0.f};t[2]={sn,0.f,cs,0.f};t[3]={m.w[0],m.w[1],m.w[2],1.f};
+                            const rf::V4 start{t[3][0],t[3][1]+0.75f,t[3][2],0.f},end{start[0],start[1]-500.f,start[2],0.f};
+                            if(trajectory_world)if(const auto hit=trajectory_world->thin_line_hit(start,end))t[3]={hit->position[0],hit->position[1]+0.15f,hit->position[2],t[3][3]};
+                            graph->request_checkpoint_stance(0);
+                            respawn->reply=rsp::Candidate{t,0u,false,0.f};teleport_reply_pending=true;manual_on_board=true;manual_cam_teleport_queued=true;
+                            std::cout<<"MANUAL_CAM teleport (B) to "<<t[3][0]<<','<<t[3][1]<<','<<t[3][2]<<" (Flow TeleportToPosition -> Actor::Teleport; runs when F2 resumes the game)\n";
+                        }
+                        if(viewer.presented_frames()%30==0)std::cout<<"MANUAL_CAM frame "<<viewer.presented_frames()<<" at "<<manual_cam->w[0]<<','<<manual_cam->w[1]<<','<<manual_cam->w[2]
+                                                                       <<" fov "<<manual_cam->fov_degrees<<'\n';
+                        if(manual_cam_mode==2){ // the game is paused: the frame's other readers see a neutral pad
+                            if(found_slot>=0)pad_state.Gamepad={};
+                            for(auto& fp:frame_pads)if(fp)*fp=gs::PadState{0,0,0,0,0,0,0,fp->subtype_7};
+                        }
+                    }
+                }
                 const bool test_f2=debug_camera_test&&test_frame==debug_camera_test->first,test_b=debug_camera_test&&test_frame==debug_camera_test->second;
-                if(debug_camera_enabled&&(viewer.key_pressed(VK_F2)||test_f2)&&(debug_cam||!menu_up)){
+                if(!manual_cam_mode&&debug_camera_enabled&&(viewer.key_pressed(VK_F2)||test_f2)&&(debug_cam||!menu_up)){
                     if(debug_cam){debug_cam.reset();std::cout<<"DEBUG_CAMERA off (F2), the skater stays\n";}
                     else{debug_cam=DebugCamera{viewer.camera(),found_slot>=0?pad_state.Gamepad.wButtons:WORD{0}};debug_cam->camera.roll=0.f;
                         std::cout<<"DEBUG_CAMERA on at "<<debug_cam->camera.position.x<<','<<debug_cam->camera.position.y<<','<<debug_cam->camera.position.z<<'\n';}
@@ -10296,7 +10388,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // CAS publishes its authored body/board animation below. The gameplay
             // solver does not position that preview and can cause expensive
             // catch-up ticks after a model load.
-            const bool held = paused || menu_open || scene_picker || debug_cam.has_value(); // the debug camera freezes the game
+            const bool held = paused || menu_open || scene_picker || debug_cam.has_value() // the debug camera freezes the game
+                || (manual_cam && manual_cam_mode == 2); // ==== debug leftovers ==== Manual Cam "Teleport (Game Paused)"
             if (held) {
                 accumulator = 0.0;
             } else if (record_script) {
@@ -10556,6 +10649,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(mission_leader_cam&&lw_system)if(const auto lp=lw_system->leader_position()){FreeFlyCamera lc=cam;const Vec3 at{(*lp)[0],(*lp)[1]+.9f,(*lp)[2]};
                     lc.position=at+(inspection_offset?*inspection_offset:Vec3{2.5f,.6f,2.5f});lc.look_at(at+(inspection_look?*inspection_look:Vec3{}));lc.roll=0.f;viewer.set_gameplay_camera(lc);frame_camera=lc;}
                 if(debug_cam){viewer.set_gameplay_camera(debug_cam->camera);viewer.set_gameplay_camera_previous(debug_cam->camera);} // ==== playtest ==== F2 debug camera (not recorded)
+                if(manual_cam){ // ==== debug leftovers ==== the render camera is mManualCam (sub_82672178), FOVY its mFOV (GetFOVY 827A0DD8)
+                    FreeFlyCamera mcam=cam;const auto an=viewer::manual_cam::angles(*manual_cam);
+                    mcam.position={manual_cam->w[0],manual_cam->w[1],manual_cam->w[2]};mcam.yaw=an.yaw;mcam.pitch=an.pitch;mcam.roll=an.roll;
+                    mcam.fov_y=manual_cam->fov_degrees*0.017453292519943295f;
+                    viewer.set_gameplay_camera(mcam);viewer.set_gameplay_camera_previous(manual_cam_previous);manual_cam_previous=mcam; // not recorded (as the debug camera)
+                }
                 // ==== world streaming ==== the stream focus: TU3 streams around the skater, a scene camera when the scene controls the streamer
                 // (sub_8272AC10 / User_ICESceneManager::StreamerControlConnect 82674560). HOST: the fixed / debug camera inspects from the camera.
                 if(!stream_path.empty()){
@@ -10571,6 +10670,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer.set_stream_focus(std::array<float,3>{at.x,at.y,at.z});
                 }
                 else if(debug_cam)viewer.set_stream_focus(std::array<float,3>{debug_cam->camera.position.x,debug_cam->camera.position.y,debug_cam->camera.position.z});
+                else if(manual_cam)viewer.set_stream_focus(std::array<float,3>{manual_cam->w[0],manual_cam->w[1],manual_cam->w[2]}); // ==== debug leftovers ==== SetManualCamMode: CreateCameraStreamerController (RECOVERED)
                 else if(fixed_camera_at)viewer.set_stream_focus(std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z});
                 else if(arrival_focus){ // ==== world streaming ==== a Challenge Map arrival: the destination until the teleport has moved the body there
                     const auto& d=lab.body();

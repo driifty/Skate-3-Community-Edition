@@ -120,6 +120,21 @@ int main() {
         config = pc::load(wobble);
         require(!config.speed_wobble_strength && !config.speed_camera_shake && !config.speed_wobble_start, "bad / missing speed wobble values stay unset");
 
+        // ==== debug leftovers ==== manual_cam (off / on / teleport = TU3's ManualCamState 0 / 1 / 2) and version_overlay; the
+        // default file carries both, off.
+        config = pc::load(fresh);
+        require(config.manual_cam && *config.manual_cam == 0 && config.version_overlay && !*config.version_overlay, "default file: manual_cam / version_overlay off");
+        const auto leftovers = dir / "leftovers.ini";
+        write_bytes(leftovers, "[dev]\nmanual_cam = Teleport\nversion_overlay = on\n");
+        config = pc::load(leftovers);
+        require(config.manual_cam && *config.manual_cam == 2 && config.version_overlay && *config.version_overlay, "manual_cam teleport, version_overlay on");
+        write_bytes(leftovers, "manual_cam = on\n");
+        config = pc::load(leftovers);
+        require(config.manual_cam && *config.manual_cam == 1 && !config.version_overlay, "manual_cam on; version_overlay unset");
+        write_bytes(leftovers, "manual_cam = sideways\nversion_overlay = maybe\n");
+        config = pc::load(leftovers);
+        require(!config.manual_cam && !config.version_overlay, "bad manual_cam / version_overlay stay unset");
+
         std::filesystem::remove_all(dir);
         std::cout << "playtest_config_tests: " << checks << " checks passed\n";
         return 0;

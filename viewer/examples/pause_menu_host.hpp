@@ -102,6 +102,7 @@ struct PauseMenuOptions {
     std::filesystem::path decoded_fe_audio;
     float audio_volume=1.f;
     bool mute_audio=false;
+    bool version_overlay=false; // ==== debug leftovers ==== [dev] version_overlay: TU3's DisplayGameVersion line (render_version_overlay)
 };
 
 // Gates come from native Observatory reward references, never NPC spawn lists.
@@ -856,6 +857,7 @@ public:
             if(compact_loading_){if(viewer.character_pose_ready())loading_outro=false;else{loading_screen->update(dt);loading_screen->render_black_transition(pause_vertices,pause_batches);}}
             else{loading_screen->update(dt);loading_screen->render(pause_vertices,pause_batches);if(loading_screen->outro_complete())loading_outro=false;}
         }
+        render_version_overlay(); // ==== debug leftovers ==== [dev] version_overlay
         render_save_indicator();save_icon_shot_frame(viewer);
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
@@ -1113,6 +1115,7 @@ private:
         if(!profile_save().statistics().configured())profile_save().configure_statistics(assets::StatsDefinitions::from_tu3(executable_bytes));
         crossbar_model=std::make_unique<assets::CrossbarMenuModel>(*crossbar_tables,pause_localization.get(),o.crossbar_mode);
         crossbar_model->progression=o.career_progress;
+        if(o.version_overlay)load_version_overlay(executable_bytes,frontend_files); // ==== debug leftovers ====
         settings_=o.settings;
         goofy_=o.goofy;
         trace_screens_=o.trace_screens;
@@ -1724,6 +1727,69 @@ private:
         if(loading_screen)loading_screen->set_wheel_visible(!save_indicator_->visible());
     }
     void render_save_indicator(){if(save_indicator_)save_indicator_->render(pause_vertices,pause_batches);} // on top of everything
+    // ==== debug leftovers ==== TU3's version line ([dev] version_overlay; research/RETAIL_DEBUG_LEFTOVERS.md). RECOVERED:
+    // Sk8::Render::DisplayGameVersion 8280AF30 (its only caller, DebugFE::Render 826D3014, gated by byte_830CEC28, which nothing
+    // writes) snprintfs "Version (code/char/env): %s  Build Date: %s" (821A2108) with Sk8::kPartsVersionString (8302C7FC ->
+    // 8222B6E8) and the date literal (8222B6FC), and draws it with the cFontManager's debug font (GraphicsMan+0x441C0's first
+    // member; cFontManager::GetFontByAptName 82809208 falls back to "debug", read as "data\fe/fonts/debug.bmpFont" 821A0614):
+    // m_drawShadow on (cFont slot 9, +0x68), colour kWhite, CenterText (slot 36 82806AC0: x - extent / 2) at x = width x 0.5,
+    // y = min(height x 0.15, (height / lineHeight - 3) x lineHeight) (DebugFE::Render's k5_OSideJumpScalar 0.5 /
+    // kGrindCommonExitSpeed 0.15 and cv_MaxDTRatio 3.0 are folded constants). The shadow pass (sub_828064B8) draws first at
+    // m_shadowOffset (2, 2) in m_shadowColor (0, 0, 0, 1) (cFont::cFont 82805CF0); scale 1. Glyphs (sub_82808388): x = pen +
+    // xoffset, top = y + yoffset, pen += advance. The strings and the font are read from the executable image and miscboot.big.
+    // Screen: TU3's 1280 x 720 back buffer, centred at the 720-line scale like the APT movies (frame_x_scale).
+    void load_version_overlay(std::span<const std::uint8_t> image,const assets::RetailFrontendFiles& files){
+        const auto cstr=[&](std::uint32_t address)->std::string{
+            if(address<0x82000000u||address-0x82000000u>=image.size())return {};
+            std::string s;for(std::size_t i=address-0x82000000u;i<image.size()&&image[i]&&s.size()<128;++i)s.push_back(static_cast<char>(image[i]));
+            return s;};
+        const auto word=[&](std::uint32_t address)->std::uint32_t{const std::size_t o=address-0x82000000u;
+            return o+4<=image.size()?(std::uint32_t{image[o]}<<24|std::uint32_t{image[o+1]}<<16|std::uint32_t{image[o+2]}<<8|image[o+3]):0u;};
+        const std::string format=cstr(0x821A2108u),version=cstr(word(0x8302C7FCu)),date=cstr(0x8222B6FCu);
+        const auto first=format.find("%s"),second=first==std::string::npos?first:format.find("%s",first+2);
+        if(!format.starts_with("Version (code/char/env): ")||second==std::string::npos||version.empty()||date.empty()){
+            std::cout<<"VERSION_OVERLAY unavailable: the executable image is not TU3's (no DisplayGameVersion strings)\n";return;}
+        version_line_=format.substr(0,first)+version+format.substr(first+2,second-first-2)+date+format.substr(second+2);
+        const char* metrics="data/fe/fonts/debug.bmpFont";const char* atlas="data/fe/fonts/debug.rx2";
+        if(!files.contains(metrics)||!files.contains(atlas)){std::cout<<"VERSION_OVERLAY unavailable: miscboot.big has no debug font\n";version_line_.clear();return;}
+        const auto atlas_bytes=files.read(atlas);
+        const auto meta=assets::parse_rx2(atlas_bytes,atlas);auto decoded=assets::decode_rx2_ui_textures(atlas_bytes,atlas);
+        if(meta.textures.empty()||decoded.empty()){std::cout<<"VERSION_OVERLAY unavailable: debug.rx2 has no texture\n";version_line_.clear();return;}
+        const auto slot=static_cast<std::uint32_t>(pause_textures.size());
+        pause_textures.insert(pause_textures.end(),std::make_move_iterator(decoded.begin()),std::make_move_iterator(decoded.end()));
+        debug_font_=assets::AptFontBinding{assets::parse_apt_bitmap_font(files.read(metrics)),{slot,meta.textures.front().width,meta.textures.front().height}};
+        std::cout<<"VERSION_OVERLAY \""<<version_line_<<"\" in the debug font ("<<debug_font_->metrics.glyphs.size()<<" glyphs, line height "
+                 <<debug_font_->metrics.line_height<<")\n";
+    }
+    void render_version_overlay(){
+        if(version_line_.empty()||!debug_font_)return;
+        const auto& font=*debug_font_;
+        constexpr float width=1280.f,height=720.f;
+        const float line=font.metrics.line_height>0.f?font.metrics.line_height:1.f;
+        const float y=(std::min)(height*0.15f,(height/line-3.f)*line);
+        float extent=0.f;
+        for(const char c:version_line_)if(const auto* g=font.metrics.mapped_glyph(static_cast<unsigned char>(c)))extent+=g->advance;
+        const float x_scale=render::frame_x_scale(assets::apt_screen());
+        const float aw=static_cast<float>((std::max)(1u,font.atlas.width)),ah=static_cast<float>((std::max)(1u,font.atlas.height));
+        const auto draw=[&](float x,float top,const float colour[4]){
+            for(const char c:version_line_){
+                const auto* g=font.metrics.mapped_glyph(static_cast<unsigned char>(c));if(!g)continue;
+                const float x0=x+g->x_offset,y0=top+g->y_offset,x1=x0+g->width,y1=y0+g->height;
+                const float u0=g->u/aw,u1=(g->u+g->width)/aw,v0=g->v/ah,v1=(g->v+g->height)/ah;
+                const std::array<std::array<float,4>,6> quad{{{x0,y0,u0,v0},{x1,y0,u1,v0},{x1,y1,u1,v1},{x0,y0,u0,v0},{x1,y1,u1,v1},{x0,y1,u0,v1}}};
+                pause_batches.push_back({static_cast<std::uint32_t>(pause_vertices.size()),6,false});
+                for(const auto& q:quad){render::UiVertex v;v.position[0]=(2.f*q[0]/width-1.f)*x_scale;v.position[1]=2.f*q[1]/height-1.f;
+                    v.uv[0]=q[2];v.uv[1]=q[3];for(int k=0;k<4;++k)v.colour[k]=colour[k];v.texture=font.atlas.slot;pause_vertices.push_back(v);}
+                x+=g->advance;
+            }
+        };
+        const float shadow[4]{0.f,0.f,0.f,1.f},white[4]{1.f,1.f,1.f,1.f};
+        const float left=width*0.5f-extent*0.5f;
+        draw(left+2.f,y+2.f,shadow);
+        draw(left,y,white);
+    }
+    std::string version_line_;
+    std::optional<assets::AptFontBinding> debug_font_;
 public:
     // HOST capture hook (--save-icon-shot PATH): PNGs of the presented frames 10 and 60 frames after each save icon appears
     // (PATH-1.png, PATH-2.png, ...), in a scene or on the loading screen. Process-wide, so it follows the icon across reloads.
