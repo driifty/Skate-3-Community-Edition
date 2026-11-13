@@ -1,3 +1,46 @@
+SOUNDS (2026-11-09 .. 13, Claude side session, branch `sounds` off main a6d32ff, worktree `..\skate3-sounds`, build
+`.TESTING BUILDS\builds\sounds`, launcher `.TESTING BUILDS\sounds.bat`; coordinator brief: all of Skate 3's sounds, TU3-faithful;
+user 2026-11-13: "speaking with wispp, his rust rewrite is already doing the darkcatch sounds see how its doing and then do that
+for all our sound", then two "still off" rounds with a retail and a port recording of the same line, then "the boom sound ... is
+the multiplyer stuff, so ye get that working", then: "pull merge clean up code space, dont rebuild playtest just yet"). MERGED
+into main (main merged into the branch first, conflicts resolved there, all targets rebuilt, ctest 194 / 194 and a sound replay on the merged
+tree); branch, worktree, test build and launcher removed. Not pushed. The playtest was NOT rebuilt (user's instruction).
+- What it is: 46 commits. The licensed soundtrack and the Music Player (MusicSystem, ipod.mpf / world.mpf PathFinder, zone
+  playlists, DJ zones, EA TRAX popup), FE cues for every pause submenu and the Replay Editor, world emitters and region
+  one-shots, world ambience, and every player sound class (rolling grains, Class_rolling layers, seams, wheels, rail / grind,
+  contacts: pops, catches, darkcatch, landings, wheel hits, hand grabs; collisions and bail body hits, push / off-board /
+  footsteps, clothing, flips + cloth, sense of speed, rattle, treatment, squeaks, skid, board slide).
+- Since 2026-11-13 every gameplay and FE sound plays on a C++ port of TU3's sound engine, taken from Wispp's Skate 2 Rust
+  rewrite (`..\skate 2 rust rewrite\crates\skate2-audio`, GPL-3.0, credit Wispp) and corrected to TU3 where TU3 differs:
+  `viewer/src/rwac/` (RenderWare Audio Core voices / plug-ins / sub mixes, XMA decoder, Splicer, AEMS, Nicotine MixMap objects,
+  GlobalEffects reverb / flange / the 8 effect sub mixes, FE HUD splices, SFXObj_Jitter / VU / the Music combo inputs). It reads
+  the retail files at run time (audio\audiofiles.big, grains.big, MixMapSK8.mxb, db.big); `SKATE3_OLD_AUDIO=1` keeps the old
+  per-class WinMM renderers (they need the decoded `private\game-audio` folders). Music playback, world emitters and the
+  startup FE are still on the old paths.
+- The last three fixes (the user's recordings): (1) AemsFlipAudio (flip whooshes + trick cloth) had a private MixMap copy pinned
+  at full volume, so it ignored the SFX slider: at the user's 10 % it played 20 dB over everything else. It reads the game's
+  MixMap now. (2) The combo multiplier reaches the mixer (Music DMix inputs 3 / 6, SFXObj_Music::UpdateParams 824D1208) and the
+  flips' fun meter (SFXObj_Tricks::UpdateFunMeter 824CD170). (3) fe `multiplyer_2` / `multiplyer_3` play when the sequence
+  multiplier changes to exactly x2 / x3 (HUD trick display update 82666BC0). Replaying the pad of the user's TU3 run with a copy
+  of their save, pops / landings / the level of the line are within 1-2 dB of the retail clip and the x3 boom matches in level
+  and length.
+- Merge notes: main had its own `--script-live` (one scripted tick a frame, no PNGs) and its own hidden-run rule (a --hidden run
+  is muted unless `--hidden-audio`). Kept both; the branch's real-time script mode is now `--script-realtime` (ticks on the
+  real-time accumulator, so sounds play at game speed), and a --hidden run that names an output (`--audio-out wav:<path>` /
+  `null`) keeps its sound objects (nothing reaches the speakers). FE cue lines of the Music Player and the Replay Editor were
+  re-applied on main's newer input code.
+- How to test sound: ALWAYS on a copy of the user's save (their SFX slider is at 10 %, music off): a fresh save hid the slider
+  bug for three rounds. Replay a TU3Trace pad with `--script-realtime --script-input <file> --spawn x,y,z --spawn-yaw d
+  --gesture-selections 18,7,12,10`, `--hidden --audio-out wav:<file>`; `SKATE3_AUDIO_CAPTURE=<wav>` (+ `SKATE3_ENGINE_STEMS=1`
+  for one track per engine voice), `SKATE3_ENGINE_MUTE=<voice>`, `SKATE3_TEST_MUSIC_OFF=1`, `SKATE3_TEST_COMBO=<hex>`. Compare
+  recordings by levels over each one's ambience floor.
+- Open: the run-jump mount landing is 9 dB quieter than retail's; the music system's DJ controller ignores the multiplier
+  (aud_interactive times15 / times2 / times3; only audible with music on); speech (no speech system), the MAIN mixer objects
+  Challenge / NIS / Pause / Menu / HOM; emitters, music and startup FE on the engine. The playtest still launches muted
+  (`_internal\launch.bat --mute-audio`): whether testers get sound is the user's call when they rebuild it.
+- Write-ups: research/AUDIO_CORE_PORT.md (the engine port, TU3 addresses, probes, the retail comparison),
+  research/SOUND_PROGRESS.md (the log), research/AUDIO_EVENT_COVERAGE.md.
+
 PARK EDITOR UI (2026-11-13, Claude side session, branch `park-editor-ui` off main b67dff4, worktree `..\skate3-park-editor-ui`,
 build `.TESTING BUILDS\builds\park-editor-ui`, launcher `.TESTING BUILDS\park-editor-ui.bat` (starts in StartPark, LB + B opens the
 editor); user: "items should rotate in the middle of the selection" + "pressing some submenu then pressing pause the state

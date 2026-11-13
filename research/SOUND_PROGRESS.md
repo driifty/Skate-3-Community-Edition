@@ -101,6 +101,13 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-13 (night) - merged into main
+
+- Main was merged into the branch first (252 commits), then the branch into main. In older entries below, `--script-live 1`
+  is now `--script-realtime` (main has its own `--script-live`: one scripted tick a frame), and a `--hidden` run needs
+  `--audio-out <null | wav:path>` or `--hidden-audio` to keep its sound objects. The sound code opens files through
+  `skate3::io` (main's long-path rule).
+
 ### 2026-11-13 (evening) — "still off": retail and port recordings of the same line compared
 
 - Your save has the SFX volume at 10 %. The flip whooshes and the clothing sounds on tricks ignored that slider (their

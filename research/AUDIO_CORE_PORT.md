@@ -196,7 +196,7 @@ samples were pre-decoded to WAV by vgmstream (against "never convert game files"
     in0 / in2 silence the world when paused), Music object inputs 3 / 6 (score multipliers), chain2 / chain3 users.
 - Retail comparison (2026-11-13 evening; the user's `SOUND TEST retail.mp4` = a TU3 run with trace
   `tu3-20261113-205106`, and `recomp version.mp4` = the port, same actions). Method: replay the trace's pad in the
-  port (`--script-live 1 --script-input`, spawn at the trace position; the port follows TU3's pops / landings tick for
+  port (`--script-realtime --script-input`, called `--script-live 1` on the branch before the merge; spawn at the trace position; the port follows TU3's pops / landings tick for
   tick), capture with `SKATE3_AUDIO_CAPTURE` + the new `SKATE3_ENGINE_STEMS=1` (every engine voice's Send as its own
   track, named `eng:<voice>><sub mix slot>`), and compare levels against the ambience floor of each recording.
   - With a fresh save (SFX slider 100 %) the port was already within a few dB of retail. With a COPY of the user's test
