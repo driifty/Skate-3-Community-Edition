@@ -34,6 +34,7 @@
 #include <iostream>
 #include <sstream>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <limits>
 #include <map>
@@ -288,6 +289,7 @@ struct GraphSkater::Impl {
     V4 previous_lateral_tilt{}; // AnimationFeedback 82DEFB6C..FB7C
     std::optional<ref::Frame> skeleton_root; // previous physics tick's animation_to_world (set_skeleton_root)
     std::optional<bool> manual_on_board;     // ==== skate3-phys ==== set_manual_board_target
+    bool pose_trace{};                       // ==== mount-stance DIAGNOSTIC ==== set_pose_trace (--board-offset-trace)
     // ProcessAnimAttributes scalar/flag subset of the previous animation tick.
     struct Processed {
         float turn{}, balance{}, hard_turn{};
@@ -568,6 +570,7 @@ void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& a
 }
 void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { impl_->foot_ik = observation; }
 void GraphSkater::set_manual_board_target(std::optional<bool> on_board) { impl_->manual_on_board = on_board; }
+void GraphSkater::set_pose_trace(bool on) { impl_->pose_trace = on; }
 // ==== wallride ====
 void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
 void GraphSkater::set_host_reckoning_order(bool host) { impl_->host_reckoning_order = host; } // ==== nocomply-speed ====
@@ -1353,6 +1356,105 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.pose_globals.assign(skater.hierarchy.begin(), skater.hierarchy.end()); // foot IK originals / targets
     out.pose_locals.reserve(skater.pose.size());
     for (const auto& s : skater.pose) out.pose_locals.push_back(sqt_to_matrix(s));
+    // ==== mount-stance DIAGNOSTIC (set_pose_trace, --board-offset-trace) ==== this tick's pose commands and the bones the off-board
+    // hand adjust reads (the board's record bone, both hands, both Hand_Reparented targets), for the blended pose and,
+    // when the list ends in a transition blend, for its two operands alone (the last Blend's weight forced to 0 / 1).
+    {
+        if (I.pose_trace) {
+            const auto& names = I.source->frames().bone_names;
+            const auto parents = I.source->parents();
+            const auto find = [&](std::string_view want) -> std::size_t {
+                for (std::size_t i = 0; i < names.size(); ++i) {
+                    if (names[i].size() != want.size()) continue;
+                    bool same = true;
+                    for (std::size_t k = 0; k < want.size() && same; ++k)
+                        same = std::tolower(static_cast<unsigned char>(names[i][k])) == std::tolower(static_cast<unsigned char>(want[k]));
+                    if (same) return i;
+                }
+                return names.size();
+            };
+            const std::size_t board = I.part_map.bone_indices[0], lh = I.part_map.bone_indices[3], rh = I.part_map.bone_indices[7];
+            const std::size_t lhr = find("LeftHand_Reparented"), rhr = find("RightHand_Reparented");
+            static bool once = false;
+            if (!once) {
+                once = true;
+                const auto chain = [&](std::size_t b) {
+                    std::string s;
+                    for (std::int32_t i = static_cast<std::int32_t>(b), n = 0; i >= 0 && static_cast<std::size_t>(i) < names.size() && n < 12; i = parents[static_cast<std::size_t>(i)], ++n)
+                        s += (s.empty() ? "" : " < ") + names[static_cast<std::size_t>(i)] + "#" + std::to_string(i);
+                    return s;
+                };
+                std::cout << "POSE_SKELETON board " << chain(board) << " | left hand " << chain(lh) << " | right hand " << chain(rh)
+                          << " | left target " << chain(lhr) << " | right target " << chain(rhr) << '\n';
+            }
+            const auto show = [&](const char* tag, const std::vector<Matrix>& g) {
+                const auto bone = [&](const char* label, std::size_t b) {
+                    if (b >= g.size()) return;
+                    const auto& m = g[b];
+                    std::cout << " | " << label << ' ' << m[3][0] << ',' << m[3][1] << ',' << m[3][2] << " z " << m[2][0] << ',' << m[2][1] << ',' << m[2][2]
+                              << " y " << m[1][0] << ',' << m[1][1] << ',' << m[1][2];
+                };
+                std::cout << tag << " tick " << lab.ticks();
+                bone("board", board); bone("lh", lh); bone("lhr", lhr); bone("rh", rh); bone("rhr", rhr);
+                std::cout << '\n';
+            };
+            std::cout << "POSE_CMDS tick " << lab.ticks() << ':';
+            for (const auto& c : skater.pose_commands) {
+                switch (c.kind) {
+                case PoseCommand::Kind::Clip: std::cout << " [clip " << c.name << " t " << c.time << " prev " << c.previous_time << " loops " << c.loops << ']'; break;
+                case PoseCommand::Kind::Blend: std::cout << " [blend " << c.weight << ']'; break;
+                case PoseCommand::Kind::ChannelBlend: std::cout << " [channelblend " << c.weight << (c.flag ? " from-weights" : "") << ']'; break;
+                case PoseCommand::Kind::WeightedBlend: std::cout << " [weighted"; for (const float w : c.weights) std::cout << ' ' << w; std::cout << ']'; break;
+                case PoseCommand::Kind::Pose: std::cout << " [pose " << c.name << ']'; break;
+                case PoseCommand::Kind::Add: std::cout << " [add" << (c.flag ? " motion-a" : "") << ']'; break;
+                case PoseCommand::Kind::Mirror: std::cout << " [mirror " << c.trajectory_mode << ']'; break;
+                }
+            }
+            std::cout << '\n';
+            show("POSE_BONES", skater.hierarchy);
+            std::size_t last = skater.pose_commands.size();
+            // The FIRST Blend is the base tree's transition while a clip blends in (later ones belong to channel subtrees).
+            for (std::size_t i = 0; i < skater.pose_commands.size(); ++i)
+                if (skater.pose_commands[i].kind == PoseCommand::Kind::Blend) { last = i; break; }
+            const auto variant = [&](const std::string& tag, const std::vector<PoseCommand>& commands) {
+                try {
+                    show(tag.c_str(), skater.evaluator.hierarchy(skater.evaluator.evaluate(commands)));
+                } catch (const std::exception& e) { std::cout << "POSE_TRACE error " << tag << ' ' << e.what() << '\n'; }
+            };
+            if (last < skater.pose_commands.size()) {
+                for (int side = 0; side < 2; ++side) {
+                    auto commands = skater.pose_commands;
+                    commands[last].weight = side == 0 ? 0.f : 1.f;
+                    variant(side == 0 ? "POSE_FROM" : "POSE_TO", commands);
+                }
+            }
+            // Each channel switched off (its ChannelBlend weight forced to 0), in list order.
+            std::size_t channel = 0;
+            for (std::size_t i = 0; i < skater.pose_commands.size(); ++i) {
+                if (skater.pose_commands[i].kind != PoseCommand::Kind::ChannelBlend) continue;
+                auto commands = skater.pose_commands;
+                commands[i].weight = 0.f;
+                variant("POSE_CH" + std::to_string(channel++) + "_OFF", commands);
+            }
+            if (channel > 1) { // every channel off: the base tree alone
+                auto commands = skater.pose_commands;
+                for (auto& c : commands) if (c.kind == PoseCommand::Kind::ChannelBlend) c.weight = 0.f;
+                variant("POSE_BASE", commands);
+            }
+            // The other foot's mount clip (BR_LF_AIR_INTO_MOUNT_* <-> BR_RF_AIR_INTO_MOUNT_*), same times and weights.
+            {
+                auto commands = skater.pose_commands;
+                bool swapped = false;
+                for (auto& c : commands) {
+                    if (c.kind != PoseCommand::Kind::Clip || c.name.find("AIR_INTO_MOUNT") == std::string::npos) continue;
+                    const auto lf = c.name.find("_LF_"), rf = c.name.find("_RF_");
+                    if (lf != std::string::npos) { c.name.replace(lf, 4, "_RF_"); swapped = true; }
+                    else if (rf != std::string::npos) { c.name.replace(rf, 4, "_LF_"); swapped = true; }
+                }
+                if (swapped) variant("POSE_SWAP", commands);
+            }
+        }
+    }
     // ==== hands ==== SkaterManager::UpdateAnimation3 82596DB8 runs DispatchHandsFaceAnim after the
     // body's evaluation: the same tree state writes the blend-pose buffer, then each hand's stream runs.
     if (I.hands) {

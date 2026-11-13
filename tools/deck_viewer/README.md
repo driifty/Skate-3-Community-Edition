@@ -1911,6 +1911,28 @@ bounce 200 -> 100 at 283). With both HOST flags the 37 logs are identical to the
 also prints a `POSSESSION` line per tick while the controller runs and for 60 ticks after it stops: 448, mounting,
 the retrieval progress, deck position and velocity, skater group and partial ragdoll, and the board part contacts.
 
+The carried board's hook target in BipedGround (2026-11-13, research/MOUNT_STANCE.md): TU3's skeleton update 82BDE060
+retains Skeleton12624, drive frame 0 after ProcessData has applied the off-board hand adjust (UpdateOffboardAdjust
+82BD8F10 + UpdateSkateboardOffsetTransform 82BDD630), so the hook target is the board in the IK hand. `update_ground`
+now passes that frame (`o.drive_frames[0]`, as 501 / 503 and the hand drives did) instead of the mapped record board;
+before, the deck followed a level hook target out of the hand from the drop clip on, left the hand flat and fast, and a
+run + jump next to it passed the landing assist 82D78D30 and went 501 -> 503. `--host-ground-record-board` restores the
+old argument. While the board is held (448 = 1) `--offboard-trace` also prints `HELD_BOARD tick N`: the hook target, the
+deck frame the hand HardDrive asks for (physical hand x inverse parent frame), the deck, the drive words, the unblended
+target (TU3Trace `target_z*` / `target_p*`) and the BoardAnimation blend state.
+
+Pose dump for the held-board target (`--board-offset-trace`, diagnostic only; nothing extra is evaluated without the
+flag): `BOARD_FRAME tick N` prints drive frame 0 before and after the board offset, the offset and the root;
+`GraphSkater::set_pose_trace` prints `POSE_SKELETON` once (the bone chains of the board's record bone, both hands and
+both Hand_Reparented IK targets) and per tick `POSE_CMDS` (the pose command list: clips with their times, blend and
+channel weights), `POSE_BONES` (those five bones of the evaluated pose) and the same bones for variants of the command
+list: `POSE_FROM` / `POSE_TO` (the first Blend's weight forced to 0 / 1: the transition's operands), `POSE_CHk_OFF`
+(channel k's weight 0), `POSE_BASE` (no channels), `POSE_SWAP` (the other foot's BR_LF_ / BR_RF_AIR_INTO_MOUNT_* clip).
+The target is root x board bone x inverse(hand target bone) x hand bone, so the notes-folder tools (`pose.py`,
+`variants.py`) rebuild it for every variant and compare it with a TU3Trace recording's `target_*` columns. When
+replaying a TU3 recording, pass the recorded player's gesture slots (`--gesture-selections U,D,L,R`): a D-pad press
+in the off-board air plays a gesture on the arm that carries the board and moves the target by 0.1 - 0.2 m.
+
 #### Mirrored stance (Processed2476 bit 2)
 
 Fixed 2026-10-29 (user play test: getting off after riding fakie / switch, or

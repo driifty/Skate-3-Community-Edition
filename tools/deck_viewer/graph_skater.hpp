@@ -506,6 +506,9 @@ public:
     // Skate 3 animation_phase.rs / controls.rs graph_offboard): the off-board byte State75 the graph, the gestures and
     // the stick remap read comes from it instead of the published category. nullopt: the published category.
     void set_manual_board_target(std::optional<bool> on_board);
+    // ==== mount-stance DIAGNOSTIC ==== POSE_CMDS / POSE_BONES / POSE_FROM / POSE_TO lines on stdout every tick: the pose
+    // commands and the bones the off-board hand adjust reads (--board-offset-trace).
+    void set_pose_trace(bool on);
     // Foot IK observations for the next tick (nullopt, --host-foot-ik: the old
     // HOST values, support false and the record's toe-part translations).
     void set_foot_ik(std::optional<FootIkObservation> observation);
