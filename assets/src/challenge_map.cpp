@@ -452,6 +452,8 @@ bool PauseFrontEnd::open_screen(std::string_view row) {
     current_ = found->second;
     current_->open();
     screen_over_set_ = false;
+    under_.clear();
+    pop_to_world_ = false;
     state_ = State::screen;
     events.push_back("FE push " + std::string(row));
     return true;
@@ -463,8 +465,20 @@ bool PauseFrontEnd::open_screen_alone(std::string_view row) {
     current_ = found->second;
     current_->open();
     screen_over_set_ = false;
+    under_.clear();
+    pop_to_world_ = false;
     state_ = State::screen;
     events.push_back("FE push " + std::string(row) + " (no crossbar)");
+    return true;
+}
+
+bool PauseFrontEnd::push_overlay(std::string_view row) {
+    const auto found = screens_.find(row);
+    if (found == screens_.end() || !found->second || state_ != State::screen || !current_) return false;
+    if (current_ != found->second) under_.push_back(current_); // the same overlay again keeps what it was pushed over
+    current_ = found->second;
+    current_->open();
+    events.push_back("FE push " + std::string(row) + " (overlay)");
     return true;
 }
 
@@ -479,6 +493,9 @@ void PauseFrontEnd::toggle() {
     switch (state_) {
     case State::screen:
         if (current_) current_->close();
+        for (auto* screen : under_) if (screen) screen->close(); // the screens under an overlay leave with it
+        under_.clear();
+        pop_to_world_ = false;
         screen_over_set_ = false;
         crossbar_.release_blur();
         state_ = State::closed;
@@ -633,6 +650,20 @@ void PauseFrontEnd::input(FeInput input) {
     if (state_ == State::screen && current_) {
         if (current_->input(input)) {
             current_->close();
+            if (!under_.empty()) { // ==== skate.Park editor ==== an overlay: the screen under it stayed open and is current again
+                current_ = under_.back();
+                under_.pop_back();
+                pop_to_world_ = false;
+                events.push_back("FE pop overlay");
+                return;
+            }
+            if (std::exchange(pop_to_world_, false)) { // pushed over the game: back to it, no crossbar (TU3 state 53's B)
+                screen_over_set_ = false;
+                crossbar_.release_blur();
+                state_ = State::closed;
+                events.push_back("FE pop screen (to the world)");
+                return;
+            }
             if (screen_over_set_) { // ==== Call Skater ==== the host leaves the set for the world, where the crossbar re-enters
                 screen_over_set_ = false;
                 state_ = State::closed;
@@ -642,6 +673,8 @@ void PauseFrontEnd::input(FeInput input) {
             crossbar_.open(false); // the pause blur stays up
             state_ = State::crossbar;
             events.push_back("FE pop screen");
+        } else {
+            pop_to_world_ = false; // asked for, but the screen stayed open: the request does not outlive that input
         }
         return;
     }

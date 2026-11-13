@@ -152,6 +152,17 @@ public:
     // ==== Call Skater ==== the row's screen over the character-creator set (the set is its own scene here): when it closes the
     // front end closes too, and the host returns to the world with the crossbar (TU3 827064D8 pops state 62 to the crossbar).
     bool open_screen_over_set(std::string_view row);
+    // ==== skate.Park editor ==== The row's screen pushed OVER the current screen, which stays open under it and is the current
+    // screen again when the overlay closes: no crossbar opens in between. TU3 pushes the editor's quick menu (FE state 54) over
+    // the editor (state 53: 825C9F88 -> 82D0AEF0, PopState back) and shows its popups over the state (StateManagerFrontEnd's
+    // popup list). The same overlay pushed again while it is current only reopens it (a popup replaced by the next one). False
+    // when no screen is current (the caller opens it the usual way).
+    bool push_overlay(std::string_view row);
+    // The screen at the bottom of the overlay pile (the one the overlays were pushed over); nullptr without an overlay.
+    const FeScreen* overlay_base() const { return state_ == State::screen && !under_.empty() ? under_.front() : nullptr; }
+    // The current screen's next close leaves the front end with no crossbar: a screen that was pushed over the game itself and
+    // pops back to it (TU3: FE state 53's B, 825CB440 -> Flow message 119). Asked while the screen handles the input that closes it.
+    void pop_to_world() { pop_to_world_ = true; }
     const FeScreen* current_screen() const { return state_ == State::screen ? current_ : nullptr; }
     // The Free Play skater picker (cas/spawnskater.apt, eScreenMode_Freeskate) shown between the Free Play row and the options screen.
     // INFERRED order: the user reports the picker sits between the pause menu and the traffic / pedestrian screen.
@@ -200,6 +211,8 @@ private:
     bool picker_in_set_ = false; // the picker was opened by open_spawn_picker (the character-creator set scene)
     std::string challenge_action_;
     bool screen_over_set_ = false; // current_ was opened by open_screen_over_set
+    std::vector<FeScreen*> under_; // push_overlay: the screens under current_, bottom first (they stay open)
+    bool pop_to_world_ = false;    // pop_to_world: current_'s close ends in State::closed
     State state_ = State::closed;
 };
 

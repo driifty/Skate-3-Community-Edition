@@ -424,6 +424,19 @@ inline void set_teleport_slots(const std::array<TeleportSlot, 4>& slots) {
     }
 }
 inline bool advance_snap(const sa::DropperCatalogItem* r) { return r && r->advance_snap != 0 && r->advance_snap != 0xFF; } // row slot 2
+// ==== marker pieces ==== AddPiece 0x828662B8's piece flag 2 (never fused into the GroundPool): cap.IgnoreFuser set, OR the recipe id
+// is in the terrain manager's "locator" hash T+0x3B2C (0x828667C8 != -1). RECOVERED: 0x82865CF0 fills that hash from the terrain_vi
+// collections (class 0x0BA7323C, GetLeafCollections; key = each collection's recipe id attribute BCFAA75D7A7A5918), i.e. the marker
+// pieces: the eight teleporter starts / ends and the start marker. Their models carry a small collision volume (what the editor
+// picks them by), which therefore is in the TerrainPool only: the skater never stands on or runs into a teleporter.
+// has_locator: park_editor's terrain_vi table (marker_of), set once it is loaded; the recipe's category stands in before that
+// (HOST: the shipped markers are exactly the "Teleports" and "Spawner" components).
+inline std::function<bool(std::uint64_t)> has_locator;
+inline bool no_fuse(const sa::DropperCatalogItem* r, std::uint64_t id) {
+    if (r && r->ignore_fuser == 1) return true;
+    if (has_locator && has_locator(id)) return true;
+    return r && (r->category == "Teleports" || r->category == "Spawner");
+}
 // SkateParkView (0x827765C0): every committed terrain piece without IgnoreFuser is fused into one mesh, appended to the World's
 // GroundPool; the dynamic objects keep their own meshes (DMOPool). `extra` = pieces being placed (ghosts, 0x828662B8 ghost = 1) get no
 // collision. The pieces go to the bake in the view's list order (ParkState::view_order: the terrain hash walk of the last 828671C0,
@@ -458,7 +471,7 @@ inline std::vector<FusePiece> terrain_input(std::size_t& terrain_only) {
         const auto arena = arena_of(p.id);
         if (!arena || (is_hidden && is_hidden(p.serial))) continue;
         const auto* r = recipe(p.id);
-        if (r && r->ignore_fuser == 1) { ++terrain_only; continue; } // TerrainPool only (see above)
+        if (no_fuse(r, p.id)) { ++terrain_only; continue; } // TerrainPool only (see above): IgnoreFuser pieces and the markers
         const auto& meshes = meshes_of(arena);
         for (std::size_t m = 0; m < meshes.size(); ++m) input.push_back({arena, m, p.rows});
     }
@@ -597,7 +610,7 @@ inline std::optional<TerrainRayHit> terrain_only_raycast(skate3::Vec3 o, skate3:
     for (const auto& p : park.pieces) {
         if (is_hidden && is_hidden(p.serial)) continue;
         const auto* r = recipe(p.id);
-        if (!r || r->ignore_fuser != 1) continue;
+        if (!r || !no_fuse(r, p.id)) continue;
         const auto* local = local_collision(arena_of(p.id));
         if (!local) continue;
         const auto& w = p.rows; // rows are orthonormal: model = rows * (world - origin)
