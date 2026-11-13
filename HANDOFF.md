@@ -9,7 +9,7 @@ reference index for strings IDA misses).
 - Found: nearly all EA debug UI (Debug Frontend / Pause / Character / Online / Movie menus, AI path options, the debug overlay,
   Lua Debug.* text, debug animations, debug buttons, the Skate 2 cheat list) is stripped: code gone, strings left. Two features
   survive whole: TU3's Manual Cam and a build-version line (DisplayGameVersion 8280AF30, "701313  Build Date: 8/13/2010"; built
-  and checked on the branch, commit 3dd394e, then dropped by the user; the write-up says how to redo it).
+  and checked on the branch, commit 989115f, then dropped by the user; the write-up says how to redo it).
 - Merged: the F2 debug camera (`[dev] debug_camera = on`, `--debug-camera`, `--debug-camera-test ON,SPAWN`) now flies TU3's
   Manual Cam, CameraPresentation::UpdateManualCam 827A0490 (tools/deck_viewer/manual_cam.hpp, units manual_cam_step), with the
   Vault tuning read at run time (debugmanager D7EDBD362D7D2152: boost 2.0, dead zone 0.01, turn 90, base 0.05): left stick flies
@@ -20,7 +20,8 @@ reference index for strings IDA misses).
 - The playtest's config.ini (build-dist) still describes the old controls in its debug_camera comment; the next playtest build
   writes new files with the new text (playtest_config.hpp default_text); existing files keep their comments.
 - Checked (hidden, University, Easy, on the branch): Vault values read; the camera flies 0.05 + 2.0 x RT per 30 Hz frame; B
-  places the deck under the camera (Teleporting 702). Merged-tree build / ctest: see the merge commit's notes below.
+  places the deck under the camera (Teleporting 702). Rebased on main a810a38: fresh Release build of all targets clean (configured
+  with the gesture-test path), ctest 187/187 with --parallel 8 (main's 186 + manual_cam_step).
 
 BODY SPINS / BODY FLIPS ON THE TRICK DISPLAY (2026-11-13, Claude side session, branch `body-tricks` off main 6f246a0,
 worktree `..\skate3-body-tricks`, build `.TESTING BUILDS\builds\body-tricks`, launcher `.TESTING BUILDS\body-tricks.bat`;

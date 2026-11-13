@@ -114,7 +114,7 @@ pen + xoffset, top = y + yoffset (sub_82808388).
 Gate: its only caller is `DebugFE::Render` 826D3014, behind `byte_830CEC28`, which has exactly one reference in the image
 (that read) and is 0. `DebugFE` itself is unreachable (section 4).
 
-Port: built on the `debug-leftovers` branch (commit 3dd394e, `PauseMenuHost::load_version_overlay` / `render_version_overlay`
+Port: built on the `debug-leftovers` branch (commit 989115f, `PauseMenuHost::load_version_overlay` / `render_version_overlay`
 behind `[dev] version_overlay`) and checked in a hidden run (screenshot `debug-leftovers-manualcam-version.png` in the
 side-session notes), then dropped at the user's request; it is not in main. To redo it: read the three strings from the
 executable image the pause host already loads (0x821A2108, the pointer at 0x8302C7FC, 0x8222B6FC), load
