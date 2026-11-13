@@ -1,8 +1,13 @@
-THE CARRIED BOARD FOLLOWS THE HAND IN BIPEDGROUND (2026-11-13, Claude side session, branch `mount-stance` off main 47d4d24,
-worktree `..\skate3-mount-stance`, build `.TESTING BUILDS\builds\mount-stance`, launcher `.TESTING BUILDS\mount-stance.bat`;
+THE CARRIED BOARD FOLLOWS THE HAND IN BIPEDGROUND (2026-11-13, Claude side session, branch `mount-stance`;
 user: tricklines report body flips going a different way than in retail, then "Do this task here": the run-jump mount that
 ends in the wrong stance; then "Yes, chase it" for the speed after the mount; then "the flips feel good at least to me ...
-if you wanna stop then ye" and "Yes, merge it"). Committed on the branch and merged into main 2026-11-13; not pushed.
+if you wanna stop then ye" and "Yes, merge it"). MERGED into main as a1bbc85 (commit c107d76, rebased onto 538a058);
+not pushed. Rebased tree: Release build of all targets clean, ctest 187 / 187, the TU3 replay unchanged (hand-back on
+TU3's tick, stance bit equal on 277 of 277 ticks). Removed after the merge: the branch, the worktree
+`..\skate3-mount-stance`, the test build `.TESTING BUILDS\builds\mount-stance` with its launcher, and the session's IDA
+copy. The playtest was not rebuilt (the user does that). STOPPED at the user's word: no TU3Trace watches were added, and
+a last check of the 0.8 s flip gate found no systematic difference (flat-ground replay: 7 of 8 airs on TU3's tick count,
+apex within 1 cm; the one flip that differs is a 50-tick air, where TU3 itself starts 3 of 8).
 Write-up with the evidence and every TU3 address: research/MOUNT_STANCE.md. The audit that led here (flip code against TU3:
 all matching) is in the side-session notes `body-flips-audit.md`.
 - Symptom (replay of TU3Trace tu3-20261112-115425 ticks 2585..2870, same pad, `--spawn 308.682,74.0875,-438.964

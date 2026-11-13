@@ -1,7 +1,7 @@
 # The carried board: BipedGround's held-board target (mount-stance, 2026-11-13)
 
-Branch `mount-stance` (worktree `..\skate3-mount-stance`, build `.TESTING BUILDS\builds\mount-stance`, launcher
-`.TESTING BUILDS\mount-stance.bat`). Target: Skate 3 Xbox 360 TU3, Easy. Evidence labels as in `AGENTS.md`.
+Branch `mount-stance`, merged into main as a1bbc85 on 2026-11-13 (its worktree, test build and launcher were removed
+after the merge). Target: Skate 3 Xbox 360 TU3, Easy. Evidence labels as in `AGENTS.md`.
 
 ## What was wrong
 
