@@ -1,6 +1,8 @@
 BODY SPINS / BODY FLIPS ON THE TRICK DISPLAY (2026-11-13, Claude side session, branch `body-tricks` off main 6f246a0,
 worktree `..\skate3-body-tricks`, build `.TESTING BUILDS\builds\body-tricks`, launcher `.TESTING BUILDS\body-tricks.bat`;
-user: "body rotations dont count" / "body flips dont show up"). NOT merged, not pushed; waiting for the user to try it.
+user: "body rotations dont count" / "body flips dont show up"). MERGED into main 47d4d24 (2026-11-13, user: "Merge it";
+main had not moved since 6f246a0, merged tree Release build clean, ctest 186/186); branch, worktree, test build, launcher
+and IDA copy removed (the worktree folder moved to the session scratchpad). Not pushed.
 Write-up with every TU3 address: research/BODY_TRICKS.md.
 - What was missing (baseline runs of 6f246a0): the points were already right (air_body_spin banks ollie 10 + spin 360;
   a BS grab backflip scores AirPointsPerFlip x the in-air scalar), but the HUD only ever showed the bare trick name.
