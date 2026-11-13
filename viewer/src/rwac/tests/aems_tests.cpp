@@ -210,7 +210,7 @@ void csis_handles_and_clients() {
     CHECK_EQ(handle.private_, 3u);
     CHECK_EQ(registry.set_handle(handle, csis::DescKind::Class, {"cls", 0x7777, static_cast<std::int16_t>(0x3C01)}), csis::OK);
     CHECK_EQ(handle.private_, 3u);
-    CHECK_EQ(registry.set_handle(handle, csis::DescKind::Class, {"cls", 0x1111, 0x1234}), csis::ERROR_NOT_FOUND);
+    CHECK_EQ(registry.set_handle(handle, csis::DescKind::Class, {"cls", 0x1111, 0x1234}), csis::ERROR_NOTFOUND);
     CHECK_EQ(handle.private_, 3u); // unchanged on failure
 
     // validate: negative key passes through, unbound -6, stale -3 (and the handle is cleared).

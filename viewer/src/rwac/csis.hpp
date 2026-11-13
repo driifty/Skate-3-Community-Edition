@@ -27,7 +27,8 @@ inline constexpr std::int32_t OK = 0;
 inline constexpr std::int32_t ERROR_ALLOC = -1;
 inline constexpr std::int32_t ERROR_STALE = -3;
 inline constexpr std::int32_t ERROR_NO_CLIENTS = -4;
-inline constexpr std::int32_t ERROR_NOT_FOUND = -5;
+// (Csis ERROR_NOT_FOUND; renamed because winerror.h defines ERROR_NOT_FOUND as a macro.)
+inline constexpr std::int32_t ERROR_NOTFOUND = -5;
 inline constexpr std::int32_t ERROR_UNBOUND = -6;
 
 // `Csis::InterfaceHandleData` (`FunctionHandle`, `ClassHandle`, `GlobalVariableHandle`).
@@ -266,7 +267,7 @@ public:
                 }
             }
         }
-        return ERROR_NOT_FOUND;
+        return ERROR_NOTFOUND;
     }
 
     // The handle check every `*Fast` call starts with: the descriptor, or the error (a stale

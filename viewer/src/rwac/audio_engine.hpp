@@ -20,6 +20,12 @@
 #include "aems/player.hpp"
 #include "../audio_capture.hpp"
 #include "../audio_device.hpp"
+#include "skate3/assets/big_archive.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <string>
 
 #include <windows.h>
 #include <mmreg.h>
@@ -61,6 +67,65 @@ public:
     // frame under the engine lock while `id` is registered with core.add_before_commands_timer.
     void set_timer_client(std::uint32_t id, std::function<void(AudioCore&, float)> fn) { timer_clients_[id] = std::move(fn); }
     void clear_timer_client(std::uint32_t id) { timer_clients_.erase(id); }
+
+    // The retail audio data (`data/audio/audiofiles.big`): opened once; subscribes every Csis interface (.csi) as
+    // `AudioSystem::Initialize` 0x82509c18 loads the event systems. Caller holds lock(). Returns false when missing.
+    bool open_game_audio(const std::filesystem::path& audiofiles_big) {
+        if (audiofiles_) return true;
+        if (!std::filesystem::is_regular_file(audiofiles_big)) return false;
+        audiofiles_ = std::make_unique<skate3::assets::BigArchive>(audiofiles_big);
+        std::vector<std::pair<std::string, const skate3::assets::BigEntry*>> interfaces;
+        for (const auto& e : audiofiles_->entries())
+            if (lower(e.path).ends_with(".csi")) interfaces.emplace_back(backslashes(e.path), &e);
+        std::sort(interfaces.begin(), interfaces.end(), [](const auto& a, const auto& b) { return lower(a.first) < lower(b.first); });
+        for (const auto& [name, entry] : interfaces) {
+            const auto bytes = audiofiles_->read(*entry);
+            aems.subscribe_interface(name, bytes);
+        }
+        return true;
+    }
+    bool game_audio_open() const { return audiofiles_ != nullptr; }
+
+    // A splice bank into SpliceManager slot `slot` (TU3 AudioAssetManager::SyncLoad of eAssetType_SplicerData:
+    // 0 Skate_Collisions, 1 Skate_Metal, 2 the Hall of Meat set, 3 Sk82_Whsh_Bys, 5 sk8_menu, 6 CellPhone_Rings,
+    // 7 sk8_foley), loaded once. `member` like "data/audio/sk8_menu.bnk". Caller holds lock().
+    bool splice_bank(std::size_t slot, std::string_view member) {
+        if (const auto it = splice_banks_.find(slot); it != splice_banks_.end()) return it->second;
+        bool ok = false;
+        if (audiofiles_) {
+            if (const auto* entry = find_entry(member)) {
+                auto bytes = std::make_shared<const std::vector<std::uint8_t>>(audiofiles_->read(*entry));
+                ok = !splicer.load_bank(std::move(bytes), slot).has_value();
+            }
+        }
+        splice_banks_[slot] = ok;
+        return ok;
+    }
+
+    // An AEMS module bank (`SNDAEMS_addmodulebank`), loaded once; `member` like "data/audio/Common.abk". Caller holds lock().
+    std::optional<std::int32_t> aems_bank(std::string_view member) {
+        const auto key = lower(std::string(member));
+        if (const auto it = aems_banks_.find(key); it != aems_banks_.end()) return it->second;
+        std::optional<std::int32_t> handle;
+        if (audiofiles_) {
+            if (const auto* entry = find_entry(member)) {
+                auto bytes = std::make_shared<const std::vector<std::uint8_t>>(audiofiles_->read(*entry));
+                handle = aems.add_module_bank(core, backslashes(entry->path), std::move(bytes));
+            }
+        }
+        aems_banks_[key] = handle;
+        return handle;
+    }
+
+    // The engine's part of one audio update (`AudioSystem::Update`): `SpliceManager::Update` (ProcessQueued: start
+    // queued samples, cull beyond 60) and GlobalEffects switching the TU3 effects off again (sub_82491180). Exactly
+    // one owner calls it once per game frame (HOST: the deck viewer's pause-menu host until the gameplay sounds move
+    // onto the engine, then the main loop). Caller holds lock().
+    void frame() {
+        ++frames_called_;
+        splicer.update(core);
+        global_effects.reset_skate3_effects();
+    }
 
     // Opens the one output stream (idempotent). Call once the first sound object exists.
     void start_output() {
@@ -125,6 +190,27 @@ private:
     AudioEngine() { aems.env_send_sub_mix = global_effects.reverb_sub_mix(); }
     AudioEngine(const AudioEngine&) = delete;
     AudioEngine& operator=(const AudioEngine&) = delete;
+
+    static std::string lower(std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    }
+    static std::string backslashes(std::string s) { std::replace(s.begin(), s.end(), '/', '\\'); return s; }
+    const skate3::assets::BigEntry* find_entry(std::string_view member) const {
+        auto want = lower(std::string(member));
+        std::replace(want.begin(), want.end(), '\\', '/');
+        for (const auto& e : audiofiles_->entries()) {
+            auto name = lower(e.path);
+            std::replace(name.begin(), name.end(), '\\', '/');
+            if (name == want) return &e;
+        }
+        return nullptr;
+    }
+
+    std::uint64_t frames_called_{};
+    std::unique_ptr<skate3::assets::BigArchive> audiofiles_;
+    std::map<std::size_t, bool> splice_banks_;
+    std::map<std::string, std::optional<std::int32_t>> aems_banks_;
 
     static constexpr std::size_t kBuffers = 8;
     struct Buffer { WAVEHDR header{}; std::array<std::int16_t, FRAME_SAMPLES * 2> pcm{}; };
