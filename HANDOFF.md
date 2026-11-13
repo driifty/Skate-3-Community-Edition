@@ -1,7 +1,7 @@
 SOUND FROM THE RETAIL FILES ALONE (2026-11-13 late, Claude side session, branch `sound-retail` off main 39a9f7c, worktree
 `..\skate3-sound-retail`, build `.TESTING BUILDS\builds\sound-retail`; coordinator: the playtest is getting sound, testers have no
 decoded `private\game-audio`, and most classes were gated on those folders even on the audio engine). DONE and MERGED into main
-(see the follow-up line above this entry for the hash); branch, worktree and test build removed. build-main / build-dist NOT
+6cecf00 (commit 74c8209; ctest 194 / 194, main had not moved); branch, worktree and test build removed. build-main / build-dist NOT
 touched (the coordinator rebuilds them).
 - On the engine every player / FE sound class now starts from the retail files only: `audio\audiofiles.big`, `audio\grains.big`,
   `audio\wheels.big`, `audio\MixMapSK8.mxb` (the folder beside the `--game-data` big folder) and `big\db.big`. Those four audio
