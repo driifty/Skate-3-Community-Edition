@@ -1,3 +1,67 @@
+THE CARRIED BOARD FOLLOWS THE HAND IN BIPEDGROUND (2026-11-13, Claude side session, branch `mount-stance` off main 47d4d24,
+worktree `..\skate3-mount-stance`, build `.TESTING BUILDS\builds\mount-stance`, launcher `.TESTING BUILDS\mount-stance.bat`;
+user: tricklines report body flips going a different way than in retail, then "Do this task here": the run-jump mount that
+ends in the wrong stance; then "Yes, chase it" for the speed after the mount; then "the flips feel good at least to me ...
+if you wanna stop then ye" and "Yes, merge it"). Committed on the branch and merged into main 2026-11-13; not pushed.
+Write-up with the evidence and every TU3 address: research/MOUNT_STANCE.md. The audit that led here (flip code against TU3:
+all matching) is in the side-session notes `body-flips-audit.md`.
+- Symptom (replay of TU3Trace tu3-20261112-115425 ticks 2585..2870, same pad, `--spawn 308.682,74.0875,-438.964
+  --spawn-yaw -63.26`): Y dismount, sprint, board dropped, X + RB jump, Y + d-pad in the air. TU3 stays in BipedAir 501 for
+  49 ticks and mounts at 17 m/s unflipped; the port went 501 -> LandingOnDeck 503 after two ticks and rode off at 2.9 m/s
+  with the board flipped, so the next body flip went the opposite way (flip direction = Processed2468 bit 20).
+- Cause (RECOVERED): TU3's BipedGround skeleton update 82BDE060 retains Skeleton12624, drive frame 0 after ProcessData
+  82BD8918 has applied the off-board hand adjust (UpdateOffboardAdjust 82BD8F10 + UpdateSkateboardOffsetTransform), as the
+  held board's hook target. The port's `update_ground` (tools/deck_viewer/offboard_owner.hpp) passed the mapped record
+  board instead; 501 / 503 and the hand drives already used the adjusted frame. From the drop clip on the hook target went
+  level and the deck followed it out of the hand, so the board left the hand flat, 0.3 m/s faster and aligned with its
+  travel, rolled on at 3.0 m/s (TU3: lands on an edge, 2.55) and passed LandingOnDeckManager::assist's 3.5 m/s test
+  (port 3.20, TU3 3.74) -> OffBoard 316 / CanLandOnBoard -> Mount.Air.IntoLandingOnBoard.
+- Fix: `update_ground` passes `o.drive_frames[0]`. `--host-ground-record-board` restores the old argument. New diagnostic
+  under `--offboard-trace`: `HELD_BOARD tick N` (hook target, the frame the hand drive asks for, the deck, the unblended
+  target, the blend state).
+- Result on the replay (hidden, muted, University, Easy): board at release yaw -47.1 / pitch -15.1 at 2.96 m/s (TU3 -49.0 /
+  -15.6, 2.91), 2.58 m/s once landed (2.52), assist test 3.76 / 3.84 (3.74 / 3.83), 501 on 2662..2710 and the hand-back at
+  2711 as in TU3, stance bit equal on 277 of 277 ticks. A second replay of the same recording (from 2971, an 11.9 m/s air
+  mount and a front flip) keeps every state change on its tick and the stance on 346 of 346.
+- THE SPEED AFTER THE HAND-BACK (12.4 m/s against TU3's 17.4; user: "Yes, chase it"; nothing changed, full account in
+  research/MOUNT_STANCE.md "The speed after the hand-back"):
+  (1) Most of the hold difference was the REPLAY: the player presses D-pad down with Y at 2700 (TU3 gesture 7 DUNNO, trace
+  columns gesture_id / gesture_on) and the scratch profile had the default gesture slots {0,1,2,3}; the player's TU3 skater
+  has {18,7,12,10}. The held-board target rides the animated hand (root x board bone x the 82BF1A78 hand mapping), so the
+  gesture moves it. With `--gesture-selections 18,7,12,10` the target is within 0.02 - 0.06 m / 1 - 4 deg of TU3's on
+  2701..2709 (default slots: 0.12 - 0.23 m, 9 - 16 deg) and deck / target / hips relative to the root within 0.01 - 0.05 m.
+  (2) Re-read in TU3 and equal to the port: 82BDD630, 82BD8F10, 82BF1A78, 82BF1C68, 82BDDD70, TransitionBlend 82B96058 /
+  82B961F8 / 82B963D8, MatchCadence 82BBA938 / 82BBAA00.
+  (3) The ride stays at 12.4: on the hand-back tick the one-step request is 16.9 m/s against 18.5 (3 - 5 cm of placement),
+  the port keeps 80 % of it against TU3's 92 % (both boards hit the ground at the released board's friction 0.36; the port's
+  also clips the left foot, `--contact-trace` c6/23, a 2 cm clearance), and TU3 then stays airborne 21 ticks (its low
+  wheels graze the ground at state time 0.0833, the rider pulls the board from 15.9 to 18.0) where the port lands after 5,
+  as TU3 does in 11 of its 13 recorded hand-backs.
+  (4) TU3's own scatter over those 13: hand-back 11.9 - 28.5 m/s, riding 7 - 27; it keeps 91 - 99 % of the request in all.
+  (5) Second attempt (tu3-20261107-203931, hand-back 563, D-pad up + right stick during the mount): every state change on
+  TU3's tick, 98 % kept in both, request 12.2 against 16.1, ride 11.8 against 15.3; the hold target is 0.04 - 0.15 m off and
+  no single animation layer (each channel off, the transition's operands, the other foot's clip) explains it.
+  => no rule difference found; what remains is 3 - 10 cm of arm pose under layered channels (1 cm = 0.6 m/s at the
+  hand-back), entry (45)'s "sprint family / spread eagle runs low". The recordings carry the target and the parts, not the
+  pose buffer or channel weights; a TU3Trace watch on the gesture / AirBodyTweak channel weights and clip times would
+  settle it. Player-facing: the gesture pressed during a mount changes the speed, in TU3 and the port; the port's slots
+  come from the saved Create-A-Skater record.
+  New diagnostics under `--board-offset-trace`: BOARD_FRAME (drive frame 0 before / after the offset, the root) and the pose
+  dump POSE_SKELETON / POSE_CMDS / POSE_BONES / POSE_FROM / POSE_TO / POSE_CHk_OFF / POSE_BASE / POSE_SWAP
+  (GraphSkater::set_pose_trace). Replay rules learnt: give the replay the player's gesture slots; the port's PARTS part 0
+  is the board record, not the deck (use POS); only HIDDEN viewers are tests (a visible one is the user playing a build).
+- Checks (after the diagnostics, 2026-11-13 afternoon): Release build of all targets in builds\mount-stance clean; ctest
+  186 / 186 with --parallel 8. Regression of the diagnostics (current exe without trace flags against the earlier fix-build
+  logs, hidden, `--advance-ticks 60`): offboard_air_mount, offboard_drop_pickup, offboard_gestures_roll,
+  offboard_throw_mount, offboard_walk_remount and ride_ollie_kickflip have identical STATE / POS / SCRIPT_DONE /
+  TIME_TO_LAND / AIR_SPIN / GESTURE lines, all exit 0.
+- A/B (same exe, default against `--host-ground-record-board`, hidden, `--advance-ticks 60`, 12 scripts, 24 runs, all exit 0
+  with 0 graph diagnostics): the eight `offboard_*` scripts keep every state transition on the same tick and the same
+  SCRIPT_DONE phase / launches / landings; their end speeds move in the third or fourth digit (offboard_air_mount 4.260
+  against 4.257). `ollie_kickout`, `v10_bounce_pop`, `ride_ollie_kickflip` and `push_ollie_kickflip_tre180` have identical
+  STATE / POS / SCRIPT_DONE / TIME_TO_LAND / AIR_SPIN / GESTURE lines. The other 32 scripts were not run (update_ground only
+  runs in BipedGround). No new ctest: the check is the two TU3 replays.
+
 RETAIL DEBUG LEFTOVERS -> F2 DEBUG CAMERA = TU3's MANUAL CAM (2026-11-13, Claude side session "debug-leftovers", branch
 `debug-leftovers` off main 6f246a0; coordinator relaying the user, out of curiosity: debug features left in retail that could be
 re-enabled, "it would be cool"; then the user: "debug cam is actually better than our debug cam swap that instead of our current

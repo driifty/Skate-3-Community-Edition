@@ -1507,7 +1507,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // --host-skeleton-collision: no Processed2472 bit 17 / Processed736 publication (ProcessData 82BD8E54..8E88), so the
         // collision response 82D944E8 never answers (the previous behaviour); --host-physics-air-board: PhysicsAir runs only its
         // trajectory part (no UpdateSkateboard 82D34AB0, no 82BDE600 placement on the COM trajectory; the previous behaviour).
-        bool host_skeleton_collision=false,host_physics_air_board=false,collision_response_trace=false,host_manual_noise_time=false,host_danger_latch=false,host_any_contact=false,host_prestate=false,host_mount_heading=false;
+        bool host_skeleton_collision=false,host_physics_air_board=false,collision_response_trace=false,host_manual_noise_time=false,host_danger_latch=false,host_any_contact=false,host_prestate=false,host_mount_heading=false,host_ground_record_board=false;
         // --host-offset-owners: none of the other ProcessData board offset owners (the previous HOST); singly --host-offboard-adjust
         // (82BD8F10), --host-landing-on-board-adjust (82BDCC28), --host-landing-adjust (82BD9028). --board-offset-trace: per-tick trace.
         bool host_offboard_adjust=false,host_landing_on_board_adjust=false,host_landing_adjust=false,board_offset_trace=false;
@@ -1706,6 +1706,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--contact-trace"){contact_trace=true;continue;} // ==== skate3-phys ==== diagnostic: CONTACTS lines every tick
             if(arg=="--host-volume-box"){host_volume_box=true;continue;} // ==== skate3-phys ==== diagnostic: the old HOST per-volume world query box (radius + 0.5 m)
             if(arg=="--host-any-contact"){host_any_contact=true;continue;} // diagnostic: no Processed2468 bit 14 (Collision 3477, 82DB4C74; the previous behaviour)
+            if(arg=="--host-ground-record-board"){host_ground_record_board=true;continue;} // ==== mount-stance ==== diagnostic: BipedGround's held-board target from the record board, before the off-board hand adjust
             if(arg=="--host-prestate"){host_prestate=true;continue;} // diagnostic: finish_known_air's board carries into the next root update (no PreState 82DB6050)
             if(arg=="--host-mount-heading"){host_mount_heading=true;continue;} // diagnostic: no PhysicsAir Enter heading re-initialisation (82D34560); the 501 exit root update before UpdateKnownAir
             if(arg=="--host-manual-noise-time"){host_manual_noise_time=true;continue;} // diagnostic: CalcManualEffect noise time = the reset Player+1344
@@ -3416,6 +3417,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 std::cout<<"CAS_LOAD graph_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<'\n';
             }
+            if(graph&&board_offset_trace)graph->set_pose_trace(true); // ==== mount-stance DIAGNOSTIC ====
             if(graph)std::cout<<"GRAPH_SKATER stock ActionGraph + MotionGraph drive the "<<(attached?"physical skater":"board hook/jump (no physical skater attached)")
                              <<" (assets "<<anim_assets.string()<<", "<<db.string()<<"); observations: tools/deck_viewer/README.md\n"
                              <<"GRAPH_SKATER game configuration: Tu3Generated controllers, VBR block-boundary keys, deferred ACS command encoding"
@@ -4122,6 +4124,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(game_owner&&lab.skater()&&foot_ik&&!host_offboard){
             offboard=obo::load(graph->collections(),graph->metadata(),lab,profile,world.asset());
+            offboard->host_ground_record_board=host_ground_record_board; // ==== mount-stance ====
             attach_grind_edges(*offboard->world);
             const auto& m=offboard->settings.metrics;
             std::cout<<"OFFBOARD owner: Biped controller (clip speeds walk/run/sprint "<<(m[0]?m[0]->speed():0.f)<<'/'<<(m[1]?m[1]->speed():0.f)<<'/'<<(m[2]?m[2]->speed():0.f)
@@ -5776,10 +5779,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                              <<" (filtered "<<landing_adjust.previous_filtered_16540<<")\n";
             }
             if(board_offset_owner){
+                const auto board_frame_before=frame_of(drive_part_0); // ==== mount-stance DIAGNOSTIC (--board-offset-trace) ====
                 if(const auto applied=board_offset.update()){
                     board_offset_applied=applied;++grind_air_offset_ticks;
                     drive_part_0=words_of(rf::compose_affine(*applied,frame_of(drive_part_0)));
                     if(offboard)offboard->drive_frames[0]=wpo::frame_of(drive_part_0);
+                }
+                if(board_offset_trace){
+                    const auto show=[&](const char* label,const rf::Frame& m){
+                        std::cout<<" | "<<label<<' '<<m[3][0]<<','<<m[3][1]<<','<<m[3][2]<<" z "<<m[2][0]<<','<<m[2][1]<<','<<m[2][2]<<" y "<<m[1][0]<<','<<m[1][1]<<','<<m[1][2];};
+                    std::cout<<"BOARD_FRAME tick "<<lab.ticks();
+                    show("before",board_frame_before);show("after",frame_of(drive_part_0));
+                    if(board_offset_applied)show("offset",*board_offset_applied);
+                    show("root",roots.animation_to_world);
+                    const auto& r=roots.animation_to_world;
+                    std::cout<<" | root x "<<r[0][0]<<','<<r[0][1]<<','<<r[0][2]<<'\n';
                 }
                 // UpdateAnimRecord 82BEBF88: the drive frames (frame 0 after the offset, the others the mapped record).
                 std::array<float,24> weights{};for(unsigned i=0;i<24;++i)weights[i]=f(out.com_weights[i]);
@@ -6802,6 +6816,34 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(riding)for(unsigned i=0;i<7;++i)if(const auto& pc=riding->ground.parts[i];pc.in_contact)
                         std::cout<<" | part "<<i<<" at "<<pc.point[0]<<','<<pc.point[1]<<','<<pc.point[2]<<" n "<<pc.normal[0]<<','<<pc.normal[1]<<','<<pc.normal[2];
                     std::cout<<'\n';
+                    // ==== mount-stance ==== diagnostic only: the held board (448 = 1) against its two attachments, the hook
+                    // target (EnableBoardAnimationSoft 82C04708) and the frame the hand HardDrive (82D74FD8) asks for,
+                    // deck = physical hand x inverse(parent drive frame). Yaw / pitch of each Z axis, then the positions.
+                    if(offboard->fields.state_448==1u&&lab.has_hook()&&lab.skater()&&offboard->possession.state.selected_hand_424<2u){
+                        const auto sel=offboard->possession.state.selected_hand_424;
+                        const auto& hb=lab.hook_body();const auto& pb=lab.skater()->state.parts.at(sel==0u?3u:7u).body;
+                        const auto& par=offboard->possession.state.hands[sel].parent;
+                        const auto angles=[](float x,float y,float z){const float n=std::sqrt(x*x+y*y+z*z);
+                            return std::pair{std::atan2(x,z)*57.29578f,std::asin(n>0.f?std::clamp(y/n,-1.f,1.f):0.f)*57.29578f};};
+                        std::array<std::array<float,3>,3> implied{};
+                        for(unsigned j=0;j<3;++j)for(unsigned k=0;k<3;++k)implied[j][k]=par[0][j]*f(pb[16+k])+par[1][j]*f(pb[20+k])+par[2][j]*f(pb[24+k]);
+                        std::array<float,3> implied_position{};
+                        for(unsigned k=0;k<3;++k)implied_position[k]=f(pb[4+k])-(par[3][0]*implied[0][k]+par[3][1]*implied[1][k]+par[3][2]*implied[2][k]);
+                        const auto hook=angles(f(hb[24]),f(hb[25]),f(hb[26])),hand=angles(implied[2][0],implied[2][1],implied[2][2]),deck=angles(f(d[24]),f(d[25]),f(d[26]));
+                        const auto& dyn=offboard->possession.state.hands[sel].dynamics;
+                        std::cout<<"HELD_BOARD tick "<<lab.ticks()<<" hand "<<sel<<" | hook yaw "<<hook.first<<" pitch "<<hook.second<<" at "<<f(hb[4])<<','<<f(hb[5])<<','<<f(hb[6])
+                                 <<" | hand-implied yaw "<<hand.first<<" pitch "<<hand.second<<" at "<<implied_position[0]<<','<<implied_position[1]<<','<<implied_position[2]
+                                 <<" | deck yaw "<<deck.first<<" pitch "<<deck.second<<" at "<<f(d[4])<<','<<f(d[5])<<','<<f(d[6])
+                                 <<" | deck up.y "<<f(d[21])<<" hook up.y "<<f(hb[21])<<" implied up.y "<<implied[1][1]
+                                 <<" | flags deck "<<std::hex<<d[35]<<" hand "<<pb[35]<<std::dec<<" hand drive "<<f(dyn[0][0])<<'/'<<f(dyn[0][2])<<'/'<<dyn[0][3]
+                                 <<' '<<f(dyn[1][0])<<'/'<<f(dyn[1][2])<<'/'<<dyn[1][3]<<" hook "<<f(lab.hook().dynamics[0])<<'/'<<f(lab.hook().dynamics[1])<<'/'<<f(lab.hook().dynamics[2])<<'/'<<lab.hook().dynamics[3]
+                                 <<' '<<f(lab.hook().dynamics[4])<<'/'<<f(lab.hook().dynamics[5])<<'/'<<f(lab.hook().dynamics[6])<<'/'<<lab.hook().dynamics[7];
+                        // The unblended target (TU3 Processed+0..63, the TU3Trace target_z* / target_p* columns) and the
+                        // BoardAnimation blend 82C041C0 that ApplyBoardAnimation puts between it and the hook.
+                        const auto& at=offboard->animation_target;const auto target=angles(at[2][0],at[2][1],at[2][2]);
+                        std::cout<<" | target yaw "<<target.first<<" pitch "<<target.second<<" at "<<at[3][0]<<','<<at[3][1]<<','<<at[3][2]
+                                 <<" blending "<<board_animation.blending<<" error w "<<board_animation.rotation_error[3]<<'\n';
+                    }
                 }
             }
 #endif
