@@ -1826,6 +1826,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.wheel_normal = I.wheel_normal;
     out.reckoning_ground = I.frames.ground;
     out.body_flipping = I.air_state.flip_active;
+    out.body_flip_side = I.air_state.flip_side;
     out.flip_requested_speed = I.air_state.flip_requested_speed; // ==== wipeout: the air check's flip request ====
     out.body_spin_2640 = I.processed.body_spin;
     out.reckoning_heading = I.frames.heading;
