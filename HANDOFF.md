@@ -1,3 +1,131 @@
+PARK EDITOR UI (2026-11-13, Claude side session, branch `park-editor-ui` off main b67dff4, worktree `..\skate3-park-editor-ui`,
+build `.TESTING BUILDS\builds\park-editor-ui`, launcher `.TESTING BUILDS\park-editor-ui.bat` (starts in StartPark, LB + B opens the
+editor); user: "items should rotate in the middle of the selection" + "pressing some submenu then pressing pause the state
+machine for it is not stopping pause menu or other menus from coming up audit the whole ui flow"). DONE: the user tried the
+test build pass by pass and confirmed each fix ("works good now", "menus all good", "works", "Looks right"), then: "it looks
+good merge it and clean up your workspace". Write-ups: research/park_editor/fe.md 11 (who owns Start, overlays), 12 (the
+catalogue's look), 13 (frame rate), research/park_editor/remaining.md 1.4 (the centring), research/PARK_EDITOR.md rows,
+research/FE_TEXT_FIELD_RULE.md (which strings a text field draws).
+- Bug 1 (R): TU3's catalogue preview create 82888FE8 calls provider vt+24 with a5 = 1 (terrain 8287BD28, DMO 828827C0): the new
+  item is moved so its BOUNDS CENTRE is on the cursor (828891B8's "no list matrix" flag reaches the same a5 through vt+20
+  8287D708). The port put the item's origin there, so a piece whose origin is not its middle showed off-centre in New Object
+  (quarterpipe preset: 13.4 degrees off the camera axis) and was held by its origin after A. Fix: `GodHand::hold_preview` /
+  `hold_new` (assets/src/park_godhand.cpp), tests in assets/tests/park_godhand_tests.cpp.
+- Bug 2: the editor's quick menu (state 54) and popups went through PauseFrontEnd's crossbar-row route (one current screen,
+  closing it reopens the crossbar) and PauseMenuHost::frame gave Start to the editor only while its movie was the current screen.
+  Seen on build-main (hidden scripted pad runs): quick menu or popup up + Start = the sub-screen vanished unanswered, the editor
+  never got a key again, the next Start opened the pause menu over the live editor; quick menu closed with B = the pause menu
+  opened and the editor was orphaned; B in free cam left into the pause menu. Fix: `PauseFrontEnd::push_overlay` /
+  `overlay_base` / `pop_to_world` (assets/src/challenge_map.cpp), `PauseMenuHost::open_quick_menu` / `show_park_popup` (overlay
+  over the TU3 editor) / the Start gate in `frame` / `park_editor_on_top` / `park_editor_leave_to_world`
+  (viewer/examples/pause_menu_host.hpp), main.cpp (the state-53 leave hook: B -> the game, Start -> the pause menu; popups no
+  longer reopen the movie; no GodHand pad input while the editor is not the top screen), `ParkEditModel::popup_resume` removed.
+- Checked: fresh Release build of all targets in builds\park-editor-ui (configured like build-main: VIEWER / MISSIONS /
+  DECK_VIEWER / FEATURE_VIEWER / ANIMATION ON + the gesture-test path); park_godhand_tests pass; 7 scripted hidden muted runs
+  (StartPark, `--dropper-open-at 40`, `--menu-input F:pad=NAME/2`, `--menu-trace`; fe.md 11.2 "Verified") all behave as TU3 and
+  end SHUTDOWN clean / validation 0; before / after screenshots of the catalogue preview (the Pipe preset: up-right of centre ->
+  centred over the A Select prompt). ctest -C Release --parallel 8: 185 / 185 passed. State 55 (University, hidden, the same
+  script on both builds): build-main: Reset All popup + Start = "FE pop all", the spawner dead, the next Start opens the
+  crossbar; new build: "FE push ParkPopup (overlay)", Start nothing, NO -> "FE pop overlay" + its movie reopen, X / Start / B /
+  B reach the spawner, Start in free cam -> "leave to the pause menu (state 56)". (Its Feng Shui bars differ from build-main's
+  only because that exe predates c70d274, which stopped counting world props with a locator.)
+- Not done / open: Start in a challenge = TU3's restart / quit popup 825C91F8 (fe.md 11.3; its last callbacks are not read),
+  the port still leaves free cam to the pause menu there. State 55 keeps reopening its movie after a popup (spawner_resume).
+  KEPT TU3 quirk: YES on a locked item offline leaves the editor without input for good (remaining.md 1.6); Start no longer
+  leaks out of that state.
+- Second pass, the catalogue's look against the user's retail screenshot (user: "Yes, fix them"; fe.md 12). The port was put
+  on the retail shot's screen (Vert Terrain > Pad, the first item) with the movie's instance tree (`--menu-screen ObjectDropper
+  --menu-trace`). Fixed: (a) the background: TU3's FE blur ramp 825D8E68 floors the tint at 30 / 30 / 30 while the catalogue's UI
+  mode is set (else 90 / 85 / 81); `park_editor::fe_blur_tick` never set `FeBlur::dark` (0.35 instead of 0.118); (b) the Color
+  swatch: `Game.SwatchRenderer_SetColour` was swallowed outside Create-A-Skater; now `RetailScreen::solid_texture` + TU3
+  825A6038's type rule (integers x 1 / 255, floats as is) through typed script numbers (`AptValue::integer`; apt_script.cpp keeps
+  an integer through integer arithmetic and conversions, I). Not bugs: the scroll bar (the movie
+  hides it when the list fits: Street Terrain; the port draws it in Vert / Premade Terrain); the "smeared" header (the start
+  marker's ribbon in the blurred world behind the list, too bright before (a)). (c) The size line "Width / Height / Depth": the
+  user confirmed retail NEVER shows it. R: the movie shows mScaleText on RefreshInfo with `SkatePark.GetCurrentItemSizeInfo()`,
+  but TU3's 825B64E0 returns the formatted text without the leading '#', and the text field renderer 82CA14D0 draws any string
+  without '#' as the localizer id it hashes to (unknown id -> mDefaultStringFormat " "): a blank. The port returned "#" + text;
+  it now returns " ". Tool: a small ActionScript disassembler for the FE movies (kept in the session notes as
+  park-editor-ui-aptdis.py, not in the repo). FOLLOW-UP, not changed: the port's text fields draw every unmarked string that
+  is not an "ID_" key as it is, where TU3 draws " " (apt_script.cpp set_clip_property): a general fix needs every screen checked.
+  Checked on the rebuilt test build: Vert Terrain > Pad now reads like the retail shot (near-black background, white Color
+  swatch, scroll bar, no size line); a piece recoloured from the quick menu shows its grey swatch ("swatch 0 integers 166 172
+  176" with --menu-trace); Street Terrain > Ramp after two list moves shows no size line (mScaleText visible with a blank text,
+  as TU3); the 8 scripted menu runs unchanged; ctest 185 / 185 on the final build. Not re-checked on screen: Create-A-Skater's
+  swatches (its own handler is unchanged; the pool code moved to PauseMenuHost::swatch_texture).
+- Third pass, the follow-up above (user: "Do this task here: FE text fields: TU3 rule for unmarked strings"). Write-up:
+  research/FE_TEXT_FIELD_RULE.md. TU3's rule (R, 82CA14D0): '#' = literal, ANY other string = a localizer id, unknown id = " ".
+  One function now holds it: `AptInstance::set_field_text` (apt_renderer.cpp), called for the authored text and for every
+  script `text` / `htmlText` assignment. STAGED: authored text follows TU3's rule in every movie; script-set text follows it
+  only in hosts that say `AptHost::strict_field_text()` (now `ObjectDropperScreen` incl. the open-world dropper and
+  `ObjectQuickMenuScreen`); every other host keeps the earlier rule for script-set text, because its natives hand display
+  text over unmarked and TU3's rule would blank text retail shows (measured: `SKATE3_TEXT_RULE=tu3` blanks the challenge
+  map's selected row, the Skate With list, the sign-up prompt's name). `GetCurrentItemSizeInfo` returns TU3's unmarked text
+  again; the rule blanks it. `text` read-back: the raw string in a strict host, exactly the earlier value elsewhere
+  (`read_back_text`). HOST switches: `SKATE3_TEXT_AUDIT=1` (trace of every string the two rules show differently, applied /
+  kept), `SKATE3_TEXT_RULE=old|tu3` (A / B). Checked: 25 hidden muted scripted runs x 3 rules (HUD, two challenges, crossbar,
+  challenge map + legend, every pause sub-screen reachable by script, Create-A-Skater, Replay Editor, the park editor, the
+  open-world dropper): old against staged shows NO text difference (20 screenshots pixel-identical, the rest differ by 2
+  pixels or by the manual-meter bar a test run saved into the test profile); 75 authored placeholders now blank (none was
+  visible), 10 script strings blanked in the editor (the size line, two unknown DLC keys), 35 kept. The inventory of unmarked
+  port strings per host (what to mark before flipping a host) is section 4 of the write-up. OPEN: TU3's handling of authored
+  HTML markup is not read (the port has no markup parser; such text is blank until a script sets it, before: the raw markup);
+  Park Setup opened outside a park shows "undefined" under Lot / Template (a port gap, not a text-rule matter).
+- Fourth pass, frame rate (user: "unlocked framerate effects the spinning and moving camera in parks can we decouple that in
+  ours"; fe.md 13). R: TU3's GodHand Update 0x8288BAF0 has a fixed dt of 1/60 with every speed per tick (preview spin 0.01
+  rad / tick), OnUpdate 825C84A8 counts ticks. HOST bug: main.cpp's state-53 block ticked the GodHand once per DRAWN frame
+  (the playtest is uncapped), so the editor ran at fps / 60 speed; state 55 already had a 60 Hz clock. Now: a 60 Hz clock in
+  that block (`editor_clock`, at most 4 ticks a frame, `.repeat` pulses kept between ticks; the hold-Y repeat and the
+  challenge objective step per tick) and the frame draws the camera and the held / previewed items between the last two
+  ticks (`EditorShown`; cuts for anything the FE changed outside a tick, a > 3 m jump, a > ~25 degree turn). Scripted
+  (`--menu-input`) and `--screenshot` runs still tick once per frame; `--park-edit-realtime` (HOST test switch) makes a
+  scripted run use the clock and prints PARK_EDIT_RATE. Measured (hidden, SKATE3_HIDDEN_UNCAPPED=1, caps 30 / 60 / 144 /
+  240 fps): 60.0 ticks/s, spin 0.600 rad/s, turn 2.54..2.56 rad/s, eye 18.0 m/s at every cap; build-main: spin 0.300 rad/s
+  and eye 9.0 m/s at 30 fps, 1.440 rad/s and 43.2 m/s at 144 fps. At 240 fps the drawn eye moves on every frame (the hand's
+  own eye on one in four). Not changed: state 55 draws its held prop on the 60 Hz ticks (its camera is fixed).
+  Checked on the final build: the 8 scripted menu runs give the same events (also with --park-edit-realtime), the four
+  state-53 screenshots are pixel-identical to the build before the clock, ctest -C Release --parallel 8: 185 / 185.
+- Fifth pass, the user tried the build: "works good now" (the frame rate), then three quick-menu bugs with screenshots (fe.md
+  14). (a) Color grid without colours: `quick_menu_` had no `RetailScreen::solid_texture`; wired, and the swatch pool is 96
+  slots (the grid shows 64 colours at once). (b) "TBD SUBTITLE" under Cursor Speed: controls/highlight_slider writes the
+  literal "#TBD SUBTITLE" and the movie clears it with `SetSubTitle("#")` while the method is `SetSubtitle`. R: TU3's Apt
+  compares EVERY name without case (AptNativeHash::Lookup 82E81968 -> EAStringC::CalculateHashValue 82E63868 folds to lower
+  case, HashFindKey 82E82070 EqualNoCaseHash, Set 82E81710 EqualNoCase; findChild / getVariable use the same Lookup; dumps
+  research/private/tu3/symbols/pe-ui-apt/run1). Port: `AptObject::props` ordered by `AptNameLess` (apt_script.hpp), so
+  every member / method / variable lookup is case-insensitive in EVERY movie. (c) Style list highlight not moving: R, state
+  54's ReceiveInput 825CFEE8 handles only B / X in Style and A / B in Branding and returns 0 for the rest, which goes to the
+  movie's menu_picker (mbAllowMenuPickerInput); the picker reports through Game.OnMenuHilight (vtable 82301C58 slot 17 =
+  825D0288: the highlighted style / brand is applied at once), OnMenuSelect (slot 16 = 825D0120) and OnMenuGetItemEnabled
+  (slot 18 = 825D01C8). The port stepped the style natively and never passed the key on. Now `ObjectQuickMenuScreen` forwards
+  the keys (`update_input`) and answers those three natives (`menu_hilight`, `menu_select`, `apply_style`); HOST guard
+  `picker_armed_` (the picker's reports count after the player's first key, so opening the list never restyles).
+  Checked on the rebuilt test build (hidden muted scripted runs, screenshots): the Color grid draws its 64 colours and the
+  reticle moves; Cursor Speed has no subtitle; Style: the highlight goes Park -> Factory -> City and the previewed piece
+  restyles with it, A keeps the row and returns to the main menu, B restores the first style; Branding: Down highlights
+  Local, the online rows are greyed and skipped. Because the name change reaches every movie, the 25-screen run of the
+  text audit was repeated: 20 screenshots pixel-identical to the build before it, the others differ by world noise or the
+  re-requested preview's spin angle only; the 8 editor flow runs give the same events; ctest 185 / 185.
+- Sixth pass (user: "menus all good butt transparent items dont take the darkened background so look weird"; fe.md 15).
+  The stencil-128 mark of the previewed item (renderer/shaders/park_mask.frag, read by the masked FE blur) covered the item's
+  whole triangles, so through a leaf card's cut-out the world was neither blurred nor darkened (grey card shapes behind the
+  palm bush). The mark now applies the material's alpha test, as the item's own passes do in TU3 (I). Checked: before /
+  after screenshots of the palm bush, a hedge and a palm tree; the four state-53 screenshots pixel-identical to the build
+  before; ctest 185 / 185. The test build is build 14.
+- Seventh pass (user: "teleports have collision boxes" + a retail capture of a blue door outline: "they should render like
+  this"; remaining.md 7.4). R: the terrain manager's "locator" hash T+0x3B2C is filled by 0x82865CF0 from the terrain_vi
+  collections (keyed by recipe id), so "has a locator" = a marker piece (the eight teleporter pieces, the start marker), and
+  AddPiece 0x828662B8 gives those flag 2 = never fused. The port fused every non-IgnoreFuser piece, so a teleporter's pick
+  volume became skater ground. Now `park_session::no_fuse` (IgnoreFuser, or a marker). The door while skating (the user, after
+  a first version drew every marker: "the end o teleport dont render in park just the starts"): R, 0x8286D6E8 makes each
+  COMPLETE pair a challenge entry cloned from `teleports`, located at the START matrix; its global data's SignUpIndicator is the
+  ribbon_indicator `teleport` (billboard, Offset 0 / 1 / 0, spline GUID 0x1DA7E03E38707). So in play a teleporter is that
+  sign-up emblem, one camera-facing door per complete pair at its start; the marker pieces' own ribbons stay the editor's.
+  Port: `park_editor::load_teleport_door` + the frame block's ribbon routine `draw_marker_ribbons` (main.cpp), which the
+  skating path feeds one door per complete `park_session::teleport_slots()` slot (not while a challenge runs). Checked with
+  test teleporters: 0 fused triangles (was 32 each); four pairs = four doors, nothing at the ends, no door for an unpaired
+  start; the editor's ribbons / labels / hover unchanged; a teleporter still places. OPEN: marker pieces' placement flags
+  (park_validity.hpp: TU3 fl = 2, the hosts still pass "no locator"); the test build is build 19.
+
 THE CARRIED BOARD FOLLOWS THE HAND IN BIPEDGROUND (2026-11-13, Claude side session, branch `mount-stance`;
 user: tricklines report body flips going a different way than in retail, then "Do this task here": the run-jump mount that
 ends in the wrong stance; then "Yes, chase it" for the speed after the mount; then "the flips feel good at least to me ...
