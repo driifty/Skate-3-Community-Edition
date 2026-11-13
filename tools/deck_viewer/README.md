@@ -1399,7 +1399,12 @@ request and keep its state. `plants.hpp` holds the pure updates, main.cpp's
   four Hash_CCB95A83C78B4FF9 curves turn the prepared jump velocity (Processed704)
   into the start velocity (10 m/s change limit, 1.92 m/s forward floor along
   Processed224) from the toe height + 0.25 m, then the trajectory selector
-  Launch + Update -> KnownAir 201.
+  Launch + Update -> KnownAir 201. The root pins this tick's animated toe
+  (`out.parts[toe]`: ProcessData 82BD8918 refills Skeleton+12624 before the state
+  update, 82BDEEB8 reads it), not last tick's IK'd drive frame, so the entry tick
+  jumps the board and skater like TU3 (the Bean Plant = BS Boneless ledge pop,
+  research/BEANPLANT_LEDGE_POP.md); `--host-plant-drive-bone` keeps the old anchor,
+  `--plants-trace` prints PLANTS_ROOT.
 - **FootPlant 601**: KnownAir's update_footplant 82D36728 (OneFootAir 2480 bit
   26, no body flip, more than 0.1 s in state) runs the FootPlantManager
   prediction 82D6FD60 (a physical toe outside DeckBB), lock 82D6F5F0 (the launch

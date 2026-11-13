@@ -1501,6 +1501,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_deck_force_offset=false,host_reckoning_order=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false, host_helpers=false;
         bool host_foot_ik=false,foot_ik_trace=false; // --host-foot-ik: mapped parts straight to the drives, no post-physics IK
         bool host_wipeout=false,wipeout_trace=false; // ==== wipeout ==== --host-wipeout: the old HOST stand-ins (requests only logged / never made)
+        bool host_plant_drive_bone=false; // ==== beanplant ==== --host-plant-drive-bone: the Boneless toe anchor uses last tick's IK'd drive frame (old port)
         bool host_grind_air=false,grind_air_trace=false,host_danger_zone=false,host_manual_pop=false; // --host-grind-air: no KnownAir grind air assist (GrindAirAdjust / board offset)
         // --host-skeleton-collision: no Processed2472 bit 17 / Processed736 publication (ProcessData 82BD8E54..8E88), so the
         // collision response 82D944E8 never answers (the previous behaviour); --host-physics-air-board: PhysicsAir runs only its
@@ -1678,6 +1679,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-foot-ik"||arg=="--no-foot-ik"){host_foot_ik=true;continue;} // diagnostic: no skeleton IK (the old mapped-part drives)
             if(arg=="--foot-ik-trace"){foot_ik_trace=true;continue;} // per-tick foot IK modes / blends / post-physics writes
             if(arg=="--host-wipeout"){host_wipeout=true;continue;} // ==== wipeout ==== diagnostic: no wipeout owner (the old HOST stand-ins)
+            if(arg=="--host-plant-drive-bone"){host_plant_drive_bone=true;continue;} // ==== beanplant ==== diagnostic: Boneless anchors last tick's IK'd toe
             if(arg=="--wipeout-trace"){wipeout_trace=true;continue;} // ==== wipeout ==== per-tick wipeout state / request trace
             if(arg=="--host-grind-air"){host_grind_air=true;continue;} // diagnostic: no GrindAirAdjust (the old HOST behaviour)
             if(arg=="--host-danger-zone"){host_danger_zone=true;continue;} // diagnostic: no ProcessData DangerZone (82BD8CB0)
@@ -5114,7 +5116,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // (the skater placement: skeleton IK and drives). The reckoning system frame is this graph tick's.
         const auto plant_advance=[&](const gs::TickOutput& out,auto&& place_skater,const rf::V4& anchor,std::optional<std::size_t> bone){
             const auto drive=[&](std::size_t i){return plants->drive_frames_valid?plants->drive_frames[i]:frame_of(out.parts[i]);};
-            const rf::V4 local=bone?drive(*bone)[3]:rf::V4{f(out.com[0]),f(out.com[1]),f(out.com[2]),0.f}; // Skeleton12624 bone | record COM
+            // ==== beanplant ==== UpdateRootTransformsFixedPart 82BDEEB8 reads the bone at Skeleton+12624+64*part+48 during the state
+            // update, when ProcessData 82BD8918 (82BD8BD8..8CAC) has refilled Skeleton12624 with THIS tick's mapped animation pose; the
+            // foot IK only rewrites it later, in GeneralUpdate 82BDCA38 (UpdateDriveFrames 82BF0198). So the Boneless 602 anchor
+            // pins the animated toe, not last tick's IK'd toe that the physical foot reached: on the entry tick the root, the hard
+            // hooked board and the skater jump by the IK's planted-foot offset (TU3 tu3-20261031-182128 row 12603: 0.2 m back,
+            // 0.225 m up at 13.8 m/s), which Processed608 (82BD9FB0) carries and CalcBonelessJump 82D4CC18 keeps when it differs
+            // from the jump by more than 10 m/s. RECOVERED. --host-plant-drive-bone: last tick's IK'd drive frame (the old port).
+            const rf::V4 local=bone?(host_plant_drive_bone?drive(*bone)[3]:rf::V4{f(out.parts[*bone][12]),f(out.parts[*bone][13]),f(out.parts[*bone][14]),f(out.parts[*bone][15])})
+                                   :rf::V4{f(out.com[0]),f(out.com[1]),f(out.com[2]),0.f}; // Skeleton12624 bone | record COM
             pl::update_plant_roots(roots,out.reckoning_system,anchor,local);
             const rf::Frame target=rf::compose_affine(roots.animation_to_world,bone?frame_of(out.parts[0]):drive(0));
             flags_2468|=1u<<19;
@@ -5123,6 +5133,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)board[c][k]=std::bit_cast<std::uint32_t>(effective[c][k]);
             lab.set_hook_target(animation_board_quaternion(board,reference_joint_build_candidate()),board);
             ik_physical_board=effective; // Skeleton12496
+            if(plants_trace&&bone){const auto& dk=lab.body(); // ==== beanplant ==== the fixed-bone root (82BDEEB8) and the hard-hooked board target
+                std::cout<<"PLANTS_ROOT tick "<<lab.ticks()<<" bone "<<*bone<<" anchor "<<anchor[0]<<','<<anchor[1]<<','<<anchor[2]
+                         <<" animation bone "<<local[0]<<','<<local[1]<<','<<local[2]<<" board target "<<effective[3][0]<<','<<effective[3][1]<<','<<effective[3][2]
+                         <<" deck "<<f(dk[4])<<','<<f(dk[5])<<','<<f(dk[6])<<'\n';}
             if(!bone){const auto& deck=lab.body();
                 const auto velocity=rf::target_velocity(effective[3],{f(deck[4]),f(deck[5]),f(deck[6]),0.f},lab.timestep());
                 lab.set_linear_velocity({velocity[0],velocity[1],velocity[2]});}

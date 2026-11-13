@@ -1,3 +1,29 @@
+BEAN PLANT LEDGE POP (2026-11-12, Claude side session "beanplant", branch `beanplant-ledge-pop` off main 2ac5194, worktree
+`..\skate3-beanplant`, build `.TESTING BUILDS\builds\beanplant-ledge-pop`, launcher `.TESTING BUILDS\beanplant-ledge-pop.bat`;
+user: "bean plant ledge pops dont work" / "you literally just do a beanplant at the edge of medium ledge like 1/3 to 1/2 and
+it pops you"). DONE: the user tried the test build on a ledge, "works" (2026-11-13); merged into main, not pushed.
+Write-up with TU3 addresses: research/BEANPLANT_LEDGE_POP.md.
+- RECOVERED: "Bean Plant" = ID_TRICK_BS_BONELESS, PhysState_Boneless 602 (ground grab + A), not FootPlant 601. The pop:
+  Boneless Enter 82D4C900 / UpdateRootTransformsFixedPart 82BDEEB8 anchor THIS tick's animated toe (ProcessData 82BD8918 refills
+  Skeleton+12624 before the state update; the IK writes it later in GeneralUpdate 82BDCA38), so on entry the root, the
+  hard-hooked board and the skater jump; Processed608 (82BD9FB0) carries it and CalcBonelessJump 82D4CC18 launches at
+  Processed608 when it differs from the jump by more than 10 m/s (821963E4).
+- Fix (tools/deck_viewer/main.cpp plant_advance): the Boneless anchor uses `out.parts[toe]` instead of last tick's IK'd drive
+  frame (which made the board stop dead on entry). `--host-plant-drive-bone` = old. `--plants-trace` prints PLANTS_ROOT.
+- Verified (hidden, University, Easy): 14 m/s no comply entry jump 0.211 up / 0.184 back (TU3 tu3-20261031-182128 row 12603:
+  0.225 / 0.198); air 60 -> 62 ticks (TU3 62); COM apex 0.945 -> 1.036 m (TU3 1.11; NOCOMPLY_SPEED.md's open item). FootJump
+  launch velocities identical to 1e-6 in all 7 Boneless scripts (boneless.txt, research/nocomply/*.txt); boneless.txt and
+  pnc_mid21 land in a grind in both builds with a different grind sequence after it.
+- Not shown in a scripted run (the user's hands-on test shows it): a ledge pop at retail height. University's 0.58 m
+  platform (x 298..303, z -475..-490, `--spawn 306,76,-482 --spawn-yaw -65`, RT + A swept): entries on the platform launch
+  normally; a press that lets the boneless finish
+  after the drop enters 602 on landing and the FootJump reads the entry spike one tick later, but only ~9 m/s (the landing
+  tilts the reckoning ~25 deg). The user's test on a medium ledge pops like retail.
+- Follow-up seen, not changed: on board the port's bone drives always get collision weight 1 (target_clip_skater); TU3's
+  GeneralUpdate passes SkeletonCollision's mUnrideableContact to SkeletonDrives::Update 82BEB488 in every state.
+- Checks: fresh Release build of all targets in builds\beanplant-ledge-pop (configured with the gesture-test path): ctest
+  175 tests, 174 passed with --parallel 8, animation_pose_stock failed there and passed alone (the known flake).
+
 CLOTH / HAIR (2026-11-12, Claude side session, branch `cloth-hair` off main 2ac5194, worktree `..\skate3-cloth-hair`, build
 `.TESTING BUILDS\builds\cloth-hair`, launcher `.TESTING BUILDS\cloth-hair.bat`; coordinator relaying the user: "a thing looking
 into getting cloths and hair moving"). MERGED into main c67b49b (2026-11-12, user: "ye merge it looks good"; rebased on
