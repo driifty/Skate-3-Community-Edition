@@ -4,6 +4,7 @@
 #include "world_ambience_engine.hpp"
 #include "audio_capture.hpp"
 #include "audio_device.hpp"
+#include "rwac/audio_engine.hpp"
 #include <Windows.h>
 #include <mmsystem.h>
 #include <mmreg.h>
@@ -84,13 +85,49 @@ class WorldAmbienceAudio {
     WorldAmbienceEngine engine_;
     mutable std::mutex mutex_;
     std::unique_ptr<WinMmAmbienceBlockOutput> output_;
+    bool on_engine_{};
+    static constexpr std::uint32_t kHostSource=0x414D4249u; // 'AMBI'
 public:
     WorldAmbienceAudio(const std::filesystem::path& db,const std::filesystem::path& mixmap,
                        const std::filesystem::path& regions,const std::filesystem::path& decoded,float gain)
         :engine_(db,mixmap,regions,decoded,gain) {
+        if(rwac::AudioEngine::enabled()) {
+            // The bed plays into the audio engine's mastering mix (one bus and one fold-down with every other sound) and
+            // reads the game's MixMap; SKATE3_OLD_AUDIO=1 keeps its own 5.1 stream and private mixer.
+            engine_.use_shared_mixer();
+            auto& e=rwac::AudioEngine::get();
+            {
+                auto guard=e.lock();
+                e.set_host_source(kHostSource,[this](std::span<float> frame) {
+                    std::array<float,kAmbienceSamples> block{};
+                    {std::lock_guard lock(mutex_);engine_.render(block);}
+                    for(std::size_t i=0;i<block.size()&&i<frame.size();++i)frame[i]+=block[i];
+                });
+            }
+            e.start_output();
+            on_engine_=true;
+            return;
+        }
         output_=std::make_unique<WinMmAmbienceBlockOutput>([this](auto& block) {
             std::lock_guard lock(mutex_); engine_.render(block);
         });
+    }
+    ~WorldAmbienceAudio() {
+        if(!on_engine_)return;
+        auto& e=rwac::AudioEngine::get();auto guard=e.lock();e.clear_host_source(kHostSource);
+    }
+    bool on_engine()const{return on_engine_;}
+    // `mixer`: the game's MixMap owner (engine mode): the Ambience object's input 0 goes in, outputs 0 / 2 / 3 come back
+    // (as of its last tick). Called outside this object's lock.
+    template<class Mixer> void update(const std::string& map,float x,float z,float dt,Mixer* mixer) {
+        update(map,x,z,dt);
+        if(!on_engine_||!mixer)return;
+        std::int32_t input=0;
+        {std::lock_guard lock(mutex_);input=engine_.mixer_input();}
+        mixer->mix_input(mixmap_keys::ambience,0,input);
+        const auto level=mixer->mix_level(mixmap_keys::ambience,0),pitch=mixer->mix_pitch(mixmap_keys::ambience,2),
+                   filter=mixer->mix_level(mixmap_keys::ambience,3);
+        std::lock_guard lock(mutex_);engine_.set_shared_outputs(level,pitch,filter);
     }
     void update(const std::string& map,float x,float z,float dt) {
         std::lock_guard lock(mutex_);const auto previous=engine_.current_zone();engine_.update(map,x,z,dt);

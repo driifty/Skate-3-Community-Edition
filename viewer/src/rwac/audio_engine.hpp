@@ -15,6 +15,7 @@
 #include "global_effects.hpp"
 #include "random.hpp"
 #include "splicer.hpp"
+#include "skate3_main_objects.hpp"
 #include "vault.hpp"
 #include "aems/aems.hpp"
 #include "aems/interpret.hpp"
@@ -60,6 +61,10 @@ public:
     RwRandom rng{static_cast<std::uint32_t>(GetTickCount())};
     // The retail attribute database (db.big) the TU3 effect sub mixes read their filters from (open_db).
     Vault vault;
+    // TU3's SFXObj_Jitter and SFXObj_VU (MAIN mixer objects 14 and 10): stepped by the MixMap's owner once per audio
+    // update (viewer main_mix_objects.hpp), which writes their DMix inputs; the jitter's chain values feed frame().
+    Skate3Jitter jitter;
+    Skate3Vu vu;
 
     // Opens db.big once. Caller holds lock().
     bool open_db(const std::filesystem::path& db_big) {
@@ -138,7 +143,7 @@ public:
     void frame() {
         ++frames_called_;
         splicer.update(core);
-        global_effects.reset_skate3_effects();
+        global_effects.update_skate3_effects(core, vault, Skate3Jitter::CHAIN1, [this](std::uint64_t key) { return jitter.value(key); });
     }
 
     // A TU3 utility class object every AEMS bank's helpers rely on (c_emitter_utility, Start_up_Play_ctl,
@@ -217,13 +222,24 @@ public:
             else if (id == LFO_TIMER_ID) global_effects.lfo_timer(c, period);
             else if (const auto it = timer_clients_.find(id); it != timer_clients_.end()) it->second(c, period);
         });
+        // HOST sources (sounds that are not RWAC voices yet) join the mastering mix here, before the fold, as a voice's
+        // Send into the "Master" SubMix would: one bus, one fold-down for everything.
+        std::array<float, FRAME_SAMPLES * 6> mix{};
+        std::copy_n(frame.data(), std::min(frame.size(), mix.size()), mix.begin());
+        for (auto& [id, source] : host_sources_) source(std::span<float>(mix));
         const float gain = std::bit_cast<float>(0x3f34fdf4u);
         for (std::size_t i = 0; i < FRAME_SAMPLES; ++i) {
-            const float* f = frame.data() + i * 6; // FL FR C LFE SL SR
+            const float* f = mix.data() + i * 6; // FL FR C LFE SL SR
             out[i * 2] = f[2] * gain + f[0] + f[4];
             out[i * 2 + 1] = f[2] * gain + f[1] + f[5];
         }
     }
+
+    // A HOST source: `fn(frame)` adds one mix frame (FRAME_SAMPLES x FL FR C LFE SL SR) of its sound to the mastering
+    // mix. It runs on the output worker under the engine lock, so it must not take a lock that is ever held while the
+    // engine lock is taken. Caller holds lock().
+    void set_host_source(std::uint32_t id, std::function<void(std::span<float>)> fn) { host_sources_[id] = std::move(fn); }
+    void clear_host_source(std::uint32_t id) { host_sources_.erase(id); }
 
 private:
     AudioEngine() {
@@ -269,6 +285,7 @@ private:
     struct Buffer { WAVEHDR header{}; std::array<std::int16_t, FRAME_SAMPLES * 2> pcm{}; };
     std::mutex mutex_;
     std::map<std::uint32_t, std::function<void(AudioCore&, float)>> timer_clients_;
+    std::map<std::uint32_t, std::function<void(std::span<float>)>> host_sources_;
     HWAVEOUT device_{};
     std::array<Buffer, kBuffers> buffers_{};
     std::thread worker_;

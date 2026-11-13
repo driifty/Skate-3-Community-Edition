@@ -300,6 +300,7 @@ public:
     std::optional<std::uint32_t> take_song_started() { return std::exchange(started_, std::nullopt); }
     bool player_state() const { return state_ == kPlayer; }
     MusicStream::Stats stats() const { return stream_->stats(); }
+    float vu() const { return stream_ ? stream_->vu() : 0.f; } // the Music Master VU (SFXObj_VU input 0)
 
 private:
     static constexpr int kNone = 2, kEnvironment = 4, kPlayer = 7, kChallenge = 8;

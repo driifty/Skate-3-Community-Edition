@@ -267,6 +267,9 @@ class GlobalEffects {
     bool tpp_set_{};
     PluginRef master_{};
     std::optional<global_effects::Skate3Effects> skate3_effects_;
+    // What sub_82491180 reads from each effect's collection every update (read once here).
+    struct Skate3Static { std::array<bool, 8> attributes{}, present{}; std::array<float, 8> clip{}; };
+    std::optional<Skate3Static> skate3_static_;
 
     static PluginRef plugin(VoiceId voice, std::uint8_t index) { return PluginRef{voice, index}; }
 
@@ -484,6 +487,45 @@ public:
         if (skate3_effects_) {
             skate3_effects_->active = {};
         }
+    }
+
+    // The whole of TU3 `sub_82491180`: before the effects go off again, each one that does not take its own attributes
+    // (effects 5, 6 and 7 in the retail db: the wheels sub mix, the grind class) gets its two PeakingIir2s from the
+    // jitter object's chain (`chain[filter]` = the frequency, gain and Q jitterers; frequency held in 0..96000, gain in
+    // 0.1..20, Q in 0.2..20) and its DistortionClip level (0..1000) from its collection. `jitter(key)` is
+    // SFXObj_Jitter's value lookup sub_824EF458.
+    template <class Jitter>
+    void update_skate3_effects(AudioCore& core, const Vault& vault, const std::array<std::array<std::uint64_t, 3>, 2>& chain,
+                               Jitter&& jitter) {
+        using namespace global_effects;
+        if (!skate3_effects_) return;
+        auto& effects = *skate3_effects_;
+        if (!skate3_static_) {
+            Skate3Static values{};
+            for (std::size_t effect = 0; effect < values.attributes.size(); ++effect) {
+                const Collection collection{SKATE3_EFFECT_CLASS, SKATE3_EFFECTS[effect]};
+                values.attributes[effect] = vault.boolean(collection, SKATE3_USE_ATTRIBUTES);
+                values.clip[effect] = vault.f32(collection, SKATE3_CLIP_LEVEL);
+                values.present[effect] = vault.has_collection(collection);
+            }
+            skate3_static_ = values;
+        }
+        const auto held = [](float value, float low, float high) {
+            const float floor = low - value >= 0.f ? low : value;
+            return high - floor >= 0.f ? floor : high;
+        };
+        for (std::size_t effect = 0; effect < effects.voices.size(); ++effect) {
+            if (skate3_static_->attributes[effect] || !skate3_static_->present[effect]) continue;
+            const VoiceId voice = effects.voices[effect];
+            for (std::size_t filter = 0; filter < chain.size(); ++filter) {
+                const auto target = plugin(voice, static_cast<std::uint8_t>(2 + filter));
+                core.set_attribute(target, 0, held(jitter(chain[filter][0]), 0.f, 96000.f));
+                core.set_attribute(target, 1, held(jitter(chain[filter][1]), 0.1f, 20.f));
+                core.set_attribute(target, 2, held(jitter(chain[filter][2]), 0.2f, 20.f));
+            }
+            core.set_attribute(plugin(voice, 1), 0, held(skate3_static_->clip[effect], 0.f, 1000.f));
+        }
+        effects.active = {};
     }
 
     // `GetReverbSubMix` 0x824e8668: the "EnvSendSub" SubMix.

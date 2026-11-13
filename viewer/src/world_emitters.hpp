@@ -60,12 +60,23 @@ struct EmitterRecord {
     std::string bank; // stem
     std::uint32_t file{}, index{};
     std::uint64_t playlist{}; // music zones: aud_emitter 442A158E27F2B5AD (RefSpec key of an aud_playlists record)
+    std::uint64_t reverb{};   // reverb volumes: aud_emitter::reverbType 99FD793BC30CF0FA (RefSpec key of an aud_reverb record)
+};
+
+// A reverb volume (eVolumeType 5) the listener is inside, in the order it was entered (the emitter system's volume
+// status list): what SFXObj_Reverb reads through a tEmitterVolumeStatus.
+struct ReverbVolumeStatus {
+    std::uint32_t id{};
+    std::uint64_t reverb{};
+    float distance{}; // d': 0 in the core, towards 1 at the surface
+    std::array<float, 3> position{};
 };
 
 // The map's sound-emitter records (eVolumeType 1, flags 0, with a bank).
 inline std::vector<EmitterRecord> load_map_emitters(const assets::AttribDatabase& db, const assets::BigArchive& archive,
                                                     std::string map_stem, std::vector<std::string>* files_out = nullptr,
-                                                    std::vector<EmitterRecord>* music_zones = nullptr) {
+                                                    std::vector<EmitterRecord>* music_zones = nullptr,
+                                                    std::vector<EmitterRecord>* reverb_volumes = nullptr) {
     std::string lower = map_stem;
     for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     const auto* row = db.find_collection("world", "dist_" + lower);
@@ -120,6 +131,17 @@ inline std::vector<EmitterRecord> load_map_emitters(const assets::AttribDatabase
                 if (const auto* v = field(0x442A158E27F2B5ADull)) zone.playlist = v->refspec().key;
                 if (const auto* v = field(0x463B21BB46415616ull)) zone.volume = v->as_float();
                 music_zones->push_back(std::move(zone));
+                continue;
+            }
+            if (kind && kind->as_int32() == 5 && reverb_volumes) { // a reverb volume (SFXObj_Reverb's distance / sphere transitions)
+                EmitterRecord volume;
+                volume.file = file; volume.index = u32(r); volume.sound_id = id;
+                volume.position = {f32(r + 8), f32(r + 12), f32(r + 16)};
+                volume.extent = {f32(r + 20), f32(r + 24), f32(r + 28)};
+                volume.core = f32(r + 32);
+                volume.forward = {f32(r + 36), f32(r + 40), f32(r + 44)};
+                if (const auto* v = field(0x99FD793BC30CF0FAull)) volume.reverb = v->refspec().key;
+                reverb_volumes->push_back(std::move(volume));
                 continue;
             }
             if (!kind || kind->as_int32() != 1) continue;
@@ -220,6 +242,8 @@ class WorldEmitters {
     std::uint32_t reports_{};
     std::filesystem::path regions_dir_;
     std::vector<EmitterRecord> music_zones_;
+    std::vector<EmitterRecord> reverb_volumes_;        // the map's eVolumeType 5 records
+    std::vector<ReverbVolumeStatus> reverb_current_;   // those the camera is in, oldest first
     std::optional<std::pair<std::uint64_t, float>> music_zone_; // winner: playlist key, d' (0 = inside the core)
     std::optional<AudioRegions> regions_;
     std::uint64_t set_key_{};
@@ -468,8 +492,11 @@ public:
         map_ = stem;
         std::vector<std::string> files;
         music_zones_.clear();
-        records_ = load_map_emitters(db_, archive_, stem, &files, &music_zones_);
-        std::cout << "WORLD_EMITTERS map " << stem << ": " << records_.size() << " sound emitters, " << music_zones_.size() << " music zones from";
+        reverb_volumes_.clear();
+        reverb_current_.clear();
+        records_ = load_map_emitters(db_, archive_, stem, &files, &music_zones_, &reverb_volumes_);
+        std::cout << "WORLD_EMITTERS map " << stem << ": " << records_.size() << " sound emitters, " << music_zones_.size() << " music zones, "
+                  << reverb_volumes_.size() << " reverb volumes from";
         for (const auto& f : files) std::cout << ' ' << f;
         std::cout << '\n';
         static const bool dump = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_EMITTERS_DUMP") == 0 && v; std::free(v); return on; }();
@@ -478,6 +505,11 @@ public:
                 std::cout << "WORLD_EMITTERS record " << r.bank << " patch=" << r.patch << " pos=" << r.position[0] << ',' << r.position[1] << ','
                           << r.position[2] << " extent=" << r.extent[0] << ',' << r.extent[1] << ',' << r.extent[2] << " core=" << r.core
                           << " volume=" << r.volume << '\n';
+        if (dump)
+            for (const auto& z : reverb_volumes_)
+                std::cout << "WORLD_EMITTERS reverb_volume preset=" << std::hex << z.reverb << std::dec << " pos=" << z.position[0] << ','
+                          << z.position[1] << ',' << z.position[2] << " extent=" << z.extent[0] << ',' << z.extent[1] << ',' << z.extent[2]
+                          << " core=" << z.core << '\n';
         if (dump)
             for (const auto& z : music_zones_)
                 std::cout << "WORLD_EMITTERS music_zone playlist=" << std::hex << z.playlist << std::dec << " pos=" << z.position[0] << ','
@@ -554,6 +586,23 @@ public:
             for (const auto& z : music_zones_)
                 if (const auto d = emitter_reach(z, camera); d && (!music_zone_ || *d < music_zone_->second))
                     music_zone_ = std::pair{z.playlist, *d};
+        // The reverb volumes the camera is in, kept in the order they were entered (a left one drops out).
+        std::vector<ReverbVolumeStatus> current;
+        for (const auto& held : reverb_current_) {
+            const auto& z = reverb_volumes_[held.id];
+            if (const auto d = silenced ? std::optional<float>{} : emitter_reach(z, camera)) current.push_back({held.id, z.reverb, *d, z.position});
+        }
+        if (!silenced)
+            for (std::size_t i = 0; i < reverb_volumes_.size(); ++i) {
+                const auto id = static_cast<std::uint32_t>(i);
+                if (std::any_of(current.begin(), current.end(), [&](const ReverbVolumeStatus& s) { return s.id == id; })) continue;
+                if (const auto d = emitter_reach(reverb_volumes_[i], camera)) {
+                    current.push_back({id, reverb_volumes_[i].reverb, *d, reverb_volumes_[i].position});
+                    std::cout << "WORLD_EMITTERS reverb volume " << i << " entered: preset " << std::hex << reverb_volumes_[i].reverb << std::dec
+                              << " d'=" << *d << '\n';
+                }
+            }
+        reverb_current_ = std::move(current);
         const int zone_state = !music_zone_ ? 0 : music_zone_->second <= 0.f ? 2 : 1;
         if (zone_state != reported_zone_state_) {
             reported_zone_state_ = zone_state;
@@ -564,6 +613,7 @@ public:
     }
     int reported_zone_state_{-1};
     std::optional<std::pair<std::uint64_t, float>> music_zone() const { std::lock_guard lock(mutex_); return music_zone_; }
+    std::vector<ReverbVolumeStatus> reverb_volumes() const { std::lock_guard lock(mutex_); return reverb_current_; }
     std::uint64_t starts() const { return starts_; }
     std::uint64_t random_posts() const { return random_posts_; }
     bool output_failed() const { return output_ && output_->failed(); }

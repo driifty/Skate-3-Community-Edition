@@ -69,6 +69,7 @@
 #include "../../viewer/examples/world_directory.hpp" // ==== worlds ====
 #include "../../viewer/src/grain_audio_output.hpp"
 #include "../../viewer/src/rwac/engine_reverb.hpp"
+#include "../../viewer/src/main_mix_objects.hpp"
 #include "skate3/assets/object_dropper.hpp"
 #include "../../viewer/src/collision_audio_output.hpp"
 #include "../../viewer/src/aems_flip_audio.hpp"
@@ -6703,6 +6704,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 spatial.push_contact=audio_push_contact;                                        // its rising edge = mbPushStarted
                 spatial.surface_pattern=riding?riding->wheel_lines.seam_patterns[0]:0u;        // mSurfacePattern[0] (pattern ducking)
                 if(collision_audio)collision_audio->begin_audio_frame(lab.timestep());
+                if(board_audio){ // TU3's MAIN mixer objects SFXObj_Jitter / SFXObj_VU, before the MixMap tick
+                    static viewer::audio::MainMixObjects main_mix_objects;
+                    main_mix_objects.update(*board_audio,lab.timestep(),music_system?music_system->vu():0.f);
+                }
                 if(board_audio)board_audio->update(audio_surfaces,wheel_contact,rf::length(ground_velocity),lab.timestep(),spatial,air==Air::grind);
                 if(foot_drag_audio){
                     const auto mix=board_audio?board_audio->foot_drag_mix_update():viewer::audio::FootDragMixUpdate{};
@@ -6927,7 +6932,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                                  :viewer::audio::rwac::EngineReverb::kDefaultPreset;
                     auto& engine=viewer::audio::rwac::AudioEngine::get();
                     std::array<std::int32_t,7> inputs{};
-                    {auto guard=engine.lock();engine_reverb.request(engine,key);engine_reverb.frame(engine,lab.timestep());inputs=engine_reverb.reverb_inputs(engine);}
+                    // SFXObj_Reverb::UpdateParams: the region preset outside the map's reverb volumes, the volumes' distance /
+                    // sphere transitions inside them (the emitter system's eVolumeType 5 statuses, as of its last update).
+                    std::vector<viewer::audio::rwac::ReverbVolume> reverb_volumes;
+                    if(world_emitters)for(const auto& v:world_emitters->reverb_volumes())reverb_volumes.push_back({v.id,v.reverb,v.distance,v.position});
+                    const viewer::audio::rwac::EngineReverb::Board reverb_board{std::pair{spatial.board_position,spatial.board_forward}};
+                    {auto guard=engine.lock();engine_reverb.update(engine,lab.timestep(),key,reverb_volumes,reverb_board);inputs=engine_reverb.reverb_inputs(engine);}
+                    {static std::uint64_t logged_active=0,logged_target=0;
+                     if(engine_reverb.active_key()!=logged_active||engine_reverb.target_key()!=logged_target){
+                         logged_active=engine_reverb.active_key();logged_target=engine_reverb.target_key();
+                         std::cout<<"ENGINE_REVERB active="<<std::hex<<logged_active<<" target="<<logged_target<<std::dec<<" volumes="<<reverb_volumes.size()<<std::endl;}}
                     if(!env_bus)for(std::size_t i=0;i<inputs.size();++i)board_audio->mix_input(rk,i,inputs[i]);
                     std::array<std::int32_t,5> reverb_out{};
                     for(std::size_t i=0;i<reverb_out.size();++i)reverb_out[i]=board_audio->mix_level(rk,i);
@@ -6938,7 +6952,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     world_emitters->update(spatial.camera_position,spatial.camera_forward,spatial.com_position,false,lab.timestep(),*board_audio);
                 }
                 if(ambience_audio){
-                    try{ambience_audio->update(options.map.stem().string(),board_position[0],board_position[2],lab.timestep());}
+                    try{ambience_audio->update(options.map.stem().string(),board_position[0],board_position[2],lab.timestep(),board_audio.get());}
                     catch(const std::exception& e){
                         std::cerr<<"WORLD_AMBIENCE stopped: "<<e.what()<<'\n';ambience_audio.reset();
                     }
@@ -8198,7 +8212,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(wheels_audio)wheels_audio->set_user_gain(object_gain);
                 if(wheel_skid_audio)wheel_skid_audio->set_user_gain(object_gain);
                 if(board_slide_audio)board_slide_audio->set_user_gain(object_gain);
-                if(ambience_audio)ambience_audio->set_user_gain(sfx_gain);
+                if(ambience_audio)ambience_audio->set_user_gain(ambience_audio->on_engine()?object_gain:sfx_gain); // on the engine it reads the game's MixMap
                 if(world_emitters)world_emitters->set_user_gain(object_gain);
                 if(music_system){ // ==== music ==== profile mode, FE state, MixMap inputs, then the per-frame update
                     auto& gs=menu->game_settings();

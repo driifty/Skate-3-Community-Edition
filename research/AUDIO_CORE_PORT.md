@@ -163,6 +163,37 @@ samples were pre-decoded to WAV by vgmstream (against "never convert game files"
     quiet (the landing-vs-ambience gap points the same way). Not resolved; TU3's code has no further gain on these
     (82493300 = the in-world speaker voices, Master outputs 7 / 8).
   - Diagnostics: SKATE3_ENGINE_MUTE=<voice name> silences that voice's Sends (rwac/plugins/send.hpp).
+- Mix pass (2026-11-13, user: "mixing is wrong, stuff too loud or too quiet, reverb seems wrong"). What TU3 does that
+  the port did not, found by probing the retail MixMapSK8.mxb offline (flip every MAIN-object input, see which
+  gameplay outputs move) and db.big:
+  - SFXObj_Jitter (MAIN object 14; InitSFX sub_824EF0B8, UpdateParams 824EF378, Jitterer::Update 824EF4C8, lookup
+    sub_824EF458): TU3's is not Skate 2's. Class `aud_jitter`, leaves under "default": nicotine1..6 (mid 16384,
+    range 16383; they write DMix inputs 0..5: in0 flutters board.1 / clothing.5, in3 drifts the rolling level by up to
+    -2.7 dB and its pitch) and chain1/2/3 x frequency / gain / q x eq1 / eq2. Each audio update sub_82491180 gives
+    every effect sub mix that does not use its own attributes (effects 5, 6, 7: grind class, wheels sub mix) the
+    chain1 values on its two PeakingIir2s (freq 0..96000, gain 0.1..20, Q 0.2..20) and its clip level. Ported:
+    rwac/skate3_main_objects.hpp, GlobalEffects::update_skate3_effects, viewer main_mix_objects.hpp.
+  - SFXObj_VU (MAIN object 10; UpdateParams 824EDBE8): the Music Master VuMeter's RMS (30 ms window) averaged over
+    channels 0..4 x aud_general "vu" scale 50 (speech 85), limited to 100 an update (speech 2000), into inputs 0 / 1.
+    With music playing the MixMap ducks the ambience up to 7 dB (ambience.0 7707 -> 3438) and lifts Master outputs 0 /
+    1. Ported from MusicStream's level (HOST: its 23 ms block; speech VU 0).
+  - The world ambience had a private MixMap copy and its own 5.1 WinMM stream (Windows' downmix). On the engine it
+    now reads the game's MixMap (VU duck, reverb-type level / low-pass, pause, NIS, the SFX slider) and renders into
+    the engine's mastering mix before the fold (AudioEngine::set_host_source).
+  - Reverb volumes: the University map has 133 (reverb_university.ems, eVolumeType 5, aud_emitter::reverbType
+    99FD793BC30CF0FA). EngineReverb::update now runs reverb.rs's UpdateParams with ProcDistTrans / ResetDistTrans /
+    ProcSprhSphrTrans / PanTransition; WorldEmitters supplies the volumes the camera is in, oldest first.
+  - Checked and found right: the 3D position inputs (write_objpos = SFXCTL_3DObjPos), PlayerPhysics inputs, Master
+    inputs; Music inputs 3 / 6 (x3 multiplier / "rockstar level", which lift the board +10 dB and open the L4
+    layers) are 0 without a score multiplier, as the port has them. 82493300 = CSTATEMGR_Speaker (in-world
+    speakers), not a master gain. The engine reverb's tail for a wheel hit at TU3's send (0.079 x 0.63) is ~25 dB
+    under the hit.
+  - Retail reference: `M:\videos\Videos\skate 3 pbs\ditch 40k.mp4` (own-the-spot, concrete): rolling ~-48 dB, air
+    (ambience floor) ~-59, landings -27..-30 (250 ms RMS). Port ride: rolling +13 over the ambience (retail +11),
+    landings +25 (retail +30). The DRK clips are all one speed-glitch run next to the campus fountain (no clean
+    rolling). The earlier "rolling at ambience level" clip is gone; no rolling trim was applied.
+  - Not done: speech VU, the MAIN objects Challenge / NIS / Pause / Menu / HOM / Bloom (all 0 in free skate; Pause
+    in0 / in2 silence the world when paused), Music object inputs 3 / 6 (score multipliers), chain2 / chain3 users.
 - NEXT: Collision CreateCollisionVoice (body / deck / rail-land messages), the other Contacts helpers (824BB8D8,
   824BBA00, 824C01E8, 824C07D8, 824C0DA8), Rail voices (824C3FC8, 824C4138), SkateBoard CreateSkateBoardVoice
   (grain bed, GrainPlayer AudBoard), Wheels CreateWheelsSubmix, footstep splices (classes A/B/C), ambience, emitters,

@@ -165,6 +165,8 @@ public:
     void set_paused(bool paused) { std::lock_guard lock(mutex_); paused_ = paused; }
     bool failed() const { return failed_.load(); }
     Stats stats() const { std::lock_guard lock(mutex_); return stats_; }
+    // The music's level as SFXObj_VU reads it from the Music Master's VuMeter (see render).
+    float vu() const { return vu_.load(std::memory_order_relaxed); }
 
 private:
     static constexpr std::size_t kFrames = 1024;
@@ -175,6 +177,7 @@ private:
     std::array<Buffer, kBuffers> buffers_{};
     std::thread worker_;
     std::atomic_bool running_{}, failed_{};
+    std::atomic<float> vu_{};
     mutable std::mutex mutex_;
     std::deque<Piece> pieces_;
     std::size_t position_{};
@@ -196,6 +199,7 @@ private:
     void render(std::array<std::int16_t, kFrames * 2>& out) {
         std::lock_guard lock(mutex_);
         bool any = false;
+        double square_l = 0.0, square_r = 0.0;
         for (std::size_t i = 0; i < kFrames; ++i) {
             float l = 0.f, r = 0.f;
             if (!paused_) {
@@ -217,6 +221,7 @@ private:
                 else if (pitch_ > pitch_target_) pitch_ = std::max(pitch_target_, pitch_ - pitch_step_);
             }
             l *= gain_; r *= gain_;
+            square_l += static_cast<double>(l) * l; square_r += static_cast<double>(r) * r;
             const auto ql = static_cast<std::int16_t>(std::lround(std::clamp(l, -1.f, 32767.f / 32768.f) * 32768.f));
             const auto qr = static_cast<std::int16_t>(std::lround(std::clamp(r, -1.f, 32767.f / 32768.f) * 32768.f));
             out[i * 2] = ql; out[i * 2 + 1] = qr;
@@ -224,6 +229,9 @@ private:
             stats_.peak = std::max({stats_.peak, std::abs(l), std::abs(r)});
         }
         ++stats_.blocks; stats_.nonzero_blocks += any;
+        // What TU3's Music Master VuMeter gives SFXObj_VU (824EDBE8): each channel's RMS over its window (HOST: this
+        // 23 ms block for the plug-in's 30 ms) averaged over mix channels 0..4, of which the music fills two.
+        vu_.store(static_cast<float>((std::sqrt(square_l / kFrames) + std::sqrt(square_r / kFrames)) * 0.2), std::memory_order_relaxed);
     }
     void run() {
         while (running_.load()) {
