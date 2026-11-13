@@ -219,14 +219,19 @@ samples were pre-decoded to WAV by vgmstream (against "never convert game files"
   - After the fix (replay with the user's save, dB over the ambience floor; retail | port): pops +23.7 +22.1 +23.6
     +20.9 | +23.4 +23.8 +22.6 +21.7; landings 2..5 +25.1 +25.1 +22.5 +30.5 | +24.9 +25.3 +27.5 +30.5; the line's median
     level +11.5 | +11.9; rolling +9..11 both. The user's recording before the fix: line median +18.4.
-  - Open: (1) retail's last landing (the one that reaches x3) is followed by a 1.3 s low boom (30..250 Hz, comb lines
-    sweeping down) the port does not make. Ruled out: the land L4 splice (cue 1095, a 0.12 s thump), the DJ x3 music
-    event 0x162EA22 (its 25 samples are 11..22 s pieces, and no music is audible in the clip), SFXObj_Bloom (the
-    teleport fade-to-white class), a D-pad gesture (pressed 0.6 s later), a forced-x3 run of the port (no boom). The
-    only readers of the flags in TU3's audio are SFXObj_Music, SFXObj_Tricks, the speech update 824CF350 and the music
-    system. Possibly a surface the port did not roll over (the replay runs 3..10 m beside TU3's path there).
-    (2) The landing of the run-jump mount is 9 dB quieter than retail's (+19 against +28).
-    (3) The music system's DJ controller still ignores the multiplier (aud_interactive times15 / times2 / times3).
+  - The low boom after retail's last landing (the one that reaches x3; 1.3 s, 30..250 Hz) is an FE sound: the HUD
+    trick display's update sub_82666BC0 compares the sequence multiplier (float at dword_83067070 + 140) with the last
+    one; on a change it posts UpdateMultiplier to the movie and, at exactly 2.0 / 3.0, calls
+    AudioSystem::PlayMenuSound with fe `multiplyer_2` (1A67C3E0'088AC43D, sk8_menu 249, level 0.8) / `multiplyer_3`
+    (E7F82666'1375333F, sk8_menu 248, level 1.1). Nothing for x1.5 or on the way back to x1. (The game spells it
+    "multiplyer": a search for "multiplier" finds nothing.) Ported in the viewer where the score feed publishes the
+    HUD (`queue_fe_sound`). Replay with the user's save, dB over the ambience in 100 ms steps from the landing
+    (retail | port): +29 +24 +22 +22 +23 +23 +22 +21 +19 +17 +16 +14 +12 | +28 +23 +25 +22 +24 +24 +24 +22 +22 +21 +17
+    +17 +13. Not it (checked first): the land L4 splice (cue 1095, a 0.12 s thump), the DJ x3 music event 0x162EA22
+    (25 pieces of 11..22 s), SFXObj_Bloom (the teleport fade-to-white class), the fun meter.
+  - Open: (1) the landing of the run-jump mount is 9 dB quieter than retail's (+19 against +28). (2) The music
+    system's DJ controller still ignores the multiplier (aud_interactive times15 / times2 / times3; only audible with
+    music on).
   - Diagnostics added: `SKATE3_ENGINE_STEMS=1`, `SKATE3_TEST_MUSIC_OFF=1`, `SKATE3_TEST_COMBO=<hex flags>`.
 - NEXT: Collision CreateCollisionVoice (body / deck / rail-land messages), the other Contacts helpers (824BB8D8,
   824BBA00, 824C01E8, 824C07D8, 824C0DA8), Rail voices (824C3FC8, 824C4138), SkateBoard CreateSkateBoardVoice

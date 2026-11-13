@@ -110,8 +110,10 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
   level of the line are within 1-2 dB of the retail clip (relative to the ambience).
 - The score multiplier now reaches the mixer as in TU3 (x3 opens the extra pop / landing layers and lifts wheels and
   flips a little; the flip sounds' "fun meter" follows x1.5 / x2 / x3).
-- Not matched yet: the low boom after the landing that reaches x3 in your retail clip (not the landing layer, not
-  music, not the bloom sound; still looking), and the run-jump mount landing is quieter than retail's.
+- The multiplier sounds are in: reaching x2 plays the game's `multiplyer_2` sound and x3 `multiplyer_3` (the low boom
+  after the last landing in your retail clip), from the same HUD rule TU3 uses. On your replayed run it matches the
+  retail boom in level and length.
+- Not matched yet: the run-jump mount landing is quieter than retail's.
 - Details: `research/AUDIO_CORE_PORT.md` ("Retail comparison").
 
 ### 2026-11-11 (later) — silent test runs (coordinator: the user hears test runs while gaming)

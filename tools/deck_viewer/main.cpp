@@ -5826,6 +5826,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     score_feed.set_units(menu->game_settings().units); // ProfileBackEnd +0xA8 for "{0:distance.N}" (ProcessDistance 824FE848)
                     assets::TrickDisplayEvents events{};
                     if(score_feed.tick(out,frame,hud_input,events))menu->trick_display_screen()->publish(hud_input,events);
+                    { // TU3's trick display update 82666BC0: when the sequence multiplier changes it posts UpdateMultiplier to the
+                      // movie and, on reaching exactly x2 or x3, plays fe multiplyer_2 (1A67C3E0'088AC43D) / multiplyer_3
+                      // (E7F82666'1375333F) with AudioSystem::PlayMenuSound. Nothing plays for x1.5 or on the way back to x1.
+                        static float last_multiplier=1.f;
+                        if(hud_input.multiplier!=last_multiplier){
+                            if(hud_input.multiplier==2.f)menu->queue_fe_sound(0x1A67C3E0u);
+                            else if(hud_input.multiplier==3.f)menu->queue_fe_sound(0xE7F82666u);
+                            last_multiplier=hud_input.multiplier;
+                        }
+                    }
                     if(events.new_trick&&!score_feed.current_identifier().empty())menu->trick_analyzed(score_feed.current_identifier()); // ==== pause submenus ==== Trick Analyzer
                     if(!score_feed.last_log().empty())std::cout<<score_feed.last_log()<<'\n';
                 }
