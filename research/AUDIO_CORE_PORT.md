@@ -194,6 +194,40 @@ samples were pre-decoded to WAV by vgmstream (against "never convert game files"
     rolling). The earlier "rolling at ambience level" clip is gone; no rolling trim was applied.
   - Not done: speech VU, the MAIN objects Challenge / NIS / Pause / Menu / HOM / Bloom (all 0 in free skate; Pause
     in0 / in2 silence the world when paused), Music object inputs 3 / 6 (score multipliers), chain2 / chain3 users.
+- Retail comparison (2026-11-13 evening; the user's `SOUND TEST retail.mp4` = a TU3 run with trace
+  `tu3-20261113-205106`, and `recomp version.mp4` = the port, same actions). Method: replay the trace's pad in the
+  port (`--script-live 1 --script-input`, spawn at the trace position; the port follows TU3's pops / landings tick for
+  tick), capture with `SKATE3_AUDIO_CAPTURE` + the new `SKATE3_ENGINE_STEMS=1` (every engine voice's Send as its own
+  track, named `eng:<voice>><sub mix slot>`), and compare levels against the ambience floor of each recording.
+  - With a fresh save (SFX slider 100 %) the port was already within a few dB of retail. With a COPY of the user's test
+    save it reproduced their recording: a dense noise through every trick line. Their save has the SFX slider at 10 %
+    (so has their TU3: the retail clip is 14 dB under the port's capture).
+  - Cause: `AemsFlipAudio` (Class_Flips and Foley_Cloth A / B, MixMap player object 5 = SFXObj_Tricks) ran a PRIVATE
+    MixMap copy with the Master inputs pinned at 32767. Since 1ccfb82 the engine takes the SFX slider from the MixMap
+    only (Master input 2), so these two classes ignored it: at 10 % they played 20 dB over everything else. In the
+    retail MixMap object (1,5) outputs 1 / 4 / 7 / 8 follow Master input 2 linearly (offline probe). Fix: on the engine
+    the class reads the game's MixMap (`AemsFlipAudio::use_shared_mixer`); the jitterers and the Music inputs reach
+    it too, as in TU3 (one DMix).
+  - Combo multiplier (TU3 game + 0x2F0D0: 0x8000 x1.5, 0x4000 x2, 0x2000 x3; the port's score feed multiplier):
+    `SFXObj_Music::UpdateParams` 824D1208 writes Music input 3 = the x3 flag (sub_824898C8) and input 6 = a level
+    slewed to the aud_general "rockstar" targets 5000 / 12000 / 32767 (up 3000 a second, down 9000: keys
+    6EE4718F1A7EB772, 50F6520E2DD3D54C, A6AA0C534DEA29E7, 1666A4A45EC309AE, 7C44AE016D99A9EE) ->
+    `rwac::Skate3ComboEmphasis`, written by MainMixObjects. In the MixMap x3 opens the Contacts L4 layers (outputs 12 /
+    13, closed otherwise), lifts the wheels 6.4 dB and the flip sounds 2.5 dB; input 6 drives the wheels' / grinds'
+    flange send. `SFXObj_Tricks::UpdateFunMeter` 824CD170 (targets 250 / 700 / 1000, up 10000 a second, down 1000) was
+    already in AemsFlipAudio (`update_slew`) but its flags were never set: now fed (`frame.flags_96`).
+  - After the fix (replay with the user's save, dB over the ambience floor; retail | port): pops +23.7 +22.1 +23.6
+    +20.9 | +23.4 +23.8 +22.6 +21.7; landings 2..5 +25.1 +25.1 +22.5 +30.5 | +24.9 +25.3 +27.5 +30.5; the line's median
+    level +11.5 | +11.9; rolling +9..11 both. The user's recording before the fix: line median +18.4.
+  - Open: (1) retail's last landing (the one that reaches x3) is followed by a 1.3 s low boom (30..250 Hz, comb lines
+    sweeping down) the port does not make. Ruled out: the land L4 splice (cue 1095, a 0.12 s thump), the DJ x3 music
+    event 0x162EA22 (its 25 samples are 11..22 s pieces, and no music is audible in the clip), SFXObj_Bloom (the
+    teleport fade-to-white class), a D-pad gesture (pressed 0.6 s later), a forced-x3 run of the port (no boom). The
+    only readers of the flags in TU3's audio are SFXObj_Music, SFXObj_Tricks, the speech update 824CF350 and the music
+    system. Possibly a surface the port did not roll over (the replay runs 3..10 m beside TU3's path there).
+    (2) The landing of the run-jump mount is 9 dB quieter than retail's (+19 against +28).
+    (3) The music system's DJ controller still ignores the multiplier (aud_interactive times15 / times2 / times3).
+  - Diagnostics added: `SKATE3_ENGINE_STEMS=1`, `SKATE3_TEST_MUSIC_OFF=1`, `SKATE3_TEST_COMBO=<hex flags>`.
 - NEXT: Collision CreateCollisionVoice (body / deck / rail-land messages), the other Contacts helpers (824BB8D8,
   824BBA00, 824C01E8, 824C07D8, 824C0DA8), Rail voices (824C3FC8, 824C4138), SkateBoard CreateSkateBoardVoice
   (grain bed, GrainPlayer AudBoard), Wheels CreateWheelsSubmix, footstep splices (classes A/B/C), ambience, emitters,

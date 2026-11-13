@@ -65,6 +65,7 @@ public:
     // update (viewer main_mix_objects.hpp), which writes their DMix inputs; the jitter's chain values feed frame().
     Skate3Jitter jitter;
     Skate3Vu vu;
+    Skate3ComboEmphasis combo;
 
     // Opens db.big once. Caller holds lock().
     bool open_db(const std::filesystem::path& db_big) {

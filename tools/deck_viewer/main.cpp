@@ -2143,6 +2143,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 try{
                     trick_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsFlipAudio>(audiofiles,mixmap_path,trick_decoded,cloth_decoded,menu_options.audio_volume);});
                     std::cout<<"AEMS_TRICKS ready: Class_Flips and Foley_Cloth classes with decoded S10A samples volume="<<menu_options.audio_volume<<'\n';
+                    // On the engine the flip / cloth levels come from the game's MixMap (TU3 has one DMix): the SFX slider
+                    // (Master input 2), the music inputs and the jitterers reach them like every other player object.
+                    if(viewer::audio::rwac::AudioEngine::enabled())trick_audio->use_shared_mixer(
+                        [&board_audio]{std::array<std::int32_t,12> v{};if(!board_audio)return v;
+                            constexpr auto key=viewer::audio::mixmap_keys::obj(1,5,0);
+                            for(std::size_t i=0;i<9;++i)v[i]=board_audio->mix_level(key,i);
+                            v[9]=board_audio->mix_raw(key,0);v[10]=board_audio->mix_pitch(key,2);v[11]=board_audio->mix_pitch(key,5);return v;},
+                        [&board_audio]{constexpr auto reverb=viewer::audio::mixmap_keys::obj(0,5,0);
+                            return board_audio?std::array<std::int32_t,2>{board_audio->mix_level(reverb,2),board_audio->mix_level(reverb,3)}:std::array<std::int32_t,2>{};});
                 }catch(const std::exception& e){
                     std::cerr<<"AEMS_TRICKS unavailable: "<<e.what()<<'\n';
                     trick_audio.reset();
@@ -6704,9 +6713,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 spatial.push_contact=audio_push_contact;                                        // its rising edge = mbPushStarted
                 spatial.surface_pattern=riding?riding->wheel_lines.seam_patterns[0]:0u;        // mSurfacePattern[0] (pattern ducking)
                 if(collision_audio)collision_audio->begin_audio_frame(lab.timestep());
-                if(board_audio){ // TU3's MAIN mixer objects SFXObj_Jitter / SFXObj_VU, before the MixMap tick
+                // The combo multiplier word TU3's audio reads at game + 0x2F0D0 (0x8000 x1.5, 0x4000 x2, 0x2000 x3): the
+                // scoring feed's multiplier (HUD TrickDisplay_GetSequenceMultiplier). Read by SFXObj_Music::UpdateParams
+                // (Music DMix inputs 3 / 6) and SFXObj_Tricks::UpdateFunMeter 824CD170 (the flip sounds' fun meter).
+                const float audio_combo=hud_input.available?hud_input.multiplier:1.f;
+                // HOST diagnostics: SKATE3_TEST_COMBO=<hex flags> pins the word (mix measurements of the x3 state).
+                static const std::int32_t test_combo=[]{char*v=nullptr;std::size_t n=0;std::int32_t f=-1;if(_dupenv_s(&v,&n,"SKATE3_TEST_COMBO")==0&&v)f=static_cast<std::int32_t>(std::strtoul(v,nullptr,16));std::free(v);return f;}();
+                const std::uint32_t audio_combo_flags=test_combo>=0?static_cast<std::uint32_t>(test_combo)
+                                                     :audio_combo>=2.5f?0x2000u:audio_combo>=1.75f?0x4000u:audio_combo>=1.25f?0x8000u:0u;
+                if(board_audio){ // TU3's MAIN mixer objects SFXObj_Jitter / SFXObj_VU / the Music combo inputs, before the MixMap tick
                     static viewer::audio::MainMixObjects main_mix_objects;
-                    main_mix_objects.update(*board_audio,lab.timestep(),music_system?music_system->vu():0.f);
+                    main_mix_objects.update(*board_audio,lab.timestep(),music_system?music_system->vu():0.f,audio_combo_flags);
                 }
                 if(board_audio)board_audio->update(audio_surfaces,wheel_contact,rf::length(ground_velocity),lab.timestep(),spatial,air==Air::grind);
                 if(foot_drag_audio){
@@ -7070,6 +7087,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     frame.airborne=audio_frame_airborne;
                     frame.trick_active=trick_for_audio;
                     frame.local=true;
+                    frame.flags_96=audio_combo_flags; // the fun meter's combo multiplier flags
                     frame.brake=audio_braking;
                     frame.soft_wheels=wheel_hardness_2764<0.5f;
                     frame.on_foot=is_biped(state);
@@ -8216,6 +8234,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(world_emitters)world_emitters->set_user_gain(object_gain);
                 if(music_system){ // ==== music ==== profile mode, FE state, MixMap inputs, then the per-frame update
                     auto& gs=menu->game_settings();
+                    // HOST diagnostics: SKATE3_TEST_MUSIC_OFF=1 puts the music slider at 0 (mix measurements against
+                    // recordings made without music).
+                    static const bool test_music_off=[]{char*v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_TEST_MUSIC_OFF")==0&&v&&v[0]=='1';std::free(v);return on;}();
+                    if(test_music_off)gs.music_volume=0.f;
                     music_system->sync_player(gs);
                     music_system->fe_state(menu->replay_active()?viewer::audio::FeMusicState::replay:menu->cas_open()?viewer::audio::FeMusicState::cac
                                            :viewer::audio::FeMusicState::in_game);

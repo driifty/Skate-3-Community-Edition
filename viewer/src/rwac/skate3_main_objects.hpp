@@ -171,4 +171,35 @@ public:
     }
 };
 
+// The combo-multiplier part of TU3's `SFXObj_Music::UpdateParams` 0x824D1208: Music DMix input 3 (sub_824898C8: the x3
+// flag) and input 6, a level slewed toward the aud_general "rockstar" target of the current multiplier. In the retail
+// MixMap these open the "L4" pop / landing layers of the Contacts object and lift the board while a big line runs.
+class Skate3ComboEmphasis {
+    static constexpr Collection ROCKSTAR{0xC1831BDB6CB1B1EAull, 0x47EC76B4F9FC79F6ull}; // aud_general "rockstar"
+    std::int32_t last_{}; // this + 176
+
+public:
+    // `flags`: the game's combo multiplier word (game + 0x2F0D0): 0x8000 = x1.5, 0x4000 = x2, 0x2000 = x3.
+    // HOST: sub_824898C8's two other terms (an AudioSystem flag pair and audio state 8) are states the port lacks.
+    template <class SetInput> void update(const Vault& vault, std::uint32_t flags, float dt, SetInput&& set_input) {
+        const bool x3 = (flags & 0x2000u) != 0;
+        set_input(3, x3 ? 0x7FFF : 0);
+        std::int32_t value = 0;
+        if (dt > 0.f) {
+            if (x3) value = vault.i32(ROCKSTAR, 0xA6AA0C534DEA29E7ull);               // 32767
+            else if (flags & 0x8000u) value = vault.i32(ROCKSTAR, 0x6EE4718F1A7EB772ull); // 5000
+            else if (flags & 0x4000u) value = vault.i32(ROCKSTAR, 0x50F6520E2DD3D54Cull); // 12000
+            const std::int32_t down = fctiwz(vault.f32(ROCKSTAR, 0x7C44AE016D99A9EEull) * dt); // 9000 a second
+            const std::int32_t up = fctiwz(dt * vault.f32(ROCKSTAR, 0x1666A4A45EC309AEull));   // 3000 a second
+            if (value >= last_) {
+                if (value > last_ && value - last_ > up) value = last_ + up;
+            } else if (last_ - value > down) {
+                value = last_ - down;
+            }
+        }
+        last_ = value;
+        set_input(6, value < 0 ? 0 : value > 0x7FFF ? 0x7FFF : value);
+    }
+};
+
 } // namespace skate3::viewer::audio::rwac

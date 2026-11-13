@@ -1294,7 +1294,16 @@ class AemsFlipAudio {
     std::shared_ptr<SharedEqBus0> cloth_eq0_;
     SharedEqBus0::ProducerRegistration cloth_producer_;
 
+    // On the audio engine the levels come from the game's one MixMap (BoardRollingAudio's), as in TU3: this class's
+    // private copy pins the Master inputs at full, so the SFX slider, the music duck and the jitterers never reached
+    // the flip and cloth sounds. `shared_levels_()` = object (1, 5) levels 0..8, raw 0, pitch 2, pitch 5;
+    // `shared_flange_()` = Reverb object levels 2 and 3.
+    std::function<std::array<std::int32_t, 12>()> shared_levels_;
+    std::function<std::array<std::int32_t, 2>()> shared_flange_;
+    Outputs shared_out_{};
+
     Outputs outputs() const {
+        if (shared_levels_) return shared_out_;
         Outputs out{}; constexpr auto key = mixmap_keys::obj(1, 5, 0);
         for (std::size_t i = 0; i < out.level.size(); ++i) out.level[i] = mixmap_->level(key, i);
         out.raw = mixmap_->raw(key, 0); out.pitch = mixmap_->pitch_4096(key, 2); out.cloth_pitch = mixmap_->pitch_4096(key, 5); return out;
@@ -1717,11 +1726,21 @@ public:
             last_debug_secondary_ = s.audio_trick_2;
             last_debug_scorable_name_ = s.scorable_name;
         }
-        write_mixmap(s);
-        process(s, outputs());
-        update_slew(s);
-        mixmap_->tick(s.dt);
-        voices_.set_flange_b_levels(mixmap_->level(mixmap_keys::obj(0,5),2),mixmap_->level(mixmap_keys::obj(0,5),3));
+        if (shared_levels_) {
+            const auto v = shared_levels_();
+            for (std::size_t i = 0; i < shared_out_.level.size(); ++i) shared_out_.level[i] = v[i];
+            shared_out_.raw = v[9]; shared_out_.pitch = v[10]; shared_out_.cloth_pitch = v[11];
+            process(s, outputs());
+            update_slew(s);
+            const auto flange = shared_flange_ ? shared_flange_() : std::array<std::int32_t, 2>{};
+            voices_.set_flange_b_levels(flange[0], flange[1]);
+        } else {
+            write_mixmap(s);
+            process(s, outputs());
+            update_slew(s);
+            mixmap_->tick(s.dt);
+            voices_.set_flange_b_levels(mixmap_->level(mixmap_keys::obj(0,5),2),mixmap_->level(mixmap_keys::obj(0,5),3));
+        }
         update_packet(s, outputs());
         update_cloth_start(s, outputs());
         update_cloth_end(s, outputs());
@@ -1731,6 +1750,12 @@ public:
         user_gain_ = std::clamp(std::isfinite(gain) ? gain : 0.f, 0.f, 1.f);
         voices_.set_user_gain(master_gain_ * user_gain_);
         cloth_voices_.set_user_gain(master_gain_ * user_gain_);
+    }
+    // Read the game's MixMap instead of the private copy (see shared_levels_). The functions run inside update().
+    void use_shared_mixer(std::function<std::array<std::int32_t, 12>()> levels, std::function<std::array<std::int32_t, 2>()> flange) {
+        std::lock_guard lock(mutex_);
+        shared_levels_ = std::move(levels);
+        shared_flange_ = std::move(flange);
     }
     std::uint32_t posts() const { return posts_; }
     bool output_failed() const { return output_ && output_->failed(); }

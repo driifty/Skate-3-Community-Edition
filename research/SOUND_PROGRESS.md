@@ -101,6 +101,19 @@ the main checkout); build `skate 3 cpp\.TESTING BUILDS\builds\sounds` (VS 2022 g
 
 ## Log
 
+### 2026-11-13 (evening) — "still off": retail and port recordings of the same line compared
+
+- Your save has the SFX volume at 10 %. The flip whooshes and the clothing sounds on tricks ignored that slider (their
+  code kept its own copy of the game's mixer with the volume pinned at full), so at 10 % they played 20 dB too loud
+  against everything else: the dense noise through every trick line in your recording. They now read the game's one
+  mixer like every other sound. Replaying your TU3 inputs in the port with a copy of your save, pops, landings and the
+  level of the line are within 1-2 dB of the retail clip (relative to the ambience).
+- The score multiplier now reaches the mixer as in TU3 (x3 opens the extra pop / landing layers and lifts wheels and
+  flips a little; the flip sounds' "fun meter" follows x1.5 / x2 / x3).
+- Not matched yet: the low boom after the landing that reaches x3 in your retail clip (not the landing layer, not
+  music, not the bloom sound; still looking), and the run-jump mount landing is quieter than retail's.
+- Details: `research/AUDIO_CORE_PORT.md` ("Retail comparison").
+
 ### 2026-11-11 (later) — silent test runs (coordinator: the user hears test runs while gaming)
 
 - `--hidden` now defaults to `--audio-out null` in the deck viewer and the startup viewer

@@ -4,6 +4,7 @@
 // docs/licenses/skate-audio-reference-GPL-3.0.txt)
 #pragma once
 
+#include "../../audio_capture.hpp"
 #include "../kernels.hpp"
 #include "../mixer.hpp"
 #include "../plugin_descs.hpp"
@@ -128,6 +129,16 @@ public:
                 } else {
                     kernels::rechannel_gain_mix_ramp(dst, src, gain, previous_gain);
                 }
+            }
+            if (AudioCapture::get().stems_enabled() && gain != 0.f) {
+                // HOST diagnostics: this voice's contribution to the sub mix as a capture track.
+                std::array<float, FRAME_SAMPLES> mono{};
+                const float w = gain * (inputs > 1 ? 0.5f : 1.f);
+                for (std::size_t c = 0; c < inputs; ++c)
+                    for (std::size_t i = 0; i < FRAME_SAMPLES; ++i) mono[i] += source[c * FRAME_SAMPLES + i] * w;
+                AudioCapture::get().engine_stem(std::string("eng:") + voice.name + ">" + std::to_string(slot),
+                                                static_cast<std::size_t>(services.system_time * 48000.0 + 0.5), mono.data(),
+                                                FRAME_SAMPLES);
             }
             previous_gain = gain;
             for (std::size_t c = 0; c < std::min<std::size_t>(inputs, 6); ++c) {
