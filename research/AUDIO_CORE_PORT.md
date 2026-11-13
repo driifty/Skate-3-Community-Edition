@@ -107,6 +107,41 @@ samples were pre-decoded to WAV by vgmstream (against "never convert game files"
   decoding was never the problem; the playing and mixing were. EALayer3 (speech) is a clean failure for now.
 - `audio_engine.hpp` (me): the process-wide engine (core, mastering voice, GlobalEffects, SpliceManager, Aems,
   RwRandom, timer clients) with one stereo s3_waveOut output thread (RWAC 6-to-2 fold, capture label rwac_master).
+- 20e6ed7: the engine committed (7 rwac_* ctest programs).
+- 1bfaf7e: FE / pause-menu sounds on the engine (rwac/fe_hud.hpp = TU3 UpdateFEHudSplices 824958F0, sk8_menu in
+  SpliceManager slot 5). TU3 splice bank slots (SyncLoad): 0 Skate_Collisions, 1 Skate_Metal, 2 Hall of Meat set,
+  3 Sk82_Whsh_Bys, 5 sk8_menu, 6 CellPhone_Rings, 7 sk8_foley. TU3 DOES read the Master object's outputs, but only
+  in UpdateFEHudSplices (AudioSystem+0x18 -> +0x28 / +0x2C); a scan of all code finds no other audio reader.
+- a3e757e: every AEMS class except world emitters on the engine (AemsFlipPatch::use_engine -> Csis objects;
+  SKATE3_OLD_AUDIO=1 = old path). TU3's sample player differs from Skate 2's and is what the engine builds
+  (CreateInstance 0x824A3140 / SetInput 0x824A29A8 / SetAzimuth 0x824A2C58): Pan2D1 {30, 110, 0}, user-input
+  routing into TU3's eight effect sub mixes (sub_82491108) or dry, the flange Send (0x1000 / 0x2000 / 0x4000, level
+  input 11). rwac/engine_reverb.hpp = SFXObj_Reverb on GlobalEffects (Wispp's VerbInit / ProcTimeTrans /
+  ProcessUpdate with TU3's default preset and Reverb inputs). Push run: engine mix within 2 dB of the old streams.
+- Contacts on the engine (this commit): rwac/skate3_splice.hpp = TU3's splice voice (0x82497F48, env send set per
+  update), the "Splicer Wet SubMix" voice (CreateSplicerReverbVoice 0x82488DD0, env send fixed at creation), plain
+  splices and the per-frame `follow`. CollisionAudioOutput plays SFXObj_Contacts' foot catches (darkcatch soft set
+  while the latch holds), darkcatch landing, foot scrapes (incl. the flick-out inverted scrape), ollie pop / take-off
+  scrape / ollie L4, land L4, wheel hits + level-three sweetener, out-of-manual and hand grabs on the engine: cues
+  read from TU3's collections at run time (all match the old hand-mapped ids: 1099, 1111, 1096, 1095, 1051, 1112 /
+  1115, soft 1160 / 1162, 861, 94 / 95 / 97), targets = TU3's effect sub mixes by the effects collection
+  (42AFE160E647167C / D7EDBD362D7D2152), outputs per TU3 UpdateJumpsAndLands 0x824BE1B8 (ollie L4 = output 12, land
+  L4 = 13; spread 1 for the local player's ollie, wheel hits, L4s), GetVolForWheelHit 0x824BEA80 (same keys as
+  Skate 2). The darkcatch landing's cue is by sub_82494D78 = SurfaceMapping word 2 of the deck's material while the
+  deck touches (else material 0), not wheel occlusion. Levels: the old path scaled these by the Master object
+  (x0.444); TU3 does not (only UpdateFEHudSplices reads Master), so they are ~7 dB louder now (861 peaks -2 dBFS).
+  Still old path: body / deck / rail-land collision messages (Collision SubMix, effect from SurfaceMapping via
+  0x82497BF8), grind contacts, push plant (824BB8D8 / 824BBA00 = bank 7 into effect 748CBC9727A5347F), off-board
+  foley, push foley. HOST: ollie level from the port's launch-speed split (TU3: deck local angular speed y), the
+  take-off scrape's trick flag from the audio trick table, no hippy-jump catch levels.
+  Exit fixes found on the way: the engine is a process-lifetime singleton stopped by an exit handler registered after
+  its output device's; the XMA tables and the reverb primes are immortal (a decode on the worker after their
+  destruction crashed every engine run at exit, losing the capture and truncating --audio-out WAVs); AudioOut never
+  reopens its WAV after finish().
+- NEXT: Collision CreateCollisionVoice (body / deck / rail-land messages), the other Contacts helpers (824BB8D8,
+  824BBA00, 824C01E8, 824C07D8, 824C0DA8), Rail voices (824C3FC8, 824C4138), SkateBoard CreateSkateBoardVoice
+  (grain bed, GrainPlayer AudBoard), Wheels CreateWheelsSubmix, footstep splices (classes A/B/C), ambience, emitters,
+  music; then engine.frame() into the main loop and the user's SFX volume on engine sounds.
 - Found while reading Wispp's output: RWAC's 6-to-2 fold is L = FL + SL + 0.707 C (sFoldDownMaps 28..33,
   `AudioSystem::render_stereo`); the old FrontendSound / AEMS folds used 0.707 on the surrounds (reverb and rear
   sounds 3 dB low).

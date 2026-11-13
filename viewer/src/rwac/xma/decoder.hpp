@@ -83,9 +83,10 @@ struct Codes {
 };
 
 // `decode_init_static`, plus the IMDCT contexts and windows shared by every stream (all
-// XMA streams scale their IMDCT output for 16-bit samples).
+// XMA streams scale their IMDCT output for 16-bit samples). Built once and never destroyed: the engine's worker
+// may still decode while the process's statics are torn down.
 inline const Codes& codes() {
-    static const Codes instance = [] {
+    static const Codes* const instance = new Codes([] {
         using Entries = std::vector<std::pair<std::uint8_t, std::int32_t>>;
         const auto pairs = [](const auto& table) {
             Entries entries;
@@ -124,8 +125,8 @@ inline const Codes& codes() {
         }
         return Codes{std::move(sf),   std::move(sf_rl), {std::move(coef0), std::move(coef1)}, std::move(vec4),
                      std::move(vec2), std::move(vec1),  std::move(windows),                    std::move(imdct)};
-    }();
-    return instance;
+    }());
+    return *instance;
 }
 
 struct Channel {

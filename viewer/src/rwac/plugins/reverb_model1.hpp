@@ -68,7 +68,8 @@ inline constexpr float DEFAULT_RATE = 48000.f;
 
 // `mPrimesTo14000`: the 0x674 primes below 14000.
 inline std::span<const float> primes() {
-    static const std::vector<float> table = [] {
+    // Never destroyed (the engine's worker may still run while the process's statics are torn down).
+    static const std::vector<float>* const table = new std::vector<float>([] {
         std::vector<bool> composite(14000, false);
         std::vector<float> found;
         for (std::size_t n = 2; n < 14000; ++n) {
@@ -78,8 +79,8 @@ inline std::span<const float> primes() {
             }
         }
         return found;
-    }();
-    return table;
+    }());
+    return *table;
 }
 
 // `CombFilter` (`SetGains` 0x82bd9db0, `CombFilterResetFunc` 0x82bd9da0).

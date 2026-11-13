@@ -144,6 +144,7 @@ public:
             std::lock_guard lock(mutex_);
             if (!running_) return;
             running_ = false;
+            finished_ = true;
         }
         if (thread_.joinable()) thread_.join();
         std::lock_guard lock(mutex_);
@@ -226,7 +227,7 @@ private:
         return nullptr;
     }
     void start_locked() {
-        if (running_) return;
+        if (running_ || finished_) return;
         if (mode_ == AudioOutMode::wav) {
             wav_.open(path_, std::ios::binary | std::ios::trunc);
             if (!wav_) throw std::runtime_error("Cannot write --audio-out WAV: " + path_);
@@ -293,7 +294,7 @@ private:
     std::string path_;
     std::vector<std::unique_ptr<Stream>> streams_;
     std::thread thread_;
-    bool running_{};
+    bool running_{}, finished_{}; // finished_: finish() ran (at exit); a late writer must not reopen the WAV
     std::chrono::steady_clock::time_point t0_{};
     std::ofstream wav_;
     std::uint64_t frames_{}, nonzero_frames_{}, opened_{};

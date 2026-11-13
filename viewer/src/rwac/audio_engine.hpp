@@ -70,7 +70,9 @@ public:
         return true;
     }
 
-    static AudioEngine& get() { static AudioEngine engine; return engine; }
+    // One per process, never destroyed: the exit handler start_output registers stops the worker and closes the device;
+    // the voices, banks and vault are left to the OS (tearing them down at exit raced the other static singletons).
+    static AudioEngine& get() { static AudioEngine* engine = new AudioEngine; return *engine; }
 
     // TU3's System::Lock: every call into the engine from the game thread holds it.
     std::unique_lock<std::mutex> lock() { return std::unique_lock<std::mutex>(mutex_); }
@@ -188,6 +190,9 @@ public:
         }
         running_.store(true, std::memory_order_release);
         worker_ = std::thread([this] { run(); });
+        // Registered after the output device's own exit handler (s3_waveOutOpen above), so it runs first: the worker
+        // stops before the --audio-out writer finishes and before the static capture is written.
+        std::atexit([] { AudioEngine::get().stop(); });
     }
     bool output_failed() const { return failed_.load(std::memory_order_acquire); }
     std::uint64_t frames_rendered() const { return frames_.load(std::memory_order_relaxed); }
@@ -222,6 +227,9 @@ public:
 
 private:
     AudioEngine() {
+        // The capture singleton is built first so it is destroyed after the engine: ~AudioEngine stops the worker that
+        // feeds it before ~AudioCapture writes the files.
+        (void)AudioCapture::get();
         aems.env_send_sub_mix = global_effects.reverb_sub_mix();
         // TU3 SkateSamplePlayerFactory::CreateInstance 0x824A3140 routes through these.
         aems.route_effect = [this](std::int32_t index, bool local) -> std::optional<PluginRef> {
