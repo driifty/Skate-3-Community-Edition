@@ -10206,7 +10206,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(!menu||!menu->active()||menu->end_challenge_active())challenge_bridge->advance(static_cast<std::uint64_t>(lab.ticks()),static_cast<float>(frame_seconds));
                     while(const auto message=challenge_bridge->take_central()){ // HUD2.Show*CentralMessage (eMessageColour Red 1; eMessageAudioHook Fail 1, Success 2, Owned 3)
                         if(menu&&menu->hud_central_screen()&&!message->key.empty()){
-                            menu->hud_central_screen()->show({message->key,message->colour==1?1:0,message->audio==1?"kAUDIOHOOK_FAIL":message->audio>=2?"kAUDIOHOOK_SUCCESS":"kAUDIOHOOK_NONE"},false);
+                            // A text with {0}, {1:points} ... placeholders (ShowCustomCentralMessage and the argument forms): the game's
+                            // own string with the graph's values put in, shown as a literal.
+                            std::string shown=message->key;
+                            if(!message->args.empty())if(const auto text=menu->localize(message->key)){
+                                std::string utf8;for(const char16_t c:*text){
+                                    if(c<0x80)utf8.push_back(static_cast<char>(c));
+                                    else if(c<0x800){utf8.push_back(static_cast<char>(0xC0|(c>>6)));utf8.push_back(static_cast<char>(0x80|(c&0x3F)));}
+                                    else{utf8.push_back(static_cast<char>(0xE0|(c>>12)));utf8.push_back(static_cast<char>(0x80|((c>>6)&0x3F)));utf8.push_back(static_cast<char>(0x80|(c&0x3F)));}}
+                                std::string filled;bool replaced=false;
+                                for(std::size_t at=0;at<utf8.size();){
+                                    const auto close=utf8[at]=='{'?utf8.find('}',at):std::string::npos;
+                                    if(close!=std::string::npos&&at+1<close&&std::isdigit(static_cast<unsigned char>(utf8[at+1]))){
+                                        const std::size_t index=static_cast<std::size_t>(std::atoi(utf8.c_str()+at+1));
+                                        if(index<message->args.size())filled+=message->args[index];
+                                        replaced=true;at=close+1;continue;}
+                                    filled.push_back(utf8[at++]);}
+                                if(replaced)shown="#"+filled;}
+                            menu->hud_central_screen()->show({shown,message->colour==1?1:0,message->audio==1?"kAUDIOHOOK_FAIL":message->audio>=2?"kAUDIOHOOK_SUCCESS":"kAUDIOHOOK_NONE"},false);
                             central_hide_frame=viewer.presented_frames()+180;}
                         std::cout<<"HUD_CENTRAL "<<message->key<<" (retail state graph"<<(message->modified?", modified":"")<<")"<<std::endl;}
                     if(const auto dialog=challenge_bridge->take_end_dialog()){ // FrontEnd.OpenContinueRetryDialog(won, killed) with the graph's own slots

@@ -157,6 +157,21 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
     by a world load). NIS / FMV / achievement / map tutorial events still finish at once.
   * Headless: tests pass, bridge sweep 304 Owned / Killed, full career incl. lots and pro 1-Ups: board sales 2,144,441,
     152 unlocks, 9 milestones, 0 stalled graphs (`career-all-killed-20261114c.txt`). Game exe rebuilt + one start-up run.
+- Then (2026-11-14 night, the commit after 2865159): CONTEST AI SCORES, SCORE ROWS, PLAYER FEED FIXES (research/CAREER_STORY.md
+  section 14; contract in the session notes `graphs\contest-ai-scoring-contract.md`).
+  * Contest rounds where everybody skates: the AI contestants score through a MODEL that posts the simulation's own messages
+    (a stand-in, INFERRED scale from the solo rounds' SoloRunAIScoreMin / Max; knobs in `ChallengeBridge::start_contest_ai` /
+    `contest_rate`). Before, a jam round was won with any score. `Random.GetRandomNumberRange` handles the descending ranges
+    of the retail data (every solo AI had scored exactly Max).
+  * Player fixes: cMsgAirCompleted / cMsgGrindCompleted `Wipedout` is a number (the player's airs / grinds never counted in
+    the contests' metric rounds); Trick.GetNumTrickType / GetCompletedAirHeight / GetCompletedAirHorizontalDistance answered
+    for the player from the scoring feed.
+  * The graphs' DPO and leaderboard HUD show as rows of the objective box (1-Up scores and letters, lot targets, contest
+    standings); central messages with placeholders are filled; objectives with DisplayInHUD false have no row.
+  * IN THE GAME (hidden runs, clean exits, 0 validation messages; shots in the session notes `runs\`): `oneup1` a pro 1-Up
+    through two rounds, `contest2` a street contest's first round with three model contestants and the round dialog.
+  * Headless: bridge sweep 321 of 545 Owned / Killed, 1 Abandoned (vert_univ_04: a timed run that must reach its end volume;
+    the tool's player does not move).
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

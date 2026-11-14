@@ -30,7 +30,7 @@ int main(int argc, char** argv) try {
     }
     const std::filesystem::path data = argv[1];
     bool trace = false, no_dlc = false, start = false, list = false;
-    int frames = 120;
+    int frames = 1200; // per step: a completion late in the career can queue a few hundred graphs (one runs at a time)
     std::vector<std::string> completes;
     std::string rewards;
     for (int i = 2; i < argc; ++i) {

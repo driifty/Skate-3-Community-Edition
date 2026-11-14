@@ -160,6 +160,8 @@ int main(int argc, char** argv) try {
                         used = frame;
                         telemetry.tick = static_cast<std::uint64_t>(frame);
                         host.set_leader_telemetry(leader_distance, leader_distance);
+                        // A contest scores the player's landed sequences: one every 5 s of a round, worth more than any model contestant.
+                        if (contest && bridge.running() && bridge.state() == "run_round" && !bridge.pinned(0) && frame % 300 == 0) bridge.test_sequence(60000.f);
                         // Once the graph evaluates its objectives (no pin on the player), complete the next owned objective every half second.
                         // The owned group first; once it is complete and the challenge keeps running (Own the Spot goes on for Kill It),
                         // the Kill It groups after 10 s.

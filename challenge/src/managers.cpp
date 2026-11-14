@@ -1134,7 +1134,10 @@ void Managers::bind_modes() {
     };
     const auto random_in = [rand_value](float lo, float hi) {
         const float value = rand_value() * (hi - lo) * 2.3283064e-10f + lo;
-        return static_cast<int>(value < hi ? value : hi - 1.f); // the float product can reach `hi` at the very top of the range
+        // The float product can reach `hi` at the very top of an ascending range. A descending range (retail data has them:
+        // SoloRunAIScoreMin 3500 / Max 2000 of street_univ_01) runs down from `lo` in TU3's formula and needs no clamp
+        // (the clamp made every solo AI score exactly Max).
+        return static_cast<int>(lo < hi && value >= hi ? hi - 1.f : value);
     };
     runtime_.bind("Random", "GetRandomNumber", [random_in](Call& call) { return call.push(random_in(1.f, static_cast<float>(call.integer(1) + 1))); });
     runtime_.bind("Random", "GetRandomNumberRange", [random_in](Call& call) {

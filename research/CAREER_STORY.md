@@ -361,3 +361,29 @@ All RECOVERED from TU3 (addresses beside each rule in the code and in the trace 
   park flyby, to a billboard ...): applied when the end screen is left and no auto sign-up follows (the sign-up arrival
   places the player otherwise): Actor::Teleport in the same world, a world load into another (as the walk-in teleports).
   The other event types (NIS 5, FMV 64, achievement 28, map tutorial 68) still finish at once.
+
+## 14. Contest AI scores, the score rows, the player's scoring feed (2026-11-14 night)
+
+* Contests (`contest_shared`: street, vert, demos; 29 challenges, 72 rounds; per-round table and message contract: session
+  notes `graphs\contest-ai-scoring-contract.md`). Solo rounds: the script sets each AI's score itself
+  (`Random.GetRandomNumberRange(SoloRunAIScoreMin, SoloRunAIScoreMax)`; several records store the range descending, which
+  TU3's formula handles and the port's clamp did not: every solo AI scored exactly Max; fixed). Rounds where everybody skates:
+  the graph only sees each skater's own `cMsgSequenceBegin / cMsgSequenceComplete / cMsgAirCompleted / cMsgGrindCompleted`
+  and spot-volume trigger messages. The port's challenge riders do no tricks, so `ChallengeBridge` posts those messages from
+  a MODEL (INFERRED, a stand-in): per AI and round 4 sequences (cumulative) or 3 attempts (best single); round total =
+  family rate x RoundTime, the rate (points per second) taken from the solo ranges of the same family (street University /
+  Downtown 22-39, vert 44-67, street Industrial and demos 83-167, vert Industrial 56-94, Maloof 48-68, skate.Park 5 500-686,
+  Danny Way DLC 300-400); best-single rounds 0.45 of that (the tuning knob); the metric rounds (air height / distance,
+  grind length: no number in the data) plain ranges in metres. Posted values are divided by `AIScoreAdjustment` (the script
+  multiplies an AI's points by it). Result rule (script): rank points per round, win = the local total equals the best.
+* RECOVERED from the scripts: `cMsgAirCompleted` / `cMsgGrindCompleted` carry `Wipedout` as a NUMBER (`== 0` in
+  contest_shared, `== 1` in skate), `cMsgSequenceComplete` as a boolean. The port sent a boolean in all three: the player's
+  airs and grinds never counted in the contest's metric rounds. Fixed.
+* The player's answers the contest needs: `Trick.GetNumTrickType(0, type)` from the trick groups of the sequence's tricks
+  (by name; fallback a grind / any air), `Trick.GetCompletedAirHeight(0)` from the scoring telemetry,
+  `Trick.GetCompletedAirHorizontalDistance(0)` from take-off to landing (HOST measure).
+* Score HUD: the DPO HUD (title + one or two numbers) and the leaderboard HUD (value + rank per skater) of the graphs are
+  shown as extra rows of the objective box until their HUD movies are ported (HOST): the 1-Up's leader / run score and
+  letters, an Own the Lot target, contest standings. Central messages with `{0}` / `{1:points}` placeholders are filled from
+  the graph's arguments. Objectives with `DisplayInHUD` false have no row.
+* Seen in the game (hidden runs `oneup1`, `contest2`): a pro 1-Up through two rounds; a street contest's first round.

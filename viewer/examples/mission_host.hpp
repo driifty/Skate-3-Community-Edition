@@ -69,6 +69,7 @@ class MissionHost {
     std::string requested_id_;
     bool wiping_=false;float out_of_range_seconds_=0.f;
     bool sequence_active_=false;
+    bool feed_in_air_=false;std::optional<missions::Point> feed_air_start_;
     std::set<std::string> sequence_trick_groups_, sequence_tricks_;
     bool kill_it_replay_{};
     // cChallengeObjective::mCompletedTricks: the last 32 tricks completed while the objective is active (S2
@@ -527,6 +528,10 @@ public:
         model.skatepark_tutorial=mission->family=="tutorial"&&iequals(mission->district,"DIST_StartPark"); // Mission.IsInSkateParkTutorial (INFERRED)
         const auto& objective_rows=kill_it_replay_?mission->killed_it_groups.front().objectives:mission->owned_objectives;
         for(auto index:objective_rows)if(index<mission->objectives.size()){
+            // challenge_objective DisplayInHUD (accessor 0x8264A850) false: the objective has no row (the 1-Up's "landed sequence",
+            // the tutorials' helper objectives: before this they were empty rows). INFERRED use of the RECOVERED field.
+            if(mission->objectives[index].display_in_hud&&!*mission->objectives[index].display_in_hud)continue;
+            if(mission->graph_group&&mission->objectives[index].label_hint.empty())continue; // a graph-grouped list's unlabeled objective (1up_sequence_anywhere)
             model.objectives.push_back(format_objective(mission->objectives[index].label_hint,mission->follow_max_distance_meters));
             const auto st=runtime_->status(index,kill_it_replay_);
             model.completed.push_back(st==missions::ObjectiveStatus::complete);
@@ -541,6 +546,10 @@ public:
             // from FTL, Photo, Film or any mission ID.
             model.checkbox_rows.push_back(mission->objectives[index].checkbox_row);
         }
+        // ==== career story ==== the retail graph's score HUD (HUD2 DPO and leaderboard components: the 1-Up's leader / run score and
+        // letters, an accumulation target, contest standings) as plain rows of this box until those HUD movies are ported (HOST).
+        for(const auto& row:graph_rows_){
+            model.objectives.push_back(row);model.completed.push_back(false);model.states.push_back(3);model.active_rows.push_back(true);model.checkbox_rows.push_back(false);}
         return model;
     }
     assets::HudDistanceModel distance_hud_model()const{
@@ -734,6 +743,13 @@ public:
         const auto& objective_rows=career_completed(selected->id)&&!selected->killed_it_groups.empty()?
             selected->killed_it_groups.front().objectives:selected->owned_objectives;
         for(auto index:objective_rows)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(format_objective(selected->objectives[index].label_hint,selected->follow_max_distance_meters));
+        // ==== career story ==== an Own the Lot's poster lists its activities (HOST: TU3's activity list is not traced); the one the
+        // accept starts is marked, the completed ones too.
+        if(graph_flow_&&model.objectives.empty()){
+            const auto* next=next_lot_activity(*selected);
+            for(const auto* activity:lot_activities(*selected))
+                model.objectives.push_back((activity==next&&!career_completed(activity->id)?"> ":"")+activity->title+(career_completed(activity->id)?" (done)":""));
+        }
     }
     // ==== career story ==== called at the top of the first step after an accept (before any objective is evaluated): the
     // ChallengeBridge starts the challenge's retail state graph there, so the host's own flow never runs a tick of it.
@@ -774,7 +790,13 @@ public:
                 if(telemetry->in_sequence&&!sequence_active_)graph_feed_.sequence_begin=true;
                 if(telemetry->sequence_completed){graph_feed_.sequence_complete=true;graph_feed_.sequence_score=telemetry->sequence_points.value_or(0.f);
                     graph_feed_.sequence_tricks=static_cast<int>(telemetry->completed_tricks.size());graph_feed_.sequence_wiped=telemetry->wiping_out;}
-                if(telemetry->air_finished)graph_feed_.air_completed=true;
+                // the air's horizontal distance: from where the skater left the ground to where the air ended (HOST measure)
+                if(telemetry->in_air&&!feed_in_air_)feed_air_start_=point;
+                feed_in_air_=telemetry->in_air;
+                if(telemetry->air_finished){graph_feed_.air_completed=true;graph_feed_.air_height=telemetry->air_height;
+                    if(feed_air_start_){const double dx=point[0]-(*feed_air_start_)[0],dz=point[2]-(*feed_air_start_)[2];graph_feed_.air_distance=static_cast<float>(std::sqrt(dx*dx+dz*dz));}
+                    feed_air_start_.reset();}
+                for(const auto& groups:telemetry->completed_trick_groups)graph_feed_.trick_groups.insert(graph_feed_.trick_groups.end(),groups.begin(),groups.end());
                 if(telemetry->grind_finished_length){graph_feed_.grind_completed=true;graph_feed_.grind_length=*telemetry->grind_finished_length;}
                 if(telemetry->wipeout_over.value_or(false)&&!wipeout_over_seen_)graph_feed_.wipeout_over=true;
                 wipeout_over_seen_=telemetry->wipeout_over.value_or(false);
@@ -930,6 +952,7 @@ public:
     void set_retail_graph(bool on){retail_graph_=on;}
     // A ChallengeBridge drives this host's challenges (set once, by the bridge): an Own the Lot then starts its activities.
     void set_graph_flow(bool on){graph_flow_=on;}
+    void set_graph_rows(std::vector<std::string> rows){graph_rows_=std::move(rows);}
     bool retail_graph()const{return retail_graph_;}
     missions::ObjectiveRuntime* objective_runtime(){return runtime_.get();}
     // An activation event or hint the objective runtime started, handed back by the graph's managers.
@@ -942,7 +965,8 @@ public:
     bool take_leader_arrival(){return std::exchange(leader_arrival_,false);}
     // The player's scoring events since the last call (see step()).
     struct GraphFeed{bool sequence_begin{},sequence_complete{},sequence_wiped{},air_completed{},grind_completed{},wipeout_over{},use_marker{},set_marker{};
-        float sequence_score{},grind_length{};int sequence_tricks{};};
+        float sequence_score{},grind_length{},air_height{},air_distance{};int sequence_tricks{};
+        std::vector<std::string> trick_groups;}; // the trick groups of the tricks completed since the last take (grab, flip, grind ...)
     GraphFeed take_graph_feed(){return std::exchange(graph_feed_,{});}
     void set_graph_distance_meter(bool visible){graph_distance_meter_=visible;} // HUD2.Show(group, DistanceMeter, on) of the retail graph
     bool wiping()const{return wiping_;}
@@ -1012,6 +1036,7 @@ private:
     GraphFeed graph_feed_;
     std::optional<RetailCareer> retail_career_;
     bool graph_flow_{};
+    std::vector<std::string> graph_rows_;
     std::function<void()> accept_hook_;std::uint64_t accept_hook_seen_{};
     std::uint64_t presented_wins_{};
 public:
