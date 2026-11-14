@@ -291,6 +291,7 @@ void Managers::sync_groups() {
             if (event.event.type == missions::kObjectiveFailedEvent) {
                 // EvaluateCompletionObjetive's failure path. FailedIndex (which failure objective fired) is not reported by the
                 // objective runtime yet: 0.
+                group->failure_text = event.event.arg2; // the failure objective's HAL text (what GetObjectiveFailureHALText returns)
                 fail(*group, index, 0);
                 continue;
             }
@@ -570,7 +571,13 @@ void Managers::bind_objectives() {
             return call.push(answer ? *answer : fallback);
         };
     };
-    runtime_.bind("Objectives", "GetObjectiveFailureHALText", ask("Objectives.GetObjectiveFailureHALText", std::monostate{}));
+    // (group, ObjectiveIndex, FailedIndex) -> the failure objective's HAL text: the text of the failure the predicates
+    // reported last for this group, else the game's answer, else nil.
+    runtime_.bind("Objectives", "GetObjectiveFailureHALText", [this](Call& call) {
+        if (const auto* g = group(call.pointer(1)); g && !g->failure_text.empty()) return call.push(g->failure_text);
+        const auto answer = host().query(make_request("Objectives.GetObjectiveFailureHALText", call));
+        return call.push(answer ? *answer : Value{std::monostate{}});
+    });
     runtime_.bind("Objectives", "GetNumObjectivesRequiresHighlight", ask("Objectives.GetNumObjectivesRequiresHighlight", 0.f));
     runtime_.bind("Objectives", "IsTrackedUniqueTrickGroup", ask("Objectives.IsTrackedUniqueTrickGroup", false));
     runtime_.bind("Objectives", "ChangeObjectiveText", [this](Call& call) {

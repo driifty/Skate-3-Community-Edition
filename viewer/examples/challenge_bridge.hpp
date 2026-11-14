@@ -1,0 +1,450 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ==== career story ==== (research/CAREER_STORY.md) The running challenge's RETAIL state graph in the game.
+//
+// TU3's challenge is its state graph (db.big `challenge_stategraph`, Lua 5.1 handlers): setup, countdown, the running state,
+// result, the end dialog, cleanup, Challenge.CompleteChallenge. challenge::Runtime runs that graph and challenge::Managers
+// keeps what its natives can observe; this class is the game side (challenge::Host): it starts the graph when the mission
+// host accepts a challenge, feeds it the game's messages (wipeout, trigger volumes, the end dialog's answer), and turns what
+// the graph asks for into what the deck viewer already has (MissionHost's objective HUD / callouts / result edges, and the
+// state main.cpp reads below).
+//
+// The objective predicates keep running in MissionHost's own missions::ObjectiveRuntime on the real telemetry; Managers
+// adopts that runtime, so the graph sees objectiveactivate / objectivecomplete / allobjectivecomplete / objectivefailed
+// exactly as it does headless (skate3_challenge_run).
+//
+// What is not acted on yet is logged once per native as `CHALLENGE_HOST not acted on: Module.Function`.
+#pragma once
+#include "mission_host.hpp"
+#include "skate3/assets/challenge_db.hpp"
+#include "skate3/challenge/managers.hpp"
+#include "skate3/challenge/natives.hpp"
+#include "skate3/challenge/runtime.hpp"
+#include <array>
+#include <cstdint>
+#include <deque>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace skate3::viewer::host {
+
+class ChallengeBridge final : public challenge::Host {
+public:
+    // HUD2.Show*CentralMessage: the HAL key, HUD2.eMessageColour (White 0, Red 1, Green 2), HUD2.eMessageAudioHook (Default 0,
+    // Fail 1, Success 2, Owned 3).
+    struct Central { std::string key; int colour{}; int audio{}; bool modified{}; };
+    // FrontEnd.OpenContinueRetryDialog(won, killed) with the slots FrontEnd.SetEndChallengeOption stored (eSk8BEEndMissionOptions).
+    struct EndDialog { bool won{}, killed{}; std::vector<int> options; std::string title; };
+    enum class Choice { continue_, retry, quit };
+
+    ChallengeBridge(const assets::ChallengeDb& db, const missions::Catalog& catalog, MissionHost& host, bool trace = false)
+        : db_(db), host_(host), runtime_(db), managers_(with_offline_natives(runtime_), this), trace_(trace) {
+        managers_.set_catalog(&catalog);
+        runtime_.trace = trace;
+        runtime_.log = [this](std::string_view text) { std::cout << "CHALLENGE_GRAPH [" << runtime_.frame() << "] " << text << std::endl; };
+        runtime_.on_shutdown = [this](challenge::Activity& gone) {
+            managers_.shutdown(gone);
+            if (&gone == activity_) activity_ = nullptr;
+        };
+        runtime_.on_complete = [this](challenge::Activity& activity, int type, bool is_main) {
+            if (is_main && &activity == activity_) finished_ = type; // handled after this update (the handler is still running)
+        };
+        seen_accepts_ = host_.accepts();
+    }
+
+    bool running() const { return running_; }
+    const std::string& id() const { return id_; }
+    std::string state() const { return activity_ ? activity_->graph.state_name() : std::string{}; }
+    challenge::Runtime& runtime() { return runtime_; }
+    challenge::Managers& managers() { return managers_; }
+
+    // Real time since the last call: the challenge system runs at 60 Hz (timers count sim frames), also while the end dialog
+    // has the simulation paused (the dialog's answer is a message). Call once per presented frame, after MissionHost::step.
+    void advance(float seconds) {
+        watch_accepts();
+        if (!running_) return;
+        accumulator_ += seconds;
+        int steps = 0;
+        while (accumulator_ >= kStep && steps < 4 && running_) {
+            accumulator_ -= kStep;
+            ++steps;
+            tick();
+        }
+        if (accumulator_ > 4 * kStep) accumulator_ = 0.f; // a hitch: drop the backlog
+    }
+
+    // ---- the game's answers ---------------------------------------------------------------------------------------------
+    // The end dialog's choice. Continue / Quit: EndChallengeOptions::OnOutroDone posts cMsgHUDContinue (the graph maps a lost
+    // result to Abandoned). Retry: cActivityManager::RestartMainChallenge, then cMsgHUDRetry (825F1A08).
+    void end_choice(Choice choice) {
+        if (!running_) return;
+        std::cout << "CHALLENGE_HOST end dialog: " << (choice == Choice::retry ? "Retry" : choice == Choice::quit ? "Quit" : "Continue") << std::endl;
+        if (choice == Choice::retry) {
+            runtime_.restart_main();
+            runtime_.post(challenge::Message{challenge::hash32("cMsgHUDRetry"), {}});
+            new_attempt();
+        } else {
+            runtime_.post(challenge::Message{challenge::hash32("cMsgHUDContinue"), {}});
+        }
+    }
+    // The pause menu's Quit Challenge: cMsgAbandonChallenge (global/abandonchallenge: quit speech, `complete` as Abandoned).
+    bool quit() {
+        if (!running_) return false;
+        std::cout << "CHALLENGE_HOST Quit Challenge: abandonchallenge" << std::endl;
+        runtime_.post(challenge::Message{challenge::hash32("cMsgAbandonChallenge"), {}});
+        return true;
+    }
+    // The pause menu's Restart Challenge: RestartMainChallenge (restartchallenge).
+    bool restart() {
+        if (!running_) return false;
+        std::cout << "CHALLENGE_HOST Restart Challenge: restartchallenge" << std::endl;
+        runtime_.restart_main();
+        new_attempt();
+        return true;
+    }
+
+    // ---- what the game reads --------------------------------------------------------------------------------------------
+    bool pinned(int player) const { return pinned_.contains(player); }           // AI.PinAI / UnpinAI (0 = the player)
+    bool spawned(int player) const { return spawned_.contains(player); }         // AI.SpawnAIAtLocation / UnspawnAI
+    bool path_started(int player) const { return started_.contains(player); }    // AI.StartPath
+    bool simulation_paused() const { return running_ && sim_paused_; }           // Pause.PauseSimulation
+    bool pause_menu_enabled() const { return !running_ || pause_menu_; }         // Pause.Enable / DisablePauseMenuAndBackpack
+    bool component_visible(int component) const { // HUD2.Show (HUD2.eHUDComponent)
+        const auto it = components_.find(component);
+        return it != components_.end() && it->second;
+    }
+    std::optional<float> timer_seconds() const { return seconds_of(hud_timer_); }         // HUD2.StartTimer
+    std::optional<float> countdown_seconds() const { return seconds_of(hud_countdown_); } // HUD2.StartCountdown
+    std::optional<Central> take_central() {
+        if (centrals_.empty()) return std::nullopt;
+        auto out = std::move(centrals_.front());
+        centrals_.pop_front();
+        return out;
+    }
+    std::optional<EndDialog> take_end_dialog() { return std::exchange(end_dialog_, std::nullopt); }
+    // The challenge ended through the graph's `complete` state since the last call: 1 Owned, 2 Killed, 0 Abandoned
+    // (Challenge.EActivityCompletionType).
+    std::optional<int> take_finished() { return std::exchange(reported_, std::nullopt); }
+
+    // ---- challenge::Host ------------------------------------------------------------------------------------------------
+    void request(const challenge::Request& r) override {
+        if (trace_) print(r);
+        const std::string& n = r.name;
+        if (n == "AI.PinAI") { pinned_.insert(integer(r, 0)); return; }
+        if (n == "AI.UnpinAI") { pinned_.erase(integer(r, 0)); return; }
+        if (n == "AI.SpawnAIAtLocation") { spawned_.insert(integer(r, 0)); return; }
+        if (n == "AI.UnspawnAI") { spawned_.erase(integer(r, 0)); started_.erase(integer(r, 0)); pinned_.erase(integer(r, 0)); return; }
+        if (n == "AI.StartPath") { started_.insert(integer(r, 0)); return; }
+        if (n == "AI.RepositionAI") {
+            if (integer(r, 0) != 0) return note(n);
+            // The accept (or a host restart) already placed the player and the leader for this attempt.
+            if (std::exchange(placed_, false)) return;
+            host_.graph_reposition();
+            seen_accepts_ = host_.accepts();
+            return;
+        }
+        if (n == "HUD2.CreateGroup" || n == "HUD2.SetActiveGroup" || n == "HUD2.SetupObjectiveHUDData" || n == "HUD2.SetupDistanceHUDData") return;
+        if (n == "HUD2.DeleteGroup") { components_.clear(); hud_timer_.reset(); hud_countdown_.reset(); return; }
+        if (n == "HUD2.Show") {
+            const int component = integer(r, 1);
+            const bool on = boolean(r, 2);
+            components_[component] = on;
+            if (on && (component == kOwnedItHud || component == kKilledItHud) && !won_presented_) {
+                won_presented_ = true;
+                host_.graph_won(component == kKilledItHud);
+            }
+            return;
+        }
+        if (n == "HUD2.StartTimer") { hud_timer_ = integer(r, 1); components_[kTimerHud] = true; return; }
+        if (n == "HUD2.StartCountdown") { hud_countdown_ = integer(r, 1); components_[kCountdownHud] = true; return; }
+        if (n == "HUD2.ShowCentralMessage" || n == "HUD2.ShowCustomCentralMessage") {
+            centrals_.push_back({text(r, 0), integer(r, 1), integer(r, n == "HUD2.ShowCentralMessage" ? 6 : 3), false});
+            return;
+        }
+        if (n == "HUD2.ShowModifiedCentralMessage") { centrals_.push_back({text(r, 0), integer(r, 1), 0, true}); last_modified_ = text(r, 0); return; }
+        if (n == "HUD2.ShowChallengeFailedMessage") { centrals_.push_back({text(r, 0), 1, 1, false}); return; }
+        if (n == "HUD2.ClearModifiedCentralMessage") { last_modified_.clear(); return; }
+        if (n == "FrontEnd.OpenContinueRetryDialog") {
+            EndDialog dialog;
+            dialog.won = boolean(r, 0);
+            dialog.killed = boolean(r, 1);
+            dialog.options = managers_.results().end_options;
+            dialog.title = managers_.results().title;
+            if (dialog.won && !won_presented_) { // a family without the Owned It / Killed It HUD
+                won_presented_ = true;
+                host_.graph_won(dialog.killed);
+            }
+            if (!dialog.won && !lost_reported_) {
+                lost_reported_ = true;
+                host_.graph_failed(last_modified_);
+            }
+            end_dialog_ = std::move(dialog);
+            return;
+        }
+        if (n.starts_with("FrontEnd.Results_") || n == "FrontEnd.SetEndChallengeOption") return; // kept by Managers::results()
+        if (n == "Pause.PauseSimulation") { sim_paused_ = true; return; }
+        if (n == "Pause.UnpauseSimulation") { sim_paused_ = false; return; }
+        if (n == "Pause.DisablePauseMenuAndBackpack") { pause_menu_ = false; return; }
+        if (n == "Pause.EnablePauseMenuAndBackpack") { pause_menu_ = true; return; }
+        if (n == "Objectives.PresentationEvent") { // (objective, source, type, arg1, arg2): an activation event or a hint
+            host_.push_presentation(text(r, 0), text(r, 1), missions::PresentationEvent{static_cast<std::uint32_t>(integer(r, 2)), text(r, 3), text(r, 4)});
+            return;
+        }
+        note(n);
+    }
+
+    std::optional<challenge::Value> query(const challenge::Request& r) override {
+        if (r.name == "FollowTheLeader.GetDistance") {
+            if (const auto distance = host_.leader_distance()) return challenge::Value{*distance};
+            return std::nullopt;
+        }
+        if (r.name == "Entity.DoesSkaterExist") {
+            const int player = integer(r, 0);
+            return challenge::Value{player == 0 || spawned_.contains(player)};
+        }
+        if (r.name == "NIS.Skipped") return challenge::Value{false};
+        if (unanswered_.insert(r.name).second) std::cout << "CHALLENGE_HOST not answered: " << r.name << std::endl;
+        return std::nullopt;
+    }
+
+    bool finished(std::string_view what) override {
+        // Nothing the graph waits for is presented by the game yet (cutscenes, presentation groups, highlight reels, the
+        // teleport fade): each finishes at once.
+        if ((what == "nis" || what.starts_with("presentation:") || what.starts_with("reel:")) && skipped_.insert(std::string(what.substr(0, what.find(':')))).second)
+            std::cout << "CHALLENGE_HOST not presented, finished at once: " << what.substr(0, what.find(':')) << std::endl;
+        return true;
+    }
+
+private:
+    static constexpr float kStep = 1.f / 60.f;
+    static constexpr int kTimerHud = 0, kCountdownHud = 4, kOwnedItHud = 24, kKilledItHud = 25; // HUD2.eHUDComponent
+
+    const assets::ChallengeDb& db_;
+    MissionHost& host_;
+    challenge::Runtime runtime_;
+    challenge::Managers managers_;
+    bool trace_{};
+
+    bool running_{};
+    std::string id_;
+    challenge::Activity* activity_{};
+    missions::ObjectiveRuntime* adopted_{};
+    std::uint64_t seen_accepts_{};
+    float accumulator_{};
+    std::optional<int> finished_, reported_;
+
+    // per attempt
+    std::set<int> pinned_, spawned_, started_;
+    std::map<int, bool> components_;
+    std::optional<int> hud_timer_, hud_countdown_;
+    std::deque<Central> centrals_;
+    std::optional<EndDialog> end_dialog_;
+    std::string last_modified_;
+    bool sim_paused_{}, pause_menu_{true}, placed_{}, won_presented_{}, lost_reported_{}, was_wiping_{};
+    std::map<std::uint64_t, bool> inside_; // the player in the challenge's trigger volumes
+    std::vector<std::uint64_t> player_volumes_;
+    std::set<std::string> not_acted_, unanswered_, skipped_;
+
+    static challenge::Runtime& with_offline_natives(challenge::Runtime& runtime) {
+        challenge::bind_offline_natives(runtime);
+        return runtime;
+    }
+    static int integer(const challenge::Request& r, std::size_t index) {
+        if (index >= r.args.size()) return 0;
+        if (const auto* n = std::get_if<float>(&r.args[index])) return static_cast<int>(*n);
+        if (const auto* b = std::get_if<bool>(&r.args[index])) return *b ? 1 : 0;
+        return 0;
+    }
+    static bool boolean(const challenge::Request& r, std::size_t index) {
+        if (index >= r.args.size()) return false;
+        if (const auto* b = std::get_if<bool>(&r.args[index])) return *b;
+        if (const auto* n = std::get_if<float>(&r.args[index])) return *n != 0.f;
+        return false;
+    }
+    static std::string text(const challenge::Request& r, std::size_t index) {
+        if (index >= r.args.size()) return {};
+        if (const auto* t = std::get_if<std::string>(&r.args[index])) return *t;
+        return {};
+    }
+    void note(const std::string& name) {
+        if (not_acted_.insert(name).second) std::cout << "CHALLENGE_HOST not acted on: " << name << std::endl;
+    }
+    void print(const challenge::Request& r) const {
+        std::cout << "CHALLENGE_HOST [" << runtime_.frame() << "] " << r.name << '(';
+        bool first = true;
+        for (const auto& arg : r.args) {
+            if (!first) std::cout << ", ";
+            first = false;
+            if (const auto* b = std::get_if<bool>(&arg)) std::cout << (*b ? "true" : "false");
+            else if (const auto* n = std::get_if<float>(&arg)) std::cout << *n;
+            else if (const auto* t = std::get_if<std::string>(&arg)) std::cout << '"' << *t << '"';
+            else if (std::holds_alternative<challenge::U64>(arg)) std::cout << "0x" << std::hex << std::get<challenge::U64>(arg).value << std::dec;
+            else if (std::holds_alternative<challenge::LightPointer>(arg)) std::cout << "<ptr>";
+            else std::cout << "nil";
+        }
+        std::cout << ')' << std::endl;
+    }
+    std::optional<float> seconds_of(std::optional<int> timer) const {
+        if (!running_ || !timer) return std::nullopt;
+        const auto it = runtime_.timers().find(*timer);
+        if (it == runtime_.timers().end()) return std::nullopt;
+        return static_cast<float>(it->second.frames) * kStep;
+    }
+    // A 64-bit attribute of the challenge (`self`: the challenges record, its global data, its local data).
+    std::optional<std::uint64_t> self_u64(std::string_view name) const {
+        if (!activity_) return std::nullopt;
+        for (const auto* ref : {&activity_->records.definition, &activity_->records.global_data, &activity_->records.local_data}) {
+            if (!*ref) continue;
+            const auto* value = db_.field(*ref, name);
+            if (!value || value->array || value->raw.size() < 8) continue;
+            std::uint64_t out = 0;
+            for (int k = 0; k < 8; ++k) out = (out << 8) | value->raw[static_cast<std::size_t>(k)];
+            if (out) return out;
+        }
+        return std::nullopt;
+    }
+
+    void new_attempt() {
+        centrals_.clear();
+        end_dialog_.reset();
+        last_modified_.clear();
+        won_presented_ = lost_reported_ = false;
+        sim_paused_ = false;
+        inside_.clear();
+    }
+
+    // An accept the bridge did not cause: a new challenge starts its graph; the same challenge again (the host's own restart)
+    // restarts it.
+    void watch_accepts() {
+        if (running_ && !host_.active_mission()) return abandon("the mission host left the challenge");
+        if (host_.accepts() == seen_accepts_) return;
+        seen_accepts_ = host_.accepts();
+        const auto* mission = host_.active_mission();
+        if (!mission) return;
+        if (running_ && activity_ && id_ == mission->id) {
+            adopt();
+            placed_ = true;
+            runtime_.restart_main();
+            new_attempt();
+            std::cout << "CHALLENGE_HOST " << id_ << ": restarted by the host (restartchallenge)" << std::endl;
+            return;
+        }
+        if (running_) abandon("another challenge was accepted");
+        start(mission->id);
+    }
+
+    void start(const std::string& id) {
+        if (!runtime_.start_main(id)) {
+            std::cout << "CHALLENGE_HOST " << id << ": no retail state graph; the host's own challenge flow runs" << std::endl;
+            host_.set_retail_graph(false);
+            return;
+        }
+        activity_ = runtime_.activity(id);
+        if (!activity_) return;
+        id_ = id;
+        running_ = true;
+        finished_.reset();
+        accumulator_ = 0.f;
+        pinned_.clear();
+        spawned_.clear();
+        started_.clear();
+        components_.clear();
+        hud_timer_.reset();
+        hud_countdown_.reset();
+        pause_menu_ = true;
+        was_wiping_ = false;
+        new_attempt();
+        placed_ = true; // the accept placed the player at the challenge's start
+        player_volumes_.clear();
+        for (const char* name : {"ChallengeBoundary", "PhotoChallengeBoundary"})
+            if (const auto volume = self_u64(name)) player_volumes_.push_back(*volume);
+        host_.set_retail_graph(true);
+        adopt();
+        std::cout << "CHALLENGE_HOST " << id << ": retail state graph " << activity_->graph.name << " started" << std::endl;
+    }
+
+    void adopt() {
+        adopted_ = host_.objective_runtime();
+        if (activity_) managers_.adopt(*activity_, adopted_);
+    }
+
+    // The game left the challenge without the graph (a map teleport, travel): terminatechallenge, no result.
+    void abandon(std::string_view why) {
+        std::cout << "CHALLENGE_HOST " << id_ << ": " << why << " (terminatechallenge)" << std::endl;
+        if (activity_) {
+            managers_.adopt(*activity_, nullptr);
+            runtime_.terminate(*activity_);
+            runtime_.update(); // the pending reset
+        }
+        stop();
+    }
+
+    void stop() {
+        running_ = false;
+        adopted_ = nullptr;
+        finished_.reset();
+        host_.set_graph_timer(std::nullopt);
+        host_.set_retail_graph(false);
+        pinned_.clear();
+        components_.clear();
+        sim_paused_ = false;
+        pause_menu_ = true;
+    }
+
+    void tick() {
+        if (!activity_) return stop();
+        if (host_.objective_runtime() != adopted_) adopt();
+        // ---- the game's messages ----
+        // cMsgWipeout {PlayerID, IsAPhysicsTeleport} (7BC66040): the local player bailed.
+        const bool wiping = host_.wiping();
+        if (wiping && !was_wiping_)
+            runtime_.post(challenge::Message{challenge::hash32("cMsgWipeout"), {{"PlayerID", 0.f}, {"IsAPhysicsTeleport", false}}});
+        was_wiping_ = wiping;
+        // cMsgTriggerEnterCollision / cMsgTriggerExitCollision {VolumeID, PlayerID}: the leader (AI 1) reaching FTLEndVolume, the
+        // player crossing the challenge's boundary volumes (a point in the authored box stands in for the physics trigger).
+        const auto* mission = host_.active_mission();
+        if (host_.take_leader_arrival() && mission && mission->follow_end_volume_id)
+            runtime_.post(challenge::Message{challenge::hash32("cMsgTriggerEnterCollision"), {{"VolumeID", challenge::U64{*mission->follow_end_volume_id}}, {"PlayerID", 1.f}}});
+        if (mission)
+            for (const auto id : player_volumes_)
+                for (const auto& volume : mission->volumes) {
+                    if (volume.id != id || !volume.supported) continue;
+                    const bool inside = volume.contains(host_.last_point());
+                    const auto known = inside_.find(id);
+                    if (known == inside_.end()) inside_[id] = inside;
+                    else if (known->second != inside) {
+                        known->second = inside;
+                        runtime_.post(challenge::Message{challenge::hash32(inside ? "cMsgTriggerEnterCollision" : "cMsgTriggerExitCollision"), {{"VolumeID", challenge::U64{id}}, {"PlayerID", 0.f}}});
+                    }
+                }
+        // ---- one frame of the challenge system ----
+        managers_.sync();
+        managers_.update();
+        runtime_.update();
+        if (state_logged_ != activity_->graph.current) {
+            state_logged_ = activity_->graph.current;
+            std::cout << "CHALLENGE_GRAPH [" << runtime_.frame() << "] " << id_ << " state " << activity_->graph.state_name() << std::endl;
+        }
+        host_.set_graph_timer(component_visible(kTimerHud) ? timer_seconds() : std::nullopt);
+        if (finished_) {
+            const int type = *finished_;
+            managers_.adopt(*activity_, nullptr);
+            if (type == 1 || type == 2) {
+                if (!won_presented_) host_.graph_won(type == 2);
+                host_.graph_completed(type == 2);
+            } else {
+                host_.graph_abandoned();
+            }
+            reported_ = type;
+            std::cout << "CHALLENGE_HOST " << id_ << ": Challenge.CompleteChallenge " << (type == 2 ? "Killed" : type == 1 ? "Owned" : "Abandoned") << std::endl;
+            stop();
+        }
+    }
+    std::uint64_t state_logged_{};
+};
+
+} // namespace skate3::viewer::host

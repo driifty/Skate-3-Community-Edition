@@ -306,6 +306,9 @@ public:
     }
     void leader_arrived(){
         if(!runtime_||!runtime_->mission().follow_max_distance_meters||follow_remaining_)return;
+        if(retail_graph_){ // ==== career story ==== the graph's triggerentercollision handler starts the timer itself
+            if(!leader_end_volume_reached_){leader_end_volume_reached_=true;leader_arrival_=true;std::cout<<"MISSION_FOLLOW leader in FTLEndVolume [retail state graph]"<<'\n';}
+            return;}
         leader_end_volume_reached_=true;
         follow_remaining_=10.f; // AddHUDCountdownTimer(10.0) in h_7D651E5976F7947C
         std::cout<<"MISSION_FOLLOW leader in FTLEndVolume: distance meter hidden, 10 s remaining timer started"<<'\n';}
@@ -715,6 +718,13 @@ public:
                 fill_natives(*telemetry,frame);
             }
             if(evaluation_)try{results_=runtime_->update(frame);error_.clear();}catch(const std::exception& e){error_=e.what();}
+            if(retail_graph_){ // ==== career story ==== the retail state graph takes the objective events and decides the outcome
+                for(auto& r:runtime_->take_requests())requests_.push_back(std::move(r));
+                play_presentation(1.f/60.f);
+                if(telemetry)wiping_=telemetry->wiping_out;
+                const auto next=status();if(next!=last_log_){std::cout<<next<<'\n';last_log_=next;}
+                return;
+            }
             take_presentation();
             if(!runtime_){const auto next=status();if(next!=last_log_){std::cout<<next<<'\n';last_log_=next;}return;} // the challenge failed this tick
             play_presentation(1.f/60.f);
@@ -831,6 +841,88 @@ public:
         }
         std::erase_if(presentations_,[](const PresentationGroup& g){return g.next>=g.events.size()&&g.wait<=0.f;});
     }
+    // ==== career story ==== (research/CAREER_STORY.md) With the retail challenge state graph running (the deck viewer's
+    // ChallengeBridge), this host still evaluates the objective predicates on the game's telemetry and presents, but the graph
+    // decides: it reads the objective statuses (challenge::Managers adopts objective_runtime()), runs its own timers and result
+    // states, and reports the outcome through graph_completed / graph_abandoned.
+public:
+    void set_retail_graph(bool on){retail_graph_=on;}
+    bool retail_graph()const{return retail_graph_;}
+    missions::ObjectiveRuntime* objective_runtime(){return runtime_.get();}
+    // An activation event or hint the objective runtime started, handed back by the graph's managers.
+    void push_presentation(const std::string& objective,const std::string& source,missions::PresentationEvent event){
+        if(presentations_.empty()||presentations_.back().objective!=objective||presentations_.back().source!=source||presentations_.back().next!=0||presentations_.back().wait>0.f)
+            presentations_.push_back({objective,source,{},0,0.f});
+        presentations_.back().events.push_back(std::move(event));
+    }
+    std::optional<float> leader_distance()const{return leader_distance_;}
+    bool take_leader_arrival(){return std::exchange(leader_arrival_,false);}
+    bool wiping()const{return wiping_;}
+    std::uint64_t objective_tick()const{return last_tick_;}
+    // The graph's HUD timer (HUD2.StartTimer on a ChallengeTimer): what hud2/hudtimer shows; reaching zero plays fe timer_end.
+    void set_graph_timer(std::optional<float> seconds){
+        if(follow_remaining_&&*follow_remaining_>0.f&&seconds&&*seconds<=0.f)++timer_ends_;
+        follow_remaining_=seconds&&*seconds>0.f?seconds:std::nullopt;
+    }
+    // The result presentations (the central message / Owned It / Killed It edge the viewer shows, then the end screen): equal to
+    // completions() on the host path; with the retail graph a win is PRESENTED when the graph shows its result and COMPLETED
+    // (career, rewards) when the end screen's Continue reached the graph's `complete` state.
+    std::uint64_t presented_wins()const{return presented_wins_;}
+    missions::Point last_point()const{return last_point_;}
+    // The graph lost (objectivefailed -> eChallengeFlow.Lose): the failure text; the challenge stays running, the graph shows
+    // its results and waits for Retry / Quit.
+    void graph_failed(const std::string& message){
+        if(!runtime_)return;
+        const auto& m=runtime_->mission();last_failed_id_=m.id;failed_message_=message.empty()?m.central_failed:message;failed_audio_hook_=m.audio_player_failed;++failures_;
+        callout_.reset();presentations_.clear();
+        std::cout<<"MISSION_FAILED "<<m.id<<" [retail state graph]"<<std::endl;
+    }
+    // The graph won (HUD2.Show OwnedItHUD / KilledItHUD): the result presentation starts; the challenge stays running until
+    // graph_completed.
+    void graph_won(bool killed_it){
+        if(!runtime_)return;
+        const auto& m=runtime_->mission();
+        callout_.reset();presentations_.clear();
+        completed_central_message_=m.central_complete;completed_audio_hook_=m.audio_player_succeed;
+        last_completed_killed_it_=killed_it;last_completed_id_=m.id;++presented_wins_;
+        std::cout<<"MISSION_RESULT "<<m.id<<(killed_it?" Killed It":" Owned It")<<" [retail state graph]"<<std::endl;
+    }
+    // AI.RepositionAI(LocalPlayerID, StartLocation ...) of a restarted challenge: the objectives start over and the viewer's
+    // accept edge places the player and the leader again.
+    void graph_reposition(){
+        if(!runtime_)return;
+        const auto* m=&runtime_->mission();
+        reset();++accepts_;completed_title_.clear();
+        std::cout<<"MISSION_ENTRY restart "<<m->id<<" [retail state graph]"<<std::endl;
+    }
+    // Challenge.CompleteChallenge(self, Owned / Killed) reached by the graph's `complete` state: the career advances and the
+    // challenge ends (the result screens were the graph's).
+    void graph_completed(bool killed_it){
+        if(!runtime_)return;
+        const auto& m=runtime_->mission();
+        callout_.reset();presentations_.clear();
+        const std::string id=m.id,title=m.title;
+        completed_central_message_=m.central_complete;
+        completed_audio_hook_=m.audio_player_succeed;
+        const bool advanced=career_.complete(id);
+        if(advanced||(killed_it&&career_.completed(id)))accepted_career_results_.push_back({id,killed_it?1u:0u});
+        last_completed_killed_it_=killed_it;
+        for(const auto& reward:career_.take_rewards())std::cout<<"CAREER_REWARD "<<reward<<" (Unlock.UnlockProgressionReward; the reward unlock is not ported)"<<std::endl;
+        std::cout<<"MISSION_COMPLETE "<<id<<(killed_it?" Killed It":" Owned It")<<(advanced?" (career progression applied)":" (no career change: already completed or not admissible)")<<" [retail state graph]"<<std::endl;
+        completed_title_=title;last_completed_id_=id;++completions_;follow_remaining_.reset();runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();sequence_active_=false;
+    }
+    // Challenge.CompleteChallenge(self, Abandoned) / a terminated challenge: it ends without a pass (a loss answered with
+    // Quit, the pause menu's Quit Challenge).
+    void graph_abandoned(){
+        if(!runtime_)return;
+        std::cout<<"MISSION_ABANDONED "<<runtime_->mission().id<<" [retail state graph]"<<std::endl;
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
+        sequence_active_=false;callout_.reset();presentations_.clear();
+    }
+private:
+    bool retail_graph_{},leader_arrival_{};
+    std::uint64_t presented_wins_{};
+public:
     void check_completion(){
         if(!runtime_)return;
         const auto& m=runtime_->mission();
@@ -865,7 +957,7 @@ public:
         last_completed_killed_it_=killed_it;
         for(const auto& reward:career_.take_rewards())std::cout<<"CAREER_REWARD "<<reward<<" (Unlock.UnlockProgressionReward; the reward unlock is not ported)"<<std::endl;
         std::cout<<"MISSION_COMPLETE "<<id<<(killed_it?" Killed It":" Owned It")<<(advanced?" (career progression applied)":" (no career change: already completed or not admissible)")<<'\n';
-        completed_title_=title;last_completed_id_=id;++completions_;follow_remaining_.reset();runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();sequence_active_=false;
+        completed_title_=title;last_completed_id_=id;++completions_;++presented_wins_;follow_remaining_.reset();runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();sequence_active_=false;
     }
     std::string status()const{
         if(freeplay_)return "Free Play";

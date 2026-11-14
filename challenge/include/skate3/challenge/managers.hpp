@@ -65,6 +65,7 @@ struct ObjectiveGroup {
     // evaluated: then the runtime owns the statuses and this group mirrors them.
     missions::ObjectiveRuntime* runtime{};
     std::size_t runtime_group{};
+    std::string failure_text;        // the HAL text of the last failure objective that fired
 };
 
 class Managers {
