@@ -11032,6 +11032,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // --record: exactly one scripted tick per frame, drawn at alpha 1, one PNG each.
                 if (record_tick < record_ticks) {
                     const auto rs=record_script->pad(record_tick);
+                    for(const auto& [lt,launch]:record_script->launches())if(lt==record_tick){ // HOST test start (as the batch script path): board + skater velocity
+                        const auto& bd=lab.body();const float lv=launch.speed;
+                        const float fx=launch.heading_degrees?std::sin(*launch.heading_degrees*0.017453293f):f(bd[24]);
+                        const float fz=launch.heading_degrees?std::cos(*launch.heading_degrees*0.017453293f):f(bd[26]);
+                        const float h=std::hypot(fx,fz);
+                        if(h>0.1f){const float vx=fx/h*lv,vz=fz/h*lv;
+                            const auto wx=std::bit_cast<std::uint32_t>(vx),wz=std::bit_cast<std::uint32_t>(vz);
+                            for(std::size_t i=0;i<lab.bodies().size();++i){auto& b=lab.board_body(i);b[8]=wx;b[10]=wz;b[43]=0;}
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                            if(auto* actor=lab.skater())for(auto& part:actor->state.parts){part.body[8]=wx;part.body[10]=wz;part.body[43]=0;}
+#endif
+                            std::cout<<"SCRIPT launch tick "<<record_tick<<": "<<lv<<" m/s along "<<fx/h<<','<<fz/h<<'\n';}}
                     record_marker_buttons=rs.buttons;
                     tick_pads={};tick_pads[0]=gs::PadState{rs.buttons,rs.left_trigger,rs.right_trigger,rs.left_x,rs.left_y,rs.right_x,rs.right_y,false};tick_device=0;
                     const viewer::host::RawPad raw{rs.left_x,(rs.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(rs.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,rs.left_y,rs.right_x,rs.right_y};
