@@ -158,6 +158,8 @@ int script_print(lua_State* L) { // TU3 replaces print with a no-op (sub_82D9E0A
 }
 } // namespace
 
+void Runtime::impl_push_self(Activity& activity) { impl_->values.push_self(lua(), activity); }
+
 void Runtime::impl_missing(const std::string& name) {
     impl_->called_missing.insert(name);
     std::string where;
@@ -711,6 +713,7 @@ int Call::push(float value) { lua_pushnumber(state_, static_cast<lua_Number>(val
 int Call::push(std::string_view value) { lua_pushlstring(state_, value.data(), value.size()); return 1; }
 int Call::push(U64 value) { LuaValues::push_u64(state_, value.value); return 1; }
 int Call::push(LightPointer value) { lua_pushlightuserdata(state_, const_cast<void*>(value.pointer)); return 1; }
+int Call::push_self(Activity& activity) { runtime_.impl_push_self(activity); return 1; }
 int Call::push(const Value& value) {
     return std::visit([this](const auto& v) { return push(v); }, value);
 }

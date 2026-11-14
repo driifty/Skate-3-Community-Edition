@@ -306,3 +306,33 @@ All RECOVERED from TU3 (addresses beside each rule in the code and in the trace 
 * `skate3_challenge_bridge_check <data> <id> [...]` drives both without the renderer; `--all` runs every catalogue
   challenge (2026-11-14: 100 of 545 end Owned: films, follow, Hall of Meat, tutorials, 1-Up; where the other families stop
   is in the session notes `bridge-sweep-20261114.tsv`).
+
+## 12. Own the Lot and the DLC templates (2026-11-14 evening)
+
+* The lot (`own_the_lots`, graph `freeskate`) has an empty graph: one `initial` handler that returns. Its activities
+  (`freeskate_activities_*`, graphs `freeskate_ol_gap_tag / accumulation / trick_list / simultaneous_trick / survival`,
+  ChallengeType 42, Global 0) carry the play; the lot is paid as Owned when every activity of its
+  `OnlineFreeSkateActivities` list is completed (0x827CDB10; `Progression::index_lots`). Contracts: session notes
+  `graphs\freeskate-contract.md`, `graphs\freeskate_ol-contract.md`.
+* RECOVERED from the data: an activity's parent field `9233A3E52805D3FC` is a ClassRefSpec (16 bytes, the key FIRST; the key
+  is the hash of the lot's record name). `OTL.GetOTLChallengeParent(self.Name)` (0x82857190) returns the lot's `self`; the
+  scripts read `.Name` and `.OnlineFreeSkateActivities` from it. The survival activities name a lot that does not list them
+  (not offered); `otl_ind_01_*` name no lot at all (the retail script would dereference nil).
+* The activity's objective group is `Objectives.MakeObjectives(0)` over `challenge_global_data.Objectives`; in a one-skater
+  session the simultaneous-trick graph replaces it with `MakeObjectives(0, "ObjectivesSolo")`. The catalogue gives the
+  activity that list as its group (ObjectivesSolo when the record has one).
+* The graphs ask `ChallengeStatus.IsChallengePassed(name)` about the lot and every sibling (progress message
+  `ID_CHALLENGE_OTL_ACTIVITY_PROGRESS` n / count, the More Activities option) and `Trick.GetCompletedSequenceScore(0)` /
+  `GetCompletedSequenceGrindDistance(0)` while handling the objective message of a completed sequence (accumulation,
+  simultaneous trick): the bridge answers from the career and from the player's last sequence.
+* INFERRED (TU3's activity list UI is not traced): the lot's sign-up starts its next not-completed activity (the first when
+  all are done). The end screen's More Activities (option 18, 825F13F8) is the Continue path plus
+  `SignUp.SetAutoSignUp(<lot>)`: the lot's sign-up opens again.
+* RECOVERED from the packs: a DLC record's parent template is in one of its pack's own vaults
+  (`data/db/dlc_mmcn_local_data_framework`, `data/db/dlc_dwgh_local_data_framework`,
+  `data/db/challenge_local_data/dlc_play_freeskate_activities_*`, the packs' banks). `ChallengeDb::parent` searched only the
+  record's vault and the three main vaults, so every DLC challenge lost its inherited fields (TimeLimit read as nothing: the
+  pack's lot activities timed out in the first frame). Now the pack vaults are searched (once per class and key).
+  `skate3_challenge_db_check <data> --challenge <id> --field <Name>` prints where each record gets a field.
+* Headless state: `skate3_challenge_bridge_check <data> --all` 303 of 545 end Owned / Killed (was 180); the full career with
+  every lot activity pays all 17 lots (board sales 2,083,191, 9 milestones, 141 unlocks, no stalled graph).

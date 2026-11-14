@@ -46,6 +46,7 @@ public:
     ChallengeBridge(const assets::ChallengeDb& db, const missions::Catalog& catalog, MissionHost& host, bool trace = false)
         : db_(db), host_(host), runtime_(db), managers_(with_offline_natives(runtime_), this), trace_(trace) {
         managers_.set_catalog(&catalog);
+        host_.set_graph_flow(true);
         runtime_.trace = trace;
         runtime_.log = [this](std::string_view text) { std::cout << "CHALLENGE_GRAPH [" << runtime_.frame() << "] " << text << std::endl; };
         runtime_.on_shutdown = [this](challenge::Activity& gone) {
@@ -282,6 +283,18 @@ public:
         // Progression.GetChallengeCompletionType(self): the stored completion of the running challenge (Challenge.EActivityCompletionType:
         // 0 not completed, 1 Owned, 2 Killed); a replay of an Owned challenge then targets its Kill It objectives.
         if (r.name == "Progression.GetChallengeCompletionType") return challenge::Value{static_cast<float>(completion_type ? completion_type(id_) : 0)};
+        if (r.name == "Trick.GetCompletedSequenceScore") return challenge::Value{last_sequence_score_};
+        if (r.name == "Trick.GetCompletedSequenceGrindDistance") return challenge::Value{last_sequence_grind_};
+        if (r.name == "Trick.GetCompletedGrindDistance") return challenge::Value{last_grind_};
+        // Challenge.GetGameMode: Challenge.GameMode.SinglePlayer (1). Online.GetSkaterName(id): the HUD name of a skater.
+        if (r.name == "Challenge.GetGameMode") return challenge::Value{1.f};
+        if (r.name == "Online.GetSkaterName") return challenge::Value{std::string("Player")};
+        // ChallengeStatus.IsChallengePassed(name) / GetChallengeCompletionLevel(name): the same store, for any challenge.
+        if (r.name == "ChallengeStatus.IsChallengePassed") return challenge::Value{completion_type && completion_type(text(r, 0)) != 0};
+        if (r.name == "ChallengeStatus.GetChallengeCompletionLevel") {
+            const int type = completion_type ? completion_type(text(r, 0)) : 0;
+            return challenge::Value{static_cast<float>(type == 1 ? 0 : type == 2 ? 1 : 2)};
+        }
         if (r.name == "Challenge.IsReplayingChallenge" || r.name == "Objectives.IsTrackedUniqueTrickGroup" || r.name == "ChallengeAsset.IsChallengeAssetLoadComplete")
             return std::nullopt; // the natives' own answers with nothing there (false / false / true)
         if (unanswered_.insert(r.name).second) std::cout << "CHALLENGE_HOST not answered: " << r.name << std::endl;
@@ -326,6 +339,7 @@ private:
     std::string last_modified_;
     bool sim_paused_{}, pause_menu_{true}, placed_{}, won_presented_{}, killed_presented_{}, lost_reported_{}, was_wiping_{};
     std::map<std::pair<int, std::uint64_t>, bool> inside_; // (skater, volume): inside the challenge's trigger volumes
+    float last_sequence_score_{}, last_sequence_grind_{}, sequence_grind_{}, last_grind_{};
     std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path
     std::map<int, missions::Point> last_points_;               // each skater's point at the last trigger test
     std::vector<std::uint64_t> player_volumes_;
@@ -509,6 +523,11 @@ private:
         if (feed.grind_completed)
             runtime_.post(challenge::Message{challenge::hash32("cMsgGrindCompleted"),
                                              {{"PlayerID", 0.f}, {"Wipedout", false}, {"UsedSessionMarker", false}, {"GrindLength", feed.grind_length}, {"PathedSplineID", challenge::U64{0}}, {"LocalSplineID", challenge::U64{0}}}});
+        // Trick.GetCompletedSequenceScore / grind distance: the totals of the sequence that just ended (the Own the Lot
+        // accumulation and simultaneous-trick graphs read them while handling the objective message of the same tick).
+        if (feed.sequence_begin) sequence_grind_ = 0.f;
+        if (feed.grind_completed) { sequence_grind_ += feed.grind_length; last_grind_ = feed.grind_length; }
+        if (feed.sequence_complete) { last_sequence_score_ = feed.sequence_wiped ? 0.f : feed.sequence_score; last_sequence_grind_ = sequence_grind_; }
         if (feed.sequence_complete)
             runtime_.post(challenge::Message{challenge::hash32("cMsgSequenceComplete"),
                                              {{"PlayerID", 0.f}, {"SequenceScore", feed.sequence_score}, {"StartVisualGameTick", sim_frame}, {"StartTick", sim_frame},

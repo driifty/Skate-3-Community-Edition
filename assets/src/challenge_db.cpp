@@ -5,6 +5,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_set>
 
 namespace skate3::assets {
@@ -46,7 +47,14 @@ struct ChallengeDb::Vault {
     mutable std::optional<AttribDatabase> db;
 };
 
-ChallengeDb::~ChallengeDb() = default;
+// parent(): the pack-vault answers per (db, class, key); dropped with the db.
+static std::mutex g_pack_parent_guard;
+static std::map<std::tuple<const ChallengeDb*, std::uint64_t, std::uint64_t>, ChallengeDb::Ref> g_pack_parents;
+
+ChallengeDb::~ChallengeDb() {
+    const std::scoped_lock lock(g_pack_parent_guard);
+    std::erase_if(g_pack_parents, [this](const auto& entry) { return std::get<0>(entry.first) == this; });
+}
 
 ChallengeDb::ChallengeDb(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs) {
     archives_.push_back(std::make_unique<BigArchive>(db_big));
@@ -177,7 +185,20 @@ ChallengeDb::Ref ChallengeDb::parent(const Ref& ref) const {
     const auto class_key = ref.collection->class_key, key = ref.collection->parent;
     Ref next = find(ref.vault, class_key, key);
     for (std::size_t i = 0; !next && i < std::size(kMainBanks); ++i) next = find(kMainBanks[i], class_key, key);
-    return next;
+    if (next) return next;
+    // ==== career story ==== a DLC record's parent is a template in one of its pack's own vaults (RECOVERED from the packs:
+    // data/db/dlc_mmcn_local_data_framework, data/db/dlc_dwgh_local_data_framework,
+    // data/db/challenge_local_data/dlc_play_freeskate_activities_simultrick, the packs' banks). Without it the record loses
+    // every inherited field (a pack's challenges read TimeLimit as nothing and CountdownDelay from nowhere). The pack vaults
+    // are searched once per (class, key); the answer, found or not, is kept.
+    const std::scoped_lock lock(g_pack_parent_guard);
+    const auto [it, fresh] = g_pack_parents.try_emplace({this, class_key, key});
+    if (fresh)
+        for (const auto& info : infos_) {
+            if (info.package.empty()) continue;
+            if ((it->second = find(info.path, class_key, key))) break;
+        }
+    return it->second;
 }
 
 const AttribValue* ChallengeDb::field(const Ref& ref, std::uint64_t key, Ref* owner) const {

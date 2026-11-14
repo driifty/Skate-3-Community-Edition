@@ -26,7 +26,7 @@ constexpr std::uint64_t kTabCategories = 0x17E926A1AA38ACC4ull;  // eUNLOCK_CATE
 // challenge_global_data: Observatory::tObservatoryProgressionReward {u32 cash, u32 boardSales, u32 refs, u32 count}
 constexpr std::uint64_t kBlockOwned = 0x047ED7FFBB024AB8ull;     // the first completion
 constexpr std::uint64_t kBlockKilled = 0x67699C4B88712759ull;    // extra for a Killed completion
-constexpr std::uint64_t kLotParent = 0x9233A3E52805D3FCull;      // RefSpec -> challenges: the parent of an OnlineFreeSkate activity
+constexpr std::uint64_t kLotParent = 0x9233A3E52805D3FCull;      // ClassRefSpec -> challenges: the parent of an OnlineFreeSkate activity
 constexpr std::uint64_t kBrandBit = 0x4632B6D0D476D3ABull;       // challenge_team_brand BitIndex
 constexpr std::uint64_t kActionFlag = 0xEC7A860A5187B15Dull;     // progression_action: persistent
 const char* const kCategories[13] = {"LOCATIONS", "CHARACTERS", "REPLAY", "EGGS", "GESTURES", "CLOTHING_UNLOCK", "CLOTHING_SPONSOR",
@@ -252,10 +252,22 @@ void Progression::index_lots() {
         if (!records || !records->global_data) continue;
         const auto* parent = db_.field(records->global_data, kLotParent);
         if (!parent || parent->array || parent->raw.size() < 16) continue;
-        const auto parent_key = be64(parent->raw, 8);
+        const auto parent_key = be64(parent->raw, parent->raw.size() >= 24 ? 8 : 0); // ClassRefSpec: the key comes first
         if (!parent_key) continue;
         lot_parent_[key] = parent_key;
-        lot_children_[parent_key].push_back(key);
+    }
+    // A lot's activities are its own OnlineFreeSkateActivities list (some activity records name a lot that does not list
+    // them: the survival activities; they are not offered and do not count). A lot without the list: every record naming it.
+    const auto list_key = assets::attrib_hash64("OnlineFreeSkateActivities");
+    std::map<std::uint64_t, std::vector<std::uint64_t>> named;
+    for (const auto& [child, parent] : lot_parent_) named[parent].push_back(child);
+    for (const auto& [parent, children] : named) {
+        std::vector<std::uint64_t> listed;
+        if (const auto records = find_challenge(db_, name_of(parent)); records && records->global_data)
+            if (const auto* list = db_.field(records->global_data, list_key); list && list->array)
+                for (const auto& item : list->array->items)
+                    if (const auto child = be64(item, item.size() >= 24 ? 8 : 0); lot_parent_.contains(child)) listed.push_back(child);
+        lot_children_[parent] = listed.empty() ? children : listed;
     }
 }
 

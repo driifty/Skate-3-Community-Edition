@@ -10042,6 +10042,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_CHALLENGE)
                         if(challenge_bridge&&challenge_bridge->running()){graph_end=true;
                             using Choice=viewer::host::ChallengeBridge::Choice;
+                            // More Activities (825F13F8 case 18): the Continue path plus SignUp.SetAutoSignUp(<the activity's lot>)
+                            if(*choice==assets::EndMissionOption::MoreActivities&&retail_career)
+                                if(const auto* active=mission_host->active_mission())if(const auto* lot=mission_host->lot_of(active->id))retail_career->request_auto_signup(lot->id);
                             challenge_bridge->end_choice(*choice==assets::EndMissionOption::Retry?Choice::retry:*choice==assets::EndMissionOption::Quit?Choice::quit:Choice::continue_);}
 #endif
                         if(!graph_end&&*choice==assets::EndMissionOption::Continue)continue_tail=true;

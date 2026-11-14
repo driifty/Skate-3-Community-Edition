@@ -1707,6 +1707,16 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
         for (const auto key : ref_keys(model.field(g, k.objectives, scope)))
             if (const auto it = by_key.find(key); it != by_key.end()) m.owned_objectives.push_back(it->second);
     }
+    if (owned_refs.empty() && info.template_name.find("freeskate_activities") != std::string::npos) {
+        // ==== career story ==== the Own the Lot activity graphs build their group the same way: Objectives.MakeObjectives(0)
+        // over challenge_global_data.Objectives; the simultaneous-trick graph replaces it in a one-skater session with
+        // MakeObjectives(0, "ObjectivesSolo") (setup_challenge: SimultaneousRequired is false), so that list is the group
+        // when the record has one.
+        auto keys = ref_keys(model.field(g, attrib_hash64("ObjectivesSolo"), scope));
+        if (keys.empty()) keys = ref_keys(model.field(g, k.objectives, scope));
+        for (const auto key : keys)
+            if (const auto it = by_key.find(key); it != by_key.end()) m.owned_objectives.push_back(it->second);
+    }
     // ---- S3MIS020: asset group, objective flow, per-objective presentation
     {
         const auto location = model.field(g, k.location, scope);
@@ -1752,6 +1762,9 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
             }
         }
     }
+    m.lot_activity_keys = ref_keys(model.field(g, attrib_hash64("OnlineFreeSkateActivities"), scope));
+    if (const auto parent = model.field(g, std::uint64_t{0x9233A3E52805D3FCull}, scope); parent && !parent.value->array)
+        m.lot_parent_key = ref_key(*parent.value, parent.value->raw);
     m.owned_point_requirement = owned_groups.empty() ? 0u : owned_groups.front().points;
     for (const auto& group : killed_it_groups) m.killed_it_groups.push_back({group.members, group.points});
     return m;

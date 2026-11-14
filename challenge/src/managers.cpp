@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "skate3/challenge/managers.hpp"
+#include "skate3/challenge/graph_data.hpp"
 #include "lua_values.hpp"
 extern "C" {
 #include "lua.h"
@@ -159,7 +160,8 @@ void Managers::update() {
     }
     // cChallengeEffectsManager (sub_82D5BB80, 60 Hz): a running effect counts down; a FadeOut reports when it ends.
     for (int effect = 0; effect < 4; ++effect)
-        if (effects_[effect] > 0 && --effects_[effect] == 0 && effect == 2) runtime_.post(Message{hash32("cMsgEffectFinished"), {{"Effect", 2.f}}});
+        if (effects_[effect] > 0 && --effects_[effect] == 0 && effect != 0) // INFERRED for FadeIn / FadeOutFadeIn: the 1-Up graph waits for `effectfinished {Effect = FadeIn}` after StartEffect(FadeIn, 0.5) (the trace only names FadeOut)
+            runtime_.post(Message{hash32("cMsgEffectFinished"), {{"Effect", static_cast<float>(effect)}}});
     // AI.RepositionAI: after the fade the teleport manager queues cMsgTeleportTransitionFinished.
     // The skater's own teleport is announced with cMsgSkaterTeleportComplete {PlayerID} (INFERRED sender: the simulation,
     // when the reposition has been applied).
@@ -867,6 +869,10 @@ void Managers::bind_misc() {
     };
     ask("Challenge", "IsReplayingChallenge", false);
     ask("Progression", "GetChallengeCompletionType", 0.f); // 0 not completed, 1 Owned, 2 Killed
+    // ChallengeStatus.IsChallengePassed(name) / GetChallengeCompletionLevel(name): the career's stored status of any challenge
+    // (the Own the Lot activities ask about their lot and its other activities). Level: 0 Owned, 1 Killed, 2 not completed.
+    ask("ChallengeStatus", "IsChallengePassed", false);
+    ask("ChallengeStatus", "GetChallengeCompletionLevel", 2.f);
     ask("Progression", "GetDesiredReplayType", 0.f);
     ask("ChallengeAsset", "IsChallengeAssetLoadComplete", true); // true when the activity has no load entry
     ask("SimulPlay", "GetSimulPlayCompletionType", 0.f);
@@ -1146,7 +1152,7 @@ void Managers::bind_modes() {
     // ---- Trick (the scoring module's state for a player): the game answers; without it "nothing" (false / 0 / nil).
     for (const char* name : {"IsSkaterInAir", "IsInSequence", "IsWipingOut", "IsInAirWithValidLaunchTrick", "IsDoingTrick"}) ask("Trick", name, false);
     for (const char* name : {"GetNumTrickType", "GetCompletedAirDegreesOfSpin", "GetCompletedAir180Count", "GetCompletedAirNumFlips", "GetCompletedAirHeight",
-                             "GetCompletedAirTime", "GetCompletedAirGrabTime", "GetCompletedAirHorizontalDistance", "GetCompletedGrindDistance",
+                             "GetCompletedAirTime", "GetCompletedAirGrabTime", "GetCompletedAirHorizontalDistance", "GetCompletedGrindDistance", "GetCompletedSequenceGrindDistance",
                              "GetCompletedSequenceScore", "GetHOMScore", "GetTrickTypeFromScorableID"})
         ask("Trick", name, 0.f);
     ask("Trick", "GetTrickIndexFromScorableID", -1.f);
@@ -1169,7 +1175,27 @@ void Managers::bind_modes() {
     for (const auto& name : runtime_.unbound("GameMode")) runtime_.bind("GameMode", name, [](Call& call) { return call.push(false); });
     ask("ChallengeManager", "GetSkaterCount", 1.f);
     ask("Progression", "GetTeamName", std::monostate{}); // the team name of the save, nil without one
-    ask("OTL", "GetOTLChallengeParent", std::monostate{}); // the Own the Lot challenge an activity belongs to (not traced yet)
+    // OTL.GetOTLChallengeParent(child) 0x82857190: the `self` of the Own the Lot challenge whose OnlineFreeSkateActivities holds
+    // the child (the activity scripts read .Name and the activity list from it). The parent is the child's global-data field
+    // 9233A3E52805D3FC (a ClassRefSpec to its `challenges` record); nil when the record has none.
+    runtime_.bind("OTL", "GetOTLChallengeParent", [this](Call& call) {
+        // The scripts pass self.Name (a string).
+        auto* child = call.count() >= 1 && !call.is_nil(1) ? runtime_.activity(call.string(1)) : call.activity();
+        if (!child || !child->records.global_data) return call.push(std::monostate{});
+        const auto* parent = runtime_.db().field(child->records.global_data, std::uint64_t{0x9233A3E52805D3FCull});
+        if (!parent || parent->array || parent->raw.size() < 16) return call.push(std::monostate{});
+        // A ClassRefSpec (16 bytes) holds the key first; a RefSpec (24 bytes) holds it after the class.
+        const std::size_t at = parent->raw.size() >= 24 ? 8 : 0;
+        const std::uint64_t key = std::uint64_t(be32(parent->raw, at)) << 32 | be32(parent->raw, at + 4);
+        // The key is the hash of the parent's record name; the names come from the banks' own record list.
+        static std::map<std::uint64_t, std::string> names;
+        if (names.empty())
+            for (const auto& id : challenge_ids(runtime_.db())) names.emplace(assets::attrib_hash64(id), id);
+        const auto name = names.find(key);
+        if (name == names.end()) return call.push(std::monostate{});
+        auto* lot = runtime_.activity(name->second);
+        return lot ? call.push_self(*lot) : call.push(std::monostate{});
+    });
     for (const char* name : {"SetTeam", "SwitchCamera", "LeaveGame", "UnpauseSim", "SetLeaderboardScore", "SetLeaderboardTime"}) forward("Online", name);
     forward("Transition", "EndTransition");
     // ChallengeAsset.LoadAdditionalChallengeHull / Unload: asynchronous; cMsgAdditionalHullLoadComplete / UnLoadComplete

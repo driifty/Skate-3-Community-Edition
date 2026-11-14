@@ -126,6 +126,24 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
 - TU3 walk-in rules traced (session notes `tu3-walkin-activities.md`): Global field 122DB7B0F026DBEC (3 sign-up: Own the Spot /
   Lot; 2 full: teleports / gotos, started at world load and suspended during a main challenge; 0: Own the Lot activities),
   discovery of spots (OTSTriggerBoundary), trigger messages for every Challenge-group volume, OTL.GetOTLChallengeParent.
+- Then (2026-11-14 evening, the commit after ca38a1c): OWN THE LOT + DLC TEMPLATES (research/CAREER_STORY.md section 12).
+  * Own the Lot runs: a lot's sign-up starts its next not-completed activity (the lot's own graph is empty; INFERRED stand-in
+    for TU3's activity list), the activity graphs `freeskate_ol_*` run start -> win / time up -> progress message -> end screen
+    (Continue / Retry / More Activities) -> Owned; the lot is paid when every activity of its `OnlineFreeSkateActivities` is
+    done. Fixes behind it: `OTL.GetOTLChallengeParent`, the parent field is a ClassRefSpec (key FIRST; the career's lot index
+    read it at the wrong offset and never paid a lot), `ChallengeStatus.IsChallengePassed`, `Trick.GetCompleted*` from the
+    player's last sequence, the activities' objective lists (Objectives / ObjectivesSolo) in the catalogue.
+  * DLC: `ChallengeDb::parent` did not search the packs' own template vaults, so EVERY DLC challenge lost its inherited
+    local-data fields (TimeLimit ...). Fixed (pack vaults, cached per class + key). Check tool:
+    `skate3_challenge_db_check <data> --challenge <id> --field <Name>`.
+  * Every cMsgEffectFinished is posted (FadeIn too: the pro 1-Ups no longer stall in setup_run; INFERRED for FadeIn).
+    S.K.A.T.E. sign-ups removed from the career (no progression graph activates one: Party Play events).
+  * Headless: bridge sweep 304 of 545 Owned / Killed (was 180; session notes `bridge-sweep-20261114f.tsv`), bare runtime sweep
+    49 graphs with script errors (was 86), full career incl. every lot activity: 17 lots paid, board sales 2,083,191,
+    9 milestones, 141 unlocks, 0 stalled graphs (`career-all-killed-20261114b.txt`). Game exe rebuilt, one hidden start-up
+    run clean (0 validation messages). NOT tested in the game: accepting a lot, an activity's scoring, More Activities.
+  * User direction 2026-11-14: implement as much as possible, they playtest; headless checks + one start-up smoke run per
+    exe build, no in-game test per mission.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

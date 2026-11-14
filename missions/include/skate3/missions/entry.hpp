@@ -21,7 +21,7 @@ public:
     // ==== career story ==== which challenges have a sign-up at all. Default (none set): the ones with authored owned objectives
     // (and the tutorials), which is all the host's own flow can run; with the retail state graphs every challenge type can start.
     void set_startable(std::function<bool(const Mission&)> check){startable_=std::move(check);}
-    bool startable(const Mission& m)const{return startable_?startable_(m):!(m.owned_objectives.empty()&&(m.family!="tutorial"||m.objectives.empty()));}
+    bool startable(const Mission& m)const{return startable_?startable_(m):!m.lot_parent_key&&!(m.owned_objectives.empty()&&(m.family!="tutorial"||m.objectives.empty()));} // an Own the Lot activity has no sign-up of its own: its lot starts it
     State state()const{return state_;}
     const Mission* selected()const{return selected_;}
     const std::vector<const Mission*>& nearby()const{return nearby_;}

@@ -4,6 +4,7 @@
 #include "skate3/assets/mission_entry.hpp"
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/hud_central.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/viewer/debug_viewer.hpp"
 #include "world_directory.hpp"
 #include <windows.h>
@@ -256,7 +257,7 @@ public:
         std::string family=m.family;
         if(family.starts_with("dlc_"))if(const auto pack=family.find('_',4);pack!=std::string::npos)family=family.substr(pack+1); // dlc_<pack>_<family>
         for(const char* name:{"films","photos","anywhere_photos","follow_the_leaders","tutorial","hall_of_meats","own_the_spots","races","street","vert","demos",
-                              "s_k_a_t_e","1ups","dominations","own_the_lots"})if(family==name)return true;
+                              "1ups","dominations","own_the_lots"})if(family==name)return true; // S.K.A.T.E. records are Party Play events: no career graph ever activates one
         return false;
     }
     bool career_available(std::string_view id)const{return retail_career_?retail_career_->available(id):career_.available(id);}
@@ -299,6 +300,22 @@ public:
     }
     const std::string& active_district()const{return active_district_;}
     const missions::Mission* catalog_mission(std::string_view id)const{return catalog_.find(id);}
+    // ==== career story ==== Own the Lot: the lot's activities in the lot's order (its OnlineFreeSkateActivities; without the list
+    // every activity naming it), the next one the career has not completed (the first when all are), and an activity's lot.
+    std::vector<const missions::Mission*> lot_activities(const missions::Mission& lot)const{
+        std::vector<const missions::Mission*> out;
+        const auto self=assets::attrib_hash64(lot.id);
+        for(const auto key:lot.lot_activity_keys)for(const auto& m:catalog_.missions)if(m.lot_parent_key==self&&assets::attrib_hash64(m.id)==key){out.push_back(&m);break;}
+        if(out.empty()&&lot.family=="own_the_lots")for(const auto& m:catalog_.missions)if(m.lot_parent_key==self)out.push_back(&m);
+        return out;}
+    const missions::Mission* next_lot_activity(const missions::Mission& lot)const{
+        const auto all=lot_activities(lot);
+        for(const auto* m:all)if(!career_completed(m->id))return m;
+        return all.empty()?nullptr:all.front();}
+    const missions::Mission* lot_of(std::string_view activity)const{
+        const auto* m=catalog_.find(activity);if(!m||!m->lot_parent_key)return nullptr;
+        for(const auto& lot:catalog_.missions)if(assets::attrib_hash64(lot.id)==m->lot_parent_key)return &lot;
+        return nullptr;}
     // ==== loading times ==== the Challenge Map's location rows as "id=world" (SKATE3_TEST_TELEPORT list)
     std::vector<std::string> location_ids()const{
         std::vector<std::string> out;
@@ -607,6 +624,8 @@ public:
     // authored start (the accept edge in the viewer re-places the player and the leader). The career keeps its progress.
     bool restart(std::string_view id){
         const auto* m=catalog_.find(id);if(freeplay_||!m)return false;
+        if(const auto* activity=graph_flow_?next_lot_activity(*m):nullptr){ // an Own the Lot: its next activity (see accept_selected)
+            std::cout<<"MISSION_ENTRY Own the Lot "<<m->id<<" starts its activity "<<activity->id<<std::endl;m=activity;}
         entries_.leave();initial_=m;reset();
         runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);
         kill_it_replay_=career_completed(m->id)&&!m->killed_it_groups.empty();
@@ -637,7 +656,12 @@ public:
     bool accept_selected(){
         if(!modal()||!entries_.selected())return false;
         owned_pending_tick_.reset();callout_.reset();presentations_.clear();testers_.clear();tester_guids_.clear();
-        const auto& mission=*entries_.selected();
+        // ==== career story ==== an Own the Lot sign-up starts the lot's next activity (the lot's own graph is empty; INFERRED from
+        // the end screen's More Activities, which re-opens the lot's sign-up: research/CAREER_STORY.md).
+        const auto* chosen=entries_.selected();
+        if(const auto* activity=graph_flow_?next_lot_activity(*chosen):nullptr){
+            std::cout<<"MISSION_ENTRY Own the Lot "<<chosen->id<<" starts its activity "<<activity->id<<std::endl;chosen=activity;}
+        const auto& mission=*chosen;
         runtime_=std::make_unique<missions::ObjectiveRuntime>(mission);
         kill_it_replay_=career_completed(mission.id)&&!mission.killed_it_groups.empty();
         entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;sequence_active_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();
@@ -904,6 +928,8 @@ public:
     // states, and reports the outcome through graph_completed / graph_abandoned.
 public:
     void set_retail_graph(bool on){retail_graph_=on;}
+    // A ChallengeBridge drives this host's challenges (set once, by the bridge): an Own the Lot then starts its activities.
+    void set_graph_flow(bool on){graph_flow_=on;}
     bool retail_graph()const{return retail_graph_;}
     missions::ObjectiveRuntime* objective_runtime(){return runtime_.get();}
     // An activation event or hint the objective runtime started, handed back by the graph's managers.
@@ -985,6 +1011,7 @@ private:
     bool retail_graph_{},leader_arrival_{},graph_distance_meter_{},wipeout_over_seen_{};
     GraphFeed graph_feed_;
     std::optional<RetailCareer> retail_career_;
+    bool graph_flow_{};
     std::function<void()> accept_hook_;std::uint64_t accept_hook_seen_{};
     std::uint64_t presented_wins_{};
 public:

@@ -108,6 +108,11 @@ struct Mission {
     std::string world;
     std::string asset_group; // S3MIS020: the missions.big group of its placed props (tut_univ_01 for film_univ_09; INFERRED from the Location locator)
     std::uint32_t flow_type{0}, flow_count{1};
+    // ==== career story ==== Own the Lot (run-time catalogue only, not serialized): a lot's OnlineFreeSkateActivities (the keys of
+    // its activities' `challenges` records, the hash of their ids, in the lot's order) and an activity's parent lot (global
+    // field 9233A3E52805D3FC).
+    std::vector<std::uint64_t> lot_activity_keys;
+    std::uint64_t lot_parent_key{};
 };
 struct MapFilter { std::string id,label,helper,source; };
 struct MapLocation { std::string id,title,description,locator; std::array<float,16> transform{}; };

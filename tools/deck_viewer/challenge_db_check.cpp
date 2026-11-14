@@ -31,10 +31,12 @@ int main(int argc, char** argv) try {
     bool list = false, no_dlc = false;
     std::filesystem::path dlc_root;
     std::string show;
+    std::vector<std::string> fields;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--list") list = true;
         else if (arg == "--challenge" && i + 1 < argc) show = argv[++i];
+        else if (arg == "--field" && i + 1 < argc) fields.push_back(argv[++i]); // with --challenge: where each record gets the field
         else if (arg == "--no-dlc") no_dlc = true;
         else dlc_root = arg;
     }
@@ -174,6 +176,20 @@ int main(int argc, char** argv) try {
             const auto& graph = graphs.at(key);
             std::cout << "CHALLENGE " << id << " definition=" << records->definition.vault << " global=" << (records->global_data ? records->global_data.vault : "-")
                       << " local=" << (records->local_data ? records->local_data.vault : "-") << " graph=" << graph.name << " (" << graph.vault << ")\n";
+            for (const auto& field : fields) {
+                const auto field_key = skate3::assets::attrib_hash64(field);
+                const std::pair<const char*, const skate3::assets::ChallengeDb::Ref*> parts[] = {{"definition", &records->definition}, {"global", &records->global_data}, {"local", &records->local_data}};
+                for (const auto& [label, ref] : parts) {
+                    if (!*ref) continue;
+                    std::cout << "  field " << field << " in " << label << " (" << ref->vault << ", parent " << std::hex << ref->collection->parent << std::dec << "): ";
+                    skate3::assets::ChallengeDb::Ref owner;
+                    if (const auto* value = db.field(*ref, field_key, &owner)) {
+                        std::cout << "from " << owner.vault << " key " << std::hex << owner.collection->key << " raw";
+                        for (const auto b : value->raw) std::cout << ' ' << static_cast<int>(b);
+                        std::cout << std::dec << (value->array ? " (array)" : "") << '\n';
+                    } else std::cout << "none\n";
+                }
+            }
             for (const auto& state : graph.states) {
                 std::cout << "  state " << state.name << ':';
                 for (const auto& handler : state.handlers) std::cout << ' ' << handler.message;

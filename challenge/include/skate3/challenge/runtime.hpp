@@ -79,6 +79,7 @@ public:
     int push(U64 value);
     int push(LightPointer value);
     int push(const Value& value);
+    int push_self(Activity& activity);               // the `self` object of an activity (its records as one table)
 
 private:
     lua_State* state_;
@@ -197,6 +198,7 @@ public:
     struct Impl;
     // internal: called by the Lua trampolines
     void impl_missing(const std::string& name);
+    void impl_push_self(Activity& activity);
     void impl_request_state(Graph& graph, std::string_view name);
 
 private:

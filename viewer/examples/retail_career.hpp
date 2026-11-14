@@ -110,6 +110,8 @@ public:
     }
     std::optional<std::string> pending_auto_signup() const { return auto_signup_; }
     void consume_auto_signup() { auto_signup_.reset(); }
+    // The end screen's More Activities (825F13F8 case 18): SignUp.SetAutoSignUp(<the activity's lot>).
+    void request_auto_signup(std::string id) { auto_signup_ = std::move(id); std::cout << "CAREER auto sign-up " << *auto_signup_ << " (More Activities)" << std::endl; }
     Snapshot snapshot() const {
         Snapshot out;
         for (const auto key : progression_.active_challenges) out.available.insert(name(names_.challenge, key));
