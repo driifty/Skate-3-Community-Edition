@@ -5,6 +5,9 @@
 //                        [--frames N] [--trace]
 #include "skate3/missions/challenge_data.hpp"
 #include "skate3/missions/challenge_natives.hpp"
+#include "skate3/assets/park_world_data.hpp"
+
+#include <chrono>
 
 #include <fstream>
 #include <iostream>
@@ -39,7 +42,7 @@ int main(int argc, char** argv) {
     }
     std::vector<std::filesystem::path> dlc;
     bool list = false, trace = false, auto_play = false;
-    std::string fields, script;
+    std::string fields, script, spatial;
     int party = 0, frames = 60 * 60 * 10;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
@@ -47,6 +50,7 @@ int main(int argc, char** argv) {
         else if (a == "--list") list = true;
         else if (a == "--trace") trace = true;
         else if (a == "--auto") auto_play = true;
+        else if (a == "--spatial" && i + 1 < argc) spatial = argv[++i];
         else if (a == "--fields" && i + 1 < argc) fields = argv[++i];
         else if (a == "--party" && i + 1 < argc) party = std::stoi(argv[++i]);
         else if (a == "--script" && i + 1 < argc) script = argv[++i];
@@ -71,6 +75,35 @@ int main(int argc, char** argv) {
         }
         std::cout << "GRAPH " << graph.states.size() << " states, " << handlers << " handlers\n";
         const auto self = db.data(*ch);
+        if (!spatial.empty()) { // where the challenge's locators and volumes come from at run time
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto index = skate3::assets::load_mission_spatial_index(spatial, dlc);
+            std::cout << "SPATIAL " << index.groups << " groups, " << index.locations.size() << " locations, " << index.volumes.size() << " volumes in "
+                      << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << " s\n";
+            for (const char* f : {"TurnBasedAttemptSpawnPoint", "TurnBasedWaitingLocation", "StartLocation", "StartLocationRotation", "WaitLocationRotation"}) {
+                const auto v = self->field(f);
+                if (!v) continue;
+                std::vector<ChallengeValue> items = v->items;
+                if (items.empty()) items.push_back(*v);
+                for (const auto& i : items)
+                    if (const auto* l = i.get("Locator")) {
+                        const auto it = index.locations.find(l->s);
+                        std::cout << "  " << f << " " << l->s << (it == index.locations.end() ? " MISSING" : " at " + std::to_string(it->second.rows[3][0]) + "," + std::to_string(it->second.rows[3][1]) + "," + std::to_string(it->second.rows[3][2])) << '\n';
+                    }
+            }
+            for (const char* f : {"SpotVolumes", "TurnBasedStartVolume", "ScoringBoundary"}) {
+                const auto v = self->field(f);
+                if (!v) continue;
+                std::vector<ChallengeValue> items = v->items;
+                if (items.empty()) items.push_back(*v);
+                for (const auto& i : items) {
+                    if (i.kind != ChallengeValue::Kind::String) continue;
+                    const auto id = std::stoull(i.s, nullptr, 16);
+                    const auto it = index.volumes.find(id);
+                    std::cout << "  " << f << " " << i.s << (it == index.volumes.end() ? " MISSING" : " " + it->second.name + " (" + index.volume_group.at(id) + ")") << '\n';
+                }
+            }
+        }
         if (!fields.empty()) {
             std::stringstream ss(fields);
             for (std::string f; std::getline(ss, f, ',');) {

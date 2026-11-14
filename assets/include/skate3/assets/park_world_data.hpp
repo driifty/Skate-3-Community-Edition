@@ -31,6 +31,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace skate3::assets {
@@ -104,6 +105,19 @@ std::vector<ParkLocation> parse_location_table_xml(std::string_view xml);
 // ==== career chain ==== every 0x00EB0009 location of a mission group's Sim stream (<content>/missions.big
 // data/content/missions/<group>/cSim_Global.xsf ...: the park tutorials' spawn / rotate points). Empty when the group is absent.
 std::vector<ParkLocation> load_group_locations(const std::filesystem::path& content_dir, std::string_view group);
+
+// ==== Party Play ==== every 0x00EB0009 location and 0x00EB0019 trigger volume of every mission group Sim stream in
+// <content>/missions.big and the DLC packs' data/content/missions/*: what TU3's cLocationManager / cTriggerVolumeManager answer by
+// name / instance id while a challenge runs (a challenge may name a volume of another group: skate_dwtn_01's TurnBasedStartVolume
+// is street_dtwn_01_challengeboundary_01). The first group read wins a duplicate name / id (base game before the packs).
+struct MissionSpatialIndex {
+    std::unordered_map<std::string, ParkLocation> locations;              // by name
+    std::unordered_map<std::uint64_t, ArenaTriggerVolume> volumes;        // by instance id
+    std::unordered_map<std::uint64_t, std::string> volume_group;          // instance id -> group directory name
+    std::size_t groups = 0;
+    std::vector<std::string> warnings;
+};
+MissionSpatialIndex load_mission_spatial_index(const std::filesystem::path& content_dir, const std::vector<std::filesystem::path>& dlc_bigs);
 
 // What a loader looked at and could not find (for the log / tests).
 struct ParkWorldReport {

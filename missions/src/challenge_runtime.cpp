@@ -488,7 +488,9 @@ void ChallengeRuntime::tick() {
     std::vector<int> expired;
     for (auto it = timers_.begin(); it != timers_.end();) {
         if (it->second.removed) { it = timers_.erase(it); continue; }
-        if (--it->second.frames <= 0) { expired.push_back(it->first); it = timers_.erase(it); continue; }
+        // cChallengeTimerManager::Update 0x82D57960: a countdown at <= 0 sends its expiry, else it counts down one frame.
+        if (it->second.frames <= 0) { expired.push_back(it->first); it = timers_.erase(it); continue; }
+        --it->second.frames;
         ++it;
     }
     for (const int id : expired) {
