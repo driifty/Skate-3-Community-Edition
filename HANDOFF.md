@@ -93,6 +93,17 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   This Is How We Do It -> Shingo's Turn starts, each on its graph, CAREER_SAVE written after each. Not presented yet (logged
   as `CAREER_EVENT ... finished at once`): the progression graphs' cutscenes / movies / teleports (02_Reda_Passes_Baton ...).
   Headless ctest rows: challenge_bridge_ftl_univ_02 / photo_univ_08 / film_univ_05 (need SKATE3_GAME_DATA_DIR at configure).
+- Then (a548461, 76f9d8e, fa46530): OWN THE SPOT on its retail graph (the objective runtime's banked points, the score target
+  the graph sets, cMsgDidNotGetEnoughPoints; `skate3_challenge_bridge_check <data> ots_univ_01 --points 300:999999 --force 301`
+  ends Killed with the data's targets 700 / 1000); the sweep is at 166 of 545 Owned / Killed and EVERY challenge with a walk-up
+  sign-up completes (research/CAREER_CHAIN.md regenerated). In the game (runs `fresh1`, `school1`): a new career on a fresh
+  profile (19 active challenges, PCU Tour first), Skate School `tut_sksc_01` on the `tutorials` graph through to the auto
+  sign-up of `tut_sksc_02`. The player's scoring events (sequence begin / complete, air, grind, wipeout over, session marker)
+  are posted to the running graph. Effects.StartEffect -> cMsgEffectFinished and PlayHighlightReelWithSpecifiedOrder for the
+  contest graphs. Own the Spot is driven in the game but has not been looked at there yet.
+- Host contracts for the next families (what the game must send; session notes `graphs\race_shared-contract.md`,
+  `graphs\contest_shared-contract.md`): both need N challenge AI skaters riding their AI paths and trigger / scoring messages
+  for every skater; the living world's leader rider is the only challenge AI today.
 - TU3 walk-in rules traced (session notes `tu3-walkin-activities.md`): Global field 122DB7B0F026DBEC (3 sign-up: Own the Spot /
   Lot; 2 full: teleports / gotos, started at world load and suspended during a main challenge; 0: Own the Lot activities),
   discovery of spots (OTSTriggerBoundary), trigger messages for every Challenge-group volume, OTL.GetOTLChallengeParent.
