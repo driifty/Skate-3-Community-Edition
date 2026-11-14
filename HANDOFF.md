@@ -36,6 +36,18 @@ build-dist\Skate3Native-playtest refreshed in place, NOT zipped. Main 720500e, n
   _internal\private\menu\credits.txt (no longer read) and the previous exe went to the coordinator scratchpad
   playtest-before-296086-title-credits. README / Discord lines added; BUILD_ID kept 296086 (not zipped yet). Checked: ctest
   194 / 194; in place, hidden, scratch save copy, Extras > Credits opened and screenshotted: exit 0, validation 0.
+- Then (user 2026-11-14, screenshots: "you didnt pack the moving textures, or the lights"): the University stadium ticker and
+  the incandescent lights / arrows drew solid magenta. Not packing: the dev build showed the same, the 612390 exe did not.
+  Cause: Drifty's c2f0208 (merged via living-world) routes incandescent.default / incandescent.backlituvscroll to the native
+  programs baseincandescent_defaultPS / scrollincandescent_defaultPS (tools/generate_world_shader.py, 47 programs), but main's
+  git-ignored src/generated/world_native.glsl was from 2026-11-10 (45 programs, no incandescent) and was never regenerated.
+  Fixed by re-running the generator (package-venv python, `python -B tools/generate_world_shader.py
+  "C:/Users/manni/AppData/Local/Temp/skate3-cpp/shader-math-20261026-verified" src/generated/world_native.glsl`: 47 roundtrips,
+  only additions; old copy in the coordinator scratchpad world-native-before-regen). Rebuilt build-main (map.frag world variant
+  recompiled), ctest 194 / 194; fixed-camera stadium shots (--fixed-camera 300,82,-300 415,88,-60 --no-character): ticker text
+  and white lights as on 612390. Playtest _internal\skate3.exe replaced (md5 b45043a21890; previous exe and the stale map cache in
+  the scratchpad playtest-before-296086-incandescent; the in-place check run built the new cache). No source change: any other
+  checkout or worktree needs the same generator run. Rule: after a merge that touches tools/generate_*.py, re-run that generator.
 
 SOUND FROM THE RETAIL FILES ALONE (2026-11-13 late, Claude side session, branch `sound-retail` off main 39a9f7c, worktree
 `..\skate3-sound-retail`, build `.TESTING BUILDS\builds\sound-retail`; coordinator: the playtest is getting sound, testers have no
