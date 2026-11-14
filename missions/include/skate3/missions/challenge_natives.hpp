@@ -40,20 +40,33 @@ struct ChallengeHud {
     bool modified_visible = false;      // ShowModifiedCentralMessage until ClearModifiedCentralMessage
     struct Countdown { int value = 0; bool on = false; int serial = 0; } countdown; // HUD2.StartCountdown -> "countdown"
     struct Timer { int timer_id = -1; bool on = false; } timer;                   // HUD2.StartTimer -> "timer"
+    // LeaderboardHUDData (RECOVERED: Reset 0x8266A5D0, the HUD2 Leaderboard* natives 0x82851018.. and the readers 0x8265DBC8 /
+    // 0x8265DFD8 / 0x8265E510): six 60-byte rows at +12, [row+0] rank, +4 int, +8 team, +12 player index, +16 / +20 floats,
+    // +24 "#name" (32), +56 local / highlight, +57 ignored, +58 turn, +59 flag; +412 count, +424 variant, +556 layout, +560 dirty,
+    // +562 teams, +563 show players.
     struct Row {
-        std::string name;
+        std::string name = "#";
         int rank = 0;
-        int value = 0;                  // LeaderboardHUDSetInt
-        double fvalue = 0;              // LeaderboardHUDSetFloat
-        bool highlight = false, ignored = false, turn = false;
-        int team = 0;
+        int value = 0;                  // LeaderboardHUDSetInt (+4)
+        int team = -1;                  // +8
+        int index = 0;                  // +12
+        double fvalue = 0, fvalue2 = 0; // LeaderboardHUDSetFloat (+16), +20
+        bool highlight = false, ignored = false, turn = false, flag = false; // +56 / +57 / +58 / +59
     };
     struct Leaderboard {
-        int menu_type = -1;             // HUD2.eLeaderboardHUDMenuType
-        int count = 0;
-        bool teams = false;
-        std::vector<Row> rows;          // one per player id
-        std::string variant;            // LeaderboardHUDSetVariantString
+        int menu_type = 0;              // HUD2.eLeaderboardHUDMenuType (+556)
+        int count = 0;                  // +412
+        bool teams = false;             // +562
+        bool show_players = true;       // +563
+        std::vector<Row> rows;          // one per player id (six in TU3)
+        std::string variant;            // LeaderboardHUDSetVariantString (+424)
+        int serial = 0;                 // bumped on every change (TU3's +560 dirty byte)
+        void reset() { // 0x8266A5D0
+            count = 0; teams = false; show_players = true; variant.clear();
+            rows.assign(6, {});
+            for (int i = 0; i < 6; ++i) { rows[static_cast<std::size_t>(i)].rank = i + 1; rows[static_cast<std::size_t>(i)].index = i; }
+            ++serial;
+        }
     } leaderboard;
     struct SkateLetters { int letters = 0; bool on = false; bool flag = false; int serial = 0; } skate; // ShowSkateMessage
     struct Abd {                        // ABDHUDData (S.K.A.T.E.'s set / copy tricks and the already-been-done list)

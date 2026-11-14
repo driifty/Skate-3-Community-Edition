@@ -267,42 +267,47 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         hud_changed();
         return {};
     });
-    // Leaderboard (LeaderboardHUDData): rows are player ids.
+    // Leaderboard (LeaderboardHUDData, challenge_natives.hpp): rows are player ids. RECOVERED writes: SetRank 0x82851598 row+0,
+    // SetInt 0x82851680 row+4, SetFloat 0x828517D0 row+16, SetIgnoreStatus 0x82851708 row+57, SetPlayerHighlight 0x82851B20 row+56,
+    // LeaderboardSetTurn 0x828513C8 row+58 (only: that row on, the others off), each marking the data dirty (+560).
     const auto row = [&c](int id) -> ChallengeHud::Row* {
-        if (id < 0 || id > 15) return nullptr;
-        auto& rows = c.hud.leaderboard.rows;
-        if (static_cast<int>(rows.size()) <= id) rows.resize(static_cast<std::size_t>(id) + 1);
-        return &rows[static_cast<std::size_t>(id)];
-    };
-    add("HUD2", "LeaderboardHUDInit", [&c, &g, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82851018
         auto& lb = c.hud.leaderboard;
-        lb.menu_type = geti(a, 1);
-        lb.count = geti(a, 2);
-        lb.teams = getb(a, 3, false);
-        lb.rows.assign(static_cast<std::size_t>(std::max(0, lb.count)), {});
-        for (int i = 0; i < lb.count; ++i) lb.rows[static_cast<std::size_t>(i)].name = g.player_name(i); // "#%s" of players[i] name
-        hud_changed();
+        if (lb.rows.empty()) lb.reset();
+        if (id < 0 || id >= static_cast<int>(lb.rows.size())) return nullptr;
+        return &lb.rows[static_cast<std::size_t>(id)];
+    };
+    const auto dirty = [&c, hud_changed]() { ++c.hud.leaderboard.serial; hud_changed(); };
+    add("HUD2", "LeaderboardHUDInit", [&c, &g, dirty](ChallengeRuntime&, Args a) -> Out { // 0x82851018
+        auto& lb = c.hud.leaderboard;
+        if (lb.rows.empty()) lb.reset();
+        lb.menu_type = geti(a, 1); // +556
+        lb.count = std::clamp(geti(a, 2), 0, static_cast<int>(lb.rows.size())); // +412
+        lb.teams = getb(a, 3, false); // +562
+        const int local = g.input_player(); // Simulation::GetLocalPlayerID
+        for (int i = 0; i < lb.count; ++i) {
+            auto& r = lb.rows[static_cast<std::size_t>(i)];
+            r.name = "#" + g.player_name(i); // "#%s" of the PlayersBackEnd name
+            r.highlight = i == local;        // row+56
+            r.team = 0;                      // INFERRED: the players table's team (+0x70), 0 offline
+        }
+        dirty();
         return {};
     });
-    add("HUD2", "LeaderboardHUDReset", [&c, hud_changed](ChallengeRuntime&, Args) -> Out { // 0x82851978
-        for (auto& r : c.hud.leaderboard.rows) { const auto n = r.name; r = {}; r.name = n; }
-        hud_changed();
-        return {};
-    });
-    add("HUD2", "LeaderboardHUDSetRank", [row, hud_changed](ChallengeRuntime&, Args a) -> Out { if (auto* r = row(geti(a, 1))) r->rank = geti(a, 2); hud_changed(); return {}; });
-    add("HUD2", "LeaderboardHUDSetInt", [row, hud_changed](ChallengeRuntime&, Args a) -> Out { if (auto* r = row(geti(a, 1))) r->value = geti(a, 2); hud_changed(); return {}; });
-    add("HUD2", "LeaderboardHUDSetFloat", [row, hud_changed](ChallengeRuntime&, Args a) -> Out { if (auto* r = row(geti(a, 1))) r->fvalue = getf(a, 2); hud_changed(); return {}; });
-    add("HUD2", "LeaderboardHUDSetPlayerHighlight", [row, hud_changed](ChallengeRuntime&, Args a) -> Out { if (auto* r = row(geti(a, 1, 0))) r->highlight = getb(a, 2, true); hud_changed(); return {}; });
-    add("HUD2", "LeaderboardHUDSetIgnoreStatus", [row, hud_changed](ChallengeRuntime&, Args a) -> Out { if (auto* r = row(geti(a, 1))) r->ignored = getb(a, 2, false); hud_changed(); return {}; });
-    add("HUD2", "LeaderboardHUDSetVariantString", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.leaderboard.variant = gets(a, 1); hud_changed(); return {}; });
+    add("HUD2", "LeaderboardHUDReset", [&c, dirty](ChallengeRuntime&, Args) -> Out { c.hud.leaderboard.reset(); dirty(); return {}; }); // 0x82851978 -> 0x8266A5D0
+    add("HUD2", "LeaderboardHUDSetRank", [row, dirty](ChallengeRuntime&, Args a) -> Out { if (auto* r = row(geti(a, 1))) r->rank = geti(a, 2); dirty(); return {}; });
+    add("HUD2", "LeaderboardHUDSetInt", [row, dirty](ChallengeRuntime&, Args a) -> Out { if (auto* r = row(geti(a, 1))) r->value = geti(a, 2); dirty(); return {}; });
+    add("HUD2", "LeaderboardHUDSetFloat", [row, dirty](ChallengeRuntime&, Args a) -> Out { if (auto* r = row(geti(a, 1))) r->fvalue = getf(a, 2); dirty(); return {}; });
+    add("HUD2", "LeaderboardHUDSetPlayerHighlight", [row, dirty](ChallengeRuntime&, Args a) -> Out { if (auto* r = row(geti(a, 1, 0))) r->highlight = getb(a, 2, true); dirty(); return {}; });
+    add("HUD2", "LeaderboardHUDSetIgnoreStatus", [row, dirty](ChallengeRuntime&, Args a) -> Out { if (auto* r = row(geti(a, 1))) r->ignored = getb(a, 2, false); dirty(); return {}; });
+    add("HUD2", "LeaderboardHUDSetVariantString", [&c, dirty](ChallengeRuntime&, Args a) -> Out { c.hud.leaderboard.variant = gets(a, 1); dirty(); return {}; }); // 0x82851AA0 -> +424
     add("HUD2", "LeaderboardHUDSetTeamRank", none);  // teams: online only
     add("HUD2", "LeaderboardHUDSetTeamScore", none);
-    add("HUD2", "LeaderboardSetTurn", [&c, row, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x828513C8
+    add("HUD2", "LeaderboardSetTurn", [&c, row, dirty](ChallengeRuntime&, Args a) -> Out { // 0x828513C8
         const int id = geti(a, 1);
         const bool on = getb(a, 2, true), only = getb(a, 3, on);
         if (!only) { if (auto* r = row(id)) r->turn = on; }
-        else for (int i = 0; i < static_cast<int>(c.hud.leaderboard.rows.size()); ++i) c.hud.leaderboard.rows[static_cast<std::size_t>(i)].turn = (i == id) && on;
-        hud_changed();
+        else for (int i = 0; i < c.hud.leaderboard.count; ++i) c.hud.leaderboard.rows[static_cast<std::size_t>(i)].turn = (i == id) && on;
+        dirty();
         return {};
     });
     // ABD (S.K.A.T.E.): the set trick, the copy attempt and the already-been-done list (cSkateChallengeManager +228 / +272 / list).
