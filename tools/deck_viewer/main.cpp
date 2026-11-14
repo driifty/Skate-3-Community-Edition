@@ -2396,6 +2396,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool mission_entries_enabled=!mission_inspect.empty();
 #if defined(SKATE3_HAS_MISSIONS)
         mission_entries_enabled=mission_entries_enabled||skate3::io::exists(viewer::host::resolve_demo_asset(mission_bundle));
+        // ==== Party Play ==== a party scene runs the party's challenge only: no career challenges / sign-ups (TU3 GM_PartyPlay; INFERRED),
+        // whose host would also hide the party's central messages
+        if(!party_play_arg.empty())mission_entries_enabled=false;
 #endif
         menu_options.mission_entries=mission_entries_enabled;
 #if defined(SKATE3_HAS_MISSIONS)
@@ -10279,7 +10282,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto scope=token.substr(0,slash);
 #if defined(SKATE3_HAS_MISSIONS)
                             // ==== Party Play ==== "ready/F:select" only while the ready screen is up, "end/F:back" only on the results
+                            // "free/F:..." only in a scene without a party (where Exit Party Play / Change Settings return to)
                             if(scope=="ready"||scope=="end"){if(!party||!(scope=="ready"?menu->party_start_active():party_end_open))continue;}
+                            else if(scope=="free"){if(!party_play_arg.empty())continue;}
                             else
 #endif
                             if(scope!=(scene_picker?"picker":session.active?"freeplay":"career"))continue;
