@@ -43,6 +43,16 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   (Challenge.CompleteChallenge type 1), 0 Lua errors. Photos, Anywhere photos and the tutorials (skate.Park + Skate School)
   reach challenge_running the same way; Own the Spot, race, Hall of Meat, contests and 1-Up stop in setup on a few unbound
   natives. Not connected yet: objective evaluation (predicates) and the game exe.
+- Then (b58cb6b, 048ff87, 1f4c58d): more natives (FTL, Own the Spot and the tutorials reach challenge_running headless; NIS
+  natives); `challenge::build_retail_catalog` (the offline packer ported to run time: 545 missions, 231 completion actions,
+  ~300 ms, 0 differences against a Python-built reference: `skate3_retail_catalog_check "..\skate 3 data\game\data" [--reference
+  <bundle>]`); the DECK VIEWER NOW BUILDS ITS CATALOGUE FROM THE RETAIL ARCHIVES (`MISSION_CATALOG retail archives:` in the log;
+  `--mission-bundle <file>` keeps the old converted bundle), so this PC's stale S3MIS017 bundle is no longer read. Hidden muted
+  run on a scratch save copy: exit 0, SHUTDOWN clean, 0 validation messages. Launcher for the user:
+  `.TESTING BUILDS\career-story.bat` (save copy in builds\career-story\test-data, sound on like main.bat; checked hidden +
+  muted, 400 frames, exit 0). The retail state graphs still do not drive the game: challenges run on the old MissionHost path,
+  now with current data. Still converted on that path: private\mission-data\world-mapinfo.tsv, missions.csv,
+  character-unlocks.tsv.
 - Next: bind the natives (the Objectives manager over the existing objective runtime first), a ChallengeHost in the deck viewer
   that starts the retail graph on accept and ticks it per sim frame, `objectives_shared` end to end on University, then the
   launcher `.TESTING BUILDS\career-story.bat`.
