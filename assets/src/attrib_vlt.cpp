@@ -390,7 +390,10 @@ void AttribDatabase::parse_collection_vault(const VltVault& vault, bool lenient)
                 const auto s = v.heap_string(be32(v.raw, 0));
                 names_.add(s);
             } else {
-                v.raw = take(data, pos, source == AttribValueSource::Inline ? 4 : f.size);
+                // An array field's own bytes are its 8-byte header; the elements follow. An empty array may be nothing but
+                // that header at the very end of the .bin (7 retail challenge_local_data vaults: street_indu_02, vert_indu_02 /
+                // 03, hom_indu_03 / 04 / 05, hom_dwtn_05_sp), so do not take an element-sized prefix first.
+                v.raw = take(data, pos, f.is_array() ? 8 : source == AttribValueSource::Inline ? 4 : f.size);
                 if (f.is_array()) v.array = read_array(data, pos, f.size, f.align_log2);
             }
             return v;

@@ -75,9 +75,9 @@ struct Script {
     }
     static void push_native(lua_State* l,const NativeValue& v){
         if(std::holds_alternative<bool>(v))lua_pushboolean(l,std::get<bool>(v));
-        else if(std::holds_alternative<double>(v))lua_pushnumber(l,std::get<double>(v));
+        else if(std::holds_alternative<double>(v))lua_pushnumber(l,static_cast<lua_Number>(std::get<double>(v)));
         else if(std::holds_alternative<std::string>(v)){const auto& s=std::get<std::string>(v);lua_pushlstring(l,s.data(),s.size());}
-        else if(const auto* t=std::get_if<std::map<std::string,double>>(&v)){lua_newtable(l);for(const auto& [k,n]:*t){lua_pushlstring(l,k.data(),k.size());lua_pushnumber(l,n);lua_rawset(l,-3);}}
+        else if(const auto* t=std::get_if<std::map<std::string,double>>(&v)){lua_newtable(l);for(const auto& [k,n]:*t){lua_pushlstring(l,k.data(),k.size());lua_pushnumber(l,static_cast<lua_Number>(n));lua_rawset(l,-3);}}
         else lua_pushnil(l);
     }
     // -1 missing telemetry, -2 host exception, else the number of values pushed.
@@ -124,7 +124,7 @@ struct Script {
             if(api==generic_value){
                 const auto it=p.frame->values.find(key);
                 if(it==p.frame->values.end())return luaL_error(l,"missing gameplay telemetry %s",key);
-                if(p.frame->booleans.contains(key))lua_pushboolean(l,it->second!=0.0);else lua_pushnumber(l,it->second);return 1;
+                if(p.frame->booleans.contains(key))lua_pushboolean(l,it->second!=0.0);else lua_pushnumber(l,static_cast<lua_Number>(it->second));return 1;
             }
             if(p.sequence_gated&&std::string_view(key)=="Tricks.DidSpecificTrick"&&p.frame->sequence_tricks){
                 lua_pushboolean(l,p.frame->sequence_tricks->contains(luaL_checkstring(l,1)));
@@ -134,7 +134,7 @@ struct Script {
             if(it==p.frame->memberships.end())return luaL_error(l,"missing gameplay telemetry %s",key);
             lua_pushboolean(l,it->second.contains(luaL_checkstring(l,1)));return 1;
         }
-        if(api==group_points){lua_pushnumber(l,p.shared->point_requirement);return 1;}
+        if(api==group_points){lua_pushnumber(l,static_cast<lua_Number>(p.shared->point_requirement));return 1;}
         if(api==group_completed){lua_pushnumber(l,static_cast<lua_Number>(p.shared->completed_objectives));return 1;}
         if(api==group_reset){
             if(!queue_flow_change(*p.shared,api,0))return luaL_error(l,"objective group reset failed");

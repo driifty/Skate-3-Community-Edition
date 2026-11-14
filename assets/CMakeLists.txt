@@ -12,6 +12,7 @@ add_library(skate3_assets STATIC
   src/stats_backend.cpp
   src/bail_damage.cpp
   src/profile_progression.cpp
+  src/challenge_db.cpp
   src/retail_frontend_files.cpp
   src/trick_display.cpp
   src/hud_central.cpp

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Console check of the run-time challenge database (assets/challenge_db.hpp) and of the retail Lua loading
+// (missions/lua_chunk.hpp, state_graph.hpp) over the user's own game data. No file is written.
+//
+//   skate3_challenge_db_check <game data folder (with big/db.big)> [<dlc root> | --no-dlc] [--list]
+//
+// Exit 0 when every vault parses, every retail Lua chunk loads in the port's Lua and every handler chunk defines the
+// global its key names; else 1. ctest `challenge_db_retail`.
+#include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/challenge_db.hpp"
+#include "skate3/missions/lua_chunk.hpp"
+#include "skate3/missions/state_graph.hpp"
+#include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+using namespace skate3;
+
+int main(int argc, char** argv) try {
+    if (argc < 2) {
+        std::cerr << "usage: skate3_challenge_db_check <game data folder> [<dlc root> | --no-dlc] [--list]\n";
+        return 2;
+    }
+    const std::filesystem::path data = argv[1];
+    bool list = false, no_dlc = false;
+    std::filesystem::path dlc_root;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--list") list = true;
+        else if (arg == "--no-dlc") no_dlc = true;
+        else dlc_root = arg;
+    }
+    std::vector<std::filesystem::path> packs;
+    if (!no_dlc) packs = dlc_root.empty() ? assets::find_dlc_bigs() : assets::dlc_bigs_in(dlc_root);
+    const assets::ChallengeDb db(data / "big" / "db.big", packs);
+
+    const auto blob_type = assets::attrib_hash64("Attrib::Blob");
+    const auto compiled_type = assets::attrib_hash64("LuaState::tCompiledLua");
+    const auto objective_type = assets::attrib_hash64("Sk8::Challenge::tObjectiveDefinition");
+    const auto handler_class = assets::attrib_hash64("challenge_messagehandlers");
+
+    missions::ChallengeLua lua;
+    std::size_t vaults = 0, bad_vaults = 0, collections = 0, chunks = 0, bad_chunks = 0, sources = 0, bad_sources = 0, handlers = 0, bad_handlers = 0;
+    std::map<std::string, std::size_t> by_package, classes, signatures;
+    std::set<std::string> messages;
+    std::vector<std::string> problems;
+    const auto problem = [&](std::string text) {
+        if (problems.size() < 40) problems.push_back(std::move(text));
+    };
+    for (const auto& info : db.vaults()) {
+        ++vaults;
+        ++by_package[info.package.empty() ? "base" : info.package];
+        const auto* vault = db.vault(info.path);
+        if (!vault) {
+            ++bad_vaults;
+            problem("vault does not parse: " + info.path);
+            continue;
+        }
+        for (const auto& collection : vault->collections()) {
+            ++collections;
+            ++classes[vault->name(collection.class_key)];
+            const bool is_handler = collection.class_key == handler_class;
+            bool handler_chunk = false;
+            for (const auto& value : collection.values) {
+                const auto each = [&](std::span<const std::uint8_t> raw) {
+                    if (value.type == blob_type) {
+                        const auto bytes = assets::ChallengeDb::blob(raw, value.heap);
+                        if (bytes.size() < 4 || bytes[0] != 0x1B || bytes[1] != 'L' || bytes[2] != 'u' || bytes[3] != 'a') return;
+                        ++chunks;
+                        const auto label = info.path + "/" + vault->name(collection.key);
+                        if (const auto error = lua.check_retail_chunk(bytes, label); !error.empty()) {
+                            ++bad_chunks;
+                            problem("chunk " + label + ": " + error);
+                            return;
+                        }
+                        const auto shape = missions::chunk_info(bytes);
+                        std::string signature = std::to_string(shape.parameters) + "(";
+                        for (std::size_t i = 0; i < shape.parameter_names.size(); ++i) signature += (i ? ", " : "") + shape.parameter_names[i];
+                        ++signatures[signature + ")"];
+                        if (is_handler) {
+                            handler_chunk = true;
+                            char expected[32];
+                            std::snprintf(expected, sizeof expected, "h_%016llX", static_cast<unsigned long long>(collection.key));
+                            if (shape.global != expected) {
+                                ++bad_handlers;
+                                problem("handler " + label + " defines '" + shape.global + "', expected " + expected);
+                            }
+                        }
+                    } else if (value.type == compiled_type || value.type == objective_type) {
+                        if (raw.size() < 4) return;
+                        const auto pointer = std::uint32_t(raw[0]) << 24 | std::uint32_t(raw[1]) << 16 | std::uint32_t(raw[2]) << 8 | raw[3];
+                        if (!pointer) return;
+                        const auto source = value.heap_string(pointer);
+                        if (source.empty()) return;
+                        ++sources;
+                        const auto label = info.path + "/" + vault->name(collection.key);
+                        if (const auto error = lua.check_source(source, label); !error.empty()) {
+                            ++bad_sources;
+                            problem("source " + label + ": " + error);
+                        }
+                    }
+                };
+                if (value.array) for (const auto& item : value.array->items) each(item);
+                else each(value.raw);
+            }
+            if (is_handler) {
+                ++handlers;
+                if (!handler_chunk) {
+                    // a handler without bytecode (a parent / template record) is not an error
+                } else if (const auto* name = db.field({vault, &collection, info.path}, "Name")) {
+                    messages.insert(name->text());
+                }
+            }
+        }
+    }
+    std::cout << "CHALLENGE_DB vaults=" << vaults << " unparsed=" << bad_vaults << " collections=" << collections << " packages:";
+    for (const auto& [package, count] : by_package) std::cout << ' ' << package << '=' << count;
+    std::cout << "\nCHALLENGE_DB lua chunks=" << chunks << " failed=" << bad_chunks << " sources=" << sources << " failed=" << bad_sources
+              << " handler records=" << handlers << " wrong global=" << bad_handlers << " distinct messages=" << messages.size() << '\n';
+    for (const auto& [signature, count] : signatures) std::cout << "CHALLENGE_DB signature " << count << " x " << signature << '\n';
+    if (list) {
+        for (const auto& [name, count] : classes) std::cout << "CHALLENGE_DB class " << name << ' ' << count << '\n';
+        std::cout << "CHALLENGE_DB messages:";
+        for (const auto& message : messages) std::cout << ' ' << message;
+        std::cout << '\n';
+    }
+    for (const auto& text : problems) std::cout << "CHALLENGE_DB PROBLEM " << text << '\n';
+    return bad_vaults || bad_chunks || bad_sources || bad_handlers ? 1 : 0;
+} catch (const std::exception& error) {
+    std::cerr << "CHALLENGE_DB error: " << error.what() << '\n';
+    return 1;
+}
