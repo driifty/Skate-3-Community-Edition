@@ -1,3 +1,10 @@
+PARTY PLAY NORMAL PHYSICS / FOOT-DOWN STANCE (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
+- User (retail play): Party Play plays Normal, not Easy, and the skater waiting for the 3-2-1 has a foot on the floor.
+- A `--party-play` scene loads with physics_mode normal (this scene only; ApplyPlayerAttributes 0x827D8450 gives only the profile's
+  own player the Play Mode). Memory easy-mode-target.md has the exception.
+- Pinned skater: GraphSkater::set_force_brake raises TU3's ForceBrake action intent (stock onboardgeneral.xml -> forcebrake.xml,
+  R_STAND_IDLE2_N_0_CYC); the waiting ghosts play that stand too. research/PARTY_PLAY.md section 9.
+
 PARTY PLAY INTRO / GHOSTS / ARROWS (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
 - The user asked for the rest of the retail capture: the intro fly-through + event banner, the waiting players' ghosts, the
   spot's blue arrows. All three are in; research/PARTY_PLAY.md section 8 has the TU3 addresses and what is INFERRED.

@@ -2370,7 +2370,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // Free Play picker / Call Skater build him, with his own board, as extra actors (the list is fixed at viewer creation). RECOVERED
         // (TU3 sub_8278C4D8): a skater that is not collidable is drawn at opacity 0.5 (technique `ghost`); Ghost::UpdateActorInfo
         // 0x8266CA50 ghosts a teleported skater standing still. HOST: one skater is simulated, so the waiting players stand as these
-        // actors playing the stock OnBoard idle (R_IDLE_RIDE_N_0_CYC) at their spot; the opacity is the viewer's actor dither.
+        // actors playing the stock OnBoard stand with a foot down (R_STAND_IDLE2_N_0_CYC) at their spot; the opacity is the viewer's actor dither.
         std::vector<std::pair<int,std::size_t>> party_ghost_models; // player, extra actor instance (its board is the next one)
         if(!party_play_arg.empty()&&options.game_big_dir&&options.skinned_character_model){
             const auto colon=party_play_arg.find(':');
@@ -2388,6 +2388,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 lw_skaters.emplace(bank_path,"RIG_TPOSE");lw_skaters->set_lateral_x(true);
             }catch(const std::exception& e){std::cout<<"PARTY_PLAY ghosts: no skater bank: "<<e.what()<<"\n";}
             std::cout<<"PARTY_PLAY ghosts: "<<party_ghost_models.size()<<" players' pros as extra actors\n";
+            {char* e=nullptr;std::size_t n=0;const bool trace=_dupenv_s(&e,&n,"SKATE3_PARTY_TRACE")==0&&e;std::free(e);
+             if(trace&&lw_skaters){std::cout<<"PARTY_PLAY skater bank clips:";for(const auto c:lw_skaters->clip_names())std::cout<<' '<<c;std::cout<<"\n";}}
         }
 #endif
         // Normal/roughness maps + dynamically lit board/skater (HOST shading stand-in).
@@ -2506,6 +2508,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // Loading presentation. A placeholder viewer owns the window and animates the original loading screen (screens/main/tiploader) while this
         // district loads: on a reload the previous district's menu keeps the loading screen alive; on first launch the freshly loaded menu does.
         std::unique_ptr<viewer::host::PauseMenuHost> previous_menu=std::move(carried_loader);
+        // ==== Party Play ==== the party's skaters play Normal (research/PARTY_PLAY.md 9). RECOVERED: Character::PlayerLoaderImpl::
+        // ApplyPlayerAttributes 0x827D8450 copies the profile's Play Mode (ProfileBackEnd +180) into a player's PlayersBackEnd row (+172)
+        // only for the profile's own player (row +24 == 1); the party's players keep the row's own value. INFERRED (the user's retail
+        // play): that value is TU3's factory Normal. Only this scene: the arguments keep the player's --physics-mode for the way back.
+        if(!party_play_arg.empty())physics_mode=1;
         menu_options.settings.difficulty=static_cast<int>(physics_mode); // ==== pause submenus ==== Play Mode shows the physics in use
         menu_options.goofy=camera_goofy;
         if(previous_menu){
@@ -3481,7 +3488,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             auto parents=viewer.extra_actor_joint_parents(i); // the palette roots on their presentation-skeleton ancestor, as Call Skater does
             {const auto& pres=presentation_skeleton(anim_assets);parents=helpers::presentation_skin_parents(viewer.extra_actor_joint_names(i),parents,pres.names,pres.parents,nullptr);}
             g.actor.binding=lw::Binding::make(*lw_skaters,viewer.extra_actor_joint_names(i),parents,viewer.extra_actor_inverse_bind(i),"RIG_TPOSE","Hips");
-            g.actor.play(*lw_skaters,"R_IDLE_RIDE_N_0_CYC",0.4f*static_cast<float>(player),true);
+            // a waiting skater stands with a foot down (the retail capture; the user's retail play): no input for 10 s takes the
+            // ActionGraph to NoInputBrake (noinputbrake.xml: MG intent Brake) -> Brake.Stationary, the stand of forcebrake.xml,
+            // R_STAND_IDLE2_N_0_CYC. INFERRED: the B_STAND tree's leaf is that clip.
+            const char* stand=lw_skaters->has_clip("R_STAND_IDLE2_N_0_CYC")?"R_STAND_IDLE2_N_0_CYC":"R_IDLE_RIDE_N_0_CYC";
+            g.actor.play(*lw_skaters,stand,0.4f*static_cast<float>(player),true);
             g.actor.attachment=lw::Pedestrian::Attachment{i+1,viewer.extra_actor_joint_names(i+1).size(),lw::bone_index(*lw_skaters,"SKATEBOARD_ROOT")};
             viewer.set_extra_actor_look(i,{1.f,0.f,0.f},{0.f,0.f,1.f},0.5f);viewer.set_extra_actor_look(i+1,{1.f,0.f,0.f},{0.f,0.f,1.f},0.5f); // TU3 T = 0.5
             std::cout<<"PARTY_PLAY ghost player "<<player+1<<": "<<g.actor.binding.bound<<'/'<<g.actor.binding.bone.size()<<" joints on bank bones, board bone "<<g.actor.attachment->bone<<"\n";
@@ -9012,6 +9023,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== Party Play ==== AI.PinAI (message 2034883265): the skater on show stands; INFERRED: its pad is neutral (connected, nothing held).
             // The same while an NIS plays (TU3 NISManager::RunBasicNIS 0x8285E968 pushes PauseMan state 0xC: the game is paused; HOST: the
             // sim keeps running with a neutral pad, the party host's NIS player runs on its tick).
+            // A pinned player stands with a foot down: TU3's ForceBrake action intent (graph_skater.hpp set_force_brake).
+            if(graph)graph->set_force_brake(party&&party->running()&&party->pinned());
             if(party&&party->running()&&(party->pinned()||party->nis_playing())){for(auto& p:tick_pads)if(p)*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};push=0.f;steer=0.f;brake=false;}
 #endif
             if(!graph){audio_steering_turn=steer;audio_braking=brake;audio_special=false;audio_trick_active=false;audio_push_contact=false;audio_scorable_name.clear();}

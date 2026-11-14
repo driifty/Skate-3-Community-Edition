@@ -348,7 +348,7 @@ mark the spot once the turn runs.
   depth pre-pass then SrcAlpha / InvSrcAlpha), and Ghost::UpdateActorInfo 0x8266CA50 ghosts a teleported skater standing still
   (R; who spawns the Ghost object offline was not found). **P** One skater is simulated, so each waiting player (placed, not on
   show) stands at his spot as an extra actor: his pro built from marquee.big with his own board, the stock OnBoard bank's
-  R_IDLE_RIDE_N_0_CYC idle (as the living world's AI skaters), opacity 0.5 (the viewer's actor dither, not TU3's blend); ghosts
+  R_STAND_IDLE2_N_0_CYC stand with a foot down (section 9), opacity 0.5 (the viewer's actor dither, not TU3's blend); ghosts
   at one locator stand 1.5 m apart by their posID (HOST). The viewer's in-place character swap now keeps extra actors
   (DebugViewerOptions::swap_with_extra_actors: each bundle's materials and textures are kept and appended after the new character).
 - Also: the pros are read ahead at the start (the swap is ready for each SetPlayer), and player 1 is on show from the start (I).
@@ -356,3 +356,22 @@ mark the spot once the turn runs.
   Rosalita Park", fade back), the arrows after "Go!", a waiting ghost on its board (fixed camera); whole games of every mode
   (Spot Battle to its end screen, S.K.A.T.E. with its camera-only intro and the waiting ghost beside the active player, Hall of
   Meat with its 5 s fly-through, 1-Up with its character intro skipped); lab --party-all 2 / 4: all 72 finish; ctest 198 / 198.
+
+## 9. Physics mode and the stance while waiting (the user's retail play, 2026-11-14)
+
+- **Normal physics.** Retail Party Play plays Normal, not the profile's Play Mode. R: `Character::PlayerLoaderImpl::ApplyPlayerAttributes`
+  0x827D8450 copies the profile's Play Mode (ProfileBackEnd +180; the Options row 0x8260DE60 changes it) into a player's
+  PlayersBackEnd row (+172) only when the row's type (+24) is 1, the profile's own player; the party's players keep their row's value.
+  I: that value is TU3's factory Normal (the user's play; PAUSE_SUBMENUS.md: the factory Play Mode is Normal). The port loads a
+  `--party-play` scene with physics_mode normal (main.cpp, this scene only: the arguments keep the player's mode for the way back).
+- **Countdown stance.** The capture's pinned skater stands with one foot on the board and one on the ground. R: AI.PinAI / UnpinAI
+  send cMsgPinPlayer (0x7949DAC1; also ForceLocalPlayerStop / ForceLocalPlayerAndAIStop 0x8284AB18 / 0x8284ABF0) ->
+  `Sk8::PlayerUI::ReceivePinMsg` 0x82899C90 -> a skater command {player, pin}. The stock graphs (private/stock/data/state): the
+  ActionGraph state `OnBoardGeneral/ForceBrake` (ActionGraphIncludes/onboardgeneral.xml, on the AG intent ForceBrake, not while
+  teleporting) creates the MG intents Brake + ForceBrake; the MotionGraph goes Brake.Stationary (B_STAND_INTO / CYC) -> `ForceBrake`
+  (MotionGraphIncludes/forcebrake.xml: R_STAND_IDLE2_N_0_CYC, mongo R_STAND_IDLE_MONGO_0_CYC), and the ForceBrake intent keeps
+  gestures from starting (CharacterGesture). I: the pin command raises that AG intent. The port: `GraphSkater::set_force_brake`
+  adds the ForceBrake action intent each tick while the party pin is on (the pad stays neutral too).
+- **Waiting players.** The capture's waiting player stands the same way. R: ActionGraph `NoInputBrake` (TimeSinceLastInput > 10 s,
+  noinputbrake.xml: MG intent Brake) takes an idle skater to the stationary brake stand. The ghosts play R_STAND_IDLE2_N_0_CYC
+  (I: the B_STAND tree's leaf).
