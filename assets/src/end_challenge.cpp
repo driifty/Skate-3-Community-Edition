@@ -62,7 +62,9 @@ std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std:
 
 // ==== Party Play ==== versus results (challenge/throwdownresults)
 ThrowdownResultsScreen::ThrowdownResultsScreen(std::shared_ptr<const AptMovieContext> movie)
-    : RetailScreen(std::move(movie), "ThrowdownResults", {"Mission", "HUDComponents", "Audio"}) {}
+    : RetailScreen(std::move(movie), "ThrowdownResults", {"Mission", "HUDComponents", "Audio"}) {
+    waits_for_intro_ = false; // RECOVERED: the movie never calls ScreenManager.IntroComplete (its input is live once it is up)
+}
 void ThrowdownResultsScreen::setup(std::vector<EndMissionOption> slots, int throwdown_type, std::string title, std::vector<ThrowdownRow> rows, bool won) {
     slots_ = std::move(slots);
     if (slots_.size() > 3) slots_.resize(3);

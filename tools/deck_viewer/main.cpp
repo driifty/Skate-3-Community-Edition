@@ -3656,7 +3656,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::map<std::string,viewer::DebugViewer::CharacterSwap> party_swaps;      // pros already read, by recipe
         std::optional<std::string> party_swap_wanted;                              // the pro the active player needs on show
         std::string party_shown_recipe;
-        int party_central_serial=0;std::uint64_t party_central_hide=0;std::int32_t party_last_score_tick=-1;
+        int party_central_serial=0;std::uint64_t party_central_hide=0;int party_countdown_shown=-1;std::uint64_t party_countdown_hide=0;
+        std::int32_t party_last_score_tick=-1;
+        std::set<std::string> party_shots_taken;std::vector<std::pair<std::uint64_t,std::filesystem::path>> party_shots_due; // SKATE3_PARTY_SHOTS
         std::string party_after_end;                                               // "exit" / "settings" once the graph completes
         bool party_end_open=false;WORD party_buttons=0;
         std::optional<assets::FeInput> party_fe_scripted;                          // a --menu-input select / back / option for the party screens
@@ -9811,6 +9813,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(read.loaded){party_swaps.emplace(read.recipe,std::move(*read.loaded));std::cout<<"PARTY_PLAY read "<<read.recipe<<" ("<<read.ms<<" ms)\n";}
                         else{std::cout<<"PARTY_PLAY "<<read.recipe<<" not read: "<<read.error<<'\n';party_shown_recipe=read.recipe;}
                     }
+                    // test aid (HOST): SKATE3_PARTY_SHOTS=<dir> takes one PNG of each party screen the first time it is up
+                    static const std::string party_shot_env=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_PARTY_SHOTS")==0&&e)v=e;std::free(e);return v;}();
+                    const char* party_shot_dir=party_shot_env.empty()?nullptr:party_shot_env.c_str();
+                    const auto party_shot=[&](const std::string& name,int delay){
+                        if(party_shot_dir&&party_shots_taken.insert(name).second)party_shots_due.emplace_back(viewer.presented_frames()+static_cast<std::uint64_t>(delay),std::filesystem::path(party_shot_dir)/(name+".png"));};
+                    for(auto it=party_shots_due.begin();it!=party_shots_due.end();){
+                        if(viewer.presented_frames()>=it->first){viewer.request_screenshot(it->second);std::cout<<"PARTY_PLAY screenshot "<<it->second.string()<<'\n';it=party_shots_due.erase(it);}else ++it;}
                     // central messages: the original hud2/hudcentral movie with the challenge's formatted text
                     if(auto* central=menu->hud_central_screen();central&&ctx.hud.central.serial!=party_central_serial){
                         party_central_serial=ctx.hud.central.serial;const auto& m=ctx.hud.central;
@@ -9818,7 +9827,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::vector<std::string> args(m.args.begin(),m.args.end());
                         static constexpr const char* hooks[]={"kAUDIOHOOK_NONE","kAUDIOHOOK_FAIL","kAUDIOHOOK_SUCCESS","kAUDIOHOOK_OWNED"};
                         const auto line=assets::fe_format(text,args);
-                        central->show({"#"+line,m.type==1?1:0,hooks[std::clamp(m.audio,0,3)]},false);party_central_hide=viewer.presented_frames()+180;
+                        central->show({"#"+line,m.type==1?1:0,hooks[std::clamp(m.audio,0,3)]},false);party_central_hide=viewer.presented_frames()+180;party_shot("central",40);
                         std::cout<<"PARTY_PLAY central \""<<line<<"\"\n";
                     }
                     if(auto* central=menu->hud_central_screen();central&&central->showing()&&party_central_hide&&viewer.presented_frames()>=party_central_hide){central->hide();party_central_hide=0;}
@@ -9828,8 +9837,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(ctx.hud.timer.on)if(const auto s=party->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
                         timer->set_time(left);
                     }
+                    // HUD2.StartCountdown: the 3-2-1-GO (hud2/hudcountdown) follows the countdown timer's whole seconds (INFERRED)
+                    if(auto* cd=menu->hud_countdown_screen()){
+                        std::optional<double> left;
+                        if(ctx.hud.countdown.on)left=party->runtime().timer_seconds_left(ctx.hud.countdown.value);
+                        if(left){const int n=std::max(0,static_cast<int>(std::ceil(*left-1e-6)));
+                            if(n!=party_countdown_shown){party_countdown_shown=n;cd->show(n);party_shot("countdown",20);party_countdown_hide=n==0?viewer.presented_frames()+60:0;}}
+                        else if(party_countdown_shown>0){party_countdown_shown=0;cd->show(0);party_countdown_hide=viewer.presented_frames()+60;} // GO
+                        if(ctx.hud.countdown.on&&!left)ctx.hud.countdown.on=false; // its timer expired or was removed
+                        if(party_countdown_hide&&viewer.presented_frames()>=party_countdown_hide){cd->hide();party_countdown_hide=0;party_countdown_shown=-1;}
+                    }
                     // FrontEnd.OpenPressADialog: the ready screen; A answers hudcomplete
-                    if(ctx.results.dialog=="press_a"){ctx.results.dialog="press_a_open";menu->open_party_start(ctx.results.press_a_player,ctx.results.press_a_round);
+                    if(ctx.results.dialog=="press_a"){ctx.results.dialog="press_a_open";menu->open_party_start(ctx.results.press_a_player,ctx.results.press_a_round);party_shot("ready",30);
                         std::cout<<"PARTY_PLAY ready screen: round "<<ctx.results.press_a_round<<", player "<<ctx.results.press_a_player<<'\n';}
                     const WORD pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (pad&bit)&&!(party_buttons&bit);};
                     std::optional<assets::FeInput> party_in;
@@ -9855,6 +9874,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const int type=ctx.challenge_type==32?1:ctx.challenge_type==4?2:0; // INFERRED: 1-Up / S.K.A.T.E. letter frames
                         const auto title=party->challenge().title_id.empty()?std::string("#"):party->challenge().title_id;
                         party_end_open=menu->open_throwdown_results(slots,type,title,rows,true)||menu->open_end_challenge(slots,true,false);
+                        party_shot("results",40);
                         std::cout<<"PARTY_PLAY end screen ("<<slots.size()<<" options, winner "<<ctx.winner<<")\n";
                         for(std::size_t i=0;i<ctx.results.rows.size();++i){const auto& r=ctx.results.rows[i];std::string v;for(const auto& x:r.values)v+=" "+(x.kind==party_play::V::Kind::Number?std::to_string(static_cast<long long>(x.n)):x.s);
                             std::cout<<"PARTY_PLAY result "<<i+1<<": "<<r.name<<v<<'\n';}

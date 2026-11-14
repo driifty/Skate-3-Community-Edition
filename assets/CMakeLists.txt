@@ -18,6 +18,7 @@ add_library(skate3_assets STATIC
   src/end_challenge.cpp
   src/reward_summary.cpp
   src/hud_timer.cpp
+  src/hud_countdown.cpp
   src/welcome_setup.cpp
   src/freeskate_options.cpp
   src/phone_list.cpp

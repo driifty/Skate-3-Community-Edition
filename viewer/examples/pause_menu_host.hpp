@@ -18,6 +18,7 @@
 #include "skate3/assets/fe_format.hpp"
 #include "skate3/assets/reward_summary.hpp"
 #include "skate3/assets/hud_timer.hpp"
+#include "skate3/assets/hud_countdown.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "park_session.hpp" // ==== skate.Park ==== the park backend (SPARK_SKATER saves)
 #include "skate3/assets/jpeg.hpp"
@@ -220,6 +221,7 @@ public:
         if(reward_summary_->done()){reward_summary_->close();return true;}return false;}
     assets::RewardSummaryScreen* reward_summary()const{return reward_summary_.get();}
     assets::HudTimerScreen* hud_timer_screen()const{return hud_timer_.get();}
+    assets::HudCountdownScreen* hud_countdown_screen()const{return hud_countdown_.get();} // ==== Party Play ==== 3-2-1-GO
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
         auto* screen=open_end_screen();if(!screen)return std::nullopt;
@@ -909,6 +911,8 @@ public:
         if(hud_objective&&!pause_fe->active()&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
         if(hud_distance&&!pause_fe->active()&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!pause_fe->active()&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
+        if(hud_countdown_){if(!pause_fe->active()&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
+            for(const auto& cue:std::exchange(hud_countdown_->sounds,{}))dispatch_sound(cue);}
         if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         if(party_start_&&party_start_->is_open()){party_start_->update(dt);if(!pause_fe->active()&&!loading_outro)party_start_->render(pause_vertices,pause_batches);} // ==== Party Play ==== ready screen
@@ -1358,6 +1362,8 @@ private:
                 return assets::ReplaySweepHit{hit->fraction,replay_math::ice(hit->normal)};};
             replay_model_.exit_editor=[this]{replay_exit_=true;};
         }
+        if(const auto countdown=load_movie("source/screens/hud2/hudcountdown"))try{hud_countdown_=std::make_unique<assets::HudCountdownScreen>(countdown);} // ==== Party Play ====
+            catch(const std::exception& e){std::cerr<<"HUD Countdown unavailable: "<<e.what()<<std::endl;}
         if(const auto timer=load_movie("source/screens/hud2/hudtimer"))try{hud_timer_=std::make_unique<assets::HudTimerScreen>(timer);} // ==== missions ====
             catch(const std::exception& e){std::cerr<<"HUD Timer unavailable: "<<e.what()<<'\n';}
         if(const auto context=load_movie("source/screens/hudComponents/challengefailed_small")){
@@ -2128,6 +2134,7 @@ private:
     std::unique_ptr<assets::EndChallengeScreen> end_challenge_,end_failed_; // ==== missions ==== won / lost
     std::unique_ptr<assets::RewardSummaryScreen> reward_summary_; // ==== career chain ==== unlockoverlay
     std::unique_ptr<assets::HudTimerScreen> hud_timer_;
+    std::unique_ptr<assets::HudCountdownScreen> hud_countdown_;
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)
     assets::TrickAnalyzerInput analyzer_input_; // ==== trick analyzer ==== GameInputManager + 112

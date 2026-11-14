@@ -115,8 +115,35 @@ gets a letter; letters eliminate; last player wins. In PartyPlay the end is `Onl
 
 ## 4. How it was tested
 
-(filled in below as runs finish)
+Headless lab (`skate3_challenge_lab <db.big> <challenge> --party N --auto`, HeadlessPartyGame plays each state with a fixed
+policy; no viewer):
+- skate_dwtn_01, ots_univ_01_ol, hom_univ_01, 1up_univ_01 with 2, 3 and 4 players: all 12 reach `complete` with 0 Lua errors
+  and 0 missing natives (2 players: frames 4703 / 4864 / 9910 / 11677; 4 players: 10933 / 9604 / 19696 / 24043).
+- Every base-game party location (72 challenges, 2 players): all finish, 0 errors.
+
+Hidden viewer runs (`--hidden --mute-audio --no-controller`, a scratch copy of private\profile, one at a time; helper
+`party-play-run.ps1` in the session notes folder; pads are `--script-input` files, menus `--menu-input`):
+- Menu path (no debug flag): `career/120:screen=PartyPlay` (the crossbar row), select (2 players), down / right / right (player 2
+  = pat_duffy), select, right (S.K.A.T.E.), select, select (location 0 = skate_dwtn_01): "PARTY_PLAY 33 skaters from db.big",
+  "43 Spot Battle, 12 S.K.A.T.E., 17 Hall of Meat, 18 1-Up" (with the DLC packs), travel to DownTown, the party starts on
+  arrival with mike_carroll / pat_duffy, turns alternate, ready screens answered by `ready/F:select`.
+- S.K.A.T.E., skate_indu_03 (Industrial, `--party-play skate_indu_03:mike_carroll,chris_cole`), pad = a flick from standing
+  every 120 ticks cycling through the 28 skater.pat flip / shuvit patterns (no pushing, so the leader stays in the spot):
+  "Set the trick" / "Trick set!" / "It's Player 2's turn." / "Trick not copied" x5, `process_round -> show_results` at frame
+  7275 ("Challenge Complete!"), the versus results screen with 3 options: row 1 Player 1 rank 1, 0 letters; row 2 Player 2
+  rank 2, 5 letters. A pad that pushes leaves the spot ("Tricked out of bounds") and at skate_dwtn_01 the leader bails on every
+  attempt, so no letters: use the standing pad for a quick game.
 
 ## 5. Not done
 
-(filled in below)
+- **HUD movies during play**: the leaderboard (hud2/leaderboardhud: scores, ranks, the S.K.A.T.E. / 1-Up letters), the 3-2-1
+  countdown (hud2/hudcountdown), hudabd, hudthrowmes, dpo and homscoring are not hosted. The graphs' HUD2 calls are kept in
+  `ChallengeHud` (rows, letters, countdown) but nothing draws them; the central messages, the timer, the ready screen and the
+  versus results are drawn. Needed for the leaderboard: HUDComponents `Leaderboard_GetSetupDataBlock` 0x8265DBC8 (7 items:
+  players +412, +384, layout +556, string +424, teams +562, online, show players +563 of the "leaderboard" HUD instance),
+  `Leaderboard_GetLeaderboardDataBlock` 0x8265DFD8 (8 items a row, per layout), `GetLeaderboardNameBlock` 0x8265E510, and the
+  HUD2 Leaderboard* natives' writes into that instance.
+- Hall of Meat bonus points (82DADA30) and the homscoring HUD; bone score only (PROVISIONAL).
+- One skater on show (pro swapped per turn) instead of one skater per player; no fades, fly-throughs, NIS, highlight reels,
+  speech.
+- Locations of DLC worlds whose start locator is only in a `.loc` table (4 of 90) keep no start and cannot be travelled to.

@@ -1,3 +1,25 @@
+PARTY PLAY (2026-11-14, Claude side session, branch `party-play`, worktree `..\skate3-party-play`, test build
+`.TESTING BUILDS\builds\party-play` + `.TESTING BUILDS\party-play.bat` (--mute-audio, a copy of private\profile in
+builds\party-play\profile)). NOT merged, NOT pushed: waiting for the user to try the test build. build-main / build-dist untouched.
+Full write-up: research/PARTY_PLAY.md (TU3 addresses, R / I / P labels, tests, what is not done).
+- TU3 runs each Party Play event as a challenge with a Lua 5.1 stategraph from db.big (spot_battle, skate, hall_of_meat, 1up) in
+  game mode PartyPlay (2). The port runs those graphs: missions/challenge_runtime (TU3 chunk widening, cStateGraph order,
+  timers 0x82D57B20 / 0x82D57960), challenge_data (challenge / local / global data from db.big + DLC), challenge_natives (~230
+  natives), tools/challenge_lab (headless; `skate3_challenge_lab <db.big> <challenge> --party N --auto`).
+- The game: tools/deck_viewer/party_play_host.hpp + main.cpp `==== Party Play ====`. Start > Party Play (crossbar row) lists
+  players / pros / event / location from the game data at run time (db.big characters_marquee; challenges by type with a
+  World; start locators from content/global_locators); A travels to the district and starts the challenge (`--party-play
+  CHALLENGE:pro,pro` on arrival). Per turn the skater on show is swapped to the player's pro (HOST: one skater, TU3 keeps one
+  per player). Ready screen partyplay/partyplay_start, central messages, timer, 3-2-1-GO (hud2/hudcountdown), versus results
+  challenge/throwdownresults with Rematch / Exit Party Play / Change Settings.
+- Rules worth knowing: skaterteleportcomplete is not sent for a player re-teleported to the same locator in the same graph
+  state entry (INFERRED; spot_battle's countdown repeats teleports, 1up's setup_run waits for every competitor). Hall of Meat
+  score = the bail's bone score from BailDamage (PROVISIONAL: TU3 adds the bonus sum 82DADA30).
+- Tests: lab: 4 modes x 2-4 players and all 72 base locations reach `complete`, 0 errors. Hidden viewer runs (pads via
+  --script-input, menus via --menu-input with the new `ready/` and `end/` scopes): see research/PARTY_PLAY.md section 4.
+- Not done: the in-play leaderboard / letters HUD (hud2/leaderboardhud) and hudabd / hudthrowmes / dpo / homscoring; HoM
+  bonus points; fades, fly-throughs, NIS, highlight reels and speech are skipped.
+
 PLAYTEST BUILD 296086 (2026-11-14, Claude coordinator; user 2026-11-13: "rebuild playtest now with the icon and new exe name
 make sure you use all the new shi weve added", chose "Turn sound on"; paused overnight, then "right do it now"):
 build-dist\Skate3Native-playtest refreshed in place, NOT zipped. Main 720500e, not pushed.

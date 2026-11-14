@@ -32,6 +32,18 @@ if(BUILD_TESTING)
   add_executable(skate3_mission_career_save_tests tests/career_progress_save_tests.cpp)
   target_link_libraries(skate3_mission_career_save_tests PRIVATE skate3_missions)
   add_test(NAME mission_career_progress_save COMMAND skate3_mission_career_save_tests)
+  # Party Play (research/PARTY_PLAY.md): each event's TU3 stategraph played headless to its winner, 3 players, from the
+  # retail db.big (skipped without the game data).
+  set(_party_db "${SKATE3_GAME_DATA_DIR}/big/db.big")
+  if(NOT SKATE3_GAME_DATA_DIR OR NOT EXISTS "${_party_db}")
+    get_filename_component(_party_db "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/big/db.big" ABSOLUTE)
+  endif()
+  if(EXISTS "${_party_db}")
+    foreach(_party_challenge skate_dwtn_01 ots_univ_01_ol hom_univ_01 1up_univ_01)
+      add_test(NAME party_play_${_party_challenge} COMMAND skate3_challenge_lab "${_party_db}" ${_party_challenge} --party 3 --auto --frames 120000)
+      set_tests_properties(party_play_${_party_challenge} PROPERTIES PASS_REGULAR_EXPRESSION "FINISHED at frame" FAIL_REGULAR_EXPRESSION "\\] ERROR|\\] MISSING")
+    endforeach()
+  endif()
 endif()
 
 if(MSVC)
