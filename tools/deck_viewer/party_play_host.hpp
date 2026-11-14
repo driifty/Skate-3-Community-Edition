@@ -243,7 +243,10 @@ public:
     int player_count() const override { return static_cast<int>(players_.size()); }
     std::string player_name(int id) const override { return id >= 0 && id < player_count() ? players_[static_cast<std::size_t>(id)].name : std::string(); }
     int input_player() const override { return input_; }
-    void set_input_player(int id) override { input_ = id; }
+    // ChallengeManager / Online.SwitchCamera 0x82844960: the input player (GameInputManager vt+40), whose skater the pad drives and
+    // the camera follows. INFERRED for the one-skater HOST: that player is shown too (1up switches turns with SwitchCamera only;
+    // skate / spot_battle also call SetPlayer with the same id).
+    void set_input_player(int id) override { input_ = id; set_active_player(id); }
     void set_active_player(int id) override {
         if (id < 0 || id >= player_count() || id == shown_) return;
         // The player who was on show stays where he is (TU3: his own skater keeps standing there).
