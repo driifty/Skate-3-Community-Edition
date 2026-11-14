@@ -178,7 +178,7 @@ std::optional<ChallengeDatabase::Challenge> ChallengeDatabase::challenge(std::st
         if (const auto* v = resolve(*db_, *gd, sa::attrib_hash64("Title"))) out.title_id = heap_str(v->heap, be32(v->raw, 0));
         if (const auto* v = resolve(*db_, *gd, sa::attrib_hash64("ChallengeType"))) out.type = static_cast<int>(be32(v->raw, 0));
         if (const auto* v = resolve(*db_, *gd, sa::attrib_hash64("Location"))) out.start_locator = heap_str(v->heap, be32(v->raw, 0));
-        if (const auto* v = resolve(*db_, *gd, sa::attrib_hash64("World"))) out.world = db_->name(be64(v->raw, 0));
+        if (const auto* v = resolve(*db_, *gd, sa::attrib_hash64("World"))) { out.world_key = be64(v->raw, 0); out.world = db_->name(out.world_key); }
     }
     return out;
 }

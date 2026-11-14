@@ -535,6 +535,7 @@ void ChallengeRuntime::execute_change(const std::string& state) {
     }
     log_.push_back("STATE " + (current_.empty() ? std::string("-") : current_) + " -> " + state);
     current_ = state;
+    ++state_entries_;
     push(L_, none);
     const int ref = luaL_ref(L_, LUA_REGISTRYINDEX);
     run_handlers(current_, "stateenter", ref);

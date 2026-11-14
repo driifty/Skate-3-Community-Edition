@@ -14,18 +14,24 @@
 // highlight reels are not drawn: they complete after their authored time / at once.
 #pragma once
 #if defined(SKATE3_HAS_MISSIONS)
+#include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/game_data.hpp"
 #include "skate3/assets/fe_format.hpp"
 #include "skate3/assets/park_world_data.hpp"
 #include "skate3/assets/pause_submenus.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/missions/challenge_data.hpp"
 #include "skate3/missions/challenge_natives.hpp"
 #include "skate3/scoring.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
+#include <span>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -42,35 +48,71 @@ namespace sa = skate3::assets;
 using V = sm::ChallengeValue;
 using Matrix = std::array<float, 16>; // rows: x axis, y axis, z axis, translation (location_teleport's layout)
 
-// The setup screen's location lists, read from the game data at run time (db.big + DLC challenges, missions.big locators).
+// The setup screen's location lists, read from the game data at run time (db.big + DLC challenges, global_locators).
 // RECOVERED: ChallengeAIManager's lists (0x82518E50): event 0 Spot Battle = challenge type 53, 1 S.K.A.T.E. = 4, 2 Hall of Meat =
 // 33, 3 1-Up = 32 (0x82565B28); 0x82565CF8 skips ots_ind_01_ol (key BCD6C7518FC76F57), C9AC65847AD93360 and 1up_bbpk_01
-// (EB6B03C256ACDD4B, the Black Box 1-Up, added only once the Black Box is unlocked). INFERRED: placed challenges (with a World) in
-// collection order; the start is the challenge's Location locator. A location whose locator is not found keeps an empty start
-// (the travel then reports it).
+// (EB6B03C256ACDD4B, the Black Box 1-Up, added only once the Black Box is unlocked). INFERRED: placed challenges (a World whose
+// `world` row has a WorldStream; the templates have none) in collection order; the start is the challenge's Location locator in
+// content/global_locators/**/<stream>/*.rx2 (0x00EB0009 records, the DLC packs' too), as world_district.cpp resolves a district
+// start. A location whose locator is not found keeps an empty start (the travel then reports it).
 inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const std::filesystem::path& big_dir) {
     std::array<std::vector<sa::PartyPlayScreen::Location>, 4> out;
     try {
+        const auto lower = [](std::string s) { for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); return s; };
         std::vector<std::filesystem::path> packs;
         try { packs = sa::find_dlc_bigs(); } catch (const std::exception&) {}
         const sm::ChallengeDatabase db(big_dir / "db.big", packs);
-        const auto index = sa::load_mission_spatial_index(big_dir.parent_path() / "content", packs);
+        // every global locator by "<stream dir>/<name>" (lower case)
+        std::map<std::string, std::array<float, 3>> located;
+        const auto add = [&](const std::string& stream_dir, std::span<const std::uint8_t> bytes) {
+            try {
+                for (const auto& l : sa::parse_arena_locations(bytes))
+                    located.emplace(lower(stream_dir) + "/" + lower(l.name), std::array<float, 3>{l.rows[3][0], l.rows[3][1], l.rows[3][2]});
+            } catch (const std::exception&) {}
+        };
+        std::error_code ec;
+        const auto root = big_dir.parent_path() / "content" / "global_locators";
+        for (auto it = skate3::io::recursive_directory_iterator(root, ec); !ec && it != skate3::io::recursive_directory_iterator(); it.increment(ec)) {
+            if (!it->is_regular_file() || lower(it->path().extension().string()) != ".rx2") continue;
+            skate3::io::ifstream in(it->path(), std::ios::binary);
+            const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            add(it->path().parent_path().filename().string(), bytes);
+        }
+        for (const auto& pack_path : packs) {
+            try {
+                const sa::BigArchive pack(pack_path);
+                for (const auto& e : pack.entries()) {
+                    std::string path = lower(e.path);
+                    std::replace(path.begin(), path.end(), '\\', '/');
+                    const auto slash = path.rfind('/');
+                    if (path.find("global_locators/") == std::string::npos || !path.ends_with(".rx2") || slash == std::string::npos) continue;
+                    const auto dir = path.rfind('/', slash - 1);
+                    add(path.substr(dir + 1, slash - dir - 1), pack.read(e));
+                }
+            } catch (const std::exception&) {}
+        }
+        const auto& attrib = db.attrib();
+        const std::uint64_t world_class = sa::attrib_hash64("world"), stream_field = sa::attrib_hash64("WorldStream");
         constexpr std::array<int, 4> types{53, 4, 33, 32};
         std::size_t missing = 0;
         for (const auto& c : db.challenges()) {
-            if (c.key == 0xBCD6C7518FC76F57ull || c.key == 0xC9AC65847AD93360ull || c.key == 0xEB6B03C256ACDD4Bull || c.world.empty()) continue;
+            if (c.key == 0xBCD6C7518FC76F57ull || c.key == 0xC9AC65847AD93360ull || c.key == 0xEB6B03C256ACDD4Bull) continue;
             const auto event = std::find(types.begin(), types.end(), c.type);
             if (event == types.end()) continue;
+            std::string stream;
+            if (const auto* w = attrib.find_collection(world_class, c.world_key))
+                if (const auto f = attrib.resolve_field(*w, stream_field); f && f->value && f->value->is_text()) stream = f->value->text();
+            if (stream.empty()) continue; // a template
             std::string start;
-            if (const auto it = index.locations.find(c.start_locator); it != index.locations.end()) {
+            if (const auto it = located.find(lower(stream) + "/" + lower(c.start_locator)); it != located.end()) {
                 char text[96];
-                std::snprintf(text, sizeof text, "%.3f,%.3f,%.3f", it->second.rows[3][0], it->second.rows[3][1], it->second.rows[3][2]);
+                std::snprintf(text, sizeof text, "%.3f,%.3f,%.3f", it->second[0], it->second[1], it->second[2]);
                 start = text;
             } else ++missing;
-            out[static_cast<std::size_t>(event - types.begin())].push_back({c.name, c.title_id, c.world, start});
+            out[static_cast<std::size_t>(event - types.begin())].push_back({c.name, c.title_id, stream, start});
         }
-        std::printf("PARTY_PLAY locations from the game data: %zu Spot Battle, %zu S.K.A.T.E., %zu Hall of Meat, %zu 1-Up (%zu without a start)\n",
-                    out[0].size(), out[1].size(), out[2].size(), out[3].size(), missing);
+        std::printf("PARTY_PLAY locations from the game data: %zu Spot Battle, %zu S.K.A.T.E., %zu Hall of Meat, %zu 1-Up (%zu without a start, %zu global locators)\n",
+                    out[0].size(), out[1].size(), out[2].size(), out[3].size(), missing, located.size());
     } catch (const std::exception& e) {
         std::printf("PARTY_PLAY no locations from the game data: %s\n", e.what());
     }
@@ -105,7 +147,7 @@ public:
     std::vector<std::string> log;                                        // PARTY_PLAY lines for stdout
     bool trace_events = std::getenv("SKATE3_PARTY_TRACE") != nullptr;     // every ScoreModule event in the log
 
-    struct Player { std::string name, recipe; Matrix at{}; bool placed = false; std::string locator; std::set<std::string> inside; };
+    struct Player { std::string name, recipe; Matrix at{}; bool placed = false; std::string locator; std::set<std::string> inside; std::uint64_t teleport_entry = ~0ull; };
 
     // Loads the challenge from db.big (+ packs) and the mission groups' locations / volumes; false (and `error`) when it cannot run.
     bool start(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir,
@@ -157,6 +199,7 @@ public:
         batch_.clear();
         batch_frames_ = 0;
         finished_reported_ = false;
+        for (auto& p : players_) p.teleport_entry = ~0ull; // the new runtime counts its state entries from 0
         runtime_->start();
         drain();
     }
@@ -216,17 +259,20 @@ public:
         if (p.placed && teleport) teleport(p.at, spawn_on_board_);
         log.push_back("PARTY_PLAY active player " + std::to_string(id + 1) + " (" + p.recipe + ")");
     }
-    void teleport_player(sm::ChallengeRuntime&, int id, const std::string& locator, int, bool, double seconds) override {
+    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int, bool, double seconds) override {
         if (id < 0 || id >= player_count()) return;
         const auto it = index_.locations.find(locator);
         if (it == index_.locations.end()) { log.push_back("PARTY_PLAY teleport: no location " + locator + " (player " + std::to_string(id + 1) + ")"); return; }
         Matrix m{};
         for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) m[static_cast<std::size_t>(4 * r + c)] = it->second.rows[r][c];
-        const auto move = [this, id, locator, m]() {
+        const auto entry = rt.state_entries();
+        const auto move = [this, id, locator, m, entry]() {
             auto& p = players_[static_cast<std::size_t>(id)];
             // PhysOutModule_MissionSystem::Update 0x82DF18B0: skaterteleportcomplete the next sim frame for a skater that was
-            // teleported; INFERRED none for one put where it already stands (research/PARTY_PLAY.md).
-            const bool moved = p.locator != locator || (id == shown_ && moved_away(p));
+            // teleported. INFERRED (HeadlessPartyGame::teleport_player, research/PARTY_PLAY.md): not for a player teleported again
+            // to the same locator in the same graph state entry (spot_battle's countdown repeats its teleports on every one).
+            const bool moved = p.teleport_entry != entry || p.locator != locator || (id == shown_ && moved_away(p));
+            p.teleport_entry = entry;
             p.at = m;
             p.placed = true;
             p.locator = locator;

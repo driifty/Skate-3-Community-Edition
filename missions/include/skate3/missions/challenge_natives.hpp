@@ -203,6 +203,7 @@ private:
     std::map<int, int> hom_;
     std::map<int, std::pair<int, bool>> last_trick_;
     std::map<int, std::string> at_;                    // the locator each player stands at ("" once the player skates off)
+    std::map<int, std::pair<std::uint64_t, std::string>> teleported_; // each player's last teleport: graph state entry, locator
     std::vector<std::function<void()>> batch_;         // faded teleports waiting for the batch's fade
     int batch_frames_ = 0, batch_player_ = -1;
     std::uint32_t seed_ = 12345;

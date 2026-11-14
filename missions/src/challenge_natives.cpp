@@ -528,13 +528,19 @@ void HeadlessPartyGame::set_active_player(int id) { active_ = id; log_.push_back
 // cChallengeTeleportManager::TeleportPlayer 0x82D54C90: a transition > 0.001 s queues the teleport and starts one FadeOut for
 // the whole batch (t / 2); the queued players move when it ends and the batch sends one teleporttransitionfinished. Otherwise the
 // player moves at once. PhysOutModule_MissionSystem::Update 0x82DF18B0 posts skaterteleportcomplete { PlayerID } the next sim frame
-// for a skater whose physics output says it was teleported; INFERRED (the only reading under which spot_battle's countdown, which
-// restarts its delay on every skaterteleportcomplete, can finish): a skater put where it already stands is not teleported.
-void HeadlessPartyGame::teleport_player(ChallengeRuntime&, int id, const std::string& locator, int, bool, double seconds) {
+// for a skater whose physics output says it was teleported. INFERRED (research/PARTY_PLAY.md): spot_battle / hall_of_meat's
+// countdown re-teleports everyone on every skaterteleportcomplete (it could never finish if each repeat reported again), while
+// 1up's setup_run waits for one from every competitor, also those put back at the waiting spot they already stand at. The one
+// reading under which both run: a player teleported again to the same locator in the same graph state entry is not reported.
+void HeadlessPartyGame::teleport_player(ChallengeRuntime& r, int id, const std::string& locator, int, bool, double seconds) {
     log_.push_back("teleport player " + std::to_string(id) + " -> " + locator + (seconds > 0.001 ? " (faded)" : ""));
-    const auto move = [this, id, locator]() {
-        if (at_[id] == locator) return;
+    const auto entry = r.state_entries();
+    const auto move = [this, id, locator, entry]() {
+        const auto last = teleported_.find(id);
+        const bool repeat = last != teleported_.end() && last->second.first == entry && last->second.second == locator;
+        teleported_[id] = {entry, locator};
         at_[id] = locator;
+        if (repeat) return;
         V m = V::table();
         m.set("PlayerID", V::number(id));
         delayed_.push_back({1, {"skaterteleportcomplete", m}});

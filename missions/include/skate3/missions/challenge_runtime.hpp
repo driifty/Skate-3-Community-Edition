@@ -118,6 +118,7 @@ public:
     std::vector<TimerView> timers() const;
 
     const std::string& state() const { return current_; }
+    std::uint64_t state_entries() const { return state_entries_; } // counts every state change (a re-entered state is a new entry)
     std::uint64_t activity_key() const { return activity_key_; }
     bool failed() const { return !error_.empty(); }
     const std::string& error() const { return error_; }
@@ -148,6 +149,7 @@ private:
     std::uint64_t activity_key_ = 0;
     std::map<std::string, std::map<std::string, std::vector<std::string>>> handlers_; // state -> message -> globals
     std::string current_;
+    std::uint64_t state_entries_ = 0;
     std::deque<Item> queue_;
     std::map<int, Timer> timers_;
     int timer_counter_ = 0;

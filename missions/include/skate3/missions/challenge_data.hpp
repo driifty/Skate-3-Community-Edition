@@ -38,6 +38,7 @@ public:
         int type = -1;                     // global data ChallengeType
         std::string start_locator;         // global data Location
         std::string world;                 // global data World (dist_downtown ...)
+        std::uint64_t world_key{};         // its `world` collection key
     };
     std::optional<Challenge> challenge(std::string_view name) const;
     // Every challenges collection with a name, in the database's collection order (base vaults, then the DLC packs').
