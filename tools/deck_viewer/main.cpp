@@ -222,6 +222,35 @@ static void career_story_load_team(skate3::viewer::host::RetailCareer& career){
     std::cout<<"CAREER_TEAM loaded: "<<p.teammates<<" member(s), "<<std::count_if(p.brand_bits.begin(),p.brand_bits.end(),[](std::uint8_t b){return b!=0;})<<" brand byte(s) set, "
              <<p.tracker.shown.size()<<" reward(s) to show"<<std::endl;
 }
+// ==== career story ==== a new teammate's skater. TU3 state 66 (the "New Teammate!" screen), sub_82650170: when the screen is
+// ready and the teammate's Create-A-Skater slot t holds no skater, a random one of the ten presets (the
+// progression_preset_teammate records; files data/cacrecipes/SavedRecipe<0..9>.bin in miscload.big, each a serialized
+// CACRecord) is installed in CAC slot t (827D5288). So just pressing Continue leaves the teammate with that preset; the
+// rows Customize Teammate (Create-A-Skater on slot t), Preset Skaters (the list) and the name keyboard are NOT ported yet
+// (session notes tu3-teammate-unlock.md).
+static void career_story_assign_teammate(const std::optional<std::filesystem::path>& game_big_dir,int t){
+    using namespace skate3::assets;
+    auto& profile=skate3::viewer::host::PauseMenuHost::profile_save();
+    if(t<1||t>4||!game_big_dir||profile.path().empty())return;
+    try{
+        auto cac=profile.skaters().value_or(CacBackEndData{});
+        auto& slot=cac.records[static_cast<std::size_t>(t)];
+        if(slot&&cac_record_valid(*slot)){std::cout<<"CAREER_TEAM teammate "<<t<<": the save already has a skater in slot "<<t<<std::endl;return;}
+        static std::mt19937 rng{std::random_device{}()};
+        const int preset=std::uniform_int_distribution<int>(0,9)(rng);
+        const BigArchive big(*game_big_dir/"miscload.big");
+        std::string name="data/cacrecipes/SavedRecipe"+std::to_string(preset)+".bin";
+        const auto* entry=big.find(name);
+        if(!entry){name="data/cacrecipes/SavedRecipe0"+std::to_string(preset)+".bin";entry=big.find(name);}
+        if(!entry)throw std::runtime_error("no "+name+" in miscload.big");
+        const auto bytes=big.read(*entry);
+        auto record=decode_cac_record(bytes);
+        if(!cac_record_valid(record))throw std::runtime_error(name+" does not decode to a valid skater");
+        slot=std::move(record);
+        profile.set_skaters(cac);profile.mark_dirty();profile.write();
+        std::cout<<"CAREER_TEAM teammate "<<t<<": preset skater "<<preset<<" ("<<name<<", "<<bytes.size()<<" bytes) installed in Create-A-Skater slot "<<t<<std::endl;
+    }catch(const std::exception& error){std::cout<<"CAREER_TEAM teammate "<<t<<" not given a skater: "<<error.what()<<std::endl;}
+}
 // ... and back whenever the career changed them (a teammate, a brand tier, a milestone).
 // ==== cutscenes ==== the scene directory (miscboot.big data/scene/scene_000.bin, Sk8::Scene::SceneBinDirectory; big-endian:
 // "scen", version, scene count, cast entry count, then 104-byte SceneBinProperties_t: +0 name hash, +4 type, +0x20 length,
@@ -338,6 +367,7 @@ static void career_story_save_team(skate3::viewer::host::RetailCareer& career){
 #include "skate3/assets/jpeg.hpp"
 #include "skate3/assets/cheat_codes.hpp" // ==== cheat codes ====
 #include <optional>
+#include <random>
 #include <utility>
 #include <fstream>
 #include <sstream>
@@ -10242,6 +10272,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(std::exchange(teammate_after_milestones,false)&&retail_career&&menu){
                     const int pending=retail_career->pending_teammates();
                     assets::TeammateUnlockModel model;model.teammates=retail_career->team_size();model.index=(std::max)(1,model.teammates-pending);
+                    for(int t=model.index;pending>0&&t<model.teammates;++t)career_story_assign_teammate(options.game_big_dir,t); // HOST: every pending teammate at once (TU3: one screen each)
                     if(pending>0&&menu->open_teammate_unlock(model))std::cout<<"REWARDS unlock_teammate opened (teammate "<<model.index<<" of a team of "<<model.teammates<<")"<<std::endl;
                     else{if(pending>0)std::cout<<"REWARDS unlock_teammate unavailable: "<<pending<<" new teammate(s) not shown"<<std::endl;retail_career->shown_rewards_done();}
                 }
