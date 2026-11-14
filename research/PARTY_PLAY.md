@@ -122,6 +122,9 @@ policy; no viewer):
 - skate_dwtn_01, ots_univ_01_ol, hom_univ_01, 1up_univ_01 with 2, 3 and 4 players: all 12 reach `complete` with 0 Lua errors
   and 0 missing natives (2 players: frames 4703 / 4864 / 9910 / 11677; 4 players: 10933 / 9604 / 19696 / 24043).
 - Every base-game party location (72 challenges, 2 players): all finish, 0 errors.
+- `--party-all 2` with the 9 DLC packs (`--dlc`): all 90 placed party challenges (base + DLC worlds: Maloof, Danny Way, the
+  Dyrdek / Black Box packs ...) finish with 0 errors.
+- ctest `party_play_skate_dwtn_01`, `party_play_ots_univ_01_ol`, `party_play_hom_univ_01`, `party_play_1up_univ_01` (3 players).
 
 Hidden viewer runs (`--hidden --mute-audio --no-controller`, a scratch copy of private\profile, one at a time; helper
 `party-play-run.ps1` in the session notes folder; pads are `--script-input` files, menus `--menu-input`):
