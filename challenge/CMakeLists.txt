@@ -3,6 +3,7 @@
 add_library(skate3_challenge STATIC
   src/graph_data.cpp
   src/lua_values.cpp
+  src/managers.cpp
   src/offline_natives.cpp
   src/runtime.cpp)
 target_include_directories(skate3_challenge PUBLIC include)

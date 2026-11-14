@@ -1,0 +1,623 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "skate3/challenge/managers.hpp"
+#include "lua_values.hpp"
+extern "C" {
+#include "lua.h"
+}
+#include <algorithm>
+
+namespace skate3::challenge {
+namespace {
+using Ref = assets::ChallengeDb::Ref;
+enum HandleKind { kHud = 1, kPresentation, kReel, kIndicators };
+
+std::uint32_t be32(std::span<const std::uint8_t> s, std::size_t at) {
+    return at + 4 <= s.size() ? std::uint32_t(s[at]) << 24 | std::uint32_t(s[at + 1]) << 16 | std::uint32_t(s[at + 2]) << 8 | s[at + 3] : 0;
+}
+// An attribute of the activity, found as `self.Name` finds it (challenges record, global data, local data: the first whose
+// class defines the field). `owner` receives the collection that holds the value.
+const assets::AttribValue* attribute(const Runtime& runtime, const Activity& activity, std::uint64_t key, Ref* owner = nullptr) {
+    for (const auto* container : {&activity.records.definition, &activity.records.global_data, &activity.records.local_data}) {
+        if (!*container) continue;
+        const auto* cls = container->db->find_class(container->collection->class_key);
+        if (!cls || !cls->field(key)) continue;
+        return runtime.db().field(*container, key, owner);
+    }
+    return nullptr;
+}
+const assets::AttribValue* attribute(const Runtime& runtime, const Activity& activity, std::string_view name, Ref* owner = nullptr) {
+    return attribute(runtime, activity, assets::attrib_hash64(name), owner);
+}
+// The first field of the record's class with that attrib type (for fields whose name string is not known).
+const assets::AttribValue* field_of_type(const Runtime& runtime, const Ref& record, std::string_view type_name) {
+    if (!record) return nullptr;
+    const auto* cls = record.db->find_class(record.collection->class_key);
+    if (!cls) return nullptr;
+    const auto type = assets::attrib_hash64(type_name);
+    for (const auto& field : cls->fields)
+        if (field.type == type) return runtime.db().field(record, field.key);
+    return nullptr;
+}
+// HUDManager2's group name hash: h = 0xFFFFFFFF; h = h * 33 + c. HUD2.GetGroupHash and cMsgHUDLoaded.GroupHash both carry
+// float((int32)h), so they compare equal in the scripts.
+float hud_group_hash(std::string_view name) {
+    std::uint32_t h = 0xFFFFFFFFu;
+    for (const unsigned char c : name) h = h * 33u + c;
+    return static_cast<float>(static_cast<std::int32_t>(h));
+}
+} // namespace
+
+Managers::Managers(Runtime& runtime, Host* host) : runtime_(runtime), host_(host) {
+    bind_objectives();
+    bind_hud();
+    bind_presentation();
+    bind_actors();
+    bind_misc();
+}
+
+Managers::~Managers() = default;
+
+Managers::Handle* Managers::make_handle(int kind, Activity* activity) {
+    auto& handle = handles_.emplace_back(std::make_unique<Handle>());
+    handle->kind = kind;
+    handle->id = ++next_id_;
+    handle->activity = activity;
+    return handle.get();
+}
+
+Managers::Handle* Managers::handle(const void* pointer, int kind) const {
+    for (const auto& h : handles_)
+        if (h.get() == pointer && h->kind == kind) return h.get();
+    return nullptr;
+}
+
+Request Managers::make_request(std::string_view name, Call& call) const {
+    Request request;
+    request.name = std::string(name);
+    request.activity = runtime_.current();
+    auto* L = call.lua();
+    for (int i = 1; i <= call.count(); ++i) {
+        if (auto* activity = LuaValues::to_activity(L, i)) { // `self`
+            request.activity = activity;
+            continue;
+        }
+        switch (lua_type(L, i)) {
+        case LUA_TBOOLEAN: request.args.emplace_back(lua_toboolean(L, i) != 0); break;
+        case LUA_TNUMBER: request.args.emplace_back(static_cast<float>(lua_tonumber(L, i))); break;
+        case LUA_TSTRING: request.args.emplace_back(call.string(i)); break;
+        case LUA_TLIGHTUSERDATA: request.args.emplace_back(LightPointer{lua_touserdata(L, i)}); break;
+        case LUA_TUSERDATA:
+            if (const auto id = LuaValues::to_u64(L, i)) request.args.emplace_back(U64{*id});
+            else if (const auto ref = LuaValues::to_ref(L, i)) request.args.emplace_back(U64{ref.collection->key});
+            else request.args.emplace_back(std::monostate{});
+            break;
+        case LUA_TTABLE: {
+            const auto count = static_cast<int>(lua_objlen(L, i));
+            for (int k = 1; k <= count; ++k) {
+                lua_rawgeti(L, i, k);
+                request.list.push_back(static_cast<float>(lua_tonumber(L, -1)));
+                lua_pop(L, 1);
+            }
+            break;
+        }
+        default: request.args.emplace_back(std::monostate{});
+        }
+    }
+    return request;
+}
+
+void Managers::forward(std::string_view module, std::string_view name) {
+    const auto full = std::string(module) + "." + std::string(name);
+    runtime_.bind(module, name, [this, full](Call& call) {
+        host().request(make_request(full, call));
+        return 0;
+    });
+}
+
+void Managers::update() {
+    // HUDManager2::Update: cMsgHUDLoaded {GroupHash} (0x03561D20, queued) once every component of a group has loaded. A group
+    // without components never announces itself (offline).
+    for (auto& group : hud_groups_) {
+        if (group.announced || group.components.empty() || !host().finished("hud:" + group.name)) continue;
+        group.announced = true;
+        runtime_.post(Message{hash32("cMsgHUDLoaded"), {{"GroupHash", hud_group_hash(group.name)}}});
+    }
+    // cChallengePresentationDirector (sub_82DBADE8): cMsgPresentationEventGroupFinished {ChallengePresentationGroup}, queued,
+    // after the group's last event.
+    for (auto it = running_presentations_.begin(); it != running_presentations_.end();) {
+        if (!host().finished("presentation:" + std::to_string((*it)->id))) {
+            ++it;
+            continue;
+        }
+        runtime_.post(Message{hash32("cMsgPresentationEventGroupFinished"), {{"ChallengePresentationGroup", LightPointer{*it}}}});
+        (*it)->started = false;
+        it = running_presentations_.erase(it);
+    }
+    // cHighlightReelManager: cMsgHighlightReelComplete is SENT (immediate) when the last highlight finished.
+    for (auto it = running_reels_.begin(); it != running_reels_.end();) {
+        if (!host().finished("reel:" + std::to_string((*it)->id))) {
+            ++it;
+            continue;
+        }
+        (*it)->started = false;
+        it = running_reels_.erase(it);
+        runtime_.send(Message{hash32("cMsgHighlightReelComplete"), {}});
+    }
+    // AI.RepositionAI: after the fade the teleport manager queues cMsgTeleportTransitionFinished.
+    while (teleports_pending_ > 0 && host().finished("teleport")) {
+        --teleports_pending_;
+        runtime_.post(Message{hash32("cMsgTeleportTransitionFinished"), {}});
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------- objectives
+ObjectiveGroup* Managers::group(const void* pointer) const {
+    for (const auto& g : groups_)
+        if (g.get() == pointer) return g.get();
+    return nullptr;
+}
+
+void Managers::activate(ObjectiveGroup& group) {
+    const auto activate_one = [&](std::size_t index) {
+        auto& objective = group.objectives[index];
+        if (objective.state != ObjectiveState::disabled) return;
+        // cChallengeObjective::ActivateObjective 0x82C75850: Disabled -> Active when ActivationMode is 0, else Enabled.
+        int mode = 0;
+        if (const auto* value = field_of_type(runtime_, objective.record, "Sk8::Challenge::eTriggerActivationMode"); value && !value->array) mode = value->as_int32();
+        objective.state = mode == 0 ? ObjectiveState::active : ObjectiveState::enabled;
+        runtime_.post(Message{hash32("cMsgObjectiveActivate"),
+                              {{"ObjectiveGroup", LightPointer{&group}}, {"ObjectiveIndex", static_cast<float>(index)}, {"IsPointObjective", objective.points}}});
+    };
+    int live = 0;
+    for (std::size_t i = 0; i < group.objectives.size(); ++i) {
+        auto& objective = group.objectives[i];
+        if (objective.points) continue; // the points objective is activated last
+        if (group.flow_type == 0) {
+            activate_one(i);
+        } else if (group.flow_type == 2) {
+            if (static_cast<int>(i) < group.flow_count) activate_one(i);
+        } else { // sequential: objectives are live until `count` of them are; later ones go back to Disabled
+            if (objective.state == ObjectiveState::complete || objective.state == ObjectiveState::failed) continue;
+            if (live < group.flow_count) {
+                activate_one(i);
+                ++live;
+            } else if (objective.state == ObjectiveState::enabled || objective.state == ObjectiveState::active) {
+                objective.state = ObjectiveState::disabled;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < group.objectives.size(); ++i)
+        if (group.objectives[i].points) activate_one(i);
+}
+
+void Managers::complete(ObjectiveGroup& group, int index, bool requires_highlight) {
+    if (index < 0 || index >= static_cast<int>(group.objectives.size())) return;
+    auto& objective = group.objectives[static_cast<std::size_t>(index)];
+    if (objective.state == ObjectiveState::complete) return;
+    objective.state = ObjectiveState::complete;
+    runtime_.post(Message{hash32("cMsgObjectiveComplete"),
+                          {{"ObjectiveGroup", LightPointer{&group}}, {"ObjectiveIndex", static_cast<float>(index)}, {"RequiresHighlight", requires_highlight},
+                           {"IsPointObjective", objective.points}}});
+    const bool all = std::all_of(group.objectives.begin(), group.objectives.end(), [](const ObjectiveItem& o) { return o.state == ObjectiveState::complete; });
+    if (all) runtime_.post(Message{hash32("cMsgAllObjectiveComplete"), {{"ObjectiveGroup", LightPointer{&group}}}});
+    activate(group);
+}
+
+void Managers::fail(ObjectiveGroup& group, int index, int failed_index) {
+    runtime_.post(Message{hash32("cMsgObjectiveFailed"),
+                          {{"ObjectiveGroup", LightPointer{&group}}, {"ObjectiveIndex", static_cast<float>(index)}, {"FailedIndex", static_cast<float>(failed_index)}}});
+}
+
+void Managers::bind_objectives() {
+    const auto read_flow = [this](ObjectiveGroup& group) {
+        // challenges.ObjectiveFlow (tObjectiveFlow {type, count}); absent: {0, 1}.
+        if (const auto* flow = attribute(runtime_, *group.activity, "ObjectiveFlow"); flow && !flow->array && flow->raw.size() >= 8) {
+            group.flow_type = static_cast<int>(be32(flow->raw, 0));
+            group.flow_count = static_cast<int>(be32(flow->raw, 4));
+        }
+    };
+    const auto new_group = [this, read_flow](Activity* activity, int player) {
+        auto& group = groups_.emplace_back(std::make_unique<ObjectiveGroup>());
+        group->activity = activity;
+        group->player = player;
+        read_flow(*group);
+        return group.get();
+    };
+    const auto add_objectives = [this](ObjectiveGroup& group, const Ref& owner, const assets::AttribValue& list) {
+        for (const auto& ref : runtime_.db().follow_all(owner, list)) {
+            ObjectiveItem item;
+            item.record = ref;
+            group.objectives.push_back(std::move(item));
+        }
+    };
+    const auto add_points = [](ObjectiveGroup& group, int points) {
+        if (points <= 0) return;
+        group.points_requirement = points;
+        ObjectiveItem item;
+        item.points = true;
+        group.objectives.push_back(std::move(item));
+    };
+    // Objectives.MakeObjectives(player = -1, attribName = "Objectives", displayMask = 0) 0x82C609B8: the activity's array of
+    // challenge_objective references; an existing group of the same (activity, player) is returned as is.
+    runtime_.bind("Objectives", "MakeObjectives", [this, new_group, add_objectives](Call& call) {
+        auto* activity = call.activity();
+        if (!activity) return call.push(LightPointer{nullptr});
+        const int player = call.integer(1, -1);
+        for (const auto& g : groups_)
+            if (g->activity == activity && g->player == player) return call.push(LightPointer{g.get()});
+        auto* group = new_group(activity, player);
+        Ref owner;
+        if (const auto* list = attribute(runtime_, *activity, call.string(2, "Objectives"), &owner)) add_objectives(*group, owner, *list);
+        activate(*group);
+        return call.push(LightPointer{group});
+    });
+    // Objectives.MakeObjectivesFromGroup(player = -1, index (1-based), attribName, displayMask = 0, flag5 = true, flag6)
+    // 0x82C60CC0: element `index` of the array `attribName` (ObjectivesOwned / ObjectivesKilledIt) references a
+    // challenge_objectives_group whose Objectives are added; always a new group.
+    runtime_.bind("Objectives", "MakeObjectivesFromGroup", [this, new_group, add_objectives, add_points](Call& call) {
+        auto* activity = call.activity();
+        if (!activity) return call.push(LightPointer{nullptr});
+        auto* group = new_group(activity, call.integer(1, -1));
+        Ref owner;
+        const auto* list = attribute(runtime_, *activity, call.string(3), &owner);
+        const int element = call.integer(2) - 1;
+        if (list && list->array && element >= 0 && element < static_cast<int>(list->array->items.size())) {
+            const auto record = runtime_.db().follow(owner, list->array->items[static_cast<std::size_t>(element)], list->heap);
+            Ref objectives_owner;
+            if (const auto* objectives = runtime_.db().field(record, assets::attrib_hash64("Objectives"), &objectives_owner)) add_objectives(*group, objectives_owner, *objectives);
+            // The group's PointRequirement (the Owned / Kill It score target): INFERRED field name (research/CAREER_CHAIN.md 11).
+            if (const auto* points = runtime_.db().field(record, assets::attrib_hash64("PointRequirement")); points && !points->array) add_points(*group, points->as_int32());
+        }
+        activate(*group);
+        return call.push(LightPointer{group});
+    });
+    // Objectives.CreateObjectiveGroup(player = -1, killed = false, displayMask = 0) 0x82C61A10: an empty group (or the existing
+    // one of that player); objectives come with AddObjective.
+    runtime_.bind("Objectives", "CreateObjectiveGroup", [this, new_group](Call& call) {
+        auto* activity = call.activity();
+        if (!activity) return call.push(LightPointer{nullptr});
+        const int player = call.integer(1, -1);
+        for (const auto& g : groups_)
+            if (g->activity == activity && g->player == player) return call.push(LightPointer{g.get()});
+        return call.push(LightPointer{new_group(activity, player)});
+    });
+    runtime_.bind("Objectives", "AddObjective", [this](Call& call) { // (group, objective RefSpec) 0x82C61BC8
+        if (auto* g = group(call.pointer(1))) {
+            ObjectiveItem item;
+            item.record = call.refspec(2);
+            g->objectives.push_back(std::move(item));
+            activate(*g);
+        }
+        return 0;
+    });
+    runtime_.bind("Objectives", "DeleteObjectiveGroup", [this](Call& call) { // 0x82C61B78: unknown pointers are ignored
+        const auto* pointer = call.pointer(1);
+        std::erase_if(groups_, [&](const auto& g) { return g.get() == pointer; });
+        return 0;
+    });
+    // 0x82C61158: every objective whose activation mode is 1 becomes Active.
+    runtime_.bind("Objectives", "ActivateChallengeStartObjectives", [this](Call& call) {
+        if (auto* g = group(call.pointer(1)))
+            for (auto& objective : g->objectives)
+                if (const auto* value = field_of_type(runtime_, objective.record, "Sk8::Challenge::eTriggerActivationMode"); value && !value->array && value->as_int32() == 1)
+                    objective.state = ObjectiveState::active;
+        return 0;
+    });
+    // 0x82C6F430: every objective Disabled, accumulated data cleared, then the flow again.
+    runtime_.bind("Objectives", "ResetObjectives", [this](Call& call) {
+        if (auto* g = group(call.pointer(1))) {
+            for (auto& objective : g->objectives) {
+                objective.state = ObjectiveState::disabled;
+                objective.accumulated = 0.f;
+            }
+            g->unique_tricks.clear();
+            activate(*g);
+        }
+        return 0;
+    });
+    // sub_82C6F4D0: the objective's data only (its status is NOT set to Disabled), then the flow again.
+    runtime_.bind("Objectives", "ResetObjective", [this](Call& call) {
+        if (auto* g = group(call.pointer(1))) {
+            const int index = call.integer(2, 0);
+            if (index >= 0 && index < static_cast<int>(g->objectives.size())) {
+                g->objectives[static_cast<std::size_t>(index)].accumulated = 0.f;
+                activate(*g);
+            }
+        }
+        return 0;
+    });
+    runtime_.bind("Objectives", "SetEvaluationStatus", [this](Call& call) {
+        if (auto* g = group(call.pointer(1))) g->evaluate = call.boolean(2);
+        return 0;
+    });
+    runtime_.bind("Objectives", "FailAllObjectiveStatus", [this](Call& call) { // 0x82C6F540: status only, no message
+        if (auto* g = group(call.pointer(1)))
+            for (auto& objective : g->objectives)
+                if (objective.state != ObjectiveState::disabled) objective.state = ObjectiveState::failed;
+        return 0;
+    });
+    runtime_.bind("Objectives", "ForceObjectiveComplete", [this](Call& call) {
+        if (auto* g = group(call.pointer(1))) complete(*g, call.integer(2));
+        return 0;
+    });
+    runtime_.bind("Objectives", "ForcePointsObjectiveComplete", [this](Call& call) {
+        if (auto* g = group(call.pointer(1)))
+            for (std::size_t i = 0; i < g->objectives.size(); ++i)
+                if (g->objectives[i].points) complete(*g, static_cast<int>(i));
+        return 0;
+    });
+    runtime_.bind("Objectives", "ChangeObjectivePointsRequirement", [this](Call& call) {
+        if (auto* g = group(call.pointer(1))) g->points_requirement = call.integer(2, 0);
+        return 0;
+    });
+    runtime_.bind("Objectives", "GetTotalNumObjectives", [this](Call& call) {
+        const auto* g = group(call.pointer(1));
+        return call.push(g ? static_cast<int>(g->objectives.size()) : 0);
+    });
+    // GetNumCompletedObjectives 0x82C6F5A8: Complete objectives; the points objective only with includeOPO (default true).
+    // (Fraction objectives, whose row counts only with includeFractional, are counted like the others: not ported.)
+    runtime_.bind("Objectives", "GetCurrentNumCompletedObjectives", [this](Call& call) {
+        int count = 0;
+        if (const auto* g = group(call.pointer(1)))
+            for (const auto& objective : g->objectives)
+                if (objective.state == ObjectiveState::complete && (!objective.points || call.boolean(2, true))) ++count;
+        return call.push(count);
+    });
+    runtime_.bind("Objectives", "GetNumCompletedObjectivesForScoring", [this](Call& call) {
+        int count = 0;
+        if (const auto* g = group(call.pointer(1)))
+            for (const auto& objective : g->objectives)
+                if (objective.state == ObjectiveState::complete && !objective.points) ++count;
+        return call.push(count);
+    });
+    runtime_.bind("Objectives", "GetAccumulatedPoints", [this](Call& call) {
+        float sum = 0.f;
+        if (const auto* g = group(call.pointer(1)))
+            for (const auto& objective : g->objectives) sum += objective.accumulated;
+        return call.push(sum);
+    });
+    // 0x82C61900: the pending unique trick joins the list; returns the list size.
+    runtime_.bind("Objectives", "AddLastUniqueTrickToList", [this](Call& call) {
+        const auto* g = group(call.pointer(1));
+        return call.push(g ? static_cast<int>(g->unique_tricks.size()) : 0);
+    });
+    // Answered by the game when it can (the objective's failure text, highlight flags, the unique-trick group); else what the
+    // native returns with nothing there.
+    const auto ask = [this](std::string name, Value fallback) {
+        return [this, name = std::move(name), fallback = std::move(fallback)](Call& call) {
+            const auto answer = host().query(make_request(name, call));
+            return call.push(answer ? *answer : fallback);
+        };
+    };
+    runtime_.bind("Objectives", "GetObjectiveFailureHALText", ask("Objectives.GetObjectiveFailureHALText", std::monostate{}));
+    runtime_.bind("Objectives", "GetNumObjectivesRequiresHighlight", ask("Objectives.GetNumObjectivesRequiresHighlight", 0.f));
+    runtime_.bind("Objectives", "IsTrackedUniqueTrickGroup", ask("Objectives.IsTrackedUniqueTrickGroup", false));
+    runtime_.bind("Objectives", "ChangeObjectiveText", [this](Call& call) {
+        host().request(make_request("Objectives.ChangeObjectiveText", call));
+        return call.push(true);
+    });
+}
+
+// --------------------------------------------------------------------------------------------------------------- HUD
+void Managers::bind_hud() {
+    // HUD2.CreateGroup(name, count, {eHUDComponent ...}) -> group handle. hudloaded follows from update().
+    runtime_.bind("HUD2", "CreateGroup", [this](Call& call) {
+        auto request = make_request("HUD2.CreateGroup", call);
+        HudGroup group;
+        group.name = call.string(1);
+        group.activity = request.activity;
+        const auto count = static_cast<std::size_t>(std::max(0, call.integer(2)));
+        for (std::size_t i = 0; i < request.list.size() && i < count; ++i) group.components.push_back(static_cast<int>(request.list[i]));
+        std::erase_if(hud_groups_, [&](const HudGroup& g) { return g.name == group.name; });
+        hud_groups_.push_back(std::move(group));
+        host().request(request);
+        return call.push(LightPointer{make_handle(kHud, request.activity)});
+    });
+    runtime_.bind("HUD2", "GetGroupHash", [](Call& call) { return call.push(hud_group_hash(call.string(1))); });
+    runtime_.bind("HUD2", "DeleteGroup", [this](Call& call) {
+        const auto name = call.string(1);
+        std::erase_if(hud_groups_, [&](const HudGroup& g) { return g.name == name; });
+        host().request(make_request("HUD2.DeleteGroup", call));
+        return 0;
+    });
+    for (const char* name : {"ABDHUDClearList", "ABDHUDRefreshFilmTrickList", "DPOSetIcon", "DPOSetParams", "SetABDGestureVisible", "SetActiveGroup", "SetupDistanceHUDData",
+                             "SetupObjectiveHUDData", "Show", "ShowCentralMessage", "ShowCustomCentralMessage", "ShowModifiedCentralMessage", "ShowTrickDisplayContext",
+                             "StartCountdown", "StartTimer"})
+        forward("HUD2", name);
+    // FrontEnd results / end screen: stored for the host, and forwarded.
+    runtime_.bind("FrontEnd", "Results_SetActiveResultsMenu", [this](Call& call) {
+        results_ = Results{};
+        results_.group_type = call.integer(1, 0);
+        host().request(make_request("FrontEnd.Results_SetActiveResultsMenu", call));
+        return 0;
+    });
+    runtime_.bind("FrontEnd", "Results_SetMainTitle", [this](Call& call) {
+        results_.title = call.string(1);
+        host().request(make_request("FrontEnd.Results_SetMainTitle", call));
+        return 0;
+    });
+    runtime_.bind("FrontEnd", "Results_SetColTitle", [this](Call& call) {
+        const auto column = static_cast<std::size_t>(std::clamp(call.integer(1), 0, 15));
+        if (results_.columns.size() <= column) results_.columns.resize(column + 1);
+        results_.columns[column] = call.string(2);
+        host().request(make_request("FrontEnd.Results_SetColTitle", call));
+        return 0;
+    });
+    runtime_.bind("FrontEnd", "Results_SetNumPlayers", [this](Call& call) {
+        results_.players = call.integer(1);
+        host().request(make_request("FrontEnd.Results_SetNumPlayers", call));
+        return 0;
+    });
+    runtime_.bind("FrontEnd", "Results_SetResultsMenuType", [this](Call& call) {
+        results_.menu_type = call.integer(1);
+        host().request(make_request("FrontEnd.Results_SetResultsMenuType", call));
+        return 0;
+    });
+    runtime_.bind("FrontEnd", "SetEndChallengeOption", [this](Call& call) { // (slot, eSk8BEEndMissionOptions)
+        const auto slot = static_cast<std::size_t>(std::clamp(call.integer(1), 0, 7));
+        if (results_.end_options.size() <= slot) results_.end_options.resize(slot + 1, -1);
+        results_.end_options[slot] = call.integer(2);
+        host().request(make_request("FrontEnd.SetEndChallengeOption", call));
+        return 0;
+    });
+    // The dialog's answer comes back from the host as hudcontinue / hudretry (cMsgHUDContinue 0x1E053B88, cMsgHUDRetry 0xB17FDD0C).
+    forward("FrontEnd", "OpenContinueRetryDialog");
+}
+
+// ------------------------------------------------------------------------------------------------------ presentation
+void Managers::bind_presentation() {
+    runtime_.bind("ChallengePresentation", "AddPresentationGroup", [this](Call& call) { return call.push(LightPointer{make_handle(kPresentation, call.activity(1))}); });
+    runtime_.bind("ChallengePresentation", "AddPresentationEvent", [this](Call& call) { // (group, event struct pointer); at most 16
+        if (auto* h = handle(call.pointer(1), kPresentation); h && h->events.size() < 16) h->events.push_back(call.pointer(2));
+        return 0;
+    });
+    // cChallengePresentationDirector::StartPresentation 0x82DBACA0: the events in order; the finish is announced from update().
+    runtime_.bind("ChallengePresentation", "StartPresentation", [this](Call& call) {
+        auto* h = handle(call.pointer(1), kPresentation);
+        if (!h || h->started) return 0;
+        Request request;
+        request.name = "ChallengePresentation.StartPresentation";
+        request.activity = h->activity;
+        request.args.emplace_back(static_cast<float>(h->id));
+        for (const auto* event : h->events) request.args.emplace_back(LightPointer{event});
+        host().request(request);
+        h->started = true;
+        running_presentations_.push_back(h);
+        return 0;
+    });
+    runtime_.bind("ChallengePresentation", "RemoveAllPresentationGroups", [this](Call& call) { // no message
+        auto* activity = call.activity(1);
+        std::erase_if(running_presentations_, [&](const Handle* h) { return h->activity == activity; });
+        host().request(make_request("ChallengePresentation.RemoveAllPresentationGroups", call));
+        std::erase_if(handles_, [&](const auto& h) { return h->kind == kPresentation && h->activity == activity; });
+        return 0;
+    });
+    // HighlightReel
+    runtime_.bind("HighlightReel", "CreateHighlightGroup", [this](Call& call) { return call.push(LightPointer{make_handle(kReel, call.activity(1))}); });
+    runtime_.bind("HighlightReel", "DestroyHighlightGroup", [this](Call& call) {
+        const auto* pointer = call.pointer(1);
+        std::erase_if(running_reels_, [&](const Handle* h) { return h == pointer; });
+        std::erase_if(handles_, [&](const auto& h) { return h.get() == pointer && h->kind == kReel; });
+        return 0;
+    });
+    runtime_.bind("HighlightReel", "AddHighlightUsingDefinition", [this](Call& call) { // -> pin id, or -1 when the pin request fails
+        auto* h = handle(call.pointer(1), kReel);
+        if (!h) return call.push(-1);
+        const int pin = ++next_pin_;
+        h->pins.push_back(pin);
+        auto request = make_request("HighlightReel.AddHighlightUsingDefinition", call);
+        request.args.emplace_back(static_cast<float>(pin));
+        host().request(request);
+        return call.push(pin);
+    });
+    runtime_.bind("HighlightReel", "GetNumberOfHighlights", [this](Call& call) {
+        const auto* h = handle(call.pointer(1), kReel);
+        return call.push(h ? static_cast<int>(h->pins.size()) : 0);
+    });
+    runtime_.bind("HighlightReel", "RemoveHighlight", [this](Call& call) {
+        if (auto* h = handle(call.pointer(1), kReel)) std::erase(h->pins, call.integer(2));
+        return 0;
+    });
+    runtime_.bind("HighlightReel", "RemoveAllHighlights", [this](Call& call) {
+        if (auto* h = handle(call.pointer(1), kReel)) h->pins.clear();
+        return 0;
+    });
+    // PlayHighlightGroup: an empty reel completes at once (cMsgHighlightReelComplete is sent, not queued).
+    runtime_.bind("HighlightReel", "PlayHighlightReel", [this](Call& call) {
+        auto* h = handle(call.pointer(1), kReel);
+        if (!h || h->pins.empty()) {
+            runtime_.send(Message{hash32("cMsgHighlightReelComplete"), {}});
+            return 0;
+        }
+        auto request = make_request("HighlightReel.PlayHighlightReel", call);
+        request.args.emplace_back(static_cast<float>(h->id));
+        host().request(request);
+        h->started = true;
+        running_reels_.push_back(h);
+        return 0;
+    });
+    // VisualIndicators: the group is a handle; what is drawn is the host's.
+    runtime_.bind("VisualIndicators", "CreateGroup", [this](Call& call) { return call.push(LightPointer{make_handle(kIndicators, call.activity())}); });
+    runtime_.bind("VisualIndicators", "DeleteGroup", [this](Call& call) {
+        host().request(make_request("VisualIndicators.DeleteGroup", call));
+        const auto* pointer = call.pointer(1);
+        std::erase_if(handles_, [&](const auto& h) { return h.get() == pointer && h->kind == kIndicators; });
+        return 0;
+    });
+    for (const char* name : {"AddIndicator", "ClearAllIndicators", "RemoveIndicator", "ChangeIndicatorColour", "AddLocationIndicator", "AddTriggerIndicator",
+                             "RemoveTriggerIndicator", "AddFollowIndicator", "RemoveFollowIndicator", "RemoveByType", "SetObjectiveVisualIndicator"})
+        forward("VisualIndicators", name);
+}
+
+// ------------------------------------------------------------------------------------------------------------ actors
+void Managers::bind_actors() {
+    // AI.PinAI / UnpinAI(id): a flag on the actor; cMsgPinPlayer goes out only for the human (slot 0).
+    runtime_.bind("AI", "PinAI", [this](Call& call) {
+        if (const int id = call.integer(1); id >= 0 && id < 7) pinned_[id] = true;
+        host().request(make_request("AI.PinAI", call));
+        return 0;
+    });
+    runtime_.bind("AI", "UnpinAI", [this](Call& call) {
+        if (const int id = call.integer(1); id >= 0 && id < 7) pinned_[id] = false;
+        host().request(make_request("AI.UnpinAI", call));
+        return 0;
+    });
+    runtime_.bind("AI", "LoadPaths", [](Call& call) { return call.push(0); }); // a stub in retail: returns 0
+    // AI.RepositionAI(id, location, posID = id, marker = false, time = 1.0, setCamera, makeLocal): the teleport with its fade;
+    // cMsgTeleportTransitionFinished follows (update()).
+    runtime_.bind("AI", "RepositionAI", [this](Call& call) {
+        host().request(make_request("AI.RepositionAI", call));
+        ++teleports_pending_;
+        return 0;
+    });
+    for (const char* name : {"SpawnAIAtLocation", "UnspawnAI", "StartPath", "UnloadPaths", "EnterAiBasedChallenge", "FilterReset"}) forward("AI", name);
+    for (const char* name : {"SetActorIDs", "StartDistanceUpdates", "StopDistanceUpdates"}) forward("FollowTheLeader", name);
+    runtime_.bind("FollowTheLeader", "GetDistance", [this](Call& call) {
+        const auto answer = host().query(make_request("FollowTheLeader.GetDistance", call));
+        return call.push(answer ? *answer : Value{0.f});
+    });
+    runtime_.bind("Entity", "DoesSkaterExist", [this](Call& call) { // the career human is slot 0
+        const auto answer = host().query(make_request("Entity.DoesSkaterExist", call));
+        return call.push(answer ? *answer : Value{call.integer(1) == 0});
+    });
+}
+
+// -------------------------------------------------------------------------------------------------------------- misc
+void Managers::bind_misc() {
+    // Challenge.GetChallengeType(self) 0x8283FEF0: the challenge's ChallengeType (eChallengeTypes) as a number.
+    runtime_.bind("Challenge", "GetChallengeType", [this](Call& call) {
+        const auto* activity = call.activity(1);
+        const auto* value = activity ? attribute(runtime_, *activity, "ChallengeType") : nullptr;
+        return call.push(value && !value->array ? value->as_int32() : 0);
+    });
+    const auto ask = [this](const char* module, const char* name, Value fallback) {
+        const auto full = std::string(module) + "." + name;
+        runtime_.bind(module, name, [this, full, fallback](Call& call) {
+            const auto answer = host().query(make_request(full, call));
+            return call.push(answer ? *answer : fallback);
+        });
+    };
+    ask("Challenge", "IsReplayingChallenge", false);
+    ask("Progression", "GetChallengeCompletionType", 0.f); // 0 not completed, 1 Owned, 2 Killed
+    ask("Progression", "GetDesiredReplayType", 0.f);
+    ask("ChallengeAsset", "IsChallengeAssetLoadComplete", true); // true when the activity has no load entry
+    ask("SimulPlay", "GetSimulPlayCompletionType", 0.f);
+    runtime_.bind("ChallengeReplay", "GetLastFrameNumberWritten", [this](Call& call) {
+        const auto answer = host().query(make_request("ChallengeReplay.GetLastFrameNumberWritten", call));
+        return call.push(answer ? *answer : Value{static_cast<float>(runtime_.frame())});
+    });
+    for (const char* name : {"NotifyChallengeRunning", "CloseLoadingScreen", "OpenLoadingScreen"}) forward("Challenge", name);
+    for (const char* name : {"LockForPresentation", "UnlockFromPresentation"}) forward("Progression", name);
+    // Pause.PauseSimulation / UnpauseSimulation return a stray count of 1 in TU3 with nothing pushed; the scripts ignore it.
+    for (const char* name : {"DisablePauseMenuAndBackpack", "EnablePauseMenuAndBackpack", "PauseSimulation", "UnpauseSimulation"}) forward("Pause", name);
+    for (const char* name : {"ClearSessionMarker", "DisableSetSessionMarker", "DisableUseSessionMarker", "EnableSetSessionMarker", "EnableUseSessionMarker", "SetSessionMarker"})
+        forward("SessionMarker", name);
+    for (const char* name : {"StartKilledItEffect", "StopKilledItEffect", "StartEffect", "ResetEffect"}) forward("Effects", name);
+    forward("HOM", "EnableHOMVisuals");
+    forward("NIS", "KillNIS");
+    forward("Teleport", "TeleportLocalPlayerToSessionMarker");
+    for (const char* name : {"PlayNPCSpeechUsingAttribute", "PlayNPCSpeechUsingOverrideAttribute"}) forward("ChallengeSpeech", name);
+    for (const char* name : {"BeginSimulPlay", "RegisterHUD", "SimulPlayPlayerComplete"}) forward("SimulPlay", name);
+}
+
+} // namespace skate3::challenge

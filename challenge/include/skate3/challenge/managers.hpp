@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The managers behind the challenge natives (TU3's sub-controllers: cChallengeObjectivesManager, HUDManager2 groups,
+// cChallengePresentationDirector, cHighlightReelManager, ChallengeAIManager's player slots ...), as far as the scripts
+// can observe them: the handles they hand out, the state the natives read back, and the messages that tell a graph
+// something finished. What the game SHOWS or DOES for a request is the host's (the deck viewer); without a host every
+// request completes at once, which is how skate3_challenge_run runs a challenge headless.
+// Evidence per native: trace notes tu3-natives-{ui,objectives,actors,presentation}.md (career-story session), summarised
+// in research/CAREER_STORY.md.
+#pragma once
+#include "skate3/challenge/runtime.hpp"
+#include <deque>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace skate3::challenge {
+
+// A native call handed to the host after the library did TU3's own bookkeeping for it.
+struct Request {
+    std::string name;            // "HUD2.ShowCentralMessage"
+    std::vector<Value> args;     // in Lua order; a `self` argument is dropped (see `activity`), a table becomes `list`
+    std::vector<float> list;     // the numbers of a table argument (HUD2.CreateGroup's component list)
+    Activity* activity{};        // the activity the call belongs to
+};
+
+class Host {
+public:
+    virtual ~Host() = default;
+    // Do / show it. Called from inside the Lua handler.
+    virtual void request(const Request&) {}
+    // A value only the game knows ("FollowTheLeader.GetDistance", "Entity.DoesSkaterExist" ...); nullopt = the game has no
+    // answer, the native then returns what TU3 returns when there is nothing (documented at each native).
+    virtual std::optional<Value> query(const Request&) { return std::nullopt; }
+    // Whether something the library waits for has finished: "hud:<group>" loaded, "presentation:<n>", "reel:<n>",
+    // "teleport". Default: finished at once.
+    virtual bool finished(std::string_view) { return true; }
+};
+
+// Flow.eObjectiveStatus
+enum class ObjectiveState : int { disabled = 1, enabled = 2, active = 4, complete = 8, failed = 16 };
+
+struct ObjectiveItem {
+    assets::ChallengeDb::Ref record; // challenge_objective (empty for the points objective)
+    ObjectiveState state{ObjectiveState::disabled};
+    bool points{};                   // the group's points objective
+    float accumulated{};             // objective +0x2BC: points of the last sequence
+};
+
+// cChallengeObjectiveGroup; a script holds it as a lightuserdata of its address, and the same address is the
+// ObjectiveGroup field of every objective message.
+struct ObjectiveGroup {
+    Activity* activity{};
+    int player{-1};
+    std::vector<ObjectiveItem> objectives;
+    int flow_type{0}, flow_count{1}; // challenges.ObjectiveFlow: 0 = all, 2 = the first `count`, else sequential until `count` succeeded
+    int points_requirement{};
+    bool evaluate{true};             // Objectives.SetEvaluationStatus
+    std::vector<std::uint64_t> unique_tricks;
+};
+
+class Managers {
+public:
+    Managers(Runtime& runtime, Host* host = nullptr);
+    ~Managers();
+    Managers(const Managers&) = delete;
+    Managers& operator=(const Managers&) = delete;
+
+    // Once per sim frame, before Runtime::update: posts what finished (HUD groups loaded, presentation groups, teleports).
+    void update();
+
+    // ---- objectives (cChallengeObjectiveGroup) -----------------------------------------------------------------
+    const std::vector<std::unique_ptr<ObjectiveGroup>>& groups() const { return groups_; }
+    ObjectiveGroup* group(const void* handle) const;        // nullptr for a stale handle (TU3: a dangling pointer)
+    // ActivateObjectives 0x82C6D168: Disabled -> Active per the flow; posts objectiveactivate for each.
+    void activate(ObjectiveGroup& group);
+    // ForceComplete 0x82C6F8C0 / an objective that completed by evaluation: Complete, objectivecomplete (queued), then
+    // OnObjectiveCompleted 0x82C6F7D8: allobjectivecomplete when every objective is Complete, and the flow runs again.
+    void complete(ObjectiveGroup& group, int index, bool requires_highlight = false);
+    // EvaluateCompletionObjetive's failure path: objectivefailed {ObjectiveGroup, ObjectiveIndex, FailedIndex} (queued).
+    void fail(ObjectiveGroup& group, int index, int failed_index);
+
+    // ---- what the host reads -------------------------------------------------------------------------------------
+    struct HudGroup { std::string name; std::vector<int> components; Activity* activity{}; bool announced{}; };
+    const std::vector<HudGroup>& hud_groups() const { return hud_groups_; }
+    // FrontEnd.Results_* / SetEndChallengeOption: the end screen the script set up before OpenContinueRetryDialog.
+    struct Results {
+        int group_type{}, menu_type{}, players{};
+        std::string title;
+        std::vector<std::string> columns;
+        std::vector<int> end_options; // by slot; FrontEnd.eSk8BEEndMissionOptions
+    };
+    const Results& results() const { return results_; }
+    bool pinned(int player) const { return player >= 0 && player < 7 && pinned_[player]; }
+
+private:
+    Runtime& runtime_;
+    Host* host_;
+    Host fallback_;
+    std::vector<std::unique_ptr<ObjectiveGroup>> groups_;
+    std::vector<HudGroup> hud_groups_;
+    Results results_;
+    bool pinned_[7]{};
+    struct Handle { int kind{}; int id{}; Activity* activity{}; std::vector<const void*> events; std::vector<int> pins; bool started{}; };
+    std::deque<std::unique_ptr<Handle>> handles_; // highlight groups, presentation groups, indicator groups
+    std::vector<Handle*> running_presentations_, running_reels_;
+    int next_id_{}, next_pin_{};
+    int teleports_pending_{};
+
+    Host& host() { return host_ ? *host_ : fallback_; }
+    Handle* make_handle(int kind, Activity* activity);
+    Handle* handle(const void* pointer, int kind) const;
+    void bind_objectives();
+    void bind_hud();
+    void bind_presentation();
+    void bind_actors();
+    void bind_misc();
+    void forward(std::string_view module, std::string_view name);
+    Request make_request(std::string_view name, Call& call) const;
+};
+
+} // namespace skate3::challenge
