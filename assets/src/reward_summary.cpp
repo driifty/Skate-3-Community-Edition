@@ -39,8 +39,8 @@ bool TeammateUnlockScreen::on_input(FeInput input) {
     return RetailScreen::on_input(input); // up / down move the menu
 }
 std::optional<AptValue> TeammateUnlockScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    if (method == "GetPlatform") return AptValue::of(0); // the movie calls it on the global object; Platform_XBOX360 is 0 in the port's globals
     if (object == "TeamManagement") {
-        if (method == "GetPlatform") return AptValue::of(0); // Platform_XBOX360 (0 in the port's globals)
         if (method == "GetIsUnlockScreenInTransition") return AptValue::of(false);
         if (method == "Unlock_GetTeammateToEdit") return AptValue::of(model_.index);
         if (method == "GetTeamData") { // 0x825C36B0: [count, team name, logo asset id, one photo asset id per teammate]
