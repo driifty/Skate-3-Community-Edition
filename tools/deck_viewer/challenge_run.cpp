@@ -15,6 +15,7 @@
 #include "skate3/assets/challenge_db.hpp"
 #include "skate3/challenge/managers.hpp"
 #include "skate3/challenge/natives.hpp"
+#include "skate3/challenge/retail_catalog.hpp"
 #include "skate3/challenge/runtime.hpp"
 #include <cstdlib>
 #include <exception>
@@ -66,7 +67,14 @@ int main(int argc, char** argv) try {
             posts.emplace(std::atoi(spec.c_str()), std::move(message));
         }
     }
-    const assets::ChallengeDb db(data / "big" / "db.big", no_dlc ? std::vector<std::filesystem::path>{} : assets::find_dlc_bigs());
+    const auto packs = no_dlc ? std::vector<std::filesystem::path>{} : assets::find_dlc_bigs();
+    const assets::ChallengeDb db(data / "big" / "db.big", packs);
+    // The catalogue gives the objective groups their predicates (run every frame on an empty telemetry frame here: nothing
+    // completes by itself, but the scripts are compiled and evaluated as in the game).
+    challenge::RetailCatalogOptions catalog_options;
+    catalog_options.game_data = data;
+    catalog_options.dlc_bigs = packs;
+    const auto catalog = challenge::build_retail_catalog(db, catalog_options);
     challenge::Runtime runtime(db);
     challenge::bind_offline_natives(runtime);
     // No game behind it: every request is printed (when tracing) and finishes at once.
@@ -98,6 +106,8 @@ int main(int argc, char** argv) try {
     host.runtime = &runtime;
     host.trace = trace;
     challenge::Managers managers(runtime, &host);
+    managers.set_catalog(&catalog);
+    runtime.on_shutdown = [&](challenge::Activity& gone) { managers.shutdown(gone); };
     runtime.trace = trace;
     std::size_t errors = 0;
     runtime.log = [&](std::string_view text) {
@@ -131,6 +141,7 @@ int main(int argc, char** argv) try {
                 if (done) break;
             }
         }
+        managers.evaluate(missions::Frame{});
         managers.update();
         runtime.update();
         if (const auto state = activity->graph.state_name(); state != last_state) {

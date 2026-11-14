@@ -339,6 +339,7 @@ struct ObjectiveGroupRuntime {
     std::vector<bool> script_disabled;
     std::vector<std::uint32_t> group;               // the objective group, in authored order
     bool authored{};
+    bool evaluate{true};                            // ==== career story ==== Objectives.SetEvaluationStatus
     double points{};
     std::set<std::uint64_t> previous;
     std::optional<Point> previous_position; // the last tick's tracked point (the swept trigger overlap)
@@ -595,10 +596,42 @@ void ObjectiveRuntime::reset_objective(std::size_t objective){
     group.activate_group();
 }
 void ObjectiveRuntime::reset(){impl_=std::make_unique<Impl>(impl_->definition);}
+// ==== career story ==== group-level access (runtime.hpp)
+namespace {
+ObjectiveGroupRuntime* group_at(ObjectiveGroupRuntime& owned,std::vector<std::unique_ptr<ObjectiveGroupRuntime>>& killed_it,std::size_t group){
+    if(group==0)return &owned;
+    return group-1<killed_it.size()?killed_it[group-1].get():nullptr;
+}
+}
+std::size_t ObjectiveRuntime::group_count()const{return 1+impl_->killed_it.size();}
+const std::vector<std::uint32_t>& ObjectiveRuntime::group_objectives(std::size_t group)const{
+    static const std::vector<std::uint32_t> none;
+    const auto* g=group_at(impl_->owned,impl_->killed_it,group);
+    return g?g->group:none;
+}
+ObjectiveStatus ObjectiveRuntime::group_status(std::size_t group,std::size_t objective)const{
+    const auto* g=group_at(impl_->owned,impl_->killed_it,group);
+    return g&&objective<g->status.size()?g->status[objective]:ObjectiveStatus::disabled;
+}
+void ObjectiveRuntime::set_group_status(std::size_t group,std::size_t objective,ObjectiveStatus status){
+    auto* g=group_at(impl_->owned,impl_->killed_it,group);
+    if(!g||objective>=g->status.size()||g->status[objective]==status)return;
+    if(g->status[objective]==ObjectiveStatus::complete&&g->shared.completed_objectives)--g->shared.completed_objectives;
+    g->status[objective]=status;
+    if(status==ObjectiveStatus::complete){++g->shared.completed_objectives;g->activate_group();} // OnObjectiveCompleted 0x82C6F7D8
+}
+void ObjectiveRuntime::reset_group(std::size_t group){if(auto* g=group_at(impl_->owned,impl_->killed_it,group))g->reset_group();}
+void ObjectiveRuntime::set_group_evaluation(std::size_t group,bool on){if(auto* g=group_at(impl_->owned,impl_->killed_it,group))g->evaluate=on;}
+std::vector<RuntimeEvent> ObjectiveRuntime::take_group_events(std::size_t group){
+    auto* g=group_at(impl_->owned,impl_->killed_it,group);
+    return g?std::exchange(g->events,{}):std::vector<RuntimeEvent>{};
+}
 std::vector<PredicateResult> ObjectiveRuntime::update(const Frame& frame){
     for(float coordinate:frame.position)if(!std::isfinite(coordinate))throw std::invalid_argument("Nonfinite mission position telemetry");
-    auto results=impl_->owned.update(frame);
+    std::vector<PredicateResult> results;
+    if(impl_->owned.evaluate)results=impl_->owned.update(frame);
     for(const auto& group:impl_->killed_it){
+        if(!group->evaluate)continue;
         auto more=group->update(frame);
         for(auto& result:more)results.push_back(std::move(result));
     }

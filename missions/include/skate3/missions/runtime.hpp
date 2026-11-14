@@ -235,6 +235,18 @@ public:
     // tutorials challenge_running/objectivefailed (e4473d6f): Objectives.ResetObjective(group, index, true, false) - the failed objective
     // is made live again (its vars are kept: INFERRED meaning of the flags).
     void reset_objective(std::size_t objective);
+    // ==== career story ==== group-level access for the retail challenge state graphs (challenge::Managers): group 0 is the
+    // Owned group, 1.. are the Kill It groups in the mission's order (a group without objectives is skipped). `objective`
+    // indexes Mission::objectives.
+    std::size_t group_count() const;
+    const std::vector<std::uint32_t>& group_objectives(std::size_t group) const; // the group's objectives, authored order
+    ObjectiveStatus group_status(std::size_t group, std::size_t objective) const;
+    // cChallengeObjective::SetObjectiveStatus as the natives use it (ForceComplete, FailAllObjectiveStatus,
+    // ActivateChallengeStartObjectives): the status is set; a completion runs the group's flow again.
+    void set_group_status(std::size_t group, std::size_t objective, ObjectiveStatus status);
+    void reset_group(std::size_t group);                     // cChallengeObjectiveGroup::ResetObjectives 0x82C6F430
+    void set_group_evaluation(std::size_t group, bool on);   // Objectives.SetEvaluationStatus: off = the group's scripts do not run
+    std::vector<RuntimeEvent> take_group_events(std::size_t group);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

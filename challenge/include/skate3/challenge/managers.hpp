@@ -8,6 +8,7 @@
 // in research/CAREER_STORY.md.
 #pragma once
 #include "skate3/challenge/runtime.hpp"
+#include "skate3/missions/runtime.hpp"
 #include <deque>
 #include <map>
 #include <memory>
@@ -46,6 +47,7 @@ struct ObjectiveItem {
     assets::ChallengeDb::Ref record; // challenge_objective (empty for the points objective)
     ObjectiveState state{ObjectiveState::disabled};
     bool points{};                   // the group's points objective
+    int mission_index{-1};           // its index in the catalogue Mission::objectives when the group is evaluated
     float accumulated{};             // objective +0x2BC: points of the last sequence
 };
 
@@ -59,6 +61,10 @@ struct ObjectiveGroup {
     int points_requirement{};
     bool evaluate{true};             // Objectives.SetEvaluationStatus
     std::vector<std::uint64_t> unique_tricks;
+    // The challenge's own objective predicates (missions::ObjectiveRuntime over the catalogue Mission) when the group is
+    // evaluated: then the runtime owns the statuses and this group mirrors them.
+    missions::ObjectiveRuntime* runtime{};
+    std::size_t runtime_group{};
 };
 
 class Managers {
@@ -70,6 +76,15 @@ public:
 
     // Once per sim frame, before Runtime::update: posts what finished (HUD groups loaded, presentation groups, teleports).
     void update();
+    // The mission catalogue (challenge::build_retail_catalog) the objective predicates come from. With it, an objective
+    // group made for a challenge is evaluated by the challenge's own Lua predicates (missions::ObjectiveRuntime: flow,
+    // hints, failure objectives, sequence gating); without it objectives only complete when forced.
+    void set_catalog(const missions::Catalog* catalog) { catalog_ = catalog; }
+    // Once per sim frame, before update(): runs the predicates of every evaluated group on this frame's gameplay telemetry
+    // and posts what changed (objectiveactivate / objectivecomplete / allobjectivecomplete / objectivefailed, all queued).
+    void evaluate(const missions::Frame& frame);
+    // ShutdownActivity (the pending reset of a completed / terminated activity): its groups, handles and predicates go.
+    void shutdown(Activity& activity);
 
     // ---- objectives (cChallengeObjectiveGroup) -----------------------------------------------------------------
     const std::vector<std::unique_ptr<ObjectiveGroup>>& groups() const { return groups_; }
@@ -116,6 +131,10 @@ private:
     int teleports_pending_{};
     bool nis_running_{};
 
+    const missions::Catalog* catalog_{};
+    std::map<Activity*, std::unique_ptr<missions::ObjectiveRuntime>> runtimes_;
+    void attach(ObjectiveGroup& group);
+    void mirror(ObjectiveGroup& group);
     Host& host() { return host_ ? *host_ : fallback_; }
     Handle* make_handle(int kind, Activity* activity);
     Handle* handle(const void* pointer, int kind) const;
