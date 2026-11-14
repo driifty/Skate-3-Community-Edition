@@ -34,7 +34,9 @@ private:
     double clock_{};
     std::set<std::string> missing_;
 };
-// GetTimeFromFloat 82663BC0 splits the time into hours / minutes / seconds / fraction (clamped at 0). INFERRED text
-// layout "M:SS.hh" from the formatter template at 0x82FDE25E (separators ':' ':' '.').
+// RECOVERED: GetTimeFromFloat 82663BC0 takes ceil(max(t, 0)) whole seconds and splits them into hours / minutes / seconds; its
+// hundredths output is always 0. EA::Localizer BuildTimeFormatString 8290EB38 prints a field only when it is non-zero or a field
+// before it was printed (then with 2 digits), so 20 s reads "20" (as the retail Party Play capture shows) and 80 s "1:20".
+// INFERRED: the separator ':' (formatter template 0x82FDE25E); "0" at zero (TU3 prints nothing there, the graphs hide the timer).
 std::string timer_hud_text(float seconds);
 }

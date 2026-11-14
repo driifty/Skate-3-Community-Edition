@@ -2,7 +2,7 @@
 // Console check of TU3's challenge stategraphs: reads a challenge from the retail db.big (+ DLC packs) at run time, loads its
 // Lua handlers into the challenge runtime and (with --party) plays a scripted Party Play game against the headless party game.
 //   skate3_challenge_lab <db.big> <challenge> [--dlc pack.big ...] [--list] [--fields a,b] [--party N] [--script FILE]
-//                        [--frames N] [--trace]
+//                        [--frames N (default 72000 = 20 min at 60 Hz)] [--trace]
 //   --party-all N: every placed Party Play challenge (types 53 / 4 / 33 / 32 with a World that has a WorldStream; base + the
 //   --dlc packs) played headless with N players and the auto policy; prints one line each and fails if any does not finish.
 #include "skate3/missions/challenge_data.hpp"
@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
     std::vector<std::filesystem::path> dlc;
     bool list = false, trace = false, auto_play = false;
     std::string fields, script, spatial;
-    int party = 0, party_all = 0, rematches = 0, frames = 60 * 60 * 10;
+    int party = 0, party_all = 0, rematches = 0, frames = 60 * 60 * 20; // 20 min: 4-player Spot Battles with TU3's fades run ~16
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--dlc" && i + 1 < argc) dlc.emplace_back(argv[++i]);

@@ -95,7 +95,15 @@ inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const
         const std::uint64_t world_class = sa::attrib_hash64("world"), stream_field = sa::attrib_hash64("WorldStream");
         constexpr std::array<int, 4> types{53, 4, 33, 32};
         std::size_t missing = 0;
-        for (const auto& c : db.challenges()) {
+        // The order (research/PARTY_PLAY.md section 7): the base game's challenges by ascending key, as the retail capture shows
+        // (Wrong Hole 026C54A9930EC93B, Park This, Splitter, Kube Bowl, Sherwin Pool, Drainage Ditch, The Carvatron, Grinds of
+        // Destiny, Drydocks Duel, The Wall, Twin Pools, The Ninth Dimension, Rock Blocks) with no DLC spot between them; then each
+        // DLC pack's, by key. RECOVERED: 0x82565CF8 appends one challenge collection to its event's list and 0x82565E10 erases one
+        // (a pack's add / remove). INFERRED: the base walk is in key order and the packs append in load order.
+        auto challenges = db.challenges();
+        const bool trace = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_PARTY_TRACE") == 0 && e; std::free(e); return on; }();
+        std::stable_sort(challenges.begin(), challenges.end(), [](const auto& a, const auto& b) { return a.source != b.source ? a.source < b.source : a.key < b.key; });
+        for (const auto& c : challenges) {
             if (c.key == 0xBCD6C7518FC76F57ull || c.key == 0xC9AC65847AD93360ull || c.key == 0xEB6B03C256ACDD4Bull) continue;
             const auto event = std::find(types.begin(), types.end(), c.type);
             if (event == types.end()) continue;
@@ -110,6 +118,7 @@ inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const
                 start = text;
             } else ++missing;
             out[static_cast<std::size_t>(event - types.begin())].push_back({c.name, c.title_id, stream, start});
+            if (trace) std::printf("PARTY_PLAY location key %016llX source %d %s\n", static_cast<unsigned long long>(c.key), c.source, c.name.c_str());
         }
         std::printf("PARTY_PLAY locations from the game data: %zu Spot Battle, %zu S.K.A.T.E., %zu Hall of Meat, %zu 1-Up (%zu without a start, %zu global locators)\n",
                     out[0].size(), out[1].size(), out[2].size(), out[3].size(), missing, located.size());
@@ -196,8 +205,12 @@ public:
         sm::register_challenge_natives(*runtime_, *this, *context_);
         for (auto& l : runtime_->take_log()) log.push_back("PARTY_PLAY " + l);
         delayed_.clear();
-        batch_.clear();
-        batch_frames_ = 0;
+        fades_ = {};
+        // INFERRED: the Party Play setup screen fades out to start the challenge (0x8260EB78 page 4) and the world stays black
+        // until the graph's first Challenge.CloseLoadingScreen (spot_battle / hall_of_meat countdown, skate round_setup, 1up
+        // setup_run); a rematch starts the same way.
+        fades_.open_loading_screen_now();
+        pinned_ = false;
         finished_reported_ = false;
         for (auto& p : players_) p.teleport_entry = ~0ull; // the new runtime counts its state entries from 0
         runtime_->start();
@@ -211,6 +224,10 @@ public:
     const sm::ChallengeDatabase::Challenge& challenge() const { return challenge_; }
     const std::vector<Player>& players() const { return players_; }
     int shown() const { return shown_; }
+    bool pinned() const { return pinned_; }
+    // This frame's fades (sm::ChallengeFades): the challenge effect's black over the world and the FE loading fader's.
+    float effect_fade() const { return fades_.effect_amount(); }
+    float loading_fade() const { return fades_.loading_alpha(); }
     // The graph finished (CompleteChallenge / LeaveGame): the host shows the end of Party Play.
     bool finished() const { return context_ && context_->challenge_completed; }
 
@@ -227,12 +244,7 @@ public:
             if (--it->frames <= 0) { runtime_->post(it->message, it->fields); it = delayed_.erase(it); }
             else ++it;
         }
-        if (batch_frames_ > 0 && --batch_frames_ == 0) { // the faded teleports' fade ends: everyone queued moves, one transition message
-            for (auto& m : std::exchange(batch_, {})) m();
-            V f = V::table();
-            f.set("PlayerID", V::number(batch_player_));
-            later("teleporttransitionfinished", f, 1);
-        }
+        fades_.update([this](const std::string& message, V fields) { runtime_->post(message, std::move(fields)); });
         gameplay(t);
         runtime_->tick();
         drain();
@@ -259,17 +271,20 @@ public:
         shown_ = id;
         auto& p = players_[static_cast<std::size_t>(id)];
         if (show_player) show_player(id, p.recipe);
-        if (p.placed && teleport) teleport(p.at, spawn_on_board_);
+        if (p.placed && teleport) {
+            teleport(p.at, spawn_on_board_);
+            position_ = {p.at[12], p.at[13], p.at[14]}; // the skater is there now (a later swap in this tick must not keep the old spot)
+        }
         log.push_back("PARTY_PLAY active player " + std::to_string(id + 1) + " (" + p.recipe + ")");
     }
-    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int, bool, double seconds) override {
+    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int, bool, double seconds, bool set_local) override {
         if (id < 0 || id >= player_count()) return;
         const auto it = index_.locations.find(locator);
         if (it == index_.locations.end()) { log.push_back("PARTY_PLAY teleport: no location " + locator + " (player " + std::to_string(id + 1) + ")"); return; }
         Matrix m{};
         for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) m[static_cast<std::size_t>(4 * r + c)] = it->second.rows[r][c];
         const auto entry = rt.state_entries();
-        const auto move = [this, id, locator, m, entry]() {
+        const auto move = [this, id, locator, m, entry, set_local]() {
             auto& p = players_[static_cast<std::size_t>(id)];
             // PhysOutModule_MissionSystem::Update 0x82DF18B0: skaterteleportcomplete the next sim frame for a skater that was
             // teleported. INFERRED (HeadlessPartyGame::teleport_player, research/PARTY_PLAY.md): not for a player teleported again
@@ -283,20 +298,33 @@ public:
             p.placed = true;
             p.locator = locator;
             p.inside.clear();
-            if (id == shown_ && teleport) teleport(m, spawn_on_board_);
+            if (id == shown_ && teleport) {
+                teleport(m, spawn_on_board_);
+                position_ = {m[12], m[13], m[14]}; // the skater is there now (set_active_player keeps the old player's spot)
+            }
+            // TeleportPlayer's last argument: this player becomes the local one (SetLocalIndex + SetPlayer), swapped in here
+            if (set_local) { input_ = id; set_active_player(id); }
             if (moved) { V f = V::table(); f.set("PlayerID", V::number(id)); later("skaterteleportcomplete", f, 1); }
         };
-        if (seconds > 0.001) { // TeleportPlayer 0x82D54C90: queued under one FadeOut of t / 2
-            if (batch_frames_ <= 0) { batch_frames_ = std::max(1, static_cast<int>(seconds * 0.5 * 60.0)); batch_player_ = id; }
-            batch_.push_back(move);
-            return;
-        }
-        move();
+        // TeleportPlayer 0x82D54C90: a transition queues it behind FadeOut(t / 2) .. FadeIn(t / 2) (sm::ChallengeFades)
+        fades_.teleport(seconds, move, [&rt](const std::string& message, V fields) { rt.post(message, std::move(fields)); });
     }
-    void start_effect(sm::ChallengeRuntime&, int effect, double seconds) override {
-        V f = V::table();
-        f.set("Effect", V::number(effect));
-        later("effectfinished", f, std::max(1, static_cast<int>(seconds * 60)));
+    void start_effect(sm::ChallengeRuntime& rt, int effect, double seconds) override {
+        fades_.start_effect(effect, seconds, [&rt](const std::string& message, V fields) { rt.post(message, std::move(fields)); });
+        log.push_back("PARTY_PLAY effect " + std::to_string(effect) + " (" + std::to_string(seconds) + " s)");
+    }
+    void reset_effect(sm::ChallengeRuntime&, int effect) override { fades_.reset_effect(effect); }
+    void loading_screen(bool open, bool instant) override {
+        fades_.loading_screen(open, instant);
+        log.push_back(std::string("PARTY_PLAY loading screen ") + (open ? instant ? "opened (instant)" : "opened" : "closed"));
+    }
+    bool teleport_fade_in_progress() const override { return fades_.transition(); }
+    // AI.PinAI / UnpinAI: message 2034883265 with the pin byte and no player id, so one flag for the skater on show. INFERRED: a
+    // pinned skater takes no pad input (main.cpp neutralizes it); the retail capture shows the skater standing through the 3-2-1.
+    void pin_player(int id, bool pin) override {
+        if (id < 0 || id >= player_count() || pinned_ == pin) return;
+        pinned_ = pin;
+        log.push_back(std::string("PARTY_PLAY ") + (pin ? "pinned" : "unpinned") + " (player " + std::to_string(id + 1) + ")");
     }
     void play_presentation(sm::ChallengeRuntime&, int group) override {
         V f = V::table();
@@ -413,8 +441,8 @@ private:
     std::set<std::string> volumes_;
     std::string volume_state_;
     std::vector<Delayed> delayed_;
-    std::vector<std::function<void()>> batch_;
-    int batch_frames_ = 0, batch_player_ = -1;
+    sm::ChallengeFades fades_;
+    bool pinned_ = false;
     int shown_ = -1, input_ = 0;
     std::array<float, 3> position_{};
     bool position_valid_ = false, spawn_on_board_ = true, finished_reported_ = false;

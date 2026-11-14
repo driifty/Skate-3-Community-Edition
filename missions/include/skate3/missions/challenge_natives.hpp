@@ -130,12 +130,23 @@ public:
     // ChallengeManager.SetPlayer: message 1221864495 -> PartyPlayUI 0x8289B0B8 (that player's skater and controller).
     virtual void set_active_player(int id) = 0;
     // cChallengeTeleportManager::TeleportPlayer 0x82D54C90 (AI.RepositionAI): move player `id` to a locator; the game posts
-    // skaterteleportcomplete { PlayerID } (and teleporttransitionfinished after a faded one) when done.
+    // skaterteleportcomplete { PlayerID } (and teleporttransitionfinished after a faded one) when done. `set_local` (RepositionAI's
+    // 6th argument, TeleportPlayer's last): once moved, that player becomes the local one (SetLocalIndex, and in Party Play the
+    // SetPlayer message 1221864495); a faded batch does it when its queue moves (0x82D55FA8, +64).
     virtual void teleport_player(ChallengeRuntime&, int id, const std::string& locator, int pos, bool reposition_marker,
-                                 double transition_seconds) = 0;
+                                 double transition_seconds, bool set_local) = 0;
     // cChallengeEffectsManager::StartEffect 0x82D5BEB0: OOB / FadeIn / FadeOut / FadeOutFadeIn over `seconds`; the game posts
     // effectfinished { Effect } when it ends.
     virtual void start_effect(ChallengeRuntime&, int effect, double seconds) = 0;
+    // Effects.ResetEffect 0x82D5B860 -> 0x82D5BFB0: an active slot finishes on the next update (effectfinished { Effect }).
+    virtual void reset_effect(ChallengeRuntime&, int) {}
+    // Challenge.OpenLoadingScreen 0x82840578 (`instant`) / CloseLoadingScreen 0x82840460: the FE fader (FrontEndManager).
+    virtual void loading_screen(bool, bool) {}
+    // AI.PinAI 0x8284ADC8 / UnpinAI 0x8284AF20: for a human player's skater (not a network game) the simulation broadcaster gets
+    // message 2034883265 with the pin byte 1 / 0; it carries no player id (AI skaters get skater flag 0x4000000 instead).
+    virtual void pin_player(int, bool) {}
+    // Challenge.GetTeleportFadeInProgress 0x828402D0: the teleport manager's transition flag (+52).
+    virtual bool teleport_fade_in_progress() const { return false; }
     // Presentations / NIS / highlight reels: the game posts presentationeventgroupfinished, nischallengenotify and
     // highlightreelcomplete when they end (the port shows none yet and completes them at once).
     virtual void play_presentation(ChallengeRuntime&, int group) = 0;
@@ -159,6 +170,51 @@ public:
 };
 
 void register_challenge_natives(ChallengeRuntime&, ChallengeGame&, ChallengeContext&);
+
+// The screen fades of a challenge, one object per game (research/PARTY_PLAY.md section 7):
+// - cChallengeEffectsManager (StartEffect 0x82D5BEB0, update 0x82D5BB80, finish 0x82D5BFB0): four 20-byte slots (OOB, FadeIn,
+//   FadeOut, FadeOutFadeIn) of active / finishing / time / total / persistent / delay. Each 60 Hz update takes 1/60 off a running
+//   slot and sends the fade amount: FadeIn t / T, FadeOut (T - t) / T (1 once it stays persistent), FadeOutFadeIn out over the
+//   first half and in over the second. A FadeOut that runs out stays at 1 and sends effectfinished at once; the others wait 5
+//   updates, then finish, and the update after that clears the slot and sends effectfinished { Effect }. Starting any effect but
+//   OOB while the FadeOut stays clears it (a second FadeOut only repeats its effectfinished).
+// - cChallengeTeleportManager's faded teleports (TeleportPlayer 0x82D54C90, effect listener 0x82D55940, update 0x82D55A20): a
+//   transition > 0.001 s (or any teleport while one runs) is queued; the first starts FadeOut(t / 2); its effectfinished moves
+//   the queue and waits 30 updates, then FadeIn(t / 2); the FadeIn's effectfinished ends the transition, moves anything queued
+//   since and sends teleporttransitionfinished (a message with no fields).
+// - The FE loading fader (OpenLoadingScreen 0x82840578, CloseLoadingScreen 0x82840460 -> 0x825E6BF8): open sets reason bit 1
+//   and, below full, a speed of 1 (instant) or 0.04; close clears the bit and with no reason left runs it out at -0.04.
+// INFERRED: the fade amount is the black over the game for that update (it is sent again every update, 0 when nothing runs);
+// the fader steps once per 30 Hz FE update (as the FE blur ramp in the port) and stops at 0 / 1.
+class ChallengeFades {
+public:
+    using Post = std::function<void(const std::string& message, ChallengeValue fields)>;
+    using Move = std::function<void()>;
+    void start_effect(int effect, double seconds, const Post&);
+    void reset_effect(int effect);
+    // true when the move waits for a transition (it runs later from update / an effect's end), false when it ran now
+    bool teleport(double seconds, Move, const Post&);
+    void loading_screen(bool open, bool instant);
+    void open_loading_screen_now(); // the fader already black (a challenge started from the Party Play setup: INFERRED)
+    void update(const Post&);       // one 60 Hz game update
+    bool transition() const { return in_transition_; }
+    float effect_amount() const { return amount_; }
+    float loading_alpha() const { return alpha_; }
+    float black() const { return 1.f - (1.f - amount_) * (1.f - alpha_); }
+
+private:
+    struct Slot { bool active = false, finishing = false, persistent = false; float time = 0, total = 0; int delay = 0; };
+    void finished(int effect, const Post&);
+    std::array<Slot, 4> slots_{};
+    float amount_ = 0;
+    bool in_transition_ = false;
+    float fade_in_seconds_ = 0;
+    int wait_ = 0;
+    std::vector<Move> queue_;
+    float alpha_ = 0, speed_ = 0, fe_carry_ = 0;
+    unsigned reasons_ = 0;
+    bool instant_out_ = false;
+};
 
 // The game finished a line for `player` (the ScoreModule's sequence complete): posts sequencecomplete { PlayerID, SequenceScore,
 // Wipedout }, then objectivecomplete { ObjectiveGroup, ObjectiveIndex = 0 } for each enabled objective group of that player (1-Up's
@@ -191,8 +247,12 @@ public:
     int input_player() const override { return input_; }
     void set_input_player(int id) override;
     void set_active_player(int id) override;
-    void teleport_player(ChallengeRuntime&, int id, const std::string& locator, int pos, bool marker, double seconds) override;
+    void teleport_player(ChallengeRuntime&, int id, const std::string& locator, int pos, bool marker, double seconds, bool set_local) override;
     void start_effect(ChallengeRuntime&, int effect, double seconds) override;
+    void reset_effect(ChallengeRuntime&, int effect) override { fades_.reset_effect(effect); }
+    void loading_screen(bool open, bool instant) override { fades_.loading_screen(open, instant); }
+    bool teleport_fade_in_progress() const override { return fades_.transition(); }
+    const ChallengeFades& fades() const { return fades_; }
     void play_presentation(ChallengeRuntime&, int group) override;
     void enter_nis(ChallengeRuntime&) override;
     void play_highlights(ChallengeRuntime&, int group) override;
@@ -218,8 +278,7 @@ private:
     std::map<int, std::pair<int, bool>> last_trick_;
     std::map<int, std::string> at_;                    // the locator each player stands at ("" once the player skates off)
     std::map<int, std::pair<std::uint64_t, std::string>> teleported_; // each player's last teleport: graph state entry, locator
-    std::vector<std::function<void()>> batch_;         // faded teleports waiting for the batch's fade
-    int batch_frames_ = 0, batch_player_ = -1;
+    ChallengeFades fades_;                             // TU3's effects / faded teleports / loading fader
     std::uint32_t seed_ = 12345;
     bool finished_ = false;
     int frame_ = 0;

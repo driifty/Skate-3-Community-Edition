@@ -1170,7 +1170,11 @@ std::optional<AptValue> PartyPlayScreen::native(std::string_view object, std::st
 }
 
 // ================================================================ Party Play ready screen (FE state 32)
-PartyPlayStartScreen::PartyPlayStartScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "PartyPlayPress_Start", {"FEPartyPlay"}) {}
+PartyPlayStartScreen::PartyPlayStartScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "PartyPlayPress_Start", {"FEPartyPlay"}) {
+    // FE state 32's OnEnter 0x8260FD88 sets the screen (SetScreen 68) on every entry, so the movie starts fresh and reads
+    // GetRoundText / GetPlayerReadyText again; a kept player showed the first turn's "Player 1 ready!" on every turn.
+    rebuild_each_open_ = true;
+}
 bool PartyPlayStartScreen::on_input(FeInput in) {
     if (in != FeInput::select) return false;
     accepted_ = true;

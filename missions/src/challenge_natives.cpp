@@ -91,9 +91,9 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("Challenge", "NotifyChallengeCompleteForObjectives", none); // 0x82840130: message 465417748 to objectives
     add("Challenge", "SendPlayerRoundResult", none);               // 0x8283FF98: online result message
     add("Challenge", "SendPlayerOverallResult", none);             // 0x82840070: online result message
-    add("Challenge", "OpenLoadingScreen", none);                    // 0x82840578: FE fade to the loading screen
-    add("Challenge", "CloseLoadingScreen", none);                   // 0x82840460
-    add("Challenge", "GetTeleportFadeInProgress", ret_false);      // 0x828402D0 (+52 of the teleport manager)
+    add("Challenge", "OpenLoadingScreen", [&g](ChallengeRuntime&, Args a) -> Out { g.loading_screen(true, getb(a, 0, false)); return {}; }); // 0x82840578
+    add("Challenge", "CloseLoadingScreen", [&g](ChallengeRuntime&, Args) -> Out { g.loading_screen(false, false); return {}; });           // 0x82840460
+    add("Challenge", "GetTeleportFadeInProgress", [&g](ChallengeRuntime&, Args) -> Out { return {V::boolean(g.teleport_fade_in_progress())}; }); // 0x828402D0 (+52 of the teleport manager)
 
     // ---------------------------------------------------------------- ChallengeManager
     add("ChallengeManager", "GetSkaterCount", [&g](ChallengeRuntime&, Args) -> Out { return {num(g.player_count())}; }); // 0x828446E0
@@ -146,8 +146,9 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("AI", "FilterPaths", none);
     add("AI", "FilterReset", none);
     add("AI", "GetNumCompetitors", [](ChallengeRuntime&, Args) -> Out { return {num(0)}; });
-    add("AI", "PinAI", none);   // 0x8284ADC8: humans: message 2034883265 (pins the player while waiting); HOST: inactive players are not drawn
-    add("AI", "UnpinAI", none);
+    // 0x8284ADC8 / 0x8284AF20: a human player's skater -> message 2034883265 (pin 1 / 0); HOST: inactive players are not drawn
+    add("AI", "PinAI", [&g](ChallengeRuntime&, Args a) -> Out { g.pin_player(geti(a, 0), true); return {}; });
+    add("AI", "UnpinAI", [&g](ChallengeRuntime&, Args a) -> Out { g.pin_player(geti(a, 0), false); return {}; });
     add("AI", "ClearBehavior", none);
     add("AI", "SetPreferredAIPathSkillLevel", none);
     add("AI", "SetScoreBiasMultiplier", none);
@@ -156,13 +157,13 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("AI", "FollowTrickPattern", ret_false);
     add("AI", "GetCharacterPercentageWillDoABDTrick", [](ChallengeRuntime&, Args) -> Out { return {num(0)}; });
     add("AI", "SpawnAIAtLocation", [&g](ChallengeRuntime& r, Args a) -> Out { // 0x8284A248: a player's skater at a location
-        g.teleport_player(r, geti(a, 0), locator_of(a, 1), geti(a, 0), true, 0);
+        g.teleport_player(r, geti(a, 0), locator_of(a, 1), geti(a, 0), true, 0, false);
         return {};
     });
     add("AI", "RepositionAI", [&g, trace](ChallengeRuntime& r, Args a) -> Out { // 0x8284A950 -> TeleportPlayer 0x82D54C90
         const int id = geti(a, 0);
         trace("AI.RepositionAI " + std::to_string(id) + " " + locator_of(a, 1));
-        g.teleport_player(r, id, locator_of(a, 1), geti(a, 2, id), getb(a, 3, false), getf(a, 4, 0));
+        g.teleport_player(r, id, locator_of(a, 1), geti(a, 2, id), getb(a, 3, false), getf(a, 4, 0), getb(a, 5, false));
         return {};
     });
 
@@ -490,7 +491,7 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("HighlightReel", "PlayHighlightReel", [&g](ChallengeRuntime& r, Args a) -> Out { g.play_highlights(r, handle_id(a, 0)); return {}; });
     add("HighlightReel", "PlayHighlightReelWithSpecifiedOrder", [&g](ChallengeRuntime& r, Args a) -> Out { g.play_highlights(r, handle_id(a, 0)); return {}; });
     add("Effects", "StartEffect", [&g](ChallengeRuntime& r, Args a) -> Out { g.start_effect(r, geti(a, 0), getf(a, 1)); return {}; }); // 0x82D5B7B8
-    add("Effects", "ResetEffect", none);
+    add("Effects", "ResetEffect", [&g](ChallengeRuntime& r, Args a) -> Out { g.reset_effect(r, geti(a, 0)); return {}; }); // 0x82D5B860
     add("VisualIndicators", "CreateGroup", [&c](ChallengeRuntime&, Args) -> Out { return {handle("indicators", c.next_handle++)}; });
     add("VisualIndicators", "DeleteGroup", none);
     add("VisualIndicators", "AddIndicator", none);
@@ -530,6 +531,96 @@ void challenge_sequence_complete(ChallengeRuntime& rt, ChallengeContext& c, int 
     }
 }
 
+// ==================================================================== ChallengeFades
+void ChallengeFades::start_effect(int effect, double seconds, const Post& post) { // StartEffect 0x82D5BEB0
+    if (effect < 0 || effect > 3) return;
+    // (effect != OOB also sets two game flags, +104 byte 130 and +108 bit 8; 0x82D5BFB0 clears them. Not ported.)
+    if (slots_[2].persistent) {
+        if (effect == 2) finished(2, post); // already out: the FadeOut's effectfinished again
+        else if (effect != 0) slots_[2] = {};
+    }
+    auto& s = slots_[static_cast<std::size_t>(effect)];
+    s.time = s.total = static_cast<float>(seconds);
+    s.active = true;
+}
+void ChallengeFades::reset_effect(int effect) { // ResetEffect 0x82D5B860 -> 0x82D5BFB0
+    if (effect < 0 || effect > 3) return;
+    auto& s = slots_[static_cast<std::size_t>(effect)];
+    if (s.active) s.finishing = true;
+}
+bool ChallengeFades::teleport(double seconds, Move move, const Post& post) { // TeleportPlayer 0x82D54C90
+    if (seconds > 0.001 || in_transition_) {
+        queue_.push_back(std::move(move));
+        if (!in_transition_) {
+            in_transition_ = true;
+            fade_in_seconds_ = static_cast<float>(seconds) * 0.5f;
+            // TU3 asks its ITeleportManager (vt+20, with the location's hash) first and, when that answers true, teleports at
+            // once and only waits the 30 updates. What that test is was not found; the port always fades out (INFERRED).
+            start_effect(2, seconds * 0.5, post);
+        }
+        return true;
+    }
+    move();
+    return false;
+}
+void ChallengeFades::finished(int effect, const Post& post) {
+    V m = V::table();
+    m.set("Effect", num(effect));
+    post("effectfinished", m);
+    if (!in_transition_) return; // the teleport manager's listener 0x82D55940
+    if (effect == 2) {
+        for (auto& mv : std::exchange(queue_, {})) mv(); // 0x82D55FA8
+        wait_ = 30;
+    } else if (effect == 1) {
+        in_transition_ = false;
+        wait_ = 0;
+        for (auto& mv : std::exchange(queue_, {})) mv();
+        post("teleporttransitionfinished", V::table()); // message -2012647376, 16 bytes: no fields
+    }
+}
+void ChallengeFades::loading_screen(bool open, bool instant) {
+    if (open) { // 0x82840578 (the fader's +2 / +4 hold test is not ported)
+        reasons_ |= 2u;
+        if (alpha_ < 1.f) speed_ = instant ? 1.f : 0.04f;
+        return;
+    }
+    reasons_ &= ~2u; // 0x825E6BF8(fader, 1, false)
+    if (reasons_ == 0 && (alpha_ > 0.f || speed_ > 0.f)) speed_ = std::exchange(instant_out_, false) ? -1.f : -0.04f;
+}
+void ChallengeFades::open_loading_screen_now() { reasons_ |= 2u; alpha_ = 1.f; speed_ = 0.f; }
+void ChallengeFades::update(const Post& post) {
+    amount_ = 0.f;
+    for (int i = 0; i < 4; ++i) { // 0x82D5BB80
+        auto& s = slots_[static_cast<std::size_t>(i)];
+        if (s.finishing) { s = {}; finished(i, post); continue; }
+        if (!s.active) continue;
+        if (s.delay != 0) {
+            if (--s.delay == 0 && s.active) s.finishing = true; // 0x82D5BFB0
+            continue;
+        }
+        s.time -= 0.016666668f;
+        const float half = s.total * 0.5f;
+        float amount = 0.f;
+        if (i == 1) amount = s.total > 0.f ? s.time / s.total : 0.f;
+        else if (i == 2) amount = s.persistent || s.total <= 0.f ? 1.f : (s.total - s.time) / s.total;
+        else if (i == 3) amount = half <= 0.f ? 0.f : s.time <= half ? s.time / half : (s.total - s.time) / half;
+        if (i != 0) amount_ = std::clamp(amount, 0.f, 1.f); // OOB sends its own message (the out-of-bounds effect, not a fade)
+        if (s.time <= 0.f) {
+            if (i == 2) { if (!s.persistent) { s.persistent = true; finished(2, post); } }
+            else s.delay = 5;
+        }
+    }
+    if (in_transition_ && wait_ > 0 && --wait_ == 0) start_effect(1, fade_in_seconds_, post); // 0x82D55A20
+    fe_carry_ += 1.f / 60.f;
+    while (fe_carry_ >= 1.f / 30.f - 1e-6f) {
+        fe_carry_ -= 1.f / 30.f;
+        if (speed_ == 0.f) continue;
+        alpha_ += speed_;
+        if (alpha_ >= 1.f) { alpha_ = 1.f; speed_ = 0.f; }
+        else if (alpha_ <= 0.f) { alpha_ = 0.f; speed_ = 0.f; }
+    }
+}
+
 // ==================================================================== HeadlessPartyGame
 HeadlessPartyGame::HeadlessPartyGame(int players) : players_(std::clamp(players, 1, 4)) {}
 
@@ -539,40 +630,31 @@ std::string HeadlessPartyGame::player_name(int id) const {
 }
 void HeadlessPartyGame::set_input_player(int id) { input_ = id; log_.push_back("input player " + std::to_string(id)); }
 void HeadlessPartyGame::set_active_player(int id) { active_ = id; log_.push_back("active player " + std::to_string(id)); }
-// cChallengeTeleportManager::TeleportPlayer 0x82D54C90: a transition > 0.001 s queues the teleport and starts one FadeOut for
-// the whole batch (t / 2); the queued players move when it ends and the batch sends one teleporttransitionfinished. Otherwise the
-// player moves at once. PhysOutModule_MissionSystem::Update 0x82DF18B0 posts skaterteleportcomplete { PlayerID } the next sim frame
+// cChallengeTeleportManager::TeleportPlayer 0x82D54C90 (ChallengeFades::teleport): a transition > 0.001 s queues the teleport
+// behind one FadeOut (t / 2); the queue moves when it ends, 30 updates later a FadeIn (t / 2) runs and its end sends one
+// teleporttransitionfinished. Otherwise the player moves at once. PhysOutModule_MissionSystem::Update 0x82DF18B0 posts skaterteleportcomplete { PlayerID } the next sim frame
 // for a skater whose physics output says it was teleported. INFERRED (research/PARTY_PLAY.md): spot_battle / hall_of_meat's
 // countdown re-teleports everyone on every skaterteleportcomplete (it could never finish if each repeat reported again), while
 // 1up's setup_run waits for one from every competitor, also those put back at the waiting spot they already stand at. The one
 // reading under which both run: a player teleported again to the same locator in the same graph state entry is not reported.
-void HeadlessPartyGame::teleport_player(ChallengeRuntime& r, int id, const std::string& locator, int, bool, double seconds) {
-    log_.push_back("teleport player " + std::to_string(id) + " -> " + locator + (seconds > 0.001 ? " (faded)" : ""));
+void HeadlessPartyGame::teleport_player(ChallengeRuntime& r, int id, const std::string& locator, int, bool, double seconds, bool set_local) {
+    log_.push_back("teleport player " + std::to_string(id) + " -> " + locator + (seconds > 0.001 ? " (faded)" : "") + (set_local ? " (local)" : ""));
     const auto entry = r.state_entries();
-    const auto move = [this, id, locator, entry]() {
+    const auto move = [this, id, locator, entry, set_local]() {
         const auto last = teleported_.find(id);
         const bool repeat = last != teleported_.end() && last->second.first == entry && last->second.second == locator;
         teleported_[id] = {entry, locator};
         at_[id] = locator;
+        if (set_local) { set_input_player(id); set_active_player(id); } // SetLocalIndex + the SetPlayer message (0x82D54C90)
         if (repeat) return;
         V m = V::table();
         m.set("PlayerID", V::number(id));
         delayed_.push_back({1, {"skaterteleportcomplete", m}});
     };
-    if (seconds > 0.001) {
-        if (batch_frames_ <= 0) {
-            batch_frames_ = std::max(1, static_cast<int>(seconds * 60));
-            batch_player_ = id;
-        }
-        batch_.push_back(move);
-        return;
-    }
-    move();
+    fades_.teleport(seconds, move, [&r](const std::string& message, V fields) { r.post(message, std::move(fields)); });
 }
-void HeadlessPartyGame::start_effect(ChallengeRuntime&, int effect, double seconds) {
-    V m = V::table();
-    m.set("Effect", V::number(effect));
-    delayed_.push_back({std::max(1, static_cast<int>(seconds * 60)), {"effectfinished", m}});
+void HeadlessPartyGame::start_effect(ChallengeRuntime& r, int effect, double seconds) {
+    fades_.start_effect(effect, seconds, [&r](const std::string& message, V fields) { r.post(message, std::move(fields)); });
 }
 void HeadlessPartyGame::play_presentation(ChallengeRuntime&, int group) {
     V m = V::table();
@@ -673,12 +755,7 @@ void HeadlessPartyGame::add_script_line(const std::string& line) {
 
 void HeadlessPartyGame::frame(ChallengeRuntime& rt, int frame) {
     frame_ = frame;
-    if (batch_frames_ > 0 && --batch_frames_ == 0) {
-        for (auto& m : std::exchange(batch_, {})) m();
-        V t = V::table();
-        t.set("PlayerID", V::number(batch_player_));
-        delayed_.push_back({1, {"teleporttransitionfinished", t}});
-    }
+    fades_.update([&rt](const std::string& message, V fields) { rt.post(message, std::move(fields)); });
     for (auto it = delayed_.begin(); it != delayed_.end();) {
         if (--it->first <= 0) { rt.post(it->second.first, it->second.second); it = delayed_.erase(it); }
         else ++it;

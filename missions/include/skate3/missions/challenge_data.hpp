@@ -39,6 +39,7 @@ public:
         std::string start_locator;         // global data Location
         std::string world;                 // global data World (dist_downtown ...)
         std::uint64_t world_key{};         // its `world` collection key
+        int source = 0;                    // where its collection was first read: 0 db.big, n the n-th DLC pack
     };
     std::optional<Challenge> challenge(std::string_view name) const;
     // Every challenges collection with a name, in the database's collection order (base vaults, then the DLC packs').
@@ -55,6 +56,7 @@ public:
 private:
     std::unique_ptr<assets::AttribDatabase> db_;
     std::vector<std::string> warnings_;
+    std::vector<std::size_t> source_ends_; // the collection count after db.big, then after each DLC pack
 };
 
 // A value of one Attrib field as the Lua binding pushes it (scalars, Text, RefSpec, locator structs, arrays with Count).

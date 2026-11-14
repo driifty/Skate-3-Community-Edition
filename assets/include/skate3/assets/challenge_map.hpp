@@ -190,7 +190,8 @@ public:
     bool closed() const { return state_ == State::closed; } // no FE state pushed (a screen may still be playing its outro)
     bool in_challenge_map() const { return state_ == State::challenge_map; }
     const FeBlur& blur() const { return crossbar_.blur(); }
-    void hold_pause_blur() { crossbar_.hold_blur(); } // ==== trick guide ==== the crossbar a Trick Guide return keeps, blurred again
+    void hold_pause_blur(bool dark = false) { crossbar_.hold_blur(dark); } // ==== trick guide ==== the crossbar a Trick Guide return keeps, blurred again
+    void release_pause_blur() { crossbar_.release_blur(); } // ==== Party Play ==== the ready screen's dark blur ends
     bool take_resume_career_request(){const bool value=resume_career_;resume_career_=false;return value;}
     // ==== career chain ==== a Career Challenge crossbar row the player chose (RestartChallenge / QuitChallenge / ChallengeObjectives).
     std::string take_challenge_action(){return std::exchange(challenge_action_,{});}

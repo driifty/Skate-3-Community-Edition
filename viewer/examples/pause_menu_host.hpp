@@ -580,6 +580,10 @@ public:
     std::string localize_utf8(std::string_view key)const{const auto t=crossbar_model->localize(key);return t.empty()?std::string(key):assets::fe_utf8(t);}
     // ==== Party Play ==== the ready screen between turns (partyplay/partyplay_start, FE state 32): FrontEnd.OpenPressADialog.
     bool open_party_start(int player,int round){if(!party_start_)return false;party_start_->setup(player,round);if(party_start_->is_open())party_start_->close();party_start_->open();return true;}
+    // ==== Party Play ==== this frame's fades (party_play_host.hpp, sm::ChallengeFades), set every frame a party runs: `world` = the
+    // challenge effect fade, under the HUD (the retail capture keeps the event banner up over a black world); `screen` = the FE
+    // loading fader, over the HUD and (INFERRED) under the ready / end screens.
+    void set_party_fade(float world,float screen){party_fade_={std::clamp(world,0.f,1.f),std::clamp(screen,0.f,1.f)};}
     bool party_start_active()const{return party_start_&&party_start_->is_open();}
     void close_party_start(){if(party_start_&&party_start_->is_open())party_start_->close();}
     // A pad input for the open ready screen; true once A accepted it (the screen closes).
@@ -916,17 +920,29 @@ public:
         pause_vertices.clear(); pause_batches.clear();
         // Game Settings > HUD (+0xA4): free skate hides the trick display (StartInGame 0x825D99C8 / 0x825DA2A0); other modes always show it.
         const bool hud=settings_.hud||!crossbar_model->mode().key.starts_with("FreePlay");
-        if(trick_display&&hud&&!pause_fe->active()&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
-        if(hud_central&&!pause_fe->active()&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
-        if(killed_it_&&!pause_fe->active()&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
-        if(hud_objective&&!pause_fe->active()&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
-        if(hud_distance&&!pause_fe->active()&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
-        if(hud_timer_&&!pause_fe->active()&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
-        if(hud_leaderboard_&&!pause_fe->active()&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== Party Play ==== leaderboard
-        if(hud_countdown_){if(!pause_fe->active()&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
+        // The in-game HUD is off while an FE state is up over the game: the pause stack, and (INFERRED from the retail capture: no
+        // leaderboard behind "Player 2 ready!" though spot_battle never hides it) Party Play's ready screen, FE state 32.
+        const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open());
+        if(!loading_outro)party_black(party_fade_[0]); // ==== Party Play ==== the challenge effect fade, under the HUD (set_party_fade)
+        if(trick_display&&hud&&!hud_off&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
+        if(hud_central&&!hud_off&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
+        if(killed_it_&&!hud_off&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
+        if(hud_objective&&!hud_off&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
+        if(hud_distance&&!hud_off&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
+        if(hud_timer_&&!hud_off&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
+        if(hud_leaderboard_&&!hud_off&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== Party Play ==== leaderboard
+        if(hud_countdown_){if(!hud_off&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
             for(const auto& cue:std::exchange(hud_countdown_->sounds,{}))dispatch_sound(cue);}
-        if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
+        if(hud_tutorial_&&!hud_off&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
+        if(!loading_outro)party_black(party_fade_[1]); // ==== Party Play ==== the FE loading fader (set_party_fade), over the HUD
+        party_fade_={0.f,0.f};
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
+        if(party_start_){ // ==== Party Play ==== the ready screen (partyplay/partyplay_start, FE state 32)
+            // The world behind it is the FE background blur at its dark floor (tint 30): the retail capture shows it blurred and
+            // nearly black, as the pause blur's darker variant (FeBlur). INFERRED: who requests it for FE state 32 was not found.
+            if(party_start_->is_open()){if(!pause_fe->active())pause_fe->hold_pause_blur(true);party_blur_=true;}
+            else if(std::exchange(party_blur_,false)&&!pause_fe->active())pause_fe->release_pause_blur();
+        }
         if(party_start_&&party_start_->is_open()){party_start_->update(dt);if(!pause_fe->active()&&!loading_outro)party_start_->render(pause_vertices,pause_batches);} // ==== Party Play ==== ready screen
         if(throwdown_results_&&throwdown_results_->is_open()){ // ==== Party Play ==== results
             static const bool td_trace=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TRACE_THROWDOWN")==0&&e;std::free(e);return on;}();
@@ -1586,17 +1602,27 @@ private:
                     const auto set=[&](const assets::AttribCollection& c,std::uint64_t field){const auto f=db.resolve_field(c,field);
                         return f&&f->value&&std::any_of(f->value->raw.begin(),f->value->raw.end(),[](std::uint8_t b){return b!=0;});};
                     std::unordered_set<std::uint64_t> seen;
+                    // Ascending collection key: the retail capture opens on John Rattray (01E75E70D00E5847, the lowest key) for
+                    // every player (OnEnter sets each index to 0). INFERRED: the Attrib class table walk gives that order.
+                    std::vector<std::pair<std::uint64_t,assets::PartyPlayScreen::Skater>> keyed;
                     for(const auto& c:db.collections()){
                         if(c.class_key!=root->class_key||parents.contains(c.key)||!seen.insert(c.key).second)continue;
                         try{
                             if(!set(c,0x95E4332C22316FF9ull)||!set(c,0x9A19F602E62EC9E0ull))continue;
                             const auto label=db.resolve_field(c,0x174B301910A902C9ull);
-                            out.push_back({db.name(c.key),label&&label->value?label->value->text():std::string()});
+                            keyed.push_back({c.key,{db.name(c.key),label&&label->value?label->value->text():std::string()}});
                         }catch(const std::exception&){}
                     }
+                    std::stable_sort(keyed.begin(),keyed.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+                    for(auto& k:keyed)out.push_back(std::move(k.second));
                     std::cout<<"PARTY_PLAY "<<out.size()<<" skaters from db.big characters_marquee\n";
                     return out;};
-                party_play_->load_locations=[this]{return party_play_locations?party_play_locations():std::array<std::vector<assets::PartyPlayScreen::Location>,4>{};};
+                party_play_->load_locations=[this]{
+                    auto lists=party_play_locations?party_play_locations():std::array<std::vector<assets::PartyPlayScreen::Location>,4>{};
+                    char* trace=nullptr;std::size_t trace_n=0;const bool traced=_dupenv_s(&trace,&trace_n,"SKATE3_PARTY_TRACE")==0&&trace;std::free(trace);
+                    if(traced)for(std::size_t e=0;e<lists.size();++e)for(std::size_t i=0;i<lists[e].size();++i) // test aid: the lists in menu order
+                        std::cout<<"PARTY_PLAY list "<<e<<' '<<i<<' '<<lists[e][i].challenge<<" \""<<localize_utf8(lists[e][i].title)<<"\"\n";
+                    return lists;};
             }catch(const std::exception& e){std::cerr<<"FE screen PartyPlay unavailable: "<<e.what()<<'\n';}
         }
         // Edit Skaters > Edit Skater: Create-A-Skater (FE state 15, cas/createskater).
@@ -2150,6 +2176,13 @@ private:
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
     std::vector<std::string> party_play_recipes_;
     std::unique_ptr<assets::PartyPlayStartScreen> party_start_; // ==== Party Play ==== ready screen
+    std::array<float,2> party_fade_{}; bool party_blur_=false; // ==== Party Play ==== set_party_fade; the ready screen holds the dark FE blur
+    void party_black(float alpha){ // one full-screen black quad (untextured UI vertices, as LoadingScreen::render_black_transition)
+        if(alpha<=0.f)return;
+        pause_batches.push_back({static_cast<std::uint32_t>(pause_vertices.size()),6,false});
+        for(const auto xy:std::array<std::array<float,2>,6>{{{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}}}){
+            render::UiVertex v;v.position[0]=xy[0];v.position[1]=xy[1];v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=alpha;v.texture=0xffffffffu;pause_vertices.push_back(v);}
+    }
     std::unique_ptr<assets::ThrowdownResultsScreen> throwdown_results_; // ==== Party Play ==== versus results
     std::unique_ptr<assets::ManualMeterHud> manual_meter_;
     std::unique_ptr<assets::EndChallengeScreen> end_challenge_,end_failed_; // ==== missions ==== won / lost

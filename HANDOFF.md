@@ -1,3 +1,18 @@
+PARTY PLAY vs RETAIL CAPTURE (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
+- The user's retail video (M:\videos\Videos\skate 3 cpp build\RETAIL PP.mp4) showed: wrong menu defaults, wrong fades, the
+  skater moving during the 3-2-1, no dark overlay behind the ready screen. All fixed from TU3 code; research/PARTY_PLAY.md
+  section 7 has the addresses and what is INFERRED.
+- Menu: skaters and locations by ascending attrib key (John Rattray; Spot Battle opens on Wrong Hole and steps through the
+  retail sequence), DLC packs' locations after the base ones (`ChallengeDatabase::Challenge::source`).
+- Fades: `missions::ChallengeFades` = cChallengeEffectsManager + the teleport manager's faded teleports + the FE loading fader,
+  used by the lab's HeadlessPartyGame and the viewer host; effect fade drawn under the HUD, loader over it
+  (`set_party_fade`). Lab default 20 min (4-player Spot Battles now run ~16); all 72 placed challenges finish with 2 / 3 / 4.
+- AI.PinAI / UnpinAI -> neutral pad (main.cpp control_tick); RepositionAI's 6th argument switches the shown player at the
+  teleport; ready screen: dark FE blur (FeBlur dark), rebuilt per open (it read "Player 1" every turn), in-game HUD hidden.
+- TimerHUD text is TU3's whole seconds ("20", "1:20"; shared with career timers).
+- Hidden runs with `--validation`, 0 messages; `SKATE3_PARTY_TRACE=1` also prints the setup lists in menu order.
+- Not done: fly-through presentations / event banner, the waiting player's ghost, spot chevrons.
+
 PARTY PLAY LEADERBOARD (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
 - The in-play leaderboard is hosted: hud2/leaderboardhud via `HudLeaderboardScreen` (assets/hud_leaderboard.cpp) over
   `ChallengeHud::Leaderboard`, which now follows TU3's LeaderboardHUDData (Reset 0x8266A5D0, the HUD2 Leaderboard* natives'

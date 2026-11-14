@@ -159,8 +159,10 @@ ChallengeDatabase::ChallengeDatabase(const std::filesystem::path& db_big, const 
         }
     };
     add_challenge_vaults(db_big);
+    source_ends_.push_back(db_->collections().size());
     for (const auto& p : dlc_bigs) {
         try { add_challenge_vaults(p); } catch (const std::exception& x) { warnings_.push_back(p.string() + ": " + x.what()); }
+        source_ends_.push_back(db_->collections().size());
     }
 }
 
@@ -186,11 +188,16 @@ std::optional<ChallengeDatabase::Challenge> ChallengeDatabase::challenge(std::st
 std::vector<ChallengeDatabase::Challenge> ChallengeDatabase::challenges() const {
     std::vector<Challenge> out;
     std::unordered_set<std::uint64_t> seen;
-    for (const auto& c : db_->collections()) {
+    const auto& all = db_->collections();
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const auto& c = all[i];
         if (c.class_key != kChallenges || !seen.insert(c.key).second) continue;
         const auto name = db_->name(c.key);
         if (name.empty()) continue;
-        if (auto ch = challenge(name); ch && ch->key == c.key) out.push_back(std::move(*ch)); // an unnamed key's hex name hashes elsewhere
+        if (auto ch = challenge(name); ch && ch->key == c.key) { // an unnamed key's hex name hashes elsewhere
+            ch->source = static_cast<int>(std::upper_bound(source_ends_.begin(), source_ends_.end(), i) - source_ends_.begin());
+            out.push_back(std::move(*ch));
+        }
     }
     return out;
 }
