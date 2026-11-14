@@ -181,16 +181,23 @@ void Managers::attach(ObjectiveGroup& group) {
     if (!catalog_ || !group.activity || group.objectives.empty()) return;
     const auto* mission = catalog_->find(group.activity->id);
     if (!mission) return;
-    auto& runtime = runtimes_[group.activity];
-    if (!runtime) {
-        try {
-            runtime = std::make_unique<missions::ObjectiveRuntime>(*mission);
-        } catch (const std::exception& error) {
-            if (runtime_.log) runtime_.log(std::string("CHALLENGE_OBJECTIVES ") + group.activity->id + ": the predicates do not load (" + error.what() + "); objectives only complete when forced");
-            runtimes_.erase(group.activity);
-            return;
+    missions::ObjectiveRuntime* runtime = nullptr;
+    if (const auto it = adopted_.find(group.activity); it != adopted_.end()) {
+        runtime = it->second; // the game's own
+    } else {
+        auto& owned = runtimes_[group.activity];
+        if (!owned) {
+            try {
+                owned = std::make_unique<missions::ObjectiveRuntime>(*mission);
+            } catch (const std::exception& error) {
+                if (runtime_.log) runtime_.log(std::string("CHALLENGE_OBJECTIVES ") + group.activity->id + ": the predicates do not load (" + error.what() + "); objectives only complete when forced");
+                runtimes_.erase(group.activity);
+                return;
+            }
         }
+        runtime = owned.get();
     }
+    if (!runtime) return;
     // The runtime group with the same objectives in the same order (the catalogue names an objective by its record name;
     // the record's key is the hash of that name).
     for (std::size_t candidate = 0; candidate < runtime->group_count(); ++candidate) {
@@ -201,7 +208,7 @@ void Managers::attach(ObjectiveGroup& group) {
             same = group.objectives[k].record && members[k] < mission->objectives.size() &&
                    assets::attrib_hash64(mission->objectives[members[k]].name) == group.objectives[k].record.collection->key;
         if (!same) continue;
-        group.runtime = runtime.get();
+        group.runtime = runtime;
         group.runtime_group = candidate;
         for (std::size_t k = 0; k < members.size(); ++k) group.objectives[k].mission_index = static_cast<int>(members[k]);
         return;
@@ -254,6 +261,26 @@ void Managers::evaluate(const missions::Frame& frame) {
             host().request(request);
         }
     }
+    sync_groups();
+}
+
+void Managers::adopt(Activity& activity, missions::ObjectiveRuntime* external) {
+    for (const auto& group : groups_)
+        if (group->activity == &activity && group->runtime) { // the old runtime is going away
+            group->runtime = nullptr;
+            for (auto& objective : group->objectives) objective.mission_index = -1;
+        }
+    runtimes_.erase(&activity);
+    if (external) adopted_[&activity] = external;
+    else adopted_.erase(&activity);
+    if (external)
+        for (const auto& group : groups_)
+            if (group->activity == &activity) attach(*group);
+}
+
+void Managers::sync() { sync_groups(); }
+
+void Managers::sync_groups() {
     for (const auto& group : groups_) {
         if (!group->runtime) continue;
         for (const auto& event : group->runtime->take_group_events(group->runtime_group)) {
@@ -285,6 +312,7 @@ void Managers::shutdown(Activity& activity) {
     std::erase_if(handles_, [&](const auto& h) { return h->activity == &activity; });
     std::erase_if(hud_groups_, [&](const HudGroup& g) { return g.activity == &activity; });
     runtimes_.erase(&activity);
+    adopted_.erase(&activity);
 }
 
 void Managers::activate(ObjectiveGroup& group) {

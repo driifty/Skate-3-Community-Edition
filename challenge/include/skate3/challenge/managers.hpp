@@ -83,6 +83,12 @@ public:
     // Once per sim frame, before update(): runs the predicates of every evaluated group on this frame's gameplay telemetry
     // and posts what changed (objectiveactivate / objectivecomplete / allobjectivecomplete / objectivefailed, all queued).
     void evaluate(const missions::Frame& frame);
+    // The game already runs the challenge's predicates itself (the deck viewer's MissionHost steps a
+    // missions::ObjectiveRuntime with the real telemetry): objective groups of `activity` are backed by THAT runtime
+    // (not owned here, not stepped by evaluate) and `sync()` is called after the game stepped it.
+    void adopt(Activity& activity, missions::ObjectiveRuntime* external);
+    // After the game stepped its adopted runtimes: their events and status changes are posted, as evaluate() does.
+    void sync();
     // ShutdownActivity (the pending reset of a completed / terminated activity): its groups, handles and predicates go.
     void shutdown(Activity& activity);
 
@@ -147,6 +153,8 @@ private:
 
     const missions::Catalog* catalog_{};
     std::map<Activity*, std::unique_ptr<missions::ObjectiveRuntime>> runtimes_;
+    std::map<Activity*, missions::ObjectiveRuntime*> adopted_;
+    void sync_groups();
     void attach(ObjectiveGroup& group);
     void mirror(ObjectiveGroup& group);
     Host& host() { return host_ ? *host_ : fallback_; }
