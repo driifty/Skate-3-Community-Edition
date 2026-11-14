@@ -25,6 +25,9 @@ inline constexpr std::string_view kMainBank = "data/db/challengebanks/main";
 inline constexpr std::uint64_t kFieldLocalData = 0xD7BB2B160CAF8ED6ull;
 inline constexpr std::uint64_t kFieldGraphStates = 0x3CB7BA2AFC9BDE42ull;
 inline constexpr std::uint64_t kFieldStateHandlers = 0x810394ECEFE7E48Bull;
+// The progression graphs (progression_stategraph / progression_state / progression_handler, the career's actions) have the
+// same shape; their state list (same field key) and handler list hold ClassRefSpec elements, and the handler list's key is:
+inline constexpr std::uint64_t kFieldProgressionStateHandlers = 0x2CCC81EDC5EC2AAAull;
 inline constexpr std::uint64_t kFieldHandlerMessageId = 0x6931057318D2132Eull;
 inline constexpr std::uint64_t kFieldHandlerChunk = 0xC3CD4B4183274819ull;
 

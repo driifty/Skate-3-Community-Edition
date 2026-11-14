@@ -181,6 +181,50 @@ int main(int argc, char** argv) try {
             }
         }
     }
+    // The progression state graphs (the career: actions' graphs in data/db/progressionbanks/main and each pack's bank): the
+    // same record shape on the progression_* classes.
+    {
+        std::size_t progression_graphs = 0, progression_states = 0, progression_handlers = 0, actions = 0;
+        const auto graph_class = assets::attrib_hash64("progression_stategraph"), action_class = assets::attrib_hash64("progression_action");
+        for (const auto& info : db.vaults()) {
+            if (info.path.find("/progressionbanks/") == std::string::npos) continue;
+            const auto* vault = db.vault(info.path);
+            if (!vault) continue;
+            for (const auto& collection : vault->collections()) {
+                if (collection.class_key == action_class) ++actions;
+                if (collection.class_key != graph_class) continue;
+                std::vector<std::string> notes;
+                const auto graph = challenge::load_graph(db, assets::ChallengeDb::Ref{vault, &collection, info.path}, &notes);
+                if (graph.states.empty()) continue; // a parent record
+                ++progression_graphs;
+                graph_problems += notes.size();
+                for (auto& note : notes) problem("progression graph " + note);
+                for (const auto& state : graph.states) {
+                    ++progression_states;
+                    for (const auto& handler : state.handlers) {
+                        if (handler.chunk.empty()) continue;
+                        try {
+                            lua.run_retail_chunk(handler.chunk, graph.name + "/" + state.name + "/" + handler.message);
+                            ++progression_handlers;
+                        } catch (const std::exception& error) {
+                            ++graph_problems;
+                            problem(error.what());
+                        }
+                    }
+                }
+                if (graph.name == show) {
+                    std::cout << "PROGRESSION " << graph.name << " (" << info.path << ")\n";
+                    for (const auto& state : graph.states) {
+                        std::cout << "  state " << state.name << ':';
+                        for (const auto& handler : state.handlers) std::cout << ' ' << handler.message;
+                        std::cout << '\n';
+                    }
+                }
+            }
+        }
+        std::cout << "CHALLENGE_DB progression graphs=" << progression_graphs << " states=" << progression_states << " handlers=" << progression_handlers
+                  << " actions=" << actions << '\n';
+    }
     std::cout << "CHALLENGE_DB challenges=" << challenges << " with a state graph=" << with_graph << " without local data=" << without_local
               << " distinct graphs=" << graphs.size() << " handlers defined=" << defined << " graph problems=" << graph_problems << '\n';
     if (list)

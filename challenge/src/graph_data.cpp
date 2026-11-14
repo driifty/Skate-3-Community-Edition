@@ -10,6 +10,23 @@ std::string text_of(const assets::ChallengeDb& db, const Ref& ref, std::string_v
     const auto* value = db.field(ref, field);
     return value && value->is_text() && !value->array ? value->text() : std::string();
 }
+// The collections a reference array names. Challenge graphs store Attrib::RefSpec elements (24 bytes: class, key, extra);
+// the progression classes store Attrib::Gen::ClassRefSpec_<class> elements (16 bytes: the collection key first, the class
+// fixed by the type), resolved in the record's own vault, then the always-loaded banks.
+std::vector<Ref> follow_list(const assets::ChallengeDb& db, const Ref& owner, const assets::AttribValue& value, std::string_view class_name) {
+    if (!value.array || value.array->stride >= 24) return db.follow_all(owner, value);
+    std::vector<Ref> out;
+    const auto class_key = assets::attrib_hash64(class_name);
+    for (const auto& item : value.array->items) {
+        std::uint8_t spec[24]{};
+        for (int i = 0; i < 8; ++i) {
+            spec[i] = static_cast<std::uint8_t>(class_key >> (56 - 8 * i));
+            spec[8 + i] = i < static_cast<int>(item.size()) ? item[static_cast<std::size_t>(i)] : std::uint8_t{0};
+        }
+        out.push_back(db.follow(owner, spec, value.heap));
+    }
+    return out;
+}
 Ref follow_field(const assets::ChallengeDb& db, const Ref& ref, std::uint64_t field) {
     const auto* value = db.field(ref, field);
     if (!value || value->array) return {};
@@ -77,9 +94,11 @@ missions::GraphDef load_graph(const assets::ChallengeDb& db, const Ref& graph, s
     out.key = graph.collection->key;
     out.vault = graph.vault;
     out.name = text_of(db, graph, "Name");
-    const auto* states = db.field(graph, kFieldGraphStates);
+    Ref states_owner;
+    const auto* states = db.field(graph, kFieldGraphStates, &states_owner);
     if (!states) return out;
-    for (const auto& state_ref : db.follow_all(graph, *states)) {
+    const bool progression = graph.collection->class_key == assets::attrib_hash64("progression_stategraph");
+    for (const auto& state_ref : follow_list(db, states_owner, *states, "progression_state")) {
         if (!state_ref) {
             note(out.name + ": a state reference does not resolve");
             continue;
@@ -87,8 +106,9 @@ missions::GraphDef load_graph(const assets::ChallengeDb& db, const Ref& graph, s
         missions::StateDef state;
         state.key = state_ref.collection->key;
         state.name = text_of(db, state_ref, "Name");
-        if (const auto* handlers = db.field(state_ref, kFieldStateHandlers)) {
-            for (const auto& handler_ref : db.follow_all(state_ref, *handlers)) {
+        Ref handlers_owner;
+        if (const auto* handlers = db.field(state_ref, progression ? kFieldProgressionStateHandlers : kFieldStateHandlers, &handlers_owner)) {
+            for (const auto& handler_ref : follow_list(db, handlers_owner, *handlers, "progression_handler")) {
                 if (!handler_ref) {
                     note(out.name + "/" + state.name + ": a handler reference does not resolve");
                     continue;
