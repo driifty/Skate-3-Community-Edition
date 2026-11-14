@@ -1,3 +1,35 @@
+PLAYTEST BUILD 296086 (2026-11-14, Claude coordinator; user 2026-11-13: "rebuild playtest now with the icon and new exe name
+make sure you use all the new shi weve added", chose "Turn sound on"; paused overnight, then "right do it now"):
+build-dist\Skate3Native-playtest refreshed in place, NOT zipped. Main 720500e, not pushed.
+- Contents: every merge since 612390 (6f70d9c): living-world passes, cheat codes in the game's popup and Drifty's GitHub
+  commits (459f1b4, abc3b10), cloth / hair c67b49b, Bean Plant 8617af9, exe icon 6f246a0, body tricks 47d4d24, F2 = TU3's
+  Manual Cam 538a058, mount stance a1bbc85, park-editor-ui e9d80f8, sounds aec41a1, sound-retail 6cecf00. Release build-main
+  clean, ctest 194 / 194 (-j 1).
+- Exe: build-main's skate3_deck_viewer.exe ships as _internal\skate3.exe (md5 784cd3709461; icon resource 1, ExtractIconEx
+  counts 1). The old _internal\skate3_deck_viewer.exe, launch.bat, README.txt, config.ini and the stale
+  vulkan-map-...-10209595291076113390-...cache went to the coordinator scratchpad playtest-before-296086.
+  skate3_controller_config.exe unchanged.
+- Sound ON (user): launch.bat no longer passes --mute-audio. Shipped in _internal\private\game-data\audio: the retail
+  audiofiles.big, grains.big, wheels.big and MixMapSK8.mxb (exactly the files the engine opens, per the sounds session; db.big
+  was already there). Testers get every player sound class and the FE sounds; WORLD_AMBIENCE and MUSIC stay unavailable
+  (decoded data only, see SOUND FROM THE RETAIL FILES ALONE). The in-repo copy still finds the repo's decoded
+  private\game-audio by walking up from the exe (resolve_demo_asset), so it plays world ambience that unzipped copies won't.
+- New retail file: big\fedata.big. Since Drifty's retail-direct front end, PauseMenuHost::load / RetailFrontendFiles read
+  fedata.big + fedynamic.big + miscboot.big; without fedata.big there is no menu.
+- launch.bat (LF): BUILD_ID 296086; calls "%~dp0skate3.exe"; root-length limit 226 -> 238 (rem, LEQ, warning); --mute-audio
+  and its rem removed. README: title / console line and a NEW in 296086 list (music and the city's ambience not in yet).
+  config.ini: the tester's values kept; debug_camera comment = the Manual Cam controls; speed_wobble_strength /
+  speed_wobble_start / speed_camera_shake appended with their defaults. Discord changelog for the user:
+  build-dist\playtest-296086-discord.md (ignored).
+- Verified on M:\S3T\slim (outside the dev tree, same refresh): hidden sound run with --audio-out null: the 16 player sound
+  classes + FE ready, CONTACTS_ENGINE and WHEELS_ENGINE on, 17 streams, peak 0.46, only MUSIC / WORLD_AMBIENCE unavailable.
+  The 612390 scenarios (University; travel University -> DownTown -> Industrial -> MegaPark -> SanitariumDLC -> University;
+  Edit Skater photo; Free Play picker round trip; --living-world): all exit 0, SHUTDOWN clean, validation 0; problem lines new
+  vs 612390: only "PARTICLES texture smoke.Texture ... not drawn (PROVISIONAL)" and an empty "SUBMENU Popup missing native
+  calls:" header. build-dist itself: run.bat --hidden --no-controller --frames 600 --audio-out null on a scratch copy of its
+  save: exit 0, SHUTDOWN clean, validation 0; that run built the new shader cache.
+- Not driven: park editor, Replay Editor, cheat entry, Call Skater (their sessions checked them).
+
 SOUND FROM THE RETAIL FILES ALONE (2026-11-13 late, Claude side session, branch `sound-retail` off main 39a9f7c, worktree
 `..\skate3-sound-retail`, build `.TESTING BUILDS\builds\sound-retail`; coordinator: the playtest is getting sound, testers have no
 decoded `private\game-audio`, and most classes were gated on those folders even on the audio engine). DONE and MERGED into main
