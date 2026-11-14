@@ -339,7 +339,7 @@ if(TARGET skate3_missions)
   # ==== career story ==== the run-time challenge database and the retail Lua chunks over the user's own db.big + DLC packs
   # (assets/challenge_db.hpp, missions/lua_chunk.hpp; research/CAREER_STORY.md)
   add_executable(skate3_challenge_db_check challenge_db_check.cpp)
-  target_link_libraries(skate3_challenge_db_check PRIVATE skate3_missions skate3_assets)
+  target_link_libraries(skate3_challenge_db_check PRIVATE skate3_challenge skate3_missions skate3_assets)
   if(MSVC)
     target_compile_options(skate3_challenge_db_check PRIVATE /W4 /WX /permissive-)
   endif()
