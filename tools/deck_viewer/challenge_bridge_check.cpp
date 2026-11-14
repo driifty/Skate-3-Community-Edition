@@ -7,6 +7,8 @@
 //   skate3_challenge_bridge_check <game data folder> <challenge id> [--frames N] [--trace] [--no-dlc]
 //        [--force FRAME[:GROUP]] ...          complete the next open objective of an objective group (0 = owned, 1.. = Kill It)
 //        [--choice FRAME:continue|retry|quit] ...  answer the end dialog
+//        [--sequence FRAME:SCORE] ...         the player lands a sequence worth SCORE (1-Up, Own the Lot accumulation)
+//        [--sequence-every N:SCORE]           such a sequence every N frames while the player is free to skate
 //        [--points FRAME:POINTS] ...          a banked score for the owned group (score challenges: Own the Spot)
 //        [--goto FRAME:NAME] ...              the scripted player moves into the trigger volume whose name contains NAME
 //        [--rider FRAME:ID:NAME] ...          challenge AI skater ID moves into that volume (race opponents)
@@ -54,6 +56,9 @@ int main(int argc, char** argv) try {
     std::multimap<int, int> forces;
     std::map<int, std::string> choices;
     std::multimap<int, double> points;
+    std::map<int, float> sequences;
+    int sequence_every = 0;
+    float sequence_every_score = 0.f;
     std::map<int, std::string> gotos;
     std::map<int, float> distance_changes;
     std::multimap<int, std::pair<int, std::string>> rider_moves;
@@ -90,6 +95,17 @@ int main(int argc, char** argv) try {
             const auto first = spec.find(':');
             const auto second = first == std::string::npos ? first : spec.find(':', first + 1);
             if (second != std::string::npos) rider_moves.emplace(std::atoi(spec.c_str()), std::make_pair(std::atoi(spec.c_str() + first + 1), spec.substr(second + 1)));
+        } else if (arg == "--sequence") { // FRAME:SCORE: the player lands a sequence worth SCORE (the owned group's next objective completes)
+            const auto spec = next();
+            if (const auto colon = spec.find(':'); colon != std::string::npos) {
+                sequences.emplace(std::atoi(spec.c_str()), static_cast<float>(std::atof(spec.c_str() + colon + 1)));
+            }
+        } else if (arg == "--sequence-every") { // N:SCORE: such a sequence every N frames while the player is free to skate
+            const auto spec = next();
+            if (const auto colon = spec.find(':'); colon != std::string::npos) {
+                sequence_every = std::atoi(spec.c_str());
+                sequence_every_score = static_cast<float>(std::atof(spec.c_str() + colon + 1));
+            }
         } else if (arg == "--points") {
             const auto spec = next();
             if (const auto colon = spec.find(':'); colon != std::string::npos) points.emplace(std::atoi(spec.c_str()), std::atof(spec.c_str() + colon + 1));
@@ -264,6 +280,21 @@ int main(int argc, char** argv) try {
                 objectives->add_group_points(0, it->second);
                 std::cout << "CHALLENGE_BRIDGE [" << frame << "] " << it->second << " points banked (owned group total " << objectives->group_points(0) << ")" << std::endl;
             }
+        {
+            std::optional<float> landed;
+            if (const auto it = sequences.find(frame); it != sequences.end()) landed = it->second;
+            else if (sequence_every > 0 && frame % sequence_every == 0) landed = sequence_every_score;
+            // Only while the player skates (a pinned player is waiting for a turn or a countdown).
+            if (auto* objectives = host.objective_runtime(); landed && objectives && bridge.running() && !bridge.pinned(0)) {
+                bridge.test_sequence(*landed);
+                for (const auto index : objectives->group_objectives(0)) {
+                    if (objectives->group_status(0, index) == missions::ObjectiveStatus::complete) continue;
+                    objectives->set_group_status(0, index, missions::ObjectiveStatus::complete);
+                    std::cout << "CHALLENGE_BRIDGE [" << frame << "] the player lands a sequence: " << *landed << std::endl;
+                    break;
+                }
+            }
+        }
         const auto range = forces.equal_range(frame);
         for (auto it = range.first; it != range.second; ++it) {
             auto* objectives = host.objective_runtime();

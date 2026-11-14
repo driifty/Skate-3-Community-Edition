@@ -114,6 +114,7 @@
 // process straight from the retail archives (challenge::build_retail_catalog; no converted bundle). nullptr when the retail
 // data is not there or does not build (the caller then falls back to --mission-bundle / private/missions/*.s3mission).
 struct RetailChallengeData{std::unique_ptr<skate3::assets::ChallengeDb> db;skate3::missions::Catalog catalog;
+    std::vector<skate3::challenge::RetailCatalogStats::GlobalLocator> locators; // every global locator (the story's teleport events name them)
     skate3::viewer::host::MissionNpcTables npcs;}; // ==== career story ==== sign-up characters, leaders, indicators, props (mission_npcs.hpp)
 static const RetailChallengeData* retail_challenge_data(const std::optional<std::filesystem::path>& game_big_dir){
     static std::unique_ptr<RetailChallengeData> data;static bool tried=false;
@@ -138,6 +139,7 @@ static const RetailChallengeData* retail_challenge_data(const std::optional<std:
                      <<" sign-up indicators="<<built->npcs.emblems.size()<<" keep-others challenges="<<built->npcs.keep_others.size()<<" warnings="<<npcs.warnings.size()<<std::endl;
             for(const auto& w:npcs.warnings)std::cout<<"MISSION_NPCS warning: "<<w<<'\n';
         }catch(const std::exception& error){std::cout<<"MISSION_NPCS retail build failed ("<<error.what()<<"): no sign-up characters, leaders or indicators"<<std::endl;}
+        built->locators=std::move(stats.locators);
         data=std::move(built);
     }catch(const std::exception& error){std::cout<<"MISSION_CATALOG retail build failed ("<<error.what()<<"): using the converted bundle if there is one"<<std::endl;}
     return data.get();
@@ -10058,6 +10060,38 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(menu->open_reward_summary(*reward_pending))std::cout<<"REWARDS unlockoverlay opened (board sales "<<reward_pending->total_before<<" + owned "
                                 <<reward_pending->owned_reward<<" + killed "<<reward_pending->killed_reward<<")"<<'\n';
                             reward_pending.reset();}
+#if defined(SKATE3_HAS_CHALLENGE)
+                        // ==== career story ==== the story's teleport (progression Events type 8: locator, world). With an auto sign-up
+                        // pending the sign-up arrival below places the player (TU3 shows the poster next); else the player goes to the
+                        // locator: in this world Actor::Teleport, in another one a world load (as a walk-in teleport).
+                        if(retail_career&&retail_challenges)if(const auto event=retail_career->take_event_teleport();event&&!mission_host->pending_auto_signup()){
+                            const auto* entry=worlds.find(event->world);
+                            const std::string stream=entry&&!entry->stream.empty()?entry->stream:event->world;
+                            const skate3::challenge::RetailCatalogStats::GlobalLocator* found=nullptr;
+                            for(const auto& locator:retail_challenges->locators)if(viewer::host::MissionHost::iequals(locator.name,event->locator)){
+                                if(!found)found=&locator;
+                                if(viewer::host::MissionHost::iequals(locator.district,stream)){found=&locator;break;}}
+                            if(!found)std::cout<<"CAREER_EVENT teleport: no global locator "<<event->locator<<" ("<<event->world<<")\n";
+                            else{
+                                std::array<float,16> t{};for(std::size_t i=0;i<16;++i)t[i]=static_cast<float>(found->matrix[i]);
+                                if(viewer::host::MissionHost::iequals(stream,mission_host->active_district())){
+                                    spawn={t[12],t[13],t[14]};
+                                    std::cout<<"CAREER_EVENT teleport in place to "<<event->locator<<(location_teleport(t,true)?"":" (no game owner systems: not moved)")<<'\n';
+                                }else{
+                                    const auto map=worlds.map(event->world);
+                                    if(map.empty()||!viewer::map_available(map,options.game_big_dir))std::cout<<"CAREER_EVENT teleport: no map for "<<event->world<<" ("<<event->locator<<")\n";
+                                    else{
+                                        carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                                        MapTravelRequest travel{};travel.map=map;travel.teleport=true;travel.world=event->world;
+                                        std::ostringstream at;at<<t[12]<<','<<t[13]<<','<<t[14];travel.spawn_at=at.str();
+                                        travel.spawn_yaw=std::to_string(viewer::host::MissionHost::locator_yaw(t));
+                                        next_map=travel;carried_loader=std::move(menu);
+                                        std::cout<<"CAREER_EVENT teleport travelling to "<<event->world<<" ("<<map.string()<<") at "<<event->locator<<'\n';break;
+                                    }
+                                }
+                            }
+                        }
+#endif
                         if(const auto next=mission_host->pending_auto_signup()){
                             const auto district=mission_host->destination_district(*next);
                             if(!viewer::host::MissionHost::iequals(district,mission_host->active_district())){

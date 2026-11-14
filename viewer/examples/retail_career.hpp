@@ -18,6 +18,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace skate3::viewer::host {
@@ -110,6 +111,9 @@ public:
     }
     std::optional<std::string> pending_auto_signup() const { return auto_signup_; }
     void consume_auto_signup() { auto_signup_.reset(); }
+    // Events type 8 of the progression graphs: where the story puts the player (a locator name and a world collection name).
+    struct EventTeleport { std::string locator, world; };
+    std::optional<EventTeleport> take_event_teleport() { return std::exchange(event_teleport_, std::nullopt); }
     // The end screen's More Activities (825F13F8 case 18): SignUp.SetAutoSignUp(<the activity's lot>).
     void request_auto_signup(std::string id) { auto_signup_ = std::move(id); std::cout << "CAREER auto sign-up " << *auto_signup_ << " (More Activities)" << std::endl; }
     Snapshot snapshot() const {
@@ -169,8 +173,16 @@ public:
         if (r.name == "Events.ExecuteEvents" || r.name == "Events.DeferEvents") { // ([id,] "graph/state", then {type, arg1, arg2} per event)
             std::size_t at = r.name == "Events.ExecuteEvents" ? 1 : 0;
             const auto where = text(at++);
-            for (; at + 2 < r.args.size(); at += 3)
+            for (; at + 2 < r.args.size(); at += 3) {
+                // Type 8: teleport the player to a locator of a world (after the NIS / movie of the same list). The game applies the
+                // last one once the end screen is left (take_event_teleport); the others are not presented yet and finish at once.
+                if (number(at) == 8) {
+                    event_teleport_ = EventTeleport{text(at + 1), text(at + 2)};
+                    std::cout << "CAREER_EVENT " << where << " teleport to " << text(at + 1) << " in " << text(at + 2) << std::endl;
+                    continue;
+                }
                 std::cout << "CAREER_EVENT " << where << " type " << number(at) << ' ' << text(at + 1) << ' ' << text(at + 2) << " (not presented yet: finished at once)" << std::endl;
+            }
             return;
         }
         std::string line = "CAREER " + r.name + '(';
@@ -190,6 +202,7 @@ private:
     CareerNames names_;
     bool begun_{};
     std::optional<std::string> auto_signup_;
+    std::optional<EventTeleport> event_teleport_;
     std::vector<Unlock> new_unlocks_;
 
     static std::string name(const std::unordered_map<std::uint64_t, std::string>& by_id, std::uint64_t key) {

@@ -468,7 +468,7 @@ pack's own bank), its `StateGraph` (column Graph: `data/db/challenge_stategraph/
 `skate3_challenge_bridge_check <data> --all` (the game-side flow without the renderer; objectives completed by force), i.e. how far
 the retail graph gets with what the game answers today. Test = that sweep for every row; `<id> --expect owned` for one.
 
-Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster)=18 killed=24 killed (no sign-up poster)=6 owned=108 owned (no sign-up poster)=166 running=1 running (no sign-up poster)=222`
+Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster)=18 killed=24 killed (no sign-up poster)=6 owned=108 owned (no sign-up poster)=166 running (no sign-up poster)=223`
 
 ### Base game (450)
 
@@ -484,18 +484,18 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `photo_anyw_32` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 | `photo_anyw_41` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 | `photo_anyw_42` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
-| `1up_bbpk_01` | 1ups | DIST_BlackBoxPark | 1up | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `1up_dwtn_01` | 1ups | DIST_DownTown | 1up | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `1up_bbpk_01` | 1ups | DIST_BlackBoxPark | 1up | retail graph stops in `end_run`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `1up_dwtn_01` | 1ups | DIST_DownTown | 1up | retail graph stops in `end_run`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `1up_dwtn_02` | 1ups | DIST_DownTown | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `1up_dwtn_03` | 1ups | DIST_DownTown | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `1up_dwtn_04` | 1ups | DIST_DownTown | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
-| `1up_dwtn_05` | 1ups | DIST_DownTown | 1up | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `1up_dwtn_05` | 1ups | DIST_DownTown | 1up | retail graph stops in `end_run`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `1up_indu_01` | 1ups | DIST_Industrial | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `1up_indu_02` | 1ups | DIST_Industrial | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `1up_indu_03` | 1ups | DIST_Industrial | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `1up_indu_04` | 1ups | DIST_Industrial | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
-| `1up_sksc_01` | 1ups | DIST_SkateSchool | 1up | retail graph stops in `end_run`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `1up_univ_01` | 1ups | DIST_University | 1up | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `1up_sksc_01` | 1ups | DIST_SkateSchool | 1up | retail graph stops in `perform_run`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `1up_univ_01` | 1ups | DIST_University | 1up | retail graph stops in `end_run`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `1up_univ_02` | 1ups | DIST_University | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `1up_univ_03` | 1ups | DIST_University | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `1up_univ_04` | 1ups | DIST_University | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
@@ -504,7 +504,7 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `otl_dwtn_02_accu_01` | freeskate_activities_accumulation | DIST_DownTown | freeskate_ol_accumulation | retail graph stops in `run_challenge`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `otl_dwtn_02_accu_02` | freeskate_activities_accumulation | DIST_DownTown | freeskate_ol_accumulation | retail graph stops in `run_challenge`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `otl_dwtn_03_accu_01` | freeskate_activities_accumulation | DIST_DownTown | freeskate_ol_accumulation | retail graph stops in `run_challenge`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `otl_ind_01_accu_01` | freeskate_activities_accumulation | DIST_Industrial | freeskate_ol_accumulation | retail graph stops in `run_challenge`: the game does not send what it waits for yet |
+| `otl_ind_01_accu_01` | freeskate_activities_accumulation | DIST_Industrial | freeskate_ol_accumulation | retail graph stops in `run_challenge`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `otl_indu_01_accu_01` | freeskate_activities_accumulation | DIST_Industrial | freeskate_ol_accumulation | retail graph stops in `run_challenge`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `otl_indu_01_accu_02` | freeskate_activities_accumulation | DIST_Industrial | freeskate_ol_accumulation | retail graph stops in `run_challenge`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `otl_indu_02_accu_01` | freeskate_activities_accumulation | DIST_Industrial | freeskate_ol_accumulation | retail graph stops in `run_challenge`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |

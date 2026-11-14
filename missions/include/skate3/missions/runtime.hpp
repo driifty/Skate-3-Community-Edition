@@ -113,6 +113,9 @@ struct Mission {
     // field 9233A3E52805D3FC).
     std::vector<std::uint64_t> lot_activity_keys;
     std::uint64_t lot_parent_key{};
+    // owned_objectives is the list the retail graph groups itself (Objectives / ObjectivesSolo: Own the Lot activities, 1-Ups),
+    // not an ObjectivesOwned group: only the retail graph can run such a challenge.
+    bool graph_group{};
 };
 struct MapFilter { std::string id,label,helper,source; };
 struct MapLocation { std::string id,title,description,locator; std::array<float,16> transform{}; };

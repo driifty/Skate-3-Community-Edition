@@ -5,6 +5,7 @@ extern "C" {
 #include "lauxlib.h"
 }
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <initializer_list>
 #include <cmath>
@@ -175,10 +176,12 @@ struct Script {
             if(!std::isfinite(n)||n<0||n>9007199254740991.0||std::floor(n)!=n)return luaL_error(l,"trigger GUID requires an exact decimal string");
             id=static_cast<std::uint64_t>(n);
         }else return luaL_error(l,"trigger GUID must be string or exact number");
-        const char* label=luaL_checkstring(l,2);const std::string_view full(label);const auto separator=full.find('|');
-        if(separator==std::string_view::npos||full.substr(0,separator)!=p.mission->district)return luaL_error(l,"trigger district mismatch");
+        // ==== career story ==== the second argument is the editor's "<district>|<volume name>" label. TU3 looks the volume up by
+        // its id alone (ObjectiveTrigger.EnteredVolume 0x82C65438: the objective's entered-volume list of ids), and some DLC records
+        // carry another district's label (otl_mmcn_01_gap_01_0), so the label no longer has to match: the id decides.
+        (void)luaL_checkstring(l,2);
         const Volume* volume=nullptr;for(const auto& v:p.mission->volumes)if(v.id==id){volume=&v;break;}
-        if(!volume||full.substr(separator+1)!=volume->name)return luaL_error(l,"unresolved trigger GUID/name pair");
+        if(!volume)return luaL_error(l,"unresolved trigger GUID");
         if(!volume->supported)return luaL_error(l,"authored trigger query disabled: %s",volume->unsupported_reason.c_str());
         const auto* set=api==in_volume?p.inside:p.entered;
         lua_pushboolean(l,set->find(id)!=set->end());return 1;
@@ -331,6 +334,17 @@ struct Script {
         lua_settop(lua,0);frame=nullptr;inside=entered=nullptr;return result;
     }
 };
+// The predicate text with comments, blanks and semicolons removed is `return true` (optionally in a do ... end block).
+bool always_true(const std::string& source){
+    std::string bare;bare.reserve(source.size());
+    for(std::size_t i=0;i<source.size();++i){
+        if(source[i]=='-'&&i+1<source.size()&&source[i+1]=='-'){while(i<source.size()&&source[i]!='\n')++i;continue;}
+        const unsigned char c=static_cast<unsigned char>(source[i]);
+        if(std::isspace(c)||c==';')continue;
+        bare.push_back(static_cast<char>(c));
+    }
+    return bare=="doreturntrueend"||bare=="returntrue";
+}
 struct ObjectiveGroupRuntime {
     const Mission& definition;
     Shared shared;
@@ -511,7 +525,12 @@ std::vector<PredicateResult> ObjectiveGroupRuntime::update(const Frame& frame){
             if(failed||!is_live(i))continue;
         }
         auto r=script.run(0,objective.name,frame,inside,entered_list);
-        const bool done=r.error.empty()&&r.value.value_or(false);
+        // ==== career story ==== a predicate that is only `return true` (1up_sequence_anywhere: "a landed sequence, anywhere").
+        // TU3 does not poll: EvaluateCompletionObjetive 0x82C6E4B0 runs on an evaluation trigger, for these the SequenceComplete
+        // pass of OnSequenceComplete 0x82C6DB50. Polled every tick it would complete at once and again after every reset, so here
+        // it counts on the tick a sequence is landed, in the challenges whose graph groups the list itself (INFERRED: the objective's own trigger set is not read from the data).
+        const bool done=r.error.empty()&&r.value.value_or(false)&&
+            (!(im.definition.graph_group&&always_true(objective.source))||(frame.sequence_completed.value_or(false)&&!frame.wiping_out.value_or(false)));
         results.push_back(std::move(r));
         if(im.apply_flow_changes())break;
         if(!is_live(i))continue;

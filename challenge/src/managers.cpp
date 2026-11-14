@@ -189,6 +189,9 @@ ObjectiveGroup* Managers::group(const void* pointer) const {
 // ---- evaluation: the challenge's own predicates ---------------------------------------------------------------------
 void Managers::attach(ObjectiveGroup& group) {
     if (!catalog_ || !group.activity || group.objectives.empty()) return;
+    // The predicates run on the local player's telemetry: another skater's group (a 1-Up opponent's MakeObjectives(id)) is
+    // completed by the game (Managers::complete) when that skater scores.
+    if (group.player > 0) return;
     const auto* mission = catalog_->find(group.activity->id);
     if (!mission) return;
     missions::ObjectiveRuntime* runtime = nullptr;
@@ -518,7 +521,15 @@ void Managers::bind_objectives() {
         if (auto* g = group(call.pointer(1))) {
             const int index = call.integer(2, 0);
             if (index >= 0 && index < static_cast<int>(g->objectives.size())) {
-                g->objectives[static_cast<std::size_t>(index)].accumulated = 0.f;
+                auto& objective = g->objectives[static_cast<std::size_t>(index)];
+                objective.accumulated = 0.f;
+                // INFERRED from the 1-Up graph (it resets the objective after every objectivecomplete and adds up several
+                // sequences per run): a completed objective is live again.
+                if (objective.state == ObjectiveState::complete) {
+                    objective.state = ObjectiveState::active;
+                    if (g->runtime && objective.mission_index >= 0)
+                        g->runtime->set_group_status(g->runtime_group, static_cast<std::size_t>(objective.mission_index), missions::ObjectiveStatus::active);
+                }
                 activate(*g);
             }
         }

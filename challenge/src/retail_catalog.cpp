@@ -1716,6 +1716,14 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
         if (keys.empty()) keys = ref_keys(model.field(g, k.objectives, scope));
         for (const auto key : keys)
             if (const auto it = by_key.find(key); it != by_key.end()) m.owned_objectives.push_back(it->second);
+        m.graph_group = true;
+    }
+    if (owned_refs.empty() && info.template_name.find("1ups") != std::string::npos) {
+        // ==== career story ==== the 1-Up graph makes one group per skater with Objectives.MakeObjectives(id) over the shared
+        // Objectives list (1up_sequence_anywhere: a landed sequence); the player's group runs these predicates.
+        for (const auto key : ref_keys(model.field(g, k.objectives, scope)))
+            if (const auto it = by_key.find(key); it != by_key.end()) m.owned_objectives.push_back(it->second);
+        m.graph_group = true;
     }
     // ---- S3MIS020: asset group, objective flow, per-objective presentation
     {

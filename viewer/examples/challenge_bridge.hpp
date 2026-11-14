@@ -170,16 +170,29 @@ public:
     // The challenge ended through the graph's `complete` state since the last call: 1 Owned, 2 Killed, 0 Abandoned
     // (Challenge.EActivityCompletionType).
     std::optional<int> take_finished() { return std::exchange(reported_, std::nullopt); }
+    // The check tool's stand-in for the player's scoring feed: the score Trick.GetCompletedSequenceScore(0) answers next.
+    void test_sequence(float score) { last_sequence_score_ = score; }
 
     // ---- challenge::Host ------------------------------------------------------------------------------------------------
     void request(const challenge::Request& r) override {
         if (trace_) print(r);
         const std::string& n = r.name;
-        if (n == "AI.PinAI") { pinned_.insert(integer(r, 0)); return; }
+        if (n == "AI.PinAI") {
+            pinned_.insert(integer(r, 0));
+            if (pro_run_ && pro_run_->id == integer(r, 0)) pro_run_.reset(); // end_run pins the skater whose turn it was
+            return;
+        }
+        // The 1-Up graph only SETS the opponent's strength: which recorded path set it follows and a multiplier on its scores.
+        if (n == "AI.SetPreferredAIPathSkillLevel") { ai_level_[integer(r, 0)] = integer(r, 1); return; }
+        if (n == "AI.SetScoreBiasMultiplier") { ai_bias_[integer(r, 0)] = real(r, 1, 1.f); return; }
         if (n == "AI.UnpinAI") { pinned_.erase(integer(r, 0)); return; }
         if (n == "AI.SpawnAIAtLocation") { spawned_.insert(integer(r, 0)); return; }
         if (n == "AI.UnspawnAI") { spawned_.erase(integer(r, 0)); started_.erase(integer(r, 0)); pinned_.erase(integer(r, 0)); return; }
-        if (n == "AI.StartPath") { started_.insert(integer(r, 0)); return; }
+        if (n == "AI.StartPath") {
+            started_.insert(integer(r, 0));
+            if (integer(r, 0) > 0 && activity_ && activity_->graph.name == "1up") start_pro_run(integer(r, 0));
+            return;
+        }
         if (n == "AI.RepositionAI") {
             if (integer(r, 0) != 0) return note(n);
             // The accept (or a host restart) already placed the player and the leader for this attempt.
@@ -283,12 +296,24 @@ public:
         // Progression.GetChallengeCompletionType(self): the stored completion of the running challenge (Challenge.EActivityCompletionType:
         // 0 not completed, 1 Owned, 2 Killed); a replay of an Owned challenge then targets its Kill It objectives.
         if (r.name == "Progression.GetChallengeCompletionType") return challenge::Value{static_cast<float>(completion_type ? completion_type(id_) : 0)};
-        if (r.name == "Trick.GetCompletedSequenceScore") return challenge::Value{last_sequence_score_};
+        if (r.name == "Trick.GetCompletedSequenceScore") {
+            const int skater = integer(r, 0);
+            if (skater <= 0) return challenge::Value{last_sequence_score_};
+            const auto it = ai_sequence_score_.find(skater);
+            return challenge::Value{it == ai_sequence_score_.end() ? 0.f : it->second};
+        }
         if (r.name == "Trick.GetCompletedSequenceGrindDistance") return challenge::Value{last_sequence_grind_};
         if (r.name == "Trick.GetCompletedGrindDistance") return challenge::Value{last_grind_};
         // Challenge.GetGameMode: Challenge.GameMode.SinglePlayer (1). Online.GetSkaterName(id): the HUD name of a skater.
         if (r.name == "Challenge.GetGameMode") return challenge::Value{1.f};
-        if (r.name == "Online.GetSkaterName") return challenge::Value{std::string("Player")};
+        if (r.name == "Online.GetSkaterName") {
+            if (integer(r, 0) <= 0) return challenge::Value{std::string("Player")};
+            // An opponent: the challenge's title names the pro ("Joey Brezinski - 1-Up"); else a plain label.
+            std::string name = "Pro";
+            if (const auto* mission = host_.active_mission())
+                if (const auto dash = mission->title.find(" - "); dash != std::string::npos && dash > 0) name = mission->title.substr(0, dash);
+            return challenge::Value{name};
+        }
         // ChallengeStatus.IsChallengePassed(name) / GetChallengeCompletionLevel(name): the same store, for any challenge.
         if (r.name == "ChallengeStatus.IsChallengePassed") return challenge::Value{completion_type && completion_type(text(r, 0)) != 0};
         if (r.name == "ChallengeStatus.GetChallengeCompletionLevel") {
@@ -340,6 +365,11 @@ private:
     bool sim_paused_{}, pause_menu_{true}, placed_{}, won_presented_{}, killed_presented_{}, lost_reported_{}, was_wiping_{};
     std::map<std::pair<int, std::uint64_t>, bool> inside_; // (skater, volume): inside the challenge's trigger volumes
     float last_sequence_score_{}, last_sequence_grind_{}, sequence_grind_{}, last_grind_{};
+    struct ProRun { int id{}; std::vector<std::pair<std::uint64_t, float>> landings; std::size_t next{}; }; // frame, sequence score
+    std::optional<ProRun> pro_run_;
+    std::map<int, int> ai_level_;
+    std::map<int, float> ai_bias_, ai_sequence_score_;
+    std::uint32_t pro_seed_{0x53334B38u};
     std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path
     std::map<int, missions::Point> last_points_;               // each skater's point at the last trigger test
     std::vector<std::uint64_t> player_volumes_;
@@ -354,6 +384,58 @@ private:
         if (const auto* n = std::get_if<float>(&r.args[index])) return static_cast<int>(*n);
         if (const auto* b = std::get_if<bool>(&r.args[index])) return *b ? 1 : 0;
         return 0;
+    }
+    static float real(const challenge::Request& r, std::size_t index, float fallback = 0.f) {
+        if (index >= r.args.size()) return fallback;
+        if (const auto* n = std::get_if<float>(&r.args[index])) return *n;
+        return fallback;
+    }
+    // ==== 1-Up ==== the pro's run. TU3 plays a recorded pro path (AI.StartPath; the path set by skill level) whose tricks score
+    // through the trick system like the player's, times the score bias. The port has no recorded pro lines yet, so the run is
+    // a SCORE MODEL (INFERRED, a stand-in): three landed sequences across the run's TimeLimit whose total follows the
+    // challenge's own AIPathScoreThreshold* fields (the player's run score above which the graph raises the pro to that level)
+    // and the bias the graph set. Each landing completes the pro's objective group (cMsgObjectiveComplete), and
+    // Trick.GetCompletedSequenceScore(id) answers with that sequence's score: exactly what the graph reads for the player.
+    void start_pro_run(int id) {
+        const auto field = [&](const char* name, float fallback) {
+            if (!activity_) return fallback;
+            for (const auto* records : {&activity_->records.local_data, &activity_->records.global_data})
+                if (*records)
+                    if (const auto* value = db_.field(*records, assets::attrib_hash64(name)); value && !value->array && value->raw.size() >= 4)
+                        return name == std::string_view("TimeLimit") ? value->as_float() : static_cast<float>(value->as_u32());
+            return fallback;
+        };
+        const auto positive = [&](const char* name, float fallback) { const float v = field(name, fallback); return v > 0.f ? v : fallback; };
+        const float medium = positive("AIPathScoreThresholdMedium", 750.f), hard = positive("AIPathScoreThresholdHard", 750.f);
+        const float very_hard = positive("AIPathScoreThresholdVeryHard", 1300.f), extreme = positive("AIPathScoreThresholdExtreme", 1300.f);
+        const int level = ai_level_.contains(id) ? ai_level_[id] : 2;
+        const float base = level <= 0 ? 0.55f * medium : level == 1 ? 0.9f * medium : level == 2 ? 0.5f * (hard + very_hard) : level == 3 ? 1.1f * very_hard : 1.25f * extreme;
+        const float bias = ai_bias_.contains(id) ? ai_bias_[id] : 1.f;
+        const auto random = [&] { pro_seed_ = pro_seed_ * 1664525u + 1013904223u; return static_cast<float>(pro_seed_ >> 8) / 16777216.f; }; // 0..1
+        const float total = base * bias * (0.92f + 0.16f * random());
+        const float limit = positive("TimeLimit", 20.f);
+        ProRun run;
+        run.id = id;
+        const float share[3] = {0.28f + 0.06f * random(), 0.30f + 0.06f * random(), 0.f};
+        const float at[3] = {0.24f, 0.52f, 0.80f};
+        for (int i = 0; i < 3; ++i) {
+            const float part = i < 2 ? share[i] : 1.f - share[0] - share[1];
+            run.landings.push_back({runtime_.frame() + static_cast<std::uint64_t>((at[i] + 0.04f * random()) * limit * 60.f), std::round(total * part)});
+        }
+        pro_run_ = std::move(run);
+        std::cout << "CHALLENGE_BRIDGE [" << runtime_.frame() << "] 1-Up opponent " << id << " run: level " << level << " bias " << bias << " target " << std::round(total)
+                  << " (score model: no recorded pro lines yet)" << std::endl;
+    }
+    void tick_pro_run() {
+        if (!pro_run_ || pro_run_->next >= pro_run_->landings.size() || runtime_.frame() < pro_run_->landings[pro_run_->next].first) return;
+        const float score = pro_run_->landings[pro_run_->next++].second;
+        ai_sequence_score_[pro_run_->id] = score;
+        for (const auto& group : managers_.groups())
+            if (group->activity == activity_ && group->player == pro_run_->id && !group->objectives.empty()) {
+                if (trace_) std::cout << "CHALLENGE_BRIDGE [" << runtime_.frame() << "] 1-Up opponent " << pro_run_->id << " lands a sequence: " << score << std::endl;
+                managers_.complete(*group, 0);
+                break;
+            }
     }
     static bool boolean(const challenge::Request& r, std::size_t index) {
         if (index >= r.args.size()) return false;
@@ -412,6 +494,7 @@ private:
         sim_paused_ = false;
         inside_.clear();
         last_points_.clear();
+        pro_run_.reset();
     }
 
     // An accept the bridge did not cause: a new challenge starts its graph; the same challenge again (the host's own restart)
@@ -575,6 +658,7 @@ private:
         // ---- one frame of the challenge system ----
         managers_.sync();
         managers_.update();
+        tick_pro_run();
         runtime_.update();
         if (state_logged_ != activity_->graph.current) {
             state_logged_ = activity_->graph.current;

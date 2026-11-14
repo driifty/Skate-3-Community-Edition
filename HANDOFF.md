@@ -144,6 +144,19 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
     run clean (0 validation messages). NOT tested in the game: accepting a lot, an activity's scoring, More Activities.
   * User direction 2026-11-14: implement as much as possible, they playtest; headless checks + one start-up smoke run per
     exe build, no in-game test per mission.
+- Then (2026-11-14 evening, the commit after adc16f1): PRO 1-UPS, TRIGGER LABELS, STORY TELEPORTS (research/CAREER_STORY.md
+  section 13).
+  * The six pro 1-Ups run their whole graph: the pro sets a score, turns, letters, rounds, elimination, result, end screen.
+    The pro's run is a SCORE MODEL (a stand-in, INFERRED: no recorded pro lines in the port): three landings per run whose
+    total follows the challenge's AIPathScoreThreshold* fields and the bias the graph sets. Headless:
+    `skate3_challenge_bridge_check <data> 1up_dwtn_01 --frames 30000 --sequence-every 500:1400 --choice 29000:continue` -> Owned.
+    Not in the game yet: the letters / leaderboard / score HUD of the 1-Up, the pro visibly skating.
+  * Objective predicates that are only `return true` count on a landed sequence in graph-grouped challenges; a reset
+    completed objective is live again (both INFERRED, see the section). Trigger volumes resolve by id alone (DLC labels).
+  * Progression teleport events (type 8) move the player when the end screen is left and no auto sign-up follows (in place or
+    by a world load). NIS / FMV / achievement / map tutorial events still finish at once.
+  * Headless: tests pass, bridge sweep 304 Owned / Killed, full career incl. lots and pro 1-Ups: board sales 2,144,441,
+    152 unlocks, 9 milestones, 0 stalled graphs (`career-all-killed-20261114c.txt`). Game exe rebuilt + one start-up run.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

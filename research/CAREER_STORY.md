@@ -336,3 +336,28 @@ All RECOVERED from TU3 (addresses beside each rule in the code and in the trace 
   `skate3_challenge_db_check <data> --challenge <id> --field <Name>` prints where each record gets a field.
 * Headless state: `skate3_challenge_bridge_check <data> --all` 303 of 545 end Owned / Killed (was 180); the full career with
   every lot activity pays all 17 lots (board sales 2,083,191, 9 milestones, 141 unlocks, no stalled graph).
+
+## 13. Pro 1-Ups, trigger labels, the story's teleports (2026-11-14 evening)
+
+* The career's 1-Ups are the six pro ones (`1up_dwtn_01`, `1up_dwtn_05`, `1up_univ_01`, `1up_sksc_01`, `1up_bbpk_01`,
+  `1up_dwgh_01`: a `Competitors` entry, `ProGoesFirst`); the other 1-Up records are Party Play events. Contract: session notes
+  `graphs\1up-contract.md`. The graph makes one objective group per skater (`Objectives.MakeObjectives(id)`) over the shared
+  list `1up_sequence_anywhere`, whose predicate is `return true`: TU3 evaluates it in the SequenceComplete pass
+  (OnSequenceComplete 0x82C6DB50), so it means "a landed sequence". The port polls predicates every tick, so in the
+  challenges whose graph groups the list itself (`Mission::graph_group`: 1-Ups, Own the Lot activities) an always-true
+  predicate counts only on the tick a sequence is landed without a wipeout (INFERRED).
+* `Objectives.ResetObjective` on a completed objective makes it live again (INFERRED from the 1-Up and Domination graphs,
+  which reset the objective after every `objectivecomplete` and add several sequences up).
+* The pro's run is a SCORE MODEL, a stand-in (INFERRED; TU3 plays a recorded pro path whose tricks score through the trick
+  system, times `AI.SetScoreBiasMultiplier`): three landed sequences across the run whose total is
+  base(level) x bias x (0.92 .. 1.08), base from the challenge's own `AIPathScoreThresholdMedium / Hard / VeryHard / Extreme`
+  (Easy 0.55 M, Medium 0.9 M, Hard (H + V) / 2, VeryHard 1.1 V, Extreme 1.25 X). The graph itself raises the level from the
+  player's last run score. Each landing completes the pro's group and `Trick.GetCompletedSequenceScore(id)` answers it.
+  Headless: `skate3_challenge_bridge_check <data> 1up_dwtn_01 --frames 30000 --sequence-every 500:1400 --choice 29000:continue`
+  ends Owned (the pro takes three letters).
+* `ObjectiveTrigger.EnteredVolume / IsInVolume (guid, "<district>|<name>")`: the label is the editor's; TU3 looks the id up
+  (0x82C65438). Some DLC records carry another district's label, so only the id decides now.
+* Progression `Events` type 8 {locator, world} (the story's teleports: after the baton pass, to the DIY park, back from the
+  park flyby, to a billboard ...): applied when the end screen is left and no auto sign-up follows (the sign-up arrival
+  places the player otherwise): Actor::Teleport in the same world, a world load into another (as the walk-in teleports).
+  The other event types (NIS 5, FMV 64, achievement 28, map tutorial 68) still finish at once.
