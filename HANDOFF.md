@@ -1,3 +1,28 @@
+CAREER STORY (2026-11-14, Claude side session, branch `career-story` off main c57eb08, worktree `..\skate3-career-story`, build
+`.TESTING BUILDS\builds\career-story`; IN PROGRESS, not merged, not pushed). User goal (2026-11-14): the complete Skate 3 career
+playable from a new profile to the ending, every DLC pack included, TU3-faithful, reading the game's files at run time (no
+converted mission bundle); done = every challenge reachable / startable / failable / retryable / completable, TU3's rewards
+surviving save + reload, every cutscene and movie at its point, a scripted hidden test of every challenge and of new profile ->
+ending, research/CAREER_CHAIN.md listing every challenge, DLC working in the playtest layout. Do not merge or push until the
+user has played the test build. Plan, design, TU3 evidence and the running log: research/CAREER_STORY.md. Working notes and the
+survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the coordinator's shared notes folder, `career-story\`.
+- Decision: run the game's own challenge state graphs (db.big: 114 challenge_stategraph, 398 states, 955 Lua bytecode message
+  handlers `h_<key>(self, message, vars, sharedvars, globalvars)`, 280 progression actions) in a Lua built like TU3's (5.1,
+  float numbers) behind C++ natives (72 modules / 558 members used by the bytecode), instead of the packer's "followed"
+  operations and the per-family host code. The old MissionHost path keeps working until the new runtime replaces it.
+- Done (ffb2577): assets::ChallengeDb (assets/challenge_db.hpp: every challenge / progression / state-graph vault of db.big and
+  the DLC packs, one database per vault, vaulted references, blobs); float Lua (missions/CMakeLists.txt); missions::host_chunk
+  + ChallengeLua (retail chunks load on the x64 host); attrib reader fix (an empty array may be only its header at the end of a
+  vault: 7 retail vaults did not parse). Check: `skate3_challenge_db_check "..\skate 3 data\game\data" [--list] [--no-dlc]` from
+  the repo root (ctest challenge_db_retail): 702 vaults (508 base, 194 DLC), 16,350 collections, 1,316 Lua chunks all load, all
+  955 handlers define their global; 2 of 2,218 objective sources have retail syntax errors (tut_sksc_03, hom_indu_05_0).
+  Baseline ctest of the untouched branch: 193 / 194 (animation_pose_stock under --parallel 4, the known flaky one).
+- This PC's private\missions\University.s3mission is S3MIS017 (5 Nov): `skate3_mission_tests` run from the repo root fails
+  "film_univ_09 S3MIS020 fields" on main too (stale bundle; ctest runs it from the build folder, where it is skipped). Not
+  regenerated: the branch replaces the bundle with run-time reads.
+- Next: the state-graph runtime (ChangeState, post office, vars / sharedvars / globalvars, self data providers, timers) from
+  the TU3 trace in progress, then `objectives_shared` end to end on University.
+
 PLAYTEST BUILD 296086 (2026-11-14, Claude coordinator; user 2026-11-13: "rebuild playtest now with the icon and new exe name
 make sure you use all the new shi weve added", chose "Turn sound on"; paused overnight, then "right do it now"):
 build-dist\Skate3Native-playtest refreshed in place, NOT zipped. Main 720500e, not pushed.
