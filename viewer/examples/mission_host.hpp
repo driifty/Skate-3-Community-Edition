@@ -716,6 +716,8 @@ public:
             frame.distance_to_leader=leader_distance_;frame.distance_to_nearest_ai_skater=nearest_ai_distance_;
             frame.used_session_marker=std::exchange(marker_used_,false);
             frame.set_session_marker=std::exchange(marker_set_,false);
+            if(frame.used_session_marker.value_or(false))graph_feed_.use_marker=true;
+            if(frame.set_session_marker.value_or(false))graph_feed_.set_marker=true;
             frame.host=[this](std::string_view api,const std::vector<missions::NativeValue>& args){return native(api,args);};
             if(telemetry&&telemetry->tick!=telemetry_tick_){ // fresh scoring tick: every ObjectiveLocomotion/Wipeout/Tricks input is real
                 telemetry_tick_=telemetry->tick;
@@ -723,6 +725,15 @@ public:
                     sequence_trick_groups_.clear();
                     sequence_tricks_.clear();
                 }
+                // ==== career story ==== the scoring events the retail state graphs listen to (sequencebegin, sequencecomplete,
+                // aircompleted, grindcompleted, wipeoutover): taken by the ChallengeBridge once per challenge tick
+                if(telemetry->in_sequence&&!sequence_active_)graph_feed_.sequence_begin=true;
+                if(telemetry->sequence_completed){graph_feed_.sequence_complete=true;graph_feed_.sequence_score=telemetry->sequence_points.value_or(0.f);
+                    graph_feed_.sequence_tricks=static_cast<int>(telemetry->completed_tricks.size());graph_feed_.sequence_wiped=telemetry->wiping_out;}
+                if(telemetry->air_finished)graph_feed_.air_completed=true;
+                if(telemetry->grind_finished_length){graph_feed_.grind_completed=true;graph_feed_.grind_length=*telemetry->grind_finished_length;}
+                if(telemetry->wipeout_over.value_or(false)&&!wipeout_over_seen_)graph_feed_.wipeout_over=true;
+                wipeout_over_seen_=telemetry->wipeout_over.value_or(false);
                 sequence_active_=telemetry->in_sequence;
                 frame.in_sequence=telemetry->in_sequence;frame.sequence_completed=telemetry->sequence_completed;
                 frame.wiping_out=telemetry->wiping_out;frame.went_off_board=telemetry->went_off_board;
@@ -883,6 +894,10 @@ public:
     }
     std::optional<float> leader_distance()const{return leader_distance_;}
     bool take_leader_arrival(){return std::exchange(leader_arrival_,false);}
+    // The player's scoring events since the last call (see step()).
+    struct GraphFeed{bool sequence_begin{},sequence_complete{},sequence_wiped{},air_completed{},grind_completed{},wipeout_over{},use_marker{},set_marker{};
+        float sequence_score{},grind_length{};int sequence_tricks{};};
+    GraphFeed take_graph_feed(){return std::exchange(graph_feed_,{});}
     void set_graph_distance_meter(bool visible){graph_distance_meter_=visible;} // HUD2.Show(group, DistanceMeter, on) of the retail graph
     bool wiping()const{return wiping_;}
     std::uint64_t objective_tick()const{return last_tick_;}
@@ -947,7 +962,8 @@ public:
         sequence_active_=false;callout_.reset();presentations_.clear();
     }
 private:
-    bool retail_graph_{},leader_arrival_{},graph_distance_meter_{};
+    bool retail_graph_{},leader_arrival_{},graph_distance_meter_{},wipeout_over_seen_{};
+    GraphFeed graph_feed_;
     std::optional<RetailCareer> retail_career_;
     std::uint64_t presented_wins_{};
 public:

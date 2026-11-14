@@ -467,6 +467,24 @@ private:
         if (wiping && !was_wiping_)
             runtime_.post(challenge::Message{challenge::hash32("cMsgWipeout"), {{"PlayerID", 0.f}, {"IsAPhysicsTeleport", false}}});
         was_wiping_ = wiping;
+        // The player's scoring events (the simulation's messages; fields as the exporters name them). Wipedout and
+        // UsedSessionMarker are booleans: the scripts test them for truth.
+        const auto feed = host_.take_graph_feed();
+        const float sim_frame = static_cast<float>(runtime_.frame());
+        if (feed.sequence_begin) runtime_.post(challenge::Message{challenge::hash32("cMsgSequenceBegin"), {{"PlayerID", 0.f}}});
+        if (feed.air_completed)
+            runtime_.post(challenge::Message{challenge::hash32("cMsgAirCompleted"), {{"PlayerID", 0.f}, {"Wipedout", false}, {"UsedSessionMarker", false}, {"FirstScorableId", 0.f}, {"WasSketchy", false}}});
+        if (feed.grind_completed)
+            runtime_.post(challenge::Message{challenge::hash32("cMsgGrindCompleted"),
+                                             {{"PlayerID", 0.f}, {"Wipedout", false}, {"UsedSessionMarker", false}, {"GrindLength", feed.grind_length}, {"PathedSplineID", challenge::U64{0}}, {"LocalSplineID", challenge::U64{0}}}});
+        if (feed.sequence_complete)
+            runtime_.post(challenge::Message{challenge::hash32("cMsgSequenceComplete"),
+                                             {{"PlayerID", 0.f}, {"SequenceScore", feed.sequence_score}, {"StartVisualGameTick", sim_frame}, {"StartTick", sim_frame},
+                                              {"TotalTrickCount", static_cast<float>(feed.sequence_tricks)}, {"StoredTrickCount", static_cast<float>(feed.sequence_tricks)},
+                                              {"Wipedout", feed.sequence_wiped}, {"UsedSessionMarker", false}, {"StartSimGameTick", sim_frame}}});
+        if (feed.wipeout_over) runtime_.post(challenge::Message{challenge::hash32("cMsgWipeoutOver"), {{"PlayerID", 0.f}}});
+        if (feed.set_marker) runtime_.post(challenge::Message{challenge::hash32("cMsgSetMarker"), {{"PlayerID", 0.f}}});
+        if (feed.use_marker) runtime_.post(challenge::Message{challenge::hash32("cMsgUseMarker"), {{"PlayerID", 0.f}}});
         // cMsgTriggerEnterCollision / cMsgTriggerExitCollision {VolumeID, PlayerID}: the leader (AI 1) reaching FTLEndVolume, the
         // player crossing the challenge's boundary volumes (a point in the authored box stands in for the physics trigger).
         const auto* mission = host_.active_mission();
