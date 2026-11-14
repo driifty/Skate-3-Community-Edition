@@ -196,6 +196,54 @@ static void career_story_store_high_score(const std::string& name,float value){
         if(slot!=status->scores.end()){slot->challenge_id=id;slot->value_bits=bits;profile.set_challenge_status(*status);profile.write();}
     }catch(const std::exception& error){std::cerr<<"CAREER_SCORE not written: "<<error.what()<<std::endl;}
 }
+// The team of the save into the career: active members (Progression::TeamData; member 0 is the player), the team-brand bit set
+// (Progression::TeamBrandManagerData) and the pending-reward state (Progression::RewardTracker: tuple 0 the MilestoneEarned
+// counter, tuple 1 the UnlockTeammate counter, then the reward keys to show).
+static void career_story_load_team(skate3::viewer::host::RetailCareer& career){
+    using namespace skate3::assets;
+    auto& profile=skate3::viewer::host::PauseMenuHost::profile_save();
+    auto& p=career.progression();
+    p.teammates=1; // a career has its player; a save's own count replaces it
+    try{
+        if(const auto* leaf=profile.leaf(save_tag::career_group,kSaveTeamBrandTag))p.brand_bits=decode_save_team_brand(*leaf).bits;
+        if(const auto* leaf=profile.leaf(save_tag::career_group,kSaveTeamDataTag)){
+            const auto team=std::make_unique<SaveTeamData>(decode_save_team_data(*leaf));
+            int active=0;for(const auto& member:team->members)active+=member.active!=0;
+            p.teammates=(std::max)(1,active);}
+        if(const auto* leaf=profile.leaf(save_tag::career_group,kSaveRewardTrackerTag)){
+            const auto tracker=decode_save_reward_tracker(*leaf);
+            p.tracker.milestones=tracker.consumed;p.tracker.teammates=tracker.pending;
+            for(const auto key:tracker.speeches)if(key)p.tracker.shown.push_back(key);}
+    }catch(const std::exception& error){std::cerr<<"CAREER_TEAM not loaded: "<<error.what()<<std::endl;}
+    std::cout<<"CAREER_TEAM loaded: "<<p.teammates<<" member(s), "<<std::count_if(p.brand_bits.begin(),p.brand_bits.end(),[](std::uint8_t b){return b!=0;})<<" brand byte(s) set, "
+             <<p.tracker.shown.size()<<" reward(s) to show"<<std::endl;
+}
+// ... and back whenever the career changed them (a teammate, a brand tier, a milestone).
+static void career_story_save_team(skate3::viewer::host::RetailCareer& career){
+    using namespace skate3::assets;
+    static std::array<std::uint8_t,64> saved_bits{};static int saved_members=-1;static std::uint32_t saved_milestones=0,saved_pending=0;static std::size_t saved_shown=0;
+    auto& p=career.progression();
+    const auto remember=[&]{saved_bits=p.brand_bits;saved_members=p.teammates;saved_milestones=p.tracker.milestones;saved_pending=p.tracker.teammates;saved_shown=p.tracker.shown.size();};
+    if(saved_members<0){remember();return;} // the state the save was loaded with
+    if(saved_bits==p.brand_bits&&saved_members==p.teammates&&saved_milestones==p.tracker.milestones&&saved_pending==p.tracker.teammates&&saved_shown==p.tracker.shown.size())return;
+    auto& profile=skate3::viewer::host::PauseMenuHost::profile_save();
+    if(!profile.path().empty())try{
+        {auto& leaf=profile.ensure_component(save_tag::career_group,kSaveTeamBrandTag,0);
+         SaveTeamBrand brand=leaf.tuples.empty()?SaveTeamBrand{}:decode_save_team_brand(leaf);brand.bits=p.brand_bits;encode_save_team_brand(brand,leaf);}
+        {auto& leaf=profile.ensure_component(save_tag::career_group,kSaveRewardTrackerTag,0);
+         SaveRewardTracker tracker=leaf.tuples.empty()?SaveRewardTracker{}:decode_save_reward_tracker(leaf);
+         tracker.consumed=p.tracker.milestones;tracker.pending=p.tracker.teammates;tracker.speeches.fill(0);
+         for(std::size_t i=0;i<p.tracker.shown.size()&&i<tracker.speeches.size();++i)tracker.speeches[i]=p.tracker.shown[i];
+         encode_save_reward_tracker(tracker,leaf);}
+        if(saved_members!=p.teammates){auto& leaf=profile.ensure_component(save_tag::career_group,kSaveTeamDataTag,8);
+            auto team=std::make_unique<SaveTeamData>(leaf.tuples.empty()?SaveTeamData{}:decode_save_team_data(leaf));
+            for(std::size_t i=0;i<team->members.size();++i)if(static_cast<int>(i)<p.teammates)team->members[i].active=1;
+            encode_save_team_data(*team,leaf);}
+        profile.mark_dirty();profile.write();
+        std::cout<<"CAREER_TEAM written: "<<p.teammates<<" member(s), milestones "<<p.tracker.milestones<<", rewards to show "<<p.tracker.shown.size()<<std::endl;
+    }catch(const std::exception& error){std::cerr<<"CAREER_TEAM not written: "<<error.what()<<std::endl;}
+    remember();
+}
 #endif
 #endif
 #include "skate3/gesture.hpp"
@@ -2776,6 +2824,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::host::ChallengeBridge> challenge_bridge;
         if(mission_host&&retail_career&&!mission_bundle_explicit){
             if(!retail_career->begun()){
+                career_story_load_team(*retail_career); // before the load step: an action that fires at load may unlock a teammate
                 retail_career->begin(session.career_progress); // once: the save's career, or a new one (starting_action)
                 // the Killed It tier of the save's completions (ChallengeStatusData tier-1 list): a replay then knows it is already Killed
                 career_story_killed_tiers(*retail_career);
@@ -10102,6 +10151,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_CHALLENGE)
                 if(retail_career&&mission_host&&mission_host->retail_career()){ // ==== career story ==== the progression graphs; what they unlocked goes into the save's UNLOCKABLES
                     retail_career->update();
+                    career_story_save_team(*retail_career);
                     for(const auto& u:retail_career->take_unlocks()){ // UnlockablesBackEndCore::Unlock(category, FNV-1(name), false) 82503C30
                         const auto hash=assets::native_unlock_name_hash(u.name);
                         const bool fresh=session.saved_unlocks.unlock(u.category,hash);
