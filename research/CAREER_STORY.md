@@ -111,3 +111,55 @@ G. The scripted tests: every challenge to completion, and new profile -> ending.
 * 2026-11-14: branch, worktree, test build `.TESTING BUILDS\builds\career-story` (Release, built clean). Surveys of the
   runtime, the inventory, movies and DLC (notes folder: survey-*.md, inventory.tsv, progression_graph.tsv).
   Float Lua + chunk loader added.
+* 2026-11-14 (later): `assets::ChallengeDb` (702 vaults, base + DLC, one database per vault), `skate3_challenge` library
+  (`challenge/`): `graph_data` (find_challenge over the main bank and the packs' banks: 679 definitions, 24 graphs),
+  `runtime` (the state-graph runtime, section 7 below), `lua_values` (`self`, arrays, RefSpecs, uint64 ids). Every native
+  TU3 binds is a reporting stub (907 functions / 106 modules, research/TU3_LUA_BINDINGS.tsv); the 64 constant tables are
+  filled (684 constants, research/TU3_LUA_ENUMS.tsv). Tools: `skate3_challenge_db_check` (ctest challenge_db_retail) and
+  `skate3_challenge_run <data> <challenge> [--trace] [--frames N] [--post F:cMsgName[:Field=n]]`.
+  First retail graph running: film_univ_05 (objectives_shared) goes initial -> pin_player -> make_objectives ->
+  prefilm_display with the scripts' own prints and 0 Lua errors, then waits for natives that are not bound yet.
+  Work list: the single-player graphs call 374 native functions in 49 modules (HUD2 52, FrontEnd 26, AI 25, Objectives 23,
+  Online 19, Trick 19, FollowTheLeader 16, VisualIndicators 13, Challenge 12, Race 11, ...); objectives_shared alone ~115.
+
+## 7. The state-graph runtime as ported (RECOVERED rules; trace notes: `tu3-stategraph-runtime.md` in the session notes)
+
+* A state's run-time key is the 64-bit FNV-1 of its Name (`ChangeState` 0x82D05F10, template build 0x82D066E0). Three
+  states are special by name: `global`, `initial`, `complete`.
+* A handler matches a message by the u32 id in its record (6931057318D2132E), never by Name. The id is EventSys::Hash32
+  0x82B92B98 (Bob Jenkins lookup2, a = b = 0x9E3779B9, c = 0xABCDEF00) of the message class name: cMsgStateEnter F0D714B1,
+  cMsgStateExit 67D6355C, cMsgTimerExpired 69572ED6, restartchallenge 1CFE4364, terminatechallenge 112AD959.
+* Delivery (sub_82D05D38): the current state's handlers with that id in array order, then `global`'s; all run. Arguments
+  built once per graph per message: message table, `self`, `vars`, `sharedvars`, `globalvars`; the global `ChangeState` is
+  re-bound to the graph first. TU3 calls unprotected; the port uses pcall and reports `CHALLENGE_LUA error`.
+* A graph is subscribed only to the ids its current state and `global` handle (sub_82D05328); recipients of a message are
+  fixed when routing starts (RouteMessage 0x82D04D48).
+* `ChangeState(name)` is deferred: an event on the same FIFO queue as posted messages (EventSys queue 6), drained once
+  per sim frame after the challenge update, looping until empty (0x82B92890). The transition (sub_82D05980): dropped when
+  the graph is inactive or the state is unchanged; `stateexit` to the old state (synchronous, this graph only, empty
+  message table); unsubscribe; set the key (even when the state does not exist: the graph is then dead until reset);
+  subscribe; `stateenter`; entering `complete` fires the native completion callback.
+* Start (sub_82D051A8): active, queued ChangeState("initial"); a graph that kept a state is only re-subscribed.
+  Reset (sub_82D05250): inactive, unsubscribed, `vars` cleared, no state.
+* `vars`: Lua registry table keyed "0x%016I64x" of the challenge record's key, created with `kActivityID` (that u64 as a
+  float); one per graph; cleared only by reset (not by restart); never saved. For challenge graphs `sharedvars` and
+  `globalvars` are fresh empty tables on every delivery (no retail challenge handler uses them). Progression graphs:
+  `self` = {}, `globalvars` = one persistent table (the only Lua table in the save), one graph at a time, FIFO, each
+  until `complete` (not ported yet).
+* `self` (MultiDataProviderMetaTable__index 0x82D9ED98): the challenges record, then its global data, then its local
+  data; the first whose CLASS defines the field supplies it (absent everywhere: nil). Type table
+  (BuildAttributeTypeTable 0x82D9D100): numbers, booleans, text; enums of the game table as numbers; RefSpec userdata
+  (ClassKey / CollectionKey / IsDynamic, any other name = an attribute of the referenced collection); arrays 1-based with
+  `.Count`; tTriggerVolumeInstanceID as uint64 userdata; struct types as a lightuserdata pointer to the element (natives
+  read them); other types nil.
+* Timers (cChallengeTimerManager 0x82D57960): sim frames (`(int)(seconds * 60.0f)`, times back as frames * 0.016666668f,
+  -1 for an unknown id); a countdown posts `timerexpired {TimerID}` to every subscribed graph on the update that finds it
+  at 0 and is erased at the next update unless ResetCountdownTimer revived it.
+* Activities (cActivityManager): StartMainChallenge 0x82BD0490 (the previous main goes to the pending-reset list; the new
+  graph starts at an update once the host is ready), RestartMainChallenge 0x82BD2008 (`restartchallenge` synchronously at
+  the next update unless told not to), CompleteChallenge 0x82BD2090 (reset pending when global-data field
+  0x122DB7B0F026DBEC is 0 or 3; the host's sub-controllers are told; the graph itself gets no message), terminate
+  (`terminatechallenge` synchronously, then reset). Global activities (the octree of walk-in challenges, suspend / resume
+  around a main challenge) are not ported yet.
+* HOST differences, deliberate: handlers run under pcall; `print` (a no-op in TU3) is shown while tracing; a dispatch
+  that queues more than 100,000 events is cut.
