@@ -185,6 +185,18 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
     hook `--test-milestone milestone_01`. Seen in the game (run `milestone2`). The teammate screen (state 66) is not ported.
   * The check tool's sweep now scores a test player in accumulation activities and 1-Ups and takes the single-player
     finish volume of a race.
+- Then (2026-11-14 night, the commit after 4a03fb8): THE WHOLE CAREER IN THE GAME (research/CAREER_STORY.md section 16).
+  * Test hook `--career-complete all`: completes, pass after pass, every challenge the career makes available, then the game
+    presents what was queued. New profile, hidden run `ending2`: 304 challenges in 8 passes, 17 lots paid, the five story
+    movies in order incl. the ending, the milestone pages, the story's last teleport by a world load; exit 0.
+  * Two story blockers found by it and fixed: (1) OWN THE SPOT was never offered in a real career: the spots are not
+    activated by the progression but found by discovery (Discovery.AllowDiscovery, then the player inside the spot's
+    OTSTriggerBoundary); now modelled (session-only map: not saved yet). (2) The last race `race_univ_04` needs 7 of group
+    `race`, whose 7th member is `race_dwtn_03_ol`; the host refused every `_ol` id. Rule removed.
+  * 42 catalogue challenges are never activated by any progression action (unused / Party Play records; listed in the
+    section): the story is the other 304 (+ Domination, which starts but has no single-player result).
+  * The progression graphs' yes / no and Skate 101 popups show on the game's popup when a player is there (not in hidden
+    runs). Not seen in the game yet.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

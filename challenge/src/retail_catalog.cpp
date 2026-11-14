@@ -1489,6 +1489,15 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
         if (enabled && location && direction && fov.is_number() && fov.value > 0 && fov.value < 180)
             m.signup_camera = missions::Mission::SignupCamera{*location, *direction, static_cast<float>(fov.value)};
     }
+    // ---- OTSTriggerBoundary: the spot's own trigger volume (the same reference shape as FTLEndVolume)
+    {
+        auto f = local_field(attrib_hash64("OTSTriggerBoundary"));
+        if (!f) f = model.field(g, attrib_hash64("OTSTriggerBoundary"), scope);
+        if (f && !f.value->array && f.value->raw.size() >= 16) {
+            const auto id = be64(f.value->raw, f.value->raw.size() - 8);
+            if (id && std::any_of(own_volumes.begin(), own_volumes.end(), [&](const Trigger* t) { return t->id == id; })) m.spot_trigger_volume_id = id;
+        }
+    }
     // ---- FTLEndVolume: the last 8 bytes of the reference are the trigger volume's id (prepare_district.py:201)
     {
         const auto f = local_field(k.ftl_end_volume);

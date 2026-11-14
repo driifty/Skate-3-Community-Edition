@@ -132,6 +132,49 @@ public:
         return out;
     }
     void shown_rewards_done() { progression_.clear_pending_rewards(); }
+    // ---- Own the Spot discovery (TU3 cChallengeOtsDiscoveryManager). The spots are not activated by the progression: they
+    // are offered once discovery is allowed (Discovery.AllowDiscovery, the action after photo_anyw_11_complete) and the player
+    // has been inside the spot's OTSTriggerBoundary. TU3 saves the allowed byte and the status map in its own save section;
+    // here (HOST): allowed is also derived from photo_anyw_11 being completed, a completed spot counts as discovered, and the
+    // rest of the map lives for the session.
+    bool discovery_allowed() const { return discovery_allowed_ || completed("photo_anyw_11"); }
+    bool discovered(std::string_view id) const { return discovered_.contains(id) || completed(id); }
+    void discover(std::string_view id) {
+        if (discovered_.emplace(id).second) std::cout << "CAREER discovered " << id << " (the player entered its OTSTriggerBoundary)" << std::endl;
+    }
+    // ---- the popups a progression graph waits on (Popup.ShowYesNoPopup -> cMsgHUDYes / cMsgHUDNo; Notifications101.Show101 ->
+    // cMsgHUDComplete). With `interactive_popups` the game shows them and reports the answer; without (hidden / scripted runs,
+    // the headless tools) they are answered at once: No, and closed.
+    bool interactive_popups = false;
+    struct Popup { bool yes_no{}; std::string title, description; };
+    std::optional<Popup> take_popup() {
+        if (popups_.empty()) return std::nullopt;
+        auto popup = std::move(popups_.front());
+        popups_.erase(popups_.begin());
+        return popup;
+    }
+    void popup_closed(bool yes_no, bool yes) { if (yes_no) yes_no_answers_.push_back(yes); else ++skate101_closed_; }
+    std::optional<challenge::Value> query(const challenge::Request& r) override {
+        if (r.name == "Popup.YesNoAnswer" && !yes_no_answers_.empty()) {
+            const bool yes = yes_no_answers_.front();
+            yes_no_answers_.erase(yes_no_answers_.begin());
+            if (pending_yes_no_ > 0) --pending_yes_no_;
+            return challenge::Value{yes};
+        }
+        return std::nullopt;
+    }
+    bool finished(std::string_view what) override {
+        if (!interactive_popups) return true;
+        if (what == "yesno") return !yes_no_answers_.empty() || pending_yes_no_ == 0;
+        if (what == "skate101") {
+            if (pending_101_ == 0) return true;
+            if (skate101_closed_ == 0) return false;
+            --skate101_closed_;
+            --pending_101_;
+            return true;
+        }
+        return true;
+    }
     void test_show_reward(std::string_view name) { progression_.tracker.shown.push_back(assets::attrib_hash64(name)); } // the --test-milestone hook
     // The end screen's More Activities (825F13F8 case 18): SignUp.SetAutoSignUp(<the activity's lot>).
     void request_auto_signup(std::string id) { auto_signup_ = std::move(id); std::cout << "CAREER auto sign-up " << *auto_signup_ << " (More Activities)" << std::endl; }
@@ -163,6 +206,9 @@ public:
         h.consume_auto_signup = [this] { consume_auto_signup(); };
         h.snapshot = [this] { return snapshot(); };
         h.rewards = [this](std::uint64_t sales, std::uint64_t cash, std::uint64_t lifetime) { return rewards(sales, cash, lifetime); };
+        h.discovery_allowed = [this] { return discovery_allowed(); };
+        h.discovered = [this](std::string_view id) { return discovered(id); };
+        h.discover = [this](std::string_view id) { discover(id); };
         return h;
     }
 
@@ -179,6 +225,18 @@ public:
             return 0;
         };
         if (r.name == "ChallengeStatus.ActivateChallenge" || r.name == "ChallengeStatus.DeactivateChallenge") return; // the active list is the progression's own
+        if (r.name == "Discovery.AllowDiscovery") {
+            discovery_allowed_ = true;
+            std::cout << "CAREER discovery allowed: the Own the Spot challenges can be found (Discovery.AllowDiscovery)" << std::endl;
+            return;
+        }
+        if (interactive_popups && (r.name == "Popup.ShowYesNoPopup" || r.name == "Notifications101.Show101")) {
+            const bool yes_no = r.name == "Popup.ShowYesNoPopup";
+            popups_.push_back(Popup{yes_no, text(0), text(1)});
+            ++(yes_no ? pending_yes_no_ : pending_101_);
+            std::cout << "CAREER popup " << (yes_no ? "yes / no: " : "Skate 101: ") << text(0) << " | " << text(1) << std::endl;
+            return;
+        }
         if (r.name == "SignUp.SetAutoSignUp") {
             auto_signup_ = text(0);
             std::cout << "CAREER auto sign-up " << *auto_signup_ << " (SignUp.SetAutoSignUp)" << std::endl;
@@ -228,6 +286,11 @@ private:
     bool begun_{};
     std::optional<std::string> auto_signup_;
     std::optional<EventTeleport> event_teleport_;
+    bool discovery_allowed_ = false;
+    std::set<std::string, std::less<>> discovered_;
+    std::vector<Popup> popups_;
+    std::vector<bool> yes_no_answers_;
+    int pending_yes_no_ = 0, pending_101_ = 0, skate101_closed_ = 0;
     std::vector<std::string> event_movies_;
     std::vector<Unlock> new_unlocks_;
 

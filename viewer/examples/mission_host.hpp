@@ -239,6 +239,10 @@ public:
         std::function<void()> consume_auto_signup;
         std::function<missions::CareerProgression::Snapshot()> snapshot;
         std::function<bool(std::uint64_t,std::uint64_t,std::uint64_t)> rewards;
+        // Own the Spot discovery (retail_career.hpp): allowed by the story, and per spot once the player has been in it
+        std::function<bool()> discovery_allowed;
+        std::function<bool(std::string_view)> discovered;
+        std::function<void(std::string_view)> discover;
     };
     void set_retail_career(RetailCareer career){
         retail_career_=std::move(career);
@@ -254,14 +258,21 @@ public:
     }
     bool retail_career()const{return retail_career_.has_value();}
     static bool graph_startable(const missions::Mission& m){
-        if(m.id.ends_with("_ol"))return false;
+        // (no rule on the `_ol` names: race_dwtn_03_ol is a member of the career's `race` group, the last race needs it; the
+        // other online variants are never made available by the career)
         std::string family=m.family;
         if(family.starts_with("dlc_"))if(const auto pack=family.find('_',4);pack!=std::string::npos)family=family.substr(pack+1); // dlc_<pack>_<family>
         for(const char* name:{"films","photos","anywhere_photos","follow_the_leaders","tutorial","hall_of_meats","own_the_spots","races","street","vert","demos",
                               "1ups","dominations","own_the_lots"})if(family==name)return true; // S.K.A.T.E. records are Party Play events: no career graph ever activates one
         return false;
     }
-    bool career_available(std::string_view id)const{return retail_career_?retail_career_->available(id):career_.available(id);}
+    bool career_available(std::string_view id)const{
+        if(!retail_career_)return career_.available(id);
+        if(retail_career_->available(id))return true;
+        // ==== career story ==== an Own the Spot is offered by discovery, not by the progression's active list
+        if(!retail_career_->discovery_allowed||!retail_career_->discovered||!retail_career_->discovery_allowed())return false;
+        const auto* m=catalog_.find(id);
+        return m&&m->spot_trigger_volume_id&&retail_career_->discovered(id);}
     bool career_completed(std::string_view id)const{return retail_career_?retail_career_->completed(id):career_.completed(id);}
     bool career_complete(std::string_view id,bool killed_it){return retail_career_?retail_career_->complete(id,killed_it):career_.complete(id);}
     missions::CareerProgression::Snapshot career_snapshot() const { return retail_career_?retail_career_->snapshot():career_.snapshot(); }
@@ -757,7 +768,13 @@ public:
     void step(missions::Point point,std::uint64_t tick,const GameplayTelemetry* telemetry=nullptr){
         if(freeplay_)return;
         if(accept_hook_&&accept_hook_seen_!=accepts_){accept_hook_seen_=accepts_;accept_hook_();}
-        if(tick==last_tick_)return;last_tick_=tick;entries_.update(point);last_point_=point;
+        if(tick==last_tick_)return;last_tick_=tick;
+        // ==== career story ==== Own the Spot discovery (0x8255BD38): with discovery allowed and no challenge running, the first
+        // time the player is inside a spot's OTSTriggerBoundary the spot is discovered (its sign-up and map row appear)
+        if(retail_career_&&retail_career_->discover&&retail_career_->discovery_allowed&&!runtime_&&!freeplay_&&retail_career_->discovery_allowed())
+            for(const auto& m:catalog_.missions)if(m.spot_trigger_volume_id&&iequals(m.district,active_district_)&&!retail_career_->discovered(m.id))
+                for(const auto& v:m.volumes)if(v.id==*m.spot_trigger_volume_id&&v.supported&&v.overlaps(point,point,0.3f,0.5f,1.74f)){retail_career_->discover(m.id);break;}
+        entries_.update(point);last_point_=point;
         if(photographer_&&!photographer_option()){photographer_.reset();++photographer_version_;} // the challenge ended: he leaves
         const auto* was=teleport_nearby_;teleport_nearby_=nullptr;
         if(!runtime_&&!modal())for(const auto& m:catalog_.missions){

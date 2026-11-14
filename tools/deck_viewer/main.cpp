@@ -1744,6 +1744,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         struct{WORD buttons=0;BYTE lt=0,rt=0;int frames=0;} menu_test_pad;
         std::filesystem::path mission_leader_model="private/npcs/leaders/giovanni_reda.s3skater";std::vector<std::pair<std::uint64_t,std::filesystem::path>> mission_shots;std::optional<std::filesystem::path> mission_complete_shot;std::optional<float> mission_follow_diag; // --mission-follow-diag LAG: every 2 s put the player LAG seconds behind the FTL leader on its line (HOST test stand-in for a human follower)
         bool mission_bundle_explicit=false; // ==== career story ==== --mission-bundle given: read that converted bundle, not the retail archives
+        // ==== career story ==== test hook --career-complete all | id[,id...]: these challenges are completed (Killed It) in the retail
+        // career at start-up, as if played. `all`: pass after pass, every challenge the career has made available (a lot through its
+        // activities; not Domination, which cannot be won), until nothing new opens: the whole story. What the completions queue
+        // (movies, milestone pages, the story teleport) is then presented from presented frame 200.
+        std::string career_complete;
         std::string career_activate; // ==== career story ==== test hook --career-activate id[,id...]: these challenges become active in the retail career (as ChallengeStatus.ActivateChallenge)
         bool legacy_challenge_flow=false,challenge_trace=false; // ==== career story ==== --legacy-challenge-flow: no retail state graphs (the host's own flow only); --challenge-trace: log every graph request
         std::string mission_inspect,mission_entry_inputs,play_movie,test_milestone;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
@@ -2021,6 +2026,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--mission-inspect") mission_inspect=argv[++i];
             else if(arg=="--mission-bundle"){mission_bundle=argv[++i];mission_bundle_explicit=true;} // the old converted bundle instead of the retail archives
             else if(arg=="--career-activate")career_activate=argv[++i]; // ==== career story ==== test hook
+            else if(arg=="--career-complete")career_complete=argv[++i]; // ==== career story ==== test hook
             else if(arg=="--legacy-challenge-flow")legacy_challenge_flow=true; // ==== career story ====
             else if(arg=="--challenge-trace")challenge_trace=true;
             else if(arg=="--mission-leader-model") mission_leader_model=argv[++i]; // ==== missions ==== override the leader .s3skater
@@ -2606,6 +2612,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         static std::unique_ptr<viewer::host::RetailCareer> retail_career;
         if(retail_challenges&&!legacy_challenge_flow&&!retail_career){
             retail_career=std::make_unique<viewer::host::RetailCareer>(*retail_challenges->db,assets::find_dlc_bigs());
+            // the progression graphs' popups are shown to a player; a hidden (scripted) run answers them at once
+            retail_career->interactive_popups=!options.hidden;
             g_retail_career_names=&retail_career->names();}
 #endif
 #endif
@@ -2828,6 +2836,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // the result, the end dialog and the completion; this host presents what it asks for. Graph families the game cannot answer yet
         // keep the host's own flow (the bridge logs which).
         std::unique_ptr<viewer::host::ChallengeBridge> challenge_bridge;
+        bool career_test_tail=false; // --career-complete ran: its queued presentations start at frame 200
         if(mission_host&&retail_career&&!mission_bundle_explicit){
             if(!retail_career->begun()){
                 career_story_load_team(*retail_career); // before the load step: an action that fires at load may unlock a teammate
@@ -2838,6 +2847,42 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto comma=career_activate.find(',',at);const auto id=career_activate.substr(at,comma==std::string::npos?std::string::npos:comma-at);
                     if(!id.empty()&&retail_career->progression().active_challenges.insert(retail_career->progression().key_of(id)).second)std::cout<<"CAREER test hook: "<<id<<" activated (--career-activate)"<<std::endl;
                     if(comma==std::string::npos)break;at=comma+1;}
+                if(!career_complete.empty()&&retail_challenges){ // --career-complete
+                    const auto& missions=retail_challenges->catalog.missions;
+                    const auto lot=[](const missions::Mission& m){return m.family.find("own_the_lots")!=std::string::npos;};
+                    const auto playable=[&](const missions::Mission& m){
+                        return !m.lot_parent_key&&!lot(m)&&viewer::host::MissionHost::graph_startable(m)&&m.family.find("dominations")==std::string::npos;};
+                    std::size_t done=0;int passes=0;
+                    const auto complete=[&](const std::string& id){if(!retail_career->completed(id)){retail_career->complete(id,true);++done;return true;}return false;};
+                    if(career_complete=="all"){
+                        for(bool any=true;any&&passes<200;++passes){
+                            any=false;
+                            for(const auto& m:missions){
+                                // (an Own the Spot is found by discovery once the story allows it)
+                                if(!(retail_career->available(m.id)||(m.spot_trigger_volume_id&&retail_career->discovery_allowed()))||retail_career->completed(m.id))continue;
+                                if(lot(m)){ // through its activities (its own list; without one every activity that names it)
+                                    const auto self=assets::attrib_hash64(m.id);
+                                    for(const auto& a:missions){
+                                        if(a.lot_parent_key!=self)continue;
+                                        if(!m.lot_activity_keys.empty()&&std::find(m.lot_activity_keys.begin(),m.lot_activity_keys.end(),assets::attrib_hash64(a.id))==m.lot_activity_keys.end())continue;
+                                        any=complete(a.id)||any;}
+                                }else if(playable(m))any=complete(m.id)||any;
+                            }
+                        }
+                        std::vector<std::string> unreached;
+                        for(const auto& m:missions)if((playable(m)||lot(m))&&!retail_career->completed(m.id))unreached.push_back(m.id);
+                        std::cout<<"CAREER test hook: --career-complete all: "<<done<<" challenge(s) completed in "<<passes<<" pass(es); "<<unreached.size()<<" never became available or cannot complete:";
+                        for(const auto& id:unreached)std::cout<<' '<<id;
+                        std::cout<<std::endl;
+                    }else{
+                        for(std::size_t at=0;at<career_complete.size();){
+                            const auto comma=career_complete.find(',',at);const auto id=career_complete.substr(at,comma==std::string::npos?std::string::npos:comma-at);
+                            if(!id.empty())complete(id);
+                            if(comma==std::string::npos)break;at=comma+1;}
+                        std::cout<<"CAREER test hook: --career-complete: "<<done<<" challenge(s) completed"<<std::endl;
+                    }
+                    career_test_tail=true;
+                }
             }
             mission_host->set_retail_career(retail_career->hooks());}
         if(mission_host&&retail_challenges&&!mission_bundle_explicit&&!legacy_challenge_flow){
@@ -2859,7 +2904,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         static bool test_milestone_queued=false;
         const bool test_milestone_now=!test_milestone.empty()&&retail_career&&!std::exchange(test_milestone_queued,true);
         if(test_milestone_now)retail_career->test_show_reward(test_milestone);
-        int graph_continue_frames=play_movie_now||test_milestone_now?200:0; // the end dialog's Continue reached the graph's `complete`: the Continue tail (rewards, auto sign-up) runs when this hits 0
+        int graph_continue_frames=play_movie_now||test_milestone_now||career_test_tail?200:0; // the end dialog's Continue reached the graph's `complete`: the Continue tail (rewards, auto sign-up) runs when this hits 0
 #endif
         if(mission_host&&park_session::live){ // ==== skate.Park ==== the loaded park's teleporters (block E, 8286D410 -> 8286D6E8)
             std::vector<viewer::host::MissionHost::ParkTeleport> t;
@@ -10276,6 +10321,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_CHALLENGE)
                 if(retail_career&&mission_host&&mission_host->retail_career()){ // ==== career story ==== the progression graphs; what they unlocked goes into the save's UNLOCKABLES
                     retail_career->update();
+                    // ==== career story ==== a popup a progression graph waits on, on the game's own popup (popup/sk8popup): yes / no
+                    // (Popup.ShowYesNoPopup: No is the default selection) or the Skate 101 note (Notifications101.Show101; HOST: the
+                    // same popup with Continue stands in for FE state 30)
+                    if(menu&&menu->has_park_popup())if(const auto popup=retail_career->take_popup()){
+                        const bool yes_no=popup->yes_no;
+                        menu->show_park_popup(popup->description,yes_no?std::vector<std::string>{"ID_COMMON_NO","ID_COMMON_YES"}:std::vector<std::string>{"ID_COMMON_CONTINUE"},0,
+                            [yes_no](int choice){if(retail_career)retail_career->popup_closed(yes_no,choice==1);},popup->title.empty()?std::string("ID_COMMON_WARNING_TITLE"):popup->title);}
                     career_story_save_team(*retail_career);
                     for(const auto& u:retail_career->take_unlocks()){ // UnlockablesBackEndCore::Unlock(category, FNV-1(name), false) 82503C30
                         const auto hash=assets::native_unlock_name_hash(u.name);

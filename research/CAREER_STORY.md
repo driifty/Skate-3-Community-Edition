@@ -405,3 +405,30 @@ All RECOVERED from TU3 (addresses beside each rule in the code and in the trace 
   gives the names / icons / descriptions. It opens after the rewards overlay; A pages it and leaves after the last page,
   which clears the saved list (0x826504E0 / 0x827CD150). `--test-milestone <reward>` shows one (test hook). The teammate
   screen (state 66) is not ported.
+
+## 16. The whole career in the game; what the story reaches (2026-11-14 night)
+
+* Test hook `--career-complete all` (or a comma list): at start-up, pass after pass, every challenge the retail career has
+  made available is completed (Killed It) through `Progression::complete_challenge`, as if played: a lot through its listed
+  activities, an Own the Spot once discovery is allowed, never a Domination (it cannot be won). When nothing new opens the
+  hook prints what it never reached, and from presented frame 200 the game presents what the completions queued. On a new
+  profile (hidden run `ending2`): 304 challenges in 8 passes, all 17 lots paid, the five movies in story order
+  (`skate_park_flyby`, `create_industrial_intro`, `create_plaza_intro`, `filmer_end_outro` = the ending,
+  `create_stadium_intro`), the milestone pages, then the story's last teleport by a world load.
+* What the story never reaches (42 catalogue challenges; RECOVERED: no progression action or group activation names them):
+  `film_dwtn_08`, `film_dwtn_cplaza_01`, `hom_dwtn_05_sp / 07_sp / 09_sp`, `photo_dwtn_07`, `race_dwtn_03` (its `_ol` twin is
+  the career's), `race_dwtn_01_ol`, `street_dwtn_04`, `vert_dwtn_03`, the six `*_ind_01` placeholders and `ots_ind_01`,
+  `hom_indu_05 / 06`, `tut_school_01`, `tut_skpk_dwtn_01`, `tut_skpk_indu_01`, `tut_sksc_09`, `tut_univ_02`, `film_univ_06`,
+  `photo_univ_09`, `street_univ_03`, `vert_univ_03`, and the 15 location 1-Ups (Party Play events).
+* RECOVERED: progression group `race` = `race_dwtn_02`, `race_indu_01 / 02 / 03`, `race_univ_02 / 03`, `race_dwtn_03_ol`; the
+  action `race_series_complete` (7 of the group) opens the last race `race_univ_04`. The port had refused every `_ol` id, so
+  the last race could never open. The rule is gone: the other online variants are never made available by the career.
+* Own the Spot: not activated by the progression. TU3 (`cChallengeOtsDiscoveryManager`; session notes
+  `tu3-walkin-activities.md`): `Discovery.AllowDiscovery` (the action after `photo_anyw_11_complete`) enables discovery; a
+  spot is discovered when the player is inside its `OTSTriggerBoundary` with no challenge running; an undiscovered spot has no
+  sign-up and no map row. The port now does this (`Mission::spot_trigger_volume_id`, `RetailCareer::discovery_allowed /
+  discovered / discover`, `MissionHost::career_available`). HOST gap: TU3 saves the map; here "allowed" is also derived from
+  `photo_anyw_11` being completed, a completed spot counts as discovered, the rest lives for the session.
+* The popups a progression graph waits on (`Popup.ShowYesNoPopup`, `Notifications101.Show101`) are shown on the game's popup
+  (popup/sk8popup) when a player is there; a hidden run answers them at once (No / closed). The Skate 101 note on that popup
+  is a HOST stand-in for FE state 30.
