@@ -4,6 +4,29 @@
 #include <algorithm>
 
 namespace skate3::assets {
+MilestoneUnlockScreen::MilestoneUnlockScreen(std::shared_ptr<const AptMovieContext> movie)
+    : RetailScreen(std::move(movie), "UnlockMilestone", {"FERewardSummary", "Mission", "coremenu", "Audio", "FELanguage"}) {}
+void MilestoneUnlockScreen::on_open() { set_state(1); } // INFERRED entry, as the rewards overlay
+bool MilestoneUnlockScreen::on_input(FeInput input) {
+    if (input != FeInput::select) return true; // the screen only has Continue
+    if (++page_ >= model_.names.size()) { done_ = true; return true; } // 0x826504E0: the press after the last page leaves
+    return RetailScreen::on_input(input);                              // AptNext: the movie shows its next page
+}
+std::optional<AptValue> MilestoneUnlockScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    if (object == "FERewardSummary" && method == "GetMilestoneUnlockInfo") {
+        std::vector<AptValue> names, icons, descriptions;
+        for (std::size_t i = 0; i < model_.names.size(); ++i) {
+            names.push_back(AptValue::of(model_.names[i]));
+            icons.push_back(AptValue::of(i < model_.icons.size() ? model_.icons[i] : std::string()));
+            descriptions.push_back(AptValue::of(i < model_.descriptions.size() ? model_.descriptions[i] : std::string()));
+        }
+        return array({array(std::move(names)), array(std::move(icons)), array(std::move(descriptions))});
+    }
+    if (object == "Mission" && (method == "GetIsOnlineMission" || method == "GetIsRankedMission" || method == "GetIsInTeamChallenge")) return AptValue::of(false);
+    if (object == "Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return AptValue{}; }
+    return RetailScreen::native(object, method, args);
+}
+
 RewardSummaryScreen::RewardSummaryScreen(std::shared_ptr<const AptMovieContext> movie)
     : RetailScreen(std::move(movie), "UnlockOverlay", {"FERewardSummary", "Mission", "coremenu", "Audio", "FELanguage"}) {}
 void RewardSummaryScreen::on_open() {

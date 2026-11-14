@@ -155,11 +155,16 @@ int main(int argc, char** argv) try {
                     bool at_finish = false;
                     // Contests play several timed rounds (about 100 s each) with a results dialog between them.
                     const bool contest = m.family.find("street") != std::string::npos || m.family.find("vert") != std::string::npos || m.family.find("demos") != std::string::npos;
-                    const int limit = contest ? frames * 12 : frames;
+                    const int limit = contest || m.family.find("1ups") != std::string::npos ? frames * 12 : frames; // several rounds
                     for (int frame = 1; frame <= limit && !finished; ++frame) {
                         used = frame;
                         telemetry.tick = static_cast<std::uint64_t>(frame);
                         host.set_leader_telemetry(leader_distance, leader_distance);
+                        // Score challenges read the player's last landed sequence when their objective completes (an Own the Lot
+                        // accumulation, a 1-Up run): a big one is on record while the sweep completes objectives.
+                        if (bridge.running() && frame % 120 == 0 && !bridge.pinned(0) &&
+                            (m.family.find("accumulation") != std::string::npos || m.family.find("1ups") != std::string::npos || m.family.find("own_the_lots") != std::string::npos))
+                            bridge.test_sequence(20000.f);
                         // A contest scores the player's landed sequences: one every 5 s of a round, worth more than any model contestant.
                         if (contest && bridge.running() && bridge.state() == "run_round" && !bridge.pinned(0) && frame % 300 == 0) bridge.test_sequence(60000.f);
                         // Once the graph evaluates its objectives (no pin on the player), complete the next owned objective every half second.
@@ -181,7 +186,8 @@ int main(int argc, char** argv) try {
                             for (const auto& volume : m.volumes) {
                                 std::string name = volume.name;
                                 for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                                if (volume.supported && name.find("finish") != std::string::npos) {
+                                // the single-player finish, not the online variant's ("..._FINISH_OL")
+                                if (volume.supported && name.find("finish") != std::string::npos && !name.ends_with("_ol")) {
                                     at = volume.center;
                                     at_finish = true;
                                     break;

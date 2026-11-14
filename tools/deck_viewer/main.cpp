@@ -84,6 +84,8 @@
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "../../viewer/examples/world_directory.hpp" // ==== worlds ====
 #include "../../viewer/src/grain_audio_output.hpp"
+#include "../../viewer/src/startup_movie.hpp" // ==== story movies ==== the EA VP6 movie reader (FFmpeg video, EA-XA audio)
+#include <cstring>
 #include "../../viewer/src/rwac/engine_reverb.hpp"
 #include "../../viewer/src/main_mix_objects.hpp"
 #include "skate3/assets/object_dropper.hpp"
@@ -1744,7 +1746,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool mission_bundle_explicit=false; // ==== career story ==== --mission-bundle given: read that converted bundle, not the retail archives
         std::string career_activate; // ==== career story ==== test hook --career-activate id[,id...]: these challenges become active in the retail career (as ChallengeStatus.ActivateChallenge)
         bool legacy_challenge_flow=false,challenge_trace=false; // ==== career story ==== --legacy-challenge-flow: no retail state graphs (the host's own flow only); --challenge-trace: log every graph request
-        std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
+        std::string mission_inspect,mission_entry_inputs,play_movie,test_milestone;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
         bool audio_out_chosen=false; // --audio-out given: a --hidden run then keeps its sound objects (into that output, never the speakers by default)
         bool hidden_audio=false; // --hidden-audio: a --hidden run keeps its sound (audio work only); see after the loop
         bool hidden_controller=false; // --hidden-controller: a --hidden run still reads the real gamepads (input work only)
@@ -2029,6 +2031,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--career-progress-save") career_progress_path=argv[++i];
             else if(arg=="--embed-parent-window") options.embed_parent_window=static_cast<std::uintptr_t>(std::stoull(argv[++i]));
             else if(arg=="--mission-entry-input") mission_entry_inputs=argv[++i];
+            else if(arg=="--play-movie") play_movie=argv[++i]; // ==== story movies ==== test hook: this fe_movie record at presented frame 200
+            else if(arg=="--test-milestone") test_milestone=argv[++i]; // ==== career story ==== test hook: the milestone unlock page of this progression reward (milestone_01) at frame 200
             else if(arg=="--physics-mode"){const std::string m=argv[++i];physics_mode=m=="easy"?0u:m=="normal"?1u:m=="hardcore"?2u:99u;
                 if(physics_mode==99u)throw std::invalid_argument("--physics-mode must be easy, normal or hardcore");}
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
@@ -2845,7 +2849,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(retail_career)challenge_bridge->completion_type=[](std::string_view id){ // ChallengeStatus level 0 Owned / 1 Killed -> EActivityCompletionType 1 / 2
                 const int level=retail_career->progression().status(assets::attrib_hash64(id));return level==0?1:level==1?2:0;};
         }
-        int graph_continue_frames=0; // the end dialog's Continue reached the graph's `complete`: the Continue tail (rewards, auto sign-up) runs when this hits 0
+        // ==== story movies ==== the movie the story is playing (progression Events type 64), its clock and picture
+        bool milestone_after_rewards=false; // the rewards overlay closed (or there was none): the milestone unlock pages are due
+        std::unique_ptr<viewer::StartupMovie> story_movie;double story_movie_seconds=0;WORD story_movie_buttons=0;std::string story_movie_name;
+        assets::SkateTexture story_movie_picture;
+        static bool play_movie_queued=false; // once per process (a world load starts a new scene)
+        const bool play_movie_now=!play_movie.empty()&&retail_career&&!std::exchange(play_movie_queued,true);
+        if(play_movie_now)retail_career->queue_event_movie(play_movie);
+        static bool test_milestone_queued=false;
+        const bool test_milestone_now=!test_milestone.empty()&&retail_career&&!std::exchange(test_milestone_queued,true);
+        if(test_milestone_now)retail_career->test_show_reward(test_milestone);
+        int graph_continue_frames=play_movie_now||test_milestone_now?200:0; // the end dialog's Continue reached the graph's `complete`: the Continue tail (rewards, auto sign-up) runs when this hits 0
 #endif
         if(mission_host&&park_session::live){ // ==== skate.Park ==== the loaded park's teleporters (block E, 8286D410 -> 8286D6E8)
             std::vector<viewer::host::MissionHost::ParkTeleport> t;
@@ -10023,13 +10037,84 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(edge(XINPUT_GAMEPAD_A)||action=="accept")in=assets::FeInput::select;else if(edge(XINPUT_GAMEPAD_B)||action=="decline")in=assets::FeInput::back;
                     reward_buttons=pad;
                     if(in&&menu->reward_summary_input(*in)){std::cout<<"REWARDS unlockoverlay closed"<<'\n';
+#if defined(SKATE3_HAS_CHALLENGE)
+                        milestone_after_rewards=true; // FE state 64's accept (0x82650738): the saved rewards' pages (state 65) follow
+#endif
                         if(auto* r=menu->reward_summary()){for(const auto& e:r->events)if(e.rfind("trace ",0)!=0)std::cout<<"REWARDS event "<<e<<'\n';for(const auto& m:r->missing())std::cout<<"REWARDS native not answered: "<<m<<'\n';}}
                 }
+#if defined(SKATE3_HAS_CHALLENGE)
+                // ==== career story ==== the milestone unlock pages (FE state 65): after the rewards overlay, one page per reward the
+                // progression saved to show; A pages and leaves. The teammate screen (state 66) that would follow is not ported.
+                if(std::exchange(milestone_after_rewards,false)&&retail_career&&menu){
+                    const auto shown=retail_career->shown_rewards();
+                    assets::MilestoneUnlockModel pages;
+                    for(const auto& reward:shown){pages.names.push_back(reward.hal);pages.icons.push_back(reward.icon);pages.descriptions.push_back(reward.description);}
+                    if(!pages.names.empty()&&menu->open_milestone_unlock(pages))std::cout<<"REWARDS unlock_milestone opened ("<<pages.names.size()<<" page(s): "<<pages.names.front()<<")"<<std::endl;
+                    else if(!pages.names.empty()){std::cout<<"REWARDS unlock_milestone unavailable: "<<pages.names.size()<<" saved reward(s) not shown"<<std::endl;retail_career->shown_rewards_done();}
+                }
+                if(menu&&menu->milestone_unlock_active()){
+                    static WORD milestone_buttons=0;const WORD pad=pad_state.Gamepad.wButtons;
+                    const bool press=((pad&XINPUT_GAMEPAD_A)&&!(milestone_buttons&XINPUT_GAMEPAD_A))||action=="accept";
+                    milestone_buttons=pad;
+                    if(press&&menu->milestone_unlock_input(assets::FeInput::select)){
+                        std::cout<<"REWARDS unlock_milestone closed"<<std::endl;
+                        if(auto* screen=menu->milestone_unlock())for(const auto& m:screen->missing())std::cout<<"REWARDS unlock_milestone native not answered: "<<m<<'\n';
+                        if(retail_career)retail_career->shown_rewards_done();}
+                }
+#endif
                 // ==== career story ==== the Continue tail (rewards overlay, auto sign-up): at the end screen's Continue on the host's own flow;
                 // with a retail state graph two frames after the graph reached `complete` (TU3 completes the challenge after the dialog).
                 bool continue_tail=false;
 #if defined(SKATE3_HAS_CHALLENGE)
                 if(graph_continue_frames>0&&--graph_continue_frames==0)continue_tail=true;
+                // ==== story movies ==== progression Events type 64 (FMV 822FFF70 -> FE state 24, the movie player): the next
+                // queued movie plays before the rest of the tail (TU3 runs the progression graph's events before the reward
+                // screens); when it ends or is skipped (A / Start, scripted accept) the tail runs again.
+                if(story_movie&&menu){
+                    story_movie_seconds+=options.screenshot?1.0/60.0:frame_seconds;
+                    const WORD pad=pad_state.Gamepad.wButtons;
+                    const bool skip=story_movie_seconds>0.75&&((((pad&~story_movie_buttons)&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_START))!=0)||action=="accept");
+                    story_movie_buttons=pad;
+                    bool ended=skip;
+                    try{
+                        const double at=story_movie->position(story_movie_seconds);
+                        if(at>=story_movie->duration()-0.05)ended=true;
+                        else if(story_movie->advance(at)&&menu->movie_slot()){
+                            // the picture fitted to the slot (nearest texel; the retail movies are 1280 x 720 already)
+                            const auto& frame=story_movie->frame;
+                            if(frame.width==viewer::host::PauseMenuHost::kMovieWidth&&frame.height==viewer::host::PauseMenuHost::kMovieHeight)viewer.update_ui_texture(*menu->movie_slot(),frame);
+                            else if(frame.width&&frame.height){
+                                auto& out=story_movie_picture;out.name="movie:frame";out.width=viewer::host::PauseMenuHost::kMovieWidth;out.height=viewer::host::PauseMenuHost::kMovieHeight;
+                                out.rgba.resize(static_cast<std::size_t>(out.width)*out.height*4);
+                                for(std::uint32_t y=0;y<out.height;++y){const std::uint32_t sy=y*frame.height/out.height;
+                                    for(std::uint32_t x=0;x<out.width;++x){const std::uint32_t sx=x*frame.width/out.width;
+                                        std::memcpy(&out.rgba[(static_cast<std::size_t>(y)*out.width+x)*4],&frame.rgba[(static_cast<std::size_t>(sy)*frame.width+sx)*4],4);}}
+                                viewer.update_ui_texture(*menu->movie_slot(),out);}
+                        }
+                    }catch(const std::exception& error){std::cout<<"STORY_MOVIE "<<story_movie_name<<" stopped: "<<error.what()<<std::endl;ended=true;}
+                    if(ended){
+                        std::cout<<"STORY_MOVIE "<<story_movie_name<<(skip?" skipped":" ended")<<" at "<<story_movie_seconds<<" s"<<std::endl;
+                        story_movie.reset();menu->set_movie_overlay(false);graph_continue_frames=1; // the tail goes on next frame
+                    }
+                    continue_tail=false;
+                }else if(continue_tail&&retail_career&&retail_challenges&&menu&&menu->movie_slot()&&options.game_big_dir){
+                    while(const auto name=retail_career->take_event_movie()){
+                        // the fe_movie record named by the event (data/db/skatercollections): FileName, volume
+                        const auto record=retail_challenges->db->find("data/db/skatercollections","fe_movie",*name);
+                        const auto* file=record?retail_challenges->db->field(record,assets::attrib_hash64("FileName")):nullptr;
+                        if(!file||file->array||!file->is_text()||file->text().empty()){std::cout<<"STORY_MOVIE "<<*name<<": no fe_movie record with a file name"<<std::endl;continue;}
+                        const auto* volume=retail_challenges->db->field(record,assets::attrib_hash64("volume"));
+                        const auto path=options.game_big_dir->parent_path()/"movies"/(file->text()+"_english_ntsc.vp6");
+                        try{
+                            story_movie=std::make_unique<viewer::StartupMovie>(path,menu_options.mute_audio,volume&&!volume->array&&volume->raw.size()>=4?volume->as_float():0.65f);
+                            story_movie->start();story_movie_seconds=0;story_movie_buttons=pad_state.Gamepad.wButtons;story_movie_name=*name;
+                            const auto& frame=story_movie->frame;
+                            menu->set_movie_overlay(true,frame.height?static_cast<float>(frame.width)/static_cast<float>(frame.height):16.f/9.f,viewer.render_aspect());
+                            std::cout<<"STORY_MOVIE "<<*name<<" -> "<<path.filename().string()<<" ("<<frame.width<<"x"<<frame.height<<", "<<story_movie->duration()<<" s; A / Start skips)"<<std::endl;
+                            continue_tail=false;break;
+                        }catch(const std::exception& error){std::cout<<"STORY_MOVIE "<<*name<<" not played: "<<error.what()<<std::endl;story_movie.reset();}
+                    }
+                }
 #endif
                 if(menu&&menu->end_challenge_active()){ // ==== missions ==== the end screen takes A / B / X (scripted accept / decline)
                     const WORD end_pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (end_pad&bit)&&!(end_screen_buttons&bit);};
@@ -10056,6 +10141,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         end_screen_opened=false;central_completions=mission_host->presented_wins();central_failures=mission_host->failures();}}
                 }else end_screen_buttons=pad_state.Gamepad.wButtons;
                 if(continue_tail){
+#if defined(SKATE3_HAS_CHALLENGE)
+                        if(!reward_pending)milestone_after_rewards=true; // no overlay to wait for: the saved rewards' pages come now
+#endif
                         if(reward_pending){ // ==== career chain ==== the rewards overlay
                             if(menu->open_reward_summary(*reward_pending))std::cout<<"REWARDS unlockoverlay opened (board sales "<<reward_pending->total_before<<" + owned "
                                 <<reward_pending->owned_reward<<" + killed "<<reward_pending->killed_reward<<")"<<'\n';

@@ -172,6 +172,19 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
     through two rounds, `contest2` a street contest's first round with three model contestants and the round dialog.
   * Headless: bridge sweep 321 of 545 Owned / Killed, 1 Abandoned (vert_univ_04: a timed run that must reach its end volume;
     the tool's player does not move).
+- Then (2026-11-14 night, the commit after f4f6179): STORY MOVIES AND THE MILESTONE PAGES IN THE GAME (research/CAREER_STORY.md
+  section 15).
+  * Progression movie events (type 64) play in the game: the event name is the key of an `fe_movie` record
+    (data/db/skatercollections) whose FileName is the .vp6 (RECOVERED: skate_park_flyby -> skate_park, filmer_end_outro ->
+    film_ender_outro = the ending). Played when the end screen is left, before the rewards overlay / teleport / next sign-up;
+    A or Start skips. Reader: viewer/src/startup_movie.hpp (needs ffmpeg.exe on PATH, as the startup viewer). Test hook
+    `--play-movie <fe_movie name>`. Seen in the game: create_industrial_intro to its end (hidden, muted run `movie1`).
+    Not checked: the movie's sound, the skip press; the game's own sound keeps playing under it.
+  * FE state 65 `unlock/unlock_milestone` (the board-sales milestone pages) after the rewards overlay, from the rewards the
+    progression saved to show; reward icons are read on demand from the game archives (also for the rewards overlay). Test
+    hook `--test-milestone milestone_01`. Seen in the game (run `milestone2`). The teammate screen (state 66) is not ported.
+  * The check tool's sweep now scores a test player in accumulation activities and 1-Ups and takes the single-player
+    finish volume of a race.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

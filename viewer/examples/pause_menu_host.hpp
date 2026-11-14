@@ -207,6 +207,14 @@ public:
         if(!reward_summary_active())return false;reward_summary_->input(input);
         if(reward_summary_->done()){reward_summary_->close();return true;}return false;}
     assets::RewardSummaryScreen* reward_summary()const{return reward_summary_.get();}
+    // ==== career story ==== the milestone unlock screen (FE state 65): opened after the rewards overlay when the progression
+    // saved rewards to show; A pages it and closes it after the last page (true then).
+    bool open_milestone_unlock(const assets::MilestoneUnlockModel& model){if(!milestone_unlock_||model.names.empty())return false;milestone_unlock_->setup(model);milestone_unlock_->open();return true;}
+    bool milestone_unlock_active()const{return milestone_unlock_&&milestone_unlock_->is_open();}
+    bool milestone_unlock_input(assets::FeInput input){
+        if(!milestone_unlock_active())return false;milestone_unlock_->input(input);
+        if(milestone_unlock_->done()){milestone_unlock_->close();return true;}return false;}
+    assets::MilestoneUnlockScreen* milestone_unlock()const{return milestone_unlock_.get();}
     assets::HudTimerScreen* hud_timer_screen()const{return hud_timer_.get();}
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
@@ -367,6 +375,12 @@ public:
     // Edit Skaters: the UI slot of the player card's portrait (kPortraitWidth x kPortraitHeight RGBA), filled by the host.
     static constexpr std::uint32_t kPortraitWidth=128,kPortraitHeight=256;
     std::optional<std::uint32_t> portrait_slot()const{return portrait_slot_;}
+    // ==== story movies ==== the movie picture's texture slot and the full-screen overlay that shows it over everything
+    // (black, then the picture fitted to the screen by its aspect; HOST stand-in for FrontEndState_MoviePlayer, FE state 24)
+    static constexpr std::uint32_t kMovieWidth=1280,kMovieHeight=720;
+    std::optional<std::uint32_t> movie_slot()const{return movie_slot_;}
+    void set_movie_overlay(bool on,float movie_aspect=16.f/9.f,float screen_aspect=16.f/9.f){movie_overlay_=on;movie_aspect_=movie_aspect;movie_screen_aspect_=screen_aspect;}
+    bool movie_overlay()const{return movie_overlay_;}
     std::optional<std::uint32_t> photo_backdrop_slot()const{return photo_backdrop_slot_;} // ==== skater photo ==== same size
     // ==== pause submenus ==== the profile settings block (Game Settings, Music Player, On Screen Help); main.cpp carries it
     // across reloads and applies Play Mode as --physics-mode.
@@ -874,6 +888,7 @@ public:
             for(const auto& r:killed_it_->requests)std::cout<<"KILLED_IT movie request "<<r<<" (render effect / camera shake not ported)\n";killed_it_->requests.clear();}
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
         if(reward_summary_){for(const auto& cue:reward_summary_->sounds)dispatch_sound(cue);reward_summary_->sounds.clear();}
+        if(milestone_unlock_){for(const auto& cue:milestone_unlock_->sounds)dispatch_sound(cue);milestone_unlock_->sounds.clear();}
         pause_vertices.clear(); pause_batches.clear();
         // Game Settings > HUD (+0xA4): free skate hides the trick display (StartInGame 0x825D99C8 / 0x825DA2A0); other modes always show it.
         const bool hud=settings_.hud||!crossbar_model->mode().key.starts_with("FreePlay");
@@ -886,6 +901,7 @@ public:
         if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
+        if(milestone_unlock_&&milestone_unlock_->is_open()){milestone_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)milestone_unlock_->render(pause_vertices,pause_batches);} // ==== career story ==== milestone unlock
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
             if(!overlay)continue;
@@ -895,7 +911,8 @@ public:
             if(!pause_fe->active()&&!loading_outro&&flag&&hud)overlay->render(pause_vertices,pause_batches);
         }
         if(phone_list){if(pause_fe->active())phone_list->close();else if(!loading_outro){phone_list->update(dt);phone_list->render(pause_vertices,pause_batches);}}
-        if(entry_screen){entry_screen->update(dt);if(!pause_fe->active())entry_screen->render(pause_vertices,pause_batches);}
+        // (the sign-up prompt stays under the reward screens: not drawn while one is open)
+        if(entry_screen){entry_screen->update(dt);if(!pause_fe->active()&&!reward_summary_active()&&!milestone_unlock_active())entry_screen->render(pause_vertices,pause_batches);}
         pause_fe->render(pause_vertices,pause_batches);
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
         update_save_indicator(dt);
@@ -904,6 +921,17 @@ public:
             else{loading_screen->update(dt);loading_screen->render(pause_vertices,pause_batches);if(loading_screen->outro_complete())loading_outro=false;}
         }
         render_save_indicator();save_icon_shot_frame(viewer);
+        if(movie_overlay_&&movie_slot_){ // ==== story movies ==== last, over the HUD and the menus
+            const auto quad=[&](float half_w,float half_h,float shade){
+                const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                const float corners[6][4]={{-half_w,-half_h,0.f,0.f},{half_w,-half_h,1.f,0.f},{half_w,half_h,1.f,1.f},{-half_w,-half_h,0.f,0.f},{half_w,half_h,1.f,1.f},{-half_w,half_h,0.f,1.f}};
+                for(const auto& c:corners){render::UiVertex v;v.position[0]=c[0];v.position[1]=c[1];v.uv[0]=c[2];v.uv[1]=c[3];
+                    v.colour[0]=v.colour[1]=v.colour[2]=shade;v.colour[3]=1.f;v.texture=*movie_slot_;pause_vertices.push_back(v);}
+                pause_batches.push_back(render::UiBatch{first,6u,false});};
+            quad(1.f,1.f,0.f); // black behind the picture (its texels are opaque; the colour takes them to black)
+            const float fit=movie_screen_aspect_>0.f?movie_aspect_/movie_screen_aspect_:1.f;
+            quad(fit<1.f?fit:1.f,fit<1.f?1.f:1.f/fit,1.f);
+        }
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
         render::ScreenBlur screen_blur;
@@ -1336,8 +1364,15 @@ private:
             catch(const std::exception& e){std::cerr<<"HUD ChallengeFailed unavailable: "<<e.what()<<'\n';}
         }
         if(const auto context=load_movie("source/screens/unlock/unlockoverlay")){ // ==== career chain ==== the rewards overlay
-            try{reward_summary_=std::make_unique<assets::RewardSummaryScreen>(context);configure_screen(*reward_summary_);reward_summary_->trace_log=true;}
+            try{reward_summary_=std::make_unique<assets::RewardSummaryScreen>(context);configure_screen(*reward_summary_);reward_summary_->trace_log=true;
+                // the unlock icons are read on demand into the pooled photo slots (prepare_map_images reserves their sizes)
+                reward_summary_->textures=[this](std::string_view name)->const assets::AptTextureBinding*{if(const auto* image=fe_image(name))return image;return map_photo(name);};}
             catch(const std::exception& e){std::cerr<<"Reward summary unavailable: "<<e.what()<<'\n';}
+        }
+        if(const auto context=load_movie("source/screens/unlock/unlock_milestone")){ // ==== career story ==== the milestone unlock pages
+            try{milestone_unlock_=std::make_unique<assets::MilestoneUnlockScreen>(context);configure_screen(*milestone_unlock_);milestone_unlock_->trace_log=true;
+                milestone_unlock_->textures=[this](std::string_view name)->const assets::AptTextureBinding*{if(const auto* image=fe_image(name))return image;return map_photo(name);};}
+            catch(const std::exception& e){std::cerr<<"Milestone unlock screen unavailable: "<<e.what()<<'\n';}
         }
         if(const auto context=load_movie("source/screens/hudComponents/endchallenge_small")){ // ==== missions ==== end-of-challenge result
             try{end_challenge_=std::make_unique<assets::EndChallengeScreen>(context);configure_screen(*end_challenge_);}
@@ -1627,6 +1662,12 @@ private:
             team_->portrait_image="portrait:player";
             photo_backdrop_slot_=static_cast<std::uint32_t>(pause_textures.size());
             blank.name="photo:backdrop";
+            pause_textures.push_back(blank);
+            // ==== story movies ==== one reserved slot for the picture of a movie the story plays in the game (kMovieWidth x
+            // kMovieHeight; the frames are fitted to it)
+            movie_slot_=static_cast<std::uint32_t>(pause_textures.size());
+            blank.name="movie:frame";blank.width=kMovieWidth;blank.height=kMovieHeight;
+            blank.rgba.assign(static_cast<std::size_t>(kMovieWidth)*kMovieHeight*4,0);
             pause_textures.push_back(std::move(blank));
             skate3::io::ifstream logos(resolve_demo_asset("private/menu/teamlogos.txt"));
             const auto logo_dir=resolve_demo_asset("private/menu/teamlogos");
@@ -1819,6 +1860,7 @@ private:
     std::function<void()> park_popup_elapsed_;            // PopupWait::elapsed (cleared when the popup is chosen / cancelled)
     std::unique_ptr<assets::ImportSkaterScreen> import_skater_;
     std::optional<std::uint32_t> portrait_slot_;
+    std::optional<std::uint32_t> movie_slot_;bool movie_overlay_=false;float movie_aspect_=16.f/9.f,movie_screen_aspect_=16.f/9.f;
     std::optional<std::uint32_t> photo_backdrop_slot_; // ==== skater photo ==== the photo's background (kPortraitWidth x kPortraitHeight)
     std::unique_ptr<assets::ObjectDropperScreen> object_dropper_;
     std::unique_ptr<assets::CreateSkaterScreen> create_skater_;
@@ -2021,6 +2063,27 @@ public:
             try{const auto rx2=assets::parse_rx2(bytes,name);if(!rx2.textures.empty()){++sizes[{rx2.textures.front().width,rx2.textures.front().height}];++found;}}
             catch(const std::exception& e){std::cout<<"MAP_PHOTO unreadable "<<name<<": "<<e.what()<<'\n';}
         }
+        // ==== career story ==== the reward screens' icons (progression_rewards Icon: "fe\\source\\images\\unlocks\\<name>", read
+        // on demand like the photos): every icon the reward records name is read once for its size, two slots per size.
+        std::size_t icons=0;
+        if(const auto* db=map_database()){
+            std::set<std::string> icon_names;
+            const auto reward_class=assets::attrib_hash64("progression_rewards");
+            for(const auto& c:db->collections())if(c.class_key==reward_class)
+                if(const auto r=db->resolve_field(c,"Icon");r&&r->value&&!r->value->array&&r->value->is_text()){
+                    const auto name=r->value->text();
+                    if(name.starts_with("fe\\")||name.starts_with("fe/"))icon_names.insert(map_photo_key(name));}
+            std::map<std::pair<std::uint32_t,std::uint32_t>,int> icon_sizes;
+            for(const auto& name:icon_names){
+                if(names.contains(name))continue;
+                std::vector<std::uint8_t> bytes;
+                if(!map_photo_bytes(name,bytes))continue;
+                try{const auto rx2=assets::parse_rx2(bytes,name);if(!rx2.textures.empty()){++icon_sizes[{rx2.textures.front().width,rx2.textures.front().height}];++icons;}}
+                catch(const std::exception&){}
+            }
+            for(const auto& [size,count]:icon_sizes)sizes[size]=std::max(sizes[size],std::min(count,2));
+            std::cout<<"REWARD_ICONS "<<icons<<" of "<<icon_names.size()<<" reward icons in the retail archives, "<<icon_sizes.size()<<" size(s)\n";
+        }
         for(const auto& [size,count]:sizes)for(int k=0;k<std::min(count,2);++k){
             assets::SkateTexture blank;blank.width=size.first;blank.height=size.second;blank.name="map_photo_"+std::to_string(map_photo_slots_.size());
             blank.rgba.assign(std::size_t(size.first)*size.second*4,0);
@@ -2062,6 +2125,7 @@ private:
     std::unique_ptr<assets::ManualMeterHud> manual_meter_;
     std::unique_ptr<assets::EndChallengeScreen> end_challenge_,end_failed_; // ==== missions ==== won / lost
     std::unique_ptr<assets::RewardSummaryScreen> reward_summary_; // ==== career chain ==== unlockoverlay
+    std::unique_ptr<assets::MilestoneUnlockScreen> milestone_unlock_; // ==== career story ==== unlock_milestone
     std::unique_ptr<assets::HudTimerScreen> hud_timer_;
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)

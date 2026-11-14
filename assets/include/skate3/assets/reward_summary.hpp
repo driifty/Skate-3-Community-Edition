@@ -34,6 +34,31 @@ struct RewardSummaryModel {
     std::uint32_t total() const { return total_before + owned_reward + killed_reward + online_reward; }
 };
 
+// ==== career story ==== the milestone unlock screen: screens/unlock/unlock_milestone (FE state 65, screen 111
+// `MilestoneUnlock`), one page per reward the progression saved with Unlock.UnlockProgressionReward(name, true) (the
+// RewardTracker's list: the board-sales milestones). FERewardSummary.GetMilestoneUnlockInfo() -> [names[], icons[],
+// descriptions[]] (0x825B2F60: the reward's HAL id, its Icon path, its description id). The movie pages itself on AptNext; the
+// state only counts the presses (0x826504E0) and leaves after the last page.
+struct MilestoneUnlockModel {
+    std::vector<std::string> names, icons, descriptions;
+};
+class MilestoneUnlockScreen final : public RetailScreen {
+public:
+    explicit MilestoneUnlockScreen(std::shared_ptr<const AptMovieContext>);
+    void setup(MilestoneUnlockModel model) { model_ = std::move(model); }
+    bool done() const { return done_; }
+    std::vector<std::string> sounds; // Audio.PlaySound cue names, drained by the host
+protected:
+    void on_prepare() override { done_ = false; page_ = 0; }
+    void on_open() override;
+    bool on_input(FeInput) override;
+    std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
+private:
+    MilestoneUnlockModel model_;
+    std::size_t page_ = 0;
+    bool done_ = false;
+};
+
 class RewardSummaryScreen final : public RetailScreen {
 public:
     explicit RewardSummaryScreen(std::shared_ptr<const AptMovieContext>);

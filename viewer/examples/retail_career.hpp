@@ -114,6 +114,25 @@ public:
     // Events type 8 of the progression graphs: where the story puts the player (a locator name and a world collection name).
     struct EventTeleport { std::string locator, world; };
     std::optional<EventTeleport> take_event_teleport() { return std::exchange(event_teleport_, std::nullopt); }
+    // Events type 64: the movies the story plays (fe_movie record names), oldest first.
+    std::optional<std::string> take_event_movie() {
+        if (event_movies_.empty()) return std::nullopt;
+        auto name = std::move(event_movies_.front());
+        event_movies_.erase(event_movies_.begin());
+        return name;
+    }
+    void queue_event_movie(std::string name) { event_movies_.push_back(std::move(name)); } // the --play-movie test hook
+    // The rewards the progression saved to show on their own pages (RewardTracker +8: Unlock.UnlockProgressionReward(name,
+    // true), the board-sales milestones), as the milestone unlock screen reads them; cleared when that screen is done
+    // (0x827CD150's last branch).
+    std::vector<challenge::Progression::Reward> shown_rewards() const {
+        std::vector<challenge::Progression::Reward> out;
+        for (const auto key : progression_.tracker.shown)
+            if (auto reward = progression_.reward(key)) out.push_back(std::move(*reward));
+        return out;
+    }
+    void shown_rewards_done() { progression_.clear_pending_rewards(); }
+    void test_show_reward(std::string_view name) { progression_.tracker.shown.push_back(assets::attrib_hash64(name)); } // the --test-milestone hook
     // The end screen's More Activities (825F13F8 case 18): SignUp.SetAutoSignUp(<the activity's lot>).
     void request_auto_signup(std::string id) { auto_signup_ = std::move(id); std::cout << "CAREER auto sign-up " << *auto_signup_ << " (More Activities)" << std::endl; }
     Snapshot snapshot() const {
@@ -176,6 +195,12 @@ public:
             for (; at + 2 < r.args.size(); at += 3) {
                 // Type 8: teleport the player to a locator of a world (after the NIS / movie of the same list). The game applies the
                 // last one once the end screen is left (take_event_teleport); the others are not presented yet and finish at once.
+                // Type 64: a movie (FMV 822FFF70: FrontEndState_MoviePlayer::mMovieKey = hash64(arg1), an fe_movie record).
+                if (number(at) == 64) {
+                    event_movies_.push_back(text(at + 1));
+                    std::cout << "CAREER_EVENT " << where << " movie " << text(at + 1) << std::endl;
+                    continue;
+                }
                 if (number(at) == 8) {
                     event_teleport_ = EventTeleport{text(at + 1), text(at + 2)};
                     std::cout << "CAREER_EVENT " << where << " teleport to " << text(at + 1) << " in " << text(at + 2) << std::endl;
@@ -203,6 +228,7 @@ private:
     bool begun_{};
     std::optional<std::string> auto_signup_;
     std::optional<EventTeleport> event_teleport_;
+    std::vector<std::string> event_movies_;
     std::vector<Unlock> new_unlocks_;
 
     static std::string name(const std::unordered_map<std::uint64_t, std::string>& by_id, std::uint64_t key) {

@@ -387,3 +387,21 @@ All RECOVERED from TU3 (addresses beside each rule in the code and in the trace 
   letters, an Own the Lot target, contest standings. Central messages with `{0}` / `{1:points}` placeholders are filled from
   the graph's arguments. Objectives with `DisplayInHUD` false have no row.
 * Seen in the game (hidden runs `oneup1`, `contest2`): a pro 1-Up through two rounds; a street contest's first round.
+
+## 15. The story's movies and the milestone pages in the game (2026-11-14 night)
+
+* Progression `Events` type 64 (FMV, 0x822FFF70: `FrontEndState_MoviePlayer::mMovieKey = hash64(arg1)`, FE state 24).
+  RECOVERED from the data: the key is an `fe_movie` record of `data/db/skatercollections`; its `FileName` is the movie file
+  (`<FileName>_english_ntsc.vp6` under `movies\`), its `volume` the level. The four story movies: `skate_park_flyby` ->
+  `skate_park` (after DIY Skate Park), `create_industrial_intro` (milestone 2), `create_plaza_intro` (milestone 4),
+  `filmer_end_outro` -> `film_ender_outro` (the final milestone: the ending); `create_stadium_intro` with the Monster contest.
+* The game plays them when the end screen is left, before the rewards overlay, the story's teleport and the next sign-up
+  (TU3 runs the progression graph's events before the reward screens): the startup viewer's movie reader
+  (`viewer/src/startup_movie.hpp`: VP6 through FFmpeg on PATH, EA-XA audio), the picture in a reserved UI texture drawn over
+  everything, A / Start skips. HOST stand-in for the FE movie player state. `--play-movie <fe_movie name>` plays one at
+  frame 200 (test hook).
+* FE state 65 (`screens/unlock/unlock_milestone`): one page per reward the progression saved with
+  `Unlock.UnlockProgressionReward(name, true)` (the board-sales milestones); `FERewardSummary.GetMilestoneUnlockInfo()`
+  gives the names / icons / descriptions. It opens after the rewards overlay; A pages it and leaves after the last page,
+  which clears the saved list (0x826504E0 / 0x827CD150). `--test-milestone <reward>` shows one (test hook). The teammate
+  screen (state 66) is not ported.
