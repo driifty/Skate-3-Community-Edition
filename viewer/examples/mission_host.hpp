@@ -517,7 +517,7 @@ public:
     assets::HudDistanceModel distance_hud_model()const{
         assets::HudDistanceModel model;
         const auto* mission=active_mission();
-        if(mission&&mission->follow_max_distance_meters&&leader_distance_&&*leader_distance_>=0.f&&!follow_remaining_){ // hidden once the leader is in FTLEndVolume
+        if(mission&&mission->follow_max_distance_meters&&leader_distance_&&*leader_distance_>=0.f&&!follow_remaining_&&(!retail_graph_||graph_distance_meter_)){ // hidden once the leader is in FTLEndVolume
             model.visible=true;model.meters=leader_distance_;model.max_meters=mission->follow_max_distance_meters;
         }
         return model;
@@ -659,9 +659,9 @@ public:
             do{
                 if(!runtime_->force_next(killed_it))break;
                 std::cout<<"MISSION_TEST force "<<(killed_it?"Kill It":"Owned It")<<" objective ("<<definition().id<<")"<<std::endl;
-                take_presentation();
+                if(!retail_graph_)take_presentation(); // with the retail state graph its managers take the events and it decides the result
             }while(scripted!="force_objective"&&!(killed_it?runtime_->killed_it_complete():runtime_->group_complete()));
-            check_completion();return true;}
+            if(!retail_graph_)check_completion();return true;}
         if(modal()){
             if(decline){std::cout<<"MISSION_ENTRY decline "<<definition().id<<'\n';entries_.decline();}
             else if(accept)accept_selected();
@@ -882,6 +882,7 @@ public:
     }
     std::optional<float> leader_distance()const{return leader_distance_;}
     bool take_leader_arrival(){return std::exchange(leader_arrival_,false);}
+    void set_graph_distance_meter(bool visible){graph_distance_meter_=visible;} // HUD2.Show(group, DistanceMeter, on) of the retail graph
     bool wiping()const{return wiping_;}
     std::uint64_t objective_tick()const{return last_tick_;}
     // The graph's HUD timer (HUD2.StartTimer on a ChallengeTimer): what hud2/hudtimer shows; reaching zero plays fe timer_end.
@@ -945,7 +946,7 @@ public:
         sequence_active_=false;callout_.reset();presentations_.clear();
     }
 private:
-    bool retail_graph_{},leader_arrival_{};
+    bool retail_graph_{},leader_arrival_{},graph_distance_meter_{};
     std::optional<RetailCareer> retail_career_;
     std::uint64_t presented_wins_{};
 public:

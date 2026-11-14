@@ -82,6 +82,28 @@ public:
         if (accumulator_ > 4 * kStep) accumulator_ = 0.f; // a hitch: drop the backlog
     }
 
+    // The same on the simulation's clock: one challenge tick per simulation tick (`sim_ticks` is the simulation's running
+    // 60 Hz tick count), so timers agree with the game however long a frame takes; while the simulation stands still (the
+    // graph's own pause under the end dialog) real time carries it.
+    void advance(std::uint64_t sim_ticks, float seconds) {
+        watch_accepts();
+        const std::uint64_t passed = ticks_known_ && sim_ticks > seen_ticks_ ? sim_ticks - seen_ticks_ : 0;
+        seen_ticks_ = sim_ticks;
+        ticks_known_ = true;
+        if (!running_) return;
+        if (passed == 0) {
+            accumulator_ += seconds;
+            for (int steps = 0; accumulator_ >= kStep && steps < 4 && running_; ++steps) {
+                accumulator_ -= kStep;
+                tick();
+            }
+            if (accumulator_ > 4 * kStep) accumulator_ = 0.f;
+            return;
+        }
+        accumulator_ = 0.f;
+        for (std::uint64_t i = 0; i < passed && i < 8 && running_; ++i) tick();
+    }
+
     // ---- the game's answers ---------------------------------------------------------------------------------------------
     // The end dialog's choice. Continue / Quit: EndChallengeOptions::OnOutroDone posts cMsgHUDContinue (the graph maps a lost
     // result to Abandoned). Retry: cActivityManager::RestartMainChallenge, then cMsgHUDRetry (825F1A08).
@@ -248,7 +270,7 @@ public:
 
 private:
     static constexpr float kStep = 1.f / 60.f;
-    static constexpr int kTimerHud = 0, kCountdownHud = 4, kOwnedItHud = 24, kKilledItHud = 25; // HUD2.eHUDComponent
+    static constexpr int kTimerHud = 0, kDistanceMeter = 3, kCountdownHud = 4, kOwnedItHud = 24, kKilledItHud = 25; // HUD2.eHUDComponent
 
     const assets::ChallengeDb& db_;
     MissionHost& host_;
@@ -262,6 +284,8 @@ private:
     missions::ObjectiveRuntime* adopted_{};
     std::uint64_t seen_accepts_{};
     float accumulator_{};
+    std::uint64_t seen_ticks_{};
+    bool ticks_known_{};
     std::optional<int> finished_, reported_;
 
     // per attempt
@@ -393,9 +417,14 @@ private:
         was_wiping_ = false;
         new_attempt();
         placed_ = true; // the accept placed the player at the challenge's start
+        // TU3 (cTriggerVolumeMessageGroup::Update 0x82DD70E8) tests the player against EVERY trigger volume of the "Challenge"
+        // group of the loaded arenas, whatever challenge runs; the graphs compare VolumeID with their own fields
+        // (ChallengeBoundary, PhotoChallengeBoundary, OTSTriggerBoundary, FTLEndVolume ...). Here: the volumes the catalogue
+        // holds for this challenge (the ones its records reference).
         player_volumes_.clear();
-        for (const char* name : {"ChallengeBoundary", "PhotoChallengeBoundary"})
-            if (const auto volume = self_u64(name)) player_volumes_.push_back(*volume);
+        if (const auto* mission = host_.active_mission())
+            for (const auto& volume : mission->volumes)
+                if (volume.supported && volume.id) player_volumes_.push_back(volume.id);
         host_.set_retail_graph(true);
         adopt();
         std::cout << "CHALLENGE_HOST " << id << ": retail state graph " << activity_->graph.name << " started" << std::endl;
@@ -464,6 +493,7 @@ private:
             std::cout << "CHALLENGE_GRAPH [" << runtime_.frame() << "] " << id_ << " state " << activity_->graph.state_name() << std::endl;
         }
         host_.set_graph_timer(component_visible(kTimerHud) ? timer_seconds() : std::nullopt);
+        host_.set_graph_distance_meter(component_visible(kDistanceMeter));
         if (finished_) {
             const int type = *finished_;
             managers_.adopt(*activity_, nullptr);

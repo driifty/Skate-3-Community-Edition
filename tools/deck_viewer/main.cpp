@@ -2751,7 +2751,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             mission_host->set_retail_career(retail_career->hooks());}
         if(mission_host&&retail_challenges&&!mission_bundle_explicit&&!legacy_challenge_flow){
             challenge_bridge=std::make_unique<viewer::host::ChallengeBridge>(*retail_challenges->db,retail_challenges->catalog,*mission_host,challenge_trace);
-            challenge_bridge->set_driven_graphs({"objectives_shared","tutorials"});
+            challenge_bridge->set_driven_graphs({"objectives_shared","photo_skate2","tutorials"});
             if(retail_career)challenge_bridge->completion_type=[](std::string_view id){ // ChallengeStatus level 0 Owned / 1 Killed -> EActivityCompletionType 1 / 2
                 const int level=retail_career->progression().status(assets::attrib_hash64(id));return level==0?1:level==1?2:0;};
         }
@@ -9870,6 +9870,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     (buttons&XINPUT_GAMEPAD_Y)!=0,pad_state.Gamepad.sThumbLY,pad_state.Gamepad.sThumbRX,pad_state.Gamepad.sThumbRY};
             }
             bool menu_open=false;
+            bool challenge_pinned=false;
             if(menu){ // Test hook: bare frame:input is picker-only; mode/frame:input also supports career/freeplay round trips.
                 static const std::string scene_inputs=[]{char* e=nullptr;std::size_t len=0;std::string v;if(_dupenv_s(&e,&len,"SKATE3_SCENE_INPUT")==0&&e)v=e;std::free(e);return v;}();
                 static std::vector<std::string> consumed_scene_commands;
@@ -10043,7 +10044,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(challenge_bridge){ // ==== career story ==== one 60 Hz step of the running challenge's retail state graph, then what it asked for
                     // Not while the pause menu holds the game (TU3 does not update the challenge system in a paused simulation); the end
                     // dialog is the graph's own pause and its answer is a message, so the graph keeps running under it.
-                    if(!menu||!menu->active()||menu->end_challenge_active())challenge_bridge->advance(static_cast<float>(frame_seconds));
+                    if(!menu||!menu->active()||menu->end_challenge_active())challenge_bridge->advance(static_cast<std::uint64_t>(lab.ticks()),static_cast<float>(frame_seconds));
                     while(const auto message=challenge_bridge->take_central()){ // HUD2.Show*CentralMessage (eMessageColour Red 1; eMessageAudioHook Fail 1, Success 2, Owned 3)
                         if(menu&&menu->hud_central_screen()&&!message->key.empty()){
                             menu->hud_central_screen()->show({message->key,message->colour==1?1:0,message->audio==1?"kAUDIOHOOK_FAIL":message->audio>=2?"kAUDIOHOOK_SUCCESS":"kAUDIOHOOK_NONE"},false);
@@ -10986,7 +10987,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                 menu_open=menu_open||mission_consumed||(mission_host&&(mission_host->modal()||mission_host->objectives_view_open()));
 #endif
-                if(menu_open||world_spawner::pinned())raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input
+                // ==== career story ==== AI.PinAI(LocalPlayerID) of the running challenge's retail graph (the countdown, the result): no player input
+                challenge_pinned=false;
+#if defined(SKATE3_HAS_CHALLENGE)
+                challenge_pinned=challenge_bridge&&challenge_bridge->running()&&challenge_bridge->pinned(0);
+#endif
+                if(menu_open||world_spawner::pinned()||challenge_pinned)raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input
                 // Hide debug overlays under the menu; restore the viewer's own defaults when it closes.
                 if(menu->active()!=menu_overlays_hidden) {
                     menu_overlays_hidden=menu->active();
@@ -10998,7 +11004,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             // The graphs see every connected slot; Start belongs to the menu and an
             // open menu leaves the skater's pad neutral (connected, nothing held).
-            for(auto& p:frame_pads)if(p){p->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);if(menu_open||world_spawner::pinned())*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};}
+            for(auto& p:frame_pads)if(p){p->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);if(menu_open||world_spawner::pinned()||challenge_pinned)*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};}
             tick_pads=frame_pads;tick_device=found_slot>=0?static_cast<std::size_t>(found_slot):0u;
             const auto pad=viewer::host::decode(raw_pad,previous_pad,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
             previous_pad=raw_pad;
