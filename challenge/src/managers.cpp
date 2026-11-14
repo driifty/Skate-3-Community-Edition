@@ -53,6 +53,7 @@ Managers::Managers(Runtime& runtime, Host* host) : runtime_(runtime), host_(host
     bind_presentation();
     bind_actors();
     bind_misc();
+    bind_modes();
 }
 
 Managers::~Managers() = default;
@@ -743,7 +744,11 @@ void Managers::bind_actors() {
     for (const char* name : {"StartPath", "UnloadPaths", "EnterAiBasedChallenge", "FilterReset", "SelectCharacters", "SetPreferredAIPathSkillLevel"}) forward("AI", name);
     runtime_.bind("Online", "GetSkaterName", [this](Call& call) { // the name in the player slot
         const auto answer = host().query(make_request("Online.GetSkaterName", call));
-        return call.push(answer ? *answer : Value{std::monostate{}});
+        if (answer) return call.push(*answer);
+        // Without the game: a stand-in name for a spawned slot (the scripts concatenate it), nil for an empty one.
+        const int id = call.integer(1);
+        if (id >= 0 && id < 7 && (id == 0 || spawned_[id])) return call.push("Skater " + std::to_string(id));
+        return call.push(std::monostate{});
     });
     runtime_.bind("Online", "GetTeam", [this](Call& call) { // the slot's 1-based team
         const auto answer = host().query(make_request("Online.GetTeam", call));
@@ -906,6 +911,149 @@ void Managers::bind_misc() {
         for (const auto& name : runtime_.unbound(module)) forward(module, name);
     // cMsgEnterRealTime(port) 0x823B5268: message 0x7A98F6D1 to the presentation thread (the game leaves replay / NIS time).
     forward("_G", "cMsgEnterRealTime");
+}
+
+// ---------------------------------------------------------------------------- races, contests, 1-Up, S.K.A.T.E., HoM
+void Managers::bind_modes() {
+    const auto ask = [this](const char* module, const char* name, Value fallback) {
+        const auto full = std::string(module) + "." + name;
+        runtime_.bind(module, name, [this, full, fallback](Call& call) {
+            const auto answer = host().query(make_request(full, call));
+            return call.push(answer ? *answer : fallback);
+        });
+    };
+    // ---- Race (cChallengeRaceManager): the per-racer records the scripts keep; standings come from the game.
+    // AddPlayerToRace(id, flag, leg = -1) 0x82856330: the leg is 1-based in Lua; an existing id is overwritten.
+    runtime_.bind("Race", "AddPlayerToRace", [this](Call& call) {
+        Racer racer;
+        racer.id = call.integer(1);
+        racer.flag = call.boolean(2);
+        const int leg = call.integer(3, -1);
+        racer.start_leg = leg == -1 ? -1 : leg - 1;
+        racers_[racer.id] = racer;
+        host().request(make_request("Race.AddPlayerToRace", call));
+        return 0;
+    });
+    runtime_.bind("Race", "FinishPlayer", [this](Call& call) { // (id, time): finished, finish time; no message
+        if (const auto it = racers_.find(call.integer(1)); it != racers_.end()) {
+            it->second.finished = true;
+            it->second.finish_time = call.number(2);
+        }
+        host().request(make_request("Race.FinishPlayer", call));
+        return 0;
+    });
+    runtime_.bind("Race", "PlayerDisconnected", [this](Call& call) {
+        if (const auto it = racers_.find(call.integer(1)); it != racers_.end()) it->second.disconnected = true;
+        return 0;
+    });
+    runtime_.bind("Race", "RegisterPlayerTimer", [this](Call& call) {
+        if (const auto it = racers_.find(call.integer(1)); it != racers_.end()) it->second.timer = call.integer(2);
+        return 0;
+    });
+    runtime_.bind("Race", "SetPlayerProgress", [this](Call& call) { // (id, leg, gate) as retail passes them
+        if (const auto it = racers_.find(call.integer(1)); it != racers_.end()) {
+            it->second.leg = call.integer(2);
+            it->second.gate = call.integer(3);
+        }
+        host().request(make_request("Race.SetPlayerProgress", call));
+        return 0;
+    });
+    runtime_.bind("Race", "ResetRaceStats", [this](Call& call) { // sub_8255FD40: the racers and the stat block go
+        racers_.clear();
+        race_active_ = false;
+        host().request(make_request("Race.ResetRaceStats", call));
+        return 0;
+    });
+    // StartRaceStats(startLocation, heat RefSpec, flag, key) 0x82856708: cChallengeRaceManager::StartRace builds the legs and
+    // gates of the heat. The race-active byte is set when the race starts (setter not traced: INFERRED here).
+    runtime_.bind("Race", "StartRaceStats", [this](Call& call) {
+        race_active_ = true;
+        host().request(make_request("Race.StartRaceStats", call));
+        return 0;
+    });
+    runtime_.bind("Race", "StopRaceStats", [this](Call& call) {
+        race_active_ = false;
+        host().request(make_request("Race.StopRaceStats", call));
+        return 0;
+    });
+    runtime_.bind("Race", "IsInRace", [this](Call& call) { return call.push(race_active_); });
+    // The standing and the estimated time are computed by the race manager's tick (not traced): the game answers. Without it:
+    // PROVISIONAL standing from the records (finished first by time, then leg, then gate; 1-based), 0 for the estimate.
+    runtime_.bind("Race", "GetRank", [this](Call& call) {
+        if (const auto answer = host().query(make_request("Race.GetRank", call))) return call.push(*answer);
+        const auto it = racers_.find(call.integer(1));
+        if (it == racers_.end()) return call.push(-1);
+        const auto ahead = [](const Racer& a, const Racer& b) {
+            if (a.finished != b.finished) return a.finished;
+            if (a.finished) return a.finish_time < b.finish_time;
+            if (a.leg != b.leg) return a.leg > b.leg;
+            return a.gate > b.gate;
+        };
+        int rank = 1;
+        for (const auto& [id, other] : racers_)
+            if (id != it->first && ahead(other, it->second)) ++rank;
+        return call.push(rank);
+    });
+    ask("Race", "GetEstimatedTimeToFinish", 0.f);
+
+    // ---- Random 0x828479F0 / 0x82847AB8: trunc(lo + RandValue * (hi - lo) * 2.3283064e-10), an integer in 1..n / lo..hi.
+    // RandValue is the simulation's generator (Sk8::Random, an add-with-carry generator whose seed is the game's): the game
+    // supplies it through the query "Random.Value" (a number 0 .. 2^32 - 1); else a PROVISIONAL xorshift.
+    const auto rand_value = [this]() -> float {
+        if (const auto answer = host().query(Request{"Random.Value", {}, {}, nullptr}); answer && std::holds_alternative<float>(*answer)) return std::get<float>(*answer);
+        random_state_ ^= random_state_ << 13;
+        random_state_ ^= random_state_ >> 17;
+        random_state_ ^= random_state_ << 5;
+        return static_cast<float>(random_state_);
+    };
+    const auto random_in = [rand_value](float lo, float hi) {
+        const float value = rand_value() * (hi - lo) * 2.3283064e-10f + lo;
+        return static_cast<int>(value < hi ? value : hi - 1.f); // the float product can reach `hi` at the very top of the range
+    };
+    runtime_.bind("Random", "GetRandomNumber", [random_in](Call& call) { return call.push(random_in(1.f, static_cast<float>(call.integer(1) + 1))); });
+    runtime_.bind("Random", "GetRandomNumberRange", [random_in](Call& call) {
+        return call.push(random_in(static_cast<float>(call.integer(1)), static_cast<float>(call.integer(2) + 1)));
+    });
+
+    // ---- AI (ChallengeAIManager): what the scripts ask of the competitors.
+    runtime_.bind("AI", "LoadRaceHeatPaths", [](Call& call) { return call.push(0); }); // the same stub as LoadPaths
+    ask("AI", "GetPathCount", 0.f);
+    ask("AI", "FollowTrickPattern", false);
+    ask("AI", "GetCharacterPercentageWillDoABDTrick", 0.f);
+    ask("AI", "GetIfSkaterIsRegularStance", true);
+    ask("AI", "SkaterDistanceFromLocation", 0.f);
+    for (const char* name : {"SetScoreBiasMultiplier", "FilterPaths", "StartLapPaths", "ClearBehavior", "SetAIRespawnBehaviour"}) forward("AI", name);
+    runtime_.bind("AI", "ClearTeleports", [this](Call& call) { // cancels queued teleports
+        teleports_pending_.clear();
+        host().request(make_request("AI.ClearTeleports", call));
+        return 0;
+    });
+
+    // ---- contests, replay, DMO operations
+    forward("DMO", "RunDMOOperations");
+    forward("ChallengeReplay", "ResetReplayBuffer");
+    forward("SequenceConnector", "SetContestRound");
+
+    // ---- Trick (the scoring module's state for a player): the game answers; without it "nothing" (false / 0 / nil).
+    for (const char* name : {"IsSkaterInAir", "IsInSequence", "IsWipingOut", "IsInAirWithValidLaunchTrick", "IsDoingTrick"}) ask("Trick", name, false);
+    for (const char* name : {"GetNumTrickType", "GetCompletedAirDegreesOfSpin", "GetCompletedAir180Count", "GetCompletedAirNumFlips", "GetCompletedAirHeight",
+                             "GetCompletedAirTime", "GetCompletedAirGrabTime", "GetCompletedAirHorizontalDistance", "GetCompletedGrindDistance",
+                             "GetCompletedSequenceScore", "GetHOMScore", "GetTrickTypeFromScorableID"})
+        ask("Trick", name, 0.f);
+    ask("Trick", "GetTrickIndexFromScorableID", -1.f);
+    ask("Trick", "GetTrickName", std::monostate{});
+
+    // ---- S.K.A.T.E.
+    ask("Skate", "MatchedPattern", false);
+    ask("Skate", "AddTrickToAlreadyBeenDoneList", false);
+    for (const char* name : {"ResetSkateTrackers", "StartSkatePath", "UpdateAttemptItem", "ResetAttemptItem", "ResetSetItem", "ChallengeCompleted"}) forward("Skate", name);
+
+    // ---- Hall of Meat
+    ask("HOM", "GetHOMScore", 0.f);
+    ask("HOM", "GetHOMStartFrame", 0.f);
+    ask("HOM", "IsHOMReadyToStartReplay", false);
+    ask("Entity", "GetSpeed", -1.f); // -1 when the skater does not exist
+    ask("Time", "GetVisualGameTick", 0.f);
 }
 
 } // namespace skate3::challenge

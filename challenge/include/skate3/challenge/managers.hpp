@@ -109,6 +109,17 @@ public:
     };
     const Results& results() const { return results_; }
     bool pinned(int player) const { return player >= 0 && player < 7 && pinned_[player]; }
+    // cChallengeRaceManager's per-racer record (tPlayerRaceInfo), as the Race natives write it.
+    struct Racer {
+        int id{};
+        bool flag{};          // AddPlayerToRace's bool (the scripts pass "is human")
+        int start_leg{-1};    // 0-based; -1 = none
+        float estimated{}, finish_time{-1.f};
+        int timer{-1}, leg{}, gate{};
+        bool finished{}, disconnected{};
+    };
+    const std::map<int, Racer>& racers() const { return racers_; }
+    bool race_active() const { return race_active_; }
     // ChallengeStatus.Get / SetHighScore (by challenge name; 0 when absent) and Discovery.Get / SetDiscoveryStatus: the
     // host loads them from the save and stores them back.
     std::map<std::string, float, std::less<>> high_scores;
@@ -124,6 +135,9 @@ private:
     bool pinned_[7]{};
     bool spawned_[7]{};
     std::map<int, std::string> team_names_;
+    std::map<int, Racer> racers_;
+    bool race_active_{};
+    std::uint32_t random_state_{0x12345678u};
     struct Handle { int kind{}; int id{}; Activity* activity{}; std::vector<const void*> events; std::vector<int> pins; bool started{}; };
     std::deque<std::unique_ptr<Handle>> handles_; // highlight groups, presentation groups, indicator groups
     std::vector<Handle*> running_presentations_, running_reels_;
@@ -143,6 +157,7 @@ private:
     void bind_presentation();
     void bind_actors();
     void bind_misc();
+    void bind_modes();
     void forward(std::string_view module, std::string_view name);
     Request make_request(std::string_view name, Call& call) const;
 };
