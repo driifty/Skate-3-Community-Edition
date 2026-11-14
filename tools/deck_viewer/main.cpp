@@ -8480,7 +8480,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         board_audio->mix_level(ck,3),board_audio->mix_level(ck,4),board_audio->mix_raw(ck,0),board_audio->mix_pitch(ck,2)});
                     board_audio->mix_input(ck,0,in0);
                 }
-                music_speed_kmh=rf::length(ground_velocity)*3.6f;music_bailed=air==Air::wipeout;
+                // TU3's player record +0x6C (|COM velocity|): the music zone gate's speed, the wind tone, PlayerPhysics input 14.
+                const float com_speed_ms=std::sqrt(spatial.com_velocity[0]*spatial.com_velocity[0]+spatial.com_velocity[1]*spatial.com_velocity[1]
+                                                   +spatial.com_velocity[2]*spatial.com_velocity[2]);
+                music_speed_kmh=com_speed_ms*3.6f;music_bailed=air==Air::wipeout;
                 if(treatment_audio&&board_audio){ // Class_Treatment (Treatments object state 1 / 7 = 0x40010070)
                     const auto sv=static_cast<int>(rf::state_value(state));
                     treatment_air_time=sv>=200&&sv<300?treatment_air_time+lab.timestep():0.f;
@@ -8495,7 +8498,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     constexpr auto sos=viewer::audio::mixmap_keys::obj(1,8,0);
                     viewer::audio::SenseOfSpeedMix mix{board_audio->mix_raw(sos,0),board_audio->mix_level(sos,1),board_audio->mix_pitch(sos,2),
                                                       board_audio->mix_pitch(sos,3),board_audio->mix_level(sos,4),board_audio->mix_level(sos,5)};
-                    sense_of_speed_audio->update(rf::length(ground_velocity),air==Air::wipeout,mix,lab.timestep());
+                    sense_of_speed_audio->update(rf::length(ground_velocity),com_speed_ms,air==Air::wipeout,mix,lab.timestep());
                 }
                 if(wheel_skid_audio){
                     const auto mix=board_audio?board_audio->skid_mix_update():viewer::audio::SkidMixUpdate{};

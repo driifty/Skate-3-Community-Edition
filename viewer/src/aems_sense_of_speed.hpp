@@ -4,7 +4,11 @@
 // RECOVERED (TU3 IDB copy; research/SOUND_PROGRESS.md "Skating"):
 //  * UpdateParams 824E7980: speed km/h = PlayerPhysics speed x 3.6. Rattle: below rattle_min the Csis class
 //    SenseOfSpeed_rattle (ctor 824B0520) is released; at or above it, it is created with Speed = clamp((kmh - min) /
-//    (max - min)) x 1000. Tone: on the LAST frame's speed, between tone_min / tone_max (bail_min / bail_max while
+//    (max - min)) x 1000. Tone: on SFXCTL_PlayerPhysics mLastPlayerSpeed (+0xD4), which is NOT the previous frame's
+//    speed: it is AudioPresentation::SkaterData +0x6C, |SystemReckoning mCentreOfMassVelocity| (FillSkaterData 827A1B78
+//    @827A1DE0), the body's 3D speed, so the wind swells when the skater falls. mPlayerSpeed (+0xD0, record +0x68) is
+//    PhysOut_SkateboardMotion +0xA4 = |deck velocity minus its ground-normal part| (Skateboard::FillPhysOut 82C02A80
+//    @82C030E4..8222C); it drives the rattle and the rocket. Between tone_min / tone_max (bail_min / bail_max while
 //    wiping out), class SenseOfSpeed_wind (ctor 824B0388). Above rocket_min an AudBoard "Rocket" grain layer runs
 //    (x_jet_rolling GrainPlayer: volume = drift (22000, field 0x9CC4DF00) x output 5 / 32767 / 32767, pitch =
 //    output 3 / 4096, position = clamp((kmh - rocket_min) / (rocket_max - rocket_min)), GrainParams field 0x735E5CDE).
@@ -72,7 +76,7 @@ class AemsSenseOfSpeedAudio {
     SenseOfSpeedTuning tuning_;
     std::unique_ptr<WinMmStereoBlockOutput> output_;
     mutable std::mutex mutex_;
-    float base_gain_{}, user_gain_{1.f}, last_speed_{};
+    float base_gain_{}, user_gain_{1.f};
     bool reported_pcm_{};
     std::uint32_t blocks_{};
     std::uint64_t rattle_posts_{}, wind_posts_{}, rocket_starts_{};
@@ -124,12 +128,12 @@ public:
         user_gain_ = std::clamp(std::isfinite(gain) ? gain : 0.f, 0.f, 1.f);
         voices_.set_user_gain(base_gain_ * user_gain_);
     }
-    // Once per frame after the MixMap tick: `speed` m/s (PlayerPhysics mPlayerSpeed), `wiping_out` the bail flag.
-    void update(float speed, bool wiping_out, const SenseOfSpeedMix& mix, float dt) {
+    // Once per frame after the MixMap tick: `speed` m/s (PlayerPhysics mPlayerSpeed: the deck's speed along the ground),
+    // `com_speed` m/s (mLastPlayerSpeed: |COM velocity| of the skater), `wiping_out` the bail flag.
+    void update(float speed, float com_speed, bool wiping_out, const SenseOfSpeedMix& mix, float dt) {
         std::lock_guard lock(mutex_);
         const float kmh = (std::isfinite(speed) ? speed : 0.f) * 3.6f;
-        const float last_kmh = last_speed_ * 3.6f;
-        last_speed_ = std::isfinite(speed) ? speed : 0.f;
+        const float last_kmh = (std::isfinite(com_speed) ? com_speed : 0.f) * 3.6f; // TU3's mLastPlayerSpeed x 3.6
         // Rattle (UpdateParams on the current speed).
         if (kmh < tuning_.rattle_min) { if (rattle_.active()) rattle_.release(); }
         else if (!rattle_.active()) {
@@ -149,7 +153,7 @@ public:
             rattle_packet_[3] = fraction_word(kmh, tuning_.rattle_min, tuning_.rattle_max);
             rattle_.redeliver(rattle_packet_);
         }
-        // Tone / wind (UpdateParams on the last frame's speed; the bail range while wiping out).
+        // Tone / wind (UpdateParams on mLastPlayerSpeed = the COM speed; the bail range while wiping out).
         const float lo = wiping_out ? tuning_.bail_min : tuning_.tone_min, hi = wiping_out ? tuning_.bail_max : tuning_.tone_max;
         if (last_kmh < lo) { if (wind_.active()) wind_.release(); }
         else if (!wind_.active()) {
@@ -168,6 +172,12 @@ public:
             wind_packet_[3] = fraction_word(last_kmh, lo, hi);
             wind_.redeliver(wind_packet_);
         }
+        // HOST diagnostics: SKATE3_SOS_TRACE=1 prints the speeds and the wind / rocket levels every frame.
+        static const bool trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_SOS_TRACE") == 0 && v && v[0] == '1'; std::free(v); return on; }();
+        if (trace)
+            std::cout << "SOS_TRACE deck_kmh " << kmh << " com_kmh " << last_kmh << " rattle " << rattle_.active() << " wind " << wind_.active()
+                      << " wind_speed " << (wind_.active() ? wind_packet_[3] : 0) << " wind_dry " << mix.tone_dry << " rocket_level " << mix.rocket_level
+                      << " rocket " << rocket_on_ << '\n';
         // Rocket grains (UpdateParams: AudBoard Initialize above rocket_min, Destroy at or below it; ProcessUpdate record).
         if (jet_) {
             if (kmh <= tuning_.rocket_min) { if (rocket_on_) { rocket_.stop(); rocket_on_ = false; } }
