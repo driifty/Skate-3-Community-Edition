@@ -5,6 +5,8 @@ add_library(skate3_challenge STATIC
   src/lua_values.cpp
   src/managers.cpp
   src/offline_natives.cpp
+  src/retail_catalog.cpp
+  src/retail_catalog_lua.cpp
   src/runtime.cpp)
 target_include_directories(skate3_challenge PUBLIC include)
 target_link_libraries(skate3_challenge PUBLIC skate3_assets skate3_missions PRIVATE skate3_lua51)
