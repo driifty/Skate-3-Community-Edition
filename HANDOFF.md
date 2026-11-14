@@ -1,3 +1,9 @@
+PARTY PLAY, later the same day (2026-11-14, branch `party-play`; the PARTY PLAY entry below stays as written):
+- Fixes found by the hidden runs: challenge/throwdownresults never calls IntroComplete (its input was dead);
+  the career MissionHost hid every party central message (a `--party-play` scene now starts no MissionHost); 3-2-1-GO
+  countdown hosted (hud2/hudcountdown); `--menu-input` scopes `ready/`, `end/`, `free/`; `SKATE3_PARTY_SHOTS=<dir>` PNGs of
+  the party screens. ctest 198 / 198 (incl. party_play_* lab runs). Branch HEAD: see `git log party-play`.
+
 PARTY PLAY (2026-11-14, Claude side session, branch `party-play`, worktree `..\skate3-party-play`, test build
 `.TESTING BUILDS\builds\party-play` + `.TESTING BUILDS\party-play.bat` (--mute-audio, a copy of private\profile in
 builds\party-play\profile)). NOT merged, NOT pushed: waiting for the user to try the test build. build-main / build-dist untouched.
