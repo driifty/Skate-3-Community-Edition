@@ -1054,6 +1054,33 @@ void Managers::bind_modes() {
     ask("HOM", "IsHOMReadyToStartReplay", false);
     ask("Entity", "GetSpeed", -1.f); // -1 when the skater does not exist
     ask("Time", "GetVisualGameTick", 0.f);
+
+    // ---- the rest
+    // GameMode: every member is one of the two debug stubs (0x82839358 false; the ratio 1.0 is bound in offline_natives).
+    for (const auto& name : runtime_.unbound("GameMode")) runtime_.bind("GameMode", name, [](Call& call) { return call.push(false); });
+    ask("ChallengeManager", "GetSkaterCount", 1.f);
+    ask("Progression", "GetTeamName", std::monostate{}); // the team name of the save, nil without one
+    ask("OTL", "GetOTLChallengeParent", std::monostate{}); // the Own the Lot challenge an activity belongs to (not traced yet)
+    for (const char* name : {"SetTeam", "SwitchCamera", "LeaveGame", "UnpauseSim", "SetLeaderboardScore", "SetLeaderboardTime"}) forward("Online", name);
+    forward("Transition", "EndTransition");
+    // ChallengeAsset.LoadAdditionalChallengeHull / Unload: asynchronous; cMsgAdditionalHullLoadComplete / UnLoadComplete
+    // {ActivityKey} is queued when done (here: at the call, there being nothing to load without the game).
+    for (const auto& [name, message] : {std::pair{"LoadAdditionalChallengeHull", "cMsgAdditionalHullLoadComplete"}, std::pair{"UnloadAdditionalChallengeHull", "cMsgAdditionalHullUnLoadComplete"}}) {
+        const auto full = std::string("ChallengeAsset.") + name;
+        const auto id = hash32(message);
+        runtime_.bind("ChallengeAsset", name, [this, full, id](Call& call) {
+            auto request = make_request(full, call);
+            host().request(request);
+            const float key = request.activity ? static_cast<float>(request.activity->graph.id) : 0.f;
+            runtime_.post(Message{id, {{"ActivityKey", key}}});
+            return 0;
+        });
+    }
+    for (const char* name : {"NotifyChallengeCompleteForObjectives", "SendPlayerRoundResult", "SendPlayerOverallResult", "SetIsGotoSignupAvailable"}) forward("Challenge", name);
+    for (const auto& name : runtime_.unbound("DMO")) forward("DMO", name); // prop operations of the challenge (cChallengeDMOManager)
+    // Presentation-only modules: whatever is still unbound is forwarded as it is.
+    for (const char* module : {"ChallengeSpeech", "FrontEnd", "VisualIndicators", "Results", "Callouts", "Crowds", "Crowd", "ChallengeMusic", "ChallengeSFX"})
+        for (const auto& name : runtime_.unbound(module)) forward(module, name);
 }
 
 } // namespace skate3::challenge

@@ -75,6 +75,51 @@ int main(int argc, char** argv) try {
     catalog_options.game_data = data;
     catalog_options.dlc_bigs = packs;
     const auto catalog = challenge::build_retail_catalog(db, catalog_options);
+    if (id == "--all") {
+        // Every challenge definition with a state graph, each in a fresh runtime with no game behind it and nothing forced:
+        // where its graph ends up, script errors, and natives nobody bound. Exit 1 on any script error or missing native.
+        std::map<std::string, std::map<std::string, std::size_t>> ends; // graph -> end state -> challenges
+        std::map<std::string, std::string> first_error;                // error text (challenge id masked) -> an example id
+        std::set<std::string> all_missing;
+        std::size_t total = 0, with_errors = 0;
+        for (const auto& challenge_id : challenge::challenge_ids(db)) {
+            challenge::Runtime one(db);
+            challenge::bind_offline_natives(one);
+            challenge::Managers one_managers(one, nullptr);
+            one_managers.set_catalog(&catalog);
+            one.on_shutdown = [&](challenge::Activity& gone) { one_managers.shutdown(gone); };
+            std::size_t errors = 0;
+            std::string error;
+            one.log = [&](std::string_view text) {
+                if (text.starts_with("CHALLENGE_LUA") && !errors++) error = std::string(text);
+            };
+            if (!one.start_main(challenge_id)) continue;
+            auto* activity = one.activity(challenge_id);
+            const std::string graph = activity->graph.name;
+            for (int frame = 0; frame < frames; ++frame) {
+                one_managers.evaluate(missions::Frame{});
+                one_managers.update();
+                one.update();
+            }
+            ++total;
+            ++ends[graph][activity->graph.state_name()];
+            for (const auto& name : one.missing_natives()) all_missing.insert(name);
+            if (errors) {
+                ++with_errors;
+                if (const auto at = error.find(" [" + challenge_id + "]"); at != std::string::npos) error.erase(at, challenge_id.size() + 3);
+                first_error.emplace(error, challenge_id);
+            }
+        }
+        std::cout << "CHALLENGE_SWEEP challenges=" << total << " frames=" << frames << " with script errors=" << with_errors << " missing natives=" << all_missing.size() << '\n';
+        for (const auto& [graph, states] : ends) {
+            std::cout << "CHALLENGE_SWEEP " << graph << ':';
+            for (const auto& [state, count] : states) std::cout << ' ' << state << '=' << count;
+            std::cout << '\n';
+        }
+        for (const auto& name : all_missing) std::cout << "CHALLENGE_SWEEP missing " << name << '\n';
+        for (const auto& [text, example] : first_error) std::cout << "CHALLENGE_SWEEP error (e.g. " << example << ") " << text.substr(0, 300) << '\n';
+        return with_errors || !all_missing.empty() ? 1 : 0;
+    }
     challenge::Runtime runtime(db);
     challenge::bind_offline_natives(runtime);
     // No game behind it: every request is printed (when tracing) and finishes at once.
