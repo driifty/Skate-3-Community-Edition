@@ -473,3 +473,21 @@ flow, a staged plan).
   as their camera move without the actors.
 * Seen in the game (hidden runs): `nis1` `billboard_1` (7 s, the Hartley Stadium billboard), `nis3` accepting `ots_univ_01`
   plays `ots_univ_01_intro` (7 s) and the graph goes on. Test hook: `--play-movie nis:<scene>`.
+
+## 19. Every catalogue challenge accounted for: story or not (2026-11-14 late)
+
+* The story's challenge list is `research/career_story_ids.txt`: the 304 `CAREER completed <id>` lines of a game run with
+  `--career-complete all` on a new profile (every challenge the progression makes available, pass after pass). With the 17
+  lots (paid through their activities) that is 321 of the 545 catalogue records.
+* `research/CAREER_CHAIN.md` now has a Story column and a summary (`tools/challenge/career_chain_table.py sweep.tsv doc
+  research/career_story_ids.txt`). All 321 story records run start to finish in the headless sweep. The other 224 are not part
+  of the career: Party Play / online events (spot battles, Hall of Meat battles, S.K.A.T.E., 1-Up and domination online
+  twins), free-skate locations and teleporters (walk-in records with no result), survival activities no lot offers, and
+  records no progression action ever activates.
+* RECOVERED game fix: the career's Downtown race `race_dwtn_03_ol` had no trigger volumes in the port's catalogue (its
+  trigger group is filed under the single-player twin's name). An `_ol` record now takes its twin group's volumes, so the
+  race's gates and finish exist in the game.
+* Sweep test player (tool only): rides a race's gates in number order then the finish; scores any accumulation-graph
+  activity, a grind length included (`otl_indu_03_tag_01`); in a timed-run contest round (`Contest.eRunType` 3 / 4, where
+  TU3 voids the score if the round timer ends before the run's end volume) visits the challenge's volumes after 20 s
+  (`vert_univ_04`).

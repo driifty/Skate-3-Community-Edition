@@ -177,6 +177,7 @@ public:
     // The check tool's stand-in for the player's scoring feed: the score Trick.GetCompletedSequenceScore(0) answers next.
     void test_sequence(float score) {
         last_sequence_score_ = score;
+        last_sequence_grind_ = last_grind_ = score; // (a grind-distance accumulation reads the sequence's grind length)
         // the simulation's messages of a landed sequence (a contest scores the player through these, inside a spot volume)
         const float frame = static_cast<float>(runtime_.frame());
         const bool spot = activity_ && activity_->graph.name == "contest_shared" && !contest_spots_.empty();
@@ -435,6 +436,8 @@ public:
     // ==== cutscenes ==== a challenge graph's cutscene (NIS.EnterNISUsingDefinition: the scene name of its
     // tNISPlaybackDefinition). With `presents_nis` (the game) the request is handed over (take_nis_request) and the graph's
     // wait ("nis") lasts until nis_finished(); without (the headless tools) it finishes at once.
+    // The running contest round's Contest.eRunType (3 TimedRunSingle / 4 TimedRunMulti: the run must reach its end volume).
+    int contest_run_type() const { return contest_run_type_; }
     bool presents_nis = false;
     std::optional<std::string> take_nis_request() { // the next queued cutscene, once the one before it is done
         if (nis_playing_ || nis_queue_.empty()) return std::nullopt;
@@ -502,7 +505,7 @@ private:
     std::map<int, float> ai_metric_;
     std::vector<std::uint64_t> contest_spots_;
     std::string contest_state_;
-    int contest_round_{}, sequence_grinds_{}, sequence_airs_{};
+    int contest_round_{}, contest_run_type_{}, sequence_grinds_{}, sequence_airs_{};
     float last_air_height_{}, last_air_distance_{};
     std::map<std::string, int> sequence_groups_; // lower-case trick group name -> tricks of the running / last sequence
     std::deque<std::pair<int, std::string>> nis_queue_; // (presentation group id, or -1 for NIS.EnterNISUsingDefinition; scene name)
@@ -678,6 +681,7 @@ private:
         contest_ai_.clear();
         contest_spots_.clear();
         const auto round = contest_round(contest_round_);
+        contest_run_type_ = round ? round->run_type : 0;
         if (round) contest_spots_ = round->spots;
         if (!round || round->run_type == 1 || round->run_type == 2) return; // solo rounds: the script sets the AI scores itself
         const auto random = [&] { pro_seed_ = pro_seed_ * 1664525u + 1013904223u; return static_cast<float>(pro_seed_ >> 8) / 16777216.f; };

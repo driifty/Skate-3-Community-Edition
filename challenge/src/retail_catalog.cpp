@@ -1361,6 +1361,11 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
     {
         const auto& groups = scope >= 0 ? spatial.group_triggers_package[static_cast<std::size_t>(scope)] : spatial.group_triggers_base;
         if (const auto it = groups.find(lower(m.id)); it != groups.end()) volumes = it->second;
+        // ==== career story ==== an `_ol` record has no group of its own: its volumes are in its twin's group (RECOVERED from the
+        // data: race_dwtn_03's group holds `race_dwtn_03_racegate_FINISH_ol`; race_dwtn_03_ol is the career's race and had no
+        // volume at all, so its gates and finish could never be crossed).
+        else if (const auto id = lower(m.id); id.ends_with("_ol"))
+            if (const auto twin = groups.find(id.substr(0, id.size() - 3)); twin != groups.end()) volumes = twin->second;
     }
     const std::vector<const Trigger*> own_volumes = volumes;
 

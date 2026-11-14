@@ -36,6 +36,7 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <tuple>
 #include <set>
 #include <sstream>
 #include <string>
@@ -152,7 +153,9 @@ int main(int argc, char** argv) try {
                     telemetry.on_ground = true;
                     std::optional<int> finished;
                     int answer_at = -1, last_force = 0, heat_frames = 0;
-                    bool at_finish = false;
+                    std::vector<missions::Point> race_route;
+                    std::size_t race_next = 0, timed_next = 0;
+                    int timed_frames = 0;
                     // Contests play several timed rounds (about 100 s each) with a results dialog between them.
                     const bool contest = m.family.find("street") != std::string::npos || m.family.find("vert") != std::string::npos || m.family.find("demos") != std::string::npos;
                     const int limit = contest || m.family.find("1ups") != std::string::npos ? frames * 12 : frames; // several rounds
@@ -163,8 +166,19 @@ int main(int argc, char** argv) try {
                         // Score challenges read the player's last landed sequence when their objective completes (an Own the Lot
                         // accumulation, a 1-Up run): a big one is on record while the sweep completes objectives.
                         if (bridge.running() && frame % 120 == 0 && !bridge.pinned(0) &&
-                            (m.family.find("accumulation") != std::string::npos || m.family.find("1ups") != std::string::npos || m.family.find("own_the_lots") != std::string::npos))
+                            (m.family.find("accumulation") != std::string::npos || m.family.find("1ups") != std::string::npos || m.family.find("own_the_lots") != std::string::npos ||
+                             [&] { const auto* running = bridge.runtime().activity(m.id); return running && running->graph.name.find("accumulation") != std::string::npos; }()))
                             bridge.test_sequence(20000.f);
+                        // A timed-run round only counts when the run reaches its end volume before the time is up: after 20 s of the
+                        // round the scripted player visits the challenge's volumes, one every half second.
+                        if (contest && bridge.running() && bridge.state() == "run_round" && bridge.contest_run_type() >= 3) {
+                            if (++timed_frames > 1200 && (timed_frames - 1201) % 30 == 0) {
+                                std::size_t seen = 0;
+                                for (const auto& volume : m.volumes)
+                                    if (volume.supported && seen++ == timed_next) { at = volume.center; break; }
+                                ++timed_next;
+                            }
+                        } else timed_frames = 0, timed_next = 0;
                         // A contest scores the player's landed sequences: one every 5 s of a round, worth more than any model contestant.
                         if (contest && bridge.running() && bridge.state() == "run_round" && !bridge.pinned(0) && frame % 300 == 0) bridge.test_sequence(60000.f);
                         // Once the graph evaluates its objectives (no pin on the player), complete the next owned objective every half second.
@@ -181,18 +195,34 @@ int main(int argc, char** argv) try {
                                         break;
                                     }
                             }
-                        // A race: once the heat runs, the scripted player crosses the finish (the volume named *finish*).
-                        if (!at_finish && bridge.state() == "run_heat" && ++heat_frames > 120)
-                            for (const auto& volume : m.volumes) {
-                                std::string name = volume.name;
-                                for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                                // the single-player finish, not the online variant's ("..._FINISH_OL")
-                                if (volume.supported && name.find("finish") != std::string::npos && !name.ends_with("_ol")) {
-                                    at = volume.center;
-                                    at_finish = true;
-                                    break;
+                        // A race: once the heat runs, the scripted player rides its gates in order (the gate / spot volumes by their
+                        // number, one every half second), then the finish (the volume named *finish*; the online variant's
+                        // "..._FINISH_OL" only for an `_ol` race).
+                        if (bridge.state() == "run_heat" && ++heat_frames > 120 && (heat_frames - 121) % 30 == 0) {
+                            if (race_route.empty()) {
+                                const bool online = m.id.ends_with("_ol");
+                                std::vector<std::tuple<int, int, std::string, missions::Point>> order; // finish last, number, name
+                                for (const auto& volume : m.volumes) {
+                                    if (!volume.supported) continue;
+                                    std::string name = volume.name;
+                                    for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                                    const bool finish = name.find("finish") != std::string::npos;
+                                    if (!finish && name.find("gate") == std::string::npos && name.find("spotvolume") == std::string::npos) continue;
+                                    if (name.find("clear") != std::string::npos || name.find("barrier") != std::string::npos || name.find("_pre") != std::string::npos) continue;
+                                    if (finish && name.ends_with("_ol") != online) continue;
+                                    int number = 9999;
+                                    if (const auto digits = name.find_last_of("0123456789"); digits != std::string::npos) {
+                                        auto first = digits;
+                                        while (first > 0 && std::isdigit(static_cast<unsigned char>(name[first - 1]))) --first;
+                                        number = std::atoi(name.substr(first, digits - first + 1).c_str());
+                                    }
+                                    order.emplace_back(finish ? 1 : 0, number, name, volume.center);
                                 }
+                                std::sort(order.begin(), order.end(), [](const auto& x, const auto& y) { return std::tie(std::get<0>(x), std::get<1>(x), std::get<2>(x)) < std::tie(std::get<0>(y), std::get<1>(y), std::get<2>(y)); });
+                                for (const auto& entry : order) race_route.push_back(std::get<3>(entry));
                             }
+                            if (race_next < race_route.size()) at = race_route[race_next++];
+                        }
                         if (frame == answer_at) bridge.end_choice(viewer::host::ChallengeBridge::Choice::continue_);
                         host.step(at, static_cast<std::uint64_t>(frame), &telemetry);
                         bridge.advance(1.f / 60.f);

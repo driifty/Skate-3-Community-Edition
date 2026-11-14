@@ -208,6 +208,11 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
     intros, fly-throughs). Data and the original player are mapped in the session notes `nis-survey.md` (scene_000.bin
     directory, ice_000.bin cameras, per-actor clips). NOT YET: the actors (stage 2; the clips' face scale channels are not
     decoded), speech / audio / letterbox / fade. The four story scenes with a cast play as a camera move without actors.
+- Then (2026-11-14 late): STORY ACCOUNTING (research/CAREER_STORY.md section 19). research/career_story_ids.txt = the 304
+  challenges the progression offers on a new profile (+17 lots = 321 of 545 records); research/CAREER_CHAIN.md has a Story
+  column; all 321 run start to finish in the headless sweep. Game fix: `race_dwtn_03_ol` (the career's last Downtown race) had
+  no trigger volumes - an `_ol` record now takes its single-player twin's trigger group. The other 224 records are Party Play
+  / online events, walk-in locations / teleporters, or never activated by any progression action.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
