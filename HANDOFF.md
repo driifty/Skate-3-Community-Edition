@@ -223,6 +223,12 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   with the movies / cutscenes (RetailCareer "tp:" entries, events_held / release_events): a teleport between two
   presentations is applied before the next one plays (Create_start_intro in the training park, 04_Meet_Photographers back in
   University), the tail resumes after the arrival.
+- Then (2026-11-14 night): UNLOCK ACCOUNTING, TEAMMATES, FIRST PLAYTEST (research/CAREER_STORY.md section 22).
+  research/UNLOCK_ACCOUNTING.md lists all 261 unlockables against the story (162 granted; the rest seeds / DLC / cheats / 15
+  granted by nothing). New: a new profile gets TU3's 43 starting unlocks; the ten team films `film_anyw_*` are in the
+  catalogue (555); a new teammate gets a random preset skater in his Create-A-Skater slot. FIRST PLAYTEST by the user (PCU
+  Tour): follow distance / Reda's rubber band measured to the board, not the on-foot skater -> fixed, NOT yet confirmed;
+  START HERE next session (memory tomorrow-list-2026-11-15-career-story): retest PCU Tour, Reda's animation, the restart.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

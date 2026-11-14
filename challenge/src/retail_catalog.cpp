@@ -2365,7 +2365,9 @@ missions::Catalog build_retail_catalog(const assets::ChallengeDb& db, const Reta
         });
         for (auto& info : rows) {
             mission_keys.try_emplace(model.col(info.row).key, info.id);
-            if (!info.world_stream.empty() || info.template_name == "anywhere_photos") selected.push_back(std::move(info));
+            // (==== career story ==== and the Anywhere films: the teammates' team films film_anyw_*, activated by the progression when
+            // a teammate joins; they were left out with the other world-less rows)
+            if (!info.world_stream.empty() || info.template_name == "anywhere_photos" || info.template_name == "anywhere_films") selected.push_back(std::move(info));
         }
     };
     collect(0, model.base_rows, -1);

@@ -391,7 +391,7 @@ int main(int argc, char** argv) try {
     }
     const std::filesystem::path data = argv[1];
     std::filesystem::path reference, dlc_root;
-    bool no_dlc = false, show_allowed = false, show_warnings = false;
+    bool no_dlc = false, show_allowed = false, show_warnings = false; bool show_left_out = false;
     unsigned workers = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -400,6 +400,7 @@ int main(int argc, char** argv) try {
         else if (arg == "--no-dlc") no_dlc = true;
         else if (arg == "--show-allowed") show_allowed = true;
         else if (arg == "--warnings") show_warnings = true;
+        else if (arg == "--left-out") show_left_out = true;
         else if (arg == "--workers" && i + 1 < argc) workers = static_cast<unsigned>(std::atoi(argv[++i]));
         else {
             std::cerr << "unknown argument " << arg << "\n";
@@ -429,6 +430,18 @@ int main(int argc, char** argv) try {
               << " mission_locators=" << stats.mission_locators << " mission_splines=" << stats.mission_splines << " global_locators=" << stats.global_locators
               << " dlc_missions=" << stats.mission_package.size() << " lua_chunk_errors=" << stats.lua_chunk_errors << " warnings=" << warnings.size() << "\n";
     print_counts(catalog);
+    if (show_left_out) { // every `challenges` row the catalogue does not hold: its template, world and stream
+        std::set<std::string> held;
+        for (const auto& m : catalog.missions) held.insert(m.id);
+        std::size_t left = 0;
+        for (const auto& spot : stats.spots)
+            if (!held.contains(spot.id)) {
+                ++left;
+                std::cout << "RETAIL_CATALOG left out: " << spot.id << " template=" << spot.template_name << " world=" << spot.world << " stream=" << spot.world_stream
+                          << " package=" << spot.package << (spot.shipped ? "" : " (stream not shipped)") << '\n';
+            }
+        std::cout << "RETAIL_CATALOG left out " << left << " of " << stats.spots.size() << " challenge rows\n";
+    }
     std::printf("RETAIL_CATALOG time: database index %.0f ms, build %.0f ms (vaults %.0f | spatial %.0f, in parallel; strings %.0f, missions %.0f, map %.0f, "
                 "progression %.0f), rebuild %.0f ms\n",
                 t1 - t0, t2 - t1, stats.vaults_ms, stats.spatial_ms, stats.strings_ms, stats.missions_ms, stats.map_ms, stats.progression_ms, t3 - t2);

@@ -2766,6 +2766,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 else if(skate3::io::exists(unlock_component)){
                     session.saved_unlocks=assets::read_native_unlock_chunk(unlock_component);session.unlock_component_dirty=true;
                     std::cout<<"UNLOCK_SAVE moved "<<unlock_component.string()<<" into SKATER.P active="<<session.saved_unlocks.active_count<<'\n';}
+                else{
+                    // ==== career story ==== a NEW PROFILE (no UnlockablesBackEnd in the save): TU3's reset routine 0x825046B0..0x82504FFC
+                    // unlocks 7 characters and 36 gestures when a profile is created (the names of its Unlock 0x82503C30 call sites;
+                    // session notes unlock-accounting.md). A 37th gesture site (0x82504FC4) has no recovered name and is not seeded.
+                    // INFERRED: the records' "new" byte as Unlock sets it for a profile grant.
+                    for(const char* name:{"cuz","freeway","mike","sammy","seb","shingo","slappy"})session.saved_unlocks.unlock(1,assets::native_unlock_name_hash(name));
+                    for(const char* name:{"gesture_airguitar","gesture_airplane","gesture_boxing","gesture_bruce","gesture_checktime","gesture_devil","gesture_doublegun",
+                            "gesture_dunno","gesture_fingerpoint","gesture_fingerwag","gesture_fists","gesture_flex","gesture_fliptable","gesture_fonz","gesture_freedom",
+                            "gesture_fu","gesture_getaway","gesture_getouttahere","gesture_handcuffs","gesture_peace","gesture_prewind","gesture_pumphi","gesture_pumplo",
+                            "gesture_raisetheroof","gesture_shaka","gesture_shrug","gesture_sky","gesture_snap","gesture_soularch","gesture_spock","gesture_surfsup",
+                            "gesture_swinghigh","gesture_swinglow","gesture_throwarms","gesture_thumbdown","gesture_wings"})
+                        session.saved_unlocks.unlock(4,assets::native_unlock_name_hash(name));
+                    session.unlock_component_dirty=true;
+                    std::cout<<"UNLOCK_SAVE new profile: the 43 starting unlocks (7 characters, 36 gestures) active="<<session.saved_unlocks.active_count<<'\n';}
             }catch(const std::exception& error){session.unlock_component_writable=false;std::cerr<<error.what()<<"; original component preserved, writes disabled\n";}
         }
         bool new_unlock=false;
@@ -8030,6 +8044,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
             std::optional<skate3::viewer::frame_profile::Scope> profile_post_lab;profile_post_lab.emplace(skate3::viewer::frame_profile::post_lab);
             if(mission_host){const auto& b=lab.body();
+                // ==== career story ==== where the PLAYER is for the challenge code (the leader's distance and rubber band, the trigger
+                // volumes, the world view): the skater himself while he is off the board - the board can lie far behind him (seen in
+                // play 2026-11-14: the follow distance grew while the player ran beside the leader) - else the deck as before.
+                // HOST: his hips less the bind hip height, so the point stays at board height.
+                std::array<float,3> player_at{f(b[4]),f(b[5]),f(b[6])};
+                if(lab.skater()&&rf::state_category(state)==500u){
+                    const auto hips=skater_part_transform(lab.skater()->state.parts[23].local_mass_frame,lab.skater()->state.parts[23].body,reference_skater_spawn_candidate());
+                    player_at={f(hips[12]),f(hips[13])-0.921f,f(hips[14])};}
                 viewer::host::GameplayTelemetry telemetry; // ==== scoring ==== objective inputs from the Score2 module
                 if(score_feed.loaded()){
                     const auto& t=score_feed.telemetry();
@@ -8141,7 +8163,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(leader_lines&&wiping&&!leader_wiping&&!(mission_follow_diag&&viewer.presented_frames()<leader_follow_next-30))
                         std::cout<<"MISSION_LEADER player bail: leader keeps riding (AllowPlayerBail; no AI reset in objectives_shared for follow challenges)"<<'\n';
                     leader_wiping=wiping;
-                    const std::array<float,3> me{f(b[4]),f(b[5]),f(b[6])};
+                    const std::array<float,3> me=player_at;
                     const auto lp=lw_system->leader_position();
                     if(active&&lp&&!mission_host->leader_reached_end_volume()&&mission_host->leader_inside_end_volume(*lp)){
                         mission_host->leader_arrived();lw_system->pin_leader();
@@ -8196,7 +8218,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 { // ==== career chain ==== the park / DMO natives' view (viewer/examples/mission_host.hpp MissionWorldView): the challenge's
                   // placed props, the grab, the grind's spline GUIDs and the object dropper's mode / held / highlighted items / pieces.
-                    viewer::host::MissionWorldView view;view.player={f(b[4]),f(b[5]),f(b[6])};
+                    viewer::host::MissionWorldView view;view.player={player_at[0],player_at[1],player_at[2]};
                     const auto stem=options.map.stem().string();
                     if(const auto it=dropper_live::drops.find(stem);it!=dropper_live::drops.end())for(const auto& d:it->second)if(!d.mission.empty()){
                         viewer::host::MissionWorldView::Prop p;p.name=d.name;p.at=d.at;
@@ -8287,7 +8309,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             return std::nullopt;});
                     }
                 }
-                mission_host->step({f(b[4]),f(b[5]),f(b[6])},lab.ticks(),score_feed.loaded()?&telemetry:nullptr);
+                mission_host->step({player_at[0],player_at[1],player_at[2]},lab.ticks(),score_feed.loaded()?&telemetry:nullptr);
                 if(!mission_host->active_mission()&&(!park_editor::locked.empty()||park_editor::catalog_filter||park_editor::cached_orientation)){ // challenge over: the editor is the player's again
                     park_editor::locked.clear();park_editor::catalog_filter.reset();park_editor::cached_orientation.reset();std::cout<<"MISSION_TERRAIN editor controls released (challenge over)"<<'\n';}
                 for(const auto& [api,args]:mission_host->take_requests()){ // ==== career chain ==== the scripts' dropper / terrain requests

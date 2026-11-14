@@ -535,3 +535,35 @@ Map of the port's character pipeline for this: session notes `nis-actors-pipelin
   cutscenes up to the next teleport, the teleport is applied (in place or by a world load), and the rest plays after the
   arrival (HOST timing: one second of idle gameplay, no reward screen open; TU3 goes on under its load fade). The cast of
   the cutscenes still queued is loaded with the new world.
+
+## 22. Unlock accounting, the teammates, and the first playtest (2026-11-14 night)
+
+* UNLOCKS, every one accounted for: `research/UNLOCK_ACCOUNTING.md` + `research/unlock_accounting.tsv` (survey of the retail
+  data against a full story run). 261 named unlockables in 13 categories; the story grants 162 (+3 reward-display
+  placeholders = the 165 of the full-career check). The other 99: 43 are TU3's NEW-PROFILE seeds (reset routine 0x825046B0:
+  7 characters, 36 gestures), 28 come only from DLC pack `.unlock` files, 3 from DLC or a graph the story never fires, 10 are
+  cheat / promo / online, 15 are referenced by data and granted by nothing found (dev / test tags, promo park pieces, four
+  location names). Nothing the career grants is unreferenced.
+* DONE from it: a new profile (no UnlockablesBackEnd in SKATER.P) now gets the 43 starting unlocks, as TU3 seeds them when a
+  profile is created (`main.cpp`, UNLOCK_SAVE new profile). INFERRED: the records' "new" byte.
+* OPEN from it (not traced in TU3): the actions `otl_complete` (reward `skate_ambassador`), `tutorial_unlock_complete`
+  (`cac_path_tutorial`) and `branding_level_10_complete` (logo tier 10) never become active in the port; `cac_path_adfilm`
+  needs the ten team films below; `filmpack` / `SKATE_SHARE_PACK` / world and location locks are granted but nothing in the
+  port reads them; `cac_shoe_emerica_promo` is granted as CLOTHING_UNLOCK while the part gates on CLOTHING_SPONSOR.
+* THE TEAM FILMS: the catalogue left out the ten `film_anyw_*` records (template `anywhere_films`, no world stream), the
+  teammates' films the progression activates when teammates join. They are in the catalogue now (555 challenges); they start
+  and run headless (`challenge_running`, no missing native). NOT YET: played or completed anywhere, and
+  `research/career_story_ids.txt` / CAREER_CHAIN.md predate them. `skate3_retail_catalog_check --left-out` lists every
+  challenge row the catalogue does not hold (138 of 683: class templates, the DLC rows whose world stream no archive ships).
+* A NEW TEAMMATE'S SKATER (TU3 state 66, session notes `tu3-teammate-unlock.md`): when the "New Teammate!" screen is ready
+  and the teammate's Create-A-Skater slot is empty, TU3 installs a random one of ten presets
+  (`data/cacrecipes/SavedRecipe<0..9>.bin` in miscload.big). The port does that when the screen opens and writes SKATER.P.
+  NOT YET: the name keyboard every row opens first, Customize Teammate (Create-A-Skater on slot t), the Preset Skaters list,
+  the portrait.
+* FIRST PLAYTEST (the user, PCU Tour `ftl_univ_02`, 2026-11-14 22:30): "Reda's animations are extremely jittery and buggy
+  and the distance is completely off; if you go back to the start he bugs out". Found: the challenge code took the DECK as the
+  player's position for the follow distance, the leader's rubber band, the trigger volumes and the world view, and the
+  board lay behind the on-foot player. Now the skater's own position (hips less the bind hip height) while he is off the
+  board. The Challenge Map row showed the raw `{0:distance.1}`; it is formatted now. NOT CONFIRMED by the user yet; Reda's
+  animation while he waits, the restart, and the board left on the ground after a dismount are still to be looked at.
+* A cutscene take authored around the player (the race win highlight, SPACE 2 / PlayerHips) now gets the skater's position.
