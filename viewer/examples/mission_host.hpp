@@ -214,23 +214,47 @@ public:
         else if(catalog_.format_version<21)std::cout<<"MISSION_BUNDLE WARNING "<<source
             <<": regenerate as S3MIS021 to load the retail Kill It objective groups (research/CAREER_CHAIN.md)"<<std::endl;
         read_map_info(map_info);
-        entries_.set_admission([this](std::string_view mission){return content_browser_||career_.available(mission);});
+        entries_.set_admission([this](std::string_view mission){return content_browser_||career_available(mission);});
         // ==== career chain ==== a completed challenge drops its walk-in sign-up, marker and sign-up character (user request
         // 2026-11-11; HOST policy: retail keeps completed challenges replayable, here through the Challenge Map / Retry).
-        entries_.set_walk_in_filter([this](std::string_view mission){return content_browser_||!career_.completed(mission);});
+        entries_.set_walk_in_filter([this](std::string_view mission){return content_browser_||!career_completed(mission);});
         requested_id_=std::string(id);
         initial_=catalog_.find(id);
-        if(id.empty()||location_id(id)||(!content_browser_&&!career_.available(id)))for(const auto& m:catalog_.missions)if((content_browser_||career_.available(m.id))&&m.district==active_district_&&m.start&&!m.owned_objectives.empty()){initial_=&m;break;}
+        if(id.empty()||location_id(id)||(!content_browser_&&!career_available(id)))for(const auto& m:catalog_.missions)if((content_browser_||career_available(m.id))&&m.district==active_district_&&m.start&&!m.owned_objectives.empty()){initial_=&m;break;}
         // A map location (fe:) opens its district even when no mission there is unlocked yet: any mission of the district only serves as the placeholder definition.
         if(!initial_&&(id.empty()||location_id(id)))for(const auto& m:catalog_.missions)if(m.district==active_district_&&m.start){initial_=&m;break;}
         if(!initial_&&(id.empty()||location_id(id))&&!catalog_.missions.empty())initial_=&catalog_.missions.front();
         if(!initial_)throw std::runtime_error("Mission not in bundle district: "+std::string(id));
         std::cout<<"MISSION_ENTRY district="<<active_district_<<" initial="<<initial_->id<<"; original signup HUD/poster; native progression admission and mission completion pending\n";
     }
-    missions::CareerProgression::Snapshot career_snapshot() const { return career_.snapshot(); }
+    // ==== career story ==== the session's retail career (viewer/examples/retail_career.hpp: challenge::Progression, the game's own
+    // progression graphs) in place of the packed CareerProgression: what is available / completed, completions, the auto sign-up,
+    // the save snapshot and the reward totals all go to it.
+    struct RetailCareer {
+        std::function<bool(std::string_view)> available, completed;
+        std::function<bool(std::string_view,bool)> complete; // (id, killed it) -> the career advanced
+        std::function<std::optional<std::string>()> pending_auto_signup;
+        std::function<void()> consume_auto_signup;
+        std::function<missions::CareerProgression::Snapshot()> snapshot;
+        std::function<bool(std::uint64_t,std::uint64_t,std::uint64_t)> rewards;
+    };
+    void set_retail_career(RetailCareer career){
+        retail_career_=std::move(career);
+        // the start-up challenge again, now against the real career: the requested one when it is unlocked, else the first available here
+        const auto usable=[&](const missions::Mission& m){return (content_browser_||career_available(m.id))&&m.start&&!m.owned_objectives.empty();};
+        if(const auto* wanted=catalog_.find(requested_id_);wanted&&!runtime_&&usable(*wanted))initial_=wanted;
+        else if(!runtime_&&!(initial_&&usable(*initial_)))for(const auto& m:catalog_.missions)if(m.district==active_district_&&usable(m)){initial_=&m;break;}
+        std::cout<<"MISSION_ENTRY career: the retail progression graphs (initial="<<(initial_?initial_->id:std::string("-"))<<")"<<std::endl;
+    }
+    bool retail_career()const{return retail_career_.has_value();}
+    bool career_available(std::string_view id)const{return retail_career_?retail_career_->available(id):career_.available(id);}
+    bool career_completed(std::string_view id)const{return retail_career_?retail_career_->completed(id):career_.completed(id);}
+    bool career_complete(std::string_view id,bool killed_it){return retail_career_?retail_career_->complete(id,killed_it):career_.complete(id);}
+    missions::CareerProgression::Snapshot career_snapshot() const { return retail_career_?retail_career_->snapshot():career_.snapshot(); }
     // ==== career chain ==== SKATER.P RewardData totals (board sales / cash) into the career's kind 0 / 4 / 5 triggers (the board-sales
     // milestones: milestone_01_complete at 15000 opens photo_anyw_11). Fires what now holds; true when the career changed.
     bool career_rewards(std::uint64_t board_sales,std::uint64_t cash,std::uint64_t lifetime_cash){
+        if(retail_career_)return retail_career_->rewards(board_sales,cash,lifetime_cash);
         career_.set_reward_totals(board_sales,cash,lifetime_cash);
         const auto before=career_.snapshot().fired;
         if(!career_.evaluate())return false;
@@ -246,6 +270,7 @@ public:
     // the career start (activations of DLC worlds' challenges, or of actions completed by them), skipping completed challenges and fired
     // actions. INFERRED mapping; set_worlds must come first (without the world table nothing is re-applied).
     void restore_career(const missions::CareerProgression::Snapshot& state) {
+        if(retail_career_)return; // the retail career is the session's own (RetailCareer::begin loaded it once)
         auto merged=state;std::size_t challenges=0,actions=0;
         for(const auto& op:catalog_.career_start){
             if(!dlc_start_operation(op))continue;
@@ -257,7 +282,7 @@ public:
         // Actions a save left pending whose triggers already hold (e.g. photo_univ_05_complete, packed since 2026-11-12) fire now.
         if(career_.evaluate()){std::cout<<"CAREER_RESTORE fired pending actions that already hold"<<std::endl;for(const auto& reward:career_.take_rewards())std::cout<<"CAREER_REWARD "<<reward<<'\n';}
         // --mission-inspect of a challenge the restored save has unlocked: open it (it was locked before the restore).
-        if(const auto* wanted=catalog_.find(requested_id_);wanted&&wanted!=initial_&&!runtime_&&career_.available(wanted->id)&&wanted->start){
+        if(const auto* wanted=catalog_.find(requested_id_);wanted&&wanted!=initial_&&!runtime_&&career_available(wanted->id)&&wanted->start){
             initial_=wanted;std::cout<<"MISSION_ENTRY initial="<<initial_->id<<" (unlocked by the restored career)"<<std::endl;}
     }
     const std::string& active_district()const{return active_district_;}
@@ -289,9 +314,9 @@ public:
     // The running challenge (after accept, until completion / leaving), and how many accepts there have been.
     const missions::Mission* active_mission()const{return runtime_?&runtime_->mission():nullptr;}
     // ==== challenge sign-up characters ==== a challenge whose prerequisites are met in the career (not in Free Play).
-    bool challenge_available(std::string_view id)const{return !freeplay_&&(content_browser_||career_.available(id));}
+    bool challenge_available(std::string_view id)const{return !freeplay_&&(content_browser_||career_available(id));}
     // Shown in the world (sign-up marker, sign-up character, walk-in sign-up): available and not completed yet.
-    bool challenge_signup_shown(std::string_view id)const{return challenge_available(id)&&(content_browser_||!career_.completed(id));}
+    bool challenge_signup_shown(std::string_view id)const{return challenge_available(id)&&(content_browser_||!career_completed(id));}
     std::uint64_t accepts()const{return accepts_;}
     // The follow countdown (seconds left) while it runs; leader_arrived() starts it once per attempt.
     std::optional<float> follow_remaining()const{return follow_remaining_;}
@@ -341,10 +366,10 @@ public:
         std::cout<<"ANYWHERE_PHOTO photographer placed at "<<at[0]<<','<<at[1]<<','<<at[2]<<" heading "<<heading<<" ("<<runtime_->mission().id<<")"<<std::endl;}
     // A Challenge Map selection of an Anywhere challenge starts it where the player is (no location to travel to).
     bool start_anywhere(std::string_view id){
-        const auto* m=catalog_.find(id);if(freeplay_||!m||!anywhere(*m)||(!content_browser_&&!career_.available(id)))return false;
+        const auto* m=catalog_.find(id);if(freeplay_||!m||!anywhere(*m)||(!content_browser_&&!career_available(id)))return false;
         entries_.leave();initial_=m;reset();
         runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);
-        kill_it_replay_=career_.completed(m->id)&&!m->killed_it_groups.empty();
+        kill_it_replay_=career_completed(m->id)&&!m->killed_it_groups.empty();
         photographer_.reset();++photographer_version_;
         ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
         last_tick_=(std::numeric_limits<std::uint64_t>::max)();
@@ -509,7 +534,7 @@ public:
             assets::ChallengeMapModel::Item category;category.text=text(filter.label);category.helper=text(filter.helper);
             assets::ChallengeMapModel::Item done_category=category; // map_listing completed predicate: the career's completed challenges
             for(const auto& m:catalog_.missions){
-                if(!content_browser_&&!career_.available(m.id))continue;
+                if(!content_browser_&&!career_available(m.id))continue;
                 if((!m.start&&!anywhere(m))||m.title.empty()||m.id=="ots_ind_01")continue; // Anywhere photos: no location, started in place
                 const auto match=missions::evaluate_map_filter(m,filter);
                 if(!match.error.empty())throw std::runtime_error("Original map filter "+filter.id+" failed: "+match.error);
@@ -519,7 +544,7 @@ public:
                 row.can_travel=anywhere(m)||m.district==active_district_||!district_map(m.district).empty();row.can_sign_up=row.can_travel&&(!m.owned_objectives.empty()||(m.family=="tutorial"&&!m.objectives.empty()));
                 for(auto index:m.owned_objectives)if(index<m.objectives.size()&&!m.objectives[index].label_hint.empty())row.objectives.push_back(text(m.objectives[index].label_hint));
                 if(m.start)row.map_offset=map_offset(m.district,(*m.start)[12],(*m.start)[14]); // the cursor; its ChallengeIcon is not ported
-                (!content_browser_&&career_.completed(m.id)?done_category:category).children.push_back(std::move(row));
+                (!content_browser_&&career_completed(m.id)?done_category:category).children.push_back(std::move(row));
             }
             if(!category.children.empty())model.listings[0].items.push_back(std::move(category));
             if(!done_category.children.empty())model.listings[1].items.push_back(std::move(done_category));
@@ -543,7 +568,7 @@ public:
         // completed challenges. Content inspection deliberately shows all data.
         if(!content_browser_){
             if(freeplay_){model.super_categories.erase(model.super_categories.begin(),model.super_categories.begin()+2);model.listings.erase(model.listings.begin(),model.listings.begin()+2);}
-            else if(std::none_of(catalog_.missions.begin(),catalog_.missions.end(),[&](const auto& m){return career_.completed(m.id);})){model.super_categories.erase(model.super_categories.begin()+1);model.listings.erase(model.listings.begin()+1);}
+            else if(std::none_of(catalog_.missions.begin(),catalog_.missions.end(),[&](const auto& m){return career_completed(m.id);})){model.super_categories.erase(model.super_categories.begin()+1);model.listings.erase(model.listings.begin()+1);}
         }
         model.items=model.listings[0].items;model.selected=0;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.stuff_title.clear();
     }
@@ -562,7 +587,7 @@ public:
         // HOST drop at the locator (+1 m, no Teleporting 702, no skeleton reset), which kicked a riding / airborne skater off the board.
         for(const auto& location:catalog_.locations)if(location.id==id){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;teleport_matrix_=s;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<'\n';return {s[12],s[13],s[14]};}
         for(const auto& d:catalog_.map_districts)for(const auto& location:d.locations)if(location.id==id&&iequals(location_world(d,location),active_district_)){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;teleport_matrix_=s;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<" district="<<location_world(d,location)<<'\n';return {s[12],s[13],s[14]};}
-        const auto* m=catalog_.find(id);if(freeplay_||!m||!m->start||m->district!=active_district_||(!content_browser_&&!career_.available(id)))throw std::runtime_error("Invalid or locked map mission entry");
+        const auto* m=catalog_.find(id);if(freeplay_||!m||!m->start||m->district!=active_district_||(!content_browser_&&!career_available(id)))throw std::runtime_error("Invalid or locked map mission entry");
         runtime_.reset();entries_.leave();initial_=m;reset();const auto& s=*m->start;teleport_matrix_=s; // "Go there": the challenge's start (MapStartLocation / Location)
         std::cout<<"MISSION_MAP teleport "<<m->id<<" (HOST locator reset; native travel pending)\n";return {s[12],s[13],s[14]};
     }
@@ -572,7 +597,7 @@ public:
         const auto* m=catalog_.find(id);if(freeplay_||!m)return false;
         entries_.leave();initial_=m;reset();
         runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);
-        kill_it_replay_=career_.completed(m->id)&&!m->killed_it_groups.empty();
+        kill_it_replay_=career_completed(m->id)&&!m->killed_it_groups.empty();
         ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
         last_tick_=(std::numeric_limits<std::uint64_t>::max)();
         std::cout<<"MISSION_ENTRY retry "<<m->id<<'\n';return true;}
@@ -591,18 +616,18 @@ public:
     // captures 2026-11-03: Get Your Trick On after PCU Tour, This Is How We Do It after Get Your Trick On).
     std::optional<std::string> pending_auto_signup()const{
         if(freeplay_)return std::nullopt;
-        const auto id=career_.pending_auto_signup();if(!id)return std::nullopt;
+        const auto id=retail_career_?retail_career_->pending_auto_signup():career_.pending_auto_signup();if(!id)return std::nullopt;
         const auto* m=catalog_.find(*id);if(!m||!m->start)return std::nullopt;
         return id;
     }
-    void consume_auto_signup(){(void)career_.take_auto_signup();}
+    void consume_auto_signup(){if(retail_career_)retail_career_->consume_auto_signup();else (void)career_.take_auto_signup();}
     // The open sign-up poster's challenge starts (the A press; also a world-switch arrival).
     bool accept_selected(){
         if(!modal()||!entries_.selected())return false;
         owned_pending_tick_.reset();callout_.reset();presentations_.clear();testers_.clear();tester_guids_.clear();
         const auto& mission=*entries_.selected();
         runtime_=std::make_unique<missions::ObjectiveRuntime>(mission);
-        kill_it_replay_=career_.completed(mission.id)&&!mission.killed_it_groups.empty();
+        kill_it_replay_=career_completed(mission.id)&&!mission.killed_it_groups.empty();
         entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;sequence_active_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();
         std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)"<<std::endl;return true;}
     void map_signup(std::string_view id){if(freeplay_||!entries_.open(id))throw std::runtime_error("Map challenge has no source-backed signup in this mode");std::cout<<"MISSION_ENTRY map confirmation "<<id<<'\n';}
@@ -666,7 +691,7 @@ public:
         if(!selected)return;
         model.view=modal()?assets::MissionEntryModel::View::confirmation:assets::MissionEntryModel::View::nearby;
         model.title=selected->title;model.description=selected->description;model.family=selected->family;model.can_accept=!selected->objectives.empty();
-        const auto& objective_rows=career_.completed(selected->id)&&!selected->killed_it_groups.empty()?
+        const auto& objective_rows=career_completed(selected->id)&&!selected->killed_it_groups.empty()?
             selected->killed_it_groups.front().objectives:selected->owned_objectives;
         for(auto index:objective_rows)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(format_objective(selected->objectives[index].label_hint,selected->follow_max_distance_meters));
     }
@@ -676,7 +701,7 @@ public:
         if(photographer_&&!photographer_option()){photographer_.reset();++photographer_version_;} // the challenge ended: he leaves
         const auto* was=teleport_nearby_;teleport_nearby_=nullptr;
         if(!runtime_&&!modal())for(const auto& m:catalog_.missions){
-            if(!m.teleport||!iequals(m.district,active_district_)||!(content_browser_||career_.available(m.id)))continue;
+            if(!m.teleport||!iequals(m.district,active_district_)||!(content_browser_||career_available(m.id)))continue;
             for(const auto& v:m.volumes)if(v.id==m.teleport->volume&&v.supported&&v.contains(point))teleport_nearby_=&m;
         }
         if(teleport_nearby_!=was&&teleport_nearby_)std::cout<<"TELEPORT nearby "<<teleport_nearby_->id<<" ("<<teleport_nearby_->title<<")\n";
@@ -904,8 +929,8 @@ public:
         const std::string id=m.id,title=m.title;
         completed_central_message_=m.central_complete;
         completed_audio_hook_=m.audio_player_succeed;
-        const bool advanced=career_.complete(id);
-        if(advanced||(killed_it&&career_.completed(id)))accepted_career_results_.push_back({id,killed_it?1u:0u});
+        const bool advanced=career_complete(id,killed_it);
+        if(advanced||(killed_it&&career_completed(id)))accepted_career_results_.push_back({id,killed_it?1u:0u});
         last_completed_killed_it_=killed_it;
         for(const auto& reward:career_.take_rewards())std::cout<<"CAREER_REWARD "<<reward<<" (Unlock.UnlockProgressionReward; the reward unlock is not ported)"<<std::endl;
         std::cout<<"MISSION_COMPLETE "<<id<<(killed_it?" Killed It":" Owned It")<<(advanced?" (career progression applied)":" (no career change: already completed or not admissible)")<<" [retail state graph]"<<std::endl;
@@ -921,6 +946,7 @@ public:
     }
 private:
     bool retail_graph_{},leader_arrival_{};
+    std::optional<RetailCareer> retail_career_;
     std::uint64_t presented_wins_{};
 public:
     void check_completion(){
@@ -951,9 +977,9 @@ public:
         const std::string id=m.id,title=m.title;
         completed_central_message_=m.central_complete;
         completed_audio_hook_=m.audio_player_succeed;
-        const bool advanced=career_.complete(id);
+        const bool advanced=career_complete(id,killed_it);
         // A replay may upgrade the saved tier without repeating Observatory actions.
-        if(advanced||(killed_it&&career_.completed(id)))accepted_career_results_.push_back({id,killed_it?1u:0u});
+        if(advanced||(killed_it&&career_completed(id)))accepted_career_results_.push_back({id,killed_it?1u:0u});
         last_completed_killed_it_=killed_it;
         for(const auto& reward:career_.take_rewards())std::cout<<"CAREER_REWARD "<<reward<<" (Unlock.UnlockProgressionReward; the reward unlock is not ported)"<<std::endl;
         std::cout<<"MISSION_COMPLETE "<<id<<(killed_it?" Killed It":" Owned It")<<(advanced?" (career progression applied)":" (no career change: already completed or not admissible)")<<'\n';

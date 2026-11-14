@@ -113,13 +113,18 @@ int main(int argc, char** argv) try {
                         telemetry.tick = static_cast<std::uint64_t>(frame);
                         host.set_leader_telemetry(leader_distance, leader_distance);
                         // Once the graph evaluates its objectives (no pin on the player), complete the next owned objective every half second.
+                        // The owned group first; once it is complete and the challenge keeps running (Own the Spot goes on for Kill It),
+                        // the Kill It groups after 10 s.
                         if (auto* objectives = host.objective_runtime(); objectives && bridge.running() && !bridge.pinned(0) && frame - last_force >= 30 && answer_at < 0)
-                            for (const auto index : objectives->group_objectives(0))
-                                if (objectives->group_status(0, index) != missions::ObjectiveStatus::complete) {
-                                    objectives->set_group_status(0, index, missions::ObjectiveStatus::complete);
-                                    last_force = frame;
-                                    break;
-                                }
+                            for (std::size_t group = 0; group < objectives->group_count() && frame - last_force >= 30; ++group) {
+                                if (group > 0 && frame - last_force < 600) break;
+                                for (const auto index : objectives->group_objectives(group))
+                                    if (objectives->group_status(group, index) != missions::ObjectiveStatus::complete) {
+                                        objectives->set_group_status(group, index, missions::ObjectiveStatus::complete);
+                                        last_force = frame;
+                                        break;
+                                    }
+                            }
                         if (frame == answer_at) bridge.end_choice(viewer::host::ChallengeBridge::Choice::continue_);
                         host.step(at, static_cast<std::uint64_t>(frame), &telemetry);
                         bridge.advance(1.f / 60.f);

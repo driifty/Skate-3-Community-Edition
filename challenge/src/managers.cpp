@@ -142,6 +142,11 @@ void Managers::update() {
         }
         (*it)->started = false;
         it = running_reels_.erase(it);
+        // A highlight is an NIS (a replay of the stored frames): NISManager (sub_8285F720) sends cMsgNISChallengeNotify {1} and
+        // queues cMsgNISComplete when it ends; cHighlightGroup::OnNisCompleteMsg 0x82BCDFC0 completes the reel after the last
+        // one. The photo graph's display_photo state waits for the notify (photo selection), the others for the reel.
+        runtime_.send(Message{hash32("cMsgNISChallengeNotify"), {{"NotificationID", 1.f}}});
+        runtime_.post(Message{hash32("cMsgNISComplete"), {{"NISSkipped", false}}});
         runtime_.send(Message{hash32("cMsgHighlightReelComplete"), {}});
     }
     // NISManager (sub_8285F720): at the end of a cutscene cMsgNISChallengeNotify {1} is sent, then cMsgNISComplete {NISSkipped}
@@ -216,6 +221,14 @@ void Managers::attach(ObjectiveGroup& group) {
     if (runtime_.log) runtime_.log("CHALLENGE_OBJECTIVES " + group.activity->id + ": no catalogue group matches this objective group; its objectives only complete when forced");
 }
 
+// challenge_objective attr 0x569C8C0B (the low word of its key; the byte is 1 when the completion gets a highlight).
+bool Managers::requires_highlight(const ObjectiveItem& objective) const {
+    for (auto ref = objective.record; ref; ref = runtime_.db().parent(ref))
+        for (const auto& value : ref.collection->values)
+            if (static_cast<std::uint32_t>(value.field) == 0x569C8C0Bu && !value.array) return !value.raw.empty() && value.raw[0] == 1;
+    return false;
+}
+
 void Managers::mirror(ObjectiveGroup& group) {
     if (!group.runtime) return;
     bool completed = false;
@@ -229,7 +242,7 @@ void Managers::mirror(ObjectiveGroup& group) {
         if (now == ObjectiveState::complete) {
             completed = true;
             runtime_.post(Message{hash32("cMsgObjectiveComplete"),
-                                  {{"ObjectiveGroup", LightPointer{&group}}, {"ObjectiveIndex", static_cast<float>(i)}, {"RequiresHighlight", false}, {"IsPointObjective", false}}});
+                                  {{"ObjectiveGroup", LightPointer{&group}}, {"ObjectiveIndex", static_cast<float>(i)}, {"RequiresHighlight", requires_highlight(objective)}, {"IsPointObjective", false}}});
         } else if (before == ObjectiveState::disabled && (now == ObjectiveState::active || now == ObjectiveState::enabled)) {
             runtime_.post(Message{hash32("cMsgObjectiveActivate"),
                                   {{"ObjectiveGroup", LightPointer{&group}}, {"ObjectiveIndex", static_cast<float>(i)}, {"IsPointObjective", false}}});
@@ -578,8 +591,16 @@ void Managers::bind_objectives() {
         const auto answer = host().query(make_request("Objectives.GetObjectiveFailureHALText", call));
         return call.push(answer ? *answer : Value{std::monostate{}});
     });
-    runtime_.bind("Objectives", "GetNumObjectivesRequiresHighlight", ask("Objectives.GetNumObjectivesRequiresHighlight", 0.f));
+    // 0x82C60540: the objectives whose challenge_objective attr 0x569C8C0B (RequiresHighlight) byte is 1.
+    runtime_.bind("Objectives", "GetNumObjectivesRequiresHighlight", [this](Call& call) {
+        int count = 0;
+        if (const auto* g = group(call.pointer(1)))
+            for (const auto& objective : g->objectives) count += requires_highlight(objective);
+        return call.push(count);
+    });
     runtime_.bind("Objectives", "IsTrackedUniqueTrickGroup", ask("Objectives.IsTrackedUniqueTrickGroup", false));
+    // (group, index) -> the objective's NIS playback definition (a struct pointer NIS.GetPhotoNISCount reads); the game's, else nil.
+    runtime_.bind("Objectives", "GetObjectiveNISPlaybackDefinition", ask("Objectives.GetObjectiveNISPlaybackDefinition", std::monostate{}));
     runtime_.bind("Objectives", "ChangeObjectiveText", [this](Call& call) {
         host().request(make_request("Objectives.ChangeObjectiveText", call));
         return call.push(true);

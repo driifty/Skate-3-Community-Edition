@@ -158,6 +158,7 @@ private:
     void sync_groups();
     void attach(ObjectiveGroup& group);
     void mirror(ObjectiveGroup& group);
+    bool requires_highlight(const ObjectiveItem& objective) const;
     Host& host() { return host_ ? *host_ : fallback_; }
     Handle* make_handle(int kind, Activity* activity);
     Handle* handle(const void* pointer, int kind) const;

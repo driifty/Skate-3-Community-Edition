@@ -22,6 +22,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -56,6 +57,8 @@ public:
         seen_accepts_ = host_.accepts();
     }
 
+    // The career's stored completion of a challenge (0 none, 1 Owned, 2 Killed), for Progression.GetChallengeCompletionType.
+    std::function<int(std::string_view)> completion_type;
     // The state graphs (by name: "objectives_shared", "tutorials" ...) the bridge runs; empty = every graph.
     void set_driven_graphs(std::set<std::string> names) { driven_ = std::move(names); }
     bool running() const { return running_; }
@@ -157,6 +160,7 @@ public:
             components_[component] = on;
             if (on && (component == kOwnedItHud || component == kKilledItHud) && !won_presented_) {
                 won_presented_ = true;
+                killed_presented_ = component == kKilledItHud;
                 host_.graph_won(component == kKilledItHud);
             }
             return;
@@ -178,6 +182,7 @@ public:
             dialog.title = managers_.results().title;
             if (dialog.won && !won_presented_) { // a family without the Owned It / Killed It HUD
                 won_presented_ = true;
+                killed_presented_ = dialog.killed;
                 host_.graph_won(dialog.killed);
             }
             if (!dialog.won && !lost_reported_) {
@@ -185,6 +190,21 @@ public:
                 host_.graph_failed(last_modified_);
             }
             end_dialog_ = std::move(dialog);
+            return;
+        }
+        if (n == "FrontEnd.OpenPhotoSelection") { // (count): the photo challenges' result screen (pick a shot; Continue / Retry as stored)
+            // HOST: the photo selection itself is not ported; the end screen stands in with the graph's slots.
+            EndDialog dialog;
+            dialog.won = won_presented_;
+            dialog.killed = killed_presented_;
+            dialog.options = managers_.results().end_options;
+            dialog.title = managers_.results().title;
+            if (!dialog.won && !lost_reported_) {
+                lost_reported_ = true;
+                host_.graph_failed(last_modified_);
+            }
+            end_dialog_ = std::move(dialog);
+            note(n);
             return;
         }
         if (n.starts_with("FrontEnd.Results_") || n == "FrontEnd.SetEndChallengeOption") return; // kept by Managers::results()
@@ -209,6 +229,11 @@ public:
             return challenge::Value{player == 0 || spawned_.contains(player)};
         }
         if (r.name == "NIS.Skipped") return challenge::Value{false};
+        // Progression.GetChallengeCompletionType(self): the stored completion of the running challenge (Challenge.EActivityCompletionType:
+        // 0 not completed, 1 Owned, 2 Killed); a replay of an Owned challenge then targets its Kill It objectives.
+        if (r.name == "Progression.GetChallengeCompletionType") return challenge::Value{static_cast<float>(completion_type ? completion_type(id_) : 0)};
+        if (r.name == "Challenge.IsReplayingChallenge" || r.name == "Objectives.IsTrackedUniqueTrickGroup" || r.name == "ChallengeAsset.IsChallengeAssetLoadComplete")
+            return std::nullopt; // the natives' own answers with nothing there (false / false / true)
         if (unanswered_.insert(r.name).second) std::cout << "CHALLENGE_HOST not answered: " << r.name << std::endl;
         return std::nullopt;
     }
@@ -246,7 +271,7 @@ private:
     std::deque<Central> centrals_;
     std::optional<EndDialog> end_dialog_;
     std::string last_modified_;
-    bool sim_paused_{}, pause_menu_{true}, placed_{}, won_presented_{}, lost_reported_{}, was_wiping_{};
+    bool sim_paused_{}, pause_menu_{true}, placed_{}, won_presented_{}, killed_presented_{}, lost_reported_{}, was_wiping_{};
     std::map<std::uint64_t, bool> inside_; // the player in the challenge's trigger volumes
     std::vector<std::uint64_t> player_volumes_;
     std::set<std::string> not_acted_, unanswered_, skipped_, driven_;
@@ -314,7 +339,7 @@ private:
         centrals_.clear();
         end_dialog_.reset();
         last_modified_.clear();
-        won_presented_ = lost_reported_ = false;
+        won_presented_ = lost_reported_ = killed_presented_ = false;
         sim_paused_ = false;
         inside_.clear();
     }
