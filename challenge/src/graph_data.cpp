@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "skate3/challenge/graph_data.hpp"
+#include <set>
 
 namespace skate3::challenge {
 namespace {
@@ -16,9 +17,31 @@ Ref follow_field(const assets::ChallengeDb& db, const Ref& ref, std::uint64_t fi
 }
 } // namespace
 
+std::vector<std::string> challenge_banks(const assets::ChallengeDb& db) {
+    std::vector<std::string> out{std::string(kMainBank)};
+    const auto class_key = assets::attrib_hash64("challenges");
+    for (const auto& info : db.vaults()) {
+        if (info.package.empty() || info.path == kMainBank) continue;
+        if (info.path.find("/challenge_local_data/") != std::string::npos || info.path.find("/challenge_stategraph/") != std::string::npos ||
+            info.path.find("/progressionbanks/") != std::string::npos)
+            continue;
+        const auto* vault = db.vault(info.path);
+        if (!vault) continue;
+        for (const auto& collection : vault->collections())
+            if (collection.class_key == class_key) {
+                out.push_back(info.path);
+                break;
+            }
+    }
+    return out;
+}
+
 std::optional<ChallengeRecords> find_challenge(const assets::ChallengeDb& db, std::string_view id) {
     ChallengeRecords out;
-    out.definition = db.find(kMainBank, "challenges", id);
+    for (const auto& bank : challenge_banks(db)) {
+        out.definition = db.find(bank, "challenges", id);
+        if (out.definition) break;
+    }
     if (!out.definition) return std::nullopt;
     out.id = std::string(id);
     out.global_data = follow_field(db, out.definition, assets::attrib_hash64("GlobalData"));
@@ -29,13 +52,18 @@ std::optional<ChallengeRecords> find_challenge(const assets::ChallengeDb& db, st
 
 std::vector<std::string> challenge_ids(const assets::ChallengeDb& db) {
     std::vector<std::string> out;
-    const auto* bank = db.vault(kMainBank);
-    if (!bank) return out;
+    std::set<std::string> seen;
     const auto class_key = assets::attrib_hash64("challenges");
     const auto name_key = assets::attrib_hash64("Name");
-    for (const auto& collection : bank->collections()) {
-        if (collection.class_key != class_key) continue;
-        if (const auto* name = collection.own(name_key); name && name->is_text() && !name->array) out.push_back(name->text());
+    for (const auto& path : challenge_banks(db)) {
+        const auto* bank = db.vault(path);
+        if (!bank) continue;
+        for (const auto& collection : bank->collections()) {
+            if (collection.class_key != class_key) continue;
+            // a pack's bank carries copies of its parents (templates the main bank already listed)
+            if (const auto* name = collection.own(name_key); name && name->is_text() && !name->array)
+                if (auto text = name->text(); seen.insert(text).second) out.push_back(std::move(text));
+        }
     }
     return out;
 }

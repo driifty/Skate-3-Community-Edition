@@ -33,9 +33,12 @@ struct ChallengeRecords {
     std::string id;
     assets::ChallengeDb::Ref definition, global_data, local_data, graph;
 };
-// The `challenges` record `id` of the main bank with its references resolved; nullopt when there is no such record.
+// The vaults that hold `challenges` records: the main bank, then each DLC pack's own bank (RECOVERED from the packs:
+// data/db/challengebanks/dlc_mmcn, dlc_play, dlc_player1, dlc_dwgh and data/db/dlc_creator).
+std::vector<std::string> challenge_banks(const assets::ChallengeDb& db);
+// The `challenges` record `id` (main bank first, then the packs') with its references resolved; nullopt when there is none.
 std::optional<ChallengeRecords> find_challenge(const assets::ChallengeDb& db, std::string_view id);
-// Every `challenges` record name of the main bank (templates, online and debug records included), in vault order.
+// Every `challenges` record name (templates, online and debug records included), bank by bank in vault order, each once.
 std::vector<std::string> challenge_ids(const assets::ChallengeDb& db);
 
 // The graph's states and handlers. Handler chunks point into the vault (valid while `db` lives). Records that do not

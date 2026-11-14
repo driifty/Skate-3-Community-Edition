@@ -185,6 +185,20 @@ int main(int argc, char** argv) try {
               << " distinct graphs=" << graphs.size() << " handlers defined=" << defined << " graph problems=" << graph_problems << '\n';
     if (list)
         for (const auto& [name, count] : graph_use) std::cout << "CHALLENGE_DB graph " << name << " used by " << count << '\n';
+    if (list) { // where each DLC pack keeps its vaults, and which of them hold `challenges` records
+        std::map<std::string, std::size_t> folders;
+        const auto challenges_class = assets::attrib_hash64("challenges");
+        for (const auto& info : db.vaults()) {
+            if (info.package.empty()) continue;
+            const auto slash = info.path.find_last_of('/');
+            ++folders[info.package + " " + info.path.substr(0, slash)];
+            std::size_t records = 0;
+            if (const auto* vault = db.vault(info.path))
+                for (const auto& collection : vault->collections()) records += collection.class_key == challenges_class;
+            if (records) std::cout << "CHALLENGE_DB dlc challenges " << info.package << ' ' << info.path << " records=" << records << '\n';
+        }
+        for (const auto& [folder, count] : folders) std::cout << "CHALLENGE_DB dlc vaults " << folder << " x " << count << '\n';
+    }
     for (const auto& text : problems) std::cout << "CHALLENGE_DB PROBLEM " << text << '\n';
     return bad_vaults || bad_chunks || bad_sources || bad_handlers || graph_problems ? 1 : 0;
 } catch (const std::exception& error) {
