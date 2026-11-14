@@ -81,8 +81,21 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
     indicators, keep-others and mission props from db.big / missions.big / the packs; characters built from marquee.big.
     `skate3_retail_npcs_check <data> [--reference <dir>] [--build .]`. Reda stands at the PCU Tour sign-up and leads it.
   * main.cpp wiring of the bridge (`--legacy-challenge-flow` turns it off, `--challenge-trace` logs the graph's requests):
-    driven graph families so far `objectives_shared` and `tutorials`; the others keep the host's own flow. See the next
-    entry line for whether this is committed / verified in the game.
+    driven graph families so far `objectives_shared`, `photo_skate2` and `tutorials`; the others keep the host's own flow.
+- VERIFIED IN THE GAME (55e2ea8, 65df5b1; hidden muted runs on a scratch save copy, 0 validation messages, SHUTDOWN clean; logs
+  and screenshots in the session notes `runs\graph1`, `win1`, `chain1`): the career runs on `viewer/examples/retail_career.hpp`
+  (session challenge::Progression: names from the database, the save's career loaded, the five starting actions fired, unlocks
+  written to SKATER.P's UNLOCKABLES); PCU Tour on its retail graph: countdown with the player pinned, Coach Frank's callout,
+  the distance meter, the authored 100 m failure -> the graph's failed message and end screen; followed to the end
+  (`--mission-follow-diag 2`) -> Owned -> the graph's end screen ("S-S-Su-Sick!", A Continue / B Retry) -> Continue -> career
+  completion -> auto sign-up poster of Get Your Trick On. Scripted chain (`--mission-entry-input
+  "200:up,260:accept,600:force_complete,1100:accept,1300:accept,1700:force_complete,..."`): PCU Tour -> Get Your Trick On ->
+  This Is How We Do It -> Shingo's Turn starts, each on its graph, CAREER_SAVE written after each. Not presented yet (logged
+  as `CAREER_EVENT ... finished at once`): the progression graphs' cutscenes / movies / teleports (02_Reda_Passes_Baton ...).
+  Headless ctest rows: challenge_bridge_ftl_univ_02 / photo_univ_08 / film_univ_05 (need SKATE3_GAME_DATA_DIR at configure).
+- TU3 walk-in rules traced (session notes `tu3-walkin-activities.md`): Global field 122DB7B0F026DBEC (3 sign-up: Own the Spot /
+  Lot; 2 full: teleports / gotos, started at world load and suspended during a main challenge; 0: Own the Lot activities),
+  discovery of spots (OTSTriggerBoundary), trigger messages for every Challenge-group volume, OTL.GetOTLChallengeParent.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
