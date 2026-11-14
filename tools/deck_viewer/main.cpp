@@ -2987,8 +2987,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // (`current_player`), the pedestrians / props (`livingworld`), the procedural twist joints.
         struct NisActor{std::size_t instance=0;std::unique_ptr<lw::ClipBank> bank;lw::Binding binding;const anim::ClipFrames* clip=nullptr;render::Mat4 world{};float start=0.f;};
         struct StoryNis{std::string name;std::vector<assets::trick_guide::CameraTrack> tracks;double time=0;WORD buttons=0;bool challenge=false;std::vector<NisActor> actors;
-            std::optional<NisActor> player;std::vector<BodyTransform> board_rest;int board_bone=-1;}; // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
+            std::optional<NisActor> player;std::vector<BodyTransform> board_rest;int board_bone=-1;
+            // the fades (TU3 StartTransition 0x82795720: 1.0 s each, linear; session notes nis-fade.md): `lead` = the fade to black
+            // before the scene (RunBasicNIS), `ending` = the fade to black after it (StopNIS 82820978; < 0 while the scene plays)
+            double lead=1.,ending=-1.;bool fade=true;}; // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
         std::optional<StoryNis> story_nis;
+        double nis_fade_out=0.; // gameplay fades up from black after a scene (the OUT effect StopNISTransitionInCallback 0x82820828 starts)
         struct CutsceneActor{std::string scene,schema,file,clip;std::size_t instance=0;std::array<float,3> offset{};float start=0.f;};
         std::vector<CutsceneActor> cutscene_cast;
         if(retail_career&&options.game_big_dir&&!scene_picker){
@@ -10260,16 +10264,36 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== story movies ==== progression Events type 64 (FMV 822FFF70 -> FE state 24, the movie player): the next
                 // queued movie plays before the rest of the tail (TU3 runs the progression graph's events before the reward
                 // screens); when it ends or is skipped (A / Start, scripted accept) the tail runs again.
+                if(!story_nis&&nis_fade_out>0.&&menu){ // gameplay comes back from black
+                    nis_fade_out-=options.screenshot?1.0/60.0:frame_seconds;
+                    menu->set_screen_fade(static_cast<float>((std::max)(0.,nis_fade_out)));}
                 if(story_nis&&menu){
                     const auto& track=story_nis->tracks.front();
                     const double length=track.length>0.?track.length:1.;
-                    story_nis->time+=(options.screenshot?1.0/60.0:frame_seconds)*assets::trick_guide::time_scale(track,(std::min)(1.,story_nis->time/length));
+                    const double nis_dt=options.screenshot?1.0/60.0:frame_seconds;
                     const WORD pad=pad_state.Gamepad.wButtons;
-                    const bool skip=story_nis->time>2.0&&((((pad&~story_nis->buttons)&XINPUT_GAMEPAD_A)!=0)||action=="accept");
+                    // TU3: RunBasicNIS fades to black (1 s), the scene fades up while it already plays (1 s); StopNIS fades to black
+                    // (1 s), unloads the scene at full black, and gameplay fades up (1 s). A skip takes the same path. A scene that
+                    // follows another starts from the black it left.
+                    if(story_nis->lead>0.&&(nis_fade_out>0.||!story_nis->fade)){story_nis->lead=0.;nis_fade_out=0.;}
+                    bool finish=false,gone=false;
+                    if(story_nis->lead>0.){
+                        story_nis->lead-=nis_dt;menu->set_screen_fade(static_cast<float>(1.-(std::max)(0.,story_nis->lead)));
+                    }else if(story_nis->ending<0.){
+                        story_nis->time+=nis_dt*assets::trick_guide::time_scale(track,(std::min)(1.,story_nis->time/length));
+                        const bool skip=story_nis->time>2.0&&((((pad&~story_nis->buttons)&XINPUT_GAMEPAD_A)!=0)||action=="accept");
+                        gone=story_nis->challenge&&challenge_bridge&&!challenge_bridge->running();                 // the challenge is gone: no fade
+                        const bool killed=gone||(story_nis->challenge&&challenge_bridge&&challenge_bridge->take_nis_kill()); // NIS.KillNIS
+                        menu->set_screen_fade(story_nis->fade?static_cast<float>((std::max)(0.,1.-story_nis->time)):0.f);
+                        if(skip||killed||story_nis->time>=length){
+                            std::cout<<"STORY_NIS "<<story_nis->name<<(killed?" stopped":skip?" skipped":" ended")<<" at "<<story_nis->time<<" s"<<std::endl;
+                            if(gone||!story_nis->fade)finish=true;else story_nis->ending=1.;}
+                    }else{
+                        story_nis->ending-=nis_dt;menu->set_screen_fade(static_cast<float>(1.-(std::max)(0.,story_nis->ending)));
+                        if(story_nis->ending<=0.)finish=true;}
                     story_nis->buttons=pad;
-                    const bool killed=story_nis->challenge&&challenge_bridge&&(challenge_bridge->take_nis_kill()||!challenge_bridge->running()); // NIS.KillNIS, or the challenge is gone
-                    if(skip||killed||story_nis->time>=length){
-                        std::cout<<"STORY_NIS "<<story_nis->name<<(killed?" stopped":skip?" skipped":" ended")<<" at "<<story_nis->time<<" s"<<std::endl;
+                    if(finish){
+                        nis_fade_out=story_nis->fade&&!gone?1.:0.;menu->set_screen_fade(static_cast<float>(nis_fade_out));
                         if(story_nis->challenge){if(challenge_bridge)challenge_bridge->nis_finished();} // -> cMsgNISChallengeNotify (Managers::update)
                         else graph_continue_frames=1;                                                  // the tail goes on next frame
                         for(const auto& actor:story_nis->actors)viewer.set_extra_actor_poses(actor.instance,{}); // the cast leaves
@@ -10287,7 +10311,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::cout<<"STORY_NIS "<<*scene<<" (challenge): "<<(!info?"not in the scene directory":info->cast?"has a cast of "+std::to_string(info->cast)+", not played yet":"no camera take")<<": finished at once"<<std::endl;
                         challenge_bridge->nis_finished();return false;}
                     std::cout<<"STORY_NIS "<<*scene<<" (challenge; scene type "<<int(info->type)<<", "<<tracks.front().length<<" s, camera only)"<<std::endl;
-                    story_nis=StoryNis{*scene,std::move(tracks),0.,pad_state.Gamepad.wButtons,true};menu->set_cutscene(true);return true;}()){
+                    story_nis=StoryNis{*scene,std::move(tracks),0.,pad_state.Gamepad.wButtons,true};menu->set_cutscene(true);
+                    if(info->type==6)story_nis->fade=false; // PHOTO_OUTRO: no fade (StopNIS; FRONTEND / VIEW_MODE scenes are not played here)
+                    return true;}()){
                     continue_tail=false;
                 }else if(story_movie&&menu){
                     story_movie_seconds+=options.screenshot?1.0/60.0:frame_seconds;
@@ -11874,7 +11900,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== cutscenes ==== the cutscene's camera: the ICE take at the scene time (ICECameraMover; the story scenes' cameras are
                 // authored in world space), and the stream focus with it (User_ICESceneManager::StreamerControlConnect 0x82674560)
                 std::optional<std::array<float,3>> nis_focus;
-                if(story_nis&&!story_nis->tracks.empty()){
+                if(story_nis&&!story_nis->tracks.empty()&&story_nis->lead<=0.){ // (not during the fade to black before the scene)
                     const auto& track=story_nis->tracks.front();
                     const auto shot=assets::trick_guide::evaluate(track,track.length>0.?(std::min)(1.,story_nis->time/track.length):0.,assets::trick_guide::Avatars{});
                     FreeFlyCamera nc=cam;nc.position={shot.eye[0],shot.eye[1],shot.eye[2]};nc.look_at({shot.look[0],shot.look[1],shot.look[2]});nc.roll=0.f;nc.fov_y=shot.fov_y_radians();
@@ -12029,7 +12055,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
             std::vector<Mat4> nis_player_joints; // ==== cutscenes ==== the player as a cast member: his skin and board at the scene's clock
 #if defined(SKATE3_HAS_CHALLENGE)
-            if(story_nis&&story_nis->player){
+            if(story_nis&&story_nis->player&&story_nis->lead<=0.){
                 auto& nis=*story_nis;const auto& actor=*nis.player;
                 const float at=std::clamp(static_cast<float>(nis.time)+actor.start,0.f,lw::ClipBank::duration(*actor.clip));
                 const auto globals=actor.bank->globals(actor.bank->sample(*actor.clip,at,false,false));

@@ -511,9 +511,14 @@ Map of the port's character pipeline for this: session notes `nis-actors-pipelin
     hidden when the scene ends;
   * `current_player` is the live skater (TU3 `InstanceCharacter` 8282C9A0 borrows his presentation entity): his skin
     follows the CAC clip, his board the clip's `SKATEBOARD_ROOT` bone.
-* NOT YET: the female clip swap (TU3 828248E8 swaps `_Male` for `_Female`; the port plays the male clip), the pedestrians
+* A female created skater plays the scene's `_Female` file (TU3 828248E8 swaps `_Player` / `_Male` in the file name).
+* NOT YET: the pedestrians
   and props of a cast (`livingworld`: 4 distant passers-by in 02, the props of 04), the procedural twist joints, speech
   (EALayer3 not ported), the cutscenes a CHALLENGE asks for when they have a cast (race start / end celebrations with
   `dynamic` members still finish at once).
-* Letterbox / fade: no take in ice_000.bin keys the LETTERBOX channel and only 2 key FADE (scan of every take), so the
-  bars / fades are not data; TU3 fades in the player (`StopNIS` 82820978).
+* Fades (RECOVERED, session notes `nis-fade.md`; in the game): every fade is 1.0 s, linear (`StartTransition`
+  0x82795720). `RunBasicNIS` fades to black, the scene fades up while it already plays; `StopNIS` 82820978 fades to black,
+  unloads the scene at full black, gameplay fades up; a skip takes the same path; PHOTO_OUTRO scenes have no fade. HOST:
+  replay / film scenes bloom to white in TU3, the port fades them to black too.
+* Letterbox (RECOVERED): bar height = 0.125 x the take's LETTERBOX element (`ICEUserChannelLetterBox` 0x82677BA8), and NO
+  take of ice_000.bin keys it (scan of every take), so no scene has bars; `FrontEndState_NIS` loads no movie.

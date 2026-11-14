@@ -393,6 +393,8 @@ public:
     bool movie_overlay()const{return movie_overlay_;}
     // ==== cutscenes ==== while an in-engine cutscene plays the HUD is not drawn (TU3: the Scene takes the HUD; the menus still are)
     void set_cutscene(bool on){cutscene_=on;}
+    // ==== cutscenes ==== the black screen fade (TU3 ColorFadeTransitionEffect: a full-screen colour + alpha), 0 = none. Under a story movie.
+    void set_screen_fade(float alpha){screen_fade_=alpha<0.f?0.f:alpha>1.f?1.f:alpha;}
     bool cutscene()const{return cutscene_;}
     std::optional<std::uint32_t> photo_backdrop_slot()const{return photo_backdrop_slot_;} // ==== skater photo ==== same size
     // ==== pause submenus ==== the profile settings block (Game Settings, Music Player, On Screen Help); main.cpp carries it
@@ -937,6 +939,13 @@ public:
             else{loading_screen->update(dt);loading_screen->render(pause_vertices,pause_batches);if(loading_screen->outro_complete())loading_outro=false;}
         }
         render_save_indicator();save_icon_shot_frame(viewer);
+        if(screen_fade_>0.f&&movie_slot_){ // ==== cutscenes ==== the black fade over the HUD and the menus
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            const float corners[6][2]={{-1.f,-1.f},{1.f,-1.f},{1.f,1.f},{-1.f,-1.f},{1.f,1.f},{-1.f,1.f}};
+            for(const auto& c:corners){render::UiVertex v;v.position[0]=c[0];v.position[1]=c[1];v.uv[0]=v.uv[1]=.5f;
+                v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=screen_fade_;v.texture=*movie_slot_;pause_vertices.push_back(v);}
+            pause_batches.push_back(render::UiBatch{first,6u,false});
+        }
         if(movie_overlay_&&movie_slot_){ // ==== story movies ==== last, over the HUD and the menus
             const auto quad=[&](float half_w,float half_h,float shade){
                 const auto first=static_cast<std::uint32_t>(pause_vertices.size());
@@ -1688,6 +1697,7 @@ private:
             movie_slot_=static_cast<std::uint32_t>(pause_textures.size());
             blank.name="movie:frame";blank.width=kMovieWidth;blank.height=kMovieHeight;
             blank.rgba.assign(static_cast<std::size_t>(kMovieWidth)*kMovieHeight*4,0);
+            for(std::size_t texel=3;texel<blank.rgba.size();texel+=4)blank.rgba[texel]=255; // opaque black: the screen fade draws it before any movie played
             pause_textures.push_back(std::move(blank));
             skate3::io::ifstream logos(resolve_demo_asset("private/menu/teamlogos.txt"));
             const auto logo_dir=resolve_demo_asset("private/menu/teamlogos");
@@ -1880,7 +1890,7 @@ private:
     std::function<void()> park_popup_elapsed_;            // PopupWait::elapsed (cleared when the popup is chosen / cancelled)
     std::unique_ptr<assets::ImportSkaterScreen> import_skater_;
     std::optional<std::uint32_t> portrait_slot_;
-    bool cutscene_=false;
+    bool cutscene_=false;float screen_fade_=0.f;
     std::optional<std::uint32_t> movie_slot_;bool movie_overlay_=false;float movie_aspect_=16.f/9.f,movie_screen_aspect_=16.f/9.f;
     std::optional<std::uint32_t> photo_backdrop_slot_; // ==== skater photo ==== the photo's background (kPortraitWidth x kPortraitHeight)
     std::unique_ptr<assets::ObjectDropperScreen> object_dropper_;
