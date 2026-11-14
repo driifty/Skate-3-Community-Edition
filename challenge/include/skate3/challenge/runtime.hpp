@@ -146,6 +146,18 @@ public:
     Activity* activity(std::string_view challenge);   // created on first use; nullptr without a record or a state graph
     Activity* main() const { return main_; }
     Activity* current() const { return current_; }     // the activity whose handler is running
+    Graph* current_graph() const { return current_graph_; } // the graph whose handler is running (GetActiveStateMachine 0x82C1A918)
+    // ---- graphs without an activity (the progression graphs: cObservatoryStategraphEvaluator) -------------------------
+    // A graph over a state-graph record; `id` keys its `vars`. Its handlers get an empty table as `self`. Owned by the
+    // runtime until remove_graph.
+    Graph* add_graph(const assets::ChallengeDb::Ref& record, std::uint64_t id);
+    void remove_graph(Graph* graph);
+    void start(Graph& graph) { start_graph(graph); }   // sub_82D051A8: active, queued ChangeState("initial")
+    void reset(Graph& graph) { reset_graph(graph); }   // sub_82D05250: inactive, unsubscribed, vars cleared
+    // The progression Lua's `globalvars`: ONE persistent table for every graph of this runtime (registry
+    // "SharedVarsTable_0x%016I64x" of FNV-1-64("cGlobalVarsBuilder_globalvars") = 0xCE5B5265BCF0388C), instead of a fresh
+    // table per delivery. The only Lua table TU3 saves.
+    bool persistent_globalvars{};
     // StartMainChallenge 0x82BD0490: the running main activity goes to the pending-reset list; the new one starts at the
     // next update once `ready_to_start` (the host's sub-controllers, slot 9) allows it: queued ChangeState("initial").
     bool start_main(std::string_view challenge);
@@ -193,6 +205,7 @@ private:
     std::unique_ptr<Impl> impl_;
     std::map<std::string, std::unique_ptr<Activity>, std::less<>> activities_;
     std::map<std::string, std::unique_ptr<Template>, std::less<>> templates_;
+    std::vector<std::unique_ptr<Graph>> free_graphs_;
     Activity* main_{};
     Activity* current_{};
     Graph* current_graph_{};

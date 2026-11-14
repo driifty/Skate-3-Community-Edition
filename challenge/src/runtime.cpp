@@ -423,7 +423,17 @@ void Runtime::deliver(Graph& graph, const Message& message) { // sub_82D05D38
     const int vars_index = lua_gettop(L);
     lua_newtable(L); // sharedvars: a fresh empty table on every delivery (off_82326110 slot 1)
     const int shared_index = lua_gettop(L);
-    lua_newtable(L); // globalvars: the same for challenge graphs
+    if (persistent_globalvars) { // the progression Lua: one table for every graph (sub_82D04980)
+        lua_getfield(L, LUA_REGISTRYINDEX, "SharedVarsTable_0xce5b5265bcf0388c");
+        if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            lua_newtable(L);
+            lua_pushvalue(L, -1);
+            lua_setfield(L, LUA_REGISTRYINDEX, "SharedVarsTable_0xce5b5265bcf0388c");
+        }
+    } else {
+        lua_newtable(L); // globalvars: a fresh empty table too for challenge graphs
+    }
     const int global_index = lua_gettop(L);
 
     // ChangeState is re-bound before every delivery with the graph as its upvalue.
@@ -493,6 +503,27 @@ void Runtime::dispatch() { // Events::Queues::cSinglePortBroadcaster::Dispatch 0
         }
     }
     dispatching_ = false;
+}
+
+Graph* Runtime::add_graph(const assets::ChallengeDb::Ref& record, std::uint64_t id) {
+    auto* tmpl = get_template(record);
+    if (!tmpl) return nullptr;
+    auto& graph = free_graphs_.emplace_back(std::make_unique<Graph>());
+    graph->name = tmpl->def.name;
+    graph->id = id;
+    graph->tmpl = tmpl;
+    return graph.get();
+}
+
+void Runtime::remove_graph(Graph* graph) {
+    if (!graph) return;
+    reset_graph(*graph);
+    // queued transitions of this graph must not run on a dead pointer
+    std::erase_if(queue_, [&](const auto& event) {
+        const auto* change = std::get_if<ChangeState>(&event);
+        return change && change->graph == graph;
+    });
+    std::erase_if(free_graphs_, [&](const auto& g) { return g.get() == graph; });
 }
 
 // -------------------------------------------------------------------------------------------------------- activities

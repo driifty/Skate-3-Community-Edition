@@ -5,6 +5,7 @@ add_library(skate3_challenge STATIC
   src/lua_values.cpp
   src/managers.cpp
   src/offline_natives.cpp
+  src/progression.cpp
   src/retail_catalog.cpp
   src/retail_catalog_lua.cpp
   src/runtime.cpp)
