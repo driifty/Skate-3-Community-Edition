@@ -58,8 +58,10 @@ sa::AttribRefSpec refspec_of(std::span<const std::uint8_t> b) {
     return r;
 }
 
+ChallengeValue challenge_value_at(const sa::AttribDatabase& db, const sa::AttribValue& v, int depth);
+
 ChallengeValue scalar(const sa::AttribDatabase& db, const std::string& type, std::span<const std::uint8_t> b,
-                      std::span<const std::uint8_t> heap) {
+                      std::span<const std::uint8_t> heap, int depth) {
     const std::string_view t = type;
     if (t == "EA::Reflection::Text") return ChallengeValue::string(heap_str(heap, be32(b, 0)));
     if (t == "EA::Reflection::Bool") return ChallengeValue::boolean(!b.empty() && b[0] != 0);
@@ -86,6 +88,16 @@ ChallengeValue scalar(const sa::AttribDatabase& db, const std::string& type, std
         o.key = r.key;
         o.set("Class", ChallengeValue::string(db.name(r.class_key)));
         o.set("Name", ChallengeValue::string(db.name(r.key)));
+        // A referenced challenge_objective is indexed for its fields (self.Objectives[i].VisualIndicators.Count): TU3's binding
+        // pushes the instance with the attrib accessors (cLuaStateManager::BindMetaTableAccessors 0x82D9EA10). One level deep.
+        constexpr std::uint64_t kObjective = 0x59A34A6C5074F88Aull;
+        if (r.class_key == kObjective && depth < 1)
+            if (const auto* target = db.find_collection(r.class_key, r.key)) {
+                try {
+                    for (const auto& f : db.resolve_all(*target))
+                        if (f.value) o.set(db.name(f.value->field), challenge_value_at(db, *f.value, depth + 1));
+                } catch (const std::exception&) {}
+            }
     } else if (t.starts_with("Attrib::Gen::ClassRefSpec_") && b.size() >= 8) {
         o.key = be64(b, 0);
         o.set("Name", ChallengeValue::string(db.name(o.key)));
@@ -109,16 +121,22 @@ std::string challenge_volume_id(std::uint64_t id) {
     return b;
 }
 
-ChallengeValue challenge_value_from_attrib(const sa::AttribDatabase& db, const sa::AttribValue& v) {
+namespace {
+ChallengeValue challenge_value_at(const sa::AttribDatabase& db, const sa::AttribValue& v, int depth) {
     const std::string type = db.name(v.type);
     if (v.array) {
         // TU3 LuaAttribArrayInfoMetaTable__index 0x82D9EF00: .Count and [1..Count]
         ChallengeValue t = ChallengeValue::table();
-        for (const auto& item : v.array->items) t.items.push_back(scalar(db, type, item, v.heap));
+        for (const auto& item : v.array->items) t.items.push_back(scalar(db, type, item, v.heap, depth));
         t.set("Count", ChallengeValue::number(static_cast<double>(t.items.size())));
         return t;
     }
-    return scalar(db, type, v.raw, v.heap);
+    return scalar(db, type, v.raw, v.heap, depth);
+}
+} // namespace
+
+ChallengeValue challenge_value_from_attrib(const sa::AttribDatabase& db, const sa::AttribValue& v) {
+    return challenge_value_at(db, v, 0);
 }
 
 ChallengeDatabase::ChallengeDatabase(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs) {
@@ -206,6 +224,21 @@ public:
         const auto key = sa::attrib_hash64(name);
         for (const auto* c : sources_)
             if (const auto* v = resolve(db_, *c, key)) return challenge_value_from_attrib(db_, *v);
+        // A field of the class that no collection in the chain sets reads as the type's default (an empty array has Count 0):
+        // the accessor binds by schema field. INFERRED from the graphs (1up reads self.VisualIndicators.Count on challenges
+        // whose local data has none).
+        for (const auto* c : sources_) {
+            const auto* cls = db_.find_class(c->class_key);
+            const auto* def = cls ? cls->field(key) : nullptr;
+            if (!def) continue;
+            if (def->is_array()) {
+                ChallengeValue t = ChallengeValue::table();
+                t.set("Count", ChallengeValue::number(0));
+                return t;
+            }
+            const std::vector<std::uint8_t> zero(std::max<std::size_t>(def->size, 32), 0);
+            return scalar(db_, db_.name(def->type), zero, {}, 0);
+        }
         return std::nullopt;
     }
 private:

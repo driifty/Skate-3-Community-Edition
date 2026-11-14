@@ -202,6 +202,9 @@ private:
     std::vector<std::pair<int, std::pair<std::string, ChallengeValue>>> delayed_; // frames left, message
     std::map<int, int> hom_;
     std::map<int, std::pair<int, bool>> last_trick_;
+    std::map<int, std::string> at_;                    // the locator each player stands at ("" once the player skates off)
+    std::vector<std::function<void()>> batch_;         // faded teleports waiting for the batch's fade
+    int batch_frames_ = 0, batch_player_ = -1;
     std::uint32_t seed_ = 12345;
     bool finished_ = false;
     int frame_ = 0;

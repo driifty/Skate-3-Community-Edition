@@ -525,12 +525,29 @@ std::string HeadlessPartyGame::player_name(int id) const {
 }
 void HeadlessPartyGame::set_input_player(int id) { input_ = id; log_.push_back("input player " + std::to_string(id)); }
 void HeadlessPartyGame::set_active_player(int id) { active_ = id; log_.push_back("active player " + std::to_string(id)); }
+// cChallengeTeleportManager::TeleportPlayer 0x82D54C90: a transition > 0.001 s queues the teleport and starts one FadeOut for
+// the whole batch (t / 2); the queued players move when it ends and the batch sends one teleporttransitionfinished. Otherwise the
+// player moves at once. PhysOutModule_MissionSystem::Update 0x82DF18B0 posts skaterteleportcomplete { PlayerID } the next sim frame
+// for a skater whose physics output says it was teleported; INFERRED (the only reading under which spot_battle's countdown, which
+// restarts its delay on every skaterteleportcomplete, can finish): a skater put where it already stands is not teleported.
 void HeadlessPartyGame::teleport_player(ChallengeRuntime&, int id, const std::string& locator, int, bool, double seconds) {
-    log_.push_back("teleport player " + std::to_string(id) + " -> " + locator);
-    V m = V::table();
-    m.set("PlayerID", V::number(id));
-    delayed_.push_back({1, {"skaterteleportcomplete", m}});
-    if (seconds > 0.001) delayed_.push_back({static_cast<int>(seconds * 60) + 1, {"teleporttransitionfinished", m}});
+    log_.push_back("teleport player " + std::to_string(id) + " -> " + locator + (seconds > 0.001 ? " (faded)" : ""));
+    const auto move = [this, id, locator]() {
+        if (at_[id] == locator) return;
+        at_[id] = locator;
+        V m = V::table();
+        m.set("PlayerID", V::number(id));
+        delayed_.push_back({1, {"skaterteleportcomplete", m}});
+    };
+    if (seconds > 0.001) {
+        if (batch_frames_ <= 0) {
+            batch_frames_ = std::max(1, static_cast<int>(seconds * 60));
+            batch_player_ = id;
+        }
+        batch_.push_back(move);
+        return;
+    }
+    move();
 }
 void HeadlessPartyGame::start_effect(ChallengeRuntime&, int effect, double seconds) {
     V m = V::table();
@@ -588,6 +605,7 @@ void HeadlessPartyGame::policy(ChallengeRuntime& rt) {
         rt.post(msg, m);
     };
     const double skill_score = 5000.0 - 1500.0 * p;
+    if (st == "wait_for_scoring" || st == "wait_for_copy" || st == "perform_run" || st == "challenge_running") at_[p].clear(); // skating off
     const bool hom = self && self->field("ScoringBoundary") && !self->field("NumSequencesToEndTurn");
     if (st == "wait_for_leader" || st == "wait_for_follower") {
         if (f == 20) post("triggerexitcollision", {{"VolumeID", V::string(field_str("TurnBasedStartVolume"))}, {"PlayerID", V::number(p)}});
@@ -635,6 +653,12 @@ void HeadlessPartyGame::add_script_line(const std::string& line) {
 
 void HeadlessPartyGame::frame(ChallengeRuntime& rt, int frame) {
     frame_ = frame;
+    if (batch_frames_ > 0 && --batch_frames_ == 0) {
+        for (auto& m : std::exchange(batch_, {})) m();
+        V t = V::table();
+        t.set("PlayerID", V::number(batch_player_));
+        delayed_.push_back({1, {"teleporttransitionfinished", t}});
+    }
     for (auto it = delayed_.begin(); it != delayed_.end();) {
         if (--it->first <= 0) { rt.post(it->second.first, it->second.second); it = delayed_.erase(it); }
         else ++it;
