@@ -13,6 +13,8 @@
 #pragma once
 #include "skate3/assets/challenge_db.hpp"
 #include "skate3/missions/runtime.hpp"
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -35,6 +37,26 @@ struct RetailCatalogStats {
     std::map<std::string, std::string> mission_package;
     // Lua chunks of the progression handlers whose decode failed (none in the retail data).
     std::size_t lua_chunk_errors{};
+    // ==== career story ==== what the build already resolved, exposed for challenge/retail_npcs.cpp (the sign-up characters,
+    // leaders and indicators need the same locators; nothing is read twice):
+    //  * every global locator: content/global_locators/**/*.rx2 (package -1), then each DLC pack's deduped list
+    //    (export_dlc_missions.py dedupe_locators), in the build's own order; matrix row major as stored (translation in row 3);
+    //  * every `challenges` row (templates and hub records included) with its template (the parent's name), world collection,
+    //    world stream, Location locator name and the locators of that name scoped to the stream (indexes into `locators`), as
+    //    export.py derive() / prepare_district.py select them.
+    struct GlobalLocator {
+        std::string district, name;
+        std::array<double, 16> matrix{};
+        int package = -1;
+    };
+    std::vector<GlobalLocator> locators;
+    struct ChallengeSpot {
+        std::string id, template_name, world, world_stream, locator;
+        int package = -1; // index into the build's DLC packages (find_dlc_bigs order); -1 = the base game
+        bool shipped = true; // false: a DLC challenge whose world stream no archive holds (left out of the catalogue)
+        std::vector<std::uint32_t> location_matches;
+    };
+    std::vector<ChallengeSpot> spots;
 };
 
 // Every world's challenges (base game and DLC) and the Challenge Map data, as prepare_district.py --all-worlds packs them

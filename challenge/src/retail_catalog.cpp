@@ -2295,11 +2295,30 @@ missions::Catalog build_retail_catalog(const assets::ChallengeDb& db, const Reta
     catalog.format_version = 22;
     std::vector<MissionRow> selected;
     std::unordered_map<std::uint64_t, std::string> mission_keys; // challenge key -> id, the first row of a key
+    // ==== career story ==== the locators and each challenge row's spot, for retail_npcs.cpp (RetailCatalogStats)
+    std::unordered_map<const Locator*, std::uint32_t> locator_index;
+    {
+        const auto expose = [&](const std::vector<Locator>& list, int package) {
+            for (const auto& l : list) {
+                locator_index.emplace(&l, static_cast<std::uint32_t>(stats.locators.size()));
+                stats.locators.push_back({l.district, l.name, l.matrix, package});
+            }
+        };
+        expose(spatial.base_locators, -1);
+        for (std::size_t p = 0; p < spatial.package_locators_deduped.size(); ++p) expose(spatial.package_locators_deduped[p], static_cast<int>(p));
+    }
     const auto collect = [&](std::uint32_t first, std::uint32_t last, int scope) {
         std::vector<MissionRow> rows;
         for (std::uint32_t r = first; r < last; ++r) {
             if (model.rows[r].c->class_key != k.c_challenges) continue;
             auto info = b.index_row(static_cast<int>(r), scope);
+            {
+                RetailCatalogStats::ChallengeSpot spot{info.id, info.template_name, info.world, info.world_stream, info.locator, scope, true, {}};
+                spot.shipped = !(scope >= 0 && !info.world_stream.empty() && !spatial.shipped_streams.contains(lower(info.world_stream)));
+                for (const auto* l : info.location_matches)
+                    if (const auto it = locator_index.find(l); it != locator_index.end()) spot.location_matches.push_back(it->second);
+                stats.spots.push_back(std::move(spot));
+            }
             // A DLC challenge whose world stream ships in no archive is unreachable (the 22 Danny Way's Greatest Hits challenges
             // of dist_dannywaydlc; export_dlc_missions.py validation).
             if (scope >= 0 && !info.world_stream.empty() && !spatial.shipped_streams.contains(lower(info.world_stream))) continue;

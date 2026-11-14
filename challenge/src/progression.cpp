@@ -98,6 +98,10 @@ void Progression::update() {
         if (it->graph == running_ && !finished_) runtime_.impl_request_state(*it->graph, it->state);
         it = events_running_.erase(it);
     }
+    while (popups_open_ > 0 && host().finished("skate101")) {
+        --popups_open_;
+        runtime_.post(Message{hash32("cMsgHUDComplete"), {}});
+    }
     if (running_ && finished_) { // sub_82C1B1A8
         if (runtime_.trace) say("PROGRESSION_GRAPH complete " + running_name_);
         std::erase_if(events_running_, [&](const PendingEvents& e) { return e.graph == running_; });
@@ -338,13 +342,19 @@ void Progression::bind() {
         return 0;
     });
     // What a reward, a teammate, a brand tier, an achievement ... IS in the game: the host's (the save and the screens).
-    for (const char* name : {"UnlockProgressionReward", "MilestoneEarned", "UnlockTeammate"}) forward("Unlock", name);
-    for (const char* name : {"UnlockTier", "LoadChallengeCareerPhoto", "UnloadChallengeCareerPhoto"}) forward("TeamBrand", name);
+    bind_rewards(); // Unlock.*, TeamBrand.UnlockTier (progression_rewards.cpp)
+    for (const char* name : {"LoadChallengeCareerPhoto", "UnloadChallengeCareerPhoto"}) forward("TeamBrand", name);
     for (const char* name : {"HideScreen", "UnhideScreen"}) forward("Progression", name);
     forward("Achievement", "GrantAchievement");
     forward("Discovery", "AllowDiscovery");
     forward("Discovery", "SetDiscoveryStatus"); // (name, status): the challenge system's discovery map (Managers::discovery in the game)
-    forward("Notifications101", "Show101");
+    // Notifications101.Show101(title, description) 0x827D0040: the Skate 101 popup (FE state 30). Closing it posts
+    // cMsgHUDComplete (0x3AFB7BB6: the graphs that show one wait for `hudcomplete`).
+    runtime_.bind("Notifications101", "Show101", [this](Call& call) {
+        host().request(make_request("Notifications101.Show101", call));
+        ++popups_open_;
+        return 0;
+    });
     forward("Popup", "ShowYesNoPopup");
     forward("SignUp", "SetAutoSignUp");
     forward("SkateFeed", "SendMessage");

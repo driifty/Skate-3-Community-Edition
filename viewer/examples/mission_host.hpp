@@ -891,9 +891,9 @@ public:
     // accept edge places the player and the leader again.
     void graph_reposition(){
         if(!runtime_)return;
-        const auto* m=&runtime_->mission();
+        const std::string id=runtime_->mission().id;
         reset();++accepts_;completed_title_.clear();
-        std::cout<<"MISSION_ENTRY restart "<<m->id<<" [retail state graph]"<<std::endl;
+        std::cout<<"MISSION_ENTRY restart "<<id<<" [retail state graph]"<<std::endl;
     }
     // Challenge.CompleteChallenge(self, Owned / Killed) reached by the graph's `complete` state: the career advances and the
     // challenge ends (the result screens were the graph's).

@@ -106,32 +106,34 @@ int main(int argc, char** argv) try {
     };
     const auto graph_named = [&](std::string_view vault, std::string_view name) { return db.find(vault, "progression_stategraph", name); };
     if (start) {
-        if (const auto graph = graph_named("data/db/progressionbanks/main", "starting_stategraph")) progression.run_graph(graph);
-        else std::cout << "PROGRESSION_RUN no starting_stategraph\n";
-        settle("new career (starting_stategraph)");
-        // Each pack's own starting graph (INFERRED trigger: TU3 re-activates the packs' starting actions at career start / load).
-        const auto graph_class = assets::attrib_hash64("progression_stategraph");
-        for (const auto& info : db.vaults()) {
-            if (info.package.empty() || info.path.find("/progressionbanks/") == std::string::npos) continue;
-            const auto* vault = db.vault(info.path);
-            if (!vault) continue;
-            for (const auto& collection : vault->collections()) {
-                if (collection.class_key != graph_class) continue;
-                const auto name = vault->name(collection.key);
-                if (!name.ends_with("_starting_stategraph")) continue;
-                progression.run_graph(assets::ChallengeDb::Ref{vault, &collection, info.path});
-                settle("DLC " + info.package + " (" + name + ")");
-            }
-        }
+        // TU3's career start: the packs' unlock files (EnumerateContent), then SetFlags(4): every persistent action that has
+        // not fired (the base starting_action and each pack's own), then the challenges the unlock table names (827CFE50).
+        const auto files = challenge::load_dlc_unlocks(progression, packs);
+        std::cout << "PROGRESSION_RUN " << files << " DLC unlock files, " << progression.dlc_unlocks.size() << " DLC unlocks\n";
+        progression.game_load();
+        settle("new career (SetFlags 4: persistent actions)");
+        progression.activate_unlocked_challenges();
+        settle("challenges the packs unlock (category CHALLENGES)");
     }
+    (void)graph_named;
     for (const auto& entry : completes) {
         const auto colon = entry.find(':');
         const auto id = entry.substr(0, colon);
         const bool killed = colon != std::string::npos && entry.substr(colon + 1) == "killed";
-        progression.active_challenges.erase(progression.key_of(id));
-        progression.set_status(progression.key_of(id), killed ? 1 : 0); // ChallengeStatus.EChallengeCompletionLevel: Owned 0, Killed 1
+        const auto paid = progression.complete_challenge(id, killed ? 2 : 1); // Challenge.EActivityCompletionType: Owned 1, Killed 2
+        std::cout << "PROGRESSION_RUN paid " << id << ": cash " << paid.cash << " board sales " << paid.board_sales << " rewards";
+        for (const auto key : paid.rewards) {
+            const auto item = progression.reward(key);
+            std::cout << ' ' << (item ? std::string(challenge::Progression::unlock_category_name(item->category)) + ":" + item->name : progression.name_of(key));
+        }
+        std::cout << '\n';
         settle("completed " + id + (killed ? " (Killed It)" : " (Owned)"));
+        progression.reward_summary_done();
     }
+    std::cout << "PROGRESSION_RUN totals: board sales " << progression.rewards[0] + progression.rewards[1] + progression.rewards[2] + progression.rewards[3] << " cash " << progression.rewards[4]
+              << " unlocks " << progression.unlocks.size() << " teammates " << progression.teammates << " milestones " << progression.tracker.milestones << " rewards to show " << progression.tracker.shown.size() << '\n';
+    if (list)
+        for (const auto& unlock : progression.unlocks) std::cout << "  unlock " << challenge::Progression::unlock_category_name(unlock.category) << ' ' << unlock.name << '\n';
     const auto missing = progression.runtime().missing_natives();
     std::cout << "PROGRESSION_RUN end: active challenges=" << progression.active_challenges.size() << " active actions=" << progression.active_actions.size()
               << " fired=" << progression.fired_log.size() << " lua errors=" << errors << " missing natives=" << missing.size() << '\n';

@@ -56,6 +56,8 @@ public:
         seen_accepts_ = host_.accepts();
     }
 
+    // The state graphs (by name: "objectives_shared", "tutorials" ...) the bridge runs; empty = every graph.
+    void set_driven_graphs(std::set<std::string> names) { driven_ = std::move(names); }
     bool running() const { return running_; }
     const std::string& id() const { return id_; }
     std::string state() const { return activity_ ? activity_->graph.state_name() : std::string{}; }
@@ -247,7 +249,7 @@ private:
     bool sim_paused_{}, pause_menu_{true}, placed_{}, won_presented_{}, lost_reported_{}, was_wiping_{};
     std::map<std::uint64_t, bool> inside_; // the player in the challenge's trigger volumes
     std::vector<std::uint64_t> player_volumes_;
-    std::set<std::string> not_acted_, unanswered_, skipped_;
+    std::set<std::string> not_acted_, unanswered_, skipped_, driven_;
 
     static challenge::Runtime& with_offline_natives(challenge::Runtime& runtime) {
         challenge::bind_offline_natives(runtime);
@@ -338,6 +340,13 @@ private:
     }
 
     void start(const std::string& id) {
+        // The graph families the game can answer so far (set_driven_graphs): the others stop where they wait for a message
+        // nothing sends yet (a photo's NIS, a race's gates, contest rounds ...), so the host's own flow keeps running them.
+        if (const auto* candidate = runtime_.activity(id); candidate && !driven_.empty() && !driven_.contains(candidate->graph.name)) {
+            std::cout << "CHALLENGE_HOST " << id << ": retail state graph " << candidate->graph.name << " is not driven by the game yet; the host's own challenge flow runs" << std::endl;
+            host_.set_retail_graph(false);
+            return;
+        }
         if (!runtime_.start_main(id)) {
             std::cout << "CHALLENGE_HOST " << id << ": no retail state graph; the host's own challenge flow runs" << std::endl;
             host_.set_retail_graph(false);

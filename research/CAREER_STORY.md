@@ -256,3 +256,53 @@ presentation group / highlight reel has played, a teleport fade has ended; defau
   around a main challenge) are not ported yet.
 * HOST differences, deliberate: handlers run under pcall; `print` (a no-op in TU3) is shown while tracing; a dispatch
   that queues more than 100,000 events is cut.
+
+## 10. Rewards, unlocks, the team (challenge/src/progression_rewards.cpp; trace notes `tu3-natives-progression.md`)
+
+All RECOVERED from TU3 (addresses beside each rule in the code and in the trace notes).
+
+* **Completion** (ProgressionManager sub-controller 0x827CDB10, called by cActivityManager::CompleteChallenge with
+  Challenge.EActivityCompletionType: 0 Abandoned, 1 Owned, 2 Killed): `Progression::complete_challenge(id, type)`.
+  Abandoned does nothing. Else 0x827CDDD8 pays: the challenge's global data has two
+  `Observatory::tObservatoryProgressionReward` blocks `{u32 cash, u32 boardSales, RefSpec[] -> progression_rewards}`:
+  block A (field 047ED7FFBB024AB8) on the FIRST completion, block B (67699C4B88712759) for a Killed completion of a
+  challenge that is not Killed yet. Board sales go to RewardData tuples 0 (A) and 1 (B), cash to the balance (tuple 4) and
+  the lifetime total (tuple 5); the board-sales / cash actions are evaluated. Then 0x82C1D878 records the tier
+  (ChallengeStatus level 0 Owned / 1 Killed), evaluates the actions that watch the challenge and takes it off the active
+  list. An Own the Lot activity (global-data field 9233A3E52805D3FC = its parent challenge) pays its parent as Owned when
+  the parent is not completed and every activity of the parent is. Example (data): photo_univ_05 A {0, 7500}, B {0, 1875}.
+* **Unlockables** (Sk8::BE::UnlockablesBackEnd): ONE table for the 13 categories (LOCATIONS 0, CHARACTERS 1, REPLAY 2,
+  EGGS 3, GESTURES 4, CLOTHING_UNLOCK 5, CLOTHING_SPONSOR 6, SKATEPARK_SET 7, ENTITLEMENTS 8, WORLDS 9, CHALLENGES 10,
+  MOVIE 11, DLC_PRODUCT 12), an item = FNV-1 32 of its name. A reward is a `progression_rewards` record (Category and Name
+  through its parent collections): `Unlock(category, FNV(name))`. The saved array (500 slots) is `Progression::unlocks`;
+  the packs' `data/unlocks/*.unlock` lines fill `dlc_unlocks` at every start (never saved).
+* **Natives**: `Unlock.UnlockProgressionReward(name, show)` (unlock + the reward key into the saved "to show" list when
+  `show`, else the transient list of the reward summary), `Unlock.MilestoneEarned()` (a counter that keeps the reward
+  flow pending), `Unlock.UnlockTeammate()` (next team member active; members 1..4 set brand bits 401..404),
+  `TeamBrand.UnlockTier(asset)` (BitIndex of the `challenge_team_brand` record, class in data/db/skatercollections, in the
+  512-bit set), `Notifications101.Show101` (Skate 101 popup; closing it posts cMsgHUDComplete, which the tutorial graphs
+  wait for).
+* **Career start / load**: `game_load()` = SetFlags(4) 0x827CCFA0: every persistent leaf `progression_action` that has not
+  fired is activated (the base `starting_action` and each pack's own starting action), then every active action is
+  evaluated. `activate_unlocked_challenges()` = 0x827CFE50: a `challenges` record whose name is unlocked in category 10
+  becomes active (the presell pack's otl_bbx_01 / 1up_bbpk_01).
+* **Reward screens** (not in the game yet): once a completion set `dirty` and no progression graph runs, a non-empty
+  tracker pins the player and opens FERewardSummary (FE state 64: owned / killed board sales and cash, total, the unlock
+  categories of the transient list); Continue plays the first reward speech, then state 65 (the saved list) and 66 (the
+  teammate popup) while their counters are set.
+* Check: `skate3_progression_run <data> --start --complete tut_sksc_01 --complete ftl_univ_02 ... [--list]` prints what
+  each completion pays and unlocks.
+
+## 11. The game side (viewer/examples/challenge_bridge.hpp, mission_host.hpp)
+
+* `ChallengeBridge` is the deck viewer's `challenge::Host`: it owns the challenge Runtime + Managers, starts the accepted
+  challenge's graph, adopts MissionHost's objective runtime (the predicates keep running on the real telemetry), posts the
+  game's messages (cMsgWipeout; cMsgTriggerEnterCollision for the leader in FTLEndVolume and the player in the boundary
+  volumes; cMsgHUDContinue / RestartMainChallenge + cMsgHUDRetry from the end dialog; cMsgAbandonChallenge from Quit), and
+  exposes what the graph asked for (pins, HUD components, timers, central messages, the end dialog, the result).
+* MissionHost in retail-graph mode: `graph_won` (the result presentation edge: `presented_wins()`), `graph_failed`,
+  `graph_completed` (the career, after the end dialog's Continue reached `complete`), `graph_abandoned`,
+  `graph_reposition` (a restart places the player and leader again through the accept edge).
+* `skate3_challenge_bridge_check <data> <id> [...]` drives both without the renderer; `--all` runs every catalogue
+  challenge (2026-11-14: 100 of 545 end Owned: films, follow, Hall of Meat, tutorials, 1-Up; where the other families stop
+  is in the session notes `bridge-sweep-20261114.tsv`).
