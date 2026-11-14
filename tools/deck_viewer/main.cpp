@@ -166,6 +166,37 @@ static const skate3::viewer::host::CareerNames& career_names(){
     static const auto names=skate3::viewer::host::load_career_names(skate3::viewer::host::resolve_demo_asset("private/mission-data"));
     return names;
 }
+#if defined(SKATE3_HAS_CHALLENGE)
+// ==== career story ==== The save's ChallengeStatusData is a large value (about 45 KB): these stay out of main's own stack frame
+// (the chunk lives on the heap here).
+// The Killed It tier of the save's completions (tier-1 list): a replay then knows the challenge is already Killed.
+static void career_story_killed_tiers(skate3::viewer::host::RetailCareer& career){
+    const auto status=std::make_unique<std::optional<skate3::assets::NativeChallengeStatusChunk>>(skate3::viewer::host::PauseMenuHost::profile_save().challenge_status());
+    if(!*status)return;
+    for(const auto id:(*status)->status_ids[1])if(id&&career.progression().status(id)==0)career.progression().challenge_status[id]=1;
+}
+// ChallengeStatus.GetHighScore: the personal bests of the save (score map: challenge id -> float bits).
+static void career_story_load_high_scores(skate3::viewer::host::ChallengeBridge& bridge){
+    const auto status=std::make_unique<std::optional<skate3::assets::NativeChallengeStatusChunk>>(skate3::viewer::host::PauseMenuHost::profile_save().challenge_status());
+    if(!*status)return;
+    for(const auto& score:(*status)->scores)if(score.challenge_id)
+        if(const auto name=career_names().challenge.find(score.challenge_id);name!=career_names().challenge.end()){
+            float value=0.f;std::memcpy(&value,&score.value_bits,sizeof value);bridge.managers().high_scores[name->second]=value;}
+}
+// ChallengeStatus.SetHighScore -> the save's score map.
+static void career_story_store_high_score(const std::string& name,float value){
+    auto& profile=skate3::viewer::host::PauseMenuHost::profile_save();
+    std::cout<<"CAREER_SCORE "<<name<<" personal best "<<value<<std::endl;
+    if(profile.path().empty())return;
+    try{
+        auto status=std::make_unique<skate3::assets::NativeChallengeStatusChunk>(profile.challenge_status().value_or(skate3::assets::NativeChallengeStatusChunk{}));
+        const auto id=skate3::assets::attrib_hash64(name);std::uint32_t bits=0;std::memcpy(&bits,&value,sizeof bits);
+        auto slot=std::find_if(status->scores.begin(),status->scores.end(),[&](const auto& s){return s.challenge_id==id;});
+        if(slot==status->scores.end())slot=std::find_if(status->scores.begin(),status->scores.end(),[](const auto& s){return s.challenge_id==0;});
+        if(slot!=status->scores.end()){slot->challenge_id=id;slot->value_bits=bits;profile.set_challenge_status(*status);profile.write();}
+    }catch(const std::exception& error){std::cerr<<"CAREER_SCORE not written: "<<error.what()<<std::endl;}
+}
+#endif
 #endif
 #include "skate3/gesture.hpp"
 #include "skate3/ollie_graph.hpp"
@@ -1661,6 +1692,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         struct{WORD buttons=0;BYTE lt=0,rt=0;int frames=0;} menu_test_pad;
         std::filesystem::path mission_leader_model="private/npcs/leaders/giovanni_reda.s3skater";std::vector<std::pair<std::uint64_t,std::filesystem::path>> mission_shots;std::optional<std::filesystem::path> mission_complete_shot;std::optional<float> mission_follow_diag; // --mission-follow-diag LAG: every 2 s put the player LAG seconds behind the FTL leader on its line (HOST test stand-in for a human follower)
         bool mission_bundle_explicit=false; // ==== career story ==== --mission-bundle given: read that converted bundle, not the retail archives
+        std::string career_activate; // ==== career story ==== test hook --career-activate id[,id...]: these challenges become active in the retail career (as ChallengeStatus.ActivateChallenge)
         bool legacy_challenge_flow=false,challenge_trace=false; // ==== career story ==== --legacy-challenge-flow: no retail state graphs (the host's own flow only); --challenge-trace: log every graph request
         std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
         bool audio_out_chosen=false; // --audio-out given: a --hidden run then keeps its sound objects (into that output, never the speakers by default)
@@ -1936,6 +1968,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--camera-profile") camera_profile_path=argv[++i];
             else if(arg=="--mission-inspect") mission_inspect=argv[++i];
             else if(arg=="--mission-bundle"){mission_bundle=argv[++i];mission_bundle_explicit=true;} // the old converted bundle instead of the retail archives
+            else if(arg=="--career-activate")career_activate=argv[++i]; // ==== career story ==== test hook
             else if(arg=="--legacy-challenge-flow")legacy_challenge_flow=true; // ==== career story ====
             else if(arg=="--challenge-trace")challenge_trace=true;
             else if(arg=="--mission-leader-model") mission_leader_model=argv[++i]; // ==== missions ==== override the leader .s3skater
@@ -2745,13 +2778,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!retail_career->begun()){
                 retail_career->begin(session.career_progress); // once: the save's career, or a new one (starting_action)
                 // the Killed It tier of the save's completions (ChallengeStatusData tier-1 list): a replay then knows it is already Killed
-                if(const auto status=viewer::host::PauseMenuHost::profile_save().challenge_status())
-                    for(const auto id:status->status_ids[1])if(id&&retail_career->progression().status(id)==0)retail_career->progression().challenge_status[id]=1;
+                career_story_killed_tiers(*retail_career);
+                for(std::size_t at=0;at<career_activate.size();){ // --career-activate: a test's way to a challenge the save has not reached
+                    const auto comma=career_activate.find(',',at);const auto id=career_activate.substr(at,comma==std::string::npos?std::string::npos:comma-at);
+                    if(!id.empty()&&retail_career->progression().active_challenges.insert(retail_career->progression().key_of(id)).second)std::cout<<"CAREER test hook: "<<id<<" activated (--career-activate)"<<std::endl;
+                    if(comma==std::string::npos)break;at=comma+1;}
             }
             mission_host->set_retail_career(retail_career->hooks());}
         if(mission_host&&retail_challenges&&!mission_bundle_explicit&&!legacy_challenge_flow){
             challenge_bridge=std::make_unique<viewer::host::ChallengeBridge>(*retail_challenges->db,retail_challenges->catalog,*mission_host,challenge_trace);
             challenge_bridge->set_driven_graphs({"objectives_shared","photo_skate2","tutorials","ownthespot_shared_mlui"});
+            // ChallengeStatus.GetHighScore: the personal bests of the save (ChallengeStatusData score map, challenge id -> float)
+            career_story_load_high_scores(*challenge_bridge);
             if(retail_career)challenge_bridge->completion_type=[](std::string_view id){ // ChallengeStatus level 0 Owned / 1 Killed -> EActivityCompletionType 1 / 2
                 const int level=retail_career->progression().status(assets::attrib_hash64(id));return level==0?1:level==1?2:0;};
         }
@@ -10057,6 +10095,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(menu&&menu->open_end_challenge({slots[0],slots[1],slots[2]},dialog->won,dialog->killed))
                             std::cout<<"MISSION_END_SCREEN opened by the retail state graph ("<<(dialog->won?dialog->killed?"Killed It":"Owned It":"lost")<<")"<<std::endl;
                         else std::cout<<"MISSION_END_SCREEN could not open (retail state graph dialog)"<<std::endl;}
+                    for(const auto& [name,value]:challenge_bridge->take_high_scores()){ // ChallengeStatus.SetHighScore -> the save's score map
+                        career_story_store_high_score(name,value);}
                     if(const auto finished=challenge_bridge->take_finished()){ // Challenge.CompleteChallenge: 1 Owned, 2 Killed, 0 Abandoned
                         central_failures=mission_host->failures();
                         if(*finished!=0)graph_continue_frames=2;}

@@ -19,6 +19,7 @@
 #include "skate3/challenge/managers.hpp"
 #include "skate3/challenge/natives.hpp"
 #include "skate3/challenge/runtime.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -134,6 +135,14 @@ public:
         return true;
     }
 
+    // A challenge AI skater (slot 1..: the leader, race opponents): where it is this tick and how long it still needs to
+    // the end of its path. Its trigger-volume crossings are posted like the player's (TU3 tests every skater), and
+    // Race.GetEstimatedTimeToFinish answers from `seconds_to_finish`.
+    void set_rider(int player, missions::Point position, float seconds_to_finish) {
+        if (player > 0) riders_[player] = {position, seconds_to_finish};
+    }
+    void clear_riders() { riders_.clear(); }
+
     // ---- what the game reads --------------------------------------------------------------------------------------------
     bool pinned(int player) const { return pinned_.contains(player); }           // AI.PinAI / UnpinAI (0 = the player)
     bool spawned(int player) const { return spawned_.contains(player); }         // AI.SpawnAIAtLocation / UnspawnAI
@@ -153,6 +162,8 @@ public:
         return out;
     }
     std::optional<EndDialog> take_end_dialog() { return std::exchange(end_dialog_, std::nullopt); }
+    // Personal bests the graph stored since the last call (ChallengeStatus.SetHighScore).
+    std::vector<std::pair<std::string, float>> take_high_scores() { return std::exchange(high_scores_, {}); }
     // The challenge ended through the graph's `complete` state since the last call: 1 Owned, 2 Killed, 0 Abandoned
     // (Challenge.EActivityCompletionType).
     std::optional<int> take_finished() { return std::exchange(reported_, std::nullopt); }
@@ -230,6 +241,13 @@ public:
             return;
         }
         if (n.starts_with("FrontEnd.Results_") || n == "FrontEnd.SetEndChallengeOption") return; // kept by Managers::results()
+        if (n == "ChallengeStatus.SetHighScore") { // (name, score): the personal best, for the save's ChallengeStatusData score map
+            float score = 0.f;
+            if (r.args.size() > 1)
+                if (const auto* value = std::get_if<float>(&r.args[1])) score = *value;
+            high_scores_.emplace_back(text(r, 0), score);
+            return;
+        }
         if (n == "Pause.PauseSimulation") { sim_paused_ = true; return; }
         if (n == "Pause.UnpauseSimulation") { sim_paused_ = false; return; }
         if (n == "Pause.DisablePauseMenuAndBackpack") { pause_menu_ = false; return; }
@@ -251,6 +269,12 @@ public:
             return challenge::Value{player == 0 || spawned_.contains(player)};
         }
         if (r.name == "NIS.Skipped") return challenge::Value{false};
+        // Race.GetEstimatedTimeToFinish(id): seconds the racer still needs; strictly positive for an unfinished racer (the race
+        // graph sorts unfinished AIs behind the player by countup + this).
+        if (r.name == "Race.GetEstimatedTimeToFinish") {
+            const auto it = riders_.find(integer(r, 0));
+            return challenge::Value{it == riders_.end() ? 1.f : std::max(0.1f, it->second.second)};
+        }
         // Progression.GetChallengeCompletionType(self): the stored completion of the running challenge (Challenge.EActivityCompletionType:
         // 0 not completed, 1 Owned, 2 Killed); a replay of an Owned challenge then targets its Kill It objectives.
         if (r.name == "Progression.GetChallengeCompletionType") return challenge::Value{static_cast<float>(completion_type ? completion_type(id_) : 0)};
@@ -293,10 +317,12 @@ private:
     std::map<int, bool> components_;
     std::optional<int> hud_timer_, hud_countdown_;
     std::deque<Central> centrals_;
+    std::vector<std::pair<std::string, float>> high_scores_;
     std::optional<EndDialog> end_dialog_;
     std::string last_modified_;
     bool sim_paused_{}, pause_menu_{true}, placed_{}, won_presented_{}, killed_presented_{}, lost_reported_{}, was_wiping_{};
-    std::map<std::uint64_t, bool> inside_; // the player in the challenge's trigger volumes
+    std::map<std::pair<int, std::uint64_t>, bool> inside_; // (skater, volume): inside the challenge's trigger volumes
+    std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path
     std::vector<std::uint64_t> player_volumes_;
     std::set<std::string> not_acted_, unanswered_, skipped_, driven_;
 
@@ -490,18 +516,29 @@ private:
         const auto* mission = host_.active_mission();
         if (host_.take_leader_arrival() && mission && mission->follow_end_volume_id)
             runtime_.post(challenge::Message{challenge::hash32("cMsgTriggerEnterCollision"), {{"VolumeID", challenge::U64{*mission->follow_end_volume_id}}, {"PlayerID", 1.f}}});
-        if (mission)
-            for (const auto id : player_volumes_)
-                for (const auto& volume : mission->volumes) {
-                    if (volume.id != id || !volume.supported) continue;
-                    const bool inside = volume.contains(host_.last_point());
-                    const auto known = inside_.find(id);
-                    if (known == inside_.end()) inside_[id] = inside;
-                    else if (known->second != inside) {
-                        known->second = inside;
-                        runtime_.post(challenge::Message{challenge::hash32(inside ? "cMsgTriggerEnterCollision" : "cMsgTriggerExitCollision"), {{"VolumeID", challenge::U64{id}}, {"PlayerID", 0.f}}});
+        if (mission) {
+            const auto test = [&](int player, const missions::Point& at) {
+                for (const auto id : player_volumes_)
+                    for (const auto& volume : mission->volumes) {
+                        if (volume.id != id || !volume.supported) continue;
+                        const bool inside = volume.contains(at);
+                        const auto key = std::make_pair(player, id);
+                        const auto known = inside_.find(key);
+                        if (known == inside_.end()) {
+                            inside_[key] = inside;
+                            if (!inside || player == 0) continue; // the player's first sample only records where he stands
+                        } else if (known->second == inside) {
+                            continue;
+                        } else {
+                            known->second = inside;
+                        }
+                        runtime_.post(challenge::Message{challenge::hash32(inside ? "cMsgTriggerEnterCollision" : "cMsgTriggerExitCollision"),
+                                                         {{"VolumeID", challenge::U64{id}}, {"PlayerID", static_cast<float>(player)}}});
                     }
-                }
+            };
+            test(0, host_.last_point());
+            for (const auto& [player, rider] : riders_) test(player, rider.first);
+        }
         // ---- one frame of the challenge system ----
         managers_.sync();
         managers_.update();

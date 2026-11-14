@@ -8,6 +8,9 @@
 //        [--force FRAME[:GROUP]] ...          complete the next open objective of an objective group (0 = owned, 1.. = Kill It)
 //        [--choice FRAME:continue|retry|quit] ...  answer the end dialog
 //        [--points FRAME:POINTS] ...          a banked score for the owned group (score challenges: Own the Spot)
+//        [--goto FRAME:NAME] ...              the scripted player moves into the trigger volume whose name contains NAME
+//        [--rider FRAME:ID:NAME] ...          challenge AI skater ID moves into that volume (race opponents)
+//        [--volumes]                          list the challenge's trigger volumes
 //        [--leader-arrive FRAME]              the leader reaches FTLEndVolume
 //        [--wipeout FRAME]                    the player bails (one tick)
 //        [--quit FRAME] [--restart FRAME]     the pause menu's Quit Challenge / Restart Challenge
@@ -24,6 +27,7 @@
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/challenge/graph_data.hpp"
 #include "skate3/challenge/retail_catalog.hpp"
+#include <cctype>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -49,6 +53,9 @@ int main(int argc, char** argv) try {
     std::multimap<int, int> forces;
     std::map<int, std::string> choices;
     std::multimap<int, double> points;
+    std::map<int, std::string> gotos;
+    std::multimap<int, std::pair<int, std::string>> rider_moves;
+    bool list_volumes = false;
     std::set<int> arrivals, wipeouts, quits, restarts;
     std::string expect;
     for (int i = 3; i < argc; ++i) {
@@ -67,6 +74,16 @@ int main(int argc, char** argv) try {
             const auto spec = next();
             const auto colon = spec.find(':');
             forces.emplace(std::atoi(spec.c_str()), colon == std::string::npos ? 0 : std::atoi(spec.c_str() + colon + 1));
+        } else if (arg == "--volumes") {
+            list_volumes = true;
+        } else if (arg == "--goto") {
+            const auto spec = next();
+            if (const auto colon = spec.find(':'); colon != std::string::npos) gotos[std::atoi(spec.c_str())] = spec.substr(colon + 1);
+        } else if (arg == "--rider") {
+            const auto spec = next();
+            const auto first = spec.find(':');
+            const auto second = first == std::string::npos ? first : spec.find(':', first + 1);
+            if (second != std::string::npos) rider_moves.emplace(std::atoi(spec.c_str()), std::make_pair(std::atoi(spec.c_str() + first + 1), spec.substr(second + 1)));
         } else if (arg == "--points") {
             const auto spec = next();
             if (const auto colon = spec.find(':'); colon != std::string::npos) points.emplace(std::atoi(spec.c_str()), std::atof(spec.c_str() + colon + 1));
@@ -112,7 +129,8 @@ int main(int argc, char** argv) try {
                     viewer::host::GameplayTelemetry telemetry;
                     telemetry.on_ground = true;
                     std::optional<int> finished;
-                    int answer_at = -1, last_force = 0;
+                    int answer_at = -1, last_force = 0, heat_frames = 0;
+                    bool at_finish = false;
                     for (int frame = 1; frame <= frames && !finished; ++frame) {
                         used = frame;
                         telemetry.tick = static_cast<std::uint64_t>(frame);
@@ -130,6 +148,17 @@ int main(int argc, char** argv) try {
                                         last_force = frame;
                                         break;
                                     }
+                            }
+                        // A race: once the heat runs, the scripted player crosses the finish (the volume named *finish*).
+                        if (!at_finish && bridge.state() == "run_heat" && ++heat_frames > 120)
+                            for (const auto& volume : m.volumes) {
+                                std::string name = volume.name;
+                                for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                                if (volume.supported && name.find("finish") != std::string::npos) {
+                                    at = volume.center;
+                                    at_finish = true;
+                                    break;
+                                }
                             }
                         if (frame == answer_at) bridge.end_choice(viewer::host::ChallengeBridge::Choice::continue_);
                         host.step(at, static_cast<std::uint64_t>(frame), &telemetry);
@@ -171,9 +200,17 @@ int main(int argc, char** argv) try {
     // Content-browser admission: any challenge can be signed up for, whatever the career has unlocked.
     viewer::host::MissionHost host(catalog, std::filesystem::path{}, id, mission->district, true, false);
     viewer::host::ChallengeBridge bridge(db, catalog, host, trace);
-    host.map_signup(id);
-    if (!host.accept_selected()) {
-        std::cerr << "CHALLENGE_BRIDGE the sign-up did not accept: " << id << '\n';
+    // The sign-up poster when the host has one for it; else started as the Challenge Map / a Retry starts it.
+    bool accepted = false;
+    try {
+        host.map_signup(id);
+        accepted = host.accept_selected();
+    } catch (const std::exception&) {
+        std::cout << "CHALLENGE_BRIDGE " << id << " has no walk-up sign-up in the host: started directly" << std::endl;
+        accepted = host.restart(id);
+    }
+    if (!accepted) {
+        std::cerr << "CHALLENGE_BRIDGE the sign-up did not accept: " << id << std::endl;
         return 1;
     }
     missions::Point at{};
@@ -182,11 +219,33 @@ int main(int argc, char** argv) try {
     telemetry.on_ground = true;
     std::optional<int> finished;
     std::size_t dialogs = 0, centrals = 0;
+    if (list_volumes)
+        for (const auto& volume : mission->volumes)
+            std::cout << "CHALLENGE_BRIDGE volume 0x" << std::hex << volume.id << std::dec << ' ' << volume.name << (volume.supported ? "" : " (not a box: " + volume.unsupported_reason + ")") << " centre " << volume.center[0] << ',' << volume.center[1] << ',' << volume.center[2] << std::endl;
+    const auto volume_named = [&](const std::string& part) -> const missions::Volume* {
+        for (const auto& volume : mission->volumes)
+            if (volume.supported && volume.name.find(part) != std::string::npos) return &volume;
+        return nullptr;
+    };
     for (int frame = 1; frame <= frames; ++frame) {
         telemetry.tick = static_cast<std::uint64_t>(frame);
         telemetry.wiping_out = wipeouts.contains(frame);
         host.set_leader_telemetry(leader_distance, leader_distance);
         if (arrivals.contains(frame)) host.leader_arrived();
+        if (const auto it = gotos.find(frame); it != gotos.end()) {
+            if (const auto* volume = volume_named(it->second)) {
+                at = volume->center;
+                std::cout << "CHALLENGE_BRIDGE [" << frame << "] player moved into " << volume->name << std::endl;
+            } else {
+                std::cout << "CHALLENGE_BRIDGE [" << frame << "] no box volume named *" << it->second << "*" << std::endl;
+            }
+        }
+        const auto moves = rider_moves.equal_range(frame);
+        for (auto it = moves.first; it != moves.second; ++it)
+            if (const auto* volume = volume_named(it->second.second)) {
+                bridge.set_rider(it->second.first, volume->center, 1.f);
+                std::cout << "CHALLENGE_BRIDGE [" << frame << "] rider " << it->second.first << " moved into " << volume->name << std::endl;
+            }
         if (quits.contains(frame)) bridge.quit();
         if (restarts.contains(frame)) bridge.restart();
         const auto scored = points.equal_range(frame);

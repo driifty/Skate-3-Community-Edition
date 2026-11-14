@@ -656,6 +656,10 @@ public:
         // challenge; the completion then runs exactly as a predicate's would (presentation events, flow, career progression, end screen).
         if(runtime_&&(scripted=="force_objective"||scripted=="force_complete"||scripted=="force_kill")){
             const bool killed_it=scripted=="force_kill";
+            // a score challenge (Own the Spot) on its retail graph: the score its tier needs first (the graph reads the banked points)
+            if(retail_graph_&&definition().spot){const auto& d=definition();
+                const double own=d.owned_point_requirement,kill=d.killed_it_groups.empty()?0.0:double(d.killed_it_groups.front().point_requirement);
+                runtime_->add_group_points(0,(std::max)(killed_it?(std::max)(kill,double(d.spot->kill)):(std::max)(own,double(d.spot->own)),1.0));}
             do{
                 if(!runtime_->force_next(killed_it))break;
                 std::cout<<"MISSION_TEST force "<<(killed_it?"Kill It":"Owned It")<<" objective ("<<definition().id<<")"<<std::endl;
