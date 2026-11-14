@@ -275,7 +275,8 @@ public:
     System(Policy policy, const Census* census, const Roads* roads, const std::filesystem::path& pedestrian_dir,
            const std::filesystem::path& vehicle_dir, const std::vector<std::filesystem::path>& ai_skaters, const std::filesystem::path& board,
            const std::vector<std::filesystem::path>& called = {}, const std::filesystem::path& leader = {},
-           const std::function<std::filesystem::path(const std::filesystem::path&)>& board_for = {})
+           const std::function<std::filesystem::path(const std::filesystem::path&)>& board_for = {},
+           const std::vector<std::filesystem::path>& other_leaders = {}) // ==== career story ==== the district's other follow leaders (select_leader)
         : policy_(policy), census_(census), roads_(roads) {
         // `board`: the stock board; `board_for`: a skater's own (a character built from marquee.big carries its recipe's board).
         const auto own_board = [&](const std::filesystem::path& model) {
@@ -307,12 +308,48 @@ public:
         if (skate3::io::exists(board))
             for (std::size_t k = 0; k < called.size() && k < 3; ++k) { AiSlot slot{called[k], own_board(called[k])}; slot.reserved = true; ais_.push_back(std::move(slot)); }
         // ==== missions ==== the follow-the-leader host character: a reserved slot that only start_leader places.
-        if (skate3::io::exists(board) && !leader.empty()) { AiSlot slot{leader, board}; slot.reserved = slot.leader = slot.was_leader = true; ais_.push_back(std::move(slot)); }
+        // ==== career story ==== a leader built from marquee.big rides his recipe's own board, as the ambient and called skaters do
+        // (own_board falls back to the stock board for a model without one: the converted leader of the --mission-bundle path).
+        if (skate3::io::exists(board) && !leader.empty()) { AiSlot slot{leader, own_board(leader)}; slot.reserved = slot.leader = slot.was_leader = true; ais_.push_back(std::move(slot)); }
+        // ==== career story ==== every other leader a follow challenge of this district authors (db.big tGlobalSpawnCharacterInfo index 0):
+        // loaded with the scene, idle until select_leader makes one of them the rider (TU3 loads the challenge's own character at accept).
+        if (skate3::io::exists(board) && !leader.empty())
+            for (const auto& other : other_leaders) {
+                if (other.empty() || std::any_of(ais_.begin(), ais_.end(), [&](const AiSlot& a) { return a.was_leader && a.model == other; })) continue;
+                AiSlot slot{other, own_board(other)}; slot.reserved = slot.was_leader = slot.spare_leader = true; ais_.push_back(std::move(slot));
+            }
+    }
+    // ==== career story ==== make the loaded leader `model` the rider start_leader places (the accepted follow challenge's own leader).
+    // False (nothing changes) when no leader slot holds that model. The face / finger / helper rigs are per character: rebuilt for him.
+    bool select_leader(const std::filesystem::path& model) {
+        AiSlot* wanted = nullptr;
+        for (auto& a : ais_) if (a.was_leader && a.model == model) { wanted = &a; break; }
+        if (!wanted) return false;
+        if (wanted->leader && !wanted->spare_leader) return true; // already the rider
+        for (auto& a : ais_) {
+            if (!a.was_leader) continue;
+            const bool rider = &a == wanted;
+            if (!rider) { a.active = false; a.line = nullptr; a.pinned = false; }
+            a.leader = rider; a.spare_leader = !rider; a.reserved = true;
+        }
+        leader_route_.clear();
+        leader_face_ = LeaderFaceRig{};
+        leader_fingers_ = LeaderFingerRig{};
+        if (leader_helper_config_) build_leader_helpers(wanted->joint_names);
+        std::cout << "MISSION_LEADER rider is now " << model.stem().string() << '\n';
+        return true;
+    }
+    // The leader models loaded (the rider first).
+    std::vector<std::filesystem::path> leader_models() const {
+        std::vector<std::filesystem::path> out;
+        for (const auto& a : ais_) if (a.leader) out.push_back(a.model);
+        for (const auto& a : ais_) if (a.was_leader && !a.leader) out.push_back(a.model);
+        return out;
     }
     // ==== missions ==== follow the leader. The leader rides `route` (challenge AI lines, challenge_ai_lines.hpp) link by
     // link from the head; at the last link's end it holds. False without a leader slot or skater bank.
     bool start_leader(std::vector<const AiPath*> route, std::optional<std::array<float,16>> authored_spawn = std::nullopt) {
-        for (auto& slot : ais_) if (slot.was_leader && !slot.leader) { slot.active = false; slot.leader = slot.reserved = true; } // back from the ambient pool
+        for (auto& slot : ais_) if (slot.was_leader && !slot.leader && !slot.spare_leader) { slot.active = false; slot.leader = slot.reserved = true; } // back from the ambient pool
         AiSlot* a = leader_slot();
         if (!a || !skater_bank_ || route.empty()) return false;
         ensure_graph(*a);
@@ -376,9 +413,25 @@ public:
                                   const helpers::TwistRatios& ratios) {
         AiSlot* a = leader_slot();
         if (!a || !skater_bank_) return;
+        leader_helper_config_ = LeaderHelperConfig{bind, slots, parent_names, ratios}; // ==== career story ==== kept for select_leader
+        build_leader_helpers(viewer.extra_actor_joint_names(a->actor.instance));
+    }
+    struct LeaderHelperConfig {
+        std::vector<anim::Sqt> bind;
+        std::array<std::size_t, helpers::SlotCount> slots{};
+        std::array<std::string, helpers::SlotCount> parent_names;
+        helpers::TwistRatios ratios{};
+    };
+    std::optional<LeaderHelperConfig> leader_helper_config_;
+    // The twist / helper rig of one leader's skin (its joints by name), from the configured presentation helpers.
+    void build_leader_helpers(const std::vector<std::string>& joint_names) {
+        if (!leader_helper_config_ || !skater_bank_) return;
+        const auto& bind = leader_helper_config_->bind;
+        const auto& slots = leader_helper_config_->slots;
+        const auto& parent_names = leader_helper_config_->parent_names;
+        const auto& ratios = leader_helper_config_->ratios;
         LeaderHelperRig rig; rig.bind = bind; rig.slots = slots; rig.ratios = ratios;
         rig.driver_bone.fill(-1); rig.parent_bone.fill(-1); rig.skin_joint.fill(-1);
-        const auto joint_names = viewer.extra_actor_joint_names(a->actor.instance);
         for (std::size_t k = 0; k < helpers::SlotCount; ++k) {
             rig.driver_bone[k] = bone_index(*skater_bank_, helpers::kSlotNames[k]);
             rig.parent_bone[k] = parent_names[k].empty() ? -1 : bone_index(*skater_bank_, parent_names[k]);
@@ -559,7 +612,7 @@ public:
                 auto skin_parents = viewer.extra_actor_joint_parents(a.actor.instance); // ==== Call Skater ==== skater_skin_parents
                 if (skater_skin_parents) skin_parents = skater_skin_parents(viewer.extra_actor_joint_names(a.actor.instance), skin_parents);
                 a.actor.binding = Binding::make(*skater_bank_, viewer.extra_actor_joint_names(a.actor.instance), skin_parents,
-                                                viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips", a.leader);
+                                                viewer.extra_actor_inverse_bind(a.actor.instance), "RIG_TPOSE", "Hips", a.was_leader); // every loaded leader (==== career story ====)
                 a.actor.attachment = Pedestrian::Attachment{board, viewer.extra_actor_joint_names(board).size(), bone_index(*skater_bank_, "SKATEBOARD_ROOT")};
                 // mcfly: the board's truck joints and everything under them (the wheels), by name (cheats::kHoverboardZeroScale).
                 const auto& names = viewer.extra_actor_joint_names(board);
@@ -1268,7 +1321,8 @@ private:
         std::vector<std::string> joint_names; // skin joint names of this slot's model (the leader's finger mapping)
         bool was_leader = false;     // created as the follow-the-leader host (restored by start_leader after an ambient release)
         bool leader = false;         // the follow-the-leader host (start_leader), never an ambient spawn
-        bool pinned = false;         // AI.PinAI after entering the authored FTL end volume
+        bool spare_leader = false;   // ==== career story ==== another follow challenge's leader, loaded but not the selected one (select_leader): never placed or spawned
+        bool pinned = false;        // AI.PinAI after entering the authored FTL end volume
         // Actor opacity +0x74C: 0 from the Actor constructor 82590DC0, +dT a frame to 1 (UpdateSkaterOpacity 82594488).
         float fade = 1.f;
         std::string gone;
@@ -3057,7 +3111,7 @@ private:
         telemetry_clock_ += dt;
         ai_dt_ = dt;
         const bool usable = skater_bank_ && lines_;
-        const auto allowed = [&](const AiSlot& a) { return a.leader ? skater_bank_ != nullptr : usable && (a.reserved || settings.ai_skaters); };
+        const auto allowed = [&](const AiSlot& a) { return a.leader ? skater_bank_ != nullptr : usable && !a.spare_leader && (a.reserved || settings.ai_skaters); };
         for (std::size_t k = 0; k < ais_.size(); ++k) {
             auto& a = ais_[k];
             if (!a.active) continue;
@@ -3250,7 +3304,7 @@ private:
             std::size_t riding = 0;
             for (std::size_t k = 0; k < ais_.size(); ++k) {
                 const auto& a = ais_[k];
-                if (a.leader || a.reserved != (pass == 0)) continue;
+                if (a.leader || a.spare_leader || a.reserved != (pass == 0)) continue; // a spare leader is no called skater
                 if (a.active) ++riding;
                 else if (allowed(a) && (pass == 0 || a.model.stem().string() != settings.player_character)) open.push_back(k);
             }

@@ -103,6 +103,9 @@
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
 #include "skate3/missions/career_progress_save.hpp"
+#include "../../viewer/examples/retail_career.hpp" // ==== career story ==== the session's career: the retail progression graphs (research/CAREER_STORY.md sections 9, 10)
+#include "../../viewer/examples/challenge_bridge.hpp" // ==== career story ==== the running challenge's retail state graph (research/CAREER_STORY.md section 11)
+#include "mission_npcs.hpp" // ==== career story ==== the mission NPC tables (retail archives at run time; converted sidecars with --mission-bundle)
 #if defined(SKATE3_HAS_CHALLENGE)
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/challenge_db.hpp"
@@ -110,7 +113,8 @@
 // ==== career story ==== the challenge database (db.big + the DLC packs' vaults) and the mission catalogue, built once per
 // process straight from the retail archives (challenge::build_retail_catalog; no converted bundle). nullptr when the retail
 // data is not there or does not build (the caller then falls back to --mission-bundle / private/missions/*.s3mission).
-struct RetailChallengeData{std::unique_ptr<skate3::assets::ChallengeDb> db;skate3::missions::Catalog catalog;};
+struct RetailChallengeData{std::unique_ptr<skate3::assets::ChallengeDb> db;skate3::missions::Catalog catalog;
+    skate3::viewer::host::MissionNpcTables npcs;}; // ==== career story ==== sign-up characters, leaders, indicators, props (mission_npcs.hpp)
 static const RetailChallengeData* retail_challenge_data(const std::optional<std::filesystem::path>& game_big_dir){
     static std::unique_ptr<RetailChallengeData> data;static bool tried=false;
     if(tried)return data.get();
@@ -125,14 +129,40 @@ static const RetailChallengeData* retail_challenge_data(const std::optional<std:
         built->catalog=skate3::challenge::build_retail_catalog(*built->db,catalog_options,&warnings,&stats);
         std::cout<<"MISSION_CATALOG retail archives: missions="<<built->catalog.missions.size()<<" completion_actions="<<built->catalog.completion_actions.size()
                  <<" dlc_packs="<<packs.size()<<" warnings="<<warnings.size()<<" build_ms="<<static_cast<int>(stats.total_ms)<<std::endl;
+        // ==== career story ==== the mission NPC tables from the same archives (challenge/retail_npcs.hpp), in place of the converted
+        // private/missions/signup-characters.tsv, mission-leaders.tsv, signup-indicators.tsv and mission-dmos.tsv
+        built->npcs.retail=true;built->npcs.source="retail archives";
+        try{const auto npcs=skate3::challenge::build_retail_npcs(*built->db,stats);
+            built->npcs=skate3::viewer::host::retail_mission_npc_tables(npcs,game_big_dir->parent_path()/"content",packs);
+            std::cout<<"MISSION_NPCS retail archives: sign-up characters="<<built->npcs.signups.size()<<" leader records="<<built->npcs.leaders.size()
+                     <<" sign-up indicators="<<built->npcs.emblems.size()<<" keep-others challenges="<<built->npcs.keep_others.size()<<" warnings="<<npcs.warnings.size()<<std::endl;
+            for(const auto& w:npcs.warnings)std::cout<<"MISSION_NPCS warning: "<<w<<'\n';
+        }catch(const std::exception& error){std::cout<<"MISSION_NPCS retail build failed ("<<error.what()<<"): no sign-up characters, leaders or indicators"<<std::endl;}
         data=std::move(built);
     }catch(const std::exception& error){std::cout<<"MISSION_CATALOG retail build failed ("<<error.what()<<"): using the converted bundle if there is one"<<std::endl;}
     return data.get();
 }
 #endif
+// ==== career story ==== the mission NPC tables in use: the retail archives' (built at run time, above) by default; the converted
+// sidecars under private/missions only with the converted bundle (--mission-bundle, or no retail data / no challenge library).
+static const skate3::viewer::host::MissionNpcTables& mission_npc_tables(const std::optional<std::filesystem::path>& game_big_dir,bool legacy_bundle){
+    (void)game_big_dir;
+#if defined(SKATE3_HAS_CHALLENGE)
+    if(!legacy_bundle)if(const auto* retail=retail_challenge_data(game_big_dir))return retail->npcs;
+#endif
+    static std::optional<skate3::viewer::host::MissionNpcTables> legacy;
+    if(!legacy){legacy=skate3::viewer::host::legacy_mission_npc_tables([](const char* file){return skate3::viewer::host::resolve_demo_asset(file);});
+        std::cout<<"MISSION_NPCS "<<legacy->source<<(legacy_bundle?"":" (no retail challenge data)")<<": sign-up characters="<<legacy->signups.size()<<" leader records="<<legacy->leaders.size()
+                 <<" sign-up indicators="<<legacy->emblems.size()<<" keep-others challenges="<<legacy->keep_others.size()<<std::endl;}
+    return *legacy;
+}
 #include "../../viewer/examples/career_save.hpp"
 // ==== saves ==== the challenge / progression-action names the career save maps its ids to (loaded once)
+// ==== career story ==== with the retail career (viewer/examples/retail_career.hpp) the names are the database's own (every `challenges`
+// record and every progression_action of db.big and the packs), not the converted missions.csv / progression.json.
+static const skate3::viewer::host::CareerNames* g_retail_career_names=nullptr;
 static const skate3::viewer::host::CareerNames& career_names(){
+    if(g_retail_career_names)return *g_retail_career_names;
     static const auto names=skate3::viewer::host::load_career_names(skate3::viewer::host::resolve_demo_asset("private/mission-data"));
     return names;
 }
@@ -1631,6 +1661,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         struct{WORD buttons=0;BYTE lt=0,rt=0;int frames=0;} menu_test_pad;
         std::filesystem::path mission_leader_model="private/npcs/leaders/giovanni_reda.s3skater";std::vector<std::pair<std::uint64_t,std::filesystem::path>> mission_shots;std::optional<std::filesystem::path> mission_complete_shot;std::optional<float> mission_follow_diag; // --mission-follow-diag LAG: every 2 s put the player LAG seconds behind the FTL leader on its line (HOST test stand-in for a human follower)
         bool mission_bundle_explicit=false; // ==== career story ==== --mission-bundle given: read that converted bundle, not the retail archives
+        bool legacy_challenge_flow=false,challenge_trace=false; // ==== career story ==== --legacy-challenge-flow: no retail state graphs (the host's own flow only); --challenge-trace: log every graph request
         std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
         bool audio_out_chosen=false; // --audio-out given: a --hidden run then keeps its sound objects (into that output, never the speakers by default)
         bool hidden_audio=false; // --hidden-audio: a --hidden run keeps its sound (audio work only); see after the loop
@@ -1877,6 +1908,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--mute-audio") { menu_options.mute_audio = true; continue; }
             if (arg == "--hidden-audio") { hidden_audio = true; continue; }
             if (arg == "--hidden-controller") { hidden_controller = true; continue; }
+            if (arg == "--legacy-challenge-flow") { legacy_challenge_flow = true; continue; } // ==== career story ==== the packed career and the host's own challenge flow
+            if (arg == "--challenge-trace") { challenge_trace = true; continue; }             // ==== career story ==== log every request of the retail state graph
             if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
             if(arg=="--skater-profile")skater_profile=argv[++i];
             else if(arg=="--skater-rig")skater_rig=argv[++i];
@@ -1903,6 +1936,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--camera-profile") camera_profile_path=argv[++i];
             else if(arg=="--mission-inspect") mission_inspect=argv[++i];
             else if(arg=="--mission-bundle"){mission_bundle=argv[++i];mission_bundle_explicit=true;} // the old converted bundle instead of the retail archives
+            else if(arg=="--legacy-challenge-flow")legacy_challenge_flow=true; // ==== career story ====
+            else if(arg=="--challenge-trace")challenge_trace=true;
             else if(arg=="--mission-leader-model") mission_leader_model=argv[++i]; // ==== missions ==== override the leader .s3skater
             else if(arg=="--mission-shot-at"&&i+2<argc){const auto frame=std::stoull(argv[++i]);mission_shots.emplace_back(frame,argv[++i]);} // ==== missions ==== PNG at a presented frame (repeatable)
             else if(arg=="--mission-complete-shot") mission_complete_shot=argv[++i]; // ==== missions ==== PNG 1 s after the challenge-complete message
@@ -2167,6 +2202,40 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // The launched follow challenge's own leader (doc 33 sec. 9): index 0 of its global spawn records (private/missions/mission-leaders.tsv,
         // tools/mission_data/export_mission_leaders.py), converted under private/npcs/leaders or private/npcs/pros. The model is loaded once at
         // start-up, so a different follow challenge accepted later keeps this rider (HOST limit). --mission-leader-model still overrides.
+        // ==== career story ==== by default (the retail tables, mission_npcs.hpp) nothing converted is read. RECOVERED: the rider is index 0 of
+        // the follow challenge's tGlobalSpawnCharacterInfo records (db.big); his model is his livingworld_models recipe built from
+        // content/marquee.big at run time (marquee_skater.hpp), his stance his characters_marquee record's. HOST: the leaders are loaded
+        // with the scene (TU3 loads the challenge's character at accept): the launched challenge's leader, else the rider most of this
+        // district's follow challenges share, and the district's other leaders beside him (lw::System other_leaders); the accepted
+        // challenge's own becomes the rider at its start (select_leader), so Rob Dyrdek leads ftl_univ_01 and Reda PCU Tour in one session.
+        const auto& npc_tables=mission_npc_tables(options.game_big_dir,mission_bundle_explicit);
+        std::optional<bool> mission_leader_regular;
+        std::map<std::string,std::pair<std::filesystem::path,std::optional<bool>>> mission_leader_models; // lower-case follow challenge id -> its leader's model, stance
+        std::vector<std::filesystem::path> lw_other_leaders;
+        const std::string npc_district="DIST_"+options.map.stem().string();
+        bool lw_signups_here=false; // this district has sign-up characters to stand (the living world then runs for them alone)
+        if(npc_tables.retail){
+            if(mission_leader_model!=std::filesystem::path("private/npcs/leaders/giovanni_reda.s3skater")){ // --mission-leader-model
+                if(skate3::io::exists(mission_leader_model))lw_leader_model=mission_leader_model;}
+            else if(!scene_picker){
+                const auto* leader=mission_inspect.empty()?nullptr:npc_tables.leader(mission_inspect);
+                if(!leader)leader=npc_tables.district_leader(npc_district);
+                std::optional<std::filesystem::path> built;
+                if(leader&&!leader->recipe.empty())built=marquee_recipe_model(leader->recipe,options.game_big_dir);
+                if(built){lw_leader_model=*built;mission_leader_regular=leader->regular;
+                    std::cout<<"MISSION_LEADER "<<leader->challenge<<": retail leader "<<leader->entity<<" built from the marquee.big recipe "<<leader->recipe<<" ("<<built->string()<<")\n";}
+                else if(leader)std::cout<<"MISSION_LEADER "<<leader->challenge<<": retail leader "<<leader->entity<<" (recipe "<<(leader->recipe.empty()?"none":leader->recipe)<<") could not be built from marquee.big: no leader\n";
+                else std::cout<<"MISSION_LEADER "<<npc_district<<": no follow challenge authors a leader in this district\n";
+                if(built)for(const auto& l:npc_tables.leaders){ // every follow challenge of this district (and the launched one): its own rider
+                    if(l.index!=0||l.recipe.empty()||(!viewer::host::MissionHost::iequals(l.district,npc_district)&&!viewer::host::MissionHost::iequals(l.challenge,mission_inspect)))continue;
+                    const auto model=l.recipe==leader->recipe?built:marquee_recipe_model(l.recipe,options.game_big_dir);
+                    if(!model){std::cout<<"MISSION_LEADER "<<l.challenge<<": retail leader "<<l.entity<<" (recipe "<<l.recipe<<") could not be built from marquee.big: "<<leader->entity<<" leads it\n";continue;}
+                    mission_leader_models[viewer::host::MissionNpcTables::lower(l.challenge)]={*model,l.regular};
+                    if(*model!=lw_leader_model&&std::find(lw_other_leaders.begin(),lw_other_leaders.end(),*model)==lw_other_leaders.end()){lw_other_leaders.push_back(*model);
+                        std::cout<<"MISSION_LEADER "<<l.challenge<<": retail leader "<<l.entity<<" built from the marquee.big recipe "<<l.recipe<<" (loaded beside "<<leader->entity<<")\n";}}
+                for(const auto& c:npc_tables.signups)if(viewer::host::MissionHost::iequals(c.district,npc_district)){lw_signups_here=true;break;}
+            }
+        }else
         if(!mission_inspect.empty()&&mission_leader_model==std::filesystem::path("private/npcs/leaders/giovanni_reda.s3skater")){
             skate3::io::ifstream leaders(viewer::host::resolve_demo_asset("private/missions/mission-leaders.tsv"));
             for(std::string line;std::getline(leaders,line);){
@@ -2179,12 +2248,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 break;
             }
         }
-        if((!mission_inspect.empty()||skate3::io::exists(viewer::host::resolve_demo_asset(mission_bundle)))&&skate3::io::exists(mission_leader_model))lw_leader_model=mission_leader_model;
+        if(!npc_tables.retail&&(!mission_inspect.empty()||skate3::io::exists(viewer::host::resolve_demo_asset(mission_bundle)))&&skate3::io::exists(mission_leader_model))lw_leader_model=mission_leader_model;
+#else
+        const bool lw_signups_here=false;const std::vector<std::filesystem::path> lw_other_leaders;
 #endif
         // ==== Call Skater ==== the character-creator set is a loose world over the paused game (StateCAC 82706138: PauseMan::Push,
         // the DIST_CreateSakter assets): no living world there; the scene keeps --lw-skate-with only to mark the called rows.
         if(scene_picker)lw_enabled=false;
-        const bool lw_called_only=!scene_picker&&!lw_enabled&&(!lw_skate_with.empty()||!lw_leader_model.empty()); // ==== Call Skater ==== only the called pros (and a mission leader), no population
+        const bool lw_called_only=!scene_picker&&!lw_enabled&&(!lw_skate_with.empty()||!lw_leader_model.empty()||lw_signups_here); // ==== Call Skater ==== only the called pros (and a mission leader / ==== career story ==== the district's sign-up characters), no population
         if(lw_called_only)lw_enabled=true;
         std::optional<lw::ClipBank> lw_peds;
         if(lw_enabled){
@@ -2318,7 +2389,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             <<", hips "<<std::hypot(ga[1][12]-gb[1][12],ga[1][13]-gb[1][13],ga[1][14]-gb[1][14])<<" m; nearest frame "<<best_frame<<" at "<<best<<" m; "<<b<<" first step "<<step<<" m\n";}}
             }
             lw_system.emplace(policy,lw_census?&*lw_census:nullptr,lw_roads?&*lw_roads:nullptr,"private/livingworld/peds","private/livingworld/vehicles",ais,"private/retail-board/board.s3skater",called,lw_leader_model,
-                [](const std::filesystem::path& model){return character_board(model,"private/retail-board/board.s3skater");}); // a built skater's own board
+                [](const std::filesystem::path& model){return character_board(model,"private/retail-board/board.s3skater");}, // a built skater's own board
+                lw_other_leaders); // ==== career story ==== the district's other follow leaders
             { // ==== AI skaters ==== what every AI skater's stock-graph pose needs (npc_graph_skater.hpp; the leader re-reads its own at the
               // challenge start): the graph assets, each roster character's natural stance, the scorable names of the lines' trick ids
               // (TU3 image) and ai_skater / default (db.big).
@@ -2344,6 +2416,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         lw_system->set_leader_attributes(attrs);}
                 }catch(const std::exception& e){std::cout<<"LIVING_WORLD AI skater attributes (db.big ai_skater / default) unavailable: "<<e.what()<<'\n';}
             }
+            // ==== career story ==== the leader's natural stance: his characters_marquee record (db.big, A43E91B7F8380244) read with the retail tables
+            if(!lw_leader_model.empty()&&mission_leader_regular){lw_system->set_leader_regular(*mission_leader_regular);
+                std::cout<<"MISSION_LEADER natural stance "<<lw_leader_model.stem().string()<<": "<<(*mission_leader_regular?"regular":"goofy")<<" (db.big characters_marquee)\n";}
+            else
             if(!lw_leader_model.empty()){ // the leader's natural stance from the retail character records (tools/cas/export_freeplay_roster.py: characters_marquee)
                 skate3::io::ifstream roster(viewer::host::resolve_demo_asset("private/menu/freeplay-roster.txt"));bool found=false;const auto recipe=lw_leader_model.stem().string();
                 for(std::string line;std::getline(roster,line);){if(!line.empty()&&line.back()=='\r')line.pop_back();std::vector<std::string> row;std::istringstream cells(line);for(std::string c;std::getline(cells,c,'|');)row.push_back(c);
@@ -2351,25 +2427,37 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!found)std::cout<<"MISSION_LEADER natural stance "<<recipe<<": no roster row, PROVISIONAL regular"<<'\n';}
             { // ==== challenge sign-up characters ==== this district's retail records (private/missions/signup-characters.tsv from
               // tools/mission_data/export_signup_characters.py), each a pro model from private/npcs/leaders or private/npcs/pros at its locator.
-                skate3::io::ifstream table(viewer::host::resolve_demo_asset("private/missions/signup-characters.tsv"));std::size_t added=0,missing=0;std::set<std::string> absent;
+                // ==== career story ==== by default the rows are the run-time tables' (db.big tGlobalSpawnCharacterInfo + content/global_locators,
+                // mission_npcs.hpp) and each character is his livingworld_models recipe built from content/marquee.big (marquee_skater.hpp: the
+                // `_prop` recipes hold the photographers' camera and Seb's horn); the converted table / models only with --mission-bundle.
+                std::size_t added=0,missing=0;std::set<std::string> absent;
                 std::string district="DIST_"+options.map.stem().string();
-                for(std::string line;std::getline(table,line);){
-                    if(line.empty()||line[0]=='#')continue;std::vector<std::string> c;std::istringstream cells(line);for(std::string v;std::getline(cells,v,'\t');)c.push_back(v);
-                    if(c.size()<24||!viewer::host::MissionHost::iequals(c[6],district))continue;
+                std::map<std::string,std::filesystem::path> signup_models; // recipe (retail) / entity (converted) -> model, "" when there is none
+                const auto signup_model=[&](const viewer::host::MissionNpcTables::Character& c)->std::filesystem::path{
+                    const auto key=npc_tables.retail?c.recipe:c.entity+'\n'+c.model;
+                    if(const auto known=signup_models.find(key);known!=signup_models.end())return known->second;
                     std::filesystem::path model;
+                    if(npc_tables.retail){if(!c.recipe.empty())if(const auto built=marquee_recipe_model(c.recipe,options.game_big_dir))model=*built;}
                     // the entity's name, else its livingworld_models name (drehobl -> dan_drehobl); finger-joint conversions (pros_f) before pros
-                    for(const auto& name:{c[2],c.size()>24?c[24]:c[2]})for(const char* dir:{"private/npcs/leaders/","private/npcs/pros_f/","private/npcs/pros/"}){
+                    else for(const auto& name:{c.entity,c.model})for(const char* dir:{"private/npcs/leaders/","private/npcs/pros_f/","private/npcs/pros/"}){
                         const auto p=viewer::host::resolve_demo_asset(std::string(dir)+name+".s3skater");if(model.empty()&&skate3::io::exists(p))model=p;}
-                    if(model.empty()){++missing;absent.insert(c[2]);continue;}
-                    Mat4 m{};for(int k=0;k<16;++k)m[k]=std::stof(c[8+k]);
-                    lw_system->add_signup_character(c[0],c[2],c[4],std::stoi(c[3]),model,m,std::stoi(c[5]));++added;}
+                    return signup_models.emplace(key,model).first->second;};
+                for(const auto& c:npc_tables.signups){
+                    if(!viewer::host::MissionHost::iequals(c.district,district))continue;
+                    const auto model=signup_model(c);
+                    if(model.empty()){++missing;absent.insert(c.entity);continue;}
+                    Mat4 m{};for(int k=0;k<16;++k)m[k]=c.matrix[static_cast<std::size_t>(k)];
+                    lw_system->add_signup_character(c.challenge,c.entity,c.anim_set,c.on_start,model,m,c.model_category);++added;}
                 { // ==== Anywhere photos ==== the photographer the LB quick menu places (moved there by its challenge tag; hidden until then).
                   // PROVISIONAL model: Atiba Jefferson with the retail marquee_photographer idle (the AnywherePhotoManager's own entity is not traced).
                     std::filesystem::path model;
+                    if(npc_tables.retail){ // ==== career story ==== his livingworld_models recipe (attiba_jefferson_prop: with the camera), from marquee.big
+                        if(const auto built=marquee_recipe_model("attiba_jefferson_prop",options.game_big_dir))model=*built;}
+                    else
                     for(const char* dir:{"private/npcs/pros_f/","private/npcs/pros/","private/npcs/leaders/"}){const auto p=viewer::host::resolve_demo_asset(std::string(dir)+"attiba_jefferson.s3skater");if(model.empty()&&skate3::io::exists(p))model=p;}
                     if(!model.empty()){Mat4 m{};m[0]=m[5]=m[10]=m[15]=1.f;m[13]=-10000.f;lw_system->add_signup_character("anywhere:photographer","attiba_jefferson","marquee_photographer",1,model,m,0,true);}
                 }
-                if(added||missing){std::cout<<"SIGNUP_CHARACTERS "<<district<<": "<<added<<" placed";if(missing){std::cout<<", "<<missing<<" without a converted model:";for(const auto& a:absent)std::cout<<' '<<a;}std::cout<<'\n';}
+                if(added||missing){std::cout<<"SIGNUP_CHARACTERS "<<district<<" ("<<npc_tables.source<<"): "<<added<<" placed";if(missing){std::cout<<", "<<missing<<(npc_tables.retail?" whose recipe did not build from marquee.big:":" without a converted model:");for(const auto& a:absent)std::cout<<' '<<a;}std::cout<<'\n';}
             }
             for(const auto& m:lw_system->models())options.extra_actor_models.push_back(m);
             // TU3 character LOD (research/RENDER_CULL_LOD.md 1.4): rendering/renderview 0xF412FC7B191F16C8, the distances
@@ -2426,6 +2514,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== career story ==== the catalogue comes from the retail archives; no converted bundle is needed
         const RetailChallengeData* retail_challenges=mission_bundle_explicit?nullptr:retail_challenge_data(options.game_big_dir);
         mission_entries_enabled=mission_entries_enabled||retail_challenges!=nullptr;
+        // ==== career story ==== the career of this session runs on the game's own progression graphs (one object for the whole process:
+        // scenes come and go, the career stays). --legacy-challenge-flow keeps the packed career and the host's own challenge flow.
+        static std::unique_ptr<viewer::host::RetailCareer> retail_career;
+        if(retail_challenges&&!legacy_challenge_flow&&!retail_career){
+            retail_career=std::make_unique<viewer::host::RetailCareer>(*retail_challenges->db,assets::find_dlc_bigs());
+            g_retail_career_names=&retail_career->names();}
 #endif
 #endif
         menu_options.mission_entries=mission_entries_enabled;
@@ -2642,6 +2736,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active);
         if(mission_host)mission_host->set_worlds(&worlds); // ==== worlds ====
+#if defined(SKATE3_HAS_CHALLENGE)
+        // ==== career story ==== the accepted challenge runs its RETAIL state graph (challenge_bridge.hpp): the graph decides the countdown,
+        // the result, the end dialog and the completion; this host presents what it asks for. Graph families the game cannot answer yet
+        // keep the host's own flow (the bridge logs which).
+        std::unique_ptr<viewer::host::ChallengeBridge> challenge_bridge;
+        if(mission_host&&retail_career&&!mission_bundle_explicit){
+            if(!retail_career->begun()){
+                retail_career->begin(session.career_progress); // once: the save's career, or a new one (starting_action)
+                // the Killed It tier of the save's completions (ChallengeStatusData tier-1 list): a replay then knows it is already Killed
+                if(const auto status=viewer::host::PauseMenuHost::profile_save().challenge_status())
+                    for(const auto id:status->status_ids[1])if(id&&retail_career->progression().status(id)==0)retail_career->progression().challenge_status[id]=1;
+            }
+            mission_host->set_retail_career(retail_career->hooks());}
+        if(mission_host&&retail_challenges&&!mission_bundle_explicit&&!legacy_challenge_flow){
+            challenge_bridge=std::make_unique<viewer::host::ChallengeBridge>(*retail_challenges->db,retail_challenges->catalog,*mission_host,challenge_trace);
+            challenge_bridge->set_driven_graphs({"objectives_shared","tutorials"});
+            if(retail_career)challenge_bridge->completion_type=[](std::string_view id){ // ChallengeStatus level 0 Owned / 1 Killed -> EActivityCompletionType 1 / 2
+                const int level=retail_career->progression().status(assets::attrib_hash64(id));return level==0?1:level==1?2:0;};
+        }
+        int graph_continue_frames=0; // the end dialog's Continue reached the graph's `complete`: the Continue tail (rewards, auto sign-up) runs when this hits 0
+#endif
         if(mission_host&&park_session::live){ // ==== skate.Park ==== the loaded park's teleporters (block E, 8286D410 -> 8286D6E8)
             std::vector<viewer::host::MissionHost::ParkTeleport> t;
             for(const auto& s:park_session::teleport_slots())if(s.start_set&&s.end_set)t.push_back({s.start,s.end});
@@ -7627,7 +7742,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 { // ==== mission DMOs ==== the active challenge's placed retail props (tDMOData of its missions.big group; private/missions/mission-dmos.tsv
                   // from tools/mission_data/export_mission_dmos.py; research/MISSION_DMOS.md). PROVISIONAL scope: present while the challenge is active.
-                    static std::string mission_dmo_id;static std::vector<std::vector<std::string>> mission_dmo_rows;static bool mission_dmo_read=false;
+                    // ==== career story ==== by default the rows are read from the group's Sim stream in content/missions.big (or the DLC pack
+                    // holding it) when the challenge becomes active (challenge::load_mission_dmos via mission_npcs.hpp); the converted table only
+                    // with --mission-bundle.
+                    static std::string mission_dmo_id;
                     // Retail (INFERRED, research/MISSION_DMOS.md sec. 3): the challenge's assets load at accept (objectives_shared waits for
                     // ChallengeAsset.IsChallengeAssetLoadComplete before spawn_player) and are released by cChallengeAssetManager::CompleteChallenge,
                     // which the stategraph reaches after the result screen; the host ends the challenge before its end screen, so keep them while it is up.
@@ -7637,27 +7755,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
                         const auto before=live.size();std::erase_if(live,[](const dropper_live::Drop& d){return !d.mission.empty();});
                         const bool removed=live.size()!=before;std::size_t added=0;
-                        if(!mission_dmo_read){mission_dmo_read=true;skate3::io::ifstream in(viewer::host::resolve_demo_asset("private/missions/mission-dmos.tsv"));
-                            for(std::string line;std::getline(in,line);){if(line.empty()||line[0]=='#')continue;std::vector<std::string> f;std::istringstream ls(line);
-                                for(std::string c;std::getline(ls,c,'\t');)f.push_back(c);if(f.size()==15)mission_dmo_rows.push_back(std::move(f));}
-                            std::cout<<"MISSION_DMO table: "<<mission_dmo_rows.size()<<" retail mission props (private/missions/mission-dmos.tsv)\n";}
                         // ==== career chain ==== the rows of the challenge's missions.big group (S3MIS020 asset_group: film_univ_09 -> tut_univ_01);
                         // the challenge id itself for the groups named after it (ftl_univ_02).
                         const auto* wanted_mission=want.empty()?nullptr:mission_host->catalog_mission(want);
                         const std::string group=wanted_mission&&!wanted_mission->asset_group.empty()?wanted_mission->asset_group:want;
-                        for(const auto& f:mission_dmo_rows){
-                            if(want.empty()||(!viewer::host::MissionHost::iequals(f[0],want)&&!viewer::host::MissionHost::iequals(f[0],group)))continue;
-                            const auto model=std::stoull(f[2],nullptr,16);std::string name;
+                        const auto& dmo_tables=mission_npc_tables(options.game_big_dir,mission_bundle_explicit);
+                        const auto mission_props=dmo_tables.props(want,group);
+                        if(!want.empty())std::cout<<"MISSION_DMO table: "<<mission_props.size()<<" retail mission props of "<<want<<(group!=want?" / "+group:std::string{})<<" ("<<dmo_tables.source<<")\n";
+                        for(const auto& prop:mission_props){
+                            const auto model=prop.model;std::string name;
                             for(const auto& [n,arena]:dropper_live::arenas)if(arena==model){name=n;break;}
                             const auto obj=name.empty()?dropper_live::objects.end():dropper_live::objects.find(name);
-                            if(obj==dropper_live::objects.end()){std::cout<<"MISSION_DMO "<<f[1]<<": model "<<f[2]<<" not in the dynamic catalogue\n";continue;}
-                            const std::array<float,3> origin{std::stof(f[3]),std::stof(f[4]),std::stof(f[5])};
-                            std::array<std::array<float,3>,3> rows{};for(int r=0;r<3;++r)for(int c=0;c<3;++c)rows[r][c]=std::stof(f[6+r*3+c]);
+                            if(obj==dropper_live::objects.end()){std::cout<<"MISSION_DMO "<<prop.instance<<": model "<<std::hex<<prop.model<<std::dec<<" not in the dynamic catalogue\n";continue;}
+                            const std::array<float,3> origin=prop.origin;
+                            const std::array<std::array<float,3>,3> rows=prop.rows;
                             const auto& o=*obj->second;const float cx=.5f*(o.bounds_min[0]+o.bounds_max[0]),cz=.5f*(o.bounds_min[2]+o.bounds_max[2]);
                             dropper_live::Drop d{name,{origin[0]+cx*rows[0][0]+cz*rows[2][0],origin[1]+cx*rows[0][1]+cz*rows[2][1],origin[2]+cx*rows[0][2]+cz*rows[2][2]},
                                                  std::atan2(rows[2][0],rows[2][2]),rows,0,0,want}; // `at` = footprint centre (origin_for inverts it to the retail origin)
                             live.push_back(std::move(d));++added;
-                            std::cout<<"MISSION_DMO "<<want<<": "<<f[1]<<" ("<<name<<") at "<<origin[0]<<','<<origin[1]<<','<<origin[2]<<'\n';
+                            std::cout<<"MISSION_DMO "<<want<<": "<<prop.instance<<" ("<<name<<") at "<<origin[0]<<','<<origin[1]<<','<<origin[2]<<'\n';
                         }
                         if(added||removed)dropper_live::rebuild(viewer,stem,nullptr,true);
                         if(removed&&want.empty())std::cout<<"MISSION_DMO props of "<<mission_dmo_id<<" removed (challenge over)\n";
@@ -7696,6 +7812,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 }catch(const std::exception& e){std::cout<<"MISSION_LEADER rubber band unavailable: "<<e.what()<<'\n';}}
                             const auto leader_spawn=mission_host->active_leader_spawn_transform();
                             if(options.game_big_dir)lw_system->set_leader_graph_assets(anim_assets,options.game_big_dir->parent_path());
+                            // ==== career story ==== this challenge's own rider (db.big index-0 spawn record), when the scene loaded him
+                            if(const auto own=mission_leader_models.find(viewer::host::MissionNpcTables::lower(active->id));own!=mission_leader_models.end())
+                                if(lw_system->select_leader(own->second.first)&&own->second.second)lw_system->set_leader_regular(*own->second.second);
                             const bool started=lw_system->start_leader(std::move(route),leader_spawn);
                             if(started&&leader_spawn)std::cout<<"MISSION_LEADER retail spawn slot 1 at "<<(*leader_spawn)[12]<<','<<(*leader_spawn)[13]<<','<<(*leader_spawn)[14]<<" (RECOVERED mission locator)"<<'\n';
                             if(started&&active->countdown_delay_seconds&&*active->countdown_delay_seconds>0.f){
@@ -9789,6 +9908,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(in&&menu->reward_summary_input(*in)){std::cout<<"REWARDS unlockoverlay closed"<<'\n';
                         if(auto* r=menu->reward_summary()){for(const auto& e:r->events)if(e.rfind("trace ",0)!=0)std::cout<<"REWARDS event "<<e<<'\n';for(const auto& m:r->missing())std::cout<<"REWARDS native not answered: "<<m<<'\n';}}
                 }
+                // ==== career story ==== the Continue tail (rewards overlay, auto sign-up): at the end screen's Continue on the host's own flow;
+                // with a retail state graph two frames after the graph reached `complete` (TU3 completes the challenge after the dialog).
+                bool continue_tail=false;
+#if defined(SKATE3_HAS_CHALLENGE)
+                if(graph_continue_frames>0&&--graph_continue_frames==0)continue_tail=true;
+#endif
                 if(menu&&menu->end_challenge_active()){ // ==== missions ==== the end screen takes A / B / X (scripted accept / decline)
                     const WORD end_pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (end_pad&bit)&&!(end_screen_buttons&bit);};
                     std::optional<assets::FeInput> in;
@@ -9798,11 +9923,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     end_screen_buttons=end_pad;
                     if(in){end_screen_input_consumed=true;if(const auto choice=menu->end_challenge_input(*in)){
                         std::cout<<"MISSION_END_SCREEN choice "<<assets::end_mission_option_text(*choice)<<'\n';
-                        if(*choice==assets::EndMissionOption::Continue&&reward_pending){ // ==== career chain ==== the rewards overlay
+                        bool graph_end=false; // ==== career story ==== the answer goes to the retail state graph (hudcontinue / hudretry)
+#if defined(SKATE3_HAS_CHALLENGE)
+                        if(challenge_bridge&&challenge_bridge->running()){graph_end=true;
+                            using Choice=viewer::host::ChallengeBridge::Choice;
+                            challenge_bridge->end_choice(*choice==assets::EndMissionOption::Retry?Choice::retry:*choice==assets::EndMissionOption::Quit?Choice::quit:Choice::continue_);}
+#endif
+                        if(!graph_end&&*choice==assets::EndMissionOption::Continue)continue_tail=true;
+                        if(!graph_end&&*choice==assets::EndMissionOption::Retry)mission_host->restart(end_screen_lost?mission_host->last_failed_id():mission_host->last_completed_id());
+                        if(*choice==assets::EndMissionOption::ChangeDifficulty)std::cout<<"MISSION_END_SCREEN Change Difficulty: difficulty screen not ported"<<'\n';
+                        end_screen_lost=false;
+                        end_screen_opened=false;central_completions=mission_host->presented_wins();central_failures=mission_host->failures();}}
+                }else end_screen_buttons=pad_state.Gamepad.wButtons;
+                if(continue_tail){
+                        if(reward_pending){ // ==== career chain ==== the rewards overlay
                             if(menu->open_reward_summary(*reward_pending))std::cout<<"REWARDS unlockoverlay opened (board sales "<<reward_pending->total_before<<" + owned "
                                 <<reward_pending->owned_reward<<" + killed "<<reward_pending->killed_reward<<")"<<'\n';
                             reward_pending.reset();}
-                        if(*choice==assets::EndMissionOption::Continue)if(const auto next=mission_host->pending_auto_signup()){
+                        if(const auto next=mission_host->pending_auto_signup()){
                             const auto district=mission_host->destination_district(*next);
                             if(!viewer::host::MissionHost::iequals(district,mission_host->active_district())){
                                 const auto map=mission_host->district_map(district);
@@ -9830,11 +9968,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 std::cout<<"MISSION_ENTRY auto sign-up "<<*next<<" (SignUp.SetAutoSignUp)\n";
                             }
                         }
-                        if(*choice==assets::EndMissionOption::Retry)mission_host->restart(end_screen_lost?mission_host->last_failed_id():mission_host->last_completed_id());
-                        if(*choice==assets::EndMissionOption::ChangeDifficulty)std::cout<<"MISSION_END_SCREEN Change Difficulty: difficulty screen not ported"<<'\n';
-                        end_screen_lost=false;
-                        end_screen_opened=false;central_completions=mission_host->completions();central_failures=mission_host->failures();}}
-                }else end_screen_buttons=pad_state.Gamepad.wButtons;
+                }
                 // ==== session marker ==== while LB holds the quick menu open it has the FE focus (sub_82668A40 sets the focus to
                 // "phonelist"), so D-pad up there is Go To Marker, not the sign-up's.
                 const WORD signup_buttons=(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0?static_cast<WORD>(pad_state.Gamepad.wButtons&~XINPUT_GAMEPAD_DPAD_UP):pad_state.Gamepad.wButtons;
@@ -9892,8 +10026,46 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== missions ==== the original hud2/hudcentral movie uses the retail per-mission message key.
                 // The display time is still provisional until the native central-message queue timing is recovered.
                 if(killed_it_effect_frames){++*killed_it_effect_frames;viewer.set_killed_it_effect(killed_it_rows,(std::min)(1.f,float(*killed_it_effect_frames)/15.f));}
+#if defined(SKATE3_HAS_CHALLENGE)
+                if(retail_career&&mission_host&&mission_host->retail_career()){ // ==== career story ==== the progression graphs; what they unlocked goes into the save's UNLOCKABLES
+                    retail_career->update();
+                    for(const auto& u:retail_career->take_unlocks()){ // UnlockablesBackEndCore::Unlock(category, FNV-1(name), false) 82503C30
+                        const auto hash=assets::native_unlock_name_hash(u.name);
+                        const bool fresh=session.saved_unlocks.unlock(u.category,hash);
+                        session.unlock_component_dirty=session.unlock_component_dirty||fresh;
+                        std::cout<<"CAREER_UNLOCK saved "<<u.name<<" category "<<u.category<<" ("<<assets::unlock_category_name(u.category)<<")"<<(fresh?" (new)":" (already granted)")<<std::endl;
+                        if(u.category==assets::unlock_characters&&menu&&menu->add_unlocked_skater(u.name))std::cout<<"CAREER_UNLOCK Spawn Skater now lists "<<u.name<<std::endl;
+                    }
+                    if(session.unlock_component_dirty&&session.unlock_component_writable){auto& unlock_profile=viewer::host::PauseMenuHost::profile_save();
+                        if(!unlock_profile.path().empty())try{unlock_profile.set_unlocks(session.saved_unlocks);unlock_profile.write();session.unlock_component_dirty=false;std::cout<<"CAREER_UNLOCK written to SKATER.P"<<std::endl;}
+                        catch(const std::exception& error){std::cerr<<"CAREER_UNLOCK not written: "<<error.what()<<std::endl;session.unlock_component_dirty=false;}}
+                }
+                if(challenge_bridge){ // ==== career story ==== one 60 Hz step of the running challenge's retail state graph, then what it asked for
+                    // Not while the pause menu holds the game (TU3 does not update the challenge system in a paused simulation); the end
+                    // dialog is the graph's own pause and its answer is a message, so the graph keeps running under it.
+                    if(!menu||!menu->active()||menu->end_challenge_active())challenge_bridge->advance(static_cast<float>(frame_seconds));
+                    while(const auto message=challenge_bridge->take_central()){ // HUD2.Show*CentralMessage (eMessageColour Red 1; eMessageAudioHook Fail 1, Success 2, Owned 3)
+                        if(menu&&menu->hud_central_screen()&&!message->key.empty()){
+                            menu->hud_central_screen()->show({message->key,message->colour==1?1:0,message->audio==1?"kAUDIOHOOK_FAIL":message->audio>=2?"kAUDIOHOOK_SUCCESS":"kAUDIOHOOK_NONE"},false);
+                            central_hide_frame=viewer.presented_frames()+180;}
+                        std::cout<<"HUD_CENTRAL "<<message->key<<" (retail state graph"<<(message->modified?", modified":"")<<")"<<std::endl;}
+                    if(const auto dialog=challenge_bridge->take_end_dialog()){ // FrontEnd.OpenContinueRetryDialog(won, killed) with the graph's own slots
+                        std::vector<assets::EndMissionOption> slots;for(const int option:dialog->options)slots.push_back(static_cast<assets::EndMissionOption>(option));
+                        while(slots.size()<3)slots.push_back(assets::EndMissionOption::Unknown);
+                        end_screen_opened=true;end_screen_lost=!dialog->won;central_failures=mission_host->failures();central_completions=mission_host->presented_wins();
+                        if(menu&&menu->open_end_challenge({slots[0],slots[1],slots[2]},dialog->won,dialog->killed))
+                            std::cout<<"MISSION_END_SCREEN opened by the retail state graph ("<<(dialog->won?dialog->killed?"Killed It":"Owned It":"lost")<<")"<<std::endl;
+                        else std::cout<<"MISSION_END_SCREEN could not open (retail state graph dialog)"<<std::endl;}
+                    if(const auto finished=challenge_bridge->take_finished()){ // Challenge.CompleteChallenge: 1 Owned, 2 Killed, 0 Abandoned
+                        central_failures=mission_host->failures();
+                        if(*finished!=0)graph_continue_frames=2;}
+                }
+                const bool graph_running=challenge_bridge&&challenge_bridge->running();
+#else
+                const bool graph_running=false;
+#endif
                 if(menu&&menu->hud_central_screen()){auto* central=menu->hud_central_screen();
-                    if(mission_host->completions()!=central_completions){central_completions=mission_host->completions();
+                    if(mission_host->presented_wins()!=central_completions){central_completions=mission_host->presented_wins();
                         const auto message=mission_host->central_complete_message();
                         const auto audio=mission_host->central_complete_audio_hook();
                         const bool stamp=mission_host->last_completed_killed_it()&&menu->killed_it_screen(); // the KILLED IT stamp replaces the central text (INFERRED)
@@ -9917,7 +10089,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         end_screen_opened=true;
                         if(menu->open_end_challenge({assets::EndMissionOption::ContinueRetry,assets::EndMissionOption::RetryQuit,assets::EndMissionOption::ChangeDifficulty},false,false))
                             std::cout<<"MISSION_END_SCREEN challengefailed_small opened (A Retry, B Quit, X Change Difficulty)"<<'\n';}
-                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing()))&&viewer.presented_frames()>=central_hide_frame&&central_completions&&!end_screen_opened&&!end_screen_lost){
+                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing()))&&viewer.presented_frames()>=central_hide_frame&&central_completions&&!end_screen_opened&&!end_screen_lost&&!graph_running){
                         // ==== missions ==== objectives_shared: OpenContinueRetryDialog after the challenge result. Slots as
                         // SetEndChallengeOption stored them: Continue_Retry, Retry_Quit, then Unknown for a Win / Kill (else
                         // ChangeDifficulty).
@@ -10024,20 +10196,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // crossed strips) drawn by spline_defaultVS; colour key -1 -> the blue ribbon_spline_colour (visual_indicator_blue / _bg_blue).
                     // PROVISIONAL: the billboard turn (mBillboard, spline header bit 0) as a yaw toward the camera; the point of interest = the camera.
                     if(options.game_big_dir&&!mission_host->active_mission()){
-                        struct SignupEmblem{std::string id,district;std::uint64_t guid=0,indicator=0;std::array<float,3> at{};};
-                        static std::vector<SignupEmblem> emblems;static bool emblems_read=false;
+                        // ==== career story ==== by default the rows are the run-time tables' (each challenge's SignUpIndicator -> ribbon_indicator
+                        // / ribbon_spline in db.big, at its sign-up locator: mission_npcs.hpp); the converted table only with --mission-bundle.
+                        using SignupEmblem=viewer::host::MissionNpcTables::Emblem;
+                        const auto& emblem_tables=mission_npc_tables(options.game_big_dir,mission_bundle_explicit);
+                        const std::vector<SignupEmblem>& emblems=emblem_tables.emblems;static bool emblems_read=false;
                         static std::map<std::uint64_t,std::optional<viewer::IndicatorSplineTu3>> emblem_splines;
                         static std::map<std::uint64_t,park_editor::RibbonSettings> emblem_styles;
                         static std::vector<std::uint8_t> vi_rx2;
-                        if(!emblems_read){emblems_read=true;skate3::io::ifstream in(viewer::host::resolve_demo_asset("private/missions/signup-indicators.tsv"));
-                            for(std::string line;std::getline(in,line);){if(line.empty()||line[0]=='#')continue;std::vector<std::string> c;std::istringstream cells(line);
-                                for(std::string v;std::getline(cells,v,'\t');)c.push_back(v);if(c.size()<33)continue;
-                                SignupEmblem e;e.id=c[0];e.district=c[13];e.guid=std::stoull(c[3],nullptr,16);e.indicator=std::stoull(c[31],nullptr,16);
-                                for(int k=0;k<3;++k)e.at[k]=std::stof(c[15+12+k])+std::stof(c[4+k]); // locator translation (row 3) + Offset (world)
-                                emblems.push_back(std::move(e));}
+                        if(!emblems_read){emblems_read=true;
                             try{const assets::BigArchive load(*options.game_big_dir/"miscload.big");
                                 if(const auto* en=load.find("data/content/world/models/visual_indicators_sk82.rx2"))vi_rx2=load.read(*en);}catch(const std::exception&){}
-                            std::cout<<"SIGNUP_INDICATORS "<<emblems.size()<<" retail sign-up indicators (private/missions/signup-indicators.tsv), visual_indicators_sk82.rx2 "<<(vi_rx2.empty()?"missing":"read")<<'\n';}
+                            std::cout<<"SIGNUP_INDICATORS "<<emblems.size()<<" retail sign-up indicators ("<<emblem_tables.source<<"), visual_indicators_sk82.rx2 "<<(vi_rx2.empty()?"missing":"read")<<'\n';}
                         const std::string district="DIST_"+options.map.stem().string();
                         std::vector<std::pair<float,const SignupEmblem*>> visible;
                         for(const auto& e:emblems){
@@ -10338,7 +10508,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(const auto challenge_action=menu->take_challenge_action();!challenge_action.empty()&&mission_host){ // ==== career chain ==== Career Challenge rows
                     if(challenge_action=="RestartChallenge"){ // global/restartchallenge -> restarted -> setup: the challenge again from its start
                         if(const auto* active=mission_host->active_mission()){const std::string id=active->id;mission_host->restart(id);}}
-                    else if(challenge_action=="QuitChallenge")mission_host->quit();
+                    else if(challenge_action=="QuitChallenge"){
+#if defined(SKATE3_HAS_CHALLENGE)
+                        if(challenge_bridge&&challenge_bridge->running())challenge_bridge->quit(); // ==== career story ==== global/abandonchallenge of the retail graph
+                        else
+#endif
+                        mission_host->quit();}
                     else mission_host->open_objectives_view();
                 }
 #endif
@@ -11435,9 +11610,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                         if(lw_system->signup_characters()&&mission_host){ // ==== challenge sign-up characters ==== (research/CHALLENGE_SIGNUP_CHARACTERS.md)
                             const auto* running=mission_host->active_mission();
-                            static std::set<std::string> keep_others;static bool keep_read=false;
-                            if(!keep_read){keep_read=true;skate3::io::ifstream in(viewer::host::resolve_demo_asset("private/missions/signup-characters-keep-others.txt"));
-                                for(std::string l;std::getline(in,l);)if(!l.empty()&&l[0]!='#'){if(l.back()=='\r')l.pop_back();keep_others.insert(l);}}
+                            // ==== career story ==== by default read from the retail vaults (challenge_local_data Bool 16E7E79B28332502,
+                            // mission_npcs.hpp); the converted list only with --mission-bundle
+                            const std::set<std::string>& keep_others=mission_npc_tables(options.game_big_dir,mission_bundle_explicit).keep_others;
                             { // ==== Anywhere photos ==== follow the placed photographer
                                 static std::uint64_t photographer_seen=~0ull;
                                 if(mission_host->photographer_version()!=photographer_seen){photographer_seen=mission_host->photographer_version();

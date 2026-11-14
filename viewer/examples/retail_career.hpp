@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ==== career story ==== (research/CAREER_STORY.md sections 9, 10) The career as TU3 runs it: challenge::Progression (the
+// retail progression state graphs, actions and triggers, completion payments, the unlockables table, the team) for the whole
+// session, in place of the packed missions::CareerProgression. The mission host of each scene asks it what is available /
+// completed and reports completions (MissionHost::RetailCareer hooks); the save keeps using the snapshot form
+// (viewer/examples/career_save.hpp), with the id names taken from the database instead of converted lists.
+//
+// HOST gaps, logged when they happen: the progression graphs' presentation events (cutscenes, movies, teleports, the map
+// tutorial: `CAREER_EVENT`) and the Skate 101 popup are not shown yet and finish at once.
+#pragma once
+#include "career_save.hpp"
+#include "mission_host.hpp"
+#include "skate3/assets/challenge_db.hpp"
+#include "skate3/challenge/graph_data.hpp"
+#include "skate3/challenge/progression.hpp"
+#include <filesystem>
+#include <iostream>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace skate3::viewer::host {
+
+class RetailCareer final : public challenge::Host {
+public:
+    using Snapshot = missions::CareerProgression::Snapshot;
+    struct Unlock { std::uint32_t category{}; std::string name; };
+
+    RetailCareer(const assets::ChallengeDb& db, const std::vector<std::filesystem::path>& dlc_bigs) : db_(db), progression_(db, this) {
+        progression_.log = [](std::string_view text) { std::cout << "CAREER " << text << std::endl; };
+        const auto files = challenge::load_dlc_unlocks(progression_, dlc_bigs);
+        for (const auto& id : challenge::challenge_ids(db)) names_.challenge.emplace(assets::attrib_hash64(id), id);
+        const auto action_class = assets::attrib_hash64("progression_action");
+        for (const auto& info : db.vaults()) {
+            if (info.path.find("/progressionbanks/") == std::string::npos) continue;
+            const auto* vault = db.vault(info.path);
+            if (!vault) continue;
+            for (const auto& collection : vault->collections()) {
+                if (collection.class_key != action_class) continue;
+                const auto name = vault->name(collection.key);
+                if (!name.empty() && !name.starts_with("Hash_") && name != "default") names_.action.emplace(collection.key, name);
+            }
+        }
+        std::cout << "CAREER retail progression: " << names_.challenge.size() << " challenges, " << names_.action.size() << " actions, " << files << " DLC unlock files ("
+                  << progression_.dlc_unlocks.size() << " unlocks)" << std::endl;
+    }
+
+    challenge::Progression& progression() { return progression_; }
+    const CareerNames& names() const { return names_; }
+    bool begun() const { return begun_; }
+
+    // The career of this session: the saved one (challenge status and actions of SKATER.P) or, without one, a new career.
+    // Then TU3's load step: every persistent action that has not fired is activated (starting_action on a new career, each
+    // pack's own starting action), the actions are evaluated, and the challenges the packs' unlock files name become active.
+    void begin(const std::optional<Snapshot>& saved) {
+        if (begun_) return;
+        begun_ = true;
+        if (saved) {
+            for (const auto& name : saved->completed) progression_.challenge_status[progression_.key_of(name)] = 0; // the tier is the save's own (record_offline_result)
+            for (const auto& name : saved->available)
+                if (!saved->completed.contains(name)) progression_.active_challenges.insert(progression_.key_of(name));
+            for (const auto& name : saved->actions) progression_.active_actions.push_back(progression_.key_of(name));
+            for (const auto& name : saved->fired) progression_.flagged_actions.push_back(progression_.key_of(name));
+        }
+        const auto fired_before = progression_.fired_log.size();
+        progression_.game_load();
+        progression_.activate_unlocked_challenges();
+        settle();
+        std::cout << "CAREER " << (saved ? "loaded" : "new career") << ": " << progression_.active_challenges.size() << " active challenges, " << completed_count() << " completed, "
+                  << progression_.active_actions.size() << " pending actions; fired at load:";
+        for (auto i = fired_before; i < progression_.fired_log.size(); ++i) std::cout << ' ' << progression_.fired_log[i];
+        std::cout << std::endl;
+    }
+
+    // Once per presented frame: the progression graphs (one at a time, each until its `complete` state).
+    void update() {
+        if (begun_) progression_.update();
+    }
+    void settle(int frames = 600) {
+        for (int i = 0; i < frames; ++i) {
+            progression_.update();
+            if (i > 2 && !progression_.busy()) break;
+        }
+    }
+
+    bool completed(std::string_view id) const { return progression_.status(assets::attrib_hash64(id)) != challenge::Progression::kNotCompleted; }
+    // What the host may start: an active challenge, or a completed one (replayed from the Challenge Map).
+    bool available(std::string_view id) const { return progression_.active_challenges.contains(assets::attrib_hash64(id)) || completed(id); }
+    // A completion (0x827CDB10). True when the career advanced: a first completion, or the first Killed It.
+    bool complete(std::string_view id, bool killed) {
+        const int before = progression_.status(assets::attrib_hash64(id));
+        const auto paid = progression_.complete_challenge(id, killed ? 2 : 1);
+        std::cout << "CAREER completed " << id << (killed ? " (Killed It)" : " (Owned It)") << ": cash " << paid.cash << ", board sales " << paid.board_sales << ", rewards";
+        for (const auto key : paid.rewards) {
+            const auto item = progression_.reward(key);
+            std::cout << ' ' << (item ? std::string(challenge::Progression::unlock_category_name(item->category)) + ":" + item->name : progression_.name_of(key));
+        }
+        std::cout << std::endl;
+        settle(); // the completion's graphs (their events finish at once for now)
+        return before == challenge::Progression::kNotCompleted || (killed && before == 0);
+    }
+    // RewardData totals of the save (board sales, cash balance, lifetime cash) into the board-sales / cash triggers.
+    bool rewards(std::uint64_t board_sales, std::uint64_t cash, std::uint64_t lifetime_cash) {
+        progression_.rewards = {board_sales, 0, 0, 0, cash, lifetime_cash};
+        const auto before = progression_.fired_log.size();
+        progression_.evaluate_actions();
+        settle();
+        return progression_.fired_log.size() != before;
+    }
+    std::optional<std::string> pending_auto_signup() const { return auto_signup_; }
+    void consume_auto_signup() { auto_signup_.reset(); }
+    Snapshot snapshot() const {
+        Snapshot out;
+        for (const auto key : progression_.active_challenges) out.available.insert(name(names_.challenge, key));
+        for (const auto& [key, level] : progression_.challenge_status)
+            if (level != challenge::Progression::kNotCompleted) {
+                out.completed.insert(name(names_.challenge, key));
+                out.available.insert(name(names_.challenge, key));
+            }
+        for (const auto key : progression_.active_actions) out.actions.insert(name(names_.action, key));
+        for (const auto key : progression_.flagged_actions) out.fired.insert(name(names_.action, key));
+        out.available.erase("");
+        out.completed.erase("");
+        out.actions.erase("");
+        out.fired.erase("");
+        return out;
+    }
+    // Unlocks made since the last call (Unlock(category, FNV-1 32 of the name)): for the save's UNLOCKABLES component.
+    std::vector<Unlock> take_unlocks() { return std::exchange(new_unlocks_, {}); }
+
+    MissionHost::RetailCareer hooks() {
+        MissionHost::RetailCareer h;
+        h.available = [this](std::string_view id) { return available(id); };
+        h.completed = [this](std::string_view id) { return completed(id); };
+        h.complete = [this](std::string_view id, bool killed) { return complete(id, killed); };
+        h.pending_auto_signup = [this] { return pending_auto_signup(); };
+        h.consume_auto_signup = [this] { consume_auto_signup(); };
+        h.snapshot = [this] { return snapshot(); };
+        h.rewards = [this](std::uint64_t sales, std::uint64_t cash, std::uint64_t lifetime) { return rewards(sales, cash, lifetime); };
+        return h;
+    }
+
+    // ---- challenge::Host (what the progression graphs ask of the game) ----------------------------------------------------
+    void request(const challenge::Request& r) override {
+        const auto text = [&](std::size_t i) -> std::string {
+            if (i < r.args.size())
+                if (const auto* t = std::get_if<std::string>(&r.args[i])) return *t;
+            return {};
+        };
+        const auto number = [&](std::size_t i) -> int {
+            if (i < r.args.size())
+                if (const auto* n = std::get_if<float>(&r.args[i])) return static_cast<int>(*n);
+            return 0;
+        };
+        if (r.name == "ChallengeStatus.ActivateChallenge" || r.name == "ChallengeStatus.DeactivateChallenge") return; // the active list is the progression's own
+        if (r.name == "SignUp.SetAutoSignUp") {
+            auto_signup_ = text(0);
+            std::cout << "CAREER auto sign-up " << *auto_signup_ << " (SignUp.SetAutoSignUp)" << std::endl;
+            return;
+        }
+        if (r.name == "Unlockables.Unlock") { // (category, item name, category name)
+            new_unlocks_.push_back({static_cast<std::uint32_t>(number(0)), text(1)});
+            std::cout << "CAREER_UNLOCK " << text(2) << ' ' << text(1) << std::endl;
+            return;
+        }
+        if (r.name == "Events.ExecuteEvents" || r.name == "Events.DeferEvents") { // ([id,] "graph/state", then {type, arg1, arg2} per event)
+            std::size_t at = r.name == "Events.ExecuteEvents" ? 1 : 0;
+            const auto where = text(at++);
+            for (; at + 2 < r.args.size(); at += 3)
+                std::cout << "CAREER_EVENT " << where << " type " << number(at) << ' ' << text(at + 1) << ' ' << text(at + 2) << " (not presented yet: finished at once)" << std::endl;
+            return;
+        }
+        std::string line = "CAREER " + r.name + '(';
+        for (std::size_t i = 0; i < r.args.size(); ++i) {
+            if (i) line += ", ";
+            if (const auto* t = std::get_if<std::string>(&r.args[i])) line += *t;
+            else if (const auto* n = std::get_if<float>(&r.args[i])) line += std::to_string(static_cast<int>(*n));
+            else if (const auto* b = std::get_if<bool>(&r.args[i])) line += *b ? "true" : "false";
+            else line += "-";
+        }
+        std::cout << line << ')' << std::endl;
+    }
+
+private:
+    const assets::ChallengeDb& db_;
+    challenge::Progression progression_;
+    CareerNames names_;
+    bool begun_{};
+    std::optional<std::string> auto_signup_;
+    std::vector<Unlock> new_unlocks_;
+
+    static std::string name(const std::unordered_map<std::uint64_t, std::string>& by_id, std::uint64_t key) {
+        const auto it = by_id.find(key);
+        return it == by_id.end() ? std::string() : it->second;
+    }
+    std::size_t completed_count() const {
+        std::size_t n = 0;
+        for (const auto& [key, level] : progression_.challenge_status) n += level != challenge::Progression::kNotCompleted;
+        return n;
+    }
+};
+
+} // namespace skate3::viewer::host
