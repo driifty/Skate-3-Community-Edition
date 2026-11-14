@@ -241,12 +241,24 @@ public:
     void set_retail_career(RetailCareer career){
         retail_career_=std::move(career);
         // the start-up challenge again, now against the real career: the requested one when it is unlocked, else the first available here
-        const auto usable=[&](const missions::Mission& m){return (content_browser_||career_available(m.id))&&m.start&&!m.owned_objectives.empty();};
+        // With the retail career every challenge type that has a sign-up in the career can start (its state graph runs it): the
+        // families below, base game and DLC; not the online variants (`_ol`), the Own the Lot activities (the lot starts them), the
+        // battles (Party Play / online), the free-skate locations, the teleporters and gotos (walk-through, not signed up for).
+        entries_.set_startable([](const missions::Mission& m){return graph_startable(m);});
+        const auto usable=[&](const missions::Mission& m){return (content_browser_||career_available(m.id))&&m.start&&graph_startable(m);};
         if(const auto* wanted=catalog_.find(requested_id_);wanted&&!runtime_&&usable(*wanted))initial_=wanted;
         else if(!runtime_&&!(initial_&&usable(*initial_)))for(const auto& m:catalog_.missions)if(m.district==active_district_&&usable(m)){initial_=&m;break;}
         std::cout<<"MISSION_ENTRY career: the retail progression graphs (initial="<<(initial_?initial_->id:std::string("-"))<<")"<<std::endl;
     }
     bool retail_career()const{return retail_career_.has_value();}
+    static bool graph_startable(const missions::Mission& m){
+        if(m.id.ends_with("_ol"))return false;
+        std::string family=m.family;
+        if(family.starts_with("dlc_"))if(const auto pack=family.find('_',4);pack!=std::string::npos)family=family.substr(pack+1); // dlc_<pack>_<family>
+        for(const char* name:{"films","photos","anywhere_photos","follow_the_leaders","tutorial","hall_of_meats","own_the_spots","races","street","vert","demos",
+                              "s_k_a_t_e","1ups","dominations","own_the_lots"})if(family==name)return true;
+        return false;
+    }
     bool career_available(std::string_view id)const{return retail_career_?retail_career_->available(id):career_.available(id);}
     bool career_completed(std::string_view id)const{return retail_career_?retail_career_->completed(id):career_.completed(id);}
     bool career_complete(std::string_view id,bool killed_it){return retail_career_?retail_career_->complete(id,killed_it):career_.complete(id);}
@@ -541,7 +553,7 @@ public:
                 if(!match.value.value_or(false))continue;
                 // No helper text: TU3's HasHelper (826485A0) is true only for map_filter / map_listing rows (the category above).
                 assets::ChallengeMapModel::Item row;row.mission_id=m.id;row.text=text(m.title);row.description=text(m.description);
-                row.can_travel=anywhere(m)||m.district==active_district_||!district_map(m.district).empty();row.can_sign_up=row.can_travel&&(!m.owned_objectives.empty()||(m.family=="tutorial"&&!m.objectives.empty()));
+                row.can_travel=anywhere(m)||m.district==active_district_||!district_map(m.district).empty();row.can_sign_up=row.can_travel&&entries_.startable(m);
                 for(auto index:m.owned_objectives)if(index<m.objectives.size()&&!m.objectives[index].label_hint.empty())row.objectives.push_back(text(m.objectives[index].label_hint));
                 if(m.start)row.map_offset=map_offset(m.district,(*m.start)[12],(*m.start)[14]); // the cursor; its ChallengeIcon is not ported
                 (!content_browser_&&career_completed(m.id)?done_category:category).children.push_back(std::move(row));
@@ -694,7 +706,7 @@ public:
         if(!selected&&teleport_nearby_){model.view=assets::MissionEntryModel::View::nearby;model.title=teleport_nearby_->title;model.family=teleport_nearby_->family;return;} // the SignUpHUD's teleport prompt
         if(!selected)return;
         model.view=modal()?assets::MissionEntryModel::View::confirmation:assets::MissionEntryModel::View::nearby;
-        model.title=selected->title;model.description=selected->description;model.family=selected->family;model.can_accept=!selected->objectives.empty();
+        model.title=selected->title;model.description=selected->description;model.family=selected->family;model.can_accept=!selected->objectives.empty()||retail_career_.has_value();
         const auto& objective_rows=career_completed(selected->id)&&!selected->killed_it_groups.empty()?
             selected->killed_it_groups.front().objectives:selected->owned_objectives;
         for(auto index:objective_rows)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(format_objective(selected->objectives[index].label_hint,selected->follow_max_distance_meters));

@@ -101,6 +101,25 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   sign-up of `tut_sksc_02`. The player's scoring events (sequence begin / complete, air, grind, wipeout over, session marker)
   are posted to the running graph. Effects.StartEffect -> cMsgEffectFinished and PlayHighlightReelWithSpecifiedOrder for the
   contest graphs. Own the Spot is driven in the game but has not been looked at there yet.
+- Then (b27cf87, f7eec61, 0017516; late afternoon 2026-11-14):
+  * `uint64_tMetaTable` gets `__eq` (challenge/src/lua_values.cpp; INFERRED: the retail scripts compare volume ids and keys
+    with `==`): before it NO graph recognised a trigger volume. Now the follow challenge runs its own 10 s remaining timer, a
+    race finishes when the player crosses its finish volume (`skate3_challenge_bridge_check <data> race_dwtn_01 --goto
+    600:FINISH` ends Killed), boundary volumes are live (skater-sized swept test in the bridge).
+  * THE CAREER RUNS TO THE FINAL MILESTONE HEADLESS: `skate3_progression_run <data> --start --complete <id>:killed ...` over the
+    144 base challenges that complete today gives 1,169,691 board sales, milestones 1..5 + final, 4 teammates, 92 unlocks,
+    115 actions, no stalled graph (session notes `career-all-killed-20261114.txt`). Two graphs had blocked everything behind
+    them: `tut_sksc_basic_stategraph` (Popup.ShowYesNoPopup: now answered, cMsgHUDYes / cMsgHUDNo) and
+    `photo_anyw_11_stategraph` (TeamBrand.LoadChallengeCareerPhoto: now reports cMsgChallengeTeamBrandImageComplete). Run that
+    command after every progression change and check for "STILL RUNNING".
+  * Rewards overlay: FERewardSummary's unlock lists in TU3's shapes (tabs from data class `progression_reward_tabs`; session
+    notes `tu3-reward-summary.md`); personal bests <-> the save's score map; `--career-activate <id>` test hook; the game's
+    check tool options `--points`, `--goto`, `--rider`, `--volumes`, `--leader-distance-at`.
+  * An OLD host bug fixed on the way: after an auto sign-up an off-board player was put down as if riding and bailed ~30 m at
+    the next accept (main.cpp auto sign-up block now uses location_teleport). main.cpp's `main` frame is close to the stack
+    limit: no large value types as locals there (a 45 KB save chunk crashed start-up; helpers `career_story_*`).
+  * Overlap to settle: branch `party-play` (another session) has its own retail-graph runtime (`missions/challenge_*`,
+    `party_play_host.hpp`) for the Party Play events; the two runtimes must become one when both are tested.
 - Host contracts for the next families (what the game must send; session notes `graphs\race_shared-contract.md`,
   `graphs\contest_shared-contract.md`): both need N challenge AI skaters riding their AI paths and trigger / scoring messages
   for every skater; the living world's leader rider is the only challenge AI today.

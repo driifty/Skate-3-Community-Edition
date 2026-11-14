@@ -137,7 +137,10 @@ int main(int argc, char** argv) try {
                     std::optional<int> finished;
                     int answer_at = -1, last_force = 0, heat_frames = 0;
                     bool at_finish = false;
-                    for (int frame = 1; frame <= frames && !finished; ++frame) {
+                    // Contests play several timed rounds (about 100 s each) with a results dialog between them.
+                    const bool contest = m.family.find("street") != std::string::npos || m.family.find("vert") != std::string::npos || m.family.find("demos") != std::string::npos;
+                    const int limit = contest ? frames * 12 : frames;
+                    for (int frame = 1; frame <= limit && !finished; ++frame) {
                         used = frame;
                         telemetry.tick = static_cast<std::uint64_t>(frame);
                         host.set_leader_telemetry(leader_distance, leader_distance);

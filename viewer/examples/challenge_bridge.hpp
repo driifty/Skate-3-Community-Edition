@@ -215,12 +215,14 @@ public:
             dialog.killed = boolean(r, 1);
             dialog.options = managers_.results().end_options;
             dialog.title = managers_.results().title;
-            if (dialog.won && !won_presented_) { // a family without the Owned It / Killed It HUD
+            // A contest's round results (first slot Next 13) are not the challenge's result: no win / loss presentation yet.
+            const bool intermediate = !dialog.options.empty() && dialog.options.front() == 13;
+            if (!intermediate && dialog.won && !won_presented_) { // a family without the Owned It / Killed It HUD
                 won_presented_ = true;
                 killed_presented_ = dialog.killed;
                 host_.graph_won(dialog.killed);
             }
-            if (!dialog.won && !lost_reported_) {
+            if (!intermediate && !dialog.won && !lost_reported_) {
                 lost_reported_ = true;
                 host_.graph_failed(last_modified_);
             }

@@ -2787,7 +2787,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             mission_host->set_retail_career(retail_career->hooks());}
         if(mission_host&&retail_challenges&&!mission_bundle_explicit&&!legacy_challenge_flow){
             challenge_bridge=std::make_unique<viewer::host::ChallengeBridge>(*retail_challenges->db,retail_challenges->catalog,*mission_host,challenge_trace);
-            challenge_bridge->set_driven_graphs({"objectives_shared","photo_skate2","tutorials","ownthespot_shared_mlui"});
+            // Every challenge with a state graph runs it (the sign-ups of the retail career cover every challenge type). Graphs whose
+            // game side is not complete yet stop where they wait (research/CAREER_CHAIN.md lists each): Quit Challenge ends them.
             // ChallengeStatus.GetHighScore: the personal bests of the save (ChallengeStatusData score map, challenge id -> float)
             career_story_load_high_scores(*challenge_bridge);
             if(retail_career)challenge_bridge->completion_type=[](std::string_view id){ // ChallengeStatus level 0 Owned / 1 Killed -> EActivityCompletionType 1 / 2
