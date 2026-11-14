@@ -1,3 +1,12 @@
+PARTY PLAY LEADERBOARD (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
+- The in-play leaderboard is hosted: hud2/leaderboardhud via `HudLeaderboardScreen` (assets/hud_leaderboard.cpp) over
+  `ChallengeHud::Leaderboard`, which now follows TU3's LeaderboardHUDData (Reset 0x8266A5D0, the HUD2 Leaderboard* natives'
+  writes, the HUDComponents setup / name / data blocks 0x8265DBC8 / 0x8265E510 / 0x8265DFD8). research/PARTY_PLAY.md section 6.
+- Hidden runs with `--validation` (0 messages): S.K.A.T.E. (letters fill in, the turn marker moves), Spot Battle (scores, the
+  localized variant "Session Spot", it stays up beside the end options), Hall of Meat (2,850 / 2,350), 1-Up (1UP strips). The
+  HOST standings message for Spot Battle / Hall of Meat is gone. `SKATE3_PARTY_SHOT_FRAMES=f,f` takes PNGs at frames.
+- Still not hosted: hudabd, hudthrowmes, dpo, homscoring. The LeaderboardHUD component's own SetState order is INFERRED.
+
 PARTY PLAY, end of the session (2026-11-14, branch `party-play`; the two PARTY PLAY entries below stay as written):
 - Every mode played in the game with `--validation` (0 messages in every scene): menu path (crossbar -> setup -> travel ->
   party), S.K.A.T.E. to 5 letters + versus results + Rematch, Spot Battle 2 rounds (522 v 469) + Exit Party Play, Hall of

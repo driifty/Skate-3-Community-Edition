@@ -9847,7 +9847,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // group has HUD2.Show(group, eHUDComponent.LeaderboardHUD = 10, true)
                     if(auto* board=menu->hud_leaderboard_screen()){
                         const auto& lb=ctx.hud.leaderboard;assets::HudLeaderboardScreen::Data d;
-                        d.layout=lb.menu_type;d.count=lb.count;d.teams=lb.teams;d.show_players=lb.show_players;d.variant=lb.variant;d.party_play=true;
+                        d.layout=lb.menu_type;d.count=lb.count;d.teams=lb.teams;d.show_players=lb.show_players;d.party_play=true;
+                        // LeaderboardHUDData::SetContestVariantNameString 0x8266A800: the id's localized text ("#" for ID_COMMON_UNKNOWN / none)
+                        d.variant=lb.variant.empty()||lb.variant=="ID_COMMON_UNKNOWN"?std::string():lb.variant.starts_with("ID_")?menu->localize_utf8(lb.variant):lb.variant;
                         d.title=party->challenge().title_id.empty()?std::string("#"):party->challenge().title_id;
                         for(const auto& r:lb.rows)d.rows.push_back({r.name,r.rank,r.value,r.team,r.index,r.fvalue,r.fvalue2,r.highlight,r.ignored,r.turn,r.flag});
                         board->set(d);
@@ -9893,15 +9895,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto title=party->challenge().title_id.empty()?std::string("#"):party->challenge().title_id;
                         // RECOVERED (FrontEndState_EndChallengeOptions::OnEnter 0x825F0CE8): throwdown types 1 / 2 (1-Up, S.K.A.T.E.) use
                         // challenge/throwdownresults (screen 24); the others the regular end options. Spot Battle / Hall of Meat show their
-                        // standings on the leaderboard HUD, not hosted yet: HOST stand-in, the final standings as a central message.
+                        // final standings on the leaderboard HUD (hud2/leaderboardhud), which stays up beside the end options.
                         if(type==1||type==2)party_end_open=menu->open_throwdown_results(slots,type,title,rows,true)||menu->open_end_challenge(slots,true,false);
-                        else{
-                            party_end_open=menu->open_end_challenge(slots,true,false);
-                            std::vector<assets::ThrowdownRow> ranked=rows;std::stable_sort(ranked.begin(),ranked.end(),[](const auto& a,const auto& b){return a.rank<b.rank;});
-                            std::string standings;for(const auto& r:ranked)standings+=(standings.empty()?"":"   ")+std::to_string(r.rank)+". "+r.name+"  "+std::to_string(r.value);
-                            if(auto* central=menu->hud_central_screen()){central->show({"#"+standings,0,"kAUDIOHOOK_NONE"},false);party_central_hide=viewer.presented_frames()+100000;}
-                            std::cout<<"PARTY_PLAY standings \""<<standings<<"\" (HOST: the leaderboard HUD is not hosted)\n";
-                        }
+                        else party_end_open=menu->open_end_challenge(slots,true,false);
                         party_shot("results",20);
                         std::cout<<"PARTY_PLAY end screen ("<<slots.size()<<" options, winner "<<ctx.winner<<")\n";
                         for(std::size_t i=0;i<ctx.results.rows.size();++i){const auto& r=ctx.results.rows[i];std::string v;for(const auto& x:r.values)v+=" "+(x.kind==party_play::V::Kind::Number?std::to_string(static_cast<long long>(x.n)):x.s);
@@ -9915,7 +9911,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         auto choice=menu->throwdown_results_active()?menu->throwdown_results_input(*party_in):menu->end_challenge_input(*party_in);
                         if(choice){
                             party_end_open=false;const bool done=party->finished();ctx.results.dialog.clear();
-                            if(party_central_hide)party_central_hide=viewer.presented_frames(); // the standings message goes with the end screen
                             std::cout<<"PARTY_PLAY end choice "<<assets::end_mission_option_text(*choice)<<'\n';
                             if(*choice==assets::EndMissionOption::Rematch||*choice==assets::EndMissionOption::Retry){party_after_end.clear();if(done)party->restart();else party->post("hudretry");}
                             else{party_after_end=*choice==assets::EndMissionOption::AdjustSettings?"settings":"exit";if(!done)party->post("hudcontinue");}

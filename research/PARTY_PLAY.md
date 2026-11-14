@@ -77,6 +77,7 @@ tried without it).
 | Ready screen | `PartyPlayStartScreen` (pause_submenus.cpp) | R natives, I A -> hudcomplete |
 | Central messages / timer | hud2/hudcentral, hud2/hudtimer (existing hosts) | R movies |
 | 3-2-1-GO | hud2/hudcountdown, `HudCountdownScreen` (hud_countdown.cpp) | R movie / native, I count = whole seconds left |
+| Leaderboard (scores, ranks, letters, turn) | hud2/leaderboardhud, `HudLeaderboardScreen` (hud_leaderboard.cpp), `ChallengeHud::Leaderboard` | R data / natives, I SetState order (section 6) |
 | No career challenges in a party scene | main.cpp: no MissionHost with `--party-play` | I (GM_PartyPlay) |
 | Versus results | `ThrowdownResultsScreen` (end_challenge.cpp) | R rows / options, I throwdown type from challenge type |
 
@@ -177,22 +178,11 @@ Earlier runs (development):
 
 ## 5. Not done
 
-- **HUD movies during play**: the leaderboard (hud2/leaderboardhud: scores, ranks, the S.K.A.T.E. / 1-Up letters), hudabd,
-  hudthrowmes, dpo and homscoring are not hosted. The graphs' HUD2 calls are kept in `ChallengeHud` (rows, letters) but nothing
-  draws them; the central messages, the timer, the 3-2-1-GO countdown (hud2/hudcountdown, `HudCountdownScreen`), the ready
-  screen and the versus results are drawn. Needed for the leaderboard: HUDComponents `Leaderboard_GetSetupDataBlock` 0x8265DBC8 (7 items:
-  players +412, +384, layout +556, string +424, teams +562, online, show players +563 of the "leaderboard" HUD instance),
-  `Leaderboard_GetLeaderboardDataBlock` 0x8265DFD8 (8 items a row, per layout), `GetLeaderboardNameBlock` 0x8265E510, and the
-  HUD2 Leaderboard* natives' writes into that instance. Found so far (R, movie bytecode): SetState 1 Show(true), 2 Show(false),
-  3 SetupScreen (setup items [0] mNumPlayers, [2] mLayoutType, [4] mIsTeams, [5] mIsOnlineMission, [6] mShowPlayers; throwdown
-  = layout eLeaderBoardHUD_1up / _Skate), 4 and 5 RefreshAll, 6 UpdateVOIPIcons. Data block (R, 0x8265DFD8): rows of 60 bytes
-  at instance +12, taken in rank order (row +0 == rank); per row [rank, int +4, the value as text by layout (FormatNumber /
-  time 0x8265DF38 / float 0x8265DDF8), highlight (+58 in GM_PartyPlay, else +56), a flag from +58, team +8 plus 1, index in the
-  team, int +12], then 2 team blocks of 3 items (+376 / +380 score text, +372 int, +388 flag). The graphs call
-  LeaderboardHUDInit / Reset / SetInt / SetFloat / SetRank / SetTeamRank / SetTeamScore / SetIgnoreStatus /
-  SetPlayerHighlight / SetVariantString and LeaderboardSetTurn.
-- Spot Battle / Hall of Meat final standings: TU3 shows them on the leaderboard HUD; the port shows a central message
-  ("1. Player 1  8950   2. Player 2  2850", HOST) over the end options until that HUD is hosted.
+- **HUD movies during play**: hudabd (S.K.A.T.E.'s set / copy trick and already-been-done list), hudthrowmes, dpo and
+  homscoring are not hosted; their HUD2 calls are kept in `ChallengeHud`. Drawn: the leaderboard, the central messages, the
+  timer, the 3-2-1-GO, the ready screen and the results.
+- The LeaderboardHUD component's own update (which SetState it sends when) was not found; the host's order is INFERRED from the
+  movie script (section 6).
 - Hall of Meat bonus points (82DADA30) and the homscoring HUD; bone score only (PROVISIONAL). The `scoring_wipeouts` bonus
   graphs are in research/SCORING_RETAIL_DATA_S3.md 2.3 but their layout offsets (749 / 757 / 549 / 557) are not mapped to
   field hashes.
@@ -200,3 +190,28 @@ Earlier runs (development):
 - One skater on show (pro swapped per turn) instead of one skater per player; no fades, fly-throughs, NIS, highlight reels,
   speech.
 - Locations of DLC worlds whose start locator is only in a `.loc` table (4 of 90) keep no start and cannot be travelled to.
+
+## 6. The leaderboard HUD (hud2/leaderboardhud)
+
+- **R** LeaderboardHUDData (`ChallengeHud::Leaderboard`): `Reset` 0x8266A5D0 (six 60-byte rows at +12: rank = i + 1, int 0,
+  team -1, index i, floats 0, name "#", flags 0; count +412 = 0, +560 dirty, +562 teams 0, +563 show players 1). The HUD2 natives
+  write: `LeaderboardHUDInit` 0x82851018 (+556 layout, +412 count, +562 teams; per player row+24 "#" + PlayersBackEnd name,
+  row+56 = local player, row+8 team), `SetRank` 0x82851598 row+0, `SetInt` 0x82851680 row+4, `SetFloat` 0x828517D0 row+16,
+  `SetIgnoreStatus` 0x82851708 row+57, `SetPlayerHighlight` 0x82851B20 row+56, `LeaderboardSetTurn` 0x828513C8 row+58 (with
+  its 4th argument only that row), `SetVariantString` 0x82851AA0 -> `SetContestVariantNameString` 0x8266A800 (+424 = the
+  localized text, "#" for ID_COMMON_UNKNOWN). The graphs call Reset then Init (skate check_players, spot / hom reset, 1up
+  check_players). Layouts (BindEnum 0x8284DF88): IntStringInt 0 (Spot Battle, Hall of Meat), ThrowDown 1 (1-Up), Skate 7.
+- **R** The movie's natives (HUDComponentsCmdTranslator): `Leaderboard_GetSetupDataBlock` 0x8265DBC8 [+412, +384, +556, +424,
+  +562, online, +563]; `Leaderboard_GetLeaderboardNameBlock` 0x8265E510 [the names in rank order, 2 team names];
+  `Leaderboard_GetLeaderboardDataBlock` 0x8265DFD8 [per rank: rank, int, the value text (switch on (unsigned)(layout - 4): 0 time
+  0x8265DDF8 of +20, 2 / 5 / 6 distance 0x8265DF38 of +16 ("%.1f" + ID_COMMON_DISTANCE), else FormatNumber of +4;
+  ID_SCORE_NOT_COUNTED when ignored, 0x8265DCF0), highlight (+58 in GM_PartyPlay, else +56), the +58 flag, team + 1, the index
+  in its team (or rank - 1), +12; then 2 team blocks]. `FELeaderboard.GetVoipStatus` is only used online.
+- **R** Movie SetState: 1 Show(true), 2 Show(false), 3 SetupScreen, 4 / 5 RefreshAll, 6 UpdateVOIPIcons. **I** Host order:
+  shown while any HUD group has HUD2.Show(group, LeaderboardHUD = 10, true): 3, 1, 5 on show; 3 again when the count or layout
+  changes; 5 whenever the data changes; 2 on hide. **P** FormatNumber groups thousands with "," (2,850); the time / distance
+  text layouts are not used by Party Play and are approximations.
+- Checked (hidden, `--validation`, 0 messages; `SKATE3_PARTY_SHOT_FRAMES` screenshots): S.K.A.T.E. (title, both players, the
+  SKATE strips filling as letters come, the turn marker moving), Spot Battle (rank / name / score 522 / 469, the variant line,
+  the timer beside it; it stays up with the final standings beside the end options, so the earlier HOST standings message was
+  removed), Hall of Meat (2,850 / 2,350), 1-Up (the 1UP strips).
