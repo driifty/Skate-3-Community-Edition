@@ -468,7 +468,7 @@ pack's own bank), its `StateGraph` (column Graph: `data/db/challenge_stategraph/
 `skate3_challenge_bridge_check <data> --all` (the game-side flow without the renderer; objectives completed by force), i.e. how far
 the retail graph gets with what the game answers today. Test = that sweep for every row; `<id> --expect owned` for one.
 
-Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster)=4 killed=24 killed (no sign-up poster)=2 owned=108 owned (no sign-up poster)=32 running (no sign-up poster)=375`
+Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster)=4 killed=24 killed (no sign-up poster)=6 owned=108 owned (no sign-up poster)=32 running (no sign-up poster)=371`
 
 ### Base game (450)
 
@@ -836,19 +836,19 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `photo_univ_07` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
 | `photo_univ_08` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
 | `photo_univ_09` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
-| `race_dwtn_01` | races | DIST_DownTown | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `race_dwtn_01` | races | DIST_DownTown | race_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 | `race_dwtn_01_ol` | races | DIST_DownTown | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `race_dwtn_02` | races | DIST_DownTown | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `race_dwtn_02` | races | DIST_DownTown | race_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 | `race_dwtn_03` | races | DIST_DownTown | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `race_dwtn_03_ol` | races | DIST_DownTown | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `race_ind_01` | races | DIST_Industrial | dummy | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 | `race_indu_01` | races | DIST_Industrial | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `race_indu_02` | races | DIST_Industrial | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `race_indu_03` | races | DIST_Industrial | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `race_univ_01` | races | DIST_University | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `race_univ_01` | races | DIST_University | race_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 | `race_univ_02` | races | DIST_University | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `race_univ_03` | races | DIST_University | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `race_univ_04` | races | DIST_University | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `race_univ_04` | races | DIST_University | race_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 | `skate_dwtn_01` | s_k_a_t_e | DIST_DownTown | skate | retail graph stops in `wait_for_leader`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `skate_dwtn_02` | s_k_a_t_e | DIST_DownTown | skate | retail graph stops in `wait_for_leader`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `skate_dwtn_03` | s_k_a_t_e | DIST_DownTown | skate | retail graph stops in `wait_for_leader`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 1 script error(s) |
@@ -988,7 +988,7 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `teleport_dwmc_02` | dlc_dwgh_teleports | DLC_DW_MegaCompund | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `teleport_dwmc_03` | dlc_dwgh_teleports | DLC_DW_MegaCompund | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `teleport_dwmc_04` | dlc_dwgh_teleports | DLC_DW_MegaCompund | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_dwmc_01` | dlc_dwgh_vert | DLC_DW_MegaCompund | contest_shared | retail graph stops in `cleanup_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `vert_dwmc_01` | dlc_dwgh_vert | DLC_DW_MegaCompund | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 
 ### After Dark (9)
 
