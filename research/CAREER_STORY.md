@@ -138,6 +138,48 @@ G. The scripted tests: every challenge to completion, and new profile -> ending.
   LivingWorld.ForceCullLivingWorld, SimulPlay.GetBestSimulPlayScore).
   The constant tables had 113 values read as float bit patterns; repaired (tools/challenge/fix_enum_float_bits.py).
   Not connected yet: objective EVALUATION (the predicates complete nothing; the dry run forces them), the game exe.
+* 2026-11-14 (late): `challenge::build_retail_catalog` (the offline packer ported to run time; 545 missions, 0
+  differences against a Python-built reference) and the deck viewer now builds its catalogue from the retail archives
+  (`MISSION_CATALOG retail archives:` in the log; `--mission-bundle` keeps the converted bundle). Launcher
+  `.TESTING BUILDS\career-story.bat`. Objective groups made by the retail graphs are evaluated by the challenge's own
+  predicates (`Managers::set_catalog` / `evaluate(frame)` over `missions::ObjectiveRuntime`'s new group API). NIS natives.
+  The progression graphs run (section 9): `skate3_progression_run <data> --start --complete <id>[:killed] ...`.
+  User report: NPCs missing in the first challenge. Cause: the sign-up characters, leaders, sign-up indicators and mission
+  props came from converted sidecars (private/missions/*.tsv, private/npcs/leaders) that exist only on another machine;
+  being replaced by run-time reads (`challenge/retail_npcs`, in progress).
+
+## 9. Progression (challenge/progression.hpp)
+
+RECOVERED (tu3-stategraph-runtime.md section 7): the career is the Observatory's actions plus the progression state
+graphs (`progression_stategraph` / `progression_state` / `progression_handler` in data/db/progressionbanks/main and each
+DLC pack's progression bank: 247 graphs, 529 states, 327 handlers, 284 actions).
+
+* An action (`progression_action`): a trigger list (field 40417FF1EFEFD7DB: `tObservatoryTrigger` {u32 kind, u32, u64
+  target, u64 value}), a bool (EC7A860A5187B15D) and a state-graph reference. `Actions.ActivateAction(name)`
+  (sub_82C1BF50) evaluates it at once (sub_82C1CA48: every trigger must hold) and keeps it in the active list when it
+  does not fire. Trigger kinds: 0 reward counters [0..3] summed >= value (board sales), 1 at least `value` completed
+  challenges of a `progression_group` (members: field EC1C213BBDBF1A68), 2 a challenge completed (status != 2), 3 never
+  (script only), 4 counter [5] >= value, 5 counter [4] >= value, others ignored. A fired action runs its state graph.
+  Re-evaluation: on a challenge status change, the active actions that watch it (sub_82C1C698); all of them
+  (sub_82C1C178).
+* The evaluator (sub_82C1AF88 / sub_82C1B048 / sub_82C1B1A8): graphs run strictly one at a time, first in first out,
+  each until it enters `complete`; then it is reset and destroyed and the next pending one starts. Their handlers get
+  `self` = {}, `vars` per graph, `sharedvars` = {}, `globalvars` = ONE persistent table (the only Lua table in the save).
+* `ChallengeStatus.EChallengeCompletionLevel`: Owned 0, Killed 1; 2 = not completed.
+* `Events.*` work on the current state's own `Events` list (`tChallengePresentationEvent` {type, arg1, arg2, mask}; the
+  args are strings in the vault). Seen in the retail graphs: type 5 = NIS (02_Reda_Passes_Baton, 03_Reda_Leaves_Shingo,
+  04_Meet_Photographers, Create_start_intro), 8 = teleport to a locator in a world, 64 = movie (skate_park_flyby),
+  28 and 68 not named yet. `ExecuteEventsAndChangeState` changes state when the group is released,
+  `DeferEventsAndChangeState` at once (the deferred group is started later by the game).
+* What the port runs today, headless: a new career (`starting_stategraph`) activates tut_sksc_01, the Skate School
+  teleports and ftl_univ_02; each completion fires its retail `*_complete` action: the next challenge, its auto sign-up,
+  the NIS / movie events, `Unlock.UnlockProgressionReward`, `TeamBrand.UnlockTier`, `Unlock.MilestoneEarned` /
+  `UnlockTeammate`, `SkateFeed.SendMessage`. The Kill It branch of photo_univ_05 (sbm_single_photo_kill vs _own) is
+  taken by the script itself. Each DLC pack's `*_starting_stategraph` activates its challenges (INFERRED trigger: the
+  port runs them at career start; what TU3 does is being traced).
+* Not ported yet: what each reward / unlock / tier / teammate IS in the save and on screen (the trace is in progress),
+  the reward counters' feed, the save sections, and the game-side wiring (the deck viewer still uses
+  `missions::CareerProgression` with the catalogue's followed operations).
 
 ## 8. Managers and host (challenge/managers.hpp)
 
