@@ -34,10 +34,41 @@ std::optional<AptValue> RewardSummaryScreen::native(std::string_view object, std
             return AptValue::of(static_cast<double>(model_.milestones.back()));
         }
         if (method == "GetTimerValue") return AptValue::of(0.0);
-        // Unlock lists: not ported (the reward unlocks are only logged), so the movie takes its "No Unlocks" path.
-        if (method == "GetUnlockCategoryNames" || method == "GetUnlockCategoryIDs") return array({});
-        if (method == "GetUnlocksInCategory") return array({});
-        if (method == "IsCategoryShownAsList") return AptValue::of(true);
+        // ==== career story ==== the unlock lists (TU3 825B1660 / 825B1DA0 / 825B24E8 / 825B2E90): the tabs that hold a reward of
+        // this completion in tab-id order (names = HAL ids, ids = integers), and per tab [HAL ids[], icon paths[], online[]]; an
+        // unknown tab gives three empty arrays and counts as a list. No tabs: the movie takes its "No Unlocks" path.
+        if (method == "GetUnlockCategoryNames") {
+            std::vector<AptValue> names;
+            for (const auto& tab : model_.tabs) names.push_back(AptValue::of(tab.name));
+            return array(std::move(names));
+        }
+        if (method == "GetUnlockCategoryIDs") {
+            std::vector<AptValue> ids;
+            for (const auto& tab : model_.tabs) ids.push_back(AptValue::of(tab.id));
+            return array(std::move(ids));
+        }
+        const auto tab_of = [&]() -> const RewardSummaryModel::Tab* {
+            if (args.empty()) return nullptr;
+            const int id = static_cast<int>(args[0].to_number());
+            for (const auto& tab : model_.tabs)
+                if (tab.id == id) return &tab;
+            return nullptr;
+        };
+        if (method == "GetUnlocksInCategory") {
+            std::vector<AptValue> items, icons, online;
+            if (const auto* tab = tab_of())
+                for (std::size_t i = 0; i < tab->items.size(); ++i) {
+                    items.push_back(AptValue::of(tab->items[i]));
+                    icons.push_back(AptValue::of(i < tab->icons.size() ? tab->icons[i] : std::string()));
+                    online.push_back(AptValue::of(i < tab->online.size() && tab->online[i]));
+                }
+            return array({array(std::move(items)), array(std::move(icons)), array(std::move(online))});
+        }
+        if (method == "IsCategoryShownAsList") {
+            const auto* tab = tab_of();
+            return AptValue::of(tab ? tab->list : true);
+        }
+        if (method == "GetMilestoneUnlockInfo") return array({array({}), array({}), array({})});
     }
     if (object == "Mission" && (method == "GetIsOnlineMission" || method == "GetIsRankedMission" || method == "GetIsInTeamChallenge"))
         return AptValue::of(false);

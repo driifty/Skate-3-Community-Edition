@@ -10867,7 +10867,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             model.total_before = static_cast<std::uint32_t>(before.total_board_sales());
                             model.owned_reward = after.board_sales_first_completion - before.board_sales_first_completion;
                             model.killed_reward = after.board_sales_tier1_upgrade - before.board_sales_tier1_upgrade;
-                            if (model.owned_reward || model.killed_reward) reward_pending = model;
+#if defined(SKATE3_HAS_CHALLENGE)
+                            if (retail_career && mission_host->retail_career()) { // ==== career story ==== what the completion unlocked (RewardTracker's transient list), in the overlay's tabs
+                                auto& tracker_owner = retail_career->progression();
+                                for (const auto& tab : tracker_owner.reward_tabs(tracker_owner.tracker.last)) {
+                                    assets::RewardSummaryModel::Tab shown; shown.id = tab.id; shown.name = tab.hal; shown.list = tab.list;
+                                    for (const auto& item : tab.rewards) { shown.items.push_back(item.hal); shown.icons.push_back(item.icon); shown.online.push_back(item.online); }
+                                    std::cout << "REWARDS tab " << tab.id << ' ' << tab.hal << ": " << tab.rewards.size() << " unlock(s)" << std::endl;
+                                    model.tabs.push_back(std::move(shown));
+                                }
+                                tracker_owner.reward_summary_done(); // FERewardSummary's OnLeave clears the transient list and the accumulators
+                            }
+#endif
+                            if (model.owned_reward || model.killed_reward || !model.tabs.empty()) reward_pending = model;
                         }
                         rewards_fed=true;
                         std::uint64_t sales=0,cash=0,lifetime=0;

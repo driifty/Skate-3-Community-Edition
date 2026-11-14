@@ -99,8 +99,12 @@ public:
     void reward_summary_done();
     void clear_pending_rewards();
     // A reward record's fields (class progression_rewards; Category and Name through the collection's parents).
-    struct Reward { std::uint64_t key{}; std::string record, name, description, hal, icon; std::uint32_t category{}; int speaker{104}, speech{}; };
+    struct Reward { std::uint64_t key{}; std::string record, name, description, hal, icon; std::uint32_t category{}; int speaker{104}, speech{}; bool online{}; };
     std::optional<Reward> reward(std::uint64_t key) const;
+    // The reward summary's tabs (data class progression_reward_tabs, 5 leaves: Characters 0 .. skate.Park 4) holding the rewards of
+    // `keys` (the transient list), as FERewardSummary groups them: tabs in id order, rewards in list order (0x825B1660, 0x825B24E8).
+    struct RewardTab { int id{}; std::string hal; bool list{true}; std::vector<std::uint32_t> categories; std::vector<Reward> rewards; };
+    std::vector<RewardTab> reward_tabs(const std::vector<std::uint64_t>& keys) const;
 
     // ---- the team (Progression TeamManager / TeamBrandManager) --------------------------------------------------------
     int teammates{};                             // active members (0..5); Unlock.UnlockTeammate
@@ -137,6 +141,9 @@ private:
     std::vector<PendingEvents> events_running_;
     int next_events_{};
     int popups_open_{}; // Skate 101 popups the game has not closed yet
+    int yes_no_open_{}; // yes / no popups waiting for their answer
+    int next_photo_request_{};        // TeamBrand.LoadChallengeCareerPhoto request ids
+    std::vector<int> photo_requests_; // ... whose image has not been reported loaded yet
 
     Host& host() { return host_ ? *host_ : fallback_; }
     void say(std::string_view text) const;

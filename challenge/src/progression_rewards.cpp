@@ -18,6 +18,11 @@ constexpr std::uint64_t kRewardItem = 0x8915E3FCB76529BAull;     // Text: the un
 constexpr std::uint64_t kRewardDescription = 0xEC2ED691DF1C9F4Cull;
 constexpr std::uint64_t kRewardSpeaker = 0xF950C13D02F83230ull;  // 104 = none
 constexpr std::uint64_t kRewardSpeech = 0xCBD4A095BED89D19ull;
+constexpr std::uint64_t kRewardOnline = 0xE373A52FB7D81920ull;   // bool: the row shows its ONLINE tag
+// progression_reward_tabs
+constexpr std::uint64_t kTabList = 0xC83BB50EC9A5A801ull;        // bool: drawn as a list
+constexpr std::uint64_t kTabId = 0x804F77ACECCF24CBull;          // Int16
+constexpr std::uint64_t kTabCategories = 0x17E926A1AA38ACC4ull;  // eUNLOCK_CATEGORY[]
 // challenge_global_data: Observatory::tObservatoryProgressionReward {u32 cash, u32 boardSales, u32 refs, u32 count}
 constexpr std::uint64_t kBlockOwned = 0x047ED7FFBB024AB8ull;     // the first completion
 constexpr std::uint64_t kBlockKilled = 0x67699C4B88712759ull;    // extra for a Killed completion
@@ -136,7 +141,37 @@ std::optional<Progression::Reward> Progression::reward(std::uint64_t key) const 
     if (const auto* v = db_.field(ref, "Icon"); v && !v->array && v->is_text()) out.icon = v->text();
     if (const auto* v = db_.field(ref, kRewardSpeaker); v && !v->array) out.speaker = v->as_int32();
     if (const auto* v = db_.field(ref, kRewardSpeech); v && !v->array) out.speech = v->as_int32();
+    if (const auto* v = db_.field(ref, kRewardOnline); v && !v->array && !v->raw.empty()) out.online = v->raw[0] != 0;
     return out;
+}
+
+std::vector<Progression::RewardTab> Progression::reward_tabs(const std::vector<std::uint64_t>& keys) const {
+    std::vector<RewardTab> tabs;
+    const auto* vault = db_.vault("data/db/skatercollections");
+    if (!vault) return tabs;
+    const auto tab_class = assets::attrib_hash64("progression_reward_tabs");
+    std::set<std::uint64_t> parents;
+    for (const auto& collection : vault->collections())
+        if (collection.class_key == tab_class && collection.parent) parents.insert(collection.parent);
+    for (const auto& collection : vault->collections()) {
+        if (collection.class_key != tab_class || parents.contains(collection.key)) continue; // leaf collections
+        const Ref ref{vault, &collection, "data/db/skatercollections"};
+        RewardTab tab;
+        if (const auto* v = db_.field(ref, "HALID"); v && !v->array && v->is_text()) tab.hal = v->text();
+        if (const auto* v = db_.field(ref, kTabList); v && !v->array && !v->raw.empty()) tab.list = v->raw[0] != 0;
+        if (const auto* v = db_.field(ref, kTabId); v && !v->array && v->raw.size() >= 2) tab.id = static_cast<std::int16_t>(std::uint16_t(v->raw[0]) << 8 | v->raw[1]);
+        if (const auto* v = db_.field(ref, kTabCategories); v && v->array)
+            for (const auto& item : v->array->items)
+                if (item.size() >= 4) tab.categories.push_back(be32(item, 0));
+        tabs.push_back(std::move(tab));
+    }
+    for (const auto key : keys)
+        if (const auto item = reward(key))
+            for (auto& tab : tabs)
+                if (std::find(tab.categories.begin(), tab.categories.end(), item->category) != tab.categories.end()) tab.rewards.push_back(*item);
+    std::erase_if(tabs, [](const RewardTab& tab) { return tab.rewards.empty(); });
+    std::sort(tabs.begin(), tabs.end(), [](const RewardTab& a, const RewardTab& b) { return a.id < b.id; });
+    return tabs;
 }
 
 void Progression::reward_summary_done() {

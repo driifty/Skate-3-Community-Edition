@@ -98,6 +98,22 @@ void Progression::update() {
         if (it->graph == running_ && !finished_) runtime_.impl_request_state(*it->graph, it->state);
         it = events_running_.erase(it);
     }
+    for (auto it = photo_requests_.begin(); it != photo_requests_.end();) {
+        if (!host().finished("teambrand:" + std::to_string(*it))) {
+            ++it;
+            continue;
+        }
+        runtime_.post(Message{hash32("cMsgChallengeTeamBrandImageComplete"),
+                              {{"ArenaID", 0.f}, {"TextureID", 0.f}, {"Filename", 0.f}, {"RequestID", static_cast<float>(*it)}}});
+        it = photo_requests_.erase(it);
+    }
+    while (yes_no_open_ > 0 && host().finished("yesno")) {
+        --yes_no_open_;
+        // The game's answer; without one the popup's default selection (No).
+        const auto answer = host().query(Request{"Popup.YesNoAnswer", {}, {}, nullptr});
+        const bool yes = answer && std::holds_alternative<bool>(*answer) && std::get<bool>(*answer);
+        runtime_.post(Message{hash32(yes ? "cMsgHUDYes" : "cMsgHUDNo"), {}});
+    }
     while (popups_open_ > 0 && host().finished("skate101")) {
         --popups_open_;
         runtime_.post(Message{hash32("cMsgHUDComplete"), {}});
@@ -343,7 +359,18 @@ void Progression::bind() {
     });
     // What a reward, a teammate, a brand tier, an achievement ... IS in the game: the host's (the save and the screens).
     bind_rewards(); // Unlock.*, TeamBrand.UnlockTier (progression_rewards.cpp)
-    for (const char* name : {"LoadChallengeCareerPhoto", "UnloadChallengeCareerPhoto"}) forward("TeamBrand", name);
+    // TeamBrand.LoadChallengeCareerPhoto(challengeName) 0x827D0288 -> request id: the render side loads the saved career photo
+    // of that challenge; when it is there cMsgChallengeTeamBrandImageComplete {ArenaID, TextureID, Filename, RequestID}
+    // (0xA2600B39) reaches the graphs (photo_anyw_11_stategraph's billboard celebration waits for it).
+    runtime_.bind("TeamBrand", "LoadChallengeCareerPhoto", [this](Call& call) {
+        const int id = ++next_photo_request_;
+        auto request = make_request("TeamBrand.LoadChallengeCareerPhoto", call);
+        request.args.emplace_back(static_cast<float>(id));
+        host().request(request);
+        photo_requests_.push_back(id);
+        return call.push(id);
+    });
+    forward("TeamBrand", "UnloadChallengeCareerPhoto");
     for (const char* name : {"HideScreen", "UnhideScreen"}) forward("Progression", name);
     forward("Achievement", "GrantAchievement");
     forward("Discovery", "AllowDiscovery");
@@ -355,7 +382,14 @@ void Progression::bind() {
         ++popups_open_;
         return 0;
     });
-    forward("Popup", "ShowYesNoPopup");
+    // Popup.ShowYesNoPopup(title, description) 0x828556D8: two options (No = 0, the default selection; Yes = 1); the answer is
+    // sent as cMsgHUDNo (0x4EDC56C2) / cMsgHUDYes (0xE4A8382F) by the popup's callback 0x825DE720. The graphs that show one
+    // wait for it (tut_sksc_basic: leave Skate School?).
+    runtime_.bind("Popup", "ShowYesNoPopup", [this](Call& call) {
+        host().request(make_request("Popup.ShowYesNoPopup", call));
+        ++yes_no_open_;
+        return 0;
+    });
     forward("SignUp", "SetAutoSignUp");
     forward("SkateFeed", "SendMessage");
     forward("Teleport", "TeleportLocalToWorld");

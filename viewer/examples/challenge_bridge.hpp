@@ -323,6 +323,7 @@ private:
     bool sim_paused_{}, pause_menu_{true}, placed_{}, won_presented_{}, killed_presented_{}, lost_reported_{}, was_wiping_{};
     std::map<std::pair<int, std::uint64_t>, bool> inside_; // (skater, volume): inside the challenge's trigger volumes
     std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path
+    std::map<int, missions::Point> last_points_;               // each skater's point at the last trigger test
     std::vector<std::uint64_t> player_volumes_;
     std::set<std::string> not_acted_, unanswered_, skipped_, driven_;
 
@@ -392,6 +393,7 @@ private:
         won_presented_ = lost_reported_ = killed_presented_ = false;
         sim_paused_ = false;
         inside_.clear();
+        last_points_.clear();
     }
 
     // An accept the bridge did not cause: a new challenge starts its graph; the same challenge again (the host's own restart)
@@ -517,11 +519,19 @@ private:
         if (host_.take_leader_arrival() && mission && mission->follow_end_volume_id)
             runtime_.post(challenge::Message{challenge::hash32("cMsgTriggerEnterCollision"), {{"VolumeID", challenge::U64{*mission->follow_end_volume_id}}, {"PlayerID", 1.f}}});
         if (mission) {
+            // TU3's tester is the skater's box (0.29 m wide, 1.74 m tall from the feet), not a point: a point at deck height
+                        // drops out of a volume whose floor is at ground level. HOST stand-in: the same swept capsule the objective
+                        // predicates use (radius 0.3 m, 0.5 m under to 1.74 m over the tracked point).
             const auto test = [&](int player, const missions::Point& at) {
+                const auto before = last_points_.find(player);
+                missions::Point from = before == last_points_.end() ? at : before->second;
+                const float jump[3]{at[0] - from[0], at[1] - from[1], at[2] - from[2]};
+                if (jump[0] * jump[0] + jump[1] * jump[1] + jump[2] * jump[2] > 25.f) from = at; // a teleport is not a path through the volumes between
+                last_points_[player] = at;
                 for (const auto id : player_volumes_)
                     for (const auto& volume : mission->volumes) {
                         if (volume.id != id || !volume.supported) continue;
-                        const bool inside = volume.contains(at);
+                        const bool inside = volume.overlaps(from, at, 0.3f, 0.5f, 1.74f);
                         const auto key = std::make_pair(player, id);
                         const auto known = inside_.find(key);
                         if (known == inside_.end()) {
