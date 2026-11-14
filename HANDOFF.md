@@ -56,6 +56,39 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
 - Next: bind the natives (the Objectives manager over the existing objective runtime first), a ChallengeHost in the deck viewer
   that starts the retail graph on accept and ticks it per sim frame, `objectives_shared` end to end on University, then the
   launcher `.TESTING BUILDS\career-story.bat`.
+- Then (534e5dd .. 572b93a): objective evaluation behind the graph (Managers runs the challenge's own predicates), the 247
+  progression graphs load and run (`challenge/progression`: actions, triggers, one graph at a time), `skate3_challenge_run
+  <data> --all` (667 graphs, 0 missing natives) and `skate3_progression_run <data> --start --complete <id>[:killed] ...`.
+- Then (33bf21b, f6fba41, a228948; 2026-11-14 afternoon):
+  * GAME SIDE: `viewer/examples/challenge_bridge.hpp` (ChallengeBridge = the deck viewer's challenge::Host: starts the accepted
+    challenge's retail graph, adopts MissionHost's objective runtime, posts wipeout / trigger-volume / end-dialog / quit
+    messages, exposes pins, HUD components, timers, central messages, the end dialog and the result) and a retail-graph mode in
+    `mission_host.hpp` (graph_won = result presentation, graph_completed = career after the dialog's Continue, graph_failed,
+    graph_abandoned, graph_reposition). research/CAREER_STORY.md section 11.
+  * Headless test of that flow: `skate3_challenge_bridge_check "..\skate 3 data\game\data" ftl_univ_02 --leader-arrive 400
+    --force 500 --choice 900:continue --expect owned`, and `--all [--tsv]` over the 545 catalogue challenges (8 s): 100 end
+    Owned (films, follow, Hall of Meat, tutorials, 1-Up); photo_skate2 stops in display_photo, ownthespot in highlight_reel,
+    contest_shared in run_round, race_shared in run_heat, skate in wait_for_leader, the Own the Lot activities in
+    run_challenge: each needs its own game messages (the table is in the session notes, bridge-sweep-20261114.tsv).
+  * REWARDS / UNLOCKS per TU3 (trace `tu3-natives-progression.md` in the session notes; research/CAREER_STORY.md section 10):
+    `challenge/src/progression_rewards.cpp`: completion payment (reward blocks A / B), the unlockables table (13 categories,
+    FNV-1 ids, the packs' .unlock files), RewardTracker, teammates, team-brand bits, career start (SetFlags 4), challenges a
+    pack unlocks, the Skate 101 popup answer. `skate3_progression_run <data> --start --complete tut_sksc_01 --complete
+    ftl_univ_02 ... --list` shows every payout and unlock (ftl_univ_03 -> CHARACTERS giovanni_reda, film_skpk_univ_01 ->
+    WORLDS startpark + SKATEPARK_SET, photo_univ_05 killed -> 9375 board sales + brand tier bit 204 + clothing group 1).
+  * MISSION NPCs FROM THE RETAIL FILES (user report: no NPC at the first challenge; cause: this PC has none of the converted
+    sidecars): `challenge/retail_npcs` + `tools/deck_viewer/mission_npcs.hpp`: sign-up characters, leaders, sign-up
+    indicators, keep-others and mission props from db.big / missions.big / the packs; characters built from marquee.big.
+    `skate3_retail_npcs_check <data> [--reference <dir>] [--build .]`. Reda stands at the PCU Tour sign-up and leads it.
+  * main.cpp wiring of the bridge (`--legacy-challenge-flow` turns it off, `--challenge-trace` logs the graph's requests):
+    driven graph families so far `objectives_shared` and `tutorials`; the others keep the host's own flow. See the next
+    entry line for whether this is committed / verified in the game.
+- Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
+  career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
+  summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
+  68) in the game; (3) the remaining graph families one by one (photo first: it is the second challenge), pin / countdown /
+  leader start from the graph; (4) research/CAREER_CHAIN.md full list from the sweep; (5) converted inputs still read:
+  private\mission-data\world-mapinfo.tsv, missions.csv, character-unlocks.tsv, challenge-rewards.json, retail-board.
 
 PLAYTEST BUILD 296086 (2026-11-14, Claude coordinator; user 2026-11-13: "rebuild playtest now with the icon and new exe name
 make sure you use all the new shi weve added", chose "Turn sound on"; paused overnight, then "right do it now"):
