@@ -699,8 +699,12 @@ public:
             selected->killed_it_groups.front().objectives:selected->owned_objectives;
         for(auto index:objective_rows)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(format_objective(selected->objectives[index].label_hint,selected->follow_max_distance_meters));
     }
+    // ==== career story ==== called at the top of the first step after an accept (before any objective is evaluated): the
+    // ChallengeBridge starts the challenge's retail state graph there, so the host's own flow never runs a tick of it.
+    void set_accept_hook(std::function<void()> hook){accept_hook_=std::move(hook);accept_hook_seen_=accepts_;}
     void step(missions::Point point,std::uint64_t tick,const GameplayTelemetry* telemetry=nullptr){
         if(freeplay_)return;
+        if(accept_hook_&&accept_hook_seen_!=accepts_){accept_hook_seen_=accepts_;accept_hook_();}
         if(tick==last_tick_)return;last_tick_=tick;entries_.update(point);last_point_=point;
         if(photographer_&&!photographer_option()){photographer_.reset();++photographer_version_;} // the challenge ended: he leaves
         const auto* was=teleport_nearby_;teleport_nearby_=nullptr;
@@ -969,6 +973,7 @@ private:
     bool retail_graph_{},leader_arrival_{},graph_distance_meter_{},wipeout_over_seen_{};
     GraphFeed graph_feed_;
     std::optional<RetailCareer> retail_career_;
+    std::function<void()> accept_hook_;std::uint64_t accept_hook_seen_{};
     std::uint64_t presented_wins_{};
 public:
     void check_completion(){

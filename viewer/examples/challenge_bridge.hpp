@@ -56,7 +56,9 @@ public:
             if (is_main && &activity == activity_) finished_ = type; // handled after this update (the handler is still running)
         };
         seen_accepts_ = host_.accepts();
+        host_.set_accept_hook([this] { watch_accepts(); }); // the graph starts before the host evaluates the accepted challenge
     }
+    ~ChallengeBridge() override { host_.set_accept_hook({}); }
 
     // The career's stored completion of a challenge (0 none, 1 Owned, 2 Killed), for Progression.GetChallengeCompletionType.
     std::function<int(std::string_view)> completion_type;

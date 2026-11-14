@@ -9999,10 +9999,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 mission_host->consume_auto_signup();
                                 // SignUp.SetAutoSignUp: place the player at that challenge's sign-up and open its poster.
                                 const auto p=mission_host->teleport_to(*next);spawn={p[0],p[1],p[2]};
+                                // ==== career story ==== the game's own teleport (Actor::Teleport, as the Challenge Map's "Go there"): the host
+                                // drop below put an OFF-BOARD player down as if riding, and the next accept then bailed him ~30 m (seen in the
+                                // chain runs since chain1); with the retail graph's boundary volumes live that flight left the challenge area.
+                                if(const auto arrive=mission_host->take_teleport_matrix();arrive&&location_teleport(*arrive,rf::state_category(state)!=500u)){
+                                    std::cout<<"MISSION_ENTRY auto sign-up arrival via Actor::Teleport\n";
+                                }else{
                                 teleport_player_state();if(air!=Air::ground&&lab.has_hook())lab.enter_ground();
                                 lab.restore_linear_drag();drop();air=Air::ground;if(graph)graph->reset_host_trackers();accumulator=0;camera_force_reset=true;
                                 roots.supplied_prediction=std::array<float,4>{f(lab.body()[4]),f(lab.body()[5]),f(lab.body()[6]),0.f};
                                 board_animation.reset();
+                                }
                                 mission_host->map_signup(*next);
                                 std::cout<<"MISSION_ENTRY auto sign-up "<<*next<<" (SignUp.SetAutoSignUp)\n";
                             }

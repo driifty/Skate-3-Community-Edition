@@ -15,6 +15,7 @@
 //        [--wipeout FRAME]                    the player bails (one tick)
 //        [--quit FRAME] [--restart FRAME]     the pause menu's Quit Challenge / Restart Challenge
 //        [--leader-distance METERS]           FollowTheLeader distance fed to the predicates (default 5)
+//        [--leader-distance-at FRAME:METERS]  ... changed from that frame on
 //        [--expect owned|killed|abandoned|running]   exit 1 unless the challenge ended that way
 //
 //   skate3_challenge_bridge_check <game data folder> --all [--frames N] [--no-dlc] [--tsv]
@@ -54,6 +55,7 @@ int main(int argc, char** argv) try {
     std::map<int, std::string> choices;
     std::multimap<int, double> points;
     std::map<int, std::string> gotos;
+    std::map<int, float> distance_changes;
     std::multimap<int, std::pair<int, std::string>> rider_moves;
     bool list_volumes = false;
     std::set<int> arrivals, wipeouts, quits, restarts;
@@ -65,6 +67,10 @@ int main(int argc, char** argv) try {
         else if (arg == "--no-dlc") no_dlc = true;
         else if (arg == "--frames") frames = std::atoi(next().c_str());
         else if (arg == "--leader-distance") leader_distance = static_cast<float>(std::atof(next().c_str()));
+        else if (arg == "--leader-distance-at") {
+            const auto spec = next();
+            if (const auto colon = spec.find(':'); colon != std::string::npos) distance_changes[std::atoi(spec.c_str())] = static_cast<float>(std::atof(spec.c_str() + colon + 1));
+        }
         else if (arg == "--leader-arrive") arrivals.insert(std::atoi(next().c_str()));
         else if (arg == "--wipeout") wipeouts.insert(std::atoi(next().c_str()));
         else if (arg == "--quit") quits.insert(std::atoi(next().c_str()));
@@ -230,6 +236,7 @@ int main(int argc, char** argv) try {
     for (int frame = 1; frame <= frames; ++frame) {
         telemetry.tick = static_cast<std::uint64_t>(frame);
         telemetry.wiping_out = wipeouts.contains(frame);
+        if (const auto it = distance_changes.find(frame); it != distance_changes.end()) leader_distance = it->second;
         host.set_leader_telemetry(leader_distance, leader_distance);
         if (arrivals.contains(frame)) host.leader_arrived();
         if (const auto it = gotos.find(frame); it != gotos.end()) {
