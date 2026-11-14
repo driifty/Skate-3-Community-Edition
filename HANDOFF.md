@@ -29,6 +29,13 @@ build-dist\Skate3Native-playtest refreshed in place, NOT zipped. Main 720500e, n
   calls:" header. build-dist itself: run.bat --hidden --no-controller --frames 600 --audio-out null on a scratch copy of its
   save: exit 0, SHUTDOWN clean, validation 0; that run built the new shader cache.
 - Not driven: park editor, Replay Editor, cheat entry, Call Skater (their sessions checked them).
+- Then (user 2026-11-14: the title bar "still says skate 3 deck veiwer ... keep, res and framerate", "make it say Skate 3";
+  credits "just says S4M Drifty Wispp and claude with a special thanks to codex and Sam Altman", "make sure EA isnt mentioned";
+  "Yes, swap it in"): _internal\skate3.exe replaced with build-main on 1b48c49 (md5 6e81b469b358, icon kept): title
+  "Skate 3 | WxH | fps"; Extras > Credits rolls S4M, Drifty, Wispp, Claude, Special Thanks Codex, Sam Altman. The exported
+  _internal\private\menu\credits.txt (no longer read) and the previous exe went to the coordinator scratchpad
+  playtest-before-296086-title-credits. README / Discord lines added; BUILD_ID kept 296086 (not zipped yet). Checked: ctest
+  194 / 194; in place, hidden, scratch save copy, Extras > Credits opened and screenshotted: exit 0, validation 0.
 
 SOUND FROM THE RETAIL FILES ALONE (2026-11-13 late, Claude side session, branch `sound-retail` off main 39a9f7c, worktree
 `..\skate3-sound-retail`, build `.TESTING BUILDS\builds\sound-retail`; coordinator: the playtest is getting sound, testers have no
