@@ -40,6 +40,8 @@ public:
         std::string world;                 // global data World (dist_downtown ...)
     };
     std::optional<Challenge> challenge(std::string_view name) const;
+    // Every challenges collection with a name, in the database's collection order (base vaults, then the DLC packs').
+    std::vector<Challenge> challenges() const;
     ChallengeGraphCode graph(const Challenge&) const;            // throws when the graph or a handler cannot be read
     // `self` for the challenge: local data, then global data, each through its inheritance chain.
     std::shared_ptr<const ChallengeDataProvider> data(const Challenge&) const;

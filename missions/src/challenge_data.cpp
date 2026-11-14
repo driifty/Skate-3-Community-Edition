@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace skate3::missions {
 namespace sa = skate3::assets;
@@ -178,6 +179,18 @@ std::optional<ChallengeDatabase::Challenge> ChallengeDatabase::challenge(std::st
         if (const auto* v = resolve(*db_, *gd, sa::attrib_hash64("ChallengeType"))) out.type = static_cast<int>(be32(v->raw, 0));
         if (const auto* v = resolve(*db_, *gd, sa::attrib_hash64("Location"))) out.start_locator = heap_str(v->heap, be32(v->raw, 0));
         if (const auto* v = resolve(*db_, *gd, sa::attrib_hash64("World"))) out.world = db_->name(be64(v->raw, 0));
+    }
+    return out;
+}
+
+std::vector<ChallengeDatabase::Challenge> ChallengeDatabase::challenges() const {
+    std::vector<Challenge> out;
+    std::unordered_set<std::uint64_t> seen;
+    for (const auto& c : db_->collections()) {
+        if (c.class_key != kChallenges || !seen.insert(c.key).second) continue;
+        const auto name = db_->name(c.key);
+        if (name.empty()) continue;
+        if (auto ch = challenge(name); ch && ch->key == c.key) out.push_back(std::move(*ch)); // an unnamed key's hex name hashes elsewhere
     }
     return out;
 }

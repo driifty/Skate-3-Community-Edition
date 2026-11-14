@@ -14,14 +14,18 @@
 // highlight reels are not drawn: they complete after their authored time / at once.
 #pragma once
 #if defined(SKATE3_HAS_MISSIONS)
+#include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/fe_format.hpp"
 #include "skate3/assets/park_world_data.hpp"
+#include "skate3/assets/pause_submenus.hpp"
 #include "skate3/missions/challenge_data.hpp"
 #include "skate3/missions/challenge_natives.hpp"
 #include "skate3/scoring.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -38,6 +42,41 @@ namespace sa = skate3::assets;
 using V = sm::ChallengeValue;
 using Matrix = std::array<float, 16>; // rows: x axis, y axis, z axis, translation (location_teleport's layout)
 
+// The setup screen's location lists, read from the game data at run time (db.big + DLC challenges, missions.big locators).
+// RECOVERED: ChallengeAIManager's lists (0x82518E50): event 0 Spot Battle = challenge type 53, 1 S.K.A.T.E. = 4, 2 Hall of Meat =
+// 33, 3 1-Up = 32 (0x82565B28); 0x82565CF8 skips ots_ind_01_ol (key BCD6C7518FC76F57), C9AC65847AD93360 and 1up_bbpk_01
+// (EB6B03C256ACDD4B, the Black Box 1-Up, added only once the Black Box is unlocked). INFERRED: placed challenges (with a World) in
+// collection order; the start is the challenge's Location locator. A location whose locator is not found keeps an empty start
+// (the travel then reports it).
+inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const std::filesystem::path& big_dir) {
+    std::array<std::vector<sa::PartyPlayScreen::Location>, 4> out;
+    try {
+        std::vector<std::filesystem::path> packs;
+        try { packs = sa::find_dlc_bigs(); } catch (const std::exception&) {}
+        const sm::ChallengeDatabase db(big_dir / "db.big", packs);
+        const auto index = sa::load_mission_spatial_index(big_dir.parent_path() / "content", packs);
+        constexpr std::array<int, 4> types{53, 4, 33, 32};
+        std::size_t missing = 0;
+        for (const auto& c : db.challenges()) {
+            if (c.key == 0xBCD6C7518FC76F57ull || c.key == 0xC9AC65847AD93360ull || c.key == 0xEB6B03C256ACDD4Bull || c.world.empty()) continue;
+            const auto event = std::find(types.begin(), types.end(), c.type);
+            if (event == types.end()) continue;
+            std::string start;
+            if (const auto it = index.locations.find(c.start_locator); it != index.locations.end()) {
+                char text[96];
+                std::snprintf(text, sizeof text, "%.3f,%.3f,%.3f", it->second.rows[3][0], it->second.rows[3][1], it->second.rows[3][2]);
+                start = text;
+            } else ++missing;
+            out[static_cast<std::size_t>(event - types.begin())].push_back({c.name, c.title_id, c.world, start});
+        }
+        std::printf("PARTY_PLAY locations from the game data: %zu Spot Battle, %zu S.K.A.T.E., %zu Hall of Meat, %zu 1-Up (%zu without a start)\n",
+                    out[0].size(), out[1].size(), out[2].size(), out[3].size(), missing);
+    } catch (const std::exception& e) {
+        std::printf("PARTY_PLAY no locations from the game data: %s\n", e.what());
+    }
+    return out;
+}
+
 // One 60 Hz game tick, as main.cpp's scoring block sees it.
 struct Tick {
     std::array<float, 3> position{};                        // the skater on show (deck)
@@ -47,7 +86,12 @@ struct Tick {
     bool sequence_completed = false;
     std::optional<float> sequence_points;
     int air_spin_180 = 0;                                   // the finished air's half turns (ScoreState::finished)
-    int bones_broken = 0;                                   // the profile's bones-broken total (a rise = a bone broke)
+    // Hall of Meat: this bail's bone damage (stats_feed.hpp BailDamage = WipeoutScorer UpdateBones 82DAE9A8 / DamageBone 82DAE6F0).
+    // Trick.GetHOMScore reads BailScoringOutData word 299 (PhysOut+60 +13532, ChallengeHOMManager::WipeoutOverMsg 825694D8) =
+    // GetBoneScore 82DAD448 + the bonus sum 82DADA30 (moving / drop time graphs, rotation, body tweaks, entity hits; OutputBailData
+    // 82DADC48). PROVISIONAL: only the bone score is ported, the bonus terms are 0.
+    std::optional<std::uint32_t> hom_bone_score;
+    int bones_broken = 0;                                   // bones at BreakPart or worse in this bail (a rise = a bone broke)
 };
 
 class Host final : public sm::ChallengeGame {
@@ -296,6 +340,7 @@ private:
             log.push_back("PARTY_PLAY player " + std::to_string(id + 1) + " line " + std::to_string(static_cast<int>(*t.sequence_points)));
             sm::challenge_sequence_complete(*runtime_, *context_, id, *t.sequence_points, false);
         }
+        if (t.wiping_out && t.hom_bone_score) hom_[id] = static_cast<int>(*t.hom_bone_score); // read at wipeoutover (hall_of_meat)
         if (t.wiping_out && !wiping_) post_now("wipeout", {{"PlayerID", pid}, {"IsAPhysicsTeleport", V::boolean(false)}});
         if (t.wipeout_over && !wipeout_over_) post_now("wipeoutalmostover", {{"PlayerID", pid}, {"TimeToTeleport", V::number(0.5)}});
         if (!t.wiping_out && wiping_) post_now("wipeoutover", {{"PlayerID", pid}});

@@ -68,6 +68,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace skate3::viewer::host {
@@ -560,6 +561,8 @@ public:
         if(party_play_request_)pause_fe->toggle();
         return std::exchange(party_play_request_,std::nullopt);}
     const std::vector<std::string>& party_play_recipes()const{return party_play_recipes_;} // each player's pro (the request's)
+    // The party's locations per event, from the game data (the deck viewer's challenge database and missions.big locators).
+    std::function<std::array<std::vector<assets::PartyPlayScreen::Location>,4>()> party_play_locations;
     // A localization key as UTF-8 (the base strings, then the DLC packs'); the key itself when nothing has it.
     std::string localize_utf8(std::string_view key)const{const auto t=crossbar_model->localize(key);return t.empty()?std::string(key):assets::fe_utf8(t);}
     // ==== Party Play ==== the ready screen between turns (partyplay/partyplay_start, FE state 32): FrontEnd.OpenPressADialog.
@@ -1525,8 +1528,7 @@ private:
             }catch(const std::exception& e){std::cerr<<"FE screen Popup unavailable: "<<e.what()<<'\n';}
         }
         // SinglePlayer > Party Play (FE state 31, partyplay/partyplay from the DLC data). A on a location: TU3 starts that challenge
-        // as GM_PartyPlay; the port has no party-play round runtime, so the host reloads at the challenge's start locator (any
-        // challenge: Party Play does not ask the career, unlike the Challenge Map's teleport).
+        // as GM_PartyPlay; the host reloads at the challenge's start locator and the deck viewer runs its rounds (party_play_host.hpp).
         if(const auto context=load_movie("source/screens/partyplay/partyplay_start")){ // ==== Party Play ==== FE state 32 (PartyPlayPress_Start)
             try{party_start_=std::make_unique<assets::PartyPlayStartScreen>(context);configure_screen(*party_start_);
                 party_start_->format=[this](std::string_view key,int value){return assets::fe_format(localize_utf8(key),{std::to_string(value)});};}
@@ -1541,8 +1543,33 @@ private:
                 party_play_=std::make_unique<assets::PartyPlayScreen>(context);configure_screen(*party_play_);
                 party_play_->start=[this](const assets::PartyPlayScreen::Location& at,int players){
                     party_play_request_=at;party_play_recipes_=party_play_->player_recipes();
-                    std::cout<<"PARTY_PLAY start "<<at.challenge<<" ("<<at.world<<" at "<<at.start<<", "<<players<<" players): the party-play rounds are not ported\n";
+                    std::cout<<"PARTY_PLAY start "<<at.challenge<<" ("<<at.world<<" at "<<at.start<<", "<<players<<" players)\n";
                 };
+                // The characters from db.big at run time. RECOVERED (export_menu_data.py's notes): the marquee list 0x830C1220 =
+                // every leaf characters_marquee (0x82C2BCB8), offered when Hash_95E4332C22316FF9 (layout +8, 0x8260FA08) and
+                // Hash_9A19F602E62EC9E0 (+9, 0x82461550) are set; the label Hash_174B301910A902C9 (+4, 0x8260FCE0); collection order.
+                party_play_->load_skaters=[this]{
+                    std::vector<assets::PartyPlayScreen::Skater> out;
+                    if(!sound_db)return out;
+                    const auto& db=*sound_db;
+                    const auto* root=db.find_collection("characters_marquee","default");
+                    if(!root)return out;
+                    std::unordered_set<std::uint64_t> parents;
+                    for(const auto& c:db.collections())if(c.class_key==root->class_key)parents.insert(c.parent);
+                    const auto set=[&](const assets::AttribCollection& c,std::uint64_t field){const auto f=db.resolve_field(c,field);
+                        return f&&f->value&&std::any_of(f->value->raw.begin(),f->value->raw.end(),[](std::uint8_t b){return b!=0;});};
+                    std::unordered_set<std::uint64_t> seen;
+                    for(const auto& c:db.collections()){
+                        if(c.class_key!=root->class_key||parents.contains(c.key)||!seen.insert(c.key).second)continue;
+                        try{
+                            if(!set(c,0x95E4332C22316FF9ull)||!set(c,0x9A19F602E62EC9E0ull))continue;
+                            const auto label=db.resolve_field(c,0x174B301910A902C9ull);
+                            out.push_back({db.name(c.key),label&&label->value?label->value->text():std::string()});
+                        }catch(const std::exception&){}
+                    }
+                    std::cout<<"PARTY_PLAY "<<out.size()<<" skaters from db.big characters_marquee\n";
+                    return out;};
+                party_play_->load_locations=[this]{return party_play_locations?party_play_locations():std::array<std::vector<assets::PartyPlayScreen::Location>,4>{};};
             }catch(const std::exception& e){std::cerr<<"FE screen PartyPlay unavailable: "<<e.what()<<'\n';}
         }
         // Edit Skaters > Edit Skater: Create-A-Skater (FE state 15, cas/createskater).

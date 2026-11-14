@@ -17,6 +17,12 @@ public:
         if (stats_.available()) bail_damage_ = assets::BailDamage::load(db, stats_.bail_damage_constants());
     }
 
+    // ==== Party Play ==== this bail's bone damage so far (HoM WipeoutScorer GetBoneScore 82DAD448 and the bone levels)
+    std::optional<assets::BailDamageResult> bail_result() const {
+        if (!bail_damage_) return std::nullopt;
+        return bail_damage_->result();
+    }
+
     void begin_bail() {
         bail_frames_ = 0;
         bail_recorded_ = false;

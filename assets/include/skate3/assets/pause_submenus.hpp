@@ -322,6 +322,11 @@ public:
     struct Location { std::string challenge, title, world, start; }; // start: "x,y,z" of its start locator
     // A on a location: TU3 0x8260F838 sets GM_PartyPlay and starts that challenge in its world (the rounds are challenges).
     std::function<void(const Location&, int players)> start;
+    // The lists, read from the game data at run time by the host (db.big characters_marquee, the challenges and missions.big
+    // locators). Unset or empty: the old converted private/menu/partyplay.txt (only when the game data is missing).
+    struct Skater { std::string recipe, name_id; };
+    std::function<std::vector<Skater>()> load_skaters;
+    std::function<std::array<std::vector<Location>, 4>()> load_locations;
     // The players' skaters (marquee recipe names, e.g. "mike_carroll"), in player order: what vt[4] 0x8260ED48 loads.
     std::vector<std::string> player_recipes() const;
 protected:

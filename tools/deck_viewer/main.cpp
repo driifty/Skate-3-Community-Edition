@@ -2552,6 +2552,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(open_menu&&menu_enabled&&menu->front_end_closed()) menu->toggle();
             if(menu)menu->set_trick_analyzer_trace(trick_analyzer_trace); // ==== trick analyzer ====
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
+#if defined(SKATE3_HAS_MISSIONS)
+            if(menu&&!menu->party_play_locations&&options.game_big_dir) // ==== Party Play ==== the setup's locations from the game data
+                menu->party_play_locations=[big=*options.game_big_dir]{return party_play::locations(big);};
+#endif
             // ==== cheat codes ==== Options > Extras > Enter Cheat Code (assets/cheat_codes.hpp, research/CHEAT_CODES.md): the text
             // accepted in the entry popup (PauseMenuHost::code_entry, over Extras) runs TU3's compare 0x82656080 and effect handler
             // 0x82656198 with this run's game mode (free skate = Free Play), the profile and the world, then TU3's popup. Set for
@@ -7583,11 +7587,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::optional<skate3::viewer::frame_profile::Scope> profile_post_lab;profile_post_lab.emplace(skate3::viewer::frame_profile::post_lab);
             if(party&&party->running()){ // ==== Party Play ==== this tick's gameplay messages to the challenge (party_play_host.hpp)
                 const auto& b=lab.body();party_play::Tick pt;pt.position={f(b[4]),f(b[5]),f(b[6])};pt.valid=true;
-                if(score_feed.loaded()&&score_feed.module().tick()!=party_last_score_tick){ // the module stepped this tick: its events are new
-                    party_last_score_tick=score_feed.module().tick();const auto& t=score_feed.telemetry();
-                    pt.events=&score_feed.module().events();pt.in_air=t.in_air;pt.wiping_out=t.wiping_out;pt.went_off_board=t.went_off_board;
-                    pt.sequence_completed=t.sequence_completed;pt.sequence_points=t.sequence_points;pt.air_spin_180=score_feed.module().state().finished.air_spin_180;
-                    if(wipeout)pt.wipeout_over=pt.wiping_out&&wipeout->state.over;}
+                if(score_feed.loaded()){const auto& t=score_feed.telemetry();
+                    pt.in_air=t.in_air;pt.wiping_out=t.wiping_out;
+                    if(wipeout)pt.wipeout_over=pt.wiping_out&&wipeout->state.over;
+                    if(score_feed.module().tick()!=party_last_score_tick){ // the module stepped this tick: its events are new
+                        party_last_score_tick=score_feed.module().tick();
+                        pt.events=&score_feed.module().events();pt.went_off_board=t.went_off_board;
+                        pt.sequence_completed=t.sequence_completed;pt.sequence_points=t.sequence_points;pt.air_spin_180=score_feed.module().state().finished.air_spin_180;}}
+                if(pt.wiping_out)if(const auto bail=stats_feed.bail_result()){ // Hall of Meat: this bail's bone score and broken bones
+                    pt.hom_bone_score=bail->score;for(const auto level:bail->levels)if(level>=assets::BailDamageLevel::break_part)++pt.bones_broken;}
                 party->tick(pt);for(const auto& l:std::exchange(party->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
             }
             if(mission_host){const auto& b=lab.body();
@@ -10248,7 +10256,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // "mode/frame:action" runs only in that mode (career / picker / freeplay, as SKATE3_SCENE_INPUT), so one script
                         // survives the Free Play picker's round trip through the character-creator set (which restores the arguments)
                         if(const auto slash=token.find('/');slash!=std::string::npos&&slash<token.find(':')){
-                            if(token.substr(0,slash)!=(scene_picker?"picker":session.active?"freeplay":"career"))continue;
+                            const auto scope=token.substr(0,slash);
+#if defined(SKATE3_HAS_MISSIONS)
+                            // ==== Party Play ==== "ready/F:select" only while the ready screen is up, "end/F:back" only on the results
+                            if(scope=="ready"||scope=="end"){if(!party||!(scope=="ready"?menu->party_start_active():party_end_open))continue;}
+                            else
+#endif
+                            if(scope!=(scene_picker?"picker":session.active?"freeplay":"career"))continue;
                             token=token.substr(slash+1);}
                         const auto colon=token.find(':');
                         if(colon==std::string::npos||std::stoull(token.substr(0,colon))!=viewer.presented_frames())continue;
