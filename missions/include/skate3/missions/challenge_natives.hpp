@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The natives TU3 binds into a challenge's Lua state (Lua::Module* functions, registered by name tables in the TU3 image), ported
+// for the challenges Party Play runs (stategraphs skate, 1up, spot_battle, hall_of_meat). Each native says what TU3 does
+// (address) and what the port does. Natives that only touch online play, AI pros, speech, telemetry or debug text are explicit
+// no-ops with their TU3 result. Research: research/PARTY_PLAY.md "Natives".
+//
+// The HUD and results natives keep TU3's HUD data (HUDManager2 groups, LeaderboardHUDData, central message, countdown / timer,
+// ABD and DPO data, the results screen rows) in ChallengeHud / ChallengeResults; the host draws them. World actions (moving a
+// skater, switching the active player, fades, highlight reels, presentations) go to ChallengeGame, which posts the completion
+// messages the graphs wait for.
+#pragma once
+#include "skate3/missions/challenge_runtime.hpp"
+#include <array>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace skate3::missions {
+
+std::uint32_t tu3_hash32(std::string_view text); // GetHashValue32 (HUD group names, location names)
+
+struct ChallengeHud {
+    struct Group {
+        std::vector<int> components;   // HUD2.eHUDComponent values (CreateGroup)
+        std::map<int, bool> shown;      // HUD2.Show(group, component, on)
+        bool loaded = false;            // hudloaded sent
+    };
+    std::map<std::string, Group> groups;
+    std::vector<std::string> active;    // HUDManager2::AddGroupToActive order
+    struct Central {                    // the "central" HUD instance (0x82663F38 / 0x826640F0 / 0x82664038)
+        std::string id;                 // HAL id (or literal) of the message
+        int type = 0;                   // the int argument (HUD2.eMessageColour / message kind)
+        std::array<std::string, 4> args;
+        int audio = 0;                  // ShowCentralMessage's last int / Modified's bool
+        enum class Kind { Plain, Modified, Custom } kind = Kind::Plain;
+        int serial = 0;                 // bumps on every new message
+    } central;
+    bool modified_visible = false;      // ShowModifiedCentralMessage until ClearModifiedCentralMessage
+    struct Countdown { int value = 0; bool on = false; int serial = 0; } countdown; // HUD2.StartCountdown -> "countdown"
+    struct Timer { int timer_id = -1; bool on = false; } timer;                   // HUD2.StartTimer -> "timer"
+    struct Row {
+        std::string name;
+        int rank = 0;
+        int value = 0;                  // LeaderboardHUDSetInt
+        double fvalue = 0;              // LeaderboardHUDSetFloat
+        bool highlight = false, ignored = false, turn = false;
+        int team = 0;
+    };
+    struct Leaderboard {
+        int menu_type = -1;             // HUD2.eLeaderboardHUDMenuType
+        int count = 0;
+        bool teams = false;
+        std::vector<Row> rows;          // one per player id
+        std::string variant;            // LeaderboardHUDSetVariantString
+    } leaderboard;
+    struct SkateLetters { int letters = 0; bool on = false; bool flag = false; int serial = 0; } skate; // ShowSkateMessage
+    struct Abd {                        // ABDHUDData (S.K.A.T.E.'s set / copy tricks and the already-been-done list)
+        std::string set_trick, copy_trick;
+        std::vector<std::string> list;
+        bool list_visible = true;
+    } abd;
+    struct Dpo { std::string title; int format = 0, icon = 0; double a = 0, b = 0; int colour = 2; } dpo;
+};
+
+struct ChallengeResults {               // FrontEnd.Results_* (the challenge results screen data, FEResults)
+    bool open = false;
+    int menu_type = -1, active_menu = -1;
+    int players = 0;
+    std::string title;
+    std::vector<std::string> columns;
+    struct Row { std::string name; std::vector<ChallengeValue> values; bool ignored = false; };
+    std::vector<Row> rows;
+    std::vector<int> end_options;       // FrontEnd.SetEndChallengeOption (eSk8BEEndMissionOptions)
+    std::string dialog;                 // OpenContinueRetryDialog / OpenPressADialog: "continue_retry" / "press_a"
+    int press_a_player = 0, press_a_round = 0; // OpenPressADialog(player + 1, round): FE state 32 +60 / +64 (partyplay_start)
+    bool retry_allowed = false, continue_allowed = false; // OpenContinueRetryDialog(+61, +60)
+};
+
+// cSkateChallengeManager (S.K.A.T.E.'s trackers).
+struct SkateTrackers {
+    struct Item { int trick = -1; int player = -1; int spin = 0; bool flag = false; };
+    std::vector<Item> already_done;     // AddTrickToAlreadyBeenDoneList
+    int list_limit = 5;                 // SetAlreadyBeenDoneListItemLimit / ABDListItemLimit
+    int current = -1;                   // +220
+    std::optional<Item> attempt, set;   // +228 attempt item, +272 set item
+};
+
+struct ChallengeContext {
+    int game_mode = 2;                  // Challenge.GameMode (0x828401D0): PartyPlay = 2
+    std::string challenge_name;
+    int challenge_type = -1;
+    ChallengeHud hud;
+    ChallengeResults results;
+    SkateTrackers skate;
+    bool pause_disabled = false;        // Pause.DisablePauseMenuAndBackpack
+    int winner = -1, winning_team = -1; // Results.SetWinner / SetWinningTeam
+    bool challenge_completed = false;   // Challenge.CompleteChallenge
+    int completion = -1;                // its EActivityCompletionType
+    int next_handle = 1;                // light handles for highlight / presentation / objective / indicator groups
+    struct ObjectiveGroup { int player = -1; bool enabled = false; };
+    std::map<int, ObjectiveGroup> objective_groups; // Objectives.MakeObjectives(playerID) groups
+    std::vector<std::string> trace;     // native calls the host may log
+};
+
+// What the natives need from the game (TU3: PlayersBackEnd, GameInputManager, cChallengeTeleportManager, effects, scoring).
+class ChallengeGame {
+public:
+    virtual ~ChallengeGame() = default;
+    // PlayersBackEnd (dword_83067068, 168-byte rows: +32 name): Party Play's players, ids 0..count-1.
+    virtual int player_count() const = 0;
+    virtual std::string player_name(int id) const = 0;
+    // GameInputManager vt+32 / vt+40: the player whose camera / input is current (Online.GetLocalPlayerID, SwitchCamera).
+    virtual int input_player() const = 0;
+    virtual void set_input_player(int id) = 0;
+    // ChallengeManager.SetPlayer: message 1221864495 -> PartyPlayUI 0x8289B0B8 (that player's skater and controller).
+    virtual void set_active_player(int id) = 0;
+    // cChallengeTeleportManager::TeleportPlayer 0x82D54C90 (AI.RepositionAI): move player `id` to a locator; the game posts
+    // skaterteleportcomplete { PlayerID } (and teleporttransitionfinished after a faded one) when done.
+    virtual void teleport_player(ChallengeRuntime&, int id, const std::string& locator, int pos, bool reposition_marker,
+                                 double transition_seconds) = 0;
+    // cChallengeEffectsManager::StartEffect 0x82D5BEB0: OOB / FadeIn / FadeOut / FadeOutFadeIn over `seconds`; the game posts
+    // effectfinished { Effect } when it ends.
+    virtual void start_effect(ChallengeRuntime&, int effect, double seconds) = 0;
+    // Presentations / NIS / highlight reels: the game posts presentationeventgroupfinished, nischallengenotify and
+    // highlightreelcomplete when they end (the port shows none yet and completes them at once).
+    virtual void play_presentation(ChallengeRuntime&, int group) = 0;
+    virtual void enter_nis(ChallengeRuntime&) = 0;
+    virtual void play_highlights(ChallengeRuntime&, int group) = 0;
+    // Scoring (the player's PhysOut scoring data).
+    virtual int hom_score(int id) const = 0;                    // Trick.GetHOMScore (+13532)
+    virtual int completed_air_180s(int id) const = 0;           // Trick.GetCompletedAir180Count
+    virtual double completed_sequence_score(int id) const = 0;  // Trick.GetCompletedSequenceScore
+    virtual bool in_air_with_valid_launch(int id) const = 0;    // Trick.IsInAirWithValidLaunchTrick
+    // Scorable table 0x820862A8 (24-byte rows): type at +0x10, name at +0x14.
+    virtual int trick_type(int scorable) const = 0;
+    virtual std::string trick_name(int scorable) const = 0;
+    virtual int trick_index(int scorable) const = 0;           // TrickScoringSettings::LookupTrick
+    // The player's current trick for Skate.MatchedPattern / UpdateAttemptItem: scorable id (+9840) and flip-in flags.
+    virtual std::optional<std::pair<int, bool>> last_trick(int id) const = 0;
+    virtual double random(double lo, double hi) = 0;            // Sk8::IRandom::GetRandom
+    virtual void session_marker(bool set) = 0;
+    virtual void reset_dmos() = 0;
+    virtual void hud_changed() {}                               // a HUD / results native ran (the host redraws)
+};
+
+void register_challenge_natives(ChallengeRuntime&, ChallengeGame&, ChallengeContext&);
+
+// The game finished a line for `player` (the ScoreModule's sequence complete): posts sequencecomplete { PlayerID, SequenceScore,
+// Wipedout }, then objectivecomplete { ObjectiveGroup, ObjectiveIndex = 0 } for each enabled objective group of that player (1-Up's
+// objective 1up_sequence_anywhere: kind 5, predicate `return true`, completes on every finished line). INFERRED order: TU3's
+// objective manager evaluates on its own tick after the score feed.
+void challenge_sequence_complete(ChallengeRuntime&, ChallengeContext&, int player, double score, bool wipedout);
+
+// A scripted game for console runs and tests (the lab): players "Player 1".., instant teleports / effects / presentations,
+// and a script of timed events (posted as the messages the graphs handle):
+//   FRAME message key=value ...      e.g.  300 aircompleted PlayerID=$active FirstScorableId=12 Wipedout=0
+//   FRAME hudcontinue | hudretry      (the results screen's buttons)
+// `$active` is the active player, `$input` the input player.
+class HeadlessPartyGame final : public ChallengeGame {
+public:
+    explicit HeadlessPartyGame(int players);
+    void add_script_line(const std::string&);
+    // Auto-play: each player acts on the graph's waiting states (skate: leave the start volume, enter the spot, land a flip
+    // trick; 1up / spot_battle: score a line; hall_of_meat: bail). Player p scores 5000 - 1500 p; in S.K.A.T.E. player 0 copies
+    // every trick and the others miss.
+    bool auto_play = false;
+    std::shared_ptr<const ChallengeDataProvider> self;
+    void frame(ChallengeRuntime&, int frame);
+    bool finished() const { return finished_; }
+    std::vector<std::string> take_log() { return std::exchange(log_, {}); }
+    ChallengeContext* context = nullptr;
+
+    int player_count() const override { return players_; }
+    std::string player_name(int id) const override;
+    int input_player() const override { return input_; }
+    void set_input_player(int id) override;
+    void set_active_player(int id) override;
+    void teleport_player(ChallengeRuntime&, int id, const std::string& locator, int pos, bool marker, double seconds) override;
+    void start_effect(ChallengeRuntime&, int effect, double seconds) override;
+    void play_presentation(ChallengeRuntime&, int group) override;
+    void enter_nis(ChallengeRuntime&) override;
+    void play_highlights(ChallengeRuntime&, int group) override;
+    int hom_score(int id) const override;
+    int completed_air_180s(int) const override { return 0; }
+    double completed_sequence_score(int id) const override { const auto it = seq_.find(id); return it == seq_.end() ? 0 : it->second; }
+    bool in_air_with_valid_launch(int) const override { return false; }
+    int trick_type(int scorable) const override;
+    std::string trick_name(int scorable) const override;
+    int trick_index(int scorable) const override { return scorable; }
+    std::optional<std::pair<int, bool>> last_trick(int id) const override;
+    double random(double lo, double hi) override;
+    void session_marker(bool) override {}
+    void reset_dmos() override {}
+    void hud_changed() override;
+
+private:
+    struct Event { int frame; std::string message; std::vector<std::pair<std::string, std::string>> fields; };
+    int players_ = 2, input_ = 0, active_ = 0;
+    std::vector<Event> script_;
+    std::vector<std::pair<int, std::pair<std::string, ChallengeValue>>> delayed_; // frames left, message
+    std::map<int, int> hom_;
+    std::map<int, std::pair<int, bool>> last_trick_;
+    std::uint32_t seed_ = 12345;
+    bool finished_ = false;
+    int frame_ = 0;
+    std::vector<std::string> log_;
+    int last_central_ = 0;
+    int dialog_frames_ = 0;
+    std::map<int, double> seq_;
+    std::string policy_state_;
+    int policy_frames_ = 0, set_trick_ = 10;
+    void policy(ChallengeRuntime&);
+};
+
+} // namespace skate3::missions
