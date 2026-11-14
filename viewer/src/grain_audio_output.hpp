@@ -678,7 +678,9 @@ public:
             mixmap_->set_input(physics, 11, 0);
             mixmap_->set_input(physics, 12, spatial.soft_wheels ? 32767 : 0);
             mixmap_->set_input(physics, 13, 0); // local-player relative velocity
-            mixmap_->set_input(physics, 14, speed_word(speed, 0x44D2A51Eu));
+            // UpdateNicotine 824B19C8: input 14 = mLastPlayerSpeed x 1685.16, the skater's |COM velocity| (SkaterData +0x6C),
+            // not the deck speed of inputs 0 / 1 / 7 / 8. It drives the SenseOfSpeed wind's dry level and the rocket level.
+            mixmap_->set_input(physics, 14, speed_word(com_speed, 0x44D2A51Eu));
             // Class_grind owns a separate Rail MixMap object. Its two edge inputs
             // distinguish a held grind from the first frame after leaving one.
             constexpr auto rail = mixmap_keys::obj(1, 3, 0);
