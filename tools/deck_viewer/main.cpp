@@ -3001,6 +3001,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // meet_photographers), and the --play-movie nis:<scene> test hook's scene
             std::vector<std::string> scenes;
             if(play_movie.starts_with("nis:"))scenes.push_back(play_movie.substr(4));
+            for(auto& queued:retail_career->queued_scenes())if(std::find(scenes.begin(),scenes.end(),queued)==scenes.end())scenes.push_back(std::move(queued)); // waiting behind a teleport into this world
             for(const auto& [challenge,scene]:std::initializer_list<std::pair<const char*,const char*>>{{"film_univ_05","02_Reda_Passes_Baton"},{"ftl_univ_03","03_Reda_Leaves_Shingo"},{"film_skpk_univ_01","04_Meet_Photographers"}})
                 if(!retail_career->completed(challenge)&&std::find(scenes.begin(),scenes.end(),scene)==scenes.end())scenes.push_back(scene);
             std::map<std::string,std::size_t> instances;std::size_t built=0;
@@ -10261,6 +10262,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 bool continue_tail=false;
 #if defined(SKATE3_HAS_CHALLENGE)
                 if(graph_continue_frames>0&&--graph_continue_frames==0)continue_tail=true;
+                // ==== career story ==== presentations that wait behind a story teleport (RetailCareer::events_held) go on a second
+                // after the arrival, once no reward screen is open (HOST timing: TU3 runs the next event under its load fade)
+                {static int held_frames=0;
+                    if(retail_career&&retail_career->events_held()&&!continue_tail&&graph_continue_frames==0&&!story_movie&&!story_nis&&menu&&!menu->end_challenge_active()
+                       &&!menu->reward_summary_active()&&!menu->milestone_unlock_active()&&!menu->teammate_unlock_active()&&!(challenge_bridge&&challenge_bridge->running())){
+                        if(++held_frames>=60){held_frames=0;retail_career->release_events();continue_tail=true;std::cout<<"CAREER_EVENT the presentations behind the teleport go on"<<std::endl;}
+                    }else held_frames=0;}
                 // ==== story movies ==== progression Events type 64 (FMV 822FFF70 -> FE state 24, the movie player): the next
                 // queued movie plays before the rest of the tail (TU3 runs the progression graph's events before the reward
                 // screens); when it ends or is skipped (A / Start, scripted accept) the tail runs again.

@@ -113,13 +113,30 @@ public:
     void consume_auto_signup() { auto_signup_.reset(); }
     // Events type 8 of the progression graphs: where the story puts the player (a locator name and a world collection name).
     struct EventTeleport { std::string locator, world; };
-    std::optional<EventTeleport> take_event_teleport() { return std::exchange(event_teleport_, std::nullopt); }
-    // Events type 64: the movies the story plays (fe_movie record names), oldest first.
+    std::optional<EventTeleport> take_event_teleport() {
+        drain_teleports();
+        return std::exchange(event_teleport_, std::nullopt);
+    }
+    // The story's presentations in the order the graphs asked for them: Events type 64 movies (fe_movie record names), type 5
+    // cutscenes ("nis:<scene>") and type 8 teleports ("tp:<locator>|<world>"). A teleport ends the pass: the movies and
+    // cutscenes before it have played, the game applies it (take_event_teleport), and what follows plays after the arrival
+    // (events_held; TU3 runs the events one after the other, e.g. the movie skate_park_flyby, the teleport back to University,
+    // then the cutscene 04_Meet_Photographers there).
     std::optional<std::string> take_event_movie() {
+        if (drain_teleports()) return std::nullopt;
         if (event_movies_.empty()) return std::nullopt;
         auto name = std::move(event_movies_.front());
         event_movies_.erase(event_movies_.begin());
         return name;
+    }
+    bool events_held() const { return held_ && !event_movies_.empty(); } // presentations wait behind a teleport
+    void release_events() { held_ = false; }
+    // The cutscenes still queued (their cast is loaded with the world).
+    std::vector<std::string> queued_scenes() const {
+        std::vector<std::string> out;
+        for (const auto& entry : event_movies_)
+            if (entry.starts_with("nis:")) out.push_back(entry.substr(4));
+        return out;
     }
     void queue_event_movie(std::string name) { event_movies_.push_back(std::move(name)); } // the --play-movie test hook
     // The rewards the progression saved to show on their own pages (RewardTracker +8: Unlock.UnlockProgressionReward(name,
@@ -274,7 +291,7 @@ public:
                     continue;
                 }
                 if (number(at) == 8) {
-                    event_teleport_ = EventTeleport{text(at + 1), text(at + 2)};
+                    event_movies_.push_back("tp:" + text(at + 1) + "|" + text(at + 2)); // in order with the movies / cutscenes
                     std::cout << "CAREER_EVENT " << where << " teleport to " << text(at + 1) << " in " << text(at + 2) << std::endl;
                     continue;
                 }
@@ -300,6 +317,20 @@ private:
     bool begun_{};
     std::optional<std::string> auto_signup_;
     std::optional<EventTeleport> event_teleport_;
+    bool held_ = false;
+    // The teleports at the head of the queue become the teleport to apply (the last of a run of them, as before).
+    bool drain_teleports() {
+        bool any = false;
+        while (!event_movies_.empty() && event_movies_.front().starts_with("tp:")) {
+            const auto entry = event_movies_.front().substr(3);
+            event_movies_.erase(event_movies_.begin());
+            const auto bar = entry.find('|');
+            event_teleport_ = EventTeleport{entry.substr(0, bar), bar == std::string::npos ? std::string() : entry.substr(bar + 1)};
+            any = true;
+        }
+        if (any) held_ = !event_movies_.empty();
+        return any;
+    }
     bool discovery_allowed_ = false;
     std::set<std::uint64_t> discovered_; // attrib_hash64(challenge name)
     std::vector<Popup> popups_;

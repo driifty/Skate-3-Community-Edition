@@ -522,3 +522,16 @@ Map of the port's character pipeline for this: session notes `nis-actors-pipelin
   replay / film scenes bloom to white in TU3, the port fades them to black too.
 * Letterbox (RECOVERED): bar height = 0.125 x the take's LETTERBOX element (`ICEUserChannelLetterBox` 0x82677BA8), and NO
   take of ice_000.bin keys it (scan of every take), so no scene has bars; `FrontEndState_NIS` loads no movie.
+
+## 21. The story's presentations keep their order across teleports (2026-11-14 late)
+
+* RECOVERED (the progression graphs' deferred event lists, in firing order): `film_univ_05/trigger_baton_pass` = cutscene 02
+  then a teleport in University; `ftl_univ_03/trigger_reda_leave` = cutscene 03 then a teleport to the training park
+  (`dist_startpark_progression`); `ftl_univ_03/trigger_startpark_intro` = cutscene `Create_start_intro`;
+  `tut_skpk_univ_01/initial` = the movie `skate_park_flyby` then a teleport back to University;
+  `tut_skpk_univ_01/meet_photographers` = cutscene 04, an achievement, a teleport in University. So a teleport sits BETWEEN
+  presentations: `Create_start_intro` plays in the training park, 04 plays in University.
+* In the game: `RetailCareer` keeps the teleports in the presentation queue; a pass of the Continue tail plays the movies /
+  cutscenes up to the next teleport, the teleport is applied (in place or by a world load), and the rest plays after the
+  arrival (HOST timing: one second of idle gameplay, no reward screen open; TU3 goes on under its load fade). The cast of
+  the cutscenes still queued is loaded with the new world.
