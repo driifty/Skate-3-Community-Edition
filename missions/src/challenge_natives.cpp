@@ -698,6 +698,7 @@ void HeadlessPartyGame::frame(ChallengeRuntime& rt, int frame) {
             dialog_frames_ = 0;
             const std::string d = std::exchange(context->results.dialog, {});
             if (d == "press_a") { log_.push_back("press A (player " + std::to_string(context->results.press_a_player) + ", round " + std::to_string(context->results.press_a_round) + ")"); rt.post("hudcomplete", V::table()); }
+            else if (rematches > 0) { --rematches; log_.push_back("end dialog: retry"); context->results.open = false; rt.post("hudretry", V::table()); }
             else { log_.push_back("end dialog: continue"); context->results.open = false; rt.post("hudcontinue", V::table()); }
         }
     } else dialog_frames_ = 0;

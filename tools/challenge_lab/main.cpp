@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
     std::vector<std::filesystem::path> dlc;
     bool list = false, trace = false, auto_play = false;
     std::string fields, script, spatial;
-    int party = 0, party_all = 0, frames = 60 * 60 * 10;
+    int party = 0, party_all = 0, rematches = 0, frames = 60 * 60 * 10;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--dlc" && i + 1 < argc) dlc.emplace_back(argv[++i]);
@@ -58,6 +58,7 @@ int main(int argc, char** argv) {
         else if (a == "--fields" && i + 1 < argc) fields = argv[++i];
         else if (a == "--party" && i + 1 < argc) party = std::stoi(argv[++i]);
         else if (a == "--party-all" && i + 1 < argc) party_all = std::stoi(argv[++i]);
+        else if (a == "--rematch" && i + 1 < argc) rematches = std::stoi(argv[++i]);
         else if (a == "--script" && i + 1 < argc) script = argv[++i];
         else if (a == "--frames" && i + 1 < argc) frames = std::stoi(argv[++i]);
     }
@@ -170,6 +171,7 @@ int main(int argc, char** argv) {
         }
         HeadlessPartyGame game(party);
         game.auto_play = auto_play;
+        game.rematches = rematches;
         game.self = self;
         if (!script.empty()) {
             std::ifstream in(script);

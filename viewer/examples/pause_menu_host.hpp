@@ -205,7 +205,16 @@ public:
     // ==== Party Play ==== the versus results (challenge/throwdownresults): rows, letters / ranks and the party's end options.
     bool open_throwdown_results(std::vector<assets::EndMissionOption> slots,int type,std::string title,std::vector<assets::ThrowdownRow> rows,bool won){
         if(!throwdown_results_)return false;throwdown_results_->setup(std::move(slots),type,std::move(title),std::move(rows),won);
-        if(throwdown_results_->is_open())throwdown_results_->close();throwdown_results_->open();return true;}
+        if(throwdown_results_->is_open())throwdown_results_->close();throwdown_results_->open();
+        {char* e=nullptr;std::size_t n=0;const bool trace=_dupenv_s(&e,&n,"SKATE3_TRACE_THROWDOWN")==0&&e;std::free(e);
+         if(trace&&throwdown_results_->player()){ // test aid: the letter strips' frames / labels after FillData
+            std::function<void(const assets::AptInstance&,int)> walk=[&](const assets::AptInstance& i,int depth){
+                if(i.name().starts_with("mcSkate")||i.name().starts_with("mc1Up")||i.name().starts_with("mcStrip")){
+                    std::string labels;for(const char* l:{"0","1","2","3","4","5","empty","skate","1up"})if(const auto f=i.frame_of_label(l))labels+=std::string(" ")+l+"="+std::to_string(*f);
+                    std::cerr<<"THROWDOWN clip "<<i.name()<<" frame "<<i.current_frame()<<"/"<<i.frame_count()<<" labels"<<labels<<std::endl;}
+                if(depth<8)i.for_each_child([&](const assets::AptInstance& c){walk(c,depth+1);});};
+            walk(throwdown_results_->player()->root(),0);}}
+        return true;}
     bool throwdown_results_active()const{return throwdown_results_&&throwdown_results_->is_open();}
     std::optional<assets::EndMissionOption> throwdown_results_input(assets::FeInput input){
         if(!throwdown_results_active())return std::nullopt;
@@ -916,7 +925,13 @@ public:
         if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         if(party_start_&&party_start_->is_open()){party_start_->update(dt);if(!pause_fe->active()&&!loading_outro)party_start_->render(pause_vertices,pause_batches);} // ==== Party Play ==== ready screen
-        if(throwdown_results_&&throwdown_results_->is_open()){throwdown_results_->update(dt);if(!pause_fe->active()&&!loading_outro)throwdown_results_->render(pause_vertices,pause_batches);} // ==== Party Play ==== results
+        if(throwdown_results_&&throwdown_results_->is_open()){ // ==== Party Play ==== results
+            static const bool td_trace=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TRACE_THROWDOWN")==0&&e;std::free(e);return on;}();
+            if(td_trace)std::cerr<<"THROWDOWN update"<<std::endl;
+            throwdown_results_->update(dt);
+            if(td_trace)std::cerr<<"THROWDOWN render"<<std::endl;
+            if(!pause_fe->active()&&!loading_outro)throwdown_results_->render(pause_vertices,pause_batches);
+            if(td_trace)std::cerr<<"THROWDOWN done"<<std::endl;}
         if(throwdown_results_){for(const auto& cue:throwdown_results_->sounds)dispatch_sound(cue);throwdown_results_->sounds.clear();}
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).

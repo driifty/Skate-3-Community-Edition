@@ -59,6 +59,11 @@ outputs under `research/private/tu3/symbols/partyplay/<name>/`).
 
 ## 2. The port
 
+The Party Play screens (partyplay/partyplay, partyplay/partyplay_start) and their strings come from the "play" DLC pack
+(`play_00000000.big`), read at run time like the other DLC front-end movies (pause_menu_host.hpp `load_movie` -> `dlc_fe_file`;
+log line "FE movie source/screens/partyplay/partyplay from DLC ..."). Without that pack the port creates no PartyPlayScreen (not
+tried without it).
+
 | Piece | Where | Status |
 |---|---|---|
 | Lua runtime (TU3 chunk widening, cStateGraph order, timers, ChangeState) | `missions/src/challenge_runtime.cpp` | R, done |

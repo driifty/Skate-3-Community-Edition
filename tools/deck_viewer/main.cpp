@@ -10368,6 +10368,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<' '<<action<<'\n';
                     }
                 }
+                { // test aid (HOST): SKATE3_TEST_THROWDOWN=<frame> opens the versus results with two rows at that presented frame
+                    static const long td_frame=[]{char* e=nullptr;std::size_t n=0;long v=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_THROWDOWN")==0&&e)v=std::atol(e);std::free(e);return v;}();
+                    if(td_frame>0&&viewer.presented_frames()==static_cast<std::uint64_t>(td_frame)){
+                        std::vector<assets::ThrowdownRow> rows(2);rows[0]={1,0,0.,"Player 1",true};rows[1]={2,5,0.,"Player 2",false};
+                        const bool ok=menu->open_throwdown_results({assets::EndMissionOption::Rematch,assets::EndMissionOption::ExitPartyPlay,assets::EndMissionOption::AdjustSettings},2,"ID_CHALLENGE_SKATE_INDU_03_TITLE",rows,true);
+                        std::cerr<<"THROWDOWN test opened "<<ok<<std::endl;}
+                }
                 if(!menu_enabled)menu_buttons&=static_cast<WORD>(~XINPUT_GAMEPAD_START);
                 if(menu->in_challenge_map()){
                     // Original map tabs show LT/RT glyphs; translate their analog

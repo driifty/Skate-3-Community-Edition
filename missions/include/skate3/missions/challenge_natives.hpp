@@ -166,6 +166,7 @@ public:
     // trick; 1up / spot_battle: score a line; hall_of_meat: bail). Player p scores 5000 - 1500 p; in S.K.A.T.E. player 0 copies
     // every trick and the others miss.
     bool auto_play = false;
+    int rematches = 0;  // the end dialog answers Retry / Rematch (hudretry) this many times before Continue
     std::shared_ptr<const ChallengeDataProvider> self;
     void frame(ChallengeRuntime&, int frame);
     bool finished() const { return finished_; }

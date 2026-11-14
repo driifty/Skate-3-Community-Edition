@@ -2,6 +2,8 @@
 #include "skate3/assets/end_challenge.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <array>
 
 namespace skate3::assets {
@@ -82,6 +84,8 @@ bool ThrowdownResultsScreen::on_input(FeInput input) {
     return true;
 }
 std::optional<AptValue> ThrowdownResultsScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    static const bool trace = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_TRACE_THROWDOWN") == 0 && e; std::free(e); return on; }();
+    if (trace) std::fprintf(stderr, "THROWDOWN native %.*s.%.*s\n", static_cast<int>(object.size()), object.data(), static_cast<int>(method.size()), method.data());
     if (object == "Mission") {
         if (method == "GetEndMissionThrowDownType") return AptValue::of(throwdown_);
         if (method == "GetWinState") return AptValue::of(won_);
