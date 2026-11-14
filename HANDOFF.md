@@ -2,7 +2,7 @@ PLAYTEST BUILD 269237 (2026-11-14, Claude coordinator; user: "add discord rpc sa
 show a link to click to join the discord to test the playtest / include the game icon i gave you for the app / and show the build
 number", "change drifty to driifty", "make it stop scrolling when it gets to the bottom of our text", "build the playtest for me rq
 i want people to have discord rpc now"). build-dist\Skate3Native-playtest refreshed in place, NOT zipped (pak.bat). Built from main
-5cb8377 PLUS the uncommitted changes below (not committed when this was written; nothing pushed).
+5cb8377 plus the changes below, committed right after as bbfa638 (the exe is that commit's code); not pushed.
 - Discord status (HOST): tools/deck_viewer/discord_presence.hpp, Discord's local RPC over \\.\pipe\discord-ipc-N, no library.
   "Playing Skate 3" (the user's Discord app, Application ID 1571188180726579341, art asset "icon"), elapsed time; with launch.bat's
   BUILD_ID env var (or --build-id N) also "Playtest build N" and a "Join the playtest Discord" button (https://discord.gg/CKrTgvYRrY).
