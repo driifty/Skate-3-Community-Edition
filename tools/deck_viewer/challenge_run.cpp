@@ -10,6 +10,7 @@
 // the game.
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/challenge_db.hpp"
+#include "skate3/challenge/natives.hpp"
 #include "skate3/challenge/runtime.hpp"
 #include <cstdlib>
 #include <exception>
@@ -60,6 +61,7 @@ int main(int argc, char** argv) try {
     }
     const assets::ChallengeDb db(data / "big" / "db.big", no_dlc ? std::vector<std::filesystem::path>{} : assets::find_dlc_bigs());
     challenge::Runtime runtime(db);
+    challenge::bind_offline_natives(runtime);
     runtime.trace = trace;
     std::size_t errors = 0;
     runtime.log = [&](std::string_view text) {

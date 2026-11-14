@@ -53,41 +53,41 @@ Challenge	eChallengeTypes	Vert	15	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengeTypes	Crash	16	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengeTypes	Security	17	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengeTypes	Point2PointRace	18	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	DeathRace	1100480512	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	DeathRace	19	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x41980000
 Challenge	eChallengeTypes	SpotRace	20	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	LastManStanding	1101529088	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	LastManStanding	21	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x41A80000
 Challenge	eChallengeTypes	OnlineFreeSkate	22	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengeTypes	Follow	23	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengeTypes	TrainStation	24	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengeTypes	SkateShop	25	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengeTypes	MegaRamp	26	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	StreetSkating	1104674816	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	StreetSkating	27	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x41D80000
 Challenge	eChallengeTypes	Pro	28	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	Teleporter	1105723392	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	Teleporter	29	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x41E80000
 Challenge	eChallengeTypes	Goto	30	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	HallOfMeat	1106771968	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	HallOfMeat	31	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x41F80000
 Challenge	eChallengeTypes	1up	32	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	HallOfMeatBattle	1107558400	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	Service	1107820544	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	HallOfMeatBattle	33	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x42040000
+Challenge	eChallengeTypes	Service	34	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x42080000
 Challenge	eChallengeTypes	CreateASpot	35	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	CreateASpot_Setup	1108344832	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	CreateASpot_Setup	36	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x42100000
 Challenge	eChallengeTypes	AnywherePhoto	37	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	SpotPhoto	1108869120	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	SpotPhoto	38	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x42180000
 Challenge	eChallengeTypes	AnywhereFilm	39	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengeTypes	SpotFilm	40	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	FriendFilm	1109655552	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	FriendFilm	41	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x42240000
 Challenge	eChallengeTypes	OnlineFreeSkateActivity	42	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	Dummy	1110179840	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	Dummy	43	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x422C0000
 Challenge	eChallengeTypes	Flow	44	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengeTypes	Property	45	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	PickaProFilm	1110966272	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	PickaProPhoto	1111228416	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	TeamFilm	1111490560	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	TeamPhoto	1111752704	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	PickaProFilm	46	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x42380000
+Challenge	eChallengeTypes	PickaProPhoto	47	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x423C0000
+Challenge	eChallengeTypes	TeamFilm	48	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x42400000
+Challenge	eChallengeTypes	TeamPhoto	49	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x42440000
 Challenge	eChallengeTypes	Landmark	50	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengeTypes	Domination	51	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	OwnTheLot	1112539136	number	builder 8283E3E8; descriptor 82313828
-Challenge	eChallengeTypes	SpotBattle	1112801280	number	builder 8283E3E8; descriptor 82313828
+Challenge	eChallengeTypes	OwnTheLot	52	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x42500000
+Challenge	eChallengeTypes	SpotBattle	53	number	builder 8283E3E8; descriptor 82313828; value repaired from float bits 0x42540000
 Challenge	eChallengeTypes	OneUp	32	number	builder 8283E3E8; descriptor 82313828
 Challenge	eChallengePath	Hero	0	number	builder 8283F870; descriptor 82313838
 Challenge	eChallengePath	AntiHero	1	number	builder 8283F870; descriptor 82313838
@@ -147,91 +147,91 @@ ChallengeSpeech	eSk8Characters	Busenitz	15	number	builder 82840AB0; descriptor 8
 ChallengeSpeech	eSk8Characters	Dill	16	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	Hsu	17	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	JCard	18	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Brez	1100480512	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Brez	19	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x41980000
 ChallengeSpeech	eSk8Characters	Reynolds	20	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Ladd	1101529088	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Ladd	21	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x41A80000
 ChallengeSpeech	eSk8Characters	RBarb	22	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	Gallant	23	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	Smith	24	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	LizKing	25	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	Drehobl	26	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	BSzaf	1104674816	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	BSzaf	27	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x41D80000
 ChallengeSpeech	eSk8Characters	LPuig	28	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	JKalis	1105723392	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	JKalis	29	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x41E80000
 ChallengeSpeech	eSk8Characters	Reda	30	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	SkateCoach	1106771968	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	SkateCoach	31	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x41F80000
 ChallengeSpeech	eSk8Characters	Vacant2	32	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Vacant3	1107558400	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Vacant4	1107820544	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Vacant3	33	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42040000
+ChallengeSpeech	eSk8Characters	Vacant4	34	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42080000
 ChallengeSpeech	eSk8Characters	Cuz	35	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	Cyrus	36	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	Burnette	37	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Abita	1108869120	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Abita	38	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42180000
 ChallengeSpeech	eSk8Characters	Unknown	39	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	CameraMan	40	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	AdultMale1	1109655552	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	AdultMale1	41	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42240000
 ChallengeSpeech	eSk8Characters	Construction1	42	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Construction2	1110179840	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Vacant5	1110441984	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Construction2	43	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x422C0000
+ChallengeSpeech	eSk8Characters	Vacant5	44	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42300000
 ChallengeSpeech	eSk8Characters	Vacant6	45	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	AdultFemale1	1110966272	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	AdultFemale1	46	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42380000
 ChallengeSpeech	eSk8Characters	AdultFemale2	47	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	AdultFemale3	1111490560	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	AdultFemale3	48	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42400000
 ChallengeSpeech	eSk8Characters	AdultFemale4	49	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	Vacant7	50	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Granny1	1112276992	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Granny2	1112539136	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	TouristFemale2	1112801280	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Jock1	1113063424	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Granny1	51	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x424C0000
+ChallengeSpeech	eSk8Characters	Granny2	52	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42500000
+ChallengeSpeech	eSk8Characters	TouristFemale2	53	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42540000
+ChallengeSpeech	eSk8Characters	Jock1	54	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42580000
 ChallengeSpeech	eSk8Characters	Jock2	55	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Jock3	1113587712	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Vacant8	1113849856	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Vacant9	1114112000	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Jock3	56	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42600000
+ChallengeSpeech	eSk8Characters	Vacant8	57	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42640000
+ChallengeSpeech	eSk8Characters	Vacant9	58	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42680000
 ChallengeSpeech	eSk8Characters	MaleProfessor1	59	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	BusinessMan2	60	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	BusinessMan3	1114898432	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Vacant10	1115160576	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Vacant11	1115422720	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	BusinessMan3	61	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42740000
+ChallengeSpeech	eSk8Characters	Vacant10	62	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42780000
+ChallengeSpeech	eSk8Characters	Vacant11	63	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x427C0000
 ChallengeSpeech	eSk8Characters	BusinessWoman1	64	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	FemaleProfessor1	65	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	BusinessWoman3	66	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Vacant12	1116078080	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Vacant13	1116209152	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	TeenMale1	1116340224	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Vacant12	67	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42860000
+ChallengeSpeech	eSk8Characters	Vacant13	68	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42880000
+ChallengeSpeech	eSk8Characters	TeenMale1	69	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x428A0000
 ChallengeSpeech	eSk8Characters	TeenMale2	70	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Construction3	1116602368	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	StudentFemale1	1116733440	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	StudentFemale2	1116864512	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	TeenFemale3	1116995584	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Ambassador1	1117126656	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Ambassador2	1117257728	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Ambassador3	1117388800	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Construction3	71	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x428E0000
+ChallengeSpeech	eSk8Characters	StudentFemale1	72	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42900000
+ChallengeSpeech	eSk8Characters	StudentFemale2	73	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42920000
+ChallengeSpeech	eSk8Characters	TeenFemale3	74	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42940000
+ChallengeSpeech	eSk8Characters	Ambassador1	75	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42960000
+ChallengeSpeech	eSk8Characters	Ambassador2	76	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42980000
+ChallengeSpeech	eSk8Characters	Ambassador3	77	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x429A0000
 ChallengeSpeech	eSk8Characters	Vacant14	78	number	builder 82840AB0; descriptor 823139E8
 ChallengeSpeech	eSk8Characters	Vacant15	79	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	SecurityRadio	1117782016	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	SecurityPA	1117913088	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	SecurityRadio	80	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42A00000
+ChallengeSpeech	eSk8Characters	SecurityPA	81	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42A20000
 ChallengeSpeech	eSk8Characters	TouristMale1	82	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	TouristMale2	1118175232	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	TouristMale3	1118306304	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	TouristFemale1	1118437376	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Bum3	1118568448	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Bum1	1118699520	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	TouristMale2	83	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42A60000
+ChallengeSpeech	eSk8Characters	TouristMale3	84	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42A80000
+ChallengeSpeech	eSk8Characters	TouristFemale1	85	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42AA0000
+ChallengeSpeech	eSk8Characters	Bum3	86	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42AC0000
+ChallengeSpeech	eSk8Characters	Bum1	87	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42AE0000
 ChallengeSpeech	eSk8Characters	Bum2	88	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	SkateTeenMale1	1118961664	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	SkateTeenMale1	89	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42B20000
 ChallengeSpeech	eSk8Characters	SkateTeenMale5	90	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	SkateTeenMale3	1119223808	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	SkateTeenMale4	1119354880	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	SkateTeenFemale4	1119485952	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	SkateTeenFemale1	1119617024	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	SkateTeenMale3	91	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42B60000
+ChallengeSpeech	eSk8Characters	SkateTeenMale4	92	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42B80000
+ChallengeSpeech	eSk8Characters	SkateTeenFemale4	93	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42BA0000
+ChallengeSpeech	eSk8Characters	SkateTeenFemale1	94	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42BC0000
 ChallengeSpeech	eSk8Characters	SkateTeenFemale2	95	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	SkateTeenFemale3	1119879168	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Reserved	1120010240	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	MusicPost	1120141312	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	SkateTeenFemale3	96	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42C00000
+ChallengeSpeech	eSk8Characters	Reserved	97	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42C20000
+ChallengeSpeech	eSk8Characters	MusicPost	98	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42C40000
 ChallengeSpeech	eSk8Characters	SFXPost	99	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Teammate1	1120403456	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Teammate2	1120534528	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Teammate1	100	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42C80000
+ChallengeSpeech	eSk8Characters	Teammate2	101	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42CA0000
 ChallengeSpeech	eSk8Characters	Teammate3	102	number	builder 82840AB0; descriptor 823139E8
-ChallengeSpeech	eSk8Characters	Teammate4	1120796672	number	builder 82840AB0; descriptor 823139E8
+ChallengeSpeech	eSk8Characters	Teammate4	103	number	builder 82840AB0; descriptor 823139E8; value repaired from float bits 0x42CE0000
 ChallengeSpeech	eSk8Spch_Follow_ID	Invalid	0	number	builder 828432B0; descriptor 823139F8
 ChallengeSpeech	eSk8Spch_Follow_ID	Gen	1	number	builder 828432B0; descriptor 823139F8
 ChallengeSpeech	eSk8Spch_Follow_ID	Gonz	2	number	builder 828432B0; descriptor 823139F8
@@ -323,7 +323,7 @@ FrontEnd	eSk8BEEndMissionOptions	ShowGamerCard	15	number	builder 82853BA8; descr
 FrontEnd	eSk8BEEndMissionOptions	ExitPartyPlay	16	number	builder 82853BA8; descriptor 82314CF8
 FrontEnd	eSk8BEEndMissionOptions	AdjustSettings	17	number	builder 82853BA8; descriptor 82314CF8
 FrontEnd	eSk8BEEndMissionOptions	MoreActivities	18	number	builder 82853BA8; descriptor 82314CF8
-FrontEnd	eSk8BEEndMissionOptions	ChangeDifficulty	1100480512	number	builder 82853BA8; descriptor 82314CF8
+FrontEnd	eSk8BEEndMissionOptions	ChangeDifficulty	19	number	builder 82853BA8; descriptor 82314CF8; value repaired from float bits 0x41980000
 HUD2	eMessageColour	White	0	number	builder 8284DC78; descriptor 823147B8
 HUD2	eMessageColour	Red	1	number	builder 8284DC78; descriptor 823147B8
 HUD2	eMessageColour	Green	2	number	builder 8284DC78; descriptor 823147B8
@@ -350,10 +350,10 @@ HUD2	eHUDComponent	DPOHUD	15	number	builder 8284E4A0; descriptor 823147D8
 HUD2	eHUDComponent	PhotoTreatmentHUD	16	number	builder 8284E4A0; descriptor 823147D8
 HUD2	eHUDComponent	TutorialInstructionHUD	17	number	builder 8284E4A0; descriptor 823147D8
 HUD2	eHUDComponent	PhonelistHUD	18	number	builder 8284E4A0; descriptor 823147D8
-HUD2	eHUDComponent	ThrowDownMessageHUD	1100480512	number	builder 8284E4A0; descriptor 823147D8
+HUD2	eHUDComponent	ThrowDownMessageHUD	19	number	builder 8284E4A0; descriptor 823147D8; value repaired from float bits 0x41980000
 HUD2	eHUDComponent	OnlineChyronHUD	20	number	builder 8284E4A0; descriptor 823147D8
-HUD2	eHUDComponent	TrickAnalyzerHUD	1101529088	number	builder 8284E4A0; descriptor 823147D8
-HUD2	eHUDComponent	FreeskateActivityOverlayHUD	1102053376	number	builder 8284E4A0; descriptor 823147D8
+HUD2	eHUDComponent	TrickAnalyzerHUD	21	number	builder 8284E4A0; descriptor 823147D8; value repaired from float bits 0x41A80000
+HUD2	eHUDComponent	FreeskateActivityOverlayHUD	22	number	builder 8284E4A0; descriptor 823147D8; value repaired from float bits 0x41B00000
 HUD2	eHUDComponent	ManualMeterHUD	23	number	builder 8284E4A0; descriptor 823147D8
 HUD2	eHUDComponent	OwnedItHUD	24	number	builder 8284E4A0; descriptor 823147D8
 HUD2	eHUDComponent	KilledItHUD	25	number	builder 8284E4A0; descriptor 823147D8
@@ -416,7 +416,7 @@ NIS	eSceneType	SCENE_TYPE_RACE_START	3	number	builder 828483A8; descriptor 82314
 NIS	eSceneType	SCENE_TYPE_HIGHLIGHT	4	number	builder 828483A8; descriptor 823140D8
 NIS	eSceneType	SCENE_TYPE_PHOTO_INTRO	5	number	builder 828483A8; descriptor 823140D8
 NIS	eSceneType	SCENE_TYPE_PHOTO_OUTRO	6	number	builder 828483A8; descriptor 823140D8
-NIS	eSceneType	SCENE_TYPE_SKATE_INTRO_OFFER	1088421888	number	builder 828483A8; descriptor 823140D8
+NIS	eSceneType	SCENE_TYPE_SKATE_INTRO_OFFER	7	number	builder 828483A8; descriptor 823140D8; value repaired from float bits 0x40E00000
 NIS	eSceneType	SCENE_TYPE_SKATE_INTRO_ACCEPT	8	number	builder 828483A8; descriptor 823140D8
 NIS	eSceneType	SCENE_TYPE_SKATE_INTRO_DECLINE	9	number	builder 828483A8; descriptor 823140D8
 NIS	eSceneType	SCENE_TYPE_SKATE_OUTRO_WIN	10	number	builder 828483A8; descriptor 823140D8
@@ -428,15 +428,15 @@ NIS	eSceneType	SCENE_TYPE_PRO_CHALLENGE_INTRO	15	number	builder 828483A8; descri
 NIS	eSceneType	SCENE_TYPE_PRO_CHALLENGE_OUTRO	16	number	builder 828483A8; descriptor 823140D8
 NIS	eSceneType	SCENE_TYPE_RIGHT_OF_PASSAGE	17	number	builder 828483A8; descriptor 823140D8
 NIS	eSceneType	SCENE_TYPE_STORY	18	number	builder 828483A8; descriptor 823140D8
-NIS	eSceneType	SCENE_TYPE_TUTORIAL_INTRO	1100480512	number	builder 828483A8; descriptor 823140D8
+NIS	eSceneType	SCENE_TYPE_TUTORIAL_INTRO	19	number	builder 828483A8; descriptor 823140D8; value repaired from float bits 0x41980000
 NIS	eSceneType	SCENE_TYPE_TUTORIAL_OUTRO_SUCCESS	20	number	builder 828483A8; descriptor 823140D8
-NIS	eSceneType	SCENE_TYPE_TUTORIAL_OUTRO_FAILURE	1101529088	number	builder 828483A8; descriptor 823140D8
-NIS	eSceneType	SCENE_TYPE_VIEW_MODE	1102053376	number	builder 828483A8; descriptor 823140D8
+NIS	eSceneType	SCENE_TYPE_TUTORIAL_OUTRO_FAILURE	21	number	builder 828483A8; descriptor 823140D8; value repaired from float bits 0x41A80000
+NIS	eSceneType	SCENE_TYPE_VIEW_MODE	22	number	builder 828483A8; descriptor 823140D8; value repaired from float bits 0x41B00000
 NIS	eSceneType	SCENE_TYPE_FILM	23	number	builder 828483A8; descriptor 823140D8
 NIS	eSceneType	SCENE_TYPE_1UP	24	number	builder 828483A8; descriptor 823140D8
 NIS	eSceneType	SCENE_TYPE_BEST_TRICK	25	number	builder 828483A8; descriptor 823140D8
-NIS	eSceneType	SCENE_TYPE_GOTO	1104150528	number	builder 828483A8; descriptor 823140D8
-NIS	eSceneType	SCENE_TYPE_RACE_END	1104674816	number	builder 828483A8; descriptor 823140D8
+NIS	eSceneType	SCENE_TYPE_GOTO	26	number	builder 828483A8; descriptor 823140D8; value repaired from float bits 0x41D00000
+NIS	eSceneType	SCENE_TYPE_RACE_END	27	number	builder 828483A8; descriptor 823140D8; value repaired from float bits 0x41D80000
 NIS	eNISChallengeNotification	NIS_CHALLENGE_NOTIFY_NONE	0	number	builder 82848E50; descriptor 823140E8
 NIS	eNISChallengeNotification	NIS_CHALLENGE_NOTIFY_COMPLETED	1	number	builder 82848E50; descriptor 823140E8
 NIS	eNISChallengeNotification	NIS_FE_NOTIFY_ENTER_PHOTOVIEW	2	number	builder 82848E50; descriptor 823140E8
@@ -455,7 +455,7 @@ ObjectiveAchievements	EScoreThresholdType	AirStepUp	8	number	builder 82C69F78; d
 ObjectiveAchievements	EScoreThresholdType	AirStepDown	9	number	builder 82C69F78; descriptor 823243E0
 ObjectiveAchievements	EScoreThresholdType	SequenceSize	10	number	builder 82C69F78; descriptor 823243E0
 ObjectiveAchievements	EScoreThresholdType	GrassGap	11	number	builder 82C69F78; descriptor 823243E0
-ObjectiveAchievements	EScoreThresholdType	StairGap	1094713344	number	builder 82C69F78; descriptor 823243E0
+ObjectiveAchievements	EScoreThresholdType	StairGap	12	number	builder 82C69F78; descriptor 823243E0; value repaired from float bits 0x41400000
 ObjectiveAchievements	EScoreThresholdType	HighGap	13	number	builder 82C69F78; descriptor 823243E0
 ObjectiveAchievements	EScoreThresholdType	VeryHighGap	14	number	builder 82C69F78; descriptor 823243E0
 ObjectiveContextual	EContextSensitiveDataGroups	Pedestrian	0	number	builder 82C6A610; descriptor 82324410
@@ -479,72 +479,72 @@ ObjectiveContextual	EEntityType	FemaleTourist	8	number	builder 82C6A9E0; descrip
 ObjectiveContextual	EEntityType	MaleTourist	9	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	Granny	10	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	SecurityGuard	11	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	Bum	1094713344	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	Bum	12	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x41400000
 ObjectiveContextual	EEntityType	Jock	13	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	Pro	14	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	Skater	15	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	Car	16	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	SportsCar	17	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	MuscleCar	18	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	SUV	1100480512	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	SUV	19	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x41980000
 ObjectiveContextual	EEntityType	Truck	20	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	Barrier	1101529088	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	Bench	1102053376	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	Barrier	21	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x41A80000
+ObjectiveContextual	EEntityType	Bench	22	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x41B00000
 ObjectiveContextual	EEntityType	Box	23	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	Chair	24	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	Dumpster	25	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	GarbageBin	1104150528	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	Keg	1104674816	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	GarbageBin	26	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x41D00000
+ObjectiveContextual	EEntityType	Keg	27	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x41D80000
 ObjectiveContextual	EEntityType	Mailbox	28	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	ManniePad	1105723392	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	ManniePad	29	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x41E80000
 ObjectiveContextual	EEntityType	NewspaperBox	30	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	OilDrum	1106771968	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	OilDrum	31	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x41F80000
 ObjectiveContextual	EEntityType	Planter	32	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	Pylon	33	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	QuarterPipe	34	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	Rail	35	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	Ramp	1108344832	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	Ramp	36	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42100000
 ObjectiveContextual	EEntityType	Table	37	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	VendingMachine	38	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	Staircase	39	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	Shopping	40	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	Awning	1109655552	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	Awning	41	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42240000
 ObjectiveContextual	EEntityType	BikeRack	42	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	BillBoard	43	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	Bollard	1110441984	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	Bollard	44	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42300000
 ObjectiveContextual	EEntityType	Boulder	45	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	BusShelter	1110966272	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	CableCar	1111228416	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	CargoContainer	1111490560	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	ElectricalBox	1111752704	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	BusShelter	46	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42380000
+ObjectiveContextual	EEntityType	CableCar	47	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x423C0000
+ObjectiveContextual	EEntityType	CargoContainer	48	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42400000
+ObjectiveContextual	EEntityType	ElectricalBox	49	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42440000
 ObjectiveContextual	EEntityType	Fence	50	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	FireHydrant	51	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	FlagPole	1112539136	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	HydroLine	1112801280	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	HydroPole	1113063424	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	FlagPole	52	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42500000
+ObjectiveContextual	EEntityType	HydroLine	53	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42540000
+ObjectiveContextual	EEntityType	HydroPole	54	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42580000
 ObjectiveContextual	EEntityType	LampPole	55	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	PhoneBooth	1113587712	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	PhoneBooth	56	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42600000
 ObjectiveContextual	EEntityType	Sign	57	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC001	1114112000	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	DLC001	58	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42680000
 ObjectiveContextual	EEntityType	DLC002	59	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	DLC003	60	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC004	1114898432	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC005	1115160576	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	DLC004	61	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42740000
+ObjectiveContextual	EEntityType	DLC005	62	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42780000
 ObjectiveContextual	EEntityType	DLC006	63	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	DLC007	64	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	DLC008	65	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	DLC009	66	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC010	1116078080	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC011	1116209152	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC012	1116340224	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	DLC010	67	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42860000
+ObjectiveContextual	EEntityType	DLC011	68	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42880000
+ObjectiveContextual	EEntityType	DLC012	69	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x428A0000
 ObjectiveContextual	EEntityType	DLC013	70	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC014	1116602368	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	DLC014	71	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x428E0000
 ObjectiveContextual	EEntityType	DLC015	72	number	builder 82C6A9E0; descriptor 82324430
 ObjectiveContextual	EEntityType	DLC016	73	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC017	1116995584	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC018	1117126656	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC019	1117257728	number	builder 82C6A9E0; descriptor 82324430
-ObjectiveContextual	EEntityType	DLC020	1117388800	number	builder 82C6A9E0; descriptor 82324430
+ObjectiveContextual	EEntityType	DLC017	74	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42940000
+ObjectiveContextual	EEntityType	DLC018	75	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42960000
+ObjectiveContextual	EEntityType	DLC019	76	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x42980000
+ObjectiveContextual	EEntityType	DLC020	77	number	builder 82C6A9E0; descriptor 82324430; value repaired from float bits 0x429A0000
 ObjectiveHOM	EBoneIndex	NECK1	0	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	NECK	1	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	LEFTHAND	2	number	builder 82C67300; descriptor 82324020
@@ -557,17 +557,17 @@ ObjectiveHOM	EBoneIndex	RIGHTARM	8	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	RIGHTSHOULDER	9	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	SPINE3	10	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	SPINE2	11	number	builder 82C67300; descriptor 82324020
-ObjectiveHOM	EBoneIndex	SPINE1	1094713344	number	builder 82C67300; descriptor 82324020
+ObjectiveHOM	EBoneIndex	SPINE1	12	number	builder 82C67300; descriptor 82324020; value repaired from float bits 0x41400000
 ObjectiveHOM	EBoneIndex	SPINE	13	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	LEFTTOEBASE	14	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	LEFTFOOT	15	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	LEFTLEG	16	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	LEFTUPLEG	17	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	RIGHTTOEBASE	18	number	builder 82C67300; descriptor 82324020
-ObjectiveHOM	EBoneIndex	RIGHTFOOT	1100480512	number	builder 82C67300; descriptor 82324020
+ObjectiveHOM	EBoneIndex	RIGHTFOOT	19	number	builder 82C67300; descriptor 82324020; value repaired from float bits 0x41980000
 ObjectiveHOM	EBoneIndex	RIGHTLEG	20	number	builder 82C67300; descriptor 82324020
-ObjectiveHOM	EBoneIndex	RIGHTUPLEG	1101529088	number	builder 82C67300; descriptor 82324020
-ObjectiveHOM	EBoneIndex	HIPS	1102053376	number	builder 82C67300; descriptor 82324020
+ObjectiveHOM	EBoneIndex	RIGHTUPLEG	21	number	builder 82C67300; descriptor 82324020; value repaired from float bits 0x41A80000
+ObjectiveHOM	EBoneIndex	HIPS	22	number	builder 82C67300; descriptor 82324020; value repaired from float bits 0x41B00000
 ObjectiveHOM	EBoneIndex	FACE	23	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EBoneIndex	GROIN	24	number	builder 82C67300; descriptor 82324020
 ObjectiveHOM	EDamageLevel	Scrape	0	number	builder 82C67C90; descriptor 82324030
