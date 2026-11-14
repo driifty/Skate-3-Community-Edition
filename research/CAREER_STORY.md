@@ -491,3 +491,29 @@ flow, a staged plan).
   activity, a grind length included (`otl_indu_03_tag_01`); in a timed-run contest round (`Contest.eRunType` 3 / 4, where
   TU3 voids the score if the round timer ends before the run's end volume) visits the challenge's volumes after 20 s
   (`vert_univ_04`).
+
+## 20. Cutscenes, stage 2: the cast (2026-11-14 late)
+
+Map of the port's character pipeline for this: session notes `nis-actors-pipeline.md`.
+
+* RECOVERED (scene_000.bin, read at run time): after the 503 scene rows come 1282 cast entries of 180 bytes: character name
+  (`current_player`, a marquee.big recipe, a livingworld entity or prop), category, the clip file under `data/` in
+  scene.big, the clip name, an offset and a clip start time. The scene row holds the scene's location.
+* RECOVERED (the clip files): a clip is a delta over the bind pose record named after the character (`GIOVANNI_REDA_PROP`,
+  `CAC_MALE` ...), every rig has the same bind, the units are metres; the hips carry the motion (TRAJECTORY is identity).
+* INFERRED, checked by eye: an actor's world = translation to the scene's location x the clip as authored (no turn): the
+  scene camera then frames the actors (`02_Reda_Passes_Baton`: Reda 3.4 m in front of the camera's first position).
+* In the game (HOST player, `main.cpp` StoryNis / NisActor / CutsceneActor):
+  * a marquee cast member is its own model instance, built from marquee.big like the challenge leaders, loaded with the
+    world for the story scenes still ahead (`film_univ_05` -> `02_Reda_Passes_Baton`, `ftl_univ_03` ->
+    `03_Reda_Leaves_Shingo`, `film_skpk_univ_01` -> `04_Meet_Photographers`: 8 models on a new profile) and for the
+    `--play-movie nis:<scene>` hook; posed each frame by `lw::ClipBank` (from the clip file's bytes) + `lw::Binding`;
+    hidden when the scene ends;
+  * `current_player` is the live skater (TU3 `InstanceCharacter` 8282C9A0 borrows his presentation entity): his skin
+    follows the CAC clip, his board the clip's `SKATEBOARD_ROOT` bone.
+* NOT YET: the female clip swap (TU3 828248E8 swaps `_Male` for `_Female`; the port plays the male clip), the pedestrians
+  and props of a cast (`livingworld`: 4 distant passers-by in 02, the props of 04), the procedural twist joints, speech
+  (EALayer3 not ported), the cutscenes a CHALLENGE asks for when they have a cast (race start / end celebrations with
+  `dynamic` members still finish at once).
+* Letterbox / fade: no take in ice_000.bin keys the LETTERBOX channel and only 2 key FADE (scan of every take), so the
+  bars / fades are not data; TU3 fades in the player (`StopNIS` 82820978).

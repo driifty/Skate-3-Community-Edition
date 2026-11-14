@@ -213,6 +213,12 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   column; all 321 run start to finish in the headless sweep. Game fix: `race_dwtn_03_ol` (the career's last Downtown race) had
   no trigger volumes - an `_ol` record now takes its single-player twin's trigger group. The other 224 records are Party Play
   / online events, walk-in locations / teleporters, or never activated by any progression action.
+- Then (2026-11-14 late): CUTSCENES STAGE 2, THE CAST (research/CAREER_STORY.md section 20). The story cutscenes' marquee
+  actors (Reda, Shingo, the two AI skaters, the photographers) are own model instances loaded with the world while their
+  scene is still ahead, posed by the scene's clip files (lw::ClipBank from scene.big bytes + lw::Binding) at the scene's
+  location; `current_player` is the live skater and his board. Seen in hidden runs of `--play-movie
+  nis:02_Reda_Passes_Baton`. NOT YET: female clip swap, the cast's pedestrians / props, twist joints, speech, challenge
+  cutscenes with a cast. DLC challenge data checked in the playtest folder layout (headless tools run from its _internal).
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
