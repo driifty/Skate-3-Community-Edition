@@ -147,7 +147,7 @@ public:
     std::vector<std::string> log;                                        // PARTY_PLAY lines for stdout
     bool trace_events = std::getenv("SKATE3_PARTY_TRACE") != nullptr;     // every ScoreModule event in the log
 
-    struct Player { std::string name, recipe; Matrix at{}; bool placed = false; std::string locator; std::set<std::string> inside; std::uint64_t teleport_entry = ~0ull; };
+    struct Player { std::string name, recipe; Matrix at{}; bool placed = false; std::string locator; std::set<std::string> inside; std::uint64_t teleport_entry = ~0ull; std::string teleport_locator; };
 
     // Loads the challenge from db.big (+ packs) and the mission groups' locations / volumes; false (and `error`) when it cannot run.
     bool start(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir,
@@ -270,9 +270,12 @@ public:
             auto& p = players_[static_cast<std::size_t>(id)];
             // PhysOutModule_MissionSystem::Update 0x82DF18B0: skaterteleportcomplete the next sim frame for a skater that was
             // teleported. INFERRED (HeadlessPartyGame::teleport_player, research/PARTY_PLAY.md): not for a player teleported again
-            // to the same locator in the same graph state entry (spot_battle's countdown repeats its teleports on every one).
-            const bool moved = p.teleport_entry != entry || p.locator != locator || (id == shown_ && moved_away(p));
+            // to the same locator in the same graph state entry (spot_battle's countdown repeats its teleports on every one). No
+            // position test: TU3 pins the active skater there (AI.PinAI), the port's skater settles / rolls a little, and a
+            // distance test re-reported every repeat (the countdown never ended).
+            const bool moved = p.teleport_entry != entry || p.teleport_locator != locator;
             p.teleport_entry = entry;
+            p.teleport_locator = locator;
             p.at = m;
             p.placed = true;
             p.locator = locator;

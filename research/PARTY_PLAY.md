@@ -78,6 +78,14 @@ tried without it).
 | No career challenges in a party scene | main.cpp: no MissionHost with `--party-play` | I (GM_PartyPlay) |
 | Versus results | `ThrowdownResultsScreen` (end_challenge.cpp) | R rows / options, I throwdown type from challenge type |
 
+Two APT interpreter fixes the results movie needed (shared by every FE movie): (1) a frame action that sends its own clip to
+the frame it is running on is not queued again (apt_renderer.cpp `queue_actions` / `run_action`): throwdownresults' constructor
+does `mScreen.gotoAndPlay("intro")` from its root frame action, and re-running that action constructed the screen thousands of
+times per flush (the game froze at the results); other gotos to the current frame still rerun its actions (core_menu). (2)
+`String.slice` (FillData reads the letters with `"#5".slice(1)`; without it every strip showed 0 letters). The movie never calls
+IntroComplete, so its input is live once open. Checked with `SKATE3_TEST_THROWDOWN=<frame>` (opens it with two rows) and
+`SKATE3_TRACE_THROWDOWN=1` (natives, clip frames / labels): mcSkate1 at label "5" (frame 49) for 5 letters, screenshot.
+
 Viewer host (party_play_host.hpp), **P** where noted:
 - **P** One skater on show: at each `SetPlayer` / `SwitchCamera` the skater is swapped in place to that player's pro
   (`DebugViewer::replace_character`, the Free Play picker's way, marquee.big built at run time); each waiting player's spot is
