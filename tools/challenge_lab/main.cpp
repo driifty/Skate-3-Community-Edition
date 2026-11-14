@@ -3,9 +3,12 @@
 // Lua handlers into the challenge runtime and (with --party) plays a scripted Party Play game against the headless party game.
 //   skate3_challenge_lab <db.big> <challenge> [--dlc pack.big ...] [--list] [--fields a,b] [--party N] [--script FILE]
 //                        [--frames N] [--trace]
+//   --party-all N: every placed Party Play challenge (types 53 / 4 / 33 / 32 with a World that has a WorldStream; base + the
+//   --dlc packs) played headless with N players and the auto policy; prints one line each and fails if any does not finish.
 #include "skate3/missions/challenge_data.hpp"
 #include "skate3/missions/challenge_natives.hpp"
 #include "skate3/assets/park_world_data.hpp"
+#include "skate3/assets/game_data.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -44,7 +47,7 @@ int main(int argc, char** argv) {
     std::vector<std::filesystem::path> dlc;
     bool list = false, trace = false, auto_play = false;
     std::string fields, script, spatial;
-    int party = 0, frames = 60 * 60 * 10;
+    int party = 0, party_all = 0, frames = 60 * 60 * 10;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--dlc" && i + 1 < argc) dlc.emplace_back(argv[++i]);
@@ -54,12 +57,55 @@ int main(int argc, char** argv) {
         else if (a == "--spatial" && i + 1 < argc) spatial = argv[++i];
         else if (a == "--fields" && i + 1 < argc) fields = argv[++i];
         else if (a == "--party" && i + 1 < argc) party = std::stoi(argv[++i]);
+        else if (a == "--party-all" && i + 1 < argc) party_all = std::stoi(argv[++i]);
         else if (a == "--script" && i + 1 < argc) script = argv[++i];
         else if (a == "--frames" && i + 1 < argc) frames = std::stoi(argv[++i]);
     }
     try {
         ChallengeDatabase db(argv[1], dlc);
         for (const auto& w : db.warnings()) std::cout << "WARNING " << w << '\n';
+        if (party_all > 0) { // every placed party challenge to its end (the setup screen's lists, party_play::locations)
+            const auto& attrib = db.attrib();
+            const auto world_class = skate3::assets::attrib_hash64("world"), stream_field = skate3::assets::attrib_hash64("WorldStream");
+            int played = 0, failed = 0;
+            for (const auto& c : db.challenges()) {
+                if (c.type != 53 && c.type != 4 && c.type != 33 && c.type != 32) continue;
+                if (c.key == 0xBCD6C7518FC76F57ull || c.key == 0xC9AC65847AD93360ull || c.key == 0xEB6B03C256ACDD4Bull) continue;
+                const auto* w = attrib.find_collection(world_class, c.world_key);
+                const auto f = w ? attrib.resolve_field(*w, stream_field) : std::nullopt;
+                if (!f || !f->value || !f->value->is_text() || f->value->text().empty()) continue; // a template
+                ++played;
+                std::string result;
+                try {
+                    const auto graph = db.graph(c);
+                    const auto self = db.data(c);
+                    HeadlessPartyGame game(party_all);
+                    game.auto_play = true;
+                    game.self = self;
+                    ChallengeRuntime rt(graph, self, c.key);
+                    ChallengeContext ctx;
+                    ctx.game_mode = 2;
+                    ctx.challenge_name = c.name;
+                    ctx.challenge_type = c.type;
+                    game.context = &ctx;
+                    register_challenge_natives(rt, game, ctx);
+                    rt.start();
+                    int errors = 0, end = -1;
+                    for (int fr = 0; fr < frames && end < 0; ++fr) {
+                        game.frame(rt, fr);
+                        rt.tick();
+                        for (const auto& l : rt.take_log()) if (l.starts_with("ERROR") || l.starts_with("MISSING")) { ++errors; if (errors < 3) std::cout << "  " << c.name << ": " << l << '\n'; }
+                        game.take_log();
+                        if (game.finished()) end = fr;
+                    }
+                    result = end >= 0 && errors == 0 && !rt.failed() ? "FINISHED at frame " + std::to_string(end) : "NOT FINISHED (state " + rt.state() + ", " + std::to_string(errors) + " errors)";
+                } catch (const std::exception& e) { result = std::string("ERROR ") + e.what(); }
+                if (!result.starts_with("FINISHED")) ++failed;
+                std::cout << "PARTY " << c.name << " (type " << c.type << ", " << f->value->text() << "): " << result << '\n';
+            }
+            std::cout << "PARTY_ALL " << played << " challenges, " << failed << " not finished\n";
+            return failed == 0 && played > 0 ? 0 : 1;
+        }
         const auto ch = db.challenge(argv[2]);
         if (!ch) { std::cerr << "no challenge " << argv[2] << '\n'; return 1; }
         std::cout << "CHALLENGE " << ch->name << " graph=" << ch->graph << " type=" << ch->type << " title=" << ch->title_id
