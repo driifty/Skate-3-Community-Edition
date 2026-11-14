@@ -20,8 +20,24 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
 - This PC's private\missions\University.s3mission is S3MIS017 (5 Nov): `skate3_mission_tests` run from the repo root fails
   "film_univ_09 S3MIS020 fields" on main too (stale bundle; ctest runs it from the build folder, where it is skipped). Not
   regenerated: the branch replaces the bundle with run-time reads.
-- Next: the state-graph runtime (ChangeState, post office, vars / sharedvars / globalvars, self data providers, timers) from
-  the TU3 trace in progress, then `objectives_shared` end to end on University.
+- Then (7d6952b, 868025e, b35bd02, 7b13ed9): new library `skate3_challenge` (challenge/): `graph_data` (find_challenge over the
+  main bank and each pack's bank: 679 definitions, 24 distinct graphs), `runtime` (TU3's ChallengeRuntime ported from an IDA
+  trace: FNV-keyed states, id-matched handlers, deferred ChangeState on the message queue, vars, timers, the activity lifecycle;
+  rules in research/CAREER_STORY.md section 7), `lua_values` (`self`, arrays, RefSpecs, uint64 ids with TU3's type table). All
+  907 natives TU3 binds are reporting stubs (`CHALLENGE_NATIVE missing Module.Function`), the 64 constant tables are filled
+  (research/TU3_LUA_BINDINGS.tsv / TU3_LUA_ENUMS.tsv -> challenge/src/tu3_*.inc by tools/challenge/gen_tu3_bindings.py).
+  `skate3_challenge_run "..\skate 3 data\game\data" film_univ_05 --trace --frames 120` (from the worktree root) runs the
+  retail objectives_shared graph: initial -> pin_player -> make_objectives -> prefilm_display, the scripts' own prints, 0 Lua
+  errors, then it waits for natives that are not bound yet. The single-player graphs call 374 native functions in 49 modules.
+- In progress (2026-11-14 evening): four agents trace those natives in TU3 (arguments, results, behaviour: notes folder
+  `tu3-natives-{ui,objectives,actors,presentation}.md`); one agent ports the offline mission packer
+  (tools/mission_data/prepare_district.py) to a run-time builder `challenge/src/retail_catalog*.cpp` (missions::Catalog from the
+  retail archives, checked field by field against a Python-built reference; its own build folder
+  `.TESTING BUILDS\builds\career-story-catalog`). Neither is merged into the game exe yet: the deck viewer still runs the old
+  MissionHost path on the stale bundle.
+- Next: bind the natives (the Objectives manager over the existing objective runtime first), a ChallengeHost in the deck viewer
+  that starts the retail graph on accept and ticks it per sim frame, `objectives_shared` end to end on University, then the
+  launcher `.TESTING BUILDS\career-story.bat`.
 
 PLAYTEST BUILD 296086 (2026-11-14, Claude coordinator; user 2026-11-13: "rebuild playtest now with the icon and new exe name
 make sure you use all the new shi weve added", chose "Turn sound on"; paused overnight, then "right do it now"):
