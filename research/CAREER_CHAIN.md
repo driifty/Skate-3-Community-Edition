@@ -468,7 +468,7 @@ pack's own bank), its `StateGraph` (column Graph: `data/db/challenge_stategraph/
 `skate3_challenge_bridge_check <data> --all` (the game-side flow without the renderer; objectives completed by force), i.e. how far
 the retail graph gets with what the game answers today. Test = that sweep for every row; `<id> --expect owned` for one.
 
-Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster)=4 killed=24 killed (no sign-up poster)=6 owned=108 owned (no sign-up poster)=32 running (no sign-up poster)=371`
+Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster)=22 killed=24 killed (no sign-up poster)=6 owned=108 owned (no sign-up poster)=42 running (no sign-up poster)=343`
 
 ### Base game (450)
 
@@ -859,17 +859,17 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `skate_univ_01` | s_k_a_t_e | DIST_University | skate | retail graph stops in `wait_for_leader`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `skate_univ_02` | s_k_a_t_e | DIST_University | skate | retail graph stops in `wait_for_leader`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 1 script error(s) |
 | `skate_univ_03` | s_k_a_t_e | DIST_University | skate | retail graph stops in `wait_for_leader`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 1 script error(s) |
-| `street_dwtn_01` | street | DIST_DownTown | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `street_dwtn_02` | street | DIST_DownTown | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `street_dwtn_03` | street | DIST_DownTown | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `street_dwtn_04` | street | DIST_DownTown | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `street_indu_01` | street | DIST_Industrial | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `street_indu_02` | street | DIST_Industrial | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `street_indu_03` | street | DIST_Industrial | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `street_mmcp_01` | street | DIST_MaloofMoneyCup | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `street_univ_01` | street | DIST_University | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `street_univ_02` | street | DIST_University | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `street_univ_03` | street | DIST_University | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `street_dwtn_01` | street | DIST_DownTown | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `street_dwtn_02` | street | DIST_DownTown | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `street_dwtn_03` | street | DIST_DownTown | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `street_dwtn_04` | street | DIST_DownTown | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `street_indu_01` | street | DIST_Industrial | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `street_indu_02` | street | DIST_Industrial | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `street_indu_03` | street | DIST_Industrial | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `street_mmcp_01` | street | DIST_MaloofMoneyCup | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `street_univ_01` | street | DIST_University | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `street_univ_02` | street | DIST_University | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `street_univ_03` | street | DIST_University | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 | `tele_dwtn_to_dwtnskpk` | teleports | DIST_DownTown | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `tele_dwtnskpk_to_dwtn` | teleports | DIST_DownTownSkatePark | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `tele_indu_to_teamhq` | teleports | DIST_Industrial | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
@@ -886,20 +886,20 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `tele_world_to_school` | teleports | DIST_University | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `tele_world_to_stadium` | teleports | DIST_University | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `tele_world_to_train_park` | teleports | DIST_University | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_dwtn_01` | vert | DIST_DownTown | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_dwtn_02` | vert | DIST_DownTown | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_dwtn_03` | vert | DIST_DownTown | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `vert_dwtn_01` | vert | DIST_DownTown | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `vert_dwtn_02` | vert | DIST_DownTown | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `vert_dwtn_03` | vert | DIST_DownTown | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 | `vert_ind_01` | vert | DIST_Industrial | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
-| `vert_indu_01` | vert | DIST_Industrial | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_indu_02` | vert | DIST_Industrial | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_indu_03` | vert | DIST_Industrial | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_mmcp_01` | vert | DIST_MaloofMoneyCup | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_skp5_01` | vert | DIST_MegaPark | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_univ_01` | vert | DIST_University | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_univ_02` | vert | DIST_University | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_univ_03` | vert | DIST_University | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_univ_04` | vert | DIST_University | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `demo_indu_01` | demos | DIST_Industrial | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `vert_indu_01` | vert | DIST_Industrial | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `vert_indu_02` | vert | DIST_Industrial | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `vert_indu_03` | vert | DIST_Industrial | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `vert_mmcp_01` | vert | DIST_MaloofMoneyCup | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `vert_skp5_01` | vert | DIST_MegaPark | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `vert_univ_01` | vert | DIST_University | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `vert_univ_02` | vert | DIST_University | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `vert_univ_03` | vert | DIST_University | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `vert_univ_04` | vert | DIST_University | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `demo_indu_01` | demos | DIST_Industrial | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
 | `goto_ind_01` | gotos | DIST_Industrial | goto | retail graph stops in `wait_for_location`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `unlock_ind_01` | unlocks | DIST_Industrial | unlock | retail graph stops in `(no state)`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `tutorial` | main | DIST_SkateSchool | tutorials | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
@@ -952,15 +952,15 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `ots_mmcn_02_ol` | dlc_mmcn_own_the_spots_battles | DIST_MaloofMoneyCupDLC | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `photo_mmcn_01` | dlc_mmcn_photos | DIST_MaloofMoneyCupDLC | photo_skate2 | retail graph runs start to finish (objectives forced) |
 | `photo_mmcn_02` | dlc_mmcn_photos | DIST_MaloofMoneyCupDLC | photo_skate2 | retail graph runs start to finish (objectives forced) |
-| `street_mmcn_01` | dlc_mmcn_street | DIST_MaloofMoneyCupDLC | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `street_mmcn_01` | dlc_mmcn_street | DIST_MaloofMoneyCupDLC | contest_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 
 ### Danny Way's Hawaiian Dream (31)
 
 | Challenge | Family | District | Graph | Status |
 |---|---|---|---|---|
 | `1up_dwmc_01` | dlc_dwgh_1ups | DLC_DW_MegaCompund | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
-| `demo_dwmc_01` | dlc_dwgh_demos | DLC_DW_MegaCompund | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `demo_dwmc_02` | dlc_dwgh_demos | DLC_DW_MegaCompund | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `demo_dwmc_01` | dlc_dwgh_demos | DLC_DW_MegaCompund | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
+| `demo_dwmc_02` | dlc_dwgh_demos | DLC_DW_MegaCompund | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
 | `dom_dwmc_01` | dlc_dwgh_dominations | DLC_DW_MegaCompund | domination | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
 | `film_dwmc_01` | dlc_dwgh_films | DLC_DW_MegaCompund | objectives_shared | retail graph runs start to finish (objectives forced) |
 | `film_dwmc_02` | dlc_dwgh_films | DLC_DW_MegaCompund | objectives_shared | retail graph runs start to finish (objectives forced) |
@@ -988,7 +988,7 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `teleport_dwmc_02` | dlc_dwgh_teleports | DLC_DW_MegaCompund | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `teleport_dwmc_03` | dlc_dwgh_teleports | DLC_DW_MegaCompund | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `teleport_dwmc_04` | dlc_dwgh_teleports | DLC_DW_MegaCompund | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `vert_dwmc_01` | dlc_dwgh_vert | DLC_DW_MegaCompund | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `vert_dwmc_01` | dlc_dwgh_vert | DLC_DW_MegaCompund | contest_shared | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
 
 ### After Dark (9)
 
