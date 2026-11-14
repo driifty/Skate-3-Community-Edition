@@ -1,3 +1,12 @@
+PARTY PLAY OPEN ITEMS (2026-11-14, end of day, branch `party-play` at b98a187, tree clean; the PARTY PLAY entries below stay as written):
+- The user's three items for next session (details: memory tomorrow-list-2026-11-15.md):
+  1. Ready (Press A) screen far too dark. Measured retail keeps ~0.06-0.10 of the gameplay RGB with R > G > B; the port keeps
+     ~0.011. Retail matches FeBlur's normal floors 90/85/81 (sub_825C08B0), not the dark 30 the port uses: pause_menu_host
+     `hold_pause_blur(true)` -> `(false)`, then re-measure.
+  2. Timer seconds must always be 2 digits ("02"): BuildTimeFormatString's width is max(format width, digits); fix
+     hud_timer.cpp `timer_hud_text` and the docs (PARTY_PLAY.md section 7 says otherwise).
+  3. The waiting player's wheels now sink into the floor after the ground snap: lift by the board's lowest point.
+
 PARTY PLAY WAITING PLAYERS VISIBLE (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
 - User: the waiting player is completely visible and on the floor. The extra actors are now opaque, upright and ground-snapped
   (collision ray, as the AI skaters). research/PARTY_PLAY.md section 10.
