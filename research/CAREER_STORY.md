@@ -121,6 +121,57 @@ G. The scripted tests: every challenge to completion, and new profile -> ending.
   prefilm_display with the scripts' own prints and 0 Lua errors, then waits for natives that are not bound yet.
   Work list: the single-player graphs call 374 native functions in 49 modules (HUD2 52, FrontEnd 26, AI 25, Objectives 23,
   Online 19, Trick 19, FollowTheLeader 16, VisualIndicators 13, Challenge 12, Race 11, ...); objectives_shared alone ~115.
+* 2026-11-14 (night): the 374 native functions the single-player graphs call were traced in TU3 (arguments, results,
+  messages posted, evidence: session notes `tu3-natives-{ui,objectives,actors,presentation}.md` + `.tsv`).
+  `challenge/offline_natives` (TU3's retail no-op stubs, offline answers of Online / SimulPlay) and `challenge/managers`
+  (section 8) are in. A whole retail challenge now runs headless:
+  `skate3_challenge_run "..\skate 3 data\game\data" film_univ_05 --trace --frames 900 --force 60 --force 90 --post 600:cMsgHUDContinue`
+  goes initial -> pin_player -> make_objectives -> prefilm_display (HUD group, hudloaded) -> nis_overview -> setup ->
+  wait_for_assetload -> spawn_player -> countdown -> challenge_running -> both objectives (forced) -> the 0.5 s
+  Owned-pending timer -> challenge_cleanup -> killed_it -> highlight_reel -> end_options (results + continue / retry
+  dialog) -> complete -> Challenge.CompleteChallenge type 1, with 0 Lua errors.
+  Family sweep, headless, nothing forced: photos (photo_skate2), Anywhere photos, the skate.Park and Skate School
+  tutorials (tutorials) reach challenge_running; Follow-the-Leader waits on its countdown delay; Own the Spot, race,
+  Hall of Meat, street / vert contests and 1-Up stop in their setup state on a handful of natives not bound yet
+  (Challenge.GetGameMode, Online.GetNumOnlineSkaters, Teams.GetName, ChallengeStatus.GetHighScore,
+  Discovery.GetDiscoveryStatus, ChallengeManager.SetResetScoring, ChallengeSFX.PlayChallengeSFX,
+  LivingWorld.ForceCullLivingWorld, SimulPlay.GetBestSimulPlayScore).
+  The constant tables had 113 values read as float bit patterns; repaired (tools/challenge/fix_enum_float_bits.py).
+  Not connected yet: objective EVALUATION (the predicates complete nothing; the dry run forces them), the game exe.
+
+## 8. Managers and host (challenge/managers.hpp)
+
+The natives' observable state lives in the library; what the game shows or does goes through `Host`:
+`request` (do / show it: HUD2.Show, AI.PinAI, ChallengeSpeech.* ...), `query` (a value only the game knows; without an
+answer the native returns what TU3 returns when there is nothing) and `finished` (whether a HUD group has loaded, a
+presentation group / highlight reel has played, a teleport fade has ended; default: at once). RECOVERED contracts:
+
+* Objective groups are handles (TU3: the cChallengeObjectiveGroup pointer as lightuserdata), the same value as the
+  `ObjectiveGroup` field of every objective message. `MakeObjectives(player = -1, attribName = "Objectives", mask)`
+  reuses the (activity, player) group; `MakeObjectivesFromGroup(player, index (1-based), attribName, mask, flag5, flag6)`
+  always makes one from element `index` of ObjectivesOwned / ObjectivesKilledIt (a challenge_objectives_group whose
+  Objectives are added; its PointRequirement adds the points objective: field name INFERRED); `CreateObjectiveGroup` +
+  `AddObjective(group, RefSpec)`. These natives take no `self`: the activity is the one being delivered to.
+* `ActivateObjectives` 0x82C6D168 by ObjectiveFlow {type, count}: 0 all, 2 the first `count`, else sequential;
+  Disabled -> Active when the objective's activation mode is 0, else Enabled; `objectiveactivate` per objective.
+* Completion (`ForceComplete` 0x82C6F8C0 / evaluation): Complete, `objectivecomplete {ObjectiveGroup, ObjectiveIndex
+  (0-based), RequiresHighlight, IsPointObjective}`, then `allobjectivecomplete {ObjectiveGroup}` when every objective is
+  Complete, then the flow again. All objective messages are queued, never sent immediately.
+  `FailAllObjectiveStatus` only sets Failed; `ResetObjectives` sets Disabled and re-activates; `ResetObjective` does not.
+* HUD groups: `HUD2.CreateGroup(name, count, {eHUDComponent...})`; `cMsgHUDLoaded {GroupHash}` is queued once the
+  group's components have loaded (a group without components never announces itself offline); `HUD2.GetGroupHash(name)`
+  and GroupHash are both float((int32)h), h = 0xFFFFFFFF, h = h * 33 + c.
+* End screen: `FrontEnd.Results_*` and `SetEndChallengeOption(slot, eSk8BEEndMissionOptions)` fill a results model,
+  `OpenContinueRetryDialog` opens it; the answer comes back as `hudcontinue` / `hudretry` (/ `hudcomplete`).
+* Presentation groups: `AddPresentationGroup(self)`, `AddPresentationEvent(group, event struct)`, `StartPresentation`;
+  `cMsgPresentationEventGroupFinished {ChallengePresentationGroup}` queued after the last event.
+* Highlight reels: pins by id; an empty reel completes at once; `cMsgHighlightReelComplete` is sent immediately.
+* `AI.RepositionAI` -> teleport fade -> `cMsgTeleportTransitionFinished` queued; `AI.PinAI / UnpinAI` flag the slot
+  (0 = the career human); `AI.LoadPaths` is a stub returning 0.
+* Simplifications still in managers.cpp (each marked there): fraction objectives are counted like plain ones;
+  RequiresHighlight, the unique-trick group and the failure HAL text come from host queries; the points objective's
+  accumulation is not fed; ActivateChallengeStartObjectives / SetObjectiveStatus do not start the objective's own
+  presentation or indicators.
 
 ## 7. The state-graph runtime as ported (RECOVERED rules; trace notes: `tu3-stategraph-runtime.md` in the session notes)
 

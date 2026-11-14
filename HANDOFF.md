@@ -35,6 +35,14 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   retail archives, checked field by field against a Python-built reference; its own build folder
   `.TESTING BUILDS\builds\career-story-catalog`). Neither is merged into the game exe yet: the deck viewer still runs the old
   MissionHost path on the stale bundle.
+- Then (8c08cb2, 7c3441f): the 374 natives are traced; `challenge/offline_natives` + `challenge/managers` (objective groups,
+  HUD groups, results model, presentation / highlight / indicator handles, AI slots, a Host interface: research/CAREER_STORY.md
+  section 8). A whole retail challenge runs HEADLESS: `skate3_challenge_run "..\skate 3 data\game\data" film_univ_05 --trace
+  --frames 900 --force 60 --force 90 --post 600:cMsgHUDContinue` goes from initial through countdown, challenge_running, both
+  objectives (forced), the Owned-pending timer, cleanup, killed_it, highlight_reel, end_options and complete
+  (Challenge.CompleteChallenge type 1), 0 Lua errors. Photos, Anywhere photos and the tutorials (skate.Park + Skate School)
+  reach challenge_running the same way; Own the Spot, race, Hall of Meat, contests and 1-Up stop in setup on a few unbound
+  natives. Not connected yet: objective evaluation (predicates) and the game exe.
 - Next: bind the natives (the Objectives manager over the existing objective runtime first), a ChallengeHost in the deck viewer
   that starts the retail graph on accept and ticks it per sim frame, `objectives_shared` end to end on University, then the
   launcher `.TESTING BUILDS\career-story.bat`.
