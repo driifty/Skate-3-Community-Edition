@@ -157,6 +157,9 @@ void Managers::update() {
         const auto skipped = host().query(Request{"NIS.Skipped", {}, {}, nullptr});
         runtime_.post(Message{hash32("cMsgNISComplete"), {{"NISSkipped", skipped && std::holds_alternative<bool>(*skipped) && std::get<bool>(*skipped)}}});
     }
+    // cChallengeEffectsManager (sub_82D5BB80, 60 Hz): a running effect counts down; a FadeOut reports when it ends.
+    for (int effect = 0; effect < 4; ++effect)
+        if (effects_[effect] > 0 && --effects_[effect] == 0 && effect == 2) runtime_.post(Message{hash32("cMsgEffectFinished"), {{"Effect", 2.f}}});
     // AI.RepositionAI: after the fade the teleport manager queues cMsgTeleportTransitionFinished.
     // The skater's own teleport is announced with cMsgSkaterTeleportComplete {PlayerID} (INFERRED sender: the simulation,
     // when the reposition has been applied).
@@ -755,6 +758,21 @@ void Managers::bind_presentation() {
         running_reels_.push_back(h);
         return 0;
     });
+    // PlayHighlightReelWithSpecifiedOrder(group, count, order) 0x82BCD2C0: the same reel with the highlights in the given
+    // order; an empty list completes at once.
+    runtime_.bind("HighlightReel", "PlayHighlightReelWithSpecifiedOrder", [this](Call& call) {
+        auto* h = handle(call.pointer(1), kReel);
+        if (!h || h->pins.empty() || call.integer(2, 0) <= 0) {
+            runtime_.send(Message{hash32("cMsgHighlightReelComplete"), {}});
+            return 0;
+        }
+        auto request = make_request("HighlightReel.PlayHighlightReelWithSpecifiedOrder", call);
+        request.args.emplace_back(static_cast<float>(h->id));
+        host().request(request);
+        h->started = true;
+        running_reels_.push_back(h);
+        return 0;
+    });
     // VisualIndicators: the group is a handle; what is drawn is the host's.
     runtime_.bind("VisualIndicators", "CreateGroup", [this](Call& call) { return call.push(LightPointer{make_handle(kIndicators, call.activity())}); });
     runtime_.bind("VisualIndicators", "DeleteGroup", [this](Call& call) {
@@ -862,7 +880,32 @@ void Managers::bind_misc() {
     for (const char* name : {"DisablePauseMenuAndBackpack", "EnablePauseMenuAndBackpack", "PauseSimulation", "UnpauseSimulation"}) forward("Pause", name);
     for (const char* name : {"ClearSessionMarker", "DisableSetSessionMarker", "DisableUseSessionMarker", "EnableSetSessionMarker", "EnableUseSessionMarker", "SetSessionMarker"})
         forward("SessionMarker", name);
-    for (const char* name : {"StartKilledItEffect", "StopKilledItEffect", "StartEffect", "ResetEffect"}) forward("Effects", name);
+    for (const char* name : {"StartKilledItEffect", "StopKilledItEffect"}) forward("Effects", name);
+    // Effects.StartEffect(effect, totalTime) 0x82D5B7B8 (eChallengeEffect: OOB 0, FadeIn 1, FadeOut 2, FadeOutFadeIn 3): the effects
+    // manager's 60 Hz update posts cMsgEffectFinished {Effect = 2} when a FadeOut's time reaches 0 (the contest graphs wait for
+    // it in cleanup_round); with FadeOutFadeIn active a FadeOut reports at once. Effects.ResetEffect(effect) 0x82D5B860 stops
+    // a slot and posts its Effect.
+    runtime_.bind("Effects", "StartEffect", [this](Call& call) {
+        const int effect = call.integer(1, 0);
+        host().request(make_request("Effects.StartEffect", call));
+        if (effect < 0 || effect > 3) return 0;
+        if (effect == 2 && effects_[3] > 0) {
+            runtime_.post(Message{hash32("cMsgEffectFinished"), {{"Effect", 2.f}}});
+            return 0;
+        }
+        if (effect != 0) effects_[3] = 0;
+        effects_[effect] = std::max(1, static_cast<int>(call.number(2) * 60.0f));
+        return 0;
+    });
+    runtime_.bind("Effects", "ResetEffect", [this](Call& call) {
+        const int effect = call.integer(1, 0);
+        host().request(make_request("Effects.ResetEffect", call));
+        if (effect >= 0 && effect <= 3 && effects_[effect] > 0) {
+            effects_[effect] = 0;
+            runtime_.post(Message{hash32("cMsgEffectFinished"), {{"Effect", static_cast<float>(effect)}}});
+        }
+        return 0;
+    });
     forward("HOM", "EnableHOMVisuals");
     // NIS.EnterNISUsingDefinition(def, transition = 0, bool, bool = true, bool) 0x828490C8: `def` is a tNISPlaybackDefinition
     // whose first dword points at the scene name. An empty name plays nothing and cMsgNISChallengeNotify {NotificationID = 1}

@@ -151,6 +151,7 @@ private:
     int next_id_{}, next_pin_{};
     std::vector<int> teleports_pending_, spawns_pending_; // player slots
     bool nis_running_{};
+    int effects_[4]{}; // cChallengeEffectsManager slots (OOB, FadeIn, FadeOut, FadeOutFadeIn): frames left
 
     const missions::Catalog* catalog_{};
     std::map<Activity*, std::unique_ptr<missions::ObjectiveRuntime>> runtimes_;
