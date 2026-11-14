@@ -76,6 +76,9 @@ tried without it).
 | The game in the viewer | `tools/deck_viewer/party_play_host.hpp`, main.cpp `==== Party Play ====` | see below |
 | Setup menu lists from the game data | pause_menu_host.hpp `load_skaters`, party_play_host.hpp `locations` | R lists; order: base by key, then DLC packs (matches retail; I packs, section 7) |
 | Fades (challenge effects, faded teleports, FE loading fader) | `ChallengeFades` (challenge_natives.cpp), drawn by pause_menu_host `set_party_fade` | R (section 7) |
+| Intro NIS (fly-through camera, grade, event banner) | party_play_host.hpp `start_nis` / `nis_camera` / `nis_grade`, trick_guide.cpp (ICE take), `HudSpotFoundScreen` (hud_spotfound.cpp) | R data / code, I timings (section 8) |
+| Spot visual indicators (blue arrows) | VisualIndicators natives -> party_play_host.hpp `indicator_add`, drawn by main.cpp with `location_ribbon.hpp` | R (section 8) |
+| Waiting players' ghosts | main.cpp `party_ghosts` (extra actors), DebugViewer `swap_with_extra_actors` | R look, P one simulated skater (section 8) |
 | Countdown pin (AI.PinAI / UnpinAI) | party_play_host.hpp `pin_player`, main.cpp `control_tick` | R message, I neutral pad |
 | Ready screen | `PartyPlayStartScreen` (pause_submenus.cpp), dark FE blur behind it | R natives, I A -> hudcomplete, I blur request |
 | Central messages / timer | hud2/hudcentral, hud2/hudtimer (existing hosts) | R movies |
@@ -108,8 +111,8 @@ Viewer host (party_play_host.hpp), **P** where noted:
   graphs, rotation 0x82DAD528, body tweaks, pedestrian / vehicle / DMO entity scorers) are 0. `bonesbroken`: **I** when a bone
   reaches BreakPart (the central 0x82DAF1D8 counts bones newly at level >= 4 into PhysOut+60 +208). Needs the profile's stats
   (`StatsFeed`) to be loaded.
-- Fades are drawn (section 7). **P** Fly-through presentations (the NIS overview and the event banner), NIS and highlight
-  reels are not drawn: they complete after their authored time or at once. Speech is silent.
+- Fades are drawn (section 7); the intro NIS and its banner play (section 8). **P** NIS scenes with characters (the teams'
+  dom_intro, 1-Up's 02_ProChallenge_Cardiel) and highlight reels are not drawn: they complete at once. Speech is silent.
 - **P** The random numbers (`Random.GetRandomNumber`) use a fixed-seed generator.
 
 ## 3. Modes
@@ -190,9 +193,9 @@ Earlier runs (development):
   graphs are in research/SCORING_RETAIL_DATA_S3.md 2.3 but their layout offsets (749 / 757 / 549 / 557) are not mapped to
   field hashes.
 - Party Play needs the "play" DLC pack (the screens); the 1-Up end after `Online.LeaveGame` offers the party options (INFERRED).
-- One skater on show (pro swapped per turn) instead of one skater per player: the retail capture shows the waiting player as a
-  see-through "ghost" (spot_battle `vars.GhostID`), not drawn here; no fly-throughs (the blue-tinted overview and the
-  "Spot Battle / <location>" banner), NIS, highlight reels, speech; the spot's visual indicators (blue chevrons) are not drawn.
+- One skater is simulated (pro swapped per turn); the waiting players stand as see-through actors playing the stock idle
+  (section 8), not as skaters (no collision, no own physics). Not drawn: NIS scenes with characters, highlight reels, speech;
+  the intro NIS's fisheye vignette, bloom flashes, audio (99_9133_ots_carve) and dutch roll (section 8).
 - The ITeleportManager test TeleportPlayer asks first (vt+20, with the location hash: when true it teleports at once and only
   waits 30 updates) was not identified; the port always fades out.
 - Locations of DLC worlds whose start locator is only in a `.loc` table (4 of 90) keep no start and cannot be travelled to.
@@ -256,9 +259,8 @@ The user's retail Party Play video (Spot Battle, The Ninth Dimension, 2 players)
   - **I** The fade amount is the black over the game for that update (it is sent again every update while a slot runs, a
     persistent FadeOut keeps sending 1, and nothing runs after `ResetEffect(FadeOut)` while spot_battle's end_turn opens the
     loading screen in the same handler), so the port draws this update's amount and 0 when none was sent. The fader steps once
-    per 30 Hz FE update (as the port's FE blur ramp) and stops at 0 / 1. The fader is black when a party challenge starts (the
-    setup screen fades out to start it; every graph's first `CloseLoadingScreen` brings the world in: spot_battle /
-    hall_of_meat countdown, skate round_setup, 1up setup_run), also on a rematch.
+    per 30 Hz FE update (as the port's FE blur ramp) and stops at 0 / 1. (Corrected in section 8: the fader is not black when a
+    party challenge starts; the intro NIS's own black is, and the capture shows the world around the fly-through.)
   - Drawing: the effect fade under the HUD (the retail capture keeps the "Spot Battle" banner over a black world), the loading
     fader over the HUD; **I** both under the ready / end screens.
   - The turn change this gives Spot Battle (as in the capture, about 3-4 s of black): the run's timer -> FadeOut(0.5) ->
@@ -289,3 +291,68 @@ The user's retail Party Play video (Spot Battle, The Ninth Dimension, 2 players)
 - Not matched: the opening fly-through (blue-tinted overview, then the "Spot Battle / The Ninth Dimension" banner), the waiting
   player's ghost, the spot's blue chevrons. Round 1 started with Player 2 in the capture: spot_battle draws its start index from
   `Random.GetRandomNumber` (the port's generator has a fixed seed).
+
+## 8. The intro, the spot indicators and the waiting players (2026-11-14)
+
+The retail capture's intro (0.5 s steps): loading screen, about 1 s of black, a 5 s fly-through around the spot (cuts, blue grey
+shots with bright flashes and a round fisheye vignette), the last shot with the "Spot Battle / The Ninth Dimension" banner,
+a fade to black under the banner, the players at the waiting spot (see-through), black, the ready screen. Blue down arrows
+mark the spot once the turn runs.
+
+- **Intro NIS** (R: data and call chain; I: where marked). spot_battle / hall_of_meat `nis_flythrough` runs
+  `NIS.EnterNISUsingDefinition(self.NISFlythroughDefinition)` 0x828490C8: the definition (`Sk8::tNISPlaybackDefinition`, 0x34
+  bytes: +0 SceneName Text, +4 IgnoreTeleportToLastBreadcrumb, +5 UseLocationOverride, +0x10 / +0x20 the override) is now
+  decoded (challenge_data.cpp); an empty SceneName completes at once. ots_dwtn_10_ol -> `ots_dwtn_10_intro`, hom_univ_01 ->
+  `HOM_univ_01`. skate / 1up run `ChallengePresentation` groups (AddPresentationGroup 0x82856E00, AddPresentationEvent
+  0x82856EE0 -> cChallengePresentationGroup::AddPresentationEvent 0x82DBB458, StartPresentation 0x82856F30 -> director
+  0x82DBACA0 / sub_82DBADE8, events in order, then presentationeventgroupfinished); their `IntroPresentationEvents` hold one NIS
+  event (type 5; `tChallengePresentationEvent` {Type, Param1, Param2}) naming `skate_indu_03` / `02_ProChallenge_Cardiel`.
+  - The scene: miscboot.big `data/scene/scene_000.bin` (big endian 'scen', 104-byte records: +0 hash = trick_guide::scene_hash,
+    +4 type, +0x20 length, +0x24 entity count) and its ICE take in scene.big `data/scene/ice_000.bin` (the trick guide's reader).
+    NISManager::RunBasicNIS 0x8285E968 starts a black NIS load screen; SceneManagerImpl::UpdateNIS 0x8281FB00 runs the take;
+    StopNIS 0x82820978 starts a BLACK_FADE, StopNISTransitionInCallback 0x82820828 / OutCallback 0x828208F0 restore the game and
+    send the completion once faded back in.
+  - The port's NIS player (party_play_host.hpp): black, the take (its camera on the gameplay camera, its TIME_SCALE), the fade out
+    (camera held), the fade in, then the completion (nischallengenotify / the presentation's next event). **I** 0.5 s for the
+    load black and for each half of the BLACK_FADE (untraced; the capture shows about that). **P** a scene with characters (entity
+    count > 0: dom_intro, 02_ProChallenge_Cardiel) is not played (completes at once). While it plays the pad is neutral and the
+    in-game HUD is off (TU3 RunBasicNIS pushes PauseMan state 0xC: the game is paused).
+  - The take's grade (R): channel 18 contrast (elements 53-56 far / far midpoint / near / near midpoint, flag 120), 19 saturate
+    (57 / 58, flag 121), 20 tint (59-61 near X Y Z, 62-64 far, flags 122 / 123, 124 on), quantised as ICE::RegisterElements;
+    ICEUserChannelTint::UpdateFrameEnd 0x8267A840 turns X Y Z into a colour with ICE::XYZ2HSV 0x828ED5C0 (hue = ICE::ATan(Y, X) as a
+    16-bit turn, saturation = min(sqrt(X^2 + Y^2), 1), value = Z) and ICELITE::HSV2RGB 0x82C872B8. ots_dwtn_10_intro keys contrast
+    0.79, saturate -1 and a light blue tint (near (0.72, 0.78, 1.0)) for 0.846-3.371 s: the capture's blue grey shots. The port
+    applies it through the viewer's ICE post-fx look (`set_replay_look`: contrast / midpoint / saturate, the tint as the colour
+    matrices' modulate). **I** linear between an interval's keys; flags 122 / 123 read as near / far, both applied when 124 is on.
+  - The banner (R trigger, I movie mapping): the take's overlay channel 7 (element 109, per interval) posts cMsgNISFEEvent 0x4EB59F71
+    with the eSk8HUDNISState id (ICEUserChannelOverlays::UpdateFrameBegin 0x82675B68); id 2 SpotFound_BottomLeft comes at 5.533 s;
+    FrontEndManager::ReceiveNISFEEventMsg 0x825DDA88 -> FrontEndState_NIS 0x825EFFD8 / 0x825F0028 sends the screen state 4.
+    `HudSpotFoundScreen` hosts challenge/spotfound (fedata.big): Mission.GetIsPartyPlayMission true, GetTitle = the challenge's
+    localized title, SetState 4 at id 2, **I** SetState 5 (its BottomLeft outro) as the BLACK_FADE starts; **I** that the NIS
+    state table opens spotfound for id 2 (the table did not decompile; the movie's labels and natives fit).
+  - Not done: the round fisheye / dark circular vignette (not keyed in the take: ICE general post-fx defaults, untraced), the
+    bloom threshold flashes at the cuts (channel 13), the take's audio (channel 33: id 9133 = audio/post.big 99_9133_ots_carve), the
+    camera's dutch roll (the trick guide ignores it too). Hall of Meat's takes are camera only (no grade, no banner).
+- **Spot visual indicators** (R): VisualIndicators.CreateGroup 0x82D50598, AddIndicator 0x82D500A8 ->
+  cVisualIndicatorGroup::AddVisualIndicator 0x82D4F720 (one node per locator: its matrix, the item's ribbon_indicator and
+  ribbon_spline_colour keys), RemoveIndicator 0x82D500F8 -> 0x82D4F7E8 (by locator), DeleteGroup 0x82D50628. A
+  `tVisualEditorData` item is 80 bytes: +0 type (0 location, 1 spline), +0x10 spline guid, +0x18 Locator, +0x20 ribbon_indicator
+  RefSpec, +0x38 ribbon_spline_colour RefSpec. GetVisibleIndicators 0x82D5D478 always takes the running challenge's groups,
+  nearest 22 within 400 m. Spot Battle: 4 locators (ots_dwtn_10_vis_1..4), ribbon_indicator `arrow` (spline 0001AE2203E38707 of
+  miscload.big visual_indicators_sk82.rx2, Offset (0, 1, 0), not a billboard), colour `default` (visual_indicator_blue /
+  _bg_blue). Drawn as TU3's location ribbon (VDWriter::AddLocationRibbon -> VIPresentation 0x827AEF08 -> SplineIndicator; the
+  sign-up emblems' code, now shared in tools/deck_viewer/location_ribbon.hpp). **I** the locator's rotation as the shape's axes
+  and the Offset added in world space (SetLocalToWorldMatrix 0x827B14E0 not traced). Type 1 items (skate's arena spline) are
+  not drawn yet.
+- **Waiting players' ghosts**: TU3 draws a skater that is not collidable at opacity 0.5 (sub_8278C4D8; technique `ghost`, a
+  depth pre-pass then SrcAlpha / InvSrcAlpha), and Ghost::UpdateActorInfo 0x8266CA50 ghosts a teleported skater standing still
+  (R; who spawns the Ghost object offline was not found). **P** One skater is simulated, so each waiting player (placed, not on
+  show) stands at his spot as an extra actor: his pro built from marquee.big with his own board, the stock OnBoard bank's
+  R_IDLE_RIDE_N_0_CYC idle (as the living world's AI skaters), opacity 0.5 (the viewer's actor dither, not TU3's blend); ghosts
+  at one locator stand 1.5 m apart by their posID (HOST). The viewer's in-place character swap now keeps extra actors
+  (DebugViewerOptions::swap_with_extra_actors: each bundle's materials and textures are kept and appended after the new character).
+- Also: the pros are read ahead at the start (the swap is ready for each SetPlayer), and player 1 is on show from the start (I).
+- Checked (hidden, `--validation`, 0 messages): Spot Battle intro shots (black, cuts, blue grey grade, the banner "Spot Battle /
+  Rosalita Park", fade back), the arrows after "Go!", a waiting ghost on its board (fixed camera); whole games of every mode
+  (Spot Battle to its end screen, S.K.A.T.E. with its camera-only intro and the waiting ghost beside the active player, Hall of
+  Meat with its 5 s fly-through, 1-Up with its character intro skipped); lab --party-all 2 / 4: all 72 finish; ctest 198 / 198.

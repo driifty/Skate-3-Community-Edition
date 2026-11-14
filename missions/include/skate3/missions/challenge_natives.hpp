@@ -145,12 +145,23 @@ public:
     // AI.PinAI 0x8284ADC8 / UnpinAI 0x8284AF20: for a human player's skater (not a network game) the simulation broadcaster gets
     // message 2034883265 with the pin byte 1 / 0; it carries no player id (AI skaters get skater flag 0x4000000 instead).
     virtual void pin_player(int, bool) {}
+    // VisualIndicators (cVisualIndicatorManager): AddIndicator 0x82D500A8 -> cVisualIndicatorGroup::AddVisualIndicator 0x82D4F720
+    // (a tVisualEditorData item: 80 bytes, +0 type 0 location / 1 spline, +0x10 spline guid, +0x18 the locator, +0x20 the
+    // ribbon_indicator RefSpec, +0x38 the ribbon_spline_colour RefSpec; one node per locator), RemoveIndicator 0x82D500F8 ->
+    // RemoveVisualIndicator 0x82D4F7E8 (by locator / guid), DeleteGroup 0x82D50628 (every node). `group` = CreateGroup's id.
+    virtual void indicator_add(int, const ChallengeValue&) {}
+    virtual void indicator_remove(int, const ChallengeValue&) {}
+    virtual void indicator_group_delete(int) {}
     // Challenge.GetTeleportFadeInProgress 0x828402D0: the teleport manager's transition flag (+52).
     virtual bool teleport_fade_in_progress() const { return false; }
     // Presentations / NIS / highlight reels: the game posts presentationeventgroupfinished, nischallengenotify and
     // highlightreelcomplete when they end (the port shows none yet and completes them at once).
     virtual void play_presentation(ChallengeRuntime&, int group) = 0;
-    virtual void enter_nis(ChallengeRuntime&) = 0;
+    // NIS.EnterNISUsingDefinition 0x828490C8 with the challenge's tNISPlaybackDefinition (SceneName ...): an empty SceneName posts
+    // nischallengenotify at once (R); otherwise the game plays the scene and posts it once the NIS has faded back.
+    virtual void enter_nis(ChallengeRuntime&, const ChallengeValue& definition) = 0;
+    // ChallengePresentation group:AddPresentationEvent 0x82856EE0 -> cChallengePresentationGroup::AddPresentationEvent 0x82DBB458.
+    virtual void presentation_add_event(int, const ChallengeValue&) {}
     virtual void play_highlights(ChallengeRuntime&, int group) = 0;
     // Scoring (the player's PhysOut scoring data).
     virtual int hom_score(int id) const = 0;                    // Trick.GetHOMScore (+13532)
@@ -254,7 +265,7 @@ public:
     bool teleport_fade_in_progress() const override { return fades_.transition(); }
     const ChallengeFades& fades() const { return fades_; }
     void play_presentation(ChallengeRuntime&, int group) override;
-    void enter_nis(ChallengeRuntime&) override;
+    void enter_nis(ChallengeRuntime&, const ChallengeValue&) override;
     void play_highlights(ChallengeRuntime&, int group) override;
     int hom_score(int id) const override;
     int completed_air_180s(int) const override { return 0; }

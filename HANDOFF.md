@@ -1,3 +1,18 @@
+PARTY PLAY INTRO / GHOSTS / ARROWS (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
+- The user asked for the rest of the retail capture: the intro fly-through + event banner, the waiting players' ghosts, the
+  spot's blue arrows. All three are in; research/PARTY_PLAY.md section 8 has the TU3 addresses and what is INFERRED.
+- Intro NIS: tNISPlaybackDefinition decoded (SceneName); the party host plays the scene's ICE take from scene.big (camera, the
+  grade channels with ICE::XYZ2HSV / HSV2RGB for the blue tint, the overlay channel -> challenge/spotfound banner,
+  HudSpotFoundScreen) between a 0.5 s black and a 0.5 s BLACK_FADE (I), pad neutral and HUD off meanwhile; ChallengePresentation
+  groups run their NIS events (skate). Scenes with characters (dom_intro, 1-Up's 02_ProChallenge_Cardiel) are skipped. The
+  loader is no longer black at the start (correction of the previous entry: the capture shows the world around the NIS).
+- Arrows: VisualIndicators natives -> host groups -> TU3 location ribbons (tools/deck_viewer/location_ribbon.hpp, now shared
+  with the sign-up emblems; the emblem data file is absent in this checkout, so that refactor is checked by build only).
+- Ghosts: each player's pro + board as viewer extra actors (stock OnBoard idle, opacity 0.5 dither) at his spot while waiting;
+  DebugViewer::replace_character keeps extra actors when DebugViewerOptions::swap_with_extra_actors is set (Party Play only).
+- Not done: the intro's fisheye vignette (untraced), bloom flashes, the take's audio, dutch roll; skate's arena-spline indicator.
+- Hidden runs with `--validation`: all four modes, 0 messages (scratchpad runs spot10 / skate14 / hom8 / oneup7, nis2, ghost1).
+
 PARTY PLAY vs RETAIL CAPTURE (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
 - The user's retail video (M:\videos\Videos\skate 3 cpp build\RETAIL PP.mp4) showed: wrong menu defaults, wrong fades, the
   skater moving during the 3-2-1, no dark overlay behind the ready screen. All fixed from TU3 code; research/PARTY_PLAY.md

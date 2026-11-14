@@ -46,6 +46,21 @@ struct CameraTrack {
     bool cubic = true;                                              // CUBIC_EYE / CUBIC_LOOK on every interval, TANGENT_* 1 (checked)
     std::optional<replay::Channel<replay::TimeKey>> time;          // channel 5 TIME_SCALE (percent); none: 100
     std::optional<double> loop_param;                               // channel 34: the FREEZE_CMD 9 (TrickGuideLoop) boundary
+    // Channel 7 (ICEUserChannelOverlays::UpdateFrameBegin 0x82675B68): per interval its start parameter (0..1) and element 109, the
+    // eSk8HUDNISState id posted to the FE (cMsgNISFEEvent 0x4EB59F71) when it changes (ids below 49): 0 Clear, 2 SpotFound_BottomLeft ...
+    std::vector<std::pair<double, int>> overlays;
+    // A post-fx channel of the take: per interval its end parameter, first key (the second is the next) and flag elements; per key
+    // its element values. Channels 18 ICEUserChannelContrast {53 far, 54 far midpoint, 55 near, 56 near midpoint; flag 120},
+    // 19 Saturate {57 far, 58 near; flag 121}, 20 Tint {59-61 near X Y Z, 62-64 far X Y Z; flags 122 near, 123 far, 124 on}.
+    struct PostChannel {
+        std::vector<double> ends;
+        std::vector<int> key0;
+        std::vector<std::vector<std::uint32_t>> flags;
+        std::vector<std::vector<float>> keys;
+        // The interval holding `param`: its flags and the values lerped between its two keys (INFERRED linear).
+        std::pair<std::vector<std::uint32_t>, std::vector<float>> at(double param) const;
+    };
+    std::optional<PostChannel> contrast, saturate, tint;
 };
 // The camera tracks of `scene` in data/scene/ice_000.bin (index = trickbook_camera_tracks number). Empty when unreadable.
 std::vector<CameraTrack> load_camera_tracks(const std::filesystem::path& scene_big, std::uint32_t scene = kViewScene,
@@ -64,6 +79,9 @@ struct CameraPose {
 };
 // ICECameraMover::UpdateTransformationMatrix / TransformToWorld (0x828F36B0) at take parameter `param` (0..1).
 CameraPose evaluate(const CameraTrack&, double param, const Avatars&);
+// ICEUserChannelTint::UpdateFrameEnd 0x8267A840: an ICE tint (X, Y, Z) as RGB, ICE::XYZ2HSV 0x828ED5C0 (hue = ICE::ATan(Y, X) as a
+// 16-bit turn / 65536, saturation = min(sqrt(X^2 + Y^2), 1), value = Z) then ICELITE::HSV2RGB 0x82C872B8 (the six-sector conversion).
+std::array<float, 3> ice_tint_rgb(float x, float y, float z);
 // ICECameraMover::UpdateFrameBegin 0x828F1B38: mSimTime = clamp(TIME_SCALE * 0.01, 0.01, 1) (I: the scene's time multiplier).
 double time_scale(const CameraTrack&, double param);
 

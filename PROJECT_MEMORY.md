@@ -532,3 +532,5 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
 - Hidden test runs can scope `--menu-input` tokens to the party screens: `ready/F:select`, `end/F:back`.
 - Party Play screen fades are TU3's (`missions::ChallengeFades`: effects manager, faded teleports, FE loading fader) and the
   setup lists are base-by-key then DLC; both checked against the user's retail capture (research/PARTY_PLAY.md section 7).
+- Party Play's intro NIS (ICE take from scene.big + spotfound banner), spot arrows (location_ribbon.hpp) and waiting-player
+  ghosts (extra actors; DebugViewerOptions::swap_with_extra_actors) are ported: research/PARTY_PLAY.md section 8.

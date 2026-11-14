@@ -477,9 +477,12 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("ChallengeAsset", "ActivateChallengeAssetLoadScreen", none);   // 0x8274CA90 (an empty stub)
     add("ChallengeAsset", "DeactivateChallengeAssetLoadScreen", none); // 0x8274CA90
     add("ChallengePresentation", "AddPresentationGroup", [&c](ChallengeRuntime&, Args) -> Out { return {handle("presentation", c.next_handle++)}; });
-    add("ChallengePresentation", "AddPresentationEvent", none);
+    add("ChallengePresentation", "AddPresentationEvent", [&g](ChallengeRuntime&, Args a) -> Out { // 0x82856EE0
+        if (a.size() > 1) g.presentation_add_event(handle_id(a, 0), a[1]);
+        return {};
+    });
     add("ChallengePresentation", "StartPresentation", [&g](ChallengeRuntime& r, Args a) -> Out { g.play_presentation(r, handle_id(a, 0)); return {}; });
-    add("NIS", "EnterNISUsingDefinition", [&g](ChallengeRuntime& r, Args) -> Out { g.enter_nis(r); return {}; }); // 0x828490C8
+    add("NIS", "EnterNISUsingDefinition", [&g](ChallengeRuntime& r, Args a) -> Out { g.enter_nis(r, a.empty() ? V{} : a[0]); return {}; }); // 0x828490C8
     add("NIS", "ResetNISPlayerIndexes", none);
     add("NIS", "SubmitNISPlayerIndex", none);
     add("HighlightReel", "CreateHighlightGroup", [&c](ChallengeRuntime&, Args) -> Out { return {handle("highlights", c.next_handle++)}; });
@@ -492,10 +495,16 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("HighlightReel", "PlayHighlightReelWithSpecifiedOrder", [&g](ChallengeRuntime& r, Args a) -> Out { g.play_highlights(r, handle_id(a, 0)); return {}; });
     add("Effects", "StartEffect", [&g](ChallengeRuntime& r, Args a) -> Out { g.start_effect(r, geti(a, 0), getf(a, 1)); return {}; }); // 0x82D5B7B8
     add("Effects", "ResetEffect", [&g](ChallengeRuntime& r, Args a) -> Out { g.reset_effect(r, geti(a, 0)); return {}; }); // 0x82D5B860
-    add("VisualIndicators", "CreateGroup", [&c](ChallengeRuntime&, Args) -> Out { return {handle("indicators", c.next_handle++)}; });
-    add("VisualIndicators", "DeleteGroup", none);
-    add("VisualIndicators", "AddIndicator", none);
-    add("VisualIndicators", "RemoveIndicator", none);
+    add("VisualIndicators", "CreateGroup", [&c](ChallengeRuntime&, Args) -> Out { return {handle("indicators", c.next_handle++)}; }); // 0x82D50598
+    add("VisualIndicators", "DeleteGroup", [&g](ChallengeRuntime&, Args a) -> Out { g.indicator_group_delete(handle_id(a, 0)); return {}; }); // 0x82D50628
+    add("VisualIndicators", "AddIndicator", [&g](ChallengeRuntime&, Args a) -> Out { // 0x82D500A8
+        if (a.size() > 1) g.indicator_add(handle_id(a, 0), a[1]);
+        return {};
+    });
+    add("VisualIndicators", "RemoveIndicator", [&g](ChallengeRuntime&, Args a) -> Out { // 0x82D500F8
+        if (a.size() > 1) g.indicator_remove(handle_id(a, 0), a[1]);
+        return {};
+    });
     add("VisualIndicators", "SetObjectiveVisualIndicator", none);
     // Objectives: 1-Up's score objective (MakeObjectives 0x82C609B8). INFERRED for now: an objective group handle per call.
     add("Objectives", "MakeObjectives", [&c](ChallengeRuntime&, Args a) -> Out { // 0x82C609B8: the challenge's objectives for a player
@@ -661,7 +670,7 @@ void HeadlessPartyGame::play_presentation(ChallengeRuntime&, int group) {
     m.set("ChallengePresentationGroup", V::handle((1ull << 24) | static_cast<std::uint64_t>(group)));
     delayed_.push_back({1, {"presentationeventgroupfinished", m}});
 }
-void HeadlessPartyGame::enter_nis(ChallengeRuntime&) { delayed_.push_back({1, {"nischallengenotify", V::table()}}); }
+void HeadlessPartyGame::enter_nis(ChallengeRuntime&, const ChallengeValue&) { delayed_.push_back({1, {"nischallengenotify", V::table()}}); }
 void HeadlessPartyGame::play_highlights(ChallengeRuntime&, int) { delayed_.push_back({1, {"highlightreelcomplete", V::table()}}); }
 int HeadlessPartyGame::hom_score(int id) const { const auto it = hom_.find(id); return it == hom_.end() ? 0 : it->second; }
 int HeadlessPartyGame::trick_type(int scorable) const { return scorable >= 100 ? 1 : 2; } // lab: < 100 flip tricks, else air

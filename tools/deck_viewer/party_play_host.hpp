@@ -20,6 +20,8 @@
 #include "skate3/assets/fe_format.hpp"
 #include "skate3/assets/park_world_data.hpp"
 #include "skate3/assets/pause_submenus.hpp"
+#include "skate3/assets/trick_guide.hpp"
+#include <cstring>
 #include "skate3/io/long_path.hpp"
 #include "skate3/missions/challenge_data.hpp"
 #include "skate3/missions/challenge_natives.hpp"
@@ -156,13 +158,14 @@ public:
     std::vector<std::string> log;                                        // PARTY_PLAY lines for stdout
     bool trace_events = std::getenv("SKATE3_PARTY_TRACE") != nullptr;     // every ScoreModule event in the log
 
-    struct Player { std::string name, recipe; Matrix at{}; bool placed = false; std::string locator; std::set<std::string> inside; std::uint64_t teleport_entry = ~0ull; std::string teleport_locator; };
+    struct Player { std::string name, recipe; Matrix at{}; bool placed = false; int pos = 0; std::string locator; std::set<std::string> inside; std::uint64_t teleport_entry = ~0ull; std::string teleport_locator; };
 
     // Loads the challenge from db.big (+ packs) and the mission groups' locations / volumes; false (and `error`) when it cannot run.
     bool start(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir,
                const std::string& challenge, const std::vector<std::string>& recipes) {
         try {
             db_ = std::make_unique<sm::ChallengeDatabase>(db_big, dlc_bigs);
+            big_dir_ = db_big.parent_path();
             const auto ch = db_->challenge(challenge);
             if (!ch) { error = "no challenge " + challenge + " in db.big"; return false; }
             challenge_ = *ch;
@@ -206,13 +209,16 @@ public:
         for (auto& l : runtime_->take_log()) log.push_back("PARTY_PLAY " + l);
         delayed_.clear();
         fades_ = {};
-        // INFERRED: the Party Play setup screen fades out to start the challenge (0x8260EB78 page 4) and the world stays black
-        // until the graph's first Challenge.CloseLoadingScreen (spot_battle / hall_of_meat countdown, skate round_setup, 1up
-        // setup_run); a rematch starts the same way.
-        fades_.open_loading_screen_now();
+        nis_ = {};
+        pending_done_ = {};
+        presentation_events_.clear();
         pinned_ = false;
+        indicator_groups_.clear();
         finished_reported_ = false;
         for (auto& p : players_) p.teleport_entry = ~0ull; // the new runtime counts its state entries from 0
+        // INFERRED: player 1's skater is the local one from the start (TU3 spawns every player's skater; the graph's first SetPlayer
+        // comes after the intro NIS), so his pro is on show (and read first) before the graph picks anyone.
+        if (shown_ < 0) set_active_player(0);
         runtime_->start();
         drain();
     }
@@ -225,8 +231,49 @@ public:
     const std::vector<Player>& players() const { return players_; }
     int shown() const { return shown_; }
     bool pinned() const { return pinned_; }
+    // The challenge's VisualIndicators nodes now up (every group): a location's world matrix (row-major, row 3 = position),
+    // its ribbon_indicator / ribbon_spline_colour keys. Type 1 (a world-space arena spline) is kept but not drawn yet.
+    struct Indicator { int type = 0; std::string locator; std::uint64_t spline = 0, ribbon_indicator = 0, colour = 0; Matrix at{}; bool placed = false; };
+    std::vector<Indicator> indicators() const {
+        std::vector<Indicator> out;
+        for (const auto& [group, nodes] : indicator_groups_) for (const auto& [key, n] : nodes) out.push_back(n);
+        return out;
+    }
     // This frame's fades (sm::ChallengeFades): the challenge effect's black over the world and the FE loading fader's.
-    float effect_fade() const { return fades_.effect_amount(); }
+    float effect_fade() const { return std::max(fades_.effect_amount(), nis_.black); } // with the NIS's own black (load / BLACK_FADE)
+    // The NIS on show (research/PARTY_PLAY.md 8): its camera while the take runs (and holds through the fade out), the take's overlay id
+    // (eSk8HUDNISState: 2 = SpotFound_BottomLeft, the event banner), and whether the banner's outro is due (the NIS ends).
+    std::optional<sa::trick_guide::CameraPose> nis_camera() const {
+        if (nis_.phase < 1 || nis_.phase > 3 || nis_.tracks.empty()) return std::nullopt;
+        const double param = nis_.length > 0 ? std::clamp(nis_.t / nis_.length, 0.0, 1.0) : 0.0;
+        return sa::trick_guide::evaluate(nis_.tracks.front(), param, {});
+    }
+    int nis_overlay() const { return nis_.phase == 2 ? nis_.overlay : 0; } // INFERRED: the banner goes out as the BLACK_FADE starts
+    // The take's grade now (ICE contrast / saturate / tint channels where their interval enables them): what main.cpp gives
+    // DebugViewer::set_replay_look. nullopt outside the take or when no channel is on.
+    struct NisGrade {
+        std::optional<float> contrast_near, contrast_far, saturate;
+        float midpoint_near = 0.5f, midpoint_far = 0.5f;
+        std::optional<std::array<float, 3>> modulate_near, modulate_far;
+    };
+    std::optional<NisGrade> nis_grade() const {
+        if (nis_.phase < 2 || nis_.phase > 3 || nis_.tracks.empty()) return std::nullopt;
+        const auto& track = nis_.tracks.front();
+        const double param = nis_.length > 0 ? std::clamp(nis_.t / nis_.length, 0.0, 1.0) : 0.0;
+        NisGrade g;
+        bool any = false;
+        if (track.contrast) if (const auto [f, v] = track.contrast->at(param); !f.empty() && f[0] && v.size() >= 4) {
+            g.contrast_far = v[0]; g.midpoint_far = v[1]; g.contrast_near = v[2]; g.midpoint_near = v[3]; any = true; }
+        if (track.saturate) if (const auto [f, v] = track.saturate->at(param); !f.empty() && f[0] && v.size() >= 2) { g.saturate = v[1]; any = true; }
+        if (track.tint) if (const auto [f, v] = track.tint->at(param); f.size() >= 3 && f[2] && v.size() >= 6) {
+            g.modulate_near = sa::trick_guide::ice_tint_rgb(v[0], v[1], v[2]);
+            g.modulate_far = sa::trick_guide::ice_tint_rgb(v[3], v[4], v[5]);
+            any = true;
+        }
+        if (!any) return std::nullopt;
+        return g;
+    }
+    bool nis_playing() const { return nis_.phase != 0; }
     float loading_fade() const { return fades_.loading_alpha(); }
     // The graph finished (CompleteChallenge / LeaveGame): the host shows the end of Party Play.
     bool finished() const { return context_ && context_->challenge_completed; }
@@ -245,6 +292,7 @@ public:
             else ++it;
         }
         fades_.update([this](const std::string& message, V fields) { runtime_->post(message, std::move(fields)); });
+        update_nis();
         gameplay(t);
         runtime_->tick();
         drain();
@@ -277,14 +325,14 @@ public:
         }
         log.push_back("PARTY_PLAY active player " + std::to_string(id + 1) + " (" + p.recipe + ")");
     }
-    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int, bool, double seconds, bool set_local) override {
+    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int pos, bool, double seconds, bool set_local) override {
         if (id < 0 || id >= player_count()) return;
         const auto it = index_.locations.find(locator);
         if (it == index_.locations.end()) { log.push_back("PARTY_PLAY teleport: no location " + locator + " (player " + std::to_string(id + 1) + ")"); return; }
         Matrix m{};
         for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) m[static_cast<std::size_t>(4 * r + c)] = it->second.rows[r][c];
         const auto entry = rt.state_entries();
-        const auto move = [this, id, locator, m, entry, set_local]() {
+        const auto move = [this, id, locator, m, entry, set_local, pos]() {
             auto& p = players_[static_cast<std::size_t>(id)];
             // PhysOutModule_MissionSystem::Update 0x82DF18B0: skaterteleportcomplete the next sim frame for a skater that was
             // teleported. INFERRED (HeadlessPartyGame::teleport_player, research/PARTY_PLAY.md): not for a player teleported again
@@ -296,6 +344,7 @@ public:
             p.teleport_locator = locator;
             p.at = m;
             p.placed = true;
+            p.pos = pos; // TU3 GetSpawnLocation(location, posID): the spot's slot (HOST: the ghosts stand 1.5 m apart by it)
             p.locator = locator;
             p.inside.clear();
             if (id == shown_ && teleport) {
@@ -319,6 +368,29 @@ public:
         log.push_back(std::string("PARTY_PLAY loading screen ") + (open ? instant ? "opened (instant)" : "opened" : "closed"));
     }
     bool teleport_fade_in_progress() const override { return fades_.transition(); }
+    // VisualIndicators: cVisualIndicatorGroup::AddVisualIndicator 0x82D4F720 resolves the locator's matrix and keeps one node per
+    // locator (an existing one stays); RemoveVisualIndicator 0x82D4F7E8 erases by locator (type 1: by spline guid).
+    void indicator_add(int group, const V& item) override {
+        Indicator n;
+        if (!indicator_of(item, n)) return;
+        auto& nodes = indicator_groups_[group];
+        const auto key = n.type == 1 ? std::to_string(n.spline) : n.locator;
+        if (nodes.contains(key)) return;
+        if (n.type == 0) {
+            if (const auto it = index_.locations.find(n.locator); it != index_.locations.end()) {
+                for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) n.at[static_cast<std::size_t>(4 * r + c)] = it->second.rows[r][c];
+                n.placed = true;
+            } else log.push_back("PARTY_PLAY indicator: no location " + n.locator); // TU3: a default matrix
+        } else log.push_back("PARTY_PLAY indicator: arena spline indicators are not drawn yet");
+        nodes.emplace(key, n);
+    }
+    void indicator_remove(int group, const V& item) override {
+        Indicator n;
+        const auto it = indicator_groups_.find(group);
+        if (it == indicator_groups_.end() || !indicator_of(item, n)) return;
+        it->second.erase(n.type == 1 ? std::to_string(n.spline) : n.locator);
+    }
+    void indicator_group_delete(int group) override { indicator_groups_.erase(group); }
     // AI.PinAI / UnpinAI: message 2034883265 with the pin byte and no player id, so one flag for the skater on show. INFERRED: a
     // pinned skater takes no pad input (main.cpp neutralizes it); the retail capture shows the skater standing through the 3-2-1.
     void pin_player(int id, bool pin) override {
@@ -326,12 +398,16 @@ public:
         pinned_ = pin;
         log.push_back(std::string("PARTY_PLAY ") + (pin ? "pinned" : "unpinned") + " (player " + std::to_string(id + 1) + ")");
     }
-    void play_presentation(sm::ChallengeRuntime&, int group) override {
-        V f = V::table();
-        f.set("ChallengePresentationGroup", V::handle((1ull << 24) | static_cast<std::uint64_t>(group)));
-        later("presentationeventgroupfinished", f, 1);
+    // cChallengePresentationDirector::StartPresentation 0x82DBACA0 / sub_82DBADE8: the group's events in order, each waited for, then
+    // presentationeventgroupfinished { ChallengePresentationGroup }. Type 5 (NIS) plays its Param1 scene; the other types are not
+    // played here yet (logged, they complete at once).
+    void presentation_add_event(int group, const V& event) override { presentation_events_[group].push_back(event); }
+    void play_presentation(sm::ChallengeRuntime&, int group) override { run_presentation(group, 0); }
+    // NIS.EnterNISUsingDefinition: an empty SceneName completes at once (R 0x828490C8), else the scene plays.
+    void enter_nis(sm::ChallengeRuntime&, const V& definition) override {
+        const auto* name = definition.get("SceneName");
+        start_nis(name ? name->s : std::string(), [this] { later("nischallengenotify", V::table(), 1); });
     }
-    void enter_nis(sm::ChallengeRuntime&) override { later("nischallengenotify", V::table(), 1); }
     void play_highlights(sm::ChallengeRuntime&, int) override { later("highlightreelcomplete", V::table(), 1); }
     int hom_score(int id) const override { const auto it = hom_.find(id); return it == hom_.end() ? 0 : it->second; }
     int completed_air_180s(int id) const override { const auto it = spins_.find(id); return it == spins_.end() ? 0 : it->second; }
@@ -347,6 +423,134 @@ public:
 
 private:
     struct Delayed { int frames; std::string message; V fields; };
+    // ---- NIS (research/PARTY_PLAY.md 8). RECOVERED: NISManager::RunBasicNIS 0x8285E968 starts a black NIS load screen
+    // (TRANSITION_TYPE_NISLOADSCREEN), SceneManagerImpl::UpdateNIS 0x8281FB00 runs the scene's ICE take (scene.big
+    // data/scene/ice_000.bin, the camera of channel 0, the overlay ids of channel 7), StopNIS 0x82820978 starts a BLACK_FADE and its
+    // callbacks (0x82820828 / 0x828208F0) restore the game and send the completion once faded back in. The scene directory (miscboot.big
+    // data/scene/scene_000.bin, 104-byte records: +0 hash, +4 type, +0x20 length, +0x24 entity count, +0x28 name) says whether the
+    // scene has characters. INFERRED: the load black and each half of the BLACK_FADE last 0.5 s (not traced; the retail capture
+    // shows about 1 s of black before the fly-through and under 1 s from the banner to the game); scenes with characters (1-Up's
+    // 02_ProChallenge_Cardiel, the teams' dom_intro) are not played (they complete at once); the take's grade / bloom / audio and the
+    // camera's dutch roll are not applied.
+    struct Nis {
+        int phase = 0; // 0 none, 1 load black, 2 the take, 3 fade out, 4 fade in
+        std::vector<sa::trick_guide::CameraTrack> tracks;
+        double t = 0.0, length = 0.0;
+        int frames = 0, overlay = 0;
+        float black = 0.f;
+        std::string scene;
+        std::function<void()> done;
+    };
+    static constexpr int kNisFadeFrames = 30;
+    struct SceneInfo { bool found = false; int type = 0; float length = 0.f; int entities = 0; };
+    SceneInfo scene_info(const std::string& name) const {
+        SceneInfo info;
+        try {
+            const sa::BigArchive boot(big_dir_ / "miscboot.big");
+            const auto* e = boot.find("data/scene/scene_000.bin");
+            if (!e) return info;
+            const auto d = boot.read(*e);
+            const auto be32 = [&](std::size_t o) { return std::uint32_t{d[o]} << 24 | std::uint32_t{d[o + 1]} << 16 | std::uint32_t{d[o + 2]} << 8 | d[o + 3]; };
+            if (d.size() < 16 || d[0] != 's' || d[1] != 'c' || d[2] != 'e' || d[3] != 'n') return info;
+            const auto hash = sa::trick_guide::scene_hash(name);
+            const std::size_t count = be32(12);
+            for (std::size_t k = 0; k < count && 16 + (k + 1) * 104 <= d.size(); ++k) {
+                const std::size_t r = 16 + k * 104;
+                if (be32(r) != hash) continue;
+                info.found = true;
+                info.type = d[r + 4];
+                const auto w = be32(r + 0x20);
+                std::memcpy(&info.length, &w, 4);
+                info.entities = (d[r + 0x24] << 8) | d[r + 0x25];
+                break;
+            }
+        } catch (const std::exception&) {}
+        return info;
+    }
+    void start_nis(const std::string& scene, std::function<void()> done) {
+        const auto complete = [&](const std::string& why) { // done on the next update
+            log.push_back("PARTY_PLAY NIS " + (scene.empty() ? std::string("(none)") : scene) + ": " + why);
+            nis_ = {};
+            pending_done_ = std::move(done);
+        };
+        if (scene.empty()) return complete("no scene, done at once");
+        const auto info = scene_info(scene);
+        if (info.found && info.entities > 0) return complete("a scene with characters (type " + std::to_string(info.type) + "), not played");
+        auto tracks = sa::trick_guide::load_camera_tracks(big_dir_ / "scene.big", sa::trick_guide::scene_hash(scene));
+        if (tracks.empty()) return complete("no ICE take in scene.big, not played");
+        nis_ = {};
+        nis_.scene = scene;
+        nis_.tracks = std::move(tracks);
+        nis_.length = nis_.tracks.front().length > 0 ? nis_.tracks.front().length : info.length;
+        nis_.done = std::move(done);
+        nis_.phase = 1;
+        nis_.frames = kNisFadeFrames;
+        nis_.black = 1.f;
+        log.push_back("PARTY_PLAY NIS " + scene + " (type " + std::to_string(info.type) + ", " + std::to_string(nis_.length) + " s, " +
+                      std::to_string(nis_.tracks.front().overlays.size()) + " overlay intervals)");
+    }
+    void update_nis() {
+        if (pending_done_ && !nis_.phase) { auto d = std::exchange(pending_done_, {}); d(); return; }
+        switch (nis_.phase) {
+        case 1: // the NIS load screen
+            nis_.black = 1.f;
+            if (--nis_.frames <= 0) { nis_.phase = 2; nis_.t = 0.0; }
+            break;
+        case 2: { // the take: TIME_SCALE runs it; the overlay id of the interval at this parameter
+            nis_.black = 0.f;
+            const auto& track = nis_.tracks.front();
+            const double param = nis_.length > 0 ? nis_.t / nis_.length : 1.0;
+            int id = 0;
+            for (const auto& [start, overlay] : track.overlays) if (param >= start) id = overlay;
+            if (id != nis_.overlay) { nis_.overlay = id; log.push_back("PARTY_PLAY NIS overlay " + std::to_string(id) + " at " + std::to_string(nis_.t) + " s"); }
+            nis_.t += sa::trick_guide::time_scale(track, std::clamp(param, 0.0, 1.0)) / 60.0;
+            if (nis_.t >= nis_.length) { nis_.t = nis_.length; nis_.phase = 3; nis_.frames = kNisFadeFrames; }
+            break;
+        }
+        case 3: // StopNIS: BLACK_FADE in
+            nis_.black = 1.f - static_cast<float>(nis_.frames) / kNisFadeFrames;
+            if (--nis_.frames <= 0) { nis_.black = 1.f; nis_.phase = 4; nis_.frames = kNisFadeFrames; }
+            break;
+        case 4: // the game restored, fading back in; then the completion
+            nis_.black = static_cast<float>(nis_.frames) / kNisFadeFrames;
+            if (--nis_.frames <= 0) {
+                log.push_back("PARTY_PLAY NIS " + nis_.scene + " done");
+                auto d = std::move(nis_.done);
+                nis_ = {};
+                if (d) d();
+            }
+            break;
+        default: break;
+        }
+    }
+    void run_presentation(int group, std::size_t index) {
+        auto& events = presentation_events_[group];
+        for (; index < events.size(); ++index) {
+            const auto* type = events[index].get("Type");
+            const auto* scene = events[index].get("Param1");
+            if (type && static_cast<int>(type->n) == 5) { // NIS
+                start_nis(scene ? scene->s : std::string(), [this, group, index] { run_presentation(group, index + 1); });
+                return;
+            }
+            log.push_back("PARTY_PLAY presentation event type " + std::to_string(type ? static_cast<int>(type->n) : -1) + " not played");
+        }
+        V f = V::table();
+        f.set("ChallengePresentationGroup", V::handle((1ull << 24) | static_cast<std::uint64_t>(group)));
+        later("presentationeventgroupfinished", f, 1);
+    }
+    // A tVisualEditorData item (80 bytes, big endian): +0 type, +0x10 spline guid, the Locator, +0x28 the ribbon_indicator key
+    // (RefSpec at +0x20), +0x40 the ribbon_spline_colour key (RefSpec at +0x38).
+    static bool indicator_of(const V& item, Indicator& n) {
+        const auto& raw = item.raw;
+        if (raw.size() < 0x48) return false;
+        const auto be = [&](std::size_t at, int bytes) { std::uint64_t v = 0; for (int b = 0; b < bytes; ++b) v = v << 8 | raw[at + static_cast<std::size_t>(b)]; return v; };
+        n.type = static_cast<int>(be(0, 4));
+        n.spline = be(0x10, 8);
+        if (const auto* l = item.get("Locator")) n.locator = l->s;
+        n.ribbon_indicator = be(0x28, 8);
+        n.colour = be(0x40, 8);
+        return n.type == 1 ? n.spline != 0 : !n.locator.empty();
+    }
     void later(std::string message, V fields, int frames) { delayed_.push_back({frames, std::move(message), std::move(fields)}); }
     bool moved_away(const Player& p) const {
         if (!position_valid_) return false;
@@ -442,7 +646,12 @@ private:
     std::string volume_state_;
     std::vector<Delayed> delayed_;
     sm::ChallengeFades fades_;
+    std::filesystem::path big_dir_;
+    Nis nis_;
+    std::function<void()> pending_done_; // an NIS that completed at once: its completion runs on the next update
+    std::map<int, std::vector<V>> presentation_events_; // ChallengePresentation groups' events
     bool pinned_ = false;
+    std::map<int, std::map<std::string, Indicator>> indicator_groups_; // VisualIndicators groups by CreateGroup id
     int shown_ = -1, input_ = 0;
     std::array<float, 3> position_{};
     bool position_valid_ = false, spawn_on_board_ = true, finished_reported_ = false;

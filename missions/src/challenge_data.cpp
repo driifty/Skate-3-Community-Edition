@@ -110,6 +110,17 @@ ChallengeValue scalar(const sa::AttribDatabase& db, const std::string& type, std
         }
     } else if (t == "Sk8::Challenge::tVisualEditorData" && b.size() >= 28) {
         o.set("Locator", ChallengeValue::string(heap_str(heap, be32(b, 24)))); // TU3 AddVisualIndicator 0x82D4F7C4 reads +0x18
+    } else if (t == "Sk8::tNISPlaybackDefinition" && b.size() >= 6) {
+        // NISManager::RunBasicNISDefinition 0x8285EE18 / ModuleNIS::EnterNISUsingDefinition 0x828490C8 (research/PARTY_PLAY.md 8): +0
+        // SceneName (Text), +4 IgnoreTeleportToLastBreadcrumb, +5 UseLocationOverride, +0x10 / +0x20 the override's Position / Direction.
+        o.set("SceneName", ChallengeValue::string(heap_str(heap, be32(b, 0))));
+        o.set("IgnoreTeleportToLastBreadcrumb", ChallengeValue::boolean(b[4] != 0));
+        o.set("UseLocationOverride", ChallengeValue::boolean(b[5] != 0));
+    } else if (t == "Sk8::Challenge::tChallengePresentationEvent" && b.size() >= 12) {
+        // cChallengePresentationGroup::AddPresentationEvent 0x82DBB458: {u32 eChallengePresentationEventType, Text param1, Text param2, flags}
+        o.set("Type", ChallengeValue::number(be32(b, 0)));
+        o.set("Param1", ChallengeValue::string(heap_str(heap, be32(b, 4))));
+        o.set("Param2", ChallengeValue::string(heap_str(heap, be32(b, 8))));
     }
     return o;
 }
