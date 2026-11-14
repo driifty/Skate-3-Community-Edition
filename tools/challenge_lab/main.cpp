@@ -8,6 +8,7 @@
 #include "skate3/assets/park_world_data.hpp"
 
 #include <chrono>
+#include <cmath>
 
 #include <fstream>
 #include <iostream>
@@ -88,7 +89,7 @@ int main(int argc, char** argv) {
                 for (const auto& i : items)
                     if (const auto* l = i.get("Locator")) {
                         const auto it = index.locations.find(l->s);
-                        std::cout << "  " << f << " " << l->s << (it == index.locations.end() ? " MISSING" : " at " + std::to_string(it->second.rows[3][0]) + "," + std::to_string(it->second.rows[3][1]) + "," + std::to_string(it->second.rows[3][2])) << '\n';
+                        std::cout << "  " << f << " " << l->s << (it == index.locations.end() ? " MISSING" : " at " + std::to_string(it->second.rows[3][0]) + "," + std::to_string(it->second.rows[3][1]) + "," + std::to_string(it->second.rows[3][2]) + " heading " + std::to_string(std::atan2(it->second.rows[2][0], it->second.rows[2][2]) * 57.29578f)) << '\n';
                     }
             }
             for (const char* f : {"SpotVolumes", "TurnBasedStartVolume", "ScoringBoundary"}) {
@@ -100,7 +101,12 @@ int main(int argc, char** argv) {
                     if (i.kind != ChallengeValue::Kind::String) continue;
                     const auto id = std::stoull(i.s, nullptr, 16);
                     const auto it = index.volumes.find(id);
-                    std::cout << "  " << f << " " << i.s << (it == index.volumes.end() ? " MISSING" : " " + it->second.name + " (" + index.volume_group.at(id) + ")") << '\n';
+                    std::cout << "  " << f << " " << i.s << (it == index.volumes.end() ? " MISSING" : " " + it->second.name.substr(0, it->second.name.find("_0x")) + " (" + index.volume_group.at(id) + ")") << '\n';
+                    if (it != index.volumes.end()) {
+                        const auto& v = it->second;
+                        std::cout << "    centre " << v.rows[3][0] << ',' << v.rows[3][1] << ',' << v.rows[3][2] << " half " << v.half_extent[0] << ',' << v.half_extent[1] << ',' << v.half_extent[2]
+                                  << " x-axis " << v.rows[0][0] << ',' << v.rows[0][1] << ',' << v.rows[0][2] << " z-axis " << v.rows[2][0] << ',' << v.rows[2][1] << ',' << v.rows[2][2] << '\n';
+                    }
                 }
             }
         }

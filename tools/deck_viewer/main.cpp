@@ -125,6 +125,7 @@ static const skate3::viewer::host::CareerNames& career_names(){
 #include "skate3/assets/particles.hpp"
 #include "skate3/assets/jpeg.hpp"
 #include "skate3/assets/cheat_codes.hpp" // ==== cheat codes ====
+#include "party_play_host.hpp" // ==== Party Play ==== TU3's party rounds (research/PARTY_PLAY.md)
 #include <optional>
 #include <utility>
 #include <fstream>
@@ -294,7 +295,7 @@ struct MapTravelRequest { std::string id,district; std::filesystem::path map; bo
                         std::string physics_mode; /* Game Settings > Play Mode: reload this map with --physics-mode easy|normal|hardcore, at spawn_at */
                         bool park=false; /* skate.Park > New Park: travel to this park map (no missions there) */
                         bool accept=false; /* ==== career chain ==== with signup: the arrival accepts the challenge (a world switch on accept) */
-                        bool party_play=false; /* Party Play: this map (the challenge's district) at spawn_at (its start locator) */
+                        bool party_play=false, party_settings=false; std::string party_play_arg; /* Party Play: this map (the challenge's district) at spawn_at (its start locator); --party-play CHALLENGE:recipes */
                         bool teleport=false; std::string spawn_yaw, world; /* ==== worlds ==== a walk-in teleport: this map, entered as `world`, at spawn_at facing spawn_yaw (the exit locator) */ };
 // ==== Create-A-Skater ==== the skater's turn in the set about the vertical axis through the pose root: the cac_body of the
 // current body key (its turn Hash_4591287983616615 against the standing body's 260 deg, e.g. left_arm 181.9 shows that arm)
@@ -1596,7 +1597,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset; // ==== trick analyzer ====
         std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         std::filesystem::path retail_xex, retail_update;
-        bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
+        bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs,party_play_arg;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
         // --menu-input "F:pad=lt+a/N": buttons / triggers held for N frames (default 1), OR-ed into the pad the FE (menu_buttons +
         // pad_triggers: TU3's key codes, presses and releases) and the GodHand (park_editor::read_input: D-pad elevate / zoom, LT the
@@ -1891,6 +1892,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--on-screen-help"){const std::string v=argv[++i];on_screen_help_preset=v;menu_options.settings.trick_analyzer=v=="analyzer";menu_options.settings.manual_meter=v=="meter";} // ==== pause submenus ==== preset Learn > On Screen Help (analyzer|meter|off)
             else if(arg=="--menu-trace") menu_options.trace_screens=true; // ==== pause submenus ==== log the submenu movies' trace() output
             else if(arg=="--replay-trace") replay_trace=true; // ==== replay editor ==== one REPLAY_FRAME line per presented editor frame (frame-time captures)
+            else if(arg=="--party-play") party_play_arg=argv[++i]; // ==== Party Play ==== "CHALLENGE:recipe,recipe[,..]": run that challenge's rounds here
             else if(arg=="--menu-input") menu_inputs=argv[++i]; // ==== pause submenus ==== "frame:action,..." FE inputs for captures (up down left right select back option legend tab_next tab_previous pause type=TEXT enter_code)
             else if(arg=="--save-icon-shot") viewer::host::PauseMenuHost::save_icon_shot()=argv[++i]; // ==== saves ==== HOST capture: PNGs of each save icon
             else if(arg=="--scene-row") scene_row=std::stoi(argv[++i]); // the picker row whose skater this scene viewer shows
@@ -2805,7 +2807,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }catch(const std::exception& e){std::cout<<"DROPPER unavailable: "<<e.what()<<'\n';}
         }
-        options.live_character=cas_scene||scene_picker; // ==== Create-A-Skater ==== / ==== Free Play characters ==== the skater is swapped in place (DebugViewer::replace_character)
+        options.live_character=cas_scene||scene_picker||!party_play_arg.empty(); // ==== Party Play ==== each turn swaps the skater to that player's pro // ==== Create-A-Skater ==== / ==== Free Play characters ==== the skater is swapped in place (DebugViewer::replace_character)
         // ==== world streaming ==== the first frame's blocking texture load at the host's start point (TU3 sub_828A3708)
         if(fixed_camera_at)options.stream_focus=std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z};
         else if(!stream_path.empty())options.stream_focus=std::array<float,3>{stream_path.front()[0],0.f,stream_path.front()[1]};
@@ -3643,6 +3645,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // frame loop). Declared after `viewer`: a read still running when the set closes finishes before the viewer goes.
         struct PickerRead{int row=-1;std::string recipe;std::filesystem::path model;std::optional<viewer::DebugViewer::CharacterSwap> loaded;std::string error;double ms=0.;};
         std::future<PickerRead> picker_read;
+#if defined(SKATE3_HAS_MISSIONS)
+        // ==== Party Play ==== TU3's party rounds (party_play_host.hpp, research/PARTY_PLAY.md): the challenge runtime and its game.
+        std::unique_ptr<party_play::Host> party;
+        std::future<PickerRead> party_read;                                        // a pro's model read for an in-place swap
+        std::map<std::string,viewer::DebugViewer::CharacterSwap> party_swaps;      // pros already read, by recipe
+        std::optional<std::string> party_swap_wanted;                              // the pro the active player needs on show
+        std::string party_shown_recipe;
+        int party_central_serial=0;std::uint64_t party_central_hide=0;std::int32_t party_last_score_tick=-1;
+        std::string party_after_end;                                               // "exit" / "settings" once the graph completes
+        bool party_end_open=false;WORD party_buttons=0;
+        std::optional<assets::FeInput> party_fe_scripted;                          // a --menu-input select / back / option for the party screens
+#endif
         std::vector<Mat4> cas_bind_inverse;      // inverse(T * CAC bind global) per bone
         std::vector<int> cas_joint_bone;         // per character joint: index into the CAC bones, -1 when it has none
         std::vector<int> cas_rigid_ancestor;     // per joint without a CAC bone: nearest skin ancestor that has one (-1 none)
@@ -7567,6 +7581,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
 #if defined(SKATE3_HAS_MISSIONS)
             std::optional<skate3::viewer::frame_profile::Scope> profile_post_lab;profile_post_lab.emplace(skate3::viewer::frame_profile::post_lab);
+            if(party&&party->running()){ // ==== Party Play ==== this tick's gameplay messages to the challenge (party_play_host.hpp)
+                const auto& b=lab.body();party_play::Tick pt;pt.position={f(b[4]),f(b[5]),f(b[6])};pt.valid=true;
+                if(score_feed.loaded()&&score_feed.module().tick()!=party_last_score_tick){ // the module stepped this tick: its events are new
+                    party_last_score_tick=score_feed.module().tick();const auto& t=score_feed.telemetry();
+                    pt.events=&score_feed.module().events();pt.in_air=t.in_air;pt.wiping_out=t.wiping_out;pt.went_off_board=t.went_off_board;
+                    pt.sequence_completed=t.sequence_completed;pt.sequence_points=t.sequence_points;pt.air_spin_180=score_feed.module().state().finished.air_spin_180;
+                    if(wipeout)pt.wipeout_over=pt.wiping_out&&wipeout->state.over;}
+                party->tick(pt);for(const auto& l:std::exchange(party->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
+            }
             if(mission_host){const auto& b=lab.body();
                 viewer::host::GameplayTelemetry telemetry; // ==== scoring ==== objective inputs from the Score2 module
                 if(score_feed.loaded()){
@@ -9729,6 +9752,130 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!action.empty())std::cout<<"FE_TEST "<<action<<" row="<<menu->selected_crossbar_item()<<'\n';
             }
 #if defined(SKATE3_HAS_MISSIONS)
+            if(menu&&!party_play_arg.empty()){ // ==== Party Play ==== (party_play_host.hpp)
+                if(!party&&viewer.presented_frames()>=30&&options.game_big_dir){ // the scene has settled (the arrival's own teleport is done)
+                    party=std::make_unique<party_play::Host>();
+                    party->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
+                    party->trick_label=[&](int id)->std::string{const auto* i=score_feed.loaded()?score_feed.catalog().info(id):nullptr;return i?i->name:std::to_string(id);};
+                    party->localize=[&](std::string_view key){return menu->localize_utf8(key);};
+                    party->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board);};
+                    party->show_player=[&](int,const std::string& recipe){party_swap_wanted=recipe;};
+                    const auto colon=party_play_arg.find(':');
+                    const std::string challenge=party_play_arg.substr(0,colon);std::vector<std::string> pros;
+                    if(colon!=std::string::npos){std::istringstream in(party_play_arg.substr(colon+1));for(std::string r;std::getline(in,r,',');)pros.push_back(r);}
+                    std::vector<std::filesystem::path> packs;try{packs=assets::find_dlc_bigs();}catch(const std::exception&){}
+                    const auto big=*options.game_big_dir;
+                    if(!party->start(big/"db.big",packs,big.parent_path()/"content",challenge,pros)){std::cout<<"PARTY_PLAY cannot start "<<challenge<<": "<<party->error<<'\n';party_play_arg.clear();party.reset();}
+                    if(party)for(const auto& l:std::exchange(party->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
+                }
+                if(party&&party->running()){
+                    auto& ctx=party->context();
+                    // the active player's pro, swapped in place (read on a worker as Free Play's picker does)
+                    if(party_swap_wanted&&*party_swap_wanted!=party_shown_recipe){
+                        const std::string recipe=*party_swap_wanted;
+                        if(const auto it=party_swaps.find(recipe);it!=party_swaps.end()){
+                            auto copy=it->second;
+                            if(viewer.replace_character(std::move(copy.character),std::move(copy.maps),std::move(copy.board))){party_shown_recipe=recipe;std::cout<<"PARTY_PLAY showing "<<recipe<<'\n';}
+                            else{std::cout<<"PARTY_PLAY "<<recipe<<" cannot be swapped in place\n";party_shown_recipe=recipe;}
+                        }else if(!party_read.valid()){
+                            const auto model=freeplay_row_model(recipe,session.career_character);
+                            if(!freeplay_model_available(model,options.game_big_dir)){std::cout<<"PARTY_PLAY no model for "<<recipe<<'\n';party_shown_recipe=recipe;}
+                            else{
+                                const assets::CasBankContext* live_banks=cas_live_skater().ready()?cas_live_skater().banks():nullptr;
+                                const auto stock_board=explicit_board_model?std::nullopt:std::optional<std::filesystem::path>(stock_board_model);
+                                party_read=std::async(std::launch::async,[recipe,model,big=options.game_big_dir,live_banks,stock_board,board=board_model,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
+                                    PickerRead out;out.recipe=recipe;const auto began=std::chrono::steady_clock::now();
+                                    try{out.model=marquee_character(model,big,[&]{return live_banks?live_banks:marquee_worker_banks(big);});
+                                        if(!skate3::io::exists(out.model))throw std::runtime_error("no model "+out.model.string());
+                                        const auto maps=skater_material_maps(out.model,material,native);
+                                        auto loaded=v->load_character_swap(out.model,stock_board?character_board(out.model,*stock_board):board,maps.first,maps.second);
+                                        if(auto& skin=loaded.character.skin;skin&&skin->joint_parents.size()==skin->joint_names.size()){
+                                            const auto& pres=presentation_skeleton(anim);
+                                            skin->joint_parents=helpers::presentation_skin_parents(skin->joint_names,skin->joint_parents,pres.names,pres.parents,nullptr);}
+                                        out.loaded=std::move(loaded);
+                                    }catch(const std::exception& e){out.error=e.what();}
+                                    out.ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();return out;});
+                                std::cout<<"PARTY_PLAY reading "<<recipe<<'\n';}
+                        }
+                    }
+                    if(party_read.valid()&&party_read.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+                        auto read=party_read.get();
+                        if(read.loaded){party_swaps.emplace(read.recipe,std::move(*read.loaded));std::cout<<"PARTY_PLAY read "<<read.recipe<<" ("<<read.ms<<" ms)\n";}
+                        else{std::cout<<"PARTY_PLAY "<<read.recipe<<" not read: "<<read.error<<'\n';party_shown_recipe=read.recipe;}
+                    }
+                    // central messages: the original hud2/hudcentral movie with the challenge's formatted text
+                    if(auto* central=menu->hud_central_screen();central&&ctx.hud.central.serial!=party_central_serial){
+                        party_central_serial=ctx.hud.central.serial;const auto& m=ctx.hud.central;
+                        const std::string text=m.id.starts_with("ID_")?menu->localize_utf8(m.id):m.id;
+                        std::vector<std::string> args(m.args.begin(),m.args.end());
+                        static constexpr const char* hooks[]={"kAUDIOHOOK_NONE","kAUDIOHOOK_FAIL","kAUDIOHOOK_SUCCESS","kAUDIOHOOK_OWNED"};
+                        const auto line=assets::fe_format(text,args);
+                        central->show({"#"+line,m.type==1?1:0,hooks[std::clamp(m.audio,0,3)]},false);party_central_hide=viewer.presented_frames()+180;
+                        std::cout<<"PARTY_PLAY central \""<<line<<"\"\n";
+                    }
+                    if(auto* central=menu->hud_central_screen();central&&central->showing()&&party_central_hide&&viewer.presented_frames()>=party_central_hide){central->hide();party_central_hide=0;}
+                    // the challenge timer (HUD2.StartTimer follows a ChallengeTimer; TimerHUD component 0)
+                    if(auto* timer=menu->hud_timer_screen()){
+                        std::optional<float> left;
+                        if(ctx.hud.timer.on)if(const auto s=party->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
+                        timer->set_time(left);
+                    }
+                    // FrontEnd.OpenPressADialog: the ready screen; A answers hudcomplete
+                    if(ctx.results.dialog=="press_a"){ctx.results.dialog="press_a_open";menu->open_party_start(ctx.results.press_a_player,ctx.results.press_a_round);
+                        std::cout<<"PARTY_PLAY ready screen: round "<<ctx.results.press_a_round<<", player "<<ctx.results.press_a_player<<'\n';}
+                    const WORD pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (pad&bit)&&!(party_buttons&bit);};
+                    std::optional<assets::FeInput> party_in;
+                    if(edge(XINPUT_GAMEPAD_A))party_in=assets::FeInput::select;else if(edge(XINPUT_GAMEPAD_B))party_in=assets::FeInput::back;else if(edge(XINPUT_GAMEPAD_X))party_in=assets::FeInput::option;
+                    party_buttons=pad;
+                    if(party_fe_scripted){party_in=*party_fe_scripted;party_fe_scripted.reset();}
+                    if(menu->party_start_active()&&party_in){
+                        if(menu->party_start_input(*party_in)){ctx.results.dialog.clear();party->post("hudcomplete");std::cout<<"PARTY_PLAY ready: A\n";}
+                        party_in.reset();
+                    }
+                    // the end of a game: FrontEnd.OpenContinueRetryDialog with the graph's options (Rematch / Exit Party Play / Change
+                    // Settings), or, when the graph only leaves the game (1-Up's party branch: Online.LeaveGame), the same options (INFERRED)
+                    const auto open_end=[&](std::vector<int> options_set){
+                        std::vector<assets::EndMissionOption> slots;for(const int o:options_set)if(o>=0)slots.push_back(static_cast<assets::EndMissionOption>(o));
+                        if(slots.empty())slots={assets::EndMissionOption::Rematch,assets::EndMissionOption::ExitPartyPlay,assets::EndMissionOption::AdjustSettings};
+                        // TU3 FE state 4 for a throwdown: challenge/throwdownresults with the rows FrontEnd.Results_SetPlayerData filled
+                        std::vector<assets::ThrowdownRow> rows;
+                        for(std::size_t i=0;i<ctx.results.rows.size();++i){const auto& r=ctx.results.rows[i];if(r.values.empty()&&r.name.empty())continue;
+                            assets::ThrowdownRow row;row.rank=r.values.size()>0&&r.values[0].kind==party_play::V::Kind::Number?static_cast<int>(r.values[0].n):static_cast<int>(i)+1;
+                            row.value=r.values.size()>1&&r.values[1].kind==party_play::V::Kind::Number?static_cast<int>(r.values[1].n):0;
+                            row.fvalue=r.values.size()>2&&r.values[2].kind==party_play::V::Kind::Number?r.values[2].n:0.;
+                            row.name=r.name.empty()?party->player_name(static_cast<int>(i)):r.name;row.local=static_cast<int>(i)==ctx.winner||(ctx.winner<0&&row.rank==1);rows.push_back(row);}
+                        const int type=ctx.challenge_type==32?1:ctx.challenge_type==4?2:0; // INFERRED: 1-Up / S.K.A.T.E. letter frames
+                        const auto title=party->challenge().title_id.empty()?std::string("#"):party->challenge().title_id;
+                        party_end_open=menu->open_throwdown_results(slots,type,title,rows,true)||menu->open_end_challenge(slots,true,false);
+                        std::cout<<"PARTY_PLAY end screen ("<<slots.size()<<" options, winner "<<ctx.winner<<")\n";
+                        for(std::size_t i=0;i<ctx.results.rows.size();++i){const auto& r=ctx.results.rows[i];std::string v;for(const auto& x:r.values)v+=" "+(x.kind==party_play::V::Kind::Number?std::to_string(static_cast<long long>(x.n)):x.s);
+                            std::cout<<"PARTY_PLAY result "<<i+1<<": "<<r.name<<v<<'\n';}
+                    };
+                    if(ctx.results.dialog=="continue_retry"&&!party_end_open){ctx.results.dialog="continue_retry_open";open_end(ctx.results.end_options);}
+                    if(party->finished()&&!party_end_open&&party_after_end.empty()&&ctx.results.dialog!="continue_retry_open"){party_after_end="ask";open_end(ctx.results.end_options);}
+                    if(party_end_open&&party_in){
+                        auto choice=menu->throwdown_results_active()?menu->throwdown_results_input(*party_in):menu->end_challenge_input(*party_in);
+                        if(choice){
+                            party_end_open=false;const bool done=party->finished();ctx.results.dialog.clear();
+                            std::cout<<"PARTY_PLAY end choice "<<assets::end_mission_option_text(*choice)<<'\n';
+                            if(*choice==assets::EndMissionOption::Rematch||*choice==assets::EndMissionOption::Retry){party_after_end.clear();if(done)party->restart();else party->post("hudretry");}
+                            else{party_after_end=*choice==assets::EndMissionOption::AdjustSettings?"settings":"exit";if(!done)party->post("hudcontinue");}
+                        }
+                        party_in.reset();
+                    }
+                    for(const auto& l:std::exchange(party->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
+                    // Exit Party Play / Change Settings once the graph is done: back to this district without the party (the career's
+                    // own skater), with the Party Play setup open for Change Settings (INFERRED: TU3 restores the saved game mode).
+                    if(party->finished()&&(party_after_end=="exit"||party_after_end=="settings")){
+                        carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                        MapTravelRequest back{};back.map=options.map;back.party_play=false;
+                        {std::ostringstream at;at<<f(lab.body()[4])<<','<<f(lab.body()[5])<<','<<f(lab.body()[6]);back.spawn_at=at.str();back.skate_with=true;}
+                        back.party_settings=party_after_end=="settings";
+                        std::cout<<"PARTY_PLAY leaving ("<<party_after_end<<")\n";
+                        party_play_arg.clear();next_map=back;carried_loader=std::move(menu);break;
+                    }
+                }
+            }
             bool mission_consumed=false;
             if(mission_host){
                 std::string action;std::istringstream commands(mission_entry_inputs);std::string token;
@@ -10111,7 +10258,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             {"option",assets::FeInput::option},{"legend",assets::FeInput::legend},{"tab_next",assets::FeInput::tab_next},{"tab_previous",assets::FeInput::tab_previous},
                             {"quick_menu",assets::FeInput::quick_menu},{"rb",assets::FeInput::rb},{"lb",assets::FeInput::lb},{"rb_released",assets::FeInput::rb_released},{"lb_released",assets::FeInput::lb_released},{"a_released",assets::FeInput::a_released},{"y_released",assets::FeInput::y_released},{"start",assets::FeInput::start},
                             {"lclick",assets::FeInput::lclick},{"rt",assets::FeInput::rt},{"rt_released",assets::FeInput::rt_released}}; // the park editor's TU3 codes
-                        if(const auto in=fe.find(action);in!=fe.end())menu->input(in->second);
+                        if(const auto in=fe.find(action);in!=fe.end()){
+#if defined(SKATE3_HAS_MISSIONS)
+                            if(party&&(menu->party_start_active()||party_end_open))party_fe_scripted=in->second; // ==== Party Play ==== ready / end screen
+                            else
+#endif
+                            menu->input(in->second);}
                         else if(action=="pause")menu->toggle();
                         else if(action=="quit")replay_test_quit=true; // ==== replay editor ==== end a hidden automated run
                         else if(action=="replay"){if(!menu->active())menu->toggle();menu->open_screen("ReplayEditor");} // ==== replay editor ==== Create > Replay Editor (StartHub option 0)
@@ -10658,23 +10810,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                  <<"; the template's own object list is not loaded, your placed objects are)\n";break;
                     }
                 }
-                if(const auto party=menu->take_party_play_request()){ // ==== Party Play ==== A on a location: reload in its district at its start
+                if(const auto party_request=menu->take_party_play_request()){ // ==== Party Play ==== A on a location: reload in its district at its start
                     std::filesystem::path map=options.map;
                     const auto here="DIST_"+options.map.stem().string();
-                    if(!std::equal(here.begin(),here.end(),party->world.begin(),party->world.end(),[](char a,char b){return std::tolower(static_cast<unsigned char>(a))==std::tolower(static_cast<unsigned char>(b));})){
+                    if(!std::equal(here.begin(),here.end(),party_request->world.begin(),party_request->world.end(),[](char a,char b){return std::tolower(static_cast<unsigned char>(a))==std::tolower(static_cast<unsigned char>(b));})){
                         // the district's converted map next to this one (as skate.Park's travel), else the Challenge Map's district maps
-                        map=worlds.map(party->world); // ==== worlds ====
-                        if(map.empty())map=options.map.parent_path()/((party->world.starts_with("DIST_")?party->world.substr(5):party->world)+".skate");
+                        map=worlds.map(party_request->world); // ==== worlds ====
+                        if(map.empty())map=options.map.parent_path()/((party_request->world.starts_with("DIST_")?party_request->world.substr(5):party_request->world)+".skate");
 #if defined(SKATE3_HAS_MISSIONS)
-                        if(!viewer::map_available(map,options.game_big_dir)&&mission_host)map=mission_host->district_map(party->world);
+                        if(!viewer::map_available(map,options.game_big_dir)&&mission_host)map=mission_host->district_map(party_request->world);
 #endif
                     }
-                    if(!viewer::map_available(map,options.game_big_dir)||party->start.empty())std::cout<<"PARTY_PLAY no converted map or start for "<<party->challenge<<" ("<<party->world<<")\n";
+                    if(!viewer::map_available(map,options.game_big_dir)||party_request->start.empty())std::cout<<"PARTY_PLAY no converted map or start for "<<party_request->challenge<<" ("<<party_request->world<<")\n";
                     else{
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
-                        MapTravelRequest request{};request.map=map;request.spawn_at=party->start;request.party_play=true;
+                        MapTravelRequest request{};request.map=map;request.spawn_at=party_request->start;request.party_play=true;
+                        {std::string pros;for(const auto& r:menu->party_play_recipes())pros+=(pros.empty()?"":",")+r;request.party_play_arg=party_request->challenge+":"+pros;}
                         next_map=request;carried_loader=std::move(menu);
-                        std::cout<<"PARTY_PLAY travelling to "<<party->challenge<<" ("<<map.string()<<" at "<<party->start<<")\n";break;
+                        std::cout<<"PARTY_PLAY travelling to "<<party_request->challenge<<" ("<<map.string()<<" at "<<party_request->start<<")\n";break;
                     }
                 }
                 if(auto& called=menu->skate_with_model();!scene_picker&&(called.chosen>=0||called.dismissed>=0)){ // ==== Call Skater ==== without the set (cas_set_ready false): A calls, X dismisses: reload here with the new list
@@ -12453,6 +12606,7 @@ int main(int argc,char** argv){
         music_menu=nullptr;
         arrival=std::move(next);if(arguments.size()<3)return 1;
         arguments.erase(std::remove(arguments.begin()+3,arguments.end(),std::string("--spawn-teleport")),arguments.end()); // ==== teleport-respawn ==== once per walk-in arrival
+        if(!arrival->party_play)for(std::size_t i=3;i+1<arguments.size();){if(arguments[i]=="--party-play")arguments.erase(arguments.begin()+i,arguments.begin()+i+2);else ++i;} // ==== Party Play ==== only a party arrival runs the rounds
         if(arrival->park){ // ==== skate.Park ==== another map (a park world): its own spawn, no mission bundle
             for(std::size_t i=3;i<arguments.size();){if(arguments[i]=="--spawn"||arguments[i]=="--spawn-yaw"||arguments[i]=="--world"||arguments[i]=="--menu-open"||arguments[i]=="--menu-screen"||arguments[i]=="--menu-input"
                 ||arguments[i]=="--mission-inspect"||arguments[i]=="--mission-entry-input"||arguments[i]=="--mission-bundle"||arguments[i]=="--lw-skate-with"){
@@ -12473,11 +12627,16 @@ int main(int argc,char** argv){
         }
         if(arrival->party_play){ // ==== Party Play ==== the challenge's district (its map) at its start locator; "fe:" opens the district
             // the way a Challenge Map location does, even when the career has nothing unlocked there (viewer/examples/mission_host.hpp)
+            std::string party_play_next_inputs; // ==== Party Play ==== a --menu-input script's next "|" part runs in the party scene
+            for(std::size_t i=3;i+1<arguments.size();++i)if(arguments[i]=="--menu-input"){const auto bar=arguments[i+1].find('|');if(bar!=std::string::npos)party_play_next_inputs=arguments[i+1].substr(bar+1);}
             for(std::size_t i=3;i<arguments.size();){if(arguments[i]=="--spawn"||arguments[i]=="--spawn-yaw"||arguments[i]=="--world"||arguments[i]=="--menu-open"||arguments[i]=="--menu-screen"||arguments[i]=="--menu-input"
                 ||arguments[i]=="--mission-inspect"||arguments[i]=="--mission-entry-input"){
                 const auto last=std::min(i+2,arguments.size());arguments.erase(arguments.begin()+i,arguments.begin()+last);}else ++i;}
             arguments[2]=arrival->map.string();
             arguments.insert(arguments.end(),{"--spawn",arrival->spawn_at,"--mission-inspect","fe:party_play","--menu-open","0"});
+            for(std::size_t i=3;i+1<arguments.size();){if(arguments[i]=="--party-play"){arguments.erase(arguments.begin()+i,arguments.begin()+i+2);}else ++i;}
+            if(!arrival->party_play_arg.empty())arguments.insert(arguments.end(),{"--party-play",arrival->party_play_arg}); // ==== Party Play ==== the rounds run there
+            if(!party_play_next_inputs.empty())arguments.insert(arguments.end(),{"--menu-input",party_play_next_inputs}); // a --menu-input script runs one "|" part per scene
             arrival.reset();continue;
         }
         if(!arrival->physics_mode.empty()){ // ==== pause submenus ==== Play Mode: same map, character and spot, another physics_mode
@@ -12494,6 +12653,7 @@ int main(int argc,char** argv){
             if(!arrival->skate_with_list.empty())arguments.insert(arguments.end(),{"--lw-skate-with",arrival->skate_with_list});
             if(!arrival->spawn_at.empty())arguments.insert(arguments.end(),{"--spawn",arrival->spawn_at});
             arguments.insert(arguments.end(),{"--menu-open","0"});
+            if(arrival->party_settings)arguments.insert(arguments.end(),{"--menu-screen","PartyPlay"}); // ==== Party Play ==== Change Settings
             arrival.reset();continue;
         }
         if(arrival->leave_scene&&saved_arguments.empty()&&!arrival->character.empty()){

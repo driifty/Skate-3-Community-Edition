@@ -1079,7 +1079,7 @@ PartyPlayScreen::PartyPlayScreen(std::shared_ptr<const AptMovieContext> movie) :
 void PartyPlayScreen::on_prepare() {
     if (!skaters_.empty()) return;
     for (const auto& r : read_records(data_dir / "partyplay.txt")) {
-        if (r[0] == "skater" && r.size() >= 3) skaters_.push_back(r[2]);
+        if (r[0] == "skater" && r.size() >= 3) { skaters_.push_back(r[2]); recipes_.push_back(r[1]); }
         else if (r[0] == "location" && r.size() >= 5) {
             const int event = std::atoi(r[1].c_str());
             if (event >= 0 && event < 4) locations_[static_cast<std::size_t>(event)].push_back({r[2], r[3], r[4], r.size() > 5 ? r[5] : std::string()});
@@ -1134,6 +1134,14 @@ bool PartyPlayScreen::on_input(FeInput in) { // ReceiveInput 0x8260F0B8 (the mov
     }
     return false;
 }
+std::vector<std::string> PartyPlayScreen::player_recipes() const {
+    std::vector<std::string> out;
+    for (int p = 0; p < players_; ++p) {
+        const int index = skater_[static_cast<std::size_t>(p)];
+        out.push_back(recipes_.empty() ? std::string() : recipes_[static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(recipes_.size()) - 1))]);
+    }
+    return out;
+}
 std::optional<AptValue> PartyPlayScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     if (object != "FEPartyPlay") return std::nullopt;
     const auto name = [&](int player) -> std::string { // 0x8260FCE0: the marquee's name id, "#" when there are none; -1 = the edited player
@@ -1149,6 +1157,20 @@ std::optional<AptValue> PartyPlayScreen::native(std::string_view object, std::st
     if (method == "GetPartyPlayLocation") // PartyPlayBackEnd::GetPartyPlayName 0x825BAB78: the challenge's Title
         return AptValue::of(location_ < static_cast<int>(locations().size()) ? locations()[static_cast<std::size_t>(location_)].title : std::string("#Invalid Title"));
     return std::nullopt; // GetPartyPlayLargeImage (SetState 10) is not registered by TU3 and TU3 never sends 10
+}
+
+// ================================================================ Party Play ready screen (FE state 32)
+PartyPlayStartScreen::PartyPlayStartScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "PartyPlayPress_Start", {"FEPartyPlay"}) {}
+bool PartyPlayStartScreen::on_input(FeInput in) {
+    if (in != FeInput::select) return false;
+    accepted_ = true;
+    return true;
+}
+std::optional<AptValue> PartyPlayStartScreen::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
+    if (object != "FEPartyPlay") return std::nullopt;
+    if (method == "GetRoundText") return AptValue::of("#" + (format ? format("ID_PARTY_PLAY_ROUND", round_) : "Round " + std::to_string(round_)));
+    if (method == "GetPlayerReadyText") return AptValue::of("#" + (format ? format("ID_PARTY_PLAY_PLAYER_READY", player_) : "Player " + std::to_string(player_)));
+    return std::nullopt;
 }
 
 // ================================================================ CommonBrowser: My Parks, skate.Reel My Replays / My Photos

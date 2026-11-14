@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ==== Party Play ==== the deck viewer's side of TU3's Party Play rounds (research/PARTY_PLAY.md).
+//
+// TU3 runs a Party Play event as an ordinary challenge in game mode GM_PartyPlay: the challenge's own Lua stategraph (skate, 1up,
+// spot_battle, hall_of_meat) drives the turns through natives (missions/challenge_natives). This host is the game those natives
+// talk to: the players (PlayersBackEnd: "Player N" and the pro each picked), the skater on show (PartyPlayUI follows
+// ChallengeManager.SetPlayer), teleports to the challenge's locators (cChallengeTeleportManager), the trigger volumes
+// (cTriggerVolumeManager) and the gameplay messages the graphs wait for (aircompleted, sequencecomplete, wipeout ...), built from
+// the port's ScoreModule events.
+//
+// HOST (labelled, not TU3): TU3 keeps one skater per player in the world; the port shows one skater and swaps it to the active
+// player's pro in place (DebugViewer::replace_character, as Free Play's picker), remembering where each waiting player stands.
+// Trigger volumes are tested at the deck position (TU3 uses the skater's collision). Fades, presentations (fly-throughs) and
+// highlight reels are not drawn: they complete after their authored time / at once.
+#pragma once
+#if defined(SKATE3_HAS_MISSIONS)
+#include "skate3/assets/fe_format.hpp"
+#include "skate3/assets/park_world_data.hpp"
+#include "skate3/missions/challenge_data.hpp"
+#include "skate3/missions/challenge_natives.hpp"
+#include "skate3/scoring.hpp"
+
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace party_play {
+namespace sm = skate3::missions;
+namespace sa = skate3::assets;
+using V = sm::ChallengeValue;
+using Matrix = std::array<float, 16>; // rows: x axis, y axis, z axis, translation (location_teleport's layout)
+
+// One 60 Hz game tick, as main.cpp's scoring block sees it.
+struct Tick {
+    std::array<float, 3> position{};                        // the skater on show (deck)
+    bool valid = false;
+    const std::vector<skate3::scoring::ScoreEvent>* events = nullptr; // this tick's ScoreModule events
+    bool in_air = false, wiping_out = false, wipeout_over = false, went_off_board = false;
+    bool sequence_completed = false;
+    std::optional<float> sequence_points;
+    int air_spin_180 = 0;                                   // the finished air's half turns (ScoreState::finished)
+    int bones_broken = 0;                                   // the profile's bones-broken total (a rise = a bone broke)
+};
+
+class Host final : public sm::ChallengeGame {
+public:
+    // ---- the viewer's side (main.cpp)
+    std::function<bool(const Matrix&, bool on_board)> teleport;          // location_teleport: the skater on show
+    std::function<void(int player, const std::string& recipe)> show_player; // swap the skater on show to that player's pro
+    std::function<const skate3::scoring::ScorableInfo*(int)> scorable;  // the TU3 scorable table (score feed catalog)
+    std::function<std::string(int)> trick_label;                         // a scorable's display name
+    std::function<std::string(std::string_view)> localize;               // ID_ -> UTF-8
+    std::vector<std::string> log;                                        // PARTY_PLAY lines for stdout
+    bool trace_events = std::getenv("SKATE3_PARTY_TRACE") != nullptr;     // every ScoreModule event in the log
+
+    struct Player { std::string name, recipe; Matrix at{}; bool placed = false; std::string locator; std::set<std::string> inside; };
+
+    // Loads the challenge from db.big (+ packs) and the mission groups' locations / volumes; false (and `error`) when it cannot run.
+    bool start(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir,
+               const std::string& challenge, const std::vector<std::string>& recipes) {
+        try {
+            db_ = std::make_unique<sm::ChallengeDatabase>(db_big, dlc_bigs);
+            const auto ch = db_->challenge(challenge);
+            if (!ch) { error = "no challenge " + challenge + " in db.big"; return false; }
+            challenge_ = *ch;
+            index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
+            players_.clear();
+            for (std::size_t i = 0; i < recipes.size() && i < 4; ++i) {
+                Player p;
+                p.recipe = recipes[i];
+                // PlayersBackEnd::UpdatePlayerName 0x824FF158: ID_PARTY_PLAYER_PLAYER with the player's number.
+                const auto pattern = localize ? localize("ID_PARTY_PLAYER_PLAYER") : std::string();
+                p.name = pattern.empty() || pattern == "ID_PARTY_PLAYER_PLAYER" ? "Player " + std::to_string(i + 1) : sa::fe_format(pattern, {std::to_string(i + 1)});
+                players_.push_back(std::move(p));
+            }
+            if (players_.size() < 2) { error = "Party Play needs 2-4 players"; return false; }
+            self_ = db_->data(challenge_);
+            for (const char* f : {"SpotVolumes", "TurnBasedStartVolume", "ScoringBoundary", "ChallengeBoundary"})
+                if (const auto v = self_->field(f)) {
+                    if (v->kind == V::Kind::String && v->s != "0000000000000000") volumes_.insert(v->s);
+                    for (const auto& i : v->items) if (i.kind == V::Kind::String && i.s != "0000000000000000") volumes_.insert(i.s);
+                }
+            const auto off = self_->field("SpawnOffboard");
+            spawn_on_board_ = !(off && off->truthy());
+            restart();
+            log.push_back("PARTY_PLAY started " + challenge + " (graph " + challenge_.graph + ", type " + std::to_string(challenge_.type) + ") with " +
+                          std::to_string(players_.size()) + " players; " + std::to_string(index_.groups) + " mission groups, " +
+                          std::to_string(volumes_.size()) + " challenge volumes");
+            return true;
+        } catch (const std::exception& e) {
+            error = e.what();
+            return false;
+        }
+    }
+    // A new game of the same challenge (Rematch from the end screen when the graph has already finished).
+    void restart() {
+        context_ = std::make_unique<sm::ChallengeContext>();
+        context_->game_mode = 2; // Challenge.GameMode.PartyPlay
+        context_->challenge_name = challenge_.name;
+        context_->challenge_type = challenge_.type;
+        runtime_ = std::make_unique<sm::ChallengeRuntime>(db_->graph(challenge_), self_, challenge_.key);
+        sm::register_challenge_natives(*runtime_, *this, *context_);
+        for (auto& l : runtime_->take_log()) log.push_back("PARTY_PLAY " + l);
+        delayed_.clear();
+        batch_.clear();
+        batch_frames_ = 0;
+        finished_reported_ = false;
+        runtime_->start();
+        drain();
+    }
+    std::string error;
+    bool running() const { return runtime_ != nullptr; }
+    const sm::ChallengeContext& context() const { return *context_; }
+    sm::ChallengeContext& context() { return *context_; }
+    sm::ChallengeRuntime& runtime() { return *runtime_; }
+    const sm::ChallengeDatabase::Challenge& challenge() const { return challenge_; }
+    const std::vector<Player>& players() const { return players_; }
+    int shown() const { return shown_; }
+    // The graph finished (CompleteChallenge / LeaveGame): the host shows the end of Party Play.
+    bool finished() const { return context_ && context_->challenge_completed; }
+
+    // A message from the HUD (the ready screen's A: hudcomplete; the end screen: hudcontinue / hudretry).
+    void post(const std::string& message) { if (runtime_) { runtime_->post(message, V::table()); runtime_->pump(); drain(); } }
+
+    void tick(const Tick& t) {
+        if (!runtime_) return;
+        ++frame_;
+        position_ = t.position;
+        position_valid_ = t.valid;
+        // delayed completions (one sim frame later, as PhysOut / the effect manager report them)
+        for (auto it = delayed_.begin(); it != delayed_.end();) {
+            if (--it->frames <= 0) { runtime_->post(it->message, it->fields); it = delayed_.erase(it); }
+            else ++it;
+        }
+        if (batch_frames_ > 0 && --batch_frames_ == 0) { // the faded teleports' fade ends: everyone queued moves, one transition message
+            for (auto& m : std::exchange(batch_, {})) m();
+            V f = V::table();
+            f.set("PlayerID", V::number(batch_player_));
+            later("teleporttransitionfinished", f, 1);
+        }
+        gameplay(t);
+        runtime_->tick();
+        drain();
+        if (finished() && !finished_reported_) { finished_reported_ = true; log.push_back("PARTY_PLAY challenge complete (winner " + std::to_string(context_->winner) + ")"); }
+    }
+
+    // ---- sm::ChallengeGame
+    int player_count() const override { return static_cast<int>(players_.size()); }
+    std::string player_name(int id) const override { return id >= 0 && id < player_count() ? players_[static_cast<std::size_t>(id)].name : std::string(); }
+    int input_player() const override { return input_; }
+    void set_input_player(int id) override { input_ = id; }
+    void set_active_player(int id) override {
+        if (id < 0 || id >= player_count() || id == shown_) return;
+        // The player who was on show stays where he is (TU3: his own skater keeps standing there).
+        if (shown_ >= 0 && position_valid_) {
+            auto& was = players_[static_cast<std::size_t>(shown_)];
+            const auto& at = was.at;
+            const float dx = at[12] - position_[0], dy = at[13] - position_[1], dz = at[14] - position_[2];
+            if (!was.placed || dx * dx + dy * dy + dz * dz > 1.f) { was.at[12] = position_[0]; was.at[13] = position_[1]; was.at[14] = position_[2]; was.locator.clear(); was.placed = true; }
+        }
+        shown_ = id;
+        auto& p = players_[static_cast<std::size_t>(id)];
+        if (show_player) show_player(id, p.recipe);
+        if (p.placed && teleport) teleport(p.at, spawn_on_board_);
+        log.push_back("PARTY_PLAY active player " + std::to_string(id + 1) + " (" + p.recipe + ")");
+    }
+    void teleport_player(sm::ChallengeRuntime&, int id, const std::string& locator, int, bool, double seconds) override {
+        if (id < 0 || id >= player_count()) return;
+        const auto it = index_.locations.find(locator);
+        if (it == index_.locations.end()) { log.push_back("PARTY_PLAY teleport: no location " + locator + " (player " + std::to_string(id + 1) + ")"); return; }
+        Matrix m{};
+        for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) m[static_cast<std::size_t>(4 * r + c)] = it->second.rows[r][c];
+        const auto move = [this, id, locator, m]() {
+            auto& p = players_[static_cast<std::size_t>(id)];
+            // PhysOutModule_MissionSystem::Update 0x82DF18B0: skaterteleportcomplete the next sim frame for a skater that was
+            // teleported; INFERRED none for one put where it already stands (research/PARTY_PLAY.md).
+            const bool moved = p.locator != locator || (id == shown_ && moved_away(p));
+            p.at = m;
+            p.placed = true;
+            p.locator = locator;
+            p.inside.clear();
+            if (id == shown_ && teleport) teleport(m, spawn_on_board_);
+            if (moved) { V f = V::table(); f.set("PlayerID", V::number(id)); later("skaterteleportcomplete", f, 1); }
+        };
+        if (seconds > 0.001) { // TeleportPlayer 0x82D54C90: queued under one FadeOut of t / 2
+            if (batch_frames_ <= 0) { batch_frames_ = std::max(1, static_cast<int>(seconds * 0.5 * 60.0)); batch_player_ = id; }
+            batch_.push_back(move);
+            return;
+        }
+        move();
+    }
+    void start_effect(sm::ChallengeRuntime&, int effect, double seconds) override {
+        V f = V::table();
+        f.set("Effect", V::number(effect));
+        later("effectfinished", f, std::max(1, static_cast<int>(seconds * 60)));
+    }
+    void play_presentation(sm::ChallengeRuntime&, int group) override {
+        V f = V::table();
+        f.set("ChallengePresentationGroup", V::handle((1ull << 24) | static_cast<std::uint64_t>(group)));
+        later("presentationeventgroupfinished", f, 1);
+    }
+    void enter_nis(sm::ChallengeRuntime&) override { later("nischallengenotify", V::table(), 1); }
+    void play_highlights(sm::ChallengeRuntime&, int) override { later("highlightreelcomplete", V::table(), 1); }
+    int hom_score(int id) const override { const auto it = hom_.find(id); return it == hom_.end() ? 0 : it->second; }
+    int completed_air_180s(int id) const override { const auto it = spins_.find(id); return it == spins_.end() ? 0 : it->second; }
+    double completed_sequence_score(int id) const override { const auto it = sequence_.find(id); return it == sequence_.end() ? 0 : it->second; }
+    bool in_air_with_valid_launch(int) const override { return in_air_ && air_first_ >= 0 && (trick_type(air_first_) == 1 || trick_type(air_first_) == 2); }
+    int trick_type(int id) const override { const auto* s = scorable ? scorable(id) : nullptr; return s ? static_cast<int>(s->type) : 0; }
+    std::string trick_name(int id) const override { return trick_label ? trick_label(id) : std::to_string(id); }
+    int trick_index(int id) const override { return id; } // INFERRED: TrickScoringSettings::LookupTrick's index = the scorable id here
+    std::optional<std::pair<int, bool>> last_trick(int id) const override { const auto it = last_trick_.find(id); if (it == last_trick_.end()) return std::nullopt; return it->second; }
+    double random(double lo, double hi) override { std::uniform_real_distribution<double> d(lo, hi); return d(rng_); }
+    void session_marker(bool) override {}
+    void reset_dmos() override {}
+
+private:
+    struct Delayed { int frames; std::string message; V fields; };
+    void later(std::string message, V fields, int frames) { delayed_.push_back({frames, std::move(message), std::move(fields)}); }
+    bool moved_away(const Player& p) const {
+        if (!position_valid_) return false;
+        const float dx = p.at[12] - position_[0], dy = p.at[13] - position_[1], dz = p.at[14] - position_[2];
+        return dx * dx + dy * dy + dz * dz > 1.f;
+    }
+    void drain() { for (auto& l : runtime_->take_log()) log.push_back("PARTY_PLAY " + l); }
+    void post_now(const char* message, std::vector<std::pair<std::string, V>> fields) {
+        V m = V::table();
+        for (auto& [k, v] : fields) m.set(k, v);
+        runtime_->post(message, m);
+    }
+    bool inside(const sa::ArenaTriggerVolume& v, const std::array<float, 3>& p) const {
+        const std::array<float, 3> d{p[0] - v.rows[3][0], p[1] - v.rows[3][1], p[2] - v.rows[3][2]};
+        for (int k = 0; k < 3; ++k) {
+            const auto& a = v.rows[k];
+            const float len = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+            if (len <= 0.f) return false;
+            if (std::fabs((d[0] * a[0] + d[1] * a[1] + d[2] * a[2]) / len) > v.half_extent[static_cast<std::size_t>(k)] + v.fatness) return false;
+        }
+        return true;
+    }
+    void gameplay(const Tick& t) {
+        if (shown_ < 0) return;
+        const int id = shown_;
+        const V pid = V::number(id);
+        auto& p = players_[static_cast<std::size_t>(id)];
+        if (p.placed && moved_away(p)) p.locator.clear(); // skated off its locator
+        // INFERRED (research/PARTY_PLAY.md "Trigger volumes"): when the graph changes state the skater's volume state is reset, so a
+        // skater already inside a spot volume gets triggerentercollision again in the new state. TU3 resets a volume's collision
+        // state when a challenge part (re)activates (cTriggerVolumeManager::ResetTriggerVolumeCollisionState 0x82DD7EB8 from
+        // cChallengeObjective::ActivateObjective / ResetObjectiveStatus and cSequenceConnectorManager::RunMainActivity); without
+        // this, skate's wait_for_copy (spot volumes around the spawn) could never score.
+        if (runtime_->state() != volume_state_) { volume_state_ = runtime_->state(); p.inside.clear(); }
+        // cTriggerVolumeManager: enter / exit of the challenge's volumes (HOST: the deck position)
+        if (t.valid)
+            for (const auto& vid : volumes_) {
+                const auto it = index_.volumes.find(std::stoull(vid, nullptr, 16));
+                if (it == index_.volumes.end()) continue;
+                const bool now = inside(it->second, t.position), was = p.inside.contains(vid);
+                if (now == was) continue;
+                if (now) p.inside.insert(vid); else p.inside.erase(vid);
+                post_now(now ? "triggerentercollision" : "triggerexitcollision", {{"VolumeID", V::string(vid)}, {"PlayerID", pid}});
+                log.push_back(std::string("PARTY_PLAY player ") + std::to_string(id + 1) + (now ? " entered " : " left ") + it->second.name.substr(0, it->second.name.find("_0x")));
+            }
+        // ScoreModule events -> the challenge messages (PhysOutModule_MissionSystem::GenerateScoringMessages; INFERRED mapping)
+        in_air_ = t.in_air;
+        if (t.events)
+            for (const auto& e : *t.events) {
+                using skate3::scoring::EventType;
+                if (trace_events)
+                    log.push_back("PARTY_PLAY score event " + std::to_string(static_cast<int>(e.type)) + " id " + std::to_string(e.id) + " tap " + std::to_string(e.tap) +
+                                  " in_air " + std::to_string(t.in_air) + " value " + std::to_string(e.value) + " " + e.name);
+                if (e.type == EventType::sequence_began) post_now("sequencebegin", {{"PlayerID", pid}});
+                if (e.type == EventType::trick_begun && air_first_ < 0 && t.in_air && !e.tap) air_first_ = e.id;
+                if (e.type == EventType::air_rewarded) { // the landed air (its tap flag marks the landing reward, not a tap trick)
+                    spins_[id] = std::abs(t.air_spin_180);
+                    last_trick_[id] = {air_first_, true};
+                    post_now("aircompleted", {{"PlayerID", pid}, {"FirstScorableId", V::number(air_first_)}, {"Wipedout", V::number(0)}});
+                    log.push_back("PARTY_PLAY player " + std::to_string(id + 1) + " landed " + (air_first_ >= 0 ? trick_name(air_first_) : std::string("an air")));
+                    air_first_ = -1;
+                }
+                if (e.type == EventType::bailed && air_first_ >= 0) {
+                    post_now("aircompleted", {{"PlayerID", pid}, {"FirstScorableId", V::number(air_first_)}, {"Wipedout", V::number(1)}});
+                    air_first_ = -1;
+                }
+            }
+        if (!t.in_air && !t.wiping_out && air_first_ >= 0 && !t.events) air_first_ = -1;
+        if (t.sequence_completed && t.sequence_points) {
+            sequence_[id] = *t.sequence_points;
+            log.push_back("PARTY_PLAY player " + std::to_string(id + 1) + " line " + std::to_string(static_cast<int>(*t.sequence_points)));
+            sm::challenge_sequence_complete(*runtime_, *context_, id, *t.sequence_points, false);
+        }
+        if (t.wiping_out && !wiping_) post_now("wipeout", {{"PlayerID", pid}, {"IsAPhysicsTeleport", V::boolean(false)}});
+        if (t.wipeout_over && !wipeout_over_) post_now("wipeoutalmostover", {{"PlayerID", pid}, {"TimeToTeleport", V::number(0.5)}});
+        if (!t.wiping_out && wiping_) post_now("wipeoutover", {{"PlayerID", pid}});
+        if (t.bones_broken > bones_ && bones_ >= 0 && t.wiping_out) post_now("bonesbroken", {{"PlayerID", pid}});
+        if (t.went_off_board) post_now("skateroffboard", {{"PlayerID", pid}});
+        wiping_ = t.wiping_out;
+        wipeout_over_ = t.wipeout_over;
+        bones_ = t.bones_broken;
+    }
+
+    std::unique_ptr<sm::ChallengeDatabase> db_;
+    sm::ChallengeDatabase::Challenge challenge_;
+    std::shared_ptr<const sm::ChallengeDataProvider> self_;
+    sa::MissionSpatialIndex index_;
+    std::unique_ptr<sm::ChallengeContext> context_;
+    std::unique_ptr<sm::ChallengeRuntime> runtime_;
+    std::vector<Player> players_;
+    std::set<std::string> volumes_;
+    std::string volume_state_;
+    std::vector<Delayed> delayed_;
+    std::vector<std::function<void()>> batch_;
+    int batch_frames_ = 0, batch_player_ = -1;
+    int shown_ = -1, input_ = 0;
+    std::array<float, 3> position_{};
+    bool position_valid_ = false, spawn_on_board_ = true, finished_reported_ = false;
+    bool in_air_ = false, wiping_ = false, wipeout_over_ = false;
+    int air_first_ = -1, bones_ = -1;
+    std::uint64_t frame_ = 0;
+    std::map<int, int> hom_, spins_;
+    std::map<int, double> sequence_;
+    std::map<int, std::pair<int, bool>> last_trick_;
+    std::mt19937 rng_{0x5EED5u}; // HOST: Sk8::IRandom is not ported; a fixed seed keeps scripted runs repeatable
+};
+
+} // namespace party_play
+#endif

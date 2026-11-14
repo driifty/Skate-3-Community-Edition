@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "skate3/assets/end_challenge.hpp"
+#include "skate3/assets/apt_script.hpp"
+#include <algorithm>
 #include <array>
 
 namespace skate3::assets {
@@ -53,6 +55,63 @@ std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std:
             return AptValue::of(end_mission_option_text(o));
         }
         if (method == "Results_GetKilledIt") return AptValue::of(killed_it_);
+    }
+    if (object == "Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return AptValue{}; }
+    return RetailScreen::native(object, method, args);
+}
+
+// ==== Party Play ==== versus results (challenge/throwdownresults)
+ThrowdownResultsScreen::ThrowdownResultsScreen(std::shared_ptr<const AptMovieContext> movie)
+    : RetailScreen(std::move(movie), "ThrowdownResults", {"Mission", "HUDComponents", "Audio"}) {}
+void ThrowdownResultsScreen::setup(std::vector<EndMissionOption> slots, int throwdown_type, std::string title, std::vector<ThrowdownRow> rows, bool won) {
+    slots_ = std::move(slots);
+    if (slots_.size() > 3) slots_.resize(3);
+    throwdown_ = throwdown_type;
+    title_ = std::move(title);
+    rows_ = std::move(rows);
+    std::stable_sort(rows_.begin(), rows_.end(), [](const auto& a, const auto& b) { return a.rank < b.rank; }); // sub_8266BA50
+    won_ = won;
+    choice_.reset();
+}
+bool ThrowdownResultsScreen::on_input(FeInput input) {
+    const int index = input == FeInput::select ? 0 : input == FeInput::back ? 1 : input == FeInput::option ? 2 : -1;
+    if (index < 0 || index >= static_cast<int>(slots_.size()) || slots_[static_cast<std::size_t>(index)] == EndMissionOption::Unknown) return false;
+    choice_ = resolve_end_mission_option(slots_[static_cast<std::size_t>(index)], won_);
+    return true;
+}
+std::optional<AptValue> ThrowdownResultsScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    if (object == "Mission") {
+        if (method == "GetEndMissionThrowDownType") return AptValue::of(throwdown_);
+        if (method == "GetWinState") return AptValue::of(won_);
+        if (method == "GetTitle") return AptValue::of(title_.empty() ? std::string("#") : title_);
+        if (method == "GetNumEndMissionOptions") return AptValue::of(static_cast<int>(slots_.size()));
+        if (method == "GetEndMissionOptionText") {
+            const int i = args.empty() ? 0 : static_cast<int>(args[0].to_number());
+            if (i < 0 || i >= static_cast<int>(slots_.size())) return AptValue::of("#");
+            return AptValue::of(end_mission_option_text(resolve_end_mission_option(slots_[static_cast<std::size_t>(i)], won_)));
+        }
+    }
+    if (object == "HUDComponents") {
+        if (method == "Results_GetNumPlayers") return AptValue::of(static_cast<int>(rows_.size()));
+        if (method == "Results_GetSelfRank") {
+            for (const auto& r : rows_) if (r.local) return AptValue::of(r.rank);
+            return AptValue::of(1);
+        }
+        if (method == "Results_GetLeaderboardDataBlock") {
+            std::vector<AptValue> items;
+            for (std::size_t i = 0; i < rows_.size(); ++i) {
+                const auto& r = rows_[i];
+                items.push_back(AptValue::of(r.rank));
+                items.push_back(AptValue::of("#" + std::to_string(r.value)));
+                items.push_back(AptValue::of(r.fvalue));
+                items.push_back(AptValue::of(std::string("#")));
+                items.push_back(AptValue::of(std::string("#-:--")));
+                items.push_back(AptValue::of(r.local));
+                items.push_back(AptValue::of(static_cast<int>(i)));
+                items.push_back(AptValue::of("#" + r.name));
+            }
+            return AptValue::of(AptScript::make_array(std::move(items)));
+        }
     }
     if (object == "Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return AptValue{}; }
     return RetailScreen::native(object, method, args);

@@ -15,6 +15,7 @@
 #include "skate3/assets/trick_display.hpp"
 #include "skate3/assets/hud_central.hpp"
 #include "skate3/assets/end_challenge.hpp"
+#include "skate3/assets/fe_format.hpp"
 #include "skate3/assets/reward_summary.hpp"
 #include "skate3/assets/hud_timer.hpp"
 #include "skate3/assets/freeskate_options.hpp"
@@ -199,6 +200,16 @@ public:
         if(end_challenge_&&end_challenge_->is_open())return end_challenge_.get();
         if(end_failed_&&end_failed_->is_open())return end_failed_.get();return nullptr;}
     bool end_challenge_active()const{return open_end_screen()!=nullptr;}
+    // ==== Party Play ==== the versus results (challenge/throwdownresults): rows, letters / ranks and the party's end options.
+    bool open_throwdown_results(std::vector<assets::EndMissionOption> slots,int type,std::string title,std::vector<assets::ThrowdownRow> rows,bool won){
+        if(!throwdown_results_)return false;throwdown_results_->setup(std::move(slots),type,std::move(title),std::move(rows),won);
+        if(throwdown_results_->is_open())throwdown_results_->close();throwdown_results_->open();return true;}
+    bool throwdown_results_active()const{return throwdown_results_&&throwdown_results_->is_open();}
+    std::optional<assets::EndMissionOption> throwdown_results_input(assets::FeInput input){
+        if(!throwdown_results_active())return std::nullopt;
+        if(throwdown_results_->input(input)){throwdown_results_->close();return throwdown_results_->take_choice();}
+        return std::nullopt;}
+    assets::ThrowdownResultsScreen* throwdown_results()const{return throwdown_results_.get();}
     // ==== career chain ==== the rewards overlay (screens/unlock/unlockoverlay, FERewardSummary) after the result screen's Continue.
     bool open_reward_summary(const assets::RewardSummaryModel& model){if(!reward_summary_)return false;reward_summary_->setup(model);reward_summary_->open();return true;}
     bool reward_summary_active()const{return reward_summary_&&reward_summary_->is_open();}
@@ -547,7 +558,19 @@ public:
     // ==== Party Play ==== A on a location: the challenge whose district and start the host travels to (the pause stack closes).
     std::optional<assets::PartyPlayScreen::Location> take_party_play_request(){
         if(party_play_request_)pause_fe->toggle();
-        return std::exchange(party_play_request_,std::nullopt);
+        return std::exchange(party_play_request_,std::nullopt);}
+    const std::vector<std::string>& party_play_recipes()const{return party_play_recipes_;} // each player's pro (the request's)
+    // A localization key as UTF-8 (the base strings, then the DLC packs'); the key itself when nothing has it.
+    std::string localize_utf8(std::string_view key)const{const auto t=crossbar_model->localize(key);return t.empty()?std::string(key):assets::fe_utf8(t);}
+    // ==== Party Play ==== the ready screen between turns (partyplay/partyplay_start, FE state 32): FrontEnd.OpenPressADialog.
+    bool open_party_start(int player,int round){if(!party_start_)return false;party_start_->setup(player,round);if(party_start_->is_open())party_start_->close();party_start_->open();return true;}
+    bool party_start_active()const{return party_start_&&party_start_->is_open();}
+    void close_party_start(){if(party_start_&&party_start_->is_open())party_start_->close();}
+    // A pad input for the open ready screen; true once A accepted it (the screen closes).
+    bool party_start_input(assets::FeInput input){
+        if(!party_start_active())return false;
+        if(party_start_->input(input)||party_start_->take_accepted()){party_start_->close();return true;}
+        return false;
     }
     std::optional<ParkRequest> take_park_request(){
         if(park_request_)pause_fe->toggle(); // the pause stack closes for the travel
@@ -885,6 +908,9 @@ public:
         if(hud_timer_&&!pause_fe->active()&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
         if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
+        if(party_start_&&party_start_->is_open()){party_start_->update(dt);if(!pause_fe->active()&&!loading_outro)party_start_->render(pause_vertices,pause_batches);} // ==== Party Play ==== ready screen
+        if(throwdown_results_&&throwdown_results_->is_open()){throwdown_results_->update(dt);if(!pause_fe->active()&&!loading_outro)throwdown_results_->render(pause_vertices,pause_batches);} // ==== Party Play ==== results
+        if(throwdown_results_){for(const auto& cue:throwdown_results_->sounds)dispatch_sound(cue);throwdown_results_->sounds.clear();}
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
@@ -1501,11 +1527,20 @@ private:
         // SinglePlayer > Party Play (FE state 31, partyplay/partyplay from the DLC data). A on a location: TU3 starts that challenge
         // as GM_PartyPlay; the port has no party-play round runtime, so the host reloads at the challenge's start locator (any
         // challenge: Party Play does not ask the career, unlike the Challenge Map's teleport).
+        if(const auto context=load_movie("source/screens/partyplay/partyplay_start")){ // ==== Party Play ==== FE state 32 (PartyPlayPress_Start)
+            try{party_start_=std::make_unique<assets::PartyPlayStartScreen>(context);configure_screen(*party_start_);
+                party_start_->format=[this](std::string_view key,int value){return assets::fe_format(localize_utf8(key),{std::to_string(value)});};}
+            catch(const std::exception& e){std::cerr<<"FE screen PartyPlayPress_Start unavailable: "<<e.what()<<'\n';}
+        }
+        if(const auto context=load_movie("source/screens/challenge/throwdownresults")){ // ==== Party Play ==== versus results
+            try{throwdown_results_=std::make_unique<assets::ThrowdownResultsScreen>(context);configure_screen(*throwdown_results_);}
+            catch(const std::exception& e){std::cerr<<"FE screen ThrowdownResults unavailable: "<<e.what()<<std::endl;}
+        }
         if(const auto context=load_movie("source/screens/partyplay/partyplay")){
             try{
                 party_play_=std::make_unique<assets::PartyPlayScreen>(context);configure_screen(*party_play_);
                 party_play_->start=[this](const assets::PartyPlayScreen::Location& at,int players){
-                    party_play_request_=at;
+                    party_play_request_=at;party_play_recipes_=party_play_->player_recipes();
                     std::cout<<"PARTY_PLAY start "<<at.challenge<<" ("<<at.world<<" at "<<at.start<<", "<<players<<" players): the party-play rounds are not ported\n";
                 };
             }catch(const std::exception& e){std::cerr<<"FE screen PartyPlay unavailable: "<<e.what()<<'\n';}
@@ -2059,6 +2094,9 @@ private:
     bool replay_exit_=false;
     std::optional<ParkRequest> park_request_;
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
+    std::vector<std::string> party_play_recipes_;
+    std::unique_ptr<assets::PartyPlayStartScreen> party_start_; // ==== Party Play ==== ready screen
+    std::unique_ptr<assets::ThrowdownResultsScreen> throwdown_results_; // ==== Party Play ==== versus results
     std::unique_ptr<assets::ManualMeterHud> manual_meter_;
     std::unique_ptr<assets::EndChallengeScreen> end_challenge_,end_failed_; // ==== missions ==== won / lost
     std::unique_ptr<assets::RewardSummaryScreen> reward_summary_; // ==== career chain ==== unlockoverlay
