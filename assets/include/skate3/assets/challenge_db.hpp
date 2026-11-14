@@ -57,13 +57,14 @@ public:
 
     // A reference stored in a value of `from`: `raw` is one Attrib::RefSpec (24 bytes) or AttribSysUtils::tVaultedRefSpec
     // (32 bytes: + vault name pointer into `heap`, + word). A vaulted reference resolves in the vault it names; a plain one
-    // in `from`'s vault, then in the two main banks (INFERRED order: TU3's Attrib database is global and the main banks are
+    // in `from`'s vault, then in the always-loaded banks (challengebanks/main, progressionbanks/main,
+    // challenge_local_data_framework) (INFERRED order: TU3's Attrib database is global and the main banks are
     // always loaded; a plain reference in the retail data always resolves in one of those three).
     Ref follow(const Ref& from, std::span<const std::uint8_t> raw, std::span<const std::uint8_t> heap) const;
     // Every element of a reference value (a scalar or an array), in order; unresolved ones are returned empty.
     std::vector<Ref> follow_all(const Ref& from, const AttribValue& value) const;
 
-    // The parent collection (same vault, else the two main banks); empty at the root.
+    // The parent collection (same vault, else the always-loaded banks); empty at the root.
     Ref parent(const Ref& ref) const;
     // The field through `ref`'s inheritance chain (child first), nullptr when no collection of the chain has it.
     // `owner` (when given) receives the collection that supplied it: references inside the value resolve from there.

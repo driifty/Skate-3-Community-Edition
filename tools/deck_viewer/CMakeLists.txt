@@ -336,6 +336,10 @@ add_test(NAME world_dmos_census COMMAND skate3_world_dmos_tests)
 if(TARGET skate3_missions)
   target_link_libraries(skate3_deck_viewer PRIVATE skate3_missions)
   target_compile_definitions(skate3_deck_viewer PRIVATE SKATE3_HAS_MISSIONS=1)
+  if(TARGET skate3_challenge) # ==== career story ==== the catalogue from the retail archives, the retail challenge runtime
+    target_link_libraries(skate3_deck_viewer PRIVATE skate3_challenge)
+    target_compile_definitions(skate3_deck_viewer PRIVATE SKATE3_HAS_CHALLENGE=1)
+  endif()
   # ==== career story ==== the run-time challenge database and the retail Lua chunks over the user's own db.big + DLC packs
   # (assets/challenge_db.hpp, missions/lua_chunk.hpp; research/CAREER_STORY.md)
   add_executable(skate3_challenge_db_check challenge_db_check.cpp)

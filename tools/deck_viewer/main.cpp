@@ -103,6 +103,33 @@
 #if defined(SKATE3_HAS_MISSIONS)
 #include "../../viewer/examples/mission_host.hpp"
 #include "skate3/missions/career_progress_save.hpp"
+#if defined(SKATE3_HAS_CHALLENGE)
+#include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/challenge_db.hpp"
+#include "skate3/challenge/retail_catalog.hpp"
+// ==== career story ==== the challenge database (db.big + the DLC packs' vaults) and the mission catalogue, built once per
+// process straight from the retail archives (challenge::build_retail_catalog; no converted bundle). nullptr when the retail
+// data is not there or does not build (the caller then falls back to --mission-bundle / private/missions/*.s3mission).
+struct RetailChallengeData{std::unique_ptr<skate3::assets::ChallengeDb> db;skate3::missions::Catalog catalog;};
+static const RetailChallengeData* retail_challenge_data(const std::optional<std::filesystem::path>& game_big_dir){
+    static std::unique_ptr<RetailChallengeData> data;static bool tried=false;
+    if(tried)return data.get();
+    tried=true;
+    if(!game_big_dir||!skate3::io::exists(*game_big_dir/"db.big"))return nullptr;
+    try{
+        auto built=std::make_unique<RetailChallengeData>();
+        const auto packs=skate3::assets::find_dlc_bigs();
+        built->db=std::make_unique<skate3::assets::ChallengeDb>(*game_big_dir/"db.big",packs);
+        skate3::challenge::RetailCatalogOptions catalog_options;catalog_options.game_data=game_big_dir->parent_path();catalog_options.dlc_bigs=packs;
+        std::vector<std::string> warnings;skate3::challenge::RetailCatalogStats stats;
+        built->catalog=skate3::challenge::build_retail_catalog(*built->db,catalog_options,&warnings,&stats);
+        std::cout<<"MISSION_CATALOG retail archives: missions="<<built->catalog.missions.size()<<" completion_actions="<<built->catalog.completion_actions.size()
+                 <<" dlc_packs="<<packs.size()<<" warnings="<<warnings.size()<<" build_ms="<<static_cast<int>(stats.total_ms)<<std::endl;
+        data=std::move(built);
+    }catch(const std::exception& error){std::cout<<"MISSION_CATALOG retail build failed ("<<error.what()<<"): using the converted bundle if there is one"<<std::endl;}
+    return data.get();
+}
+#endif
 #include "../../viewer/examples/career_save.hpp"
 // ==== saves ==== the challenge / progression-action names the career save maps its ids to (loaded once)
 static const skate3::viewer::host::CareerNames& career_names(){
@@ -1603,6 +1630,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // advanced modifier) read; names a b x y lb rb lt rt up down left right back start lclick rclick, "pad=none" releases
         struct{WORD buttons=0;BYTE lt=0,rt=0;int frames=0;} menu_test_pad;
         std::filesystem::path mission_leader_model="private/npcs/leaders/giovanni_reda.s3skater";std::vector<std::pair<std::uint64_t,std::filesystem::path>> mission_shots;std::optional<std::filesystem::path> mission_complete_shot;std::optional<float> mission_follow_diag; // --mission-follow-diag LAG: every 2 s put the player LAG seconds behind the FTL leader on its line (HOST test stand-in for a human follower)
+        bool mission_bundle_explicit=false; // ==== career story ==== --mission-bundle given: read that converted bundle, not the retail archives
         std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
         bool audio_out_chosen=false; // --audio-out given: a --hidden run then keeps its sound objects (into that output, never the speakers by default)
         bool hidden_audio=false; // --hidden-audio: a --hidden run keeps its sound (audio work only); see after the loop
@@ -1874,7 +1902,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--animated-board-trace") animated_board_trace=true;
             else if(arg=="--camera-profile") camera_profile_path=argv[++i];
             else if(arg=="--mission-inspect") mission_inspect=argv[++i];
-            else if(arg=="--mission-bundle") mission_bundle=argv[++i];
+            else if(arg=="--mission-bundle"){mission_bundle=argv[++i];mission_bundle_explicit=true;} // the old converted bundle instead of the retail archives
             else if(arg=="--mission-leader-model") mission_leader_model=argv[++i]; // ==== missions ==== override the leader .s3skater
             else if(arg=="--mission-shot-at"&&i+2<argc){const auto frame=std::stoull(argv[++i]);mission_shots.emplace_back(frame,argv[++i]);} // ==== missions ==== PNG at a presented frame (repeatable)
             else if(arg=="--mission-complete-shot") mission_complete_shot=argv[++i]; // ==== missions ==== PNG 1 s after the challenge-complete message
@@ -2394,6 +2422,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool mission_entries_enabled=!mission_inspect.empty();
 #if defined(SKATE3_HAS_MISSIONS)
         mission_entries_enabled=mission_entries_enabled||skate3::io::exists(viewer::host::resolve_demo_asset(mission_bundle));
+#if defined(SKATE3_HAS_CHALLENGE)
+        // ==== career story ==== the catalogue comes from the retail archives; no converted bundle is needed
+        const RetailChallengeData* retail_challenges=mission_bundle_explicit?nullptr:retail_challenge_data(options.game_big_dir);
+        mission_entries_enabled=mission_entries_enabled||retail_challenges!=nullptr;
+#endif
 #endif
         menu_options.mission_entries=mission_entries_enabled;
 #if defined(SKATE3_HAS_MISSIONS)
@@ -2602,6 +2635,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
         if(mission_entries_enabled&&!menu)throw std::runtime_error("Mission entry presentation needs the original frontend BIG archives");
         std::unique_ptr<viewer::host::MissionHost> mission_host;
+#if defined(SKATE3_HAS_CHALLENGE)
+        if(mission_entries_enabled&&retail_challenges) // ==== career story ==== (a copy per scene: the host keeps pointers into its own catalogue)
+            mission_host=std::make_unique<viewer::host::MissionHost>(retail_challenges->catalog,viewer::host::resolve_demo_asset("private/mission-data/world-mapinfo.tsv"),mission_inspect,worlds.district_of(options.map),false,session.active);
+        else
+#endif
         if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active);
         if(mission_host)mission_host->set_worlds(&worlds); // ==== worlds ====
         if(mission_host&&park_session::live){ // ==== skate.Park ==== the loaded park's teleporters (block E, 8286D410 -> 8286D6E8)

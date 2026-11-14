@@ -201,14 +201,19 @@ private:
         return value;
     }
 public:
-    MissionHost(const std::filesystem::path& bundle,std::string_view id,std::string district="DIST_University",bool content_browser=false,bool freeplay=false):catalog_(missions::Catalog::read(bundle)),career_(catalog_),content_browser_(content_browser),active_district_(std::move(district)),entries_(catalog_,active_district_),freeplay_(freeplay){
+    // The old converted bundle (private/missions/*.s3mission, tools/mission_data/prepare_district.py). Kept for --mission-bundle;
+    // the game builds its catalogue from the retail archives instead (the constructor below).
+    MissionHost(const std::filesystem::path& bundle,std::string_view id,std::string district="DIST_University",bool content_browser=false,bool freeplay=false)
+        :MissionHost(missions::Catalog::read(bundle),bundle.parent_path().parent_path()/"mission-data"/"world-mapinfo.tsv",id,std::move(district),content_browser,freeplay,bundle.string()){}
+    // ==== career story ==== the catalogue built at run time from the retail archives (challenge::build_retail_catalog).
+    MissionHost(missions::Catalog catalog,const std::filesystem::path& map_info,std::string_view id,std::string district="DIST_University",bool content_browser=false,bool freeplay=false,const std::string& source="the retail archives"):catalog_(std::move(catalog)),career_(catalog_),content_browser_(content_browser),active_district_(std::move(district)),entries_(catalog_,active_district_),freeplay_(freeplay){
         if(!content_browser_&&catalog_.career_start.empty())throw std::runtime_error("Career startup data missing; regenerate the mission bundle");
-        if(catalog_.format_version<20)std::cout<<"MISSION_BUNDLE WARNING "<<bundle.string()<<" is S3MIS0"<<catalog_.format_version
+        if(catalog_.format_version<20)std::cout<<"MISSION_BUNDLE WARNING "<<source<<" is S3MIS0"<<catalog_.format_version
             <<": no objective flow, hints, failure handlers or park missions' world data (career chain). Regenerate it: "
                "python -B tools/mission_data/prepare_district.py --all-worlds (research/CAREER_CHAIN.md)"<<std::endl;
-        else if(catalog_.format_version<21)std::cout<<"MISSION_BUNDLE WARNING "<<bundle.string()
+        else if(catalog_.format_version<21)std::cout<<"MISSION_BUNDLE WARNING "<<source
             <<": regenerate as S3MIS021 to load the retail Kill It objective groups (research/CAREER_CHAIN.md)"<<std::endl;
-        read_map_info(bundle.parent_path().parent_path()/"mission-data"/"world-mapinfo.tsv");
+        read_map_info(map_info);
         entries_.set_admission([this](std::string_view mission){return content_browser_||career_.available(mission);});
         // ==== career chain ==== a completed challenge drops its walk-in sign-up, marker and sign-up character (user request
         // 2026-11-11; HOST policy: retail keeps completed challenges replayable, here through the Challenge Map / Retry).

@@ -143,6 +143,14 @@ void Managers::update() {
         it = running_reels_.erase(it);
         runtime_.send(Message{hash32("cMsgHighlightReelComplete"), {}});
     }
+    // NISManager (sub_8285F720): at the end of a cutscene cMsgNISChallengeNotify {1} is sent, then cMsgNISComplete {NISSkipped}
+    // is queued.
+    if (nis_running_ && host().finished("nis")) {
+        nis_running_ = false;
+        runtime_.send(Message{hash32("cMsgNISChallengeNotify"), {{"NotificationID", 1.f}}});
+        const auto skipped = host().query(Request{"NIS.Skipped", {}, {}, nullptr});
+        runtime_.post(Message{hash32("cMsgNISComplete"), {{"NISSkipped", skipped && std::holds_alternative<bool>(*skipped) && std::get<bool>(*skipped)}}});
+    }
     // AI.RepositionAI: after the fade the teleport manager queues cMsgTeleportTransitionFinished.
     while (teleports_pending_ > 0 && host().finished("teleport")) {
         --teleports_pending_;
@@ -640,7 +648,38 @@ void Managers::bind_misc() {
         forward("SessionMarker", name);
     for (const char* name : {"StartKilledItEffect", "StopKilledItEffect", "StartEffect", "ResetEffect"}) forward("Effects", name);
     forward("HOM", "EnableHOMVisuals");
-    forward("NIS", "KillNIS");
+    // NIS.EnterNISUsingDefinition(def, transition = 0, bool, bool = true, bool) 0x828490C8: `def` is a tNISPlaybackDefinition
+    // whose first dword points at the scene name. An empty name plays nothing and cMsgNISChallengeNotify {NotificationID = 1}
+    // is SENT at once (so scripts that wait for the cutscene go on); else the cutscene starts and its end is announced from
+    // update().
+    runtime_.bind("NIS", "EnterNISUsingDefinition", [this](Call& call) {
+        std::string scene;
+        if (const auto element = runtime_.element(call.pointer(1)); element.bytes.size() >= 4)
+            if (const auto pointer = be32(element.bytes, 0); pointer && pointer < element.heap.size()) {
+                const auto* begin = reinterpret_cast<const char*>(element.heap.data()) + pointer;
+                const auto* end = reinterpret_cast<const char*>(element.heap.data()) + element.heap.size();
+                scene.assign(begin, std::find(begin, end, '\0'));
+            }
+        if (scene.empty()) {
+            runtime_.send(Message{hash32("cMsgNISChallengeNotify"), {{"NotificationID", 1.f}}});
+            return 0;
+        }
+        Request request;
+        request.name = "NIS.EnterNISUsingDefinition";
+        request.activity = runtime_.current();
+        request.args = {scene, static_cast<float>(call.integer(2, 0)), call.boolean(3, false), call.boolean(4, true), call.boolean(5, false)};
+        host().request(request);
+        nis_running_ = true;
+        return 0;
+    });
+    // NIS.KillNIS 0x82849800: only when a cutscene runs: cMsgNISKill to the NIS manager, which then ends it (update()).
+    runtime_.bind("NIS", "KillNIS", [this](Call& call) {
+        if (nis_running_) host().request(make_request("NIS.KillNIS", call));
+        return 0;
+    });
+    for (const char* name : {"PreloadNIS", "ClearPreloadedNIS", "ResetNISPlayerIndexes", "SubmitNISPlayerIndex"}) forward("NIS", name);
+    ask("NIS", "GetPhotoNISCount", 0.f);
+    ask("NIS", "GetPhotoNISCountFromHighlightDefinition", 0.f);
     forward("Teleport", "TeleportLocalPlayerToSessionMarker");
     for (const char* name : {"PlayNPCSpeechUsingAttribute", "PlayNPCSpeechUsingOverrideAttribute"}) forward("ChallengeSpeech", name);
     for (const char* name : {"BeginSimulPlay", "RegisterHUD", "SimulPlayPlayerComplete"}) forward("SimulPlay", name);

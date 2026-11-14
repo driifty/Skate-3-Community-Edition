@@ -114,6 +114,7 @@ private:
     std::vector<Handle*> running_presentations_, running_reels_;
     int next_id_{}, next_pin_{};
     int teleports_pending_{};
+    bool nis_running_{};
 
     Host& host() { return host_ ? *host_ : fallback_; }
     Handle* make_handle(int kind, Activity* activity);
