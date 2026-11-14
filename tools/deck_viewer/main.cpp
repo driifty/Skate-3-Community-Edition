@@ -11910,7 +11910,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::optional<std::array<float,3>> nis_focus;
                 if(story_nis&&!story_nis->tracks.empty()&&story_nis->lead<=0.){ // (not during the fade to black before the scene)
                     const auto& track=story_nis->tracks.front();
-                    const auto shot=assets::trick_guide::evaluate(track,track.length>0.?(std::min)(1.,story_nis->time/track.length):0.,assets::trick_guide::Avatars{});
+                    // a take authored around the player (SPACE 2 with a gameplay avatar: the race win highlight orbits PlayerHips) takes the
+                    // live skater's position (HOST: the board body + the bind hip height 0.921 m; the story takes are in world space)
+                    const auto& nis_body=lab.body();
+                    const assets::trick_guide::Avatars nis_avatars{{std::bit_cast<float>(nis_body[4]),std::bit_cast<float>(nis_body[5])+0.921f,std::bit_cast<float>(nis_body[6])}};
+                    const auto shot=assets::trick_guide::evaluate(track,track.length>0.?(std::min)(1.,story_nis->time/track.length):0.,nis_avatars);
                     FreeFlyCamera nc=cam;nc.position={shot.eye[0],shot.eye[1],shot.eye[2]};nc.look_at({shot.look[0],shot.look[1],shot.look[2]});nc.roll=0.f;nc.fov_y=shot.fov_y_radians();
                     viewer.set_gameplay_camera(nc);viewer.set_gameplay_camera_previous(nc);frame_camera=nc;nis_focus=shot.eye;
                     for(const auto& actor:story_nis->actors){ // the cast at the scene's clock (the clip holds its last frame)
