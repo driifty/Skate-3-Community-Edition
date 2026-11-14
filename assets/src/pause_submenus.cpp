@@ -1384,7 +1384,7 @@ static bool dropper_tu3_input(ParkEditModel& m, int key, const std::function<voi
         case 0: sound(0x1A5383D3); if (s.leave) s.leave(true); m.set_fe_mode(0); return true;   // 825CB440 to the pause menu
         case 3: if (m.lockout_ms > 0.f) break; if (s.leave) s.leave(false); m.set_fe_mode(0); return true; // 825CB440 (flow 119)
         case 1: if (s.open_quick_menu) { sound(0x31D866E5); s.open_quick_menu(); } break;
-        case 5: if (!call(s.holding) || !m.lt_held) m.set_fe_mode(2); break;
+        case 5: if (!call(s.holding) || !m.lb_held) m.set_fe_mode(2); break;
         case 4:
             if (call(s.has_hover)) {
                 if (!m.y_deleting) { if (s.snapshot) s.snapshot(); m.y_deleting = true; m.y_repeat_ticks = 60; m.y_ticks = 0; }
@@ -1396,7 +1396,7 @@ static bool dropper_tu3_input(ParkEditModel& m, int key, const std::function<voi
         case 46:
             if (!m.a_armed) break;
             m.a_armed = false; m.a_held_ms = 0.f;
-            if (m.lt_held) { // clone what is highlighted (FreeCam_Clone)
+            if (m.lb_held) { // clone what is highlighted (FreeCam_Clone)
                 if (call(s.clone_hover)) { sound(0x608EAD63); m.set_fe_mode(3); }
                 else if (s.object_limit_popup) s.object_limit_popup();
             } else if (call(s.has_hover)) { // FreeCam_PickUp
@@ -1510,7 +1510,7 @@ static bool dropper_tu3_input(ParkEditModel& m, int key, const std::function<voi
         case 2:
             if (call(s.place)) {
                 sound(0x409E5DDA); m.dirty = true;
-                if (m.lt_held && call(s.clone_hover)) {} // place and clone: stay holding the clones (PROVISIONAL list)
+                if (m.lb_held && call(s.clone_hover)) {} // place and clone: stay holding the clones (PROVISIONAL list)
                 else m.set_fe_mode(1);
                 send(19);
             } else { sound(0x9A81F2E6); send(19); }
@@ -1530,7 +1530,7 @@ static bool dropper_tu3_input(ParkEditModel& m, int key, const std::function<voi
         case 2: sound(0xEA167A71); m.group_hold = 1; break;
         case 46: case 48: m.group_hold = 0; break;
         case 5:
-            if (m.lt_held) { if (call(s.clone_hover)) { m.dirty = true; m.set_fe_mode(3); } else if (s.object_limit_popup) s.object_limit_popup(); }
+            if (m.lb_held) { if (call(s.clone_hover)) { m.dirty = true; m.set_fe_mode(3); } else if (s.object_limit_popup) s.object_limit_popup(); }
             else { if (s.snapshot) s.snapshot(); if (call(s.group_pick_up)) { sound(0xBF67C43D); m.picked_from_park = true; m.set_fe_mode(3); } }
             break;
         case 1: if (s.open_quick_menu) s.open_quick_menu(); break;
@@ -1589,7 +1589,7 @@ static bool spawner_tu3_input(ParkEditModel& m, int key, const std::function<voi
         case 3: sound(0x90D2BCB8); m.set_spawner_mode(0); if (s.leave) s.leave(false); break;         // LoadScreen(6, 825C5B50 PopState)
         case 5: m.set_spawner_mode(2); break;
         case 2:
-            if (m.lt_held) { // S+72: a copy of the hovered prop (825C9780(.., 1, 0) -> 8288EF58 -> 8288D1F0(G, L, 1))
+            if (m.lb_held) { // S+72: a copy of the hovered prop (825C9780(.., 1, 0) -> 8288EF58 -> 8288D1F0(G, L, 1))
                 if (!call(s.has_hover)) break;
                 if (call(s.clone_hover)) m.set_spawner_mode(3);
                 else popup();
@@ -1656,11 +1656,11 @@ static bool spawner_tu3_input(ParkEditModel& m, int key, const std::function<voi
         case 3: sound(0xB388FC9B); if (s.cancel) s.cancel(); m.set_spawner_mode(1); send(19); break; // 8288D330
         case 4: if (call(s.delete_held)) { sound(0xB388FC9B); m.set_spawner_mode(1); send(18); } break; // 8288D398
         case 5: if (m.control == 2 && call(s.delete_held)) m.set_spawner_mode(2); break;               // put it away, the catalogue
-        case 2: // place: 8288EF58(H) then 8288D280; LT: the copies (825C9780(.., 1, 0)) are held again
+        case 2: // place: 8288EF58(H) then 8288D280; LB held (S+72): the copies (825C9780(.., 1, 0)) are held again
             if (!call(s.held_within_budget)) { popup(); break; }
             if (call(s.place)) {
                 sound(0x409E5DDA);
-                if (!(m.lt_held && call(s.clone_hover))) m.set_spawner_mode(1);
+                if (!(m.lb_held && call(s.clone_hover))) m.set_spawner_mode(1);
             } else sound(0x9A81F2E6);
             send(19);
             break;
@@ -1670,6 +1670,12 @@ static bool spawner_tu3_input(ParkEditModel& m, int key, const std::function<voi
         return false;
     }
     return false;
+}
+
+bool ParkEditModel::tu3_key(int key, const std::function<void(int)>& send) {
+    if (!sim) return false;
+    const std::function<void(int)> out = send ? send : [](int) {};
+    return world_spawner ? spawner_tu3_input(*this, key, out) : dropper_tu3_input(*this, key, out);
 }
 
 bool ObjectDropperScreen::on_input(FeInput in) {
@@ -1687,7 +1693,7 @@ bool ObjectDropperScreen::on_input(FeInput in) {
         const bool r = m.world_spawner ? spawner_tu3_input(m, static_cast<int>(in), [this, &sent](int s) { sent.push_back(s); queue_state(s); })
                                        : dropper_tu3_input(m, static_cast<int>(in), [this, &sent](int s) { sent.push_back(s); queue_state(s); });
         std::cout << (m.world_spawner ? "WORLD_SPAWNER" : "PARK_EDITOR") << " key " << static_cast<int>(in) << ": mode " << m.fe_mode << ", control " << m.control
-                  << ", hint " << m.hint << ", duplicate " << m.duplicate << ", fine tune " << m.fine_tune << ", LT " << m.lt_held << ", states";
+                  << ", hint " << m.hint << ", duplicate " << m.duplicate << ", fine tune " << m.fine_tune << ", LB " << m.lb_held << ", states";
         for (const int s : sent) std::cout << ' ' << s;
         std::cout << '\n';
         return r;

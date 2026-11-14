@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ==== skate.Park editor ==== Duplicate (clone) input tests: TU3's ReceiveInput key handlers of FE state 53 (park editor, 825C8D38)
+// and 55 (open-world spawner, 825C61F8) over a fake GodHand. The clone modifier E+554 / S+72 is cInput::GetState(UI, 29) =
+// TopLeftShoulderHeld (LB held, input.cfg; research/park_editor/fe.md 2.1, research/SESSION_MARKER.md): LB + A clones the
+// highlighted object, LB + A while holding places and keeps holding a copy, LT is only fine tune. No game data needed.
+#include "skate3/assets/pause_submenus.hpp"
+#include <cstdio>
+#include <vector>
+
+using namespace skate3::assets;
+
+namespace {
+int g_failures = 0;
+#define CHECK(cond)                                                                                                            \
+    do {                                                                                                                       \
+        if (!(cond)) {                                                                                                         \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                                                        \
+            ++g_failures;                                                                                                      \
+        }                                                                                                                      \
+    } while (0)
+
+// TU3 key codes (FeInput): A 2 / 46 released, B 3, X 5, LB 9 / 53 released, LT 10 / 54 released.
+constexpr int kA = 2, kAUp = 46, kLB = 9, kLBUp = 53, kLT = 10, kLTUp = 54;
+
+struct Fake {
+    bool hover = true, holding = false, place_ok = true;
+    int clones = 0, picks = 0, places = 0;
+    std::vector<int> states;
+};
+
+void wire(ParkEditModel& m, Fake& f, bool spawner) {
+    m.world_spawner = spawner;
+    m.sim.emplace();
+    auto& s = *m.sim;
+    s.has_hover = [&f] { return f.hover; };
+    s.holding = [&f] { return f.holding; };
+    s.clone_hover = [&f] { ++f.clones; f.holding = true; return true; };
+    s.pick_up = [&f] { ++f.picks; f.holding = true; return true; };
+    s.place = [&f] { if (!f.place_ok) return false; ++f.places; f.holding = false; return true; };
+    s.held_within_budget = [] { return true; };
+    m.send_state = [&f](int st) { f.states.push_back(st); };
+}
+
+void key(ParkEditModel& m, Fake& f, int k) { m.tu3_key(k, [&f](int st) { f.states.push_back(st); }); }
+
+void free_cam(bool spawner) {
+    { // LB held + A on the highlight: a copy becomes the held object (FreeCam_Clone), the duplicate footer on
+        ParkEditModel m; Fake f; wire(m, f, spawner);
+        m.lb_held = true;
+        key(m, f, kLB);
+        CHECK(m.duplicate);
+        key(m, f, kA);
+        if (!spawner) key(m, f, kAUp); // 53 acts on the A release (825CBB18 key 46), 55 on the press (825C70E0 key 2)
+        CHECK(f.clones == 1);
+        CHECK(f.picks == 0);
+        CHECK(m.fe_mode == 3);
+        key(m, f, kLBUp);
+        m.lb_held = false;
+        CHECK(!m.duplicate);
+    }
+    { // A alone: the highlighted object itself is picked up
+        ParkEditModel m; Fake f; wire(m, f, spawner);
+        key(m, f, kA);
+        if (!spawner) key(m, f, kAUp);
+        CHECK(f.picks == 1);
+        CHECK(f.clones == 0);
+        CHECK(m.fe_mode == 3);
+    }
+    { // LT + A is not the clone (LT is GodHand_AdvancedModifier / fine tune, not UI action 29)
+        ParkEditModel m; Fake f; wire(m, f, spawner);
+        key(m, f, kLT);
+        key(m, f, kA);
+        if (!spawner) key(m, f, kAUp);
+        CHECK(f.clones == 0);
+        CHECK(f.picks == 1);
+    }
+    { // LB with nothing highlighted: no duplicate mode (825CDAD8 / S: the hover test)
+        ParkEditModel m; Fake f; wire(m, f, spawner);
+        f.hover = false;
+        m.lb_held = true;
+        key(m, f, kLB);
+        CHECK(!m.duplicate);
+        key(m, f, kA);
+        if (!spawner) key(m, f, kAUp);
+        CHECK(f.clones == 0);
+        CHECK(m.fe_mode == 1);
+    }
+}
+
+void manipulate(bool spawner) {
+    const auto held = [spawner](ParkEditModel& m, Fake& f) {
+        f.holding = true;
+        if (spawner) m.set_spawner_mode(3); else m.set_fe_mode(3);
+        CHECK(m.fe_mode == 3);
+    };
+    { // LB + A: place, then hold copies of what was placed (place and clone), staying in manipulate
+        ParkEditModel m; Fake f; wire(m, f, spawner); held(m, f);
+        m.lb_held = true;
+        key(m, f, kLB);
+        CHECK(m.duplicate);
+        key(m, f, kA);
+        CHECK(f.places == 1);
+        CHECK(f.clones == 1);
+        CHECK(m.fe_mode == 3);
+        CHECK(f.holding);
+    }
+    { // A alone: place and back to free cam
+        ParkEditModel m; Fake f; wire(m, f, spawner); held(m, f);
+        key(m, f, kA);
+        CHECK(f.places == 1);
+        CHECK(f.clones == 0);
+        CHECK(m.fe_mode == 1);
+    }
+    { // a failed place clones nothing
+        ParkEditModel m; Fake f; wire(m, f, spawner); held(m, f);
+        f.place_ok = false;
+        m.lb_held = true;
+        key(m, f, kA);
+        CHECK(f.clones == 0);
+        CHECK(m.fe_mode == 3);
+    }
+    if (!spawner) { // 53: LT is fine tune (E+717) and never clones
+        ParkEditModel m; Fake f; wire(m, f, spawner); held(m, f);
+        key(m, f, kLT);
+        CHECK(m.fine_tune);
+        key(m, f, kLTUp);
+        CHECK(!m.fine_tune);
+        key(m, f, kLT);
+        key(m, f, kA);
+        CHECK(f.clones == 0);
+        CHECK(m.fe_mode == 1);
+    }
+}
+} // namespace
+
+int main() {
+    free_cam(false);
+    free_cam(true);
+    manipulate(false);
+    manipulate(true);
+    if (g_failures) { std::printf("%d failure(s)\n", g_failures); return 1; }
+    std::printf("park_editor_input_tests: all passed\n");
+    return 0;
+}

@@ -262,6 +262,14 @@ elseif(EXISTS "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/big/db.big")
 endif()
 add_test(NAME park_godhand_tests COMMAND skate3_park_godhand_tests ${_godhand_db})
 
+# ==== skate.Park editor ==== Duplicate: LB (UI action 29) + A clones in FE states 53 and 55 (no game data)
+add_executable(skate3_park_editor_input_tests tests/park_editor_input_tests.cpp)
+target_link_libraries(skate3_park_editor_input_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_park_editor_input_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME park_editor_input_tests COMMAND skate3_park_editor_input_tests)
+
 # ==== skate.Park editor ==== snapping (park_snap.hpp, TU3 SnappingBatch 0x8286F2E0): synthetic matcher tests always; the pieces'
 # snap points from content/parkassets.big (SKATE3_GAME_DATA_DIR, else the data folder beside the workspace) when present.
 add_executable(skate3_park_snap_tests tests/park_snap_tests.cpp)

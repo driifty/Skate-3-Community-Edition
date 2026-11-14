@@ -630,11 +630,12 @@ public:
                 {XINPUT_GAMEPAD_X,{K::option,K::x_released}},{XINPUT_GAMEPAD_RIGHT_SHOULDER,{K::rb,K::rb_released}},
                 {XINPUT_GAMEPAD_LEFT_SHOULDER,{K::lb,K::lb_released}},{XINPUT_GAMEPAD_LEFT_THUMB,{K::lclick,std::nullopt}},
                 {XINPUT_GAMEPAD_RIGHT_THUMB,{K::rclick,std::nullopt}}};
+            park_edit_.lb_held=(buttons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0; // E+554 / S+72: cInputMap 29 TopLeftShoulderHeld (LB), the clone modifier
             for(const auto& [bit,keys]:map){if(pressed(bit))pause_fe->input(keys.first);if(keys.second&&released(bit))pause_fe->input(*keys.second);}
             const bool lt=trigger(pad_triggers[0]),rt=trigger(pad_triggers[1]);
             if(lt&&!lt_down)pause_fe->input(K::lt);if(!lt&&lt_down)pause_fe->input(K::lt_released);
             if(rt&&!rt_down)pause_fe->input(K::rt);if(!rt&&rt_down)pause_fe->input(K::rt_released);
-            lt_down=lt;rt_down=rt;park_edit_.lt_held=lt;
+            lt_down=lt;rt_down=rt;
             if(park_edit_.fe_mode==2)for(const auto d:directions)pause_fe->input(d); // the catalogue lists (the sticks drive the cursor elsewhere)
             previous_buttons=buttons;
         } else

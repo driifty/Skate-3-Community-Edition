@@ -474,14 +474,14 @@ Table addresses: 0xBC @ 0x8302A970, 0xBD @ 0x8302A9A8, 0xBE @ 0x8302A9E0, 0xBF @
 | slot | address | role |
 |---|---|---|
 | +0x0C OnEnter | 825C5AF8 (no IDA function; 12 bytes) | `S+90 = 1`; `FrontEndManager(+0x130 obj) LoadScreen(825E6B30)(6, callback 825C5B20, 0)`; the callback `825C5B20` calls `825C5B78(S = statesVector[+220])` |
-| +0x10 OnUpdate | 825C6058 | `S+72 = cInput::GetState(UI device, 29, ...)` (LT held, same role as E+554, I); mode 1: `screen->SetState(S+8, G.C+4 /*hover*/ ? 17 /*ShowSelection*/ : 16 /*HideSelection*/)`; mode 2 and `G+6014 != 0`: `825D15C8(S+64)` (spawn the catalogue preview once the movie reported `ItemSelectionReady`: `cat+108` flag) |
+| +0x10 OnUpdate | 825C6058 | `S+72 = cInput::GetState(UI device, 29, ...)` (LB held: action 29 = `TopLeftShoulderHeld`, corrected 2026-11-14; same role as E+554, I); mode 1: `screen->SetState(S+8, G.C+4 /*hover*/ ? 17 /*ShowSelection*/ : 16 /*HideSelection*/)`; mode 2 and `G+6014 != 0`: `825D15C8(S+64)` (spawn the catalogue preview once the movie reported `ItemSelectionReady`: `cat+108` flag) |
 | +0x18 OnLeave | 825C5EA0 | see 5.4 |
 | +0x28 ReceiveInput | 825C61F8 | `if (S+90) switch (S+60) { 1: 825C70E0; 2: 825C6C68; 3: 825C66D8 }` (key code in r4), returns 0 |
 | slot 14 (+0x38) | base `ShowScreen` | used as `(S->vt[+0x38])(S, 103, 0)` |
 Other helpers: 825C5FA8 (screen-unload hook: `app+0x98->vt[+8](); ->vt[+0x50](); unload screen 6`), 825C6018 (`SetMode(1); unload screen 6`), 825C6168 (screen loaded callback: `S+52 = 0; S+90 = 1;` FE flags colour reset, `screen->SetState(S+8, 29 /*GotoItems*/)`), 825C5B50 (PopState callback),
 825C6280 / 825C6378 (store flow messages, below), 825C5A80 is an unrelated destructor.
 Fields: `+8` screen id (103), `+52` popup / pause flag, `+56` screen object, `+60` mode (0 off, 1 free cam, 2 catalogue, 3 manipulate), `+64` pointer to the catalogue object (= `E+80`, I: the natives read E+100.. while S writes only through this pointer),
-`+68` control sub-state (2 move, 0 rotate), `+72` LT held, `+76` rotate-hint (0 / 2), `+80` u64 template id, `+88` duplicate (LB) hint, `+89` selecting a sub-category, `+90` ready.
+`+68` control sub-state (2 move, 0 rotate), `+72` LB held (UI action 29), `+76` rotate-hint (0 / 2), `+80` u64 template id, `+88` duplicate (LB) hint, `+89` selecting a sub-category, `+90` ready.
 
 ### 5.2 S.OnEnter real entry 825C5B78 (R)
 ```
@@ -530,7 +530,7 @@ There is no flow message 119 / session-marker / spawn-matrix write in the spawne
 **Mode 1, free cam (825C70E0)**
 * 9 (LB press) if G has a hover item (`C+4`): sound 0x1DAA5144, `S+88 = 1`, SetState(22 RefreshDuplicate); 53: `S+88 = 0`, SetState(22).
 * 0 Start: `82D0AFA0(StateMgr, 56, -1)`.  3 B: leave the spawner (5.4).  5 X: `SetMode(2)`.
-* 2 A: `S+72` (LT held): needs a hover item; list L = `825C9780(.., 1, 0)` (hover/selection copies); non-empty: if `8288EF58(L,0,0)` (CanPlace) -> `8288D1F0(G, L, 1)` then `SetMode(3)` (clone), else the limit popup 825C6458. LT not held: `8288D418(G)` (pick up the hovered object; false if nothing / already holding) -> sound 0xBF67C43D, `SetMode(3)`.
+* 2 A: `S+72` (LB held): needs a hover item; list L = `825C9780(.., 1, 0)` (hover/selection copies); non-empty: if `8288EF58(L,0,0)` (CanPlace) -> `8288D1F0(G, L, 1)` then `SetMode(3)` (clone), else the limit popup 825C6458. LT not held: `8288D418(G)` (pick up the hovered object; false if nothing / already holding) -> sound 0xBF67C43D, `SetMode(3)`.
 * 4 Y: if `C+4` (hover): `8288D798(G)` (delete highlighted) -> SetState(19 RefreshFengShui) + sound 0xB388FC9B; then SetState(18 Delete).
 * 1 Back (and not LB / Start / A / B / X pressed this tick, `S+76 == 0`, `S+88 == 0`): `825C6548` = Reset All Objects confirmation popup.
 **Mode 2, catalogue (825C6C68)** — same rules as E mode 2 (fe.md 2.2) with these differences: B (3) = `if (S+89) SetMode(1) else { 8288D330(G); cat+96=(1,0); cat+104=0; cat+108=0; S+89 = 1; screen SetState(28 GotoSubCategories) }`, sound 0x9886E6FF;
@@ -680,6 +680,8 @@ logs in the session scratchpad):
   in the next run (picked up with the same rows); LB on a hovered prop `key 9: duplicate 1, states 22`; free cam LT + A `cloned
   aa_DMO_DT_BenchFlat` -> mode 3, the copy placed on top of the first (`drop ... 5.16 m`, stacking on the other prop). Every run `SHUTDOWN clean
   ... validation_messages=0`, exit 0; the scratch profile's props were reset afterwards (`reset all objects: 4 props removed`).
+* CORRECTED 2026-11-14 (PARK_EDITOR.md "Duplicate"): the clone modifier S+72 / E+554 is UI action 29 `TopLeftShoulderHeld` = LB held,
+  not LT. The "LT + A" clones above were the port's wrong wiring; the port now clones with LB + A, as retail does.
 
 ### 5.12 Placed DMOs as physics bodies, and the open world's LW ModelMan (2026-11-06, IDA copy `sk83_tu3-pe-dmo.i64`, dumps `pe-dmo/run1..run4`, `pe-dmo-mm/run1..run12`)
 **Spawn path (R).** 82883828 -> `CensusMan::SpawnDynamicObject` 826B8830 -> `Sk8::DynamicObject` ctor 82C51E28 (characteristics pointer

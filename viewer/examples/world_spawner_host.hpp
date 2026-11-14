@@ -594,8 +594,8 @@ inline sa::ParkEditModel::Sim make_sim(PauseMenuHost& menu) {
             popup(menu, std::move(text), std::move(options), std::move(title), std::move(chosen), std::move(wait));
         }, true, &menu.park_edit());
     };
-    // 825C9780(.., 1, 0) -> 8288EF58 -> 8288D1F0(G, list, 1): copies of the hovered prop (free cam LT + A), else of what was just placed
-    // (manipulate LT + A, INFERRED), held at the same matrix.
+    // 825C9780(.., 1, 0) -> 8288EF58 -> 8288D1F0(G, list, 1): copies of the hovered prop (free cam LB + A), else of what was just placed
+    // (manipulate LB + A, INFERRED), held at the same matrix.
     s.clone_hover = [] {
         if (!hand) return false;
         std::vector<std::pair<std::string, sa::ParkRows>> src;

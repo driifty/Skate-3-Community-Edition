@@ -118,7 +118,7 @@ posts message 0x04AE9407 (size 80, carries camera matrix E+624); `EnableLoadingT
 `input device vt+96(2)`; 825E6BF8(...,6,0).
 OnUpdate 825C84A8 (dt ms): 
 * mode 1: if `E+555` (LT-held group arming): `++E+692`; when `>= E+696` (starts 60) and `G.held`: `E+692=0; E+696 /= 2`; `8288D798(G)` (delete/add via scan?) -> on true sound 0xB388FC9B + SetState(19). Else (not 555): if A armed (`E+524`, filter bit 13 clear): `E+520 += dt; > 200 ms -> E+520=0; E+524=0; SetMode(4)` (holding A for 200 ms in free cam starts group select).
-* every frame: `E+554 = cInput::GetState(UIinput, action 29)` = General_AdvancedModifier (LT held).
+* every frame: `E+554 = cInput::GetState(UIinput, action 29)` = General_AdvancedModifier (LB held(CORRECTED 2026-11-14: action 29 = cInputMap `TopLeftShoulderHeld` = `LBumper.held`, LB held, not LT; PARK_EDITOR.md "Duplicate").
 * mode 1 extra: `if G.byte(375.. 'cursor on object' ) { 825D15C8(E+80) (spawn catalog preview / refresh) ; if (E+700 && !E+188) { E+700=0; SetState(27 RefreshInfo) } }`.
 * mode 2 (catalog) per-frame sounds: if `G+0x..` events: 0xD0066B02, 0x916434CF, 0x0BD61831 (collision / snap / lock feedback bytes of G).
 * mode 3 (manipulate): while `E+732` is 1 (A held) or 2 (Y held) and the matching filter bit (0x10000 / 0x20000) clear, calls G+5200 sub-object hold logic (82887D50, 82889E38); result 3 -> 825C8F10 (selection-limit popup) and `E+732=0`.
@@ -132,19 +132,19 @@ OnUpdate 825C84A8 (dt ms):
 ## 2. Input handling per mode (RECOVERED unless marked)
 Input filter mask: `E+536` is a u64 (high word at +536, low word at +540). Bit n = filter name n (section 6.2); a set bit disables that
 action. Bits tested below are given as "mask bit n". Initial value 0 (park, no script); -1 when a script/challenge is active; tutorial scripts
-clear / add bits through the script commands. `a1+554` = LT held ("advanced modifier").
+clear / add bits through the script commands. `a1+554` = LB held ("advanced modifier", UI action 29 `TopLeftShoulderHeld`; corrected 2026-11-14, was "LT").
 
 ### 2.1 Free cam (mode 1) 825CBB18 — keycode ->
 * 9 (LB): if 825CDAD8() (any selected/highlighted object may be duplicated): sound 0x1DAA5144, `E+716=1`, SetState(22 RefreshDuplicate). 53 (LB released): if `E+716`: `E+716=0`, SetState(22).
 * 0 (Start): if no active challenge: sound 0x1A5383D3 and `825CB440(E, toPause=1, flow=true, pop=1)` (leave editor to the pause menu).
 * 3 (B, mask bit 0 "General_Back" clear, `E+712==0`): `825CB440(E, 0, true, 1)` (leave editor).
 * 1 (Back button, mask bit 1 "General_QuickMenu" clear): `825C9F88(E)` = open the quick menu: only if `*(*(*(statesMgr+...)+216)+16)==0` (QM not busy) and state 54 not already on the stack: sound 0x31D866E5, `E+708=0` (editor input off), push state 54 (`82D0AEF0(mgr,-1,0x01000000,0)` with transition flags).
-* 5 (X, mask bit 3 "General_NewObject" clear): if G has no held object (`G.heldA == 0`) or `E+554 == 0` (LT not held): `SetMode(2)` (catalog).
+* 5 (X, mask bit 3 "General_NewObject" clear): if G has no held object (`G.heldA == 0`) or `E+554 == 0` (LB not held): `SetMode(2)` (catalog).
 * 4 (Y, mask bit 2 "General_Delete" clear): if G has a highlighted object (`G.highlight != 0`): if `E+555 != 1` { `82516F10(P1+600)` (push undo snapshot); `E+555 = 1; E+696 = 60; E+692 = 0` } ; then `8288D798(G)` (delete highlighted, repeating while Y held at 60-tick halving rate) -> on success `P1 flag +661 = 1; (P1+592)->u64 = (-1, &dword_83067060)`, SetState(19), sound 0xB388FC9B, SetState(18 Delete).
 * 2 (A, press): arms pick-up: if any of mask bits 12, 13, 14 is clear (FreeCam_PickUp / GroupSelect / Clone) and the sim reports something under the cursor (`G.highlight` or DMO manager `[6408]` or the NIS manager vt+12()): `E+524 = 1`.
 * 48 (Y released): `E+555 = 0; SetState(0)`.
 * 46 (A released): only if armed (`E+524`): `E+524 = 0; E+520 = 0`. Then
-  - if LT held (`E+554`) and mask bit 14 (FreeCam_Clone) clear: collect highlighted list L (825C9780(.., 1, 1)); if non-empty and `8288EF58(L,0,0)` (can place) -> `8288D1F0(G, L, 1)` (select them), `8288D488(G)` (hold them), sound 0x608EAD63, `E+688=0`, SetState(2), G mode 1 + tuning 0xB5A9916A, mode := 3, `E+68 = 3`, `825C9580`. If `8288EF58` fails: 825C8E20 (object limit popup, below).
+  - if LB held (`E+554`) and mask bit 14 (FreeCam_Clone) clear: collect highlighted list L (825C9780(.., 1, 1)); if non-empty and `8288EF58(L,0,0)` (can place) -> `8288D1F0(G, L, 1)` (select them), `8288D488(G)` (hold them), sound 0x608EAD63, `E+688=0`, SetState(2), G mode 1 + tuning 0xB5A9916A, mode := 3, `E+68 = 3`, `825C9580`. If `8288EF58` fails: 825C8E20 (object limit popup, below).
   - else if mask bit 12 (FreeCam_PickUp) clear: if the sim has a highlight: `82516F10(P1+600)` (undo snapshot); then `8288D418(G)` = pick up highlighted (returns 0 if already holding): `E+532 = 1`, sound 0xBF67C43D, then the same mode-3 entry sequence as above.
 * 11, 6, 7, 8, 10 etc.: not handled in free cam (cursor/camera/elevation come from the GodHand analog actions, section 2.6).
 Hold on A in free cam for 200 ms (OnUpdate) = group select (mode 4).
@@ -174,7 +174,7 @@ Buttons:
 * 3 (B, mask bit 0 clear, `E+712==0`): sound 0x9886E6FF; `8288D330(G)` (cancel / put back the held object); if `E+532` (was picked up from the park) { `E+532 = 0; 82517260(P1+600, 1)` (restore undo snapshot) }; `SetMode(1)`; SetState(19).
 * 4 (Y, mask bit 2): `8288D398(G)` (delete held; true if deleted) -> sound 0xB388FC9B, `SetMode(1)`, SetState(18 Delete).
 * 5 (X, mask bit 3; needs no RB/RT/hint active and `G.held`): if exactly one object is held (list size 1) look it up in the catalog (82881C00(catalogMgr, modelRecord+68, &super,&sub,&item)): `E+104,112,120 = super,sub,item; E+128 = 82877B30(...); 825D0EF8(E+80)`. Then if `8288D398(G)` (put it away) -> `SetMode(2)` (catalog opened on that item = "new object / swap").
-* 2 (A, place): if mask bit 4 "Manipulate_Place" set and not (LT held && !mask bit 9) -> ignore. Else collects the held list H (825C9780(.., 0,0)) and the clone list C (825C9780(.., 1, 1)); if `8288EF58(H,0,0)` (valid to place): `ok = 8288D280(G, E+64)` (place; E+64 = placement context); if !ok: sound 0x9A81F2E6 and SetState(19); if ok: sound 0x409E5DDA, `P1 flag+661 = 1`, `(P1+592)->u64=(-1, &83067060)`, and if "place and clone" (`E+554` LT held and mask bit 9 clear and clone list non-empty) -> `8288EF58(C)` then `8288D1F0(G, C, 1)` (re-pick the clones, stay in manipulate) else `SetMode(1)`. SetState(19). Cannot place: 825C8E20 (object-limit popup) / sound 0x9A81F2E6.
+* 2 (A, place): if mask bit 4 "Manipulate_Place" set and not (LB held && !mask bit 9) -> ignore. Else collects the held list H (825C9780(.., 0,0)) and the clone list C (825C9780(.., 1, 1)); if `8288EF58(H,0,0)` (valid to place): `ok = 8288D280(G, E+64)` (place; E+64 = placement context); if !ok: sound 0x9A81F2E6 and SetState(19); if ok: sound 0x409E5DDA, `P1 flag+661 = 1`, `(P1+592)->u64=(-1, &83067060)`, and if "place and clone" (`E+554` LB held and mask bit 9 clear and clone list non-empty) -> `8288EF58(C)` then `8288D1F0(G, C, 1)` (re-pick the clones, stay in manipulate) else `SetMode(1)`. SetState(19). Cannot place: 825C8E20 (object-limit popup) / sound 0x9A81F2E6.
 * 11 (L-stick click, mask bit 8 "Manipulate_Reset" clear): `P1 flag`, `82888DA8(held)` (reset the held object's rotation/height; INFERRED) + sound 0x773962FD.
 * 1 (Back button, mask bit 1): `825C9F88` (quick menu). 
 * 0 (Start) handled by `825C8D38` challenge popup only.
@@ -182,7 +182,7 @@ Buttons:
 ### 2.4 Group select (mode 4) 825C9818
 * 3 (B, mask bit 0, `E+712 == 0`): sound 0x9886E6FF; `SetMode(1)`. 
 * 4 (Y press, mask bit 17 clear): sound 0xC23E714F, `E+732 = 2` (remove mode). 2 (A press, mask bit 16 clear): sound 0xEA167A71, `E+732 = 1` (add mode). 46 / 48 (A / Y released): `E+732 = 0`.
-* 5 (X): if LT held (`E+554`) and mask bit 18 (GroupSelect_Clone) clear: clone: list L (825C9780(.,.,1,1)), if non-empty and `8288EF58(L)`: `P1+661 = 1`, `8288D1F0(G, L, 1)`, `8288D488(G)`, then mode := 3 sequence (SetState(2), G mode 1, tuning 0xB5A9916A, `E+688 = 0`); else 825C8E20 popup. If LT not held and mask bit 15 (GroupSelect_Confirm) clear: `82516F10(P1+600)` (undo snapshot if there is a highlight list), `8288D418(G)` (pick up the group): sound 0xBF67C43D, `E+532 = 1`, mode := 3 sequence.
+* 5 (X): if LB held (`E+554`) and mask bit 18 (GroupSelect_Clone) clear: clone: list L (825C9780(.,.,1,1)), if non-empty and `8288EF58(L)`: `P1+661 = 1`, `8288D1F0(G, L, 1)`, `8288D488(G)`, then mode := 3 sequence (SetState(2), G mode 1, tuning 0xB5A9916A, `E+688 = 0`); else 825C8E20 popup. If LT not held and mask bit 15 (GroupSelect_Confirm) clear: `82516F10(P1+600)` (undo snapshot if there is a highlight list), `8288D418(G)` (pick up the group): sound 0xBF67C43D, `E+532 = 1`, mode := 3 sequence.
 * 1 (Back button): `825C9F88` (quick menu).
 * While `E+732` is 1 or 2 OnUpdate extends / shrinks the selection with the cursor (82887D50 and friends).
 
