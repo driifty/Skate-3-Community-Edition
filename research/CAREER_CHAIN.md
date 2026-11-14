@@ -468,22 +468,22 @@ pack's own bank), its `StateGraph` (column Graph: `data/db/challenge_stategraph/
 `skate3_challenge_bridge_check <data> --all` (the game-side flow without the renderer; objectives completed by force), i.e. how far
 the retail graph gets with what the game answers today. Test = that sweep for every row; `<id> --expect owned` for one.
 
-Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster)=4 owned=78 owned (no sign-up poster)=22 running=54 running (no sign-up poster)=387`
+Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster)=4 killed (no sign-up poster)=1 owned=108 owned (no sign-up poster)=32 running=24 running (no sign-up poster)=376`
 
 ### Base game (450)
 
 | Challenge | Family | District | Graph | Status |
 |---|---|---|---|---|
-| `photo_anyw_01` | anywhere_photos |  | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_anyw_02` | anywhere_photos |  | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_anyw_11` | anywhere_photos |  | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_anyw_12` | anywhere_photos |  | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_anyw_21` | anywhere_photos |  | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_anyw_22` | anywhere_photos |  | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_anyw_31` | anywhere_photos |  | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_anyw_32` | anywhere_photos |  | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_anyw_41` | anywhere_photos |  | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_anyw_42` | anywhere_photos |  | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
+| `photo_anyw_01` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `photo_anyw_02` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `photo_anyw_11` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `photo_anyw_12` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `photo_anyw_21` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `photo_anyw_22` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `photo_anyw_31` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `photo_anyw_32` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `photo_anyw_41` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `photo_anyw_42` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
 | `1up_bbpk_01` | 1ups | DIST_BlackBoxPark | 1up | retail graph stops in `setup_run`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `1up_dwtn_01` | 1ups | DIST_DownTown | 1up | retail graph stops in `setup_run`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `1up_dwtn_02` | 1ups | DIST_DownTown | 1up | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly); 1 script error(s) |
@@ -813,29 +813,29 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `ots_univ_12_ol` | own_the_spots_battles | DIST_University | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `ots_univ_13_ol` | own_the_spots_battles | DIST_University | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `ots_univ_14_ol` | own_the_spots_battles | DIST_University | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_dwtn_01` | photos | DIST_DownTown | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_dwtn_02` | photos | DIST_DownTown | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_dwtn_03` | photos | DIST_DownTown | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_dwtn_04` | photos | DIST_DownTown | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_dwtn_05` | photos | DIST_DownTown | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_dwtn_06` | photos | DIST_DownTown | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_dwtn_07` | photos | DIST_DownTown | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_ind_01` | photos | DIST_Industrial | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `photo_indu_01` | photos | DIST_Industrial | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_indu_02` | photos | DIST_Industrial | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_indu_03` | photos | DIST_Industrial | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_indu_04` | photos | DIST_Industrial | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_indu_05` | photos | DIST_Industrial | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_indu_06` | photos | DIST_Industrial | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_univ_01` | photos | DIST_University | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_univ_02` | photos | DIST_University | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_univ_03` | photos | DIST_University | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_univ_04` | photos | DIST_University | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_univ_05` | photos | DIST_University | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_univ_06` | photos | DIST_University | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_univ_07` | photos | DIST_University | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_univ_08` | photos | DIST_University | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_univ_09` | photos | DIST_University | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
+| `photo_dwtn_01` | photos | DIST_DownTown | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_dwtn_02` | photos | DIST_DownTown | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_dwtn_03` | photos | DIST_DownTown | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_dwtn_04` | photos | DIST_DownTown | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_dwtn_05` | photos | DIST_DownTown | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_dwtn_06` | photos | DIST_DownTown | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_dwtn_07` | photos | DIST_DownTown | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_ind_01` | photos | DIST_Industrial | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `photo_indu_01` | photos | DIST_Industrial | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_indu_02` | photos | DIST_Industrial | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_indu_03` | photos | DIST_Industrial | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_indu_04` | photos | DIST_Industrial | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_indu_05` | photos | DIST_Industrial | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_indu_06` | photos | DIST_Industrial | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_univ_01` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_univ_02` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_univ_03` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_univ_04` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_univ_05` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_univ_06` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_univ_07` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_univ_08` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_univ_09` | photos | DIST_University | photo_skate2 | retail graph runs start to finish (objectives forced) |
 | `race_dwtn_01` | races | DIST_DownTown | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `race_dwtn_01_ol` | races | DIST_DownTown | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `race_dwtn_02` | races | DIST_DownTown | race_shared | retail graph stops in `run_heat`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
@@ -950,8 +950,8 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `ots_mmcn_02` | dlc_mmcn_own_the_spots | DIST_MaloofMoneyCupDLC | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
 | `ots_mmcn_01_ol` | dlc_mmcn_own_the_spots_battles | DIST_MaloofMoneyCupDLC | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `ots_mmcn_02_ol` | dlc_mmcn_own_the_spots_battles | DIST_MaloofMoneyCupDLC | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
-| `photo_mmcn_01` | dlc_mmcn_photos | DIST_MaloofMoneyCupDLC | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_mmcn_02` | dlc_mmcn_photos | DIST_MaloofMoneyCupDLC | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
+| `photo_mmcn_01` | dlc_mmcn_photos | DIST_MaloofMoneyCupDLC | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_mmcn_02` | dlc_mmcn_photos | DIST_MaloofMoneyCupDLC | photo_skate2 | retail graph runs start to finish (objectives forced) |
 | `street_mmcn_01` | dlc_mmcn_street | DIST_MaloofMoneyCupDLC | contest_shared | retail graph stops in `run_round`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 
 ### Danny Way's Hawaiian Dream (31)
@@ -982,8 +982,8 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `ots_dwmc_02` | dlc_dwgh_own_the_spots | DLC_DW_MegaCompund | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
 | `ots_dwmc_01_ol` | dlc_dwgh_own_the_spots_battles | DLC_DW_MegaCompund | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `ots_dwmc_02_ol` | dlc_dwgh_own_the_spots_battles | DLC_DW_MegaCompund | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
-| `photo_dwmc_01` | dlc_dwgh_photos | DLC_DW_MegaCompund | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_dwmc_02` | dlc_dwgh_photos | DLC_DW_MegaCompund | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
+| `photo_dwmc_01` | dlc_dwgh_photos | DLC_DW_MegaCompund | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_dwmc_02` | dlc_dwgh_photos | DLC_DW_MegaCompund | photo_skate2 | retail graph runs start to finish (objectives forced) |
 | `teleport_dwmc_01` | dlc_dwgh_teleports | DLC_DW_MegaCompund | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `teleport_dwmc_02` | dlc_dwgh_teleports | DLC_DW_MegaCompund | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `teleport_dwmc_03` | dlc_dwgh_teleports | DLC_DW_MegaCompund | teleport | retail graph stops in `wait_for_teleport_volume`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
@@ -1002,7 +1002,7 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `ots_dark_02` | dlc_dark_own_the_spots | DIST_SanitariumDLC | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
 | `ots_dark_01_ol` | dlc_dark_own_the_spots_battles | DIST_SanitariumDLC | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `ots_dark_02_ol` | dlc_dark_own_the_spots_battles | DIST_SanitariumDLC | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
-| `photo_dark_01` | dlc_dark_photos | DIST_SanitariumDLC | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
+| `photo_dark_01` | dlc_dark_photos | DIST_SanitariumDLC | photo_skate2 | retail graph runs start to finish (objectives forced) |
 
 ### San Van Party Pack (27)
 
@@ -1031,9 +1031,9 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `ots_artg_02_ol` | dlc_play_own_the_spots_battles | DIST_AGPark | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `ots_artg_03_ol` | dlc_play_own_the_spots_battles | DIST_AGPark | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `ots_artg_04_ol` | dlc_play_own_the_spots_battles | DIST_AGPark | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
-| `photo_artg_01` | dlc_play_photos | DIST_AGPark | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_artg_02` | dlc_play_photos | DIST_AGPark | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
-| `photo_artg_03` | dlc_play_photos | DIST_AGPark | photo_skate2 | retail graph stops in `display_photo`: the game does not send what it waits for yet |
+| `photo_artg_01` | dlc_play_photos | DIST_AGPark | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_artg_02` | dlc_play_photos | DIST_AGPark | photo_skate2 | retail graph runs start to finish (objectives forced) |
+| `photo_artg_03` | dlc_play_photos | DIST_AGPark | photo_skate2 | retail graph runs start to finish (objectives forced) |
 | `skate_artg_01` | dlc_play_s_k_a_t_e | DIST_AGPark | skate | retail graph stops in `wait_for_leader`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 1 script error(s) |
 
 ### Skate.Create Upgrade Pack (4)
