@@ -2366,11 +2366,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                      <<lw_system->pedestrian_slots()<<" pedestrians, "<<lw_system->vehicle_slots()<<" vehicles, "<<lw_system->ai_skater_slots()<<" AI skater characters (at most "<<policy.ambient_ai<<" ambient riding)\n";
         }catch(const std::exception& e){std::cout<<"LIVING_WORLD population unavailable: "<<e.what()<<'\n';lw_system.reset();}
 #if defined(SKATE3_HAS_MISSIONS)
-        // ==== Party Play ==== the waiting players' "ghosts" (research/PARTY_PLAY.md 8): each player's pro, built from marquee.big as the
-        // Free Play picker / Call Skater build him, with his own board, as extra actors (the list is fixed at viewer creation). RECOVERED
-        // (TU3 sub_8278C4D8): a skater that is not collidable is drawn at opacity 0.5 (technique `ghost`); Ghost::UpdateActorInfo
-        // 0x8266CA50 ghosts a teleported skater standing still. HOST: one skater is simulated, so the waiting players stand as these
-        // actors playing the stock OnBoard stand with a foot down (R_STAND_IDLE2_N_0_CYC) at their spot; the opacity is the viewer's actor dither.
+        // ==== Party Play ==== the waiting players (research/PARTY_PLAY.md 8 / 10): each player's pro, built from marquee.big as the
+        // Free Play picker / Call Skater build him, with his own board, as extra actors (the list is fixed at viewer creation). HOST:
+        // one skater is simulated, so the waiting players stand as these actors playing the stock OnBoard stand with a foot down
+        // (R_STAND_IDLE2_N_0_CYC) at their spot, fully visible (the user's retail play; TU3's 0.5 "ghost" opacity, sub_8278C4D8, needs
+        // a Sk8::Ghost, which nothing was found to spawn offline).
         std::vector<std::pair<int,std::size_t>> party_ghost_models; // player, extra actor instance (its board is the next one)
         if(!party_play_arg.empty()&&options.game_big_dir&&options.skinned_character_model){
             const auto colon=party_play_arg.find(':');
@@ -3494,7 +3494,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const char* stand=lw_skaters->has_clip("R_STAND_IDLE2_N_0_CYC")?"R_STAND_IDLE2_N_0_CYC":"R_IDLE_RIDE_N_0_CYC";
             g.actor.play(*lw_skaters,stand,0.4f*static_cast<float>(player),true);
             g.actor.attachment=lw::Pedestrian::Attachment{i+1,viewer.extra_actor_joint_names(i+1).size(),lw::bone_index(*lw_skaters,"SKATEBOARD_ROOT")};
-            viewer.set_extra_actor_look(i,{1.f,0.f,0.f},{0.f,0.f,1.f},0.5f);viewer.set_extra_actor_look(i+1,{1.f,0.f,0.f},{0.f,0.f,1.f},0.5f); // TU3 T = 0.5
+            // Drawn fully visible (the user's retail play). TU3's 0.5 opacity is for a skater a Sk8::Ghost makes non-collidable, and
+            // nothing was found that spawns one offline; the capture's see-through skaters were close to the camera (INFERRED: a
+            // near-camera fade, not ported).
             std::cout<<"PARTY_PLAY ghost player "<<player+1<<": "<<g.actor.binding.bound<<'/'<<g.actor.binding.bone.size()<<" joints on bank bones, board bone "<<g.actor.attachment->bone<<"\n";
             party_ghosts.push_back(std::move(g));
         }catch(const std::exception& e){std::cout<<"PARTY_PLAY ghost player "<<player+1<<" unavailable: "<<e.what()<<"\n";}
@@ -9936,15 +9938,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                     menu->set_party_fade(party->effect_fade(),party->loading_fade()); // the challenge effect fade, the FE loading fader
                     menu->set_party_nis(party->nis_playing()); // the in-game HUD is off while an NIS plays (its banner stays)
-                    // the waiting players' ghosts: every placed player but the one on show, at his spot (posID offsets: HOST 1.5 m apart)
+                    // the waiting players: every placed player but the one on show, at his spot (posID offsets: HOST 1.5 m apart), upright on
+                    // the spot's heading and stood on the ground below it (as the living world's AI skaters: HOST ground placement)
                     if(lw_skaters&&!party_ghosts.empty()){
                         const float ghost_dt=menu->active()?0.f:static_cast<float>(options.screenshot?1.0/60.0:frame_seconds);
                         for(auto& g:party_ghosts){
                             const bool show=g.player!=party->shown()&&g.player<static_cast<int>(party->players().size())&&party->players()[static_cast<std::size_t>(g.player)].placed;
                             if(!show){if(g.shown){viewer.set_extra_actor_poses(g.actor.instance,{});viewer.set_extra_actor_poses(g.actor.instance+1,{});g.shown=false;}continue;}
                             const auto& pl=party->players()[static_cast<std::size_t>(g.player)];
-                            for(std::size_t k=0;k<16;++k)g.actor.world[k]=pl.at[k];
-                            for(int a=0;a<3;++a)g.actor.world[static_cast<std::size_t>(12+a)]+=pl.at[static_cast<std::size_t>(a)]*1.5f*static_cast<float>(pl.pos);
+                            float zx=pl.at[8],zz=pl.at[10];const float zl=std::sqrt(zx*zx+zz*zz);if(zl>1e-4f){zx/=zl;zz/=zl;}else{zx=0.f;zz=1.f;}
+                            const float upright[16]{zz,0.f,-zx,0.f, 0.f,1.f,0.f,0.f, zx,0.f,zz,0.f, pl.at[12],pl.at[13],pl.at[14],1.f};
+                            for(std::size_t k=0;k<16;++k)g.actor.world[k]=upright[k];
+                            for(int a=0;a<3;++a)g.actor.world[static_cast<std::size_t>(12+a)]+=upright[static_cast<std::size_t>(a)]*1.5f*static_cast<float>(pl.pos);
+                            if(const auto hit=viewer.collision().debug_raycast({g.actor.world[12],g.actor.world[13]+1.5f,g.actor.world[14]},{0.f,-1.f,0.f},4.f))g.actor.world[13]=hit->point.y;
                             if(ghost_dt>0.f)g.actor.advance(*lw_skaters,ghost_dt);
                             auto [body,board]=g.actor.palettes(*lw_skaters);
                             viewer.set_extra_actor_poses(g.actor.instance,std::move(body));viewer.set_extra_actor_poses(g.actor.instance+1,std::move(board));

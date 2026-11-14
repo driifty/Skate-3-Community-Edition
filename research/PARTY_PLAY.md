@@ -375,3 +375,13 @@ mark the spot once the turn runs.
 - **Waiting players.** The capture's waiting player stands the same way. R: ActionGraph `NoInputBrake` (TimeSinceLastInput > 10 s,
   noinputbrake.xml: MG intent Brake) takes an idle skater to the stationary brake stand. The ghosts play R_STAND_IDLE2_N_0_CYC
   (I: the B_STAND tree's leaf).
+
+## 10. The waiting players are fully visible, on the ground (the user's retail play, 2026-11-14)
+
+- The user: the waiting player is completely visible and stands on the floor. The port drew him at opacity 0.5 (section 8) and
+  at the raw locator height (floating where a locator sits above the ground). Now: identity look (opaque); upright on the
+  locator's heading; stood on the first surface below locator + 1.5 m (a 4 m collision ray down, as the living world's AI
+  skaters: HOST ground placement).
+- Section 8's TU3 reading stays recovered (sub_8278C4D8 draws a non-collidable skater at 0.5), but it needs a Sk8::Ghost and
+  nothing was found that spawns one offline; the capture's see-through skaters were close to the camera. **I** that is a
+  near-camera character fade (not traced, not ported).

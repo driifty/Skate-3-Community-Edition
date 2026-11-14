@@ -1,3 +1,7 @@
+PARTY PLAY WAITING PLAYERS VISIBLE (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
+- User: the waiting player is completely visible and on the floor. The extra actors are now opaque, upright and ground-snapped
+  (collision ray, as the AI skaters). research/PARTY_PLAY.md section 10.
+
 PARTY PLAY NORMAL PHYSICS / FOOT-DOWN STANCE (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
 - User (retail play): Party Play plays Normal, not Easy, and the skater waiting for the 3-2-1 has a foot on the floor.
 - A `--party-play` scene loads with physics_mode normal (this scene only; ApplyPlayerAttributes 0x827D8450 gives only the profile's
