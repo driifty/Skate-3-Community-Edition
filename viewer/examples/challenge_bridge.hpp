@@ -209,6 +209,29 @@ public:
         if (n == "AI.SetScoreBiasMultiplier") { ai_bias_[integer(r, 0)] = real(r, 1, 1.f); return; }
         if (n == "AI.UnpinAI") { pinned_.erase(integer(r, 0)); return; }
         if (n == "AI.SpawnAIAtLocation") { spawned_.insert(integer(r, 0)); return; }
+        if (n == "NIS.EnterNISUsingDefinition" && presents_nis) { nis_queue_.push_back({-1, text(r, 0)}); nis_kill_ = false; return; }
+        if (n == "NIS.KillNIS" && presents_nis) { nis_kill_ = true; return; }
+        // ChallengePresentation.StartPresentation(group id, event...): each event is a tChallengePresentationEvent {type, arg1,
+        // arg2} (argument words into the record's string pool). Type 5 is a cutscene (arg1 = the scene name): it is queued and
+        // the group's wait ("presentation:<id>") lasts until its cutscenes are done. The other events are not presented here.
+        if (n == "ChallengePresentation.StartPresentation" && presents_nis) {
+            const int group = integer(r, 0);
+            for (std::size_t i = 1; i < r.args.size(); ++i)
+                if (const auto* pointer = std::get_if<challenge::LightPointer>(&r.args[i])) {
+                    const auto element = runtime_.element(pointer->pointer);
+                    if (element.bytes.size() < 8) continue;
+                    const auto word = [&](std::size_t at) { return std::uint32_t(element.bytes[at]) << 24 | std::uint32_t(element.bytes[at + 1]) << 16 | std::uint32_t(element.bytes[at + 2]) << 8 | element.bytes[at + 3]; };
+                    if (trace_) std::cout << "CHALLENGE_BRIDGE presentation group " << group << " event type " << word(0) << std::endl;
+                    if (word(0) != 5) continue;
+                    const auto at = word(4);
+                    if (!at || at >= element.heap.size()) continue;
+                    const auto* begin = reinterpret_cast<const char*>(element.heap.data()) + at;
+                    const auto* end = reinterpret_cast<const char*>(element.heap.data()) + element.heap.size();
+                    const std::string scene(begin, std::find(begin, end, '\0'));
+                    if (!scene.empty()) nis_queue_.push_back({group, scene});
+                }
+            return note(n);
+        }
         if (n == "AI.UnspawnAI") { spawned_.erase(integer(r, 0)); started_.erase(integer(r, 0)); pinned_.erase(integer(r, 0)); return; }
         if (n == "AI.StartPath") {
             started_.insert(integer(r, 0));
@@ -409,7 +432,26 @@ public:
         return std::nullopt;
     }
 
+    // ==== cutscenes ==== a challenge graph's cutscene (NIS.EnterNISUsingDefinition: the scene name of its
+    // tNISPlaybackDefinition). With `presents_nis` (the game) the request is handed over (take_nis_request) and the graph's
+    // wait ("nis") lasts until nis_finished(); without (the headless tools) it finishes at once.
+    bool presents_nis = false;
+    std::optional<std::string> take_nis_request() { // the next queued cutscene, once the one before it is done
+        if (nis_playing_ || nis_queue_.empty()) return std::nullopt;
+        nis_playing_ = true;
+        return nis_queue_.front().second;
+    }
+    void nis_finished() {
+        nis_playing_ = false;
+        if (!nis_queue_.empty()) nis_queue_.pop_front();
+    }
+    bool take_nis_kill() { return std::exchange(nis_kill_, false); }
     bool finished(std::string_view what) override {
+        if (presents_nis) { // a wait ends when no cutscene of it is queued or playing
+            const auto waits = [&](int group) { return std::any_of(nis_queue_.begin(), nis_queue_.end(), [&](const auto& entry) { return entry.first == group; }); };
+            if (what == "nis") return !waits(-1);
+            if (what.starts_with("presentation:") && waits(std::atoi(std::string(what.substr(13)).c_str()))) return false;
+        }
         // Nothing the graph waits for is presented by the game yet (cutscenes, presentation groups, highlight reels, the
         // teleport fade): each finishes at once.
         if ((what == "nis" || what.starts_with("presentation:") || what.starts_with("reel:")) && skipped_.insert(std::string(what.substr(0, what.find(':')))).second)
@@ -463,6 +505,8 @@ private:
     int contest_round_{}, sequence_grinds_{}, sequence_airs_{};
     float last_air_height_{}, last_air_distance_{};
     std::map<std::string, int> sequence_groups_; // lower-case trick group name -> tricks of the running / last sequence
+    std::deque<std::pair<int, std::string>> nis_queue_; // (presentation group id, or -1 for NIS.EnterNISUsingDefinition; scene name)
+    bool nis_playing_ = false, nis_kill_ = false;
     std::string dpo_title_;
     std::optional<float> dpo_a_, dpo_b_;
     struct BoardEntry { float value{}; int rank{}; };
@@ -795,6 +839,8 @@ private:
         sim_paused_ = false;
         inside_.clear();
         last_points_.clear();
+        nis_queue_.clear();
+        nis_playing_ = nis_kill_ = false;
         pro_run_.reset();
         contest_ai_.clear();
         contest_round_ = 0;

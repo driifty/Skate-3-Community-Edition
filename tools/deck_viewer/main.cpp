@@ -223,6 +223,33 @@ static void career_story_load_team(skate3::viewer::host::RetailCareer& career){
              <<p.tracker.shown.size()<<" reward(s) to show"<<std::endl;
 }
 // ... and back whenever the career changed them (a teammate, a brand tier, a milestone).
+// ==== cutscenes ==== the scene directory (miscboot.big data/scene/scene_000.bin, Sk8::Scene::SceneBinDirectory; big-endian:
+// "scen", version, scene count, cast entry count, then 104-byte SceneBinProperties_t: +0 name hash, +4 type, +0x20 length,
+// +0x24 cast count; session notes nis-survey.md 1.2): what a scene is and whether it has a cast.
+struct CareerStorySceneInfo{std::uint8_t type=0;std::uint16_t cast=0;float length=0.f;};
+static std::optional<CareerStorySceneInfo> career_story_scene_info(const std::filesystem::path& big_dir,std::uint32_t hash){
+    static std::map<std::uint32_t,CareerStorySceneInfo> scenes;static bool loaded=false;
+    if(!loaded){loaded=true;
+        try{
+            const skate3::assets::BigArchive big(big_dir/"miscboot.big");
+            if(const auto* entry=big.find("data/scene/scene_000.bin")){
+                const auto bytes=big.read(*entry);
+                const auto be32=[&](std::size_t at){return std::uint32_t(bytes[at])<<24|std::uint32_t(bytes[at+1])<<16|std::uint32_t(bytes[at+2])<<8|bytes[at+3];};
+                if(bytes.size()>=16&&bytes[0]=='s'&&bytes[1]=='c'&&bytes[2]=='e'&&bytes[3]=='n'){
+                    const std::size_t count=be32(8);
+                    for(std::size_t i=0;i<count&&16+(i+1)*104<=bytes.size();++i){
+                        const std::size_t at=16+i*104;CareerStorySceneInfo info;info.type=bytes[at+4];
+                        const std::uint32_t bits=be32(at+0x20);std::memcpy(&info.length,&bits,4);
+                        info.cast=static_cast<std::uint16_t>(bytes[at+0x24]<<8|bytes[at+0x25]);
+                        scenes.emplace(be32(at),info);}
+                }
+            }
+            std::cout<<"STORY_NIS scene directory: "<<scenes.size()<<" scenes (miscboot.big scene_000.bin)"<<std::endl;
+        }catch(const std::exception& error){std::cout<<"STORY_NIS scene directory not read: "<<error.what()<<std::endl;}
+    }
+    const auto it=scenes.find(hash);
+    return it==scenes.end()?std::nullopt:std::optional<CareerStorySceneInfo>(it->second);
+}
 // ==== career story ==== Own the Spot discovery <-> the save's cChallengeDiscoveryManager section (0x5F4CAD58 v1: the allowed
 // byte, then (challenge key, state) pairs: 1 Discovered, 2 SeenIntro).
 static void career_story_load_discovery(skate3::viewer::host::RetailCareer& career){
@@ -2927,6 +2954,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             mission_host->set_retail_career(retail_career->hooks());}
         if(mission_host&&retail_challenges&&!mission_bundle_explicit&&!legacy_challenge_flow){
             challenge_bridge=std::make_unique<viewer::host::ChallengeBridge>(*retail_challenges->db,retail_challenges->catalog,*mission_host,challenge_trace);
+            challenge_bridge->presents_nis=true; // ==== cutscenes ==== the game plays the graphs' camera-only cutscenes
             // Every challenge with a state graph runs it (the sign-ups of the retail career cover every challenge type). Graphs whose
             // game side is not complete yet stop where they wait (research/CAREER_CHAIN.md lists each): Quit Challenge ends them.
             // ChallengeStatus.GetHighScore: the personal bests of the save (ChallengeStatusData score map, challenge id -> float)
@@ -2937,6 +2965,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== story movies ==== the movie the story is playing (progression Events type 64), its clock and picture
         bool teammate_after_milestones=false; // the milestone pages are done (or there were none): the teammate unlock screen is due
         bool milestone_after_rewards=false; // the rewards overlay closed (or there was none): the milestone unlock pages are due
+        // ==== cutscenes ==== the in-engine cutscene the story is playing (progression Events type 5). STAGE 1 of the player
+        // (session notes nis-survey.md): the scene's camera take from scene.big ice_000.bin (assets::trick_guide::load_camera_tracks
+        // reads any scene hash), the HUD hidden, the player pinned, A skips after 2 s (TU3: not in the first 2 s of a story scene).
+        // NOT YET: the cast (actors posed by the scene's clips), the ICE audio / speech / letterbox / fade channels.
+        struct StoryNis{std::string name;std::vector<assets::trick_guide::CameraTrack> tracks;double time=0;WORD buttons=0;bool challenge=false;}; // challenge: asked by the running challenge's graph
+        std::optional<StoryNis> story_nis;
         std::unique_ptr<viewer::StartupMovie> story_movie;double story_movie_seconds=0;WORD story_movie_buttons=0;std::string story_movie_name;
         assets::SkateTexture story_movie_picture;
         static bool play_movie_queued=false; // once per process (a world load starts a new scene)
@@ -10180,7 +10214,35 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== story movies ==== progression Events type 64 (FMV 822FFF70 -> FE state 24, the movie player): the next
                 // queued movie plays before the rest of the tail (TU3 runs the progression graph's events before the reward
                 // screens); when it ends or is skipped (A / Start, scripted accept) the tail runs again.
-                if(story_movie&&menu){
+                if(story_nis&&menu){
+                    const auto& track=story_nis->tracks.front();
+                    const double length=track.length>0.?track.length:1.;
+                    story_nis->time+=(options.screenshot?1.0/60.0:frame_seconds)*assets::trick_guide::time_scale(track,(std::min)(1.,story_nis->time/length));
+                    const WORD pad=pad_state.Gamepad.wButtons;
+                    const bool skip=story_nis->time>2.0&&((((pad&~story_nis->buttons)&XINPUT_GAMEPAD_A)!=0)||action=="accept");
+                    story_nis->buttons=pad;
+                    const bool killed=story_nis->challenge&&challenge_bridge&&(challenge_bridge->take_nis_kill()||!challenge_bridge->running()); // NIS.KillNIS, or the challenge is gone
+                    if(skip||killed||story_nis->time>=length){
+                        std::cout<<"STORY_NIS "<<story_nis->name<<(killed?" stopped":skip?" skipped":" ended")<<" at "<<story_nis->time<<" s"<<std::endl;
+                        if(story_nis->challenge){if(challenge_bridge)challenge_bridge->nis_finished();} // -> cMsgNISChallengeNotify (Managers::update)
+                        else graph_continue_frames=1;                                                  // the tail goes on next frame
+                        story_nis.reset();menu->set_cutscene(false);}
+                    continue_tail=false;
+                }else if(challenge_bridge&&menu&&options.game_big_dir&&[&]{
+                    // ==== cutscenes ==== the running challenge's graph asks for a cutscene (spot / film / photo intros, race
+                    // fly-throughs ...): a camera-only scene plays; a scene with a cast still finishes at once (its actors are not played)
+                    const auto scene=challenge_bridge->take_nis_request();if(!scene)return false;
+                    const auto hash=assets::trick_guide::scene_hash(*scene);
+                    const auto info=career_story_scene_info(*options.game_big_dir,hash);
+                    std::vector<assets::trick_guide::CameraTrack> tracks;
+                    if(info&&info->cast==0)tracks=assets::trick_guide::load_camera_tracks(*options.game_big_dir/"scene.big",hash);
+                    if(tracks.empty()||tracks.front().length<=0.){
+                        std::cout<<"STORY_NIS "<<*scene<<" (challenge): "<<(!info?"not in the scene directory":info->cast?"has a cast of "+std::to_string(info->cast)+", not played yet":"no camera take")<<": finished at once"<<std::endl;
+                        challenge_bridge->nis_finished();return false;}
+                    std::cout<<"STORY_NIS "<<*scene<<" (challenge; scene type "<<int(info->type)<<", "<<tracks.front().length<<" s, camera only)"<<std::endl;
+                    story_nis=StoryNis{*scene,std::move(tracks),0.,pad_state.Gamepad.wButtons,true};menu->set_cutscene(true);return true;}()){
+                    continue_tail=false;
+                }else if(story_movie&&menu){
                     story_movie_seconds+=options.screenshot?1.0/60.0:frame_seconds;
                     const WORD pad=pad_state.Gamepad.wButtons;
                     const bool skip=story_movie_seconds>0.75&&((((pad&~story_movie_buttons)&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_START))!=0)||action=="accept");
@@ -10209,6 +10271,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     continue_tail=false;
                 }else if(continue_tail&&retail_career&&retail_challenges&&menu&&menu->movie_slot()&&options.game_big_dir){
                     while(const auto name=retail_career->take_event_movie()){
+                        if(name->starts_with("nis:")){ // ==== cutscenes ==== an in-engine cutscene: its camera take
+                            const auto scene=name->substr(4);
+                            std::vector<std::string> notes;
+                            auto tracks=assets::trick_guide::load_camera_tracks(*options.game_big_dir/"scene.big",assets::trick_guide::scene_hash(scene),&notes);
+                            if(tracks.empty()||tracks.front().length<=0.){
+                                std::cout<<"STORY_NIS "<<scene<<": no camera take in ice_000.bin, not played";for(const auto& note:notes)std::cout<<" | "<<note;std::cout<<std::endl;continue;}
+                            std::cout<<"STORY_NIS "<<scene<<" (scene 0x"<<std::hex<<assets::trick_guide::scene_hash(scene)<<std::dec<<", "<<tracks.front().length<<" s, camera only: the cast is not played yet; A skips after 2 s)"<<std::endl;
+                            story_nis=StoryNis{scene,std::move(tracks),0.,pad_state.Gamepad.wButtons};
+                            menu->set_cutscene(true);continue_tail=false;break;
+                        }
                         // the fe_movie record named by the event (data/db/skatercollections): FileName, volume
                         const auto record=retail_challenges->db->find("data/db/skatercollections","fe_movie",*name);
                         const auto* file=record?retail_challenges->db->field(record,assets::attrib_hash64("FileName")):nullptr;
@@ -11387,6 +11459,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 challenge_pinned=false;
 #if defined(SKATE3_HAS_CHALLENGE)
                 challenge_pinned=challenge_bridge&&challenge_bridge->running()&&challenge_bridge->pinned(0);
+                // (a story movie, the reward pages and the teammate screen take the pad too: TU3 pins the player for them, cMsgPinPlayer{1})
+                if(story_movie||story_nis||(menu&&(menu->reward_summary_active()||menu->milestone_unlock_active()||menu->teammate_unlock_active())))challenge_pinned=true;
 #endif
                 if(menu_open||world_spawner::pinned()||challenge_pinned)raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input
                 // Hide debug overlays under the menu; restore the viewer's own defaults when it closes.
@@ -11691,6 +11765,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(mission_leader_cam&&lw_system)if(const auto lp=lw_system->leader_position()){FreeFlyCamera lc=cam;const Vec3 at{(*lp)[0],(*lp)[1]+.9f,(*lp)[2]};
                     lc.position=at+(inspection_offset?*inspection_offset:Vec3{2.5f,.6f,2.5f});lc.look_at(at+(inspection_look?*inspection_look:Vec3{}));lc.roll=0.f;viewer.set_gameplay_camera(lc);frame_camera=lc;}
                 if(debug_cam){viewer.set_gameplay_camera(debug_cam->camera);viewer.set_gameplay_camera_previous(debug_cam->previous);} // ==== playtest ==== F2 debug camera (not recorded)
+#if defined(SKATE3_HAS_CHALLENGE)
+                // ==== cutscenes ==== the cutscene's camera: the ICE take at the scene time (ICECameraMover; the story scenes' cameras are
+                // authored in world space), and the stream focus with it (User_ICESceneManager::StreamerControlConnect 0x82674560)
+                std::optional<std::array<float,3>> nis_focus;
+                if(story_nis&&!story_nis->tracks.empty()){
+                    const auto& track=story_nis->tracks.front();
+                    const auto shot=assets::trick_guide::evaluate(track,track.length>0.?(std::min)(1.,story_nis->time/track.length):0.,assets::trick_guide::Avatars{});
+                    FreeFlyCamera nc=cam;nc.position={shot.eye[0],shot.eye[1],shot.eye[2]};nc.look_at({shot.look[0],shot.look[1],shot.look[2]});nc.roll=0.f;nc.fov_y=shot.fov_y_radians();
+                    viewer.set_gameplay_camera(nc);viewer.set_gameplay_camera_previous(nc);frame_camera=nc;nis_focus=shot.eye;}
+#else
+                const std::optional<std::array<float,3>> nis_focus;
+#endif
                 // ==== world streaming ==== the stream focus: TU3 streams around the skater, a scene camera when the scene controls the streamer
                 // (sub_8272AC10 / User_ICESceneManager::StreamerControlConnect 82674560). HOST: the fixed / debug camera inspects from the camera.
                 if(!stream_path.empty()){
@@ -11705,6 +11791,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer.set_gameplay_camera(sc);viewer.set_gameplay_camera_previous(sc);frame_camera=sc;
                     viewer.set_stream_focus(std::array<float,3>{at.x,at.y,at.z});
                 }
+                else if(nis_focus)viewer.set_stream_focus(*nis_focus);
                 else if(debug_cam)viewer.set_stream_focus(std::array<float,3>{debug_cam->camera.position.x,debug_cam->camera.position.y,debug_cam->camera.position.z});
                 else if(fixed_camera_at)viewer.set_stream_focus(std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z});
                 else if(arrival_focus){ // ==== world streaming ==== a Challenge Map arrival: the destination until the teleport has moved the body there

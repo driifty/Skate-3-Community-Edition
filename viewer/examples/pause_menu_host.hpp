@@ -391,6 +391,9 @@ public:
     std::optional<std::uint32_t> movie_slot()const{return movie_slot_;}
     void set_movie_overlay(bool on,float movie_aspect=16.f/9.f,float screen_aspect=16.f/9.f){movie_overlay_=on;movie_aspect_=movie_aspect;movie_screen_aspect_=screen_aspect;}
     bool movie_overlay()const{return movie_overlay_;}
+    // ==== cutscenes ==== while an in-engine cutscene plays the HUD is not drawn (TU3: the Scene takes the HUD; the menus still are)
+    void set_cutscene(bool on){cutscene_=on;}
+    bool cutscene()const{return cutscene_;}
     std::optional<std::uint32_t> photo_backdrop_slot()const{return photo_backdrop_slot_;} // ==== skater photo ==== same size
     // ==== pause submenus ==== the profile settings block (Game Settings, Music Player, On Screen Help); main.cpp carries it
     // across reloads and applies Play Mode as --physics-mode.
@@ -925,6 +928,7 @@ public:
         if(phone_list){if(pause_fe->active())phone_list->close();else if(!loading_outro){phone_list->update(dt);phone_list->render(pause_vertices,pause_batches);}}
         // (the sign-up prompt stays under the reward screens: not drawn while one is open)
         if(entry_screen){entry_screen->update(dt);if(!pause_fe->active()&&!reward_summary_active()&&!milestone_unlock_active()&&!teammate_unlock_active())entry_screen->render(pause_vertices,pause_batches);}
+        if(cutscene_){pause_vertices.clear();pause_batches.clear();} // ==== cutscenes ==== nothing of the HUD above
         pause_fe->render(pause_vertices,pause_batches);
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
         update_save_indicator(dt);
@@ -1876,6 +1880,7 @@ private:
     std::function<void()> park_popup_elapsed_;            // PopupWait::elapsed (cleared when the popup is chosen / cancelled)
     std::unique_ptr<assets::ImportSkaterScreen> import_skater_;
     std::optional<std::uint32_t> portrait_slot_;
+    bool cutscene_=false;
     std::optional<std::uint32_t> movie_slot_;bool movie_overlay_=false;float movie_aspect_=16.f/9.f,movie_screen_aspect_=16.f/9.f;
     std::optional<std::uint32_t> photo_backdrop_slot_; // ==== skater photo ==== the photo's background (kPortraitWidth x kPortraitHeight)
     std::unique_ptr<assets::ObjectDropperScreen> object_dropper_;

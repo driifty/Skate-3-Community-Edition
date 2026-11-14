@@ -266,6 +266,13 @@ public:
                     std::cout << "CAREER_EVENT " << where << " movie " << text(at + 1) << std::endl;
                     continue;
                 }
+                // Type 5: an in-engine cutscene (NIS; RunBasicNIS 0x8285E968, the scene named in scene_000.bin / ice_000.bin). It
+                // joins the movie queue in order, as "nis:<scene>".
+                if (number(at) == 5) {
+                    event_movies_.push_back("nis:" + text(at + 1));
+                    std::cout << "CAREER_EVENT " << where << " cutscene " << text(at + 1) << std::endl;
+                    continue;
+                }
                 if (number(at) == 8) {
                     event_teleport_ = EventTeleport{text(at + 1), text(at + 2)};
                     std::cout << "CAREER_EVENT " << where << " teleport to " << text(at + 1) << " in " << text(at + 2) << std::endl;

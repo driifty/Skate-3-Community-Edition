@@ -447,3 +447,29 @@ All RECOVERED from TU3 (addresses beside each rule in the code and in the trace 
   HOST: its three rows (Customize Teammate, Preset Skaters, Continue) all continue: creating or picking the teammate's
   skater there is not ported (the Team screen does it), and the teammate's photo is not loaded. Leaving it clears the
   tracker's saved part (0x827CD150). `--test-teammate 1` shows it (test hook). Seen in the game (run `teammate1`).
+
+## 18. Cutscenes (NIS), stage 1: the scene cameras (2026-11-14 night)
+
+Survey with the TU3 code read on a copy of the database: session notes `nis-survey.md` (data layouts, the original player's
+flow, a staged plan).
+
+* RECOVERED: a cutscene is not an attribute-database record. `miscboot.big data/scene/scene_000.bin` is the scene directory
+  (`Sk8::Scene::SceneBinDirectory`: 503 scenes of 104 bytes with name hash, type, location, direction, length, cast count; 1282
+  cast entries of 180 bytes with the character, its category and its clip); `scene.big data/scene/ice_000.bin` holds each
+  scene's camera take and its effect / audio channels by scene hash (`h = -1; h = h * 33 + c`); `scene.big scene/anim/*.abin`
+  the actors' clips. A challenge's `tNISPlaybackDefinition` starts with the scene name.
+* The story's cutscenes (progression Events type 5; TU3 `RunBasicNIS` 0x8285E968): `02_Reda_Passes_Baton` (9 cast),
+  `03_Reda_Leaves_Shingo` (3), `Create_start_intro` (0), `04_Meet_Photographers` (8), `billboard_1..5` (0),
+  `06_Coach_Frank_Intro` (2). Challenge graphs ask for theirs with `NIS.EnterNISUsingDefinition` or as event type 5 of a
+  presentation group (`ChallengePresentation.StartPresentation`): spot / film / photo intros and fly-throughs are
+  camera-only (51 of the 74 scene names the challenges use); race start / end celebrations have a cast.
+* STAGE 1 in the game (HOST player, `main.cpp` StoryNis): the scene's camera take is played (the take reader of the trick
+  guide reads any scene), the HUD is not drawn, the player is pinned, A skips after 2 s, the world streams around the camera.
+  A story cutscene plays in the movie queue's order when the end screen is left; a challenge's cutscene plays when its graph
+  asks and the graph waits for it (`cMsgNISChallengeNotify` / the presentation group's finish) - only when the scene has no
+  cast (the directory says so); a scene with a cast still finishes at once there.
+* NOT YET (stages 2+): the cast (actors posed by the scene's clips; blocker: the clips' face part has scale channels the
+  RAW decoder does not read), the ICE audio / speech / letterbox / fade channels. So the four story scenes with a cast play
+  as their camera move without the actors.
+* Seen in the game (hidden runs): `nis1` `billboard_1` (7 s, the Hartley Stadium billboard), `nis3` accepting `ots_univ_01`
+  plays `ots_univ_01_intro` (7 s) and the graph goes on. Test hook: `--play-movie nis:<scene>`.

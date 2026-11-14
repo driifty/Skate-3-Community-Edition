@@ -197,6 +197,17 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
     section): the story is the other 304 (+ Domination, which starts but has no single-player result).
   * The progression graphs' yes / no and Skate 101 popups show on the game's popup when a player is there (not in hidden
     runs). Not seen in the game yet.
+- Then (2026-11-14 night, commits 3bb6045, 730e5ea, 2f88167 and the one after): SAVE, TEAMMATE SCREEN, POPUPS, CUTSCENES STAGE 1
+  (research/CAREER_STORY.md sections 16-18).
+  * Save + reload of the whole career checked (321 challenges, 165 unlocks, team, brand tiers, discovered spots; the
+    discovery map is the save's cChallengeDiscoveryManager section).
+  * FE state 66 `unlock/unlock_teammate` after the milestone pages (its rows all continue: creating the teammate there is not
+    ported). The progression graphs' Skate 101 / yes-no popups show on the game's popup (seen: the Skate 101 note).
+  * CUTSCENES STAGE 1: the scenes' camera takes play in the game (HUD hidden, player pinned, A skips after 2 s): the story's
+    cutscenes in the movie queue's order, a challenge's own camera-only cutscene when its graph asks (spot / film / photo
+    intros, fly-throughs). Data and the original player are mapped in the session notes `nis-survey.md` (scene_000.bin
+    directory, ice_000.bin cameras, per-actor clips). NOT YET: the actors (stage 2; the clips' face scale channels are not
+    decoded), speech / audio / letterbox / fade. The four story scenes with a cast play as a camera move without actors.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
