@@ -1,3 +1,17 @@
+PARTY PLAY, end of the session (2026-11-14, branch `party-play`; the two PARTY PLAY entries below stay as written):
+- Every mode played in the game with `--validation` (0 messages in every scene): menu path (crossbar -> setup -> travel ->
+  party), S.K.A.T.E. to 5 letters + versus results + Rematch, Spot Battle 2 rounds (522 v 469) + Exit Party Play, Hall of
+  Meat 6 bailed turns (8950 v 2850) + Change Settings (setup reopens), 1-Up to "Player 2 Wins!" + versus results + Exit.
+  Details and commands: research/PARTY_PLAY.md section 4. Lab: all 90 placed party challenges (base + 9 DLC packs) finish with
+  2, 3 and 4 players; ctest party_play_* added.
+- More fixes from those runs: APT re-entrant goto (a frame action's goto to its own frame no longer reruns it: the results
+  movie froze the game) and String.slice (apt_renderer.cpp / apt_script.cpp, shared by all FE movies; full ctest after);
+  Spot Battle countdown teleport loop; 1-Up turns via SwitchCamera; comma-separated custom message parameters; Spot Battle /
+  Hall of Meat end on endchallenge_small (TU3 routes only 1-Up / S.K.A.T.E. to throwdownresults) with a HOST standings
+  message; script `launch` in `--script-live` runs.
+- Next (not started): host hud2/leaderboardhud (scores / letters during play, replaces the standings message); notes for it
+  in research/PARTY_PLAY.md section 5.
+
 PARTY PLAY, later the same day (2026-11-14, branch `party-play`; the PARTY PLAY entry below stays as written):
 - Fixes found by the hidden runs: challenge/throwdownresults never calls IntroComplete (its input was dead);
   the career MissionHost hid every party central message (a `--party-play` scene now starts no MissionHost); 3-2-1-GO

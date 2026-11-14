@@ -42,8 +42,10 @@ outputs under `research/private/tu3/symbols/partyplay/<name>/`).
 - **R** Teleports: `AI.RepositionAI` 0x8284A950 -> `cChallengeTeleportManager::TeleportPlayer` 0x82D54C90: with a transition time
   > 0.001 the requests of one frame are batched behind one FadeOut (t * 0.5) and one `teleporttransitionfinished`;
   `TeleportPlayerNow` 0x82D550A8. `skaterteleportcomplete` (kind 419471395) comes from `PhysOutModule_MissionSystem::Update`
-  0x82DF18B0 when the skater was teleported. **I**: none when the skater is already at the spot (otherwise Spot Battle's countdown
-  loops).
+  0x82DF18B0 when the skater was teleported. **I**: not for a player teleported again to the same locator in the same graph
+  state entry (`ChallengeRuntime::state_entries`): spot_battle / hall_of_meat's countdown re-teleports everyone on every
+  skaterteleportcomplete (it would never end), while 1up's setup_run waits for one from every competitor, including those
+  already standing at the waiting spot (an earlier "not when already there" rule stalled 1-Up with 3+ players).
 - **R** Trigger volumes: Lua sees `tTriggerVolumeInstanceID` (+8 u64) as a 16-digit lowercase hex string, in `self` fields and
   in `message.VolumeID`. Volumes and locators are in missions.big mission groups (Sim streams 0x00EB0019 volumes, 0x00EB0009
   locations): `assets::load_mission_spatial_index` reads all 401 groups (+70 DLC) in about a second.
@@ -145,6 +147,27 @@ Hidden viewer runs (`--hidden --mute-audio --no-controller`, a scratch copy of p
   = pat_duffy), select, right (S.K.A.T.E.), select, select (location 0 = skate_dwtn_01): "PARTY_PLAY 33 skaters from db.big",
   "43 Spot Battle, 12 S.K.A.T.E., 17 Hall of Meat, 18 1-Up" (with the DLC packs), travel to DownTown, the party starts on
   arrival with mike_carroll / pat_duffy, turns alternate, ready screens answered by `ready/F:select`.
+Final validated runs (2026-11-14, `--validation`, VK_LAYER_KHRONOS_validation present; every scene `validation_messages=0`;
+`ready/F:select` answers the ready screens, `end/F:<select|back|option>` picks Rematch / Exit / Change Settings, `free/600:quit`
+ends the scene the party returns to; `SKATE3_PARTY_SHOTS` PNGs):
+- Menu path (menu2): crossbar row -> setup (33 skaters; 43 / 12 / 17 / 18 locations incl. DLC) -> skate_dwtn_01 -> travel to
+  DownTown -> party starts, ready screens rounds 1..4.
+- S.K.A.T.E. (skate11, skate_indu_03, standing-flick pad): letters to 5, versus results (Player 1 rank 1, Player 2 5 letters),
+  Rematch -> `show_results -> restarted -> setup_skate`, a second game; 10500 frames.
+- Spot Battle (spot2, ots_dwtn_10_ol, DownTown, standing-flick pad): 3-2-1-GO, "Spot Owned!", lines scored in the spot, 2 rounds,
+  `leaderboard -> complete` at 11986, Player 1 522 v Player 2 469; Exit Party Play -> back in DownTown without the party.
+- Hall of Meat (hom5, hom_univ_01, University; pad with the HOST `launch 14` test command so the skater goes off the pavilion
+  roof): 6 turns ended by bails, scores Player 1 8950, Player 2 2850 (bone score), standings + end options; Change Settings ->
+  the Party Play setup opens in the returned scene.
+- 1-Up (oneup4, 1up_univ_01, University, standing-flick pad): "Player 1, Set Your Score!", "Score Set: 481", "Player 2 is
+  Leading the Round: 481 pts", "Player 1 is eliminated", "Player 2 Wins!", versus results (Player 2 rank 1 1 letter, Player 1
+  rank 2 3 letters), Exit Party Play.
+Fixes these runs found (all committed): the results movie froze the game (APT re-entrant goto) and showed 0 letters
+(String.slice); the career MissionHost hid party central messages; Spot Battle's countdown repeated its teleports forever
+(teleport-complete reported for a settling skater); 1-Up never saw gameplay (SwitchCamera-only turns); "%s,%d" message
+parameters; Spot Battle / Hall of Meat used the throwdown screen (TU3: types 1 / 2 only).
+
+Earlier runs (development):
 - S.K.A.T.E., skate_indu_03 (Industrial, `--party-play skate_indu_03:mike_carroll,chris_cole`), pad = a flick from standing
   every 120 ticks cycling through the 28 skater.pat flip / shuvit patterns (no pushing, so the leader stays in the spot):
   "Set the trick" / "Trick set!" / "It's Player 2's turn." / "Trick not copied" x5, `process_round -> show_results` at frame
@@ -168,7 +191,12 @@ Hidden viewer runs (`--hidden --mute-audio --no-controller`, a scratch copy of p
   team, int +12], then 2 team blocks of 3 items (+376 / +380 score text, +372 int, +388 flag). The graphs call
   LeaderboardHUDInit / Reset / SetInt / SetFloat / SetRank / SetTeamRank / SetTeamScore / SetIgnoreStatus /
   SetPlayerHighlight / SetVariantString and LeaderboardSetTurn.
-- Hall of Meat bonus points (82DADA30) and the homscoring HUD; bone score only (PROVISIONAL).
+- Spot Battle / Hall of Meat final standings: TU3 shows them on the leaderboard HUD; the port shows a central message
+  ("1. Player 1  8950   2. Player 2  2850", HOST) over the end options until that HUD is hosted.
+- Hall of Meat bonus points (82DADA30) and the homscoring HUD; bone score only (PROVISIONAL). The `scoring_wipeouts` bonus
+  graphs are in research/SCORING_RETAIL_DATA_S3.md 2.3 but their layout offsets (749 / 757 / 549 / 557) are not mapped to
+  field hashes.
+- Party Play needs the "play" DLC pack (the screens); the 1-Up end after `Online.LeaveGame` offers the party options (INFERRED).
 - One skater on show (pro swapped per turn) instead of one skater per player; no fades, fly-throughs, NIS, highlight reels,
   speech.
 - Locations of DLC worlds whose start locator is only in a `.loc` table (4 of 90) keep no start and cannot be travelled to.
