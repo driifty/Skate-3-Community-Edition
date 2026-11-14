@@ -214,7 +214,16 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         m.type = geti(a, 1, 0);
         m.args = {};
         if (kind == ChallengeHud::Central::Kind::Custom) {
-            m.args[0] = is_string(a, 2) ? gets(a, 2) : std::string();
+            // 0x82850968 -> 0x82664038: the third argument is one parameter string, handed to the localizer's formatter
+            // (0x8290C9A0) with the message id; INFERRED: a comma-separated list (the graphs build it with '%s,%d').
+            const std::string list = is_string(a, 2) ? gets(a, 2) : std::string();
+            std::size_t from = 0;
+            for (std::size_t i = 0; i < m.args.size(); ++i) {
+                const auto comma = i + 1 < m.args.size() ? list.find(',', from) : std::string::npos;
+                m.args[i] = from <= list.size() ? list.substr(from, comma == std::string::npos ? std::string::npos : comma - from) : std::string();
+                if (comma == std::string::npos) break;
+                from = comma + 1;
+            }
             m.audio = geti(a, 3, 0);
         } else {
             for (std::size_t i = 0; i < 4; ++i) m.args[i] = is_string(a, 2 + i) ? gets(a, 2 + i) : std::string();

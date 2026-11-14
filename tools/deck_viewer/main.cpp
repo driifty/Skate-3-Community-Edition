@@ -9893,7 +9893,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::cout<<"PARTY_PLAY result "<<i+1<<": "<<r.name<<v<<'\n';}
                     };
                     if(ctx.results.dialog=="continue_retry"&&!party_end_open){ctx.results.dialog="continue_retry_open";open_end(ctx.results.end_options);}
-                    if(party->finished()&&!party_end_open&&party_after_end.empty()&&ctx.results.dialog!="continue_retry_open"){party_after_end="ask";open_end(ctx.results.end_options);}
+                    // the graph left the game (1up's party branch: Online.LeaveGame): the party's own options (INFERRED), not the
+                    // single-player Continue_Retry / Retry_Quit its show_results set before branching
+                    if(party->finished()&&!party_end_open&&party_after_end.empty()&&ctx.results.dialog!="continue_retry_open"){party_after_end="ask";open_end({});}
                     if(party_end_open&&party_in){
                         auto choice=menu->throwdown_results_active()?menu->throwdown_results_input(*party_in):menu->end_challenge_input(*party_in);
                         if(choice){
