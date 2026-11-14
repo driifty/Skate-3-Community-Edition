@@ -280,6 +280,13 @@ void Runtime::bind_enum(std::string_view module, std::string_view table, const s
 
 std::vector<std::string> Runtime::missing_natives() const { return {impl_->called_missing.begin(), impl_->called_missing.end()}; }
 
+std::vector<std::string> Runtime::unbound(std::string_view module) const {
+    std::vector<std::string> out;
+    for (const auto& record : impl_->natives)
+        if (record.module == module && !record.native) out.push_back(record.name);
+    return out;
+}
+
 void Runtime::push_attribute(const assets::ChallengeDb::Ref& owner, const assets::AttribValue& value, int element) {
     impl_->values.push_attribute(lua(), owner, value, element);
 }

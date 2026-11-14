@@ -138,6 +138,7 @@ public:
     // A constant table (Lua::Binding::BindEnum): Module.Table.Name = value.
     void bind_enum(std::string_view module, std::string_view table, const std::vector<std::pair<std::string, Value>>& values);
     std::vector<std::string> missing_natives() const; // the stubs that were called, "Module.Function"
+    std::vector<std::string> unbound(std::string_view module) const; // the module's functions that are still stubs
     std::function<void(std::string_view)> log;        // diagnostics (errors, missing natives, print when tracing)
     bool trace{};                                      // log every delivery, state change and script print
 

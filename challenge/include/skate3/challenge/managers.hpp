@@ -9,6 +9,7 @@
 #pragma once
 #include "skate3/challenge/runtime.hpp"
 #include <deque>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -93,6 +94,10 @@ public:
     };
     const Results& results() const { return results_; }
     bool pinned(int player) const { return player >= 0 && player < 7 && pinned_[player]; }
+    // ChallengeStatus.Get / SetHighScore (by challenge name; 0 when absent) and Discovery.Get / SetDiscoveryStatus: the
+    // host loads them from the save and stores them back.
+    std::map<std::string, float, std::less<>> high_scores;
+    std::map<std::string, int, std::less<>> discovery;
 
 private:
     Runtime& runtime_;
@@ -102,6 +107,8 @@ private:
     std::vector<HudGroup> hud_groups_;
     Results results_;
     bool pinned_[7]{};
+    bool spawned_[7]{};
+    std::map<int, std::string> team_names_;
     struct Handle { int kind{}; int id{}; Activity* activity{}; std::vector<const void*> events; std::vector<int> pins; bool started{}; };
     std::deque<std::unique_ptr<Handle>> handles_; // highlight groups, presentation groups, indicator groups
     std::vector<Handle*> running_presentations_, running_reels_;

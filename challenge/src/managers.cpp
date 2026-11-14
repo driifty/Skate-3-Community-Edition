@@ -570,7 +570,32 @@ void Managers::bind_actors() {
         ++teleports_pending_;
         return 0;
     });
-    for (const char* name : {"SpawnAIAtLocation", "UnspawnAI", "StartPath", "UnloadPaths", "EnterAiBasedChallenge", "FilterReset"}) forward("AI", name);
+    // AI.SpawnAIAtLocation(id, location) / UnspawnAI(id): the slot holds a skater (cMsgSpawnAi / cMsgUnspawnAi go to the sim).
+    runtime_.bind("AI", "SpawnAIAtLocation", [this](Call& call) {
+        if (const int id = call.integer(1); id >= 0 && id < 7) spawned_[id] = true;
+        host().request(make_request("AI.SpawnAIAtLocation", call));
+        return 0;
+    });
+    runtime_.bind("AI", "UnspawnAI", [this](Call& call) {
+        if (const int id = call.integer(1); id >= 0 && id < 7) spawned_[id] = false;
+        host().request(make_request("AI.UnspawnAI", call));
+        return 0;
+    });
+    // AI.GetNumCompetitors(self): the activity's number of AI competitors (attrib Num_Competitors = the Competitors array).
+    runtime_.bind("AI", "GetNumCompetitors", [this](Call& call) {
+        const auto* activity = call.activity(1);
+        const auto* list = activity ? attribute(runtime_, *activity, "Competitors") : nullptr;
+        return call.push(list && list->array ? static_cast<int>(list->array->count) : 0);
+    });
+    for (const char* name : {"StartPath", "UnloadPaths", "EnterAiBasedChallenge", "FilterReset", "SelectCharacters", "SetPreferredAIPathSkillLevel"}) forward("AI", name);
+    runtime_.bind("Online", "GetSkaterName", [this](Call& call) { // the name in the player slot
+        const auto answer = host().query(make_request("Online.GetSkaterName", call));
+        return call.push(answer ? *answer : Value{std::monostate{}});
+    });
+    runtime_.bind("Online", "GetTeam", [this](Call& call) { // the slot's 1-based team
+        const auto answer = host().query(make_request("Online.GetTeam", call));
+        return call.push(answer ? *answer : Value{1.f});
+    });
     for (const char* name : {"SetActorIDs", "StartDistanceUpdates", "StopDistanceUpdates"}) forward("FollowTheLeader", name);
     runtime_.bind("FollowTheLeader", "GetDistance", [this](Call& call) {
         const auto answer = host().query(make_request("FollowTheLeader.GetDistance", call));
@@ -578,7 +603,8 @@ void Managers::bind_actors() {
     });
     runtime_.bind("Entity", "DoesSkaterExist", [this](Call& call) { // the career human is slot 0
         const auto answer = host().query(make_request("Entity.DoesSkaterExist", call));
-        return call.push(answer ? *answer : Value{call.integer(1) == 0});
+        const int id = call.integer(1);
+        return call.push(answer ? *answer : Value{id == 0 || (id > 0 && id < 7 && spawned_[id])});
     });
 }
 
@@ -618,6 +644,84 @@ void Managers::bind_misc() {
     forward("Teleport", "TeleportLocalPlayerToSessionMarker");
     for (const char* name : {"PlayNPCSpeechUsingAttribute", "PlayNPCSpeechUsingOverrideAttribute"}) forward("ChallengeSpeech", name);
     for (const char* name : {"BeginSimulPlay", "RegisterHUD", "SimulPlayPlayerComplete"}) forward("SimulPlay", name);
+
+    // Challenge.GetGameMode 0x828401D0: sGameInfo.gameMode (Challenge.GameMode: SinglePlayer 1, PartyPlay 2, Tutorial 6 ...).
+    // Without an answer from the game: SinglePlayer, the career.
+    ask("Challenge", "GetGameMode", 1.f);
+    // Skater counts. INFERRED default: the career human alone (the game answers with its real session).
+    ask("Online", "GetNumOnlineSkaters", 1.f);
+    ask("ChallengeManager", "GetNumHumanSkaters", 1.f);
+    ask("SimulPlay", "GetBestSimulPlayScore", 0.f);
+    ask("SimulPlay", "GetBestSimulPlayScoreOwner", std::monostate{});
+    ask("SimulPlay", "IsBestSimulPlayScoreOwner", false);
+    for (const char* name : {"SetManualsAreConnectors", "SetResetScoring", "DisableAllTrickTypes", "EnableTrickType", "ResetTrickTypeScoring", "SetPlayer", "SwitchCamera",
+                             "SwitchChallengeCamera"})
+        forward("ChallengeManager", name);
+    // Teams.SetName(team, name) / GetName(team) -> string or nil.
+    runtime_.bind("Teams", "SetName", [this](Call& call) {
+        team_names_[call.integer(1)] = call.string(2);
+        return 0;
+    });
+    runtime_.bind("Teams", "GetName", [this](Call& call) {
+        const auto it = team_names_.find(call.integer(1));
+        return it == team_names_.end() ? call.push(std::monostate{}) : call.push(it->second);
+    });
+    // ChallengeStatus.GetHighScore(name) 0x827D0F98 -> the stored float, 0.0 when absent; SetHighScore(name, score) 0x827D1108.
+    runtime_.bind("ChallengeStatus", "GetHighScore", [this](Call& call) {
+        const auto it = high_scores.find(call.string(1));
+        return call.push(it == high_scores.end() ? 0.f : it->second);
+    });
+    runtime_.bind("ChallengeStatus", "SetHighScore", [this](Call& call) {
+        high_scores[call.string(1)] = call.number(2);
+        host().request(make_request("ChallengeStatus.SetHighScore", call));
+        return 0;
+    });
+    // Discovery.GetDiscoveryStatus(name) 0x828388E0 -> the int stored for the name, 0 when absent; SetDiscoveryStatus.
+    runtime_.bind("Discovery", "GetDiscoveryStatus", [this](Call& call) {
+        const auto it = discovery.find(call.string(1));
+        return call.push(it == discovery.end() ? 0 : it->second);
+    });
+    runtime_.bind("Discovery", "SetDiscoveryStatus", [this](Call& call) {
+        discovery[call.string(1)] = call.integer(2);
+        host().request(make_request("Discovery.SetDiscoveryStatus", call));
+        return 0;
+    });
+    forward("ChallengeSFX", "PlayChallengeSFX");
+    forward("ChallengeMusic", "PlayMusic");
+    // ChallengeMusic.UpdateLapRaceMusic(self, done, total, n): returns done / total (the music stages are the host's).
+    runtime_.bind("ChallengeMusic", "UpdateLapRaceMusic", [this](Call& call) {
+        host().request(make_request("ChallengeMusic.UpdateLapRaceMusic", call));
+        const float total = call.number(3);
+        return call.push(total != 0.f ? call.number(2) / total : 0.f);
+    });
+    for (const char* name : {"ActivateSpectatorWaypoint", "DeactivateSpectatorWaypoint", "ForceCullLivingWorld"}) forward("LivingWorld", name);
+    for (const char* name : {"LoadLargeCrowd", "UnloadLargeCrowd"}) forward("Crowd", name);
+    forward("ChallengeStatus", "ActivateChallenge");
+    forward("Trigger", "ResetTriggerVolumeState");
+    ask("ChallengePresentation", "ActivityHasSignupPresentationEvents", false);
+    forward("ChallengePresentation", "AddSignupPresentationEventsToGroup");
+    // Localize.ConvertText(key, ...) -> the localised, formatted string (the game's string tables); without them: the key.
+    for (const char* name : {"ConvertText", "ConvertTextNoHash"}) {
+        const auto full = std::string("Localize.") + name;
+        runtime_.bind("Localize", name, [this, full](Call& call) {
+            const auto answer = host().query(make_request(full, call));
+            return call.push(answer ? *answer : Value{call.string(1)});
+        });
+    }
+    // Handles the scripts only pass back: the teleport sign-up HUD group and the minimap race icons.
+    for (const auto& [module, name] : {std::pair{"HUD2", "SetupTeleportHUD"}, std::pair{"Map", "AddRaceGate"}, std::pair{"Map", "AddRaceCheckPoint"}, std::pair{"Map", "AddRaceFinish"}}) {
+        const auto full = std::string(module) + "." + name;
+        runtime_.bind(module, name, [this, full](Call& call) {
+            auto request = make_request(full, call);
+            host().request(request);
+            return call.push(LightPointer{make_handle(kHud, request.activity)});
+        });
+    }
+    // The rest of HUD2 and Callouts only tell the HUD what to show: forwarded as they are.
+    for (const char* module : {"HUD2", "Callouts", "Map", "Icon"})
+        for (const auto& name : runtime_.unbound(module)) forward(module, name);
+    // cMsgEnterRealTime(port) 0x823B5268: message 0x7A98F6D1 to the presentation thread (the game leaves replay / NIS time).
+    forward("_G", "cMsgEnterRealTime");
 }
 
 } // namespace skate3::challenge
