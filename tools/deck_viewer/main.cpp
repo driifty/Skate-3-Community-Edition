@@ -1428,7 +1428,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         options.skater_body_id=options.board_body_id;
         options.low_camera=true;
         options.debug_controls=false; // the playtesters' game: no debug keys / LMB pick / Esc quit (F3, Alt+Enter and name typing stay)
-        options.title = profile.board?"skate3_deck_viewer [seven-body board candidate - not gameplay]":"skate3_deck_viewer [free-deck candidate - not gameplay]";
+        options.title = "Skate 3"; // the window / taskbar name (user, 2026-11-14: "make it say Skate 3")
         std::uint64_t advance_ticks=0;
         std::uint64_t drive_ticks=0;
         float push_acceleration=1.5f, automatic_push=0.f, automatic_steer=0.f;

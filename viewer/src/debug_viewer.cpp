@@ -92,10 +92,7 @@ std::size_t rigid_body_count(const assets::SkaterModel& model) {
     for (const auto body : model.rigid_bodies) count = std::max<std::size_t>(count, static_cast<std::size_t>(body) + 1);
     return count;
 }
-const char* const colour_names[] = {"shaded", "surface", "group", "mesh", "sidedness", "edges"};
-const char* const wire_names[] = {"off", "overlay", "only"};
 const char* const filter_names[] = {"none", "surface", "group", "mesh"};
-const char* const map_view_names[] = {"lit(basic)", "albedo", "lightmap", "material", "decal"};
 
 void print_controls() {
     std::cout <<
@@ -2821,18 +2818,10 @@ struct DebugViewer::Impl {
             }
             extra_actor_ms = 0.0;
             extra_actor_frames = 0;
-            char title[768];
-            std::snprintf(title, sizeof title,
-                          "%s | render %ux%u %s | map %s x%.2f | collision %s | wire %s | filter %s | %s%s | pos %.2f, %.2f, "
-                          "%.2f | %.0f fps%s%s",
-                          options.title.c_str(), internal.width, internal.height, mode_name(renderer->resolution().mode),
-                          has_map && params.show_map ? map_view_names[static_cast<int>(params.map_view)] : "off",
-                          params.exposure, params.show_collision ? colour_names[static_cast<int>(params.colour)] : "off",
-                          wire_names[static_cast<int>(params.wire)], filter_names[static_cast<int>(params.filter)],
-                          low_camera ? "LOW CAM " : (follow_id ? "follow " : "free"),
-                          low_camera ? std::to_string(options.skater_body_id).c_str() : (follow_id ? std::to_string(*follow_id).c_str() : ""),
-                          camera.position.x,
-                          camera.position.y, camera.position.z, fps, status.empty() ? "" : " | ", status.c_str());
+            // The title bar: the name, the render resolution and the frame rate only (user, 2026-11-14: "remove basically
+            // everything from that top bar keep, res and framerate"). The camera / view state is in --print-fps' console line.
+            char title[256];
+            std::snprintf(title, sizeof title, "%s | %ux%u | %.0f fps", options.title.c_str(), internal.width, internal.height, fps);
             window->set_title(widen(title));
         }
         return true;

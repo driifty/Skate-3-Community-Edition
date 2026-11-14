@@ -408,32 +408,18 @@ std::optional<AptValue> ExtrasScreen::native(std::string_view object, std::strin
 }
 
 CreditsScreen::CreditsScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Credits", {"FECredits"}) {}
-void CreditsScreen::load() { // cCreditsManager::ExtractCreditEntry 0x82D07C40
-    lines_.clear();
-    skate3::io::ifstream in(data_dir / "credits.txt");
-    for (std::string line; std::getline(in, line);) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        const auto q0 = line.find('"'), q1 = line.rfind('"');
-        if (q0 == std::string::npos || q1 <= q0) continue;
-        std::istringstream head(line.substr(0, q0));
-        int font = 0, size = 18;
-        float spacing = 2.f;
-        head >> font >> size >> spacing;
-        const auto raw = line.substr(q0 + 1, q1 - q0 - 1);
-        std::string text = raw;
-        if (raw.size() > 3 && raw.compare(1, 3, "ID_") == 0 && localize) text = "#" + utf8(localize(raw.substr(1)));
-        std::size_t start = 0;
-        const bool literal = !text.empty() && text[0] == '#';
-        for (bool first = true;; first = false) { // split at '\n' or '^'
-            const auto cut = text.find_first_of("\n^", start);
-            auto piece = text.substr(start, cut == std::string::npos ? std::string::npos : cut - start);
-            if (!first && literal) piece = "#" + piece;
-            if (!piece.empty()) lines_.push_back({piece, size, spacing});
-            if (cut == std::string::npos) break;
-            start = cut + 1;
-        }
-    }
-    if (lines_.empty()) events.push_back("Credits: no private/menu/credits.txt (run tools/menus/export_menu_data.py)");
+// The port's own credits, rolled by the retail credits.swf in place of data/credits/credits.txt (cCreditsManager::ExtractCreditEntry
+// 0x82D07C40). User, 2026-11-14: "change the credits so it just says S4M Drifty Wispp and claude with a special thanks to codex and
+// Sam Altman", "make sure EA isnt mentioned". The retail file's sizes: 30 = title / blank rows, 24 = section heading, 18 = a name;
+// "#" marks literal text (no localisation lookup).
+void CreditsScreen::load() {
+    lines_ = {
+        {"#", 30, 2.f},          {"#", 30, 2.f},       {"#Skate 3", 30, 2.f}, {"#", 30, 2.f},
+        {"#S4M", 18, 2.f},       {"#Drifty", 18, 2.f}, {"#Wispp", 18, 2.f},   {"#Claude", 18, 2.f},
+        {"#", 30, 2.f},          {"#Special Thanks", 24, 2.f},
+        {"#Codex", 18, 2.f},     {"#Sam Altman", 18, 2.f},
+        {"#", 30, 2.f},          {"#", 30, 2.f},
+    };
 }
 void CreditsScreen::on_open() { queue_state(1); } // OnUpdate 0x82608CE8: SetScreenState(1) once loaded
 std::optional<AptValue> CreditsScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {

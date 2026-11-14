@@ -123,7 +123,7 @@ private:
     std::optional<std::string> accepted_code_; // waits for the entry popup's outro
 };
 
-// Extras > Credits: extras/credits.swf (FE state 25) rolling the retail data/credits/credits.txt (FECredits natives).
+// Extras > Credits: extras/credits.swf (FE state 25) rolling the port's own credits (FECredits natives; CreditsScreen::load).
 class CreditsScreen final : public RetailScreen {
 public:
     explicit CreditsScreen(std::shared_ptr<const AptMovieContext>);
