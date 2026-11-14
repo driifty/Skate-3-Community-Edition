@@ -436,3 +436,14 @@ All RECOVERED from TU3 (addresses beside each rule in the code and in the trace 
   the same scratch profile): 321 completed challenges, 165 unlocks, 5 team members, the brand tiers, the rewards still to
   show and 24 discovered spots are written to SKATER.P / the career file and load back. The Own the Spot discovery map is
   the save's own `cChallengeDiscoveryManager` section (0x5F4CAD58: challenge key -> 1 Discovered).
+
+## 17. The story's popups and the teammate screen in the game (2026-11-14 night)
+
+* Seen in the game (hidden run `popup1`, `--career-popups on`): the Skate 101 note of `tut_sksc_01` on the game's popup with
+  the game's text; the progression graph waits until it is closed, then shows the next one.
+* FE state 66 (`screens/unlock/unlock_teammate`, "New Teammate!"): shown after the milestone pages when the story signed a
+  teammate (the RewardTracker's teammate counter). Natives: `TeamManagement.GetTeamData / Unlock_GetTeammateToEdit /
+  GetIsUnlockScreenInTransition`, a global `GetPlatform`. Movie states: 1 (set up, intro), 0 (sign team member), 10 (photo).
+  HOST: its three rows (Customize Teammate, Preset Skaters, Continue) all continue: creating or picking the teammate's
+  skater there is not ported (the Team screen does it), and the teammate's photo is not loaded. Leaving it clears the
+  tracker's saved part (0x827CD150). `--test-teammate 1` shows it (test hook). Seen in the game (run `teammate1`).

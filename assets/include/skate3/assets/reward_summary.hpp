@@ -59,6 +59,34 @@ private:
     bool done_ = false;
 };
 
+// ==== career story ==== the teammate unlock screen: screens/unlock/unlock_teammate (FE state 66, screen 112
+// `TeammateUnlock`), shown after the milestone pages when the story signed a teammate (RewardTracker's teammate counter).
+// Natives (object TeamManagement, 0x825C3498): GetPlatform, GetTeamData() -> [count, team name, logo asset id, photo ids...],
+// Unlock_GetTeammateToEdit() -> the new teammate's index (active members - counter), GetIsUnlockScreenInTransition().
+// Movie states: 1 = set up for the next teammate (intro), 0 = sign team member (fill the texts), 10 = update the photo.
+// Its menu: create a custom teammate / presets / continue. HOST: creating or picking the teammate's skater is not ported
+// (the Team screen does that later); every choice continues.
+struct TeammateUnlockModel {
+    int teammates = 1;       // active team members (the player included)
+    int index = 1;           // the new teammate's slot
+    std::string team_name, logo_asset;
+};
+class TeammateUnlockScreen final : public RetailScreen {
+public:
+    explicit TeammateUnlockScreen(std::shared_ptr<const AptMovieContext>);
+    void setup(TeammateUnlockModel model) { model_ = std::move(model); }
+    bool done() const { return done_; }
+    std::vector<std::string> sounds;
+protected:
+    void on_prepare() override { done_ = false; }
+    void on_open() override;
+    bool on_input(FeInput) override;
+    std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
+private:
+    TeammateUnlockModel model_;
+    bool done_ = false;
+};
+
 class RewardSummaryScreen final : public RetailScreen {
 public:
     explicit RewardSummaryScreen(std::shared_ptr<const AptMovieContext>);

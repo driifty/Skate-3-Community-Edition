@@ -27,6 +27,33 @@ std::optional<AptValue> MilestoneUnlockScreen::native(std::string_view object, s
     return RetailScreen::native(object, method, args);
 }
 
+TeammateUnlockScreen::TeammateUnlockScreen(std::shared_ptr<const AptMovieContext> movie)
+    : RetailScreen(std::move(movie), "UnlockTeammate", {"TeamManagement", "FERewardSummary", "Mission", "coremenu", "Audio", "FELanguage"}) {}
+void TeammateUnlockScreen::on_open() {
+    set_state(1); // State_SetUpScreenForNextTeammate: visible, the intro
+    set_state(0); // State_SignTeamMember: FillInfoSignTeamMember
+}
+bool TeammateUnlockScreen::on_input(FeInput input) {
+    if (input == FeInput::select) { done_ = true; return true; } // HOST: every menu row continues
+    if (input == FeInput::back) return true;
+    return RetailScreen::on_input(input); // up / down move the menu
+}
+std::optional<AptValue> TeammateUnlockScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    if (object == "TeamManagement") {
+        if (method == "GetPlatform") return AptValue::of(0); // Platform_XBOX360 (0 in the port's globals)
+        if (method == "GetIsUnlockScreenInTransition") return AptValue::of(false);
+        if (method == "Unlock_GetTeammateToEdit") return AptValue::of(model_.index);
+        if (method == "GetTeamData") { // 0x825C36B0: [count, team name, logo asset id, one photo asset id per teammate]
+            std::vector<AptValue> data{AptValue::of(model_.teammates), AptValue::of(model_.team_name), AptValue::of(model_.logo_asset.empty() ? std::string("0") : model_.logo_asset)};
+            for (int i = 0; i < model_.teammates; ++i) data.push_back(AptValue::of(std::string("0")));
+            return array(std::move(data));
+        }
+    }
+    if (object == "Mission" && (method == "GetIsOnlineMission" || method == "GetIsRankedMission" || method == "GetIsInTeamChallenge")) return AptValue::of(false);
+    if (object == "Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return AptValue{}; }
+    return RetailScreen::native(object, method, args);
+}
+
 RewardSummaryScreen::RewardSummaryScreen(std::shared_ptr<const AptMovieContext> movie)
     : RetailScreen(std::move(movie), "UnlockOverlay", {"FERewardSummary", "Mission", "coremenu", "Audio", "FELanguage"}) {}
 void RewardSummaryScreen::on_open() {

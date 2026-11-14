@@ -274,6 +274,10 @@ private:
     void open_name_entry(bool team);
     std::vector<Logo> logos_;   // private/menu/teamlogos.txt
     std::string team_name_, logo_asset_;
+public:
+    const std::string& team_name() const { return team_name_; }   // ==== career story ==== for the teammate unlock screen
+    const std::string& logo_asset() const { return logo_asset_; }
+private:
     int selected_ = 0;          // dword_83083A04
     int mode_ = 0;              // +68: 0 teammates, 1 logos
     ImportSkaterScreen* import_ = nullptr;

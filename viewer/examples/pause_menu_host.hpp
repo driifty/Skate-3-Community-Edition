@@ -215,6 +215,16 @@ public:
         if(!milestone_unlock_active())return false;milestone_unlock_->input(input);
         if(milestone_unlock_->done()){milestone_unlock_->close();return true;}return false;}
     assets::MilestoneUnlockScreen* milestone_unlock()const{return milestone_unlock_.get();}
+    // ==== career story ==== the teammate unlock screen (FE state 66), after the milestone pages; A on any row leaves (true then)
+    bool open_teammate_unlock(assets::TeammateUnlockModel model){
+        if(!teammate_unlock_)return false;
+        if(team_){model.team_name=team_->team_name();model.logo_asset=team_->logo_asset();}
+        teammate_unlock_->setup(std::move(model));teammate_unlock_->open();return true;}
+    bool teammate_unlock_active()const{return teammate_unlock_&&teammate_unlock_->is_open();}
+    bool teammate_unlock_input(assets::FeInput input){
+        if(!teammate_unlock_active())return false;teammate_unlock_->input(input);
+        if(teammate_unlock_->done()){teammate_unlock_->close();return true;}return false;}
+    assets::TeammateUnlockScreen* teammate_unlock()const{return teammate_unlock_.get();}
     assets::HudTimerScreen* hud_timer_screen()const{return hud_timer_.get();}
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
@@ -889,6 +899,7 @@ public:
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
         if(reward_summary_){for(const auto& cue:reward_summary_->sounds)dispatch_sound(cue);reward_summary_->sounds.clear();}
         if(milestone_unlock_){for(const auto& cue:milestone_unlock_->sounds)dispatch_sound(cue);milestone_unlock_->sounds.clear();}
+        if(teammate_unlock_){for(const auto& cue:teammate_unlock_->sounds)dispatch_sound(cue);teammate_unlock_->sounds.clear();}
         pause_vertices.clear(); pause_batches.clear();
         // Game Settings > HUD (+0xA4): free skate hides the trick display (StartInGame 0x825D99C8 / 0x825DA2A0); other modes always show it.
         const bool hud=settings_.hud||!crossbar_model->mode().key.starts_with("FreePlay");
@@ -902,6 +913,7 @@ public:
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         if(milestone_unlock_&&milestone_unlock_->is_open()){milestone_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)milestone_unlock_->render(pause_vertices,pause_batches);} // ==== career story ==== milestone unlock
+        if(teammate_unlock_&&teammate_unlock_->is_open()){teammate_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)teammate_unlock_->render(pause_vertices,pause_batches);} // ==== career story ==== teammate unlock
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
             if(!overlay)continue;
@@ -912,7 +924,7 @@ public:
         }
         if(phone_list){if(pause_fe->active())phone_list->close();else if(!loading_outro){phone_list->update(dt);phone_list->render(pause_vertices,pause_batches);}}
         // (the sign-up prompt stays under the reward screens: not drawn while one is open)
-        if(entry_screen){entry_screen->update(dt);if(!pause_fe->active()&&!reward_summary_active()&&!milestone_unlock_active())entry_screen->render(pause_vertices,pause_batches);}
+        if(entry_screen){entry_screen->update(dt);if(!pause_fe->active()&&!reward_summary_active()&&!milestone_unlock_active()&&!teammate_unlock_active())entry_screen->render(pause_vertices,pause_batches);}
         pause_fe->render(pause_vertices,pause_batches);
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
         update_save_indicator(dt);
@@ -1373,6 +1385,10 @@ private:
             try{milestone_unlock_=std::make_unique<assets::MilestoneUnlockScreen>(context);configure_screen(*milestone_unlock_);milestone_unlock_->trace_log=true;
                 milestone_unlock_->textures=[this](std::string_view name)->const assets::AptTextureBinding*{if(const auto* image=fe_image(name))return image;return map_photo(name);};}
             catch(const std::exception& e){std::cerr<<"Milestone unlock screen unavailable: "<<e.what()<<'\n';}
+        }
+        if(const auto context=load_movie("source/screens/unlock/unlock_teammate")){ // ==== career story ==== a new teammate
+            try{teammate_unlock_=std::make_unique<assets::TeammateUnlockScreen>(context);configure_screen(*teammate_unlock_);teammate_unlock_->trace_log=true;}
+            catch(const std::exception& e){std::cerr<<"Teammate unlock screen unavailable: "<<e.what()<<'\n';}
         }
         if(const auto context=load_movie("source/screens/hudComponents/endchallenge_small")){ // ==== missions ==== end-of-challenge result
             try{end_challenge_=std::make_unique<assets::EndChallengeScreen>(context);configure_screen(*end_challenge_);}
@@ -2126,6 +2142,7 @@ private:
     std::unique_ptr<assets::EndChallengeScreen> end_challenge_,end_failed_; // ==== missions ==== won / lost
     std::unique_ptr<assets::RewardSummaryScreen> reward_summary_; // ==== career chain ==== unlockoverlay
     std::unique_ptr<assets::MilestoneUnlockScreen> milestone_unlock_; // ==== career story ==== unlock_milestone
+    std::unique_ptr<assets::TeammateUnlockScreen> teammate_unlock_;   // ==== career story ==== unlock_teammate
     std::unique_ptr<assets::HudTimerScreen> hud_timer_;
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)

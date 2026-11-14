@@ -1783,9 +1783,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // activities; not Domination, which cannot be won), until nothing new opens: the whole story. What the completions queue
         // (movies, milestone pages, the story teleport) is then presented from presented frame 200.
         std::string career_complete;
+        std::string career_popups;
         std::string career_activate; // ==== career story ==== test hook --career-activate id[,id...]: these challenges become active in the retail career (as ChallengeStatus.ActivateChallenge)
         bool legacy_challenge_flow=false,challenge_trace=false; // ==== career story ==== --legacy-challenge-flow: no retail state graphs (the host's own flow only); --challenge-trace: log every graph request
-        std::string mission_inspect,mission_entry_inputs,play_movie,test_milestone;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
+        std::string mission_inspect,mission_entry_inputs,play_movie,test_milestone,test_teammate;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
         bool audio_out_chosen=false; // --audio-out given: a --hidden run then keeps its sound objects (into that output, never the speakers by default)
         bool hidden_audio=false; // --hidden-audio: a --hidden run keeps its sound (audio work only); see after the loop
         bool hidden_controller=false; // --hidden-controller: a --hidden run still reads the real gamepads (input work only)
@@ -2061,6 +2062,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--mission-bundle"){mission_bundle=argv[++i];mission_bundle_explicit=true;} // the old converted bundle instead of the retail archives
             else if(arg=="--career-activate")career_activate=argv[++i]; // ==== career story ==== test hook
             else if(arg=="--career-complete")career_complete=argv[++i]; // ==== career story ==== test hook
+            else if(arg=="--career-popups")career_popups=argv[++i]; // ==== career story ==== test hook: `on` shows the progression graphs' popups in a hidden run too
             else if(arg=="--legacy-challenge-flow")legacy_challenge_flow=true; // ==== career story ====
             else if(arg=="--challenge-trace")challenge_trace=true;
             else if(arg=="--mission-leader-model") mission_leader_model=argv[++i]; // ==== missions ==== override the leader .s3skater
@@ -2072,6 +2074,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--embed-parent-window") options.embed_parent_window=static_cast<std::uintptr_t>(std::stoull(argv[++i]));
             else if(arg=="--mission-entry-input") mission_entry_inputs=argv[++i];
             else if(arg=="--play-movie") play_movie=argv[++i]; // ==== story movies ==== test hook: this fe_movie record at presented frame 200
+            else if(arg=="--test-teammate") test_teammate=argv[++i]; // ==== career story ==== test hook: `1` = the teammate unlock screen at frame 200 (after the milestone page, if any)
             else if(arg=="--test-milestone") test_milestone=argv[++i]; // ==== career story ==== test hook: the milestone unlock page of this progression reward (milestone_01) at frame 200
             else if(arg=="--physics-mode"){const std::string m=argv[++i];physics_mode=m=="easy"?0u:m=="normal"?1u:m=="hardcore"?2u:99u;
                 if(physics_mode==99u)throw std::invalid_argument("--physics-mode must be easy, normal or hardcore");}
@@ -2647,7 +2650,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(retail_challenges&&!legacy_challenge_flow&&!retail_career){
             retail_career=std::make_unique<viewer::host::RetailCareer>(*retail_challenges->db,assets::find_dlc_bigs());
             // the progression graphs' popups are shown to a player; a hidden (scripted) run answers them at once
-            retail_career->interactive_popups=!options.hidden;
+            retail_career->interactive_popups=!options.hidden||career_popups=="on";
             g_retail_career_names=&retail_career->names();}
 #endif
 #endif
@@ -2932,6 +2935,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const int level=retail_career->progression().status(assets::attrib_hash64(id));return level==0?1:level==1?2:0;};
         }
         // ==== story movies ==== the movie the story is playing (progression Events type 64), its clock and picture
+        bool teammate_after_milestones=false; // the milestone pages are done (or there were none): the teammate unlock screen is due
         bool milestone_after_rewards=false; // the rewards overlay closed (or there was none): the milestone unlock pages are due
         std::unique_ptr<viewer::StartupMovie> story_movie;double story_movie_seconds=0;WORD story_movie_buttons=0;std::string story_movie_name;
         assets::SkateTexture story_movie_picture;
@@ -2941,7 +2945,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         static bool test_milestone_queued=false;
         const bool test_milestone_now=!test_milestone.empty()&&retail_career&&!std::exchange(test_milestone_queued,true);
         if(test_milestone_now)retail_career->test_show_reward(test_milestone);
-        int graph_continue_frames=play_movie_now||test_milestone_now||career_test_tail?200:0; // the end dialog's Continue reached the graph's `complete`: the Continue tail (rewards, auto sign-up) runs when this hits 0
+        static bool test_teammate_queued=false;
+        const bool test_teammate_now=test_teammate=="1"&&retail_career&&!std::exchange(test_teammate_queued,true);
+        if(test_teammate_now)retail_career->test_teammate();
+        int graph_continue_frames=play_movie_now||test_milestone_now||test_teammate_now||career_test_tail?200:0; // the end dialog's Continue reached the graph's `complete`: the Continue tail (rewards, auto sign-up) runs when this hits 0
 #endif
         if(mission_host&&park_session::live){ // ==== skate.Park ==== the loaded park's teleporters (block E, 8286D410 -> 8286D6E8)
             std::vector<viewer::host::MissionHost::ParkTeleport> t;
@@ -10132,7 +10139,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     assets::MilestoneUnlockModel pages;
                     for(const auto& reward:shown){pages.names.push_back(reward.hal);pages.icons.push_back(reward.icon);pages.descriptions.push_back(reward.description);}
                     if(!pages.names.empty()&&menu->open_milestone_unlock(pages))std::cout<<"REWARDS unlock_milestone opened ("<<pages.names.size()<<" page(s): "<<pages.names.front()<<")"<<std::endl;
-                    else if(!pages.names.empty()){std::cout<<"REWARDS unlock_milestone unavailable: "<<pages.names.size()<<" saved reward(s) not shown"<<std::endl;retail_career->shown_rewards_done();}
+                    else{if(!pages.names.empty())std::cout<<"REWARDS unlock_milestone unavailable: "<<pages.names.size()<<" saved reward(s) not shown"<<std::endl;
+                        teammate_after_milestones=true;} // no pages: the teammate screen, if one is due
                 }
                 if(menu&&menu->milestone_unlock_active()){
                     static WORD milestone_buttons=0;const WORD pad=pad_state.Gamepad.wButtons;
@@ -10141,6 +10149,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(press&&menu->milestone_unlock_input(assets::FeInput::select)){
                         std::cout<<"REWARDS unlock_milestone closed"<<std::endl;
                         if(auto* screen=menu->milestone_unlock())for(const auto& m:screen->missing())std::cout<<"REWARDS unlock_milestone native not answered: "<<m<<'\n';
+                        teammate_after_milestones=true;}
+                }
+                // ==== career story ==== the teammate unlock screen (FE state 66): when the tracker's teammate counter is not zero
+                // (0x826504E0: after the last milestone page; without pages straight after the overlay). Leaving it clears the
+                // tracker's saved part (0x827CD150's last branch).
+                if(std::exchange(teammate_after_milestones,false)&&retail_career&&menu){
+                    const int pending=retail_career->pending_teammates();
+                    assets::TeammateUnlockModel model;model.teammates=retail_career->team_size();model.index=(std::max)(1,model.teammates-pending);
+                    if(pending>0&&menu->open_teammate_unlock(model))std::cout<<"REWARDS unlock_teammate opened (teammate "<<model.index<<" of a team of "<<model.teammates<<")"<<std::endl;
+                    else{if(pending>0)std::cout<<"REWARDS unlock_teammate unavailable: "<<pending<<" new teammate(s) not shown"<<std::endl;retail_career->shown_rewards_done();}
+                }
+                if(menu&&menu->teammate_unlock_active()){
+                    static WORD teammate_buttons=0;const WORD pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (pad&bit)&&!(teammate_buttons&bit);};
+                    std::optional<assets::FeInput> in;
+                    if(edge(XINPUT_GAMEPAD_A)||action=="accept")in=assets::FeInput::select;
+                    else if(edge(XINPUT_GAMEPAD_DPAD_UP))in=assets::FeInput::up;else if(edge(XINPUT_GAMEPAD_DPAD_DOWN))in=assets::FeInput::down;
+                    teammate_buttons=pad;
+                    if(in&&menu->teammate_unlock_input(*in)){
+                        std::cout<<"REWARDS unlock_teammate closed"<<std::endl;
+                        if(auto* screen=menu->teammate_unlock())for(const auto& m:screen->missing())std::cout<<"REWARDS unlock_teammate native not answered: "<<m<<'\n';
                         if(retail_career)retail_career->shown_rewards_done();}
                 }
 #endif
