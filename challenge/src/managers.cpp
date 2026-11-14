@@ -152,9 +152,19 @@ void Managers::update() {
         runtime_.post(Message{hash32("cMsgNISComplete"), {{"NISSkipped", skipped && std::holds_alternative<bool>(*skipped) && std::get<bool>(*skipped)}}});
     }
     // AI.RepositionAI: after the fade the teleport manager queues cMsgTeleportTransitionFinished.
-    while (teleports_pending_ > 0 && host().finished("teleport")) {
-        --teleports_pending_;
+    // The skater's own teleport is announced with cMsgSkaterTeleportComplete {PlayerID} (INFERRED sender: the simulation,
+    // when the reposition has been applied).
+    while (!teleports_pending_.empty() && host().finished("teleport:" + std::to_string(teleports_pending_.front()))) {
+        const int player = teleports_pending_.front();
+        teleports_pending_.erase(teleports_pending_.begin());
         runtime_.post(Message{hash32("cMsgTeleportTransitionFinished"), {}});
+        runtime_.post(Message{hash32("cMsgSkaterTeleportComplete"), {{"PlayerID", static_cast<float>(player)}}});
+    }
+    // AI.SpawnAIAtLocation: cMsgSkaterCreated {PlayerID} once the skater exists in the world (INFERRED sender: the simulation).
+    while (!spawns_pending_.empty() && host().finished("spawn:" + std::to_string(spawns_pending_.front()))) {
+        const int player = spawns_pending_.front();
+        spawns_pending_.erase(spawns_pending_.begin());
+        runtime_.post(Message{hash32("cMsgSkaterCreated"), {{"PlayerID", static_cast<float>(player)}}});
     }
 }
 
@@ -709,13 +719,14 @@ void Managers::bind_actors() {
     // cMsgTeleportTransitionFinished follows (update()).
     runtime_.bind("AI", "RepositionAI", [this](Call& call) {
         host().request(make_request("AI.RepositionAI", call));
-        ++teleports_pending_;
+        teleports_pending_.push_back(call.integer(1));
         return 0;
     });
     // AI.SpawnAIAtLocation(id, location) / UnspawnAI(id): the slot holds a skater (cMsgSpawnAi / cMsgUnspawnAi go to the sim).
     runtime_.bind("AI", "SpawnAIAtLocation", [this](Call& call) {
         if (const int id = call.integer(1); id >= 0 && id < 7) spawned_[id] = true;
         host().request(make_request("AI.SpawnAIAtLocation", call));
+        spawns_pending_.push_back(call.integer(1));
         return 0;
     });
     runtime_.bind("AI", "UnspawnAI", [this](Call& call) {

@@ -128,7 +128,7 @@ private:
     std::deque<std::unique_ptr<Handle>> handles_; // highlight groups, presentation groups, indicator groups
     std::vector<Handle*> running_presentations_, running_reels_;
     int next_id_{}, next_pin_{};
-    int teleports_pending_{};
+    std::vector<int> teleports_pending_, spawns_pending_; // player slots
     bool nis_running_{};
 
     const missions::Catalog* catalog_{};
