@@ -185,6 +185,24 @@ int main(int argc, char** argv) try {
               << " distinct graphs=" << graphs.size() << " handlers defined=" << defined << " graph problems=" << graph_problems << '\n';
     if (list)
         for (const auto& [name, count] : graph_use) std::cout << "CHALLENGE_DB graph " << name << " used by " << count << '\n';
+    if (list) { // every attribute type the challenge vaults use, with its size and how many fields have it
+        std::map<std::string, std::pair<std::size_t, std::size_t>> types;
+        std::set<std::uint64_t> seen_classes;
+        for (const auto& info : db.vaults()) {
+            const auto* vault = db.vault(info.path);
+            if (!vault) continue;
+            for (const auto& collection : vault->collections()) {
+                if (!seen_classes.insert(collection.class_key).second) continue;
+                if (const auto* cls = vault->find_class(collection.class_key))
+                    for (const auto& field : cls->fields) {
+                        auto& entry = types[vault->name(field.type)];
+                        entry.first = field.size;
+                        ++entry.second;
+                    }
+            }
+        }
+        for (const auto& [name, entry] : types) std::cout << "CHALLENGE_DB type " << name << " size=" << entry.first << " fields=" << entry.second << '\n';
+    }
     if (list) { // where each DLC pack keeps its vaults, and which of them hold `challenges` records
         std::map<std::string, std::size_t> folders;
         const auto challenges_class = assets::attrib_hash64("challenges");

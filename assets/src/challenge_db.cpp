@@ -169,17 +169,24 @@ std::vector<ChallengeDb::Ref> ChallengeDb::follow_all(const Ref& from, const Att
     return out;
 }
 
-const AttribValue* ChallengeDb::field(const Ref& ref, std::uint64_t key) const {
+ChallengeDb::Ref ChallengeDb::parent(const Ref& ref) const {
+    if (!ref || !ref.collection->parent) return {};
+    const auto class_key = ref.collection->class_key, key = ref.collection->parent;
+    Ref next = find(ref.vault, class_key, key);
+    for (std::size_t i = 0; !next && i < std::size(kMainBanks); ++i) next = find(kMainBanks[i], class_key, key);
+    return next;
+}
+
+const AttribValue* ChallengeDb::field(const Ref& ref, std::uint64_t key, Ref* owner) const {
     Ref at = ref;
-    std::unordered_set<std::uint64_t> seen;
+    std::unordered_set<const AttribCollection*> seen;
     while (at) {
-        if (const auto* value = at.collection->own(key)) return value;
-        const auto parent = at.collection->parent;
-        if (!parent || !seen.insert(at.collection->key).second) return nullptr;
-        const auto class_key = at.collection->class_key;
-        Ref next = find(at.vault, class_key, parent);
-        for (std::size_t i = 0; !next && i < std::size(kMainBanks); ++i) next = find(kMainBanks[i], class_key, parent);
-        at = next;
+        if (const auto* value = at.collection->own(key)) {
+            if (owner) *owner = at;
+            return value;
+        }
+        if (!seen.insert(at.collection).second) return nullptr;
+        at = parent(at);
     }
     return nullptr;
 }

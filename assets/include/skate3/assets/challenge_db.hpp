@@ -63,8 +63,12 @@ public:
     // Every element of a reference value (a scalar or an array), in order; unresolved ones are returned empty.
     std::vector<Ref> follow_all(const Ref& from, const AttribValue& value) const;
 
+    // The parent collection (same vault, else the two main banks); empty at the root.
+    Ref parent(const Ref& ref) const;
     // The field through `ref`'s inheritance chain (child first), nullptr when no collection of the chain has it.
-    const AttribValue* field(const Ref& ref, std::uint64_t key) const;
+    // `owner` (when given) receives the collection that supplied it: references inside the value resolve from there.
+    const AttribValue* field(const Ref& ref, std::uint64_t key, Ref* owner) const;
+    const AttribValue* field(const Ref& ref, std::uint64_t key) const { return field(ref, key, nullptr); }
     const AttribValue* field(const Ref& ref, std::string_view name) const { return field(ref, attrib_hash64(name)); }
 
     // Attrib::Blob {u32 size, u32 pointer}: its bytes in the vault's heap (empty for a null blob).
