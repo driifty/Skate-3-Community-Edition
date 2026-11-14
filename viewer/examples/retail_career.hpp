@@ -134,14 +134,17 @@ public:
     void shown_rewards_done() { progression_.clear_pending_rewards(); }
     // ---- Own the Spot discovery (TU3 cChallengeOtsDiscoveryManager). The spots are not activated by the progression: they
     // are offered once discovery is allowed (Discovery.AllowDiscovery, the action after photo_anyw_11_complete) and the player
-    // has been inside the spot's OTSTriggerBoundary. TU3 saves the allowed byte and the status map in its own save section;
-    // here (HOST): allowed is also derived from photo_anyw_11 being completed, a completed spot counts as discovered, and the
-    // rest of the map lives for the session.
+    // has been inside the spot's OTSTriggerBoundary. TU3 saves the allowed byte and the status map (challenge key -> 1 Discovered /
+    // 2 SeenIntro) in the save's cChallengeDiscoveryManager section: load_discovery / discovery_state carry it. Also (HOST):
+    // allowed is derived from photo_anyw_11 being completed, and a completed spot counts as discovered.
     bool discovery_allowed() const { return discovery_allowed_ || completed("photo_anyw_11"); }
-    bool discovered(std::string_view id) const { return discovered_.contains(id) || completed(id); }
+    bool discovered(std::string_view id) const { return discovered_.contains(assets::attrib_hash64(id)) || completed(id); }
     void discover(std::string_view id) {
-        if (discovered_.emplace(id).second) std::cout << "CAREER discovered " << id << " (the player entered its OTSTriggerBoundary)" << std::endl;
+        if (discovered_.insert(assets::attrib_hash64(id)).second) std::cout << "CAREER discovered " << id << " (the player entered its OTSTriggerBoundary)" << std::endl;
     }
+    void load_discovery(bool allowed, const std::vector<std::uint64_t>& keys) { discovery_allowed_ = discovery_allowed_ || allowed; discovered_.insert(keys.begin(), keys.end()); }
+    bool discovery_flag() const { return discovery_allowed_; }
+    const std::set<std::uint64_t>& discovered_keys() const { return discovered_; }
     // ---- the popups a progression graph waits on (Popup.ShowYesNoPopup -> cMsgHUDYes / cMsgHUDNo; Notifications101.Show101 ->
     // cMsgHUDComplete). With `interactive_popups` the game shows them and reports the answer; without (hidden / scripted runs,
     // the headless tools) they are answered at once: No, and closed.
@@ -287,7 +290,7 @@ private:
     std::optional<std::string> auto_signup_;
     std::optional<EventTeleport> event_teleport_;
     bool discovery_allowed_ = false;
-    std::set<std::string, std::less<>> discovered_;
+    std::set<std::uint64_t> discovered_; // attrib_hash64(challenge name)
     std::vector<Popup> popups_;
     std::vector<bool> yes_no_answers_;
     int pending_yes_no_ = 0, pending_101_ = 0, skate101_closed_ = 0;

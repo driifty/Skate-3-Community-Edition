@@ -432,3 +432,7 @@ All RECOVERED from TU3 (addresses beside each rule in the code and in the trace 
 * The popups a progression graph waits on (`Popup.ShowYesNoPopup`, `Notifications101.Show101`) are shown on the game's popup
   (popup/sk8popup) when a player is there; a hidden run answers them at once (No / closed). The Skate 101 note on that popup
   is a HOST stand-in for FE state 30.
+* Save and reload of the whole career (hidden runs `save2`: `--career-complete all` on a new profile, then a second start on
+  the same scratch profile): 321 completed challenges, 165 unlocks, 5 team members, the brand tiers, the rewards still to
+  show and 24 discovered spots are written to SKATER.P / the career file and load back. The Own the Spot discovery map is
+  the save's own `cChallengeDiscoveryManager` section (0x5F4CAD58: challenge key -> 1 Discovered).

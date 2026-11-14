@@ -223,6 +223,40 @@ static void career_story_load_team(skate3::viewer::host::RetailCareer& career){
              <<p.tracker.shown.size()<<" reward(s) to show"<<std::endl;
 }
 // ... and back whenever the career changed them (a teammate, a brand tier, a milestone).
+// ==== career story ==== Own the Spot discovery <-> the save's cChallengeDiscoveryManager section (0x5F4CAD58 v1: the allowed
+// byte, then (challenge key, state) pairs: 1 Discovered, 2 SeenIntro).
+static void career_story_load_discovery(skate3::viewer::host::RetailCareer& career){
+    using namespace skate3::assets;
+    try{
+        if(const auto* leaf=skate3::viewer::host::PauseMenuHost::profile_save().leaf(save_tag::challenge_group,kSaveChallengeDiscoveryTag)){
+            const auto saved=std::make_unique<SaveChallengeDiscovery>(decode_save_challenge_discovery(*leaf));
+            std::vector<std::uint64_t> keys;for(const auto& [key,state]:saved->entries)if(key&&state)keys.push_back(key);
+            career.load_discovery(saved->flag&&!keys.empty(),keys); // (the flag alone is true in a fresh save's section: not taken as "allowed")
+            std::cout<<"CAREER_DISCOVERY loaded: "<<keys.size()<<" discovered spot(s)"<<std::endl;}
+    }catch(const std::exception& error){std::cerr<<"CAREER_DISCOVERY not read: "<<error.what()<<std::endl;}
+}
+static void career_story_save_discovery(skate3::viewer::host::RetailCareer& career){
+    using namespace skate3::assets;
+    static std::size_t saved_count=static_cast<std::size_t>(-1);static bool saved_flag=false;
+    if(saved_count==static_cast<std::size_t>(-1)){saved_count=career.discovered_keys().size();saved_flag=career.discovery_flag();return;} // the loaded state
+    if(saved_count==career.discovered_keys().size()&&saved_flag==career.discovery_flag())return;
+    saved_count=career.discovered_keys().size();saved_flag=career.discovery_flag();
+    auto& profile=skate3::viewer::host::PauseMenuHost::profile_save();
+    if(profile.path().empty())return;
+    try{
+        auto& leaf=profile.ensure_component(save_tag::challenge_group,kSaveChallengeDiscoveryTag,1);
+        auto section=std::make_unique<SaveChallengeDiscovery>(leaf.tuples.empty()?SaveChallengeDiscovery{}:decode_save_challenge_discovery(leaf));
+        section->flag=true;
+        for(const auto key:career.discovered_keys()){
+            const auto it=std::find_if(section->entries.begin(),section->entries.end(),[&](const auto& entry){return entry.first==key;});
+            if(it==section->entries.end()&&section->entries.size()<512)section->entries.emplace_back(key,1u);
+            else if(it!=section->entries.end()&&it->second==0)it->second=1;}
+        std::sort(section->entries.begin(),section->entries.end());
+        encode_save_challenge_discovery(*section,leaf);
+        profile.mark_dirty();profile.write();
+        std::cout<<"CAREER_DISCOVERY written: "<<career.discovered_keys().size()<<" discovered spot(s)"<<std::endl;
+    }catch(const std::exception& error){std::cerr<<"CAREER_DISCOVERY not written: "<<error.what()<<std::endl;}
+}
 static void career_story_save_team(skate3::viewer::host::RetailCareer& career){
     using namespace skate3::assets;
     static std::array<std::uint8_t,64> saved_bits{};static int saved_members=-1;static std::uint32_t saved_milestones=0,saved_pending=0;static std::size_t saved_shown=0;
@@ -2840,6 +2874,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(mission_host&&retail_career&&!mission_bundle_explicit){
             if(!retail_career->begun()){
                 career_story_load_team(*retail_career); // before the load step: an action that fires at load may unlock a teammate
+                career_story_save_team(*retail_career);  // (takes the loaded state as the baseline: what the load step or a test hook changes is written)
+                career_story_load_discovery(*retail_career);
+                career_story_save_discovery(*retail_career); // (baseline)
                 retail_career->begin(session.career_progress); // once: the save's career, or a new one (starting_action)
                 // the Killed It tier of the save's completions (ChallengeStatusData tier-1 list): a replay then knows it is already Killed
                 career_story_killed_tiers(*retail_career);
@@ -2866,7 +2903,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         if(a.lot_parent_key!=self)continue;
                                         if(!m.lot_activity_keys.empty()&&std::find(m.lot_activity_keys.begin(),m.lot_activity_keys.end(),assets::attrib_hash64(a.id))==m.lot_activity_keys.end())continue;
                                         any=complete(a.id)||any;}
-                                }else if(playable(m))any=complete(m.id)||any;
+                                }else if(playable(m)){if(m.spot_trigger_volume_id)retail_career->discover(m.id);any=complete(m.id)||any;} // (a played spot was found first)
                             }
                         }
                         std::vector<std::string> unreached;
@@ -10329,6 +10366,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         menu->show_park_popup(popup->description,yes_no?std::vector<std::string>{"ID_COMMON_NO","ID_COMMON_YES"}:std::vector<std::string>{"ID_COMMON_CONTINUE"},0,
                             [yes_no](int choice){if(retail_career)retail_career->popup_closed(yes_no,choice==1);},popup->title.empty()?std::string("ID_COMMON_WARNING_TITLE"):popup->title);}
                     career_story_save_team(*retail_career);
+                    career_story_save_discovery(*retail_career);
                     for(const auto& u:retail_career->take_unlocks()){ // UnlockablesBackEndCore::Unlock(category, FNV-1(name), false) 82503C30
                         const auto hash=assets::native_unlock_name_hash(u.name);
                         const bool fresh=session.saved_unlocks.unlock(u.category,hash);
