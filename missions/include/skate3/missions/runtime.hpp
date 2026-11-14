@@ -201,6 +201,9 @@ enum class ObjectiveStatus : std::uint32_t { disabled = 1, enabled = 2, active =
 struct RuntimeEvent { std::string objective, source; PresentationEvent event; };
 // RuntimeEvent::event.type of an objective failure (HOST marker, outside the presentation enum): arg2 = the failure HAL text.
 inline constexpr std::uint32_t kObjectiveFailedEvent = 0xFFFFFFFFu;
+// ==== career story ==== a finished sequence was banked but the group's point requirement is not met (TU3
+// EvaluateCompletionObjetive posts cMsgDidNotGetEnoughPoints: the points objective is the only one left incomplete).
+inline constexpr std::uint32_t kNotEnoughPointsEvent = 0xFFFFFFFEu;
 PredicateResult evaluate_map_filter(const Mission&,const MapFilter&);
 class ObjectiveRuntime {
 public:
@@ -246,6 +249,9 @@ public:
     void set_group_status(std::size_t group, std::size_t objective, ObjectiveStatus status);
     void reset_group(std::size_t group);                     // cChallengeObjectiveGroup::ResetObjectives 0x82C6F430
     void set_group_evaluation(std::size_t group, bool on);   // Objectives.SetEvaluationStatus: off = the group's scripts do not run
+    double group_points(std::size_t group) const;            // the points the group accumulated since its last reset (Objectives.GetAccumulatedPoints)
+    void add_group_points(std::size_t group, double points); // test hook: a banked score
+    void set_group_point_requirement(std::size_t group, std::uint32_t points); // Objectives.ChangeObjectivePointsRequirement
     std::vector<RuntimeEvent> take_group_events(std::size_t group);
 private:
     struct Impl;

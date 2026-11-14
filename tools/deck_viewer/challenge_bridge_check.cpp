@@ -7,6 +7,7 @@
 //   skate3_challenge_bridge_check <game data folder> <challenge id> [--frames N] [--trace] [--no-dlc]
 //        [--force FRAME[:GROUP]] ...          complete the next open objective of an objective group (0 = owned, 1.. = Kill It)
 //        [--choice FRAME:continue|retry|quit] ...  answer the end dialog
+//        [--points FRAME:POINTS] ...          a banked score for the owned group (score challenges: Own the Spot)
 //        [--leader-arrive FRAME]              the leader reaches FTLEndVolume
 //        [--wipeout FRAME]                    the player bails (one tick)
 //        [--quit FRAME] [--restart FRAME]     the pause menu's Quit Challenge / Restart Challenge
@@ -47,6 +48,7 @@ int main(int argc, char** argv) try {
     float leader_distance = 5.f;
     std::multimap<int, int> forces;
     std::map<int, std::string> choices;
+    std::multimap<int, double> points;
     std::set<int> arrivals, wipeouts, quits, restarts;
     std::string expect;
     for (int i = 3; i < argc; ++i) {
@@ -65,6 +67,9 @@ int main(int argc, char** argv) try {
             const auto spec = next();
             const auto colon = spec.find(':');
             forces.emplace(std::atoi(spec.c_str()), colon == std::string::npos ? 0 : std::atoi(spec.c_str() + colon + 1));
+        } else if (arg == "--points") {
+            const auto spec = next();
+            if (const auto colon = spec.find(':'); colon != std::string::npos) points.emplace(std::atoi(spec.c_str()), std::atof(spec.c_str() + colon + 1));
         } else if (arg == "--choice") {
             const auto spec = next();
             if (const auto colon = spec.find(':'); colon != std::string::npos) choices[std::atoi(spec.c_str())] = spec.substr(colon + 1);
@@ -120,6 +125,7 @@ int main(int argc, char** argv) try {
                                 if (group > 0 && frame - last_force < 600) break;
                                 for (const auto index : objectives->group_objectives(group))
                                     if (objectives->group_status(group, index) != missions::ObjectiveStatus::complete) {
+                                        if (m.family.find("own_the_spot") != std::string::npos && objectives->group_points(0) < 1000000.0) objectives->add_group_points(0, 1000000.0); // a score challenge: a Kill It score first
                                         objectives->set_group_status(group, index, missions::ObjectiveStatus::complete);
                                         last_force = frame;
                                         break;
@@ -183,6 +189,12 @@ int main(int argc, char** argv) try {
         if (arrivals.contains(frame)) host.leader_arrived();
         if (quits.contains(frame)) bridge.quit();
         if (restarts.contains(frame)) bridge.restart();
+        const auto scored = points.equal_range(frame);
+        for (auto it = scored.first; it != scored.second; ++it)
+            if (auto* objectives = host.objective_runtime()) {
+                objectives->add_group_points(0, it->second);
+                std::cout << "CHALLENGE_BRIDGE [" << frame << "] " << it->second << " points banked (owned group total " << objectives->group_points(0) << ")" << std::endl;
+            }
         const auto range = forces.equal_range(frame);
         for (auto it = range.first; it != range.second; ++it) {
             auto* objectives = host.objective_runtime();

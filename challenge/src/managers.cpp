@@ -308,6 +308,11 @@ void Managers::sync_groups() {
                 fail(*group, index, 0);
                 continue;
             }
+            if (event.event.type == missions::kNotEnoughPointsEvent) {
+                // EvaluateCompletionObjetive: only the points objective is left and the banked score is too low (0xE3DF06AE).
+                runtime_.post(Message{hash32("cMsgDidNotGetEnoughPoints"), {{"ObjectiveGroup", LightPointer{group.get()}}, {"PlayerID", static_cast<float>(group->player < 0 ? 0 : group->player)}}});
+                continue;
+            }
             // An activation event or a hint the objective started (tChallengePresentationEvent {type, arg1, arg2}): the host's.
             Request request;
             request.name = "Objectives.PresentationEvent";
@@ -542,7 +547,10 @@ void Managers::bind_objectives() {
         return 0;
     });
     runtime_.bind("Objectives", "ChangeObjectivePointsRequirement", [this](Call& call) {
-        if (auto* g = group(call.pointer(1))) g->points_requirement = call.integer(2, 0);
+        if (auto* g = group(call.pointer(1))) {
+            g->points_requirement = call.integer(2, 0);
+            if (g->runtime) g->runtime->set_group_point_requirement(g->runtime_group, static_cast<std::uint32_t>(g->points_requirement < 0 ? 0 : g->points_requirement));
+        }
         return 0;
     });
     runtime_.bind("Objectives", "GetTotalNumObjectives", [this](Call& call) {
@@ -567,8 +575,10 @@ void Managers::bind_objectives() {
     });
     runtime_.bind("Objectives", "GetAccumulatedPoints", [this](Call& call) {
         float sum = 0.f;
-        if (const auto* g = group(call.pointer(1)))
+        if (const auto* g = group(call.pointer(1))) {
+            if (g->runtime) return call.push(static_cast<float>(g->runtime->group_points(g->runtime_group))); // the predicates' own banked score
             for (const auto& objective : g->objectives) sum += objective.accumulated;
+        }
         return call.push(sum);
     });
     // 0x82C61900: the pending unique trick joins the list; returns the list size.

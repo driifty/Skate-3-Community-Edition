@@ -468,7 +468,7 @@ pack's own bank), its `StateGraph` (column Graph: `data/db/challenge_stategraph/
 `skate3_challenge_bridge_check <data> --all` (the game-side flow without the renderer; objectives completed by force), i.e. how far
 the retail graph gets with what the game answers today. Test = that sweep for every row; `<id> --expect owned` for one.
 
-Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster)=4 killed (no sign-up poster)=1 owned=108 owned (no sign-up poster)=32 running=24 running (no sign-up poster)=376`
+Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster)=4 killed=24 killed (no sign-up poster)=2 owned=108 owned (no sign-up poster)=32 running (no sign-up poster)=375`
 
 ### Base game (450)
 
@@ -763,23 +763,23 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `hom_univ_03` | hall_of_meats_battles | DIST_University | hall_of_meat | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `hom_univ_04` | hall_of_meats_battles | DIST_University | hall_of_meat | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `hom_univ_05` | hall_of_meats_battles | DIST_University | hall_of_meat | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `ots_dwtn_01` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_dwtn_02` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_dwtn_03` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_dwtn_04` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_dwtn_05` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_dwtn_06` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_ind_01` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `ots_indu_01` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_indu_02` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_indu_03` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_indu_04` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_indu_05` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_univ_01` | own_the_spots | DIST_University | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_univ_02` | own_the_spots | DIST_University | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_univ_03` | own_the_spots | DIST_University | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_univ_04` | own_the_spots | DIST_University | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_univ_05` | own_the_spots | DIST_University | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
+| `ots_dwtn_01` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_dwtn_02` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_dwtn_03` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_dwtn_04` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_dwtn_05` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_dwtn_06` | own_the_spots | DIST_DownTown | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_ind_01` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) |
+| `ots_indu_01` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_indu_02` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_indu_03` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_indu_04` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_indu_05` | own_the_spots | DIST_Industrial | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_univ_01` | own_the_spots | DIST_University | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_univ_02` | own_the_spots | DIST_University | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_univ_03` | own_the_spots | DIST_University | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_univ_04` | own_the_spots | DIST_University | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_univ_05` | own_the_spots | DIST_University | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
 | `ots_dwtn_01_ol` | own_the_spots_battles | DIST_DownTown | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `ots_dwtn_02_ol` | own_the_spots_battles | DIST_DownTown | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `ots_dwtn_03_ol` | own_the_spots_battles | DIST_DownTown | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
@@ -946,8 +946,8 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `freeskate_dlc_maloof_nyc` | dlc_mmcn_freeskate_locations | DIST_MaloofMoneyCupDLC | freeskate | retail graph stops in `initial`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `otl_mmcn_01` | dlc_mmcn_own_the_lots | DIST_MaloofMoneyCupDLC | freeskate | retail graph stops in `initial`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `otl_mmcn_02` | dlc_mmcn_own_the_lots | DIST_MaloofMoneyCupDLC | freeskate | retail graph stops in `initial`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `ots_mmcn_01` | dlc_mmcn_own_the_spots | DIST_MaloofMoneyCupDLC | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_mmcn_02` | dlc_mmcn_own_the_spots | DIST_MaloofMoneyCupDLC | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
+| `ots_mmcn_01` | dlc_mmcn_own_the_spots | DIST_MaloofMoneyCupDLC | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_mmcn_02` | dlc_mmcn_own_the_spots | DIST_MaloofMoneyCupDLC | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
 | `ots_mmcn_01_ol` | dlc_mmcn_own_the_spots_battles | DIST_MaloofMoneyCupDLC | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `ots_mmcn_02_ol` | dlc_mmcn_own_the_spots_battles | DIST_MaloofMoneyCupDLC | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `photo_mmcn_01` | dlc_mmcn_photos | DIST_MaloofMoneyCupDLC | photo_skate2 | retail graph runs start to finish (objectives forced) |
@@ -978,8 +978,8 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `freeskate_dlc_dwmc` | dlc_dwgh_freeskate_locations | DLC_DW_MegaCompund | freeskate | retail graph stops in `initial`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `otl_dwmc_01` | dlc_dwgh_own_the_lots | DLC_DW_MegaCompund | freeskate | retail graph stops in `initial`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `otl_dwmc_02` | dlc_dwgh_own_the_lots | DLC_DW_MegaCompund | freeskate | retail graph stops in `initial`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `ots_dwmc_01` | dlc_dwgh_own_the_spots | DLC_DW_MegaCompund | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_dwmc_02` | dlc_dwgh_own_the_spots | DLC_DW_MegaCompund | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
+| `ots_dwmc_01` | dlc_dwgh_own_the_spots | DLC_DW_MegaCompund | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_dwmc_02` | dlc_dwgh_own_the_spots | DLC_DW_MegaCompund | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
 | `ots_dwmc_01_ol` | dlc_dwgh_own_the_spots_battles | DLC_DW_MegaCompund | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `ots_dwmc_02_ol` | dlc_dwgh_own_the_spots_battles | DLC_DW_MegaCompund | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `photo_dwmc_01` | dlc_dwgh_photos | DLC_DW_MegaCompund | photo_skate2 | retail graph runs start to finish (objectives forced) |
@@ -998,8 +998,8 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `dom_dark_01` | dlc_dark_dominations | DIST_SanitariumDLC | domination | retail graph ends Abandoned; no walk-up sign-up in the host (started directly) |
 | `film_dark_01` | dlc_dark_films | DIST_SanitariumDLC | objectives_shared | retail graph runs start to finish (objectives forced) |
 | `freeskate_afterdark_sanitarium` | dlc_dark_freeskate_locations | DIST_SanitariumDLC | freeskate | retail graph stops in `initial`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `ots_dark_01` | dlc_dark_own_the_spots | DIST_SanitariumDLC | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_dark_02` | dlc_dark_own_the_spots | DIST_SanitariumDLC | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
+| `ots_dark_01` | dlc_dark_own_the_spots | DIST_SanitariumDLC | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_dark_02` | dlc_dark_own_the_spots | DIST_SanitariumDLC | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
 | `ots_dark_01_ol` | dlc_dark_own_the_spots_battles | DIST_SanitariumDLC | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `ots_dark_02_ol` | dlc_dark_own_the_spots_battles | DIST_SanitariumDLC | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `photo_dark_01` | dlc_dark_photos | DIST_SanitariumDLC | photo_skate2 | retail graph runs start to finish (objectives forced) |
@@ -1025,8 +1025,8 @@ Last sweep: `CHALLENGE_BRIDGE sweep: challenges=545 abandoned (no sign-up poster
 | `freeskate_dlc_zenplaza_empty` | dlc_play_freeskate_locations | Dist_Zen | freeskate | retail graph stops in `initial`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `freeskate_dlc_zenplaza_full` | dlc_play_freeskate_locations | Dist_Zen | freeskate | retail graph stops in `initial`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
 | `otl_artg_01` | dlc_play_own_the_lots | DIST_AGPark | freeskate | retail graph stops in `initial`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) |
-| `ots_artg_01` | dlc_play_own_the_spots | DIST_AGPark | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
-| `ots_artg_02` | dlc_play_own_the_spots | DIST_AGPark | ownthespot_shared_mlui | retail graph stops in `highlight_reel`: the game does not send what it waits for yet |
+| `ots_artg_01` | dlc_play_own_the_spots | DIST_AGPark | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
+| `ots_artg_02` | dlc_play_own_the_spots | DIST_AGPark | ownthespot_shared_mlui | retail graph runs start to finish (objectives forced) |
 | `ots_artg_01_ol` | dlc_play_own_the_spots_battles | DIST_AGPark | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `ots_artg_02_ol` | dlc_play_own_the_spots_battles | DIST_AGPark | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |
 | `ots_artg_03_ol` | dlc_play_own_the_spots_battles | DIST_AGPark | spot_battle | retail graph stops in `countdown`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly); 112 script error(s) |

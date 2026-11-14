@@ -830,6 +830,7 @@ public:
         if(!runtime_)return;
         for(auto& r:runtime_->take_requests())requests_.push_back(std::move(r));
         for(auto& e:runtime_->take_events()){
+            if(e.event.type==missions::kNotEnoughPointsEvent)continue; // the retail graph's didnotgetenoughpoints (the host's own flow has no use for it)
             if(e.event.type==missions::kObjectiveFailedEvent){ // EvaluateFailureObjectives -> objectivefailed (0x2DB67C46)
                 const auto& m=runtime_->mission();
                 if(m.family=="tutorial"){ // tutorials e4473d6f: Objectives.ResetObjective(group, ObjectiveIndex, true, false)

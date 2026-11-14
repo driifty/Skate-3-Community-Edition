@@ -479,7 +479,7 @@ std::vector<PredicateResult> ObjectiveGroupRuntime::update(const Frame& frame){
     for(auto i:im.group)if(std::find(live.begin(),live.end(),i)==live.end()){PredicateResult r;r.objective=im.definition.objectives[i].name;results.push_back(std::move(r));}
     for(auto i:live)im.entered_since[i].insert(entered.begin(),entered.end());
     const auto finished_score=frame.values.find("ObjectivePoints.GetFinishedSequenceScore");
-    bool banked_this_tick=false;
+    bool banked_this_tick=false,not_enough_reported=false;
     for(auto i:live){
         if(!is_live(i))continue;
         const auto& objective=im.definition.objectives[i];auto& script=*im.scripts[i];
@@ -523,6 +523,11 @@ std::vector<PredicateResult> ObjectiveGroupRuntime::update(const Frame& frame){
                 banked_this_tick=true;
             }
             const bool last=im.shared.completed_objectives+1==im.group.size();
+            // ==== career story ==== a banked score that does not reach the requirement: didnotgetenoughpoints (once per banked sequence)
+            if(last&&banked_this_tick&&!not_enough_reported&&im.points<im.shared.point_requirement){
+                not_enough_reported=true;
+                im.events.push_back(RuntimeEvent{objective.name,std::string(),PresentationEvent{kNotEnoughPointsEvent,std::string(),std::string()}});
+            }
             if(!last||im.points>=im.shared.point_requirement){
                 im.status[i]=ObjectiveStatus::complete;
                 ++im.shared.completed_objectives;
@@ -622,6 +627,9 @@ void ObjectiveRuntime::set_group_status(std::size_t group,std::size_t objective,
 }
 void ObjectiveRuntime::reset_group(std::size_t group){if(auto* g=group_at(impl_->owned,impl_->killed_it,group))g->reset_group();}
 void ObjectiveRuntime::set_group_evaluation(std::size_t group,bool on){if(auto* g=group_at(impl_->owned,impl_->killed_it,group))g->evaluate=on;}
+double ObjectiveRuntime::group_points(std::size_t group)const{const auto* g=group_at(impl_->owned,impl_->killed_it,group);return g?g->points:0.0;}
+void ObjectiveRuntime::add_group_points(std::size_t group,double points){if(auto* g=group_at(impl_->owned,impl_->killed_it,group))g->points+=points;}
+void ObjectiveRuntime::set_group_point_requirement(std::size_t group,std::uint32_t points){if(auto* g=group_at(impl_->owned,impl_->killed_it,group))g->shared.point_requirement=points;}
 std::vector<RuntimeEvent> ObjectiveRuntime::take_group_events(std::size_t group){
     auto* g=group_at(impl_->owned,impl_->killed_it,group);
     return g?std::exchange(g->events,{}):std::vector<RuntimeEvent>{};
