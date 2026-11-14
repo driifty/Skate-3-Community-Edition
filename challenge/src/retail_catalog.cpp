@@ -1418,6 +1418,7 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
                 m.challenge_start = start;
             } else m.challenge_start = l.matrix;
             if (follow_distance > 0 && l.slots.size() > 1) m.leader_start = l.slots[1];
+            m.start_slots.assign(l.slots.begin(), l.slots.end()); // ==== career story ==== every position slot (AI.RepositionAI(id, StartLocation, slot ...))
         } else if (follow_distance > 0 && !start_name.empty()) warn(m.id + ": Missing or ambiguous mission-local start " + start_name);
     }
     // ---- spline VisualIndicators (prepare_district.py:169-245): kind 0 = a ribbon_indicator at a locator of the challenge's

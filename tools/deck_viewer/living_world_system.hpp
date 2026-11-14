@@ -458,10 +458,62 @@ public:
         leader_route_.clear();
     }
     std::optional<std::array<float, 3>> leader_position() const {
-        for (const auto& a : ais_) if (a.leader && a.active) return std::array<float, 3>{a.actor.world[12], a.actor.world[13], a.actor.world[14]};
+        for (const auto& a : ais_) if (a.leader && a.rider == 0 && a.active) return std::array<float, 3>{a.actor.world[12], a.actor.world[13], a.actor.world[14]};
         return std::nullopt;
     }
-    bool leader_finished() const { for (const auto& a : ais_) if (a.leader && a.active) return a.at_end; return false; }
+    bool leader_finished() const { for (const auto& a : ais_) if (a.leader && a.rider == 0 && a.active) return a.at_end; return false; }
+    // ==== career story ==== challenge AI riders (AI.SpawnAIAtLocation / RepositionAI / PinAI / StartPath of a race or contest
+    // graph for slots 1..). `rider` is the AI slot of the script. A rider takes a free ambient slot (AI.SelectCharacters picks
+    // among the loaded skater assets in TU3) and rides `route` (a chain of the challenge AI paths) from its head; a pinned
+    // rider stands. False when no ambient slot is free, without a skater bank or with an empty route.
+    bool start_rider(int rider, std::vector<const AiPath*> route, std::optional<std::array<float, 16>> authored_spawn = std::nullopt) {
+        if (rider <= 0 || !skater_bank_ || route.empty()) return false;
+        AiSlot* a = rider_slot(rider);
+        for (int pass = 0; pass < 2 && !a; ++pass) // an idle ambient slot first, else one that is out riding
+            for (auto& slot : ais_)
+                if (!slot.leader && !slot.was_leader && !slot.spare_leader && !slot.reserved && slot.rider == 0 && (pass == 1 || !slot.active)) { a = &slot; break; }
+        if (!a) return false;
+        a->active = false;
+        a->leader = a->reserved = true;
+        a->rider = rider;
+        a->rider_route = std::move(route);
+        ensure_graph(*a);
+        place_leader(*a, 0);
+        if (authored_spawn) { // the start slot of the challenge locator, eased onto the line like the leader
+            a->actor.world = *authored_spawn;
+            a->join_p = {(*authored_spawn)[12], (*authored_spawn)[13], (*authored_spawn)[14]};
+            a->join_q = helpers::rotation_of(*authored_spawn);
+            a->join_time = 0.f;
+        }
+        a->pinned = true; // a spawned rider waits for AI.StartPath
+        std::cout << "CHALLENGE_RIDER " << rider << " " << a->model.stem().string() << " on " << a->rider_route.size() << " path(s)" << std::endl;
+        return true;
+    }
+    bool rider_active(int rider) const { const auto* a = rider_slot(rider); return a && a->active; }
+    void pin_rider(int rider, bool pinned) { if (auto* a = rider_slot(rider); a && a->active) a->pinned = pinned; }
+    std::optional<std::array<float, 3>> rider_position(int rider) const {
+        const auto* a = rider_slot(rider);
+        if (!a || !a->active) return std::nullopt;
+        return std::array<float, 3>{a->actor.world[12], a->actor.world[13], a->actor.world[14]};
+    }
+    bool rider_finished(int rider) const { const auto* a = rider_slot(rider); return a && a->active && a->at_end; }
+    // Seconds of route the rider still has to play (the rest of its line and the links after it).
+    float rider_seconds_left(int rider) const {
+        const auto* a = rider_slot(rider);
+        if (!a || !a->active || !a->line) return 0.f;
+        float left = std::max(0.f, a->line->seconds() - a->seconds);
+        for (std::size_t k = a->rider_link + 1; k < a->rider_route.size(); ++k) left += a->rider_route[k]->seconds();
+        return left;
+    }
+    // The challenge is over: its riders go back to the ambient pool.
+    void stop_riders() {
+        for (auto& a : ais_)
+            if (a.rider > 0) {
+                a.active = false; a.gone = "challenge over";
+                a.leader = a.reserved = false; a.rider = 0; a.line = nullptr; a.pinned = false; a.rider_route.clear(); a.rider_link = 0;
+            }
+    }
+    bool has_riders() const { return std::any_of(ais_.begin(), ais_.end(), [](const AiSlot& a) { return a.rider > 0; }); }
     void pin_leader() { if (AiSlot* a = leader_slot(); a && a->active) a->pinned = true; }
     void unpin_leader() { if (AiSlot* a = leader_slot(); a && a->active) a->pinned = false; }
     std::size_t leader_link() const { return leader_link_; }
@@ -886,9 +938,9 @@ public:
                                : mini_ && ai_mini_bones_ ? a.actor.palettes(*skater_bank_, mini_pass) : a.actor.palettes(*skater_bank_);
             if (diag_.snaps && a.active && a.actor.clip && a.fade > 0.05f) note_snap(1, a.model.stem().string(), a.snap, a.actor, *skater_bank_, skater_bank_->globals(a.actor.locals(*skater_bank_)), static_cast<int>(a.move));
             else a.snap.valid = false;
-            if (a.active && a.leader) apply_leader_helpers(a, body);
-            if (a.active && a.leader) apply_leader_fingers(a, body);
-            if (a.active && a.leader) apply_leader_face(a, body);
+            if (a.active && a.leader && a.rider == 0) apply_leader_helpers(a, body);
+            if (a.active && a.leader && a.rider == 0) apply_leader_fingers(a, body);
+            if (a.active && a.leader && a.rider == 0) apply_leader_face(a, body);
             if (a.active && a.leader && !board.empty() && diag_.leader_board_recorded) leader_board(a, board);
             if (hover_ && a.active) { // mcfly: the trucks (and the wheels under them) at zero scale, the deck kept
                 for (const auto s : a.truck_slots)
@@ -1322,6 +1374,12 @@ private:
         bool was_leader = false;     // created as the follow-the-leader host (restored by start_leader after an ambient release)
         bool leader = false;         // the follow-the-leader host (start_leader), never an ambient spawn
         bool spare_leader = false;   // ==== career story ==== another follow challenge's leader, loaded but not the selected one (select_leader): never placed or spawned
+        // ==== career story ==== a challenge AI rider (a race / contest opponent, AI slot 1..): an ambient slot that rides its own
+        // chain of the challenge AI paths on the leader code path (`leader` set: recorded tricks, never unspawned), without the
+        // follow rubber band and the leader-only rigs. 0 = not a rider (the follow leader is `leader` with rider 0).
+        int rider = 0;
+        std::vector<const AiPath*> rider_route;
+        std::size_t rider_link = 0;
         bool pinned = false;        // AI.PinAI after entering the authored FTL end volume
         // Actor opacity +0x74C: 0 from the Actor constructor 82590DC0, +dT a frame to 1 (UpdateSkaterOpacity 82594488).
         float fade = 1.f;
@@ -2741,7 +2799,7 @@ private:
     // The natural stance (GetCACSettings 82590B50: the character record's regular byte): the leader's, else the roster row of the
     // skater's model (set_skater_stances); PROVISIONAL regular for a model without one (the ambient ai_skater_NN recipes).
     bool regular_for(const AiSlot& a) const {
-        if (a.leader) return leader_is_regular();
+        if (a.leader && a.rider == 0) return leader_is_regular();
         const auto found = stances_.find(a.model.stem().string());
         return found == stances_.end() ? true : found->second;
     }
@@ -2775,7 +2833,7 @@ private:
         auto ahead = [&](unsigned frames) { std::size_t j = i; unsigned n = 0; while (j + 1 < nodes.size() && n < frames) n += nodes[++j].frames; return j; };
         const std::size_t js = ahead(policy_.push_lookahead), jt = ahead(15);
         const auto& n = nodes[i];
-        const float rate = a.leader ? leader_rate_ : 1.f;
+        const float rate = rate_of(a);
         const float v = 60.f * std::hypot(n.velocity[0], n.velocity[2]), desired = 60.f * std::hypot(nodes[js].velocity[0], nodes[js].velocity[2]);
         // GetPushDirection 82468FC0: the effective deck Z (deck Z negated while board_flipped), negated again while IsRidingFakie. CalculatePathDeviation
         // 8246AA00 measures the steering error from it, GeneratePushIntents tests the velocity against it.
@@ -2893,7 +2951,7 @@ private:
         const auto& nodes = a.line->nodes;
         const auto& n = nodes[i];
         npc_graph::Signals s;
-        s.speed = 60.f * std::hypot(n.velocity[0], n.velocity[2]) * (a.leader ? leader_rate_ : 1.f);
+        s.speed = 60.f * std::hypot(n.velocity[0], n.velocity[2]) * rate_of(a);
         s.fakie = a.geo_fakie;
         s.air = air;
         if (air) {
@@ -3052,10 +3110,15 @@ private:
         return true;
     }
     static std::array<float, 4> turned_180(const std::array<float, 4>& q) { return {-q[2], q[3], q[0], -q[1]}; } // 180 degrees about local Y
-    AiSlot* leader_slot() { for (auto& a : ais_) if (a.leader) return &a; return nullptr; }
+    AiSlot* leader_slot() { for (auto& a : ais_) if (a.leader && a.rider == 0) return &a; return nullptr; }
+    AiSlot* rider_slot(int rider) { for (auto& a : ais_) if (a.leader && a.rider == rider && rider > 0) return &a; return nullptr; }
+    const AiSlot* rider_slot(int rider) const { for (const auto& a : ais_) if (a.leader && a.rider == rider && rider > 0) return &a; return nullptr; }
+    const std::vector<const AiPath*>& route_of(const AiSlot& a) const { return a.rider > 0 ? a.rider_route : leader_route_; }
+    std::size_t& link_of(AiSlot& a) { return a.rider > 0 ? a.rider_link : leader_link_; }
+    float rate_of(const AiSlot& a) const { return a.leader && a.rider == 0 ? leader_rate_ : 1.f; } // only the follow leader rubber-bands
     void place_leader(AiSlot& a, std::size_t link) {
-        leader_link_ = link;
-        a.line = leader_route_.at(link);
+        link_of(a) = link;
+        a.line = route_of(a).at(link);
         a.seconds = 0.f;
         a.node = 0;
         a.airborne = a.at_end = false;
@@ -3072,14 +3135,14 @@ private:
     }
     // The leader's next link (the route stands in for FindNewPath on the challenge lines), eased like a join.
     bool next_leader_link(AiSlot& a) {
-        if (leader_link_ + 1 >= leader_route_.size()) return false;
+        if (link_of(a) + 1 >= route_of(a).size()) return false;
         auto last = sample_path(*a.line, a.line->seconds());
         if (a.deck_turn) last.board = turned_180(last.board);
         a.join_q = a.airborne ? last.skater : last.board;
         a.join_p = last.position;
         a.join_time = 0.f;
         a.seconds -= a.line->seconds();
-        a.line = leader_route_[++leader_link_];
+        a.line = route_of(a)[++link_of(a)];
         { const auto first = sample_path(*a.line, 0.f);
           const Mat4 m0 = pose_matrix(last.board, {0.f, 0.f, 0.f}), m1 = pose_matrix(first.board, {0.f, 0.f, 0.f});
           a.deck_turn = m0[8] * m1[8] + m0[10] * m1[10] < 0.f; } // the new link is read turned when its recorded deck opposes the deck the leader is riding
@@ -3126,7 +3189,8 @@ private:
             }
             a.fade = std::min(1.f, a.fade + dt);
             if (a.leader && a.pinned) continue; // objectives_shared pins path motion, but presentation opacity still advances
-            if (a.leader) {
+            if (a.leader && a.rider > 0) a.seconds += dt; // a challenge rider plays its line at the recorded rate
+            else if (a.leader) {
                 float s = 0.f;
                 if (leader_follower_ && leader_band_.max > leader_band_.min) {
                     const auto& n = a.line->nodes[std::min(a.node, a.line->nodes.size() - 1)];

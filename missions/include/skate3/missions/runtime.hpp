@@ -68,6 +68,9 @@ struct Mission {
     std::optional<std::array<float,16>> challenge_start;
     // S3MIS015: second authored mission-start spawn slot (FTL AI leader).
     std::optional<std::array<float,16>> leader_start;
+    // ==== career story ==== every position slot of the challenge's start locator (run-time catalogue only, not serialized):
+    // slot n is where AI.RepositionAI / SpawnAIAtLocation puts skater n (0 the player; a race's opponents 1..).
+    std::vector<std::array<float,16>> start_slots;
     struct EndpointIndicator {
         std::uint64_t spline_guid;
         std::array<float,16> transform;

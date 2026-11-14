@@ -30,6 +30,9 @@ struct ChallengeLines {
     AiPaths lines;                     // every path of the record, in record order
     std::vector<std::uint16_t> serials; // AIPathID serial (bytes 14..15) of each path
     std::vector<std::size_t> route;    // the chain, head first (indices into lines.paths)
+    // ==== career story ==== every chain (one per un-fed head), longest first: each opponent of a race takes one (which path TU3
+    // gives which racer is not recovered: AI.FilterPaths / the PathManager skater mask).
+    std::vector<std::vector<std::size_t>> routes;
 };
 
 namespace challenge_lines_detail {
@@ -119,6 +122,7 @@ inline std::optional<ChallengeLines> load_challenge_lines(const std::filesystem:
         return chain;
     };
     float best_seconds = -1.f;
+    std::vector<std::pair<float, std::vector<std::size_t>>> chains;
     for (std::size_t i = 0; i < path_count; ++i) {
         if (!usable(i)) continue;
         bool fed = false;
@@ -127,8 +131,11 @@ inline std::optional<ChallengeLines> load_challenge_lines(const std::filesystem:
         auto chain = chain_from(i);
         float seconds = 0.f;
         for (const auto k : chain) seconds += out.lines.paths[k].seconds();
+        chains.emplace_back(seconds, chain);
         if (seconds > best_seconds) { best_seconds = seconds; out.route = std::move(chain); }
     }
+    std::stable_sort(chains.begin(), chains.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (auto& chain : chains) out.routes.push_back(std::move(chain.second));
     return out;
 }
 
