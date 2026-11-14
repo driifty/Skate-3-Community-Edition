@@ -69,6 +69,8 @@ outputs under `research/private/tu3/symbols/partyplay/<name>/`).
 | Setup menu lists from the game data | pause_menu_host.hpp `load_skaters`, party_play_host.hpp `locations` | R lists, I order |
 | Ready screen | `PartyPlayStartScreen` (pause_submenus.cpp) | R natives, I A -> hudcomplete |
 | Central messages / timer | hud2/hudcentral, hud2/hudtimer (existing hosts) | R movies |
+| 3-2-1-GO | hud2/hudcountdown, `HudCountdownScreen` (hud_countdown.cpp) | R movie / native, I count = whole seconds left |
+| No career challenges in a party scene | main.cpp: no MissionHost with `--party-play` | I (GM_PartyPlay) |
 | Versus results | `ThrowdownResultsScreen` (end_challenge.cpp) | R rows / options, I throwdown type from challenge type |
 
 Viewer host (party_play_host.hpp), **P** where noted:
@@ -136,13 +138,20 @@ Hidden viewer runs (`--hidden --mute-audio --no-controller`, a scratch copy of p
 
 ## 5. Not done
 
-- **HUD movies during play**: the leaderboard (hud2/leaderboardhud: scores, ranks, the S.K.A.T.E. / 1-Up letters), the 3-2-1
-  countdown (hud2/hudcountdown), hudabd, hudthrowmes, dpo and homscoring are not hosted. The graphs' HUD2 calls are kept in
-  `ChallengeHud` (rows, letters, countdown) but nothing draws them; the central messages, the timer, the ready screen and the
-  versus results are drawn. Needed for the leaderboard: HUDComponents `Leaderboard_GetSetupDataBlock` 0x8265DBC8 (7 items:
+- **HUD movies during play**: the leaderboard (hud2/leaderboardhud: scores, ranks, the S.K.A.T.E. / 1-Up letters), hudabd,
+  hudthrowmes, dpo and homscoring are not hosted. The graphs' HUD2 calls are kept in `ChallengeHud` (rows, letters) but nothing
+  draws them; the central messages, the timer, the 3-2-1-GO countdown (hud2/hudcountdown, `HudCountdownScreen`), the ready
+  screen and the versus results are drawn. Needed for the leaderboard: HUDComponents `Leaderboard_GetSetupDataBlock` 0x8265DBC8 (7 items:
   players +412, +384, layout +556, string +424, teams +562, online, show players +563 of the "leaderboard" HUD instance),
   `Leaderboard_GetLeaderboardDataBlock` 0x8265DFD8 (8 items a row, per layout), `GetLeaderboardNameBlock` 0x8265E510, and the
-  HUD2 Leaderboard* natives' writes into that instance.
+  HUD2 Leaderboard* natives' writes into that instance. Found so far (R, movie bytecode): SetState 1 Show(true), 2 Show(false),
+  3 SetupScreen (setup items [0] mNumPlayers, [2] mLayoutType, [4] mIsTeams, [5] mIsOnlineMission, [6] mShowPlayers; throwdown
+  = layout eLeaderBoardHUD_1up / _Skate), 4 and 5 RefreshAll, 6 UpdateVOIPIcons. Data block (R, 0x8265DFD8): rows of 60 bytes
+  at instance +12, taken in rank order (row +0 == rank); per row [rank, int +4, the value as text by layout (FormatNumber /
+  time 0x8265DF38 / float 0x8265DDF8), highlight (+58 in GM_PartyPlay, else +56), a flag from +58, team +8 plus 1, index in the
+  team, int +12], then 2 team blocks of 3 items (+376 / +380 score text, +372 int, +388 flag). The graphs call
+  LeaderboardHUDInit / Reset / SetInt / SetFloat / SetRank / SetTeamRank / SetTeamScore / SetIgnoreStatus /
+  SetPlayerHighlight / SetVariantString and LeaderboardSetTurn.
 - Hall of Meat bonus points (82DADA30) and the homscoring HUD; bone score only (PROVISIONAL).
 - One skater on show (pro swapped per turn) instead of one skater per player; no fades, fly-throughs, NIS, highlight reels,
   speech.
