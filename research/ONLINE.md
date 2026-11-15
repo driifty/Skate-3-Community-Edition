@@ -283,8 +283,10 @@ model as it opens (`MissionHost::populate_online_map`, the career's listings aga
   Challenge to `skate_univ_01` (same district), to `skate_dwtn_02` (Downtown: travel, the same game) and to
   `freeskate_university_central` (back, ONLINE_FREESKATE mode), one game on the server throughout; Host Actions >
   Make Session Public ("The session is public"); three clients in one public 1-Up game: made from a map row, joined by
-  Quick Match, joined from the Sessions tab with menu inputs. NOT run: the Skate 2 Rust GAME as a member of a session
-  that moves, a guest's view of a cross-district move, the live server.
+  Quick Match, joined from the Sessions tab with menu inputs; a guest (joined by Quick Match) follows the host's Move
+  to Challenge from `ots_univ_01_ol` to `skate_dwtn_02`: both load Downtown and arrive at the spot, still the one game
+  with both members on the server; a 1-Up round between two clients started with `--online-challenge`. ctest 196/196 at
+  the commit. NOT run: the Skate 2 Rust GAME as a member of a session that moves, the live server.
 - Not ported: TU3's "Challenge Lobby" HUD panel (bottom right: type and player names) and its Coach Frank line.
 
 **S.K.A.T.E., Spot Battle and Hall of Meat with the Skate 2 port's players: SKATE 2's own scripts (2026-11-15).** For

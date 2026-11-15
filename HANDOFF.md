@@ -13,8 +13,9 @@ Map" and "The pause menu online".
 - Test aids: `--online-join`, `--online-challenge NAME`, env `SKATE3_TEST_TELEPORT="FRAME:online:<row>[@option]"`.
 - RUN hidden on the local Rust server (list in research/ONLINE.md): offline start, the three tabs and the details panels as
   screenshots against the video, private game + three moves (two across districts) on one server game, Make Session Public,
-  three clients into one game by map row / Quick Match / the Sessions tab. NOT run: with the Rust game as a member, on the
-  live server, a guest's side of a cross-district move. Not ported: TU3's Challenge Lobby HUD panel.
+  three clients into one game by map row / Quick Match / the Sessions tab, a guest following the host's move to another
+  district, a 1-Up round started with --online-challenge. ctest 196/196. NOT run: with the Rust game as a member of a moving
+  session, on the live server. Not ported: TU3's Challenge Lobby HUD panel. The user's online.bat exe = a clean build of efef2f7.
 
 S.K.A.T.E., SPOT BATTLE AND HALL OF MEAT SHARED WITH THE SKATE 2 RUST PORT: SKATE 2'S OWN SCRIPTS (2026-11-15, Claude online
 session; the goal check wanted the other challenge types shared with Skate 2 players and wire evidence of the Skate 3 physics
