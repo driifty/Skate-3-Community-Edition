@@ -1434,6 +1434,13 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
             m.start_slots.assign(l.slots.begin(), l.slots.end()); // ==== career story ==== every position slot (AI.RepositionAI(id, StartLocation, slot ...))
         } else if (follow_distance > 0 && !start_name.empty()) warn(m.id + ": Missing or ambiguous mission-local start " + start_name);
     }
+    if (group_locators) // ---- every group locator's slots (AI.RepositionAI)
+        for (const auto* l : *group_locators) {
+            auto& slots = m.locator_slots[lower(l->name)];
+            if (!slots.empty()) continue; // the first record of that name
+            if (l->slots.empty()) slots.push_back(l->matrix);
+            else slots.assign(l->slots.begin(), l->slots.end());
+        }
     // ---- spline VisualIndicators (prepare_district.py:169-245): kind 0 = a ribbon_indicator at a locator of the challenge's
     // arena (its ribbon_spline GUID); kind 1 = an EB0021 spline of the arena, world space
     struct Indicator {

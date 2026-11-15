@@ -71,6 +71,10 @@ struct Mission {
     // ==== career story ==== every position slot of the challenge's start locator (run-time catalogue only, not serialized):
     // slot n is where AI.RepositionAI / SpawnAIAtLocation puts skater n (0 the player; a race's opponents 1..).
     std::vector<std::array<float,16>> start_slots;
+    // ==== career story ==== every locator of the challenge's missions.big group by lower-case name: its position slots (a
+    // locator without slots: itself). AI.RepositionAI(id, location, position) places an AI skater at slot `position` (the
+    // contests' round start / wait locators, the races' start grid). Run-time catalogue only.
+    std::map<std::string,std::vector<std::array<float,16>>> locator_slots;
     struct EndpointIndicator {
         std::uint64_t spline_guid;
         std::array<float,16> transform;

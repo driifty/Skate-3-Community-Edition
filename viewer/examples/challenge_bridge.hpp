@@ -287,7 +287,28 @@ public:
             return;
         }
         if (n == "AI.RepositionAI") {
-            if (integer(r, 0) != 0) return note(n);
+            // ==== career story ==== (id, location, position, ...) for an AI skater: the game places its rider at slot `position`
+            // of the named locator (the round's start / wait locator); its path starts again with the next AI.StartPath.
+            if (const int id = integer(r, 0); id != 0) {
+                std::string name;
+                if (r.args.size() > 1)
+                    if (const auto* pointer = std::get_if<challenge::LightPointer>(&r.args[1])) {
+                        const auto element = runtime_.element(pointer->pointer);
+                        if (element.bytes.size() >= 4) {
+                            const std::size_t at = std::size_t(element.bytes[0]) << 24 | std::size_t(element.bytes[1]) << 16 | std::size_t(element.bytes[2]) << 8 | element.bytes[3];
+                            if (at && at < element.heap.size()) {
+                                const auto* begin = reinterpret_cast<const char*>(element.heap.data()) + at;
+                                const auto* end = reinterpret_cast<const char*>(element.heap.data()) + element.heap.size();
+                                name.assign(begin, std::find(begin, end, '\0'));
+                            }
+                        }
+                    }
+                for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                started_.erase(id);
+                if (!name.empty()) ai_teleports_.push_back({id, std::move(name), integer(r, 2)});
+                else note(n);
+                return;
+            }
             // The accept (or a host restart) already placed the player and the leader for this attempt.
             if (std::exchange(placed_, false)) return;
             host_.graph_reposition();
@@ -628,6 +649,11 @@ private:
     int board_type_ = 14, board_players_ = 0; // HUD2.eLeaderboardHUDMenuType (14 = undefined), LeaderboardHUDInit's player count
     std::string board_variant_;
     std::vector<std::pair<std::string, bool>> hull_requests_; // (group, load) in call order
+public:
+    struct AiTeleport { int id{}; std::string locator; int position{}; }; // AI.RepositionAI of an AI skater
+    std::vector<AiTeleport> take_ai_teleports() { return std::exchange(ai_teleports_, {}); }
+private:
+    std::vector<AiTeleport> ai_teleports_;
     std::set<int> reels_played_;                              // the highlight reels whose scenes the game has played
     std::vector<std::string> shown_rows_;
     std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path

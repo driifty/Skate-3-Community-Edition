@@ -3141,6 +3141,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             bool skip_at_once=false;}; // TU3 IsNISSkippable 82820068: only STORY / SPOT_INTRO / PRO_CHALLENGE_INTRO scenes hold the skip for 2 s (HOST: set for the celebrations, type 27) // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
         std::optional<StoryNis> story_nis;
         std::vector<std::string> round_hulls; // ==== career story ==== the contest round's props hulls the graph has loaded
+        std::map<int,viewer::host::ChallengeBridge::AiTeleport> rider_places; // ==== career story ==== AI.RepositionAI of the riders, until applied
         float photo_brightness=0.f,photo_saturation=0.f;bool photo_look_set=false; // ==== career story ==== the photo picker's picture effects (0 = as shot)
         // ==== cutscenes ==== the speech of the scene being played (nis_speech.hpp: the take's channel 32 / 33 events -> nis.big
         // streams). User play 2026-11-15: "no voicelines in cutscenes".
@@ -8369,6 +8370,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             lw_system->stop_riders();challenge_bridge->clear_riders();rider_lines.reset();rider_failed.clear();
                             if(options.game_big_dir)try{rider_lines=lw::load_challenge_lines(*options.game_big_dir,active->id);}catch(const std::exception&){}
                             if(rider_lines)std::cout<<"CHALLENGE_RIDER "<<active->id<<": "<<rider_lines->routes.size()<<" AI path chain(s), "<<active->start_slots.size()<<" start slot(s)"<<std::endl;}
+                        for(auto& teleport:challenge_bridge->take_ai_teleports())rider_places[teleport.id]=std::move(teleport);
                         for(int id=1;id<=5;++id){
                             if(!challenge_bridge->spawned(id))continue;
                             if(!lw_system->rider_active(id)&&rider_lines&&!rider_lines->routes.empty()&&!rider_failed.contains(id)){
@@ -8381,6 +8383,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 if(!lw_system->start_rider(id,std::move(route),slot,own_model)){rider_failed.insert(id);
                                     std::cout<<"CHALLENGE_RIDER "<<id<<": no free AI skater to ride (the living world's AI skaters are not loaded)"<<std::endl;}
                             }
+                            // ==== career story ==== AI.RepositionAI(id, location, position): the rider at that slot of the challenge's
+                            // locator, on the recorded chain that begins nearest to it (HOST: TU3's AI picks among the round's
+                            // FilterPaths set); held there until the graph starts its path again.
+                            if(const auto place=rider_places.find(id);place!=rider_places.end()&&lw_system->rider_active(id)&&rider_lines&&!rider_lines->routes.empty()){
+                                if(const auto found=active->locator_slots.find(place->second.locator);found!=active->locator_slots.end()&&!found->second.empty()){
+                                    const auto& slots=found->second;
+                                    const auto spot=slots[(std::min)(static_cast<std::size_t>((std::max)(0,place->second.position)),slots.size()-1)];
+                                    std::size_t best=0;float best_d=std::numeric_limits<float>::max();
+                                    for(std::size_t k=0;k<rider_lines->routes.size();++k){
+                                        if(rider_lines->routes[k].empty())continue;
+                                        const auto head=lw::sample_path(rider_lines->lines.paths[rider_lines->routes[k].front()],0.f).position;
+                                        const float dx=head[0]-spot[12],dy=head[1]-spot[13],dz=head[2]-spot[14],d=dx*dx+dy*dy+dz*dz;
+                                        if(d<best_d){best_d=d;best=k;}}
+                                    std::vector<const lw::AiPath*> route;for(const auto index:rider_lines->routes[best])route.push_back(&rider_lines->lines.paths[index]);
+                                    std::filesystem::path own_model;
+                                    if(const auto models=mission_opponent_models.find(viewer::host::MissionNpcTables::lower(active->id));
+                                       models!=mission_opponent_models.end()&&static_cast<std::size_t>(id-1)<models->second.size())own_model=models->second[static_cast<std::size_t>(id-1)];
+                                    lw_system->start_rider(id,std::move(route),spot,own_model);
+                                    std::cout<<"CHALLENGE_RIDER "<<id<<" placed at "<<place->second.locator<<" slot "<<place->second.position<<" ("<<spot[12]<<','<<spot[13]<<','<<spot[14]
+                                             <<"), chain "<<best<<" begins "<<std::sqrt(best_d)<<" m away"<<std::endl;
+                                }else std::cout<<"CHALLENGE_RIDER "<<id<<": locator "<<place->second.locator<<" is not in the challenge's group"<<std::endl;
+                                rider_places.erase(place);}
                             lw_system->pin_rider(id,challenge_bridge->pinned(id)||!challenge_bridge->path_started(id));
                             if(const auto at=lw_system->rider_position(id))challenge_bridge->set_rider(id,missions::Point{(*at)[0],(*at)[1],(*at)[2]},lw_system->rider_seconds_left(id));
                         }

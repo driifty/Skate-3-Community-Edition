@@ -492,6 +492,12 @@ public:
             a->join_p = {(*authored_spawn)[12], (*authored_spawn)[13], (*authored_spawn)[14]};
             a->join_q = helpers::rotation_of(*authored_spawn);
             a->join_time = 0.f;
+            // the path's head can lie well away from the start slot (street_univ_01: about 30 m): he rides over at about 7 m/s
+            if (a->line) {
+                const auto head = sample_path(*a->line, 0.f).position;
+                const float dx = head[0] - (*authored_spawn)[12], dy = head[1] - (*authored_spawn)[13], dz = head[2] - (*authored_spawn)[14];
+                a->join_seconds = (std::max)(policy_.ai_join_blend, std::sqrt(dx * dx + dy * dy + dz * dz) / 7.f);
+            }
         }
         a->pinned = true; // a spawned rider waits for AI.StartPath
         std::cout << "CHALLENGE_RIDER " << rider << " " << a->model.stem().string() << " on " << a->rider_route.size() << " path(s)" << std::endl;
@@ -1457,6 +1463,7 @@ private:
         std::array<float, 4> join_q{0.f, 0.f, 0.f, 1.f};
         std::array<float, 3> join_p{};
         float join_time = -1.f;      // < 0: not blending
+        float join_seconds = 0.f;    // ==== career story ==== this join's own length (0: policy ai_join_blend): a rider far from his path's head rides over to it
         std::vector<std::size_t> truck_slots; // the board actor's joints under Truck_Front / Truck_Back (mcfly draws them at zero scale)
         mutable SnapTrack snap;      // diagnostics snaps=1
         std::array<float, 3> tele_prev{}; // telemetry only: the previous update's position
@@ -3389,8 +3396,8 @@ private:
             }
             auto p = sample.position;
             if (a.join_time >= 0.f) { // easing from the previous line's last pose
-                const float w = std::clamp(a.join_time / policy_.ai_join_blend, 0.f, 1.f);
-                if (w >= 1.f) a.join_time = -1.f;
+                const float w = std::clamp(a.join_time / (a.join_seconds > 0.f ? a.join_seconds : policy_.ai_join_blend), 0.f, 1.f);
+                if (w >= 1.f) { a.join_time = -1.f; a.join_seconds = 0.f; }
                 const float sign = a.join_q[0] * q[0] + a.join_q[1] * q[1] + a.join_q[2] * q[2] + a.join_q[3] * q[3] < 0.f ? -1.f : 1.f;
                 float len = 0.f;
                 for (unsigned c = 0; c < 4; ++c) { q[c] = a.join_q[c] + (sign * q[c] - a.join_q[c]) * w; len += q[c] * q[c]; }
