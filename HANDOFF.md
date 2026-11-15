@@ -283,6 +283,9 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   countdown; now the idle ride clip until the graph's first update); the announcer names the leading pro (bank
   names); the speech gates are the game's aud_speecheventtuning records (repeat, speaker gap, probability, speed
   window; spch_speech::TuningTable); the player's team logo on the team result screen (logo images still converted).
+- Then (2026-11-15, commits f3168c1, 0507c04; section 32): team logos are read from db.big + fedynamic.big (the
+  converted list is only the fallback); the opposing team's logo = the brand logo of its name (seven names, seven
+  files: INFERRED from the one-to-one match).
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
