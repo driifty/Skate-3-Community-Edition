@@ -2752,7 +2752,9 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   `--online-skate2 <skate,spot,hom|all|none>`, default all; whole games tick for tick against the real Rust game); without
   the data they are games between players of this port. In an online game the pause menu is TU3's online crossbar mode
   (Online Challenge Map on the Challenge Map screen, Start Challenge, Player List, Host Actions > Make Session Private /
-  Public, Quit Session = offline again, still signed in). config.ini
+  Public, Quit Session = offline again, still signed in). In a lobby the HUD is TU3's: the "Challenge Lobby" / "Freeskate"
+  panel (the leaderboard HUD: the game type or location, a row a player, an arrow on the host) and Coach Frank's hints
+  (the tutorial callout movie, 10 s each). config.ini
   `skate_barrier_break = on` is Skate 2's S.K.A.T.E. rule (getting off the board does not fail the attempt; a
   quality-of-life mod of this branch). A `--hidden` run stays offline unless `--online`. Test
   aids: `--online-trace`, `--online-start-alone`, `--online-pick` (join the first listed game), `--online-browse` (the popup

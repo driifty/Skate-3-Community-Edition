@@ -142,6 +142,11 @@ public:
     explicit HudTutorialScreen(std::shared_ptr<const AptMovieContext>);
     ~HudTutorialScreen() override;
     void set_text(std::optional<std::string> hal_id); // nullopt hides
+    // ==== online ==== The same movie as TU3's TutorialInstructionHUD component (HUD group "onlinehuds": the lobby's "Coach Frank
+    // Says" hints). RECOVERED (component update 82667A70 / 82667B58): a new text sends SetState 12 (visible + SizePanel + "intro";
+    // 11 when the box is already up), "#" or its 10 s timer sends 13 (hidden + ClearTricks); the text is the HAL id
+    // GetTutorialHalText returns (826611D8). No AdjustHeight (-10) on this path. nullopt hides; the caller keeps the 10 s.
+    void set_instruction(std::optional<std::string> hal_id);
     // The callout's button row (state 10: FillTrickData over GetTutorialGesturesButtons = [count, gesture, button, connector, ...]):
     // glyph names of buttons.rx2 ("A", "X", "L_Bumper", "R_Trigger", "Stick_Left", "DPad_UpDown" ...). Empty = text only (state 11).
     void set_buttons(std::vector<std::string> buttons);

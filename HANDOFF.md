@@ -15,7 +15,11 @@ Map" and "The pause menu online".
   screenshots against the video, private game + three moves (two across districts) on one server game, Make Session Public,
   three clients into one game by map row / Quick Match / the Sessions tab, a guest following the host's move to another
   district, a 1-Up round started with --online-challenge. ctest 196/196. NOT run: with the Rust game as a member of a moving
-  session, on the live server. Not ported: TU3's Challenge Lobby HUD panel. The user's online.bat exe = a clean build of efef2f7.
+  session, on the live server. The user's online.bat exe = a clean build of the lobby HUD commit (below).
+- LOBBY HUD (same day, user: "Yes, port it"): TU3's "Challenge Lobby" panel is the leaderboard HUD in layout RankName (11)
+  with the host's arrow, its "Coach Frank Says" box the tutorial callout movie (hudtutorial) for 10 s a hint; both traced in
+  TU3 (notes online-lobby-hud.md, research/ONLINE.md "The lobby HUD"). HOST: only hints that are true here are shown (no
+  contacts on those servers). Screens checked against the video; a round still takes the leaderboard movie and gives it back.
 
 S.K.A.T.E., SPOT BATTLE AND HALL OF MEAT SHARED WITH THE SKATE 2 RUST PORT: SKATE 2'S OWN SCRIPTS (2026-11-15, Claude online
 session; the goal check wanted the other challenge types shared with Skate 2 players and wire evidence of the Skate 3 physics

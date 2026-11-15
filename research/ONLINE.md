@@ -287,7 +287,46 @@ model as it opens (`MissionHost::populate_online_map`, the career's listings aga
   to Challenge from `ots_univ_01_ol` to `skate_dwtn_02`: both load Downtown and arrive at the spot, still the one game
   with both members on the server; a 1-Up round between two clients started with `--online-challenge`. ctest 196/196 at
   the commit. NOT run: the Skate 2 Rust GAME as a member of a session that moves, the live server.
-- Not ported: TU3's "Challenge Lobby" HUD panel (bottom right: type and player names) and its Coach Frank line.
+
+**The lobby HUD: the "Challenge Lobby" panel and Coach Frank's hints (2026-11-15).** Traced in TU3 with IDA on a copy of
+the symbol database (side-session notes `online-lobby-hud.md`; work folder `research/private/tu3/symbols/lobbyhud`) and
+checked against the user's video.
+- RECOVERED: `StateOnlineGame::OnEnterState` opens two HUD groups (`FrontEndManager::OpenOnlineLobbyHuds` 825DF238):
+  "lobbyhud" = {leaderboard, timer}, visible in LobbySkate only (Event_Enter / Event_Exit, `HUDGroup::SetVisible`
+  82C10AC0), and "onlinehuds" = {onlineeventlog, tutorialinstruction}, up for the whole state.
+- **The panel is the leaderboard HUD** (`hud2/leaderboardhud`, the movie Party Play and the rounds already use). 826E7D40
+  fills it on every roster or attribute change: layout `eLeaderBoardHUD_RankName` = 11 (the movie's enum: IntStringInt 0,
+  1up 1, IntString 2, RankNameScore 3, RankNameTime 4, RankNameRoundswon 5, RankNameFloatscore 6, Skate 7, TeamChallenge
+  8, RankNameDistance 9, RankNameFloatDistance 10, RankName 11, TeamnumName 12; 2, 11 and 12 hide the score), a row a
+  player (name "#gamertag", +12 its colour, +56 the local player, +58 the host: the arrow beside the row). The header is
+  `Mission.GetTitle` (825BBFA8): with no challenge running it is the id `ID_FREESKATE_CHALLENGE_LOBBY` ("Challenge
+  Lobby"), in an online free skate `ID_FREESKATE_LOBBY` ("Freeskate"). The line under it (`SetContestVariantNameString`
+  8266A800) is the challenge's template Title (`ID_MISSION_TEMPLATE_OWN_THE_SPOT_TITLE` "Spot Battle", `_SKATE_TITLE`,
+  `_1UP_TITLE`, `_HALLOFMEAT_TITLE`), in a free skate the location's own Title. Port: `main.cpp` "the lobby HUD"
+  (`Session::lobby_players`, `game_place`), `HudLeaderboardScreen::Data::online` = setup block [5]; the round's own
+  block drives the same movie while a round runs. This panel replaces the "waiting for skaters" line the port printed.
+- **Coach Frank Says is the tutorial callout movie** (`hud2/hudtutorial`, component TutorialInstructionHUD; the title is
+  the movie's own static text `ID_TIPS_COACHFRANKSAYS`, the portrait its bitmap). RECOVERED (component update 82667A70 /
+  82667B58): a new text id (`GetTutorialHalText` 826611D8) sends SetState 12 (visible, SizePanel, "intro"; 11 when the
+  box is already up); "#" or its 10 s timer sends 13. Port: `HudTutorialScreen::set_instruction`, 10 s by the clock.
+- TU3's hint producers, RECOVERED but with attribute tests that are not decoded (`Net::GetAttributeValueBool` 4 / 15 /
+  16): as the lobby is (re)entered (826E7120's tail) the host's 8270D398 picks INVITE_CONTACTS / SESSION_SETTINGS /
+  START_CHALLENGE / START_ACTIVITY, a guest's 8270D258 picks ONLINE_CHALLENGE_MAP / INVITE_CONTACTS (about 70 % with
+  fewer than 6 players) / PLAYER_LIST; 8270D7D0 after a challenge (SELECT_NEXT_CHALLENGE ...), 8270D8C0 "You are the
+  new Host", 826E8878 SESSION_PRIVATE / SESSION_PUBLIC (all `ID_ONLINE_HELPER_MESSAGE_*`).
+- HOST: which hint shows here. TU3's commonest one (the user's video: "Invite friends or teammates to your session using
+  the contacts menu") points at contacts, which the Skate 2 port's servers do not have, so only hints that are true in
+  this port are shown: a private session's host gets SESSION_SETTINGS (Host Actions: that server lets nobody into a
+  private game), a public challenge lobby's host gets START_CHALLENGE once enough skaters are in (INFERRED trigger: the
+  arrival that makes it startable), a free skate's host and a host back from a round get SELECT_NEXT_CHALLENGE, a guest
+  gets PLAYER_LIST; SESSION_PUBLIC when the session goes public, "You are the new Host" on a host change. A host alone
+  in a public challenge lobby gets none.
+- RUN hidden, local Rust server (screens against the video, positions equal: panel 0.80 to 0.94 of the height, the box
+  0.44 to 0.58): private Spot Battle lobby (panel, host arrow, SESSION_SETTINGS), public S.K.A.T.E. lobby of two (both
+  rows in their colours, the local one highlighted, the arrow on the host; START_CHALLENGE on the host as the guest
+  arrives, PLAYER_LIST on the guest), a free skate lobby ("Freeskate", "University Central", SELECT_NEXT_CHALLENGE), a
+  1-Up round between two clients: the panel goes as the round loads, the round's leaderboard takes the movie, the panel
+  is back after the results.
 
 **S.K.A.T.E., Spot Battle and Hall of Meat with the Skate 2 port's players: SKATE 2's own scripts (2026-11-15).** For
 these three types on a Skate 3 map the Rust port runs SKATE 2's state graph of a template challenge (its

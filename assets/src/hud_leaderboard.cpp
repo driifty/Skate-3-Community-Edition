@@ -105,7 +105,7 @@ AptValue HudLeaderboardScreen::invoke(const AptValue& object, std::string_view m
     if (object.text == "_global.HUDComponents") {
         if (method == "Leaderboard_GetSetupDataBlock") // 0x8265DBC8
             return array({AptValue::of(data_.count), AptValue::of(0), AptValue::of(data_.layout), AptValue::of("#" + data_.variant),
-                          AptValue::of(data_.teams), AptValue::of(false), AptValue::of(data_.show_players)});
+                          AptValue::of(data_.teams), AptValue::of(data_.online), AptValue::of(data_.show_players)});
         if (method == "Leaderboard_GetLeaderboardNameBlock") { // 0x8265E510: names in rank order, then the two team names
             std::vector<AptValue> items;
             for (int rank = 1; rank <= data_.count; ++rank) items.push_back(AptValue::of(by_rank(rank).name));

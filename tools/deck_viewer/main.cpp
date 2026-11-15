@@ -3850,6 +3850,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // central messages waiting to show (online_play.hpp)
         online_play::Rig online_rig;online_play::SkinBinding online_skin;std::vector<online_play::SkinBinding> online_puppet_skins;std::size_t online_board_slots=0;
         bool online_vote_asked=false,online_vote_done=false; // ==== online ==== the local player's vote on the run being rated
+        bool online_lobby_board=false; // ==== online ==== the lobby panel is up (the leaderboard HUD outside a round)
+        // ==== online ==== the lobby's Coach Frank hint (TU3's TutorialInstructionHUD: the hudtutorial movie, 10 s a hint) and when it goes
+        std::optional<std::string> online_callout;std::chrono::steady_clock::time_point online_callout_until{};bool online_after_round=false,online_could_start=false;
         std::deque<std::string> online_notices;std::uint64_t online_notice_frame=0;bool online_notice_shown=false,online_labels_shown=false;
         // the lobby browser's state (shared with its popup's answer, which can outlive this frame loop)
         struct OnlineBrowser{std::vector<online_play::Session::Listing> games;std::size_t index=0;bool show=false,open=false,asked=false;std::optional<std::size_t> join;};
@@ -10390,7 +10393,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 {static std::uint64_t map_completions=~0ull;if(menu&&mission_host->completions()!=map_completions){map_completions=mission_host->completions();mission_host->populate_map(menu->mission_map_model());}}
                 if(menu)mission_host->fill(menu->mission_entry_model());
                 if(menu&&menu->hud_objective_screen())menu->hud_objective_screen()->set_model(mission_host->objective_hud_model());
-                if(menu&&menu->hud_tutorial_screen()){menu->hud_tutorial_screen()->set_buttons(mission_host->callout_buttons());menu->hud_tutorial_screen()->set_text(mission_host->callout());} // ==== career chain ==== ShowTutorialCalloutHUD
+                if(menu&&menu->hud_tutorial_screen()){menu->hud_tutorial_screen()->set_buttons(mission_host->callout_buttons());auto callout_text=mission_host->callout();
+                    if(callout_text||!online_callout)menu->hud_tutorial_screen()->set_text(std::move(callout_text));
+                    else menu->hud_tutorial_screen()->set_instruction(online_callout);} // ==== online ==== the lobby's Coach Frank hint when no challenge has a callout up // ==== career chain ==== ShowTutorialCalloutHUD
                 if(menu&&menu->hud_distance_screen())menu->hud_distance_screen()->set_model(mission_host->distance_hud_model());
                 // ==== missions ==== the original hud2/hudcentral movie uses the retail per-mission message key.
                 // The display time is still provisional until the native central-message queue timing is recovered.
@@ -12302,6 +12307,56 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                     }
 #if defined(SKATE3_HAS_MISSIONS)
+                    // ==== online ==== the lobby HUD. RECOVERED (TU3 StateOnlineGame; side-session notes online-lobby-hud.md): the HUD
+                    // group "lobbyhud" is the leaderboard HUD (hud2/leaderboardhud), visible in LobbySkate only, filled by
+                    // 826E7D40: layout RankName (11), a row a player (name "#gamertag", its colour, +56 the local player, +58 the
+                    // host: the row's arrow); the title is Mission.GetTitle = "ID_FREESKATE_CHALLENGE_LOBBY", or
+                    // "ID_FREESKATE_LOBBY" in an online free skate (825BBFA8); the line under it (SetContestVariantNameString) is the
+                    // challenge's template Title, in a free skate the location's own Title. The round's block below drives the
+                    // same movie while a round runs.
+                    if(menu)if(auto* online_board=menu->hud_leaderboard_screen()){
+                        const bool online_lobby=online.in_game()&&!online_host&&!online.round_busy();
+                        // The Coach Frank hint as the lobby is (re)entered (TU3 826E7120's tail: the host's 8270D398, a guest's
+                        // 8270D258). HOST: TU3's attribute tests are not decoded, and its commonest hint (invite through the
+                        // contacts menu) points at something the Skate 2 port's servers do not have, so the hints kept are the
+                        // ones that are true here: a private session's host is sent to Host Actions (that server lets nobody
+                        // into a private game), a host with enough skaters to Start Challenge, a free skate's host or a host
+                        // after a round to the Online Challenge Map, a guest to the Player List.
+                        const auto online_hint=[&](const std::string& online_id){online_callout=online_id;online_callout_until=std::chrono::steady_clock::now()+std::chrono::seconds(10);std::cout<<"ONLINE Coach Frank: "<<online_id<<'\n';};
+                        const auto online_lobby_hint=[&]{
+                            const bool online_was_round=std::exchange(online_after_round,false);
+                            if(!online.is_host())online_hint("ID_ONLINE_HELPER_MESSAGE_PLAYER_LIST");
+                            else if(online.game_private())online_hint("ID_ONLINE_HELPER_MESSAGE_SESSION_SETTINGS");
+                            else if(!online.challenge_game()||online_was_round)online_hint("ID_ONLINE_HELPER_MESSAGE_SELECT_NEXT_CHALLENGE");
+                            else if(online.enough_players())online_hint("ID_ONLINE_HELPER_MESSAGE_START_CHALLENGE");
+                        };
+                        if(online_lobby){
+                            assets::HudLeaderboardScreen::Data online_d;
+                            online_d.layout=11;online_d.party_play=false;online_d.online=true;online_d.show_players=true; // eLeaderBoardHUD_RankName
+                            const std::string online_place=online.game_place();
+                            const auto* online_info=online.challenge_info(online_place);
+                            online_d.title=online_info?"ID_FREESKATE_CHALLENGE_LOBBY":"ID_FREESKATE_LOBBY";
+                            if(online_info)online_d.variant=menu->localize_utf8(online_info->net_type==online_play::net::challenge::OWN_THE_SPOT?"ID_MISSION_TEMPLATE_OWN_THE_SPOT_TITLE":online_info->net_type==online_play::net::challenge::HALL_OF_MEAT?"ID_MISSION_TEMPLATE_HALLOFMEAT_TITLE"
+                                :online_info->net_type==online_play::net::challenge::SKATE?"ID_MISSION_TEMPLATE_SKATE_TITLE":"ID_MISSION_TEMPLATE_1UP_TITLE");
+                            else if(mission_host&&!online_place.empty())online_d.variant=menu->localize_utf8(mission_host->challenge_title(online_place));
+                            for(const auto& online_p:online.lobby_players()){
+                                assets::HudLeaderboardScreen::Row online_row;online_row.name="#"+online_p.name;online_row.rank=static_cast<int>(online_d.rows.size())+1;online_row.value=1;
+                                online_row.index=online_p.slot;online_row.highlight=online_p.local;online_row.turn=online_p.host;
+                                online_d.rows.push_back(std::move(online_row));}
+                            online_d.count=static_cast<int>(online_d.rows.size());
+                            online_board->set(online_d);
+                            const bool online_can_start=online.is_host()&&online.challenge_game()&&!online.game_private()&&online.enough_players();
+                            if(!online_board->showing()){online_board->show(true);online_lobby_board=true;std::cout<<"ONLINE lobby panel shown ("<<online_d.count<<" players)\n";online_lobby_hint();}
+                            else if(online_can_start&&!online_could_start)online_hint("ID_ONLINE_HELPER_MESSAGE_START_CHALLENGE"); // INFERRED trigger: the skater that makes the challenge startable arrived
+                            online_could_start=online_can_start;
+                        }else if(online_lobby_board){
+                            online_lobby_board=false;online_callout.reset();
+                            if(!online_host&&online_board->showing())online_board->show(false); // a round's own block has it otherwise
+                            std::cout<<"ONLINE lobby panel hidden\n";
+                        }
+                        for(const auto& online_id:online.take_hints())if(online.in_game())online_hint(online_id); // the session went public, this player became the host
+                    }
+                    if(online_callout&&std::chrono::steady_clock::now()>=online_callout_until)online_callout.reset();
                     // ==== online ==== a challenge round (online_challenge.hpp). The session has the server's round flow; the round
                     // runs on the simulation's ticks (the sim loop feeds it the local skater), and here the other players' facts
                     // go in, this game's go out, and the round's HUD is drawn (the Party Play screens: the same graphs drive them).
@@ -12311,6 +12366,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(auto* board=menu->hud_leaderboard_screen();board&&board->showing())board->show(false);
                             if(auto* cd=menu->hud_countdown_screen())cd->hide();
                             menu->set_party_fade(0.f,0.f);}
+                        online_after_round=true;
                         std::cout<<"ONLINE_CHALLENGE round over\n";};
                     if(const auto online_load=online.take_round_load()){ // the server's loading phase: the challenge's data (seconds, so the game says Busy)
                         if(online_host)online_round_over();

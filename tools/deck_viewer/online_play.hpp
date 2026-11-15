@@ -715,6 +715,33 @@ public:
         const ChallengeInfo* challenge = in_game_ ? challenge_of(game_type_, location_) : nullptr;
         return challenge ? challenge->name : std::string();
     }
+    // The game's place: its challenge's collection, or the free skate location's (empty when this map does not have it).
+    std::string game_place() const {
+        if (!in_game_) return {};
+        if (const ChallengeInfo* challenge = challenge_of(game_type_, location_)) return challenge->name;
+        for (std::size_t k = 0; k < location_keys_.size(); ++k)
+            if (location_keys_[k] == location_) return location_names_[k];
+        return {};
+    }
+    // Enough skaters are in for the host's Start Challenge.
+    bool enough_players() const { return in_game_ && players() >= challenge_min_players(game_type_); }
+    // Once each: Coach Frank hints of the session's own events, as HAL ids (TU3: the session went public 826E8878, this
+    // player became the host 8270D8C0).
+    std::vector<std::string> take_hints() { return std::exchange(hints_, {}); }
+    // The game's players for the lobby panel, by slot.
+    struct LobbyPlayer {
+        std::string name;
+        std::uint8_t slot = 0;
+        bool local = false, host = false;
+    };
+    std::vector<LobbyPlayer> lobby_players() const {
+        std::vector<LobbyPlayer> players;
+        if (!in_game_) return players;
+        players.push_back({nickname_, slot_, true, host_ == user_id_});
+        for (const auto& [id, remote] : remotes_) players.push_back({remote.name, remote.slot, false, remote.user_id == host_});
+        std::sort(players.begin(), players.end(), [](const LobbyPlayer& a, const LobbyPlayer& b) { return a.slot < b.slot; });
+        return players;
+    }
     // Everyone in the game, this player first, then by slot.
     std::vector<std::string> player_names() const {
         std::vector<std::string> names;
@@ -1378,9 +1405,10 @@ private:
             for (const net::PlayerInfo& player : m.players) add_remote(player);
             std::cout << "ONLINE joined game " << m.game << " (type " << int(game_type_) << ", phase " << int(m.phase) << ") in slot " << int(m.slot) << " with " << remotes_.size() << " other player(s)" << (host_ == user_id_ ? ", as its host" : "") << '\n';
             {
-                const ChallengeInfo* challenge = challenge_of(game_type_, location_);
-                const std::string what = challenge ? "Online challenge" : "Online free skate";
-                say(remotes_.empty() ? what + ": waiting for skaters" : what + ": " + std::to_string(remotes_.size() + 1) + " skaters");
+                // No line for the player: the lobby panel (TU3's "Challenge Lobby" / "Freeskate" leaderboard HUD) shows the game and
+                // who is in it.
+                const ChallengeInfo* challenge = challenge_anywhere(game_type_, location_);
+                std::cout << "ONLINE " << (challenge ? "online challenge " + challenge->name : std::string("online free skate")) << ": " << remotes_.size() + 1 << " skater(s)\n";
             }
             moving_.reset();
             if (place_known(game_type_, location_)) {
@@ -1417,7 +1445,10 @@ private:
             pending_join_.reset();
             break;
         case Kind::Chat: say("[" + name_of(m.user_id) + "]: " + m.text); break;
-        case Kind::HostChanged: host_ = m.user_id; break;
+        case Kind::HostChanged:
+            if (m.user_id == user_id_ && host_ != user_id_) hints_.push_back("ID_ONLINE_CHALLENGE_YOU_ARE_HOST");
+            host_ = m.user_id;
+            break;
         case Kind::GameChange: {
             // The host moves the game (TU3: "Session is moving to a new location"). A place of this map is fine; one of
             // another district is travelled to, the game kept (take_travel); anything else this build does not have.
@@ -1472,7 +1503,11 @@ private:
         }
         case Kind::PrivacyChanged:
             attributes_.is_private = m.is_private;
-            say(m.is_private ? "The session is private" : "The session is public");
+            // TU3's lines here are ID_ONLINE_HELPER_MESSAGE_SESSION_PUBLIC / _PRIVATE in the Coach Frank box. The private one
+            // tells the player to invite through the contacts menu, which this port's servers do not have: a plain line.
+            if (m.is_private) say("The session is private");
+            else hints_.push_back("ID_ONLINE_HELPER_MESSAGE_SESSION_PUBLIC");
+            std::cout << "ONLINE the session is " << (m.is_private ? "private" : "public") << '\n';
             break;
         case Kind::GameProposal:
             // A freeskate activity: this game cannot play one, and a proposal waits for every skater in the world, so it
@@ -1720,6 +1755,7 @@ private:
     std::optional<std::pair<std::uint8_t, std::uint64_t>> moving_; // GameChange: where the host is taking the game
     std::optional<std::string> travel_;                            // take_travel
     std::optional<Move> move_;                                     // take_move
+    std::vector<std::string> hints_;                               // take_hints
     bool wanted_warned_ = false;
     bool round_loading_ = false, round_running_ = false, round_complete_sent_ = false, round_all_complete_ = false, round_results_sent_ = false;
     std::vector<std::uint64_t> round_users_; // by challenge index
