@@ -1449,10 +1449,10 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
         std::string locator;
         bool valid = false;
     };
-    const auto indicators = [&](int record) {
+    const auto indicators_in = [&](const AttribValue* value) { // a VisualIndicators field (an objective's, a contest round's)
         std::vector<Indicator> out;
-        const auto f = model.field(record, k.visual_indicators, scope);
-        if (!f || !f.value->array) return out;
+        struct { const AttribValue* value; } f{value};
+        if (!f.value || !f.value->array) return out;
         for (const auto raw : f.value->array->items) {
             Indicator ind;
             if (raw.size() != 80) {
@@ -1481,6 +1481,10 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
             out.push_back(std::move(ind));
         }
         return out;
+    };
+    const auto indicators = [&](int record) {
+        const auto f = model.field(record, k.visual_indicators, scope);
+        return indicators_in(f ? f.value : nullptr);
     };
     if (follow_distance > 0) {
         std::vector<std::pair<std::uint64_t, std::array<float, 16>>> endpoints;
@@ -1527,12 +1531,28 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
         if (follow_distance > 0 && matching == 1) m.follow_end_volume_id = end_id;
         else if (follow_distance > 0) warn(m.id + ": FTLEndVolume reference did not resolve to exactly one trigger volume");
     }
-    // ---- every objective's spline indicators (S3MIS016)
-    for (std::size_t index = 0; index < objectives.size(); ++index)
-        for (const auto& ind : indicators(objectives[index])) {
+    // ---- every objective's spline indicators (S3MIS016), then every contest round's
+    // ==== career story ==== (user play 2026-11-15: the Maloof jam's lines "aren't counting") a contest round scores only
+    // inside its SpotVolumes and shows where they are with its own VisualIndicators (contest_shared setup_round:
+    // VisualIndicators.AddIndicator(group, CurRound.VisualIndicators[i])): the same tVisualIndicator records as an
+    // objective's. A round's indicators carry `objective` = kRoundIndicator + the round's number (1-based).
+    std::vector<std::pair<std::vector<Indicator>, std::uint32_t>> indicator_lists;
+    for (std::size_t index = 0; index < objectives.size(); ++index) indicator_lists.push_back({indicators(objectives[index]), static_cast<std::uint32_t>(index)});
+    if (const auto rounds = local_field(attrib_hash64("ContestRounds")); rounds && rounds.value->array) {
+        // (the round records are followed as the game's database does it, as the run-time bridge reads them)
+        const assets::ChallengeDb::Ref from{model.rows[static_cast<std::size_t>(rounds.owner)].db, &model.col(rounds.owner), model.vault_of(rounds.owner)};
+        std::uint32_t number = 0;
+        for (const auto& record : model.cdb->follow_all(from, *rounds.value)) {
+            ++number;
+            if (!record) { warn(m.id + ": contest round " + std::to_string(number) + " record not found; its indicators are not shown"); continue; }
+            indicator_lists.push_back({indicators_in(model.cdb->field(record, k.visual_indicators)), missions::Mission::kRoundIndicator + number});
+        }
+    }
+    for (const auto& [indicator_list, indicator_tag] : indicator_lists)
+        for (const auto& ind : indicator_list) {
             if (!ind.valid) continue;
             missions::Mission::SplineIndicator out;
-            out.objective = static_cast<std::uint32_t>(index);
+            out.objective = indicator_tag;
             out.source = ind.kind;
             out.spline_guid = ind.guid;
             if (ind.kind == 1) {

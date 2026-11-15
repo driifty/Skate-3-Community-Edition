@@ -774,3 +774,74 @@ Commits 434a23c, fe63156, a6fa250, e616f35. Checked in hidden scripted runs only
   result until Continue / Retry. NOT YET: the picker screen `challenge/photoselect` (the stand-in result shows), the
   replayed trick under the scene, the magazine page (FE state 69). Also RECOVERED: `<challenge>_photographer` is the
   sign-up character's AlternateLocation (OnStart 2); not read yet.
+
+## 28. The photo picker, opponents, teams, voice lines, and the user's third / fourth reports (2026-11-15 night)
+
+Commits fdbfb23 .. 461a885 and the one after them on `career-story`. Session notes: photoselect-report.md,
+contest-opponents-report.md, team-contests-report.md, challenge-speech-report.md, reda-apose-report.md.
+
+* **The photo picker** (fdbfb23, 6b358af). The result of a photo challenge is the game's `challenge/photoselect` movie
+  over the held photo scene: RT / LT step the shot (the take's FREEZE_CMD token-4 PhotoShot marks; the scene stands at
+  that mark), the brightness and saturation rows drive the replay look. NOT YET: contrast, depth of field, the camera
+  sticks, the magazine page (FE state 69).
+* **A sign-up character's second spot** (1c95113). An OnStart 2 character (the photographers) stands at his
+  `<challenge>_photographer` AlternateLocation while his challenge runs.
+* **Opponents are the challenge's own competitors** (992fa33, b7c5f10). RECOVERED: `Competitors` -> `ai_characters` ->
+  field 4B60FF565334CCD6 -> a `characters_marquee` recipe. Contest, race and 1-Up riders take the competitor's own model
+  (at most 9 recipes built per world) and `AI.RepositionAI(id != 0)` puts a rider on the nearest chain head of its round
+  start slot. HOST: a rider follows one chain; its score is the bridge's timer model, not its tricks.
+* **Team challenges** (461a885 and the result screen after it). The Competitors list is the OPPOSING team; `Online.SetTeam`
+  / `Teams.SetName` give the sides and names; the standings box uses the movie's team layout; the result is screen 35
+  `hudComponents/endchallenge_teams` (both panels, team scores). NOT YET: team logos, the teammate picker, the teammate's
+  own model (he rides as an ambient skater).
+* **Voice lines.** RECOVERED: every ChallengeSpeech native ends in `AudioSystem::PlayMissionSpeech(character, id, param)`.
+  An id of 5000 or more is a stream of `nis.big` (one line at a time; played through `nis_speech`: seen
+  `challenge line 30/8575` at the start of Shingo's Turn). A lower id is an SPCH event of one of four projects:
+  `spch_speech.hpp` reads `<project>_Events.evt` and the banks from the game's archives (`skate3_spch_check <data>
+  --mission ID --parm I:MASK` prints the draw and decodes it; parameter indices are 1-based). The game plays the camera
+  man's lines (character 40; parameter 1 = who hosts: camera man 1, Reda 2, Skate Coach 4) and the announcers' (35 Cuz /
+  36 Cyrus; parameter 1 = the announcer, parameter 2 = bit `1 << (param - 1)` of the call's own parameter) as 2D voices
+  at the Dialogue volume, the phrases of a sentence joined and brought to 48 kHz. Seen: the Maloof round start
+  `403_35_Start + 497_35_Silence_10 + 401_35_RoundStartMeh_rnd2`. NOT YET: sentences that need the leading pro's mask
+  (`aud_characteristics`) or the player's (parameter 4: the new-leader line 411), the main cast (EALayer3: the port has
+  no decoder), living-world voices, the tuning gates (probability, repeat times), subtitles.
+
+### The user's third and fourth reports
+
+* **"points just aren't counting" (the Maloof jam).** `contest_shared` gives a sequence its points only when the
+  competitor has `hitSpotVol`, which a `triggerentercollision` of one of the round's SpotVolumes sets. Rounds 1 and 2 of
+  `street_mmcn_01` score inside sections of the course; ROUND 3 has one spot volume over the whole park and the round
+  starts inside it. The bridge's volume watch only recorded where the player first stood, and the graph's
+  `Trigger.ResetTriggerVolumeState(spot)` (run_round's state enter) was not acted on: no enter, so every line of the
+  final round scored 0. Now the reset forgets who is inside that volume and the player standing in it enters it on the
+  next test (INFERRED from the script's use; the native is not traced). Seen headless
+  (`skate3_challenge_bridge_check <data> street_mmcn_01 --frames 13200 --choice 5800:continue --choice 12300:continue`):
+  `[12636] player enters volume 0x2c701706003d093a`, then `ChallengeManager.SetManualsAreConnectors(true, 0)`. The
+  check's `--sequence` posted the enter itself, which is why it always scored.
+* **A round's section markers.** RECOVERED: `setup_round` adds `CurRound.VisualIndicators[i]`, the same 80-byte
+  tVisualIndicator records as an objective's (round 1 of the Maloof jam: one kind-1 arena spline around the section and
+  six ribbon indicators over its rails). The catalogue now follows `ContestRounds` through the game's database and gives
+  a round's indicators the tag `Mission::kRoundIndicator + round`; the game draws them from the round's set-up to its
+  end. Seen: the blue outline and the six arrows in an overhead shot of round 1. Without them a player could not tell
+  where a line scores. NOT checked: other contests' rounds in play (4 kind-1 splines of `street_dwtn_03` are not in its
+  arena group).
+* **"characters are still missing in the cutscene" (04_Meet_Photographers).** The look slot (colourise + opacity)
+  belongs to a model's bundle and is shared by its instances; the living world writes opacity 0 for a sign-up character
+  that is not shown, and the cast member of the same model (Atiba, the ambassador) then drew at opacity 0 while still
+  casting a shadow. The scene's cast now writes opacity 1 after the living-world pass. Not culling (same picture with
+  `--no-frustum-cull` and `--no-anti-frustums`). Seen: Burnette and Atiba in `--play-movie nis:04_Meet_Photographers`.
+* **"ending playback ... shows the current game".** A highlight reel's scenes (HIGHLIGHT type 4, PHOTO type 6) now show
+  the recorded run: the skater's joints and the board come from the Replay Editor's recording (`ReplayRecorder`, 5400
+  frames), the camera's player avatar is the recorded hips, and nothing is recorded while a reel scene plays. INFERRED
+  alignment: the scene's last instant is the recording's last frame when the reel began (TU3 plays the pinned highlight
+  frames `HighlightStart .. ChallengeReplay.GetLastFrameNumberWritten`; the pins are not carried to the host). Checked
+  only for not breaking the photo ending (a hidden run's player never moves, so the picture is the same).
+* **"Reda is sliding while off his board" (Shingo's Turn).** RECOVERED from the route: `ftl_univ_03`'s only off-board
+  nodes are the last 1.9 s (path serial 11, nodes 25 to 40), starting 0.35 s after a landing. The graph was still in
+  `BLEND_LAND / Straight`, which has no off-board exit, so he held the landing frame while the root went on, then stood
+  frozen in it at the end. HOST: the ground-riding observation goes on until the graph has left the landing, then the
+  off-board one (line replay: `BLEND_LAND -> NB_SPRINT_FWD_CYC -> NB_RUN_FWD_CYC -> NB_WALK_FWD_CYC`); held at the end
+  of the route the graph gets speed 0; a leader placed again (a retry) gets a new graph. TU3's own switch
+  (ResolveOffBoardStatus 824712E0: a 5-frame debounce, then ToggleOffBoardState) is NOT ported. The "A-pose" half of the
+  report has no found cause (no bind-pose source in the pose path; the held landing frame and a stale graph after a
+  retry were the candidates).

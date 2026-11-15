@@ -63,6 +63,11 @@ add_executable(skate3_grain_audio_assets_tests grain_audio_assets_tests.cpp)
 target_link_libraries(skate3_grain_audio_assets_tests PRIVATE skate3_assets)
 add_executable(skate3_collision_audio_probe collision_audio_probe.cpp)
 target_link_libraries(skate3_collision_audio_probe PRIVATE skate3_assets winmm)
+
+# Read-only check of the speech projects' event databases and banks (spch_speech.hpp) against the game's archives.
+add_executable(skate3_spch_check spch_check.cpp)
+target_link_libraries(skate3_spch_check PRIVATE skate3_assets winmm)
+target_compile_definitions(skate3_spch_check PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_definitions(skate3_collision_audio_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_executable(skate3_attrib_field_probe attrib_field_probe.cpp)
 target_link_libraries(skate3_attrib_field_probe PRIVATE skate3_assets)

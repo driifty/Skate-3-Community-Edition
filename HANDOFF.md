@@ -256,6 +256,17 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   collision and placed splines; tool skate3_mission_hull_check, flag --challenge-hull); the photo challenges' ending
   (the highlight reel's photo scene, held under the result). Open: the photo picker screen + magazine page, team contests
   (layout, teammate), filmer AI, AI skater bail, hull checks in other worlds.
+- Then (2026-11-15 night, commits fdbfb23 .. 461a885 and the next; research/CAREER_STORY.md section 28): the photo
+  picker; opponents = the challenge's own competitors; team challenges (sides, names, team standings box, team result
+  screen); VOICE LINES (ids >= 5000 from nis.big; the camera man's and the announcers' SPCH lines from their speech
+  banks, spch_speech.hpp + tool skate3_spch_check; main cast = EALayer3, no decoder). THE USER'S THIRD / FOURTH REPORTS:
+  contest points (Trigger.ResetTriggerVolumeState: the player already inside a spot volume enters it; the Maloof final
+  round is one volume over the park) and the rounds' section markers (ContestRounds' VisualIndicators, tag
+  Mission::kRoundIndicator + round); the cutscene cast drawn at opacity 0 (a look slot is per model bundle, shared with
+  a hidden sign-up character); highlight reel scenes show the recorded run (ReplayRecorder); the leader finishes his
+  landing before he steps off his board, stands at the end of the route, gets a new graph on a retry. Open: the user's
+  retest of all five; the "A-pose" half of the Reda report (no cause found); the new-leader announcer line; AI skater
+  animation in general ("really ass": not reviewed beyond the leader's route end).
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

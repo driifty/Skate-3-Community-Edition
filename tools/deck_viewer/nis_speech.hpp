@@ -225,6 +225,12 @@ public:
         }
     }
     std::size_t lines() const { return lines_.size(); }
+    // Every line has played to its end (or could not be played).
+    bool finished() const {
+        for (const auto& line : lines_)
+            if (!line.failed && !(line.voice && line.voice->done())) return false;
+        return true;
+    }
 
 private:
     struct Line {

@@ -85,6 +85,8 @@ struct Mission {
     struct SplineIndicator { std::uint32_t objective{}; std::uint32_t source{}; /* 0: visual_indicators_sk82 shape at a locator; 1: world-space spline in the challenge arena (grind highlight) */ std::uint64_t spline_guid{}; std::array<float,16> transform{};
         std::vector<std::array<std::array<float,4>,4>> segments; /* source 1: the arena cubic (a,b,c,d), world space */ };
     std::vector<SplineIndicator> spline_indicators;
+    // ==== career story ==== `objective` of a contest round's indicator: kRoundIndicator + the round's number (1-based)
+    static constexpr std::uint32_t kRoundIndicator = 0x10000u;
     // S3MIS013: challenge global data SignupCameraLocation / SignupCameraDirection / SignupCameraFOV (degrees), present
     // when SignupCameraEnabled (field names RECOVERED by attrib hash: B4F74CB7A94FC13B, D94A3802549310F3, 9BAF23F097645AB2,
     // A972EAEFC6C106B6).

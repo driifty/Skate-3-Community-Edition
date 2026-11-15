@@ -2930,12 +2930,20 @@ private:
             }
         }
         npc_graph::Signals s;
-        s.speed = v * rate;
+        // ==== career story ==== held at the end of the route (HOST: the last node), the skater stands: no speed for the graph
+        s.speed = a.leader && a.at_end ? 0.f : v * rate;
         // UpdateRidingFakie 82BB2330 reads the deck velocity against the effective deck Z; the driver applies the actor's flipped state to this sign.
         a.geo_fakie = geometric_fakie(a, n);
         s.fakie = a.geo_fakie;
         s.grind = a.grind_name;
-        s.offboard = (n.flags & 8) != 0;
+        // ==== career story ==== (user play 2026-11-15, Shingo's Turn: "Reda is sliding while off his board") an off-board
+        // stretch that begins right after a landing (ftl_univ_03's last path: flag 8 from 0.35 s after the touchdown, to the
+        // end of the route) reached the graph inside BLEND_LAND, whose Straight state has no off-board exit: it held the
+        // landing frame while the root went on along the line (session notes reda-apose-report.md; the line replay tool
+        // shows BLEND_LAND / Straight on all 114 off-board ticks). HOST: the ground-riding observation goes on until the
+        // graph has left the landing, then the off-board one (stand / walk / run). TU3's own switch is
+        // ResolveOffBoardStatus 824712E0 (a 5-frame debounce, then ToggleOffBoardState): NOT ported.
+        s.offboard = (n.flags & 8) != 0 && !(a.graph && a.graph->tree_name() == "BLEND_LAND");
         if (!s.grind.empty()) air = false; // a grind rides a rail: ground-side observations, grind physical state
         // GenerateSpeedIntents 8246BAA8 -> GeneratePushIntents / GenerateBrakeIntents (doc 22 sec. 10, npc_intents.hpp). `desired` is the line's speed at the
         // look-ahead node; the rubber band scales the replay rate, which scales the measured and the desired speed alike.
@@ -3192,6 +3200,9 @@ private:
     std::size_t& link_of(AiSlot& a) { return a.rider > 0 ? a.rider_link : leader_link_; }
     float rate_of(const AiSlot& a) const { return a.leader && a.rider == 0 ? leader_rate_ : 1.f; } // only the follow leader rubber-bands
     void place_leader(AiSlot& a, std::size_t link) {
+        // ==== career story ==== a leader placed again (a retry, a new challenge on the same slot) is a new actor: the graph
+        // state of his last run goes (he ended it off his board, or in a trick), as an ambient skater's does when it spawns
+        if (a.graph) { reset_graph_state(a); a.graph.reset(); a.graph_failed = false; ensure_graph(a); }
         link_of(a) = link;
         a.line = route_of(a).at(link);
         a.seconds = 0.f;

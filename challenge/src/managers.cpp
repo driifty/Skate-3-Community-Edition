@@ -1032,7 +1032,55 @@ void Managers::bind_misc() {
         return call.push(0.f);
     });
     forward("Teleport", "TeleportLocalPlayerToSessionMarker");
-    for (const char* name : {"PlayNPCSpeechUsingAttribute", "PlayNPCSpeechUsingOverrideAttribute"}) forward("ChallengeSpeech", name);
+    // ==== career story ==== ChallengeSpeech (session notes challenge-speech-report.md 1.2, TU3 82843468..828440E0): every
+    // native ends in AudioSystem::PlayMissionSpeech(character, id, param). A record argument is a tSpeechInfo (BE int32
+    // character, BE int16 id); character 104 or id 0 = nothing. The game gets ChallengeSpeech.PlayMissionSpeech(character,
+    // id, param). The player-index variants (playerID >= 0: a skater's own voice) are only forwarded.
+    const auto activity_int = [this](std::string_view field, int fallback) { // an int32 field of the running activity's records
+        if (const auto* activity = runtime_.current())
+            for (const auto* records : {&activity->records.local_data, &activity->records.global_data, &activity->records.definition})
+                if (*records)
+                    if (const auto* value = runtime_.db().field(*records, assets::attrib_hash64(field)); value && !value->array && value->raw.size() >= 4)
+                        return static_cast<int>(be32(value->raw, 0));
+        return fallback;
+    };
+    // (the 4th value: the activity's HostCharacter, which the audio side reads for the camera man's lines: Reda 30 or
+    // the Skate Coach 31 hosting makes him speak them; 104 = none)
+    const auto mission_speech = [this, activity_int](int character, int id, int param) {
+        if (character == 104 || id == 0) return;
+        Request request;
+        request.name = "ChallengeSpeech.PlayMissionSpeech";
+        request.activity = runtime_.current();
+        request.args = {static_cast<float>(character), static_cast<float>(id), static_cast<float>(param), static_cast<float>(activity_int("HostCharacter", 104))};
+        host().request(request);
+    };
+    const auto speech_info = [this](const void* pointer) -> std::optional<std::pair<int, int>> {
+        const auto element = runtime_.element(pointer);
+        if (element.bytes.size() < 6) return std::nullopt;
+        return std::pair<int, int>{static_cast<int>(be32(element.bytes, 0)), static_cast<int>(static_cast<std::int16_t>(std::uint16_t(element.bytes[4]) << 8 | element.bytes[5]))};
+    };
+    for (const bool with_override : {false, true}) {
+        const char* name = with_override ? "PlayNPCSpeechUsingOverrideAttribute" : "PlayNPCSpeechUsingAttribute";
+        runtime_.bind("ChallengeSpeech", name, [this, name, with_override, mission_speech, speech_info, activity_int](Call& call) {
+            host().request(make_request(std::string("ChallengeSpeech.") + name, call));
+            auto info = speech_info(call.pointer(1));
+            if (!info && with_override) info = std::pair<int, int>{40, 0}; // (the default record: the camera man, no line)
+            if (!info || call.integer(2, -1) >= 0) return 0;
+            int character = info->first;
+            // PlayNPCSpeechOverrideHelper 828437D0: an Unknown (39) speaker is the activity's AudioCharacterOverride
+            if (with_override && character == 39)
+                if (const int other = activity_int("AudioCharacterOverride", 104); other != 104) character = other;
+            mission_speech(character, info->second, call.integer(3, -1));
+            return 0;
+        });
+    }
+    runtime_.bind("ChallengeSpeech", "PlayNPCSpeech", [mission_speech](Call& call) { mission_speech(call.integer(1), call.integer(2), 0); return 0; });
+    runtime_.bind("ChallengeSpeech", "PlayCameramanSpeech", [mission_speech](Call& call) { mission_speech(40, call.integer(1), 0); return 0; });
+    runtime_.bind("ChallengeSpeech", "PlayPhotographerSpeech", [mission_speech, activity_int](Call& call) { mission_speech(activity_int("HostCharacter", 104), call.integer(1), 0); return 0; });
+    runtime_.bind("ChallengeSpeech", "PlayAnnouncerSpeech", [mission_speech, activity_int](Call& call) {
+        mission_speech(activity_int("HostCharacter", 104), call.integer(1), call.integer(2, -1));
+        return 0;
+    });
     for (const char* name : {"BeginSimulPlay", "RegisterHUD", "SimulPlayPlayerComplete"}) forward("SimulPlay", name);
 
     // Challenge.GetGameMode 0x828401D0: sGameInfo.gameMode (Challenge.GameMode: SinglePlayer 1, PartyPlay 2, Tutorial 6 ...).
