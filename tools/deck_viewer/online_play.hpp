@@ -61,6 +61,7 @@ struct ChallengeInfo {
     std::uint64_t key = 0;      // what the server knows it by (challenge_wire_key)
     std::uint8_t net_type = 0;  // Sk8::Net::ChallengeType
     std::string map;            // the map it is on (lower-case stem)
+    std::string title_id;       // its Title (a localisation id)
 };
 
 // The challenge types the port runs (TU3's own graphs, as Party Play runs them) and their type on the wire; nullopt for
@@ -75,14 +76,16 @@ inline std::optional<std::uint8_t> challenge_net_type(int game_type) {
     }
 }
 
-// The key a challenge's games are made under. A Skate 2 Rust port game on a Skate 3 map runs Skate 3's own graph only
-// for 1-Up; its S.K.A.T.E., Spot Battle and Hall of Meat run Skate 2's scripts over the Skate 3 spot, which this port
-// does not have, and two games running different scripts cannot share a round (research/ONLINE.md). The server only
-// offers a player the games whose key its build lists (its Content message), so those three types are made under a key
-// of this port's own: the port's players find each other and the Rust port's players never see the game. 1-Up keeps
-// the retail key (the collection's StringHash64) so both ports meet in it.
-inline std::uint64_t challenge_wire_key(std::string_view name, std::uint8_t net_type, std::uint64_t (*hash)(std::string_view)) {
-    if (net_type == net::challenge::ONE_UP) return hash(name);
+// The key a challenge's games are made under. Two games share a round only when they run the same script the same
+// way, tick for tick. A Skate 2 Rust port game on a Skate 3 map runs Skate 2's scripts for S.K.A.T.E., Spot Battle and
+// Hall of Meat (this port does not have them) and Skate 3's own graph only for 1-Up, and there its runtime differs from
+// this port's in the tick a timer expires, when the HUD and scene events arrive and who reports a scene's end
+// (research/ONLINE.md "Against a Rust-port game"). The server only offers a player the games whose key its build lists
+// (its Content message), so this port's challenge games are made under a key of its own: its players find each other
+// and the Rust port's players are never offered the game. `shared_one_up` (--online-1up-shared, a test switch) keeps
+// the retail key (the collection's StringHash64) for 1-Up, where both ports then meet: PROVISIONAL, not in step yet.
+inline std::uint64_t challenge_wire_key(std::string_view name, std::uint8_t net_type, std::uint64_t (*hash)(std::string_view), bool shared_one_up = false) {
+    if (shared_one_up && net_type == net::challenge::ONE_UP) return hash(name);
     return hash("skate3-native/" + std::string(name));
 }
 
@@ -453,7 +456,8 @@ inline PuppetPose to_puppet(const Rig& rig, const SkinBinding& skin, const Mat4&
 
 // ---- free skate locations ----
 // An online game's location is the key of its `challenges` collection in the retail challenge bank (StringHash64 of the
-// collection's name). PROVISIONAL: the districts' online free skate collections by name, not yet enumerated from db.big.
+// collection's name). The districts' online free skate collections by name: CHECKED 2026-11-15 against the bank's type
+// 22 collections (skate3_challenge_lab db.big --challenges), all sixteen exist with these keys.
 struct District {
     std::string_view map_stem; // the world's map (lower case)
     std::array<std::string_view, 6> locations; // the first is where a new game is made
@@ -522,6 +526,41 @@ public:
         std::vector<ResultRow> rows; // Results, in challenge index order
     };
 
+    // ---- the other games (the lobby browser) ----
+    // A game on the server this build can join: an online free skate at one of the three districts' locations, or a
+    // game of a challenge it plays. On another district's map the game has to travel there first.
+    struct Listing {
+        std::uint32_t game = 0;
+        std::uint8_t net_type = 0;
+        std::string name;     // the location's or the challenge's collection
+        std::string title_id; // a challenge's Title
+        std::string map;      // the map it is on (lower-case stem)
+        int players = 0, max_players = 0;
+        bool in_progress = false; // a challenge under way: a player who joins now watches until the next round
+    };
+    // Asks the server for its games; take_listings() has the answer once (the games other than this game's own).
+    void request_listings(bool asked_by_player) {
+        if (!client_ || !signed_in_) return;
+        browse_requested_ = true;
+        browse_by_player_ = asked_by_player;
+        client_->send(net::client_message::list_lobbies());
+    }
+    struct Listings {
+        std::vector<Listing> games;
+        bool asked_by_player = false;
+    };
+    std::optional<Listings> take_listings() { return std::exchange(listings_, std::nullopt); }
+    // Joins a listed game: at once when it is on this map, else as soon as its map has loaded (the caller travels).
+    void join_listing(const Listing& listing) {
+        if (!client_ || !signed_in_) return;
+        pending_join_ = listing;
+        if (listing.map != map_) return;
+        if (in_game_) leave_game();
+        matchmake_at_ = 0.0;
+        list_requested_ = joined_requested_ = false;
+    }
+    const std::string& map() const { return map_; }
+
     // The challenges this build can play online, once per process (from the retail challenge bank).
     bool has_challenges() const { return !challenges_.empty(); }
     void set_challenges(std::vector<ChallengeInfo> challenges) { challenges_ = std::move(challenges); }
@@ -551,6 +590,7 @@ public:
             if (in_game_) leave_game();
             list_requested_ = joined_requested_ = false;
         }
+        if (pending_join_ && pending_join_->map != stem) pending_join_.reset(); // the player went somewhere else instead
         // The frame loop that ran a round is gone: this game is out of it (the others go on).
         if (in_game_ && (round_running_ || round_loading_)) leave_challenge();
         round_loading_ = false;
@@ -639,7 +679,12 @@ public:
             handle(event);
         }
         if (!client_) return;
-        if (signed_in_ && !in_game_ && (!location_keys_.empty() || wanted())) matchmake();
+        if (signed_in_ && !in_game_ && (!location_keys_.empty() || wanted() || pending_join_)) matchmake();
+        // Once, a few seconds into the first game: are there other games to join? (The game offers them.)
+        if (in_game_ && !browse_offered_ && joined_at_ > 0.0 && now - joined_at_ > 4.0) {
+            browse_offered_ = true;
+            request_listings(false);
+        }
         host_start();
         if (in_game_ && now - alive_sent_ >= 0.25) { // no frame went out (paused, a menu up): still here
             client_->send(net::client_message::busy());
@@ -848,6 +893,20 @@ private:
     // Finds a game: the fullest public free skate in this district, else a new one at the district's first location.
     void matchmake() {
         if (now_ < matchmake_at_) return;
+        if (pending_join_ && pending_join_->map == map_) { // the game the player picked in the browser
+            if (joined_requested_) {
+                if (now_ - join_at_ > 10.0) { // no answer: back to the usual choice
+                    joined_requested_ = false;
+                    pending_join_.reset();
+                }
+                return;
+            }
+            joined_requested_ = true;
+            join_at_ = now_;
+            std::cout << "ONLINE joining game " << pending_join_->game << " (picked: " << pending_join_->name << ")\n";
+            client_->send(net::client_message::join_lobby(pending_join_->game));
+            return;
+        }
         if (const ChallengeInfo* challenge = wanted()) { // a game of that challenge, or a new one
             if (joined_requested_) {
                 if (now_ - join_at_ > 10.0) joined_requested_ = false; // no answer: ask again
@@ -1019,16 +1078,59 @@ private:
     void message(const net::ServerMessage& m) {
         using Kind = net::ServerMessage::Kind;
         switch (m.kind) {
-        case Kind::Lobbies: lobbies_ = m.lobbies; break;
+        case Kind::Lobbies:
+            if (!browse_requested_) {
+                lobbies_ = m.lobbies;
+                break;
+            }
+            browse_requested_ = false;
+            {
+                Listings out;
+                out.asked_by_player = browse_by_player_;
+                for (const net::LobbyInfo& lobby : m.lobbies) {
+                    if ((in_game_ && lobby.game == game_) || lobby.players >= lobby.max_players) continue;
+                    Listing listing;
+                    listing.game = lobby.game;
+                    listing.net_type = lobby.challenge_type;
+                    listing.players = lobby.players;
+                    listing.max_players = lobby.max_players;
+                    listing.in_progress = lobby.phase != net::Phase::LobbySkate;
+                    if (lobby.challenge_type == net::challenge::ONLINE_FREE_SKATE) {
+                        if (!hash_) continue;
+                        for (const District& district : districts)
+                            for (const std::string_view name : district.locations)
+                                if (!name.empty() && hash_(name) == lobby.challenge_key) {
+                                    listing.name = std::string(name);
+                                    listing.map = std::string(district.map_stem);
+                                }
+                    } else {
+                        for (const ChallengeInfo& c : challenges_)
+                            if (c.net_type == lobby.challenge_type && c.key == lobby.challenge_key) {
+                                listing.name = c.name;
+                                listing.title_id = c.title_id;
+                                listing.map = c.map;
+                            }
+                    }
+                    if (!listing.map.empty()) out.games.push_back(std::move(listing)); // else: somewhere this build does not have
+                }
+                std::stable_sort(out.games.begin(), out.games.end(), [](const Listing& a, const Listing& b) { return a.players > b.players; });
+                std::cout << "ONLINE " << out.games.size() << " other game(s) to join of " << m.lobbies.size() << " listed\n";
+                listings_ = std::move(out);
+            }
+            break;
         case Kind::PlayNowResult:
             if (m.code != net::play_now::JOINED) {
                 std::cout << "ONLINE matchmaking result " << int(m.code) << '\n';
+                if (pending_join_) say(m.code == net::play_now::FULL ? "That game is full" : "That game is gone");
+                pending_join_.reset();
                 list_requested_ = joined_requested_ = false; // the game went: look again, not at once
                 matchmake_at_ = now_ + 3.0;
             }
             break;
         case Kind::GameJoined: {
             in_game_ = true;
+            pending_join_.reset();
+            joined_at_ = now_;
             game_ = m.game;
             slot_ = m.slot;
             host_ = m.host;
@@ -1309,6 +1411,11 @@ private:
     double now_ = 0.0, retry_at_ = 0.0, alive_sent_ = 0.0, list_at_ = 0.0, join_at_ = 0.0, matchmake_at_ = 0.0;
     bool signed_in_ = false, in_game_ = false, list_requested_ = false, joined_requested_ = false, loading_ = false;
     std::optional<std::vector<net::LobbyInfo>> lobbies_;
+    // The lobby browser.
+    bool browse_requested_ = false, browse_by_player_ = false, browse_offered_ = false;
+    std::optional<Listings> listings_;
+    std::optional<Listing> pending_join_;
+    double joined_at_ = 0.0;
     std::uint64_t user_id_ = 0, host_ = 0, location_ = 0;
     std::uint8_t game_type_ = net::challenge::ONLINE_FREE_SKATE;
     net::GameAttributes attributes_;

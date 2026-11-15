@@ -1,3 +1,46 @@
+ONLINE CHALLENGES (2026-11-15, Claude online session; user: "make sure you add challenges btw we need challenges working you can
+probably pull from the party play branch for alot of it"; after a live free skate with another player: "IT WORRRKKKS"). Branch
+`online` (worktree ..\skate3-online), commit 72fce66 on top of the party-play merge 85626c4; NOT merged into main, not pushed.
+Test build .TESTING BUILDS\builds\online, launcher .TESTING BUILDS\online.bat (extra flags pass through). Doc: research/ONLINE.md
+"Challenges". Running notes: side-session notes online.md (checkpoint 5 on), online-s2-challenges.md (the Rust protocol's spec).
+- What it is: the Rust port's online challenges are a lockstep of FACTS (each game simulates only its own skater and sends, per tick,
+  what the challenge reads of it; every game runs the whole script for every player on those frames). online/facts.* = a port of its
+  facts coder; tools/deck_viewer/online_challenge.hpp = the round host: TU3's own challenge graph (the missions/ runtime Party Play
+  uses) with one seat per player, the Rust port's pacing rule (contributors / stints), its script random numbers (seeded by the
+  Challenge reset), sync points (spot_battle / hall_of_meat wait for `onlinesynccomplete`), disconnects; online_play.hpp Session =
+  the server's round flow (LoadChallenge -> ChallengeLoaded -> Challenge -> Facts -> Complete -> Results -> FinalResults ->
+  ExitPostChallenge -> LobbySkate), matchmaking by challenge, the Content list; main.cpp feeds the round from the simulation tick
+  and draws the Party Play HUD screens for it.
+- How to play one: config.ini `online_challenge = <name>` or `online.bat --online-challenge <name>`: a placed 1-Up, S.K.A.T.E., Spot
+  Battle or Hall of Meat battle of the district you are in (1up_univ_01, skate_univ_01, ots_univ_01_ol, hom_univ_01 ...; all 72:
+  `skate3_challenge_lab db.big --challenges`). You join a game of it or make one; HOST (no lobby screen yet): whoever made the game
+  starts it 15 s after a second skater is in (--online-start SECONDS; --online-start-alone for the types the server lets one player
+  start), and again after each round.
+- KEYS: the server offers a game only to clients whose Content list has its key. This port's challenge games are made under a key
+  of its own (StringHash64("skate3-native/" + name)), so Rust-port players are never offered them: the Rust port runs Skate 2's
+  scripts for S.K.A.T.E. / Spot Battle / Hall of Meat, and for 1-Up (Skate 3's own graph) its runtime differs from ours in tick-level
+  details (READ in its source: timer expiry tick, hudloaded / scene event timing, the presentation leader rule, float Lua; notes
+  online-s2-1up-ticks.md), so a mixed round would drift apart. `--online-1up-shared` (test switch, off) puts 1-Up on the retail key.
+  Free skate uses the retail keys: shared with every player.
+- LOBBY BROWSER (user: "make it so i can join other lobbies too atm i can only make one yk"): F6, or by itself a few seconds into
+  the first game when there is something to join: the game's popup lists the other joinable games one at a time (Join / Next /
+  Stay); a game on another district is joined by travelling there. `--online-pick` = test aid (first listed game, no popup).
+- HOST simplifications (labelled): voting off online (GetMinPlayersForVoting 99), presentations / scenes / highlight reels complete on
+  the next tick, results show as central messages (no results screen), the view stays on the local skater on other players' turns,
+  a paused game keeps sending standing facts.
+- Checked: lab `--party-all 2 --online --game-mode 5`: 72 challenges, 0 not finished. ctest online_net (facts coder round trip, Facts
+  message). Two hidden clients through the Rust skate2-server built locally with the release key (127.0.0.1:32182), 1up_univ_01:
+  both ran the same states tick for tick (same start player from the seed, lines 110 / 150 / 330, "Score Set: 700", "One Upped!",
+  letters), a full game to three letters, FinalResults on both ([1. Test A 0] [2. Test B 3]), back to the lobby, the host's rematch
+  (new session and seed), then one client quitting mid-round: the other disconnected it at the same tick, the script went
+  special_disconnected -> results. FOUND on the way: the challenge must load in the server's loading phase with Busy on (a load at
+  the Challenge reset stalled the frame loop past the server's 2 s inactivity kick).
+- The user's own live run (online.bat on the live server, 2026-11-15 13:03): free skate, another player joined; "IT WORRRKKKS".
+- NOT checked: a challenge against a real Skate 2 Rust GAME (1-Up is the only type both run). Known gaps for that: the Rust port's
+  presentation leader rule (scene / speech ends only from the first pacing player's FactsNotes.presented) is not ported, its Lua
+  numbers are float (ours double), its natives are its own. S.K.A.T.E. / Spot Battle / Hall of Meat between two port clients: see the
+  next entry / notes for the runs done after this was written.
+
 ONLINE PLAY, FREE SKATE (2026-11-15, Claude online session; user: "implement online that connects to the skate 2 rust servers",
 "dont make a online server just make it so the client can connect to the skate 2 custom servers", "just load the default skater for
 other players", "just spoof the version string its 3.4 rn", then "make sure you add challenges btw ... pull from the party play
@@ -25,8 +68,8 @@ branch"). Branch `online`, worktree ..\skate3-online, NOT merged, not pushed. Te
   server's re-coding, chat, leave; each viewer draws the other's skater where it is (screenshots in the session scratchpad). The LIVE
   server took the probe's sign-in and listed 4 public games (no game joined there from tests).
 - NOT checked: against a real Skate 2 Rust game (how it draws this port's skater is INFERRED from the identical bind poses). No physics
-  flag exists in the protocol. Not done: challenges (next: the party-play branch's challenge runtime + the facts lockstep), remote
-  looks, remote sound, trick HUD record, spectating, chat entry, an online menu, per-index spawn points.
+  flag exists in the protocol. Not done: remote looks, remote sound, trick HUD record, spectating, chat entry, an online menu,
+  per-index spawn points. (Challenges: the entry above.)
 - Two stray EMPTY junctions were made by a mis-quoted command at M:\private and M:\work (dead targets); removing them was blocked
   for Claude: `cmd /c rmdir M:\private` and `cmd /c rmdir M:\work` remove the links.
 

@@ -533,6 +533,16 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   the 127 shared bones have identical bind poses in both games.
 - Tests must not make public games on the live server. Loopback: the Rust `skate2-server` built with the release key
   (`SKATE2_RELEASE_SECRET`, `CARGO_TARGET_DIR` outside its repo) on 127.0.0.1, hidden viewers with `--online --online-server`.
+Online challenges (2026-11-15): the Rust port's challenges are a lockstep of facts, not of simulations. `online/facts.*` (the
+MissionFrame and its coder), `tools/deck_viewer/online_challenge.hpp` (TU3's own challenge graph on every player's facts: the
+missions/ runtime, one seat per player), `online_play.hpp` Session (the server's round flow). A second implementation stays in step
+only if it runs the same script with the same inputs in the same tick order: pacing set (contributors / stints) from
+`AI.RepositionAI`'s flags at the call, script random numbers from the Challenge reset's seed, sync points via the server. Only
+1-Up runs Skate 3's own graph in the Rust port; its other types run Skate 2's scripts, so this port makes those games under its own
+key (`skate3-native/<name>`) and the server's Content filter keeps them apart. A challenge loads in the server's loading phase
+with `Busy` on (the server kicks a game silent for 2 s). Rule for new online work: keep everything the script sees a function of
+the tick and the facts, never of the wall clock or of local-only state.
+
 ## Party Play / TU3 challenge stategraphs (2026-11-14, branch `party-play`, not merged)
 - TU3 challenges (Party Play's four events, and every career challenge) are Lua 5.1 stategraphs in db.big; the port runs them
   as TU3 does: `missions/challenge_runtime` (cStateGraph order, timers), `challenge_data` (self / local / global data from

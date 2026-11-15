@@ -57,8 +57,11 @@ The build prints the build id (`online: release 0.3.4, build 6342bfb2`); the ser
 - One session per process (`online_play::Session::instance()`), kept across map loads. On a district map (University,
   DownTown, Industrial) it asks for the lobby list and joins the fullest public online free skate at one of that
   district's locations, else matchmakes at the district's first location (which makes a public game). Leaving the map
-  leaves the game. PROVISIONAL: the locations are the `freeskate_<district>_<area>` collection names typed into
-  `online_play.hpp` (key = `attrib_hash64(name)`, the `challenges` collection key); not yet enumerated from db.big.
+  leaves the game. The locations are the `freeskate_<district>_<area>` collection names typed into `online_play.hpp`
+  (key = `attrib_hash64(name)`, the `challenges` collection key). CHECKED 2026-11-15 against the bank
+  (`skate3_challenge_lab db.big --challenges`, type 22): all sixteen exist with those keys. The parks' and DLC maps'
+  free skates (`freeskate_park_*`, `freeskate_sksc_hub`, `freeskate_dlc_*`) are not joined: the Rust port offers
+  district worlds only.
 - Sends the local skater once a simulation tick (runs of three, 20 samples a second); `Busy` every 250 ms while no
   tick runs (pause, menus); the recipe (look) is sent empty: a Skate 2 game shows its default skater for one it cannot
   build.
@@ -117,17 +120,46 @@ the same tick order, so turns, scores and results come out of the shared run.
   while the simulation does not step (pause menu) the skater stands and its facts still go out; a game that fell
   behind sends up to three standing ticks more per tick to catch up.
 
-**Which games the Rust port's players share.** A Rust-port game on a Skate 3 map runs Skate 3's own graph only for
-1-Up (`challenge_stategraph\1up.vlt`); its S.K.A.T.E., Spot Battle and Hall of Meat run Skate 2's scripts over the
-Skate 3 spot (skate3.rs ONLINE_GRAFTS), which this port does not have, and two games running different scripts cannot
-share a round. The server lists and matches a game only for clients whose `Content` message has its key
-(server.rs `listed`, `play_now`), so:
+**Which games the Rust port's players share: free skate only, for now.** Two games share a round only when they run
+the same script the same way, tick for tick. A Rust-port game on a Skate 3 map runs Skate 2's scripts over the Skate 3
+spot for S.K.A.T.E., Spot Battle and Hall of Meat (skate3.rs ONLINE_GRAFTS), which this port does not have, and
+Skate 3's own graph only for 1-Up (`challenge_stategraph\1up.vlt`). The server lists and matches a game only for
+clients whose `Content` message has its key (server.rs `listed`, `play_now`), so:
 
-- this game sends `Content` after sign-in: the free skate locations and its challenges' keys;
-- 1-Up games use the retail key (`StringHash64` of the collection's name): both ports' players meet in them;
-- S.K.A.T.E., Spot Battle and Hall of Meat games are made under a key of this port's own
-  (`StringHash64("skate3-native/" + name)`, `online_play::challenge_wire_key`): this port's players find each other
-  there and the Rust port's players are never offered the game.
+- this game sends `Content` after sign-in: the free skate locations (the retail keys: shared with every player) and
+  its challenges' keys;
+- its challenge games are made under a key of this port's own (`StringHash64("skate3-native/" + name)`,
+  `online_play::challenge_wire_key`): this port's players find each other there and the Rust port's players are
+  never offered the game;
+- `--online-1up-shared` (a test switch) makes 1-Up games under the retail key, where both ports' players meet.
+  PROVISIONAL and off: see below.
+
+**Against a Rust-port game (1-Up).** READ in the Rust source 2026-11-15 (side-session notes online-s2-1up-ticks.md,
+file:line cites), NOT run against a Rust game. Its runtime is its own and differs from this port's (TU3's natives as
+Party Play has them) in ways that change the tick things happen on, so a mixed round would drift apart:
+
+- one event queue drained to empty at the end of each tick (a message posted while one is handled is handled in the
+  same tick); host posts after the flush wait a tick;
+- timers: check-then-decrement, so a timer made in tick T expires in tick T + ticks + 1;
+- `hudloaded` one tick after `HUD2.CreateGroup`; no `hudcontinue` / `hudretry` online; `highlightreelcomplete` in the
+  same tick as the call; an empty or non-Skate-3 scene answers `nischallengenotify(1)` at once;
+- a real scene's end and speech ends reach the script only from the lowest-index pacing game's
+  `FactsNotes.presented` (the presentation leader); a leader that never announces hangs every game;
+- Lua numbers are float (this port's handlers compute in double), `GetInt` rounds half away from zero;
+- `Online.GetLocalPlayerID` follows `SwitchCamera` within a tick; `Challenge.OpenLoadingScreen`, `Online.GetGhostID`
+  and `Online.UnpauseSim` are not bound there.
+
+Making 1-Up shareable means matching each of these and then comparing both games' traces (the Rust game's
+`SKATE2_TRACE_ONLINE_INPUTS`, `SKATE2_TRACE_CAREER`, `tools/online_diverge.py`). The Rust game did not build here yet
+(its SDL build's MSBuild step fails on paths past 260 characters under the session's scratch folder: needs a short
+`CARGO_TARGET_DIR`, and cmake on PATH).
+
+**The other games (lobby browser, HOST).** TU3's online menus are not ported. F6 asks the server for its games and
+the game's own popup (popup/sk8popup) shows the ones this build can join, one at a time (Join this game / Next game /
+Stay here): free skates at any of the three districts and this port's challenge games. A few seconds into the first
+game the session looks once by itself and the popup comes up when there is something to join. A game on another
+district is joined by travelling there (`MapTravelRequest`; the session joins once that map is up). `--online-pick`
+(test aid) joins the first listed game without the popup.
 
 **Checked.** Lab: `skate3_challenge_lab db.big x --party-all 2 --online --game-mode 5` runs all 72 placed challenges
 of the four graphs to their end as network games (auto-play). Two hidden game clients through the real Rust server
@@ -176,9 +208,7 @@ LEFTUPLEGTWIST 77). PROVISIONAL: the rest pose of the 21 bones Skate 3 lacks is 
   the lobby browser / online menus (a challenge is chosen in config.ini), freeskate activities (Skate 3's
   `freeskate_ol_*` type 42 graphs), Death Race (`race_shared`), online voting, the results screen (the rows show as
   central messages).
-- Challenges against a Rust-port game: PROVISIONAL. Not ported from the Rust port: the presentation leader rule (scene
-  and speech ends come only from the first pacing player's `FactsNotes.presented`), its Lua numbers (float; this
-  port's handlers compute in double) and its own natives' details. See HANDOFF.md for what was run.
+- Challenges against a Rust-port game: not shared (see "Against a Rust-port game" above).
 - The puppets are copies of the player's own bundle; with puppets reserved the viewer cannot swap the player's
   character in place (`replace_character` refuses while extra actors exist).
 - The puppet board is the rigid retail board on the SKATEBOARD_ROOT bone (trucks and wheels do not turn).
