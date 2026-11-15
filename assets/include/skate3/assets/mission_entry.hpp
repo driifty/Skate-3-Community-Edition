@@ -16,6 +16,13 @@ struct MissionEntryModel {
     // Killed block; the movie's InitRewards shows a line while its amount is > 0 and not earned yet.
     bool rewards_shown=false;std::uint32_t owned_reward=0,killed_reward=0;
     bool can_accept=false;
+    // ==== career story ==== a team challenge's teammates (controls/pick_teammate + challenge_info.InitTeammates; session
+    // notes pick-teammate-report.md). RECOVERED shapes: TeammateSelect.GetSelectedTeammates / GetAvailableTeammates =
+    // [count, name ...] (plain names), GetNumTeammatesForChallenge = 1 or 2, GetTeamName, Mission.ShowCareerTeammates,
+    // Mission.HasUnlockedEnoughTeammatesForChallenge. INFERRED: the number needed = Competitors.Count - 1 of a `Teams`
+    // challenge; the teammates who come along = the first of the roster (the interactive chooser, states 30 / 22, is not
+    // entered: which host event opens it and when the pick is final are not recovered).
+    bool team_challenge=false;int teammate_slots=0;std::string team_name;std::vector<std::string> teammates;
 };
 // Plays the original actionoverlay2/challenge_signup movies and imported controls.
 // Does not synthesize UI geometry, positions, icons, animation or button art.

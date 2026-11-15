@@ -11150,6 +11150,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // every completion (they were built once at startup, so finished challenges never moved to Completed).
                 {static std::uint64_t map_completions=~0ull;if(menu&&mission_host->completions()!=map_completions){map_completions=mission_host->completions();mission_host->populate_map(menu->mission_map_model());}}
                 if(menu)mission_host->fill(menu->mission_entry_model());
+#if defined(SKATE3_HAS_CHALLENGE)
+                // ==== career story ==== the poster of a team challenge: its teammates, from the challenge's own records (`Teams`,
+                // the opposing `Competitors`) and the profile's roster (mission_entry.hpp)
+                if(menu&&retail_challenges&&retail_challenges->db)if(auto& poster=menu->mission_entry_model();poster.view==assets::MissionEntryModel::View::confirmation)
+                    if(const auto* shown=&mission_host->definition()){ // (the poster's challenge: the selected entry, or the running one)
+                        static std::string poster_id;static int poster_slots=0;
+                        if(poster_id!=shown->id){poster_id=shown->id;poster_slots=0;
+                            if(const auto records=challenge::find_challenge(*retail_challenges->db,shown->id);records&&records->global_data){
+                                const auto* teams=retail_challenges->db->field(records->global_data,"Teams");
+                                const auto* others=retail_challenges->db->field(records->global_data,"Competitors");
+                                if(teams&&!teams->array&&std::any_of(teams->raw.begin(),teams->raw.end(),[](std::uint8_t b){return b!=0;})&&others&&others->array)
+                                    poster_slots=std::clamp(static_cast<int>(others->array->items.size())-1,1,2);}std::cout<<"MISSION_ENTRY poster "<<shown->id<<": "<<(poster_slots?"a team challenge, "+std::to_string(poster_slots)+" teammate slot(s), ":"not a team challenge, ")<<menu->teammate_names().size()<<" teammate(s) in the profile"<<std::endl;}
+                        if(poster_slots>0){poster.team_challenge=true;poster.teammate_slots=poster_slots;poster.teammates=menu->teammate_names();
+                            if(const auto* team=menu->team_screen())poster.team_name=team->team_name();}}
+#endif
                 if(menu){ // ==== career story ==== the photo picker's effects are the renderer's replay look, while the picker is open
                     if(menu->photo_index()&&(photo_brightness!=0.f||photo_saturation!=0.f||photo_contrast!=0.f)){viewer::DebugViewer::ReplayLook look;
                         if(photo_contrast!=0.f){look.contrast_near=photo_contrast;look.contrast_far=photo_contrast;} // (untouched: the picture as shot, no look at all)
