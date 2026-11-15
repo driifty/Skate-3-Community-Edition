@@ -101,13 +101,24 @@ public:
     void set_missing_native(MissingNative fallback) { missing_ = std::move(fallback); }
     std::vector<ChallengeValue> missing_native(const std::string& name, std::span<const ChallengeValue> args);
 
-    void start(const std::string& initial_state = "initial"); // queues the change into the initial state
+    // Queues the change into the initial state and delivers it; with `deliver` false it waits in the queue for the
+    // host's first flush (the online round: the graph starts in the first tick).
+    void start(const std::string& initial_state = "initial", bool deliver = true);
     void post(std::string message, ChallengeValue fields = ChallengeValue::table());
     void change_state(const std::string& state);               // ChangeState, from a native or the host
     // One 60 Hz frame: timers count down (expiries post timerexpired), then queued messages and state changes are delivered.
     void tick();
     // Deliver what is queued without advancing timers (after the host posts events mid-frame).
     void pump();
+    // The timers' half of tick(): countdowns step and expiries post timerexpired; nothing is delivered. A host that
+    // orders a frame's posts itself (the online round: mission messages, timers, effects, triggers, then the flush)
+    // calls this and pump() in place of tick().
+    void advance_timers();
+    // Called for every message as it is delivered, before the graph's handlers: the game's own listeners (TU3's
+    // objective manager, teleport manager and presentation director hear a message as the queue reaches it; what they
+    // post goes to the queue's tail).
+    using Receiver = std::function<void(const std::string& message, const ChallengeValue& fields)>;
+    void set_receiver(Receiver receiver) { receiver_ = std::move(receiver); }
 
     // ChallengeTimer (0x82D5C230 ...): ids from 1, frames = (int)(seconds * 60).
     int add_timer(double seconds, bool hud = false);
@@ -160,6 +171,7 @@ private:
     std::vector<std::string> log_;
     std::vector<std::unique_ptr<ChallengeNative>> natives_;
     MissingNative missing_;
+    Receiver receiver_;
     void install_missing_metatables();
 };
 

@@ -189,6 +189,12 @@ public:
     virtual void online_challenge_complete(ChallengeRuntime&, std::span<const ChallengeValue> /*arguments*/) {}
     // GameMode.GetMinPlayersForVoting 0x828393E8 (retail 3): a round of that many players votes on each run.
     virtual int min_players_for_voting() const { return 3; }
+    // Entity.DoesSkaterExist 0x8283C1B8: the player has a skater (online: not one who left).
+    virtual bool skater_exists(int id) const { return id >= 0 && id < player_count(); }
+    // HUD2.CreateGroup made (or met again) the group `name`: HUDManager2 loads its movies and sends hudloaded { GroupHash }.
+    // The port's HUD is drawn by the host, so by default the message is posted at once; an online round posts it on its
+    // next tick.
+    virtual void hud_group_created(ChallengeRuntime&, const std::string& name, double hash, std::size_t components, bool existed);
 };
 
 void register_challenge_natives(ChallengeRuntime&, ChallengeGame&, ChallengeContext&);
@@ -212,8 +218,15 @@ class ChallengeFades {
 public:
     using Post = std::function<void(const std::string& message, ChallengeValue fields)>;
     using Move = std::function<void()>;
+    // ==== online ==== The Skate 2 engine's rules, as the Rust port has them (its challenge/effects.rs and teleport.rs), for
+    // a round that has to run tick for tick like that port's: an effect ends when its time is below 0.001 s and reports at
+    // once (TU3: at 0, the fade in five updates later); ResetEffect reports at once; the teleport manager hears an
+    // effect's end when the queue delivers it (received()) and starts its fade in before that update's effects step.
+    bool skate2_rules = false;
     void start_effect(int effect, double seconds, const Post&);
     void reset_effect(int effect);
+    void reset_effect(int effect, const Post&); // skate2_rules: effectfinished now
+    void received(int effect, const Post&);     // skate2_rules: effectfinished { Effect } was delivered
     // true when the move waits for a transition (it runs later from update / an effect's end), false when it ran now
     bool teleport(double seconds, Move, const Post&);
     void loading_screen(bool open, bool instant);

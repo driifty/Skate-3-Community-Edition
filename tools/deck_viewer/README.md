@@ -2740,11 +2740,14 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   lists the other games it can join in the game's popup (Join this game / Next game / Stay here; it also comes up by itself
   a few seconds into the first game when there is one); a game on another district is joined by loading that district. With
   `online_challenge = <name>` (a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district: `1up_univ_01`,
-  `skate_univ_01`, `ots_univ_01_ol`, `hom_univ_01` ...) it joins or makes that challenge's game and plays its rounds with the
-  other players of this port (the challenge runs on every game from each player's own facts; whoever made the game starts
-  it 15 s after a second skater arrives: `--online-start SECONDS`). A `--hidden` run stays offline unless `--online`. Test
+  `skate_univ_01`, `ots_univ_01_ol`, `hom_univ_01` ...; those the bank marks AvailableOnline) it joins or makes that
+  challenge's game and plays its rounds (the challenge runs on every game from each player's own facts; whoever made the
+  game starts it 15 s after a second skater arrives: `--online-start SECONDS`). 1-Up games are shared with the Skate 2 PC
+  port's players (run against that game: every state change on the same tick); S.K.A.T.E., Spot Battle and Hall of Meat
+  games are between players of this port, because that port runs Skate 2's scripts for them. A `--hidden` run stays offline unless `--online`. Test
   aids: `--online-trace`, `--online-start-alone`, `--online-pick` (join the first listed game), `--online-browse` (the popup
-  in a hidden run), `--online-1up-shared` (1-Up under the retail key: not in step with the Skate 2 port's players yet). The
+  in a hidden run), `--online-1up-own` (1-Up games for this port's players only). The game always plays Skate 3's physics;
+  the protocol has no field for it, and a challenge's facts name the tricks by Skate 3's trick keys. The
   build needs the private release key at build time (`private/online`, research/ONLINE.md "The build secret"). `ONLINE` /
   `ONLINE_CHALLENGE` lines in the log say what happened. ctest `online_net`, `online_play_pose`, `online_challenges_lab`.
 - **Debug camera (`[dev] debug_camera = on`):** F2 freezes the game and flies TU3's own Manual Cam (`manual_cam.hpp`,

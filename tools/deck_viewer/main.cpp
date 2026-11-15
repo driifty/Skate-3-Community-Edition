@@ -1470,7 +1470,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path skater_profile="private/skater-drives.s3skel",skater_rig="private/skater-rig.s3rig",skater_parents="private/skater-parents.s3parents";
         std::filesystem::path character_model="private/skater-skinned.s3skater";bool draw_character=true;
         unsigned actor_test_copies=0; // --actor-test N: diagnostic copies of the posed character (living world actor pool render check)
-        static bool online_pick=false; /* --online-pick, once per process */ static bool online_browse_test=false; /* --online-browse */ static bool online_shared_one_up=false; /* --online-1up-shared */ online_play::Settings online_settings;bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
+        static bool online_pick=false; /* --online-pick, once per process */ static bool online_browse_test=false; /* --online-browse */ static bool online_shared_one_up=true; /* --online-1up-own turns it off */ online_play::Settings online_settings;bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
         std::size_t lw_policy_peds=40,lw_policy_ai=3; // --lw-peds N / --lw-ai N: pedestrian pool cap / ambient AI skaters (TU3 40 / 3)
         std::optional<Vec3> fixed_camera_at,fixed_camera_look;
         std::vector<std::array<float,2>> stream_path; float stream_speed=15.f,stream_height=25.f; // ==== world streaming ==== --stream-path test
@@ -1645,7 +1645,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--online-challenge"&&i+1<argc){online_settings.challenge=argv[++i];continue;} // the challenge to play (e.g. 1up_univ_01) instead of free skate
             if(arg=="--online-start"&&i+1<argc){online_settings.start_seconds=std::max(0.,std::stod(argv[++i]));continue;} // the host's start delay in seconds (0 = never)
             if(arg=="--online-start-alone"){online_settings.start_alone=true;continue;} // test aid: one player is enough where the type allows it
-            if(arg=="--online-1up-shared"){online_shared_one_up=true;continue;} // test switch: 1-Up games under the retail key, shared with the Rust port's players (PROVISIONAL: not in step with its runtime yet)
+            if(arg=="--online-1up-shared"){online_shared_one_up=true;continue;} // the default: 1-Up games under the retail key, shared with the Skate 2 Rust port's players
+            if(arg=="--online-1up-own"){online_shared_one_up=false;continue;}   // 1-Up games under this port's own key (its players only)
             if(arg=="--online-browse"){online_browse_test=true;continue;} // test aid: the session's own look at the other games opens the popup as F6 does (also in a --hidden run; --menu-input answers it)
             if(arg=="--online-pick"){online_pick=true;continue;} // test aid: join the first other game the server lists (travelling to its district), no popup
             if(arg=="--living-world"){lw_enabled=true;continue;}
@@ -2006,6 +2007,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!net_type||c.start_locator.empty()||!c.world.starts_with("dist_"))continue;
                 const std::string stem=c.world.substr(5);
                 if(stem!="university"&&stem!="downtown"&&stem!="industrial")continue;
+                // the bank says which challenges are played online (global data AvailableOnline): 10 of the 13 1-Ups, 9 of 10 S.K.A.T.E.s ...
+                {const auto online_self=online_db.data(c);const auto online_flag=online_self?online_self->field("AvailableOnline"):std::nullopt;if(!online_flag||!online_flag->truthy())continue;}
                 online_list.push_back({c.name,online_play::challenge_wire_key(c.name,*net_type,&assets::attrib_hash64,online_shared_one_up),*net_type,stem,c.title_id});}
             std::cout<<"ONLINE "<<online_list.size()<<" challenges playable online (from the game's challenge bank)\n";
             online_play::Session::instance().set_challenges(std::move(online_list));
@@ -12141,7 +12144,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }else online_idle_seconds=0.;
                         for(const auto& online_out:online_host->take_outgoing())online.send_facts(online_out.tick,online_out.stint,online_out.notes,online_out.data);
                         if(const auto online_sync=online_host->take_sync_point())online.send_sync_point(*online_sync);
-                        if(const auto online_result=online_host->take_result())online.round_result(online_result->ranking,online_result->score,online_result->time);
+                        if(const auto online_result=online_host->take_result())online.round_result(online_result->ranking,online_result->score,online_result->time,online_result->finish_reason);
                         for(const auto& l:std::exchange(online_host->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
                         if(menu&&online_host->running()){auto& ctx=online_host->context();
                             // central messages: the original hud2/hudcentral movie with the challenge's formatted text

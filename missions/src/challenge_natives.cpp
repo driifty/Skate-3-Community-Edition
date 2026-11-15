@@ -186,14 +186,13 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     const auto hud_changed = [&g]() { g.hud_changed(); };
     add("HUD2", "GetGroupHash", [](ChallengeRuntime&, Args a) -> Out { return {num(tu3_hash32(gets(a, 0)))}; }); // 0x8284FCC8
     add("HUD2", "CreateGroup", [&c, &g](ChallengeRuntime& r, Args a) -> Out { // 0x8284FD78
+        const bool existed = c.hud.groups.contains(gets(a, 0));
         auto& grp = c.hud.groups[gets(a, 0)];
         grp.components.clear();
         if (a.size() > 2)
             for (const auto& item : a[2].items) if (item.kind == V::Kind::Number) grp.components.push_back(static_cast<int>(item.n));
-        // HUDManager2 loads the group's movies, then sends hudloaded { GroupHash } (the port's HUD is drawn by the host: at once)
-        V m = V::table();
-        m.set("GroupHash", num(tu3_hash32(gets(a, 0))));
-        r.post("hudloaded", m);
+        // HUDManager2 loads the group's movies, then sends hudloaded { GroupHash } (ChallengeGame::hud_group_created)
+        g.hud_group_created(r, gets(a, 0), static_cast<double>(tu3_hash32(gets(a, 0))), grp.components.size(), existed);
         grp.loaded = true;
         g.hud_changed();
         return {handle("hudgroup", static_cast<int>(tu3_hash32(gets(a, 0)) & 0x7FFFFFFF))};
@@ -461,7 +460,7 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("Debug", "DebugTextTimed", none);
     add("Debug", "DebugTextPermanent", [](ChallengeRuntime&, Args) -> Out { return {num(0)}; });
     add("Debug", "RemoveTextPermanent", none);
-    add("Entity", "DoesSkaterExist", [&g](ChallengeRuntime&, Args a) -> Out { const int id = geti(a, 0); return {boolean(id >= 0 && id < g.player_count())}; }); // 0x8283C1B8
+    add("Entity", "DoesSkaterExist", [&g](ChallengeRuntime&, Args a) -> Out { return {boolean(g.skater_exists(geti(a, 0)))}; }); // 0x8283C1B8
     add("Telemetry", "BeginNewRound", none);
     add("Telemetry", "RoundFinished", none);
     add("Telemetry", "SendAttempt", none);
@@ -548,6 +547,12 @@ void challenge_sequence_complete(ChallengeRuntime& rt, ChallengeContext& c, int 
     }
 }
 
+void ChallengeGame::hud_group_created(ChallengeRuntime& rt, const std::string&, double hash, std::size_t, bool) {
+    V m = V::table();
+    m.set("GroupHash", num(hash));
+    rt.post("hudloaded", m);
+}
+
 // ==================================================================== ChallengeFades
 void ChallengeFades::start_effect(int effect, double seconds, const Post& post) { // StartEffect 0x82D5BEB0
     if (effect < 0 || effect > 3) return;
@@ -580,10 +585,22 @@ bool ChallengeFades::teleport(double seconds, Move move, const Post& post) { // 
     move();
     return false;
 }
+void ChallengeFades::reset_effect(int effect, const Post& post) {
+    if (!skate2_rules) return reset_effect(effect);
+    if (effect < 0 || effect > 3) return;
+    auto& s = slots_[static_cast<std::size_t>(effect)];
+    if (!s.active) return;
+    s = {};
+    finished(effect, post);
+}
 void ChallengeFades::finished(int effect, const Post& post) {
     V m = V::table();
     m.set("Effect", num(effect));
     post("effectfinished", m);
+    if (skate2_rules) return; // the teleport manager hears it when the queue delivers it: received()
+    received(effect, post);
+}
+void ChallengeFades::received(int effect, const Post& post) {
     if (!in_transition_) return; // the teleport manager's listener 0x82D55940
     if (effect == 2) {
         for (auto& mv : std::exchange(queue_, {})) mv(); // 0x82D55FA8
@@ -607,6 +624,25 @@ void ChallengeFades::loading_screen(bool open, bool instant) {
 void ChallengeFades::open_loading_screen_now() { reasons_ |= 2u; alpha_ = 1.f; speed_ = 0.f; }
 void ChallengeFades::update(const Post& post) {
     amount_ = 0.f;
+    if (skate2_rules) {
+        // teleport::update before effects::update: the fade in starts after 30 updates and takes its first step in the same one
+        if (in_transition_ && wait_ > 0 && --wait_ == 0) start_effect(1, fade_in_seconds_, post);
+        for (int i = 0; i < 4; ++i) {
+            auto& s = slots_[static_cast<std::size_t>(i)];
+            if (!s.active) continue;
+            s.time -= 0.016666668f;
+            const float half = s.total * 0.5f;
+            float amount = 0.f;
+            if (i == 1) amount = s.total > 0.f ? s.time / s.total : 0.f;
+            else if (i == 2) amount = s.persistent || s.total <= 0.f ? 1.f : (s.total - s.time) / s.total;
+            else if (i == 3) amount = half <= 0.f ? 0.f : s.time <= half ? s.time / half : (s.total - s.time) / half;
+            if (i != 0) amount_ = std::max(amount_, std::clamp(amount, 0.f, 1.f));
+            if (s.time < 0.001f) {
+                if (i == 2) { if (!s.persistent) { s.persistent = true; finished(2, post); } }
+                else { s = {}; finished(i, post); }
+            }
+        }
+    } else {
     for (int i = 0; i < 4; ++i) { // 0x82D5BB80
         auto& s = slots_[static_cast<std::size_t>(i)];
         if (s.finishing) { s = {}; finished(i, post); continue; }
@@ -628,6 +664,7 @@ void ChallengeFades::update(const Post& post) {
         }
     }
     if (in_transition_ && wait_ > 0 && --wait_ == 0) start_effect(1, fade_in_seconds_, post); // 0x82D55A20
+    }
     fe_carry_ += 1.f / 60.f;
     while (fe_carry_ >= 1.f / 30.f - 1e-6f) {
         fe_carry_ -= 1.f / 30.f;

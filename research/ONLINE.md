@@ -120,39 +120,87 @@ the same tick order, so turns, scores and results come out of the shared run.
   while the simulation does not step (pause menu) the skater stands and its facts still go out; a game that fell
   behind sends up to three standing ticks more per tick to catch up.
 
-**Which games the Rust port's players share: free skate only, for now.** Two games share a round only when they run
-the same script the same way, tick for tick. A Rust-port game on a Skate 3 map runs Skate 2's scripts over the Skate 3
-spot for S.K.A.T.E., Spot Battle and Hall of Meat (skate3.rs ONLINE_GRAFTS), which this port does not have, and
-Skate 3's own graph only for 1-Up (`challenge_stategraph\1up.vlt`). The server lists and matches a game only for
-clients whose `Content` message has its key (server.rs `listed`, `play_now`), so:
+**Which games the Rust port's players share: free skate and 1-Up.** Two games share a round only when they run the
+same script the same way, tick for tick. A Rust-port game on a Skate 3 map runs Skate 3's own graph for 1-Up
+(`challenge_stategraph\\1up.vlt`) and Skate 2's scripts over the Skate 3 spot for S.K.A.T.E., Spot Battle and Hall of
+Meat (skate3.rs ONLINE_GRAFTS), which this port does not have. The server lists and matches a game only for clients
+whose `Content` message has its key (server.rs `listed`, `play_now`), so:
 
 - this game sends `Content` after sign-in: the free skate locations (the retail keys: shared with every player) and
   its challenges' keys;
-- its challenge games are made under a key of this port's own (`StringHash64("skate3-native/" + name)`,
-  `online_play::challenge_wire_key`): this port's players find each other there and the Rust port's players are
-  never offered the game;
-- `--online-1up-shared` (a test switch) makes 1-Up games under the retail key, where both ports' players meet.
-  PROVISIONAL and off: see below.
+- 1-Up games keep the retail key (`StringHash64` of the collection's name): both ports' players meet in them
+  (`--online-1up-own` makes them this port's only);
+- S.K.A.T.E., Spot Battle and Hall of Meat games are made under a key of this port's own
+  (`StringHash64("skate3-native/" + name)`, `online_play::challenge_wire_key`): this port's players find each other
+  there and the Rust port's players are never offered a game they would run differently.
+- Only challenges the bank marks `AvailableOnline` are offered (10 of the 13 district 1-Ups, 9 of the 10
+  S.K.A.T.E.s ...): the same set the Rust port lists (`SKATE2_DIAGNOSTIC_ONLINE=list`).
 
-**Against a Rust-port game (1-Up).** READ in the Rust source 2026-11-15 (side-session notes online-s2-1up-ticks.md,
-file:line cites), NOT run against a Rust game. Its runtime is its own and differs from this port's (TU3's natives as
-Party Play has them) in ways that change the tick things happen on, so a mixed round would drift apart:
+**Against a Rust-port game (RUN 2026-11-15).** The Rust game (`skate2-pc`, built from its source with the release key:
+see "Testing against the Rust game") as a peer of this port's client on the local server:
 
-- one event queue drained to empty at the end of each tick (a message posted while one is handled is handled in the
-  same tick); host posts after the flush wait a tick;
-- timers: check-then-decrement, so a timer made in tick T expires in tick T + ticks + 1;
-- `hudloaded` one tick after `HUD2.CreateGroup`; no `hudcontinue` / `hudretry` online; `highlightreelcomplete` in the
-  same tick as the call; an empty or non-Skate-3 scene answers `nischallengenotify(1)` at once;
-- a real scene's end and speech ends reach the script only from the lowest-index pacing game's
-  `FactsNotes.presented` (the presentation leader); a leader that never announces hangs every game;
-- Lua numbers are float (this port's handlers compute in double), `GetInt` rounds half away from zero;
-- `Online.GetLocalPlayerID` follows `SwitchCamera` within a tick; `Challenge.OpenLoadingScreen`, `Online.GetGhostID`
-  and `Online.UnpauseSim` are not bound there.
+- Free skate: the Rust game logs the port's player joining, builds its default skater for it ("empty character")
+  and plays its frames ("delay 5.4, pace 1.000"); this game draws the Rust player's skater standing on its board at
+  the location's spawn (screenshot, side-session notes `online-skate2-player-in-skate3.png`).
+- 1-Up (`1up_univ_02`, the Rust game hosting): facts decode both ways, both draw the same start player from the
+  seed, and with the rules below every state change of the graph lands on the same tick in both games (their trace
+  counts from 1, this one from 0): initial 1 / 0, check_players 2 / 1, setup_run 33 / 32, countdown 193 / 192,
+  perform_run 374 / 373, end_run 1575 / 1574 ... through the rounds; both show the same scores, leaders and round
+  winners, each with its own HUD text. BEFORE the rules below the same run was already the same game (scores 220, 352,
+  254; same winners) with this game's script a constant 6 ticks behind.
+- 1-Up, THIS game hosting (its host start; the Rust game joining with `join:4`): a whole game, 61 of 61 state
+  changes on the same tick through tick 13536 and into the rematch; the Rust game's final results carry this
+  game's row (ranking 1) and its own (three letters, ranking 2); this game showed the same and started the
+  rematch with it.
 
-Making 1-Up shareable means matching each of these and then comparing both games' traces (the Rust game's
-`SKATE2_TRACE_ONLINE_INPUTS`, `SKATE2_TRACE_CAREER`, `tools/online_diverge.py`). The Rust game did not build here yet
-(its SDL build's MSBuild step fails on paths past 260 characters under the session's scratch folder: needs a short
-`CARGO_TARGET_DIR`, and cmake on PATH).
+The Rust port's round rules the host follows (READ in its source, side-session notes `online-s2-1up-ticks.md`, then
+checked by that run). They are the Skate 2 engine's and differ from TU3's as Party Play has them, so they are used
+online only:
+
+- the graph's first state change waits in the queue for the first tick's flush (`ChallengeRuntime::start(...,
+  false)`);
+- one tick queues, in this order: the players who left, the scene / speech ends another game announced, each
+  player's mission messages in index order (air, sequence begin, sequence complete, wipeout almost over, wipeout over,
+  wipeout, off board, teleport complete), the timers' expiries, the effects' ends, the trigger volumes, `hudloaded`
+  for the HUD groups created since the last tick; then one flush delivers it all (`advance_timers`, `pump`);
+- the game's own listeners hear a message as the queue reaches it (`ChallengeRuntime::set_receiver`): the objectives
+  post `objectivecomplete` behind a `sequencecomplete`, the teleport manager moves the skaters and starts its fade in
+  on `effectfinished`, the presentation director goes to its next event;
+- effects (`ChallengeFades::skate2_rules`): an effect ends when its time is below 0.001 s and reports at once (TU3:
+  at 0, and the fade in five updates later); `ResetEffect` reports at once; a faded teleport's fade in starts 30
+  updates after the fade out ended and takes its first step in that update;
+- `hudloaded` comes one tick after `HUD2.CreateGroup` (not for a group that exists already or has no components);
+- a presentation group runs its events inside `StartPresentation` and reports
+  `presentationeventgroupfinished` in the same flush when nothing waited; scene events are dropped (the Rust port
+  drops the 1-Ups' intro scene: its log, "Skate 2 scene, skipped"); `NIS.EnterNISUsingDefinition` and
+  `HighlightReel.PlayHighlightReel` report in the same flush;
+- `Online.GetLocalPlayerID` is this game's index at the start of each tick and follows `Online.SwitchCamera` / a
+  camera teleport within it; `Online.OnlineChallengeComplete`'s table row is picked by it;
+  `Entity.DoesSkaterExist` is false for a player who left;
+- a scene's or speech line's end another game announces (`FactsNotes.presented`, the Rust port's presentation
+  leader) is delivered once, at the tick of the facts that carry it. This game plays no scene and announces none.
+
+NOT matched / open: Lua numbers (the Rust port computes in float, this port's handlers in double: no difference
+seen in 1-Up, whose numbers are small integers and tick counts); `Entity.IsPlayerStanceRegular`; the Rust port's fix
+of `check_players` for a player who left before the graph listed the skaters (script_fixes.rs); voting.
+
+**Physics.** No protocol field names a player's physics: the Rust port's `skate3_physics` flag stays in its own game
+(its replay frames' audio record leaves it out: `online/audio_record.rs` visit()). This game has only Skate 3's
+physics, and that shows where the wire carries it: its frames are that simulation's, and the tricks in a challenge's
+facts (`tricks_ended`) are named by Skate 3's trick keys, `StringHash64` of the ScoreModule's trick name, as the Rust
+port's own Skate 3 physics mode names them (physics/.../scoring/skate3_catalog.rs `lookup`). The log says so at sign-in
+(`ONLINE physics: Skate 3, always`) and counts the tricks reported at the end of a round.
+
+**Testing against the Rust game.** Session scratchpad scripts (not in the repo): `rust-build.ps1` builds `skate2-pc`
+(`cargo build --release --locked -p skate2-pc`, `SKATE2_RELEASE_SECRET` from the private key, target folder outside
+its repo, `CMAKE_GENERATOR=Ninja` inside `vcvars64` with cmake and ninja on PATH: the Visual Studio generator's
+MSBuild step fails on long paths); `rust-run.ps1` runs it as a peer: `SKATE2_GAME_ROOT` = the Skate 2 data folder, a
+scratch `SKATE2_SAVE_ROOT` whose config.json links the Skate 3 data, `SKATE2_DIAGNOSTIC_BACKGROUND_WINDOW=1` (its
+window opens off every monitor), `SKATE2_AUDIO_DUMP` (no sound), `SKATE2_TRACE_ONLINE`, `SKATE2_TRACE_CAREER`,
+`SKATE2_DIAGNOSTIC_ONLINE=create:<net type>:<challenge name>` (or `join:<type>`, `list`),
+`SKATE2_DIAGNOSTIC_ONLINE_START=<lobby ticks>`, `SKATE2_DIAGNOSTIC_TURN_TRICK`. Its `--live-skating` capture mode
+cannot be used online (no main menu). Compare its `career graph <name> @<tick>: enter <state>` lines with this
+game's `ONLINE_CHALLENGE @<tick> STATE a -> b` lines.
 
 **The other games (lobby browser, HOST).** TU3's online menus are not ported. F6 asks the server for its games and
 the game's own popup (popup/sk8popup) shows the ones this build can join, one at a time (Join this game / Next game /
@@ -199,16 +247,17 @@ LEFTUPLEGTWIST 77). PROVISIONAL: the rest pose of the 21 bones Skate 3 lacks is 
 
 ## Not done / open
 
-- NOT RUN against a Skate 2 Rust game: only against the Rust dedicated server (built locally from the same source
-  with the release key) with this port's own clients. How a Skate 2 game draws this port's skater (bone frames, twist
-  bones, the board's truck and wheel bones at bind) is INFERRED from the identical bind poses.
+- How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes
+  the frames and shows its default skater on them; bone frames, twist bones and the board's truck and wheel bones at
+  bind are INFERRED from the identical bind poses.
 - No protocol field says which physics a player uses (the Rust port's `skate3_physics` flag is local only), so
   nothing is reported.
 - Remote looks (recipes), remote sound (the audio record), the trick HUD record, spectating cameras, chat entry,
   the lobby browser / online menus (a challenge is chosen in config.ini), freeskate activities (Skate 3's
   `freeskate_ol_*` type 42 graphs), Death Race (`race_shared`), online voting, the results screen (the rows show as
   central messages).
-- Challenges against a Rust-port game: not shared (see "Against a Rust-port game" above).
+- Against a Rust-port game: S.K.A.T.E., Spot Battle and Hall of Meat are not shared (it runs Skate 2's scripts for
+  them); 1-Up with three or more players and a Rust player leaving mid-round were not run.
 - The puppets are copies of the player's own bundle; with puppets reserved the viewer cannot swap the player's
   character in place (`replace_character` refuses while extra actors exist).
 - The puppet board is the rigid retail board on the SKATEBOARD_ROOT bone (trucks and wheels do not turn).

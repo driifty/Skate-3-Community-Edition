@@ -77,14 +77,15 @@ inline std::optional<std::uint8_t> challenge_net_type(int game_type) {
 }
 
 // The key a challenge's games are made under. Two games share a round only when they run the same script the same
-// way, tick for tick. A Skate 2 Rust port game on a Skate 3 map runs Skate 2's scripts for S.K.A.T.E., Spot Battle and
-// Hall of Meat (this port does not have them) and Skate 3's own graph only for 1-Up, and there its runtime differs from
-// this port's in the tick a timer expires, when the HUD and scene events arrive and who reports a scene's end
-// (research/ONLINE.md "Against a Rust-port game"). The server only offers a player the games whose key its build lists
-// (its Content message), so this port's challenge games are made under a key of its own: its players find each other
-// and the Rust port's players are never offered the game. `shared_one_up` (--online-1up-shared, a test switch) keeps
-// the retail key (the collection's StringHash64) for 1-Up, where both ports then meet: PROVISIONAL, not in step yet.
-inline std::uint64_t challenge_wire_key(std::string_view name, std::uint8_t net_type, std::uint64_t (*hash)(std::string_view), bool shared_one_up = false) {
+// way, tick for tick. A Skate 2 Rust port game on a Skate 3 map runs Skate 3's own graph for 1-Up, and the round host
+// here follows that port's rules for it (online_challenge.hpp; run against the real game 2026-11-15: every state change
+// on the same tick, research/ONLINE.md "Against a Rust-port game"), so 1-Up games keep the retail key (the collection's
+// StringHash64) and both ports' players meet in them. Its S.K.A.T.E., Spot Battle and Hall of Meat run Skate 2's
+// scripts over the Skate 3 spot, which this port does not have: those games are made under a key of this port's own.
+// The server only offers a player the games whose key its build lists (its Content message), so this port's players
+// find each other there and the Rust port's players are never offered a game they would run differently.
+// `shared_one_up` false (--online-1up-own) keeps 1-Up to this port's players too.
+inline std::uint64_t challenge_wire_key(std::string_view name, std::uint8_t net_type, std::uint64_t (*hash)(std::string_view), bool shared_one_up = true) {
     if (shared_one_up && net_type == net::challenge::ONE_UP) return hash(name);
     return hash("skate3-native/" + std::string(name));
 }
@@ -619,12 +620,12 @@ public:
     }
     // The local script finished (Online.OnlineChallengeComplete): the server hears Complete now and this game's own row
     // of the results once every game completed.
-    void round_result(int ranking, int score, float time) {
+    void round_result(int ranking, int score, float time, int finish_reason = 1) {
         if (!client_ || !round_running_) return;
         net::GameResult result;
         result.event_time = time;
         result.score = score;
-        result.finish_reason = 1; // a normal completion
+        result.finish_reason = static_cast<std::uint32_t>(std::max(0, finish_reason)); // 1 = a normal completion
         result.ranking = static_cast<std::uint16_t>(std::clamp(ranking, 0, 0xffff));
         round_result_ = result;
         if (!round_complete_sent_) {
@@ -1005,6 +1006,11 @@ private:
             signed_in_ = true;
             user_id_ = event.user_id;
             say("Signed in as " + nickname_);
+            // What this game reports of its physics. The protocol has no field for a player's physics (the Rust port's
+            // skate3_physics flag never leaves its own game, and the frames' audio record leaves it out), so Skate 3's
+            // physics show where the wire carries them: the skater's frames are this simulation's, and the tricks in a
+            // challenge's facts are named by Skate 3's trick keys (online_challenge.hpp).
+            std::cout << "ONLINE physics: Skate 3, always (this game has no other; no protocol field names a player's physics, a challenge's facts carry Skate 3 trick keys)\n";
             { // what this build can play: the server offers it no other game (and nobody a game it cannot play)
                 std::vector<std::uint64_t> keys;
                 if (hash_)

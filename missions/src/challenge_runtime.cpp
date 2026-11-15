@@ -479,10 +479,10 @@ void ChallengeRuntime::add_value(const std::string& module, const std::string& n
     lua_pop(L_, 1);
 }
 
-void ChallengeRuntime::start(const std::string& initial_state) {
+void ChallengeRuntime::start(const std::string& initial_state, bool deliver) {
     install_missing_metatables();
     change_state(initial_state);
-    pump();
+    if (deliver) pump();
 }
 
 void ChallengeRuntime::post(std::string message, ChallengeValue fields) {
@@ -494,6 +494,11 @@ void ChallengeRuntime::change_state(const std::string& state) {
 }
 
 void ChallengeRuntime::tick() {
+    advance_timers();
+    pump();
+}
+
+void ChallengeRuntime::advance_timers() {
     std::vector<int> expired;
     for (auto it = timers_.begin(); it != timers_.end();) {
         if (it->second.removed) { it = timers_.erase(it); continue; }
@@ -507,7 +512,6 @@ void ChallengeRuntime::tick() {
         m.set("TimerID", ChallengeValue::number(id));
         post("timerexpired", std::move(m));
     }
-    pump();
 }
 
 void ChallengeRuntime::pump() {
@@ -552,6 +556,7 @@ void ChallengeRuntime::execute_change(const std::string& state) {
 }
 
 void ChallengeRuntime::deliver(const std::string& message, const ChallengeValue& fields) {
+    if (receiver_) receiver_(message, fields);
     push(L_, fields);
     const int ref = luaL_ref(L_, LUA_REGISTRYINDEX);
     run_handlers("global", message, ref); // 0x82D05D38: the global state's handlers, then the current state's

@@ -543,6 +543,17 @@ key (`skate3-native/<name>`) and the server's Content filter keeps them apart. A
 with `Busy` on (the server kicks a game silent for 2 s). Rule for new online work: keep everything the script sees a function of
 the tick and the facts, never of the wall clock or of local-only state.
 
+Online rounds follow the Rust port's rules, not TU3's (2026-11-15, checked against the real Rust game: a whole 1-Up game with
+every state change on the same tick). The Rust port's challenge runtime is the Skate 2 engine's and differs from TU3's as Party
+Play has it: the graph starts in the first tick's flush; a tick queues left players, announced scene ends, mission messages,
+timer expiries, effect ends, triggers, hudloaded, then one flush; listeners (objectives, teleports, presentations) hear a message
+as the queue reaches it; an effect ends below 0.001 s and reports at once (TU3: at 0, the fade in five updates later);
+hudloaded comes a tick after HUD2.CreateGroup. These live behind `ChallengeFades::skate2_rules`, `ChallengeRuntime::
+advance_timers / set_receiver / start(deliver = false)` and ChallengeGame hooks whose defaults keep TU3's behaviour, so Party Play
+is unchanged. Never "fix" the online host toward TU3's timing: it has to match the other game. To check a change, run the Rust
+game as a peer (research/ONLINE.md "Testing against the Rust game") and compare its `career graph ... @tick` lines with this
+game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
+
 ## Party Play / TU3 challenge stategraphs (2026-11-14, branch `party-play`, not merged)
 - TU3 challenges (Party Play's four events, and every career challenge) are Lua 5.1 stategraphs in db.big; the port runs them
   as TU3 does: `missions/challenge_runtime` (cStateGraph order, timers), `challenge_data` (self / local / global data from

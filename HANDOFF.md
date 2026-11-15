@@ -1,3 +1,47 @@
+ONLINE AGAINST THE REAL SKATE 2 RUST GAME (2026-11-15, Claude online session, after the goal check said challenges with Skate 2
+players and the physics report were not evidenced). Branch `online`, on top of 1556062; NOT merged, not pushed. Doc: research/ONLINE.md
+"Which games ...", "Against a Rust-port game (RUN)", "Physics", "Testing against the Rust game". Notes: side-session online.md
+checkpoints 10 on, online-s2-1up-ticks.md (the Rust runtime's tick rules, read by a Sonnet agent).
+- The Rust GAME (skate2-pc) now builds here and runs as a test peer (scratchpad rust-build.ps1 / rust-run.ps1 / interop-run.ps1: its
+  window off every monitor, sound to a file, scratch save root with the Skate 3 data linked, SKATE2_DIAGNOSTIC_ONLINE=create|join).
+  The user's own Skate 2 game is `M:\Skate 3 Modding and saves\skate 2 pc\skate2-pc.exe`: never stop skate2-pc.exe by name.
+- FREE SKATE with it: it takes this port's player ("Test A joined", its default skater, frames at pace 1.000); this game draws its
+  skater standing on its board at the spawn (screenshot in the side-session notes: online-skate2-player-in-skate3.png).
+- 1-UP with it (1up_univ_02; the Rust port offers the ten 1-Ups the bank marks AvailableOnline, not 1up_univ_01): first run, before
+  any change: facts decode both ways, same first player from the seed, the same game on both (scores 220 / 352 / 254, leaders,
+  round winners) with this game's script a constant 6 ticks behind. Then the round host was put on the Rust port's rules (the
+  Skate 2 engine's: graph starts in the first tick's flush; one tick queues left players, announced scene ends, mission messages,
+  timers, effects, triggers, hudloaded, then one flush; listeners hear a message as the queue reaches it; effect ends below
+  0.001 s and at once; hudloaded a tick after CreateGroup; presentations in the same flush with scene events dropped; tick-local
+  GetLocalPlayerID). Second run: 32 of 32 state changes on the SAME tick in both games through three rounds, same central messages.
+  So 1-Up games are SHARED with Skate 2 players by default now (retail key); `--online-1up-own` keeps them to this port.
+- S.K.A.T.E., Spot Battle, Hall of Meat stay on this port's own keys: the Rust port runs Skate 2's scripts for them, which this
+  port does not have. Not solvable here without Skate 2's challenge scripts and natives.
+- PHYSICS: no protocol field names a player's physics (the Rust flag is left out of the frames' audio record: its
+  online/audio_record.rs). What this game reports: its frames (the Skate 3 simulation) and, in challenge facts, each ended trick
+  with Skate 3's trick key (`tricks_ended`, as the Rust port's Skate 3 physics mode names them). Log: "ONLINE physics: Skate 3,
+  always"; the round's end line counts the tricks reported.
+- The online challenge list is filtered by the bank's AvailableOnline (as the Rust port lists them): tests use 1up_univ_02.
+- Code: missions ChallengeRuntime advance_timers / set_receiver / start(deliver=false); ChallengeFades skate2_rules, received(),
+  reset_effect(post); ChallengeGame skater_exists, hud_group_created (defaults = the old behaviour: Party Play unchanged, lab
+  --party-all 3 still 72 / 0); tools/deck_viewer/online_challenge.hpp (tick order, presentation director, listeners, presented
+  delivery, tick-local player, trick facts); online_play.hpp (shared 1-Up key default, physics line); main.cpp (AvailableOnline,
+  --online-1up-own).
+- Checked (all on the local Rust server; the Rust game = skate2-pc built here with the release key):
+  - mixed 1-Up, the Rust game hosting (create:4:1up_univ_02), this port joining: 32 of 32 state changes on the same tick, three
+    rounds, same central messages (logs: session scratchpad runs\mixed2).
+  - mixed 1-Up, THIS PORT hosting (its host start, the Rust game joining with join:4): a whole game, 61 of 61 state changes on
+    the same tick through tick 13536 and into the rematch; the Rust game logged "challenge complete: GameResult { score: 3,
+    ranking: 2 }" and FinalResults with this port's row (ranking 1); this port showed [1. Test A 0] [2. RustA 3], went back to
+    the lobby and started the rematch with it (runs\mixed3). "11 tricks of this game reported with their Skate 3 trick keys".
+  - port to port on the new rules: skate_univ_01 (148 of 148 state changes identical on both clients), ots_univ_01_ol (50 of 50,
+    results on both), hom_univ_01 (68 of 68, [1. Test H 15200] [2. Test G 11200] on both).
+  - lab: --party-all 2 --online --game-mode 5 and --party-all 3: 72 challenges, 0 not finished (Party Play keeps TU3's rules).
+  - ctest in the online build: 202 / 202.
+- NOT checked: how the Rust game DRAWS this port's skater (no capture mode online); 1-Up with three or more players or with a Rust
+  player leaving mid-round; the Rust port's check_players fix for a player who left early is not ported; the trick keys in the
+  facts are INFERRED to equal the Rust port's Skate 3 physics mode keys (same hash of the trick's name; not compared on the wire).
+
 ONLINE CHALLENGES (2026-11-15, Claude online session; user: "make sure you add challenges btw we need challenges working you can
 probably pull from the party play branch for alot of it"; after a live free skate with another player: "IT WORRRKKKS"). Branch
 `online` (worktree ..\skate3-online), commit 72fce66 on top of the party-play merge 85626c4; NOT merged into main, not pushed.
