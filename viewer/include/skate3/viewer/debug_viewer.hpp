@@ -83,6 +83,14 @@ struct DebugViewerOptions {
     // Object dropper palette: every object the live dropper may place. Their materials / textures join the visual map at load
     // (after the native world step) so live props can use them; dropper_material_base(name) gives each one's first material id.
     std::vector<std::shared_ptr<const assets::DropperObject>> dropper_palette;
+    // ==== career story ==== challenge hulls: the asset groups of content/missions.big (and the DLC packs) that hold a
+    // challenge's own static geometry (contest ramps and props, cPres_Global.xsf, world space), its collision and grind rails
+    // (cSim_Global.xsf). The groups named here are read with the world (assets::load_district on the group's directory):
+    // their materials / textures join the visual map before the native world step, their geometry, collision and rails are
+    // kept for the game to switch on while the challenge runs (mission_hull). A name no archive holds, or a group without
+    // geometry, is skipped. Session notes challenge-props-design.md.
+    std::vector<std::string> mission_hulls;
+    std::vector<std::filesystem::path> mission_hull_archives; // content/missions.big, then the DLC packs
     std::optional<std::filesystem::path> skater_model;
     // Board-only S3SKTR03 rig (v2 legacy direct bindings also readable).
     // Cannot be combined with the legacy static CAS model.
@@ -328,6 +336,18 @@ public:
     void set_dynamic_collision(std::vector<Triangle> triangles, std::vector<std::pair<std::uint32_t, std::uint32_t>> bodies = {});
     bool move_dynamic_collision(std::uint32_t first, std::span<const Triangle> triangles); // CollisionWorld::move_dynamic
     std::optional<std::uint32_t> dropper_material_base(const std::string& object_name) const;
+    // ==== career story ==== a challenge hull read with the world (DebugViewerOptions::mission_hulls): its geometry in world
+    // space (vertex material ids are the hull's own, one-based: add material_base for the dynamic props), its collision
+    // triangles (world space) and grind rails (world space). nullptr: not loaded / no geometry.
+    struct MissionHull {
+        std::string group;
+        std::vector<assets::SkateVertex> vertices;
+        std::vector<std::uint32_t> indices;
+        std::vector<Triangle> collision;
+        std::vector<assets::SkateRail> rails;
+        std::uint32_t material_base = 0;
+    };
+    const MissionHull* mission_hull(std::string_view group) const;
     // skate.Park palette (DebugViewerOptions::park_palette): a model's geometry (model space, its own material ids) and the visual
     // map material id its first material got (a vertex's material = base + its own material id). nullptr / nullopt when absent.
     const assets::SkateMap* park_model(std::uint64_t arena) const;

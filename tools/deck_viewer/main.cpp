@@ -848,6 +848,9 @@ inline std::uint16_t fade_byte(const Drop& d){
 // Uploads every live prop (plus an optional preview of the held object) and the live collision. Returns the prop count drawn. Every
 // placed prop is solid but the carried one (TU3's line batches see each DMO where it is, falling or not: 82764AB0 flag 2); each prop's
 // triangles (and each live park object's) are a body range of the collision world, moved in place while its body moves (physics_tick).
+// ==== career story ==== the challenge hulls switched on (DebugViewer::mission_hull groups: the running challenge's own
+// ramps and props, a contest round's props): drawn, solid and grindable while they are in this list.
+inline std::vector<std::string> active_hulls;
 inline std::size_t rebuild(skate3::viewer::DebugViewer& viewer,const std::string& map,const Drop* preview,bool collision){
     const auto began=std::chrono::steady_clock::now(); // --park-edit-timing
     std::vector<skate3::assets::SkateVertex> vertices;std::vector<std::uint32_t> indices;std::vector<skate3::Triangle> tris=load_dynamic;
@@ -937,6 +940,14 @@ inline std::size_t rebuild(skate3::viewer::DebugViewer& viewer,const std::string
         fade_drawn=fades;fade_drawn.push_back(preview_fade);
         if(preview)last_preview=*preview;else last_preview.reset();
     }
+    for(const auto& group:active_hulls)if(const auto* hull=viewer.mission_hull(group)){ // ==== career story ==== world space, the hull's own materials
+        const auto base=static_cast<std::uint32_t>(vertices.size());
+        vertices.reserve(vertices.size()+hull->vertices.size());
+        for(auto v:hull->vertices){v.material+=hull->material_base;vertices.push_back(v);}
+        indices.reserve(indices.size()+hull->indices.size());
+        for(const auto i:hull->indices)indices.push_back(base+i);
+        if(collision)tris.insert(tris.end(),hull->collision.begin(),hull->collision.end()); // after every prop / park triangle (their ranges hold)
+    }
     const std::size_t casters=indices.size(); // the props cast; the live park's pieces (static world before) do not
     if(park_session::live)park_session::append_geometry(viewer,vertices,indices,park_ghosts); // ==== skate.Park ==== the live park's pieces
     else park_session::ghosts_uploaded=false; // no held items' vertices in this upload (update_ghost_vertices)
@@ -1017,6 +1028,8 @@ inline std::vector<PlacedSplines> placed_objects(const skate3::viewer::DebugView
         const auto arena=park_session::arena_of(o.id);const auto* m=arena?viewer.park_model(arena):nullptr;
         if(!m||m->rails.empty())continue;
         PlacedSplines p;p.model=arena;p.rows=placed_rows(o.rows);p.rails=&m->rails;out.push_back(p);}
+    for(const auto& group:active_hulls)if(const auto* hull=viewer.mission_hull(group);hull&&!hull->rails.empty()){ // ==== career story ==== a hull's rails are in world space
+        PlacedSplines p;p.model=placed_name_id("hull:"+group);p.rows={{{1.f,0.f,0.f,0.f},{0.f,1.f,0.f,0.f},{0.f,0.f,1.f,0.f},{0.f,0.f,0.f,1.f}}};p.rails=&hull->rails;out.push_back(p);}
     return out;
 }
 inline std::vector<PlacedSplines> placed_pieces(const skate3::viewer::DebugViewer& viewer){
@@ -1823,6 +1836,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool spawn_ground=false; // ==== worlds ==== --spawn-ground: put --spawn on the ground below it (a walk-in teleport's exit locator)
         std::optional<float> spawn_yaw; // --spawn-yaw DEG: the spawn deck's heading, atan2(forward.x, forward.z) as the trace yaw_deg (HOST test placement; default +Z)
         std::vector<std::string> drop_objects; // ==== object dropper ==== --drop-object NAME[,FORWARD[,RIGHT[,YAW_DEG]]] (research/OBJECT_DROPPER.md)
+        std::vector<std::string> forced_hulls; // ==== career story ==== --challenge-hull GROUP
         std::optional<std::uint64_t> dropper_open_at;
         std::string anywhere_test;std::optional<std::uint64_t> anywhere_start_at,photographer_test_at; // ==== Anywhere photos ==== --anywhere-test <id> <start frame> <place frame>
         bool host_park_grinds=false; // ==== park grinds ==== --host-park-grinds: the old load-time copy of the live park's rails (no placed providers)
@@ -2027,6 +2041,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--wallride-trace"){wallride_trace=true;continue;} // ==== wallride ==== per-tick wall probe / response trace
             if(arg=="--host-slide-revert"){host_slide_revert=true;continue;} // ==== slide/revert ==== diagnostic: the old HOST neutral 2732 / 2744
             if(arg=="--drop-object"&&i+1<argc){drop_objects.push_back(argv[++i]);continue;} // ==== object dropper ====
+            if(arg=="--challenge-hull"&&i+1<argc){forced_hulls.push_back(argv[++i]);continue;} // ==== career story ==== HOST diagnostic: a challenge hull (missions.big group) switched on without its challenge
             if(arg=="--dropper-list"){dropper_list=true;continue;}
             if(arg=="--dropper-open-at"&&i+1<argc){dropper_open_at=std::stoull(argv[++i]);continue;}
             if(arg=="--anywhere-test"&&i+3<argc){anywhere_test=argv[++i];anywhere_start_at=std::stoull(argv[++i]);photographer_test_at=std::stoull(argv[++i]);continue;}
@@ -3083,6 +3098,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             bool speech_queued=false; // the scene's speech events were handed to nis_speech (once, during the fade lead)
             bool skip_at_once=false;}; // TU3 IsNISSkippable 82820068: only STORY / SPOT_INTRO / PRO_CHALLENGE_INTRO scenes hold the skip for 2 s (HOST: set for the celebrations, type 27) // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
         std::optional<StoryNis> story_nis;
+        std::vector<std::string> round_hulls; // ==== career story ==== the contest round's props hulls the graph has loaded
         // ==== cutscenes ==== the speech of the scene being played (nis_speech.hpp: the take's channel 32 / 33 events -> nis.big
         // streams). User play 2026-11-15: "no voicelines in cutscenes".
         std::shared_ptr<viewer::nis_speech::Bank> nis_speech_bank;bool nis_speech_tried=false;
@@ -3341,6 +3357,39 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
         else if(mission_host&&(mission_inspect.starts_with("fe:")||mission_inspect.starts_with("park:"))&&mission_inspect!="fe:party_play") // a Challenge Map arrival
             if(const auto p=mission_host->location_position(mission_inspect))options.stream_focus=std::array<float,3>{(*p)[0],(*p)[1],(*p)[2]};
+#endif
+        dropper_live::active_hulls.clear();
+#if defined(SKATE3_HAS_MISSIONS) && defined(SKATE3_HAS_CHALLENGE)
+        // ==== career story ==== challenge hulls of this world (session notes challenge-props-design.md): the missions.big / DLC
+        // pack groups named by the district's challenges (their id, asset group and required hulls, and the groups named after
+        // them: `<challenge>_round_NN_props`, `<challenge>_props_rN`). The viewer reads them with the world and keeps the ones
+        // that hold geometry; nothing is drawn until a challenge switches its hulls on.
+        if(retail_challenges&&options.game_big_dir&&!scene_picker){
+            std::set<std::string> wanted;
+            const auto low=[](std::string v){for(auto& c:v)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return v;};
+            for(const auto& m:retail_challenges->catalog.missions){
+                if(!viewer::host::MissionHost::iequals(m.district,npc_district))continue;
+                wanted.insert(low(m.id));if(!m.asset_group.empty())wanted.insert(low(m.asset_group));
+                for(const auto& hull:m.required_hulls)wanted.insert(hull);}
+            for(const auto& group:forced_hulls)wanted.insert(low(group));
+            options.mission_hull_archives.clear();options.mission_hull_archives.push_back(options.game_big_dir->parent_path()/"content"/"missions.big");
+            try{for(const auto& big:assets::find_dlc_bigs())options.mission_hull_archives.push_back(big);}catch(const std::exception&){}
+            std::set<std::string> groups;
+            static constexpr std::string_view prefix="data/content/missions/";
+            for(const auto& path:options.mission_hull_archives)try{
+                const assets::BigArchive big(path);
+                for(const auto& entry:big.entries()){
+                    const auto name=low(entry.path);
+                    if(!name.starts_with(prefix)||!name.ends_with("cpres_global.xsf"))continue; // a group with a presentation cell
+                    const auto slash=name.find('/',prefix.size());if(slash==std::string::npos)continue;
+                    const auto group=name.substr(prefix.size(),slash-prefix.size());
+                    if(wanted.contains(group)){groups.insert(group);continue;}
+                    for(const auto& w:wanted)if(group.size()>w.size()+1&&group.starts_with(w)&&group[w.size()]=='_'){groups.insert(group);break;}
+                }
+            }catch(const std::exception&){}
+            options.mission_hulls.assign(groups.begin(),groups.end());
+            std::cout<<"MISSION_HULLS "<<npc_district<<": "<<options.mission_hulls.size()<<" challenge groups with a presentation cell ("<<wanted.size()<<" names from the catalogue)"<<std::endl;
+        }
 #endif
         const double viewer_began=load_timing_now();
         viewer::DebugViewer viewer(options);
@@ -8147,6 +8196,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // which the stategraph reaches after the result screen; the host ends the challenge before its end screen, so keep them while it is up.
                     const auto* active=mission_host->active_mission();std::string want=active?active->id:std::string{};
                     if(want.empty()&&menu&&menu->end_challenge_active())want=mission_dmo_id;
+#if defined(SKATE3_HAS_CHALLENGE)
+                    { // ==== career story ==== the challenge's hulls: its own groups from the accept to its end (TU3 loads them in
+                      // wait_for_assetload), a contest round's props between the graph's Load / UnloadAdditionalChallengeHull
+                        if(challenge_bridge)for(auto& [group,load]:challenge_bridge->take_hull_requests()){
+                            std::erase(round_hulls,group);if(load)round_hulls.push_back(group);}
+                        if(want.empty())round_hulls.clear();
+                        std::vector<std::string> hulls;
+                        const auto add_hull=[&](std::string group){for(auto& c:group)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            if(viewer.mission_hull(group)&&std::find(hulls.begin(),hulls.end(),group)==hulls.end())hulls.push_back(std::move(group));};
+                        if(const auto* m=want.empty()?nullptr:mission_host->catalog_mission(want)){
+                            for(const auto& group:m->required_hulls)add_hull(group);
+                            if(m->required_hulls.empty()){add_hull(m->asset_group);add_hull(m->id);}}
+                        for(const auto& group:round_hulls)add_hull(group);
+                        for(const auto& group:forced_hulls)add_hull(group);
+                        if(hulls!=dropper_live::active_hulls){
+                            std::cout<<"MISSION_HULLS active:";for(const auto& group:hulls)std::cout<<' '<<group;std::cout<<(hulls.empty()?" none":"")<<std::endl;
+                            dropper_live::active_hulls=std::move(hulls);
+                            dropper_live::rebuild(viewer,options.map.stem().string(),nullptr,true);}
+                    }
+#endif
                     if(want!=mission_dmo_id&&!dropper_live::objects.empty()){
                         const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
                         const auto before=live.size();std::erase_if(live,[](const dropper_live::Drop& d){return !d.mission.empty();});

@@ -225,6 +225,27 @@ public:
         if (n == "NIS.KillNIS" && presents_nis) { nis_kill_ = true; return; }
         // ChallengePresentation.StartPresentation(group id, event...): each event is a tChallengePresentationEvent {type, arg1,
         // arg2} (argument words into the record's string pool). Type 5 is a cutscene (arg1 = the scene name): it is queued and
+        // ==== career story ==== a contest round's props hull (contest_shared setup_round / cleanup_round): the argument points at
+        // a tRequiredChallengeHull element, a heap string = the missions.big group. The game switches it on / off
+        // (take_hull_requests); the completion message is posted by Managers at the call.
+        if (n == "ChallengeAsset.LoadAdditionalChallengeHull" || n == "ChallengeAsset.UnloadAdditionalChallengeHull") {
+            const bool load = n == "ChallengeAsset.LoadAdditionalChallengeHull";
+            for (const auto& arg : r.args)
+                if (const auto* pointer = std::get_if<challenge::LightPointer>(&arg)) {
+                    const auto element = runtime_.element(pointer->pointer);
+                    if (element.bytes.size() < 4) continue;
+                    const std::size_t at = std::size_t(element.bytes[0]) << 24 | std::size_t(element.bytes[1]) << 16 | std::size_t(element.bytes[2]) << 8 | element.bytes[3];
+                    if (!at || at >= element.heap.size()) continue;
+                    const auto* begin = reinterpret_cast<const char*>(element.heap.data()) + at;
+                    const auto* end = reinterpret_cast<const char*>(element.heap.data()) + element.heap.size();
+                    std::string group(begin, std::find(begin, end, '\0'));
+                    for (auto& c : group) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (group.empty()) continue;
+                    if (trace_) std::cout << "CHALLENGE_BRIDGE " << (load ? "load" : "unload") << " additional hull " << group << std::endl;
+                    hull_requests_.push_back({std::move(group), load});
+                }
+            return;
+        }
         // the group's wait ("presentation:<id>") lasts until its cutscenes are done. The other events are not presented here.
         if (n == "ChallengePresentation.StartPresentation" && presents_nis) {
             const int group = integer(r, 0);
@@ -494,6 +515,8 @@ public:
         const auto it = nis_overrides_.find(scene);
         return it == nis_overrides_.end() ? std::nullopt : std::optional<std::array<float, 6>>(it->second);
     }
+    // The additional hulls the graph asked to load (true) / unload (false) since the last call, in order.
+    std::vector<std::pair<std::string, bool>> take_hull_requests() { return std::exchange(hull_requests_, {}); }
     std::optional<std::string> take_nis_request() { // the next queued cutscene, once the one before it is done
         if (nis_playing_ || nis_queue_.empty()) return std::nullopt;
         nis_playing_ = true;
@@ -577,6 +600,7 @@ private:
     bool results_round_active_ = false;
     int board_type_ = 14, board_players_ = 0; // HUD2.eLeaderboardHUDMenuType (14 = undefined), LeaderboardHUDInit's player count
     std::string board_variant_;
+    std::vector<std::pair<std::string, bool>> hull_requests_; // (group, load) in call order
     std::vector<std::string> shown_rows_;
     std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path
     std::map<int, missions::Point> last_points_;               // each skater's point at the last trigger test

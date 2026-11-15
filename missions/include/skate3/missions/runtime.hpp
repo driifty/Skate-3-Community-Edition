@@ -107,6 +107,10 @@ struct Mission {
     // 1 = the first `count` unfinished objectives active and the rest disabled, re-run after every objective completes).
     std::string world;
     std::string asset_group; // S3MIS020: the missions.big group of its placed props (tut_univ_01 for film_univ_09; INFERRED from the Location locator)
+    // ==== career story ==== challenge hulls (run-time catalogue only): the missions.big groups the challenge loads with
+    // itself (global field 876BF0819AA58858, tRequiredChallengeHull: its own group first, then an extra props hull), lower
+    // case. A contest's per-round props are asked for by its graph (ChallengeAsset.LoadAdditionalChallengeHull).
+    std::vector<std::string> required_hulls;
     std::uint32_t flow_type{0}, flow_count{1};
     // ==== career story ==== Own the Lot (run-time catalogue only, not serialized): a lot's OnlineFreeSkateActivities (the keys of
     // its activities' `challenges` records, the hash of their ids, in the lot's order) and an activity's parent lot (global

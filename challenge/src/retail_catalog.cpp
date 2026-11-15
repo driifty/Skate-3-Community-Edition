@@ -1754,6 +1754,13 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
         const auto group = asset_group_of(location_name(location));
         m.asset_group = group ? *group : m.id;
     }
+    // ---- challenge hulls (session notes challenge-props-design.md): the groups the challenge needs loaded
+    if (const auto hulls = model.field(g, 0x876BF0819AA58858ull, scope); hulls && hulls.value->array)
+        for (const auto raw : hulls.value->array->items) {
+            if (raw.size() < 4) continue;
+            auto name = lower(heap_string(hulls.value->heap, be32(raw, 0)));
+            if (!name.empty()) m.required_hulls.push_back(std::move(name));
+        }
     if (const auto flow = model.field(g, Keys::objective_flow, scope); flow && !flow.value->array && flow.value->raw.size() == 8) {
         m.flow_type = be32(flow.value->raw, 0);
         m.flow_count = be32(flow.value->raw, 4);

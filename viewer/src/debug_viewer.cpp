@@ -552,6 +552,7 @@ struct DebugViewer::Impl {
     std::shared_ptr<CollisionWorld> world;
     std::map<std::string, std::uint32_t> dropper_material_bases; // object dropper palette: name -> material count before it
     std::map<std::uint64_t, std::uint32_t> park_material_bases;   // skate.Park palette: model -> material count before it
+    std::map<std::string, DebugViewer::MissionHull, std::less<>> mission_hulls; // ==== career story ==== challenge hulls by group (stable addresses)
     std::map<std::uint64_t, assets::SkateMap> park_models;        // skate.Park palette geometry (textures moved into the map)
     std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
     std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
@@ -1750,6 +1751,53 @@ struct DebugViewer::Impl {
             std::cout << "PARK palette " << park_models.size() << " models registered with the visual map (" << from_game << " read from the game data, "
                       << shared << " textures shared) in "
                       << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - palette_start).count() << " ms\n";
+        }
+        if (skate && !options.mission_hulls.empty() && !options.mission_hull_archives.empty()) { // ==== career story ==== challenge hulls
+            const auto hulls_start = std::chrono::steady_clock::now();
+            struct LoadedHull { std::optional<assets::District> district; std::vector<Triangle> collision; };
+            std::vector<LoadedHull> loaded(options.mission_hulls.size());
+            std::vector<std::size_t> order(options.mission_hulls.size());
+            std::iota(order.begin(), order.end(), std::size_t{0});
+            offload([&] {
+                std::for_each(std::execution::par, order.begin(), order.end(), [&](std::size_t i) {
+                    for (const auto& archive_path : options.mission_hull_archives) {
+                        try {
+                            assets::WorldArchive archive(assets::WorldStreamLocation{archive_path, "data/content/missions/" + options.mission_hulls[i]});
+                            assets::DistrictLoadOptions load;
+                            load.workers = 1;
+                            auto hull_read = assets::load_district(archive, load);
+                            if (hull_read.map.geometry.vertices.empty()) return; // a Sim-only group (triggers, locators): nothing to draw
+                            for (const auto& extension : hull_read.map.extensions)
+                                if (std::string_view(extension.tag.data(), 4) == "RWCM")
+                                    try { loaded[i].collision = decode_rwcmset(extension.payload).triangles; } catch (const std::exception&) {} // (no clustered mesh)
+                            loaded[i].district = std::move(hull_read);
+                            return;
+                        } catch (const std::exception&) {} // not in this archive
+                    }
+                });
+                return true;
+            });
+            std::size_t vertices = 0, triangles = 0, rails = 0;
+            for (std::size_t i = 0; i < loaded.size(); ++i) {
+                if (!loaded[i].district || mission_hulls.count(options.mission_hulls[i])) continue;
+                auto& hull_data = *loaded[i].district;
+                DebugViewer::MissionHull hull;
+                hull.group = options.mission_hulls[i];
+                hull.material_base = static_cast<std::uint32_t>(skate->materials.size());
+                assets::SkateMap shell; // the materials and textures only: the geometry is drawn through the dynamic props while its challenge runs
+                shell.textures = std::move(hull_data.map.textures);
+                shell.materials = std::move(hull_data.map.materials);
+                assets::merge_skate_object(*skate, shell, {0.f, 0.f, 0.f}, 0.f, hull.group);
+                hull.vertices = std::move(hull_data.map.geometry.vertices);
+                hull.indices = std::move(hull_data.map.geometry.indices);
+                hull.rails = std::move(hull_data.map.rails);
+                hull.collision = std::move(loaded[i].collision);
+                vertices += hull.vertices.size(); triangles += hull.collision.size(); rails += hull.rails.size();
+                mission_hulls.emplace(hull.group, std::move(hull));
+            }
+            std::cout << "MISSION_HULLS " << mission_hulls.size() << " of " << options.mission_hulls.size() << " challenge groups hold geometry: " << vertices << " vertices, "
+                      << triangles << " collision triangles, " << rails << " rails, in "
+                      << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - hulls_start).count() << " ms\n";
         }
         #if SKATE3_HAS_NATIVE_WORLD
         if(skate && options.game_big_dir && options.native_world){
@@ -3051,6 +3099,10 @@ std::optional<std::uint32_t> DebugViewer::park_material_base(std::uint64_t arena
 std::array<float, 2> DebugViewer::park_tint_uv(std::array<float, 3> tint) {
     const auto byte = [](float v) { return std::round(std::clamp(v, 0.f, 1.f) * 255.f); };
     return {byte(tint[0]) + 256.f * byte(tint[1]), byte(tint[2])};
+}
+const DebugViewer::MissionHull* DebugViewer::mission_hull(std::string_view group) const {
+    const auto it = impl_->mission_hulls.find(group);
+    return it == impl_->mission_hulls.end() ? nullptr : &it->second;
 }
 std::optional<std::uint32_t> DebugViewer::dropper_material_base(const std::string& name) const {
     const auto it = impl_->dropper_material_bases.find(name);
