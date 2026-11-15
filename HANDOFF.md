@@ -1,3 +1,35 @@
+ONLINE PLAY, FREE SKATE (2026-11-15, Claude online session; user: "implement online that connects to the skate 2 rust servers",
+"dont make a online server just make it so the client can connect to the skate 2 custom servers", "just load the default skater for
+other players", "just spoof the version string its 3.4 rn", then "make sure you add challenges btw ... pull from the party play
+branch"). Branch `online`, worktree ..\skate3-online, NOT merged, not pushed. Test build .TESTING BUILDS\builds\online, launcher
+.TESTING BUILDS\online.bat (asks for the online name once; muted). Doc: research/ONLINE.md. Running notes: side-session notes online.md.
+- HOST feature: the port is a CLIENT of the Skate 2 Rust port's dedicated servers (protocol 16, release 0.3.4), so its players share
+  that game's lobbies. online/ = a C++ port of skate2-net's client half (own SHA-256 / HMAC / HKDF / ChaCha20-Poly1305 / X25519,
+  transport, every message, the replay-frame range coder, a threaded Winsock client); no server code. ctest online_net.
+- The release key is PRIVATE (user-supplied 2026-11-15, private/online/release-secret.txt + release-server.txt, ignored). The build
+  step skate3_online_release_gen puts only the derived build secret in the exe; never print / commit / ship the key. Build id
+  6342bfb2 = the server's. A new Rust port release needs -DSKATE3_ONLINE_RELEASE_VERSION=<version>.
+- Game side: tools/deck_viewer/online_play.hpp (process-wide Session; Rig / SkinBinding / to_wire / to_puppet; playout) and
+  `==== online ====` hooks in main.cpp. config.ini online = on / off (unset: off), online_name, online_server; --online,
+  --online-name, --online-server, --online-trace; a --hidden run is offline unless --online. On University / DownTown / Industrial
+  it joins the fullest public online free skate of that district (else makes one at the district's first location), teleports the
+  skater to the game's location (the challenge's start locator, 1.2 m apart per slot: PROVISIONAL), sends the skater every tick and
+  draws up to 7 others on puppet slots (copies of the player's own bundle + the retail board) under name tags; joins / leaves / chat
+  as hudcentral messages. Activity proposals are accepted and left at load (LeaveChallenge) so the others can play them.
+- The wire's pose rig = the Skate 2 presentation hierarchy (148 bones). COMPARED: it is Skate 3's own 131-bone presentation skeleton
+  minus the 4 HLP bones plus HEADEND + 20 hair bones at the end; the 127 shared bones have the same order, parents and bit-identical
+  RIG_TPOSE. So the order is derived at run time from the retail SkaterPresentationDB.abin (checked against known indices); only the
+  21 extra bones' rest pose is typed in (PROVISIONAL, installer_manifest group "online").
+- Checked: ctest 197 / 197 in the online build (online_net, online_play_pose new). skate3_online_probe and two hidden viewers against
+  the Rust skate2-server built locally with the release key (127.0.0.1:32182): sign-in, lobby list, join, frames both ways through the
+  server's re-coding, chat, leave; each viewer draws the other's skater where it is (screenshots in the session scratchpad). The LIVE
+  server took the probe's sign-in and listed 4 public games (no game joined there from tests).
+- NOT checked: against a real Skate 2 Rust game (how it draws this port's skater is INFERRED from the identical bind poses). No physics
+  flag exists in the protocol. Not done: challenges (next: the party-play branch's challenge runtime + the facts lockstep), remote
+  looks, remote sound, trick HUD record, spectating, chat entry, an online menu, per-index spawn points.
+- Two stray EMPTY junctions were made by a mis-quoted command at M:\private and M:\work (dead targets); removing them was blocked
+  for Claude: `cmd /c rmdir M:\private` and `cmd /c rmdir M:\work` remove the links.
+
 PLAYTEST BUILD 269237 (2026-11-14, Claude coordinator; user: "add discord rpc saying like skate 3 and while were doing playtesting
 show a link to click to join the discord to test the playtest / include the game icon i gave you for the app / and show the build
 number", "change drifty to driifty", "make it stop scrolling when it gets to the bottom of our text", "build the playtest for me rq

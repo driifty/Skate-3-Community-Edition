@@ -1,0 +1,59 @@
+# Online play: the client of the Skate 2 Rust port's dedicated servers (research/ONLINE.md). No game code here: the
+# connection's encryption, the transport, the protocol's messages, the replay-frame codec and the threaded client.
+add_library(skate3_online STATIC src/crypto.cpp src/range.cpp src/frames.cpp src/protocol.cpp src/transport.cpp src/client.cpp)
+target_include_directories(skate3_online PUBLIC include)
+if(WIN32)
+  target_link_libraries(skate3_online PUBLIC ws2_32 bcrypt)
+endif()
+if(MSVC)
+  target_compile_options(skate3_online PRIVATE /W4 /WX /permissive-)
+endif()
+
+# The release this build plays with. A Skate 2 Rust port server takes only clients that hold its release's build
+# secret (SHA-256 of the release key and the release's version, apps/build_secret.rs there). The key never ships and
+# is never committed: it is read at build time from the ignored private/online/release-secret.txt, and only the
+# secret derived from it goes into the executable (as the Rust game's own executable carries it). Without the file
+# the build still works; its secret is all zero and no release server takes it. release-server.txt beside it names the
+# default server ("host:port").
+set(SKATE3_ONLINE_RELEASE_VERSION "0.3.4" CACHE STRING "The Skate 2 Rust port release whose servers online play joins")
+set(SKATE3_ONLINE_GAME_VERSION "skate2-pc/0.1.0/net2" CACHE STRING "The build string players are matched on (the Rust game's GAME_VERSION)")
+set(SKATE3_ONLINE_KEY_DIR "${CMAKE_SOURCE_DIR}/private/online" CACHE PATH "Folder of release-secret.txt and release-server.txt")
+add_executable(skate3_online_release_gen tools/release_gen.cpp src/crypto.cpp)
+target_include_directories(skate3_online_release_gen PRIVATE include)
+if(WIN32)
+  target_link_libraries(skate3_online_release_gen PRIVATE bcrypt)
+endif()
+set(_online_release_inc "${CMAKE_CURRENT_BINARY_DIR}/generated/online_release.inc")
+set(_online_release_inputs "")
+foreach(_online_key_file IN ITEMS release-secret.txt release-server.txt)
+  if(EXISTS "${SKATE3_ONLINE_KEY_DIR}/${_online_key_file}")
+    list(APPEND _online_release_inputs "${SKATE3_ONLINE_KEY_DIR}/${_online_key_file}")
+  endif()
+endforeach()
+add_custom_command(OUTPUT "${_online_release_inc}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+  COMMAND skate3_online_release_gen "${SKATE3_ONLINE_KEY_DIR}" "${SKATE3_ONLINE_RELEASE_VERSION}" "${SKATE3_ONLINE_GAME_VERSION}" "${_online_release_inc}"
+  DEPENDS skate3_online_release_gen ${_online_release_inputs}
+  VERBATIM)
+add_library(skate3_online_release STATIC src/release.cpp "${_online_release_inc}")
+target_include_directories(skate3_online_release PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_link_libraries(skate3_online_release PUBLIC skate3_online)
+
+# skate3_online_probe: signs in to a server from the command line, lists its lobbies, joins a free skate and prints
+# what it hears (the interoperability check against the Rust server; research/ONLINE.md).
+add_executable(skate3_online_probe tools/online_probe.cpp)
+target_link_libraries(skate3_online_probe PRIVATE skate3_online_release)
+if(MSVC)
+  target_compile_options(skate3_online_release PRIVATE /W4 /WX /permissive-)
+  target_compile_options(skate3_online_probe PRIVATE /W4 /WX /permissive-)
+endif()
+
+if(BUILD_TESTING)
+  # The primitives against their RFCs' test vectors, the codecs' round trips and two endpoints over a lossy link.
+  add_executable(skate3_online_net_tests tests/online_net_tests.cpp)
+  target_link_libraries(skate3_online_net_tests PRIVATE skate3_online)
+  if(MSVC)
+    target_compile_options(skate3_online_net_tests PRIVATE /W4 /WX /permissive-)
+  endif()
+  add_test(NAME online_net COMMAND skate3_online_net_tests)
+endif()

@@ -276,6 +276,9 @@ endif()
 if(SKATE3_BUILD_VIEWER)
   add_subdirectory(viewer)
 endif()
+# Online play: the client of the Skate 2 Rust port's dedicated servers (online/, research/ONLINE.md). Standalone:
+# no renderer or game data; the deck viewer links skate3_online_release.
+add_subdirectory(online)
 option(SKATE3_BUILD_DECK_VIEWER "Build the physics deck-lab live viewer (needs SKATE3_BUILD_VIEWER and Vulkan SDK)" OFF)
 # Skater animation tree (stock banks, TU3 graph runtime, playback, input and
 # graph host; research/ANIMATION_GRAPH.md). Independent of skate3_core; the deck

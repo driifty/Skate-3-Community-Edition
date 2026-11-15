@@ -73,6 +73,9 @@ struct Config {
     std::optional<float> speed_wobble_start;       // [dev] m/s, -20..50
     std::optional<float> speed_camera_shake;       // [dev] 0..5
     std::optional<bool> discord_status;            // ==== discord ==== unset = on
+    std::optional<bool> online;                    // ==== online ==== unset = off
+    std::optional<std::string> online_name;        // 1 to 16 letters, digits, spaces, - _ '
+    std::optional<std::string> online_server;      // "host:port"; empty = the build's default server
 };
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
@@ -103,6 +106,15 @@ inline const char* default_text =
     "# Discord status (on / off): while you play, your Discord profile shows Skate 3, this build's number and a button\n"
     "# to join the playtest Discord.\n"
     "discord_status = on\n"
+    "\n"
+    "# Online (on / off): skate with other players on the Skate 2 PC port's online servers. You join the public online\n"
+    "# free skate of the map you are on (University, Downtown or Industrial); other players show as your own skater's\n"
+    "# look for now, under their names. Challenges are not played.\n"
+    "online = off\n"
+    "# Your name online: 1 to 16 letters, digits, spaces, - _ or '.\n"
+    "online_name =\n"
+    "# The online server, as host:port. Empty = this build's own server.\n"
+    "online_server =\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -200,6 +212,13 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "v10_bounce_pop") {
             config.v10_bounce_pop = parse_bool(value);
             if (!config.v10_bounce_pop) std::cout << "CONFIG line " << number << ": v10_bounce_pop needs on or off, got \"" << value << "\"\n";
+        } else if (key == "online") { // ==== online ====
+            config.online = parse_bool(value);
+            if (!config.online) std::cout << "CONFIG line " << number << ": online needs on or off, got \"" << value << "\"\n";
+        } else if (key == "online_name") {
+            config.online_name = value;
+        } else if (key == "online_server") {
+            config.online_server = value;
         } else if (key == "discord_status") { // ==== discord ====
             config.discord_status = parse_bool(value);
             if (!config.discord_status) std::cout << "CONFIG line " << number << ": discord_status needs on or off, got \"" << value << "\"\n";
@@ -243,7 +262,10 @@ inline Config load(const std::filesystem::path& path) {
               << ", speed_wobble_strength " << (config.speed_wobble_strength ? std::to_string(*config.speed_wobble_strength) : "(unset)")
               << ", speed_wobble_start " << (config.speed_wobble_start ? std::to_string(*config.speed_wobble_start) : "(unset)")
               << ", speed_camera_shake " << (config.speed_camera_shake ? std::to_string(*config.speed_camera_shake) : "(unset)")
-              << ", discord_status " << (config.discord_status ? (*config.discord_status ? "on" : "off") : "(unset: on)") << '\n';
+              << ", discord_status " << (config.discord_status ? (*config.discord_status ? "on" : "off") : "(unset: on)")
+              << ", online " << (config.online ? (*config.online ? "on" : "off") : "(unset: off)")
+              << ", online_name " << (config.online_name && !config.online_name->empty() ? *config.online_name : "(unset)")
+              << ", online_server " << (config.online_server && !config.online_server->empty() ? *config.online_server : "(unset: the build's)") << '\n';
     return config;
 }
 

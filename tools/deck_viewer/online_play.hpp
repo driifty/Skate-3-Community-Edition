@@ -1,0 +1,972 @@
+#pragma once
+// ==== online ==== HOST: online play as a client of the Skate 2 Rust port's dedicated servers (research/ONLINE.md; the wire
+// layer is online/, a C++ port of that project's skate2-net client). Not TU3's own online (EA's servers are gone and its
+// lockstep needs every console to simulate every skater): each game simulates only its own skater and sends it as replay
+// frames; the others show it as a puppet.
+//
+// What this does: signs in under the player's nickname, joins (or makes) the public online free skate of the district the
+// player is in, sends the local skater every tick and shows the other players of the game on the puppet slots the viewer
+// reserved (the default skater), each under its name. Challenges and freeskate activities are not played: a proposed
+// activity is accepted and left as it loads, so the game's other players can still play it.
+//
+// The session is one per process (Session::instance()): run_viewer is entered again for every map load and the connection
+// has to outlive it. Off unless config.ini says `online = on` (or --online); never in a --hidden run without --online.
+#include "skate3/online/client.hpp"
+#include "skate3/online/release.hpp"
+#include "skate3/render/camera.hpp"
+#include "presentation_helpers.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace online_play {
+
+namespace net = skate3::online;
+using Mat4 = skate3::render::Mat4;
+
+inline constexpr std::size_t max_remotes = net::MAX_PLAYERS - 1; // the other players of a full game
+
+struct Settings {
+    bool enabled = false;
+    std::string name;   // 1 to 16 letters, digits, spaces, - _ '
+    std::string server; // "host:port"; empty = the build's default server
+    bool operator==(const Settings&) const = default;
+};
+
+// ---- maths (HOST presentation maths, column-major matrices like the viewer's) ----
+
+struct Quat {
+    float x = 0.f, y = 0.f, z = 0.f, w = 1.f;
+};
+
+inline Mat4 identity() {
+    Mat4 m{};
+    m[0] = m[5] = m[10] = m[15] = 1.f;
+    return m;
+}
+
+// The engine's quaternion to matrix (anim::sqt_to_matrix 828D3800 without scale): column c = the image of axis c.
+inline Mat4 rigid(const Quat& q, float tx, float ty, float tz) {
+    const float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z, xy = q.x * q.y, wz = q.w * q.z, xz = q.x * q.z, wy = q.w * q.y, yz = q.y * q.z, wx = q.w * q.x;
+    Mat4 m{};
+    m[0] = 1.f - 2.f * (yy + zz);
+    m[1] = 2.f * (xy + wz);
+    m[2] = 2.f * (xz - wy);
+    m[4] = 2.f * (xy - wz);
+    m[5] = 1.f - 2.f * (xx + zz);
+    m[6] = 2.f * (yz + wx);
+    m[8] = 2.f * (xz + wy);
+    m[9] = 2.f * (yz - wx);
+    m[10] = 1.f - 2.f * (xx + yy);
+    m[12] = tx;
+    m[13] = ty;
+    m[14] = tz;
+    m[15] = 1.f;
+    return m;
+}
+
+inline Quat normalized(Quat q) {
+    const float length = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (!(length > 1e-12f) || !std::isfinite(length)) return {};
+    return {q.x / length, q.y / length, q.z / length, q.w / length};
+}
+
+// The rotation of an affine matrix as a unit quaternion (columns normalised first, Shepperd's method).
+inline Quat quat_of(const Mat4& m) {
+    float r[3][3]; // r[row][column]
+    for (int c = 0; c < 3; ++c) {
+        const float length = std::sqrt(m[c * 4] * m[c * 4] + m[c * 4 + 1] * m[c * 4 + 1] + m[c * 4 + 2] * m[c * 4 + 2]);
+        for (int k = 0; k < 3; ++k) r[k][c] = length > 1e-12f ? m[c * 4 + k] / length : (k == c ? 1.f : 0.f);
+    }
+    Quat q;
+    const float trace = r[0][0] + r[1][1] + r[2][2];
+    if (trace > 0.f) {
+        const float s = std::sqrt(trace + 1.f) * 2.f;
+        q = {(r[2][1] - r[1][2]) / s, (r[0][2] - r[2][0]) / s, (r[1][0] - r[0][1]) / s, .25f * s};
+    } else if (r[0][0] > r[1][1] && r[0][0] > r[2][2]) {
+        const float s = std::sqrt(1.f + r[0][0] - r[1][1] - r[2][2]) * 2.f;
+        q = {.25f * s, (r[0][1] + r[1][0]) / s, (r[0][2] + r[2][0]) / s, (r[2][1] - r[1][2]) / s};
+    } else if (r[1][1] > r[2][2]) {
+        const float s = std::sqrt(1.f + r[1][1] - r[0][0] - r[2][2]) * 2.f;
+        q = {(r[0][1] + r[1][0]) / s, .25f * s, (r[1][2] + r[2][1]) / s, (r[0][2] - r[2][0]) / s};
+    } else {
+        const float s = std::sqrt(1.f + r[2][2] - r[0][0] - r[1][1]) * 2.f;
+        q = {(r[0][2] + r[2][0]) / s, (r[1][2] + r[2][1]) / s, .25f * s, (r[1][0] - r[0][1]) / s};
+    }
+    return normalized(q);
+}
+
+// The inverse of an affine matrix (general 3x3 plus translation); the identity for a singular one.
+inline Mat4 inverse_affine(const Mat4& m) {
+    const float a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], k = m[10];
+    const float A = e * k - f * h, B = -(d * k - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
+    if (!(std::fabs(det) > 1e-12f)) return identity();
+    const float r = 1.f / det;
+    Mat4 o{};
+    o[0] = A * r;
+    o[4] = -(b * k - c * h) * r;
+    o[8] = (b * f - c * e) * r;
+    o[1] = B * r;
+    o[5] = (a * k - c * g) * r;
+    o[9] = -(a * f - c * d) * r;
+    o[2] = C * r;
+    o[6] = -(a * h - b * g) * r;
+    o[10] = (a * e - b * d) * r;
+    for (int i = 0; i < 3; ++i) o[12 + i] = -(o[i] * m[12] + o[4 + i] * m[13] + o[8 + i] * m[14]);
+    o[15] = 1.f;
+    return o;
+}
+
+inline Mat4 mul(const Mat4& a, const Mat4& b) { return skate3::render::multiply(a, b); }
+
+// A matrix's rotation and translation without its scale.
+inline Mat4 unscaled(const Mat4& m) { return rigid(quat_of(m), m[12], m[13], m[14]); }
+
+inline Quat slerp(const Quat& a, Quat b, float t) {
+    float cosine = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    if (cosine < 0.f) {
+        b = {-b.x, -b.y, -b.z, -b.w};
+        cosine = -cosine;
+    }
+    float wa = 1.f - t, wb = t;
+    if (cosine < 0.9995f) {
+        const float angle = std::acos(std::clamp(cosine, -1.f, 1.f)), sine = std::sin(angle);
+        wa = std::sin((1.f - t) * angle) / sine;
+        wb = std::sin(t * angle) / sine;
+    }
+    return normalized({a.x * wa + b.x * wb, a.y * wa + b.y * wb, a.z * wa + b.z * wb, a.w * wa + b.w * wb});
+}
+
+inline float bits_float(std::uint32_t bits) {
+    float value;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+inline std::uint32_t float_bits(float value) {
+    std::uint32_t bits;
+    std::memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+inline std::string upper(std::string_view text) {
+    std::string out(text);
+    for (char& c : out) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return out;
+}
+
+// ---- the rig ----
+// A pose on the wire is one local (parent-relative) scale / rotation / translation per bone of the Skate 2 skater's
+// presentation hierarchy (RIG_TPOSE of its SkaterPresentationDB: 148 bones, the board among them), in that order; the hips
+// and the board (SKATEBOARD_ROOT) are in the space of the frame's root instead (header words 32..38).
+//
+// That hierarchy is Skate 3's own presentation skeleton (data/anim/SkaterPresentationDB.abin, 131 bones, read from the
+// retail file) without its four helper bones (the shoulder and up-leg HLP bones, which Skate 2 lacks) and with 21 more at
+// its end (HEADEND and twenty hair bones, which Skate 3 lacks); the 127 bones both have are in the same order, with the
+// same parents and bit-identical bind poses (compared 2026-11-15, research/ONLINE.md). So the wire's order is derived
+// here from the retail Skate 3 skeleton, and only the 21 bones it lacks are written out (their Skate 2 rest pose, which
+// is what this game sends for them).
+inline constexpr std::size_t wire_bones = 148;
+inline constexpr std::size_t wire_shared = 127; // wire indices 0..126: the bones both rigs have
+
+struct WireExtra {
+    std::string_view name;
+    int parent; // wire index
+    std::array<float, 4> rotation;
+    std::array<float, 3> translation;
+};
+
+// Wire bones 127..147 (Skate 2's RIG_TPOSE locals).
+inline constexpr std::array<WireExtra, wire_bones - wire_shared> wire_extras{{
+    {"HEADEND", 8, {0.f, 0.f, 0.f, 1.f}, {0.162840247f, 0.f, 0.f}},
+    {"LEFTSIDEHAIR1", 127, {-0.0967541933f, -0.699956894f, -0.7055282f, 0.0541199595f}, {-0.0833969116f, -0.058715716f, 0.0821873546f}},
+    {"LEFTSIDEHAIR2", 128, {0.f, 0.f, -0.0679042488f, 0.99769181f}, {0.0742390156f, 0.f, 0.f}},
+    {"LEFTSIDEHAIR3", 129, {0.f, 0.f, -0.021494871f, 0.999768972f}, {0.0618915558f, 0.f, 0.f}},
+    {"LEFTSIDEHAIR4", 130, {0.f, 0.f, 0.f, 1.f}, {0.0590298176f, 0.f, 0.f}},
+    {"RIGHTSIDEHAIR1", 127, {0.700412095f, -0.0962694585f, 0.0511110723f, 0.705367088f}, {-0.0833930969f, -0.058716014f, -0.0821872428f}},
+    {"RIGHTSIDEHAIR2", 132, {0.f, 0.f, -0.0679042488f, 0.99769181f}, {-0.0742412806f, 0.f, 0.f}},
+    {"RIGHTSIDEHAIR3", 133, {0.f, 0.f, -0.021494871f, 0.999768972f}, {-0.0618966818f, 0.f, 0.f}},
+    {"RIGHTSIDEHAIR4", 134, {0.f, 0.f, 0.f, 1.f}, {-0.0590280294f, 0.f, 0.f}},
+    {"LEFTFRONTHAIR1", 127, {-0.0740332529f, -0.899627805f, -0.422328413f, 0.0826291814f}, {-0.0769853592f, 0.0618549213f, 0.0763930678f}},
+    {"LEFTFRONTHAIR2", 136, {0.f, 0.f, -0.0679042488f, 0.99769181f}, {0.0742390156f, 0.f, 0.f}},
+    {"LEFTFRONTHAIR3", 137, {0.f, 0.f, -0.021494871f, 0.999768972f}, {0.0618915558f, 0.f, 0.f}},
+    {"LEFTFRONTHAIR4", 138, {0.f, 0.f, 0.f, 1.f}, {0.0590296984f, 0.f, 0.f}},
+    {"RIGHTFRONTHAIR1", 127, {0.899504125f, -0.073328115f, 0.0819838718f, 0.422840297f}, {-0.076982975f, 0.0618547872f, -0.0763930529f}},
+    {"RIGHTFRONTHAIR2", 140, {0.f, 0.f, -0.0679042488f, 0.99769181f}, {-0.074241519f, 0.f, 0.f}},
+    {"RIGHTFRONTHAIR3", 141, {0.f, 0.f, -0.021494871f, 0.999768972f}, {-0.0618942976f, 0.f, 0.f}},
+    {"RIGHTFRONTHAIR4", 142, {0.f, 0.f, 0.f, 1.f}, {-0.0590276718f, 0.f, 0.f}},
+    {"BACKHAIR1", 127, {0.00884074811f, -0.0261400789f, -0.998153031f, 0.0541199595f}, {-0.0866507292f, -0.109846607f, -0.000219754511f}},
+    {"BACKHAIR2", 144, {0.0146104982f, -0.0136242779f, -0.00144421146f, 0.999799371f}, {0.0726732016f, 0.f, 0.f}},
+    {"BACKHAIR3", 145, {-0.00875496585f, -0.000403380138f, -0.000714817259f, 0.999961317f}, {0.061742425f, 0.f, 0.f}},
+    {"BACKHAIR4", 146, {0.f, 0.f, 0.f, 1.f}, {0.0590114594f, 0.f, 0.f}},
+}};
+
+// A bone's local matrix: anim::sqt_to_matrix (828D3800) as the host's column-major matrix.
+inline Mat4 local_matrix(const skate3::anim::Sqt& sqt) {
+    Mat4 m = rigid(normalized({sqt.rotation[0], sqt.rotation[1], sqt.rotation[2], sqt.rotation[3]}), sqt.translation[0], sqt.translation[1], sqt.translation[2]);
+    for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r) m[static_cast<std::size_t>(c * 4 + r)] *= sqt.scale[static_cast<std::size_t>(c)];
+    return m;
+}
+
+// Skate 3's presentation skeleton and where each of its bones is on the wire.
+struct Rig {
+    std::vector<std::string> names; // upper case
+    std::vector<std::int32_t> parents;
+    std::vector<skate3::anim::Sqt> bind; // RIG_TPOSE locals
+    std::vector<int> wire;               // per bone: its wire index, or -1 (a helper bone)
+    std::array<int, wire_shared> bone{}; // per shared wire index: its bone
+    int hips = -1, board = -1;
+    // TU3's twist / helper joints (82474A80): a remote pose's are made here, as its own game makes them.
+    std::optional<std::array<std::size_t, skate3::viewer::helpers::SlotCount>> slots;
+    skate3::viewer::helpers::TwistRatios ratios{};
+    std::string problem; // why the skeleton is not the one the wire's order comes from
+
+    bool usable() const { return problem.empty() && !names.empty(); }
+    int find(std::string_view upper_name) const {
+        for (std::size_t b = 0; b < names.size(); ++b)
+            if (names[b] == upper_name) return static_cast<int>(b);
+        return -1;
+    }
+
+    static Rig make(const std::vector<std::string>& bone_names, const std::vector<std::int32_t>& bone_parents, std::span<const skate3::anim::Sqt> bind_pose) {
+        Rig rig;
+        if (bone_names.size() != bone_parents.size() || bone_names.size() != bind_pose.size() || bone_names.empty()) {
+            rig.problem = "the presentation skeleton is incomplete";
+            return rig;
+        }
+        rig.parents = bone_parents;
+        rig.bind.assign(bind_pose.begin(), bind_pose.end());
+        rig.bone.fill(-1);
+        std::size_t next = 0;
+        for (std::size_t b = 0; b < bone_names.size(); ++b) {
+            rig.names.push_back(upper(bone_names[b]));
+            const std::string& name = rig.names.back();
+            const bool helper = name == "LEFTSHOULDERHLP" || name == "RIGHTSHOULDERHLP" || name == "LEFTUPLEGHLP" || name == "RIGHTUPLEGHLP";
+            rig.wire.push_back(helper ? -1 : static_cast<int>(next));
+            if (!helper) {
+                if (next < wire_shared) rig.bone[next] = static_cast<int>(b);
+                ++next;
+            }
+            if (bone_parents[b] >= static_cast<std::int32_t>(b)) rig.problem = "a bone comes before its parent";
+        }
+        rig.hips = rig.find("HIPS");
+        rig.board = rig.find("SKATEBOARD_ROOT");
+        const auto at = [&](std::string_view name) {
+            const int b = rig.find(name);
+            return b < 0 ? -1 : rig.wire[static_cast<std::size_t>(b)];
+        };
+        // The Skate 2 hierarchy's own indices (its RIG_TPOSE): the order derived here has to land on them.
+        if (rig.problem.empty() && (next != wire_shared || at("TRAJECTORY") != 0 || at("HIPS") != 1 || at("HEAD") != 8 || at("SKATEBOARD_ROOT") != 25 || at("RIGHTARMTWIST") != 70 || at("LEFTUPLEGTWIST") != 77))
+            rig.problem = "the presentation skeleton is not the one the wire's bone order comes from (" + std::to_string(next) + " shared bones)";
+        std::array<std::size_t, skate3::viewer::helpers::SlotCount> slots{};
+        bool complete = true;
+        for (std::size_t k = 0; k < slots.size(); ++k) {
+            const int b = rig.find(skate3::viewer::helpers::kSlotNames[k]);
+            if (b < 0) complete = false;
+            else slots[k] = static_cast<std::size_t>(b);
+        }
+        if (complete) rig.slots = slots;
+        return rig;
+    }
+};
+
+// A skin (the player's character bundle, or a puppet's) against the rig: which bone each joint is, by name.
+struct SkinBinding {
+    std::vector<int> joint_bone;     // per skin joint: its bone, or -1
+    std::vector<int> bone_joint;     // per bone: its skin joint, or -1
+    std::vector<int> rigid_ancestor; // per joint without a bone: the nearest ancestor joint with one
+    std::vector<Mat4> inverse_bind;  // the skin's
+    std::vector<Mat4> bind_world;    // their inverses: each joint in the skin's bind pose
+    std::size_t matched = 0;
+
+    bool fits(std::size_t joints) const { return !joint_bone.empty() && joint_bone.size() == joints; }
+
+    static SkinBinding make(const Rig& rig, const std::vector<std::string>& names, const std::vector<std::int32_t>& parents, const std::vector<Mat4>& inverse_bind) {
+        SkinBinding b;
+        const std::size_t joints = names.size();
+        if (inverse_bind.size() != joints || joints == 0) return b;
+        b.joint_bone.assign(joints, -1);
+        b.bone_joint.assign(rig.names.size(), -1);
+        b.rigid_ancestor.assign(joints, -1);
+        b.inverse_bind = inverse_bind;
+        b.bind_world.reserve(joints);
+        for (const Mat4& m : inverse_bind) b.bind_world.push_back(inverse_affine(m));
+        for (std::size_t j = 0; j < joints; ++j) {
+            const int bone = rig.find(upper(names[j]));
+            if (bone < 0 || b.bone_joint[static_cast<std::size_t>(bone)] >= 0) continue;
+            b.joint_bone[j] = bone;
+            b.bone_joint[static_cast<std::size_t>(bone)] = static_cast<int>(j);
+            ++b.matched;
+        }
+        if (parents.size() == joints)
+            for (std::size_t j = 0; j < joints; ++j) {
+                if (b.joint_bone[j] >= 0) continue;
+                std::int32_t p = parents[j];
+                for (std::size_t hop = 0; p >= 0 && hop < joints && b.joint_bone[static_cast<std::size_t>(p)] < 0; ++hop) p = parents[static_cast<std::size_t>(p)];
+                if (p >= 0 && b.joint_bone[static_cast<std::size_t>(p)] >= 0) b.rigid_ancestor[j] = p;
+            }
+        return b;
+    }
+};
+
+// The local skater's pose for the wire: `palette` is the skin's bind-space to world matrix per joint, `root` the frame's
+// root (rigid), `board` the deck in the world. A bone the skin has no joint for stays at its bind under its parent.
+inline std::vector<net::Bone> to_wire(const Rig& rig, const SkinBinding& skin, const std::vector<Mat4>& palette, const Mat4& root, const Mat4& board) {
+    const std::size_t count = rig.names.size();
+    std::vector<Mat4> world(count);
+    std::vector<net::Bone> pose(wire_bones, net::Bone{1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f});
+    const Mat4 root_inverse = inverse_affine(root);
+    for (std::size_t b = 0; b < count; ++b) {
+        const std::int32_t parent_bone = rig.parents[b];
+        const Mat4& parent = parent_bone >= 0 ? world[static_cast<std::size_t>(parent_bone)] : root;
+        const int joint = skin.bone_joint[b];
+        const bool posed = joint >= 0 && static_cast<std::size_t>(joint) < palette.size();
+        const bool rooted = static_cast<int>(b) == rig.hips || static_cast<int>(b) == rig.board;
+        const auto& bind = rig.bind[b];
+        if (static_cast<int>(b) == rig.board) world[b] = unscaled(board);
+        else if (posed) world[b] = unscaled(mul(palette[static_cast<std::size_t>(joint)], skin.bind_world[static_cast<std::size_t>(joint)]));
+        else world[b] = mul(parent, rigid(normalized({bind.rotation[0], bind.rotation[1], bind.rotation[2], bind.rotation[3]}), bind.translation[0], bind.translation[1], bind.translation[2]));
+        const int wire = rig.wire[b];
+        if (wire < 0) continue;
+        net::Bone& out = pose[static_cast<std::size_t>(wire)];
+        out = {1.f, 1.f, 1.f, 1.f, bind.rotation[0], bind.rotation[1], bind.rotation[2], bind.rotation[3], bind.translation[0], bind.translation[1], bind.translation[2], 1.f};
+        if (!rooted && !posed) continue;
+        const Mat4 local = mul(rooted ? root_inverse : inverse_affine(parent), world[b]);
+        const Quat q = quat_of(local);
+        out[4] = q.x;
+        out[5] = q.y;
+        out[6] = q.z;
+        out[7] = q.w;
+        out[8] = local[12];
+        out[9] = local[13];
+        out[10] = local[14];
+    }
+    for (std::size_t k = 0; k < wire_extras.size(); ++k) {
+        const WireExtra& extra = wire_extras[k];
+        pose[wire_shared + k] = {1.f, 1.f, 1.f, 1.f, extra.rotation[0], extra.rotation[1], extra.rotation[2], extra.rotation[3], extra.translation[0], extra.translation[1], extra.translation[2], 1.f};
+    }
+    return pose;
+}
+
+// A remote skater's pose on a puppet: the skin's palette, and its hips and board in the world. An empty palette when
+// the pose is not the wire rig's.
+struct PuppetPose {
+    std::vector<Mat4> palette;
+    Mat4 board = identity();
+    Mat4 hips = identity();
+};
+
+inline PuppetPose to_puppet(const Rig& rig, const SkinBinding& skin, const Mat4& root, const std::vector<net::Bone>& pose) {
+    PuppetPose out;
+    const std::size_t count = rig.names.size();
+    if (pose.size() != wire_bones || !rig.usable() || rig.hips < 0 || skin.joint_bone.empty()) return out;
+    std::vector<skate3::anim::Sqt> local = rig.bind;
+    for (std::size_t b = 0; b < count; ++b) {
+        const int wire = rig.wire[b];
+        if (wire < 0) continue;
+        const net::Bone& in = pose[static_cast<std::size_t>(wire)];
+        const Quat q = normalized({in[4], in[5], in[6], in[7]});
+        local[b].rotation = {q.x, q.y, q.z, q.w};
+        if (std::isfinite(in[8]) && std::isfinite(in[9]) && std::isfinite(in[10])) local[b].translation = {in[8], in[9], in[10], 1.f};
+        local[b].scale = {1.f, 1.f, 1.f, 1.f};
+    }
+    // The twist and helper bones from their drivers, as every game makes its own (the wire's are not the posed ones).
+    if (rig.slots) skate3::viewer::helpers::update(rig.bind, local, *rig.slots, rig.ratios);
+    std::vector<Mat4> world(count);
+    for (std::size_t b = 0; b < count; ++b) {
+        const std::int32_t parent = rig.parents[b];
+        world[b] = mul(parent >= 0 ? world[static_cast<std::size_t>(parent)] : root, local_matrix(local[b]));
+    }
+    out.hips = world[static_cast<std::size_t>(rig.hips)];
+    if (rig.board >= 0) out.board = world[static_cast<std::size_t>(rig.board)];
+    const std::size_t joints = skin.joint_bone.size();
+    out.palette.assign(joints, identity());
+    for (std::size_t j = 0; j < joints; ++j)
+        if (const int bone = skin.joint_bone[j]; bone >= 0) out.palette[j] = mul(world[static_cast<std::size_t>(bone)], skin.inverse_bind[j]);
+    const int hips_joint = skin.bone_joint[static_cast<std::size_t>(rig.hips)];
+    for (std::size_t j = 0; j < joints; ++j) {
+        if (skin.joint_bone[j] >= 0) continue;
+        // A joint the rig lacks rides rigidly on its nearest posed ancestor (else on the hips).
+        const int carrier = skin.rigid_ancestor[j] >= 0 ? skin.rigid_ancestor[j] : hips_joint;
+        if (carrier >= 0) out.palette[j] = out.palette[static_cast<std::size_t>(carrier)];
+    }
+    return out;
+}
+
+// ---- free skate locations ----
+// An online game's location is the key of its `challenges` collection in the retail challenge bank (StringHash64 of the
+// collection's name). PROVISIONAL: the districts' online free skate collections by name, not yet enumerated from db.big.
+struct District {
+    std::string_view map_stem; // the world's map (lower case)
+    std::array<std::string_view, 6> locations; // the first is where a new game is made
+};
+
+inline constexpr std::array<District, 3> districts{{
+    {"university", {"freeskate_university_central", "freeskate_university_east", "freeskate_university_south", "freeskate_university_west", "freeskate_university_megapark", ""}},
+    {"downtown", {"freeskate_downtown_central", "freeskate_downtown_commercial", "freeskate_downtown_memorial", "freeskate_downtown_north", "freeskate_downtown_south", "freeskate_downtown_west"}},
+    {"industrial", {"freeskate_industrial_docks", "freeskate_industrial_east", "freeskate_industrial_north", "freeskate_industrial_south", "freeskate_industrial_spillway", ""}},
+}};
+
+// ---- a remote player ----
+
+struct Remote {
+    std::uint64_t user_id = 0;
+    std::uint8_t slot = 0;
+    std::string name;
+    std::map<std::uint32_t, net::NetFrame> frames; // by tick (ticks of one stream never wrap in a session's lifetime here)
+    std::optional<std::uint32_t> newest;
+    double shown = 0.0;        // the remote tick on show
+    bool showing = false;      // `shown` is set
+    double last_arrival = 0.0; // local seconds
+    int puppet = -1;           // which reserved slot draws it
+};
+
+// What the game draws for one remote this frame.
+struct RemoteView {
+    int puppet = -1;
+    std::string name;
+    std::uint8_t slot = 0;
+    Mat4 root = identity();
+    std::vector<net::Bone> pose; // empty: nothing to show yet
+};
+
+class Session {
+public:
+    static Session& instance() {
+        static Session session;
+        return session;
+    }
+
+    using Hash64 = std::uint64_t (*)(std::string_view);
+
+    // Each run_viewer: the settings in force and the map being loaded. Starts (or restarts) the connection when the
+    // settings changed, and picks the district's free skate; a map with none leaves the game it was in.
+    void configure(const Settings& settings, std::string_view map_stem, Hash64 hash) {
+        hash_ = hash;
+        std::string stem(map_stem);
+        for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        location_keys_.clear();
+        location_names_.clear();
+        for (const District& district : districts)
+            if (district.map_stem == stem)
+                for (const std::string_view name : district.locations)
+                    if (!name.empty()) {
+                        location_keys_.push_back(hash(name));
+                        location_names_.emplace_back(name);
+                    }
+        if (settings != settings_ || (settings.enabled && !client_)) {
+            settings_ = settings;
+            stop();
+            if (settings_.enabled) start();
+        }
+        if (map_ != stem) {
+            map_ = stem;
+            if (in_game_) leave_game();
+            list_requested_ = joined_requested_ = false;
+        }
+    }
+
+    // The frame loop ended (another map loads, the same one loads again, or the game is closing): the game's thread is
+    // busy for seconds, so the connection's thread says Busy for it until the next frame loop's first update. A game
+    // on another map is left by configure(), which knows the map.
+    void loading() {
+        loading_ = true;
+        if (client_) client_->set_loading(true);
+    }
+
+    bool enabled() const { return settings_.enabled; }
+    bool in_game() const { return in_game_; }
+    bool connected() const { return signed_in_; }
+    std::size_t players() const { return remotes_.size() + (in_game_ ? 1 : 0); }
+    const std::string& nickname() const { return nickname_; }
+
+    // Once after a game was joined (or moved): the name of its location's challenge collection and the player's slot,
+    // for the game to put the skater at that location's spawn.
+    std::optional<std::pair<std::string, std::uint8_t>> take_arrival() { return std::exchange(arrival_, std::nullopt); }
+
+    // Lines for the player (joins, leaves, chat, connection notices), oldest first.
+    std::vector<std::string> take_messages() { return std::exchange(messages_, {}); }
+
+    // Once a displayed frame: what the server said, the lobby choice, keep-alives.
+    void update() {
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - epoch_).count();
+        now_ = now;
+        if (!settings_.enabled) return;
+        if (loading_ && client_) {
+            loading_ = false;
+            client_->set_loading(false);
+        }
+        if (!client_) {
+            if (now >= retry_at_) start();
+            return;
+        }
+        for (net::ClientEvent& event : client_->poll()) {
+            if (!client_) return; // a disconnect earlier in the batch ended the connection
+            handle(event);
+        }
+        if (!client_) return;
+        if (signed_in_ && !in_game_ && !location_keys_.empty()) matchmake();
+        if (in_game_ && now - alive_sent_ >= 0.25) { // no frame went out (paused, a menu up): still here
+            client_->send(net::client_message::busy());
+            alive_sent_ = now;
+        }
+    }
+
+    // The local skater at simulation tick count `ticks` (the simulation's own counter; a lower one than before is a
+    // respawn): its root, pose on the wire rig, twist ratios (arm, forearm, forearm1, up-leg), board speed, and whether
+    // it was just teleported.
+    void send_local(std::uint64_t ticks, const Mat4& root, std::vector<net::Bone> pose, const std::array<float, 4>& twist, float speed, bool teleported) {
+        if (!client_ || !in_game_) return;
+        if (!local_started_) {
+            local_started_ = true;
+            local_ticks_ = ticks;
+            ++wire_tick_;
+        } else if (ticks == local_ticks_ && !teleported) {
+            return; // the same tick drawn again
+        } else {
+            const std::uint64_t advanced = ticks > local_ticks_ ? ticks - local_ticks_ : 1;
+            wire_tick_ += static_cast<std::uint32_t>(std::min<std::uint64_t>(advanced, 600));
+            local_ticks_ = ticks;
+        }
+        net::NetFrame frame;
+        frame.tick = wire_tick_;
+        Quat q = quat_of(root);
+        // Rotations stay on the side of the sphere their last ones were on: a receiver that blends two frames' quaternions
+        // lane by lane must not meet q and then -q (the same rotation).
+        if (last_root_ && last_root_->x * q.x + last_root_->y * q.y + last_root_->z * q.z + last_root_->w * q.w < 0.f) q = {-q.x, -q.y, -q.z, -q.w};
+        last_root_ = q;
+        frame.header[net::ROOT_WORD + 0] = float_bits(q.x);
+        frame.header[net::ROOT_WORD + 1] = float_bits(q.y);
+        frame.header[net::ROOT_WORD + 2] = float_bits(q.z);
+        frame.header[net::ROOT_WORD + 3] = float_bits(q.w);
+        frame.header[net::ROOT_WORD + 4] = float_bits(root[12]);
+        frame.header[net::ROOT_WORD + 5] = float_bits(root[13]);
+        frame.header[net::ROOT_WORD + 6] = float_bits(root[14]);
+        frame.header[net::SPEED_WORD] = float_bits(speed);
+        frame.header[47] = 0x0000FF00u;                                // player 0, opaque
+        frame.header[48] = 0xC000u | (teleported ? 0x1000u : 0u);      // local, collidable, teleported
+        // A run ends in a sample (the tick that carries the pose): every third tick, and a teleport and the tick after.
+        const bool ends = wire_tick_ % net::INTERVAL == 0 || wire_tick_ / net::INTERVAL != run_tick_ / net::INTERVAL || teleported || last_teleport_ || run_.size() + 1 >= net::MAX_RUN;
+        last_teleport_ = teleported;
+        run_tick_ = wire_tick_;
+        if (ends) {
+            if (last_pose_.size() == pose.size())
+                for (std::size_t k = 0; k < pose.size(); ++k) {
+                    const net::Bone& before = last_pose_[k];
+                    net::Bone& bone = pose[k];
+                    if (before[4] * bone[4] + before[5] * bone[5] + before[6] * bone[6] + before[7] * bone[7] < 0.f)
+                        for (std::size_t lane = 4; lane < 8; ++lane) bone[lane] = -bone[lane];
+                }
+            last_pose_ = pose;
+            frame.pose = std::move(pose);
+            frame.twist = twist;
+        }
+        run_.push_back(std::move(frame));
+        if (!ends) return;
+        std::vector<net::Bytes> messages;
+        if (!recipe_sent_) { // the look: none of ours is one a Skate 2 game can build, so it shows its default skater
+            recipe_sent_ = true;
+            messages.push_back(net::client_message::recipe({}));
+        }
+        client_->send_tick(std::move(messages), std::exchange(run_, {}));
+        alive_sent_ = now_;
+    }
+
+    // The remote skaters at this moment: each one's frames around the tick on show, blended.
+    std::vector<RemoteView> remote_views(double frame_seconds) {
+        std::vector<RemoteView> views;
+        for (auto& [user_id, remote] : remotes_) {
+            RemoteView view;
+            view.puppet = remote.puppet;
+            view.name = remote.name;
+            view.slot = remote.slot;
+            if (remote.puppet >= 0 && remote.newest && now_ - remote.last_arrival <= 3.0) sample(remote, frame_seconds, view);
+            else remote.showing = false; // frames stopped for three seconds: gone until they come again
+            views.push_back(std::move(view));
+        }
+        return views;
+    }
+
+    // Diagnostics for the log.
+    std::string status() const {
+        if (!settings_.enabled) return "off";
+        if (!client_) return "not connected";
+        if (!signed_in_) return "connecting to " + server_;
+        if (!in_game_) return "signed in as " + nickname_;
+        return "in game " + std::to_string(game_) + " with " + std::to_string(remotes_.size()) + " other(s)";
+    }
+
+private:
+    void say(std::string line) {
+        std::cout << "ONLINE " << line << '\n';
+        messages_.push_back(std::move(line));
+    }
+
+    void start() {
+        nickname_ = settings_.name;
+        if (!net::valid_nickname(nickname_)) {
+            std::cout << "ONLINE the name \"" << nickname_ << "\" is not one the server takes (1 to 16 letters, digits, spaces, - _ '): playing as Skater\n";
+            nickname_ = "Skater";
+        }
+        server_ = settings_.server.empty() ? std::string(net::default_server()) : settings_.server;
+        const net::Build build = net::release_build();
+        std::cout << "ONLINE connecting to " << server_ << " as " << nickname_ << " (build " << build.id() << (build.is_development() ? ", no release key: a release server will refuse it" : "") << ")\n";
+        client_ = std::make_unique<net::Client>(server_, nickname_, std::string(net::game_version()), build);
+        signed_in_ = in_game_ = false;
+        list_requested_ = joined_requested_ = false;
+    }
+
+    void stop() {
+        client_.reset(); // tells the server and joins the thread
+        signed_in_ = in_game_ = false;
+        remotes_.clear();
+        reset_local();
+    }
+
+    void reset_local() {
+        run_.clear();
+        last_pose_.clear();
+        last_root_.reset();
+        recipe_sent_ = false;
+        local_started_ = false;
+        last_teleport_ = false;
+    }
+
+    void leave_game() {
+        if (client_) client_->send(net::client_message::leave_game());
+        in_game_ = false;
+        remotes_.clear();
+        reset_local();
+        list_requested_ = joined_requested_ = false;
+    }
+
+    // Finds a game: the fullest public free skate in this district, else a new one at the district's first location.
+    void matchmake() {
+        if (now_ < matchmake_at_) return;
+        if (!list_requested_) {
+            list_requested_ = true;
+            list_at_ = now_;
+            client_->send(net::client_message::list_lobbies());
+            return;
+        }
+        if (joined_requested_) {
+            if (now_ - join_at_ > 10.0) list_requested_ = joined_requested_ = false; // no answer: ask again
+            return;
+        }
+        if (!lobbies_ && now_ - list_at_ < 5.0) return; // the list is on its way
+        std::optional<net::LobbyInfo> best;
+        if (lobbies_)
+            for (const net::LobbyInfo& lobby : *lobbies_) {
+                if (lobby.challenge_type != net::challenge::ONLINE_FREE_SKATE || lobby.players >= lobby.max_players) continue;
+                if (std::find(location_keys_.begin(), location_keys_.end(), lobby.challenge_key) == location_keys_.end()) continue;
+                if (!best || lobby.players > best->players) best = lobby;
+            }
+        lobbies_.reset();
+        joined_requested_ = true;
+        join_at_ = now_;
+        if (best) {
+            std::cout << "ONLINE joining game " << best->game << " (" << int(best->players) << " player(s))\n";
+            client_->send(net::client_message::join_lobby(best->game));
+        } else {
+            net::PlayNow play;
+            play.mode = net::PlayNowMode::Freeskate;
+            play.challenge_type = net::challenge::ONLINE_FREE_SKATE;
+            play.challenge_key = location_keys_.front();
+            play.fallback_key = location_keys_.front();
+            play.game_version = std::string(net::game_version());
+            std::cout << "ONLINE no free skate here yet: matchmaking at the district's first location\n";
+            client_->send(net::client_message::play_now_request(play));
+        }
+    }
+
+    void arrive() {
+        for (std::size_t k = 0; k < location_keys_.size(); ++k)
+            if (location_keys_[k] == location_) arrival_ = std::make_pair(location_names_[k], slot_);
+    }
+
+    Remote* remote(std::uint64_t user_id) {
+        const auto found = remotes_.find(user_id);
+        return found == remotes_.end() ? nullptr : &found->second;
+    }
+
+    void add_remote(const net::PlayerInfo& player) {
+        if (player.user_id == user_id_) return;
+        Remote& remote = remotes_[player.user_id];
+        remote = Remote();
+        remote.user_id = player.user_id;
+        remote.slot = player.slot;
+        remote.name = player.name;
+        std::array<bool, max_remotes> taken{};
+        for (const auto& [id, other] : remotes_)
+            if (other.puppet >= 0) taken[static_cast<std::size_t>(other.puppet)] = true;
+        for (std::size_t k = 0; k < max_remotes; ++k)
+            if (!taken[k]) {
+                remote.puppet = static_cast<int>(k);
+                break;
+            }
+    }
+
+    std::string name_of(std::uint64_t user_id) const {
+        if (user_id == user_id_) return nickname_;
+        const auto found = remotes_.find(user_id);
+        return found == remotes_.end() ? std::string("A skater") : found->second.name;
+    }
+
+    void handle(net::ClientEvent& event) {
+        using Kind = net::ClientEvent::Kind;
+        switch (event.kind) {
+        case Kind::SignedIn:
+            signed_in_ = true;
+            user_id_ = event.user_id;
+            say("Signed in as " + nickname_);
+            break;
+        case Kind::Disconnected: {
+            const net::Disconnect& why = event.disconnect;
+            std::string line = "Disconnected from the server";
+            double retry = 20.0;
+            switch (why.kind) {
+            case net::Disconnect::Kind::Unreachable: line = "The online server did not answer"; break;
+            case net::Disconnect::Kind::Refused:
+                line = why.code == net::refuse::BUILD || why.code == net::refuse::VERSION ? "This build does not match the server's version" : "The online server is full";
+                retry = 120.0;
+                break;
+            case net::Disconnect::Kind::Closed:
+                if (why.code == net::leave::KICKED_FOR_NICKNAME) {
+                    line = "Nickname not permitted";
+                    retry = 1e12;
+                } else if (why.code == net::leave::KICKED_BY_HOST) {
+                    line = "You were kicked from the game";
+                } else if (why.code == net::leave::KICKED_FOR_INACTIVITY) {
+                    line = "Removed from the game for inactivity";
+                }
+                break;
+            case net::Disconnect::Kind::TimedOut: line = "Lost the connection to the server"; break;
+            case net::Disconnect::Kind::Network: line = "No connection: " + why.text; break;
+            }
+            std::cout << "ONLINE disconnected (kind " << int(why.kind) << ", code " << int(why.code) << ")\n";
+            say(line);
+            stop();
+            retry_at_ = now_ + retry;
+            break;
+        }
+        case Kind::Frame:
+            if (Remote* from = remote(event.user_id)) {
+                from->last_arrival = now_;
+                const std::uint32_t tick = event.frame.tick;
+                if (from->newest && tick + 600 < *from->newest) { // its count began again
+                    from->frames.clear();
+                    from->newest.reset();
+                    from->showing = false;
+                }
+                if (!from->newest || *from->newest < tick) from->newest = tick;
+                from->frames[tick] = std::move(event.frame);
+                while (from->frames.size() > 600) from->frames.erase(from->frames.begin());
+            }
+            break;
+        case Kind::Facts: break; // challenges are not played
+        case Kind::Message: message(event.message); break;
+        }
+    }
+
+    void message(const net::ServerMessage& m) {
+        using Kind = net::ServerMessage::Kind;
+        switch (m.kind) {
+        case Kind::Lobbies: lobbies_ = m.lobbies; break;
+        case Kind::PlayNowResult:
+            if (m.code != net::play_now::JOINED) {
+                std::cout << "ONLINE matchmaking result " << int(m.code) << '\n';
+                list_requested_ = joined_requested_ = false; // the game went: look again, not at once
+                matchmake_at_ = now_ + 3.0;
+            }
+            break;
+        case Kind::GameJoined: {
+            in_game_ = true;
+            game_ = m.game;
+            slot_ = m.slot;
+            host_ = m.host;
+            location_ = m.attributes.challenge_key;
+            remotes_.clear();
+            reset_local();
+            for (const net::PlayerInfo& player : m.players) add_remote(player);
+            std::cout << "ONLINE joined game " << m.game << " in slot " << int(m.slot) << " with " << remotes_.size() << " other player(s)\n";
+            say(remotes_.empty() ? "Online free skate: waiting for skaters" : "Online free skate: " + std::to_string(remotes_.size() + 1) + " skaters");
+            if (std::find(location_keys_.begin(), location_keys_.end(), location_) == location_keys_.end()) { // not a place on this map
+                say("That game is in another district");
+                leave_game();
+            } else {
+                arrive();
+            }
+            break;
+        }
+        case Kind::PlayerJoin:
+            if (!m.players.empty()) {
+                add_remote(m.players[0]);
+                say(m.players[0].name + " has joined");
+            }
+            break;
+        case Kind::PlayerLeave:
+            if (remote(m.user_id)) {
+                say(name_of(m.user_id) + (m.code == net::leave::QUIT ? " has left" : m.code == net::leave::KICKED_BY_HOST ? " was kicked" : " lost connection"));
+                remotes_.erase(m.user_id);
+            }
+            break;
+        case Kind::Kicked:
+            say("You were kicked from the game");
+            in_game_ = false;
+            remotes_.clear();
+            reset_local();
+            joined_requested_ = true; // not straight back in
+            join_at_ = now_ + 50.0;
+            break;
+        case Kind::Chat: say("[" + name_of(m.user_id) + "]: " + m.text); break;
+        case Kind::HostChanged: host_ = m.user_id; break;
+        case Kind::GameChange:
+            // The host moves the game: a place of this map is fine, any other is somewhere this game is not.
+            if (std::find(location_keys_.begin(), location_keys_.end(), m.challenge_key) == location_keys_.end()) {
+                say("The host moved the game to another district");
+                leave_game();
+            }
+            break;
+        case Kind::GameAttributes: {
+            const bool moved = m.attributes.challenge_key != location_;
+            location_ = m.attributes.challenge_key;
+            if (std::find(location_keys_.begin(), location_keys_.end(), location_) == location_keys_.end()) leave_game();
+            else if (moved) arrive(); // the host moved the game within this district
+            break;
+        }
+        case Kind::GameProposal:
+            // A freeskate activity: this game cannot play one, and a proposal waits for every skater in the world, so it
+            // is accepted here and left as it loads (GameReset below) for the others to play.
+            if (m.code == net::proposal::BROADCAST && m.user_id != user_id_) {
+                client_->send(net::client_message::game_proposal(net::proposal::ACCEPT, m.activity));
+                say(name_of(m.user_id) + " proposed an activity");
+            }
+            break;
+        case Kind::GameReset:
+            if (m.code == net::reset::LOAD_CHALLENGE && std::find(m.reset_participants.begin(), m.reset_participants.end(), user_id_) != m.reset_participants.end()) {
+                client_->send(net::client_message::leave_challenge());
+                say("An activity started: watching from the lobby");
+            }
+            break;
+        default: break; // challenge flow, timers, votes: not played
+        }
+    }
+
+    // The frames around the tick on show, blended into `view`. The tick on show trails the newest frame by a delay that
+    // rides out late runs, moves on at the simulation's pace and is steered gently toward its target.
+    void sample(Remote& remote, double frame_seconds, RemoteView& view) {
+        const double newest = static_cast<double>(*remote.newest);
+        const double target = newest - playout_delay;
+        if (!remote.showing || std::fabs(remote.shown - target) > 30.0) {
+            remote.shown = target;
+            remote.showing = true;
+        } else {
+            remote.shown += frame_seconds * 60.0;
+            remote.shown += (target - remote.shown) * (1.0 - std::exp(-3.0 * frame_seconds));
+            remote.shown = std::min(remote.shown, newest);
+        }
+        const double shown = remote.shown;
+        const auto key = static_cast<std::uint32_t>(std::max(0.0, std::floor(shown)));
+        // Root: the frames at and after the tick on show.
+        auto after = remote.frames.upper_bound(key);
+        if (after == remote.frames.begin()) return; // nothing as old as that yet
+        const auto before = std::prev(after);
+        const auto root_of = [](const net::NetFrame& f, Quat& q, std::array<float, 3>& p) {
+            q = normalized({bits_float(f.header[net::ROOT_WORD]), bits_float(f.header[net::ROOT_WORD + 1]), bits_float(f.header[net::ROOT_WORD + 2]), bits_float(f.header[net::ROOT_WORD + 3])});
+            p = {bits_float(f.header[net::ROOT_WORD + 4]), bits_float(f.header[net::ROOT_WORD + 5]), bits_float(f.header[net::ROOT_WORD + 6])};
+        };
+        const auto teleported = [&](std::uint32_t first, std::uint32_t last) { // a teleport after `first`, up to `last`
+            for (auto it = remote.frames.upper_bound(first); it != remote.frames.end() && it->first <= last; ++it)
+                if (it->second.header[48] & 0x1000u) return true;
+            return false;
+        };
+        Quat q;
+        std::array<float, 3> p{};
+        root_of(before->second, q, p);
+        if (after != remote.frames.end() && !teleported(before->first, after->first)) {
+            const float t = static_cast<float>(std::clamp((shown - before->first) / std::max(1.0, static_cast<double>(after->first - before->first)), 0.0, 1.0));
+            Quat q2;
+            std::array<float, 3> p2{};
+            root_of(after->second, q2, p2);
+            q = slerp(q, q2, t);
+            for (int k = 0; k < 3; ++k) p[static_cast<std::size_t>(k)] += (p2[static_cast<std::size_t>(k)] - p[static_cast<std::size_t>(k)]) * t;
+        }
+        view.root = rigid(q, p[0], p[1], p[2]);
+        // Pose: the samples at and after the tick on show.
+        const net::NetFrame* pose_before = nullptr;
+        const net::NetFrame* pose_after = nullptr;
+        for (auto it = after; it != remote.frames.begin();) {
+            --it;
+            if (it->second.pose) {
+                pose_before = &it->second;
+                break;
+            }
+        }
+        for (auto it = after; it != remote.frames.end(); ++it)
+            if (it->second.pose) {
+                pose_after = &it->second;
+                break;
+            }
+        if (!pose_before) pose_before = std::exchange(pose_after, nullptr); // only later samples: the first of them
+        if (!pose_before) return;
+        view.pose = *pose_before->pose;
+        if (pose_after && pose_after->pose->size() == view.pose.size() && !teleported(pose_before->tick, pose_after->tick)) {
+            const float t = static_cast<float>(std::clamp((shown - pose_before->tick) / std::max(1.0, static_cast<double>(pose_after->tick - pose_before->tick)), 0.0, 1.0));
+            for (std::size_t k = 0; k < view.pose.size(); ++k) {
+                net::Bone& a = view.pose[k];
+                const net::Bone& b = (*pose_after->pose)[k];
+                const Quat r = slerp(normalized({a[4], a[5], a[6], a[7]}), normalized({b[4], b[5], b[6], b[7]}), t);
+                a[4] = r.x;
+                a[5] = r.y;
+                a[6] = r.z;
+                a[7] = r.w;
+                for (std::size_t lane = 8; lane < 11; ++lane) a[lane] += (b[lane] - a[lane]) * t;
+            }
+        }
+    }
+
+    static constexpr double playout_delay = 7.0; // ticks behind the newest frame: a run's three and a late run's worth
+
+    std::chrono::steady_clock::time_point epoch_ = std::chrono::steady_clock::now();
+    Settings settings_;
+    Hash64 hash_ = nullptr;
+    std::string map_;
+    std::vector<std::uint64_t> location_keys_;
+    std::vector<std::string> location_names_;
+    std::optional<std::pair<std::string, std::uint8_t>> arrival_;
+    std::unique_ptr<net::Client> client_;
+    std::string nickname_, server_;
+    double now_ = 0.0, retry_at_ = 0.0, alive_sent_ = 0.0, list_at_ = 0.0, join_at_ = 0.0, matchmake_at_ = 0.0;
+    bool signed_in_ = false, in_game_ = false, list_requested_ = false, joined_requested_ = false, loading_ = false;
+    std::optional<std::vector<net::LobbyInfo>> lobbies_;
+    std::uint64_t user_id_ = 0, host_ = 0, location_ = 0;
+    std::uint32_t game_ = 0;
+    std::uint8_t slot_ = 0;
+    std::map<std::uint64_t, Remote> remotes_;
+    std::vector<std::string> messages_;
+    // The local skater's stream.
+    std::vector<net::NetFrame> run_;
+    std::vector<net::Bone> last_pose_;
+    std::optional<Quat> last_root_;
+    std::uint32_t wire_tick_ = 0, run_tick_ = 0;
+    std::uint64_t local_ticks_ = 0;
+    bool local_started_ = false, last_teleport_ = false, recipe_sent_ = false;
+};
+
+} // namespace online_play

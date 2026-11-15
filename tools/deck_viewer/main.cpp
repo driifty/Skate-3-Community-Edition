@@ -63,6 +63,7 @@
 #include "living_world_system.hpp"
 #include "world_dmos.hpp"
 #include "discord_presence.hpp" // ==== discord ==== the Discord status
+#include "online_play.hpp" // ==== online ==== online play on the Skate 2 Rust port's servers
 #include <deque>
 #include "challenge_ai_lines.hpp" // ==== missions ==== follow-the-leader lines
 #include "indicator_spline.hpp"
@@ -1466,6 +1467,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path skater_profile="private/skater-drives.s3skel",skater_rig="private/skater-rig.s3rig",skater_parents="private/skater-parents.s3parents";
         std::filesystem::path character_model="private/skater-skinned.s3skater";bool draw_character=true;
         unsigned actor_test_copies=0; // --actor-test N: diagnostic copies of the posed character (living world actor pool render check)
+        online_play::Settings online_settings;bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
         std::size_t lw_policy_peds=40,lw_policy_ai=3; // --lw-peds N / --lw-ai N: pedestrian pool cap / ambient AI skaters (TU3 40 / 3)
         std::optional<Vec3> fixed_camera_at,fixed_camera_look;
         std::vector<std::array<float,2>> stream_path; float stream_speed=15.f,stream_height=25.f; // ==== world streaming ==== --stream-path test
@@ -1632,6 +1634,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--default-skater"||arg=="--saved-skater")continue; // ==== saves ==== the launch skater choice (main launch_player_skater)
             if(arg=="--no-character"){draw_character=false;continue;}
             if(arg=="--actor-test"&&i+1<argc){actor_test_copies=static_cast<unsigned>(std::stoul(argv[++i]));continue;}
+            if(arg=="--online"){online_settings.enabled=true;online_arg=true;continue;} // ==== online ==== (online_play.hpp): on, even in a --hidden run
+            if(arg=="--no-online"){online_settings.enabled=false;online_arg=false;continue;}
+            if(arg=="--online-trace"){online_trace=true;continue;} // HOST diagnostic: where the local skater and each puppet are, every two seconds
+            if(arg=="--online-name"&&i+1<argc){online_settings.name=argv[++i];continue;}
+            if(arg=="--online-server"&&i+1<argc){online_settings.server=argv[++i];continue;}
             if(arg=="--living-world"){lw_enabled=true;continue;}
             if(arg=="--lw-ai-cast"&&i+1<argc){std::istringstream list(argv[++i]);for(std::string r;std::getline(list,r,',');)if(!r.empty())lw_ai_cast.push_back(r);continue;}
             if(arg=="--lw-skate-with"&&i+1<argc){std::istringstream list(argv[++i]);for(std::string r;std::getline(list,r,',');)if(!r.empty())lw_skate_with.push_back(r);continue;} // ==== Call Skater ==== the called pros
@@ -1814,6 +1821,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.speed_wobble_start)speed_wobble_start=*config.speed_wobble_start;
                 if(config.speed_camera_shake)speed_camera_shake=*config.speed_camera_shake;
                 if(config.discord_status)discord_config=*config.discord_status; // ==== discord ====
+                if(config.online)online_settings.enabled=*config.online; // ==== online ====
+                if(config.online_name&&!config.online_name->empty())online_settings.name=*config.online_name;
+                if(config.online_server)online_settings.server=*config.online_server;
                 continue;}
             if(arg=="--speed-wobble-strength"&&i+1<argc){speed_wobble_strength=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_wobble_strength_max);continue;} // ==== speed wobble ====
             if(arg=="--speed-wobble-start"&&i+1<argc){speed_wobble_start=std::clamp(std::stof(argv[++i]),playtest_config::speed_wobble_start_min,playtest_config::speed_wobble_start_max);continue;}
@@ -1951,6 +1961,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // (scripted) run never sets it unless --discord: tests must not show up on the user's Discord profile.
         discord_presence::start_once(discord_arg?*discord_arg:!options.hidden&&discord_config.value_or(true),
                                      discord_build_id.empty()?discord_presence::build_id_from_environment():discord_build_id);
+        // ==== online ==== HOST: the connection is the process's (map travel runs this again and keeps it). A --hidden (scripted)
+        // run stays offline unless --online asks for it: tests must not show up on the server.
+        if(online_arg)online_settings.enabled=true;else if(options.hidden)online_settings.enabled=false;
+        online_play::Session::instance().configure(online_settings,options.map.stem().string(),&assets::attrib_hash64);
+        struct OnlineLoadGuard{~OnlineLoadGuard(){online_play::Session::instance().loading();}} online_load_guard; // an early way out of this function (the frame loop's end says so itself)
         if (options.screenshot && !options.frames) options.frames = 240;
         std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount, F5 toggles)":"off (TU3, F5 toggles)")<<'\n'; // ==== v10 bounce pop ====
         { // ==== exposure ==== the keys' value of this launch, else --exposure-ev, else config.ini, else 0 (the retail image)
@@ -2143,6 +2158,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // Skinned default skater (S3SKTR04 from tools/glb_to_skater.py --skinned-character).
         if(physical_skater&&draw_character&&options.articulated_board_model&&skate3::io::exists(character_model))options.skinned_character_model=character_model;
         if(options.skinned_character_model)for(unsigned k=0;k<actor_test_copies;++k)options.extra_actor_models.push_back(*options.skinned_character_model);
+        // ==== online ==== the other players' puppets. The viewer's actor list is fixed at creation, so the slots are reserved here
+        // (a skater and a board each) and drawn only while a remote skater is on them. They are copies of the player's own
+        // character bundle: no remote look is built yet (user 2026-11-15: "just load the default skater for other players").
+        const std::size_t online_first=options.extra_actor_models.size();std::size_t online_puppets=0;
+        if(online_settings.enabled&&options.skinned_character_model&&skate3::io::exists("private/retail-board/board.s3skater"))
+            for(;online_puppets<online_play::max_remotes;++online_puppets){options.extra_actor_models.push_back(*options.skinned_character_model);options.extra_actor_models.push_back("private/retail-board/board.s3skater");}
+        if(online_settings.enabled&&!park_editor::label_font_scale&&options.game_big_dir)try{ // the name tags' font scale (fe_fonts futuraheavy), as the park editor's labels read it
+            park_editor::load_label_font(assets::load_attrib_database(*options.game_big_dir/"db.big"));
+        }catch(const std::exception& e){std::cout<<"ONLINE name tags unavailable: "<<e.what()<<'\n';}
+        if(online_settings.enabled)std::cout<<"ONLINE "<<online_puppets<<" puppet slots from actor "<<online_first<<(online_puppets?"":" (no skinned character or retail board: other players are not drawn)")<<'\n';
         // ==== living world ==== the pedestrian presentation bank (hierarchy, T-poses, clips); actors join the viewer as extra actors.
         // ==== missions ==== the follow-the-leader host character. PROVISIONAL: only Reda (ftl_univ_* HostCharacter 104,
         // giovanni_reda; private/npcs/reda-source.json) has a converted model; other leaders are not spawned yet.
@@ -3672,6 +3697,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // (SkaterPresentationDB RIG_TPOSE), the 20 bone slots, their render bones / parents / skin joints and the ratios.
         struct HelperRig{std::vector<anim::Sqt> bind;std::array<std::size_t,helpers::SlotCount> slots{};std::array<int,helpers::SlotCount> render_bone{},parent_bone{},skin_joint{};helpers::TwistRatios ratios;std::array<std::string,helpers::SlotCount> parent_name{};};
         std::optional<HelperRig> helper_rig;
+        // ==== online ==== the presentation skeleton as the wire's rig, the player's skin and each puppet's against it, the
+        // central messages waiting to show (online_play.hpp)
+        online_play::Rig online_rig;online_play::SkinBinding online_skin;std::vector<online_play::SkinBinding> online_puppet_skins;std::size_t online_board_slots=0;
+        std::deque<std::string> online_notices;std::uint64_t online_notice_frame=0;bool online_notice_shown=false,online_labels_shown=false;
         if(graph&&lab.skater()&&!character_part.empty()&&!host_skinning){
             const auto names=viewer.character_joint_names();
             const auto& bones=graph->bone_names();
@@ -3918,6 +3947,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         float e=0.f;for(unsigned k=0;k<16;++k)e=std::max(e,std::abs(predicted[k]-actual[k]));helper_worst=std::max(helper_worst,e);
                         if(hands_trace)std::cout<<"HELPERS_BIND rest "<<helpers::kSlotNames[d]<<' '<<e<<" (translation "<<predicted[12]-actual[12]<<' '<<predicted[13]-actual[13]<<' '<<predicted[14]-actual[14]<<")\n";}
                     helper_rig=std::move(rig);
+                    online_rig=online_play::Rig::make(pres.bone_names,pres.parents,helper_rig->bind);online_rig.ratios=helper_rig->ratios; // ==== online ====
+                    if(online_settings.enabled)std::cout<<"ONLINE rig: "<<online_rig.names.size()<<" presentation bones"<<(online_rig.usable()?", wire order checked":": "+online_rig.problem)<<'\n';
                     if(lw_system)lw_system->configure_leader_helpers(viewer,helper_rig->bind,helper_rig->slots,helper_rig->parent_name,helper_rig->ratios);
                     std::cout<<"HELPERS TU3 twist / helper joints (82474A80): "<<skinned<<"/12 on skin joints; twistbones ratios arm "<<helper_rig->ratios.arm
                              <<" forearm "<<helper_rig->ratios.forearm<<" forearm1 "<<helper_rig->ratios.forearm1<<" upleg "<<helper_rig->ratios.upleg
@@ -11239,6 +11270,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             reset_since_snapshot=false;
 
             auto& draw = viewer.draw();
+            online_play::Session::instance().update(); // ==== online ==== the server's messages, the lobby, keep-alives
 #if defined(SKATE3_HAS_MISSIONS)
             if(mission_host&&!menu_open)mission_host->draw(draw);
 #endif
@@ -11492,6 +11524,72 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 for(unsigned k=0;k<actor_test_copies&&k<viewer.extra_actor_count();++k){ // --actor-test: the same pose, 1.5 m apart along world x
                     auto copy=joints;for(auto& m:copy)m[12]+=1.5f*static_cast<float>(k+1);viewer.set_extra_actor_poses(k,std::move(copy));}
+                if(auto& online=online_play::Session::instance();online.enabled()){ // ==== online ==== (online_play.hpp)
+                    // The local skater, once a simulation tick: its root (the animation root), its pose on the wire's rig from
+                    // this frame's palette, the deck as the board bone. Nothing goes out from a scene or without the rig.
+                    if(online_rig.usable()&&!online_skin.fits(joints.size())){
+                        online_skin=online_play::SkinBinding::make(online_rig,viewer.character_joint_names(),character_skin_parents.size()==joints.size()?character_skin_parents:viewer.character_joint_parents(),viewer.character_joint_inverse_bind());
+                        std::cout<<"ONLINE skin: "<<online_skin.matched<<'/'<<joints.size()<<" joints on the presentation skeleton"<<(online_rig.slots?"":" (no helper slots)")<<'\n';}
+                    if(online.in_game()&&online_rig.usable()&&online_skin.fits(joints.size())&&!snapshot.bodies.empty()&&!scene_picker){
+                        const auto& deck=snapshot.bodies.back();
+                        const Mat4 board=online_play::rigid({deck.rotation[0],deck.rotation[1],deck.rotation[2],deck.rotation[3]},deck.position[0],deck.position[1],deck.position[2]);
+                        const Mat4 root=render_pose_ready?online_play::unscaled(mat_of(roots.animation_to_world)):board;
+                        const auto& deck_words=lab.body();
+                        online.send_local(lab.ticks(),root,online_play::to_wire(online_rig,online_skin,joints,root,board),
+                                          {online_rig.ratios.arm,online_rig.ratios.forearm,online_rig.ratios.forearm1,online_rig.ratios.upleg},
+                                          std::hypot(f(deck_words[8]),f(deck_words[9]),f(deck_words[10])),replay_cut);
+                        if(online_trace&&viewer.presented_frames()%120==0)std::cout<<"ONLINE frame "<<viewer.presented_frames()<<" tick "<<lab.ticks()<<" local root "<<root[12]<<' '<<root[13]<<' '<<root[14]<<" ("<<online.status()<<")\n";
+                    }
+#if defined(SKATE3_HAS_MISSIONS)
+                    // A game joined (or moved by its host): the skater goes to the game's location, as every player of an online
+                    // game starts there (TU3 PlayerUI::ResetPlayer at GetSpawnLocation(player index)). PROVISIONAL: the location's
+                    // own locator, 1.2 m further along its right axis per player slot, not the per-index spawn points.
+                    if(const auto online_arrival=online.take_arrival()){
+                        auto online_place=mission_host?mission_host->challenge_start(online_arrival->first):std::nullopt;
+                        if(online_place){const float side=1.2f*static_cast<float>(online_arrival->second);for(std::size_t axis=0;axis<3;++axis)(*online_place)[12+axis]+=(*online_place)[axis]*side;}
+                        const bool online_moved=online_place&&location_teleport(*online_place,true);
+                        std::cout<<"ONLINE arrival at "<<online_arrival->first<<(online_moved?"":online_place?": no game owner systems, staying here":": no locator in this district, staying here")<<'\n';}
+#endif
+                    // The other players: each one's frames around its moment on show, on its puppet (a skater and a board);
+                    // a puppet without a skater this frame is hidden. Names over the hips (TU3 SkaterPresEntity::DrawName's
+                    // 1.3 m), in the player colours of the online HUD (PlayersBackEnd kOnlineColours).
+                    static constexpr std::array<std::array<float,3>,8> online_colours{{{1.f,.25f,.25f},{.3f,.9f,.3f},{.35f,.55f,1.f},{1.f,.9f,.25f},{.75f,.4f,1.f},{1.f,.6f,.2f},{.25f,.85f,.85f},{.75f,.75f,.75f}}};
+                    std::array<bool,online_play::max_remotes> online_drawn{};
+                    std::vector<render::LabelVertex> online_labels;
+                    const auto* online_font=menu?menu->fe_font("Futura Std Medium"):nullptr;
+                    const Vec3 online_eye=frame_camera?frame_camera->position:viewer.camera().position;
+                    if(online_puppets&&online_rig.usable())for(const auto& view:online.remote_views(frame_seconds)){
+                        if(view.puppet<0||static_cast<std::size_t>(view.puppet)>=online_puppets||view.pose.empty())continue;
+                        const std::size_t instance=online_first+2*static_cast<std::size_t>(view.puppet);
+                        if(instance+1>=viewer.extra_actor_count())continue;
+                        if(online_puppet_skins.size()<online_puppets){online_puppet_skins.resize(online_puppets);online_board_slots=viewer.extra_actor_joint_names(instance+1).size();}
+                        auto& skin=online_puppet_skins[static_cast<std::size_t>(view.puppet)];
+                        if(skin.joint_bone.empty())skin=online_play::SkinBinding::make(online_rig,viewer.extra_actor_joint_names(instance),viewer.extra_actor_joint_parents(instance),viewer.extra_actor_inverse_bind(instance));
+                        auto puppet=online_play::to_puppet(online_rig,skin,view.root,view.pose);
+                        if(puppet.palette.empty())continue;
+                        viewer.set_extra_actor_poses(instance,std::move(puppet.palette));
+                        viewer.set_extra_actor_poses(instance+1,std::vector<Mat4>(online_board_slots,puppet.board));
+                        online_drawn[static_cast<std::size_t>(view.puppet)]=true;
+                        if(online_trace&&viewer.presented_frames()%120==0)std::cout<<"ONLINE remote "<<view.name<<" on puppet "<<view.puppet<<": hips "<<puppet.hips[12]<<' '<<puppet.hips[13]<<' '<<puppet.hips[14]<<" board "<<puppet.board[12]<<' '<<puppet.board[13]<<' '<<puppet.board[14]<<'\n';
+                        if(online_font&&park_editor::label_font_scale){
+                            const std::size_t first=online_labels.size();
+                            park_editor::append_label(online_labels,*online_font,*park_editor::label_font_scale,{puppet.hips[12],puppet.hips[13]+1.3f,puppet.hips[14]},{online_eye.x,online_eye.y,online_eye.z},view.name);
+                            const auto& colour=online_colours[view.slot%online_colours.size()];
+                            for(std::size_t v=first;v<online_labels.size();++v)for(std::size_t c=0;c<3;++c)online_labels[v].colour[c]=colour[c];}
+                    }
+                    for(std::size_t k=0;k<online_puppets;++k)if(!online_drawn[k]&&online_first+2*k+1<viewer.extra_actor_count()){viewer.set_extra_actor_poses(online_first+2*k,{});viewer.set_extra_actor_poses(online_first+2*k+1,{});}
+                    if(!(park_editor::hand&&park_editor::hand->active())&&(!online_labels.empty()||online_labels_shown)){online_labels_shown=!online_labels.empty();viewer.set_park_labels(std::move(online_labels));}
+                    // Joins, leaves, chat and connection notices: one central message at a time (hud2/hudcentral), 2.5 s each.
+                    for(auto& line:online.take_messages())online_notices.push_back(std::move(line));
+                    while(online_notices.size()>6)online_notices.pop_front();
+                    if(menu&&menu->hud_central_screen()&&!menu_open){auto* central=menu->hud_central_screen();
+                        if(!online_notices.empty()&&!central->showing()&&viewer.presented_frames()>=online_notice_frame){
+                            central->show({"#"+online_notices.front(),0},false);online_notices.pop_front();online_notice_shown=true;online_notice_frame=viewer.presented_frames()+150;
+#if defined(SKATE3_HAS_MISSIONS)
+                            central_hide_frame=online_notice_frame; // the mission host's own hide lets it stay that long
+#endif
+                        }else if(online_notice_shown&&viewer.presented_frames()>=online_notice_frame){if(central->showing())central->hide();online_notice_shown=false;online_notice_frame=viewer.presented_frames()+20;}}
+                }
                 if(menu)menu->replay_capture((static_cast<double>(lab.ticks())-1.0+alpha)*step,replay_cut,snapshot,joints,frame_camera,{part_world[23][12],part_world[23][13],part_world[23][14]}); // ==== replay editor ==== presentation time, hips (part 23)
                 if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
                 else viewer.set_character_joint_poses(std::move(joints));
@@ -12147,6 +12245,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             viewer.set_status(menu&&menu->active()?std::string(menu->status()):std::string(status));
 #endif
         }
+        online_play::Session::instance().loading(); // ==== online ==== the frame loop ended: the teardown and the next load block this thread, the connection's thread keeps the game
 #if defined(SKATE3_HAS_MISSIONS)
         { // ==== skate.Park editor ==== 828A2A08 (the world-unload handler; the unloaded world's IsSkatePark 0C54AD24155E3220 set) ->
           // 82511688 (RECOVERED): every SKATEPARK_SET (7) unlock record of the profile set gets mIsNew = 0 (GetItemsNewlyUnlocked / the

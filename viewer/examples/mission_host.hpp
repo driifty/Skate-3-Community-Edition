@@ -642,6 +642,9 @@ public:
     // ==== worlds ==== the walk-in teleport the player signed up for (once), and its exit.
     std::string take_teleport_request(){return std::exchange(teleport_request_,{});}
     const missions::Mission::TeleportExit* teleport_exit(std::string_view id)const{const auto* m=catalog_.find(id);return m&&m->teleport?&*m->teleport:nullptr;}
+    // ==== online ==== a challenge's authored start (MapStartLocation / Location locator) in this district, whatever the mode: an
+    // online game's location is its challenge collection, and its players start there (tools/deck_viewer/online_play.hpp).
+    std::optional<std::array<float,16>> challenge_start(std::string_view id)const{const auto* m=catalog_.find(id);if(!m||!m->start||m->district!=active_district_)return std::nullopt;return *m->start;}
     // The locator of the last teleport_to (once): a Challenge Map destination travels as TeleportLocalToWorldLocation(onboard 0).
     std::optional<std::array<float,16>> take_teleport_matrix(){return std::exchange(teleport_matrix_,std::nullopt);}
     void fill(assets::MissionEntryModel& model)const{

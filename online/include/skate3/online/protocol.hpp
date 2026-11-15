@@ -1,0 +1,243 @@
+#pragma once
+// Online play: the messages of the Skate 2 Rust port's online protocol (skate2-net `protocol.rs`, protocol 16). The
+// lobby half follows the original Sk8::Net::Message set with the dedicated server in the role of EA's game server;
+// the recipes and replay frames replace the lockstep. This side builds the client's messages and reads the server's.
+#include "skate3/online/crypto.hpp"
+#include "skate3/online/frames.hpp"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace skate3::online {
+
+inline constexpr std::size_t MAX_PLAYERS = 8;  // the most players a game holds
+inline constexpr std::size_t MAX_LOBBIES = 64; // the most games one lobby browser listing carries
+inline constexpr std::size_t MAX_NAME = 64;    // the longest nickname in bytes
+inline constexpr std::size_t MAX_RECIPE = 128 * 1024;
+inline constexpr std::size_t MAX_FACTS = 16 * 1024;
+inline constexpr std::size_t MAX_CONTENT = 4096;
+inline constexpr std::size_t MAX_PRESENTED = 15;
+inline constexpr std::size_t NICKNAME_CHARACTERS = 16; // where the game's nickname prompt stops
+inline constexpr std::size_t CHAT_CHARACTERS = 200;    // where the game's chat prompt stops
+
+// Sk8::Net::ChallengeType.
+namespace challenge {
+inline constexpr std::uint8_t OWN_THE_SPOT = 0, SLAP = 1, BEST_TRICK = 2, JAM = 3, ONE_UP = 4, SKATE = 5, DEATH_RACE = 6, HALL_OF_MEAT = 7, ONLINE_FREE_SKATE = 8, COUNT = 9;
+}
+// Sk8::Net::RequestType of GameRequest.
+namespace request {
+inline constexpr std::uint8_t START_GAME = 1, CHANGE_PRIVATE_STATUS = 3, KICK_PLAYER = 4, PAUSE = 5, HEARTBEAT = 7, MAKE_HOST = 32;
+}
+// GameReset's reset type.
+namespace reset {
+inline constexpr std::uint8_t LOBBY_SKATE = 0, LOAD_CHALLENGE = 1, CHALLENGE = 2;
+}
+// Message_GameProposal::ProposalType: a freeskate activity proposed in an online free skate.
+namespace proposal {
+inline constexpr std::uint8_t PROPOSE = 0, ACCEPT = 1, BROADCAST = 2, TIMEOUT = 3, MISSED = 4;
+}
+// Sk8::Net::TimerType of GameTimer.
+namespace timer {
+inline constexpr std::uint8_t LOCK_TIME = 1, START_TIME = 2, HURRY_TIME = 3, DISPLAY_RESULTS = 4;
+}
+// What became of a matchmaking request.
+namespace play_now {
+inline constexpr std::uint8_t JOINED = 0, NO_MATCH = 1, NO_SERVER = 2, CANCELED = 3, FULL = 4;
+}
+// Why a player left a game.
+namespace leave {
+inline constexpr std::uint8_t QUIT = 0, LOST_CONNECTION = 1, KICKED_BY_HOST = 4, KICKED_FOR_INACTIVITY = 5, KICKED_FOR_HOST_REQUEST = 6, KICKED_FOR_NICKNAME = 7,
+                              KICKED_BEFORE_SIGN_IN = 8, KICKED_FOR_CHAT = 9, KICKED_FOR_FLOOD = 10;
+}
+// Why the server refused a client.
+namespace refuse {
+inline constexpr std::uint8_t VERSION = 1, FULL = 2, BUILD = 4;
+}
+
+// Whether a nickname is one the game's prompt makes: 1 to 16 letters, digits, spaces, '-', '_' or ''', at least one a
+// letter or a digit, no space at either end. The server drops a connection that signs in with any other.
+bool valid_nickname(std::string_view nickname);
+// Whether a chat line is one the game's chat prompt sends: 1 to 200 printable ASCII characters, no space at either
+// end. The server drops a connection that sends any other.
+bool valid_chat(std::string_view text);
+
+struct GameAttributes {
+    std::string game_version;
+    std::uint8_t challenge_type = 0;
+    std::uint64_t challenge_key = 0;
+    bool is_private = false;
+    std::uint8_t max_players = 0;
+    bool ranked = false;
+};
+
+enum class PlayNowMode : std::uint8_t { Quick = 0, Custom = 1, Freeskate = 2 };
+
+struct PlayNow {
+    PlayNowMode mode = PlayNowMode::Freeskate;
+    bool ranked = false;
+    std::uint8_t challenge_type = challenge::ONLINE_FREE_SKATE;
+    std::optional<std::uint64_t> challenge_key; // the preferred challenge, or any
+    bool is_private = false;
+    bool create = false;            // the custom match's Create rather than Join
+    std::uint64_t fallback_key = 0; // the challenge a new game starts with when none matches
+    std::string game_version;
+};
+
+struct PlayerInfo {
+    std::uint64_t user_id = 0;
+    std::uint8_t slot = 0;
+    std::string name;
+};
+
+enum class Phase : std::uint8_t { LobbySkate = 0, LoadingChallenge = 1, Challenge = 2, Results = 3 };
+
+// One game as the lobby browser lists it.
+struct LobbyInfo {
+    std::uint32_t game = 0;
+    std::uint8_t challenge_type = 0;
+    std::uint64_t challenge_key = 0;
+    std::uint8_t players = 0;
+    std::uint8_t max_players = 0;
+    Phase phase = Phase::LobbySkate;
+};
+
+struct GameResult {
+    float event_time = 0.0f;
+    std::int32_t score = 0;
+    std::uint32_t finish_reason = 0;
+    std::uint16_t ranking = 0;
+    bool players_choice = false;
+};
+
+struct PlayerStats {
+    std::uint64_t user_id = 0;
+    GameResult result;
+    std::int32_t cash = 0;
+    float exp = 0.0f;
+    std::int32_t wager = 0;
+    std::int32_t winnings = 0;
+};
+
+struct Presented {
+    bool speech = false;
+    std::uint32_t seq = 0;
+    std::uint8_t notification = 0; // NIS
+    std::int32_t character = 0;    // speech
+    std::int32_t id = 0;           // speech
+};
+
+struct FactsNotes {
+    std::vector<std::pair<std::uint8_t, std::int32_t>> votes;
+    std::vector<std::uint8_t> left;
+    bool syncing = false;
+    std::vector<Presented> presented;
+};
+
+// The client's messages, encoded.
+namespace client_message {
+Bytes hello(std::string_view nickname, std::string_view game_version);
+Bytes play_now_request(const PlayNow& play);
+Bytes cancel_play_now();
+Bytes leave_game();
+Bytes recipe(ByteSpan data);
+Bytes game_request(std::uint8_t request, std::uint64_t value);
+Bytes reset_attributes(const GameAttributes& attributes);
+Bytes request_change(std::uint8_t challenge_type, std::uint64_t challenge_key);
+Bytes challenge_loaded();
+Bytes sync_point(std::uint32_t round);
+Bytes complete();
+Bytes results(const GameResult& result);
+Bytes frames(const EncodedRun& run);
+struct FrameAckEntry {
+    std::uint8_t slot;
+    std::uint32_t latest;
+    std::uint32_t mask;
+};
+Bytes frame_acks(const std::vector<FrameAckEntry>& acks);
+Bytes ping(std::uint64_t time);
+Bytes vote(std::int32_t score);
+Bytes busy();
+Bytes chat(std::string_view text);
+Bytes list_lobbies();
+Bytes join_lobby(std::uint32_t game);
+Bytes leave_challenge();
+Bytes game_proposal(std::uint8_t kind, std::uint64_t activity);
+Bytes content(const std::vector<std::uint64_t>& challenges);
+Bytes stalled(std::uint64_t user_id, std::uint32_t tick);
+} // namespace client_message
+
+// A message from the server. `kind` says which fields are set.
+struct ServerMessage {
+    enum class Kind : std::uint8_t {
+        Welcome = 0,        // user_id
+        Refused,            // code (refuse::*)
+        PlayNowResult,      // code (play_now::*)
+        GameJoined,         // game, slot, attributes, players, phase, participants, host
+        GameAttributes,     // attributes
+        PrivacyChanged,     // is_private
+        PlayerJoin,         // players[0]
+        PlayerLeave,        // user_id, code (leave::*)
+        Recipe,             // user_id, data
+        GameReset,          // code (reset::*), seed, session, reset_participants, activity
+        SyncPoint,          // round
+        AllPlayersComplete, //
+        FinalResults,       // results
+        GameTimer,          // code (timer::*), value
+        ExitPostChallenge,  //
+        GameChange,         // challenge_type, challenge_key, delay (milliseconds)
+        Kicked,             // code (leave::*)
+        Facts,              // slot, tick, stint, notes, data
+        RemoteFrames,       // slot, run
+        FrameAck,           // latest, mask
+        Pong,               // value
+        Vote,               // user_id, score
+        ChatEnabled,        //
+        Chat,               // user_id, text
+        Lobbies,            // lobbies
+        ChallengeLeave,     // user_id
+        GameProposal,       // code (proposal::*), activity, user_id, timeout (milliseconds)
+        HostChanged,        // user_id
+    };
+    Kind kind = Kind::Welcome;
+    std::uint64_t user_id = 0;
+    std::uint8_t code = 0;
+    std::uint32_t game = 0;
+    std::uint8_t slot = 0;
+    GameAttributes attributes;
+    std::vector<PlayerInfo> players;
+    Phase phase = Phase::LobbySkate;
+    std::vector<std::uint64_t> participants;
+    std::uint64_t host = 0;
+    bool is_private = false;
+    Bytes data;
+    std::uint32_t seed = 0;
+    std::uint32_t session = 0;
+    std::array<std::uint64_t, MAX_PLAYERS> reset_participants{};
+    std::uint64_t activity = 0;
+    std::uint32_t round = 0;
+    std::vector<PlayerStats> results;
+    std::uint64_t value = 0;
+    std::uint8_t challenge_type = 0;
+    std::uint64_t challenge_key = 0;
+    std::uint32_t delay = 0;
+    std::uint32_t tick = 0;
+    std::uint32_t stint = 0;
+    FactsNotes notes;
+    EncodedRun run;
+    std::uint32_t latest = 0;
+    std::uint32_t mask = 0;
+    std::int32_t score = 0;
+    std::string text;
+    std::vector<LobbyInfo> lobbies;
+    std::uint32_t timeout = 0;
+};
+
+// The message in `bytes`; nullopt for a malformed one.
+std::optional<ServerMessage> decode_server_message(ByteSpan bytes);
+const char* server_message_name(ServerMessage::Kind kind);
+
+} // namespace skate3::online

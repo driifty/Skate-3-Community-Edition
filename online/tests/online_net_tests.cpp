@@ -1,0 +1,467 @@
+// Online play's wire layer (online/): the primitives against their RFCs' test vectors, the codecs' round trips, the
+// replay-frame coder under loss, and two transport endpoints over a lossy link. The interoperability check against
+// the Rust server itself is skate3_online_probe (research/ONLINE.md).
+#include "skate3/online/client.hpp"
+#include "skate3/online/codec.hpp"
+#include "skate3/online/crypto.hpp"
+#include "skate3/online/frames.hpp"
+#include "skate3/online/protocol.hpp"
+#include "skate3/online/range.hpp"
+#include "skate3/online/transport.hpp"
+
+#include <cmath>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace skate3::online;
+
+int failures = 0;
+
+void check(bool ok, const std::string& what) {
+    if (!ok) {
+        ++failures;
+        std::cerr << "FAIL: " << what << "\n";
+    }
+}
+
+Bytes unhex(std::string_view hex) {
+    Bytes out;
+    const auto digit = [](char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; };
+    for (std::size_t i = 0; i + 1 < hex.size(); i += 2) out.push_back(std::uint8_t(digit(hex[i]) * 16 + digit(hex[i + 1])));
+    return out;
+}
+
+Key32 key32(std::string_view hex) {
+    Key32 key{};
+    const Bytes bytes = unhex(hex);
+    std::memcpy(key.data(), bytes.data(), std::min(bytes.size(), key.size()));
+    return key;
+}
+
+ByteSpan text(std::string_view value) {
+    return ByteSpan(reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
+}
+
+void crypto_vectors() {
+    check(to_hex(sha256(text("abc"))) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 abc");
+    check(to_hex(sha256({})) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "SHA-256 empty");
+    {
+        // A message across block boundaries, fed in pieces.
+        const std::string message(1000, 'a');
+        Sha256 pieces;
+        for (std::size_t at = 0; at < message.size(); at += 37) pieces.update(std::string_view(message).substr(at, 37));
+        check(pieces.finish() == sha256(text(message)), "SHA-256 in pieces");
+    }
+    {
+        const Bytes key(20, 0x0b);
+        check(to_hex(hmac_sha256(key, {text("Hi There")})) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", "HMAC RFC 4231 case 1");
+        check(to_hex(hmac_sha256(text("Jefe"), {text("what do ya want "), text("for nothing?")})) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", "HMAC RFC 4231 case 2");
+    }
+    {
+        const Bytes input(22, 0x0b);
+        const Bytes salt = unhex("000102030405060708090a0b0c");
+        const Bytes info = unhex("f0f1f2f3f4f5f6f7f8f9");
+        Bytes out(42);
+        hkdf_sha256(salt, input, info, out);
+        check(to_hex(out) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865", "HKDF RFC 5869 case 1");
+    }
+    {
+        const Key32 key = key32("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b");
+        check(to_hex(poly1305(key, text("Cryptographic Forum Research Group"))) == "a8061dc1305136c6c22b8baf0c0127a9", "Poly1305 RFC 8439 2.5.2");
+    }
+    {
+        const Key32 key = key32("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+        const std::array<std::uint8_t, 12> nonce{0x07, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47};
+        const Bytes header = unhex("50515253c0c1c2c3c4c5c6c7");
+        const std::string plain = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+        Bytes body(plain.begin(), plain.end());
+        const auto tag = aead_seal(key, nonce, header, body);
+        check(to_hex(ByteSpan(body.data(), 16)) == "d31a8d34648e60db7b86afbc53ef7ec2", "ChaCha20-Poly1305 RFC 8439 2.8.2 ciphertext");
+        check(to_hex(tag) == "1ae10b594f09e26a7e902ecbd0600691", "ChaCha20-Poly1305 RFC 8439 2.8.2 tag");
+        check(aead_open(key, nonce, header, body, tag) && std::string(body.begin(), body.end()) == plain, "ChaCha20-Poly1305 opens");
+        Bytes altered(plain.begin(), plain.end());
+        auto bad = aead_seal(key, nonce, header, altered);
+        bad[3] ^= 1;
+        check(!aead_open(key, nonce, header, altered, bad), "an altered tag is refused");
+    }
+    {
+        const Key32 alice = key32("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        const Key32 bob = key32("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+        check(to_hex(x25519_base(alice)) == "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a", "X25519 RFC 7748 Alice's public key");
+        check(to_hex(x25519_base(bob)) == "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f", "X25519 RFC 7748 Bob's public key");
+        check(to_hex(x25519(alice, x25519_base(bob))) == "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742", "X25519 RFC 7748 shared secret");
+        const Key32 scalar = key32("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+        const Key32 point = key32("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c");
+        check(to_hex(x25519(scalar, point)) == "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552", "X25519 RFC 7748 5.2 vector 1");
+    }
+}
+
+void sessions() {
+    Key32 secret{};
+    secret.fill(9);
+    const Build ours(secret);
+    secret.fill(8);
+    const Build theirs(secret);
+    const auto client = Handshake::create();
+    const auto server = Handshake::create();
+    check(client && server, "handshakes from the random source");
+    if (!client || !server) return;
+    const std::uint64_t nonce = 77;
+    const std::uint32_t connection = 5;
+    check(ours.verify_connect(nonce, client->public_key(), ours.connect_proof(nonce, client->public_key())), "a build proves its connect");
+    check(!ours.verify_connect(nonce, client->public_key(), theirs.connect_proof(nonce, client->public_key())), "another build's connect is refused");
+    check(ours.verify_accept(nonce, connection, client->public_key(), server->public_key(), ours.accept_proof(nonce, connection, client->public_key(), server->public_key())), "a build proves its accept");
+    auto to_server = Session::client(ours, *client, server->public_key(), nonce, connection);
+    auto to_client = Session::server(ours, *server, client->public_key(), nonce, connection);
+    check(to_server && to_client, "sessions");
+    if (!to_server || !to_client) return;
+    const auto sealed = to_server->seal(text("HDR!hello server"), 4);
+    check(sealed && std::string(sealed->begin(), sealed->begin() + 4) == "HDR!", "the clear bytes stay readable");
+    const auto opened = to_client->open(*sealed, 4);
+    check(opened && std::string(opened->begin(), opened->end()) == "hello server", "the server opens the client's datagram");
+    check(!to_client->open(*sealed, 4), "a replay is refused");
+    auto altered = *to_server->seal(text("HDR!hello again"), 4);
+    altered[0] ^= 1;
+    check(!to_client->open(altered, 4), "the readable header is authenticated");
+    auto other = Session::server(theirs, *server, client->public_key(), nonce, connection);
+    check(other && !other->open(*to_server->seal(text("HDR!hello"), 4), 4), "another build's keys do not open");
+    // Late datagrams open within the window of 128.
+    std::vector<Bytes> many;
+    for (int i = 0; i < 200; ++i) many.push_back(*to_server->seal(text("HDR!x"), 4));
+    check(to_client->open(many[150], 4).has_value(), "counter 150");
+    check(to_client->open(many[100], 4).has_value(), "50 behind is in the window");
+    check(!to_client->open(many[10], 4).has_value(), "140 behind is out of it");
+    check(to_client->open(many[199], 4).has_value(), "the newest");
+    check(!to_client->open(many[150], 4).has_value(), "already opened");
+    check(to_client->open(many[80], 4).has_value(), "119 behind, across the window's two words");
+    check(ours.id().size() == 8 && Build().is_development() && !ours.is_development(), "build ids");
+}
+
+std::uint64_t random(std::uint64_t& seed) {
+    seed ^= seed << 13;
+    seed ^= seed >> 7;
+    seed ^= seed << 17;
+    return seed;
+}
+
+void codecs() {
+    Writer w;
+    w.u8(7);
+    w.boolean(true);
+    w.u16(0xbeef);
+    w.u32(0xdeadbeef);
+    w.u64(UINT64_MAX - 3);
+    w.f32(-1.5f);
+    const std::uint64_t unsigneds[] = {0, 1, 127, 128, 300, UINT64_MAX};
+    const std::int64_t signeds[] = {0, -1, 1, -64, 64, INT64_MIN, INT64_MAX};
+    for (const auto value : unsigneds) w.varint(value);
+    for (const auto value : signeds) w.signed_(value);
+    w.string("Skater99");
+    const Bytes bytes = w.take();
+    try {
+        Reader r(bytes);
+        bool ok = r.u8() == 7 && r.boolean() && r.u16() == 0xbeef && r.u32() == 0xdeadbeef && r.u64() == UINT64_MAX - 3 && r.f32() == -1.5f;
+        for (const auto value : unsigneds) ok = ok && r.varint() == value;
+        for (const auto value : signeds) ok = ok && r.signed_() == value;
+        ok = ok && r.string(15) == "Skater99";
+        r.finish();
+        check(ok, "scalars and varints round trip");
+    } catch (const DecodeError& error) {
+        check(false, std::string("codec: ") + error.what());
+    }
+    bool threw = false;
+    try {
+        const Bytes truncated{0x80, 0x80};
+        Reader r(truncated);
+        r.varint();
+    } catch (const DecodeError&) {
+        threw = true;
+    }
+    check(threw, "a truncated varint is an error");
+
+    // The range coder: skewed decisions, direct bits and integers of every size.
+    std::uint64_t seed = 0x9e3779b97f4a7c15ull;
+    std::array<BitContext, 4> bits{};
+    std::array<IntegerContext, 3> integers{};
+    struct Step {
+        int kind;
+        std::size_t index;
+        std::uint64_t value;
+    };
+    std::vector<Step> script;
+    RangeEncoder encoder;
+    for (int i = 0; i < 5000; ++i) {
+        const std::uint64_t pick = random(seed);
+        switch (pick % 5) {
+        case 0:
+        case 1: {
+            const std::size_t context = std::size_t(pick >> 8) % 4;
+            const bool bit = random(seed) % 8 < context;
+            encoder.bit(bits[context], bit);
+            script.push_back({0, context, bit ? 1u : 0u});
+            break;
+        }
+        case 2: {
+            const std::uint32_t count = std::uint32_t(random(seed) % 33);
+            const std::uint64_t value = random(seed) & ((std::uint64_t(1) << count) - 1);
+            encoder.direct(value, count);
+            script.push_back({1, count, value});
+            break;
+        }
+        case 3: {
+            const std::uint64_t width = random(seed) % 64;
+            std::int64_t value = static_cast<std::int64_t>(random(seed) >> width);
+            if (pick & 0x100) value = static_cast<std::int64_t>(std::uint64_t(0) - std::uint64_t(value));
+            encoder.signed_(integers[0], value);
+            script.push_back({2, 0, static_cast<std::uint64_t>(value)});
+            break;
+        }
+        default: {
+            const std::uint64_t value = random(seed) >> (random(seed) % 64);
+            encoder.unsigned_(integers[1], value);
+            script.push_back({3, 1, value});
+            break;
+        }
+        }
+    }
+    for (const std::int64_t value : {std::int64_t(0), std::int64_t(1), std::int64_t(-1), INT64_MIN, INT64_MAX, INT64_MIN + 1}) {
+        encoder.signed_(integers[2], value);
+        script.push_back({2, 2, static_cast<std::uint64_t>(value)});
+    }
+    for (const std::uint64_t value : {std::uint64_t(0), std::uint64_t(1), UINT64_MAX, UINT64_MAX - 1, UINT64_MAX - 2, std::uint64_t(1) << 63}) {
+        encoder.unsigned_(integers[2], value);
+        script.push_back({3, 2, value});
+    }
+    const Bytes coded = encoder.finish();
+    bits = {};
+    integers = {};
+    RangeDecoder decoder(coded);
+    bool ok = true;
+    try {
+        for (const Step& step : script) {
+            switch (step.kind) {
+            case 0: ok = ok && (decoder.bit(bits[step.index]) ? 1u : 0u) == step.value; break;
+            case 1: ok = ok && decoder.direct(std::uint32_t(step.index)) == step.value; break;
+            case 2: ok = ok && static_cast<std::uint64_t>(decoder.signed_(integers[step.index])) == step.value; break;
+            default: ok = ok && decoder.unsigned_(integers[step.index]) == step.value; break;
+            }
+        }
+    } catch (const DecodeError&) {
+        ok = false;
+    }
+    check(ok, "range coder decisions and integers round trip");
+    {
+        RangeEncoder still;
+        BitContext context;
+        for (int i = 0; i < 2000; ++i) still.bit(context, false);
+        check(still.finish().size() <= 12, "a decision that never changes costs next to nothing");
+        check(RangeEncoder().finish().empty(), "an empty message is no bytes");
+    }
+}
+
+NetFrame test_frame(std::uint32_t tick, bool sampled) {
+    const auto bits = [](float value) {
+        std::uint32_t out;
+        std::memcpy(&out, &value, 4);
+        return out;
+    };
+    const float phase = float(tick) * 0.2f;
+    NetFrame frame;
+    frame.tick = tick;
+    frame.header[0] = 0x3f800000;
+    const float heading = phase * 0.05f;
+    frame.header[ROOT_WORD + 1] = bits(std::sin(heading));
+    frame.header[ROOT_WORD + 3] = bits(std::cos(heading));
+    frame.header[ROOT_WORD + 4] = bits(100.0f + phase * 3.0f);
+    frame.header[ROOT_WORD + 6] = bits(-20.0f + phase);
+    frame.header[SPEED_WORD] = bits(4.0f + std::sin(phase));
+    frame.header[48] = tick % 50 < 3 ? 0x00001000 : 0x0000c000;
+    if (sampled) {
+        std::vector<Bone> pose;
+        for (int bone = 0; bone < 140; ++bone) {
+            const float angle = phase * 0.01f * float(bone % 7);
+            pose.push_back(Bone{1.0f, 1.0f, 1.0f, 1.0f, std::sin(angle), 0.0f, 0.0f, std::cos(angle), 0.1f * float(bone), 0.25f, -0.5f, 1.0f});
+        }
+        frame.pose = std::move(pose);
+    }
+    frame.twist = {0.5f, 0.25f, 0.125f, 0.0f};
+    frame.camera = {phase, 2.0f * phase, 0.0f, 0.0f, std::sin(phase * 0.05f), 0.0f, std::cos(phase * 0.05f), 60.0f};
+    for (int i = 0; i < 160; ++i) frame.audio_floats.push_back(i % 3 == 0 ? phase * float(i) : 0.0f);
+    for (std::uint32_t i = 0; i < 40; ++i) frame.audio_words.push_back(i == 5 ? tick / 10 : 7);
+    for (std::uint32_t i = 0; i < 15; ++i) frame.hud.push_back(i == 7 ? tick / 4 : (i == 1 ? 1u : 0u));
+    if (tick % 40 < 10) {
+        frame.hud.push_back(0x80000003);
+        frame.hud.push_back(0x41200000);
+    }
+    return frame;
+}
+
+void frames() {
+    FrameSender sender;
+    FrameReceiver receiver;
+    std::vector<std::size_t> sizes;
+    std::uint32_t seed = 99;
+    bool ok = true;
+    for (std::uint32_t first = 0; first < 480; first += INTERVAL) {
+        std::vector<NetFrame> run;
+        for (std::uint32_t tick = first; tick < first + INTERVAL; ++tick) run.push_back(test_frame(tick, tick + 1 == first + INTERVAL));
+        const auto encoded = sender.encode(run);
+        check(encoded.has_value(), "a run codes");
+        if (!encoded) return;
+        sizes.push_back(encoded->payload.size());
+        seed = seed * 1103515245u + 12345u;
+        if (seed % 100 < 20) continue; // lost
+        try {
+            const auto decoded = receiver.decode(*encoded);
+            if (!decoded || decoded->size() != run.size()) {
+                ok = false;
+                continue;
+            }
+            for (std::size_t i = 0; i < run.size(); ++i) {
+                ok = ok && (*decoded)[i] == QuantFrame::quantize(run[i]);
+                const NetFrame restored = receiver.complete((*decoded)[i]);
+                ok = ok && restored.header[0] == 0 && restored.header[48] == run[i].header[48] && restored.audio_words == run[i].audio_words && restored.hud == run[i].hud;
+                if (restored.pose && run[i].pose) {
+                    ok = ok && restored.pose->size() == run[i].pose->size() && restored.camera.size() == CAMERA_VALUES;
+                    for (std::size_t bone = 0; ok && bone < restored.pose->size(); ++bone)
+                        for (std::size_t lane = 0; lane < BONE_LANES; ++lane) ok = ok && std::fabs((*restored.pose)[bone][lane] - (*run[i].pose)[bone][lane]) < 1e-3f;
+                } else {
+                    ok = ok && restored.camera.empty();
+                }
+            }
+        } catch (const DecodeError&) {
+            ok = false;
+        }
+        if (seed % 100 < 60)
+            if (const auto ack = receiver.ack()) sender.acknowledge(ack->first, ack->second);
+    }
+    check(ok, "runs survive loss and restore the frames");
+    std::size_t steady = 0;
+    for (std::size_t i = 80; i < sizes.size(); ++i) steady += sizes[i];
+    steady /= sizes.size() - 80;
+    check(steady * 4 < sizes[0], "runs shrink against acknowledged baselines (" + std::to_string(steady) + " vs " + std::to_string(sizes[0]) + ")");
+
+    AckState acks;
+    acks.update(10, 0b101);
+    check(acks.holds(10) && acks.holds(9) && !acks.holds(8) && acks.holds(7), "acks record held ticks");
+    acks.update(12, 0);
+    check(acks.holds(12) && !acks.holds(11) && acks.holds(10) && acks.holds(9) && acks.holds(7), "a newer ack carries the older bits");
+    acks.update(11, 0);
+    check(acks.holds(11), "an older ack adds its tick");
+    acks.update(60, 0);
+    check(acks.holds(60) && !acks.holds(12), "a far newer ack drops the old ones");
+    check(tick_before(1, 2) && !tick_before(2, 2) && tick_before(UINT32_MAX, 0), "ticks order across the wrap");
+    check(!sender.encode({test_frame(12, true), test_frame(11, true)}).has_value() && !sender.encode({}).has_value(), "ticks run forward");
+}
+
+void transport() {
+    const TimePoint start = Clock::now();
+    Key32 one{}, two{};
+    random_bytes(one);
+    random_bytes(two);
+    Endpoint a(9, Session(one, two), start);
+    Endpoint b(9, Session(two, one), start);
+    std::vector<Bytes> messages;
+    for (std::uint32_t i = 0; i < 200; ++i) {
+        Bytes message((i * 37) % 3000);
+        for (std::size_t j = 0; j < message.size(); ++j) message[j] = std::uint8_t(i + j);
+        messages.push_back(message);
+        a.send_reliable(message);
+    }
+    std::uint32_t seed = 12345;
+    const auto lose = [&seed] {
+        seed = seed * 1103515245u + 12345u;
+        return seed % 100 < 30;
+    };
+    std::vector<Bytes> received;
+    bool broken = false;
+    for (int step = 0; step < 2000; ++step) {
+        const TimePoint now = start + std::chrono::milliseconds(step * 10);
+        for (const Bytes& datagram : a.poll(now))
+            if (!lose()) broken = broken || b.receive_datagram(datagram, now) != Endpoint::Receive::Taken;
+        for (const Bytes& datagram : b.poll(now))
+            if (!lose()) broken = broken || a.receive_datagram(datagram, now) != Endpoint::Receive::Taken;
+        while (auto message = b.take_reliable()) received.push_back(std::move(*message));
+        if (received.size() == messages.size() && a.unacknowledged() == 0) break;
+    }
+    check(!broken, "datagrams open");
+    check(received == messages && a.unacknowledged() == 0, "reliable messages arrive once, in order, under loss");
+
+    Endpoint c(1, Session(one, two), start);
+    Endpoint d(1, Session(two, one), start);
+    for (std::uint8_t i = 0; i < 20; ++i) check(c.send_unreliable(Bytes(200, i)), "an unreliable message queues");
+    check(!c.send_unreliable(Bytes(MAX_DATAGRAM, 0)), "one too long for a datagram is dropped");
+    check(c.send_unreliable(Bytes(MAX_UNRELIABLE, 7)), "the largest unreliable message fits");
+    const auto datagrams = c.poll(start);
+    bool sized = datagrams.size() == 5;
+    for (const Bytes& datagram : datagrams) sized = sized && datagram.size() <= MAX_DATAGRAM && d.receive_datagram(datagram, start) == Endpoint::Receive::Taken;
+    int count = 0;
+    while (d.take_unreliable()) ++count;
+    check(sized && count == 21, "unreliable messages pack into datagrams");
+    check(c.poll(start).empty() && c.poll(start + KEEPALIVE).size() == 1 && c.timed_out(start + TIMEOUT), "an idle endpoint sends keepalives and times out");
+}
+
+void protocol() {
+    for (const char* name : {"Rob", "skater_99", "Mc'Gill", "the-kid", "Big Bob", "0", "yyyyyyyyyyyyyyyy"}) check(valid_nickname(name), std::string("nickname ") + name);
+    for (const char* name : {"", " Rob", "Rob ", "---", "_ '", "Rob!", "a.b", "Tab\tName", "yyyyyyyyyyyyyyyyy"}) check(!valid_nickname(name), std::string("not a nickname: ") + name);
+    check(valid_chat("hi") && valid_chat(std::string(CHAT_CHARACTERS, 'x')) && !valid_chat(std::string(CHAT_CHARACTERS + 1, 'x')) && !valid_chat("") && !valid_chat(" hi") && !valid_chat("hi\nthere"), "chat lines");
+    // Messages as the Rust port encodes them (protocol.rs).
+    check(client_message::hello("Rob", "v1") == Bytes({0, 3, 'R', 'o', 'b', 2, 'v', '1'}), "Hello");
+    check(client_message::game_request(request::KICK_PLAYER, 77) == Bytes({5, 4, 77, 0, 0, 0, 0, 0, 0, 0}), "GameRequest");
+    EncodedRun run;
+    run.tick = 70;
+    run.count = 3;
+    run.frame = 66;
+    run.frame_before = 65;
+    run.sample_before = 60;
+    run.payload = {5, 6, 7};
+    check(client_message::frames(run) == Bytes({13, 70, 3, 4, 5, 0, 10, 5, 6, 7}), "Frames");
+    check(client_message::frame_acks({{1, 500, 0xffff}}) == Bytes({14, 1, 1, 0xf4, 0x03, 0xff, 0xff, 0, 0}), "FrameAcks");
+    const auto welcome = decode_server_message(Bytes({0, 5, 0, 0, 0, 0, 0, 0, 0}));
+    check(welcome && welcome->kind == ServerMessage::Kind::Welcome && welcome->user_id == 5, "Welcome");
+    const auto remote = decode_server_message(Bytes({18, 5, 9, 1, 0, 0, 1, 3}));
+    check(remote && remote->kind == ServerMessage::Kind::RemoteFrames && remote->slot == 5 && remote->run.tick == 9 && remote->run.count == 1 && !remote->run.frame && remote->run.sample == 8u && remote->run.sample_before == 6u,
+          "RemoteFrames");
+    check(!decode_server_message(Bytes({200})) && !decode_server_message(Bytes({18, 8, 5, 1, 0, 0, 0, 0})) && !decode_server_message(Bytes({3, 1})), "garbage is rejected");
+    // GameJoined: game 3, slot 1, attributes, one player, phase Challenge, two participants, host 5.
+    Writer w;
+    w.u8(3);
+    w.u32(3);
+    w.u8(1);
+    w.string("skate2-pc");
+    w.u8(challenge::ONLINE_FREE_SKATE);
+    w.u64(0x0123456789abcdefull);
+    w.boolean(false);
+    w.u8(8);
+    w.boolean(false);
+    w.varint(1);
+    w.u64(5);
+    w.u8(1);
+    w.string("Rob");
+    w.u8(2);
+    w.varint(2);
+    w.u64(2);
+    w.u64(9);
+    w.u64(5);
+    const auto joined = decode_server_message(w.data());
+    check(joined && joined->kind == ServerMessage::Kind::GameJoined && joined->game == 3 && joined->slot == 1 && joined->attributes.challenge_key == 0x0123456789abcdefull && joined->players.size() == 1 &&
+              joined->players[0].name == "Rob" && joined->phase == Phase::Challenge && joined->participants.size() == 2 && joined->host == 5,
+          "GameJoined");
+}
+
+} // namespace
+
+int main() {
+    crypto_vectors();
+    sessions();
+    codecs();
+    frames();
+    transport();
+    protocol();
+    if (failures == 0) std::cout << "online_net_tests: all passed\n";
+    return failures == 0 ? 0 : 1;
+}

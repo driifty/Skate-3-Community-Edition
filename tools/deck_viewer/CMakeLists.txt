@@ -31,6 +31,7 @@ if(SKATE3_DECK_VIEWER_OUTPUT_NAME)
   set_target_properties(skate3_deck_viewer PROPERTIES OUTPUT_NAME "${SKATE3_DECK_VIEWER_OUTPUT_NAME}")
 endif()
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_pad_input Xinput9_1_0 winmm)
+target_link_libraries(skate3_deck_viewer PRIVATE skate3_online_release) # ==== online ==== (online/, online_play.hpp)
 target_compile_definitions(skate3_deck_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 
 # The runtime reader uses the same XEX mapper as tools/xex_dump.cpp. Legacy
@@ -325,6 +326,14 @@ add_executable(skate3_replay_recorder_tests replay_recorder_tests.cpp)
 target_link_libraries(skate3_replay_recorder_tests PRIVATE skate3_debug_viewer skate3_assets)
 target_include_directories(skate3_replay_recorder_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../viewer/examples)
 add_test(NAME replay_recorder_tests COMMAND skate3_replay_recorder_tests)
+# ==== online ==== the pose conversion between a skin's palette and the wire's rig (online_play.hpp), on the retail
+# presentation skeleton (skips without the stock animation data).
+add_executable(skate3_online_play_tests online_play_tests.cpp)
+target_link_libraries(skate3_online_play_tests PRIVATE skate3_debug_viewer skate3_anim_host skate3_online_release)
+set(_online_presentation_db "${SKATE3_STOCK_ASSET_ROOT}/private/stock/data/anim/SkaterPresentationDB.abin")
+if(EXISTS "${_online_presentation_db}")
+  add_test(NAME online_play_pose COMMAND skate3_online_play_tests "${_online_presentation_db}")
+endif()
 add_executable(skate3_board_animation_tests board_animation_tests.cpp)
 target_link_libraries(skate3_board_animation_tests PRIVATE skate3_anim_host skate3_core)
 get_filename_component(_board_animation_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/board-animation-ref-stage/trace.txt" ABSOLUTE)

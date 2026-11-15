@@ -520,3 +520,16 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   (sound objects live, nothing reaches the speakers). `--script-live` = one scripted tick a frame; `--script-realtime` =
   scripted ticks at game speed (use this one for anything about sound).
 - The game spells its multiplier FE sounds "multiplyer" (`multiplyer_2`, `multiplyer_3`): search the data for both spellings.
+
+## Online play (2026-11-15, branch `online`, not merged)
+
+- HOST feature: a client of the Skate 2 Rust port's dedicated servers (not TU3's lockstep online). `online/` is the wire layer
+  (a C++ port of skate2-net's client half), `tools/deck_viewer/online_play.hpp` the game's session; details and open items in
+  `research/ONLINE.md`.
+- The Rust port's release key (`private/online/release-secret.txt`, user-supplied) is private: it is read only at build time and
+  only the derived build secret reaches the executable. Never print, commit or ship it. A new Rust port release changes the
+  secret (`SKATE3_ONLINE_RELEASE_VERSION`).
+- The wire's pose rig is Skate 3's own presentation skeleton without its four HLP bones, plus 21 Skate 2-only bones at the end;
+  the 127 shared bones have identical bind poses in both games.
+- Tests must not make public games on the live server. Loopback: the Rust `skate2-server` built with the release key
+  (`SKATE2_RELEASE_SECRET`, `CARGO_TARGET_DIR` outside its repo) on 127.0.0.1, hidden viewers with `--online --online-server`.
