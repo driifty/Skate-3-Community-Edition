@@ -2450,6 +2450,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(physical_skater&&draw_character&&options.articulated_board_model&&skate3::io::exists(character_model))options.skinned_character_model=character_model;
         if(options.skinned_character_model)for(unsigned k=0;k<actor_test_copies;++k)options.extra_actor_models.push_back(*options.skinned_character_model);
         // ==== living world ==== the pedestrian presentation bank (hierarchy, T-poses, clips); actors join the viewer as extra actors.
+#if defined(SKATE3_HAS_MISSIONS) && defined(SKATE3_HAS_CHALLENGE)
+        // ==== career story ==== the session's career (one object for the whole process; created further down on the first
+        // scene). Declared here so the scene's model choices can ask a later scene's career what is still to play.
+        static std::unique_ptr<viewer::host::RetailCareer> retail_career;
+#endif
         // ==== missions ==== the follow-the-leader host character. PROVISIONAL: only Reda (ftl_univ_* HostCharacter 104,
         // giovanni_reda; private/npcs/reda-source.json) has a converted model; other leaders are not spawned yet.
         std::filesystem::path lw_leader_model;
@@ -2504,6 +2509,34 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
         }
         if(!npc_tables.retail&&(!mission_inspect.empty()||skate3::io::exists(viewer::host::resolve_demo_asset(mission_bundle)))&&skate3::io::exists(mission_leader_model))lw_leader_model=mission_leader_model;
+        // ==== career story ==== the challenges' competitors (contests, races, 1-Ups, the pro films): the riders the graph spawns
+        // are these pros (Competitors -> ai_characters -> characters_marquee recipe), so their models are loaded with the scene
+        // like the other leaders and start_rider takes the competitor's own slot. HOST limit: models cannot be added after the
+        // scene is made, so the launched challenge's first, then the district's challenges still to play (every one on the
+        // process's first scene), up to kOpponentModels characters; a competitor past that rides as a random skater as before.
+        std::map<std::string,std::vector<std::filesystem::path>> mission_opponent_models; // lower-case challenge id -> its competitors' models by index (empty path: none)
+        if(npc_tables.retail&&!scene_picker&&options.game_big_dir){
+            constexpr std::size_t kOpponentModels=9;std::set<std::string> recipes;
+            const auto to_play=[&](const std::string& id){
+#if defined(SKATE3_HAS_CHALLENGE)
+                if(retail_career)return retail_career->available(id)&&!retail_career->completed(id);
+#endif
+                return true;};
+            for(int pass=0;pass<2;++pass)for(const auto& c:npc_tables.competitors){
+                const bool launched=!mission_inspect.empty()&&viewer::host::MissionHost::iequals(c.challenge,mission_inspect);
+                if((pass==0)!=launched)continue;
+                if(!launched&&(!viewer::host::MissionHost::iequals(c.district,npc_district)||!to_play(c.challenge)))continue;
+                auto& models=mission_opponent_models[viewer::host::MissionNpcTables::lower(c.challenge)];
+                if(models.size()<=c.index)models.resize(c.index+1);
+                if(c.recipe.empty()||(!recipes.contains(c.recipe)&&recipes.size()>=kOpponentModels))continue;
+                const auto model=marquee_recipe_model(c.recipe,options.game_big_dir);
+                if(!model)continue;
+                models[c.index]=*model;
+                if(recipes.insert(c.recipe).second&&*model!=lw_leader_model&&std::find(lw_other_leaders.begin(),lw_other_leaders.end(),*model)==lw_other_leaders.end()){
+                    lw_other_leaders.push_back(*model);
+                    std::cout<<"MISSION_OPPONENT "<<c.challenge<<' '<<c.index+1<<": "<<c.ai_record<<" -> "<<c.recipe<<" ("<<model->filename().string()<<")\n";}
+            }
+        }
 #else
         const bool lw_signups_here=false;const std::vector<std::filesystem::path> lw_other_leaders;
 #endif
@@ -2773,7 +2806,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         mission_entries_enabled=mission_entries_enabled||retail_challenges!=nullptr;
         // ==== career story ==== the career of this session runs on the game's own progression graphs (one object for the whole process:
         // scenes come and go, the career stays). --legacy-challenge-flow keeps the packed career and the host's own challenge flow.
-        static std::unique_ptr<viewer::host::RetailCareer> retail_career;
         if(retail_challenges&&!legacy_challenge_flow&&!retail_career){
             retail_career=std::make_unique<viewer::host::RetailCareer>(*retail_challenges->db,assets::find_dlc_bigs());
             // the progression graphs' popups are shown to a player; a hidden (scripted) run answers them at once
@@ -8343,7 +8375,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 const auto& chain=rider_lines->routes[static_cast<std::size_t>(id-1)%rider_lines->routes.size()];
                                 std::vector<const lw::AiPath*> route;for(const auto index:chain)route.push_back(&rider_lines->lines.paths[index]);
                                 std::optional<std::array<float,16>> slot;if(static_cast<std::size_t>(id)<active->start_slots.size())slot=active->start_slots[static_cast<std::size_t>(id)];
-                                if(!lw_system->start_rider(id,std::move(route),slot)){rider_failed.insert(id);
+                                std::filesystem::path own_model; // ==== career story ==== the competitor's own character (AI slot id = Competitors index + 1)
+                                if(const auto models=mission_opponent_models.find(viewer::host::MissionNpcTables::lower(active->id));
+                                   models!=mission_opponent_models.end()&&static_cast<std::size_t>(id-1)<models->second.size())own_model=models->second[static_cast<std::size_t>(id-1)];
+                                if(!lw_system->start_rider(id,std::move(route),slot,own_model)){rider_failed.insert(id);
                                     std::cout<<"CHALLENGE_RIDER "<<id<<": no free AI skater to ride (the living world's AI skaters are not loaded)"<<std::endl;}
                             }
                             lw_system->pin_rider(id,challenge_bridge->pinned(id)||!challenge_bridge->path_started(id));

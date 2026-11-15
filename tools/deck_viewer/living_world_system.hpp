@@ -313,7 +313,9 @@ public:
         if (skate3::io::exists(board) && !leader.empty()) { AiSlot slot{leader, own_board(leader)}; slot.reserved = slot.leader = slot.was_leader = true; ais_.push_back(std::move(slot)); }
         // ==== career story ==== every other leader a follow challenge of this district authors (db.big tGlobalSpawnCharacterInfo index 0):
         // loaded with the scene, idle until select_leader makes one of them the rider (TU3 loads the challenge's own character at accept).
-        if (skate3::io::exists(board) && !leader.empty())
+        // ==== career story ==== (also a challenge's competitors: start_rider takes the slot of the competitor's own model; no
+        // follow leader is needed for them)
+        if (skate3::io::exists(board))
             for (const auto& other : other_leaders) {
                 if (other.empty() || std::any_of(ais_.begin(), ais_.end(), [&](const AiSlot& a) { return a.was_leader && a.model == other; })) continue;
                 AiSlot slot{other, own_board(other)}; slot.reserved = slot.was_leader = slot.spare_leader = true; ais_.push_back(std::move(slot));
@@ -466,9 +468,15 @@ public:
     // graph for slots 1..). `rider` is the AI slot of the script. A rider takes a free ambient slot (AI.SelectCharacters picks
     // among the loaded skater assets in TU3) and rides `route` (a chain of the challenge AI paths) from its head; a pinned
     // rider stands. False when no ambient slot is free, without a skater bank or with an empty route.
-    bool start_rider(int rider, std::vector<const AiPath*> route, std::optional<std::array<float, 16>> authored_spawn = std::nullopt) {
+    // `model`: the competitor's own character (loaded with the scene as a spare slot, the constructor's other_leaders); the
+    // rider takes that slot when it is there and free, else an ambient one as before.
+    bool start_rider(int rider, std::vector<const AiPath*> route, std::optional<std::array<float, 16>> authored_spawn = std::nullopt,
+                     const std::filesystem::path& model = {}) {
         if (rider <= 0 || !skater_bank_ || route.empty()) return false;
         AiSlot* a = rider_slot(rider);
+        if (!a && !model.empty())
+            for (auto& slot : ais_)
+                if (slot.spare_leader && slot.rider == 0 && slot.model == model) { a = &slot; break; }
         for (int pass = 0; pass < 2 && !a; ++pass) // an idle ambient slot first, else one that is out riding
             for (auto& slot : ais_)
                 if (!slot.leader && !slot.was_leader && !slot.spare_leader && !slot.reserved && slot.rider == 0 && (pass == 1 || !slot.active)) { a = &slot; break; }
@@ -510,7 +518,8 @@ public:
         for (auto& a : ais_)
             if (a.rider > 0) {
                 a.active = false; a.gone = "challenge over";
-                a.leader = a.reserved = false; a.rider = 0; a.line = nullptr; a.pinned = false; a.rider_route.clear(); a.rider_link = 0;
+                a.leader = false; a.reserved = a.was_leader; // (a competitor's own slot stays out of the ambient pool)
+                a.rider = 0; a.line = nullptr; a.pinned = false; a.rider_route.clear(); a.rider_link = 0;
             }
     }
     bool has_riders() const { return std::any_of(ais_.begin(), ais_.end(), [](const AiSlot& a) { return a.rider > 0; }); }

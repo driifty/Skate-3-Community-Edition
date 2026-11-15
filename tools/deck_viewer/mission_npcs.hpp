@@ -63,6 +63,8 @@ struct MissionNpcTables {
     std::string source;                     // for the log
     std::vector<Character> signups;         // the records with a locator
     std::vector<Character> leaders;         // the follow challenges' records (index 0 = the rider the player follows)
+    // ==== career story ==== the challenges' competitors (challenge::Competitor: contests, races, 1-Ups, pro films); retail tables only
+    std::vector<challenge::Competitor> competitors;
     std::vector<Emblem> emblems;
     std::set<std::string> keep_others;
     // The placed props of a mission group (lower-case name); empty when it places none.
@@ -180,6 +182,7 @@ inline MissionNpcTables retail_mission_npc_tables(const challenge::RetailNpcs& n
     };
     for (const auto& c : npcs.characters) if (c.located) out.signups.push_back(character(c));
     for (const auto& c : npcs.leaders) out.leaders.push_back(character(c));
+    out.competitors = npcs.competitors;
     for (const auto& i : npcs.indicators) {
         MissionNpcTables::Emblem e;
         e.id = i.challenge; e.district = i.district; e.guid = i.spline_guid; e.indicator = i.indicator_key;

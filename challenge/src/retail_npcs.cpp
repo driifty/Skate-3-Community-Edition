@@ -168,6 +168,30 @@ RetailNpcs build_retail_npcs(const assets::ChallengeDb& db, const RetailCatalogS
         if (!records || !records->global_data) continue;
         const Ref& global = records->global_data;
 
+        // ---- the competitors: Competitors item = a heap string, the ai_characters record's name
+        if (const auto* list = db.field(global, attrib_hash64("Competitors")); list && list->array) {
+            std::uint32_t index = 0;
+            for (const auto& item : list->array->items) {
+                Competitor c;
+                c.challenge = spot.id;
+                c.index = index++;
+                c.district = spot.world_stream;
+                if (item.size() == 8 && be32(item, 0) < list->heap.size()) c.ai_record = list->heap_string(be32(item, 0));
+                for (const std::string& name : {c.ai_record, lower(c.ai_record)}) {
+                    if (name.empty() || !c.recipe.empty()) continue;
+                    const Ref ai = find_record(db, attrib_hash64("ai_characters"), attrib_hash64(name), global.vault);
+                    if (!ai) continue;
+                    if (const auto marquee = reference(chain_field(ai, std::uint64_t{0x4B60FF565334CCD6ull}), attrib_hash64("characters_marquee")))
+                        if (const Ref character = find_record(db, marquee->class_key, marquee->key, ai.vault)) {
+                            c.recipe = text_field(character, kMarqueeRecipe);
+                            if (const auto stance = regular_of.find(c.recipe); stance != regular_of.end()) c.regular = stance->second;
+                        }
+                }
+                if (c.recipe.empty() && !c.ai_record.empty()) out.warnings.push_back(spot.id + ": competitor " + c.ai_record + " names no character recipe");
+                out.competitors.push_back(std::move(c));
+            }
+        }
+
         // ---- the spawn records (export_character_spawns.py + export_signup_characters.py)
         if (const auto* value = db.field(global, kSpawnCharacters); value && value->array) {
             std::uint32_t index = 0;
