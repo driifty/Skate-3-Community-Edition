@@ -650,6 +650,14 @@ Spec: session notes `tu3-contest-hud-results.md` (movies, their natives, TU3's d
 * Seen (hidden runs lbhud1 / lbhud2 / table1, `street_univ_01`): the standings box "Carverton Shredathon / Solo Run" with
   Kalis, Reynolds, Puig and the player; after the round the table "Round Results" (Rank / Name / Score; Player 5,000,
   Kalis 3,374, Reynolds 3,077, Puig 2,706) with A Next and B Highlight Reel.
-* INFERRED / HOST: the number grouping (commas), the no-variant text, `NumberToDistance` without a unit, "Player" instead
-  of the profile name. NOT YET: the DPO HUD movie (demos, best-line contests, 1-Ups keep text rows), the 1-Up result screen
-  (24), the team result screen (35), Highlight Reel.
+* The DPO HUD (HUD2 component 15) is the retail `hud2/dpo` movie too (`DpoHudScreen`, assets/hud_dpo): title, "a / b"
+  texts by `eDPOFormat`, the status states, stacked above the standings box by `_global.LeaderboardHUD_Height`. Seen (hidden
+  run dpo1, `1up_univ_01`): "Cardiel 1,133 / 0 pts" above "John Cardiel - 1-Up" with the 1-UP letter strips. The local
+  player's row carries the profile name (the Team Management screen's player name).
+* WHOLE CONTEST in the game (hidden run contest1, `street_univ_01`, scripted scores and accepts): round intro fly-through,
+  two rounds each ending on the results table, the win, the celebration `Sk3_Win_Med_3_Stoked` at the definition's
+  LocationOverride with the player as the winner, completion with the reward (board sales 10,000). HOST deviation seen:
+  after the celebration the host still opens its small Continue / Retry screen (TU3 completes without a dialog).
+* INFERRED / HOST: the number grouping (commas), the no-variant text, `NumberToDistance` without a unit, the DPO distance
+  text. NOT YET: the 1-Up result screen (24), the team result screen (35), Highlight Reel; paging from the round table to
+  the final standings was not confirmed by eye.

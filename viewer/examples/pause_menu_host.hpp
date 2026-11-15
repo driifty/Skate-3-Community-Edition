@@ -18,6 +18,7 @@
 #include "skate3/assets/reward_summary.hpp"
 #include "skate3/assets/hud_timer.hpp"
 #include "skate3/assets/hud_leaderboard.hpp"
+#include "skate3/assets/hud_dpo.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "park_session.hpp" // ==== skate.Park ==== the park backend (SPARK_SKATER saves)
 #include "skate3/assets/jpeg.hpp"
@@ -255,6 +256,7 @@ public:
     assets::TeammateUnlockScreen* teammate_unlock()const{return teammate_unlock_.get();}
     assets::HudTimerScreen* hud_timer_screen()const{return hud_timer_.get();}
     assets::LeaderboardHudScreen* hud_leaderboard_screen()const{return hud_leaderboard_.get();} // ==== career story ==== hud2/leaderboardhud
+    assets::DpoHudScreen* hud_dpo_screen()const{return hud_dpo_.get();}                         // ==== career story ==== hud2/dpo
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
         auto* screen=open_end_screen();if(!screen)return std::nullopt;
@@ -944,6 +946,7 @@ public:
         if(hud_distance&&!pause_fe->active()&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!pause_fe->active()&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
         if(hud_leaderboard_&&!pause_fe->active()&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== career story ==== the standings box
+        if(hud_dpo_&&!pause_fe->active()&&!loading_outro){hud_dpo_->update(dt);hud_dpo_->render(pause_vertices,pause_batches);}                         // ==== career story ==== the DPO box
         if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
         for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
@@ -1413,6 +1416,9 @@ private:
                 return assets::ReplaySweepHit{hit->fraction,replay_math::ice(hit->normal)};};
             replay_model_.exit_editor=[this]{replay_exit_=true;};
         }
+        if(const auto dpo=load_movie("source/screens/hud2/dpo"))try{hud_dpo_=std::make_unique<assets::DpoHudScreen>(dpo); // ==== career story ====
+                hud_dpo_->leaderboard_height=[this]{return hud_leaderboard_?hud_leaderboard_->height():0.f;};}
+            catch(const std::exception& error){std::cout<<"HUD dpo movie unavailable: "<<error.what()<<'\n';}
         if(const auto standings=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::LeaderboardHudScreen>(standings);} // ==== career story ====
             catch(const std::exception& error){std::cout<<"HUD leaderboardhud movie unavailable: "<<error.what()<<'\n';}
         if(const auto timer=load_movie("source/screens/hud2/hudtimer"))try{hud_timer_=std::make_unique<assets::HudTimerScreen>(timer);} // ==== missions ====
@@ -2198,6 +2204,7 @@ private:
     std::unique_ptr<assets::TeammateUnlockScreen> teammate_unlock_;   // ==== career story ==== unlock_teammate
     std::unique_ptr<assets::HudTimerScreen> hud_timer_;
     std::unique_ptr<assets::LeaderboardHudScreen> hud_leaderboard_;
+    std::unique_ptr<assets::DpoHudScreen> hud_dpo_;
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)
     assets::TrickAnalyzerInput analyzer_input_; // ==== trick analyzer ==== GameInputManager + 112

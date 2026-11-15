@@ -50,6 +50,8 @@ public:
     ~LeaderboardHudScreen() override;
     void set(std::optional<LeaderboardHudModel>); // nullopt hides the box
     bool shown() const { return shown_; }
+    // _global.LeaderboardHUD_Height as the movie set it at the end of SetupScreen (the DPO HUD stacks above it).
+    float height() const { return shown_ ? static_cast<float>(player_->global_member("LeaderboardHUD_Height").to_number()) : 0.f; }
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     const std::set<std::string>& missing() const { return missing_; }

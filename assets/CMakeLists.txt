@@ -20,6 +20,7 @@ add_library(skate3_assets STATIC
   src/reward_summary.cpp
   src/hud_timer.cpp
   src/hud_leaderboard.cpp
+  src/hud_dpo.cpp
   src/welcome_setup.cpp
   src/freeskate_options.cpp
   src/phone_list.cpp

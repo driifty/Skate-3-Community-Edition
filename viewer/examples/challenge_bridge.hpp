@@ -21,6 +21,7 @@
 #include "skate3/challenge/runtime.hpp"
 #include <algorithm>
 #include "skate3/assets/hud_leaderboard.hpp"
+#include "skate3/assets/hud_dpo.hpp"
 #include "skate3/assets/end_challenge.hpp"
 #include "skate3/assets/hud_timer.hpp"
 #include <array>
@@ -262,6 +263,8 @@ public:
         // The DPO HUD (a title and one or two numbers) and the leaderboard HUD (a value and a rank per skater): kept for the rows
         // the objective box shows (graph_rows).
         if (n == "HUD2.DPOSetTitle") { dpo_title_ = text(r, 1); return; }
+        if (n == "HUD2.DPOSetFormatType") { dpo_format_ = integer(r, 1); return; } // eDPOFormat: Ints 0, Points 1, Time 2, Distance 3, Players 4
+        if (n == "HUD2.DPOSetStatus") { dpo_status_ = integer(r, 1); return; }     // eDPOStatus: None 0, Close 1, Failed 2, Success 3, Off 4
         if (n == "HUD2.DPOSetParams") {
             dpo_a_ = r.args.size() > 1 ? std::optional<float>(real(r, 1)) : std::nullopt;
             dpo_b_ = r.args.size() > 2 ? std::optional<float>(real(r, 2)) : std::nullopt;
@@ -553,6 +556,7 @@ private:
     bool nis_playing_ = false, nis_kill_ = false;
     std::string dpo_title_;
     std::optional<float> dpo_a_, dpo_b_;
+    int dpo_format_ = 0, dpo_status_ = 0;
     struct BoardEntry { float value{}; int rank{}; };
     std::map<int, BoardEntry> board_;
     struct ResultsRow { bool set = false; int player = 0, place = 0, score = 0; float number = 0.f, time = -1.f; std::string status; };
@@ -580,7 +584,7 @@ private:
     // The HUD name of a skater: the player; an opponent: the challenge's Competitors entry (the character record's name, e.g.
     // joey_brezinski), else what the title names ("Joey Brezinski - 1-Up"), else a numbered label.
     std::string skater_name(int id) const {
-        if (id <= 0) return "Player";
+        if (id <= 0) return local_player_name.empty() ? std::string("Player") : local_player_name;
         if (activity_)
             for (const auto* records : {&activity_->records.global_data, &activity_->records.local_data})
                 if (*records)
@@ -652,7 +656,20 @@ public:
     }
     // The Leaderboard HUD's data (HUD2 component 10) for the game's hud2/leaderboardhud movie; nullopt while it is not shown.
     // `leaderboard_movie`: the game shows that movie, so graph_rows leaves the standings out of the objective box.
+    // The DPO HUD's data (HUD2 component 15) for the game's hud2/dpo movie; `dpo_movie`: the game shows it (no text rows).
+    bool dpo_movie = false;
+    std::optional<assets::DpoHudModel> dpo_model() const {
+        if (!component_visible(kDpoHud) || (!dpo_a_ && dpo_title_.empty())) return std::nullopt;
+        assets::DpoHudModel model;
+        model.title = dpo_title_;
+        model.format = dpo_format_;
+        model.status = dpo_status_;
+        model.first = dpo_a_.value_or(-1.f);
+        model.second = dpo_b_.value_or(-1.f);
+        return model;
+    }
     bool leaderboard_movie = false;
+    std::string local_player_name; // the profile name (TU3 PlayersBackEnd name of the local player); empty: "Player"
     std::optional<assets::LeaderboardHudModel> leaderboard_model() const {
         if (!component_visible(kLeaderboardHud) || board_.empty()) return std::nullopt;
         assets::LeaderboardHudModel model;
@@ -682,7 +699,7 @@ private:
             std::snprintf(text, sizeof text, "%.2f", value);
             return std::string(text);
         };
-        if (component_visible(kDpoHud) && (dpo_a_ || !dpo_title_.empty())) {
+        if (component_visible(kDpoHud) && (dpo_a_ || !dpo_title_.empty()) && !dpo_movie) {
             std::string value = dpo_a_ ? number(*dpo_a_) : std::string();
             if (dpo_b_) value += " / " + number(*dpo_b_);
             if (dpo_title_.starts_with('#')) rows.push_back(dpo_title_.substr(1) + (value.empty() ? std::string() : ": " + value));
