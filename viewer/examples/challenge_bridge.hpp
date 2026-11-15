@@ -20,6 +20,7 @@
 #include "skate3/challenge/natives.hpp"
 #include "skate3/challenge/runtime.hpp"
 #include <algorithm>
+#include "skate3/assets/hud_leaderboard.hpp"
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -263,7 +264,10 @@ public:
             dpo_b_ = r.args.size() > 2 ? std::optional<float>(real(r, 2)) : std::nullopt;
             return;
         }
-        if (n == "HUD2.LeaderboardHUDReset" || n == "HUD2.LeaderboardHUDInit") { board_.clear(); return; }
+        if (n == "HUD2.LeaderboardHUDReset") { board_.clear(); return; }
+        // LeaderboardHUDInit(group, menuType, numPlayers, teams = false); LeaderboardHUDSetVariantString(group, key)
+        if (n == "HUD2.LeaderboardHUDInit") { board_.clear(); board_type_ = integer(r, 1); board_players_ = integer(r, 2); return; }
+        if (n == "HUD2.LeaderboardHUDSetVariantString") { board_variant_ = text(r, 1); return; }
         if (n == "HUD2.LeaderboardHUDSetInt" || n == "HUD2.LeaderboardHUDSetFloat") { board_[integer(r, 1)].value = real(r, 2); return; }
         if (n == "HUD2.LeaderboardHUDSetRank") { board_[integer(r, 1)].rank = integer(r, 2); return; }
         if (n == "HUD2.Show") {
@@ -526,6 +530,8 @@ private:
     std::optional<float> dpo_a_, dpo_b_;
     struct BoardEntry { float value{}; int rank{}; };
     std::map<int, BoardEntry> board_;
+    int board_type_ = 14, board_players_ = 0; // HUD2.eLeaderboardHUDMenuType (14 = undefined), LeaderboardHUDInit's player count
+    std::string board_variant_;
     std::vector<std::string> shown_rows_;
     std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path
     std::map<int, missions::Point> last_points_;               // each skater's point at the last trigger test
@@ -571,6 +577,30 @@ private:
         return "Skater " + std::to_string(id + 1);
     }
     // The score rows of the objective box: the DPO HUD's title and numbers, then the leaderboard HUD by rank.
+public:
+    // The Leaderboard HUD's data (HUD2 component 10) for the game's hud2/leaderboardhud movie; nullopt while it is not shown.
+    // `leaderboard_movie`: the game shows that movie, so graph_rows leaves the standings out of the objective box.
+    bool leaderboard_movie = false;
+    std::optional<assets::LeaderboardHudModel> leaderboard_model() const {
+        if (!component_visible(kLeaderboardHud) || board_.empty()) return std::nullopt;
+        assets::LeaderboardHudModel model;
+        model.menu_type = board_type_;
+        model.variant = board_variant_; // a string id: the game localizes it
+        const int players = std::max(board_players_, board_.rbegin()->first + 1);
+        for (int id = 0; id < players && id < 8; ++id) { // MAX_PLAYERS_AVAILABLE = 8
+            assets::LeaderboardHudModel::Row row;
+            const auto it = board_.find(id);
+            row.rank = it != board_.end() && it->second.rank > 0 ? it->second.rank : id + 1; // TU3 default rank: slot + 1
+            row.number = it != board_.end() ? it->second.value : 0.f;
+            row.value = static_cast<int>(row.number);
+            row.name = skater_name(id);
+            row.highlight = id == 0; // LeaderboardHUDInit: the local player's row
+            row.slot = id;
+            model.rows.push_back(std::move(row));
+        }
+        return model;
+    }
+private:
     std::vector<std::string> graph_rows() const {
         std::vector<std::string> rows;
         const auto number = [](float value) {
@@ -589,7 +619,7 @@ private:
                 if (!value.empty()) rows.push_back(value);
             }
         }
-        if (component_visible(kLeaderboardHud) && !board_.empty()) {
+        if (component_visible(kLeaderboardHud) && !board_.empty() && !leaderboard_movie) {
             std::vector<std::pair<int, int>> order; // rank, skater
             for (const auto& [skater, entry] : board_) order.push_back({entry.rank, skater});
             std::sort(order.begin(), order.end());

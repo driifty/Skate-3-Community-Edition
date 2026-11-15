@@ -10842,6 +10842,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     for(const auto& m:central->missing())if(central_missing.insert(m).second)std::cout<<"HUD_CENTRAL native not answered: "<<m<<'\n';}
                 for(const auto& [frame,path]:mission_shots)if(viewer.presented_frames()==frame){viewer.request_screenshot(path);std::cout<<"MISSION_SHOT frame "<<frame<<" trail points "<<ftl_trail.size()<<" -> "<<path.string()<<'\n';}
                 if(menu&&menu->hud_timer_screen())menu->hud_timer_screen()->set_time(mission_host->follow_remaining()); // ==== missions ==== FollowTheLeaderRemainingTimer on hud2/hudtimer
+#if defined(SKATE3_HAS_CHALLENGE)
+                // ==== career story ==== the Leaderboard HUD (HUD2 component 10): the game's hud2/leaderboardhud movie shows the
+                // standings the graph keeps (contests, races, 1-Ups) instead of text rows in the objective box
+                if(menu)if(auto* standings=menu->hud_leaderboard_screen()){
+                    std::optional<assets::LeaderboardHudModel> model;
+                    if(challenge_bridge){challenge_bridge->leaderboard_movie=true;if(challenge_bridge->running())model=challenge_bridge->leaderboard_model();}
+                    if(model){
+                        const auto words=[&](const std::string& key){
+                            const auto text=menu->localize(key);if(!text)return key;
+                            std::string utf8;for(const char16_t c:*text){
+                                if(c<0x80)utf8.push_back(static_cast<char>(c));
+                                else if(c<0x800){utf8.push_back(static_cast<char>(0xC0|(c>>6)));utf8.push_back(static_cast<char>(0x80|(c&0x3F)));}
+                                else{utf8.push_back(static_cast<char>(0xE0|(c>>12)));utf8.push_back(static_cast<char>(0x80|((c>>6)&0x3F)));utf8.push_back(static_cast<char>(0x80|(c&0x3F)));}}
+                            return utf8;};
+                        if(!model->variant.empty())model->variant=words(model->variant);
+                        if(const auto* running=mission_host->active_mission())model->title=words(running->title);
+                    }
+                    standings->set(std::move(model));}
+#endif
                 if(const auto left=mission_host->follow_remaining();left&&!timer_logged){timer_logged=true;std::cout<<"MISSION_TIMER countdown started at presented frame "<<viewer.presented_frames()<<" (hud2/hudtimer "<<(menu&&menu->hud_timer_screen()?menu->hud_timer_screen()->describe():std::string("not loaded"))<<")"<<'\n';}
                 if(const auto left5=mission_host->follow_remaining();left5&&*left5<5.f&&mission_complete_shot&&!timer_shot){timer_shot=true; // --mission-complete-shot also captures the follow countdown
                     auto path=*mission_complete_shot;path.replace_filename(path.stem().string()+"-timer.png");viewer.request_screenshot(path);std::cout<<"MISSION_TIMER screenshot "<<path.string()<<" at "<<*left5<<" s ("<<(menu&&menu->hud_timer_screen()?menu->hud_timer_screen()->describe():std::string("none"))<<")"<<'\n';}
