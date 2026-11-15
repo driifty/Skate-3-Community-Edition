@@ -210,7 +210,13 @@ public:
         if (n == "AI.SetScoreBiasMultiplier") { ai_bias_[integer(r, 0)] = real(r, 1, 1.f); return; }
         if (n == "AI.UnpinAI") { pinned_.erase(integer(r, 0)); return; }
         if (n == "AI.SpawnAIAtLocation") { spawned_.insert(integer(r, 0)); return; }
-        if (n == "NIS.EnterNISUsingDefinition" && presents_nis) { nis_queue_.push_back({-1, text(r, 0)}); nis_kill_ = false; return; }
+        if (n == "NIS.EnterNISUsingDefinition" && presents_nis) {
+            nis_queue_.push_back({-1, text(r, 0)});
+            nis_kill_ = false;
+            if (r.args.size() >= 11) nis_overrides_[text(r, 0)] = {real(r, 5), real(r, 6), real(r, 7), real(r, 8), real(r, 9), real(r, 10)};
+            else nis_overrides_.erase(text(r, 0));
+            return;
+        }
         if (n == "NIS.KillNIS" && presents_nis) { nis_kill_ = true; return; }
         // ChallengePresentation.StartPresentation(group id, event...): each event is a tChallengePresentationEvent {type, arg1,
         // arg2} (argument words into the record's string pool). Type 5 is a cutscene (arg1 = the scene name): it is queued and
@@ -439,6 +445,11 @@ public:
     // The running contest round's Contest.eRunType (3 TimedRunSingle / 4 TimedRunMulti: the run must reach its end volume).
     int contest_run_type() const { return contest_run_type_; }
     bool presents_nis = false;
+    // The definition's LocationOverride of a requested cutscene (position x y z, direction x y z), when it has one.
+    std::optional<std::array<float, 6>> nis_override(const std::string& scene) const {
+        const auto it = nis_overrides_.find(scene);
+        return it == nis_overrides_.end() ? std::nullopt : std::optional<std::array<float, 6>>(it->second);
+    }
     std::optional<std::string> take_nis_request() { // the next queued cutscene, once the one before it is done
         if (nis_playing_ || nis_queue_.empty()) return std::nullopt;
         nis_playing_ = true;
@@ -509,6 +520,7 @@ private:
     float last_air_height_{}, last_air_distance_{};
     std::map<std::string, int> sequence_groups_; // lower-case trick group name -> tricks of the running / last sequence
     std::deque<std::pair<int, std::string>> nis_queue_; // (presentation group id, or -1 for NIS.EnterNISUsingDefinition; scene name)
+    std::map<std::string, std::array<float, 6>> nis_overrides_;
     bool nis_playing_ = false, nis_kill_ = false;
     std::string dpo_title_;
     std::optional<float> dpo_a_, dpo_b_;

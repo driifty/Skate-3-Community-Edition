@@ -6,6 +6,7 @@ extern "C" {
 #include "lua.h"
 }
 #include <algorithm>
+#include <bit>
 
 namespace skate3::challenge {
 namespace {
@@ -944,6 +945,10 @@ void Managers::bind_misc() {
         request.name = "NIS.EnterNISUsingDefinition";
         request.activity = runtime_.current();
         request.args = {scene, static_cast<float>(call.integer(2, 0)), call.boolean(3, false), call.boolean(4, true), call.boolean(5, false)};
+        // tNISPlaybackDefinition +6 UseLocationOverride: the scene plays at LocationOverride (+0x10 position, +0x20 direction;
+        // RunBasicNISDefinition 0x8285EE18 copies them into the playback overrides). Six more arguments then: x y z, dx dy dz.
+        if (const auto element = runtime_.element(call.pointer(1)); element.bytes.size() >= 0x2C && element.bytes[6])
+            for (const std::size_t at : {0x10u, 0x14u, 0x18u, 0x20u, 0x24u, 0x28u}) request.args.push_back(std::bit_cast<float>(be32(element.bytes, at)));
         host().request(request);
         nis_running_ = true;
         return 0;

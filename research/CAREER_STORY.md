@@ -603,3 +603,26 @@ Map of the port's character pipeline for this: session notes `nis-actors-pipelin
   FIXED with it: `save_hooks::read_team / collect_team` treated member record 0's name as the player's and wrote the
   player's name there; in TU3 record t-1 is teammate t's name (825C38F0; 146 of 148 real saves, research/CALL_SKATER.md)
   and the player's name is ProfileData's only. The team screen no longer overwrites teammate 1's name.
+
+## 24. Contest win celebrations, first cut (2026-11-15)
+
+Trace: session notes `tu3-celebration-scenes.md`.
+
+* RECOVERED: a won single-player contest with an `OutroNIS` (28 story challenges: `Sk3_Win_Med_3_Stoked`,
+  `Sk3_Win_Med_2_Surprised`, `Sk3_Win_Big_2_Number1`, `Online_Celeb_*`) submits the standings' characters and plays the
+  scene at the definition's LocationOverride. The scene's frame is `ComputeTransform` 0x825316E8: Z = -normalize(direction),
+  X = normalize(up x Z), Y = Z x X with up = (0,1,0), translation = location; the default direction (0,0,-1) is the
+  identity (what the story scenes already used). A take keyed in the scene frame (ICE SPACE 3: every celebration take) and
+  every actor are carried into the world by that frame. `dynamic` cast entry k is the k-th submitted character (standings
+  order: entry 0 is the winner); entries past the submitted count are not shown; the entry's own name is unused. The crowd
+  is 19-20 `livingworld` entries with their own offsets, orientations and start times. Black fade, skippable at once,
+  the end sends `cMsgNISChallengeNotify {1}` and the graph completes the contest without a dialog.
+* In the game: `NIS.EnterNISUsingDefinition` hands the override to the game (`ChallengeBridge::nis_override`), `main.cpp`
+  builds the frame (`career_story_scene_matrix`), carries a SPACE 3 take by it, and the PLAYER plays the winner's clip
+  (the scene's first `dynamic` entry; the clip files' bind pose record is `SK83_TPOSE`). Seen (hidden run celeb1,
+  `--play-movie nis:Sk3_Win_Med_3_Stoked`, which plays a celebration where the skater stands): the camera frames the
+  winner's celebration; all 103 skin joints bound.
+* NOT YET: the other standings' skaters (TU3 spawns the contest opponents as visible AI skaters, the port scores them
+  as models; their names are `ai_characters` records, 24 distinct pros), the crowd, the entries' own offsets, the
+  immediate skip of scene type 27. `Win_Med_3_Stoked` / `Win_Med_2_Surprised` (race_indu_01 / 02) are not in the scene
+  directory at all (RECOVERED) and finish at once, as in retail data.

@@ -234,6 +234,11 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   The ten team films start anywhere and the whole-career run completes 314 challenges (story = 331 of 555 records). The New
   Teammate screen asks the name with the entry popup and writes TeamData member record t-1. Open: team films in the
   headless sweep, Customize Teammate / Preset Skaters rows, read_team's member-0 name mapping.
+- Then (2026-11-15): TEAM FILMS COMPLETE, TEAM NAME RECORDS, WIN CELEBRATIONS first cut (research/CAREER_STORY.md
+  sections 23-24). The team films' objective groups resolve (skatercollections vault; repeated objectives kept) and all 331
+  story records finish in the sweep, 166 unlocks in the full-career check. TeamData member record 0 is teammate 1's name
+  (save_hooks fixed). A won contest's celebration plays in the scene's frame at the definition's LocationOverride with the
+  player as the winner; the other standings' skaters and the crowd are not shown yet.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
