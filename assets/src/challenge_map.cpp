@@ -568,7 +568,8 @@ void PauseFrontEnd::input(FeInput input) {
             // when mEnableSelectSound is set (true by default). Route through
             // the named cue path so the pause-menu audio host can resolve it.
             crossbar_.play_native_sound("FE_SOUND_CORE_A_BUTTON");
-            if (item->name == "ChallengeMap" && map_) { // Host route: original ChallengeMap screen; native dispatch address unresolved.
+            // ==== online ==== OnlineChallengeMap: the same screen with the online listings (the host fills the model while online).
+            if ((item->name == "ChallengeMap" || item->name == "OnlineChallengeMap") && map_) { // Host route: original ChallengeMap screen; native dispatch address unresolved.
                 crossbar_.leave(sound_hash(sound_crossbar_leave)); // OnLeave sub_825FF880
                 map_->open();                                     // OnEnter sub_82628B28
                 state_ = State::challenge_map;

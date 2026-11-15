@@ -540,6 +540,45 @@ public:
         model.items=model.listings[0].items;model.selected=0;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.stuff_title.clear();
     }
 
+    // ==== online ==== The Online Challenge Map: the Challenge Map screen with one tab a game type, the districts as headers
+    // and the type's online spots as rows (id "online:<challenge>"), a district's online free skate as "online:free:<world>".
+    // HOST: TU3's online listings (its MapListing script's online filters) are not ported; the rows are the session's games.
+    struct OnlineMapTab{std::string label;std::vector<std::string> challenges;bool free_skate=false;};
+    void populate_online_map(assets::ChallengeMapModel& model,const std::vector<OnlineMapTab>& tabs)const{
+        const auto text=[](const std::string& value){
+            const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0);
+            std::wstring out(static_cast<std::size_t>(n),L'\0');
+            if(n)MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),out.data(),n);
+            return std::u16string(out.begin(),out.end());
+        };
+        model.items.clear();model.super_categories.clear();model.listings.clear();model.super_category=0;
+        for(const auto& tab:tabs){
+            assets::ChallengeMapModel::Listing listing;
+            for(const auto& d:catalog_.map_districts){
+                assets::ChallengeMapModel::Item district;district.text=text(d.title);district.helper=text(d.helper);
+                if(tab.free_skate){
+                    if(district_map(d.world).empty()&&!iequals(d.world,active_district_))continue; // only the worlds with a map (the three districts)
+                    if(!iequals(d.world,"DIST_University")&&!iequals(d.world,"DIST_DownTown")&&!iequals(d.world,"DIST_Industrial"))continue;
+                    assets::ChallengeMapModel::Item row;row.mission_id="online:free:"+d.world;row.text=text(tab.label);row.can_travel=true;row.can_sign_up=false;
+                    district.children.push_back(std::move(row));
+                }
+                for(const auto& name:tab.challenges){
+                    const auto* m=catalog_.find(name);
+                    if(!m||!iequals(m->district,d.world))continue;
+                    assets::ChallengeMapModel::Item row;row.mission_id="online:"+name;row.text=text(m->title.empty()?name:m->title);row.description=text(m->description);
+                    row.can_travel=true;row.can_sign_up=false;
+                    if(m->start)row.map_offset=map_offset(m->district,(*m->start)[12],(*m->start)[14]);
+                    district.children.push_back(std::move(row));
+                }
+                if(!district.children.empty())listing.items.push_back(std::move(district));
+            }
+            if(listing.items.empty())continue;
+            model.super_categories.push_back(text(tab.label));model.listings.push_back(std::move(listing));
+        }
+        if(model.listings.empty()){model.super_categories.push_back(u"ID_MAP_FILTER_LOCATION");model.listings.emplace_back();}
+        model.items=model.listings[0].items;model.selected=0;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.stuff_title.clear();
+    }
+
     // ==== world streaming ==== where teleport_to(id) puts a map location (fe: / park: rows), without doing it: the first stream focus
     // of a Challenge Map arrival (the district's blocking texture load then serves the destination, not the map's spawn).
     std::optional<missions::Point> location_position(std::string_view id)const{

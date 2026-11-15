@@ -3817,7 +3817,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         const auto online_browser=std::make_shared<OnlineBrowser>();
         // the pause menu's online rows (Online Challenge Map / Player List / Quit Session), shown as the game's popups
         struct OnlineMenu{int stage=-1; /* 0 game types, 1 the type's spots, 2 the players, 3 quit */ std::size_t page=0;int type=-1;bool show=false,open=false,quit=false;
-            std::vector<online_play::ChallengeInfo> spots;std::optional<std::size_t> chosen;bool free_skate=false;};
+            std::vector<online_play::ChallengeInfo> spots;std::optional<std::size_t> chosen;bool free_skate=false;
+            bool map_listed=false;std::optional<std::string> picked; /* a row of the Online Challenge Map: a challenge's name, or free:<world> */};
         const auto online_menu_state=std::make_shared<OnlineMenu>();
         if(graph&&lab.skater()&&!character_part.empty()&&!host_skinning){
             const auto names=viewer.character_joint_names();
@@ -11192,7 +11193,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(mission_host&&anywhere_start_at&&viewer.presented_frames()==*anywhere_start_at&&!mission_host->start_anywhere(anywhere_test))
                     std::cout<<"ANYWHERE_PHOTO test: "<<anywhere_test<<" not startable (locked or not an Anywhere photo)"<<'\n';
                 if(mission_host){const WORD pb=found_slot>=0?pad_state.Gamepad.wButtons:0;mission_host->set_bumpers((pb&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,(pb&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0);}
-                if(mission_host&&!menu->mission_map_model().teleport_request.empty()&&mission_host->is_anywhere(menu->mission_map_model().teleport_request)){
+                if(menu->mission_map_model().teleport_request.starts_with("online:")){ // ==== online ==== a row of the Online Challenge Map: the session plays it
+                    online_menu_state->picked=std::exchange(menu->mission_map_model().teleport_request,{}).substr(7);
+                    (void)std::exchange(menu->mission_map_model().signup_request,false);
+                    menu->toggle();
+                }else if(mission_host&&!menu->mission_map_model().teleport_request.empty()&&mission_host->is_anywhere(menu->mission_map_model().teleport_request)){
                     // ==== Anywhere photos ==== no location: the challenge starts where the player is
                     const auto request=std::exchange(menu->mission_map_model().teleport_request,{});
                     (void)std::exchange(menu->mission_map_model().signup_request,false);
@@ -11719,7 +11724,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu){ // ==== online ==== in an online game the pause crossbar is TU3's online mode (pause_menu_host.hpp set_online_mode)
                 const auto& online_for_menu=online_play::Session::instance();
                 const bool online_in=online_for_menu.enabled()&&online_for_menu.in_game();
-                menu->set_online_mode(online_in?(online_for_menu.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE"):"",online_in&&online_for_menu.is_host(),online_in&&online_for_menu.round_busy());}
+                menu->set_online_mode(online_in?(online_for_menu.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE"):"",online_in&&online_for_menu.is_host(),online_in&&online_for_menu.round_busy());
+#if defined(SKATE3_HAS_MISSIONS)
+                // The Online Challenge Map row opens the Challenge Map screen: online, its listings are the session's games (a tab
+                // a game type); offline again, the career's. Changed while the pause stack is closed.
+                if(mission_host&&!menu_open&&online_in!=online_menu_state->map_listed){
+                    online_menu_state->map_listed=online_in;
+                    if(online_in){
+                        std::vector<viewer::host::MissionHost::OnlineMapTab> online_tabs{{"1-Up",{},false},{"S.K.A.T.E.",{},false},{"Spot Battle",{},false},{"Hall of Meat",{},false},{"Online Free Skate",{},true}};
+                        for(const auto& online_c:online_for_menu.challenges()){
+                            const std::size_t online_tab=online_c.net_type==online_play::net::challenge::ONE_UP?0u:online_c.net_type==online_play::net::challenge::SKATE?1u:online_c.net_type==online_play::net::challenge::OWN_THE_SPOT?2u:online_c.net_type==online_play::net::challenge::HALL_OF_MEAT?3u:4u;
+                            if(online_tab<4)online_tabs[online_tab].challenges.push_back(online_c.name);}
+                        mission_host->populate_online_map(menu->mission_map_model(),online_tabs);
+                        std::cout<<"ONLINE the Challenge Map lists the online games ("<<menu->mission_map_model().listings.size()<<" tabs)\n";
+                    }else mission_host->populate_map(menu->mission_map_model());
+                }
+#endif
+                }
 #if defined(SKATE3_HAS_MISSIONS)
             if(mission_host&&!menu_open)mission_host->draw(draw);
 #endif
@@ -12154,23 +12175,36 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             }
                         }
                         if(std::exchange(online_menu_state->quit,false)){online.quit();online_notices.push_back("You left the online game");}
-                        if(std::exchange(online_menu_state->free_skate,false)){online.choose_challenge({});online_notices.push_back("Looking for an online free skate");}
-                        if(const auto online_chosen=std::exchange(online_menu_state->chosen,std::nullopt);online_chosen&&*online_chosen<online_menu_state->spots.size()){
-                            const auto online_spot=online_menu_state->spots[*online_chosen];
-                            online.choose_challenge(online_spot.name);
-                            if(online_spot.map==online.map())online_notices.push_back("Looking for a game of "+online_spot.name);
-                            else{ // another district: its map (as the lobby browser travels)
-                                const std::string online_world=online_spot.map=="university"?"DIST_University":online_spot.map=="downtown"?"DIST_DownTown":"DIST_Industrial";
-                                std::filesystem::path online_map=worlds.map(online_world);
-                                if(online_map.empty())online_map=options.map.parent_path()/(online_world.substr(5)+".skate");
+                        if(std::exchange(online_menu_state->free_skate,false))online_menu_state->picked="free:";
+                        if(const auto online_chosen=std::exchange(online_menu_state->chosen,std::nullopt);online_chosen&&*online_chosen<online_menu_state->spots.size())online_menu_state->picked=online_menu_state->spots[*online_chosen].name;
+                        if(const auto online_picked_row=std::exchange(online_menu_state->picked,std::nullopt)){
+                            // where it is: a challenge's district, or the free skate row's world (free: alone = this district)
+                            std::string online_name=*online_picked_row,online_stem=online.map();
+                            if(online_name.starts_with("free:")){
+                                std::string online_world_name=online_name.substr(5);for(char& online_ch:online_world_name)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
+                                if(online_world_name.starts_with("dist_"))online_stem=online_world_name.substr(5);
+                                online_name.clear();
+                            }else{
+                                bool online_known=false;
+                                for(const auto& online_c:online.challenges())if(online_c.name==online_name){online_stem=online_c.map;online_known=true;}
+                                if(!online_known){std::cout<<"ONLINE the map's row "<<online_name<<" is not a challenge this build plays online\n";online_name.clear();online_stem.clear();}
+                            }
+                            if(!online_stem.empty()){
+                                online.choose_challenge(online_name);
+                                if(online_stem==online.map())online_notices.push_back(online_name.empty()?std::string("Looking for an online free skate"):"Looking for a game of "+online_name);
+                                else{ // another district: its map (as the lobby browser travels)
+                                    const std::string online_world=online_stem=="university"?"DIST_University":online_stem=="downtown"?"DIST_DownTown":"DIST_Industrial";
+                                    std::filesystem::path online_map=worlds.map(online_world);
+                                    if(online_map.empty())online_map=options.map.parent_path()/(online_world.substr(5)+".skate");
 #if defined(SKATE3_HAS_MISSIONS)
-                                if(!viewer::map_available(online_map,options.game_big_dir)&&mission_host)online_map=mission_host->district_map(online_world);
+                                    if(!viewer::map_available(online_map,options.game_big_dir)&&mission_host)online_map=mission_host->district_map(online_world);
 #endif
-                                if(!viewer::map_available(online_map,options.game_big_dir)){std::cout<<"ONLINE no map for "<<online_world<<": staying here\n";online_notices.push_back("That district's map is not installed");online.choose_challenge({});}
-                                else{
-                                    std::cout<<"ONLINE travelling to "<<online_world<<" ("<<online_map.string()<<") for "<<online_spot.name<<'\n';
-                                    carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
-                                    MapTravelRequest online_travel{};online_travel.map=online_map;next_map=online_travel;carried_loader=std::move(menu);break;
+                                    if(!viewer::map_available(online_map,options.game_big_dir)){std::cout<<"ONLINE no map for "<<online_world<<": staying here\n";online_notices.push_back("That district's map is not installed");online.choose_challenge({});}
+                                    else{
+                                        std::cout<<"ONLINE travelling to "<<online_world<<" ("<<online_map.string()<<") for "<<(online_name.empty()?std::string("its online free skate"):online_name)<<'\n';
+                                        carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                                        MapTravelRequest online_travel{};online_travel.map=online_map;next_map=online_travel;carried_loader=std::move(menu);break;
+                                    }
                                 }
                             }
                         }
