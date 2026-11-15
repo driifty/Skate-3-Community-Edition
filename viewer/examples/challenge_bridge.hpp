@@ -759,6 +759,7 @@ public:
             if (other > 0 && other < id && team == my_team) ++before;
         return before;
     }
+    std::string hud_name(int id) const { return skater_name(id); } // a skater's name as the standings show it
     int camera_skater() const { return camera_skater_; } // the skater the challenge's camera follows (0: the local player)
     struct MissionSpeech { int character{}, id{}, param{}, host{104}; }; // AudioSystem::PlayMissionSpeech requests, in call order (host: the challenge's HostCharacter)
     std::vector<MissionSpeech> take_speech_requests() { return std::exchange(speech_requests_, {}); }

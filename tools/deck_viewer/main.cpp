@@ -8343,6 +8343,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     // (seen in the data: 411 with it draws 411_35_Newlead_Plyr); a pro needs his pro_id_ANN mask: NOT YET
                                     if(line.param==-100)parameters[4]=1u;}
                                 auto samples=cast?found->second->pick_speaker(line.id,line.character,spch_random):found->second->pick(line.id,parameters,spch_random);
+                                // an announcer's line about a pro (param = -100 - his AI id, e.g. the new-leader line): the sentence whose
+                                // bank names him (spch_speech.hpp pick_named), from his recipe name, else his standings name
+                                if(!cast&&samples.empty()&&line.param<-100){
+                                    const int pro=-100-line.param;std::string who=challenge_bridge->hud_name(pro);
+                                    if(const auto* speech_mission=mission_host?mission_host->active_mission():nullptr)
+                                        if(const auto speech_models=mission_opponent_models.find(viewer::host::MissionNpcTables::lower(speech_mission->id));speech_models!=mission_opponent_models.end())
+                                            if(const auto speech_entry=challenge_bridge->competitor_index(pro);speech_entry&&static_cast<std::size_t>(*speech_entry)<speech_models->second.size()&&!speech_models->second[static_cast<std::size_t>(*speech_entry)].empty())
+                                                who=speech_models->second[static_cast<std::size_t>(*speech_entry)].stem().string();
+                                    samples=found->second->pick_named(line.id,line.character,who,spch_random);}
                                 // a speaker who is not in the main cast bank is a living-world voice (TU3 PlayLivingWorldMissionSpeech 824AB590:
                                 // the character's aud_pedestrian class decides; here the bank that has the speaker's sentence)
                                 if(cast&&samples.empty())if(const auto street=bank_of("livingworld");street->second){

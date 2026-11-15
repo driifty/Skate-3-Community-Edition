@@ -147,6 +147,51 @@ public:
         }
         return out;
     }
+    // The samples of one sentence of the mission line ABOUT a skater, spoken by `speaker`: the sentences whose first bank
+    // is `<mission>_<speaker>_..._<Abbr>` where Abbr abbreviates `who` (a recipe name `first_last`, or a last name):
+    // a start of the first name followed by a start of the last (`Kost` = koston, `Dnav` = darren_navarette, `LizK` =
+    // lizard_king, `Chas` = chris_haslam). HOST: TU3 selects by the skater's pro_id_ANN mask of aud_characteristics
+    // (parameter 2); the bank names carry the same skater.
+    std::vector<Sample> pick_named(int mission, int speaker, std::string who, std::mt19937& random) const {
+        for (auto& c : who) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const auto cut = who.find('_');
+        const std::string first = cut == std::string::npos ? std::string() : who.substr(0, cut);
+        const std::string last = cut == std::string::npos ? who : who.substr(who.rfind('_') + 1);
+        const auto names = [&](std::string abbr) {
+            for (auto& c : abbr) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (abbr.size() < 3 || abbr == "plyr" || last.empty()) return false;
+            for (std::size_t i = 0; i < abbr.size(); ++i)
+                if ((i == 0 || (!first.empty() && first.starts_with(abbr.substr(0, i)))) && last.starts_with(abbr.substr(i))) return true;
+            return false;
+        };
+        std::vector<const Sentence*> allowed;
+        std::vector<float> weights;
+        for (const auto id : events_of(mission)) {
+            const Event* e = event(id);
+            if (!e) continue;
+            for (const auto& sentence : e->sentences) {
+                if (sentence.phrases.empty()) continue;
+                const auto bank = banks_.find(sentence.phrases.front().bank_id);
+                if (bank == banks_.end() || bank->second.samples.empty()) continue;
+                const std::string& stem = bank->second.stem;
+                const auto a = stem.find('_'), b = a == std::string::npos ? a : stem.find('_', a + 1), tail = stem.rfind('_');
+                if (b == std::string::npos || tail == std::string::npos || tail <= b) continue;
+                if (std::atoi(stem.substr(a + 1, b - a - 1).c_str()) != speaker || !names(stem.substr(tail + 1))) continue;
+                allowed.push_back(&sentence);
+                weights.push_back((std::max)(sentence.weight, 0.001f));
+            }
+        }
+        std::vector<Sample> out;
+        if (allowed.empty()) return out;
+        std::discrete_distribution<std::size_t> draw(weights.begin(), weights.end());
+        for (const auto& phrase : allowed[draw(random)]->phrases) {
+            const auto bank = banks_.find(phrase.bank_id);
+            if (bank == banks_.end() || bank->second.samples.empty()) continue;
+            std::uniform_int_distribution<std::size_t> which(0, bank->second.samples.size() - 1);
+            out.push_back(bank->second.samples[which(random)]);
+        }
+        return out;
+    }
     // A sample's codec (the .snr header's low nibble of byte 0): 3 EA-XMA, 5 EALayer3.
     static int codec(const Sample& sample) { return sample.header[0] & 0x0F; }
     // The sample decoded whole. nullopt: no .dat, or a codec the port cannot decode (maincast's EALayer3).
