@@ -165,7 +165,12 @@ std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std:
     if (object == "Game" && method == "IsOnlineMode") return AptValue::of(false);
     if (object == "Game" && method == "ImageRenderer_LoadTeamLogo") { // image_renderer.LoadTeamLogoTexture(team, 1)
         std::string a; for (const auto& v : args) a += v.to_string() + ",";
-        events.push_back("LOGO ImageRenderer_LoadTeamLogo(" + a + ")"); return AptValue{};
+        events.push_back("LOGO ImageRenderer_LoadTeamLogo(" + a + ")");
+        // the team's logo into the loader's image slot, as the team screens load a logo asset (ImageRenderer_Load(name, slot))
+        if (team_logo && !args.empty())
+            if (const auto image = team_logo(static_cast<int>(args[0].number)); !image.empty())
+                return invoke(AptValue::of("Game"), "ImageRenderer_Load", std::array{AptValue::of(image), args.size() > 1 ? args[1] : AptValue{}});
+        return AptValue{};
     }
     if (object == "Mission" && method == "SetKilledItShakeActivation") return AptValue{}; // the win frame's effect hook (no-op)
     if (object == "HUDComponents") { // PhotoSelect_* (FrontEnd.OpenPhotoSelection state data +92 / +88)

@@ -1473,7 +1473,23 @@ private:
             catch(const std::exception& e){std::cerr<<"Teammate unlock screen unavailable: "<<e.what()<<'\n';}
         }
         if(const auto context=load_movie("source/screens/hudComponents/endchallenge_teams")){ // ==== career story ==== the team result
-            try{end_teams_=std::make_unique<assets::EndChallengeScreen>(context,"EndChallengeTeams");configure_screen(*end_teams_);}
+            try{end_teams_=std::make_unique<assets::EndChallengeScreen>(context,"EndChallengeTeams");configure_screen(*end_teams_);
+                // ==== career story ==== the result screen's logos: team 0 = the player's own (TeamData logo = attrib_hash64 of a
+                // challenge_team_logos name; the images are the ones the team screens registered). The opposing team's logo is
+                // NOT bound: no data field or native names it (session notes team-logo-report.md).
+                end_teams_->team_logo=[this](int team)->std::string{
+                    if(team!=0)return {};
+                    try{auto& profile=profile_save();
+                        const auto* leaf=profile.leaf(assets::save_tag::career_group,assets::kSaveTeamDataTag);
+                        if(!leaf)return {};
+                        const auto logo=assets::decode_save_team_data(*leaf).logo;
+                        skate3::io::ifstream list(resolve_demo_asset("private/menu/teamlogos.txt"));
+                        for(std::string line;std::getline(list,line);){
+                            std::istringstream in(line);std::string tag,name,asset;
+                            if(!(in>>tag>>name>>asset)||tag!="logo"||assets::attrib_hash64(name)!=logo)continue;
+                            return fe_images.contains("teamlogo:"+asset)?"teamlogo:"+asset:std::string{};}}
+                    catch(const std::exception&){}
+                    return {};};}
             catch(const std::exception& error){std::cout<<"MISSION_END_SCREEN team result movie unavailable: "<<error.what()<<'\n';}}
         if(const auto context=load_movie("source/screens/challenge/photoselect")){ // ==== career story ==== the photo picker
             try{end_photo_=std::make_unique<assets::EndChallengeScreen>(context,"PhotoSelect");configure_screen(*end_photo_);}

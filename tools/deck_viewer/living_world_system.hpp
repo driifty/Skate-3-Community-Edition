@@ -3214,7 +3214,12 @@ private:
         a.deck_turn = false;
         a.join_time = -1.f;
         if (!a.active) a.fade = 0.f; // a new Actor (SkaterManager::SpawnAi 82598600)
-        ride(a, 0.f);
+        // ==== career story ==== (user play 2026-11-15: "sliding along in A pose"; seen after a retry: arms straight out through
+        // the countdown) a placed skater stands on the idle ride CLIP. ride() would hand him the graph's pose, and a graph that
+        // has not been evaluated yet (new, and the skater is pinned until the countdown ends) still holds its reference pose.
+        // The graph's pose takes over with the first update (graph_locomotion).
+        a.actor.play(*skater_bank_, "R_IDLE_RIDE_N_0_CYC", uniform(0.f, 1.f), true, false, 0.f);
+        a.move = Move::ride;
         const auto sample = sample_path(*a.line, 0.f);
         a.actor.world = pose_matrix(sample.board, sample.position);
         a.active = true;
