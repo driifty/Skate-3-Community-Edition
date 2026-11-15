@@ -731,3 +731,46 @@ checked in hidden scripted runs only (session notes NOTES.md, runs ftl4, moa1..m
 * Found on the way, NOT done: 44 of 401 challenge groups hold real static geometry in `cPres_Global.xsf` (contest props:
   `street_univ_01`, `street_dtwn_01`, `street_indu_*_props`, `vert_*`, `promo_jump_shark_hull_*`, some photo / film / otl /
   hom groups); the port loads a group's Sim only, and the viewer has no run-time world-mesh add.
+
+## 27. Poster rewards, the 1-Up result, challenge hulls, the photo ending (2026-11-15 evening)
+
+Commits 434a23c, fe63156, a6fa250, e616f35. Checked in hidden scripted runs only.
+
+* **Poster reward lines** (434a23c): `Mission.AreRewardsShownForChallenge` / `GetBoardSalesReward(isMap, killedBlock)` are
+  answered from the challenge's BlockOwned / BlockKilled board sales (`Progression::reward_preview`); the movie's
+  InitRewards shows them. Seen: First Thrasher Photo "Own it ... Reward 7500" cross-fading with "Kill it ... Reward 9375".
+* **Street contest type line**: seen in a run ("Campus Competition / Jam", `street_univ_02`). That contest is a TEAM contest
+  (`LeaderboardHUDInit(..., 4, teams = true)`, two Competitors): the fourth name is the player's teammate and the box
+  should be the team layout. NOT YET.
+* **The 1-Up result screen** (fe63156; `challenge/throwdownresults`, FE screen 24). The freeze was the UI player, not the
+  movie: frame 0's action constructs the screen and the constructor ends with `gotoAndPlay('intro')` = frame 0;
+  `AptInstance::goto_frame` queued the frame's actions again for a goto to the current frame, so the constructor ran for
+  ever (REPRODUCED in a standalone harness, session notes throwdown-hang-report.md). A goto to the frame whose own action
+  is running no longer queues it (`AptPlayer::running_action_of`). `String.slice` was missing. Seen: a lost 1-Up ends on
+  the game's panel (names, letter strips, Retry / Quit). Full test suite 193 of 194 (anim_stock_collections fails on a
+  vault vs json comparison this branch does not touch).
+* **Challenge hulls** (a6fa250; session notes challenge-props-design.md). RECOVERED: 44 of the 401 asset groups of
+  missions.big hold real static geometry in `cPres_Global.xsf` (world space, own textures) with collision (clustered
+  meshes) and grind rails (0xEB0004) in `cSim_Global.xsf`: the contests' ramps and props. The link is data:
+  `challenge_global_data` field 876BF0819AA58858 (tRequiredChallengeHull: the challenge's own group, then an extra props
+  hull) and `challenge_contest_round.RequiredChallengeHulls` (per-round props, loaded by
+  `ChallengeAsset.LoadAdditionalChallengeHull` in setup_round, unloaded in cleanup_round). The port has no run-time world
+  mesh streaming, so: the viewer reads the world's challenge groups with the world (`DebugViewerOptions::mission_hulls`,
+  `assets::load_district` on the group's directory; materials and textures join the visual map before the native world
+  step) and the game switches a hull on through the dynamic props, the dynamic collision and the placed grind splines
+  (`dropper_live::active_hulls`): own hulls from the accept to the end, a round's props on the graph's calls.
+  `skate3_mission_hull_check <data> <group>` reads one group; `--challenge-hull GROUP` switches one on without its
+  challenge. Seen: University reads 31 groups, 11 with geometry (199,592 vertices, 108,385 collision triangles, 383
+  rails) in 64 ms; `street_univ_01` shows its bleachers, barriers and course; `street_univ_02` loads
+  `street_univ_02_round_01_props` when the graph asks. NOT checked: riding the collision, the rails, other worlds and the
+  DLC parks, blend materials in the dynamic pass, z-fight with the district floor.
+* **The photo challenges' ending** (e616f35; session notes photo-outro-flow.md). RECOVERED: the "outro" is a highlight:
+  on completion the graph adds one highlight from the objective record's HighlightDefinition (field 928F9D693922D585: two
+  tNISPlaybackDefinitions, +16 success / +80 failure), `display_photo` plays the reel = the photo scene
+  (`photo_univ_05`: `photo_generic_mid`, 5 s, at its LocationOverride, the camera at that point looking at the skater),
+  then `NIS.GetPhotoNISCount` (the take's FREEZE_CMD token-4 PhotoShot marks, 8) and `FrontEnd.OpenPhotoSelection(n)`:
+  the picker's picture is the held scene itself, Continue / Retry live in the picker, `NIS.KillNIS` ends it. The port
+  now answers the definition and the count, plays the reel's scene (not skippable) and holds its last frame under the
+  result until Continue / Retry. NOT YET: the picker screen `challenge/photoselect` (the stand-in result shows), the
+  replayed trick under the scene, the magazine page (FE state 69). Also RECOVERED: `<challenge>_photographer` is the
+  sign-up character's AlternateLocation (OnStart 2); not read yet.

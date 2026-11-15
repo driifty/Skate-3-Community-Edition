@@ -250,6 +250,12 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   through the game's teleport, OnStart 2 sign-up characters stay, Kill It lists on the poster / map,
   LeaderboardHUDSetVariantType. Open: the reward lines on the poster, the photo outro scene, the filmer AI (Shingo),
   challenge groups' static Pres geometry (44 groups), AI skater bail.
+- Then (2026-11-15 evening, commits 434a23c .. e616f35; research/CAREER_STORY.md section 27): poster reward lines;
+  the 1-Up result screen (UI player: a goto to the frame whose own action runs no longer re-queues it; String.slice);
+  CHALLENGE HULLS (contest ramps / props of missions.big read with the world, switched on through the dynamic props,
+  collision and placed splines; tool skate3_mission_hull_check, flag --challenge-hull); the photo challenges' ending
+  (the highlight reel's photo scene, held under the result). Open: the photo picker screen + magazine page, team contests
+  (layout, teammate), filmer AI, AI skater bail, hull checks in other worlds.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
