@@ -278,6 +278,9 @@ model as it opens (`MissionHost::populate_online_map`, the career's listings aga
 - Test aids: `--online-join` (the old behaviour: the district's free skate once signed in), `--online-challenge NAME`
   (that challenge once signed in), env `SKATE3_TEST_TELEPORT="FRAME:online:<row>[@option];..."` (a map row without the
   menu), `--menu-input` for the real screens.
+  The row `online:find:<collection>` joins the listed public session at that spot or location and never makes one
+  (it looks every 3 s for two minutes); `--online-say "TEXT"` sends one line to the text chat five seconds into the
+  first game joined (`Session::send_chat`; the server takes 1 to 200 printable ASCII characters).
 - RUN 2026-11-15, hidden, local Rust server: offline start (signed in, no game); pause > right > A opens the map with
   Freeskate / Versus / Sessions (screens checked against the video); Create Private Game at `ots_univ_01_ol`, Move to
   Challenge to `skate_univ_01` (same district), to `skate_dwtn_02` (Downtown: travel, the same game) and to

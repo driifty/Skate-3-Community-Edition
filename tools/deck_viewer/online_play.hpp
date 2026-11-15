@@ -798,6 +798,15 @@ public:
         client_->send(net::client_message::request_change(type, key));
         return true;
     }
+    // A line in the game's text chat (the server relays it to everyone in the game): 1 to 200 printable ASCII characters,
+    // none at either end a space (the server drops a connection that sends any other). The server takes it once this
+    // player's skater is in the game's world (its frames have started).
+    bool send_chat(std::string_view text) {
+        if (!client_ || !in_game_ || !net::valid_chat(text)) return false;
+        client_->send(net::client_message::chat(text));
+        return true;
+    }
+    double seconds_in_game() const { return in_game_ ? now_ - joined_at_ : 0.0; }
     // The Player List's host actions (the server's KICK_PLAYER / MAKE_HOST requests, by user id).
     bool kick(std::uint64_t user_id) {
         if (!client_ || !in_game_ || host_ != user_id_ || user_id == user_id_ || !remotes_.contains(user_id)) return false;

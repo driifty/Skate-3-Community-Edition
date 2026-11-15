@@ -1471,7 +1471,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path skater_profile="private/skater-drives.s3skel",skater_rig="private/skater-rig.s3rig",skater_parents="private/skater-parents.s3parents";
         std::filesystem::path character_model="private/skater-skinned.s3skater";bool draw_character=true;
         unsigned actor_test_copies=0; // --actor-test N: diagnostic copies of the posed character (living world actor pool render check)
-        static bool online_pick=false; /* --online-pick, once per process */ static bool online_browse_test=false; /* --online-browse */ static std::optional<online_challenge::Host::TurnTrick> online_turn_trick; /* --online-turn-trick PUSH:FLICK[:VOLUME] (HOST test aid) */ static bool skate_barrier_break=false; /* ==== barrier break ==== config.ini skate_barrier_break / --skate-barrier-break */ static bool online_shared_one_up=true; /* --online-1up-own turns it off */ static std::string online_skate2_types="all"; /* --online-skate2 skate,spot,hom|all|none: the types shared with the Skate 2 port over ITS scripts (needs the user's Skate 2 data) */ static bool online_skate2_asked=false; static std::shared_ptr<const skate3::missions::Skate2Database> online_skate2_db; online_play::Settings online_settings;bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
+        static std::string online_say; /* --online-say, once per process */ static bool online_pick=false; /* --online-pick, once per process */ static bool online_browse_test=false; /* --online-browse */ static std::optional<online_challenge::Host::TurnTrick> online_turn_trick; /* --online-turn-trick PUSH:FLICK[:VOLUME] (HOST test aid) */ static bool skate_barrier_break=false; /* ==== barrier break ==== config.ini skate_barrier_break / --skate-barrier-break */ static bool online_shared_one_up=true; /* --online-1up-own turns it off */ static std::string online_skate2_types="all"; /* --online-skate2 skate,spot,hom|all|none: the types shared with the Skate 2 port over ITS scripts (needs the user's Skate 2 data) */ static bool online_skate2_asked=false; static std::shared_ptr<const skate3::missions::Skate2Database> online_skate2_db; online_play::Settings online_settings;bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
         std::size_t lw_policy_peds=40,lw_policy_ai=3; // --lw-peds N / --lw-ai N: pedestrian pool cap / ambient AI skaters (TU3 40 / 3)
         std::optional<Vec3> fixed_camera_at,fixed_camera_look;
         std::vector<std::array<float,2>> stream_path; float stream_speed=15.f,stream_height=25.f; // ==== world streaming ==== --stream-path test
@@ -1645,6 +1645,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--online-server"&&i+1<argc){online_settings.server=argv[++i];continue;}
             if(arg=="--online-challenge"&&i+1<argc){online_settings.challenge=argv[++i];continue;} // test aid: play this challenge once signed in (e.g. 1up_univ_02), no menu
             if(arg=="--online-join"){online_settings.auto_join=true;continue;} // test aid: join (or make) the district's public online free skate once signed in, no menu
+            if(arg=="--online-say"&&i+1<argc){online_say=argv[++i];continue;} // test aid: one line in the text chat, five seconds into the first game joined
             if(arg=="--online-start"&&i+1<argc){online_settings.start_seconds=std::max(0.,std::stod(argv[++i]));continue;} // the host's start delay in seconds (0 = never)
             if(arg=="--online-start-alone"){online_settings.start_alone=true;continue;} // test aid: one player is enough where the type allows it
             if(arg=="--online-1up-shared"){online_shared_one_up=true;continue;} // the default: 1-Up games under the retail key, shared with the Skate 2 Rust port's players
@@ -3870,7 +3871,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::uint64_t kick_id=0;std::string kick_name;bool kick=false; /* the Player List's Kick, once confirmed */
             bool map_listed=false; /* the Challenge Map screen's model holds the online listings */
             std::optional<std::string> picked;int option=0; /* a row of the Online Challenge Map (mission_host.hpp populate_online_map's ids) and its details option */
-            std::optional<int> quick; /* Quick Match waits for the server's list: the game type asked for (-1 any) */};
+            std::optional<int> quick; /* Quick Match waits for the server's list: the game type asked for (-1 any) */
+            std::string find;int find_tries=0; /* test aid "online:find:<collection>": join the listed session at that spot or location, never make one */};
         bool online_map_hooked=false,online_list_hooked=false;
         const auto online_menu_state=std::make_shared<OnlineMenu>();
         if(graph&&lab.skater()&&!character_part.empty()&&!host_skinning){
@@ -12198,6 +12200,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(!(park_editor::hand&&park_editor::hand->active())&&(!online_labels.empty()||online_labels_shown)){online_labels_shown=!online_labels.empty();viewer.set_park_labels(std::move(online_labels));}
                     // Joins, leaves, chat and connection notices: one central message at a time (hud2/hudcentral), 2.5 s each.
                     for(auto& line:online.take_messages()){if(menu&&line.starts_with("ID_"))line=menu->localize_utf8(line);online_notices.push_back(std::move(line));}
+                    if(!online_say.empty()&&online.in_game()&&online.seconds_in_game()>5.0){ // --online-say
+                        std::cout<<(online.send_chat(online_say)?"ONLINE said in the chat: ":"ONLINE could not send the chat line (1 to 200 printable ASCII characters): ")<<online_say<<'\n';online_say.clear();}
                     while(online_notices.size()>6)online_notices.pop_front();
                     if(menu&&menu->hud_central_screen()&&!menu_open){auto* central=menu->hud_central_screen();
                         if(!online_notices.empty()&&!central->showing()&&viewer.presented_frames()>=online_notice_frame){
@@ -12212,9 +12216,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // is joined by travelling there (the session joins it once that map is up).
                     std::string online_travel_stem; // a district to travel to for the game picked, joined or moved (below)
                     if(viewer.key_pressed(VK_F6)&&!online_browser->open)online.request_listings(true);
-                    if((online_pick||online_browse_test)&&online.connected()&&!online_browser->open&&viewer.presented_frames()%180==90)online.request_listings(false); // test aids: look until there is a game
+                    if((online_pick||online_browse_test||(!online_menu_state->find.empty()&&!online.in_game()))&&online.connected()&&!online_browser->open&&viewer.presented_frames()%180==90)online.request_listings(false); // test aids: look until there is a game
                     if(auto online_found=online.take_listings()){
-                        if(const auto online_quick=std::exchange(online_menu_state->quick,std::nullopt)){ // Quick Match: this district's first, a lobby before a round under way, then the fullest (the list's order)
+                        if(!online_menu_state->find.empty()){ // test aid: the session at that place, as the Sessions tab joins it
+                            const online_play::Session::Listing* online_at_place=nullptr;
+                            for(const auto& online_g:online_found->games)if(online_g.name==online_menu_state->find&&!online_at_place)online_at_place=&online_g;
+                            if(online_at_place){std::cout<<"ONLINE find: game "<<online_at_place->game<<" at "<<online_at_place->name<<" ("<<online_at_place->players<<" of "<<online_at_place->max_players<<" skaters)\n";
+                                online.join_listing(*online_at_place);online_travel_stem=online_at_place->map;online_menu_state->find.clear();}
+                            else if(++online_menu_state->find_tries>=40){std::cout<<"ONLINE find: no public session at "<<online_menu_state->find<<" after "<<online_menu_state->find_tries<<" looks: staying offline\n";online_menu_state->find.clear();}
+                            else if(online_menu_state->find_tries==1)std::cout<<"ONLINE find: no public session at "<<online_menu_state->find<<" yet ("<<online_found->games.size()<<" listed): looking again every 3 s\n";
+                        }
+                        else if(const auto online_quick=std::exchange(online_menu_state->quick,std::nullopt)){ // Quick Match: this district's first, a lobby before a round under way, then the fullest (the list's order)
                             const online_play::Session::Listing* online_best=nullptr;
                             const auto online_rank=[&](const online_play::Session::Listing& online_g){return (online_g.map==online.map()?0:2)+(online_g.in_progress?1:0);};
                             for(const auto& online_g:online_found->games){
@@ -12306,6 +12318,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto online_join_game=[&](const online_play::Session::Listing& online_g){online.join_listing(online_g);online_travel_stem=online_g.map;online_notices.push_back("Joining the session");};
                             if(!online.connected())online_notices.push_back(menu->localize_utf8("ID_ONLINE_CANNOT_CONNECT"));
                             else if(online_id=="solo"){online.play_free_skate({},false);online_notices.push_back("Looking for an online free skate");}
+                            else if(online_id.starts_with("find:")){online_menu_state->find=online_id.substr(5);online_menu_state->find_tries=0;std::cout<<"ONLINE find: looking for a session at "<<online_menu_state->find<<'\n';} // test aid (SKATE3_TEST_TELEPORT): join only
                             else if(online_id=="quick"||online_id.starts_with("quick:")){
                                 const std::string online_tag=online_id.size()>6?online_id.substr(6):std::string();
                                 const int online_type=online_tag=="spot"?online_play::net::challenge::OWN_THE_SPOT:online_tag=="hom"?online_play::net::challenge::HALL_OF_MEAT:online_tag=="skate"?online_play::net::challenge::SKATE:online_tag=="1up"?online_play::net::challenge::ONE_UP:-1;
