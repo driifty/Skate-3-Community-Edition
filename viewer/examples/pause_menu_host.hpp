@@ -944,9 +944,11 @@ public:
         party_fade_={0.f,0.f};
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         if(party_start_){ // ==== Party Play ==== the ready screen (partyplay/partyplay_start, FE state 32)
-            // The world behind it is the FE background blur at its dark floor (tint 30): the retail capture shows it blurred and
-            // nearly black, as the pause blur's darker variant (FeBlur). INFERRED: who requests it for FE state 32 was not found.
-            if(party_start_->is_open()){if(!pause_fe->active())pause_fe->hold_pause_blur(true);party_blur_=true;}
+            // The world behind it is the FE background blur at its normal floors (tint 90 / 85 / 81, FeBlur sub_825C08B0, the tint in
+            // both blur passes: x0.125 / 0.111 / 0.101). The retail capture (60 fps, research/PARTY_PLAY.md 11) fades down in equal
+            // steps on every channel (tint 240, 195, 165, 135, 105: 15 per FE update) and then splits R > G > B at x0.114 / 0.100 / 0.080,
+            // which only the normal floors do (the dark flag's 30 / 30 / 30 is x0.014, grey). INFERRED: who requests it for FE state 32.
+            if(party_start_->is_open()){if(!pause_fe->active())pause_fe->hold_pause_blur(false);party_blur_=true;}
             else if(std::exchange(party_blur_,false)&&!pause_fe->active())pause_fe->release_pause_blur();
         }
         if(party_start_&&party_start_->is_open()){party_start_->update(dt);if(!pause_fe->active()&&!loading_outro)party_start_->render(pause_vertices,pause_batches);} // ==== Party Play ==== ready screen

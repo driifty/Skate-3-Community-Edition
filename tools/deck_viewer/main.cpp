@@ -3481,7 +3481,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             lw_pedestrians.push_back(std::move(p));
         }catch(const std::exception& e){std::cout<<"LIVING_WORLD test actor "<<k<<" unavailable: "<<e.what()<<'\n';}
 #if defined(SKATE3_HAS_MISSIONS)
-        struct PartyGhost{int player=-1;lw::Pedestrian actor;bool shown=false;};
+        struct PartyGhost{int player=-1;lw::Pedestrian actor;bool shown=false;std::array<float,6> board_bounds{};}; // the board bundle's bind-space box
         std::vector<PartyGhost> party_ghosts; // ==== Party Play ==== the waiting players (see party_ghost_models)
         if(lw_skaters)for(const auto& [player,i]:party_ghost_models)if(i+1<viewer.extra_actor_count())try{
             PartyGhost g;g.player=player;g.actor.instance=i;
@@ -3494,6 +3494,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const char* stand=lw_skaters->has_clip("R_STAND_IDLE2_N_0_CYC")?"R_STAND_IDLE2_N_0_CYC":"R_IDLE_RIDE_N_0_CYC";
             g.actor.play(*lw_skaters,stand,0.4f*static_cast<float>(player),true);
             g.actor.attachment=lw::Pedestrian::Attachment{i+1,viewer.extra_actor_joint_names(i+1).size(),lw::bone_index(*lw_skaters,"SKATEBOARD_ROOT")};
+            g.board_bounds=viewer.extra_actor_bind_bounds(i+1);
             // Drawn fully visible (the user's retail play). TU3's 0.5 opacity is for a skater a Sk8::Ghost makes non-collidable, and
             // nothing was found that spawns one offline; the capture's see-through skaters were close to the camera (INFERRED: a
             // near-camera fade, not ported).
@@ -9910,6 +9911,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(auto* timer=menu->hud_timer_screen()){
                         std::optional<float> left;
                         if(ctx.hud.timer.on)if(const auto s=party->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
+                        static int timer_state=-1;const int now_state=ctx.hud.timer.on?(left?2:1):0;
+                        if(now_state!=timer_state){timer_state=now_state;std::cout<<"PARTY_PLAY timer HUD "<<(now_state==2?"counting":now_state==1?"on, no timer":"off")
+                            <<" (timer "<<ctx.hud.timer.timer_id<<(left?", "+std::to_string(*left)+" s left":std::string())<<")\n";}
                         timer->set_time(left);
                     }
                     // the leaderboard (hud2/leaderboardhud): LeaderboardHUDData from the graph's HUD2 Leaderboard* calls, shown while a
@@ -9939,7 +9943,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     menu->set_party_fade(party->effect_fade(),party->loading_fade()); // the challenge effect fade, the FE loading fader
                     menu->set_party_nis(party->nis_playing()); // the in-game HUD is off while an NIS plays (its banner stays)
                     // the waiting players: every placed player but the one on show, at his spot (posID offsets: HOST 1.5 m apart), upright on
-                    // the spot's heading and stood on the ground below it (as the living world's AI skaters: HOST ground placement)
+                    // the spot's heading and stood on the ground below it
                     if(lw_skaters&&!party_ghosts.empty()){
                         const float ghost_dt=menu->active()?0.f:static_cast<float>(options.screenshot?1.0/60.0:frame_seconds);
                         for(auto& g:party_ghosts){
@@ -9950,11 +9954,35 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const float upright[16]{zz,0.f,-zx,0.f, 0.f,1.f,0.f,0.f, zx,0.f,zz,0.f, pl.at[12],pl.at[13],pl.at[14],1.f};
                             for(std::size_t k=0;k<16;++k)g.actor.world[k]=upright[k];
                             for(int a=0;a<3;++a)g.actor.world[static_cast<std::size_t>(12+a)]+=upright[static_cast<std::size_t>(a)]*1.5f*static_cast<float>(pl.pos);
-                            if(const auto hit=viewer.collision().debug_raycast({g.actor.world[12],g.actor.world[13]+1.5f,g.actor.world[14]},{0.f,-1.f,0.f},4.f))g.actor.world[13]=hit->point.y;
+                            // the ground: TU3's AdjustSpawnPosition ray (SkaterManager::OnCommand 82597A70: 0.75 m above the spot, 500 m down), the one
+                            // the live player's teleport to the same TurnBasedWaitingLocation runs (location_teleport). A spot's locator can sit
+                            // well above its floor (ots_dwtn_10: 2.8 m), so a short ray from the locator misses it.
+                            std::optional<float> ghost_ground;
+                            {const float x=g.actor.world[12],y=g.actor.world[13]+0.75f,z=g.actor.world[14];
+                             if(trajectory_world){if(const auto hit=trajectory_world->thin_line_hit(rf::V4{x,y,z,0.f},rf::V4{x,y-500.f,z,0.f}))ghost_ground=hit->position[1];}
+                             else if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},500.f))ghost_ground=hit->point.y;}
+                            if(ghost_ground)g.actor.world[13]=*ghost_ground;
                             if(ghost_dt>0.f)g.actor.advance(*lw_skaters,ghost_dt);
                             auto [body,board]=g.actor.palettes(*lw_skaters);
+                            // the board's wheels on the ground (HOST): the live skater stands on its board's wheels (TeleportPlayerNow places
+                            // the deck), so the whole pose moves until the lowest corner of the board's box meets the ground
+                            float lift=0.f;
+                            if(ghost_ground&&!board.empty()){
+                                const auto& m=board.front();float low=std::numeric_limits<float>::infinity();
+                                for(int c=0;c<8;++c){const float x=g.board_bounds[c&1?3:0],y=g.board_bounds[c&2?4:1],z=g.board_bounds[c&4?5:2];
+                                    low=std::min(low,m[1]*x+m[5]*y+m[9]*z+m[13]);}
+                                if(std::isfinite(low)){lift=*ghost_ground-low;for(auto& q:body)q[13]+=lift;for(auto& q:board)q[13]+=lift;}
+                            }
                             viewer.set_extra_actor_poses(g.actor.instance,std::move(body));viewer.set_extra_actor_poses(g.actor.instance+1,std::move(board));
-                            if(!g.shown){g.shown=true;std::cout<<"PARTY_PLAY ghost player "<<g.player+1<<" at "<<g.actor.world[12]<<','<<g.actor.world[13]<<','<<g.actor.world[14]<<"\n";}
+                            if(!g.shown){g.shown=true;std::cout<<"PARTY_PLAY ghost player "<<g.player+1<<" at "<<g.actor.world[12]<<','<<g.actor.world[13]<<','<<g.actor.world[14]
+                                <<" (locator y "<<pl.at[13]<<(ghost_ground?"":", no ground below")<<"), board moved "<<lift<<" m to the ground";
+                                if(ghost_ground){ // the feet's joints above the ground (the planted foot's toe base sits a few cm up inside the shoe)
+                                    const auto globals=lw_skaters->globals(g.actor.locals(*lw_skaters));
+                                    for(const char* joint:{"LEFTTOEBASE","RIGHTTOEBASE","LEFTFOOT","RIGHTFOOT"}){const int k=lw::bone_index(*lw_skaters,joint);
+                                        if(k<0||static_cast<std::size_t>(k)>=globals.size())continue;
+                                        const auto w=render::multiply(render::multiply(g.actor.world,g.actor.binding.alignment),globals[static_cast<std::size_t>(k)]);
+                                        std::cout<<' '<<joint<<' '<<w[13]+lift-*ghost_ground;}}
+                                std::cout<<"\n";}
                         }
                     }
                     // VisualIndicators (Spot Battle's blue arrows over the spot): each node the graph added, drawn as TU3's location

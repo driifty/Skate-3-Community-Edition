@@ -1,3 +1,11 @@
+PARTY PLAY THREE ITEMS DONE (2026-11-15, branch `party-play`; the PARTY PLAY entries below stay as written, the OPEN ITEMS entry is now done):
+- Press A screen: FeBlur normal floors 90/85/81 (was the dark 30). The retail capture at 60 fps proves it: equal-channel fade steps
+  (tint 240..105, 15 per FE update) then R > G > B at x0.114/0.100/0.080; the port now keeps x0.124/0.111/0.101 (was 0.013).
+- Timer: seconds always 2 digits ("02"); rendering_tests checks it.
+- Waiting player: the ground ray is now TU3's AdjustSpawnPosition (0.75 m up, 500 m down, thin_line_hit) like the live player's
+  teleport to the same locator (the old 4 m ray missed at ots_dwtn_10, where the locator is 2.8 m above the floor), and the pose
+  rises until the board's box meets the floor (+0.092 m: the 9 cm the wheels sank). research/PARTY_PLAY.md section 11.
+
 PARTY PLAY OPEN ITEMS (2026-11-14, end of day, branch `party-play` at b98a187, tree clean; the PARTY PLAY entries below stay as written):
 - The user's three items for next session (details: memory tomorrow-list-2026-11-15.md):
   1. Ready (Press A) screen far too dark. Measured retail keeps ~0.06-0.10 of the gameplay RGB with R > G > B; the port keeps

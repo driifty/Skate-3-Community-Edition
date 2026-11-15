@@ -13,7 +13,7 @@ std::string timer_hud_text(float seconds) {
     const int minutes = total / 60, secs = total % 60;
     char text[32];
     if (minutes > 0) std::snprintf(text, sizeof text, "%d:%02d", minutes, secs);
-    else std::snprintf(text, sizeof text, "%d", secs);
+    else std::snprintf(text, sizeof text, "%02d", secs);
     return text;
 }
 HudTimerScreen::HudTimerScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {

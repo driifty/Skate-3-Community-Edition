@@ -80,7 +80,7 @@ tried without it).
 | Spot visual indicators (blue arrows) | VisualIndicators natives -> party_play_host.hpp `indicator_add`, drawn by main.cpp with `location_ribbon.hpp` | R (section 8) |
 | Waiting players' ghosts | main.cpp `party_ghosts` (extra actors), DebugViewer `swap_with_extra_actors` | R look, P one simulated skater (section 8) |
 | Countdown pin (AI.PinAI / UnpinAI) | party_play_host.hpp `pin_player`, main.cpp `control_tick` | R message, I neutral pad |
-| Ready screen | `PartyPlayStartScreen` (pause_submenus.cpp), dark FE blur behind it | R natives, I A -> hudcomplete, I blur request |
+| Ready screen | `PartyPlayStartScreen` (pause_submenus.cpp), FE blur (normal floors) behind it | R natives, I A -> hudcomplete, I blur request |
 | Central messages / timer | hud2/hudcentral, hud2/hudtimer (existing hosts) | R movies |
 | 3-2-1-GO | hud2/hudcountdown, `HudCountdownScreen` (hud_countdown.cpp) | R movie / native, I count = whole seconds left |
 | Leaderboard (scores, ranks, letters, turn) | hud2/leaderboardhud, `HudLeaderboardScreen` (hud_leaderboard.cpp), `ChallengeHud::Leaderboard` | R data / natives, I SetState order (section 6) |
@@ -280,13 +280,15 @@ The user's retail Party Play video (Spot Battle, The Ninth Dimension, 2 players)
   spot_battle / hall_of_meat pin after the countdown teleports and unpin at challenge_running; skate pins before its ready
   screens and unpins on hudcomplete; 1up unpins in perform_run. **I** The port keeps one flag and gives the skater a neutral pad
   while it is set (the capture shows the skater standing through the 3-2-1).
-- **Ready screen overlay.** The capture shows the world blurred and nearly black behind "Round 1 / Player 2 ready! Press A to
-  begin.": the FE background blur at its dark tint floor (30, FeBlur `dark`). FE state 32's OnEnter 0x8260FD88 only calls
-  SetScreen(68, 0); **I** who requests the blur for it was not found. The port holds the dark blur while the screen is open
-  (and not while the pause menu has it).
+- **Ready screen overlay.** The capture shows the world blurred and dark behind "Round 1 / Player 2 ready! Press A to
+  begin.": the FE background blur. FE state 32's OnEnter 0x8260FD88 only calls SetScreen(68, 0); **I** who requests the blur for
+  it was not found. The port holds the blur while the screen is open (and not while the pause menu has it). Corrected on
+  2026-11-15 (section 11): at its NORMAL tint floors (90 / 85 / 81), not the dark floor (30) first used here.
 - **Timer text.** **R** TimerHUD::UpdateTime 0x82663940 -> GetTimeFromFloat 0x82663BC0: ceil(max(t, 0)) whole seconds, hundredths
-  always 0; EA::Localizer BuildTimeFormatString 0x8290EB38 prints a field only when it is non-zero or after a printed field (then
-  2 digits). The capture shows "20", "19", ...; the port's earlier "0:11.55" text is gone ("20", "1:20"). The movie's text
+  always 0; EA::Localizer BuildTimeFormatString 0x8290EB38 prints a field only when it is non-zero or after a printed field; a
+  field's digits are max(its TimeFormatInfo width, the value's digits) and the seconds field is 2 wide. The capture shows "20",
+  "19", ...; the port's earlier "0:11.55" text is gone ("20", "1:20", and "02" under 10 s since 2026-11-15, section 11; the first
+  version printed "2"). The movie's text
   refresh (SetState 3) is sent only when the whole second changes. This is the shared TimerHUD, so career timers change too.
 - Not matched: the opening fly-through (blue-tinted overview, then the "Spot Battle / The Ninth Dimension" banner), the waiting
   player's ghost, the spot's blue chevrons. Round 1 started with Player 2 in the capture: spot_battle draws its start index from
@@ -385,3 +387,35 @@ mark the spot once the turn runs.
 - Section 8's TU3 reading stays recovered (sub_8278C4D8 draws a non-collidable skater at 0.5), but it needs a Sk8::Ghost and
   nothing was found that spawns one offline; the capture's see-through skaters were close to the camera. **I** that is a
   near-camera character fade (not traced, not ported).
+- Corrected in section 11: the 4 m ray from 1.5 m above the locator missed the floor at ots_dwtn_10 (the locator is 2.8 m up), so
+  that waiting player stood in the air at the locator's height; where it hit, the board sank 9 cm into the floor.
+
+## 11. Ready screen darkness, timer digits, the waiting player's wheels (the user's retail play, 2026-11-15)
+
+- **Ready screen darkness (R code, R capture).** The user: the Press A screen is far too dark. FeBlur sub_825C08B0 has two floor
+  sets: 90 / 85 / 81 and, with the global flag at Presentation+0x7FFC, 30 / 30 / 30; the tint multiplies both blur passes
+  (FE_MENU_REFERENCE.md 3.3), so the world keeps (tint / 255)^2 of its value: x0.125 / 0.111 / 0.101 or x0.014. The retail
+  capture (RETAIL PP.mp4, 60 fps, 27.53-27.65 s and 28.47-28.55 s; each frame least-squares fitted against the frame just before
+  the screen opens / just after it closes, 800+ flat 10 px blocks outside the text) darkens in equal steps on every channel, x0.893,
+  0.597, 0.421, 0.271, 0.159 = tint 240, 195, 165, 135, 105 (15 per FE update; 2 or 3 updates per video frame because the capture's
+  game ran at ~145 fps, its counter in the corner), then holds R > G > B at x0.114 / 0.100 / 0.080 (offset -5 / 255: the video's
+  black level) and comes back the same way after A. Only the normal floors split the channels; the dark set stays grey at 0.014.
+  The port held the dark set; it now holds the normal floors (`hold_pause_blur(false)`): measured x0.124 / 0.111 / 0.101 on its
+  own ready screen (spot11 frame 770 v 900), against retail's 0.114 / 0.100 / 0.080 (the video's dark end reads 5-20 % lower;
+  the old dark version measured 0.013). **I** who requests the blur for FE state 32 (as before). The port's FE update is 30 Hz
+  (11 updates to the floor, 0.37 s); the capture's quicker fade is its frame rate.
+- **Timer digits (R).** BuildTimeFormatString 0x8290EB38: a field is max(TimeFormatInfo width, digits) wide and the seconds are 2:
+  "02" under 10 s (the user), "20", "1:20". `timer_hud_text` prints "%02d" seconds; rendering_tests checks "02", "09", "20",
+  "1:20", "00". **I** the minutes' width 1. In game (timer1, Spot Battle's 20 s TimeLimit): "20" at the turn start, a red "08"
+  at 7.5 s. Not compared: under 10 s the movie's state 4 flash fades the digits out about 0.5 s after each change; the capture's
+  only timer stretch (38-41 s) ends at "13" (white, solid).
+- **Waiting player on the floor (R ray, HOST lift).** The live player's teleport to the same TurnBasedWaitingLocation runs TU3's
+  AdjustSpawnPosition (SkaterManager::OnCommand 0x82597A70: 0.75 m above the locator, 500 m down, the retail thin line test). The
+  waiting player now uses that ray (TrajectoryWorld::thin_line_hit): at ots_dwtn_10 he moves from the locator's 33.38 m to the floor
+  at 30.55 m, where the live player arrives (30.70 = deck 0.15 above). Then the whole pose rises until the lowest corner of the
+  board bundle's bind-space box (`extra_actor_bind_bounds`) through its attachment matrix meets the floor: +0.092 m for the
+  R_STAND_IDLE2 stand (the 9 cm the wheels sank). HOST: TU3's waiting player is a simulated skater on its wheels; the port's is an
+  animated actor, so the board's box stands in for the wheel contact. Side-on fixed camera (wheels3): wheels on the floor, the
+  planted shoe on the floor; the log gives the planted foot's toe-base joint 0.038 m and ankle 0.121 m above the floor (inside the
+  shoe), the board foot's 0.12 / 0.21 m. spot12 (a whole Spot Battle, 6 turns, results): every waiting player placed the same
+  way, 0 validation messages.
