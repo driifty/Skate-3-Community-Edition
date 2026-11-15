@@ -2702,7 +2702,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto model=signup_model(c);
                     if(model.empty()){++missing;absent.insert(c.entity);continue;}
                     Mat4 m{};for(int k=0;k<16;++k)m[k]=c.matrix[static_cast<std::size_t>(k)];
-                    lw_system->add_signup_character(c.challenge,c.entity,c.anim_set,c.on_start,model,m,c.model_category);++added;}
+                    std::optional<Mat4> alternate;if(c.alternate){alternate=Mat4{};for(int k=0;k<16;++k)(*alternate)[k]=(*c.alternate)[static_cast<std::size_t>(k)];}
+                    lw_system->add_signup_character(c.challenge,c.entity,c.anim_set,c.on_start,model,m,c.model_category,false,alternate);++added;
+                    if(alternate)std::cout<<"SIGNUP_CHARACTER "<<c.entity<<" ("<<c.challenge<<"): alternate spot "<<(*alternate)[12]<<','<<(*alternate)[13]<<','<<(*alternate)[14]<<'\n';}
                 { // ==== Anywhere photos ==== the photographer the LB quick menu places (moved there by its challenge tag; hidden until then).
                   // PROVISIONAL model: Atiba Jefferson with the retail marquee_photographer idle (the AnywherePhotoManager's own entity is not traced).
                     std::filesystem::path model;

@@ -41,6 +41,7 @@ struct MissionNpcTables {
         int model_category = 0;             // eLivingWorldModelCategory
         std::string district, locator;
         std::array<float, 16> matrix{};     // row major, translation in row 3
+        std::optional<std::array<float, 16>> alternate; // OnStart 2: his AlternateLocation locator (retail tables)
         std::string model;                  // livingworld_models name
         std::string recipe;                 // the marquee.big recipe (retail tables); "" in the legacy tables
         std::optional<bool> regular;        // natural stance (retail tables: characters_marquee)
@@ -174,6 +175,7 @@ inline MissionNpcTables retail_mission_npc_tables(const challenge::RetailNpcs& n
         r.challenge = c.challenge; r.index = static_cast<int>(c.index); r.entity = c.entity; r.on_start = static_cast<int>(c.on_start_type);
         r.anim_set = c.anim_set; r.model_category = static_cast<int>(c.model_category); r.district = c.district; r.locator = c.locator;
         r.matrix = c.matrix; r.model = c.model; r.recipe = c.recipe; r.regular = c.regular;
+        if (c.alternate_located) r.alternate = c.alternate_matrix;
         return r;
     };
     for (const auto& c : npcs.characters) if (c.located) out.signups.push_back(character(c));

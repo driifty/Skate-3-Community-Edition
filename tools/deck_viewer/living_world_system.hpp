@@ -543,13 +543,14 @@ public:
     // locator (Sk8::Challenge::tGlobalSpawnCharacterInfo, cChallengeCharacterManager). Call before models() / bind().
     // `spawn`: the locator matrix (X, Y, Z axes and position as Mat4 columns 0..3); `anim_set`: the entity's livingworld_entity_animation
     // (marquee, marquee_board, marquee_horn, marquee_photographer); `on_start`: 0 Remove, 1 Keep, 2 AlternateLocation.
+    // `alternate`: an OnStart 2 character's AlternateLocation, where he stands while his own challenge runs.
     void add_signup_character(std::string challenge, std::string entity, std::string anim_set, int on_start, std::filesystem::path model, const Mat4& spawn,
-                              int model_category = 0, bool free = false) {
+                              int model_category = 0, bool free = false, std::optional<Mat4> alternate = std::nullopt) {
         SignupSlot c;
         c.free = free; // ==== Anywhere photos ==== shown by `available` alone (the running challenge's photographer)
         c.box = model_category == 1 ? 100.f : 90.f; // GenerateLivingWorldSpawnActivityBBox: + 10 m (821963E4) for model category 1
         c.challenge = std::move(challenge); c.entity = std::move(entity); c.anim_set = std::move(anim_set); c.on_start = on_start;
-        c.model = std::move(model); c.spawn = spawn;
+        c.model = std::move(model); c.spawn = spawn; c.alternate = alternate;
         signups_.push_back(std::move(c));
     }
     std::size_t signup_characters() const { return signups_.size(); }
@@ -572,7 +573,12 @@ public:
                         bool others_allowed = false) {
         if (!ped_bank_) return;
         for (auto& c : signups_) {
-            const float dx = player[0] - c.spawn[12], dy = player[1] - c.spawn[13], dz = player[2] - c.spawn[14];
+            // ==== career story ==== OnStart 2 (AlternateLocation): while his own challenge runs he stands at his alternate
+            // locator (the photographer at his shooting spot, `<challenge>_photographer`); back at the sign-up otherwise.
+            const bool moved = !c.free && c.on_start == 2 && c.alternate && !running.empty() && running == c.challenge;
+            const Mat4& place = moved ? *c.alternate : c.spawn;
+            if (c.active && c.at_alternate != moved) c.active = false; // re-placed below
+            const float dx = player[0] - place[12], dy = player[1] - place[13], dz = player[2] - place[14];
             const float box = c.box;
             bool want = std::abs(dx) <= box && std::abs(dy) <= box && std::abs(dz) <= box && available(c.challenge);
             // ==== career story ==== (user play 2026-11-15: "first Thrasher photo, the guy is missing before and after") TU3
@@ -586,10 +592,11 @@ public:
                 std::vector<std::string> have;
                 for (const auto& n : idles) if (ped_bank_->has_clip(n)) have.push_back(n);
                 if (have.empty()) { if (!c.warned) { c.warned = true; std::cout << "SIGNUP_CHARACTER " << c.entity << " (" << c.challenge << "): no idle clip for " << c.anim_set << '\n'; } continue; }
-                c.actor.world = c.spawn;
+                c.actor.world = place;
+                c.at_alternate = moved;
                 // Feet on the ground as the ambient pedestrians (update_pedestrian: ground probe from 0.5 m above, 1.5 m deep); the locator
                 // can sit a little above it (playtest 2: "slightly floating").
-                c.actor.world[13] = ground(c.spawn[12], c.spawn[13] + 0.5f, c.spawn[14], 1.5f).value_or(c.spawn[13]);
+                c.actor.world[13] = ground(place[12], place[13] + 0.5f, place[14], 1.5f).value_or(place[13]);
                 c.actor.play(*ped_bank_, have[std::min(have.size() - 1, static_cast<std::size_t>(uniform(0.f, static_cast<float>(have.size()))))], uniform(0.f, 1.f), true, false, 0.f);
                 c.active = true;
                 c.fade = 0.f;
@@ -1266,6 +1273,8 @@ private:
         float box = 90.f;
         std::filesystem::path model;
         Mat4 spawn{};
+        std::optional<Mat4> alternate; // OnStart 2: the spot while his own challenge runs
+        bool at_alternate = false;     // where the active actor was placed
         Pedestrian actor;
         bool active = false, warned = false, free = false;
         float fade = 0.f;

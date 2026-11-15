@@ -2299,6 +2299,7 @@ missions::Catalog build_retail_catalog(const assets::ChallengeDb& db, const Reta
     stats.rows = model.rows.size();
     stats.trigger_volumes = spatial.trigger_index.size();
     stats.mission_locators = spatial.mission_locators.size();
+    for (const auto& l : spatial.mission_locators) stats.mission_locator_rows.push_back({l.group, l.name, l.matrix});
     stats.mission_splines = spatial.mission_splines.size();
     stats.global_locators = spatial.base_locators.size();
     for (const auto& p : spatial.package_locators) stats.global_locators += p.size();

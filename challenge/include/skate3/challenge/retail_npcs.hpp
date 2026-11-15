@@ -56,7 +56,9 @@ struct SpawnCharacter {
     std::uint32_t model_category{};   // eLivingWorldModelCategory through the livingworld_models inheritance chain
     std::string district;             // the challenge's world stream ("" when it has none)
     std::string locator;              // the record's Location name ("" for the hub records)
-    std::string alternate_locator;    // AlternateLocation name (empty in every retail record)
+    std::string alternate_locator;    // AlternateLocation name (the photo challenges' `<challenge>_photographer`: 24 records)
+    std::array<float, 16> alternate_matrix{}; // that locator (a mission group locator), when found
+    bool alternate_located = false;
     std::array<float, 16> matrix{};   // the locator, row major as stored (translation in row 3); identity when !located
     bool located = false;             // at least one global locator of that name (in the district, when there is one)
     bool unique = false;              // exactly one

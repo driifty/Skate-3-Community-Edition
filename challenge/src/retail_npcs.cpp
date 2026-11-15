@@ -141,6 +141,8 @@ RetailNpcs build_retail_npcs(const assets::ChallengeDb& db, const RetailCatalogS
         "besttrick", "follow", "gvr", "demo", "default", "missing", "skull", "cameraarrow", "5pointstar", "lightbulb", "filmstriparrow",
         "8pointstar", "crownontrucks", "followarrow", "smallarrow", "lesswiggle"};
 
+    std::unordered_map<std::string, std::uint32_t> mission_locator_by_name; // lower-case name -> the first mission group locator of that name
+    for (std::uint32_t i = 0; i < spatial.mission_locator_rows.size(); ++i) mission_locator_by_name.emplace(lower(spatial.mission_locator_rows[i].name), i);
     std::unordered_map<std::string, std::vector<std::uint32_t>> locators_by_name;
     for (std::uint32_t i = 0; i < spatial.locators.size(); ++i) locators_by_name[spatial.locators[i].name].push_back(i);
 
@@ -185,6 +187,11 @@ RetailNpcs build_retail_npcs(const assets::ChallengeDb& db, const RetailCatalogS
                 c.on_start_type = be32(item, 28);
                 if (location) c.locator = value->heap_string(location);
                 if (alternate) c.alternate_locator = value->heap_string(alternate);
+                // OnStart 2: the character stands at this locator while his challenge runs (the photographers' shooting spot)
+                if (const auto found = mission_locator_by_name.find(lower(c.alternate_locator)); !c.alternate_locator.empty() && found != mission_locator_by_name.end()) {
+                    c.alternate_matrix = spatial.mission_locator_rows[found->second].matrix;
+                    c.alternate_located = true;
+                }
                 // export_character_spawns.py: the locators of that name, in the challenge's world stream when it has one
                 if (const auto found = locators_by_name.find(c.locator); !c.locator.empty() && found != locators_by_name.end()) {
                     std::vector<std::uint32_t> candidates;

@@ -50,6 +50,10 @@ struct RetailCatalogStats {
         int package = -1;
     };
     std::vector<GlobalLocator> locators;
+    // ==== career story ==== the mission groups' own locators (missions.big <group>/cSim_Global.xsf: start locators, the
+    // sign-up characters' alternate spots such as photo_univ_05_photographer); group lower case.
+    struct MissionLocatorRow { std::string group, name; std::array<float, 16> matrix{}; };
+    std::vector<MissionLocatorRow> mission_locator_rows;
     struct ChallengeSpot {
         std::string id, template_name, world, world_stream, locator;
         int package = -1; // index into the build's DLC packages (find_dlc_bigs order); -1 = the base game
