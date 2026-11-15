@@ -12039,8 +12039,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(online_browser->show&&!online_browser->open&&menu&&menu->has_park_popup()&&!menu_open){
                         online_browser->show=false;online_browser->open=true;
                         const auto online_state=online_browser;
+                        // The popup is a screen of the pause front end, which stays up (the pause menu) once it is answered: it was
+                        // opened from play, so play goes on.
+                        auto* const online_menu=menu.get();
                         if(online_browser->games.empty())
-                            menu->show_park_popup("#There is no other game to join right now.",{"ID_COMMON_OK"},0,[online_state](int){online_state->open=false;},"#Online games");
+                            menu->show_park_popup("#There is no other game to join right now.",{"ID_COMMON_OK"},0,[online_state,online_menu](int){online_state->open=false;if(online_menu->active())online_menu->toggle();},"#Online games");
                         else{
                             const std::size_t online_count=online_browser->games.size(),online_at=online_browser->index%online_count;
                             const auto& online_game=online_browser->games[online_at];
@@ -12055,8 +12058,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 +std::to_string(online_game.players)+" of "+std::to_string(online_game.max_players)+" skaters"+(online_game.in_progress?", a round is under way.":".");
                             std::vector<std::string> online_options{"#Join this game"};if(online_count>1)online_options.push_back("#Next game");online_options.push_back("#Stay here");
                             const int online_default=online_browser->asked?0:static_cast<int>(online_options.size())-1; // the one that came up by itself: Stay here (a button held while skating must not join a game)
-                            menu->show_park_popup("#"+online_text,std::move(online_options),online_default,[online_state,online_count,online_at](int choice){
+                            menu->show_park_popup("#"+online_text,std::move(online_options),online_default,[online_state,online_menu,online_count,online_at](int choice){
                                 online_state->open=false;
+                                if(online_menu->active())online_menu->toggle();
                                 if(choice==0)online_state->join=online_at;
                                 else if(online_count>1&&choice==1){online_state->index=(online_at+1)%online_count;online_state->show=true;}
                             },"#Online games ("+std::to_string(online_at+1)+" of "+std::to_string(online_count)+")");

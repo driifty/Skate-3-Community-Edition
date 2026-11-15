@@ -2732,6 +2732,21 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   `discord_presence::application_id` (empty = no status; the art is `private/branding/skate3-discord-1024.png`, made from
   skate3.ico). `--no-discord` turns it off; a `--hidden` run never sets it unless `--discord`. One `DISCORD` line in the
   log says what happened. ctest `discord_presence` runs the client against a stand-in Discord on a private pipe.
+- **Online play (HOST, 2026-11-15, `online_play.hpp`, `online_challenge.hpp`, `online/`; research/ONLINE.md):** config.ini
+  `online = on` (default off), `online_name`, `online_server` (empty = the build's own), `online_challenge`; or `--online`,
+  `--online-name N`, `--online-server HOST:PORT`, `--online-challenge NAME`. The game is a client of the Skate 2 PC port's
+  online servers (not TU3's own online). On University, DownTown or Industrial it joins the fullest public online free skate
+  of that district, else makes one; the other players show as copies of the player's own skater under their names. **F6**
+  lists the other games it can join in the game's popup (Join this game / Next game / Stay here; it also comes up by itself
+  a few seconds into the first game when there is one); a game on another district is joined by loading that district. With
+  `online_challenge = <name>` (a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district: `1up_univ_01`,
+  `skate_univ_01`, `ots_univ_01_ol`, `hom_univ_01` ...) it joins or makes that challenge's game and plays its rounds with the
+  other players of this port (the challenge runs on every game from each player's own facts; whoever made the game starts
+  it 15 s after a second skater arrives: `--online-start SECONDS`). A `--hidden` run stays offline unless `--online`. Test
+  aids: `--online-trace`, `--online-start-alone`, `--online-pick` (join the first listed game), `--online-browse` (the popup
+  in a hidden run), `--online-1up-shared` (1-Up under the retail key: not in step with the Skate 2 port's players yet). The
+  build needs the private release key at build time (`private/online`, research/ONLINE.md "The build secret"). `ONLINE` /
+  `ONLINE_CHALLENGE` lines in the log say what happened. ctest `online_net`, `online_play_pose`, `online_challenges_lab`.
 - **Debug camera (`[dev] debug_camera = on`):** F2 freezes the game and flies TU3's own Manual Cam (`manual_cam.hpp`,
   CameraPresentation::UpdateManualCam 827A0490, a retail leftover: research/RETAIL_DEBUG_LEFTOVERS.md) with its Vault tuning
   (debugmanager D7EDBD362D7D2152): left stick flies (RT faster), right stick looks, D-pad up / down rises / sinks, D-pad left /

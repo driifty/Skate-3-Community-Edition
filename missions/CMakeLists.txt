@@ -43,6 +43,10 @@ if(BUILD_TESTING)
       add_test(NAME party_play_${_party_challenge} COMMAND skate3_challenge_lab "${_party_db}" ${_party_challenge} --party 3 --auto --frames 120000)
       set_tests_properties(party_play_${_party_challenge} PROPERTIES PASS_REGULAR_EXPRESSION "FINISHED at frame" FAIL_REGULAR_EXPRESSION "\\] ERROR|\\] MISSING")
     endforeach()
+    # ==== online ==== every placed challenge of the four graphs as a network game (the Online natives answer for one, game
+    # mode OnlineChallenge, the sync points released): each runs to its end with two players.
+    add_test(NAME online_challenges_lab COMMAND skate3_challenge_lab "${_party_db}" x --party-all 2 --online --game-mode 5)
+    set_tests_properties(online_challenges_lab PROPERTIES PASS_REGULAR_EXPRESSION "PARTY_ALL [0-9]+ challenges, 0 not finished")
   endif()
 endif()
 

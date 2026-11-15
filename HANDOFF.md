@@ -24,7 +24,16 @@ Test build .TESTING BUILDS\builds\online, launcher .TESTING BUILDS\online.bat (e
   Free skate uses the retail keys: shared with every player.
 - LOBBY BROWSER (user: "make it so i can join other lobbies too atm i can only make one yk"): F6, or by itself a few seconds into
   the first game when there is something to join: the game's popup lists the other joinable games one at a time (Join / Next /
-  Stay); a game on another district is joined by travelling there. `--online-pick` = test aid (first listed game, no popup).
+  Stay); a game on another district is joined by travelling there. `--online-pick` = test aid (first listed game, no popup),
+  `--online-browse` = the popup in a hidden run (answer it with --menu-input F:select). FOUND with that: the popup is a screen of
+  the pause front end, which stayed up (the pause menu, game held) after the answer; its callback now closes it.
+  Rechecked with the fix: K in a skate_univ_01 lobby, L in a University free skate with --online-browse: the popup read
+  "S.K.A.T.E.: Clocktower SKATE (University). 1 of 8 skaters.", select joined K's game on the same map, L arrived at the
+  challenge's start and its simulation was ticking again 20 frames later.
+- ctest in the online build after all of this: 202 / 202 (online_net, online_play_pose, online_challenges_lab among them).
+- NOT exercised in a two-client viewer run: setting / copying a trick in S.K.A.T.E. (the scripted pad never skates from the start
+  volume into the spot volume; the lab's auto-play does), three or more players, a player joining a game mid-round and playing
+  the next one, the F6 key itself and the popup's Next / Stay answers (the scripted run only pressed Join).
 - HOST simplifications (labelled): voting off online (GetMinPlayersForVoting 99), presentations / scenes / highlight reels complete on
   the next tick, results show as central messages (no results screen), the view stays on the local skater on other players' turns,
   a paused game keeps sending standing facts.
@@ -38,8 +47,16 @@ Test build .TESTING BUILDS\builds\online, launcher .TESTING BUILDS\online.bat (e
 - The user's own live run (online.bat on the live server, 2026-11-15 13:03): free skate, another player joined; "IT WORRRKKKS".
 - NOT checked: a challenge against a real Skate 2 Rust GAME (1-Up is the only type both run). Known gaps for that: the Rust port's
   presentation leader rule (scene / speech ends only from the first pacing player's FactsNotes.presented) is not ported, its Lua
-  numbers are float (ours double), its natives are its own. S.K.A.T.E. / Spot Battle / Hall of Meat between two port clients: see the
-  next entry / notes for the runs done after this was written.
+  numbers are float (ours double), its natives are its own (so those games are on the port's own keys: KEYS above).
+- More two-client runs (same local server, 2026-11-15, commit b7820f3's exe): skate_univ_01: turn-based pacing (only the leader
+  paces; the same tick numbers on both clients as the lead changes: 541 / 1229 / 1754), wait_for_leader -> wait_for_scoring ->
+  leader_failure ("Tricked out of bounds": the scripted pad pushes out of the spot volume, so no trick was set in these runs).
+  ots_univ_01_ol: the sync points release through the server (ticks from 1048576, 2097152, 3145728 ... on both), turns alternate,
+  each player's lines (110 / 22) seen alike on both, three rounds, "Challenge Complete!", FinalResults alike on both, lobby, the
+  host's rematch countdown. hom_univ_01: sync points, turns, script finished at the same tick on both (6292925), FinalResults
+  [1. Test G 10850] [2. Test H 6450] on both, rematch started. ctest online_challenges_lab (new) passes. Lobby browser: A on
+  DownTown, B on University with
+  --online-pick: B listed the games, travelled to DownTown and joined A; each saw the other.
 
 ONLINE PLAY, FREE SKATE (2026-11-15, Claude online session; user: "implement online that connects to the skate 2 rust servers",
 "dont make a online server just make it so the client can connect to the skate 2 custom servers", "just load the default skater for
