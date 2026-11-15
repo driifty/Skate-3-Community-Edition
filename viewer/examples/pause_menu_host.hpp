@@ -1475,10 +1475,17 @@ private:
         if(const auto context=load_movie("source/screens/hudComponents/endchallenge_teams")){ // ==== career story ==== the team result
             try{end_teams_=std::make_unique<assets::EndChallengeScreen>(context,"EndChallengeTeams");configure_screen(*end_teams_);
                 // ==== career story ==== the result screen's logos: team 0 = the player's own (TeamData logo = attrib_hash64 of a
-                // challenge_team_logos name; the images are the ones the team screens registered). The opposing team's logo is
-                // NOT bound: no data field or native names it (session notes team-logo-report.md).
-                end_teams_->team_logo=[this](int team)->std::string{
-                    if(team!=0)return {};
+                // challenge_team_logos name; the images are the ones the team screens registered). The OPPOSING team: no data
+                // field or native names its logo, but the game has exactly seven opposing team names (D_TEAMNAME_BAKER,
+                // BLACKBOX, CLICHE, DELUXE, GIRL, HESH, PLANB) and exactly seven brand logo files of those names
+                // (logo_object_team_brand_logo_<x>): the logo of the team's name (INFERRED from that one-to-one match).
+                end_teams_->team_logo=[this](int team,const std::string& shown)->std::string{
+                    if(team!=0){
+                        std::string brand;
+                        for(std::size_t i=0;i<shown.size();++i){const auto c=static_cast<unsigned char>(shown[i]);
+                            if(std::isalnum(c))brand.push_back(static_cast<char>(std::tolower(c)));
+                            else if(c==0xC3&&i+1<shown.size()&&(static_cast<unsigned char>(shown[i+1])==0xA9||static_cast<unsigned char>(shown[i+1])==0x89)){brand.push_back('e');++i;}} // e acute (Cliche)
+                        return fe_images.contains("teamlogo:brand_"+brand)?"teamlogo:brand_"+brand:std::string{};}
                     try{auto& profile=profile_save();
                         const auto* leaf=profile.leaf(assets::save_tag::career_group,assets::kSaveTeamDataTag);
                         if(!leaf)return {};
@@ -1819,7 +1826,18 @@ private:
                         fe_images[std::string("teamlogo:")+asset]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures.front().width,rx2.textures.front().height};
                         pause_textures.push_back(std::move(decoded.front()));
                         retail_logos_.push_back({name,asset});}
-                    if(!retail_logos_.empty()){std::cout<<"TEAM_LOGOS "<<retail_logos_.size()<<" logos from db.big + fedynamic.big\n";if(team_)team_->set_logos(retail_logos_);}}
+                    std::size_t brands=0; // the opposing teams' brand logos (the team result screen)
+                    constexpr std::string_view kBrand="data/fe/cas/logos/logo_object_team_brand_logo_";
+                    for(const auto& entry:frontend.entries()){
+                        if(!entry.path.starts_with(kBrand)||!entry.path.ends_with("_mat.rx2"))continue;
+                        const std::string brand=entry.path.substr(kBrand.size(),entry.path.size()-kBrand.size()-8);
+                        const auto rx2_bytes=frontend.read(entry);
+                        const auto rx2=assets::parse_rx2(rx2_bytes,entry.path);
+                        auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,entry.path);
+                        if(decoded.empty()||rx2.textures.empty())continue;
+                        fe_images["teamlogo:brand_"+brand]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures.front().width,rx2.textures.front().height};
+                        pause_textures.push_back(std::move(decoded.front()));++brands;}
+                    if(!retail_logos_.empty()){std::cout<<"TEAM_LOGOS "<<retail_logos_.size()<<" logos + "<<brands<<" brand logos from db.big + fedynamic.big\n";if(team_)team_->set_logos(retail_logos_);}}
             }catch(const std::exception& e){std::cout<<"TEAM_LOGOS not read from the game ("<<e.what()<<"): the converted list\n";retail_logos_.clear();}
             skate3::io::ifstream logos(retail_logos_.empty()?resolve_demo_asset("private/menu/teamlogos.txt"):std::filesystem::path{});
             const auto logo_dir=resolve_demo_asset("private/menu/teamlogos");

@@ -67,7 +67,8 @@ public:
     void set_team_results(EndChallengeTeams teams) { teams_ = std::move(teams); has_teams_ = true; }
     // The image a team's logo loads (Game.ImageRenderer_LoadTeamLogo(team, slot) -> ImageRenderer_Load(image, slot)): the
     // host's image name for that team ("teamlogo:<asset>"), "" for none.
-    std::function<std::string(int team)> team_logo;
+    // `name`: that team's name as the screen shows it ('#'-literal).
+    std::function<std::string(int team, const std::string& name)> team_logo;
     // The photo picker challenge/photoselect (screen 89 "PhotoSelect", opened by FrontEnd.OpenPhotoSelection(n)): n photos,
     // `selectable` = n >= 2 (HUDComponents.PhotoSelect_IsSelectionAvail; false = the movie shows only "Continue"), `layout`
     // = Mission.GetChallengePhotoLayout (0 Widescreen, 1 WidescreenSinglePage, 2 WidescreenTwoPage, 3 Standard,

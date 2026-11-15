@@ -942,3 +942,20 @@ Session notes: speech-tuning-report.md, team-logo-report.md.
   field or native names it. STILL CONVERTED: the logo images come from `private/menu/teamlogos`; the retail files are
   `data/fe/cas/logos/logo_object_team_logo_<name>_mat.rx2` in fedynamic.big (the start-up preview already reads them
   there): moving the menu host to that reader is on the RETAIL_DIRECT list.
+
+## 32. Team logos from the game (2026-11-15, after 1c1b73c)
+
+Commits f3168c1 and the next. Session notes: team-logo-report.md.
+
+* **The logo pictures are read from the game.** The menu host takes the logo choices from db.big's
+  `challenge_team_logos/predefined` (the children: name `logo_<x>`, asset id text in field C25F26D48CEABD7C) and each
+  picture from `data/fe/cas/logos/logo_object_team_logo_<x>_mat.rx2` of fedynamic.big, as the start-up preview already
+  did; the team screen gets that list (`TeamManagementScreen::set_logos`). The converted `private/menu/teamlogos` list
+  is only the fallback when the archives are not there. Seen at start-up: `TEAM_LOGOS 42 logos + 7 brand logos`.
+* **The opposing team's logo.** No data field or native names it. RECOVERED from the data: the game has exactly seven
+  opposing team names (`D_TEAMNAME_BAKER`, `BLACKBOX`, `CLICHE`, `DELUXE`, `GIRL`, `HESH`, `PLANB`) and fedynamic.big
+  has exactly seven `logo_object_team_brand_logo_<x>_mat.rx2` files with those names. INFERRED from that one-to-one
+  match: the opposing team's logo is the brand logo of its name (the shown name, lower case, letters and digits only).
+  Seen: the team result of `street_univ_02` shows the Girl logo over the opposing panel.
+* The player's own logo (TeamData logo -> the predefined list) is bound the same way; NOT seen (the test save has the
+  default logo and no team name).
