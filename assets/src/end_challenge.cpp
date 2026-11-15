@@ -2,6 +2,7 @@
 #include "skate3/assets/end_challenge.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include <cstdio>
+#include <algorithm>
 #include <array>
 
 namespace skate3::assets {
@@ -22,6 +23,20 @@ const char* end_mission_option_text(EndMissionOption o) {
 }
 EndChallengeScreen::EndChallengeScreen(std::shared_ptr<const AptMovieContext> movie, std::string name)
     : RetailScreen(std::move(movie), std::move(name), {"Mission", "Audio", "HUDComponents"}) {}
+void EndChallengeScreen::set_photo_selection(int count, bool selectable, int layout) {
+    photo_ = true;
+    photo_count_ = std::max(0, count);
+    photo_selectable_ = selectable;
+    photo_layout_ = layout;
+    photo_index_ = 0;
+    photo_confirmed_ = false;
+    photo_effects.clear();
+    rebuild_each_open_ = true; // the constructor reads Mission.GetChallengePhotoLayout once: build the movie afresh each open
+}
+// The native FE state's first SetState: highlight photo 0 in the bar (PhotoSelect state, INFERRED: +84 = 0 on enter).
+void EndChallengeScreen::on_open() {
+    if (photo_ && photo_selectable_ && photo_count_ > 0) queue_state(photo_index_);
+}
 void EndChallengeScreen::setup(std::vector<EndMissionOption> slots, bool won, bool killed_it) {
     slots_ = std::move(slots);
     if (slots_.size() > 4) slots_.resize(4);
@@ -30,6 +45,28 @@ void EndChallengeScreen::setup(std::vector<EndMissionOption> slots, bool won, bo
     choice_.reset();
 }
 bool EndChallengeScreen::on_input(FeInput input) {
+    if (photo_) {
+        // The picker movie has an empty UpdateInput: every key is the native state's (sub_82617458, INFERRED mapping from the
+        // glyphs the movie shows). SetState(-1) / (-2) flash the next / previous arrow, SetState(k) moves the bar to photo k,
+        // SetState(-3) glows the take-photo button.
+        if (photo_selectable_ && (input == FeInput::tab_next || input == FeInput::tab_previous)) {
+            const int step = input == FeInput::tab_next ? 1 : -1;
+            const int to = std::clamp(photo_index_ + step, 0, photo_count_ - 1);
+            set_state(step > 0 ? -1 : -2);
+            if (to != photo_index_) { photo_index_ = to; set_state(to); }
+            return false;
+        }
+        if (photo_selectable_ && (input == FeInput::left || input == FeInput::right || input == FeInput::up || input == FeInput::down ||
+                                  input == FeInput::rb || input == FeInput::option)) {
+            photo_effects.push_back(input);
+            return false;
+        }
+        int slot = input == FeInput::select ? 0 : input == FeInput::back ? 1 : -1;
+        if (slot < 0 || slot >= static_cast<int>(slots_.size()) || slots_[slot] == EndMissionOption::Unknown) return false;
+        if (slot == 0) { photo_confirmed_ = true; set_state(-3); }
+        choice_ = resolve_end_mission_option(slots_[slot], won_);
+        return true;
+    }
     // FrontEndState_EndChallengeOptions::ReceiveInput 825F12E8: A / B / X pick option 0 / 1 / 2 (the glyphs AddItem
     // gave them). INFERRED: the FeInput select / back / option codes are the A / B / X buttons of the crossbar tables.
     int index = input == FeInput::select ? 0 : input == FeInput::back ? 1 : input == FeInput::option ? 2 : -1;
@@ -59,6 +96,7 @@ std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std:
             return AptValue::of(end_mission_option_text(o));
         }
         if (method == "Results_GetKilledIt") return AptValue::of(killed_it_);
+        if (method == "GetChallengePhotoLayout") return AptValue::of(photo_layout_);
         if (method == "GetWinState") return AptValue::of(won_);
         if (method == "GetEndMissionThrowDownType") return AptValue::of(throwdown_);
         if (method == "GetTitle") return AptValue::of(table_ < tables_.size() ? tables_[table_].title : std::string("#"));
@@ -96,6 +134,11 @@ std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std:
                 }
             return AptValue::of(AptScript::make_array(std::move(block)));
         }
+    }
+    if (object == "Game" && method == "IsOnlineMode") return AptValue::of(false);
+    if (object == "HUDComponents") { // PhotoSelect_* (FrontEnd.OpenPhotoSelection state data +92 / +88)
+        if (method == "PhotoSelect_GetNumPhotos") return AptValue::of(photo_count_);
+        if (method == "PhotoSelect_IsSelectionAvail") return AptValue::of(photo_selectable_);
     }
     if (object == "Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return AptValue{}; }
     return RetailScreen::native(object, method, args);

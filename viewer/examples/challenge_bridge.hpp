@@ -49,7 +49,8 @@ public:
     // one, ShowCustomCentralMessage as one comma list).
     struct Central { std::string key; int colour{}; int audio{}; bool modified{}; std::vector<std::string> args; };
     // FrontEnd.OpenContinueRetryDialog(won, killed) with the slots FrontEnd.SetEndChallengeOption stored (eSk8BEEndMissionOptions).
-    struct EndDialog { bool won{}, killed{}; std::vector<int> options; std::string title; };
+    struct EndDialog { bool won{}, killed{}; std::vector<int> options; std::string title;
+                       int photos{-1}; }; // >= 0: FrontEnd.OpenPhotoSelection(n), the photo picker with n shots
     enum class Choice { continue_, retry, quit };
 
     ChallengeBridge(const assets::ChallengeDb& db, const missions::Catalog& catalog, MissionHost& host, bool trace = false)
@@ -391,8 +392,9 @@ public:
             return;
         }
         if (n == "FrontEnd.OpenPhotoSelection") { // (count): the photo challenges' result screen (pick a shot; Continue / Retry as stored)
-            // HOST: the photo selection itself is not ported; the end screen stands in with the graph's slots.
+            // The picker (challenge/photoselect) carries the graph's slots: A = slot 0 (Continue), B = slot 1 (Retry).
             EndDialog dialog;
+            dialog.photos = integer(r, 0);
             dialog.won = won_presented_;
             dialog.killed = killed_presented_;
             dialog.options = managers_.results().end_options;

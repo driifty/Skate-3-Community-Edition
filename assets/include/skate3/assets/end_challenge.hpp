@@ -44,6 +44,18 @@ public:
     // The 1-Up / S.K.A.T.E. result movie challenge/throwdownresults (screen 24): Mission.GetEndMissionThrowDownType 1 / 2;
     // its rows are the tables' rows, the score column being the number of letters.
     void set_throwdown(int type) { throwdown_ = type; }
+    // The photo picker challenge/photoselect (screen 89 "PhotoSelect", opened by FrontEnd.OpenPhotoSelection(n)): n photos,
+    // `selectable` = n >= 2 (HUDComponents.PhotoSelect_IsSelectionAvail; false = the movie shows only "Continue"), `layout`
+    // = Mission.GetChallengePhotoLayout (0 Widescreen, 1 WidescreenSinglePage, 2 WidescreenTwoPage, 3 Standard,
+    // 4 StandardSinglePage, 5 StandardTwoPage). Call before open(); the screen is then in picker mode: tab_next / tab_previous
+    // (the RT / LT glyphs of the prev / next arrows) step the photo, select (A) confirms it, back (B) takes option slot 1.
+    void set_photo_selection(int count, bool selectable, int layout = 0);
+    // The photo the picker shows (0-based; stepping is clamped to 0..count-1) and whether the player confirmed it (select).
+    int photo_index() const { return photo_index_; }
+    bool photo_confirmed() const { return photo_confirmed_; }
+    // The key just handled was one of the effect adjustments (the movie draws no feedback for them: the host moves the
+    // photo effects): LEFT/RIGHT contrast, UP/DOWN brightness, RB saturation, X depth of field; drained by the host.
+    std::vector<FeInput> photo_effects;
     // The stategraph's option slots (unresolved, as SetEndChallengeOption stored them), the win flag and Killed It.
     void setup(std::vector<EndMissionOption> slots, bool won, bool killed_it);
     // The option the player chose (resolved), once; the screen asks to close after a choice.
@@ -59,5 +71,8 @@ private:
     std::vector<EndChallengeTable> tables_;
     std::size_t table_ = 0;
     int throwdown_ = 0;
+    bool photo_ = false, photo_selectable_ = false, photo_confirmed_ = false;
+    int photo_count_ = 0, photo_layout_ = 0, photo_index_ = 0;
+    void on_open() override;
 };
 }

@@ -197,9 +197,11 @@ public:
     // `tables`: the graph's results tables; a WIN with at least two rows opens the standings screen (TU3
     // FrontEndState_EndChallengeOptions::OnEnter 825F0CE8: screen 33 hudComponents/endchallengeoptions), which holds the buttons.
     // `throwdown` 1 (a 1-Up) / 2 (S.K.A.T.E.): the result is challenge/throwdownresults (screen 24), won or lost.
-    bool open_end_challenge(std::vector<assets::EndMissionOption> slots,bool won,bool killed_it,std::vector<assets::EndChallengeTable> tables={},int throwdown=0){
+    // `photos` >= 0: the photo picker challenge/photoselect (screen 89) with that many shots (FrontEnd.OpenPhotoSelection).
+    bool open_end_challenge(std::vector<assets::EndMissionOption> slots,bool won,bool killed_it,std::vector<assets::EndChallengeTable> tables={},int throwdown=0,int photos=-1){
         auto* screen=won?end_challenge_.get():end_failed_.get();
-        if(throwdown&&end_throwdown_&&!tables.empty()){screen=end_throwdown_.get();end_throwdown_->set_tables(std::move(tables));end_throwdown_->set_throwdown(throwdown);}
+        if(photos>=0&&end_photo_){screen=end_photo_.get();end_photo_->set_photo_selection(photos,photos>=2,0);}
+        else if(throwdown&&end_throwdown_&&!tables.empty()){screen=end_throwdown_.get();end_throwdown_->set_tables(std::move(tables));end_throwdown_->set_throwdown(throwdown);}
         else if(won&&end_table_&&!tables.empty()&&tables.front().rows.size()>=2){screen=end_table_.get();end_table_->set_tables(std::move(tables));}
         if(!screen)return false;
         screen->setup(std::move(slots),won,killed_it);screen->open();return true;}
@@ -207,8 +209,11 @@ public:
         if(end_challenge_&&end_challenge_->is_open())return end_challenge_.get();
         if(end_table_&&end_table_->is_open())return end_table_.get();
         if(end_throwdown_&&end_throwdown_->is_open())return end_throwdown_.get();
+        if(end_photo_&&end_photo_->is_open())return end_photo_.get();
         if(end_failed_&&end_failed_->is_open())return end_failed_.get();return nullptr;}
     bool end_challenge_active()const{return open_end_screen()!=nullptr;}
+    // ==== career story ==== the photo picker's shot (0-based) while it is open: the held photo scene shows that shot.
+    std::optional<int> photo_index()const{return end_photo_&&end_photo_->is_open()?std::optional<int>(end_photo_->photo_index()):std::nullopt;}
     // ==== career chain ==== the rewards overlay (screens/unlock/unlockoverlay, FERewardSummary) after the result screen's Continue.
     bool open_reward_summary(const assets::RewardSummaryModel& model){if(!reward_summary_)return false;reward_summary_->setup(model);reward_summary_->open();return true;}
     bool reward_summary_active()const{return reward_summary_&&reward_summary_->is_open();}
@@ -935,7 +940,7 @@ public:
         if(hud_objective){for(const auto& cue:hud_objective->sounds)dispatch_sound(cue);hud_objective->sounds.clear();}
         if(killed_it_){for(const auto& cue:killed_it_->sounds)dispatch_sound(cue);killed_it_->sounds.clear();
             for(const auto& r:killed_it_->requests)std::cout<<"KILLED_IT movie request "<<r<<" (render effect / camera shake not ported)\n";killed_it_->requests.clear();}
-        for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
+        for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get(),end_photo_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
         if(reward_summary_){for(const auto& cue:reward_summary_->sounds)dispatch_sound(cue);reward_summary_->sounds.clear();}
         if(milestone_unlock_){for(const auto& cue:milestone_unlock_->sounds)dispatch_sound(cue);milestone_unlock_->sounds.clear();}
         if(teammate_unlock_){for(const auto& cue:teammate_unlock_->sounds)dispatch_sound(cue);teammate_unlock_->sounds.clear();}
@@ -951,7 +956,7 @@ public:
         if(hud_leaderboard_&&!pause_fe->active()&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== career story ==== the standings box
         if(hud_dpo_&&!pause_fe->active()&&!loading_outro){hud_dpo_->update(dt);hud_dpo_->render(pause_vertices,pause_batches);}                         // ==== career story ==== the DPO box
         if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
-        for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
+        for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get(),end_photo_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         if(milestone_unlock_&&milestone_unlock_->is_open()){milestone_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)milestone_unlock_->render(pause_vertices,pause_batches);} // ==== career story ==== milestone unlock
         if(teammate_unlock_&&teammate_unlock_->is_open()){teammate_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)teammate_unlock_->render(pause_vertices,pause_batches);
@@ -1445,6 +1450,9 @@ private:
             try{teammate_unlock_=std::make_unique<assets::TeammateUnlockScreen>(context);configure_screen(*teammate_unlock_);teammate_unlock_->trace_log=true;}
             catch(const std::exception& e){std::cerr<<"Teammate unlock screen unavailable: "<<e.what()<<'\n';}
         }
+        if(const auto context=load_movie("source/screens/challenge/photoselect")){ // ==== career story ==== the photo picker
+            try{end_photo_=std::make_unique<assets::EndChallengeScreen>(context,"PhotoSelect");configure_screen(*end_photo_);}
+            catch(const std::exception& error){std::cout<<"MISSION_END_SCREEN photo picker movie unavailable: "<<error.what()<<'\n';}}
         if(const auto context=load_movie("source/screens/challenge/throwdownresults")){ // ==== career story ==== the 1-Up result
             try{end_throwdown_=std::make_unique<assets::EndChallengeScreen>(context,"ThrowDownEndChallengeOptions");configure_screen(*end_throwdown_);}
             catch(const std::exception& error){std::cout<<"MISSION_END_SCREEN throw-down movie unavailable: "<<error.what()<<'\n';}}
@@ -2206,6 +2214,7 @@ private:
     std::unique_ptr<assets::EndChallengeScreen> end_challenge_,end_failed_; // ==== missions ==== won / lost
     std::unique_ptr<assets::EndChallengeScreen> end_table_;                  // ==== career story ==== the standings table (screen 33)
     std::unique_ptr<assets::EndChallengeScreen> end_throwdown_;              // ==== career story ==== the 1-Up result (screen 24)
+    std::unique_ptr<assets::EndChallengeScreen> end_photo_;                  // ==== career story ==== the photo picker (screen 89)
     std::unique_ptr<assets::RewardSummaryScreen> reward_summary_; // ==== career chain ==== unlockoverlay
     std::unique_ptr<assets::MilestoneUnlockScreen> milestone_unlock_; // ==== career story ==== unlock_milestone
     std::unique_ptr<assets::TeammateUnlockScreen> teammate_unlock_;   // ==== career story ==== unlock_teammate

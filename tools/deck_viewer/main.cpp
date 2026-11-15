@@ -10543,6 +10543,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }else if(story_nis->held){ // the photo scene's last frame under the result: until NIS.KillNIS (Continue / Retry) or the challenge's end
                         gone=!challenge_bridge||!challenge_bridge->running();
                         if(gone||challenge_bridge->take_nis_kill()){std::cout<<"STORY_NIS "<<story_nis->name<<" released"<<std::endl;finish=true;}
+                        // the picker's shot: the scene stands at that PhotoShot mark (TU3 cMsgNISPhotoSelect -> the scene stops at the photo's time)
+                        else if(const auto shot=menu->photo_index();shot&&!track.photo_marks.empty()){
+                            const double at=track.photo_marks[(std::min)(static_cast<std::size_t>((std::max)(0,*shot)),track.photo_marks.size()-1)];
+                            if(at!=story_nis->time){story_nis->time=at;std::cout<<"STORY_NIS "<<story_nis->name<<" photo "<<*shot+1<<" of "<<track.photo_marks.size()<<" at "<<at<<" s"<<std::endl;}}
                     }else if(story_nis->ending<0.){
                         story_nis->time+=nis_dt*assets::trick_guide::time_scale(track,(std::min)(1.,story_nis->time/length));
                         const bool skip=!story_nis->hold&&(story_nis->skip_at_once||story_nis->time>2.0)&&((((pad&~story_nis->buttons)&XINPUT_GAMEPAD_A)!=0)||action=="accept");
@@ -10722,6 +10726,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(edge(XINPUT_GAMEPAD_A)||action=="accept")in=assets::FeInput::select;
                     else if(edge(XINPUT_GAMEPAD_B)||action=="decline")in=assets::FeInput::back;
                     else if(edge(XINPUT_GAMEPAD_X))in=assets::FeInput::option;
+                    { // ==== career story ==== the photo picker: RT / LT step the shot (the movie's arrow glyphs); scripted photo_next / photo_previous
+                        static bool rt_held=false,lt_held=false;
+                        const bool rt=pad_state.Gamepad.bRightTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD,lt=pad_state.Gamepad.bLeftTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
+                        if(!in&&menu->photo_index()){
+                            if((rt&&!rt_held)||action=="photo_next")in=assets::FeInput::tab_next;
+                            else if((lt&&!lt_held)||action=="photo_previous")in=assets::FeInput::tab_previous;}
+                        rt_held=rt;lt_held=lt;}
                     end_screen_buttons=end_pad;
                     if(in){end_screen_input_consumed=true;if(const auto choice=menu->end_challenge_input(*in)){
                         std::cout<<"MISSION_END_SCREEN choice "<<assets::end_mission_option_text(*choice)<<'\n';
@@ -10877,7 +10888,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // every completion (they were built once at startup, so finished challenges never moved to Completed).
                 {static std::uint64_t map_completions=~0ull;if(menu&&mission_host->completions()!=map_completions){map_completions=mission_host->completions();mission_host->populate_map(menu->mission_map_model());}}
                 if(menu)mission_host->fill(menu->mission_entry_model());
-                if(menu&&menu->hud_objective_screen())menu->hud_objective_screen()->set_model(mission_host->objective_hud_model());
+                if(menu&&menu->hud_objective_screen()){auto objective_box=mission_host->objective_hud_model();
+                    if(menu->photo_index())objective_box={}; // ==== career story ==== the photo picker has the bottom of the screen: no objective box under it
+                    menu->hud_objective_screen()->set_model(std::move(objective_box));}
                 if(menu&&menu->hud_tutorial_screen()){menu->hud_tutorial_screen()->set_buttons(mission_host->callout_buttons());menu->hud_tutorial_screen()->set_text(mission_host->callout());} // ==== career chain ==== ShowTutorialCalloutHUD
                 if(menu&&menu->hud_distance_screen())menu->hud_distance_screen()->set_model(mission_host->distance_hud_model());
                 // ==== missions ==== the original hud2/hudcentral movie uses the retail per-mission message key.
@@ -10938,7 +10951,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::vector<assets::EndMissionOption> slots;for(const int option:dialog->options)slots.push_back(static_cast<assets::EndMissionOption>(option));
                         while(slots.size()<3)slots.push_back(assets::EndMissionOption::Unknown);
                         end_screen_opened=true;end_screen_lost=!dialog->won;central_failures=mission_host->failures();central_completions=mission_host->presented_wins();
-                        if(menu&&menu->open_end_challenge({slots[0],slots[1],slots[2]},dialog->won,dialog->killed,challenge_bridge->results_tables(),challenge_bridge->throwdown()?1:0))
+                        if(menu&&menu->open_end_challenge({slots[0],slots[1],slots[2]},dialog->won,dialog->killed,challenge_bridge->results_tables(),challenge_bridge->throwdown()?1:0,dialog->photos))
                             std::cout<<"MISSION_END_SCREEN opened by the retail state graph ("<<(dialog->won?dialog->killed?"Killed It":"Owned It":"lost")<<")"<<std::endl;
                         else std::cout<<"MISSION_END_SCREEN could not open (retail state graph dialog)"<<std::endl;}
                     for(const auto& [name,value]:challenge_bridge->take_high_scores()){ // ChallengeStatus.SetHighScore -> the save's score map
