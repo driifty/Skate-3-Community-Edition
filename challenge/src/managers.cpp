@@ -231,6 +231,22 @@ void Managers::attach(ObjectiveGroup& group) {
 }
 
 // challenge_objective attr 0x569C8C0B (the low word of its key; the byte is 1 when the completion gets a highlight).
+Managers::PlaybackScene Managers::playback_scene(std::span<const std::uint8_t> raw, std::span<const std::uint8_t> heap, std::size_t at) {
+    PlaybackScene out;
+    if (raw.size() < at + 0x2C) return out;
+    if (const auto pointer = be32(raw, at); pointer && pointer < heap.size()) {
+        const auto* begin = reinterpret_cast<const char*>(heap.data()) + pointer;
+        const auto* end = reinterpret_cast<const char*>(heap.data()) + heap.size();
+        out.scene.assign(begin, std::find(begin, end, '\0'));
+    }
+    if (raw[at + 6]) {
+        out.located = true;
+        std::size_t k = 0;
+        for (const std::size_t offset : {0x10u, 0x14u, 0x18u, 0x20u, 0x24u, 0x28u}) out.where[k++] = std::bit_cast<float>(be32(raw, at + offset));
+    }
+    return out;
+}
+
 bool Managers::requires_highlight(const ObjectiveItem& objective) const {
     for (auto ref = objective.record; ref; ref = runtime_.db().parent(ref))
         for (const auto& value : ref.collection->values)
@@ -627,7 +643,22 @@ void Managers::bind_objectives() {
     });
     runtime_.bind("Objectives", "IsTrackedUniqueTrickGroup", ask("Objectives.IsTrackedUniqueTrickGroup", false));
     // (group, index) -> the objective's NIS playback definition (a struct pointer NIS.GetPhotoNISCount reads); the game's, else nil.
-    runtime_.bind("Objectives", "GetObjectiveNISPlaybackDefinition", ask("Objectives.GetObjectiveNISPlaybackDefinition", std::monostate{}));
+    // RECOVERED (session notes photo-outro-flow.md): the objective record's HighlightDefinition, its success definition
+    // (+16; the failure one, +80, with a third argument). nil when the objective has none.
+    runtime_.bind("Objectives", "GetObjectiveNISPlaybackDefinition", [this](Call& call) {
+        const auto* g = group(call.pointer(1));
+        const int index = call.integer(2, 0);
+        if (g && index >= 0 && static_cast<std::size_t>(index) < g->objectives.size() && g->objectives[static_cast<std::size_t>(index)].record)
+            if (const auto* value = runtime_.db().field(g->objectives[static_cast<std::size_t>(index)].record, std::uint64_t{0x928F9D693922D585ull});
+                value && !value->array && value->raw.size() >= 144) {
+                auto def = playback_scene(value->raw, value->heap, call.boolean(3, false) ? 80 : 16);
+                if (!def.scene.empty()) {
+                    photo_defs_.push_back(std::move(def));
+                    return call.push(LightPointer{&photo_defs_.back()});
+                }
+            }
+        return call.push(std::monostate{});
+    });
     runtime_.bind("Objectives", "ChangeObjectiveText", [this](Call& call) {
         host().request(make_request("Objectives.ChangeObjectiveText", call));
         return call.push(true);
@@ -741,6 +772,9 @@ void Managers::bind_presentation() {
         if (!h) return call.push(-1);
         const int pin = ++next_pin_;
         h->pins.push_back(pin);
+        // (group, HighlightDefinition, failure, ...): the scene the highlight plays, kept for PlayHighlightReel
+        if (const auto element = runtime_.element(call.pointer(2)); element.bytes.size() >= 144)
+            if (auto scene = playback_scene(element.bytes, element.heap, call.boolean(3, false) ? 80 : 16); !scene.scene.empty()) h->scenes.push_back({pin, std::move(scene)});
         auto request = make_request("HighlightReel.AddHighlightUsingDefinition", call);
         request.args.emplace_back(static_cast<float>(pin));
         host().request(request);
@@ -751,11 +785,14 @@ void Managers::bind_presentation() {
         return call.push(h ? static_cast<int>(h->pins.size()) : 0);
     });
     runtime_.bind("HighlightReel", "RemoveHighlight", [this](Call& call) {
-        if (auto* h = handle(call.pointer(1), kReel)) std::erase(h->pins, call.integer(2));
+        if (auto* h = handle(call.pointer(1), kReel)) {
+            std::erase(h->pins, call.integer(2));
+            std::erase_if(h->scenes, [&](const auto& entry) { return entry.first == call.integer(2); });
+        }
         return 0;
     });
     runtime_.bind("HighlightReel", "RemoveAllHighlights", [this](Call& call) {
-        if (auto* h = handle(call.pointer(1), kReel)) h->pins.clear();
+        if (auto* h = handle(call.pointer(1), kReel)) { h->pins.clear(); h->scenes.clear(); }
         return 0;
     });
     // PlayHighlightGroup: an empty reel completes at once (cMsgHighlightReelComplete is sent, not queued).
@@ -764,6 +801,17 @@ void Managers::bind_presentation() {
         if (!h || h->pins.empty()) {
             runtime_.send(Message{hash32("cMsgHighlightReelComplete"), {}});
             return 0;
+        }
+        // ==== career story ==== the reel's highlights as scenes for the game, in order (HighlightReel.PlayScene: reel id,
+        // scene, located, position, direction); the reel is finished when the game has played them (finished("reel:<id>")).
+        for (const auto& [pin, scene] : h->scenes) {
+            Request play;
+            play.name = "HighlightReel.PlayScene";
+            play.activity = runtime_.current();
+            play.args = {static_cast<float>(h->id), scene.scene, scene.located};
+            for (const float v : scene.where) play.args.emplace_back(v);
+            host().request(play);
+            reel_scene_held_ = true;
         }
         auto request = make_request("HighlightReel.PlayHighlightReel", call);
         request.args.emplace_back(static_cast<float>(h->id));
@@ -955,12 +1003,34 @@ void Managers::bind_misc() {
     });
     // NIS.KillNIS 0x82849800: only when a cutscene runs: cMsgNISKill to the NIS manager, which then ends it (update()).
     runtime_.bind("NIS", "KillNIS", [this](Call& call) {
-        if (nis_running_) host().request(make_request("NIS.KillNIS", call));
+        if (nis_running_ || reel_scene_held_) host().request(make_request("NIS.KillNIS", call));
+        reel_scene_held_ = false;
         return 0;
     });
     for (const char* name : {"PreloadNIS", "ClearPreloadedNIS", "ResetNISPlayerIndexes", "SubmitNISPlayerIndex"}) forward("NIS", name);
-    ask("NIS", "GetPhotoNISCount", 0.f);
-    ask("NIS", "GetPhotoNISCountFromHighlightDefinition", 0.f);
+    // NIS.GetPhotoNISCount(def) / ...FromHighlightDefinition(HighlightDefinition, failure): the number of PhotoShot marks of
+    // the definition's scene (TU3 0x8285F220). The game counts them in the scene's take; 0 without it.
+    const auto photo_count = [this](const PlaybackScene& def) -> Value {
+        if (def.scene.empty()) return 0.f;
+        Request request;
+        request.name = "NIS.GetPhotoNISCount";
+        request.activity = runtime_.current();
+        request.args = {def.scene};
+        const auto answer = host().query(request);
+        return answer ? *answer : Value{0.f};
+    };
+    runtime_.bind("NIS", "GetPhotoNISCount", [this, photo_count](Call& call) {
+        const void* pointer = call.pointer(1);
+        for (const auto& def : photo_defs_)
+            if (&def == pointer) return call.push(photo_count(def));
+        if (const auto element = runtime_.element(pointer); element.bytes.size() >= 0x2C) return call.push(photo_count(playback_scene(element.bytes, element.heap, 0)));
+        return call.push(0.f);
+    });
+    runtime_.bind("NIS", "GetPhotoNISCountFromHighlightDefinition", [this, photo_count](Call& call) {
+        if (const auto element = runtime_.element(call.pointer(1)); element.bytes.size() >= 144)
+            return call.push(photo_count(playback_scene(element.bytes, element.heap, call.boolean(2, false) ? 80 : 16)));
+        return call.push(0.f);
+    });
     forward("Teleport", "TeleportLocalPlayerToSessionMarker");
     for (const char* name : {"PlayNPCSpeechUsingAttribute", "PlayNPCSpeechUsingOverrideAttribute"}) forward("ChallengeSpeech", name);
     for (const char* name : {"BeginSimulPlay", "RegisterHUD", "SimulPlayPlayerComplete"}) forward("SimulPlay", name);

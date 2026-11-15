@@ -9,7 +9,9 @@
 #pragma once
 #include "skate3/challenge/runtime.hpp"
 #include "skate3/missions/runtime.hpp"
+#include <array>
 #include <deque>
+#include <span>
 #include <map>
 #include <memory>
 #include <optional>
@@ -145,12 +147,21 @@ private:
     std::map<int, Racer> racers_;
     bool race_active_{};
     std::uint32_t random_state_{0x12345678u};
-    struct Handle { int kind{}; int id{}; Activity* activity{}; std::vector<const void*> events; std::vector<int> pins; bool started{}; };
+    // ==== career story ==== a tNISPlaybackDefinition read out of a record (64 bytes: +0 the scene name, +6
+    // UseLocationOverride, +0x10 position, +0x20 direction): the objective's HighlightDefinition (field 928F9D693922D585,
+    // 144 bytes: +16 the success definition, +80 the failure one) names the scene a highlight plays (the photo challenges'
+    // photo scene) and where.
+    struct PlaybackScene { std::string scene; bool located{}; std::array<float, 6> where{}; };
+    static PlaybackScene playback_scene(std::span<const std::uint8_t> raw, std::span<const std::uint8_t> heap, std::size_t at);
+    std::deque<PlaybackScene> photo_defs_; // the definitions handed to the graph (Objectives.GetObjectiveNISPlaybackDefinition)
+    struct Handle { int kind{}; int id{}; Activity* activity{}; std::vector<const void*> events; std::vector<int> pins; bool started{};
+                    std::vector<std::pair<int, PlaybackScene>> scenes; }; // (a reel: pin -> its highlight's scene)
     std::deque<std::unique_ptr<Handle>> handles_; // highlight groups, presentation groups, indicator groups
     std::vector<Handle*> running_presentations_, running_reels_;
     int next_id_{}, next_pin_{};
     std::vector<int> teleports_pending_, spawns_pending_; // player slots
     bool nis_running_{};
+    bool reel_scene_held_{}; // a reel's scene was played by the game and may still be held (the photo under its picker): NIS.KillNIS reaches the game
     int effects_[4]{}; // cChallengeEffectsManager slots (OOB, FadeIn, FadeOut, FadeOutFadeIn): frames left
 
     const missions::Catalog* catalog_{};

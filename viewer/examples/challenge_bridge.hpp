@@ -225,6 +225,20 @@ public:
         if (n == "NIS.KillNIS" && presents_nis) { nis_kill_ = true; return; }
         // ChallengePresentation.StartPresentation(group id, event...): each event is a tChallengePresentationEvent {type, arg1,
         // arg2} (argument words into the record's string pool). Type 5 is a cutscene (arg1 = the scene name): it is queued and
+        // ==== career story ==== a highlight reel's scene (Managers: HighlightReel.PlayScene before PlayHighlightReel): the photo
+        // challenges' photo scene at the objective's LocationOverride. It joins the cutscene queue under the reel's group; the
+        // reel's wait ("reel:<id>") lasts until it has played.
+        if (n == "HighlightReel.PlayScene" && presents_nis) {
+            const int reel = integer(r, 0);
+            const std::string scene = text(r, 1);
+            if (!scene.empty()) {
+                if (r.args.size() >= 9 && boolean(r, 2)) nis_overrides_[scene] = {real(r, 3), real(r, 4), real(r, 5), real(r, 6), real(r, 7), real(r, 8)};
+                nis_queue_.emplace_back(-(1000 + reel), scene);
+                if (trace_) std::cout << "CHALLENGE_BRIDGE reel " << reel << " scene " << scene << std::endl;
+            }
+            return;
+        }
+        if (n == "HighlightReel.PlayScene") return;
         // ==== career story ==== a contest round's props hull (contest_shared setup_round / cleanup_round): the argument points at
         // a tRequiredChallengeHull element, a heap string = the missions.big group. The game switches it on / off
         // (take_hull_requests); the completion message is posted by Managers at the call.
@@ -442,6 +456,7 @@ public:
             return challenge::Value{player == 0 || spawned_.contains(player)};
         }
         if (r.name == "NIS.Skipped") return challenge::Value{false};
+        if (r.name == "NIS.GetPhotoNISCount") return challenge::Value{static_cast<float>(photo_shots ? photo_shots(text(r, 0)) : 0)};
         // Race.GetEstimatedTimeToFinish(id): seconds the racer still needs; strictly positive for an unfinished racer (the race
         // graph sorts unfinished AIs behind the player by countup + this).
         if (r.name == "Race.GetEstimatedTimeToFinish") {
@@ -524,14 +539,24 @@ public:
     }
     void nis_finished() {
         nis_playing_ = false;
-        if (!nis_queue_.empty()) nis_queue_.pop_front();
+        if (!nis_queue_.empty()) {
+            if (nis_queue_.front().first <= -1000) reels_played_.insert(-nis_queue_.front().first - 1000);
+            nis_queue_.pop_front();
+        }
     }
+    // The number of PhotoShot marks of a scene's take (NIS.GetPhotoNISCount); set by the game (it reads scene.big).
+    std::function<int(const std::string& scene)> photo_shots;
     bool take_nis_kill() { return std::exchange(nis_kill_, false); }
     bool finished(std::string_view what) override {
         if (presents_nis) { // a wait ends when no cutscene of it is queued or playing
             const auto waits = [&](int group) { return std::any_of(nis_queue_.begin(), nis_queue_.end(), [&](const auto& entry) { return entry.first == group; }); };
             if (what == "nis") return !waits(-1);
             if (what.starts_with("presentation:") && waits(std::atoi(std::string(what.substr(13)).c_str()))) return false;
+            if (what.starts_with("reel:")) { // a reel whose scenes the game plays (HighlightReel.PlayScene); one without is finished at once
+                const int reel = std::atoi(std::string(what.substr(5)).c_str());
+                if (waits(-(1000 + reel))) return false;
+                if (reels_played_.contains(reel)) return true;
+            }
         }
         // Nothing the graph waits for is presented by the game yet (cutscenes, presentation groups, highlight reels, the
         // teleport fade): each finishes at once.
@@ -601,6 +626,7 @@ private:
     int board_type_ = 14, board_players_ = 0; // HUD2.eLeaderboardHUDMenuType (14 = undefined), LeaderboardHUDInit's player count
     std::string board_variant_;
     std::vector<std::pair<std::string, bool>> hull_requests_; // (group, load) in call order
+    std::set<int> reels_played_;                              // the highlight reels whose scenes the game has played
     std::vector<std::string> shown_rows_;
     std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path
     std::map<int, missions::Point> last_points_;               // each skater's point at the last trigger test

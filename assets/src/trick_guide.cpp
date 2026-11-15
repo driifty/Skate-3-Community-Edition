@@ -282,6 +282,8 @@ std::vector<CameraTrack> load_camera_tracks(const std::filesystem::path& scene_b
                         }
                         for (unsigned i = 0; i < r.ni[kFreezeChannel]; ++i) // ICEUserChannelFreeze: the command fires entering interval i
                             if (r.raw(FREEZE_CMD, i) == kTrickGuideLoop) { track.loop_param = i == 0 ? 0.0 : r.params[kFreezeChannel][i - 1] / 65535.0; break; }
+                        for (unsigned i = 0; i < r.ni[kFreezeChannel]; ++i) // ==== cutscenes ==== PhotoShot marks (token 4)
+                            if (r.raw(FREEZE_CMD, i) == 4) track.photo_marks.push_back(i == 0 ? 0.0 : r.params[kFreezeChannel][i - 1] / 65535.0 * track.length);
                         for (const int channel : {kSpeechChannel, kPostChannel}) // ==== cutscenes ==== the scene's speech events
                             for (unsigned i = 0; i < r.ni[channel]; ++i) {
                                 const bool post = channel == kPostChannel;

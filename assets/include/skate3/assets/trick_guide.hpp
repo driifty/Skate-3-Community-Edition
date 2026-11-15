@@ -55,6 +55,9 @@ struct CameraTrack {
         bool post = false;  // channel 33
     };
     std::vector<AudioEvent> audio;
+    // ==== cutscenes ==== channel 34 FREEZE_CMD token 4 (PhotoShot): the take's photo moments, seconds into the take. TU3
+    // NIS.GetPhotoNISCount 0x8285F220 counts them (8 for photo_generic_mid / long / wide; session notes photo-outro-flow.md).
+    std::vector<double> photo_marks;
 };
 // The camera tracks of `scene` in data/scene/ice_000.bin (index = trickbook_camera_tracks number). Empty when unreadable.
 std::vector<CameraTrack> load_camera_tracks(const std::filesystem::path& scene_big, std::uint32_t scene = kViewScene,

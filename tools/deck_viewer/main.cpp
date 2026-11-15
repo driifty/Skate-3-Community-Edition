@@ -3067,6 +3067,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(mission_host&&retail_challenges&&!mission_bundle_explicit&&!legacy_challenge_flow){
             challenge_bridge=std::make_unique<viewer::host::ChallengeBridge>(*retail_challenges->db,retail_challenges->catalog,*mission_host,challenge_trace);
             challenge_bridge->presents_nis=true; // ==== cutscenes ==== the game plays the graphs' camera-only cutscenes
+            if(options.game_big_dir)challenge_bridge->photo_shots=[scene_big=*options.game_big_dir/"scene.big"](const std::string& scene){ // NIS.GetPhotoNISCount
+                try{const auto tracks=assets::trick_guide::load_camera_tracks(scene_big,assets::trick_guide::scene_hash(scene));
+                    return tracks.empty()?0:static_cast<int>(tracks.front().photo_marks.size());}
+                catch(const std::exception&){return 0;}};
             // Every challenge with a state graph runs it (the sign-ups of the retail career cover every challenge type). Graphs whose
             // game side is not complete yet stop where they wait (research/CAREER_CHAIN.md lists each): Quit Challenge ends them.
             // ChallengeStatus.GetHighScore: the personal bests of the save (ChallengeStatusData score map, challenge id -> float)
@@ -3096,6 +3100,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // carried into the world by it, and so is a `dynamic` cast member (the winner)
             std::optional<render::Mat4> scene_frame;
             bool speech_queued=false; // the scene's speech events were handed to nis_speech (once, during the fade lead)
+            // ==== career story ==== a photo challenge's photo scene (PHOTO type 6, a highlight reel's scene): the camera stands at
+            // the scene's point and looks at the skater; it cannot be skipped (TU3 IsSceneSkippable 82823368) and its last frame is
+            // HELD under the result (the photo picker) until the graph's NIS.KillNIS or the challenge's end.
+            bool look_at_player=false,hold=false,held=false;
             bool skip_at_once=false;}; // TU3 IsNISSkippable 82820068: only STORY / SPOT_INTRO / PRO_CHALLENGE_INTRO scenes hold the skip for 2 s (HOST: set for the celebrations, type 27) // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
         std::optional<StoryNis> story_nis;
         std::vector<std::string> round_hulls; // ==== career story ==== the contest round's props hulls the graph has loaded
@@ -10532,22 +10540,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     bool finish=false,gone=false;
                     if(story_nis->lead>0.){
                         story_nis->lead-=nis_dt;menu->set_screen_fade(static_cast<float>(1.-(std::max)(0.,story_nis->lead)));
+                    }else if(story_nis->held){ // the photo scene's last frame under the result: until NIS.KillNIS (Continue / Retry) or the challenge's end
+                        gone=!challenge_bridge||!challenge_bridge->running();
+                        if(gone||challenge_bridge->take_nis_kill()){std::cout<<"STORY_NIS "<<story_nis->name<<" released"<<std::endl;finish=true;}
                     }else if(story_nis->ending<0.){
                         story_nis->time+=nis_dt*assets::trick_guide::time_scale(track,(std::min)(1.,story_nis->time/length));
-                        const bool skip=(story_nis->skip_at_once||story_nis->time>2.0)&&((((pad&~story_nis->buttons)&XINPUT_GAMEPAD_A)!=0)||action=="accept");
+                        const bool skip=!story_nis->hold&&(story_nis->skip_at_once||story_nis->time>2.0)&&((((pad&~story_nis->buttons)&XINPUT_GAMEPAD_A)!=0)||action=="accept");
                         gone=story_nis->challenge&&challenge_bridge&&!challenge_bridge->running();                 // the challenge is gone: no fade
                         const bool killed=gone||(story_nis->challenge&&challenge_bridge&&challenge_bridge->take_nis_kill()); // NIS.KillNIS
                         menu->set_screen_fade(story_nis->fade?static_cast<float>((std::max)(0.,1.-story_nis->time)):0.f);
                         if(skip||killed||story_nis->time>=length){
                             std::cout<<"STORY_NIS "<<story_nis->name<<(killed?" stopped":skip?" skipped":" ended")<<" at "<<story_nis->time<<" s"<<std::endl;
-                            if(gone||!story_nis->fade)finish=true;else story_nis->ending=1.;}
+                            if(story_nis->hold&&story_nis->challenge&&!gone&&!killed&&!skip){ // hold the last frame; the graph goes on to the result
+                                story_nis->time=length;story_nis->held=true;challenge_bridge->nis_finished();menu->set_cutscene(false);
+                                std::cout<<"STORY_NIS "<<story_nis->name<<" held on its last frame"<<std::endl;}
+                            else if(gone||!story_nis->fade)finish=true;else story_nis->ending=1.;}
                     }else{
                         story_nis->ending-=nis_dt;menu->set_screen_fade(static_cast<float>(1.-(std::max)(0.,story_nis->ending)));
                         if(story_nis->ending<=0.)finish=true;}
                     story_nis->buttons=pad;
                     if(finish){
                         nis_fade_out=story_nis->fade&&!gone?1.:0.;menu->set_screen_fade(static_cast<float>(nis_fade_out));
-                        if(story_nis->challenge){if(challenge_bridge)challenge_bridge->nis_finished();} // -> cMsgNISChallengeNotify (Managers::update)
+                        if(story_nis->held){} // (the graph was told when the hold began)
+                        else if(story_nis->challenge){if(challenge_bridge)challenge_bridge->nis_finished();} // -> cMsgNISChallengeNotify (Managers::update)
                         else graph_continue_frames=1;                                                  // the tail goes on next frame
                         for(const auto& actor:story_nis->actors)viewer.set_extra_actor_poses(actor.instance,{}); // the cast leaves
                         nis_speech.reset(); // the scene's speech stops with it (TU3 AudioSystem slot +0x54)
@@ -10578,7 +10593,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         nis_place(*story_nis,*info,at,direction);
                     }
                     if(info->type==27)story_nis->skip_at_once=true;
-                    if(info->type==6)story_nis->fade=false; // PHOTO_OUTRO: no fade (StopNIS; FRONTEND / VIEW_MODE scenes are not played here)
+                    if(info->type==6){story_nis->fade=false; // PHOTO_OUTRO: no fade (StopNIS; FRONTEND / VIEW_MODE scenes are not played here)
+                        story_nis->look_at_player=true;story_nis->hold=true;}
                     return true;}()){
                     continue_tail=false;
                 }else if(story_movie&&menu){
@@ -10804,7 +10820,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // "phonelist"), so D-pad up there is Go To Marker, not the sign-up's.
                 WORD signup_buttons=(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0?static_cast<WORD>(pad_state.Gamepad.wButtons&~XINPUT_GAMEPAD_DPAD_UP):pad_state.Gamepad.wButtons;
 #if defined(SKATE3_HAS_CHALLENGE)
-                if(story_movie||story_nis||nis_fade_out>0.)signup_buttons=0; // ==== cutscenes ==== no sign-up / challenge prompt input in a scene
+                if(story_movie||(story_nis&&!story_nis->held)||nis_fade_out>0.)signup_buttons=0; // ==== cutscenes ==== no sign-up / challenge prompt input in a scene
 #endif
                 mission_consumed=mission_host->input(signup_buttons,false,false,menu&&menu->active(),end_screen_input_consumed?std::string_view{}:std::string_view(action),end_screen_input_consumed);
                 if(mission_host->take_park_teleport())if(const auto m=mission_host->take_teleport_matrix();!m||!location_teleport(*m))std::cout<<"TELEPORT park: no game owner systems\n";
@@ -11291,7 +11307,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_CHALLENGE)
                 // ==== cutscenes ==== a scene or a story movie has the pad (TU3 pins the player and the pause is off during a NIS):
                 // no pause menu, no quick menu, no replay / marker shortcuts until gameplay has faded back up. (A skips: read above.)
-                if(story_movie||story_nis||nis_fade_out>0.)menu_buttons=0;
+                if(story_movie||(story_nis&&!story_nis->held)||nis_fade_out>0.)menu_buttons=0;
 #endif
                 if(menu->in_challenge_map()){
                     // Original map tabs show LT/RT glyphs; translate their analog
@@ -11997,7 +12013,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== skate3-phys ==== --record replays a script's Go To Marker / place like the scripted runner does
                 WORD marker_buttons=static_cast<WORD>((record_script?std::exchange(record_marker_buttons,WORD{0}):WORD{0})|(found_slot>=0?pad_state.Gamepad.wButtons:0));
 #if defined(SKATE3_HAS_CHALLENGE)
-                if(story_movie||story_nis||nis_fade_out>0.)marker_buttons=0; // ==== cutscenes ==== no LB quick menu / session marker / editor shortcuts in a scene
+                if(story_movie||(story_nis&&!story_nis->held)||nis_fade_out>0.)marker_buttons=0; // ==== cutscenes ==== no LB quick menu / session marker / editor shortcuts in a scene
 #endif
                 const auto tick_now=marker_test_clock;marker_test_clock+=static_cast<std::uint64_t>(steps);
                 const bool test_place=marker_test&&tick_now>=marker_test->first&&tick_now<marker_test->first+30;
@@ -12244,7 +12260,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // a take keyed in the scene frame (ICE SPACE 3; ICESceneBridge::GetOrientation / GetPosition): into the world
                         const auto& m=*story_nis->scene_frame;
                         const auto carry=[&](std::array<float,3>& p){p={m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12],m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13],m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]};};
-                        carry(shot.eye);carry(shot.look);}
+                        carry(shot.eye);if(!story_nis->look_at_player)carry(shot.look);}
+                    if(story_nis->look_at_player)shot.look=nis_avatars.player; // a photo scene looks at the skater (take LOOK space 0; INFERRED)
                     FreeFlyCamera nc=cam;nc.position={shot.eye[0],shot.eye[1],shot.eye[2]};nc.look_at({shot.look[0],shot.look[1],shot.look[2]});nc.roll=0.f;nc.fov_y=shot.fov_y_radians();
                     viewer.set_gameplay_camera(nc);viewer.set_gameplay_camera_previous(nc);frame_camera=nc;nis_focus=shot.eye;
                     for(const auto& actor:story_nis->actors){ // the cast at the scene's clock (the clip holds its last frame)
