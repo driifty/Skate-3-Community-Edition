@@ -43,7 +43,7 @@ struct GameplayTelemetry {
 // ==== career chain ==== what the park / DMO natives read, refreshed by the viewer every tick (HOST adapters over the port's own
 // park editor, live props and grind owner; the native calls themselves are the retail scripts').
 struct MissionWorldView {
-    struct Prop { std::string name; std::array<float,3> at{}, lo{}, hi{}; };      // the challenge's placed props (world AABB)
+    struct Prop { std::string name; std::array<float,3> at{}, lo{}, hi{}; std::uint64_t guid{}; }; // the challenge's placed props (world AABB; guid: the script's name for it)
     struct Piece { std::uint32_t handle{}; std::uint64_t recipe{}; std::array<float,3> at{}; };
     std::vector<Prop> props;
     std::vector<Prop> park_objects;                   // the park's DMOs (park_session::park.objects), in list order
@@ -234,6 +234,7 @@ public:
     // the save snapshot and the reward totals all go to it.
     struct RetailCareer {
         std::function<bool(std::string_view)> available, completed;
+        std::function<bool(std::string_view)> killed; // completed as Killed It (the stored tier)
         std::function<bool(std::string_view,bool)> complete; // (id, killed it) -> the career advanced
         std::function<std::optional<std::string>()> pending_auto_signup;
         std::function<void()> consume_auto_signup;
@@ -274,6 +275,15 @@ public:
         const auto* m=catalog_.find(id);
         return m&&m->spot_trigger_volume_id&&retail_career_->discovered(id);}
     bool career_completed(std::string_view id)const{return retail_career_?retail_career_->completed(id):career_.completed(id);}
+    // ==== career story ==== completed as Killed It (the stored tier; the packed career does not keep it)
+    bool career_killed(std::string_view id)const{return retail_career_&&retail_career_->killed&&retail_career_->killed(id);}
+    // The rows of a challenge's first Killed It group, as the poster / map list them.
+    std::vector<std::string> killed_rows(const missions::Mission& m)const{
+        std::vector<std::string> out;
+        if(!m.killed_it_groups.empty())for(auto index:m.killed_it_groups.front().objectives)
+            if(index<m.objectives.size()&&!m.objectives[index].label_hint.empty())out.push_back(format_objective(m.objectives[index].label_hint,m.follow_max_distance_meters));
+        return out;
+    }
     bool career_complete(std::string_view id,bool killed_it){return retail_career_?retail_career_->complete(id,killed_it):career_.complete(id);}
     missions::CareerProgression::Snapshot career_snapshot() const { return retail_career_?retail_career_->snapshot():career_.snapshot(); }
     // ==== career chain ==== SKATER.P RewardData totals (board sales / cash) into the career's kind 0 / 4 / 5 triggers (the board-sales
@@ -455,7 +465,13 @@ public:
         if(api=="DMOs.AddDMOVolumeTester"&&text(0).starts_with("parkobj:")){ // the park's n-th DMO (handle n, 1-based; PROVISIONAL)
             std::size_t n=0;try{n=std::stoul(text(0).substr(8));}catch(...){}
             if(!n)return V{-1.0};testers_.push_back(park_tester_base+n-1);return V{static_cast<double>(testers_.size()-1)};}
-        if(api=="DMOs.AddDMOVolumeTester"){ // the k-th distinct GUID -> the challenge's k-th placed prop (PROVISIONAL join; see the doc)
+        if(api=="DMOs.AddDMOVolumeTester"){
+            // ==== career story ==== the prop the script names: its GUID is the placement's id (+0x60 of the group's DMO table,
+            // RECOVERED for tut_univ_01: the scripts' 17841700978629720032 / 11185762359900079819 are the two dumpsters' ids).
+            // Before, the k-th distinct GUID took the k-th placed prop, which swapped the two dumpsters of Movin' On Up.
+            if(const auto wanted=u64(0))for(std::size_t k=0;k<view_.props.size();++k)if(view_.props[k].guid==wanted){
+                testers_.push_back(k);return V{static_cast<double>(testers_.size()-1)};}
+            // else the k-th distinct GUID -> the challenge's k-th placed prop (PROVISIONAL join; see the doc)
             const auto guid=text(0);auto it=std::find(tester_guids_.begin(),tester_guids_.end(),guid);
             const auto prop=static_cast<std::size_t>(it==tester_guids_.end()?tester_guids_.size():it-tester_guids_.begin());
             if(it==tester_guids_.end())tester_guids_.push_back(guid);
@@ -592,6 +608,10 @@ public:
                 assets::ChallengeMapModel::Item row;row.mission_id=m.id;row.text=text(m.title);row.description=text(m.description);
                 row.can_travel=anywhere(m)||m.district==active_district_||!district_map(m.district).empty();row.can_sign_up=row.can_travel&&entries_.startable(m);
                 for(auto index:m.owned_objectives)if(index<m.objectives.size()&&!m.objectives[index].label_hint.empty())row.objectives.push_back(text(format_objective(m.objectives[index].label_hint,m.follow_max_distance_meters))); // (the Challenge Map showed the raw {0:distance.1})
+                // ==== career story ==== the Kill It list, the standing and the row's icon (menu_picker SetIconState: owned / killed)
+                for(const auto& line:killed_rows(m))row.killed_objectives.push_back(text(line));
+                row.killable=!m.killed_it_groups.empty();row.owned=!content_browser_&&career_completed(m.id);row.killed=!content_browser_&&career_killed(m.id);
+                if(row.killed)row.icon="killed";else if(row.owned)row.icon="owned";
                 if(m.start)row.map_offset=map_offset(m.district,(*m.start)[12],(*m.start)[14]); // the cursor; its ChallengeIcon is not ported
                 (!content_browser_&&career_completed(m.id)?done_category:category).children.push_back(std::move(row));
             }
@@ -751,9 +771,11 @@ public:
         if(!selected)return;
         model.view=modal()?assets::MissionEntryModel::View::confirmation:assets::MissionEntryModel::View::nearby;
         model.title=selected->title;model.description=selected->description;model.family=selected->family;model.can_accept=!selected->objectives.empty()||retail_career_.has_value();
-        const auto& objective_rows=career_completed(selected->id)&&!selected->killed_it_groups.empty()?
-            selected->killed_it_groups.front().objectives:selected->owned_objectives;
-        for(auto index:objective_rows)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(format_objective(selected->objectives[index].label_hint,selected->follow_max_distance_meters));
+        // ==== career story ==== (user play 2026-11-15: "Killed Its don't exist") both lists, as the game's poster shows them:
+        // the Own it rows and, for a killable challenge, the Kill it rows; the movie picks what to show from the standing.
+        for(auto index:selected->owned_objectives)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(format_objective(selected->objectives[index].label_hint,selected->follow_max_distance_meters));
+        model.killed_objectives=killed_rows(*selected);
+        model.killable=!selected->killed_it_groups.empty();model.owned=career_completed(selected->id);model.killed=career_killed(selected->id);
         // ==== career story ==== an Own the Lot's poster lists its activities (HOST: TU3's activity list is not traced); the one the
         // accept starts is marked, the completed ones too.
         if(graph_flow_&&model.objectives.empty()){

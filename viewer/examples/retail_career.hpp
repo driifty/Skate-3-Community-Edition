@@ -131,6 +131,8 @@ public:
     }
     bool events_held() const { return held_ && !event_movies_.empty(); } // presentations wait behind a teleport
     void release_events() { held_ = false; }
+    // A presentation (movie, cutscene, teleport) is still queued: a sign-up poster waits for them.
+    bool events_pending() const { return !event_movies_.empty() || event_teleport_.has_value(); }
     // The cutscenes still queued (their cast is loaded with the world).
     std::vector<std::string> queued_scenes() const {
         std::vector<std::string> out;
@@ -225,6 +227,7 @@ public:
         MissionHost::RetailCareer h;
         h.available = [this](std::string_view id) { return available(id); };
         h.completed = [this](std::string_view id) { return completed(id); };
+        h.killed = [this](std::string_view id) { return progression_.status(assets::attrib_hash64(id)) == 1; }; // Progression status: 0 Owned, 1 Killed
         h.complete = [this](std::string_view id, bool killed) { return complete(id, killed); };
         h.pending_auto_signup = [this] { return pending_auto_signup(); };
         h.consume_auto_signup = [this] { consume_auto_signup(); };

@@ -341,6 +341,7 @@ std::vector<MissionDmo> load_mission_dmos(const std::filesystem::path& content_d
                         m.instance = instance_name(d.name);
                         m.model_id = d.model;
                         m.guid = d.guid;
+                        m.script_guid = d.id_a;
                         m.origin = d.rows[3];
                         for (std::size_t r = 0; r < 3; ++r) m.axes[r] = d.rows[r];
                         m.aabb_min = d.aabb_min;

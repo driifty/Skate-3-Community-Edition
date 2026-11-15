@@ -64,6 +64,7 @@
 #include "world_dmos.hpp"
 #include <deque>
 #include "challenge_ai_lines.hpp" // ==== missions ==== follow-the-leader lines
+#include "nis_speech.hpp"         // ==== cutscenes ==== the scenes' speech (nis.big)
 #include "indicator_spline.hpp"
 #include "follow_trail.hpp" // ==== missions ==== the follow trail ribbon
 #include "skate3/assets/rx2_ui_textures.hpp"
@@ -705,6 +706,7 @@ struct Drop { std::string name; std::array<float,3> at{}; float yaw{}; // at = f
     std::uint64_t body=0;                                               // ==== DMO physics ==== != 0: in the DMO pool (dmo_physics key); its triangles follow the body
     std::uint64_t locator=0;                                            // ==== world spawner ==== the world object's locator id (0: TU3's null id, a spawned prop; world_spawner::Prop)
     std::string mission;                                                // ==== mission DMOs ==== != "": a retail mission prop of this challenge (research/MISSION_DMOS.md); never saved
+    std::uint64_t script_guid=0;                                        // ==== career story ==== a mission prop's GUID in the challenge scripts
     std::array<std::array<float,3>,3> rows()const{if(rot)return *rot;const float c=std::cos(yaw),s=std::sin(yaw);return {{{c,0.f,-s},{0.f,1.f,0.f},{s,0.f,c}}};}
 };
 inline std::map<std::string,std::shared_ptr<const skate3::assets::DropperObject>> objects; // catalogue name -> retail object
@@ -3078,8 +3080,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // the scene's frame (career_story_scene_matrix): a take keyed in the scene frame (ICE SPACE 3: the celebrations) is
             // carried into the world by it, and so is a `dynamic` cast member (the winner)
             std::optional<render::Mat4> scene_frame;
+            bool speech_queued=false; // the scene's speech events were handed to nis_speech (once, during the fade lead)
             bool skip_at_once=false;}; // TU3 IsNISSkippable 82820068: only STORY / SPOT_INTRO / PRO_CHALLENGE_INTRO scenes hold the skip for 2 s (HOST: set for the celebrations, type 27) // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
         std::optional<StoryNis> story_nis;
+        // ==== cutscenes ==== the speech of the scene being played (nis_speech.hpp: the take's channel 32 / 33 events -> nis.big
+        // streams). User play 2026-11-15: "no voicelines in cutscenes".
+        std::shared_ptr<viewer::nis_speech::Bank> nis_speech_bank;bool nis_speech_tried=false;
+        std::unique_ptr<viewer::nis_speech::Scene> nis_speech;
         double nis_fade_out=0.; // gameplay fades up from black after a scene (the OUT effect StopNISTransitionInCallback 0x82820828 starts)
         struct CutsceneActor{std::string scene,schema,file,clip;std::size_t instance=0;std::array<float,3> offset{};float start=0.f;};
         std::vector<CutsceneActor> cutscene_cast;
@@ -3985,8 +3992,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         };
         drop();
 #if defined(SKATE3_HAS_MISSIONS)
+        // ==== career story ==== (user play 2026-11-15: Movin' On Up arrived as a T-pose) the story's presentations that wait
+        // behind the teleport (the cutscene Create_start_intro) come BEFORE the arrival's sign-up poster: the poster holds the
+        // simulation, so with it open from the first frame the skater never got a pose and the scene played over a hidden
+        // poster. The sign-up waits until the queue is empty (the game loop below).
+        std::optional<std::string> deferred_signup;bool deferred_signup_accept=false;
+        bool presentations_first=false;
+#if defined(SKATE3_HAS_CHALLENGE)
+        presentations_first=retail_career&&retail_career->events_pending();
+#endif
+        if(arrival&&arrival->signup&&mission_host&&presentations_first){deferred_signup=arrival->id;deferred_signup_accept=arrival->accept;
+            std::cout<<"MISSION_ENTRY arrival sign-up "<<arrival->id<<" waits for the story's presentations"<<std::endl;}
+        else{
         if(arrival&&arrival->signup&&mission_host)mission_host->map_signup(arrival->id);
         if(arrival&&arrival->signup&&arrival->accept&&mission_host)mission_host->accept_selected(); // ==== career chain ==== the switched world's challenge starts
+        }
 #endif
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(physical_skater){
@@ -8148,8 +8168,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto& o=*obj->second;const float cx=.5f*(o.bounds_min[0]+o.bounds_max[0]),cz=.5f*(o.bounds_min[2]+o.bounds_max[2]);
                             dropper_live::Drop d{name,{origin[0]+cx*rows[0][0]+cz*rows[2][0],origin[1]+cx*rows[0][1]+cz*rows[2][1],origin[2]+cx*rows[0][2]+cz*rows[2][2]},
                                                  std::atan2(rows[2][0],rows[2][2]),rows,0,0,want}; // `at` = footprint centre (origin_for inverts it to the retail origin)
+                            d.script_guid=prop.script_guid;
                             live.push_back(std::move(d));++added;
-                            std::cout<<"MISSION_DMO "<<want<<": "<<prop.instance<<" ("<<name<<") at "<<origin[0]<<','<<origin[1]<<','<<origin[2]<<'\n';
+                            std::cout<<"MISSION_DMO "<<want<<": "<<prop.instance<<" ("<<name<<") at "<<origin[0]<<','<<origin[1]<<','<<origin[2]<<" script guid "<<prop.script_guid<<'\n';
                         }
                         if(added||removed)dropper_live::rebuild(viewer,stem,nullptr,true);
                         if(removed&&want.empty())std::cout<<"MISSION_DMO props of "<<mission_dmo_id<<" removed (challenge over)\n";
@@ -8266,7 +8287,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer::host::MissionWorldView view;view.player={player_at[0],player_at[1],player_at[2]};
                     const auto stem=options.map.stem().string();
                     if(const auto it=dropper_live::drops.find(stem);it!=dropper_live::drops.end())for(const auto& d:it->second)if(!d.mission.empty()){
-                        viewer::host::MissionWorldView::Prop p;p.name=d.name;p.at=d.at;
+                        viewer::host::MissionWorldView::Prop p;p.name=d.name;p.at=d.at;p.guid=d.script_guid;
                         if(const auto o=dropper_live::objects.find(d.name);o!=dropper_live::objects.end()){ // the footprint box, turned by the prop's yaw
                             const auto& ob=*o->second;const float c=std::cos(d.yaw),sn=std::sin(d.yaw);
                             const float hx=.5f*(ob.bounds_max[0]-ob.bounds_min[0]),hz=.5f*(ob.bounds_max[2]-ob.bounds_min[2]);
@@ -9788,12 +9809,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // walk-in teleports (Teleport.ToWorldFileLocation 82D5C8F0 -> TeleportLocalToWorldLocation(.., onboard 1, large 0)) pass 1, and
         // their same-world path (TeleportLocalPlayer 82864918 -> TeleportPlayer 82864038 -> Actor::Teleport(matrix, onboard, 1)) runs
         // AdjustSpawnPosition inside 825926F8 (its a4 != 0 branch). Both end in Teleporting 702 -> TeleportPlayerNow (RECOVERED).
-        const auto location_teleport=[&](const std::array<float,16>& m,bool on_board=false)->bool{
+        const auto location_teleport=[&](const std::array<float,16>& m,bool on_board=false,std::optional<std::uint32_t> stance_request={})->bool{
             if(!(respawn&&wipeout&&graph&&lab.skater()))return false;
             viewer::marker::Mark t=rf::kIdentity;for(unsigned c=0;c<4;++c)t[c]={m[4*c],m[4*c+1],m[4*c+2],c==3?1.f:0.f};
             const rf::V4 start{t[3][0],t[3][1]+0.75f,t[3][2],0.f},end{start[0],start[1]-500.f,start[2],0.f};
             if(trajectory_world)if(const auto hit=trajectory_world->thin_line_hit(start,end))t[3]={hit->position[0],hit->position[1]+0.15f,hit->position[2],t[3][3]};
-            const auto stance=graph->checkpoint_stance();graph->request_checkpoint_stance(stance);
+            const auto stance=stance_request.value_or(graph->checkpoint_stance());graph->request_checkpoint_stance(stance);
             respawn->reply=rsp::Candidate{t,stance,!on_board,0.f};teleport_reply_pending=true;
             manual_on_board=on_board; // ==== skate3-phys ==== request_manual
             std::cout<<"WORLD location teleport to "<<t[3][0]<<','<<t[3][1]<<','<<t[3][2]<<(on_board?" on board":" off board")<<" stance "<<stance
@@ -10370,6 +10391,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                        &&!menu->reward_summary_active()&&!menu->milestone_unlock_active()&&!menu->teammate_unlock_active()&&!(challenge_bridge&&challenge_bridge->running())){
                         if(++held_frames>=60){held_frames=0;retail_career->release_events();continue_tail=true;std::cout<<"CAREER_EVENT the presentations behind the teleport go on"<<std::endl;}
                     }else held_frames=0;}
+                // ==== career story ==== the arrival's sign-up poster, once the presentations are over and gameplay has faded up
+                if(deferred_signup&&mission_host&&!(retail_career&&retail_career->events_pending())&&!continue_tail&&graph_continue_frames==0&&!story_movie&&!story_nis&&nis_fade_out<=0.
+                   &&menu&&!menu->reward_summary_active()&&!menu->milestone_unlock_active()&&!menu->teammate_unlock_active()){
+                    mission_host->map_signup(*deferred_signup);if(deferred_signup_accept)mission_host->accept_selected();
+                    std::cout<<"MISSION_ENTRY arrival sign-up "<<*deferred_signup<<" after the presentations"<<std::endl;deferred_signup.reset();}
                 // ==== story movies ==== progression Events type 64 (FMV 822FFF70 -> FE state 24, the movie player): the next
                 // queued movie plays before the rest of the tail (TU3 runs the progression graph's events before the reward
                 // screens); when it ends or is skipped (A / Start, scripted accept) the tail runs again.
@@ -10417,6 +10443,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // (1 s), unloads the scene at full black, and gameplay fades up (1 s). A skip takes the same path. A scene that
                     // follows another starts from the black it left.
                     if(story_nis->lead>0.&&(nis_fade_out>0.||!story_nis->fade)){story_nis->lead=0.;nis_fade_out=0.;}
+                    if(!story_nis->speech_queued){story_nis->speech_queued=true;nis_speech.reset(); // TU3 AudioQueueForStart 82826C98: queued before the scene starts
+                        if(!menu_options.mute_audio&&options.game_big_dir&&viewer::audio::rwac::AudioEngine::enabled()){
+                            if(!nis_speech_tried){nis_speech_tried=true;
+                                try{nis_speech_bank=std::make_shared<viewer::nis_speech::Bank>(options.game_big_dir->parent_path()/"audio"/"english"/"nis.big"); // beside the big folder, as audiofiles.big
+                                    std::cout<<"NIS_SPEECH bank: "<<nis_speech_bank->size()<<" speech ids in audio/english/nis.big"<<std::endl;}
+                                catch(const std::exception& error){std::cout<<"NIS_SPEECH unavailable: "<<error.what()<<std::endl;}}
+                            std::vector<viewer::nis_speech::Scene::Event> events;
+                            for(const auto& event:track.audio)if(event.command==1||event.command==2)events.push_back({event.start,event.id});
+                            if(nis_speech_bank&&!events.empty())nis_speech=std::make_unique<viewer::nis_speech::Scene>(nis_speech_bank,story_nis->name,events);
+                            std::cout<<"NIS_SPEECH "<<story_nis->name<<": "<<events.size()<<" speech event(s) in the take"<<(nis_speech?", "+std::to_string(nis_speech->lines())+" with a stream":"")<<std::endl;}}
+                    // the Dialogue slider (TU3: the Master object's DMix input 3); the speech starts with the scene's clock
+                    if(nis_speech&&story_nis->lead<=0.)nis_speech->update(story_nis->time,std::clamp(menu->game_settings().dialog_volume,0.f,1.f)*(story_nis->ending>=0.?static_cast<float>((std::max)(0.,story_nis->ending)):1.f));
                     bool finish=false,gone=false;
                     if(story_nis->lead>0.){
                         story_nis->lead-=nis_dt;menu->set_screen_fade(static_cast<float>(1.-(std::max)(0.,story_nis->lead)));
@@ -10438,6 +10476,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(story_nis->challenge){if(challenge_bridge)challenge_bridge->nis_finished();} // -> cMsgNISChallengeNotify (Managers::update)
                         else graph_continue_frames=1;                                                  // the tail goes on next frame
                         for(const auto& actor:story_nis->actors)viewer.set_extra_actor_poses(actor.instance,{}); // the cast leaves
+                        nis_speech.reset(); // the scene's speech stops with it (TU3 AudioSystem slot +0x54)
                         story_nis.reset();menu->set_cutscene(false);}
                     continue_tail=false;
                 }else if(challenge_bridge&&menu&&options.game_big_dir&&[&]{
@@ -10689,7 +10728,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 // ==== session marker ==== while LB holds the quick menu open it has the FE focus (sub_82668A40 sets the focus to
                 // "phonelist"), so D-pad up there is Go To Marker, not the sign-up's.
-                const WORD signup_buttons=(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0?static_cast<WORD>(pad_state.Gamepad.wButtons&~XINPUT_GAMEPAD_DPAD_UP):pad_state.Gamepad.wButtons;
+                WORD signup_buttons=(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0?static_cast<WORD>(pad_state.Gamepad.wButtons&~XINPUT_GAMEPAD_DPAD_UP):pad_state.Gamepad.wButtons;
+#if defined(SKATE3_HAS_CHALLENGE)
+                if(story_movie||story_nis||nis_fade_out>0.)signup_buttons=0; // ==== cutscenes ==== no sign-up / challenge prompt input in a scene
+#endif
                 mission_consumed=mission_host->input(signup_buttons,false,false,menu&&menu->active(),end_screen_input_consumed?std::string_view{}:std::string_view(action),end_screen_input_consumed);
                 if(mission_host->take_park_teleport())if(const auto m=mission_host->take_teleport_matrix();!m||!location_teleport(*m))std::cout<<"TELEPORT park: no game owner systems\n";
                 if(const auto* accepted=mission_host->active_mission();accepted&&mission_host->accepts()!=mission_spawn_accepts&&here_world&&here_world->skate_park&&!accepted->world.empty()){
@@ -10718,6 +10760,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto* accepted=mission_host->active_mission();
                     if(const auto start_slot=mission_host->active_spawn_transform();start_slot&&(accept_off_board||(accepted&&accepted->spawn_offboard))&&location_teleport(*start_slot)){
                         std::cout<<"MISSION_SPAWN accepted at retail locator "<<(*start_slot)[12]<<','<<(*start_slot)[13]<<','<<(*start_slot)[14]<<" via Actor::Teleport (off board)"<<std::endl;
+                    // ==== career story ==== on the board too (user play 2026-11-15: the start teleport "bugs out sometimes"): the same
+                    // Actor::Teleport (Teleporting 702 -> 100) as the session marker and the story's teleports, which leaves whatever
+                    // state the skater was in (air, grind, bail); the host deck drop below only replaced the deck's transform. The
+                    // natural forward stance as before (foot 1). The drop stays for a scene without the game owner systems.
+                    }else if(start_slot&&location_teleport(*start_slot,true,1u)){
+                        spawn={(*start_slot)[12],(*start_slot)[13],(*start_slot)[14]};
+                        std::cout<<"MISSION_SPAWN accepted at retail locator "<<(*start_slot)[12]<<','<<(*start_slot)[13]<<','<<(*start_slot)[14]<<" via Actor::Teleport (on board)"<<std::endl;
                     }else if(const auto authored=mission_host->active_spawn_transform()){
                         rsp::Matrix deck=rf::kIdentity;
                         for(unsigned c=0;c<4;++c)for(unsigned row=0;row<4;++row)deck[c][row]=(*authored)[4*c+row];
@@ -11165,6 +11214,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
                 if(!menu_enabled)menu_buttons&=static_cast<WORD>(~XINPUT_GAMEPAD_START);
+#if defined(SKATE3_HAS_CHALLENGE)
+                // ==== cutscenes ==== a scene or a story movie has the pad (TU3 pins the player and the pause is off during a NIS):
+                // no pause menu, no quick menu, no replay / marker shortcuts until gameplay has faded back up. (A skips: read above.)
+                if(story_movie||story_nis||nis_fade_out>0.)menu_buttons=0;
+#endif
                 if(menu->in_challenge_map()){
                     // Original map tabs show LT/RT glyphs; translate their analog
                     // edges into the same FE tab events already used by shoulders.
@@ -11810,7 +11864,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // CAS publishes its authored body/board animation below. The gameplay
             // solver does not position that preview and can cause expensive
             // catch-up ticks after a model load.
-            const bool held = paused || menu_open || scene_picker || debug_cam.has_value(); // the debug camera freezes the game
+            // ==== career story ==== a sign-up poster opened together with its teleport (the auto sign-up's arrival): the teleport
+            // and half a second of ticks run under the poster first, so the skater stands at the sign-up (in his pose, in the
+            // camera) instead of the poster freezing an empty view. The pad is neutral meanwhile (menu_open above).
+            bool poster_settling=false;
+#if defined(SKATE3_HAS_MISSIONS)
+            {static int settle_frames=0;
+                const bool poster=mission_host&&mission_host->modal()&&!(menu&&menu->active());
+                if(poster&&(teleport_reply_pending||state==PS::Teleporting))settle_frames=30;
+                if(!poster)settle_frames=0;
+                if(settle_frames>0){--settle_frames;poster_settling=true;}}
+#endif
+            const bool held = paused || (menu_open && !poster_settling) || scene_picker || debug_cam.has_value(); // the debug camera freezes the game
             if (held) {
                 accumulator = 0.0;
             } else if (record_script && !record_dir && script_realtime) {
@@ -11856,7 +11921,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // menu (hud2/hudphonelist). Keyboard: Q is LB; with Q held, Down places and Up returns.
             {
                 // ==== skate3-phys ==== --record replays a script's Go To Marker / place like the scripted runner does
-                const WORD marker_buttons=static_cast<WORD>((record_script?std::exchange(record_marker_buttons,WORD{0}):WORD{0})|(found_slot>=0?pad_state.Gamepad.wButtons:0));
+                WORD marker_buttons=static_cast<WORD>((record_script?std::exchange(record_marker_buttons,WORD{0}):WORD{0})|(found_slot>=0?pad_state.Gamepad.wButtons:0));
+#if defined(SKATE3_HAS_CHALLENGE)
+                if(story_movie||story_nis||nis_fade_out>0.)marker_buttons=0; // ==== cutscenes ==== no LB quick menu / session marker / editor shortcuts in a scene
+#endif
                 const auto tick_now=marker_test_clock;marker_test_clock+=static_cast<std::uint64_t>(steps);
                 const bool test_place=marker_test&&tick_now>=marker_test->first&&tick_now<marker_test->first+30;
                 const bool test_use=marker_test&&tick_now>=marker_test->second&&tick_now<marker_test->second+120;
@@ -12454,7 +12522,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(dt>0.f){const auto& touches=lab.external_touches();
                             for(std::size_t k=0;k<touches.size()&&k<lw_shape_owners.size();++k)if(touches[k].board||touches[k].skater){const auto& owner=lw_shape_owners[k];
                                 if(owner.kind==0)lw_system->touched(owner.index,touches[k].board&&!touches[k].skater,lw_at,lw_velocity,owner.arm);
-                                else if(owner.kind==1)lw_system->ai_touched(owner.index);
+                                else if(owner.kind==1)lw_system->ai_touched(owner.index,touches[k].skater&&!owner.arm,lw_at,lw_velocity);
                                 else lw_system->vehicle_touched(owner.index);}}
 #endif
 #if defined(SKATE3_HAS_MISSIONS)
@@ -12479,7 +12547,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
                             return std::nullopt;});
                         if(const auto taken=lw_system->take_takedown())lw_takedown=taken; // ==== zombie takedown ==== the next tick bails the skater
-                        if(dt>0.f||!lw_posed){lw_system->pose(viewer);lw_posed=true;} // nothing moves between physics ticks
+                        if(dt>0.f||!lw_posed){lw_system->pose(viewer,alpha,dt/lab.timestep());lw_posed=true;} // the population moves on physics ticks ...
+                        else lw_system->pose_between(viewer,alpha);                                    // ... ==== career story ==== the AI skaters are blended between them
                         viewer.set_zombie_look(lw_system->zombie_mode()); // ==== cheat codes ==== the yellow grade (PostFX 0x827F4D28 / VisualFX_Animation 0x827F5450)
                         { // diagnostics (with SKATE3_GPU_TIMING / SKATE3_RENDER_STATS): pedestrians drawn at LOD 2 (research/RENDER_CULL_LOD.md 1.4)
                             static const bool lod_stats=[]{bool on=false;for(const char* name:{"SKATE3_GPU_TIMING","SKATE3_RENDER_STATS"}){char* e=nullptr;std::size_t len=0;

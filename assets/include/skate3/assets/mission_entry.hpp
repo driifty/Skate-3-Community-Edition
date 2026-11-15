@@ -6,6 +6,12 @@ struct MissionEntryModel {
     enum class View { hidden, nearby, confirmation } view=View::hidden;
     std::string title,description,family;
     std::vector<std::string> objectives;
+    // ==== career story ==== the Kill It list and the challenge's standing (controls/challenge_info, session notes
+    // poster-killit-report.md): HUDComponents.SignUp_GetNumObjectives(killed) / SignUp_GetObjectiveTitle(index, killed),
+    // Mission.IsChallengeKillable / IsChallengeOwned / IsChallengeKilled. Killable and not owned: the two lists cross-fade
+    // ("Own it:" / "Kill it:"); killable and owned: the Kill it list alone; not killable: Own it alone.
+    std::vector<std::string> killed_objectives;
+    bool killable=false,owned=false,killed=false;
     bool can_accept=false;
 };
 // Plays the original actionoverlay2/challenge_signup movies and imported controls.

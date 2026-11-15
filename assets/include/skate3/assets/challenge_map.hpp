@@ -28,6 +28,10 @@ struct ChallengeMapModel {
         std::string mission_id; // local source-backed mission provider; no career save gating
         std::u16string description;
         std::vector<std::u16string> objectives;
+        // ==== career story ==== the Kill It list and the standing (FEChallengeMap.GetChallengeNumObjectives(killed) /
+        // GetChallengeObjectiveTitle(index, killed), Mission.IsChallengeKillable / Owned / Killed(isMap))
+        std::vector<std::u16string> killed_objectives;
+        bool killable=false,owned=false,killed=false;
         // The row's map icon (sub_8264A2A0 AddIcon): its locator through the row world's tMapInfo / Vector2 (sub_8268DB68),
         // as a stage offset from the MapRenderComponent clip; map_icon: fe_map_icons name ("teleport"), empty = cursor only.
         std::optional<std::array<float, 2>> map_offset;

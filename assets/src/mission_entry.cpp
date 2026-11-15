@@ -50,14 +50,18 @@ struct MissionEntryScreen::Movie : AptHost {
         if(method=="CanSignUpToChallenge")return AptValue::of(model.can_accept);
         if(method=="IsDescriptionEnabled")return AptValue::of(true);
         if(method=="IsObjectivesEnabled")return AptValue::of(!model.objectives.empty());
-        if(method=="SignUp_GetNumObjectives")return AptValue::of(static_cast<double>(model.objectives.size()));
+        if(method=="SignUp_GetNumObjectives")return AptValue::of(static_cast<double>((arg(0).to_boolean()?model.killed_objectives:model.objectives).size()));
+        if(method=="IsChallengeKillable")return AptValue::of(model.killable&&!model.killed_objectives.empty());
+        if(method=="IsChallengeOwned")return AptValue::of(model.owned);
+        if(method=="IsChallengeKilled")return AptValue::of(model.killed);
         if(method=="SignUp_GetObjectiveTitle"){
             const auto index=static_cast<int>(arg(0).to_number());
-            return AptValue::of(index>=0&&static_cast<std::size_t>(index)<model.objectives.size()?model.objectives[static_cast<std::size_t>(index)]:std::string{});
+            const auto& rows=arg(1).to_boolean()?model.killed_objectives:model.objectives; // (index, killed)
+            return AptValue::of(index>=0&&static_cast<std::size_t>(index)<rows.size()?rows[static_cast<std::size_t>(index)]:std::string{});
         }
         if(method=="GetCICMenuOptions"||method=="GetSelectedTeammates"||method=="GetCompetitors")return AptValue::of(AptScript::make_array({}));
         // These optional data services are not supplied by the local entry test.
-        if(method=="AreRewardsShownForChallenge"||method=="IsChallengeKillable"||method=="IsChallengeOwned"||method=="IsChallengeKilled"||method=="ShowCareerTeammates"||method=="IsCompetitorsEnabled"||method=="IsImageEnabled"||method=="HasTutorialNIS"||method=="GetSignUpHasStats")return AptValue::of(false);
+        if(method=="AreRewardsShownForChallenge"||method=="ShowCareerTeammates"||method=="IsCompetitorsEnabled"||method=="IsImageEnabled"||method=="HasTutorialNIS"||method=="GetSignUpHasStats")return AptValue::of(false);
         if(method=="OnMenuGetItemEnabled")return AptValue::of(true);
         if(object.text=="_global.FELanguage"&&method=="GetLocalizedFormatNumberString")return AptValue::of(std::to_string(static_cast<int>(arg(0).to_number())));
         missing.insert(object.text+"."+std::string(method));return {};

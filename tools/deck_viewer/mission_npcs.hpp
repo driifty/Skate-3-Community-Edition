@@ -53,6 +53,7 @@ struct MissionNpcTables {
     struct Prop {
         std::string group, instance;
         std::uint64_t model = 0;
+        std::uint64_t script_guid = 0; // the GUID the challenge scripts name the prop by (retail archives only)
         std::array<float, 3> origin{};
         std::array<std::array<float, 3>, 3> rows{}; // local x, y, z axes in world space
     };
@@ -191,7 +192,7 @@ inline MissionNpcTables retail_mission_npc_tables(const challenge::RetailNpcs& n
         std::vector<MissionNpcTables::Prop> props;
         for (const auto& d : challenge::load_mission_dmos(content_dir, dlc_bigs, group)) {
             MissionNpcTables::Prop p;
-            p.group = d.group; p.instance = d.instance; p.model = d.model_id; p.origin = d.origin; p.rows = d.axes;
+            p.group = d.group; p.instance = d.instance; p.model = d.model_id; p.script_guid = d.script_guid; p.origin = d.origin; p.rows = d.axes;
             props.push_back(std::move(p));
         }
         return cache->emplace(group, std::move(props)).first->second;

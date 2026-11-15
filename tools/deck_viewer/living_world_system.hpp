@@ -575,7 +575,11 @@ public:
             const float dx = player[0] - c.spawn[12], dy = player[1] - c.spawn[13], dz = player[2] - c.spawn[14];
             const float box = c.box;
             bool want = std::abs(dx) <= box && std::abs(dy) <= box && std::abs(dz) <= box && available(c.challenge);
-            if (!c.free && want && !running.empty() && running == c.challenge && c.on_start != 1) want = false;
+            // ==== career story ==== (user play 2026-11-15: "first Thrasher photo, the guy is missing before and after") TU3
+            // IsAllowedToSpawnWithCurrentChallengeState 82556A68 removes only an OnStart 0 character while his own challenge runs;
+            // OnStart 1 (Keep) and 2 (alternate location: the photographers) stay. HOST: an OnStart 2 character keeps his sign-up
+            // spot (his alternate locator, e.g. photo_univ_05_photographer, is not read yet).
+            if (!c.free && want && !running.empty() && running == c.challenge && c.on_start == 0) want = false;
             if (!c.free && want && !running.empty() && running != c.challenge && !others_allowed) want = false;
             if (want && !c.active) {
                 const auto idles = signup_idles(c.anim_set);
@@ -840,8 +844,15 @@ public:
             std::cout << '\n';
         }
     }
+    // ==== career story ==== a frame between two physics ticks: the AI skaters at the frame's tick fraction (see pose).
     template <class Viewer>
-    void pose(Viewer& viewer) const {
+    void pose_between(Viewer& viewer, float alpha) const {
+        for (std::size_t slot = 0; slot < ais_.size() && slot < ai_blend_.size(); ++slot)
+            if (ai_blend_[slot].valid && ais_[slot].active) submit_ai_blend(viewer, ais_[slot], ai_blend_[slot], alpha);
+    }
+    // `alpha`: the frame's fraction of a physics tick (1 = the newest pose); `steps`: the ticks this update covered.
+    template <class Viewer>
+    void pose(Viewer& viewer, float alpha = 1.f, float steps = 1.f) const {
         if (const auto view = follow_view()) {
             auto camera = viewer.camera();
             using V = std::remove_cvref_t<decltype(camera.position)>;
@@ -952,8 +963,22 @@ public:
                 }
             }
             note("ai_skater", a.model.stem().string(), a.shown, a.active ? std::max(a.fade, 1e-3f) : 0.f, a.actor.world, a.active, a.gone);
-            viewer.set_extra_actor_poses(a.actor.instance, std::move(body));
-            if (a.actor.attachment) viewer.set_extra_actor_poses(a.actor.attachment->instance, std::move(board));
+            // ==== career story ==== (user play 2026-11-15: "the follow character flickers / jitters") the AI skaters advance once
+            // per physics tick while the picture is drawn more often: keep the palettes of the last two simulation steps and
+            // draw their blend at the frame's tick fraction, as the player's own poses are (pose_between on the other frames).
+            const std::size_t slot = static_cast<std::size_t>(&a - ais_.data());
+            if (ai_blend_.size() < ais_.size()) ai_blend_.resize(ais_.size());
+            auto& blend = ai_blend_[slot];
+            const std::array<float, 3> at{a.actor.world[12], a.actor.world[13], a.actor.world[14]};
+            blend.body[0] = std::move(blend.body[1]); blend.board[0] = std::move(blend.board[1]);
+            blend.body[1] = std::move(body); blend.board[1] = std::move(board);
+            const float jx = at[0] - blend.at[0], jy = at[1] - blend.at[1], jz = at[2] - blend.at[2], reach = 1.5f * (std::max)(1.f, steps);
+            if (!blend.valid || !a.active || blend.body[0].size() != blend.body[1].size() || blend.board[0].size() != blend.board[1].size()
+                || jx * jx + jy * jy + jz * jz > reach * reach) { // a spawn, a respawn, a teleport: no blend across it
+                blend.body[0] = blend.body[1]; blend.board[0] = blend.board[1];
+            }
+            blend.at = at; blend.valid = a.active; blend.steps = (std::max)(1.f, steps);
+            submit_ai_blend(viewer, a, blend, alpha);
             // The skater's fade-in (HOST: the body only; the board bundle, and so its look, is shared by every AI slot).
             viewer.set_extra_actor_look(a.actor.instance, {1.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, a.fade);
         }
@@ -1036,11 +1061,17 @@ public:
             const auto globals = skater_bank_->globals(a.actor.locals(*skater_bank_));
             const Mat4 base = render::multiply(w, a.actor.binding.alignment);
             const auto at = [&](int bone) { const auto m = render::multiply(base, globals.at(static_cast<std::size_t>(bone))); return std::array<float, 3>{m[12], m[13], m[14]}; };
+            // ==== career story ==== (user play 2026-11-15: "can't collide with Shingo / Reda") the whole skater, not the trunk
+            // alone: from the shins (0.35 m over the board root, else the hips) to the head, 0.25 m, a skater's weight. HOST sizes.
             Capsule body;
             body.a = at(ai_bones_[0]);
+            if (ai_bones_[2] >= 0) {
+                const auto m = render::multiply(base, globals.at(static_cast<std::size_t>(ai_bones_[2])));
+                body.a = {m[12] + m[4] * 0.35f, m[13] + m[5] * 0.35f, m[14] + m[6] * 0.35f};
+            }
             body.b = at(ai_bones_[1]);
-            body.radius = 0.2f;
-            body.mass = 60.f;
+            body.radius = 0.25f;
+            body.mass = 75.f;
             body.velocity = a.velocity;
             body.ped = s;
             body.group = 5;
@@ -1053,13 +1084,32 @@ public:
                 board.mass = 3.f;
                 board.velocity = a.velocity;
                 board.ped = s;
+                board.arm = true; // (the board capsule, for ai_touched: not the body)
                 board.group = 4;
                 out.push_back(board);
             }
         }
         return out;
     }
-    void ai_touched(std::size_t) { ++ai_contacts_; }
+    // The player's skeleton met an AI skater's body. TU3: both are full actors, the contact is an impact on the player's
+    // skeleton and the ordinary wipeout feedback bails him (the AI skater bails too: ai_skater bail times). HOST: the port's
+    // AI skaters are played back, so a touch of the body at a closing speed of `kAiBumpSpeed` or more bails the player (the
+    // living-world push, away from the AI skater); the AI skater rides on. INFERRED threshold.
+    static constexpr float kAiBumpSpeed = 2.5f;
+    void ai_touched(std::size_t slot, bool skeleton_on_body, const std::array<float, 3>& at, const std::array<float, 3>& velocity) {
+        ++ai_contacts_;
+        if (!skeleton_on_body || skater_down_ || slot >= ais_.size() || takedown_push_) return;
+        const auto& a = ais_[slot];
+        float nx = at[0] - a.actor.world[12], nz = at[2] - a.actor.world[14];
+        const float n = std::sqrt(nx * nx + nz * nz);
+        if (n > 1e-4f) { nx /= n; nz /= n; } else { nx = 0.f; nz = 1.f; }
+        const float closing = -((velocity[0] - a.velocity[0]) * nx + (velocity[2] - a.velocity[2]) * nz);
+        if (closing < kAiBumpSpeed) return;
+        takedown_push_ = std::array<float, 3>{nx, 0.f, nz};
+        ++ai_bumps_;
+        std::cout << "LIVING_WORLD AI skater bump: " << a.model.stem().string() << " closing " << closing << " m/s -> the player bails\n";
+    }
+    std::size_t ai_bumps() const { return ai_bumps_; }
     std::size_t ai_contacts() const { return ai_contacts_; }
     std::vector<Capsule> skater_collision(const std::array<float, 3>& centre, float range) const {
         std::vector<Capsule> out;
@@ -3689,6 +3739,28 @@ private:
     mutable std::optional<std::vector<std::pair<std::size_t, float>>> ai_mini_bones_; // the skater bank's scaled bones (0x8278DEA0 by name)
     mutable int ai_mini_hips_ = -1;
     mutable bool ai_cheat_logged_ = false;
+    // ==== career story ==== the AI skaters' palettes of the last two simulation steps ([0] older, [1] newest), see pose
+    struct AiBlend {
+        std::array<std::vector<Mat4>, 2> body, board;
+        std::array<float, 3> at{};
+        float steps = 1.f;
+        bool valid = false;
+    };
+    mutable std::vector<AiBlend> ai_blend_;
+    template <class Viewer>
+    void submit_ai_blend(Viewer& viewer, const AiSlot& a, const AiBlend& blend, float alpha) const {
+        // the newest pose is the last tick's; the older one lies `steps` ticks before it
+        const float w = std::clamp((blend.steps - 1.f + std::clamp(alpha, 0.f, 1.f)) / blend.steps, 0.f, 1.f);
+        const auto mix = [w](const std::vector<Mat4>& from, const std::vector<Mat4>& to) {
+            if (w >= 0.999f || from.size() != to.size()) return to;
+            std::vector<Mat4> out(to.size());
+            for (std::size_t i = 0; i < to.size(); ++i)
+                for (std::size_t k = 0; k < 16; ++k) out[i][k] = from[i][k] + (to[i][k] - from[i][k]) * w;
+            return out;
+        };
+        viewer.set_extra_actor_poses(a.actor.instance, mix(blend.body[0], blend.body[1]));
+        if (a.actor.attachment) viewer.set_extra_actor_poses(a.actor.attachment->instance, mix(blend.board[0], blend.board[1]));
+    }
     std::map<std::string, float> clip_speeds_;
     std::array<int, 6> collision_bones_{-1, -1, -1, -1, -1, -1}; // Hips, Neck, RightArm, RightForeArm, LeftArm, LeftForeArm
     bool physics_contacts_ = false;
@@ -3698,6 +3770,7 @@ private:
     float takedown_lag_ = 0.06f, takedown_width_ = 0.2f, zombie_hearing_ = 5.f;
     ChaseRow chase_zombie_{8.f, 1u}, chase_pedestrians_{65.f, 2u};
     bool skater_down_ = false;
+    std::size_t ai_bumps_ = 0;
     std::optional<std::array<float, 3>> takedown_push_;
     std::size_t chases_ = 0, attempts_ = 0, takedown_hits_ = 0, takedown_misses_ = 0;
     const ClipBank* skater_bank_ = nullptr;

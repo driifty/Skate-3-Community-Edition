@@ -83,6 +83,7 @@ struct MissionDmo {
     std::string instance;             // "<sort>_DMO_<...>_<100N>"
     std::string name;                 // the authored name in full
     std::uint64_t model_id{}, guid{};
+    std::uint64_t script_guid{};      // the entry's id at +0x60: the GUID the challenge scripts name the prop by (DMOs.AddDMOVolumeTester)
     std::array<float, 3> origin{};
     std::array<std::array<float, 3>, 3> axes{}; // local x, y, z axes in world space
     std::array<float, 3> aabb_min{}, aabb_max{};

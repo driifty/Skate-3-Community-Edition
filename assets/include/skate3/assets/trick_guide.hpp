@@ -46,6 +46,15 @@ struct CameraTrack {
     bool cubic = true;                                              // CUBIC_EYE / CUBIC_LOOK on every interval, TANGENT_* 1 (checked)
     std::optional<replay::Channel<replay::TimeKey>> time;          // channel 5 TIME_SCALE (percent); none: 100
     std::optional<double> loop_param;                               // channel 34: the FREEZE_CMD 9 (TrickGuideLoop) boundary
+    // ==== cutscenes ==== channels 32 (AUDIO_SPEECH: cmd, id, character) and 33 (AUDIO_POST: cmd, id): the scene's speech
+    // (TU3 ICELITEUserChannelAudioSpeech / AudioPost UpdateFrameBegin 8268B108 / 8268B838 fire the command entering the
+    // interval; cmd 0 None, 1 Queue, 2 Play; id = the speech id of data/audio/<lang>/nis.big, session notes nis-speech-report.md).
+    struct AudioEvent {
+        double start = 0.0; // seconds into the take
+        int command = 0, id = 0, character = 0;
+        bool post = false;  // channel 33
+    };
+    std::vector<AudioEvent> audio;
 };
 // The camera tracks of `scene` in data/scene/ice_000.bin (index = trickbook_camera_tracks number). Empty when unreadable.
 std::vector<CameraTrack> load_camera_tracks(const std::filesystem::path& scene_big, std::uint32_t scene = kViewScene,

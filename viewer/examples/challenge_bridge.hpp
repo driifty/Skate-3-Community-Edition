@@ -272,8 +272,20 @@ public:
         }
         if (n == "HUD2.LeaderboardHUDReset") { board_.clear(); return; }
         // LeaderboardHUDInit(group, menuType, numPlayers, teams = false); LeaderboardHUDSetVariantString(group, key)
-        if (n == "HUD2.LeaderboardHUDInit") { board_.clear(); board_type_ = integer(r, 1); board_players_ = integer(r, 2); return; }
+        if (n == "HUD2.LeaderboardHUDInit") { board_.clear(); board_variant_.clear(); board_type_ = integer(r, 1); board_players_ = integer(r, 2); return; }
         if (n == "HUD2.LeaderboardHUDSetVariantString") { board_variant_ = text(r, 1); return; }
+        // LeaderboardHUDSetVariantType(group, Contest.eContestType, normal): the round's type line at the bottom right of the box
+        // (user play 2026-11-15: "on street contests the challenge type doesn't show up"). RECOVERED TU3 0x828519E8: the string id
+        // is table[type] (normal: 0x83025D30), the jam table's ids being the same with "_JAM" (session notes tu3-natives-ui.md).
+        if (n == "HUD2.LeaderboardHUDSetVariantType") {
+            static constexpr std::array<const char*, 13> kTypes{"SEQUENCE", "SEQUENCE_GRAB", "SEQUENCE_GRIND", "SEQUENCE_FLIP", "SEQUENCE_FOOTPLANT",
+                "SEQUENCE_HANDPLANT", "SEQUENCE_HIPPYJUMP", "GRIND_LENGTH", "SPEED", "AIR_DISTANCE", "AIR_GRAB_TIME", "AIR_HEIGHT", "AIR_SPIN"};
+            const int type = integer(r, 1);
+            board_variant_.clear();
+            if (type >= 0 && type < static_cast<int>(kTypes.size()))
+                board_variant_ = std::string("ID_CONTEST_VARIANT_") + kTypes[static_cast<std::size_t>(type)] + (r.args.size() > 2 && !boolean(r, 2) ? "_JAM" : "");
+            return;
+        }
         if (n == "HUD2.LeaderboardHUDSetInt" || n == "HUD2.LeaderboardHUDSetFloat") { board_[integer(r, 1)].value = real(r, 2); return; }
         if (n == "HUD2.LeaderboardHUDSetRank") { board_[integer(r, 1)].rank = integer(r, 2); return; }
         if (n == "HUD2.Show") {
