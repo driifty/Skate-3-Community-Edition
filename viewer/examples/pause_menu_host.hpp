@@ -219,11 +219,33 @@ public:
     bool open_teammate_unlock(assets::TeammateUnlockModel model){
         if(!teammate_unlock_)return false;
         if(team_){model.team_name=team_->team_name();model.logo_asset=team_->logo_asset();}
+        teammate_index_=model.index;teammate_named_=false;teammate_row_ran_=false;teammate_name_.reset();
         teammate_unlock_->setup(std::move(model));teammate_unlock_->open();return true;}
     bool teammate_unlock_active()const{return teammate_unlock_&&teammate_unlock_->is_open();}
+    // TU3 OnMenuSelect 8264FB90: every row, Continue too, first asks the teammate's name with the keyboard (the entry popup,
+    // text_entry framework); the row runs once a name is accepted (HOST: every row continues), B on the keyboard stays on the
+    // menu. teammate_name_prompt off (scripted hidden runs): the row runs at once and no name is written.
+    bool teammate_name_prompt=true;
     bool teammate_unlock_input(assets::FeInput input){
-        if(!teammate_unlock_active())return false;teammate_unlock_->input(input);
+        if(!teammate_unlock_active())return false;
+        if(name_entry_&&name_entry_->is_open()){ // the keyboard owns the pad: A accepts, B cancels (teammate_unlock_poll runs the row)
+            if(name_entry_->input(input))name_entry_->close();
+            return false;
+        }else if(input==assets::FeInput::select&&teammate_name_prompt&&!teammate_named_&&team_
+                 &&team_->open_new_teammate_name_entry([this](const std::string& name){teammate_name_=name;teammate_named_=true;}))return false;
+        teammate_unlock_->input(input);
         if(teammate_unlock_->done()){teammate_unlock_->close();return true;}return false;}
+    // Each frame while the screen is open: once a name was accepted and the keyboard has left, the chosen row runs (TU3 OnUpdate
+    // 8264F750: +132 "row ready"). True when the screen closed.
+    bool teammate_unlock_poll(){
+        if(!teammate_unlock_active()||!teammate_named_||teammate_row_ran_)return false;
+        if(name_entry_&&name_entry_->is_open()){if(name_entry_->entering())return false;name_entry_->close();}
+        teammate_row_ran_=true;teammate_unlock_->input(assets::FeInput::select);
+        if(teammate_unlock_->done()){teammate_unlock_->close();return true;}return false;}
+    // The name typed for the teammate the screen was showing (his index 1..4), once.
+    std::optional<std::pair<int,std::string>> take_teammate_name(){
+        if(!teammate_name_)return std::nullopt;
+        auto out=std::make_pair(teammate_index_,std::move(*teammate_name_));teammate_name_.reset();return out;}
     assets::TeammateUnlockScreen* teammate_unlock()const{return teammate_unlock_.get();}
     assets::HudTimerScreen* hud_timer_screen()const{return hud_timer_.get();}
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
@@ -918,7 +940,8 @@ public:
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         if(milestone_unlock_&&milestone_unlock_->is_open()){milestone_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)milestone_unlock_->render(pause_vertices,pause_batches);} // ==== career story ==== milestone unlock
-        if(teammate_unlock_&&teammate_unlock_->is_open()){teammate_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)teammate_unlock_->render(pause_vertices,pause_batches);} // ==== career story ==== teammate unlock
+        if(teammate_unlock_&&teammate_unlock_->is_open()){teammate_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)teammate_unlock_->render(pause_vertices,pause_batches);
+            if(name_entry_&&name_entry_->is_open()){name_entry_->update(dt);if(!pause_fe->active()&&!loading_outro)name_entry_->render(pause_vertices,pause_batches);}} // ==== career story ==== teammate unlock + its name keyboard
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
             if(!overlay)continue;
@@ -1879,6 +1902,7 @@ private:
     std::size_t park_thumb_next_=0;
     std::unique_ptr<assets::TextEntryPopup> save_park_;
     std::unique_ptr<assets::TextEntryPopup> cheat_entry_; // ==== cheat codes ==== owned here, opened and drawn by ExtrasScreen (code_popup)
+    int teammate_index_=1;bool teammate_named_=false,teammate_row_ran_=false;std::optional<std::string> teammate_name_; // ==== career story ==== the New Teammate screen's typed name
     std::unique_ptr<assets::TextEntryPopup> name_entry_;  // ==== text entry ==== the team / teammate name, TeamManagementScreen::name_popup
     std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows
     std::unique_ptr<assets::ObjectQuickMenuScreen> quick_menu_; // ==== skate.Park editor ==== FE state 54 (objectdropper/objectquickmenu)

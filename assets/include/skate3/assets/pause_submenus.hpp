@@ -268,6 +268,11 @@ protected:
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
+public:
+    // ==== career story ==== the "New Teammate!" screen's keyboard (TU3 state 66, OnMenuSelect 8264FB90: Keyboard::SetData titled
+    // ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME with an empty text; an empty accepted name is accepted). The same entry popup
+    // as this screen's names; the host draws it over the teammate screen. False: no popup movie.
+    bool open_new_teammate_name_entry(std::function<void(const std::string&)> accepted);
 private:
     struct Logo { std::string name, asset; };
     void save() const;

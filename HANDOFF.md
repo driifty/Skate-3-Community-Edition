@@ -229,6 +229,11 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   catalogue (555); a new teammate gets a random preset skater in his Create-A-Skater slot. FIRST PLAYTEST by the user (PCU
   Tour): follow distance / Reda's rubber band measured to the board, not the on-foot skater -> fixed, NOT yet confirmed;
   START HERE next session (memory tomorrow-list-2026-11-15-career-story): retest PCU Tour, Reda's animation, the restart.
+- Then (2026-11-15): UNFIRED ACTIONS ARE RETAIL'S, TEAM FILMS, TEAMMATE NAME (research/CAREER_STORY.md section 23).
+  otl_complete / tutorial_unlock_complete / branding_level_10_complete do not fire in TU3 either (traced; the port matches).
+  The ten team films start anywhere and the whole-career run completes 314 challenges (story = 331 of 555 records). The New
+  Teammate screen asks the name with the entry popup and writes TeamData member record t-1. Open: team films in the
+  headless sweep, Customize Teammate / Preset Skaters rows, read_team's member-0 name mapping.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

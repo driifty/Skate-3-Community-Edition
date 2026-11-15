@@ -251,6 +251,22 @@ static void career_story_assign_teammate(const std::optional<std::filesystem::pa
         std::cout<<"CAREER_TEAM teammate "<<t<<": preset skater "<<preset<<" ("<<name<<", "<<bytes.size()<<" bytes) installed in Create-A-Skater slot "<<t<<std::endl;
     }catch(const std::exception& error){std::cout<<"CAREER_TEAM teammate "<<t<<" not given a skater: "<<error.what()<<std::endl;}
 }
+// ==== career story ==== the name typed on the "New Teammate!" screen: TU3 state 66 OnUpdate 8264F750 writes it into the
+// TeamData member record t-1 (Snprintf "%s", 17) when it differs; an empty name is accepted.
+static void career_story_name_teammate(int t,const std::string& name){
+    using namespace skate3::assets;
+    auto& profile=skate3::viewer::host::PauseMenuHost::profile_save();
+    if(t<1||t>4||profile.path().empty())return;
+    try{
+        auto& leaf=profile.ensure_component(save_tag::career_group,kSaveTeamDataTag,8);
+        auto team=std::make_unique<SaveTeamData>(leaf.tuples.empty()?SaveTeamData{}:decode_save_team_data(leaf));
+        auto& record=team->members[static_cast<std::size_t>(t-1)].name;
+        if(SaveTeamData::text(record)==name)return;
+        SaveTeamData::set_text(record,name);
+        encode_save_team_data(*team,leaf);profile.mark_dirty();profile.write();
+        std::cout<<"CAREER_TEAM teammate "<<t<<" named '"<<name<<"' (TeamData member record "<<t-1<<")"<<std::endl;
+    }catch(const std::exception& error){std::cout<<"CAREER_TEAM teammate "<<t<<" name not written: "<<error.what()<<std::endl;}
+}
 // ... and back whenever the career changed them (a teammate, a brand tier, a milestone).
 // ==== cutscenes ==== the scene directory (miscboot.big data/scene/scene_000.bin, Sk8::Scene::SceneBinDirectory; big-endian:
 // "scen", version, scene count, cast entry count, then 104-byte SceneBinProperties_t: +0 name hash, +4 type, +0x20 length,
@@ -10295,6 +10311,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const int pending=retail_career->pending_teammates();
                     assets::TeammateUnlockModel model;model.teammates=retail_career->team_size();model.index=(std::max)(1,model.teammates-pending);
                     for(int t=model.index;pending>0&&t<model.teammates;++t)career_story_assign_teammate(options.game_big_dir,t); // HOST: every pending teammate at once (TU3: one screen each)
+                    menu->teammate_name_prompt=retail_career->interactive_popups; // a scripted hidden run does not type a name
                     if(pending>0&&menu->open_teammate_unlock(model))std::cout<<"REWARDS unlock_teammate opened (teammate "<<model.index<<" of a team of "<<model.teammates<<")"<<std::endl;
                     else{if(pending>0)std::cout<<"REWARDS unlock_teammate unavailable: "<<pending<<" new teammate(s) not shown"<<std::endl;retail_career->shown_rewards_done();}
                 }
@@ -10302,10 +10319,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     static WORD teammate_buttons=0;const WORD pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (pad&bit)&&!(teammate_buttons&bit);};
                     std::optional<assets::FeInput> in;
                     if(edge(XINPUT_GAMEPAD_A)||action=="accept")in=assets::FeInput::select;
+                    else if(edge(XINPUT_GAMEPAD_B)||action=="decline")in=assets::FeInput::back; // (cancels the name keyboard)
                     else if(edge(XINPUT_GAMEPAD_DPAD_UP))in=assets::FeInput::up;else if(edge(XINPUT_GAMEPAD_DPAD_DOWN))in=assets::FeInput::down;
                     teammate_buttons=pad;
-                    if(in&&menu->teammate_unlock_input(*in)){
+                    if((in&&menu->teammate_unlock_input(*in))||menu->teammate_unlock_poll()){
                         std::cout<<"REWARDS unlock_teammate closed"<<std::endl;
+                        if(const auto named=menu->take_teammate_name())career_story_name_teammate(named->first,named->second);
                         if(auto* screen=menu->teammate_unlock())for(const auto& m:screen->missing())std::cout<<"REWARDS unlock_teammate native not answered: "<<m<<'\n';
                         if(retail_career)retail_career->shown_rewards_done();}
                 }

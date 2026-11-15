@@ -567,3 +567,30 @@ Map of the port's character pipeline for this: session notes `nis-actors-pipelin
   board. The Challenge Map row showed the raw `{0:distance.1}`; it is formatted now. NOT CONFIRMED by the user yet; Reda's
   animation while he waits, the restart, and the board left on the ground after a dismount are still to be looked at.
 * A cutscene take authored around the player (the race win highlight, SPACE 2 / PlayerHips) now gets the skater's position.
+
+## 23. The unfired unlock actions are retail's, the team films, the teammate's name (2026-11-15)
+
+* THE THREE UNLOCK ACTIONS THAT NEVER FIRE (session notes `tu3-unfired-actions.md`; TU3 82C1CA48 / 82C1BF50 / 827CEA60 /
+  82C1C178 / 82C1C698 / 82C1D878 decompiled and compared): the port's activation and trigger evaluation MATCH TU3, and the
+  three do not fire in the original either.
+  * RECOVERED: only 5 actions carry the persistent flag (`starting_action` and the four DLC starting actions); TU3 activates
+    an action by that flag, by a Lua `ActivateAction` (all 173 call sites use literal names), by the saved pending list,
+    or by one native hard-code (`public_starting_action`, the demo). A new career has 25 active actions in the port = the 25
+    pending actions of real fresh-career saves. Trigger kinds 0..5 match (the data uses 0, 1, 2, 5).
+  * `otl_complete` (reward `skate_ambassador`): never activated, and unsatisfiable: seven of its eleven kind-1 thresholds
+    exceed the size of the pool they count.
+  * `tutorial_unlock_complete` (`cac_path_tutorial`): never activated by anything (INFERRED: a retail omission).
+  * `branding_level_10_complete` (logo tier 10): activated, but its trigger is kind 5 = the CASH balance (the other twenty
+    levels are kind 0 = board sales): a retail data typo; `research/SAVE_CAREER.md` has it pending in 257 of 259 real saves.
+  * So these stay as they are (TU3 is the truth). The other never-fired actions with a graph belong to the demo, press and
+    public chains, the Danny Way test actions, or waited on the team films (below).
+* THE TEAM FILMS are startable: `MissionHost::anywhere()` covers `anywhere_films` like the Anywhere photos (no location,
+  started in place from the Challenge Map). A new-profile whole-career run completes 314 challenges, the ten team films
+  included, which lets `team_film_unlock_complete` / the completionist actions count them. Story = 331 of 555 records
+  (`research/career_story_ids.txt`, CAREER_CHAIN.md). NOT YET: in the headless sweep a forced objective does not reach
+  their graph (being traced: session notes `team-films-diagnosis.md`), so they are unverified beyond "start and run".
+* THE NEW TEAMMATE'S NAME: every row of the "New Teammate!" screen first opens the keyboard "Enter Skater's Name" (TU3
+  OnMenuSelect 8264FB90), the entry popup of the Team Management names; the accepted name goes to the TeamData member record
+  t-1 (OnUpdate 8264F750) and the row then runs (HOST: every row continues). A scripted hidden run is not asked.
+  FOUND, not changed: `save_hooks::read_team / collect_team` treat member record 0's name as the player's; in TU3 record
+  t-1 is teammate t's name (825C38F0).
