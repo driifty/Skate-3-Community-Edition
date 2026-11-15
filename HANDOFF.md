@@ -278,6 +278,11 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   picker steps the game's nis_custom_photo tables (Y reset, shots wrap); living-world voice fallback. Left out with
   reasons: team logos (converted files only), the teammate picker (natives not decompiled), photo depth of field /
   camera sticks / magazine page (not recovered or no renderer).
+- Then (2026-11-15, commits e3b0d96, 32d944f and the next; research/CAREER_STORY.md section 31): THE A-POSE (a
+  placed leader took the pose of a graph that had never been evaluated: after a retry he stood arms out through the
+  countdown; now the idle ride clip until the graph's first update); the announcer names the leading pro (bank
+  names); the speech gates are the game's aud_speecheventtuning records (repeat, speaker gap, probability, speed
+  window; spch_speech::TuningTable); the player's team logo on the team result screen (logo images still converted).
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

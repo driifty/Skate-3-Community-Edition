@@ -3209,7 +3209,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // the main cast (maincastspeech.big, EALayer3): the sentence of the mission line whose bank is the speaker's. HOST gates in
         // place of TU3's per-event tuning (aud_speecheventtuning: probability, min repeat, speaker gap; NOT read): the same
         // (speaker, line) not again within 12 s, and 3 s of quiet after a main cast line.
-        double spch_time=0.,spch_quiet_until=0.;std::map<std::pair<int,int>,double> spch_last;
+        // (replaced 2026-11-15 by the game's own tuning records, spch_speech.hpp TuningTable: the gates below)
+        double spch_time=0.,spch_start_delay=0.;std::unique_ptr<viewer::spch_speech::TuningTable> spch_tuning;bool spch_tuning_tried=false;
+        std::map<std::tuple<int,int,int>,double> spch_said;std::map<std::pair<int,int>,double> spch_spoke; // (project, speaker, line) / (project, speaker) -> when
         double nis_fade_out=0.; // gameplay fades up from black after a scene (the OUT effect StopNISTransitionInCallback 0x82820828 starts)
         struct CutsceneActor{std::string scene,schema,file,clip;std::size_t instance=0;std::array<float,3> offset{};float start=0.f;};
         std::vector<CutsceneActor> cutscene_cast;
@@ -8320,8 +8322,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 const bool cast=!project;if(cast)project="maincast";
                                 if(menu_options.mute_audio||!options.game_big_dir||!viewer::audio::rwac::AudioEngine::enabled())continue;
                                 if(spch_line||story_nis)continue; // one voice-over at a time (TU3: an event without the interrupt bit is dropped)
-                                if(cast){const auto last=spch_last.find({line.character,line.id});
-                                    if(spch_time<spch_quiet_until||(last!=spch_last.end()&&spch_time-last->second<12.))continue;}
                                 const auto bank_of=[&](const char* name){ // the speech project, read from the game's archive on first use
                                     auto known=spch_projects.find(name);
                                     if(known==spch_projects.end()){
@@ -8358,7 +8358,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     samples=street->second->pick_speaker(line.id,line.character,spch_random);
                                     if(!samples.empty()){found=street;project="livingworld";}}
                                 if(samples.empty()){once(cast?"no main cast sentence of this speaker (a living-world voice, or none: silent)":"no SPCH sentence for these parameters (silent)");continue;}
-                                if(cast)spch_last[{line.character,line.id}]=spch_time;
+                                {   // the event's tuning, in TU3's order (sub_824A8C78, then sub_824A75F0): the speaker's repeat of this line,
+                                    // the speaker's gap, the probability roll, the player's speed window
+                                    const std::string_view bank=project;
+                                    const int type=bank=="maincast"?0:bank=="livingworld"?1:bank=="cameraman"?2:3;
+                                    if(!spch_tuning_tried){spch_tuning_tried=true;
+                                        if(retail_challenges&&retail_challenges->db)if(const auto* vault=retail_challenges->db->vault("data/db/skatercollections")){
+                                            spch_tuning=std::make_unique<viewer::spch_speech::TuningTable>(*vault);
+                                            std::cout<<"SPCH_SPEECH tuning: "<<spch_tuning->size()<<" event records (aud_speecheventtuning)"<<std::endl;}}
+                                    const auto line_events=found->second->events_of(line.id);
+                                    viewer::spch_speech::Tuning tune;if(spch_tuning&&!line_events.empty())tune=spch_tuning->get(type,line_events.front());
+                                    const double repeat=type==0&&line.character==30?tune.reda_repeat:type==0&&line.character==31?tune.coach_repeat:tune.repeat;
+                                    if(const auto said=spch_said.find({type,line.character,line.id});said!=spch_said.end()&&spch_time-said->second<repeat)continue;
+                                    if(tune.speaker_gap>0.f)if(const auto spoke=spch_spoke.find({type,line.character});spoke!=spch_spoke.end()&&spch_time-spoke->second<tune.speaker_gap)continue;
+                                    if(tune.probability<100.f&&std::uniform_real_distribution<float>(0.f,100.f)(spch_random)>=tune.probability)continue;
+                                    if((tune.speed_min>0.f&&music_speed_kmh<tune.speed_min)||(tune.speed_max>0.f&&music_speed_kmh>tune.speed_max))continue;
+                                    spch_said[{type,line.character,line.id}]=spch_time;spch_spoke[{type,line.character}]=spch_time;
+                                    spch_start_delay=(std::clamp)(tune.delay,0.f,3.f);} // (+0: a start delay, INFERRED)
                                 spch_line=std::make_unique<viewer::spch_speech::Line>(found->second,std::move(samples),std::string(project)+" line "+std::to_string(line.id));
                                 spch_clock=0.;continue;}
                             if(menu_options.mute_audio||!options.game_big_dir||!viewer::audio::rwac::AudioEngine::enabled())continue;
@@ -8373,8 +8389,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             challenge_speech_clock=0.;}
                         if(spch_line){
                             spch_clock+=static_cast<double>(lab.timestep());
-                            spch_line->update(menu?std::clamp(menu->game_settings().dialog_volume,0.f,1.f):1.f);
-                            if(spch_line->finished()||spch_clock>30.){spch_line.reset();spch_quiet_until=spch_time+3.;}}
+                            if(spch_clock>=spch_start_delay)spch_line->update(menu?std::clamp(menu->game_settings().dialog_volume,0.f,1.f):1.f);
+                            if(spch_line->finished()||spch_clock>30.)spch_line.reset();}
                         if(challenge_speech){
                             challenge_speech_clock+=static_cast<double>(lab.timestep()); // (this block runs once per physics tick)
                             challenge_speech->update(challenge_speech_clock,menu?std::clamp(menu->game_settings().dialog_volume,0.f,1.f):1.f);

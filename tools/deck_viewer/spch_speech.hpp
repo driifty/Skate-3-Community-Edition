@@ -24,6 +24,10 @@
 
 #include "nis_speech.hpp"
 
+#include "skate3/assets/attrib_vlt.hpp"
+
+#include <map>
+
 #include <cstring>
 #include <random>
 #include <unordered_map>
@@ -314,6 +318,53 @@ private:
     std::unordered_map<std::uint16_t, Event> events_;
     std::unordered_map<std::uint32_t, Bank> banks_;
     std::unordered_map<int, std::vector<std::uint16_t>> mission_events_;
+};
+
+// ==== career story ==== an event's tuning: Attrib class aud_speecheventtuning (9C1F48F5D637E275, vault
+// data/db/skatercollections), ONE record per event (session notes speech-tuning-report.md). The record names its event
+// by project (maincast 0AAB37BD4EDC0E9C, living world DA6DAA7F751FF754, camera man 390AB006B37728C8, announcer
+// 5CBCDEC86563A5CD: the csis event id of <project>_Events.evt; the ids 294 / 8318 / 33245 / 24752 and above are the
+// projects' template parents) and holds tSpeechTuning (D675AF88AC03844D, 64 bytes, read through the inheritance chain).
+// RECOVERED (TU3 sub_824A8C78 / sub_824A75F0): +8 the speaker's minimum gap, +20 probability %, +24 minimum repeat of the
+// event by that speaker, +32 / +36 the player's speed window in km/h, +52 / +56 the repeat time when the Skate Coach /
+// Reda speaks. INFERRED: +0 a start delay. An event without a record has the default (probability 100, no gates).
+// NOT read: the NotFollow lists, the challenge-type block list, the clock gates (+40 / +44), priority and interrupts.
+struct Tuning {
+    float delay = 0.f, speaker_gap = 0.f, probability = 100.f, repeat = 0.f, speed_min = 0.f, speed_max = 0.f, coach_repeat = 0.f, reda_repeat = 0.f;
+};
+class TuningTable {
+public:
+    explicit TuningTable(const assets::AttribDatabase& db) {
+        static constexpr std::uint64_t kClass = 0x9C1F48F5D637E275ull, kTuning = 0xD675AF88AC03844Dull;
+        static constexpr std::uint64_t kEvent[4] = {0x0AAB37BD4EDC0E9Cull, 0xDA6DAA7F751FF754ull, 0x390AB006B37728C8ull, 0x5CBCDEC86563A5CDull};
+        static constexpr std::uint32_t kTemplate[4] = {294u, 8318u, 33245u, 24752u};
+        const auto word = [](std::span<const std::uint8_t> raw, std::size_t at) {
+            return std::uint32_t(raw[at]) << 24 | std::uint32_t(raw[at + 1]) << 16 | std::uint32_t(raw[at + 2]) << 8 | std::uint32_t(raw[at + 3]);
+        };
+        for (const auto& collection : db.collections()) {
+            if (collection.class_key != kClass) continue;
+            for (int type = 0; type < 4; ++type) {
+                const auto* id = collection.own(kEvent[type]);
+                if (!id || id->array || id->raw.size() < 4) continue;
+                const std::uint32_t event = word(id->raw, 0);
+                if (event == 0 || event >= kTemplate[type]) continue;
+                const auto field = db.resolve_field(collection, kTuning);
+                if (!field || !field->value || field->value->array || field->value->raw.size() < 64) continue;
+                const auto raw = field->value->raw;
+                const auto f = [&](std::size_t at) { return std::bit_cast<float>(word(raw, at)); };
+                rows_[{type, event}] = Tuning{f(0), f(8), f(20), f(24), f(32), f(36), f(52), f(56)};
+            }
+        }
+    }
+    std::size_t size() const { return rows_.size(); }
+    // `type`: 0 main cast, 1 living world, 2 camera man, 3 announcer.
+    Tuning get(int type, std::uint32_t event) const {
+        const auto found = rows_.find({type, event});
+        return found == rows_.end() ? Tuning{} : found->second;
+    }
+
+private:
+    std::map<std::pair<int, std::uint32_t>, Tuning> rows_;
 };
 
 // One playing sentence: its phrases' samples decoded off the game thread, joined in order, brought to the mixer's rate

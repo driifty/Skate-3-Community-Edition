@@ -907,3 +907,38 @@ Session notes: teammate-report.md, photo-picker-rest-report.md.
   only for cover challenges; the class test and the page's data are not recovered).
 * **Living-world voices.** A mission line whose speaker has no sentence in the main cast bank is looked up in
   `livingworldspeech.big` by the same speaker rule (not seen in a run yet).
+
+## 31. The A-pose after a retry, the announcer's names, the speech tuning records (2026-11-15, after f82ca1d)
+
+Session notes: speech-tuning-report.md, team-logo-report.md.
+
+* **"Sliding along in A pose": found.** After a retry the leader stood on his board with his arms straight out through
+  the countdown. `place_leader` called `ride()`, which hands the skater the graph's pose when the graph is "ready"; a
+  graph that has not been evaluated yet (the skater is pinned until the countdown ends) still holds its reference pose.
+  At the first start the skater had no clip yet, so the clip path ran and he stood normally; a retry (and any placed
+  rider that had ridden before) took the graph path. A placed skater now starts the idle ride CLIP and the graph's pose
+  takes over with its first update. Seen in a hidden fail + retry run with the leader camera (runs ftlretry): arms out
+  before, a normal stance after. The landing frame held over the last two seconds of the route (section 28) was the
+  other half of the report.
+* **The announcer names the pro who takes the lead** (e3b0d96). A line about a skater that finds no sentence by the
+  SPCH parameters is picked by NAME: `Project::pick_named` takes the sentences whose first bank is
+  `<line>_<announcer>_..._<Abbr>`, where Abbr abbreviates the pro's recipe name (a start of the first name followed by a
+  start of the last: `Kost`, `Dnav`, `LizK`, `Chas`). HOST: TU3 selects by the pro's `pro_id_ANN` mask. Seen:
+  `411_35_Newlead_Buse` and `411_35_Newlead_LizK` in a Maloof run.
+* **The speech tuning is the game's.** RECOVERED: Attrib class `aud_speecheventtuning` (9C1F48F5D637E275,
+  data/db/skatercollections), one record per event (not per speaker), read through the inheritance chain;
+  `tSpeechTuning` is 64 bytes: +8 the speaker's minimum gap, +20 probability %, +24 the minimum repeat of the event by
+  that speaker, +32 / +36 the player's speed window (km/h), +52 / +56 the repeat when the Skate Coach / Reda speaks
+  (TU3 sub_824A8C78, then sub_824A75F0: repeat, gap, probability, speed). `spch_speech::TuningTable` reads the 242
+  event records from db.big and the game applies those four gates in that order; the 12 s / 3 s stand-ins are gone.
+  E.g. Reda's follow chatter 308: repeat 10 s, gap 13 s, speed of 21 km/h or more; 309 / 310: repeat 10 s, gap 4 s,
+  10 km/h or more; the announcer's 411: repeat 15 s. Seen: with a standing test player the follow chatter stays silent
+  (the speed gate) and the wrap line 1010 and the announcer's lines play. INFERRED: +0 as a start delay (applied,
+  clamped to 3 s). NOT read: the NotFollow lists, the challenge-type block list, the clock gates (+40 / +44),
+  priority and interrupts.
+* **The player's team logo on the team result screen.** `Game.ImageRenderer_LoadTeamLogo(0, slot)` loads the player's
+  own logo (TeamData logo = attrib_hash64 of a `challenge_team_logos` name) through the image the team screens
+  registered. NOT seen in a run (the test save has the default logo). The opposing team's logo is not bound: no data
+  field or native names it. STILL CONVERTED: the logo images come from `private/menu/teamlogos`; the retail files are
+  `data/fe/cas/logos/logo_object_team_logo_<name>_mat.rx2` in fedynamic.big (the start-up preview already reads them
+  there): moving the menu host to that reader is on the RETAIL_DIRECT list.
