@@ -3070,7 +3070,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             double lead=1.,ending=-1.;bool fade=true;
             // the scene's frame (career_story_scene_matrix): a take keyed in the scene frame (ICE SPACE 3: the celebrations) is
             // carried into the world by it, and so is a `dynamic` cast member (the winner)
-            std::optional<render::Mat4> scene_frame;}; // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
+            std::optional<render::Mat4> scene_frame;
+            bool skip_at_once=false;}; // TU3 IsNISSkippable 82820068: only STORY / SPOT_INTRO / PRO_CHALLENGE_INTRO scenes hold the skip for 2 s (HOST: set for the celebrations, type 27) // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
         std::optional<StoryNis> story_nis;
         double nis_fade_out=0.; // gameplay fades up from black after a scene (the OUT effect StopNISTransitionInCallback 0x82820828 starts)
         struct CutsceneActor{std::string scene,schema,file,clip;std::size_t instance=0;std::array<float,3> offset{};float start=0.f;};
@@ -10413,7 +10414,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         story_nis->lead-=nis_dt;menu->set_screen_fade(static_cast<float>(1.-(std::max)(0.,story_nis->lead)));
                     }else if(story_nis->ending<0.){
                         story_nis->time+=nis_dt*assets::trick_guide::time_scale(track,(std::min)(1.,story_nis->time/length));
-                        const bool skip=story_nis->time>2.0&&((((pad&~story_nis->buttons)&XINPUT_GAMEPAD_A)!=0)||action=="accept");
+                        const bool skip=(story_nis->skip_at_once||story_nis->time>2.0)&&((((pad&~story_nis->buttons)&XINPUT_GAMEPAD_A)!=0)||action=="accept");
                         gone=story_nis->challenge&&challenge_bridge&&!challenge_bridge->running();                 // the challenge is gone: no fade
                         const bool killed=gone||(story_nis->challenge&&challenge_bridge&&challenge_bridge->take_nis_kill()); // NIS.KillNIS
                         menu->set_screen_fade(story_nis->fade?static_cast<float>((std::max)(0.,1.-story_nis->time)):0.f);
@@ -10455,6 +10456,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(const auto placed=challenge_bridge->nis_override(*scene)){at={(*placed)[0],(*placed)[1],(*placed)[2]};direction={(*placed)[3],(*placed)[4],(*placed)[5]};}
                         nis_place(*story_nis,*info,at,direction);
                     }
+                    if(info->type==27)story_nis->skip_at_once=true;
                     if(info->type==6)story_nis->fade=false; // PHOTO_OUTRO: no fade (StopNIS; FRONTEND / VIEW_MODE scenes are not played here)
                     return true;}()){
                     continue_tail=false;
