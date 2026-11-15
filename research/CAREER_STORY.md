@@ -1027,3 +1027,54 @@ the npc are doing is just really ass".
   the page's data are not recovered).
 * Folding in the party-play branch: the user's decision (that branch waits for his own test).
 * Everything here is checked in hidden scripted runs, telemetry and headless tools only; the user has not played it.
+
+## 36. The poster's teammate chooser (2026-11-15, after 726d63c)
+
+A team challenge's poster (`screens/challenge/challenge_signup`) has a second body, state 30
+(`mState_Teammate_Selection`): the control `controls/pick_teammate` in its sign-up mode, with a `controls/menu_picker`
+list of the profile's teammates and one "N." row per teammate slot of the challenge. The port now runs it.
+
+What comes from the game:
+
+- The screen, its list, the highlight, the slot rows and the "Pick Teammates" header are the retail movie's own
+  ActionScript. The host only answers its natives: `TeammateSelect.GetAvailableTeammates` / `GetSelectedTeammates`
+  (`[count, name ...]`), `GetNumTeammatesForChallenge`, `GetTeamName`, `Mission.GetTeammateSelectionIndex` (the number
+  picked so far), `Mission.SetTeammateMenuIndex(isMap, index)` (the menu reports its highlight after every input) and
+  `Game.OnMenuSelect(menu, value, text)` (value = teammate + 1).
+- Input is `UpdateInput(key, controller)` on the screen. `menu_picker` compares the key with the globals `AptUp`,
+  `AptDown` and `AptNext`, so the poster's movies now answer the Apt key table (`CrossbarTables::apt_keys`, read from
+  the TU3 image: AptUp 0xE, AptDown 0xF, AptNext 0x12E) through `MissionEntryScreen::set_apt_keys`. Without those
+  globals the menu ignored every key (the first version's "down does nothing").
+- Teammate names are the save's TeamData member names; the slot count is the challenge's `Teams` / `Competitors` data
+  (section 33).
+
+INFERRED (the movies only react to `SetState`; the native side that drives the state was not traced in TU3):
+
+- When the chooser appears: A on the poster of a team challenge, only when the profile has MORE teammates than the
+  challenge has teammate slots. With as many or fewer there is nothing to choose and A accepts as before.
+- Up / down move the highlight, A picks the highlighted teammate (a teammate cannot be picked twice), B takes the last
+  pick back or, with none, returns to the poster body. When every slot is filled the challenge is accepted.
+- The picks are roster indices. The rider that the graph calls teammate k takes the model of pick k, and the
+  standings' teammate rows take the picked names in pick order.
+
+Host state lives in `tools/deck_viewer/main.cpp` statics (`team_picking`, `team_picks`, `team_choice`, ...), because
+`MissionHost::fill` rebuilds the poster model every frame; the screen's answers (`picked`, `menu_index`) are read at
+input time on the next frame.
+
+Test hooks: `--test-teammate N` unlocks N teammates at once; `SKATE3_TEST_TEAMMATE_NAMES=a,b` names unnamed teammates
+(a hidden run cannot type in the name popup); `--mission-entry-input` takes `up` / `down` / `accept` / `decline`; the
+log prints `MISSION_ENTRY teammate chooser opened`, `chooser key N (highlight M)`, `teammate K picked`, `teammates
+chosen: ...`.
+
+Checked in hidden runs (street_univ_02, one teammate slot):
+
+| profile | input | result |
+|---|---|---|
+| 2 teammates | A, down, A | list shows both names, highlight moves, `teammates chosen: 2`, rider 1 is `teammate_02_...` |
+| 2 teammates | A, B, A, A | B returns to the poster body, second A re-opens, `teammates chosen: 1`, rider 1 is `teammate_01_...` |
+| 1 teammate | A | no chooser, the challenge starts with `teammate_01_...` |
+| 2 teammates, ftl_univ_01 (no team) | A | no chooser, the challenge starts |
+
+Not done: the Challenge Map's own chooser (state 22, `mMode_ChallengeMap`) is not entered; a challenge started from
+the map takes the first teammates of the roster. Not seen in a run: a challenge with two teammate slots and three or
+more teammates (the same code path, two picks).

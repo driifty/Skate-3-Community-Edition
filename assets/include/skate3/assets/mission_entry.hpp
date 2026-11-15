@@ -23,6 +23,13 @@ struct MissionEntryModel {
     // challenge; the teammates who come along = the first of the roster (the interactive chooser, states 30 / 22, is not
     // entered: which host event opens it and when the pick is final are not recovered).
     bool team_challenge=false;int teammate_slots=0;std::string team_name;std::vector<std::string> teammates;
+    // The chooser (the poster's state 30 = controls/pick_teammate in mode 1), host-owned: `picking` shows it, `picks` are the
+    // roster indices chosen so far, `pick_key` is an Apt key code to hand the movie this frame (UpdateInput). `picked` is
+    // the movie's answer: the roster index of Game.OnMenuSelect(menu, value, text) (value - 1), -1 none.
+    bool picking=false;std::vector<int> picks;std::uint32_t pick_key=0;int picked=-1;
+    // The chooser's highlight: Mission.SetTeammateMenuIndex(isMap, index), the 0-based teammate the menu stands on, which
+    // the control reports after every UpdateInput; -1: not reported since the last fill.
+    int menu_index=-1;
 };
 // Plays the original actionoverlay2/challenge_signup movies and imported controls.
 // Does not synthesize UI geometry, positions, icons, animation or button art.
@@ -35,6 +42,9 @@ public:
     void render(std::vector<render::UiVertex>&,std::vector<render::UiBatch>&)const;
     std::vector<std::string> warnings()const;
     std::vector<std::u16string> visible_texts()const;
+    // The Apt key table (CrossbarTables::apt_keys): the poster's controls compare UpdateInput's key with the globals
+    // AptUp / AptDown / AptNext (controls/menu_picker, the teammate chooser's menu).
+    void set_apt_keys(std::map<std::string,std::uint32_t,std::less<>> keys);
     AptPlayer* poster_player() const;
     AptPlayer* overlay_player() const;
 private:

@@ -227,6 +227,12 @@ public:
                 int active=0;for(const auto& member:team.members)active+=member.active?1:0; // GetNumActiveMembers 827CAEE8 (the player counts)
                 for(int i=0;i+1<active;++i)out.push_back(assets::SaveTeamData::text(team.members[static_cast<std::size_t>(i)].name));}}
         catch(const std::exception&){}
+        // Test hook (hidden runs cannot type in the name popup): SKATE3_TEST_TEAMMATE_NAMES=a,b names the unnamed teammates.
+        {char* test=nullptr;std::size_t test_size=0;
+            if(_dupenv_s(&test,&test_size,"SKATE3_TEST_TEAMMATE_NAMES")==0&&test&&*test){
+                std::string_view rest(test);
+                for(auto& name:out){const auto comma=rest.find(',');if(name.empty())name=std::string(rest.substr(0,comma));if(comma==std::string_view::npos)break;rest.remove_prefix(comma+1);}}
+            std::free(test);}
         return out;}
     // ==== career story ==== the photo picker's shot (0-based) while it is open: the held photo scene shows that shot.
     std::optional<int> photo_index()const{return end_photo_&&end_photo_->is_open()?std::optional<int>(end_photo_->photo_index()):std::nullopt;}
@@ -852,6 +858,11 @@ public:
     void update_for_test(double seconds){pause_fe->update(seconds);}
     void input(assets::FeInput key){pause_fe->input(key); }
     assets::MissionEntryModel& mission_entry_model(){return entry_model;}
+    // An Apt key table code (CrossbarTables::apt_keys: AptUp, AptDown, AptNext ...); 0 when the table has no such key.
+    std::uint32_t apt_key(std::string_view name)const{
+        if(!crossbar_tables)return 0u;
+        const auto found=crossbar_tables->apt_keys.find(name);
+        return found==crossbar_tables->apt_keys.end()?0u:found->second;}
     assets::MissionEntryScreen* mission_entry_screen(){return entry_screen.get();}
     const assets::MissionEntryScreen* mission_entry_screen()const{return entry_screen.get();}
     bool active() const { return pause_fe->active(); }
@@ -1361,6 +1372,7 @@ private:
             const auto overlay=load_movie("source/screens/hud2/actionoverlay2");
             const auto poster=load_movie("source/screens/challenge/challenge_signup");
             entry_screen=std::make_unique<assets::MissionEntryScreen>(overlay,poster,entry_model,[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;});
+            if(crossbar_tables)entry_screen->set_apt_keys(crossbar_tables->apt_keys); // the chooser menu compares UpdateInput with AptUp / AptDown / AptNext
         }
         if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
         if(const auto movie=load_movie("source/screens/main/chyron"))try{chyron=std::make_unique<assets::ChyronScreen>(movie);}catch(const std::exception& e){std::cout<<"CHYRON unavailable: "<<e.what()<<"\n";}

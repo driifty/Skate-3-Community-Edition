@@ -154,7 +154,11 @@ public:
     // The teammates the story signed that have not had their screen yet (RewardTracker +24) and the team's size.
     int pending_teammates() const { return static_cast<int>(progression_.tracker.teammates); }
     int team_size() const { return progression_.teammates; }
-    void test_teammate() { progression_.tracker.teammates = 1; if (progression_.teammates < 2) progression_.teammates = 2; } // the --test-teammate hook
+    void test_teammate(int count = 1) { // the --test-teammate hook: `count` teammates unlocked at once
+        count = count < 1 ? 1 : count > 4 ? 4 : count;
+        progression_.tracker.teammates = count;
+        if (progression_.teammates < count + 1) progression_.teammates = count + 1;
+    }
     // ---- Own the Spot discovery (TU3 cChallengeOtsDiscoveryManager). The spots are not activated by the progression: they
     // are offered once discovery is allowed (Discovery.AllowDiscovery, the action after photo_anyw_11_complete) and the player
     // has been inside the spot's OTSTriggerBoundary. TU3 saves the allowed byte and the status map (challenge key -> 1 Discovered /

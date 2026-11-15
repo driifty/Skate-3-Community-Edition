@@ -18,6 +18,7 @@ struct MissionEntryScreen::Movie : AptHost {
     std::string shown;
     int state=-1;
     std::set<std::string> missing;
+    std::map<std::string,std::uint32_t,std::less<>> keys;
     Movie(std::shared_ptr<const AptMovieContext> movie,MissionEntryModel& m,TextureLookup lookup,bool overlay):model(m),textures(std::move(lookup)),is_overlay(overlay),context(std::move(movie)){
         restart();
     }
@@ -33,6 +34,8 @@ struct MissionEntryScreen::Movie : AptHost {
     AptValue global(std::string_view name)override{
         for(const char* object:{"ScreenManager","Game","SignUpPoster","HUDComponents","Mission","Audio","FELanguage","StartHub","TeammateSelect"})if(name==object)return AptValue::path("_global."+std::string(name));
         if(name=="Screen_EdgeOffset")return AptValue::of(is_overlay?apt_hud_edge_offset():apt_screen_edge_offset()); // the HUD overlay reaches the screen edges
+        if(const auto key=keys.find(name);key!=keys.end())return AptValue::of(static_cast<double>(key->second)); // AptUp, AptDown, AptNext ...
+        if(name.starts_with("FE_SOUND_"))return AptValue::of(std::string(name)); // INFERRED (as the Challenge Map): the cue name Audio.PlaySound receives
         return {};
     }
     const AptTextureBinding* image_texture(std::string_view name)const override{return textures?textures(name):nullptr;}
@@ -64,16 +67,20 @@ struct MissionEntryScreen::Movie : AptHost {
         }
         if(method=="GetSelectedTeammates"||method=="GetAvailableTeammates"){ // [count, name ...]
             const std::size_t slots=static_cast<std::size_t>(std::clamp(model.teammate_slots,0,2));
-            const std::size_t count=method=="GetSelectedTeammates"?(std::min)(model.teammates.size(),slots):model.teammates.size();
-            std::vector<AptValue> items{AptValue::of(static_cast<int>(count))};
-            for(std::size_t i=0;i<count;++i)items.push_back(AptValue::of(model.teammates[i]));
+            std::vector<std::string> names;
+            if(method=="GetAvailableTeammates")names=model.teammates;
+            else if(!model.picks.empty()||model.picking){for(const int pick:model.picks)if(pick>=0&&static_cast<std::size_t>(pick)<model.teammates.size())names.push_back(model.teammates[static_cast<std::size_t>(pick)]);}
+            else for(std::size_t i=0;i<(std::min)(model.teammates.size(),slots);++i)names.push_back(model.teammates[i]); // (no pick made: the first of the roster)
+            std::vector<AptValue> items{AptValue::of(static_cast<int>(names.size()))};
+            for(const auto& name:names)items.push_back(AptValue::of(name));
             return AptValue::of(AptScript::make_array(std::move(items)));}
+        if(method=="OnMenuSelect"&&model.picking){model.picked=static_cast<int>(arg(1).to_number())-1;return AptValue{};} // the chooser's pick: (menu, value = teammate + 1, text)
         if(method=="GetNumTeammatesForChallenge")return AptValue::of(std::clamp(model.teammate_slots,1,2));
         if(method=="GetTeamName")return AptValue::of(model.team_name);
         if(method=="ShowCareerTeammates")return AptValue::of(model.team_challenge&&!model.teammates.empty());
         if(method=="HasUnlockedEnoughTeammatesForChallenge")return AptValue::of(!model.team_challenge||model.teammates.size()>=static_cast<std::size_t>((std::max)(0,model.teammate_slots)));
-        if(method=="GetTeammateSelectionIndex")return AptValue::of(0);
-        if(method=="SetTeammateMenuIndex")return AptValue{};
+        if(method=="GetTeammateSelectionIndex")return AptValue::of(static_cast<int>(model.picks.size()));
+        if(method=="SetTeammateMenuIndex"){model.menu_index=static_cast<int>(arg(1).to_number());return AptValue{};} // (isMap, index)
         if(method=="GetCICMenuOptions"||method=="GetCompetitors")return AptValue::of(AptScript::make_array({}));
         // These optional data services are not supplied by the local entry test.
         if(method=="IsCompetitorsEnabled"||method=="IsImageEnabled"||method=="HasTutorialNIS"||method=="GetSignUpHasStats")return AptValue::of(false);
@@ -87,6 +94,8 @@ struct MissionEntryScreen::Movie : AptHost {
         if(ready&&!closing&&(state!=requested||shown!=model.title)){
             const AptValue args[]={AptValue::of(requested)};player->call_method(screen,"SetState",args);player->flush_actions();state=requested;shown=model.title;initialized=true;
         }
+        if(!is_overlay&&ready&&!closing&&model.picking&&model.pick_key&&state==30){ // the chooser's input: UpdateInput(key, controller)
+            const AptValue pick_args[]={AptValue::of(static_cast<int>(model.pick_key)),AptValue::of(0)};player->call_method(screen,"UpdateInput",pick_args);player->flush_actions();}
         // The movie's reward sample text is not live career data. Keep this
         // optional authored section disabled until the reward provider exists.
         if(!is_overlay&&!model.rewards_shown){ // (with the rewards fed, the movie's InitRewards sets these itself)
@@ -105,6 +114,7 @@ MissionEntryScreen::MissionEntryScreen(std::shared_ptr<const AptMovieContext> ov
     overlay_=std::make_unique<Movie>(std::move(overlay),model,textures,true);poster_=std::make_unique<Movie>(std::move(poster),model,std::move(textures),false);
 }
 MissionEntryScreen::~MissionEntryScreen()=default;
+void MissionEntryScreen::set_apt_keys(std::map<std::string,std::uint32_t,std::less<>> keys){overlay_->keys=keys;poster_->keys=std::move(keys);}
 AptPlayer* MissionEntryScreen::poster_player() const{return poster_->player.get();}
 AptPlayer* MissionEntryScreen::overlay_player() const{return overlay_->player.get();}
 void MissionEntryScreen::update(double seconds){
@@ -112,7 +122,7 @@ void MissionEntryScreen::update(double seconds){
     if(view==MissionEntryModel::View::confirmation&&previous_!=view)poster_->restart();
     if(previous_==MissionEntryModel::View::confirmation&&view!=previous_){poster_->closing=true;poster_->player->root().goto_label("outro",true);poster_->player->flush_actions();}
     overlay_->update(seconds,view==MissionEntryModel::View::nearby?1:0);
-    if(view==MissionEntryModel::View::confirmation||poster_->closing)poster_->update(seconds,20);
+    if(view==MissionEntryModel::View::confirmation||poster_->closing)poster_->update(seconds,model_.picking?30:20); // 30 = mState_Teammate_Selection
     previous_=view;
 }
 void MissionEntryScreen::render(std::vector<render::UiVertex>& vertices,std::vector<render::UiBatch>& batches)const{

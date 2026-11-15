@@ -291,6 +291,14 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   board gets back on (a new graph on a riding node), challenge riders take the ambient root rule (no more turns at
   flip landings), contest rider routes go on past a one-path chain. Review method: SKATE3_LW_DIAG
   snaps=1;events=1;telemetry=<csv> (session notes npc-animation-review.md).
+- Then (2026-11-15, the commit after 726d63c; research/CAREER_STORY.md section 36): THE POSTER'S TEAMMATE CHOOSER
+  runs (challenge_signup state 30 = controls/pick_teammate, the retail movie's own list and slots). A on a team
+  challenge's poster opens it only when the profile has more teammates than the challenge has slots; up / down / A / B
+  go to the movie as UpdateInput with the Apt key table codes (the poster's movies now answer AptUp / AptDown / AptNext:
+  MissionEntryScreen::set_apt_keys); the picked teammates ride and fill the standings. The flow (when it opens, B) is
+  INFERRED. Test hooks: --test-teammate N, SKATE3_TEST_TEAMMATE_NAMES=a,b. Not done: the Challenge Map's chooser (state
+  22). Still open on the branch: photo depth of field / camera sticks / magazine page, real trick scoring for contest
+  opponents, the party-play fold-in (the user's call), the user's retest.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
