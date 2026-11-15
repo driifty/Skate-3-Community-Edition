@@ -78,6 +78,14 @@ public:
     // The photo the picker shows (0-based; stepping is clamped to 0..count-1) and whether the player confirmed it (select).
     int photo_index() const { return photo_index_; }
     bool photo_confirmed() const { return photo_confirmed_; }
+    // The magazine page screens/mags_promo/mags_promo (screen 115, name "MagazinePromo"; TU3 FrontEndState_MagazinePromo,
+    // FE state 69, pushed by the photo picker's confirm 82617FE8 for a cover challenge). `state` = the movie's SetState:
+    // 0 FullPage, 1 Thrasher, 2 SBM, 3 / 4 two page standard / widescreen, 5 / 6 billboard standard / widescreen. `asset` =
+    // what MagazinePromo.GetPhotoMemcardAsset answers: the host's FE image name of the photo taken (the page clip loads it
+    // with LoadAsset(asset, 1) -> Game.ImageRenderer_LoadAsset). A takes option slot 0, B slot 1 (the movie's button help:
+    // A Continue, B Retry); Y ("Edit") is not handled (HOST). Call before open().
+    void set_magazine(int state, std::string asset);
+    bool magazine() const { return magazine_; }
     // The key just handled was one of the effect adjustments (the movie draws no feedback for them: the host moves the
     // photo effects): LEFT/RIGHT contrast, UP/DOWN brightness, RB saturation, X depth of field; drained by the host.
     std::vector<FeInput> photo_effects;
@@ -98,6 +106,9 @@ private:
     int throwdown_ = 0;
     EndChallengeTeams teams_;
     bool has_teams_ = false;
+    bool magazine_ = false;
+    int magazine_state_ = 0;
+    std::string magazine_asset_;
     bool photo_ = false, photo_selectable_ = false, photo_confirmed_ = false;
     int photo_count_ = 0, photo_layout_ = 0, photo_index_ = 0;
     void on_open() override;

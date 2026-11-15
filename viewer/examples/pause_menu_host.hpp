@@ -204,7 +204,8 @@ public:
                             std::optional<assets::EndChallengeTeams> teams=std::nullopt){
         auto* screen=won?end_challenge_.get():end_failed_.get();
         if(teams&&end_teams_){screen=end_teams_.get();end_teams_->set_team_results(std::move(*teams));}
-        else if(photos>=0&&end_photo_){screen=end_photo_.get();end_photo_->set_photo_selection(photos,photos>=2,0);}
+        else if(photos>=0&&end_photo_){screen=end_photo_.get();end_photo_->set_photo_selection(photos,photos>=2,0);
+            photo_slots_=slots;photo_won_=won;magazine_wait_=false;magazine_capture_=false;}
         else if(throwdown&&end_throwdown_&&!tables.empty()){screen=end_throwdown_.get();end_throwdown_->set_tables(std::move(tables));end_throwdown_->set_throwdown(throwdown);}
         else if(won&&end_table_&&!tables.empty()&&tables.front().rows.size()>=2){screen=end_table_.get();end_table_->set_tables(std::move(tables));}
         if(!screen)return false;
@@ -214,6 +215,7 @@ public:
         if(end_table_&&end_table_->is_open())return end_table_.get();
         if(end_throwdown_&&end_throwdown_->is_open())return end_throwdown_.get();
         if(end_photo_&&end_photo_->is_open())return end_photo_.get();
+        if(end_magazine_&&end_magazine_->is_open())return end_magazine_.get();
         if(end_teams_&&end_teams_->is_open())return end_teams_.get();
         if(end_failed_&&end_failed_->is_open())return end_failed_.get();return nullptr;}
     bool end_challenge_active()const{return open_end_screen()!=nullptr;}
@@ -235,7 +237,26 @@ public:
             std::free(test);}
         return out;}
     // ==== career story ==== the photo picker's shot (0-based) while it is open: the held photo scene shows that shot.
-    std::optional<int> photo_index()const{return end_photo_&&end_photo_->is_open()?std::optional<int>(end_photo_->photo_index()):std::nullopt;}
+    // (also while the magazine page of that photo is up: the held scene stays behind it)
+    std::optional<int> photo_index()const{return end_photo_&&(end_photo_->is_open()||magazine_open())?std::optional<int>(end_photo_->photo_index()):std::nullopt;}
+    // ==== career story ==== the magazine page after the photo picker (TU3: the picker's confirm 82617FE8 pushes FE state 69
+    // FrontEndState_MagazinePromo for a cover challenge). `state` = the page (the movie's SetState 0..6), -1 = the challenge
+    // is no cover: the picker's A is the choice at once. With a page: A in the picker holds the choice, the host takes the
+    // photo (take_magazine_capture -> a frame without UI -> the "photo:career" image), then show_magazine() swaps the
+    // picker for the page; the page's A / B are the picker's option slots 0 / 1.
+    void set_magazine_page(int state){magazine_state_=state;}
+    bool magazine_open()const{return end_magazine_&&end_magazine_->is_open();}
+    bool magazine_waiting()const{return magazine_wait_;}
+    bool take_magazine_capture(){return std::exchange(magazine_capture_,false);}
+    static constexpr std::uint32_t kCareerPhotoWidth=1280,kCareerPhotoHeight=720;
+    std::optional<std::uint32_t> career_photo_slot()const{return career_photo_slot_;}
+    void show_magazine(){
+        if(!magazine_wait_||!end_magazine_)return;
+        magazine_wait_=false;
+        if(end_photo_&&end_photo_->is_open())end_photo_->close();
+        end_magazine_->set_magazine(magazine_state_,"photo:career");
+        end_magazine_->setup(photo_slots_,photo_won_,false);end_magazine_->open();
+        std::cout<<"MISSION_END_SCREEN magazine page "<<magazine_state_<<std::endl;}
     // ==== career chain ==== the rewards overlay (screens/unlock/unlockoverlay, FERewardSummary) after the result screen's Continue.
     bool open_reward_summary(const assets::RewardSummaryModel& model){if(!reward_summary_)return false;reward_summary_->setup(model);reward_summary_->open();return true;}
     bool reward_summary_active()const{return reward_summary_&&reward_summary_->is_open();}
@@ -290,7 +311,11 @@ public:
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
         auto* screen=open_end_screen();if(!screen)return std::nullopt;
-        if(screen->input(input)){screen->close();return screen->take_choice();}
+        if(magazine_wait_)return std::nullopt; // the photo is being taken: the picker takes nothing more
+        if(screen->input(input)){
+            if(screen==end_photo_.get()&&end_photo_->photo_confirmed()&&magazine_state_>=0&&end_magazine_&&career_photo_slot_){
+                (void)screen->take_choice();magazine_wait_=true;magazine_capture_=true;return std::nullopt;} // the page first
+            screen->close();return screen->take_choice();}
         return std::nullopt;}
     assets::HudObjectiveScreen* hud_objective_screen()const{return hud_objective.get();}
     assets::HudDistanceScreen* hud_distance_screen()const{return hud_distance.get();}
@@ -973,7 +998,7 @@ public:
         if(hud_objective){for(const auto& cue:hud_objective->sounds)dispatch_sound(cue);hud_objective->sounds.clear();}
         if(killed_it_){for(const auto& cue:killed_it_->sounds)dispatch_sound(cue);killed_it_->sounds.clear();
             for(const auto& r:killed_it_->requests)std::cout<<"KILLED_IT movie request "<<r<<" (render effect / camera shake not ported)\n";killed_it_->requests.clear();}
-        for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get(),end_photo_.get(),end_teams_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
+        for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get(),end_photo_.get(),end_teams_.get(),end_magazine_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
         if(reward_summary_){for(const auto& cue:reward_summary_->sounds)dispatch_sound(cue);reward_summary_->sounds.clear();}
         if(milestone_unlock_){for(const auto& cue:milestone_unlock_->sounds)dispatch_sound(cue);milestone_unlock_->sounds.clear();}
         if(teammate_unlock_){for(const auto& cue:teammate_unlock_->sounds)dispatch_sound(cue);teammate_unlock_->sounds.clear();}
@@ -989,7 +1014,7 @@ public:
         if(hud_leaderboard_&&!pause_fe->active()&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== career story ==== the standings box
         if(hud_dpo_&&!pause_fe->active()&&!loading_outro){hud_dpo_->update(dt);hud_dpo_->render(pause_vertices,pause_batches);}                         // ==== career story ==== the DPO box
         if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
-        for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get(),end_photo_.get(),end_teams_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
+        for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get(),end_photo_.get(),end_teams_.get(),end_magazine_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         if(milestone_unlock_&&milestone_unlock_->is_open()){milestone_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)milestone_unlock_->render(pause_vertices,pause_batches);} // ==== career story ==== milestone unlock
         if(teammate_unlock_&&teammate_unlock_->is_open()){teammate_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)teammate_unlock_->render(pause_vertices,pause_batches);
@@ -1514,6 +1539,10 @@ private:
         if(const auto context=load_movie("source/screens/challenge/photoselect")){ // ==== career story ==== the photo picker
             try{end_photo_=std::make_unique<assets::EndChallengeScreen>(context,"PhotoSelect");configure_screen(*end_photo_);}
             catch(const std::exception& error){std::cout<<"MISSION_END_SCREEN photo picker movie unavailable: "<<error.what()<<'\n';}}
+        if(const auto context=load_movie("source/screens/mags_promo/mags_promo")){ // ==== career story ==== the magazine page (screen 115)
+            try{end_magazine_=std::make_unique<assets::EndChallengeScreen>(context,"MagazinePromo");configure_screen(*end_magazine_);}
+            catch(const std::exception& error){std::cout<<"MISSION_END_SCREEN magazine movie unavailable: "<<error.what()<<std::endl;}}
+        else std::cout<<"MISSION_END_SCREEN magazine movie not found"<<std::endl;
         if(const auto context=load_movie("source/screens/challenge/throwdownresults")){ // ==== career story ==== the 1-Up result
             try{end_throwdown_=std::make_unique<assets::EndChallengeScreen>(context,"ThrowDownEndChallengeOptions");configure_screen(*end_throwdown_);}
             catch(const std::exception& error){std::cout<<"MISSION_END_SCREEN throw-down movie unavailable: "<<error.what()<<'\n';}}
@@ -1816,6 +1845,12 @@ private:
             blank.rgba.assign(static_cast<std::size_t>(kMovieWidth)*kMovieHeight*4,0);
             for(std::size_t texel=3;texel<blank.rgba.size();texel+=4)blank.rgba[texel]=255; // opaque black: the screen fade draws it before any movie played
             pause_textures.push_back(std::move(blank));
+            // ==== career story ==== the photo of a magazine cover challenge (the page's picture: MagazinePromo.GetPhotoMemcardAsset)
+            {assets::SkateTexture photo;photo.name="photo:career";photo.width=kCareerPhotoWidth;photo.height=kCareerPhotoHeight;
+                photo.rgba.assign(static_cast<std::size_t>(kCareerPhotoWidth)*kCareerPhotoHeight*4,255);
+                career_photo_slot_=static_cast<std::uint32_t>(pause_textures.size());
+                fe_images["photo:career"]={*career_photo_slot_,kCareerPhotoWidth,kCareerPhotoHeight};
+                pause_textures.push_back(std::move(photo));}
             // ==== career story ==== the team logos from the GAME: the choices are the children of db.big's
             // challenge_team_logos/predefined (name `logo_<x>`, asset id text in field C25F26D48CEABD7C) and each picture is
             // data/fe/cas/logos/logo_object_team_logo_<x>_mat.rx2 of fedynamic.big (as the start-up preview reads them). The
@@ -2312,6 +2347,10 @@ private:
     std::unique_ptr<assets::EndChallengeScreen> end_table_;                  // ==== career story ==== the standings table (screen 33)
     std::unique_ptr<assets::EndChallengeScreen> end_throwdown_;              // ==== career story ==== the 1-Up result (screen 24)
     std::unique_ptr<assets::EndChallengeScreen> end_photo_;                  // ==== career story ==== the photo picker (screen 89)
+    std::unique_ptr<assets::EndChallengeScreen> end_magazine_;               // ==== career story ==== the magazine page (screen 115)
+    std::vector<assets::EndMissionOption> photo_slots_;bool photo_won_=true; // the picker's options, for the page after it
+    int magazine_state_=-1;bool magazine_wait_=false,magazine_capture_=false;
+    std::optional<std::uint32_t> career_photo_slot_;
     std::unique_ptr<assets::EndChallengeScreen> end_teams_;                  // ==== career story ==== the team result (screen 35)
     std::unique_ptr<assets::RewardSummaryScreen> reward_summary_; // ==== career chain ==== unlockoverlay
     std::unique_ptr<assets::MilestoneUnlockScreen> milestone_unlock_; // ==== career story ==== unlock_milestone

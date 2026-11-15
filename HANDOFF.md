@@ -299,6 +299,16 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   INFERRED. Test hooks: --test-teammate N, SKATE3_TEST_TEAMMATE_NAMES=a,b. Not done: the Challenge Map's chooser (state
   22). Still open on the branch: photo depth of field / camera sticks / magazine page, real trick scoring for contest
   opponents, the party-play fold-in (the user's call), the user's retest.
+- STOPPED HERE (2026-11-15 evening; the user ended the day: "finish up take notes well get started tomorrow"). WORK IN
+  PROGRESS, committed but NOT wired and never run: THE MAGAZINE PAGE after a cover photo challenge (TU3: the photo
+  picker's confirm 82617FE8 pushes FE state 69 FrontEndState_MagazinePromo, movie screens/mags_promo/mags_promo). In
+  the tree: DebugViewer::request_capture(cb, without_ui) (one frame drawn with no UI layer),
+  EndChallengeScreen::set_magazine(state, asset), PauseMenuHost end_magazine_ / "photo:career" image slot /
+  set_magazine_page / take_magazine_capture / show_magazine. Inert until tools/deck_viewer/main.cpp calls
+  set_magazine_page. NEXT: wire main.cpp (the page from the challenge's cover class read from db.big, the capture, the
+  texture, show_magazine), hidden run on photo_univ_05, docs section 37, ctest. The step list is the "END OF DAY" entry
+  of the session notes NOTES.md (side-session-notes\...\career-story), the research is magazine-cover-report.md beside
+  it. Nothing on career-story is merged or pushed; the user has not retested the branch.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

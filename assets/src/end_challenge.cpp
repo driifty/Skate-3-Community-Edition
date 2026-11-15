@@ -22,7 +22,13 @@ const char* end_mission_option_text(EndMissionOption o) {
     return i < table.size() ? table[i] : "ID_COMMON_UNKNOWN";
 }
 EndChallengeScreen::EndChallengeScreen(std::shared_ptr<const AptMovieContext> movie, std::string name)
-    : RetailScreen(std::move(movie), std::move(name), {"Mission", "Audio", "HUDComponents", "FELeaderboard"}) {}
+    : RetailScreen(std::move(movie), std::move(name), {"Mission", "Audio", "HUDComponents", "FELeaderboard", "MagazinePromo"}) {}
+void EndChallengeScreen::set_magazine(int state, std::string asset) {
+    magazine_ = true;
+    magazine_state_ = state;
+    magazine_asset_ = std::move(asset);
+    rebuild_each_open_ = true; // every page starts from the movie's first frame (the page clips are set by SetState once)
+}
 void EndChallengeScreen::set_photo_selection(int count, bool selectable, int layout) {
     photo_ = true;
     photo_count_ = std::max(0, count);
@@ -35,6 +41,7 @@ void EndChallengeScreen::set_photo_selection(int count, bool selectable, int lay
 }
 // The native FE state's first SetState: highlight photo 0 in the bar (PhotoSelect state, INFERRED: +84 = 0 on enter).
 void EndChallengeScreen::on_open() {
+    if (magazine_) { queue_state(magazine_state_); return; } // FrontEndState_MagazinePromo: SetState(coverage class)
     if (photo_ && photo_selectable_ && photo_count_ > 0) queue_state(photo_index_);
 }
 void EndChallengeScreen::setup(std::vector<EndMissionOption> slots, bool won, bool killed_it) {
@@ -45,6 +52,12 @@ void EndChallengeScreen::setup(std::vector<EndMissionOption> slots, bool won, bo
     choice_.reset();
 }
 bool EndChallengeScreen::on_input(FeInput input) {
+    if (magazine_) { // the movie's UpdateInput is empty: the native state takes A (Continue) and B (Retry)
+        const int slot = input == FeInput::select ? 0 : input == FeInput::back ? 1 : -1;
+        if (slot < 0 || slot >= static_cast<int>(slots_.size()) || slots_[slot] == EndMissionOption::Unknown) return false;
+        choice_ = resolve_end_mission_option(slots_[slot], won_);
+        return true;
+    }
     if (photo_) {
         // The picker movie has an empty UpdateInput: every key is the native state's (sub_82617458, INFERRED mapping from the
         // glyphs the movie shows). SetState(-1) / (-2) flash the next / previous arrow, SetState(k) moves the bar to photo k,
@@ -163,6 +176,14 @@ std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std:
         }
     }
     if (object == "Game" && method == "IsOnlineMode") return AptValue::of(false);
+    if (object == "MagazinePromo" && method == "GetPhotoMemcardAsset") return AptValue::of(magazine_asset_);
+    if (object == "Game" && method == "GetOnlineTimeRemainingString") return AptValue::of(std::string());
+    if (magazine_ && object == "Game" && method == "ImageRenderer_LoadAsset") { // the page clip's LoadAsset(asset, 1)
+        if (!args.empty() && args[0].to_string() == magazine_asset_ && !magazine_asset_.empty())
+            return invoke(AptValue::of("Game"), "ImageRenderer_Load", std::array{AptValue::of(magazine_asset_), args.size() > 1 ? args[1] : AptValue{}});
+        events.push_back("magazine image not available: " + (args.empty() ? std::string() : args[0].to_string()));
+        return AptValue{};
+    }
     if (object == "Game" && method == "ImageRenderer_LoadTeamLogo") { // image_renderer.LoadTeamLogoTexture(team, 1)
         std::string a; for (const auto& v : args) a += v.to_string() + ",";
         events.push_back("LOGO ImageRenderer_LoadTeamLogo(" + a + ")");

@@ -404,7 +404,9 @@ public:
     // Capture the next frame's internal render image to a PNG.
     void request_screenshot(std::filesystem::path);
     // Capture the next frame's internal render image into memory; the callback runs once that frame is drawn.
-    void request_capture(std::function<void(const render::Capture&)>);
+    // `without_ui`: that one frame is drawn (and presented) with no UI layer and no screen blur: the scene alone (the
+    // career photo of a magazine cover challenge; HOST, TU3 renders the photo into its own target).
+    void request_capture(std::function<void(const render::Capture&)>, bool without_ui = false);
     // ==== skater photo ==== (research/CAS_SKATER_PHOTO.md) the next frame also draws TU3's photo OFF SCREEN (its own target at the
     // internal image's size, VulkanRenderer::draw_offscreen; TU3: RenderMan +664): the skater and board only (no map, UI, ribbons,
     // shadows or post effects), cleared to `clear_colour` with `backdrop` (world-space UI-textured triangles) drawn first, with the

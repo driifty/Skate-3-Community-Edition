@@ -622,6 +622,7 @@ struct DebugViewer::Impl {
     int screenshot_index = 0, resize_step = 0;
     std::optional<std::filesystem::path> pending_screenshot;
     std::function<void(const Capture&)> pending_capture; // request_capture (host portrait pass)
+    bool capture_without_ui = false;                      // request_capture(..., true): that frame has no UI layer
     std::optional<DebugViewer::PhotoFrame> photo_frame; // ==== skater photo ==== set_photo_frame: the next frame draws it off screen
     bool presentation_held = false;                      // ==== skater photo ==== set_presentation_held: no draw, no present
     // HOST diagnostic (SKATE3_PRESENT_DUMP=<folder>[,<frames>]): every presented frame's image is read back (the internal image the
@@ -2815,6 +2816,11 @@ struct DebugViewer::Impl {
             }
         }
         const bool dump_presented = !present_dump.folder.empty();
+        if (pending_capture && capture_without_ui && !photo_frame && !presentation_held) { // the scene alone, this frame only
+            auto& q = photo_params ? *photo_params : photo_params.emplace(params); // a copy: `params` persists
+            q.ui = {};
+            q.screen_blur.enabled = false;
+        }
         if (photo_frame && photo_params) { // ==== skater photo ==== its own off-screen target (TU3 RenderMan +664); nothing presented
             // (photo_params without photo_frame is the Replay Editor's look for this frame: drawn and presented below)
             Capture photo;
@@ -2847,7 +2853,7 @@ struct DebugViewer::Impl {
                 std::cout << "SCREENSHOT " << pending_screenshot->string() << ' ' << capture.width << 'x' << capture.height << '\n';
                 pending_screenshot.reset();
             }
-            if (pending_capture) std::exchange(pending_capture, {})(capture);
+            if (pending_capture) { capture_without_ui = false; std::exchange(pending_capture, {})(capture); }
             if (last_frame) window->close();
         }
         params.debug_tested = {};
@@ -3131,7 +3137,10 @@ void DebugViewer::set_preview_visible(bool value){impl_->preview_visible=value;}
 bool DebugViewer::character_pose_ready() const {return !impl_->character || impl_->character_poses.size()==impl_->character->skin->joint_names.size();}
 std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }
 void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_screenshot = std::move(p); }
-void DebugViewer::request_capture(std::function<void(const render::Capture&)> done) { impl_->pending_capture = std::move(done); }
+void DebugViewer::request_capture(std::function<void(const render::Capture&)> done, bool without_ui) {
+    impl_->pending_capture = std::move(done);
+    impl_->capture_without_ui = without_ui;
+}
 void DebugViewer::set_photo_frame(std::optional<PhotoFrame> photo) { impl_->photo_frame = std::move(photo); } // ==== skater photo ====
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
 void DebugViewer::set_zombie_look(bool on) { impl_->zombie_look = on; } // ==== cheat codes ====
