@@ -267,6 +267,11 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   landing before he steps off his board, stands at the end of the route, gets a new graph on a retry. Open: the user's
   retest of all five; the "A-pose" half of the Reda report (no cause found); the new-leader announcer line; AI skater
   animation in general ("really ass": not reviewed beyond the leader's route end).
+- Then (2026-11-15 late night, commits 08c83c2, 37f4478; research/CAREER_STORY.md section 29): MAIN CAST VOICES
+  (viewer/src/rwac/ealayer3.hpp = the Rust engine's EALayer3 decoder; lines picked by speaker; HOST repeat gates), the
+  announcer's new-leader line for the player, the 1-Up pro rides his recorded lines with the camera on him
+  (SwitchCamera), photo picker contrast. Closed as retail facts: no filmer is ever spawned by the scripts; 1up_dwmc_01
+  has no competitor. Open: the 1-Up round start locator, living-world voices, speech tuning records, pro name lines.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
