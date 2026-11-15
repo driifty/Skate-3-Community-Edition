@@ -2516,6 +2516,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // scene is made, so the launched challenge's first, then the district's challenges still to play (every one on the
         // process's first scene), up to kOpponentModels characters; a competitor past that rides as a random skater as before.
         std::map<std::string,std::vector<std::filesystem::path>> mission_opponent_models; // lower-case challenge id -> its competitors' models by index (empty path: none)
+        // ==== career story ==== the player's teammates ride a team challenge as themselves: teammate t is CAC slot t of the
+        // profile (TeamData member t - 1), his model built from that record as Call Skater builds it (call_skater_model). They
+        // load beside the leader like the opponents (HOST: the first two; a team contest has one teammate). The AI id on the
+        // player's side of Online.SetTeam takes the model (ChallengeBridge::teammate_index).
+        std::vector<std::filesystem::path> teammate_models;
         if(npc_tables.retail&&!scene_picker&&options.game_big_dir){
             constexpr std::size_t kOpponentModels=9;std::set<std::string> recipes;
             const auto to_play=[&](const std::string& id){
@@ -2537,6 +2542,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     lw_other_leaders.push_back(*model);
                     std::cout<<"MISSION_OPPONENT "<<c.challenge<<' '<<c.index+1<<": "<<c.ai_record<<" -> "<<c.recipe<<" ("<<model->filename().string()<<")\n";}
             }
+            try{
+                auto& team_profile=viewer::host::PauseMenuHost::profile_save();
+                // (a process's first scene reaches this before the profile is opened further down: open it here the same way)
+                if(team_profile.path().empty())team_profile.open(viewer::host::resolve_demo_asset(native_profile_dir));
+                if(auto& cas=viewer::host::PauseMenuHost::cas_session();!cas.profile){cas.profile=&team_profile;cas.data_dir=viewer::host::resolve_demo_asset("private/menu/cas");cas.record_path=viewer::host::resolve_demo_asset("private/cas")/"record.txt";}
+                if(options.game_big_dir)assets::set_cas_game_data(*options.game_big_dir);
+                if(team_profile.path().empty()||!viewer::host::PauseMenuHost::cas_session().profile)std::cout<<"MISSION_TEAMMATE: the profile is not open yet in this scene (teammates ride as ambient skaters)"<<std::endl;
+                else if(const auto* leaf=team_profile.leaf(assets::save_tag::career_group,assets::kSaveTeamDataTag)){
+                        const auto team=assets::decode_save_team_data(*leaf);
+                        int active=0;for(const auto& member:team.members)active+=member.active?1:0; // (the player counts)
+                        std::cout<<"MISSION_TEAMMATE: "<<(std::max)(0,active-1)<<" teammate(s) in the profile"<<std::endl;
+                        for(int mate=1;mate<active&&mate<=2;++mate){
+                            const auto model=call_skater_model("teammate_0"+std::to_string(mate),mate,options.game_big_dir);
+                            if(model.empty())break;
+                            teammate_models.push_back(model);
+                            if(model!=lw_leader_model&&std::find(lw_other_leaders.begin(),lw_other_leaders.end(),model)==lw_other_leaders.end())lw_other_leaders.push_back(model);
+                            std::cout<<"MISSION_TEAMMATE "<<mate<<": "<<model.filename().string()<<"\n";}}
+            }catch(const std::exception& error){std::cout<<"MISSION_TEAMMATE models not built: "<<error.what()<<"\n";}
         }
 #else
         const bool lw_signups_here=false;const std::vector<std::filesystem::path> lw_other_leaders;
@@ -3158,7 +3181,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<double> reel_end;int reel_idle_frames=0; // the recording time the running reel ends at (kept across its scenes)
         std::vector<std::string> round_hulls; // ==== career story ==== the contest round's props hulls the graph has loaded
         std::map<int,viewer::host::ChallengeBridge::AiTeleport> rider_places; // ==== career story ==== AI.RepositionAI of the riders, until applied
-        float photo_contrast=0.f; // (D-pad left / right: the movie's Contrast glyphs; HOST step and range as brightness / saturation)
+        float photo_contrast=0.f;
+        // The picker's effects are STEPS of float tables (TU3 input handler sub_82617458: an index per effect into the Attrib
+        // collection nis_custom_photo, class 5CFA2765DFA23B43 of data/db/skatercollections, read here from db.big): brightness
+        // (D-pad up / down, field ..C8D671C4, 9 values -0.2 .. 0.2), contrast (D-pad right / left, ..6B442E64, -0.5 .. 1.0),
+        // saturation (RB / LB, ..810D2AF9, -1 .. 1); each clamped at the table's ends, starting at its 0 entry; Y resets all
+        // (cMsgNISPhotoReset). INFERRED: which table is which effect (glyph order and value ranges). NOT done: depth of field
+        // (X: field F35B9698B1AD85CB, the port has no DOF pass) and the camera sticks (not recovered).
+        std::array<std::vector<float>,3> photo_tables;std::array<int,3> photo_steps{-1,-1,-1};bool photo_tables_read=false;
         float photo_brightness=0.f,photo_saturation=0.f;bool photo_look_set=false; // ==== career story ==== the photo picker's picture effects (0 = as shot)
         // ==== cutscenes ==== the speech of the scene being played (nis_speech.hpp: the take's channel 32 / 33 events -> nis.big
         // streams). User play 2026-11-15: "no voicelines in cutscenes".
@@ -8292,13 +8322,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 if(spch_line||story_nis)continue; // one voice-over at a time (TU3: an event without the interrupt bit is dropped)
                                 if(cast){const auto last=spch_last.find({line.character,line.id});
                                     if(spch_time<spch_quiet_until||(last!=spch_last.end()&&spch_time-last->second<12.))continue;}
-                                auto found=spch_projects.find(project);
-                                if(found==spch_projects.end()){
-                                    std::shared_ptr<viewer::spch_speech::Project> loaded;
-                                    try{loaded=std::make_shared<viewer::spch_speech::Project>(options.game_big_dir->parent_path()/"audio"/"english"/(std::string(project)+"speech.big"),project);
-                                        std::cout<<"SPCH_SPEECH "<<project<<": "<<loaded->events()<<" events, "<<loaded->banks()<<" banks"<<std::endl;}
-                                    catch(const std::exception& error){std::cout<<"SPCH_SPEECH "<<project<<" unavailable: "<<error.what()<<std::endl;}
-                                    found=spch_projects.emplace(project,std::move(loaded)).first;}
+                                const auto bank_of=[&](const char* name){ // the speech project, read from the game's archive on first use
+                                    auto known=spch_projects.find(name);
+                                    if(known==spch_projects.end()){
+                                        std::shared_ptr<viewer::spch_speech::Project> loaded;
+                                        try{loaded=std::make_shared<viewer::spch_speech::Project>(options.game_big_dir->parent_path()/"audio"/"english"/(std::string(name)+"speech.big"),name);
+                                            std::cout<<"SPCH_SPEECH "<<name<<": "<<loaded->events()<<" events, "<<loaded->banks()<<" banks"<<std::endl;}
+                                        catch(const std::exception& error){std::cout<<"SPCH_SPEECH "<<name<<" unavailable: "<<error.what()<<std::endl;}
+                                        known=spch_projects.emplace(name,std::move(loaded)).first;}
+                                    return known;};
+                                auto found=bank_of(project);
                                 if(!found->second)continue;
                                 std::array<std::uint32_t,8> parameters{};
                                 if(line.character==40)parameters[1]=line.host==30?2u:line.host==31?4u:1u;
@@ -8310,6 +8343,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     // (seen in the data: 411 with it draws 411_35_Newlead_Plyr); a pro needs his pro_id_ANN mask: NOT YET
                                     if(line.param==-100)parameters[4]=1u;}
                                 auto samples=cast?found->second->pick_speaker(line.id,line.character,spch_random):found->second->pick(line.id,parameters,spch_random);
+                                // a speaker who is not in the main cast bank is a living-world voice (TU3 PlayLivingWorldMissionSpeech 824AB590:
+                                // the character's aud_pedestrian class decides; here the bank that has the speaker's sentence)
+                                if(cast&&samples.empty())if(const auto street=bank_of("livingworld");street->second){
+                                    samples=street->second->pick_speaker(line.id,line.character,spch_random);
+                                    if(!samples.empty()){found=street;project="livingworld";}}
                                 if(samples.empty()){once(cast?"no main cast sentence of this speaker (a living-world voice, or none: silent)":"no SPCH sentence for these parameters (silent)");continue;}
                                 if(cast)spch_last[{line.character,line.id}]=spch_time;
                                 spch_line=std::make_unique<viewer::spch_speech::Line>(found->second,std::move(samples),std::string(project)+" line "+std::to_string(line.id));
@@ -8472,6 +8510,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 std::filesystem::path own_model; // ==== career story ==== the competitor's own character (AI slot id = Competitors index + 1)
                                 if(const auto models=mission_opponent_models.find(viewer::host::MissionNpcTables::lower(active->id));
                                    models!=mission_opponent_models.end())if(const auto entry=challenge_bridge->competitor_index(id);entry&&static_cast<std::size_t>(*entry)<models->second.size())own_model=models->second[static_cast<std::size_t>(*entry)];
+                                if(own_model.empty())if(const auto mate=challenge_bridge->teammate_index(id);mate&&static_cast<std::size_t>(*mate)<teammate_models.size())own_model=teammate_models[static_cast<std::size_t>(*mate)]; // a teammate: his own skater
                                 if(!lw_system->start_rider(id,std::move(route),slot,own_model)){rider_failed.insert(id);
                                     std::cout<<"CHALLENGE_RIDER "<<id<<": no free AI skater to ride (the living world's AI skaters are not loaded)"<<std::endl;}
                             }
@@ -8497,6 +8536,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     std::filesystem::path own_model;
                                     if(const auto models=mission_opponent_models.find(viewer::host::MissionNpcTables::lower(active->id));
                                        models!=mission_opponent_models.end())if(const auto entry=challenge_bridge->competitor_index(id);entry&&static_cast<std::size_t>(*entry)<models->second.size())own_model=models->second[static_cast<std::size_t>(*entry)];
+                                if(own_model.empty())if(const auto mate=challenge_bridge->teammate_index(id);mate&&static_cast<std::size_t>(*mate)<teammate_models.size())own_model=teammate_models[static_cast<std::size_t>(*mate)]; // a teammate: his own skater
                                     lw_system->start_rider(id,std::move(route),spot,own_model);
                                     std::cout<<"CHALLENGE_RIDER "<<id<<" placed at "<<place->second.locator<<" slot "<<place->second.position<<" ("<<spot[12]<<','<<spot[13]<<','<<spot[14]
                                              <<"), chain "<<best<<" begins "<<std::sqrt(best_d)<<" m away"<<std::endl;
@@ -10901,12 +10941,35 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // D-pad up / down brightness, LB / RB saturation, D-pad left / right contrast (the Replay Editor's contrast value,
                         // 0 = as shot: INFERRED neutral). HOST step sizes (INFERRED); depth of field (X) and the camera rotate / zoom
                         // sticks are NOT done (TU3 ranges not recovered).
-                        if(edge(XINPUT_GAMEPAD_DPAD_UP))photo_brightness=(std::min)(0.5f,photo_brightness+0.05f);
-                        if(edge(XINPUT_GAMEPAD_DPAD_DOWN))photo_brightness=(std::max)(-0.5f,photo_brightness-0.05f);
-                        if(edge(XINPUT_GAMEPAD_RIGHT_SHOULDER))photo_saturation=(std::min)(1.f,photo_saturation+0.1f);
-                        if(edge(XINPUT_GAMEPAD_LEFT_SHOULDER))photo_saturation=(std::max)(-1.f,photo_saturation-0.1f);
-                        if(edge(XINPUT_GAMEPAD_DPAD_RIGHT))photo_contrast=(std::min)(1.f,photo_contrast+0.1f);
-                        if(edge(XINPUT_GAMEPAD_DPAD_LEFT))photo_contrast=(std::max)(-1.f,photo_contrast-0.1f);}
+                        if(!photo_tables_read){photo_tables_read=true;
+                            static constexpr std::uint32_t fields[3]{0xC8D671C4u,0x810D2AF9u,0x6B442E64u}; // brightness, saturation, contrast
+                            if(retail_challenges&&retail_challenges->db)if(const auto* vault=retail_challenges->db->vault("data/db/skatercollections"))
+                                for(const auto& collection:vault->collections()){
+                                    if(collection.class_key!=0x5CFA2765DFA23B43ull)continue;
+                                    for(const auto& value:collection.values)for(std::size_t k=0;k<3;++k){
+                                        if(!photo_tables[k].empty()||!value.array||(static_cast<std::uint32_t>(value.field)!=fields[k]&&static_cast<std::uint32_t>(value.field>>32)!=fields[k]))continue;
+                                        for(const auto& item:value.array->items)if(item.size()>=4)
+                                            photo_tables[k].push_back(std::bit_cast<float>(std::uint32_t(item[0])<<24|std::uint32_t(item[1])<<16|std::uint32_t(item[2])<<8|std::uint32_t(item[3])));}}
+                            static constexpr const char* names[3]{"brightness","saturation","contrast"};
+                            for(std::size_t k=0;k<3;++k){
+                                if(photo_tables[k].empty()){ // (db.big without the collection: the retail values)
+                                    if(k==0)photo_tables[k]={-0.2f,-0.15f,-0.1f,-0.05f,0.f,0.05f,0.1f,0.15f,0.2f};
+                                    else if(k==1)photo_tables[k]={-1.f,-0.75f,-0.5f,-0.25f,0.f,0.25f,0.5f,0.75f,1.f};
+                                    else photo_tables[k]={-0.5f,-0.375f,-0.25f,-0.125f,0.f,0.25f,0.5f,0.75f,1.f};
+                                    std::cout<<"PHOTO_PICKER "<<names[k]<<" table not found in nis_custom_photo: the retail values stand in"<<std::endl;}
+                                else{std::cout<<"PHOTO_PICKER "<<names[k]<<" steps (nis_custom_photo):";for(const float v:photo_tables[k])std::cout<<' '<<v;std::cout<<std::endl;}}}
+                        const auto photo_step=[&](std::size_t k,int by){
+                            const auto& table=photo_tables[k];if(table.empty())return 0.f;
+                            if(photo_steps[k]<0){photo_steps[k]=0;for(std::size_t i=0;i<table.size();++i)if(std::fabs(table[i])<std::fabs(table[static_cast<std::size_t>(photo_steps[k])]))photo_steps[k]=static_cast<int>(i);} // the 0 entry
+                            photo_steps[k]=std::clamp(photo_steps[k]+by,0,static_cast<int>(table.size())-1);
+                            return table[static_cast<std::size_t>(photo_steps[k])];};
+                        if(edge(XINPUT_GAMEPAD_DPAD_UP))photo_brightness=photo_step(0,1);
+                        if(edge(XINPUT_GAMEPAD_DPAD_DOWN))photo_brightness=photo_step(0,-1);
+                        if(edge(XINPUT_GAMEPAD_RIGHT_SHOULDER))photo_saturation=photo_step(1,1);
+                        if(edge(XINPUT_GAMEPAD_LEFT_SHOULDER))photo_saturation=photo_step(1,-1);
+                        if(edge(XINPUT_GAMEPAD_DPAD_RIGHT))photo_contrast=photo_step(2,1);
+                        if(edge(XINPUT_GAMEPAD_DPAD_LEFT))photo_contrast=photo_step(2,-1);
+                        if(edge(XINPUT_GAMEPAD_Y)){photo_brightness=photo_saturation=photo_contrast=0.f;photo_steps={-1,-1,-1};}}
                     end_screen_buttons=end_pad;
                     if(in){end_screen_input_consumed=true;if(const auto choice=menu->end_challenge_input(*in)){
                         std::cout<<"MISSION_END_SCREEN choice "<<assets::end_mission_option_text(*choice)<<'\n';
@@ -11069,7 +11132,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(photo_saturation!=0.f)look.saturate=photo_saturation;
                         viewer.set_replay_look(look);photo_look_set=true;}
                     else if(photo_look_set){viewer.set_replay_look(std::nullopt);photo_look_set=false;}
-                    if(!menu->photo_index())photo_brightness=photo_saturation=photo_contrast=0.f;}
+                    if(!menu->photo_index()){photo_brightness=photo_saturation=photo_contrast=0.f;photo_steps={-1,-1,-1};}}
                 if(menu&&menu->hud_objective_screen()){auto objective_box=mission_host->objective_hud_model();
                     if(menu->photo_index())objective_box={}; // ==== career story ==== the photo picker has the bottom of the screen: no objective box under it
                     menu->hud_objective_screen()->set_model(std::move(objective_box));}

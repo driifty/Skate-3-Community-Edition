@@ -1360,13 +1360,22 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
     // missions.big group is not named like it (film_univ_09 -> tut_univ_01, film_skpk_univ_01 -> tut_skpk_univ_01, the
     // tut_skpk_* and hom_*_sp records): its volumes, locators and indicator splines are in its ASSET GROUP, the group of its
     // Location locator (RECOVERED from the data, session notes mission-pres-report.md). The id is tried first, as before.
-    const std::string own_group = lower(m.id);
+    // ==== career story ==== a challenge whose id begins with a digit keeps its missions.big group under `_<id>` (the 1-Ups:
+    // `_1up_univ_01`, its locators `_1up_univ_01_startlocator_round_1`): without this none of them had a volume, a locator
+    // or a start slot.
+    const std::string own_group = [&] {
+        const std::string id = lower(m.id), under = "_" + id;
+        const auto& groups = scope >= 0 ? spatial.group_triggers_package[static_cast<std::size_t>(scope)] : spatial.group_triggers_base;
+        const bool plain = groups.contains(id) || spatial.mission_locators_by_group.contains(id);
+        const bool underscored = groups.contains(under) || spatial.mission_locators_by_group.contains(under);
+        return !plain && underscored ? under : id;
+    }();
     const std::string asset_group = asset_group_of(location_name(model.field(g, k.location, scope))).value_or(own_group);
     // the challenge's own trigger volumes: the volumes of the mission group named like the challenge
     std::vector<const Trigger*> volumes;
     {
         const auto& groups = scope >= 0 ? spatial.group_triggers_package[static_cast<std::size_t>(scope)] : spatial.group_triggers_base;
-        if (const auto it = groups.find(lower(m.id)); it != groups.end()) volumes = it->second;
+        if (const auto it = groups.find(own_group); it != groups.end()) volumes = it->second;
         else if (const auto it2 = groups.find(asset_group); asset_group != own_group && it2 != groups.end()) volumes = it2->second;
         // ==== career story ==== an `_ol` record has no group of its own: its volumes are in its twin's group (RECOVERED from the
         // data: race_dwtn_03's group holds `race_dwtn_03_racegate_FINISH_ol`; race_dwtn_03_ol is the career's race and had no
@@ -1407,7 +1416,7 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
 
     // ---- the mission-local start (prepare_district.py:143-168): the StartLocation locator of the challenge's own arena
     const std::vector<const MissionLocator*>* group_locators = nullptr;
-    if (const auto it = spatial.mission_locators_by_group.find(lower(m.id)); it != spatial.mission_locators_by_group.end()) group_locators = &it->second;
+    if (const auto it = spatial.mission_locators_by_group.find(own_group); it != spatial.mission_locators_by_group.end()) group_locators = &it->second;
     else if (const auto it2 = spatial.mission_locators_by_group.find(asset_group); it2 != spatial.mission_locators_by_group.end()) group_locators = &it2->second;
     const auto start_field = local_field(k.start_location);
     const bool has_start_name = start_field && !start_field.value->array && start_field.value->type == k.t_location && start_field.value->raw.size() >= 4;
@@ -1556,7 +1565,7 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
             out.source = ind.kind;
             out.spline_guid = ind.guid;
             if (ind.kind == 1) {
-                auto it = spatial.mission_splines_by_key.find({lower(m.id), ind.guid});
+                auto it = spatial.mission_splines_by_key.find({own_group, ind.guid});
                 if (it == spatial.mission_splines_by_key.end()) it = spatial.mission_splines_by_key.find({asset_group, ind.guid}); // (the asset group, above)
                 if (it == spatial.mission_splines_by_key.end() || it->second->segments.empty()) {
                     if (ind.guid) warn(m.id + ": Kind-1 indicator spline " + hex16(ind.guid) + " is not in the challenge's arena");

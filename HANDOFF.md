@@ -272,6 +272,12 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   announcer's new-leader line for the player, the 1-Up pro rides his recorded lines with the camera on him
   (SwitchCamera), photo picker contrast. Closed as retail facts: no filmer is ever spawned by the scripts; 1up_dwmc_01
   has no competitor. Open: the 1-Up round start locator, living-world voices, speech tuning records, pro name lines.
+- Then (2026-11-15, the commit after 0bdcdef; research/CAREER_STORY.md section 30): challenge ids that begin with a
+  digit keep their missions.big group under `_<id>` (all 15 1-Ups had no volumes / locators / start slots: fixed, the
+  pro starts each round at its own locator); teammates ride team challenges as their own CAC skater; the photo
+  picker steps the game's nis_custom_photo tables (Y reset, shots wrap); living-world voice fallback. Left out with
+  reasons: team logos (converted files only), the teammate picker (natives not decompiled), photo depth of field /
+  camera sticks / magazine page (not recovered or no renderer).
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

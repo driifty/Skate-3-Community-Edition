@@ -747,6 +747,18 @@ public:
         if (contest_state_ == "setup_round" || contest_state_ == "countdown") return contest_round_ + 1;
         return 0;
     }
+    // An AI skater on the player's side (Online.SetTeam): his index among the player's teammates (0-based, by id).
+    std::optional<int> teammate_index(int id) const {
+        if (id <= 0 || teams_.empty()) return std::nullopt;
+        const auto mine = teams_.find(0);
+        const int my_team = mine != teams_.end() ? mine->second : 0;
+        const auto its = teams_.find(id);
+        if (its == teams_.end() || its->second != my_team) return std::nullopt;
+        int before = 0;
+        for (const auto& [other, team] : teams_)
+            if (other > 0 && other < id && team == my_team) ++before;
+        return before;
+    }
     int camera_skater() const { return camera_skater_; } // the skater the challenge's camera follows (0: the local player)
     struct MissionSpeech { int character{}, id{}, param{}, host{104}; }; // AudioSystem::PlayMissionSpeech requests, in call order (host: the challenge's HostCharacter)
     std::vector<MissionSpeech> take_speech_requests() { return std::exchange(speech_requests_, {}); }

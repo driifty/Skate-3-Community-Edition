@@ -879,3 +879,31 @@ Commits 08c83c2 and the one after it on `career-story`. Session notes: filmer-re
 * **Closed: `1up_dwmc_01`.** The headless sweep over all 555 challenges ends this DLC 1-Up early with a Lua error: none
   of its records has a `Competitors` field ("No NPC found for single-player challenge!"), so it is an online / party
   1-Up without a pro in the retail data.
+
+## 30. The 1-Ups' own data, teammates as themselves, the photo picker's tables (2026-11-15, after 0bdcdef)
+
+Session notes: teammate-report.md, photo-picker-rest-report.md.
+
+* **A challenge whose id begins with a digit keeps its missions.big group under `_<id>`** (`_1up_univ_01`, locators
+  `_1up_univ_01_startlocator_round_1`). The catalogue looked the group up by the id, so none of the fifteen 1-Ups had a
+  trigger volume, a locator or a start slot (the catalogue's volume count goes from 3253 to 3275). `own_group` is now
+  `_<id>` when only that spelling exists. Seen: the pro is placed at each round's own start locator and rides the
+  recorded line that begins there (round 1: 0.84 m from the locator; round 2 at another spot, 1.34 m).
+* **A teammate rides a team challenge as himself.** RECOVERED from the port's own save code: teammate t is
+  Create-A-Skater slot t of the profile and TeamData member t - 1; `Online.SetTeam` puts AI id 1 on the player's side.
+  The first two teammates' models are built from their CAC records when the world loads (`call_skater_model`, the Call
+  Skater path) and load beside the leader; `ChallengeBridge::teammate_index(id)` gives the rider his model. HOST: two
+  at most; which teammate comes along is always the first (the retail picker `controls/pick_teammate` and its
+  `TeammateSelect.*` natives sit on the poster and the map, their bodies are not decompiled). Team logos are asked only
+  by the result screen (`Game.ImageRenderer_LoadTeamLogo`) and exist only as converted files: left out (the
+  never-convert rule).
+* **The photo picker's effects are steps of the game's tables.** RECOVERED (TU3 input handler sub_82617458): each
+  effect is an index into a float table of the Attrib collection `nis_custom_photo` (class 5CFA2765DFA23B43,
+  data/db/skatercollections): brightness -0.2 .. 0.2 (9 steps), contrast -0.5 .. 1.0 (9), saturation -1 .. 1 (9),
+  clamped at the ends and starting at the 0 entry; Y resets; RT / LT wrap round the shots. The game reads the tables
+  from db.big at run time (the retail values stand in when the collection is missing). INFERRED: which table belongs
+  to which effect. NOT done: depth of field (X; a 5-step table, the port has no depth-of-field pass), the camera
+  sticks (their input code is not recovered), the magazine page (`screens/mags_promo/mags_promo`, FE state 69, shown
+  only for cover challenges; the class test and the page's data are not recovered).
+* **Living-world voices.** A mission line whose speaker has no sentence in the main cast bank is looked up in
+  `livingworldspeech.big` by the same speaker rule (not seen in a run yet).

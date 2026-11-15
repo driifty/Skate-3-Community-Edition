@@ -51,7 +51,8 @@ bool EndChallengeScreen::on_input(FeInput input) {
         // SetState(-3) glows the take-photo button.
         if (photo_selectable_ && (input == FeInput::tab_next || input == FeInput::tab_previous)) {
             const int step = input == FeInput::tab_next ? 1 : -1;
-            const int to = std::clamp(photo_index_ + step, 0, photo_count_ - 1);
+            // TU3's input handler (sub_82617458, codes 7 / 10) WRAPS: past the last shot comes the first, before the first the last
+            const int to = photo_count_ > 0 ? ((photo_index_ + step) % photo_count_ + photo_count_) % photo_count_ : 0;
             set_state(step > 0 ? -1 : -2);
             if (to != photo_index_) { photo_index_ = to; set_state(to); }
             return false;
