@@ -239,6 +239,10 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   story records finish in the sweep, 166 unlocks in the full-career check. TeamData member record 0 is teammate 1's name
   (save_hooks fixed). A won contest's celebration plays in the scene's frame at the definition's LocationOverride with the
   player as the winner; the other standings' skaters and the crowd are not shown yet.
+- Then (2026-11-15): STANDINGS BOX + RESULTS TABLE are the retail movies (research/CAREER_STORY.md section 25):
+  hud2/leaderboardhud (LeaderboardHudScreen) from the graph's Leaderboard HUD values, hudComponents/endchallengeoptions
+  (EndChallengeScreen with tables) from the captured FrontEnd.Results_* blocks; contest opponents named after their pros;
+  `--challenge-test-sequence F:SCORE` test flag. Open: DPO HUD movie, 1-Up / team result screens, Highlight Reel.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

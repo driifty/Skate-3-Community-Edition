@@ -626,3 +626,30 @@ Trace: session notes `tu3-celebration-scenes.md`.
   as models; their names are `ai_characters` records, 24 distinct pros), the crowd, the entries' own offsets, the
   immediate skip of scene type 27. `Win_Med_3_Stoked` / `Win_Med_2_Surprised` (race_indu_01 / 02) are not in the scene
   directory at all (RECOVERED) and finish at once, as in retail data.
+
+## 25. The contest standings box and results table are the game's movies (2026-11-15)
+
+Spec: session notes `tu3-contest-hud-results.md` (movies, their natives, TU3's data objects; dumps beside it).
+
+* RECOVERED: the Leaderboard HUD (HUD2 component 10) is `screens/hud2/leaderboardhud` (screen 49), the DPO HUD (component
+  15) `screens/hud2/dpo` (52); the results table with the Continue / Retry buttons is `hudComponents/endchallengeoptions`
+  (screen 33: a WIN with at least two rows; a loss opens `challengefailed_small`, a 1-Up `challenge/throwdownresults`,
+  teams `endchallenge_teams`). TU3's leaderboard state object always exists, so `FrontEnd.Results_*` always write; rows go
+  into the block that is active at the call (final standings / a round's results); the contest graph fills Final and then
+  Round, so the screen opens on the round's table and Next shows the final standings. The table IS the dialog.
+* In the game:
+  * `LeaderboardHudScreen` (assets/hud_leaderboard) runs the retail standings movie from the graph's
+    `LeaderboardHUDInit / SetInt / SetFloat / SetRank / SetVariantString` values (title, variant, ranked rows, the player's
+    row highlighted); the text rows in the objective box are gone.
+  * `ChallengeBridge` keeps the two results blocks (`Results_SetActiveResultsMenu / SetNumPlayers / SetMainTitle /
+    SetResultsMenuType / SetColTitle / SetPlayerData / SetPlayerStatus / SetPlayerTime`); a won dialog with two or more rows
+    opens `EndChallengeScreen` on the table movie (`set_tables`; Next / Previous page between the round and the final table).
+  * A contest's opponents are named after their pros (the 8-byte `Competitors` items are string offsets of `ai_characters`
+    names; HOST: the name without its variant suffix).
+  * Test flag: `--challenge-test-sequence FRAME:SCORE[,..]` lands scripted sequences (to win rounds in hidden runs).
+* Seen (hidden runs lbhud1 / lbhud2 / table1, `street_univ_01`): the standings box "Carverton Shredathon / Solo Run" with
+  Kalis, Reynolds, Puig and the player; after the round the table "Round Results" (Rank / Name / Score; Player 5,000,
+  Kalis 3,374, Reynolds 3,077, Puig 2,706) with A Next and B Highlight Reel.
+* INFERRED / HOST: the number grouping (commas), the no-variant text, `NumberToDistance` without a unit, "Player" instead
+  of the profile name. NOT YET: the DPO HUD movie (demos, best-line contests, 1-Ups keep text rows), the 1-Up result screen
+  (24), the team result screen (35), Highlight Reel.

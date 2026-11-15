@@ -1886,7 +1886,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::string career_complete;
         std::string career_popups;
         std::string career_activate; // ==== career story ==== test hook --career-activate id[,id...]: these challenges become active in the retail career (as ChallengeStatus.ActivateChallenge)
-        bool legacy_challenge_flow=false,challenge_trace=false; // ==== career story ==== --legacy-challenge-flow: no retail state graphs (the host's own flow only); --challenge-trace: log every graph request
+        bool legacy_challenge_flow=false,challenge_trace=false;std::vector<std::pair<std::uint64_t,float>> challenge_test_sequences; // --challenge-test-sequence FRAME:SCORE[,..]: a landed sequence of that score at a presented frame (hidden test runs)
+        // ==== career story ==== --legacy-challenge-flow: no retail state graphs (the host's own flow only); --challenge-trace: log every graph request
         std::string mission_inspect,mission_entry_inputs,play_movie,test_milestone,test_teammate;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
         bool audio_out_chosen=false; // --audio-out given: a --hidden run then keeps its sound objects (into that output, never the speakers by default)
         bool hidden_audio=false; // --hidden-audio: a --hidden run keeps its sound (audio work only); see after the loop
@@ -2134,6 +2135,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--hidden-audio") { hidden_audio = true; continue; }
             if (arg == "--hidden-controller") { hidden_controller = true; continue; }
             if (arg == "--legacy-challenge-flow") { legacy_challenge_flow = true; continue; } // ==== career story ==== the packed career and the host's own challenge flow
+            if (arg == "--challenge-test-sequence" && i + 1 < argc) { // ==== career story ==== test hook: scripted landed sequences
+                std::string spec=argv[++i];std::size_t at=0;
+                while(at<spec.size()){const auto comma=spec.find(',',at);const auto item=spec.substr(at,comma==std::string::npos?std::string::npos:comma-at);
+                    if(const auto colon=item.find(':');colon!=std::string::npos)challenge_test_sequences.emplace_back(std::stoull(item.substr(0,colon)),std::stof(item.substr(colon+1)));
+                    if(comma==std::string::npos)break;at=comma+1;}
+                continue;}
             if (arg == "--challenge-trace") { challenge_trace = true; continue; }             // ==== career story ==== log every request of the retail state graph
             if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
             if(arg=="--skater-profile")skater_profile=argv[++i];
@@ -10785,11 +10792,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             menu->hud_central_screen()->show({shown,message->colour==1?1:0,message->audio==1?"kAUDIOHOOK_FAIL":message->audio>=2?"kAUDIOHOOK_SUCCESS":"kAUDIOHOOK_NONE"},false);
                             central_hide_frame=viewer.presented_frames()+180;}
                         std::cout<<"HUD_CENTRAL "<<message->key<<" (retail state graph"<<(message->modified?", modified":"")<<")"<<std::endl;}
+                    for(const auto& [frame,score]:challenge_test_sequences)if(frame==viewer.presented_frames()&&challenge_bridge->running()){ // (test hook)
+                        challenge_bridge->test_sequence(score);std::cout<<"CHALLENGE_TEST sequence "<<score<<" at presented frame "<<frame<<std::endl;}
                     if(const auto dialog=challenge_bridge->take_end_dialog()){ // FrontEnd.OpenContinueRetryDialog(won, killed) with the graph's own slots
                         std::vector<assets::EndMissionOption> slots;for(const int option:dialog->options)slots.push_back(static_cast<assets::EndMissionOption>(option));
                         while(slots.size()<3)slots.push_back(assets::EndMissionOption::Unknown);
                         end_screen_opened=true;end_screen_lost=!dialog->won;central_failures=mission_host->failures();central_completions=mission_host->presented_wins();
-                        if(menu&&menu->open_end_challenge({slots[0],slots[1],slots[2]},dialog->won,dialog->killed))
+                        if(menu&&menu->open_end_challenge({slots[0],slots[1],slots[2]},dialog->won,dialog->killed,challenge_bridge->results_tables()))
                             std::cout<<"MISSION_END_SCREEN opened by the retail state graph ("<<(dialog->won?dialog->killed?"Killed It":"Owned It":"lost")<<")"<<std::endl;
                         else std::cout<<"MISSION_END_SCREEN could not open (retail state graph dialog)"<<std::endl;}
                     for(const auto& [name,value]:challenge_bridge->take_high_scores()){ // ChallengeStatus.SetHighScore -> the save's score map

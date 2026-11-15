@@ -21,9 +21,26 @@ EndMissionOption resolve_end_mission_option(EndMissionOption, bool won);
 // The text table at 0x8221EB28 (indices 0..19).
 const char* end_mission_option_text(EndMissionOption);
 
+// A results table of the standings screen hudComponents/endchallengeoptions (screen 33; session notes
+// tu3-contest-hud-results.md 2.3 / 3.4): what FrontEnd.Results_* wrote into one block of TU3's leaderboard state.
+// Texts are string ids (the movie localizes them) or '#'-prefixed literals.
+struct EndChallengeTable {
+    struct Row { int place = 0; std::string name, score, status, time; float number = 0.f; };
+    int type = 5;        // FrontEnd eResultsLBType (5 BestTrickNonElimInt: rank, name, score)
+    int group = 0;       // 0 the final standings, 1 a round's results
+    int self_rank = 0;   // the local player's place
+    std::string title;   // Mission.GetTitle
+    std::vector<std::string> columns;
+    std::vector<Row> rows; // sorted by place
+};
+
 class EndChallengeScreen final : public RetailScreen {
 public:
-    explicit EndChallengeScreen(std::shared_ptr<const AptMovieContext>);
+    // `name`: "EndChallengeSmall" (endchallenge_small / challengefailed_small) or "EndChallengeOptions" (the table movie).
+    explicit EndChallengeScreen(std::shared_ptr<const AptMovieContext>, std::string name = "EndChallengeSmall");
+    // The tables of the standings screen: the first is shown; the options Next (13) / Previous (14) switch (TU3: the round's
+    // results first, Next = the final standings) and the movie refills (SetState 6).
+    void set_tables(std::vector<EndChallengeTable> tables) { tables_ = std::move(tables); table_ = 0; }
     // The stategraph's option slots (unresolved, as SetEndChallengeOption stored them), the win flag and Killed It.
     void setup(std::vector<EndMissionOption> slots, bool won, bool killed_it);
     // The option the player chose (resolved), once; the screen asks to close after a choice.
@@ -36,5 +53,7 @@ private:
     std::vector<EndMissionOption> slots_;
     bool won_ = true, killed_it_ = false;
     std::optional<EndMissionOption> choice_;
+    std::vector<EndChallengeTable> tables_;
+    std::size_t table_ = 0;
 };
 }

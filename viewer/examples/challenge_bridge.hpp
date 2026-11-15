@@ -21,6 +21,8 @@
 #include "skate3/challenge/runtime.hpp"
 #include <algorithm>
 #include "skate3/assets/hud_leaderboard.hpp"
+#include "skate3/assets/end_challenge.hpp"
+#include "skate3/assets/hud_timer.hpp"
 #include <array>
 #include <cstring>
 #include <cstdint>
@@ -353,7 +355,29 @@ public:
             note(n);
             return;
         }
-        if (n.starts_with("FrontEnd.Results_") || n == "FrontEnd.SetEndChallengeOption") return; // kept by Managers::results()
+        // The results tables (TU3 FrontEndState_LeaderBoard, always allocated: Results_* always write). Two blocks, the final
+        // standings and a round's results; rows go into the block that is active at the call (SetActiveResultsMenu 0 / 1).
+        if (n == "FrontEnd.Results_SetActiveResultsMenu") { results_round_active_ = integer(r, 0) == 1; (results_round_active_ ? results_round_ : results_final_) = ResultsBlock{}; return; }
+        if (n.starts_with("FrontEnd.Results_")) {
+            auto& block = results_round_active_ ? results_round_ : results_final_;
+            if (n == "FrontEnd.Results_SetNumPlayers") block.players = integer(r, 0);
+            else if (n == "FrontEnd.Results_SetMainTitle") block.title = text(r, 0);
+            else if (n == "FrontEnd.Results_SetResultsMenuType") block.menu_type = integer(r, 0);
+            else if (n == "FrontEnd.Results_SetColTitle") { const auto column = static_cast<std::size_t>(std::clamp(integer(r, 0), 0, 8)); if (block.columns.size() <= column) block.columns.resize(column + 1); block.columns[column] = text(r, 1); }
+            else if (n == "FrontEnd.Results_SetPlayerData") { // (player, place, score = 0, float = 0, bonus = 0, row = player, arg7 = 0): the row slot is `row`
+                const int player = integer(r, 0);
+                const auto slot = static_cast<std::size_t>(std::clamp(r.args.size() > 5 ? integer(r, 5) : player, 0, 11));
+                auto& row = block.rows[slot];
+                row.set = true; row.player = player; row.place = integer(r, 1);
+                row.score = r.args.size() > 2 ? integer(r, 2) : 0;
+                row.number = r.args.size() > 3 ? real(r, 3) : 0.f;
+                if (player == 0) block.self_rank = row.place;
+            }
+            else if (n == "FrontEnd.Results_SetPlayerStatus") { for (auto& row : block.rows) if (row.set && row.player == integer(r, 0)) row.status = text(r, 1); }
+            else if (n == "FrontEnd.Results_SetPlayerTime") { for (auto& row : block.rows) if (row.set && row.player == integer(r, 0)) row.time = real(r, 1); }
+            return;
+        }
+        if (n == "FrontEnd.SetEndChallengeOption") return; // kept by Managers::results()
         if (n == "ChallengeStatus.SetHighScore") { // (name, score): the personal best, for the save's ChallengeStatusData score map
             float score = 0.f;
             if (r.args.size() > 1)
@@ -531,6 +555,10 @@ private:
     std::optional<float> dpo_a_, dpo_b_;
     struct BoardEntry { float value{}; int rank{}; };
     std::map<int, BoardEntry> board_;
+    struct ResultsRow { bool set = false; int player = 0, place = 0, score = 0; float number = 0.f, time = -1.f; std::string status; };
+    struct ResultsBlock { int players = 0, menu_type = 5, self_rank = 0; std::string title; std::vector<std::string> columns; std::array<ResultsRow, 12> rows; };
+    ResultsBlock results_final_, results_round_;
+    bool results_round_active_ = false;
     int board_type_ = 14, board_players_ = 0; // HUD2.eLeaderboardHUDMenuType (14 = undefined), LeaderboardHUDInit's player count
     std::string board_variant_;
     std::vector<std::string> shown_rows_;
@@ -598,6 +626,30 @@ private:
     }
     // The score rows of the objective box: the DPO HUD's title and numbers, then the leaderboard HUD by rank.
 public:
+    // The results tables for the standings screen (hudComponents/endchallengeoptions): the round's results first when the
+    // graph filled them last, then the final standings (TU3: the screen opens on the active block, Next shows the other).
+    std::vector<assets::EndChallengeTable> results_tables() const {
+        std::vector<assets::EndChallengeTable> tables;
+        const auto add = [&](const ResultsBlock& block, int group) {
+            assets::EndChallengeTable table;
+            table.type = block.menu_type; table.group = group; table.self_rank = block.self_rank; table.title = block.title.empty() ? std::string("#") : block.title;
+            table.columns = block.columns;
+            for (const auto& row : block.rows)
+                if (row.set) {
+                    assets::EndChallengeTable::Row out;
+                    out.place = row.place; out.name = "#" + skater_name(row.player); out.number = row.number;
+                    out.score = row.score < 0 ? std::string("#DNF") : assets::leaderboard_hud_value(0, row.score, 0.f);
+                    out.status = row.status;
+                    if (row.time >= 0.f) out.time = "#" + assets::timer_hud_text(row.time);
+                    table.rows.push_back(std::move(out));
+                }
+            std::stable_sort(table.rows.begin(), table.rows.end(), [](const auto& a, const auto& b) { return a.place < b.place; });
+            if (!table.rows.empty()) tables.push_back(std::move(table));
+        };
+        if (results_round_active_) { add(results_round_, 1); add(results_final_, 0); }
+        else add(results_final_, 0);
+        return tables;
+    }
     // The Leaderboard HUD's data (HUD2 component 10) for the game's hud2/leaderboardhud movie; nullopt while it is not shown.
     // `leaderboard_movie`: the game shows that movie, so graph_rows leaves the standings out of the objective box.
     bool leaderboard_movie = false;
