@@ -108,6 +108,13 @@ if(MSVC)
   target_compile_options(skate3_rx2_inspect PRIVATE /W4 /WX /permissive-)
 endif()
 
+# Read-only check of a challenge asset group (content/missions.big) through the district loader (geometry, collision, rails).
+add_executable(skate3_mission_hull_check tools/mission_hull_check.cpp)
+target_link_libraries(skate3_mission_hull_check PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_mission_hull_check PRIVATE /W4 /WX /permissive-)
+endif()
+
 # Read-only inventory of extracted character-creator RX2 arenas.
 add_executable(skate3_cas_inspect tools/cas_inspect.cpp)
 # ==== saves ==== read-only: the saved skaters (part ids per slot) of profile folders

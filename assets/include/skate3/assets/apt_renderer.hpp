@@ -360,6 +360,12 @@ private:
     void advance(AptInstance&);
     void queue_actions(AptInstance&, std::uint32_t frame);
     void run_action(AptInstance&, std::uint32_t offset);
+    // The frame action being run: a goto to that very frame from inside its own action does not queue the action again
+    // (challenge/throwdownresults: frame 0's action constructs the screen, whose constructor ends with
+    // gotoAndPlay('intro') = frame 0; re-queuing it constructed the screen forever, the 1-Up result freeze).
+    bool running_action_of(const AptInstance& instance, std::uint32_t frame) const { return running_ == &instance && running_frame_ == frame; }
+    const AptInstance* running_ = nullptr;
+    std::uint32_t running_frame_ = 0;
     void warn(std::string);
     void emit(const AptInstance&, const AptMatrix&, const AptColourTransform&,
               std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;

@@ -10853,7 +10853,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::vector<assets::EndMissionOption> slots;for(const int option:dialog->options)slots.push_back(static_cast<assets::EndMissionOption>(option));
                         while(slots.size()<3)slots.push_back(assets::EndMissionOption::Unknown);
                         end_screen_opened=true;end_screen_lost=!dialog->won;central_failures=mission_host->failures();central_completions=mission_host->presented_wins();
-                        if(menu&&menu->open_end_challenge({slots[0],slots[1],slots[2]},dialog->won,dialog->killed,challenge_bridge->results_tables()))
+                        if(menu&&menu->open_end_challenge({slots[0],slots[1],slots[2]},dialog->won,dialog->killed,challenge_bridge->results_tables(),challenge_bridge->throwdown()?1:0))
                             std::cout<<"MISSION_END_SCREEN opened by the retail state graph ("<<(dialog->won?dialog->killed?"Killed It":"Owned It":"lost")<<")"<<std::endl;
                         else std::cout<<"MISSION_END_SCREEN could not open (retail state graph dialog)"<<std::endl;}
                     for(const auto& [name,value]:challenge_bridge->take_high_scores()){ // ChallengeStatus.SetHighScore -> the save's score map

@@ -243,7 +243,7 @@ void AptInstance::goto_frame(std::uint32_t target, bool play) {
     target = std::min(target, count - 1);
     // Explicit gotos rerun the destination frame actions even at the current
     // frame (e.g. core_menu welcome must execute its authored Stop again).
-    if (target == frame_) { player_->queue_actions(*this,target); return; }
+    if (target == frame_) { if (!player_->running_action_of(*this, target)) player_->queue_actions(*this,target); return; }
     if (target > frame_) {
         for (auto f = frame_ + 1; f <= target; ++f) player_->apply_frame(*this, f);
         frame_ = target;
@@ -811,7 +811,15 @@ void AptPlayer::flush_actions() {
 
 // ------------------------------------------------------------------ frame scripts
 
-void AptPlayer::run_action(AptInstance& self, std::uint32_t offset) { script_->run_frame_action(self, offset); }
+void AptPlayer::run_action(AptInstance& self, std::uint32_t offset) {
+    const auto* outer = running_;
+    const auto outer_frame = running_frame_;
+    running_ = &self;
+    running_frame_ = self.current_frame();
+    script_->run_frame_action(self, offset);
+    running_ = outer;
+    running_frame_ = outer_frame;
+}
 
 // ------------------------------------------------------------------ rendering
 

@@ -60,6 +60,7 @@ std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std:
         }
         if (method == "Results_GetKilledIt") return AptValue::of(killed_it_);
         if (method == "GetWinState") return AptValue::of(won_);
+        if (method == "GetEndMissionThrowDownType") return AptValue::of(throwdown_);
         if (method == "GetTitle") return AptValue::of(table_ < tables_.size() ? tables_[table_].title : std::string("#"));
     }
     if (object == "HUDComponents") { // the standings table (FrontEndState_LeaderBoard's active block)
@@ -68,7 +69,7 @@ std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std:
         if (method == "Results_GetLayoutType") return AptValue::of(t ? t->type : 5);
         if (method == "Results_GetLeaderboardType") return AptValue::of(t ? t->group : 0);
         if (method == "Results_GetSelfRank") return AptValue::of(t ? t->self_rank : 0);
-        if (method == "Results_GetThrowdownType") return AptValue::of(0);
+        if (method == "Results_GetThrowdownType") return AptValue::of(throwdown_);
         if (method == "Results_GetLeaderboardMainTitle") return AptValue::of(t ? t->title : std::string("#"));
         if (method == "Results_GetLeaderboardColTitle") {
             const auto column = args.empty() ? 0u : static_cast<std::size_t>(args[0].to_number());

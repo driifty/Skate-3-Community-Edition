@@ -668,6 +668,8 @@ public:
     }
     // The Leaderboard HUD's data (HUD2 component 10) for the game's hud2/leaderboardhud movie; nullopt while it is not shown.
     // `leaderboard_movie`: the game shows that movie, so graph_rows leaves the standings out of the objective box.
+    // A 1-Up (the graph `1up`): its result is the throw-down screen (Mission.GetEndMissionThrowDownType 1).
+    bool throwdown() const { return activity_ && activity_->graph.name == "1up"; }
     // The DPO HUD's data (HUD2 component 15) for the game's hud2/dpo movie; `dpo_movie`: the game shows it (no text rows).
     bool dpo_movie = false;
     std::optional<assets::DpoHudModel> dpo_model() const {

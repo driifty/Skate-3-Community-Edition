@@ -570,7 +570,7 @@ AptValue AptScript::member_of(const AptValue& object, const std::string& name, s
                 return AptValue::of(t);
             }));
         }
-        if (name == "charAt" || name == "substr" || name == "substring" || name == "indexOf") {
+        if (name == "charAt" || name == "substr" || name == "substring" || name == "slice" || name == "indexOf") {
             return AptValue::of(native_function([name, arg](const AptValue& self, std::span<const AptValue> a) {
                 const auto u = utf16(self.to_string());
                 const auto len = static_cast<long long>(u.size());
@@ -587,6 +587,13 @@ AptValue AptScript::member_of(const AptValue& object, const std::string& name, s
                     return AptValue::of(utf8(u.substr(static_cast<std::size_t>(start), static_cast<std::size_t>(count))));
                 }
                 long long end = a.size() > 1 ? static_cast<long long>(arg(a, 1).to_number()) : len;
+                if (name == "slice") { // String.slice: a negative index counts from the end; end before start is empty (no swap)
+                    if (start < 0) start += len;
+                    if (end < 0) end += len;
+                    start = std::clamp(start, 0LL, len);
+                    end = std::clamp(end, start, len);
+                    return AptValue::of(utf8(u.substr(static_cast<std::size_t>(start), static_cast<std::size_t>(end - start))));
+                }
                 start = std::clamp(start, 0LL, len);
                 end = std::clamp(end, 0LL, len);
                 if (end < start) std::swap(start, end);

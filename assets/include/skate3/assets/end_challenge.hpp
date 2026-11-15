@@ -41,6 +41,9 @@ public:
     // The tables of the standings screen: the first is shown; the options Next (13) / Previous (14) switch (TU3: the round's
     // results first, Next = the final standings) and the movie refills (SetState 6).
     void set_tables(std::vector<EndChallengeTable> tables) { tables_ = std::move(tables); table_ = 0; }
+    // The 1-Up / S.K.A.T.E. result movie challenge/throwdownresults (screen 24): Mission.GetEndMissionThrowDownType 1 / 2;
+    // its rows are the tables' rows, the score column being the number of letters.
+    void set_throwdown(int type) { throwdown_ = type; }
     // The stategraph's option slots (unresolved, as SetEndChallengeOption stored them), the win flag and Killed It.
     void setup(std::vector<EndMissionOption> slots, bool won, bool killed_it);
     // The option the player chose (resolved), once; the screen asks to close after a choice.
@@ -55,5 +58,6 @@ private:
     std::optional<EndMissionOption> choice_;
     std::vector<EndChallengeTable> tables_;
     std::size_t table_ = 0;
+    int throwdown_ = 0;
 };
 }
