@@ -273,6 +273,12 @@ public:
     // ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME with an empty text; an empty accepted name is accepted). The same entry popup
     // as this screen's names; the host draws it over the teammate screen. False: no popup movie.
     bool open_new_teammate_name_entry(std::function<void(const std::string&)> accepted);
+    // ==== career story ==== the logo choices read from the game (db.big challenge_team_logos/predefined: name, asset id)
+    // instead of the converted list; set before the screen first opens.
+    void set_logos(const std::vector<std::pair<std::string, std::string>>& named_assets) {
+        logos_.clear();
+        for (const auto& [name, asset] : named_assets) logos_.push_back({name, asset});
+    }
 private:
     struct Logo { std::string name, asset; };
     void save() const;

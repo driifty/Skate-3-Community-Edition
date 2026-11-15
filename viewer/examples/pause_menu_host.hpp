@@ -1483,8 +1483,9 @@ private:
                         const auto* leaf=profile.leaf(assets::save_tag::career_group,assets::kSaveTeamDataTag);
                         if(!leaf)return {};
                         const auto logo=assets::decode_save_team_data(*leaf).logo;
-                        skate3::io::ifstream list(resolve_demo_asset("private/menu/teamlogos.txt"));
-                        for(std::string line;std::getline(list,line);){
+                        for(const auto& [name,asset]:retail_logos_)if(assets::attrib_hash64(name)==logo)return fe_images.contains("teamlogo:"+asset)?"teamlogo:"+asset:std::string{};
+                        skate3::io::ifstream list(retail_logos_.empty()?resolve_demo_asset("private/menu/teamlogos.txt"):std::filesystem::path{});
+                        for(std::string line;retail_logos_.empty()&&std::getline(list,line);){
                             std::istringstream in(line);std::string tag,name,asset;
                             if(!(in>>tag>>name>>asset)||tag!="logo"||assets::attrib_hash64(name)!=logo)continue;
                             return fe_images.contains("teamlogo:"+asset)?"teamlogo:"+asset:std::string{};}}
@@ -1796,9 +1797,33 @@ private:
             blank.rgba.assign(static_cast<std::size_t>(kMovieWidth)*kMovieHeight*4,0);
             for(std::size_t texel=3;texel<blank.rgba.size();texel+=4)blank.rgba[texel]=255; // opaque black: the screen fade draws it before any movie played
             pause_textures.push_back(std::move(blank));
-            skate3::io::ifstream logos(resolve_demo_asset("private/menu/teamlogos.txt"));
+            // ==== career story ==== the team logos from the GAME: the choices are the children of db.big's
+            // challenge_team_logos/predefined (name `logo_<x>`, asset id text in field C25F26D48CEABD7C) and each picture is
+            // data/fe/cas/logos/logo_object_team_logo_<x>_mat.rx2 of fedynamic.big (as the start-up preview reads them). The
+            // converted private/menu/teamlogos list is only the fallback when the archives are not there.
+            if(const auto* logo_db=park_db?park_db:sound_db.get();logo_db&&o.game_big_dir&&skate3::io::is_regular_file(*o.game_big_dir/"fedynamic.big"))try{
+                if(const auto* predefined=logo_db->find_collection("challenge_team_logos","predefined")){
+                    const assets::BigArchive frontend(*o.game_big_dir/"fedynamic.big");
+                    for(const auto& collection:logo_db->collections()){
+                        if(collection.class_key!=predefined->class_key||collection.parent!=predefined->key)continue;
+                        const auto field=logo_db->resolve_field(collection,0xC25F26D48CEABD7Cull);
+                        auto name=logo_db->name(collection.key);
+                        if(!field||!field->value||!field->value->is_text()||!name.starts_with("logo_"))continue;
+                        char asset[32];std::snprintf(asset,sizeof asset,"0x%016llx",std::stoull(field->value->text(),nullptr,0));
+                        const std::string file="data/fe/cas/logos/logo_object_team_logo_"+name.substr(5)+"_mat.rx2";
+                        const auto* entry=frontend.find(file);if(!entry)continue;
+                        const auto rx2_bytes=frontend.read(*entry);
+                        const auto rx2=assets::parse_rx2(rx2_bytes,file);
+                        auto decoded=assets::decode_rx2_ui_textures(rx2_bytes,file);
+                        if(decoded.empty()||rx2.textures.empty())continue;
+                        fe_images[std::string("teamlogo:")+asset]={static_cast<std::uint32_t>(pause_textures.size()),rx2.textures.front().width,rx2.textures.front().height};
+                        pause_textures.push_back(std::move(decoded.front()));
+                        retail_logos_.push_back({name,asset});}
+                    if(!retail_logos_.empty()){std::cout<<"TEAM_LOGOS "<<retail_logos_.size()<<" logos from db.big + fedynamic.big\n";if(team_)team_->set_logos(retail_logos_);}}
+            }catch(const std::exception& e){std::cout<<"TEAM_LOGOS not read from the game ("<<e.what()<<"): the converted list\n";retail_logos_.clear();}
+            skate3::io::ifstream logos(retail_logos_.empty()?resolve_demo_asset("private/menu/teamlogos.txt"):std::filesystem::path{});
             const auto logo_dir=resolve_demo_asset("private/menu/teamlogos");
-            for(std::string line;std::getline(logos,line);){
+            for(std::string line;retail_logos_.empty()&&std::getline(logos,line);){
                 std::istringstream in(line);std::string tag,name,asset,file;
                 if(!(in>>tag>>name>>asset>>file)||tag!="logo")continue;
                 try{
@@ -2243,6 +2268,7 @@ private:
     assets::ParkEditModel park_edit_;
     bool dropper_was_open_=false;
     ReplayRecorder replay_rec_;
+    std::vector<std::pair<std::string,std::string>> retail_logos_; // ==== career story ==== (logo name, asset id text) read from the game
     assets::ReplayModel replay_model_;
     assets::ReplayEditorScreen* replay_screen_=nullptr;
     std::unique_ptr<assets::ReplayHelpScreen> replay_help_;
