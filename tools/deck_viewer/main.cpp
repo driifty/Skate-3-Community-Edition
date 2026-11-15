@@ -8291,7 +8291,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 else{parameters[1]=line.character==35?1u:2u;
                                     // the call's own parameter (the round number of the round lines): bit 1 << (param - 1) of parameter 2
                                     // (TU3 sub_824AC898; seen in the data: 403 with 1 / 2 / 4 draws the rnd1 / rnd2 / rnd3 sentences)
-                                    if(line.param>=1&&line.param<=32)parameters[2]=1u<<(line.param-1);}
+                                    if(line.param>=1&&line.param<=32)parameters[2]=1u<<(line.param-1);
+                                    // a line about a skater (param = -100 - his index; the new-leader line 411): the player is parameter 4 = 1
+                                    // (seen in the data: 411 with it draws 411_35_Newlead_Plyr); a pro needs his pro_id_ANN mask: NOT YET
+                                    if(line.param==-100)parameters[4]=1u;}
                                 auto samples=found->second->pick(line.id,parameters,spch_random);
                                 if(samples.empty()){once("no SPCH sentence for these parameters (silent)");continue;}
                                 spch_line=std::make_unique<viewer::spch_speech::Line>(found->second,std::move(samples),std::string(project)+" line "+std::to_string(line.id));

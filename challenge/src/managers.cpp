@@ -1077,6 +1077,14 @@ void Managers::bind_misc() {
     runtime_.bind("ChallengeSpeech", "PlayNPCSpeech", [mission_speech](Call& call) { mission_speech(call.integer(1), call.integer(2), 0); return 0; });
     runtime_.bind("ChallengeSpeech", "PlayCameramanSpeech", [mission_speech](Call& call) { mission_speech(40, call.integer(1), 0); return 0; });
     runtime_.bind("ChallengeSpeech", "PlayPhotographerSpeech", [mission_speech, activity_int](Call& call) { mission_speech(activity_int("HostCharacter", 104), call.integer(1), 0); return 0; });
+    // PlayNPCSpeechUsingAttributeAndSkaterIndex(rec, index) 82843A08: (rec.char, rec.id, the character of that skater). The
+    // game gets the skater index coded as param = -100 - index (the audio side turns the character into a sentence mask:
+    // the player is parameter 4 = 1, a pro his announcer id).
+    runtime_.bind("ChallengeSpeech", "PlayNPCSpeechUsingAttributeAndSkaterIndex", [this, mission_speech, speech_info](Call& call) {
+        host().request(make_request("ChallengeSpeech.PlayNPCSpeechUsingAttributeAndSkaterIndex", call));
+        if (const auto info = speech_info(call.pointer(1))) mission_speech(info->first, info->second, -100 - call.integer(2, 0));
+        return 0;
+    });
     runtime_.bind("ChallengeSpeech", "PlayAnnouncerSpeech", [mission_speech, activity_int](Call& call) {
         mission_speech(activity_int("HostCharacter", 104), call.integer(1), call.integer(2, -1));
         return 0;
