@@ -78,7 +78,7 @@ The build prints the build id (`online: release 0.3.4, build 6342bfb2`); the ser
 
 config.ini `online_challenge = <name>` (or `--online-challenge NAME`) plays a challenge instead of free skate: the
 name of a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district the player is in
-(`1up_univ_01`, `skate_univ_01`, `ots_univ_01_ol`, `hom_univ_01` ...; 72 in the three districts, listed at start from
+(`1up_univ_02`, `skate_univ_01`, `ots_univ_01_ol`, `hom_univ_01` ...; the 67 the bank marks AvailableOnline in the three districts, listed at start from
 the retail challenge bank: `skate3_challenge_lab db.big --challenges`). The game joins a game of that challenge or
 makes one (PlayNow Custom: type, key), arrives at the challenge's start locator, and plays its rounds.
 
@@ -189,7 +189,10 @@ of `check_players` for a player who left before the graph listed the skaters (sc
 physics, and that shows where the wire carries it: its frames are that simulation's, and the tricks in a challenge's
 facts (`tricks_ended`) are named by Skate 3's trick keys, `StringHash64` of the ScoreModule's trick name, as the Rust
 port's own Skate 3 physics mode names them (physics/.../scoring/skate3_catalog.rs `lookup`). The log says so at sign-in
-(`ONLINE physics: Skate 3, always`) and counts the tricks reported at the end of a round.
+(`ONLINE physics: Skate 3, always`) and counts the tricks reported at the end of a round. Both sources agree on the
+key: the hash is the one behind the shared 1-Up challenge key (the two games match on it), and both hash the lower-case
+`scoring_trick` collection name (this port's `TrickSettings::name`; the Rust port's `definition.identifier`, the 332
+all-lower-case `IDENTIFIERS` of its skate3-engine `scoring/catalog.rs`). Not compared on the wire.
 
 **Testing against the Rust game.** Session scratchpad scripts (not in the repo): `rust-build.ps1` builds `skate2-pc`
 (`cargo build --release --locked -p skate2-pc`, `SKATE2_RELEASE_SECRET` from the private key, target folder outside

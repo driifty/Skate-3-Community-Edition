@@ -38,9 +38,12 @@ checkpoints 10 on, online-s2-1up-ticks.md (the Rust runtime's tick rules, read b
     results on both), hom_univ_01 (68 of 68, [1. Test H 15200] [2. Test G 11200] on both).
   - lab: --party-all 2 --online --game-mode 5 and --party-all 3: 72 challenges, 0 not finished (Party Play keeps TU3's rules).
   - ctest in the online build: 202 / 202.
+  - last run on the final build, port to port 1up_univ_02: 37 of 37 state changes identical; then the scripted client quit and the
+    other took "Test A left.", special_disconnected, results and the lobby (the leave path on the new rules).
 - NOT checked: how the Rust game DRAWS this port's skater (no capture mode online); 1-Up with three or more players or with a Rust
   player leaving mid-round; the Rust port's check_players fix for a player who left early is not ported; the trick keys in the
-  facts are INFERRED to equal the Rust port's Skate 3 physics mode keys (same hash of the trick's name; not compared on the wire).
+  facts equal the Rust port's Skate 3 physics mode keys by both sources (same hash, proved by the shared 1-Up challenge key; both
+  hash the lower-case scoring_trick collection name, its catalog.rs IDENTIFIERS all lower case) but were not compared on the wire.
 
 ONLINE CHALLENGES (2026-11-15, Claude online session; user: "make sure you add challenges btw we need challenges working you can
 probably pull from the party play branch for alot of it"; after a live free skate with another player: "IT WORRRKKKS"). Branch

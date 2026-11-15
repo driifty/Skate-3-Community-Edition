@@ -2739,7 +2739,7 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   of that district, else makes one; the other players show as copies of the player's own skater under their names. **F6**
   lists the other games it can join in the game's popup (Join this game / Next game / Stay here; it also comes up by itself
   a few seconds into the first game when there is one); a game on another district is joined by loading that district. With
-  `online_challenge = <name>` (a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district: `1up_univ_01`,
+  `online_challenge = <name>` (a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district: `1up_univ_02`,
   `skate_univ_01`, `ots_univ_01_ol`, `hom_univ_01` ...; those the bank marks AvailableOnline) it joins or makes that
   challenge's game and plays its rounds (the challenge runs on every game from each player's own facts; whoever made the
   game starts it 15 s after a second skater arrives: `--online-start SECONDS`). 1-Up games are shared with the Skate 2 PC

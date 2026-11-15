@@ -76,7 +76,7 @@ struct Config {
     std::optional<bool> online;                    // ==== online ==== unset = off
     std::optional<std::string> online_name;        // 1 to 16 letters, digits, spaces, - _ '
     std::optional<std::string> online_server;      // "host:port"; empty = the build's default server
-    std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_01 ...); empty = online free skate
+    std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_02 ...); empty = online free skate
 };
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
