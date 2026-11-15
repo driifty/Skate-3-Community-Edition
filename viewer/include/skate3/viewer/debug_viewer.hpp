@@ -186,6 +186,9 @@ struct DebugViewerOptions {
     bool defer_character_presentation = false; // keep prior pixels until host publishes initial character pose
     // Create-A-Skater and the Free Play picker: keep the set and the board in memory so replace_character can swap the skater in place.
     bool live_character = false;
+    // With live_character: keep each extra actor bundle's materials and textures so replace_character can swap the skater while
+    // extra actors are up (Party Play: the waiting players' ghosts). Off elsewhere (the living world's many bundles stay unkept).
+    bool swap_with_extra_actors = false;
     bool pick_test = false; // deterministic 3x3 click grid through the normal inspection handler
 };
 
@@ -407,6 +410,8 @@ public:
         float midpoint_near = 0.5f, midpoint_far = 0.5f;
         std::optional<float> saturate;                        // 64 (the near intensity: the far matrix uses it too, 0x827F4384)
         std::optional<std::array<float, 4>> tint;             // 65, 66, 69, 68 = R, G, B, A (0..1)
+        // ICE (full) takes: ICEUserChannelTint's near / far colours, the colour matrices' modulate (Party Play's intro NIS)
+        std::optional<std::array<float, 3>> modulate_near, modulate_far;
         bool green_screen = false, player_visible = true;
     };
     void set_replay_look(std::optional<ReplayLook>);

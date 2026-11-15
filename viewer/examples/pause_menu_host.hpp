@@ -15,8 +15,12 @@
 #include "skate3/assets/trick_display.hpp"
 #include "skate3/assets/hud_central.hpp"
 #include "skate3/assets/end_challenge.hpp"
+#include "skate3/assets/fe_format.hpp"
 #include "skate3/assets/reward_summary.hpp"
 #include "skate3/assets/hud_timer.hpp"
+#include "skate3/assets/hud_countdown.hpp"
+#include "skate3/assets/hud_spotfound.hpp"
+#include "skate3/assets/hud_leaderboard.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "park_session.hpp" // ==== skate.Park ==== the park backend (SPARK_SKATER saves)
 #include "skate3/assets/jpeg.hpp"
@@ -67,6 +71,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace skate3::viewer::host {
@@ -199,6 +204,25 @@ public:
         if(end_challenge_&&end_challenge_->is_open())return end_challenge_.get();
         if(end_failed_&&end_failed_->is_open())return end_failed_.get();return nullptr;}
     bool end_challenge_active()const{return open_end_screen()!=nullptr;}
+    // ==== Party Play ==== the versus results (challenge/throwdownresults): rows, letters / ranks and the party's end options.
+    bool open_throwdown_results(std::vector<assets::EndMissionOption> slots,int type,std::string title,std::vector<assets::ThrowdownRow> rows,bool won){
+        if(!throwdown_results_)return false;throwdown_results_->setup(std::move(slots),type,std::move(title),std::move(rows),won);
+        if(throwdown_results_->is_open())throwdown_results_->close();throwdown_results_->open();
+        {char* e=nullptr;std::size_t n=0;const bool trace=_dupenv_s(&e,&n,"SKATE3_TRACE_THROWDOWN")==0&&e;std::free(e);
+         if(trace&&throwdown_results_->player()){ // test aid: the letter strips' frames / labels after FillData
+            std::function<void(const assets::AptInstance&,int)> walk=[&](const assets::AptInstance& i,int depth){
+                if(i.name().starts_with("mcSkate")||i.name().starts_with("mc1Up")||i.name().starts_with("mcStrip")){
+                    std::string labels;for(const char* l:{"0","1","2","3","4","5","empty","skate","1up"})if(const auto f=i.frame_of_label(l))labels+=std::string(" ")+l+"="+std::to_string(*f);
+                    std::cerr<<"THROWDOWN clip "<<i.name()<<" frame "<<i.current_frame()<<"/"<<i.frame_count()<<" labels"<<labels<<std::endl;}
+                if(depth<8)i.for_each_child([&](const assets::AptInstance& c){walk(c,depth+1);});};
+            walk(throwdown_results_->player()->root(),0);}}
+        return true;}
+    bool throwdown_results_active()const{return throwdown_results_&&throwdown_results_->is_open();}
+    std::optional<assets::EndMissionOption> throwdown_results_input(assets::FeInput input){
+        if(!throwdown_results_active())return std::nullopt;
+        if(throwdown_results_->input(input)){throwdown_results_->close();return throwdown_results_->take_choice();}
+        return std::nullopt;}
+    assets::ThrowdownResultsScreen* throwdown_results()const{return throwdown_results_.get();}
     // ==== career chain ==== the rewards overlay (screens/unlock/unlockoverlay, FERewardSummary) after the result screen's Continue.
     bool open_reward_summary(const assets::RewardSummaryModel& model){if(!reward_summary_)return false;reward_summary_->setup(model);reward_summary_->open();return true;}
     bool reward_summary_active()const{return reward_summary_&&reward_summary_->is_open();}
@@ -208,6 +232,9 @@ public:
         if(reward_summary_->done()){reward_summary_->close();return true;}return false;}
     assets::RewardSummaryScreen* reward_summary()const{return reward_summary_.get();}
     assets::HudTimerScreen* hud_timer_screen()const{return hud_timer_.get();}
+    assets::HudCountdownScreen* hud_countdown_screen()const{return hud_countdown_.get();} // ==== Party Play ==== 3-2-1-GO
+    assets::HudSpotFoundScreen* hud_spotfound_screen()const{return hud_spotfound_.get();} // ==== Party Play ==== the spot intro's event banner
+    assets::HudLeaderboardScreen* hud_leaderboard_screen()const{return hud_leaderboard_.get();} // ==== Party Play ==== leaderboard
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
         auto* screen=open_end_screen();if(!screen)return std::nullopt;
@@ -547,7 +574,27 @@ public:
     // ==== Party Play ==== A on a location: the challenge whose district and start the host travels to (the pause stack closes).
     std::optional<assets::PartyPlayScreen::Location> take_party_play_request(){
         if(party_play_request_)pause_fe->toggle();
-        return std::exchange(party_play_request_,std::nullopt);
+        return std::exchange(party_play_request_,std::nullopt);}
+    const std::vector<std::string>& party_play_recipes()const{return party_play_recipes_;} // each player's pro (the request's)
+    // The party's locations per event, from the game data (the deck viewer's challenge database and missions.big locators).
+    std::function<std::array<std::vector<assets::PartyPlayScreen::Location>,4>()> party_play_locations;
+    // A localization key as UTF-8 (the base strings, then the DLC packs'); the key itself when nothing has it.
+    std::string localize_utf8(std::string_view key)const{const auto t=crossbar_model->localize(key);return t.empty()?std::string(key):assets::fe_utf8(t);}
+    // ==== Party Play ==== the ready screen between turns (partyplay/partyplay_start, FE state 32): FrontEnd.OpenPressADialog.
+    bool open_party_start(int player,int round){if(!party_start_)return false;party_start_->setup(player,round);if(party_start_->is_open())party_start_->close();party_start_->open();return true;}
+    // ==== Party Play ==== this frame's fades (party_play_host.hpp, sm::ChallengeFades), set every frame a party runs: `world` = the
+    // challenge effect fade, under the HUD (the retail capture keeps the event banner up over a black world); `screen` = the FE
+    // loading fader, over the HUD and (INFERRED) under the ready / end screens.
+    void set_party_fade(float world,float screen){party_fade_={std::clamp(world,0.f,1.f),std::clamp(screen,0.f,1.f)};}
+    // ==== Party Play ==== an NIS plays this frame: the in-game HUD is off (its event banner, challenge/spotfound, stays)
+    void set_party_nis(bool on){party_nis_=on;}
+    bool party_start_active()const{return party_start_&&party_start_->is_open();}
+    void close_party_start(){if(party_start_&&party_start_->is_open())party_start_->close();}
+    // A pad input for the open ready screen; true once A accepted it (the screen closes).
+    bool party_start_input(assets::FeInput input){
+        if(!party_start_active())return false;
+        if(party_start_->input(input)||party_start_->take_accepted()){party_start_->close();return true;}
+        return false;
     }
     std::optional<ParkRequest> take_park_request(){
         if(park_request_)pause_fe->toggle(); // the pause stack closes for the travel
@@ -877,14 +924,42 @@ public:
         pause_vertices.clear(); pause_batches.clear();
         // Game Settings > HUD (+0xA4): free skate hides the trick display (StartInGame 0x825D99C8 / 0x825DA2A0); other modes always show it.
         const bool hud=settings_.hud||!crossbar_model->mode().key.starts_with("FreePlay");
-        if(trick_display&&hud&&!pause_fe->active()&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
-        if(hud_central&&!pause_fe->active()&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
-        if(killed_it_&&!pause_fe->active()&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
-        if(hud_objective&&!pause_fe->active()&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
-        if(hud_distance&&!pause_fe->active()&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
-        if(hud_timer_&&!pause_fe->active()&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
-        if(hud_tutorial_&&!pause_fe->active()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
+        // The in-game HUD is off while an FE state is up over the game: the pause stack, and (INFERRED from the retail capture: no
+        // leaderboard behind "Player 2 ready!" though spot_battle never hides it) Party Play's ready screen, FE state 32.
+        const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false);
+        if(!loading_outro)party_black(party_fade_[0]); // ==== Party Play ==== the challenge effect fade, under the HUD (set_party_fade)
+        if(trick_display&&hud&&!hud_off&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
+        if(hud_central&&!hud_off&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
+        if(killed_it_&&!hud_off&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
+        if(hud_objective&&!hud_off&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
+        if(hud_distance&&!hud_off&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
+        if(hud_timer_&&!hud_off&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
+        if(hud_leaderboard_&&!hud_off&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== Party Play ==== leaderboard
+        if(hud_countdown_){if(!hud_off&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
+            for(const auto& cue:std::exchange(hud_countdown_->sounds,{}))dispatch_sound(cue);}
+        if(hud_spotfound_){if(!pause_fe->active()&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
+            for(const auto& cue:std::exchange(hud_spotfound_->sounds,{}))dispatch_sound(cue);}
+        if(hud_tutorial_&&!hud_off&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
+        if(!loading_outro)party_black(party_fade_[1]); // ==== Party Play ==== the FE loading fader (set_party_fade), over the HUD
+        party_fade_={0.f,0.f};
         for(auto* screen:{end_challenge_.get(),end_failed_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
+        if(party_start_){ // ==== Party Play ==== the ready screen (partyplay/partyplay_start, FE state 32)
+            // The world behind it is the FE background blur at its normal floors (tint 90 / 85 / 81, FeBlur sub_825C08B0, the tint in
+            // both blur passes: x0.125 / 0.111 / 0.101). The retail capture (60 fps, research/PARTY_PLAY.md 11) fades down in equal
+            // steps on every channel (tint 240, 195, 165, 135, 105: 15 per FE update) and then splits R > G > B at x0.114 / 0.100 / 0.080,
+            // which only the normal floors do (the dark flag's 30 / 30 / 30 is x0.014, grey). INFERRED: who requests it for FE state 32.
+            if(party_start_->is_open()){if(!pause_fe->active())pause_fe->hold_pause_blur(false);party_blur_=true;}
+            else if(std::exchange(party_blur_,false)&&!pause_fe->active())pause_fe->release_pause_blur();
+        }
+        if(party_start_&&party_start_->is_open()){party_start_->update(dt);if(!pause_fe->active()&&!loading_outro)party_start_->render(pause_vertices,pause_batches);} // ==== Party Play ==== ready screen
+        if(throwdown_results_&&throwdown_results_->is_open()){ // ==== Party Play ==== results
+            static const bool td_trace=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TRACE_THROWDOWN")==0&&e;std::free(e);return on;}();
+            if(td_trace)std::cerr<<"THROWDOWN update"<<std::endl;
+            throwdown_results_->update(dt);
+            if(td_trace)std::cerr<<"THROWDOWN render"<<std::endl;
+            if(!pause_fe->active()&&!loading_outro)throwdown_results_->render(pause_vertices,pause_batches);
+            if(td_trace)std::cerr<<"THROWDOWN done"<<std::endl;}
+        if(throwdown_results_){for(const auto& cue:throwdown_results_->sounds)dispatch_sound(cue);throwdown_results_->sounds.clear();}
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
@@ -1329,6 +1404,13 @@ private:
                 return assets::ReplaySweepHit{hit->fraction,replay_math::ice(hit->normal)};};
             replay_model_.exit_editor=[this]{replay_exit_=true;};
         }
+        if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====
+            hud_leaderboard_->localize=[this](std::string_view id){return localize_utf8(id);};}
+            catch(const std::exception& e){std::cerr<<"HUD Leaderboard unavailable: "<<e.what()<<std::endl;}
+        if(const auto countdown=load_movie("source/screens/hud2/hudcountdown"))try{hud_countdown_=std::make_unique<assets::HudCountdownScreen>(countdown);} // ==== Party Play ====
+            catch(const std::exception& e){std::cerr<<"HUD Countdown unavailable: "<<e.what()<<std::endl;}
+        if(const auto banner=load_movie("source/screens/challenge/spotfound"))try{hud_spotfound_=std::make_unique<assets::HudSpotFoundScreen>(banner);} // ==== Party Play ====
+            catch(const std::exception& e){std::cerr<<"HUD SpotFound unavailable: "<<e.what()<<std::endl;}
         if(const auto timer=load_movie("source/screens/hud2/hudtimer"))try{hud_timer_=std::make_unique<assets::HudTimerScreen>(timer);} // ==== missions ====
             catch(const std::exception& e){std::cerr<<"HUD Timer unavailable: "<<e.what()<<'\n';}
         if(const auto context=load_movie("source/screens/hudComponents/challengefailed_small")){
@@ -1499,15 +1581,58 @@ private:
             }catch(const std::exception& e){std::cerr<<"FE screen Popup unavailable: "<<e.what()<<'\n';}
         }
         // SinglePlayer > Party Play (FE state 31, partyplay/partyplay from the DLC data). A on a location: TU3 starts that challenge
-        // as GM_PartyPlay; the port has no party-play round runtime, so the host reloads at the challenge's start locator (any
-        // challenge: Party Play does not ask the career, unlike the Challenge Map's teleport).
+        // as GM_PartyPlay; the host reloads at the challenge's start locator and the deck viewer runs its rounds (party_play_host.hpp).
+        if(const auto context=load_movie("source/screens/partyplay/partyplay_start")){ // ==== Party Play ==== FE state 32 (PartyPlayPress_Start)
+            try{party_start_=std::make_unique<assets::PartyPlayStartScreen>(context);configure_screen(*party_start_);
+                party_start_->format=[this](std::string_view key,int value){return assets::fe_format(localize_utf8(key),{std::to_string(value)});};}
+            catch(const std::exception& e){std::cerr<<"FE screen PartyPlayPress_Start unavailable: "<<e.what()<<'\n';}
+        }
+        if(const auto context=load_movie("source/screens/challenge/throwdownresults")){ // ==== Party Play ==== versus results
+            try{throwdown_results_=std::make_unique<assets::ThrowdownResultsScreen>(context);configure_screen(*throwdown_results_);}
+            catch(const std::exception& e){std::cerr<<"FE screen ThrowdownResults unavailable: "<<e.what()<<std::endl;}
+        }
         if(const auto context=load_movie("source/screens/partyplay/partyplay")){
             try{
                 party_play_=std::make_unique<assets::PartyPlayScreen>(context);configure_screen(*party_play_);
                 party_play_->start=[this](const assets::PartyPlayScreen::Location& at,int players){
-                    party_play_request_=at;
-                    std::cout<<"PARTY_PLAY start "<<at.challenge<<" ("<<at.world<<" at "<<at.start<<", "<<players<<" players): the party-play rounds are not ported\n";
+                    party_play_request_=at;party_play_recipes_=party_play_->player_recipes();
+                    std::cout<<"PARTY_PLAY start "<<at.challenge<<" ("<<at.world<<" at "<<at.start<<", "<<players<<" players)\n";
                 };
+                // The characters from db.big at run time. RECOVERED (export_menu_data.py's notes): the marquee list 0x830C1220 =
+                // every leaf characters_marquee (0x82C2BCB8), offered when Hash_95E4332C22316FF9 (layout +8, 0x8260FA08) and
+                // Hash_9A19F602E62EC9E0 (+9, 0x82461550) are set; the label Hash_174B301910A902C9 (+4, 0x8260FCE0); collection order.
+                party_play_->load_skaters=[this]{
+                    std::vector<assets::PartyPlayScreen::Skater> out;
+                    if(!sound_db)return out;
+                    const auto& db=*sound_db;
+                    const auto* root=db.find_collection("characters_marquee","default");
+                    if(!root)return out;
+                    std::unordered_set<std::uint64_t> parents;
+                    for(const auto& c:db.collections())if(c.class_key==root->class_key)parents.insert(c.parent);
+                    const auto set=[&](const assets::AttribCollection& c,std::uint64_t field){const auto f=db.resolve_field(c,field);
+                        return f&&f->value&&std::any_of(f->value->raw.begin(),f->value->raw.end(),[](std::uint8_t b){return b!=0;});};
+                    std::unordered_set<std::uint64_t> seen;
+                    // Ascending collection key: the retail capture opens on John Rattray (01E75E70D00E5847, the lowest key) for
+                    // every player (OnEnter sets each index to 0). INFERRED: the Attrib class table walk gives that order.
+                    std::vector<std::pair<std::uint64_t,assets::PartyPlayScreen::Skater>> keyed;
+                    for(const auto& c:db.collections()){
+                        if(c.class_key!=root->class_key||parents.contains(c.key)||!seen.insert(c.key).second)continue;
+                        try{
+                            if(!set(c,0x95E4332C22316FF9ull)||!set(c,0x9A19F602E62EC9E0ull))continue;
+                            const auto label=db.resolve_field(c,0x174B301910A902C9ull);
+                            keyed.push_back({c.key,{db.name(c.key),label&&label->value?label->value->text():std::string()}});
+                        }catch(const std::exception&){}
+                    }
+                    std::stable_sort(keyed.begin(),keyed.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+                    for(auto& k:keyed)out.push_back(std::move(k.second));
+                    std::cout<<"PARTY_PLAY "<<out.size()<<" skaters from db.big characters_marquee\n";
+                    return out;};
+                party_play_->load_locations=[this]{
+                    auto lists=party_play_locations?party_play_locations():std::array<std::vector<assets::PartyPlayScreen::Location>,4>{};
+                    char* trace=nullptr;std::size_t trace_n=0;const bool traced=_dupenv_s(&trace,&trace_n,"SKATE3_PARTY_TRACE")==0&&trace;std::free(trace);
+                    if(traced)for(std::size_t e=0;e<lists.size();++e)for(std::size_t i=0;i<lists[e].size();++i) // test aid: the lists in menu order
+                        std::cout<<"PARTY_PLAY list "<<e<<' '<<i<<' '<<lists[e][i].challenge<<" \""<<localize_utf8(lists[e][i].title)<<"\"\n";
+                    return lists;};
             }catch(const std::exception& e){std::cerr<<"FE screen PartyPlay unavailable: "<<e.what()<<'\n';}
         }
         // Edit Skaters > Edit Skater: Create-A-Skater (FE state 15, cas/createskater).
@@ -2059,10 +2184,23 @@ private:
     bool replay_exit_=false;
     std::optional<ParkRequest> park_request_;
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
+    std::vector<std::string> party_play_recipes_;
+    std::unique_ptr<assets::PartyPlayStartScreen> party_start_; // ==== Party Play ==== ready screen
+    std::array<float,2> party_fade_{}; bool party_blur_=false,party_nis_=false; // ==== Party Play ==== set_party_fade; the ready screen holds the dark FE blur
+    void party_black(float alpha){ // one full-screen black quad (untextured UI vertices, as LoadingScreen::render_black_transition)
+        if(alpha<=0.f)return;
+        pause_batches.push_back({static_cast<std::uint32_t>(pause_vertices.size()),6,false});
+        for(const auto xy:std::array<std::array<float,2>,6>{{{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}}}){
+            render::UiVertex v;v.position[0]=xy[0];v.position[1]=xy[1];v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=alpha;v.texture=0xffffffffu;pause_vertices.push_back(v);}
+    }
+    std::unique_ptr<assets::ThrowdownResultsScreen> throwdown_results_; // ==== Party Play ==== versus results
     std::unique_ptr<assets::ManualMeterHud> manual_meter_;
     std::unique_ptr<assets::EndChallengeScreen> end_challenge_,end_failed_; // ==== missions ==== won / lost
     std::unique_ptr<assets::RewardSummaryScreen> reward_summary_; // ==== career chain ==== unlockoverlay
     std::unique_ptr<assets::HudTimerScreen> hud_timer_;
+    std::unique_ptr<assets::HudCountdownScreen> hud_countdown_;
+    std::unique_ptr<assets::HudSpotFoundScreen> hud_spotfound_; // ==== Party Play ==== challenge/spotfound
+    std::unique_ptr<assets::HudLeaderboardScreen> hud_leaderboard_;
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)
     assets::TrickAnalyzerInput analyzer_input_; // ==== trick analyzer ==== GameInputManager + 112

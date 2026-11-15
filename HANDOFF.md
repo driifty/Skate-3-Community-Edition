@@ -62,6 +62,114 @@ rebuilt.
   use |COM v|. Details and addresses: research/AUDIO_CORE_PORT.md "Falling wind". Diagnostic: SKATE3_SOS_TRACE=1.
 - Not heard on speakers by Claude; the user merged without testing. If a wind-like sound still plays while rolling, the rocket
   jet layer above 35 km/h (still on the old decoded-WAV renderer, in-repo builds only) is the next suspect.
+PARTY PLAY THREE ITEMS DONE (2026-11-15, branch `party-play`; the PARTY PLAY entries below stay as written, the OPEN ITEMS entry is now done):
+- Press A screen: FeBlur normal floors 90/85/81 (was the dark 30). The retail capture at 60 fps proves it: equal-channel fade steps
+  (tint 240..105, 15 per FE update) then R > G > B at x0.114/0.100/0.080; the port now keeps x0.124/0.111/0.101 (was 0.013).
+- Timer: seconds always 2 digits ("02"); rendering_tests checks it.
+- Waiting player: the ground ray is now TU3's AdjustSpawnPosition (0.75 m up, 500 m down, thin_line_hit) like the live player's
+  teleport to the same locator (the old 4 m ray missed at ots_dwtn_10, where the locator is 2.8 m above the floor), and the pose
+  rises until the board's box meets the floor (+0.092 m: the 9 cm the wheels sank). research/PARTY_PLAY.md section 11.
+
+PARTY PLAY OPEN ITEMS (2026-11-14, end of day, branch `party-play` at b98a187, tree clean; the PARTY PLAY entries below stay as written):
+- The user's three items for next session (details: memory tomorrow-list-2026-11-15.md):
+  1. Ready (Press A) screen far too dark. Measured retail keeps ~0.06-0.10 of the gameplay RGB with R > G > B; the port keeps
+     ~0.011. Retail matches FeBlur's normal floors 90/85/81 (sub_825C08B0), not the dark 30 the port uses: pause_menu_host
+     `hold_pause_blur(true)` -> `(false)`, then re-measure.
+  2. Timer seconds must always be 2 digits ("02"): BuildTimeFormatString's width is max(format width, digits); fix
+     hud_timer.cpp `timer_hud_text` and the docs (PARTY_PLAY.md section 7 says otherwise).
+  3. The waiting player's wheels now sink into the floor after the ground snap: lift by the board's lowest point.
+
+PARTY PLAY WAITING PLAYERS VISIBLE (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
+- User: the waiting player is completely visible and on the floor. The extra actors are now opaque, upright and ground-snapped
+  (collision ray, as the AI skaters). research/PARTY_PLAY.md section 10.
+
+PARTY PLAY NORMAL PHYSICS / FOOT-DOWN STANCE (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
+- User (retail play): Party Play plays Normal, not Easy, and the skater waiting for the 3-2-1 has a foot on the floor.
+- A `--party-play` scene loads with physics_mode normal (this scene only; ApplyPlayerAttributes 0x827D8450 gives only the profile's
+  own player the Play Mode). Memory easy-mode-target.md has the exception.
+- Pinned skater: GraphSkater::set_force_brake raises TU3's ForceBrake action intent (stock onboardgeneral.xml -> forcebrake.xml,
+  R_STAND_IDLE2_N_0_CYC); the waiting ghosts play that stand too. research/PARTY_PLAY.md section 9.
+
+PARTY PLAY INTRO / GHOSTS / ARROWS (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
+- The user asked for the rest of the retail capture: the intro fly-through + event banner, the waiting players' ghosts, the
+  spot's blue arrows. All three are in; research/PARTY_PLAY.md section 8 has the TU3 addresses and what is INFERRED.
+- Intro NIS: tNISPlaybackDefinition decoded (SceneName); the party host plays the scene's ICE take from scene.big (camera, the
+  grade channels with ICE::XYZ2HSV / HSV2RGB for the blue tint, the overlay channel -> challenge/spotfound banner,
+  HudSpotFoundScreen) between a 0.5 s black and a 0.5 s BLACK_FADE (I), pad neutral and HUD off meanwhile; ChallengePresentation
+  groups run their NIS events (skate). Scenes with characters (dom_intro, 1-Up's 02_ProChallenge_Cardiel) are skipped. The
+  loader is no longer black at the start (correction of the previous entry: the capture shows the world around the NIS).
+- Arrows: VisualIndicators natives -> host groups -> TU3 location ribbons (tools/deck_viewer/location_ribbon.hpp, now shared
+  with the sign-up emblems; the emblem data file is absent in this checkout, so that refactor is checked by build only).
+- Ghosts: each player's pro + board as viewer extra actors (stock OnBoard idle, opacity 0.5 dither) at his spot while waiting;
+  DebugViewer::replace_character keeps extra actors when DebugViewerOptions::swap_with_extra_actors is set (Party Play only).
+- Not done: the intro's fisheye vignette (untraced), bloom flashes, the take's audio, dutch roll; skate's arena-spline indicator.
+- Hidden runs with `--validation`: all four modes, 0 messages (scratchpad runs spot10 / skate14 / hom8 / oneup7, nis2, ghost1).
+
+PARTY PLAY vs RETAIL CAPTURE (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
+- The user's retail video (M:\videos\Videos\skate 3 cpp build\RETAIL PP.mp4) showed: wrong menu defaults, wrong fades, the
+  skater moving during the 3-2-1, no dark overlay behind the ready screen. All fixed from TU3 code; research/PARTY_PLAY.md
+  section 7 has the addresses and what is INFERRED.
+- Menu: skaters and locations by ascending attrib key (John Rattray; Spot Battle opens on Wrong Hole and steps through the
+  retail sequence), DLC packs' locations after the base ones (`ChallengeDatabase::Challenge::source`).
+- Fades: `missions::ChallengeFades` = cChallengeEffectsManager + the teleport manager's faded teleports + the FE loading fader,
+  used by the lab's HeadlessPartyGame and the viewer host; effect fade drawn under the HUD, loader over it
+  (`set_party_fade`). Lab default 20 min (4-player Spot Battles now run ~16); all 72 placed challenges finish with 2 / 3 / 4.
+- AI.PinAI / UnpinAI -> neutral pad (main.cpp control_tick); RepositionAI's 6th argument switches the shown player at the
+  teleport; ready screen: dark FE blur (FeBlur dark), rebuilt per open (it read "Player 1" every turn), in-game HUD hidden.
+- TimerHUD text is TU3's whole seconds ("20", "1:20"; shared with career timers).
+- Hidden runs with `--validation`, 0 messages; `SKATE3_PARTY_TRACE=1` also prints the setup lists in menu order.
+- Not done: fly-through presentations / event banner, the waiting player's ghost, spot chevrons.
+
+PARTY PLAY LEADERBOARD (2026-11-14, same session, branch `party-play`; the PARTY PLAY entries below stay as written):
+- The in-play leaderboard is hosted: hud2/leaderboardhud via `HudLeaderboardScreen` (assets/hud_leaderboard.cpp) over
+  `ChallengeHud::Leaderboard`, which now follows TU3's LeaderboardHUDData (Reset 0x8266A5D0, the HUD2 Leaderboard* natives'
+  writes, the HUDComponents setup / name / data blocks 0x8265DBC8 / 0x8265E510 / 0x8265DFD8). research/PARTY_PLAY.md section 6.
+- Hidden runs with `--validation` (0 messages): S.K.A.T.E. (letters fill in, the turn marker moves), Spot Battle (scores, the
+  localized variant "Session Spot", it stays up beside the end options), Hall of Meat (2,850 / 2,350), 1-Up (1UP strips). The
+  HOST standings message for Spot Battle / Hall of Meat is gone. `SKATE3_PARTY_SHOT_FRAMES=f,f` takes PNGs at frames.
+- Still not hosted: hudabd, hudthrowmes, dpo, homscoring. The LeaderboardHUD component's own SetState order is INFERRED.
+
+PARTY PLAY, end of the session (2026-11-14, branch `party-play`; the two PARTY PLAY entries below stay as written):
+- Every mode played in the game with `--validation` (0 messages in every scene): menu path (crossbar -> setup -> travel ->
+  party), S.K.A.T.E. to 5 letters + versus results + Rematch, Spot Battle 2 rounds (522 v 469) + Exit Party Play, Hall of
+  Meat 6 bailed turns (8950 v 2850) + Change Settings (setup reopens), 1-Up to "Player 2 Wins!" + versus results + Exit.
+  Details and commands: research/PARTY_PLAY.md section 4. Lab: all 90 placed party challenges (base + 9 DLC packs) finish with
+  2, 3 and 4 players; ctest party_play_* added.
+- More fixes from those runs: APT re-entrant goto (a frame action's goto to its own frame no longer reruns it: the results
+  movie froze the game) and String.slice (apt_renderer.cpp / apt_script.cpp, shared by all FE movies; full ctest after);
+  Spot Battle countdown teleport loop; 1-Up turns via SwitchCamera; comma-separated custom message parameters; Spot Battle /
+  Hall of Meat end on endchallenge_small (TU3 routes only 1-Up / S.K.A.T.E. to throwdownresults) with a HOST standings
+  message; script `launch` in `--script-live` runs.
+- Next (not started): host hud2/leaderboardhud (scores / letters during play, replaces the standings message); notes for it
+  in research/PARTY_PLAY.md section 5.
+
+PARTY PLAY, later the same day (2026-11-14, branch `party-play`; the PARTY PLAY entry below stays as written):
+- Fixes found by the hidden runs: challenge/throwdownresults never calls IntroComplete (its input was dead);
+  the career MissionHost hid every party central message (a `--party-play` scene now starts no MissionHost); 3-2-1-GO
+  countdown hosted (hud2/hudcountdown); `--menu-input` scopes `ready/`, `end/`, `free/`; `SKATE3_PARTY_SHOTS=<dir>` PNGs of
+  the party screens. ctest 198 / 198 (incl. party_play_* lab runs). Branch HEAD: see `git log party-play`.
+
+PARTY PLAY (2026-11-14, Claude side session, branch `party-play`, worktree `..\skate3-party-play`, test build
+`.TESTING BUILDS\builds\party-play` + `.TESTING BUILDS\party-play.bat` (--mute-audio, a copy of private\profile in
+builds\party-play\profile)). NOT merged, NOT pushed: waiting for the user to try the test build. build-main / build-dist untouched.
+Full write-up: research/PARTY_PLAY.md (TU3 addresses, R / I / P labels, tests, what is not done).
+- TU3 runs each Party Play event as a challenge with a Lua 5.1 stategraph from db.big (spot_battle, skate, hall_of_meat, 1up) in
+  game mode PartyPlay (2). The port runs those graphs: missions/challenge_runtime (TU3 chunk widening, cStateGraph order,
+  timers 0x82D57B20 / 0x82D57960), challenge_data (challenge / local / global data from db.big + DLC), challenge_natives (~230
+  natives), tools/challenge_lab (headless; `skate3_challenge_lab <db.big> <challenge> --party N --auto`).
+- The game: tools/deck_viewer/party_play_host.hpp + main.cpp `==== Party Play ====`. Start > Party Play (crossbar row) lists
+  players / pros / event / location from the game data at run time (db.big characters_marquee; challenges by type with a
+  World; start locators from content/global_locators); A travels to the district and starts the challenge (`--party-play
+  CHALLENGE:pro,pro` on arrival). Per turn the skater on show is swapped to the player's pro (HOST: one skater, TU3 keeps one
+  per player). Ready screen partyplay/partyplay_start, central messages, timer, 3-2-1-GO (hud2/hudcountdown), versus results
+  challenge/throwdownresults with Rematch / Exit Party Play / Change Settings.
+- Rules worth knowing: skaterteleportcomplete is not sent for a player re-teleported to the same locator in the same graph
+  state entry (INFERRED; spot_battle's countdown repeats teleports, 1up's setup_run waits for every competitor). Hall of Meat
+  score = the bail's bone score from BailDamage (PROVISIONAL: TU3 adds the bonus sum 82DADA30).
+- Tests: lab: 4 modes x 2-4 players and all 72 base locations reach `complete`, 0 errors. Hidden viewer runs (pads via
+  --script-input, menus via --menu-input with the new `ready/` and `end/` scopes): see research/PARTY_PLAY.md section 4.
+- Not done: the in-play leaderboard / letters HUD (hud2/leaderboardhud) and hudabd / hudthrowmes / dpo / homscoring; HoM
+  bonus points; fades, fly-throughs, NIS, highlight reels and speech are skipped.
 
 PLAYTEST BUILD 296086 (2026-11-14, Claude coordinator; user 2026-11-13: "rebuild playtest now with the icon and new exe name
 make sure you use all the new shi weve added", chose "Turn sound on"; paused overnight, then "right do it now"):

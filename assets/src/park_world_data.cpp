@@ -518,6 +518,53 @@ std::optional<ParkRows> choose_screenshot_camera(std::span<const ParkLocation> l
 }
 
 
+MissionSpatialIndex load_mission_spatial_index(const std::filesystem::path& content_dir, const std::vector<std::filesystem::path>& dlc_bigs) {
+    MissionSpatialIndex out;
+    std::vector<std::filesystem::path> archives{content_dir / "missions.big"};
+    archives.insert(archives.end(), dlc_bigs.begin(), dlc_bigs.end());
+    for (const auto& archive : archives) {
+        std::vector<std::string> groups;
+        try {
+            const BigArchive big(archive);
+            std::unordered_set<std::string> seen;
+            for (const auto& e : big.entries()) {
+                const auto l = lower(e.path);
+                constexpr std::string_view prefix = "data/content/missions/";
+                if (!l.starts_with(prefix)) continue;
+                const auto slash = l.find('/', prefix.size());
+                if (slash == std::string::npos) continue;
+                const auto dir = e.path.substr(0, slash);
+                if (seen.insert(lower(dir)).second) groups.push_back(dir);
+            }
+        } catch (const std::exception& x) {
+            out.warnings.push_back(archive.string() + ": " + x.what());
+            continue;
+        }
+        for (const auto& dir : groups) {
+            const auto group = dir.substr(dir.find_last_of('/') + 1);
+            try {
+                WorldArchive world(WorldStreamLocation{archive, dir});
+                ++out.groups;
+                world.for_each_asset("Sim", 0, [&](const StreamAsset& asset) {
+                    if (!is_rx2(asset.data)) return;
+                    try {
+                        for (auto& l : parse_arena_locations(asset.data)) out.locations.try_emplace(l.name, std::move(l));
+                    } catch (const std::exception&) {}
+                    try {
+                        for (auto& v : parse_arena_trigger_volumes(asset.data)) {
+                            out.volume_group.try_emplace(v.instance_id, group);
+                            out.volumes.try_emplace(v.instance_id, std::move(v));
+                        }
+                    } catch (const std::exception&) {}
+                });
+            } catch (const std::exception& x) {
+                out.warnings.push_back(archive.filename().string() + ":" + dir + ": " + x.what());
+            }
+        }
+    }
+    return out;
+}
+
 std::vector<ParkLocation> load_group_locations(const std::filesystem::path& content_dir, std::string_view group) {
     std::vector<ParkLocation> out;
     try {

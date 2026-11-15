@@ -1,0 +1,421 @@
+# Party Play (TU3) in the native port
+
+Branch `party-play` (2026-11-14). Labels: **R** = RECOVERED from TU3 code or data, **I** = INFERRED, **P** = PROVISIONAL / HOST
+(the port's own stand-in, not TU3). TU3 addresses are from the partial-symbol IDB (`research/private/tu3/symbols/sk83_tu3.i64`,
+worked on a copy: `sk83_tu3-partyplay.i64`, batch tool `research/private/tu3/symbols/partyplay_run.ps1` + `partyplay_find.py`,
+outputs under `research/private/tu3/symbols/partyplay/<name>/`).
+
+## 1. How TU3 runs Party Play
+
+- **R** Menu: SinglePlayer > Party Play is FE state 31 (`partyplay/partyplay`, crossbar row 0x8261C57C). `ReceiveInput`
+  0x8260F0B8: page 0 players 2..4, page 1 each player's skater (the marquee list 0x830C1220: leaf `characters_marquee` with
+  Hash_95E4332C22316FF9 and Hash_9A19F602E62EC9E0 set), page 2 the event, page 3 the location, A: 0x8260F838 sets GM_PartyPlay
+  and starts that challenge in its world. Port: `assets/src/pause_submenus.cpp` PartyPlayScreen (2026-10-30), lists now read at
+  run time (pause_menu_host.hpp `load_skaters` from db.big, `party_play::locations` from the challenges + missions.big).
+- **R** The four events are challenges with a Lua stategraph (db.big `challenge_stategraph`), lists from ChallengeAIManager
+  0x82518E50 by challenge type (0x82565B28), with three skipped keys (0x82565CF8):
+
+  | Event | Type | Graph | States | Challenges (base game) |
+  |---|---|---|---|---|
+  | 0 Spot Battle | 53 | spot_battle | 14 | ots_*_ol (31) |
+  | 1 S.K.A.T.E. | 4 | skate | 25 | skate_* (8) |
+  | 2 Hall of Meat | 33 | hall_of_meat | 14 | hom_* |
+  | 3 1-Up | 32 | 1up | 21 | 1up_* |
+
+- **R** Handlers are `Attrib::Blob` Lua 5.1 chunks (big-endian, 4-byte size_t, float numbers) defining `h_<KEY16HEX>`, called by
+  `cMessageHandler::ExecuteScriptedHandler` 0x82D06DF8 from 0x82D05D38 ("global" state first, then the current state) with
+  `(self, message, vars, globalvars, extra)`. ChangeState is the closure 0x82D05F10 (queues cEventChangeState); 0x82D05980 runs
+  stateexit / stateenter and does nothing for the same state.
+- **R** Timers: `cChallengeTimerManager::AddTimer` 0x82D57B20 (frames = (int)(seconds * 60), ids from a counter); `Update`
+  0x82D57960 fires `timerexpired {TimerID}` when frames <= 0, checked before the decrement.
+- **R** GameMode enum: SinglePlayer 0, OnlineChallenge 1, PartyPlay 2 (BindEnum table, `missions/src/challenge_enums.inc`). In
+  PartyPlay the graphs take their "online" branches: `Online.GetNumOnlineSkaters` = the players, `Online.GetSkaterName(i)`,
+  `Online.GetLocalPlayerID` = GameInputManager vt+32 (the input player), set by `ChallengeManager.SwitchCamera` /
+  `Online.SwitchCamera` (vt+40).
+- **R** `GameModule::ResetGame` 0x826D7070 creates `Sk8::PartyPlayUI` (ctor 0x8289AEC0) for GM_PartyPlay; its Hermes handler
+  0x8289B0B8 takes message 1221864495 (`ChallengeManager.SetPlayer`: mPlayerIndex, controller) and shows that player's skater.
+  Loading: `PartyPlayLoadingState` 0x827086B8 (HUD group "partyplay_challenge").
+- **R** Ready screen: `FrontEnd.OpenPressADialog` 0x828545D0 pushes FE state 32 (`partyplay/partyplay_start`, +60 player, +64
+  round); `FEPartyPlay.GetRoundText` 0x825BACB0 (ID_PARTY_PLAY_ROUND) and `GetPlayerReadyText` 0x825BAD18
+  (ID_PARTY_PLAY_PLAYER_READY). **I**: A closes it and the challenge gets `hudcomplete` (the graphs wait for it in round_setup /
+  prepare_follower / countdown).
+- **R** Teleports: `AI.RepositionAI` 0x8284A950 -> `cChallengeTeleportManager::TeleportPlayer` 0x82D54C90: with a transition time
+  > 0.001 the requests are queued behind one FadeOut (t * 0.5), moved when it ends, then 30 updates and a FadeIn (t * 0.5)
+  whose end sends one `teleporttransitionfinished` (section 7);
+  `TeleportPlayerNow` 0x82D550A8. `skaterteleportcomplete` (kind 419471395) comes from `PhysOutModule_MissionSystem::Update`
+  0x82DF18B0 when the skater was teleported. **I**: not for a player teleported again to the same locator in the same graph
+  state entry (`ChallengeRuntime::state_entries`): spot_battle / hall_of_meat's countdown re-teleports everyone on every
+  skaterteleportcomplete (it would never end), while 1up's setup_run waits for one from every competitor, including those
+  already standing at the waiting spot (an earlier "not when already there" rule stalled 1-Up with 3+ players).
+- **R** Trigger volumes: Lua sees `tTriggerVolumeInstanceID` (+8 u64) as a 16-digit lowercase hex string, in `self` fields and
+  in `message.VolumeID`. Volumes and locators are in missions.big mission groups (Sim streams 0x00EB0019 volumes, 0x00EB0009
+  locations): `assets::load_mission_spatial_index` reads all 401 groups (+70 DLC) in about a second.
+- **R** Results: `FrontEnd.Results_SetPlayerData` 0x82854CD8 -> 0x825ECA28 writes 76-byte rows; the HUDComponents natives
+  (`HUDComponentsCmdTranslator::Initialize` 0x8265B870) read them: `Results_GetLeaderboardDataBlock` 0x8265E950 (8 items a row:
+  rank, int as text, float, +38 string, time, local, row index, name), `Results_GetNumPlayers` 0x8265E888,
+  `Results_GetThrowdownType` (+2456; 2 for S.K.A.T.E.), column titles 0x8265F598. The versus results movie is
+  `challenge/throwdownresults` (Mission.GetEndMissionThrowDownType 1 = 1-Up frames, 2 = S.K.A.T.E.; GetWinState; GetTitle;
+  options A / B / X = slots 0 / 1 / 2).
+- **R** End: spot_battle / hall_of_meat `leaderboard` state: Results_* then `SetEndChallengeOption` {Rematch 2, ExitPartyPlay 16,
+  AdjustSettings 17} and `OpenContinueRetryDialog` -> `hudcontinue` / `hudretry`; skate `show_results` the same way. The 1up
+  party branch calls only `Online.OnlineChallengeComplete` and `Online.LeaveGame` (Flow message 15).
+
+## 2. The port
+
+The Party Play screens (partyplay/partyplay, partyplay/partyplay_start) and their strings come from the "play" DLC pack
+(`play_00000000.big`), read at run time like the other DLC front-end movies (pause_menu_host.hpp `load_movie` -> `dlc_fe_file`;
+log line "FE movie source/screens/partyplay/partyplay from DLC ..."). Without that pack the port creates no PartyPlayScreen (not
+tried without it).
+
+| Piece | Where | Status |
+|---|---|---|
+| Lua runtime (TU3 chunk widening, cStateGraph order, timers, ChangeState) | `missions/src/challenge_runtime.cpp` | R, done |
+| Challenge data from db.big + DLC (self / local / global data, refspecs, schema defaults) | `missions/src/challenge_data.cpp` | R, done |
+| Natives (~230: Challenge, ChallengeManager, GameMode, Online, AI, ChallengeTimer, HUD2, FrontEnd Results, Skate, Trick, Teams, Random ...) | `missions/src/challenge_natives.cpp` | R / I per native (comments) |
+| Headless game for the lab | `HeadlessPartyGame` in challenge_natives.cpp, `tools/challenge_lab` | P (test driver) |
+| The game in the viewer | `tools/deck_viewer/party_play_host.hpp`, main.cpp `==== Party Play ====` | see below |
+| Setup menu lists from the game data | pause_menu_host.hpp `load_skaters`, party_play_host.hpp `locations` | R lists; order: base by key, then DLC packs (matches retail; I packs, section 7) |
+| Fades (challenge effects, faded teleports, FE loading fader) | `ChallengeFades` (challenge_natives.cpp), drawn by pause_menu_host `set_party_fade` | R (section 7) |
+| Intro NIS (fly-through camera, grade, event banner) | party_play_host.hpp `start_nis` / `nis_camera` / `nis_grade`, trick_guide.cpp (ICE take), `HudSpotFoundScreen` (hud_spotfound.cpp) | R data / code, I timings (section 8) |
+| Spot visual indicators (blue arrows) | VisualIndicators natives -> party_play_host.hpp `indicator_add`, drawn by main.cpp with `location_ribbon.hpp` | R (section 8) |
+| Waiting players' ghosts | main.cpp `party_ghosts` (extra actors), DebugViewer `swap_with_extra_actors` | R look, P one simulated skater (section 8) |
+| Countdown pin (AI.PinAI / UnpinAI) | party_play_host.hpp `pin_player`, main.cpp `control_tick` | R message, I neutral pad |
+| Ready screen | `PartyPlayStartScreen` (pause_submenus.cpp), FE blur (normal floors) behind it | R natives, I A -> hudcomplete, I blur request |
+| Central messages / timer | hud2/hudcentral, hud2/hudtimer (existing hosts) | R movies |
+| 3-2-1-GO | hud2/hudcountdown, `HudCountdownScreen` (hud_countdown.cpp) | R movie / native, I count = whole seconds left |
+| Leaderboard (scores, ranks, letters, turn) | hud2/leaderboardhud, `HudLeaderboardScreen` (hud_leaderboard.cpp), `ChallengeHud::Leaderboard` | R data / natives, I SetState order (section 6) |
+| No career challenges in a party scene | main.cpp: no MissionHost with `--party-play` | I (GM_PartyPlay) |
+| Versus results | `ThrowdownResultsScreen` (end_challenge.cpp) | R rows / options, I throwdown type from challenge type |
+
+Two APT interpreter fixes the results movie needed (shared by every FE movie): (1) a frame action that sends its own clip to
+the frame it is running on is not queued again (apt_renderer.cpp `queue_actions` / `run_action`): throwdownresults' constructor
+does `mScreen.gotoAndPlay("intro")` from its root frame action, and re-running that action constructed the screen thousands of
+times per flush (the game froze at the results); other gotos to the current frame still rerun its actions (core_menu). (2)
+`String.slice` (FillData reads the letters with `"#5".slice(1)`; without it every strip showed 0 letters). The movie never calls
+IntroComplete, so its input is live once open. Checked with `SKATE3_TEST_THROWDOWN=<frame>` (opens it with two rows) and
+`SKATE3_TRACE_THROWDOWN=1` (natives, clip frames / labels): mcSkate1 at label "5" (frame 49) for 5 letters, screenshot.
+
+Viewer host (party_play_host.hpp), **P** where noted:
+- **P** One skater on show: at each `SetPlayer` / `SwitchCamera` the skater is swapped in place to that player's pro
+  (`DebugViewer::replace_character`, the Free Play picker's way, marquee.big built at run time); each waiting player's spot is
+  remembered. TU3 keeps one skater per player in the world.
+- **P** Trigger volumes tested at the deck position; enter / exit sets reset for the skater when the graph changes state
+  (**I** from cTriggerVolumeManager::ResetTriggerVolumeCollisionState 0x82DD7EB8 callers).
+- Gameplay messages from the port's ScoreModule events: sequencebegin, aircompleted (first trick begun in the air; a bailed air
+  sends Wipedout=1), sequencecomplete + objectivecomplete for enabled objective groups (1up_sequence_anywhere), wipeout /
+  wipeoutalmostover / wipeoutover, skateroffboard.
+- Hall of Meat: **R** `Trick.GetHOMScore` reads BailScoringOutData word 299 (PhysOut+60 +13532, see
+  `ChallengeHOMManager::WipeoutOverMsg` 0x825694D8) = `WipeoutScorer::GetBoneScore` 0x82DAD448 + the bonus sum 0x82DADA30
+  (written by `OutputBailData` 0x82DADC48). **P** The port gives the bone score only, from the existing `BailDamage`
+  (UpdateBones 0x82DAE9A8 / DamageBone 0x82DAE6F0 over `scoring_wipeouts/default`); the bonus terms (moving-wipeout and drop time
+  graphs, rotation 0x82DAD528, body tweaks, pedestrian / vehicle / DMO entity scorers) are 0. `bonesbroken`: **I** when a bone
+  reaches BreakPart (the central 0x82DAF1D8 counts bones newly at level >= 4 into PhysOut+60 +208). Needs the profile's stats
+  (`StatsFeed`) to be loaded.
+- Fades are drawn (section 7); the intro NIS and its banner play (section 8). **P** NIS scenes with characters (the teams'
+  dom_intro, 1-Up's 02_ProChallenge_Cardiel) and highlight reels are not drawn: they complete at once. Speech is silent.
+- **P** The random numbers (`Random.GetRandomNumber`) use a fixed-seed generator.
+
+## 3. Modes
+
+### Spot Battle (spot_battle, type 53)
+Players take timed turns (`self.TimeLimit`) at the spot; **R** `challenge_running/sequencecomplete`: a line landed without a bail
+inside the scoring boundary (`vars.InScoringBoundary`, or `ForceEnableScoring`) is the player's score when it beats it (the turn's
+sum when `UseCumulativePoints`), with `HUD2.LeaderboardHUDSetInt` and a re-rank; `vars.NumRounds` from
+`GameMode.SpotBattleHOMNumRounds` (**P** 2, the native's answer in the port); end: leaderboard state -> results + Rematch / Exit
+Party Play / Change Settings.
+
+### S.K.A.T.E. (skate, type 4)
+Leader sets a trick inside `SpotVolumes` within the time limit (fail: out of bounds, repeated trick, bail, time); the follower must
+copy it (`wait_for_copy`, compared by the trick's scorable id); a miss gives a letter; five letters eliminates; last player wins.
+Central messages: Set the trick, Player N is the leader, Trick set!, Copy the trick, Repeated Trick!, Tricked out of bounds, Bailed!
+
+### Hall of Meat (hall_of_meat, type 33)
+Turns of one bail each from the start locator; the turn's score is `Trick.GetHOMScore` at `wipeoutover`; best score per player,
+2 rounds; same leaderboard end as Spot Battle.
+
+### 1-Up (1up, type 32)
+A player sets a score with a line (`1up_sequence_anywhere` objective, `sequencecomplete`), the next must beat it ("one up") or
+gets a letter; letters eliminate; last player wins. In PartyPlay the end is `Online.OnlineChallengeComplete` + `LeaveGame`.
+
+## 4. How it was tested
+
+Headless lab (`skate3_challenge_lab <db.big> <challenge> --party N --auto`, HeadlessPartyGame plays each state with a fixed
+policy; no viewer):
+- skate_dwtn_01, ots_univ_01_ol, hom_univ_01, 1up_univ_01 with 2, 3 and 4 players: all 12 reach `complete` with 0 Lua errors
+  and 0 missing natives (2 players: frames 4703 / 4864 / 9910 / 11677; 4 players: 10933 / 9604 / 19696 / 24043).
+- Every base-game party location (72 challenges, 2 players): all finish, 0 errors.
+- `--party-all 2` with the 9 DLC packs (`--dlc`): all 90 placed party challenges (base + DLC worlds: Maloof, Danny Way, the
+  Dyrdek / Black Box packs ...) finish with 0 errors.
+- ctest `party_play_skate_dwtn_01`, `party_play_ots_univ_01_ol`, `party_play_hom_univ_01`, `party_play_1up_univ_01` (3 players).
+
+Hidden viewer runs (`--hidden --mute-audio --no-controller`, a scratch copy of private\profile, one at a time; helper
+`party-play-run.ps1` in the session notes folder; pads are `--script-input` files, menus `--menu-input`):
+- Menu path (no debug flag): `career/120:screen=PartyPlay` (the crossbar row), select (2 players), down / right / right (player 2
+  = pat_duffy), select, right (S.K.A.T.E.), select, select (location 0 = skate_dwtn_01): "PARTY_PLAY 33 skaters from db.big",
+  "43 Spot Battle, 12 S.K.A.T.E., 17 Hall of Meat, 18 1-Up" (with the DLC packs), travel to DownTown, the party starts on
+  arrival with mike_carroll / pat_duffy, turns alternate, ready screens answered by `ready/F:select`.
+Final validated runs (2026-11-14, `--validation`, VK_LAYER_KHRONOS_validation present; every scene `validation_messages=0`;
+`ready/F:select` answers the ready screens, `end/F:<select|back|option>` picks Rematch / Exit / Change Settings, `free/600:quit`
+ends the scene the party returns to; `SKATE3_PARTY_SHOTS` PNGs):
+- Menu path (menu2): crossbar row -> setup (33 skaters; 43 / 12 / 17 / 18 locations incl. DLC) -> skate_dwtn_01 -> travel to
+  DownTown -> party starts, ready screens rounds 1..4.
+- S.K.A.T.E. (skate11, skate_indu_03, standing-flick pad): letters to 5, versus results (Player 1 rank 1, Player 2 5 letters),
+  Rematch -> `show_results -> restarted -> setup_skate`, a second game; 10500 frames.
+- Spot Battle (spot2, ots_dwtn_10_ol, DownTown, standing-flick pad): 3-2-1-GO, "Spot Owned!", lines scored in the spot, 2 rounds,
+  `leaderboard -> complete` at 11986, Player 1 522 v Player 2 469; Exit Party Play -> back in DownTown without the party.
+- Hall of Meat (hom5, hom_univ_01, University; pad with the HOST `launch 14` test command so the skater goes off the pavilion
+  roof): 6 turns ended by bails, scores Player 1 8950, Player 2 2850 (bone score), standings + end options; Change Settings ->
+  the Party Play setup opens in the returned scene.
+- 1-Up (oneup4, 1up_univ_01, University, standing-flick pad): "Player 1, Set Your Score!", "Score Set: 481", "Player 2 is
+  Leading the Round: 481 pts", "Player 1 is eliminated", "Player 2 Wins!", versus results (Player 2 rank 1 1 letter, Player 1
+  rank 2 3 letters), Exit Party Play.
+Fixes these runs found (all committed): the results movie froze the game (APT re-entrant goto) and showed 0 letters
+(String.slice); the career MissionHost hid party central messages; Spot Battle's countdown repeated its teleports forever
+(teleport-complete reported for a settling skater); 1-Up never saw gameplay (SwitchCamera-only turns); "%s,%d" message
+parameters; Spot Battle / Hall of Meat used the throwdown screen (TU3: types 1 / 2 only).
+
+Earlier runs (development):
+- S.K.A.T.E., skate_indu_03 (Industrial, `--party-play skate_indu_03:mike_carroll,chris_cole`), pad = a flick from standing
+  every 120 ticks cycling through the 28 skater.pat flip / shuvit patterns (no pushing, so the leader stays in the spot):
+  "Set the trick" / "Trick set!" / "It's Player 2's turn." / "Trick not copied" x5, `process_round -> show_results` at frame
+  7275 ("Challenge Complete!"), the versus results screen with 3 options: row 1 Player 1 rank 1, 0 letters; row 2 Player 2
+  rank 2, 5 letters. A pad that pushes leaves the spot ("Tricked out of bounds") and at skate_dwtn_01 the leader bails on every
+  attempt, so no letters: use the standing pad for a quick game.
+
+## 5. Not done
+
+- **HUD movies during play**: hudabd (S.K.A.T.E.'s set / copy trick and already-been-done list), hudthrowmes, dpo and
+  homscoring are not hosted; their HUD2 calls are kept in `ChallengeHud`. Drawn: the leaderboard, the central messages, the
+  timer, the 3-2-1-GO, the ready screen and the results.
+- The LeaderboardHUD component's own update (which SetState it sends when) was not found; the host's order is INFERRED from the
+  movie script (section 6).
+- Hall of Meat bonus points (82DADA30) and the homscoring HUD; bone score only (PROVISIONAL). The `scoring_wipeouts` bonus
+  graphs are in research/SCORING_RETAIL_DATA_S3.md 2.3 but their layout offsets (749 / 757 / 549 / 557) are not mapped to
+  field hashes.
+- Party Play needs the "play" DLC pack (the screens); the 1-Up end after `Online.LeaveGame` offers the party options (INFERRED).
+- One skater is simulated (pro swapped per turn); the waiting players stand as see-through actors playing the stock idle
+  (section 8), not as skaters (no collision, no own physics). Not drawn: NIS scenes with characters, highlight reels, speech;
+  the intro NIS's fisheye vignette, bloom flashes, audio (99_9133_ots_carve) and dutch roll (section 8).
+- The ITeleportManager test TeleportPlayer asks first (vt+20, with the location hash: when true it teleports at once and only
+  waits 30 updates) was not identified; the port always fades out.
+- Locations of DLC worlds whose start locator is only in a `.loc` table (4 of 90) keep no start and cannot be travelled to.
+
+## 6. The leaderboard HUD (hud2/leaderboardhud)
+
+- **R** LeaderboardHUDData (`ChallengeHud::Leaderboard`): `Reset` 0x8266A5D0 (six 60-byte rows at +12: rank = i + 1, int 0,
+  team -1, index i, floats 0, name "#", flags 0; count +412 = 0, +560 dirty, +562 teams 0, +563 show players 1). The HUD2 natives
+  write: `LeaderboardHUDInit` 0x82851018 (+556 layout, +412 count, +562 teams; per player row+24 "#" + PlayersBackEnd name,
+  row+56 = local player, row+8 team), `SetRank` 0x82851598 row+0, `SetInt` 0x82851680 row+4, `SetFloat` 0x828517D0 row+16,
+  `SetIgnoreStatus` 0x82851708 row+57, `SetPlayerHighlight` 0x82851B20 row+56, `LeaderboardSetTurn` 0x828513C8 row+58 (with
+  its 4th argument only that row), `SetVariantString` 0x82851AA0 -> `SetContestVariantNameString` 0x8266A800 (+424 = the
+  localized text, "#" for ID_COMMON_UNKNOWN). The graphs call Reset then Init (skate check_players, spot / hom reset, 1up
+  check_players). Layouts (BindEnum 0x8284DF88): IntStringInt 0 (Spot Battle, Hall of Meat), ThrowDown 1 (1-Up), Skate 7.
+- **R** The movie's natives (HUDComponentsCmdTranslator): `Leaderboard_GetSetupDataBlock` 0x8265DBC8 [+412, +384, +556, +424,
+  +562, online, +563]; `Leaderboard_GetLeaderboardNameBlock` 0x8265E510 [the names in rank order, 2 team names];
+  `Leaderboard_GetLeaderboardDataBlock` 0x8265DFD8 [per rank: rank, int, the value text (switch on (unsigned)(layout - 4): 0 time
+  0x8265DDF8 of +20, 2 / 5 / 6 distance 0x8265DF38 of +16 ("%.1f" + ID_COMMON_DISTANCE), else FormatNumber of +4;
+  ID_SCORE_NOT_COUNTED when ignored, 0x8265DCF0), highlight (+58 in GM_PartyPlay, else +56), the +58 flag, team + 1, the index
+  in its team (or rank - 1), +12; then 2 team blocks]. `FELeaderboard.GetVoipStatus` is only used online.
+- **R** Movie SetState: 1 Show(true), 2 Show(false), 3 SetupScreen, 4 / 5 RefreshAll, 6 UpdateVOIPIcons. **I** Host order:
+  shown while any HUD group has HUD2.Show(group, LeaderboardHUD = 10, true): 3, 1, 5 on show; 3 again when the count or layout
+  changes; 5 whenever the data changes; 2 on hide. **P** FormatNumber groups thousands with "," (2,850); the time / distance
+  text layouts are not used by Party Play and are approximations.
+- Checked (hidden, `--validation`, 0 messages; `SKATE3_PARTY_SHOT_FRAMES` screenshots): S.K.A.T.E. (title, both players, the
+  SKATE strips filling as letters come, the turn marker moving), Spot Battle (rank / name / score 522 / 469, the variant line,
+  the timer beside it; it stays up with the final standings beside the end options, so the earlier HOST standings message was
+  removed), Hall of Meat (2,850 / 2,350), 1-Up (the 1UP strips).
+
+## 7. Checked against a retail capture (RETAIL PP.mp4, 2026-11-14)
+
+The user's retail Party Play video (Spot Battle, The Ninth Dimension, 2 players) against the port:
+
+- **Setup defaults and order.** OnEnter 0x8260EAB8 puts every index at 0; the retail screen opens on John Rattray for every
+  player and on "Wrong Hole" for Spot Battle, then steps through Park This, Splitter, Kube Bowl, Sherwin Pool, Drainage Ditch,
+  The Carvatron, Grinds of Destiny, Drydocks Duel, The Wall, Twin Pools, The Ninth Dimension, Rock Blocks: exactly the base
+  game's challenges by ascending attrib key (ots_dwtn_02_ol 026C54A9930EC93B, ots_indu_03_ol 0CA73BAF.., ...), with none of the
+  DLC spots (Twin Spires 0AE9D296.., Money Banks 0F5A39FF.., ...) between them. Skaters: characters_marquee by ascending key
+  (john_rattray 01E75E70D00E5847 first). **R** 0x82565CF8 appends one challenge collection to its event's list (types 53 / 4 /
+  33 / 32) and 0x82565E10 erases one: a pack's collections are added / removed one by one. The port: base by key, then each
+  DLC pack's by key (`ChallengeDatabase::Challenge::source`). **I**: the base walk is in key order and the packs append in load
+  order (who calls the pair was not found: no direct reference in the image).
+- **Fades** (`ChallengeFades`, used by the viewer host and the lab's HeadlessPartyGame):
+  - **R** cChallengeEffectsManager: StartEffect 0x82D5BEB0, update 0x82D5BB80, 0x82D5BFB0 (finish; also Lua
+    `Effects.ResetEffect` 0x82D5B860). Four 20-byte slots at +24 (OOB 0, FadeIn 1, FadeOut 2, FadeOutFadeIn 3): active +0,
+    finishing +1, time +4, total +8, persistent +12, delay +16. Each 60 Hz update takes 0.016666668 off a running slot and sends
+    the fade amount (message -1.4569116e-35f bits, 20 bytes): FadeIn t / T, FadeOut (T - t) / T or 1 once persistent,
+    FadeOutFadeIn (T - t) / (T / 2) over the first half and t / (T / 2) over the second; OOB sends its own message. A FadeOut
+    that runs out becomes persistent and sends `effectfinished { Effect = 2 }` at once; the others set delay 5, finish when it
+    counts out, and the next update clears the slot and sends `effectfinished`. StartEffect while the FadeOut is persistent: a
+    FadeOut only repeats its effectfinished, any other effect but OOB clears the FadeOut slot.
+  - **R** Faded teleports: TeleportPlayer 0x82D54C90 queues a teleport when the transition is > 0.001 s or one is running; the
+    first sets +52 (in transition), +56 = t / 2 and starts FadeOut(t / 2). The effect listener 0x82D55940: FadeOut finished ->
+    0x82D55FA8 moves the queue, +60 = 30; FadeIn finished -> +52 = 0, the queue moves, message -2012647376 (16 bytes, no fields:
+    `teleporttransitionfinished`). The update 0x82D55A20 counts +60 down and starts FadeIn(+56) at 0. `GetTeleportFadeInProgress`
+    0x828402D0 returns +52.
+  - **R** FE loading fader (FrontEndManager event entry [1][8]): `Challenge.OpenLoadingScreen` 0x82840578 sets reason bit 1
+    (+20) and, below alpha 1 (+12), speed (+16) 1.0 when instant else 0.04; `CloseLoadingScreen` 0x82840460 ->
+    0x825E6BF8(fader, 1, 0) clears the bit and, with no reason left and alpha or speed above 0, sets speed -0.04 (-1 when the
+    +1 byte asks for an instant close).
+  - **I** The fade amount is the black over the game for that update (it is sent again every update while a slot runs, a
+    persistent FadeOut keeps sending 1, and nothing runs after `ResetEffect(FadeOut)` while spot_battle's end_turn opens the
+    loading screen in the same handler), so the port draws this update's amount and 0 when none was sent. The fader steps once
+    per 30 Hz FE update (as the port's FE blur ramp) and stops at 0 / 1. (Corrected in section 8: the fader is not black when a
+    party challenge starts; the intro NIS's own black is, and the capture shows the world around the fly-through.)
+  - Drawing: the effect fade under the HUD (the retail capture keeps the "Spot Battle" banner over a black world), the loading
+    fader over the HUD; **I** both under the ready / end screens.
+  - The turn change this gives Spot Battle (as in the capture, about 3-4 s of black): the run's timer -> FadeOut(0.5) ->
+    end_turn (2 s, 1.5 s on the last run) -> ResetEffect(FadeOut) + OpenLoadingScreen(true) -> 0.5 s -> countdown -> the
+    teleports -> 1 s -> CloseLoadingScreen (0.83 s fade) -> 0.5 s -> the ready screen.
+- **The next player at the teleport.** **R** `AI.RepositionAI` 0x8284A950 passes its 6th argument as TeleportPlayer's last:
+  instant -> after the move `SetLocalIndex(player)` and, when +48 == 16 (**I** Party Play), the SetPlayer message 1221864495;
+  faded -> kept at +64 and applied when the queue moves (0x82D55FA8). spot_battle / hall_of_meat's countdown passes true for the
+  active player, so the fade-in already shows the next player (it was swapped in at the later SetPlayer before). The host now
+  also keeps the skater position it just set (the countdown calls SetPlayer for each waiting player in the same update).
+- **Ready screen per turn.** FE state 32's OnEnter sets the screen every time, so its movie starts fresh and asks
+  GetRoundText / GetPlayerReadyText again; the port kept the first movie and every turn read "Player 1 ready!". The screen is
+  rebuilt on each open now. **I** The in-game HUD movies are not drawn while it is up (the capture has no leaderboard behind
+  "Player 2 ready!" though spot_battle never hides it), as for the pause menu.
+- **Countdown pin.** **R** `AI.PinAI` 0x8284ADC8 / `UnpinAI` 0x8284AF20: for a human player's skater (not a network game) the
+  simulation broadcaster gets message 2034883265 with byte 1 / 0 and no player id (AI skaters: skater flag 0x4000000). Graphs:
+  spot_battle / hall_of_meat pin after the countdown teleports and unpin at challenge_running; skate pins before its ready
+  screens and unpins on hudcomplete; 1up unpins in perform_run. **I** The port keeps one flag and gives the skater a neutral pad
+  while it is set (the capture shows the skater standing through the 3-2-1).
+- **Ready screen overlay.** The capture shows the world blurred and dark behind "Round 1 / Player 2 ready! Press A to
+  begin.": the FE background blur. FE state 32's OnEnter 0x8260FD88 only calls SetScreen(68, 0); **I** who requests the blur for
+  it was not found. The port holds the blur while the screen is open (and not while the pause menu has it). Corrected on
+  2026-11-15 (section 11): at its NORMAL tint floors (90 / 85 / 81), not the dark floor (30) first used here.
+- **Timer text.** **R** TimerHUD::UpdateTime 0x82663940 -> GetTimeFromFloat 0x82663BC0: ceil(max(t, 0)) whole seconds, hundredths
+  always 0; EA::Localizer BuildTimeFormatString 0x8290EB38 prints a field only when it is non-zero or after a printed field; a
+  field's digits are max(its TimeFormatInfo width, the value's digits) and the seconds field is 2 wide. The capture shows "20",
+  "19", ...; the port's earlier "0:11.55" text is gone ("20", "1:20", and "02" under 10 s since 2026-11-15, section 11; the first
+  version printed "2"). The movie's text
+  refresh (SetState 3) is sent only when the whole second changes. This is the shared TimerHUD, so career timers change too.
+- Not matched: the opening fly-through (blue-tinted overview, then the "Spot Battle / The Ninth Dimension" banner), the waiting
+  player's ghost, the spot's blue chevrons. Round 1 started with Player 2 in the capture: spot_battle draws its start index from
+  `Random.GetRandomNumber` (the port's generator has a fixed seed).
+
+## 8. The intro, the spot indicators and the waiting players (2026-11-14)
+
+The retail capture's intro (0.5 s steps): loading screen, about 1 s of black, a 5 s fly-through around the spot (cuts, blue grey
+shots with bright flashes and a round fisheye vignette), the last shot with the "Spot Battle / The Ninth Dimension" banner,
+a fade to black under the banner, the players at the waiting spot (see-through), black, the ready screen. Blue down arrows
+mark the spot once the turn runs.
+
+- **Intro NIS** (R: data and call chain; I: where marked). spot_battle / hall_of_meat `nis_flythrough` runs
+  `NIS.EnterNISUsingDefinition(self.NISFlythroughDefinition)` 0x828490C8: the definition (`Sk8::tNISPlaybackDefinition`, 0x34
+  bytes: +0 SceneName Text, +4 IgnoreTeleportToLastBreadcrumb, +5 UseLocationOverride, +0x10 / +0x20 the override) is now
+  decoded (challenge_data.cpp); an empty SceneName completes at once. ots_dwtn_10_ol -> `ots_dwtn_10_intro`, hom_univ_01 ->
+  `HOM_univ_01`. skate / 1up run `ChallengePresentation` groups (AddPresentationGroup 0x82856E00, AddPresentationEvent
+  0x82856EE0 -> cChallengePresentationGroup::AddPresentationEvent 0x82DBB458, StartPresentation 0x82856F30 -> director
+  0x82DBACA0 / sub_82DBADE8, events in order, then presentationeventgroupfinished); their `IntroPresentationEvents` hold one NIS
+  event (type 5; `tChallengePresentationEvent` {Type, Param1, Param2}) naming `skate_indu_03` / `02_ProChallenge_Cardiel`.
+  - The scene: miscboot.big `data/scene/scene_000.bin` (big endian 'scen', 104-byte records: +0 hash = trick_guide::scene_hash,
+    +4 type, +0x20 length, +0x24 entity count) and its ICE take in scene.big `data/scene/ice_000.bin` (the trick guide's reader).
+    NISManager::RunBasicNIS 0x8285E968 starts a black NIS load screen; SceneManagerImpl::UpdateNIS 0x8281FB00 runs the take;
+    StopNIS 0x82820978 starts a BLACK_FADE, StopNISTransitionInCallback 0x82820828 / OutCallback 0x828208F0 restore the game and
+    send the completion once faded back in.
+  - The port's NIS player (party_play_host.hpp): black, the take (its camera on the gameplay camera, its TIME_SCALE), the fade out
+    (camera held), the fade in, then the completion (nischallengenotify / the presentation's next event). **I** 0.5 s for the
+    load black and for each half of the BLACK_FADE (untraced; the capture shows about that). **P** a scene with characters (entity
+    count > 0: dom_intro, 02_ProChallenge_Cardiel) is not played (completes at once). While it plays the pad is neutral and the
+    in-game HUD is off (TU3 RunBasicNIS pushes PauseMan state 0xC: the game is paused).
+  - The take's grade (R): channel 18 contrast (elements 53-56 far / far midpoint / near / near midpoint, flag 120), 19 saturate
+    (57 / 58, flag 121), 20 tint (59-61 near X Y Z, 62-64 far, flags 122 / 123, 124 on), quantised as ICE::RegisterElements;
+    ICEUserChannelTint::UpdateFrameEnd 0x8267A840 turns X Y Z into a colour with ICE::XYZ2HSV 0x828ED5C0 (hue = ICE::ATan(Y, X) as a
+    16-bit turn, saturation = min(sqrt(X^2 + Y^2), 1), value = Z) and ICELITE::HSV2RGB 0x82C872B8. ots_dwtn_10_intro keys contrast
+    0.79, saturate -1 and a light blue tint (near (0.72, 0.78, 1.0)) for 0.846-3.371 s: the capture's blue grey shots. The port
+    applies it through the viewer's ICE post-fx look (`set_replay_look`: contrast / midpoint / saturate, the tint as the colour
+    matrices' modulate). **I** linear between an interval's keys; flags 122 / 123 read as near / far, both applied when 124 is on.
+  - The banner (R trigger, I movie mapping): the take's overlay channel 7 (element 109, per interval) posts cMsgNISFEEvent 0x4EB59F71
+    with the eSk8HUDNISState id (ICEUserChannelOverlays::UpdateFrameBegin 0x82675B68); id 2 SpotFound_BottomLeft comes at 5.533 s;
+    FrontEndManager::ReceiveNISFEEventMsg 0x825DDA88 -> FrontEndState_NIS 0x825EFFD8 / 0x825F0028 sends the screen state 4.
+    `HudSpotFoundScreen` hosts challenge/spotfound (fedata.big): Mission.GetIsPartyPlayMission true, GetTitle = the challenge's
+    localized title, SetState 4 at id 2, **I** SetState 5 (its BottomLeft outro) as the BLACK_FADE starts; **I** that the NIS
+    state table opens spotfound for id 2 (the table did not decompile; the movie's labels and natives fit).
+  - Not done: the round fisheye / dark circular vignette (not keyed in the take: ICE general post-fx defaults, untraced), the
+    bloom threshold flashes at the cuts (channel 13), the take's audio (channel 33: id 9133 = audio/post.big 99_9133_ots_carve), the
+    camera's dutch roll (the trick guide ignores it too). Hall of Meat's takes are camera only (no grade, no banner).
+- **Spot visual indicators** (R): VisualIndicators.CreateGroup 0x82D50598, AddIndicator 0x82D500A8 ->
+  cVisualIndicatorGroup::AddVisualIndicator 0x82D4F720 (one node per locator: its matrix, the item's ribbon_indicator and
+  ribbon_spline_colour keys), RemoveIndicator 0x82D500F8 -> 0x82D4F7E8 (by locator), DeleteGroup 0x82D50628. A
+  `tVisualEditorData` item is 80 bytes: +0 type (0 location, 1 spline), +0x10 spline guid, +0x18 Locator, +0x20 ribbon_indicator
+  RefSpec, +0x38 ribbon_spline_colour RefSpec. GetVisibleIndicators 0x82D5D478 always takes the running challenge's groups,
+  nearest 22 within 400 m. Spot Battle: 4 locators (ots_dwtn_10_vis_1..4), ribbon_indicator `arrow` (spline 0001AE2203E38707 of
+  miscload.big visual_indicators_sk82.rx2, Offset (0, 1, 0), not a billboard), colour `default` (visual_indicator_blue /
+  _bg_blue). Drawn as TU3's location ribbon (VDWriter::AddLocationRibbon -> VIPresentation 0x827AEF08 -> SplineIndicator; the
+  sign-up emblems' code, now shared in tools/deck_viewer/location_ribbon.hpp). **I** the locator's rotation as the shape's axes
+  and the Offset added in world space (SetLocalToWorldMatrix 0x827B14E0 not traced). Type 1 items (skate's arena spline) are
+  not drawn yet.
+- **Waiting players' ghosts**: TU3 draws a skater that is not collidable at opacity 0.5 (sub_8278C4D8; technique `ghost`, a
+  depth pre-pass then SrcAlpha / InvSrcAlpha), and Ghost::UpdateActorInfo 0x8266CA50 ghosts a teleported skater standing still
+  (R; who spawns the Ghost object offline was not found). **P** One skater is simulated, so each waiting player (placed, not on
+  show) stands at his spot as an extra actor: his pro built from marquee.big with his own board, the stock OnBoard bank's
+  R_STAND_IDLE2_N_0_CYC stand with a foot down (section 9), opacity 0.5 (the viewer's actor dither, not TU3's blend); ghosts
+  at one locator stand 1.5 m apart by their posID (HOST). The viewer's in-place character swap now keeps extra actors
+  (DebugViewerOptions::swap_with_extra_actors: each bundle's materials and textures are kept and appended after the new character).
+- Also: the pros are read ahead at the start (the swap is ready for each SetPlayer), and player 1 is on show from the start (I).
+- Checked (hidden, `--validation`, 0 messages): Spot Battle intro shots (black, cuts, blue grey grade, the banner "Spot Battle /
+  Rosalita Park", fade back), the arrows after "Go!", a waiting ghost on its board (fixed camera); whole games of every mode
+  (Spot Battle to its end screen, S.K.A.T.E. with its camera-only intro and the waiting ghost beside the active player, Hall of
+  Meat with its 5 s fly-through, 1-Up with its character intro skipped); lab --party-all 2 / 4: all 72 finish; ctest 198 / 198.
+
+## 9. Physics mode and the stance while waiting (the user's retail play, 2026-11-14)
+
+- **Normal physics.** Retail Party Play plays Normal, not the profile's Play Mode. R: `Character::PlayerLoaderImpl::ApplyPlayerAttributes`
+  0x827D8450 copies the profile's Play Mode (ProfileBackEnd +180; the Options row 0x8260DE60 changes it) into a player's
+  PlayersBackEnd row (+172) only when the row's type (+24) is 1, the profile's own player; the party's players keep their row's value.
+  I: that value is TU3's factory Normal (the user's play; PAUSE_SUBMENUS.md: the factory Play Mode is Normal). The port loads a
+  `--party-play` scene with physics_mode normal (main.cpp, this scene only: the arguments keep the player's mode for the way back).
+- **Countdown stance.** The capture's pinned skater stands with one foot on the board and one on the ground. R: AI.PinAI / UnpinAI
+  send cMsgPinPlayer (0x7949DAC1; also ForceLocalPlayerStop / ForceLocalPlayerAndAIStop 0x8284AB18 / 0x8284ABF0) ->
+  `Sk8::PlayerUI::ReceivePinMsg` 0x82899C90 -> a skater command {player, pin}. The stock graphs (private/stock/data/state): the
+  ActionGraph state `OnBoardGeneral/ForceBrake` (ActionGraphIncludes/onboardgeneral.xml, on the AG intent ForceBrake, not while
+  teleporting) creates the MG intents Brake + ForceBrake; the MotionGraph goes Brake.Stationary (B_STAND_INTO / CYC) -> `ForceBrake`
+  (MotionGraphIncludes/forcebrake.xml: R_STAND_IDLE2_N_0_CYC, mongo R_STAND_IDLE_MONGO_0_CYC), and the ForceBrake intent keeps
+  gestures from starting (CharacterGesture). I: the pin command raises that AG intent. The port: `GraphSkater::set_force_brake`
+  adds the ForceBrake action intent each tick while the party pin is on (the pad stays neutral too).
+- **Waiting players.** The capture's waiting player stands the same way. R: ActionGraph `NoInputBrake` (TimeSinceLastInput > 10 s,
+  noinputbrake.xml: MG intent Brake) takes an idle skater to the stationary brake stand. The ghosts play R_STAND_IDLE2_N_0_CYC
+  (I: the B_STAND tree's leaf).
+
+## 10. The waiting players are fully visible, on the ground (the user's retail play, 2026-11-14)
+
+- The user: the waiting player is completely visible and stands on the floor. The port drew him at opacity 0.5 (section 8) and
+  at the raw locator height (floating where a locator sits above the ground). Now: identity look (opaque); upright on the
+  locator's heading; stood on the first surface below locator + 1.5 m (a 4 m collision ray down, as the living world's AI
+  skaters: HOST ground placement).
+- Section 8's TU3 reading stays recovered (sub_8278C4D8 draws a non-collidable skater at 0.5), but it needs a Sk8::Ghost and
+  nothing was found that spawns one offline; the capture's see-through skaters were close to the camera. **I** that is a
+  near-camera character fade (not traced, not ported).
+- Corrected in section 11: the 4 m ray from 1.5 m above the locator missed the floor at ots_dwtn_10 (the locator is 2.8 m up), so
+  that waiting player stood in the air at the locator's height; where it hit, the board sank 9 cm into the floor.
+
+## 11. Ready screen darkness, timer digits, the waiting player's wheels (the user's retail play, 2026-11-15)
+
+- **Ready screen darkness (R code, R capture).** The user: the Press A screen is far too dark. FeBlur sub_825C08B0 has two floor
+  sets: 90 / 85 / 81 and, with the global flag at Presentation+0x7FFC, 30 / 30 / 30; the tint multiplies both blur passes
+  (FE_MENU_REFERENCE.md 3.3), so the world keeps (tint / 255)^2 of its value: x0.125 / 0.111 / 0.101 or x0.014. The retail
+  capture (RETAIL PP.mp4, 60 fps, 27.53-27.65 s and 28.47-28.55 s; each frame least-squares fitted against the frame just before
+  the screen opens / just after it closes, 800+ flat 10 px blocks outside the text) darkens in equal steps on every channel, x0.893,
+  0.597, 0.421, 0.271, 0.159 = tint 240, 195, 165, 135, 105 (15 per FE update; 2 or 3 updates per video frame because the capture's
+  game ran at ~145 fps, its counter in the corner), then holds R > G > B at x0.114 / 0.100 / 0.080 (offset -5 / 255: the video's
+  black level) and comes back the same way after A. Only the normal floors split the channels; the dark set stays grey at 0.014.
+  The port held the dark set; it now holds the normal floors (`hold_pause_blur(false)`): measured x0.124 / 0.111 / 0.101 on its
+  own ready screen (spot11 frame 770 v 900), against retail's 0.114 / 0.100 / 0.080 (the video's dark end reads 5-20 % lower;
+  the old dark version measured 0.013). **I** who requests the blur for FE state 32 (as before). The port's FE update is 30 Hz
+  (11 updates to the floor, 0.37 s); the capture's quicker fade is its frame rate.
+- **Timer digits (R).** BuildTimeFormatString 0x8290EB38: a field is max(TimeFormatInfo width, digits) wide and the seconds are 2:
+  "02" under 10 s (the user), "20", "1:20". `timer_hud_text` prints "%02d" seconds; rendering_tests checks "02", "09", "20",
+  "1:20", "00". **I** the minutes' width 1. In game (timer1, Spot Battle's 20 s TimeLimit): "20" at the turn start, a red "08"
+  at 7.5 s. Not compared: under 10 s the movie's state 4 flash fades the digits out about 0.5 s after each change; the capture's
+  only timer stretch (38-41 s) ends at "13" (white, solid).
+- **Waiting player on the floor (R ray, HOST lift).** The live player's teleport to the same TurnBasedWaitingLocation runs TU3's
+  AdjustSpawnPosition (SkaterManager::OnCommand 0x82597A70: 0.75 m above the locator, 500 m down, the retail thin line test). The
+  waiting player now uses that ray (TrajectoryWorld::thin_line_hit): at ots_dwtn_10 he moves from the locator's 33.38 m to the floor
+  at 30.55 m, where the live player arrives (30.70 = deck 0.15 above). Then the whole pose rises until the lowest corner of the
+  board bundle's bind-space box (`extra_actor_bind_bounds`) through its attachment matrix meets the floor: +0.092 m for the
+  R_STAND_IDLE2 stand (the 9 cm the wheels sank). HOST: TU3's waiting player is a simulated skater on its wheels; the port's is an
+  animated actor, so the board's box stands in for the wheel contact. Side-on fixed camera (wheels3): wheels on the floor, the
+  planted shoe on the floor; the log gives the planted foot's toe-base joint 0.038 m and ankle 0.121 m above the floor (inside the
+  shoe), the board foot's 0.12 / 0.21 m. spot12 (a whole Spot Battle, 6 turns, results): every waiting player placed the same
+  way, 0 validation messages.

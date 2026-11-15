@@ -167,7 +167,9 @@ public:
     // OnLeave for a pushed FE state (sub_825FF880): CloseScreen and its leave cue, blur kept.
     void leave(std::string sound);
     void release_blur() { blur_.request(false, false); }
-    void hold_blur() { blur_.request(true, false); } // the pause blur for an already open crossbar (==== trick guide ==== return)
+    // the pause blur for an already open crossbar (==== trick guide ==== return; also Party Play's ready screen, normal floors);
+    // `dark`: FeBlur's tint floor 30 (the dark global flag)
+    void hold_blur(bool dark = false) { blur_.dark = dark; blur_.request(true, false); }
     void play_native_sound(std::string sound) { sounds_.push_back(std::move(sound)); }
     bool is_open() const { return static_cast<bool>(screen_); }
     bool closing() const { return closing_; }

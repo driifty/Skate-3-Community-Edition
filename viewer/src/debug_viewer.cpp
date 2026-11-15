@@ -598,6 +598,16 @@ struct DebugViewer::Impl {
     bool world_skatepark = false;                   // set_world_skatepark: RenderMan+0x34786 (the world's IsSkatePark, 8279EBA0)
     struct ActorBundleMaterials { std::uint32_t first = 0, slot = 0; std::vector<bool> colorize; };
     std::vector<ActorBundleMaterials> actor_bundle_materials;
+    // DebugViewerOptions::swap_with_extra_actors: each bundle's materials (texture ids its own) and textures as read, its first
+    // material in the skater model now and its GPU look data, for replace_character to append them after a new character.
+    struct ExtraBundleSource {
+        std::shared_ptr<assets::SkaterModel> model;
+        decltype(assets::SkaterModel::materials) materials;
+        std::vector<assets::SkateTexture> textures;
+        std::uint32_t material_first = 0;
+        ActorBundleMaterials gpu;
+    };
+    std::vector<ExtraBundleSource> extra_bundle_sources;
     std::size_t player_vertex_end = 0; // posed_board: [0, board_vertex_count) board, then the character up to here, then the extra actors
     double extra_actor_ms = 0.0; std::uint64_t extra_actor_frames = 0; // skinning time since the last fps print
     float character_hand_curl{};
@@ -986,7 +996,7 @@ struct DebugViewer::Impl {
     }
 
     bool replace_character(assets::SkaterModel next, std::vector<assets::MaterialMap> maps, std::optional<assets::SkaterModel> board) {
-        if (!live_map || !live_board || !character || !next.skin || !extra_actors.empty() || !renderer) return false;
+        if (!live_map || !live_board || !character || !next.skin || (!extra_actors.empty() && extra_bundle_sources.empty()) || !renderer) return false;
         for (const auto& m : next.materials)
             if (m.name.starts_with("Retail_Skate")) return false;
         if (board) { // ==== Free Play characters ==== his own board: the load's checks (articulated, board parts only, the same rig kind)
@@ -1045,10 +1055,57 @@ struct DebugViewer::Impl {
             for (auto& v : next_rigid->vertices) v.material += static_cast<std::uint32_t>(live_map->materials.size());
         }
         merge_character(merged, next);
+        // The extra actors (swap_with_extra_actors) after the new character, as the load appends them: each bundle's materials and
+        // textures, then every instance's slice (hidden until posed again).
+        std::vector<std::uint32_t> actor_first, actor_count;
+        std::vector<ActorBundleMaterials> actor_gpu;
+        if (!extra_actors.empty()) {
+            const auto map_materials = static_cast<std::uint32_t>(live_map->materials.size());
+            for (auto& src : extra_bundle_sources) {
+                const auto material_base = static_cast<std::uint32_t>(merged.materials.size());
+                const auto texture_base = static_cast<std::uint32_t>(merged.textures.size());
+                for (auto m : src.materials) {
+                    if (m.albedo) m.albedo += texture_base;
+                    if (m.normal) m.normal += texture_base;
+                    if (m.specular) m.specular += texture_base;
+                    if (m.params) m.params += texture_base;
+                    if (m.native_params) m.native_params += texture_base;
+                    merged.materials.push_back(m);
+                }
+                merged.textures.insert(merged.textures.end(), src.textures.begin(), src.textures.end());
+                // the bundle's vertices hold GPU ids (the map's count + its first in the skater model): move them to the new first
+                for (auto& v : src.model->vertices) v.material = v.material - src.material_first + material_base;
+                src.material_first = material_base;
+                src.gpu.first = material_base;
+                actor_gpu.push_back(src.gpu);
+            }
+            for (auto& actor : extra_actors) {
+                const auto first = static_cast<std::uint32_t>(merged.vertices.size());
+                for (auto v : actor.model->vertices) {
+                    v.position[0] = 0.f; v.position[1] = -1.0e4f; v.position[2] = 0.f;
+                    v.material -= map_materials; // skater-model ids, as the merged model holds them
+                    merged.vertices.push_back(v);
+                }
+                for (const auto i : actor.model->indices) merged.indices.push_back(first + i);
+                actor.vertex_first = first;
+                actor.hidden.clear();
+                actor.dirty = true;
+                actor_first.push_back(first);
+                actor_count.push_back(static_cast<std::uint32_t>(actor.model->vertices.size()));
+            }
+        }
         auto data = build_visual_map(*live_map, &merged);
         attach_map_islands(data, *live_map);
         attach_residency(data);
-        data.skater_triangle_position = {}; // no living-world instances here (a rebuild needs extra_actors empty)
+        if (!extra_actors.empty()) {
+            attach_actor_instances(data, merged, actor_first, actor_count);
+            for (const auto& bundle : actor_gpu) // as the load: their GPU materials follow the map's (map count + skater index + 1)
+                for (std::size_t k = 0; k < bundle.colorize.size(); ++k) {
+                    auto& m = data.materials[live_map->materials.size() + bundle.first + k + 1];
+                    m.flags |= bundle.slot << render::visual_material_flags::actor_slot_shift;
+                    if (bundle.slot && bundle.colorize[k]) m.flags |= render::visual_material_flags::colorize;
+                }
+        } else data.skater_triangle_position = {}; // no living-world instances here
         keep_foliage_cutoffs(data, *live_map);
         std::vector<assets::SkateTexture> textures = live_map->textures;
         textures.insert(textures.end(), std::make_move_iterator(merged.textures.begin()), std::make_move_iterator(merged.textures.end()));
@@ -1638,6 +1695,8 @@ struct DebugViewer::Impl {
                         // A look slot per bundle; the pedestrian body (pedestrian_high_stamp -> livingworld_stamp) and the
                         // vehicle body (vehicle_chassis -> vehicle) carry the colourise mask (tools/livingworld material names:
                         // '<slot>:<type>' for pedestrians, '<type>' for vehicles).
+                        ExtraBundleSource source; // swap_with_extra_actors: as read, before the merge below renumbers it
+                        if (options.live_character && options.swap_with_extra_actors) { source.materials = model.materials; source.textures = model.textures; }
                         ActorBundleMaterials bundle{material_base, 0, {}};
                         if (actor_looks.size() < render::max_actor_looks) {
                             actor_looks.push_back({1.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 0.f});
@@ -1657,6 +1716,12 @@ struct DebugViewer::Impl {
                         for (auto& v : model.vertices) v.material += material_base;
                         shared = std::make_shared<assets::SkaterModel>(std::move(model));
                         slots[shared.get()] = bundle.slot;
+                        if (options.live_character && options.swap_with_extra_actors) {
+                            source.model = shared;
+                            source.material_first = material_base;
+                            source.gpu = bundle;
+                            extra_bundle_sources.push_back(std::move(source));
+                        }
                         actor_bundle_materials.push_back(std::move(bundle));
                     }
                     const auto vertex_base = static_cast<std::uint32_t>(skater->vertices.size());
@@ -2664,6 +2729,8 @@ struct DebugViewer::Impl {
                 if (look.brightness_far) f.b = {*look.brightness_far, *look.brightness_far, *look.brightness_far, 0.f};
                 if (look.contrast_near) { n.c = *look.contrast_near; n.m = look.midpoint_near; }
                 if (look.contrast_far) { f.c = *look.contrast_far; f.m = look.midpoint_far; }
+                if (look.modulate_near) n.k = {(*look.modulate_near)[0], (*look.modulate_near)[1], (*look.modulate_near)[2], 0.f};
+                if (look.modulate_far) f.k = {(*look.modulate_far)[0], (*look.modulate_far)[1], (*look.modulate_far)[2], 0.f};
                 apply_fx(n.c, n.m, s, n.b, n.k, &q.park_postfx.visualfx[7]);
                 apply_fx(f.c, f.m, s, f.b, f.k, &q.park_postfx.visualfx[10]);
                 if (look.tint && (*look.tint)[3] > 0.f) { // 0x827FE770: a full-screen quad, colour (R, G, B, A), alpha blended

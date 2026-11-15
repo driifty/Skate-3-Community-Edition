@@ -2,6 +2,7 @@
 // No GPU, window or Vulkan device is used.
 #include "skate3/collision.hpp"
 #include "skate3/assets/apt_renderer.hpp"
+#include "skate3/assets/hud_timer.hpp"
 #include "skate3/render/animation_time.hpp"
 #include "skate3/render/camera.hpp"
 #include "skate3/render/collision_mesh.hpp"
@@ -474,6 +475,10 @@ void test_render_resolution() {
     require(assets::apt_screen_edge_offset() == 0.0, "Menus keep the 16:9 layout on 21:9");
     assets::set_apt_screen({1920, 1080});
     require(assets::apt_screen_edge_offset() == 0.0, "Edge offset 0 at any 16:9 size");
+    // TimerHUD text (GetTimeFromFloat 82663BC0 ceil, BuildTimeFormatString 8290EB38: the seconds field is 2 wide).
+    require(assets::timer_hud_text(20.f) == "20" && assets::timer_hud_text(1.2f) == "02" && assets::timer_hud_text(9.f) == "09",
+            "Timer seconds always print 2 digits");
+    require(assets::timer_hud_text(80.f) == "1:20" && assets::timer_hud_text(0.f) == "00", "Timer minutes then 2-digit seconds");
     assets::set_apt_screen(parity_extent);
     for (Extent out : {Extent{1920, 1080}, Extent{2560, 1440}, Extent{3840, 2160}, Extent{1280, 1024}}) {
         const Extent e = internal_extent(native, out);

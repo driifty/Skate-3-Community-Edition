@@ -1024,7 +1024,7 @@ void CrossbarScreen::open(bool pause_blur) {
     closing_ = destroy_pending_ = false;
     screen_clock_ = {};
     screen_ = std::make_unique<AptPlayer>(movies_.core_menu, this);
-    if (pause_blur) blur_.request(true, false);
+    if (pause_blur) { blur_.dark = false; blur_.request(true, false); }
     if (use_dimmer) call(AptValue::path("_global.ScreenManager"), "ActivateDimmer", std::array<AptValue, 1>{AptValue::of(true)});
 }
 
