@@ -502,6 +502,13 @@ void ChallengeRuntime::advance_timers() {
     std::vector<int> expired;
     for (auto it = timers_.begin(); it != timers_.end();) {
         if (it->second.removed) { it = timers_.erase(it); continue; }
+        if (skate2_rules) { // the Rust port's timers.rs update: flagged last update -> removed; at <= 0 -> flagged + expiry
+            if (it->second.expired) { it = timers_.erase(it); continue; }
+            if (it->second.frames <= 0) { expired.push_back(it->first); it->second.expired = true; ++it; continue; }
+            --it->second.frames;
+            ++it;
+            continue;
+        }
         // cChallengeTimerManager::Update 0x82D57960: a countdown at <= 0 sends its expiry, else it counts down one frame.
         if (it->second.frames <= 0) { expired.push_back(it->first); it = timers_.erase(it); continue; }
         --it->second.frames;
@@ -541,17 +548,23 @@ void ChallengeRuntime::execute_change(const std::string& state) {
     }
     ChallengeValue none = ChallengeValue::table();
     if (!current_.empty()) {
-        push(L_, none);
-        const int ref = luaL_ref(L_, LUA_REGISTRYINDEX);
-        run_handlers(current_, "stateexit", ref);
-        luaL_unref(L_, LUA_REGISTRYINDEX, ref);
+        ChallengeValue exit = none;
+        if (skate2_rules) exit.set("StateName", ChallengeValue::string(current_));
+        push(L_, exit);
+        const int exit_ref = luaL_ref(L_, LUA_REGISTRYINDEX);
+        run_handlers(current_, "stateexit", exit_ref);
+        if (skate2_rules && current_ != "global") run_handlers("global", "stateexit", exit_ref);
+        luaL_unref(L_, LUA_REGISTRYINDEX, exit_ref);
     }
     log_.push_back("STATE " + (current_.empty() ? std::string("-") : current_) + " -> " + state);
     current_ = state;
     ++state_entries_;
-    push(L_, none);
+    ChallengeValue enter = none;
+    if (skate2_rules) enter.set("StateName", ChallengeValue::string(current_));
+    push(L_, enter);
     const int ref = luaL_ref(L_, LUA_REGISTRYINDEX);
     run_handlers(current_, "stateenter", ref);
+    if (skate2_rules && current_ != "global") run_handlers("global", "stateenter", ref);
     luaL_unref(L_, LUA_REGISTRYINDEX, ref);
 }
 
@@ -559,8 +572,14 @@ void ChallengeRuntime::deliver(const std::string& message, const ChallengeValue&
     if (receiver_) receiver_(message, fields);
     push(L_, fields);
     const int ref = luaL_ref(L_, LUA_REGISTRYINDEX);
-    run_handlers("global", message, ref); // 0x82D05D38: the global state's handlers, then the current state's
-    if (current_ != "global") run_handlers(current_, message, ref);
+    if (skate2_rules) { // the Rust port's handle_message: the current state's handlers, then the global state's
+        const std::string state = current_; // snapshot (a ChangeState only queues)
+        if (state != "global") run_handlers(state, message, ref);
+        run_handlers("global", message, ref);
+    } else {
+        run_handlers("global", message, ref); // 0x82D05D38: the global state's handlers, then the current state's
+        if (current_ != "global") run_handlers(current_, message, ref);
+    }
     luaL_unref(L_, LUA_REGISTRYINDEX, ref);
 }
 
@@ -599,6 +618,7 @@ bool ChallengeRuntime::reset_timer(int id, double seconds) {
     const auto it = timers_.find(id);
     if (it == timers_.end() || it->second.removed) return false;
     it->second.frames = static_cast<int>(static_cast<float>(seconds) * 60.0f);
+    it->second.expired = false; // skate2_rules: an expired timer not yet removed lives on
     return true;
 }
 

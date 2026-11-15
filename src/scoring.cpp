@@ -264,6 +264,16 @@ struct ModuleImpl {
     std::array<Scorable, 4> seq_ring{};
     std::vector<Scorable> seq_active;
     std::int32_t seq_start_tick = 0;
+    // ==== online ==== Sequence pattern matchers (Skate 2 Rust port's Sequence, 3 x PatternMatcher + results) and the
+    // challenge's pending pattern input; the pending AirPeriod of the last air (FillAirPeriodData at the air's exit).
+    struct Matcher { Pattern pattern; std::array<bool, 3> matches{}; bool active = false; };
+    std::array<Matcher, 3> matchers{};
+    std::array<bool, 3> pattern_results{};
+    std::array<std::optional<Pattern>, 3> pending_activate{};
+    std::array<bool, 3> pending_deactivate{};
+    TrickIndexer indexer;
+    ScoreState::OnlineAir pending_period{};
+    bool was_onboard = false, was_offboard = false;
 
     // ---------------- meters
     Meter line_timer, momentum; float multiplier = 1.f;
@@ -404,6 +414,7 @@ struct ModuleImpl {
         if (!s.begun) { s.tap = true; s.score = s.score + base_points(s); }
         s.ended = true;
         emit(EventType::trick_ended, s.valid_id(), s.score, 0, s.tap, s.name());
+        m.events_.back().switched = s.switched; // ==== online ==== Scorable started_switched (cMsgTrickComplete TrickReversed)
         if (!held) sequence_add(s);
     }
     // AnnounceTrickCancelled 82DA60F0.
@@ -428,6 +439,13 @@ struct ModuleImpl {
         // The HUD backend copies these only when the finished air has just_landed (sub_82773C00): a wipeout or runout
         // during the reward delay leaves the previous flags. tap carries just_landed for the HUD.
         if (just_landed) { m.state_.landing_clean = clean; m.state_.landing_sketchy = sketchy; }
+        { // ==== online ==== out.air_finished_data = the pending period with the holder's landing flags
+            ScoreState::OnlineAir a = pending_period;
+            a.landed_successfully = landed_ok;
+            a.landing_was_sketchy = sketchy;
+            m.state_.online.air_finished = a;
+            pending_period = {};
+        }
         emit(EventType::air_rewarded, kInvalidId, seq - before, scalar, just_landed);
         reward_pending = false; reward_frames = 0; air = 0.f; pending = 0.f;
     }
@@ -445,12 +463,48 @@ struct ModuleImpl {
         }
         banked = adjusted; seq = 0.f; air = 0.f; pending = 0.f;
         m.state_.finished_sequence_points = static_cast<std::int32_t>(fctidz_low(adjusted));
+        // ==== online ==== out.finished_sequence_score = adjusted as i64 as u32; the sequence's trick types
+        m.state_.online.finished_sequence_score = static_cast<std::uint32_t>(static_cast<std::int64_t>(adjusted));
+        for (std::size_t k = 0; k < type_hist.size(); ++k) m.state_.online.trick_types_in_completed_sequence[k] = static_cast<std::uint8_t>(type_hist[k]);
         seq_hist.fill(0); type_hist.fill(0);
     }
 
     // ================================================================ Sequence
-    void sequence_reset() { seq_count = seq_tapped = 0; seq_active.clear(); seq_in = seq_completed = seq_begun = false; }
+    void sequence_reset() {
+        seq_count = seq_tapped = 0; seq_active.clear(); seq_in = seq_completed = seq_begun = false;
+        for (auto& p : matchers) p.matches = {}; // ==== online ==== Reset82dedbe0 keeps the patterns and their active flags
+        pattern_results = {};
+    }
+    // ==== online ==== PatternMatcher::AddSequenceTrick (allowTrickSubstitution false): true when the trick completes the
+    // pattern; earlier items record partial matches.
+    bool pattern_add(Matcher& p, std::int32_t trick_kind, std::int32_t index) const {
+        if (!p.active) return false;
+        const int count = std::clamp(p.pattern.length, 0, 4);
+        if (trick_kind == 4) { // a grab only counts toward a pattern that holds a grab
+            bool grab = false;
+            for (int i = 0; i < count; ++i) {
+                const auto& item = p.pattern.items[static_cast<std::size_t>(i)];
+                const std::int32_t item_kind = item.match_type == 2 ? item.value : item.match_type == 1 && indexer.index_kind ? indexer.index_kind(item.value) : 0;
+                grab = grab || item_kind == 4;
+            }
+            if (!grab) return false;
+        }
+        for (int i = count - 1; i >= 0; --i) {
+            if (i != 0 && !p.matches[static_cast<std::size_t>(i - 1)]) continue;
+            const auto& item = p.pattern.items[static_cast<std::size_t>(i)];
+            const bool matched = item.match_type == 1 ? item.value == index : item.match_type == 2 ? item.value == trick_kind : false;
+            if (matched && i == count - 1) return true;
+            if (i < count - 1) p.matches[static_cast<std::size_t>(i)] = matched;
+        }
+        return false;
+    }
     void sequence_add(const Scorable& s) { // Sequence::AddScorable
+        { // ==== online ==== the patterns, on the trick's index and type in the indexer's numbering
+            const ScorableId id = s.valid_id();
+            const std::int32_t index = indexer.index ? indexer.index(id) : -1;
+            const std::int32_t trick_kind = indexer.kind ? indexer.kind(id) : 0;
+            for (std::size_t k = 0; k < matchers.size(); ++k) pattern_results[k] = pattern_add(matchers[k], trick_kind, index) || pattern_results[k];
+        }
         seq_ring[static_cast<std::size_t>(seq_count & 3)] = s;
         ++seq_count;
         if (s.tap) ++seq_tapped;
@@ -462,6 +516,13 @@ struct ModuleImpl {
     }
     void sequence_end() { // Sequence::End 82DA48B8
         m.state_.finished.sequence_size = seq_count - seq_tapped;
+        { // ==== online ==== Sequence::End: the finished sequence's counts, start tick and pattern results
+            auto& o = m.state_.online;
+            o.finished_trick_count = static_cast<std::uint32_t>(seq_count);
+            o.finished_stored_trick_count = static_cast<std::uint32_t>(std::min(seq_count, 4));
+            o.finished_start_tick = static_cast<std::uint32_t>(seq_start_tick);
+            o.finished_pattern_matches = pattern_results;
+        }
         sequence_reset();
         seq_completed = true;
     }
@@ -811,6 +872,14 @@ struct ModuleImpl {
         // which also holds the landing flags; its wiped-out byte is the filtered state == wipeout.
         just_landed = sketchy = clean = went_offboard = ran_out = landed_ok = false;
         wiped_out = in.filtered == FilteredState::wipeout;
+        { // ==== online ==== FillAirPeriodData into the holder's pending period
+            ScoreState::OnlineAir& p = pending_period;
+            p = {};
+            p.first = air_first.valid_id();
+            p.started_switched = started_switched; p.grab_occured = grab_in_air; p.tweak_occured = tweak_in_air;
+            p.in_air_frames = air_frames; p.spin180 = spin180; p.num_flips = num_flips;
+            p.height_to_peak = height_to_peak; p.horizontal_distance = horizontal; p.grab_time = grab_time;
+        }
         reward_pending = true; reward_frames = 2;
     }
 
@@ -1326,6 +1395,23 @@ struct ModuleImpl {
         m.events_.clear();
         in = frame;
         if (in.reset) reset(); // ScoreModule::Reset keeps the session score (ScoreHolder::Reset 82DA5C78)
+        { // ==== online ==== Scoring2 pulses start cleared; the challenge's pattern input (DigestExternalInput)
+            auto& o = m.state_.online;
+            o.air_finished.reset();
+            o.sequence_completed = o.sequence_completed_successfully = false;
+            o.finished_sequence_score = o.finished_trick_count = o.finished_stored_trick_count = o.finished_start_tick = 0;
+            o.trick_types_in_completed_sequence = {};
+            o.finished_pattern_matches = {};
+            for (std::size_t k = 0; k < matchers.size(); ++k) {
+                if (pending_activate[k]) {
+                    matchers[k].pattern = *pending_activate[k];
+                    matchers[k].active = true;
+                    matchers[k].matches = {};
+                } else if (pending_deactivate[k]) matchers[k].active = false;
+                pending_activate[k].reset();
+                pending_deactivate[k] = false;
+            }
+        }
         // runout memory
         if (in.requested_runout) runout_frames = 30; else if (runout_frames != 0) --runout_frames;
         running_out = in.running_out || runout_frames != 0;
@@ -1396,6 +1482,34 @@ struct ModuleImpl {
         h.hippy_spin_180 = h.hippy_jumping ? hippy180 : 0;                       // 82DAC088: +0xD4 (0 on the starting tick)
         h.sequence_begun = seq_begun; h.sequence_completed = seq_completed;      // Sequence::FillPhysOut 82DA4AA8 / 82DA4A94
         h.just_entered_wipeout = just_entered_wipeout;                           // ScoreModule::FillPhysOut 82DA43C4
+        fill_online();
+    }
+    // ==== online ==== The outputs the online facts read (Skate 2 Rust port: holder.rs / sequence.rs / air_output.rs /
+    // module_output.rs fill_output).
+    void fill_online() {
+        auto& s = m.state_;
+        auto& o = s.online;
+        o.filtered = in.filtered;
+        const float kept = banked - seq >= 0.f ? banked : seq; // banked_point_change_this_frame
+        o.banked_point_change = static_cast<int>(static_cast<std::uint32_t>(fctiwz(kept)) - static_cast<std::uint32_t>(initial_sequence));
+        o.current_air_initial = kind == CollectorState::air ? air_first.valid_id() : kInvalidId;
+        o.sequence_completed = seq_completed;
+        o.current_pattern_matches = pattern_results;
+        o.active_tricks.clear();
+        for (const auto& a : seq_active)
+            if (o.active_tricks.size() < 4) o.active_tricks.push_back(a.valid_id());
+        // Skate 2 port module_output.rs: on / off board from the filtered state and the hippy jump, with last tick's pair.
+        const bool hippy = s.hud.hippy_jumping;
+        const bool offboard = (in.filtered == FilteredState::offboard || in.filtered == FilteredState::offboard_air) && !hippy;
+        const bool onboard = in.filtered == FilteredState::ground || in.filtered == FilteredState::air || hippy; // Grind excluded, as the original
+        o.is_offboard_and_not_hippy_jumping = offboard;
+        o.was_offboard_and_not_hippy_jumping = was_offboard;
+        o.is_onboard_or_hippy_jumping = onboard;
+        o.was_onboard_or_hippy_jumping = was_onboard;
+        was_onboard = onboard;
+        was_offboard = offboard;
+        if (seq_completed)
+            o.sequence_completed_successfully = !(in.filtered == FilteredState::wipeout || s.hud.wipeout_in_sequence || just_entered_wipeout || running_out);
     }
 };
 
@@ -1404,5 +1518,16 @@ ScoreModule::ScoreModule(const ScorableCatalog& catalog, const TrickDatabase& db
 ScoreModule::~ScoreModule() = default;
 void ScoreModule::reset() { impl_->reset(); impl_->session = 0.f; tick_ = 0; events_.clear(); state_ = {}; }
 void ScoreModule::step(const FrameInput& in) { impl_->step(in); }
+void ScoreModule::set_trick_indexer(TrickIndexer indexer) { impl_->indexer = std::move(indexer); }
+void ScoreModule::activate_pattern(int slot, const Pattern& pattern) {
+    if (slot < 0 || slot >= 3) return;
+    impl_->pending_activate[static_cast<std::size_t>(slot)] = pattern;
+    impl_->pending_deactivate[static_cast<std::size_t>(slot)] = false;
+}
+void ScoreModule::deactivate_pattern(int slot) {
+    if (slot < 0 || slot >= 3) return;
+    impl_->pending_activate[static_cast<std::size_t>(slot)].reset();
+    impl_->pending_deactivate[static_cast<std::size_t>(slot)] = true;
+}
 
 } // namespace skate3::scoring

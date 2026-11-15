@@ -172,6 +172,20 @@ public:
         default: return FactsScope();
         }
     }
+    // Everything the facts can carry (FactsScope::ALL).
+    static constexpr FactsScope all() { return FactsScope(); }
+    // The scope of a round as the Rust port picks it (session/online/online_challenge.rs start_online_round): a game that
+    // runs Skate 3's own graph (the 1-Up) reads everything; else the scope of the game challenge type of the lobby's net
+    // challenge type (online/catalog.rs game_challenge_type: own the spot 0 -> 9, slap 1 -> 12, best trick 2 -> 8, jam 3
+    // -> 15, 1-Up 4 -> 32, S.K.A.T.E. 5 -> 4, death race 6 -> 19, hall of meat 7 -> 31, free skate 8 -> 22); an unknown
+    // net type reads everything.
+    static constexpr FactsScope for_round(std::uint8_t net_type, bool own_graph) {
+        if (own_graph) return all();
+        constexpr std::int32_t game_types[] = {9, 12, 8, 15, 32, 4, 19, 31, 22};
+        return net_type < 9 ? for_challenge_type(game_types[net_type]) : all();
+    }
+    constexpr std::uint32_t groups() const { return groups_; }
+    constexpr bool operator==(const FactsScope&) const = default;
     constexpr bool has(std::uint32_t group) const { return (groups_ & group) != 0; }
     constexpr bool reads_smooth(std::size_t index) const {
         using namespace facts_group;

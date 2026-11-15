@@ -136,6 +136,13 @@ public:
     std::vector<std::string> take_log();
     void log(std::string line) { log_.push_back(std::move(line)); }
     bool trace_calls = false; // diagnostic: every native call into the log ("CALL Module.Name arguments")
+    // ==== online ==== A Skate 2 state graph run as the Skate 2 Rust port runs it (its challenge/runtime.rs, timers.rs), for a
+    // round that has to agree tick for tick with that port's games. Off (default): TU3's rules above. On:
+    //  - a message goes to the CURRENT state's handlers, then the global state's (runtime.rs handle_message); stateexit /
+    //    stateenter too, with { StateName } (enter_state: handle_local_message);
+    //  - an expired countdown is flagged and stays until the next update (timers.rs update: removed when flagged), so a
+    //    ResetCountdownTimer in between revives it (TimerManager::reset clears the flag).
+    bool skate2_rules = false;
 
     // The activity's persistent table, read back by the host (scores, letters, turn order ...).
     ChallengeValue vars_snapshot(int depth = 3) const;
@@ -147,7 +154,7 @@ public:
     static ChallengeValue read(lua_State*, int index, int depth = 4);
 
 private:
-    struct Timer { int frames = 0; bool removed = false; bool hud = false; };
+    struct Timer { int frames = 0; bool removed = false; bool hud = false; bool expired = false; };
     struct Item { bool change = false; std::string name; ChallengeValue fields; };
     void deliver(const std::string& message, const ChallengeValue& fields);
     void run_handlers(const std::string& state, const std::string& message, int message_ref);

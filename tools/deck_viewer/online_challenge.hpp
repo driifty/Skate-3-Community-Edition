@@ -26,6 +26,8 @@
 #pragma once
 #if defined(SKATE3_HAS_MISSIONS)
 #include "party_play_host.hpp"
+#include "online_facts_frame.hpp"
+#include "skate3/missions/skate2_challenge.hpp"
 #include "skate3/online/facts.hpp"
 #include "skate3/online/protocol.hpp"
 
@@ -87,6 +89,13 @@ public:
     std::function<bool(const Matrix&, bool on_board)> teleport;         // location_teleport: the local skater
     std::function<const skate3::scoring::ScorableInfo*(int)> scorable;  // the TU3 scorable table (score feed catalog)
     std::function<std::string(int)> trick_label;
+    // ==== online facts ==== the local ScoreModule's pattern input (ChallengeScoring patterns, S.K.A.T.E.): slot 0..2, the
+    // pattern to activate or nullptr to deactivate; taken up at the module's next step. The script side calls it.
+    std::function<void(int slot, const skate3::scoring::Pattern* pattern)> pattern_input;
+    // ==== online ==== A Skate 2 graph round's scenes (online_scenes.hpp): the length in seconds of a scene the Skate 2 port
+    // plays at a Skate 3 spot (one of Skate 3's camera scenes that Skate 2 lacks), nullopt for any other, which goes as "no
+    // scene". Unset: no scene plays.
+    std::function<std::optional<float>(const std::string& scene)> scene_length;
     std::vector<std::string> log; // ONLINE_CHALLENGE lines for stdout
     std::string error;
 
@@ -101,7 +110,43 @@ public:
         int ranking = 0, score = 0;
         float time = 0.f;
         int finish_reason = 1; // the row has its own (the 1-Up graph gives 0); 1 = a normal completion
+        bool players_choice = false; // ==== online ==== a Skate 2 graph's 4th argument (Spot Battle / HoM vote winner)
     };
+
+    // ==== online ==== The round runs a SKATE 2 state graph (missions/skate2_challenge.hpp: S.K.A.T.E., Spot Battle, Hall of
+    // Meat of a Skate 3 game, shared with the Skate 2 Rust port's games, which run that graph on Skate 2's natives): the
+    // runtime's skate2_rules, the Skate 2 natives (ChallengeGame::skate2_graph), the facts scope of the Skate 2 game type,
+    // Rust's trigger tester, votes. Off (default): every other round runs exactly as before. Set before begin().
+    void set_skate2_graph(bool on) { skate2_graph_ = on; }
+    // After load(), before begin(): the Skate 2 challenge's graph (skate2_port_graph) and `self` replace the Skate 3 game's,
+    // and the round runs as a Skate 2 graph round.
+    void use_skate2_challenge(sm::ChallengeGraphCode graph, std::shared_ptr<const sm::ChallengeDataProvider> data) {
+        graph_ = std::move(graph);
+        self_ = std::move(data);
+        skate2_graph_ = true;
+    }
+    // A vote (0 BAD, 1 OK, 2 GOOD, 3 SICK) of player `voter` (a remote's ServerMessage::Vote mapped to its index, or this
+    // game's own press): carried in the notes of every facts packet this game sends until a tick consumes it (the Rust
+    // port's Round::votes, online_challenge.rs 635-645 / 1672-1676).
+    void vote(int voter, int score) {
+        if (voter >= 0 && voter < static_cast<int>(net::MAX_PLAYERS)) pending_votes_[static_cast<std::uint8_t>(voter)] = score;
+    }
+    // The voting HUD shows (a vote is running and this game is not the votee).
+    bool voting_shows() const {
+        return context_ && context_->voting.initialized && context_->voting.in_voting && context_->voting.votee != local_;
+    }
+    // What a Skate 2 graph asks of the LOCAL skater's physics (the viewer applies them): pattern 0 (Skate.AddTrickTo...: the
+    // set trick's index; nullopt = off), whether manuals connect lines, whether the HoM bail effect runs, and the wipeout cap
+    // (the Rust port's TURN_BAIL_LIMIT 5.0 s for S.K.A.T.E., SPOT_BATTLE_BAIL_LIMIT 4.0 s for Spot Battle, none for HoM).
+    std::optional<int> trick_pattern_index() const { return trick_pattern_; }
+    bool manuals_connect() const { return manuals_connect_; }
+    bool hom_visuals_enabled() const { return hom_visuals_; }
+    std::optional<float> bail_limit_seconds() const {
+        if (!skate2_graph_) return std::nullopt;
+        if (challenge_.type == 4) return 5.0f;
+        if (challenge_.type == 53) return 4.0f;
+        return std::nullopt;
+    }
 
     // The server's loading phase: the challenge's data, graph, locations and volumes (seconds: the game says Busy
     // meanwhile). False (and `error`) when the challenge cannot run here.
@@ -124,8 +169,47 @@ public:
             return false;
         }
     }
+    // ==== online ==== After load(), for a game shared with the Skate 2 port (online_play ChallengeInfo::skate2): the challenge
+    // that port runs for it, SKATE 2's graph over this Skate 3 game's data, built from the user's Skate 2 db.big
+    // (missions/skate2_challenge.hpp). False (and `error`) when it cannot be built: the game then cannot play this round.
+    bool load_skate2(std::shared_ptr<const sm::Skate2Database> skate2, const std::filesystem::path& db_big) {
+        if (!loaded_ || !db_) {
+            error = "the challenge is not loaded";
+            return false;
+        }
+        try {
+            std::string why;
+            auto built = sm::build_skate2_online_challenge(std::move(skate2), *db_, db_big, challenge_.name, &why);
+            if (!built) {
+                error = "no Skate 2 script for " + challenge_.name + ": " + why;
+                return false;
+            }
+            skate2_challenge_ = std::make_shared<sm::Skate2OnlineChallenge>(std::move(*built));
+            // the runtime's skate2_rules give Skate 2's handler order: the adapter's reordering stays off
+            use_skate2_challenge(sm::skate2_port_graph(*skate2_challenge_, false), skate2_challenge_->data);
+            for (const auto& w : skate2_challenge_->warnings) log.push_back("ONLINE_CHALLENGE Skate 2 graft: " + w);
+            log.push_back("ONLINE_CHALLENGE " + challenge_.name + " runs Skate 2's script (template " + skate2_challenge_->template_name + ", " +
+                          std::to_string(skate2_challenge_->wrappers.size()) + " script fix group(s))");
+            return true;
+        } catch (const std::exception& e) {
+            error = e.what();
+            return false;
+        }
+    }
     bool loaded() const { return loaded_; }
     const std::string& loaded_challenge() const { return challenge_.name; }
+    // ==== online facts ==== What the round's challenge reads of another player (facts.hpp FactsScope; the Rust port:
+    // FactsScope::for_challenge_type(game type), ALL for a game that runs Skate 3's own graph, the 1-Up). Every game of the
+    // round must use the same scope or no facts decode. Set before begin(); the default is ALL.
+    void set_scope(net::FactsScope scope) {
+        scope_ = scope;
+        local_coder_ = net::FactsCoder(scope_);
+        for (auto& s : seats_) s.coder = net::FactsCoder(scope_);
+    }
+    net::FactsScope scope() const { return scope_; }
+    // The local skater's facts builder: its TU3 scorable table (set before the round) and Skate 2's trick tables
+    // (online_facts_frame.hpp: the numbering the Rust port's Skate 3 mode sends tricks in).
+    online_facts::FrameBuilder& facts() { return facts_; }
 
     // The Challenge reset: the round starts. `names` by player index (the reset's table), `local` this game's index in
     // it, `seed` the reset's (the script's random numbers, alike on every game).
@@ -142,6 +226,17 @@ public:
             seats_.clear();
             seats_.resize(names.size());
             for (std::size_t i = 0; i < names.size(); ++i) seats_[i].name = names[i];
+            if (skate2_graph_) {
+                // The Rust port's start_online_round: a Skate 2 graph's facts go in its game type's scope (game_challenge_type
+                // of the net type: S.K.A.T.E. 4, Own the Spot 9, Hall of Meat 31), both ways.
+                const int s2_type = challenge_.type == 53 ? 9 : challenge_.type;
+                scope_ = net::FactsScope::for_challenge_type(s2_type); // (the coders take it below)
+                trick_pattern_.reset();
+                manuals_connect_ = hom_visuals_ = true;
+                pending_votes_.clear();
+            }
+            for (auto& s : seats_) s.coder = net::FactsCoder(scope_); // ==== online facts ==== the round's scope
+            local_coder_ = net::FactsCoder(scope_);
             local_ = local;
             volumes_.clear();
             for (const char* f : {"SpotVolumes", "TurnBasedStartVolume", "ScoringBoundary", "ChallengeBoundary"})
@@ -149,6 +244,19 @@ public:
                     if (v->kind == V::Kind::String && v->s != "0000000000000000") volumes_.insert(v->s);
                     for (const auto& i : v->items)
                         if (i.kind == V::Kind::String && i.s != "0000000000000000") volumes_.insert(i.s);
+                }
+            if (skate2_graph_)
+                for (const auto& vid : volumes_) { // the volumes the Rust trigger tester runs against, for comparing with that port
+                    const auto it = index_.volumes.find(std::stoull(vid, nullptr, 16));
+                    if (it == index_.volumes.end()) {
+                        log.push_back("ONLINE_CHALLENGE volume 0x" + vid + " is not in the mission index");
+                        continue;
+                    }
+                    const auto& v = it->second;
+                    std::string line = "ONLINE_CHALLENGE volume 0x" + vid + " centre " + std::to_string(v.rows[3][0]) + " " + std::to_string(v.rows[3][1]) + " " + std::to_string(v.rows[3][2]) +
+                                       " half " + std::to_string(v.half_extent[0]) + " " + std::to_string(v.half_extent[1]) + " " + std::to_string(v.half_extent[2]) + " fatness " + std::to_string(v.fatness) + " axes";
+                    for (int k = 0; k < 3; ++k) line += " (" + std::to_string(v.rows[k][0]) + " " + std::to_string(v.rows[k][1]) + " " + std::to_string(v.rows[k][2]) + ")";
+                    log.push_back(std::move(line));
                 }
             const auto off = self_->field("SpawnOffboard");
             spawn_on_board_ = !(off && off->truthy());
@@ -160,6 +268,7 @@ public:
             context_->challenge_name = challenge_.name;
             context_->challenge_type = challenge_.type;
             runtime_ = std::make_unique<sm::ChallengeRuntime>(graph_, self_, challenge_.key);
+            runtime_->skate2_rules = skate2_graph_; // ==== online ==== Skate 2 handler order and timer rules
             sm::register_challenge_natives(*runtime_, *this, *context_);
             drain();
             // As the Rust port runs a round (its challenge/system.rs flush, activity.rs start_main_challenge): the graph's
@@ -170,7 +279,8 @@ public:
             runtime_->set_receiver([this](const std::string& message, const V& fields) { received(message, fields); });
             runtime_->start("initial", false);
             log.push_back("ONLINE_CHALLENGE started " + challenge_.name + " (graph " + challenge_.graph + ", type " + std::to_string(challenge_.type) + ") with " + std::to_string(seats_.size()) +
-                          " players, local index " + std::to_string(local_) + ", seed " + std::to_string(seed) + (turn_based_ ? ", turn based" : ""));
+                          " players, local index " + std::to_string(local_) + ", seed " + std::to_string(seed) + (turn_based_ ? ", turn based" : "") +
+                          (skate2_graph_ ? ", Skate 2 graph" : ""));
             return true;
         } catch (const std::exception& e) {
             error = e.what();
@@ -181,7 +291,10 @@ public:
 
     bool running() const { return runtime_ != nullptr; }
     // The server's final results are in: the round's ticks stop (the script and HUD stay as they are until the lobby).
-    void stop() { stopped_ = true; }
+    void stop() {
+        stopped_ = true;
+        if (trick_pattern_) trick_pattern(false, -1); // ==== online ==== the round is over: the local matcher's pattern 0 off
+    }
     sm::ChallengeContext& context() { return *context_; }
     sm::ChallengeRuntime& runtime() { return *runtime_; }
     const sm::ChallengeDatabase::Challenge& challenge() const { return challenge_; }
@@ -236,13 +349,19 @@ public:
     // whose facts are in (at most four, catching up).
     void sim_tick(const party_play::Tick& t) {
         if (!runtime_ || stopped_) return;
+        // ==== online ==== the local scene ran its length: its end is logged, numbered as every game numbers its scene ends
+        // (the Rust port's log_presentation: one counter for all NIS events)
+        if (scene_ticks_ > 0 && --scene_ticks_ == 0) {
+            const std::uint32_t seq = ++nis_seen_;
+            if (seq > nis_delivered_) nis_log_.push_back({seq, 1, false});
+            log.push_back("ONLINE_CHALLENGE scene ended here (event " + std::to_string(seq) + ")");
+        }
         net::MissionFrame own = local_frame(t);
         if (sync_round_) { // at a sync point: no facts, no ticks, until the server releases it
             resume_sync();
             if (sync_round_) return;
         }
         if (paces(local_)) {
-            own.is_teleport_finished = std::exchange(teleport_done_, false);
             const net::MissionFrame shared = scope_.shared(own);
             produce(shared);
             // HOST: a game that fell behind the others (a hitch, a slower clock) would hold every later tick back by that
@@ -298,6 +417,17 @@ public:
                     if (row.items.size() >= 7 && row.items[6].kind == V::Kind::Number) r.finish_reason = std::max(0, static_cast<int>(row.items[6].n));
                     break;
                 }
+        } else if (skate2_graph_) {
+            // The Rust port's players.rs (PL:280-318): ranking / score get_int (rounded), time, playersChoice (a real true
+            // only), finishReason (default 1); a negative ranking 0, a negative reason 1.
+            if (a.size() > 0) r.ranking = std::max(0, static_cast<int>(std::round(number(a[0]))));
+            if (a.size() > 1) r.score = static_cast<int>(std::round(number(a[1])));
+            if (a.size() > 2) r.time = static_cast<float>(number(a[2]));
+            r.players_choice = a.size() > 3 && a[3].kind == V::Kind::Bool && a[3].b;
+            if (a.size() > 4 && a[4].kind == V::Kind::Number) {
+                const int reason = static_cast<int>(std::round(a[4].n));
+                r.finish_reason = reason < 0 ? 1 : reason;
+            }
         } else {
             if (a.size() > 0) r.ranking = static_cast<int>(number(a[0]));
             if (a.size() > 1) r.score = static_cast<int>(number(a[1]));
@@ -310,6 +440,7 @@ public:
     // AI.RepositionAI: the player is teleporting from now (it paces until its facts say the teleport finished) and, moved
     // with the camera, is the turn player. Only the local player's skater moves here; every other game moves its own.
     void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int pos, bool, double seconds, bool set_local) override {
+        if (skate2_graph_) return teleport_player_skate2(rt, id, locator, pos, seconds, set_local);
         if (id < 0 || id >= player_count()) return;
         const auto it = index_.locations.find(locator);
         if (it == index_.locations.end()) {
@@ -364,7 +495,10 @@ public:
     // scene it does not have (it does so for the 1-Ups' intro), and the round goes on at the same tick on every game.
     void presentation_add_event(int group, const V& event) override {
         const V* type = event.get("Type");
-        if (type && static_cast<int>(type->n) == 5) return; // NIS
+        if (type && static_cast<int>(type->n) == 5) { // NIS: kept only when the Skate 2 port plays it at this spot (a Skate 2 graph round)
+            const V* scene = event.get("Param1");
+            if (!(skate2_graph_ && scene && plays_scene(scene->s))) return;
+        }
         presentations_[group].push_back(event);
     }
     void play_presentation(sm::ChallengeRuntime&, int group) override {
@@ -378,7 +512,13 @@ public:
     }
     // NIS.EnterNISUsingDefinition: no scene is played, so its end is reported at once (nischallengenotify 1), as the
     // Rust port does for an empty scene or one it does not have.
-    void enter_nis(sm::ChallengeRuntime& rt, const V&) override {
+    void enter_nis(sm::ChallengeRuntime& rt, const V& definition) override {
+        // A Skate 2 graph round: a scene the Skate 2 port plays here runs (its end comes from the round's presentation
+        // leader: nischallengenotify 1, then niscomplete); natives.rs nis_enter_using_definition.
+        if (const V* scene = definition.get("SceneName"); skate2_graph_ && scene && plays_scene(scene->s)) {
+            start_scene(scene->s);
+            return;
+        }
         V f = V::table();
         f.set("NotificationID", V::number(1));
         rt.post("nischallengenotify", f);
@@ -392,18 +532,96 @@ public:
         const Seat* s = seat(id);
         return s && s->in_air && s->air_first >= 0 && (trick_type(s->air_first) == 1 || trick_type(s->air_first) == 2);
     }
-    int trick_type(int id) const override {
+    int trick_type(int id) const override { // ==== online facts ==== ids in the frames are host ids (online_facts_frame.hpp)
+        if (facts_.catalog) return facts_.trick_type(id);
         const auto* s = scorable ? scorable(id) : nullptr;
         return s ? static_cast<int>(s->type) : 0;
     }
     std::string trick_name(int id) const override { return trick_label ? trick_label(id) : std::to_string(id); }
-    int trick_index(int id) const override { return id; }
+    int trick_index(int id) const override { return facts_.catalog ? facts_.trick_index(id) : id; } // ==== online facts ==== GetTrickIndexFromScorableID
     std::optional<std::pair<int, bool>> last_trick(int id) const override { return seat(id) ? seat(id)->last_trick : std::nullopt; }
     double random(double lo, double hi) override { return random_.range(static_cast<float>(lo), static_cast<float>(hi)); }
     void session_marker(bool) override {}
     void reset_dmos() override {}
+    // ==== online ==== the Skate 2 natives (challenge_natives.hpp ChallengeGame): the frames of the tick being run
+    bool skate2_graph() const override { return skate2_graph_; }
+    bool has_frame(int id) const override { return seat(id) && seat(id)->now.has_value(); }
+    std::optional<std::pair<int, bool>> finished_air(int id) const override {
+        const Seat* s = seat(id);
+        if (!s || !s->now || !s->now->finished_air) return std::nullopt;
+        return std::make_pair(std::abs(s->now->finished_air->player_spin180_count), s->now->finished_air->started_switched);
+    }
+    bool pattern_matched(int id) const override { // skate.rs has_pattern_matched(frame, 0)
+        const Seat* s = seat(id);
+        if (!s || !s->now) return false;
+        const net::MissionFrame& f = *s->now;
+        const bool finished = f.sequence_completed.has_value() && f.finished_pattern_matches[0];
+        return f.in_sequence ? (f.current_pattern_matches[0] || finished) : finished;
+    }
+    void trick_pattern(bool active, int trick_index) override {
+        if (active) trick_pattern_ = trick_index;
+        else trick_pattern_.reset();
+        // The local ScoreModule's matcher (main.cpp's pattern_input): pattern 0 = one EXACT_TRICK item with the index the
+        // script got from Trick.GetTrickIndexFromScorableID (Host::trick_index), or off.
+        if (pattern_input) {
+            if (active) {
+                skate3::scoring::Pattern pattern;
+                pattern.length = 1;
+                pattern.items[0] = {1, trick_index};
+                pattern_input(0, &pattern);
+            } else {
+                pattern_input(0, nullptr);
+            }
+        }
+        log.push_back("ONLINE_CHALLENGE trick pattern " + (active ? std::to_string(trick_index) : std::string("off")));
+    }
+    void manuals_are_connectors(int player, bool on) override {
+        if (player == local_) manuals_connect_ = on;
+    }
+    void hom_visuals(bool on) override { hom_visuals_ = on; }
+    double hom_wipeout_score() const override { return static_cast<double>(facts_.held_hom()); }
+    int network_local_player() const override { return local_; }
+    // Trigger.ResetTriggerVolumeState: the volume leaves every player's previous list (SC:3313), so a tester inside it
+    // enters again in the next tick's trigger pass.
+    void reset_trigger_volume(const V& volume) override {
+        for (auto& s : seats_)
+            std::erase_if(s.inside, [&](const std::string& id) {
+                if (volume.kind == V::Kind::String) return id == volume.s;
+                if (volume.kind == V::Kind::Number) return static_cast<float>(std::stoull(id, nullptr, 16)) == static_cast<float>(volume.n);
+                return false;
+            });
+    }
 
 private:
+    // AI.RepositionAI of a Skate 2 graph (the Rust port's natives.rs ai_reposition + teleport.rs): every call marks the player
+    // teleporting (it paces until its facts say the teleport finished) and, with setCamera, makes it the turn player, before
+    // anything else; the teleport manager then queues it behind the fade (or runs it at once). Only the local skater moves
+    // here; it always reports the teleport finished, also for a location this game does not know (Rust: "unknown location").
+    void teleport_player_skate2(sm::ChallengeRuntime& rt, int id, const std::string& locator, int pos, double seconds, bool set_local) {
+        if (id >= 0 && id < player_count() && id < 8) seats_[static_cast<std::size_t>(id)].teleporting = true;
+        if (set_local) turn_ = id;
+        std::optional<Matrix> m;
+        if (const auto it = index_.locations.find(locator); it != index_.locations.end()) {
+            m.emplace();
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c) (*m)[static_cast<std::size_t>(4 * r + c)] = it->second.rows[r][c];
+        } else {
+            log.push_back("ONLINE_CHALLENGE teleport: no location " + locator + " (player " + std::to_string(id + 1) + ")");
+        }
+        const auto move = [this, id, locator, m, pos, set_local]() {
+            if (set_local) tick_local_ = id; // SetLocalIndex (at once, or as the fade out ends)
+            if (id != local_ || id < 0 || id >= player_count() || seats_[static_cast<std::size_t>(id)].disconnected) return;
+            if (m) {
+                Matrix spot = *m; // GetSpawnLocation(location, posID): players sharing a locator stand 1.2 m apart (HOST)
+                for (int k = 0; k < 3; ++k) spot[static_cast<std::size_t>(12 + k)] += spot[static_cast<std::size_t>(k)] * 1.2f * static_cast<float>(pos);
+                if (teleport) teleport(spot, spawn_on_board_);
+            }
+            teleport_done_ = true; // this game's next facts say so
+            log.push_back("ONLINE_CHALLENGE local skater to " + locator);
+        };
+        fades_.teleport(seconds, move, [&rt](const std::string& message, V fields) { rt.post(message, std::move(fields)); });
+    }
+
     struct Facts {
         net::MissionFrame frame;
         net::FactsNotes notes;
@@ -424,6 +642,7 @@ private:
         double sequence = 0.0;
         bool in_air = false, almost_over = false;
         std::optional<std::pair<int, bool>> last_trick;
+        std::optional<net::MissionFrame> now; // ==== online ==== its frame of the tick being run (Skate 2 natives)
     };
 
     const Seat* seat(int id) const { return id >= 0 && id < player_count() ? &seats_[static_cast<std::size_t>(id)] : nullptr; }
@@ -484,6 +703,10 @@ private:
                 presentation_wait_ = Wait::timer;
                 presentation_value_ = runtime_->add_timer(value);
                 return;
+            case 5: // NIS (only a scene the Skate 2 port plays is in the list): waits for nischallengenotify 1
+                presentation_wait_ = Wait::scene;
+                start_scene(first ? first->s : std::string());
+                return;
             case 6: pin_player(local_, true); break;  // PIN_LOCAL_PLAYER
             case 7: pin_player(local_, false); break; // UNPIN_LOCAL_PLAYER
             case 8: // TELEPORT_LOCAL_PLAYER: the local skater to the location, behind a 0.5 s transition
@@ -513,6 +736,8 @@ private:
             if (presentation_wait_ == Wait::timer && number("TimerID") == presentation_value_) presentation_next();
         } else if (message == "teleporttransitionfinished") {
             if (presentation_wait_ == Wait::teleport) presentation_next();
+        } else if (message == "nischallengenotify") {
+            if (presentation_wait_ == Wait::scene && number("NotificationID") == 1) presentation_next();
         } else if (message == "speechended") {
             if (presentation_wait_ == Wait::timer && presenting_ >= 0) {
                 runtime_->remove_timer(presentation_value_);
@@ -548,6 +773,7 @@ private:
         }
         if (event.seq <= nis_delivered_) return;
         nis_delivered_ = event.seq;
+        std::erase_if(nis_log_, [this](const NisLog& entry) { return entry.seq <= nis_delivered_; });
         V f = V::table();
         f.set("NotificationID", V::number(event.notification));
         runtime_->post("nischallengenotify", f);
@@ -560,6 +786,28 @@ private:
         out.stint = seats_[static_cast<std::size_t>(local_)].stint;
         for (const std::uint8_t left : pending_left_)
             if (!paces(left) && !seats_[left].disconnected) out.notes.left.push_back(left);
+        // ==== online ==== The scene ends this game saw (online_challenge.rs announce_presentation): the round's presentation
+        // leader (the lowest pacing index) announces each one not yet delivered, at most 15 a packet; any other game holds
+        // them, and announces them should it become the leader.
+        {
+            bool leader = paces(local_);
+            for (int i = 0; i < local_ && leader; ++i)
+                if (paces(i) && !seats_[static_cast<std::size_t>(i)].disconnected) leader = false;
+            for (NisLog& entry : nis_log_) {
+                if (!leader) {
+                    entry.sent = false;
+                    continue;
+                }
+                if (entry.sent || out.notes.presented.size() >= 15) continue;
+                net::Presented announced;
+                announced.seq = entry.seq;
+                announced.notification = entry.notification;
+                out.notes.presented.push_back(announced);
+                entry.sent = true;
+            }
+        }
+        for (const auto& [voter, score] : pending_votes_) // ==== online ==== every pending vote, ascending voter
+            if (out.notes.votes.size() < 8) out.notes.votes.emplace_back(voter, score);
         out.data = local_coder_.encode(shared);
         local_notes_[produced_] = out.notes;
         outgoing_.push_back(std::move(out));
@@ -586,73 +834,10 @@ private:
         runtime_->post(message, m);
     }
 
-    // The local skater's mission frame of this tick, from the ScoreModule's events (as Party Play's Host::gameplay reads them).
+    // The local skater's mission frame of this tick (online_facts_frame.hpp: as the Rust port's Skate 3 physics mode fills it).
     net::MissionFrame local_frame(const party_play::Tick& t) {
-        net::MissionFrame f;
-        f.player = local_;
-        f.local = true;
-        f.position = f.tester_base = t.position;
-        f.tester_top = {t.position[0], t.position[1] + 1.7f, t.position[2]};
-        f.tester_centre_of_mass = {t.position[0], t.position[1] + 0.9f, t.position[2]};
-        f.tester_valid = t.valid;
-        f.is_regular_stance = true;
-        f.is_in_state_air = f.skateboard_airborne = t.in_air;
-        f.is_in_state_ground = !t.in_air && !t.wiping_out;
-        f.wiping_out = f.hom_bail_in_progress = t.wiping_out;
-        if (t.events)
-            for (const auto& e : *t.events) {
-                using skate3::scoring::EventType;
-                if (e.type == EventType::sequence_began) f.sequence_begun = true;
-                // The tricks that ended this tick (cMsgTrickComplete's facts, at most four a tick as the Rust port sends).
-                // This is where a game's physics shows on the wire: the protocol has no physics field, but a trick is
-                // named by its attrib key, and this game's are Skate 3's (the Rust port's own Skate 3 physics mode sends
-                // StringHash64 of the Skate 3 trick's identifier: physics/.../scoring/skate3_catalog.rs lookup). INFERRED:
-                // the ScoreModule's trick name is that identifier; the trick index is the scorable id.
-                if (e.type == EventType::trick_begun) own_switched_[e.id] = e.switched;
-                if (e.type == EventType::trick_ended && f.tricks_ended.size() < 4) {
-                    net::EndedTrick trick;
-                    trick.is_valid = true;
-                    trick.was_a_tap_trick = e.tap;
-                    trick.trick_index = static_cast<std::uint32_t>(std::max(0, static_cast<int>(e.id)));
-                    trick.trick_type = trick_type(static_cast<int>(e.id));
-                    trick.score = e.value;
-                    if (const auto found = own_switched_.find(e.id); found != own_switched_.end()) trick.started_switched = found->second;
-                    trick.trick_attrib_key = sa::attrib_hash64(e.name);
-                    f.tricks_ended.push_back(trick);
-                    ++tricks_reported_;
-                }
-                if (e.type == EventType::trick_begun && own_air_first_ < 0 && t.in_air && !e.tap) own_air_first_ = e.id;
-                if (e.type == EventType::air_rewarded || (e.type == EventType::bailed && own_air_first_ >= 0)) {
-                    net::FinishedAir air;
-                    air.landed_successfully = e.type == EventType::air_rewarded;
-                    air.first_scorable_id = own_air_first_;
-                    air.player_spin180_count = t.air_spin_180;
-                    f.finished_air = air;
-                    own_air_first_ = -1;
-                }
-            }
-        if (!t.in_air && !t.wiping_out && own_air_first_ >= 0 && !t.events) own_air_first_ = -1;
-        f.current_air_initial_scorable = own_air_first_;
-        if (t.sequence_completed && t.sequence_points) {
-            net::FinishedSequence sequence;
-            sequence.score = static_cast<std::uint32_t>(std::max(0.f, *t.sequence_points));
-            sequence.successfully = true;
-            f.sequence_completed = sequence;
-            f.finished_sequence_score = sequence.score;
-            f.sequence_completed_successfully = true;
-        }
-        if (t.wiping_out && t.hom_bone_score) own_hom_ = *t.hom_bone_score;
-        f.hom_score = own_hom_;
-        f.just_wiped_out = t.wiping_out && !own_wiping_;
-        f.hom_bail_completed = !t.wiping_out && own_wiping_;
-        f.is_wipeout_teleport_pending = t.wiping_out && t.wipeout_over;
-        f.time_until_wipeout_teleport = f.is_wipeout_teleport_pending ? 0.5f : 0.f;
-        for (int k = 0; k < t.bones_broken && k < 25; ++k) f.hom_bail.bone_damage_levels[static_cast<std::size_t>(k)] = 2; // BreakPart
-        f.is_offboard_and_not_hippy_jumping = t.went_off_board;
-        f.is_onboard_or_hippy_jumping = !t.went_off_board;
-        f.was_onboard_or_hippy_jumping = true;
-        own_wiping_ = t.wiping_out;
-        return f;
+        if (std::exchange(teleport_done_, false)) facts_.request_teleport();
+        return facts_.build(t, local_);
     }
 
     net::MissionFrame standing_of(int index) const {
@@ -716,6 +901,18 @@ private:
         }
         std::erase_if(frames, [this](const net::MissionFrame& f) { return seats_[static_cast<std::size_t>(f.player)].disconnected; });
         for (const auto& f : frames) seats_[static_cast<std::size_t>(f.player)].standing = net::standing_frame(f);
+        if (skate2_graph_) {
+            // The votes of the tick's notes onto its frames (a later note overrides), and off the pending list once a
+            // consumed note carries the same pair (the Rust port's next tick assembly, OC:635-645).
+            for (const auto& n : notes)
+                for (const auto& [voter, score] : n.votes) {
+                    for (auto& f : frames)
+                        if (f.player == static_cast<std::int32_t>(voter)) f.vote = score;
+                    if (const auto p = pending_votes_.find(voter); p != pending_votes_.end() && p->second == score) pending_votes_.erase(p);
+                }
+            for (auto& s : seats_) s.now.reset();
+            for (const auto& f : frames) seats_[static_cast<std::size_t>(f.player)].now = f;
+        }
         // The tick, in the order the Rust port queues it (its career_step and system.update): the players who left (above),
         // the scene and speech ends another game announced, each player's mission messages in index order, the timers,
         // the effects, the trigger volumes, the HUD groups loaded since the last tick; then one flush delivers it all.
@@ -724,12 +921,18 @@ private:
             for (const auto& event : n.presented) deliver_presented(event);
         for (const auto& f : frames) messages(f);
         runtime_->advance_timers();
+        if (skate2_graph_) // voting::update (system.update: after the timers and objectives, before the effects)
+            for (const auto& f : frames)
+                if (f.vote) context_->voting.update(f.player, *f.vote, f.player == local_);
         fades_.update(poster());
-        if (runtime_->state() != volume_state_) { // as Party Play: a state change resets the players' volume state
+        if (!skate2_graph_ && runtime_->state() != volume_state_) { // as Party Play: a state change resets the players' volume state
             volume_state_ = runtime_->state();
             for (auto& s : seats_) s.inside.clear();
         }
-        for (const auto& f : frames) triggers(f);
+        for (const auto& f : frames) {
+            if (skate2_graph_) triggers_skate2(f);
+            else triggers(f);
+        }
         for (const double hash : std::exchange(hud_loaded_, {})) {
             V m = V::table();
             m.set("GroupHash", V::number(hash));
@@ -737,6 +940,7 @@ private:
         }
         runtime_->pump();
         drain();
+        if (skate2_graph_ && !(context_->voting.initialized && context_->voting.in_voting)) pending_votes_.clear(); // OC:1672-1676
         ++processed_;
         local_frames_.erase(local_frames_.begin(), local_frames_.upper_bound(tick));
         local_notes_.erase(local_notes_.begin(), local_notes_.upper_bound(tick));
@@ -744,7 +948,7 @@ private:
         set_contributors();
         if (finished() && !finished_reported_) {
             finished_reported_ = true;
-            log.push_back("ONLINE_CHALLENGE script finished at tick " + std::to_string(tick) + " (winner " + std::to_string(context_->winner) + "); " + std::to_string(tricks_reported_) +
+            log.push_back("ONLINE_CHALLENGE script finished at tick " + std::to_string(tick) + " (winner " + std::to_string(context_->winner) + "); " + std::to_string(facts_.tricks_reported) +
                           " tricks of this game reported with their Skate 3 trick keys");
         }
         return true;
@@ -796,6 +1000,105 @@ private:
             post_now(now ? "triggerentercollision" : "triggerexitcollision", {{"VolumeID", V::string(vid)}, {"PlayerID", V::number(f.player)}});
         }
     }
+    // ==== online ==== cTriggerVolumeMessageGroup::Update as the Rust port runs it for every player from the facts
+    // (selected_session_career.rs career_collisions / 2884-2909, challenge/trigger_tester.rs): the tester is a cylinder
+    // (GenerateTesterVolume: axis from the centre of mass through the base, radius 0.34, half height |top - base| / 2 + 0.05,
+    // centre 0.02 m below base - axis * half), overlapped (margin 0) with each volume; a frame whose tester is not valid
+    // keeps its previous list; the entered volumes post first, then the exited ones; the previous lists are not cleared on
+    // state changes or teleports (only Trigger.ResetTriggerVolumeState and the round's start).
+    // HOST: one message per change (VolumeID as the data names it; Rust posts the pathed guid and the local id, of which
+    // the script reacts to the one its data holds); the volumes are the challenge's (the others' messages act on nothing);
+    // the volume is the box with its fatness as a rounded margin, the overlap found by alternating projections.
+    static bool tester_overlaps(const sa::ArenaTriggerVolume& v, const net::MissionFrame& f) {
+        // In doubles, with every point taken relative to the box's centre: at world coordinates a float's rounding (about
+        // 1e-5 m at 200 m) is larger than any honest "the gap is zero" tolerance, and a tester well inside a volume read as
+        // outside on some ticks (run against the Rust game 2026-11-15: its start volume exit came 41 ticks early).
+        using P = std::array<double, 3>;
+        const auto sub = [](const P& a, const P& b) { return P{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
+        const auto dot = [](const P& a, const P& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+        const auto normalize = [&](const P& a) {
+            const double l2 = dot(a, a);
+            if (l2 == 0.0) return P{0.0, 0.0, 0.0};
+            const double inv = 1.0 / std::sqrt(l2);
+            return P{a[0] * inv, a[1] * inv, a[2] * inv};
+        };
+        const P origin{v.rows[3][0], v.rows[3][1], v.rows[3][2]};
+        const auto local = [&](const std::array<float, 3>& q) { return P{q[0] - origin[0], q[1] - origin[1], q[2] - origin[2]}; };
+        const P base = local(f.tester_base), top = local(f.tester_top), com = local(f.tester_centre_of_mass);
+        const P z = normalize(sub(base, com));
+        const double height = std::sqrt(dot(sub(top, base), sub(top, base)));
+        // the tester's sizes as the Rust port computes them, in single precision (fmadds)
+        const float half_f = std::fma(static_cast<float>(height), 0.5f, 0.05f);
+        const double half = half_f, offset = static_cast<double>(-0.02f + half_f);
+        const P centre{base[0] - z[0] * offset, base[1] - z[1] * offset, base[2] - z[2] * offset};
+        constexpr double radius = 0.34f;
+        // The box: unit axes and half extents, centred on the origin.
+        std::array<P, 3> axes{};
+        P extent{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const P a{v.rows[k][0], v.rows[k][1], v.rows[k][2]};
+            const double len = std::sqrt(dot(a, a));
+            if (len <= 0.0) return false;
+            axes[k] = {a[0] / len, a[1] / len, a[2] / len};
+            extent[k] = v.half_extent[k];
+        }
+        const auto to_box = [&](const P& q) { // the closest point of the box
+            P out{0.0, 0.0, 0.0};
+            for (std::size_t k = 0; k < 3; ++k) {
+                const double t = std::clamp(dot(q, axes[k]), -extent[k], extent[k]);
+                for (std::size_t i = 0; i < 3; ++i) out[i] += axes[k][i] * t;
+            }
+            return out;
+        };
+        const auto to_cylinder = [&](const P& q) { // the closest point of the solid cylinder
+            const P d = sub(q, centre);
+            const double dz = dot(d, z);
+            const double along = (z[0] == 0.0 && z[1] == 0.0 && z[2] == 0.0) ? 0.0 : std::clamp(dz, -half, half);
+            const P radial{d[0] - z[0] * dz, d[1] - z[1] * dz, d[2] - z[2] * dz};
+            const double r = std::sqrt(dot(radial, radial));
+            const double scale = r > radius ? radius / r : 1.0;
+            return P{centre[0] + z[0] * along + radial[0] * scale, centre[1] + z[1] * along + radial[1] * scale, centre[2] + z[2] * along + radial[2] * scale};
+        };
+        const double reach = std::max(0.0, static_cast<double>(v.fatness)) + 1e-6; // touching counts
+        P a = centre, b = to_box(a);
+        for (int i = 0; i < 96; ++i) {
+            const P gap = sub(a, b);
+            if (dot(gap, gap) <= reach * reach) return true;
+            const P a2 = to_cylinder(b), b2 = to_box(a2);
+            const P da = sub(a2, a), db = sub(b2, b);
+            a = a2;
+            b = b2;
+            if (dot(da, da) + dot(db, db) < 1e-20) break;
+        }
+        const P gap = sub(a, b);
+        return dot(gap, gap) <= reach * reach;
+    }
+    void triggers_skate2(const net::MissionFrame& f) {
+        if (!f.tester_valid) return;
+        Seat& s = seats_[static_cast<std::size_t>(f.player)];
+        std::set<std::string> now;
+        for (const auto& vid : volumes_) {
+            const auto it = index_.volumes.find(std::stoull(vid, nullptr, 16));
+            if (it != index_.volumes.end() && tester_overlaps(it->second, f)) now.insert(vid);
+        }
+        const auto traced = [&](const char* what, const std::string& vid) { // as the Rust port's "career trigger: enter 0x.. player N" lines
+            log.push_back("ONLINE_CHALLENGE @" + std::to_string(processed_) + " trigger " + what + " 0x" + vid + " player " + std::to_string(f.player) + " base " +
+                          std::to_string(f.tester_base[0]) + " " + std::to_string(f.tester_base[1]) + " " + std::to_string(f.tester_base[2]) + " com " +
+                          std::to_string(f.tester_centre_of_mass[0]) + " " + std::to_string(f.tester_centre_of_mass[1]) + " " + std::to_string(f.tester_centre_of_mass[2]) + " top " +
+                          std::to_string(f.tester_top[0]) + " " + std::to_string(f.tester_top[1]) + " " + std::to_string(f.tester_top[2]));
+        };
+        for (const auto& vid : now)
+            if (!s.inside.contains(vid)) {
+                traced("enter", vid);
+                post_now("triggerentercollision", {{"VolumeID", V::string(vid)}, {"PlayerID", V::number(f.player)}});
+            }
+        for (const auto& vid : s.inside)
+            if (!now.contains(vid)) {
+                traced("exit", vid);
+                post_now("triggerexitcollision", {{"VolumeID", V::string(vid)}, {"PlayerID", V::number(f.player)}});
+            }
+        s.inside = std::move(now);
+    }
     // PhysOutModule_MissionSystem::GenerateScoringMessages on the player's frame (Party Play's mapping, per player).
     void messages(const net::MissionFrame& f) {
         const int id = f.player;
@@ -810,6 +1113,8 @@ private:
             post_now("aircompleted", {{"PlayerID", pid}, {"FirstScorableId", V::number(f.finished_air->first_scorable_id)}, {"Wipedout", V::number(f.finished_air->landed_successfully ? 0 : 1)}});
         }
         if (f.sequence_begun) post_now("sequencebegin", {{"PlayerID", pid}});
+        if (skate2_graph_ && f.sequence_completed && !f.sequence_completed->successfully) // ==== online ==== Rust MF:381: every line
+            post_now("sequencecomplete", {{"PlayerID", pid}, {"SequenceScore", V::number(static_cast<double>(f.sequence_completed->score))}, {"Wipedout", V::boolean(true)}});
         if (f.sequence_completed && f.sequence_completed->successfully) {
             // Trick.GetCompletedSequenceScore reads the frame's finished sequence score; the objectives hear the message
             // as the queue delivers it (received()).
@@ -818,13 +1123,21 @@ private:
             post_now("sequencecomplete", {{"PlayerID", pid}, {"SequenceScore", V::number(static_cast<double>(f.sequence_completed->score))}, {"Wipedout", V::boolean(false)}});
         }
         s.hom = static_cast<int>(f.hom_score);
-        if (f.is_wipeout_teleport_pending && !s.almost_over) post_now("wipeoutalmostover", {{"PlayerID", pid}, {"TimeToTeleport", V::number(f.time_until_wipeout_teleport)}});
-        s.almost_over = f.is_wipeout_teleport_pending;
+        if (skate2_graph_) { // ==== online ==== Rust MF:401-415: once per bail, under 0.5 s to go, re-armed by wipeoutover
+            if (!s.almost_over && f.is_wipeout_teleport_pending && f.time_until_wipeout_teleport < 0.5f) {
+                post_now("wipeoutalmostover", {{"PlayerID", pid}, {"TimeToTeleport", V::number(f.time_until_wipeout_teleport)}});
+                s.almost_over = true;
+            }
+            if (f.hom_bail_completed) s.almost_over = false;
+        } else {
+            if (f.is_wipeout_teleport_pending && !s.almost_over) post_now("wipeoutalmostover", {{"PlayerID", pid}, {"TimeToTeleport", V::number(f.time_until_wipeout_teleport)}});
+            s.almost_over = f.is_wipeout_teleport_pending;
+        }
         if (f.hom_bail_completed) post_now("wipeoutover", {{"PlayerID", pid}});
         if (f.just_wiped_out) post_now("wipeout", {{"PlayerID", pid}, {"IsAPhysicsTeleport", V::boolean(f.physics_requested_teleport)}});
         int bones = 0;
         for (const std::int32_t level : f.hom_bail.bone_damage_levels) bones += level >= 2 ? 1 : 0;
-        if (bones > s.bones && s.bones >= 0 && f.wiping_out) post_now("bonesbroken", {{"PlayerID", pid}});
+        if (!skate2_graph_ && bones > s.bones && s.bones >= 0 && f.wiping_out) post_now("bonesbroken", {{"PlayerID", pid}}); // Rust never posts it
         s.bones = bones;
         if (f.is_offboard_and_not_hippy_jumping && !f.was_offboard_and_not_hippy_jumping) post_now("skateroffboard", {{"PlayerID", pid}});
         if (f.is_teleport_finished) post_now("skaterteleportcomplete", {{"PlayerID", pid}});
@@ -833,6 +1146,7 @@ private:
     std::unique_ptr<sm::ChallengeDatabase> db_;
     sm::ChallengeDatabase::Challenge challenge_;
     sm::ChallengeGraphCode graph_;
+    std::shared_ptr<sm::Skate2OnlineChallenge> skate2_challenge_; // ==== online ==== load_skate2: what graph_ / self_ came from
     bool loaded_ = false;
     std::shared_ptr<const sm::ChallengeDataProvider> self_;
     sa::MissionSpatialIndex index_;
@@ -843,7 +1157,26 @@ private:
     int tick_local_ = 0;             // Online.GetLocalPlayerID this tick (see set_input_player)
     std::vector<double> hud_loaded_; // the HUD groups created since the last tick's flush: their hudloaded hashes
     // The presentation director.
-    enum class Wait { none, effect, timer, teleport };
+    enum class Wait { none, effect, timer, teleport, scene };
+    // ==== online ==== scenes of a Skate 2 graph round (scene_length): the one running here, the ends logged and not yet
+    // delivered, the count of ends seen
+    struct NisLog {
+        std::uint32_t seq = 0;
+        std::uint8_t notification = 1;
+        bool sent = false;
+    };
+    std::vector<NisLog> nis_log_;
+    std::uint32_t nis_seen_ = 0;
+    int scene_ticks_ = 0;
+    bool plays_scene(const std::string& scene) const { return scene_length && !scene.empty() && scene_length(scene).has_value(); }
+    // The scene starts here: it runs its length in simulation ticks (HOST: not filmed). One still running: the new one is
+    // dropped on this game, as the Rust port drops it; the leader's announcement moves the script on all the same.
+    void start_scene(const std::string& scene) {
+        const auto seconds = scene_length ? scene_length(scene) : std::nullopt;
+        if (!seconds || scene_ticks_ > 0) return;
+        scene_ticks_ = std::max(1, static_cast<int>(*seconds * 60.f + 0.5f));
+        log.push_back("ONLINE_CHALLENGE scene " + scene + " (" + std::to_string(scene_ticks_) + " ticks)");
+    }
     std::map<int, std::vector<V>> presentations_; // each group's events (scene events are not kept)
     std::deque<int> presentation_queue_;
     int presenting_ = -1, presentation_value_ = 0;
@@ -853,6 +1186,10 @@ private:
     std::uint32_t nis_delivered_ = 0;
     std::map<std::pair<std::int32_t, std::int32_t>, std::uint32_t> speech_delivered_;
     bool turn_based_ = false, spawn_on_board_ = true, pinned_ = false, teleport_done_ = false, completed_ = false, finished_reported_ = false;
+    // ==== online ==== a Skate 2 graph round (set_skate2_graph) and what its natives asked of the local skater
+    bool skate2_graph_ = false, manuals_connect_ = true, hom_visuals_ = true;
+    std::optional<int> trick_pattern_;
+    std::map<std::uint8_t, std::int32_t> pending_votes_; // votes to send until a consumed note carries them
     std::uint8_t contributors_ = 0xff;
     std::uint32_t processed_ = 0, produced_ = 0, syncs_ = 0;
     std::optional<std::uint32_t> sync_round_; // the sync point this game waits at
@@ -871,12 +1208,7 @@ private:
     std::string volume_state_;
     sm::ChallengeFades fades_;
     RoundRandom random_;
-    // The local skater's event state between ticks.
-    int own_air_first_ = -1;
-    std::uint32_t own_hom_ = 0;
-    bool own_wiping_ = false;
-    std::map<skate3::scoring::ScorableId, bool> own_switched_; // each trick's started-switched flag, from its trick_begun
-    std::uint64_t tricks_reported_ = 0;
+    online_facts::FrameBuilder facts_; // ==== online facts ==== the local skater's frames
 };
 
 } // namespace online_challenge

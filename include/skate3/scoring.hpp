@@ -14,8 +14,10 @@
 // The module is deterministic and advances only in whole 60 Hz simulation ticks.
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -282,6 +284,43 @@ struct ScoreState {
         bool just_entered_wipeout = false; // +0x3926: ScoreModule +0x80 (ScoreModule::FillPhysOut 82DA43C4)
         bool wipeout_in_sequence = false;  // +0x3930: entered wipeout while the old collector was sequence worthy (82DA4090)
     } hud;
+    // ==== online ==== The Scoring2 / Sequence outputs an online challenge's facts carry, as the Skate 2 Rust port's
+    // Skate 3 physics mode publishes them (its scoring/holder.rs, sequence.rs, air_output.rs, module_output.rs). Like
+    // Scoring2 every pulse holds only on the tick it happens.
+    struct OnlineAir { // AirPeriod of a rewarded air (ScoreHolder::RewardAir), Skate 2 port's fill_air_period
+        ScorableId first = kInvalidId; // initial_trick (the first trick of the air, any kind), kInvalidId: none
+        bool landed_successfully = false, landing_was_sketchy = false, started_switched = false, grab_occured = false, tweak_occured = false;
+        int in_air_frames = 0, spin180 = 0, num_flips = 0;
+        float height_to_peak = 0, horizontal_distance = 0, grab_time = 0;
+    };
+    struct Online {
+        FilteredState filtered = FilteredState::other; // this step's filtered physics state
+        int banked_point_change = 0;                   // banked_point_change_this_frame (holder.rs fill_output)
+        ScorableId current_air_initial = kInvalidId;   // current_air_data.initial_trick while the air collector is current
+        std::optional<OnlineAir> air_finished;         // air_finished + air_finished_data
+        bool sequence_completed = false, sequence_completed_successfully = false;
+        std::uint32_t finished_sequence_score = 0, finished_trick_count = 0, finished_stored_trick_count = 0, finished_start_tick = 0;
+        std::array<std::uint8_t, kTrickTypeCount> trick_types_in_completed_sequence{};
+        std::array<bool, 3> current_pattern_matches{}, finished_pattern_matches{};
+        bool is_onboard_or_hippy_jumping = false, was_onboard_or_hippy_jumping = false;
+        bool is_offboard_and_not_hippy_jumping = false, was_offboard_and_not_hippy_jumping = false;
+        std::vector<ScorableId> active_tricks; // the sequence's active scorables of this tick (at most four)
+    } online;
+};
+
+// ==== online ==== Sequence pattern matching (Sequence::AddScorable's PatternMatcher, non-substituting): S.K.A.T.E. sets
+// a pattern of trick indices / types and reads whether a sequence matched it.
+struct PatternItem { std::int32_t match_type = 0, value = 0; }; // 1: trick index, 2: trick type
+struct Pattern {
+    std::int32_t length = 0;
+    std::array<PatternItem, 4> items{};
+};
+// The trick numbering the patterns use (the Rust port's TrickDatabase in Skate 3 physics mode): a scorable's trick index
+// and trick type, and the type of the trick an index names. Without it no pattern matches.
+struct TrickIndexer {
+    std::function<std::int32_t(ScorableId)> index;         // lookup_id(id).trick_index, -1 when invalid
+    std::function<std::int32_t(ScorableId)> kind;          // the scorable's trick type
+    std::function<std::int32_t(std::int32_t)> index_kind;  // lookup_index(index).trick_type, 0 when invalid
 };
 
 class ScoreModule {
@@ -293,6 +332,11 @@ public:
     const std::vector<ScoreEvent>& events() const { return events_; }
     const ScoreState& state() const { return state_; }
     std::int32_t tick() const { return tick_; }
+    // ==== online ==== The challenge's pattern input (ActivatePattern / DeactivatePattern, slots 0..2), taken up at the
+    // start of the next step as the conditioner's external input is.
+    void set_trick_indexer(TrickIndexer indexer);
+    void activate_pattern(int slot, const Pattern& pattern);
+    void deactivate_pattern(int slot);
 
     ~ScoreModule();
     ScoreModule(const ScoreModule&) = delete;

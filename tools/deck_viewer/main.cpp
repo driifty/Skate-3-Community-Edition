@@ -130,6 +130,7 @@ static const skate3::viewer::host::CareerNames& career_names(){
 #include "skate3/assets/cheat_codes.hpp" // ==== cheat codes ====
 #include "party_play_host.hpp" // ==== Party Play ==== TU3's party rounds (research/PARTY_PLAY.md)
 #include "online_challenge.hpp" // ==== online ==== an online challenge round: the same graphs on every player's facts
+#include "online_scenes.hpp"    // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot
 #include <optional>
 #include <utility>
 #include <fstream>
@@ -1470,7 +1471,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path skater_profile="private/skater-drives.s3skel",skater_rig="private/skater-rig.s3rig",skater_parents="private/skater-parents.s3parents";
         std::filesystem::path character_model="private/skater-skinned.s3skater";bool draw_character=true;
         unsigned actor_test_copies=0; // --actor-test N: diagnostic copies of the posed character (living world actor pool render check)
-        static bool online_pick=false; /* --online-pick, once per process */ static bool online_browse_test=false; /* --online-browse */ static bool online_shared_one_up=true; /* --online-1up-own turns it off */ online_play::Settings online_settings;bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
+        static bool online_pick=false; /* --online-pick, once per process */ static bool online_browse_test=false; /* --online-browse */ static bool online_shared_one_up=true; /* --online-1up-own turns it off */ static std::string online_skate2_types; /* --online-skate2 skate,spot,hom|all: the types shared with the Skate 2 port over ITS scripts */ static std::shared_ptr<const skate3::missions::Skate2Database> online_skate2_db; online_play::Settings online_settings;bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
         std::size_t lw_policy_peds=40,lw_policy_ai=3; // --lw-peds N / --lw-ai N: pedestrian pool cap / ambient AI skaters (TU3 40 / 3)
         std::optional<Vec3> fixed_camera_at,fixed_camera_look;
         std::vector<std::array<float,2>> stream_path; float stream_speed=15.f,stream_height=25.f; // ==== world streaming ==== --stream-path test
@@ -1646,6 +1647,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--online-start"&&i+1<argc){online_settings.start_seconds=std::max(0.,std::stod(argv[++i]));continue;} // the host's start delay in seconds (0 = never)
             if(arg=="--online-start-alone"){online_settings.start_alone=true;continue;} // test aid: one player is enough where the type allows it
             if(arg=="--online-1up-shared"){online_shared_one_up=true;continue;} // the default: 1-Up games under the retail key, shared with the Skate 2 Rust port's players
+            if(arg=="--online-skate2"&&i+1<argc){online_skate2_types=argv[++i];continue;} // ==== online ==== S.K.A.T.E. / Spot Battle / Hall of Meat games under the retail key, run on SKATE 2's scripts (needs the user's Skate 2 data): skate,spot,hom or all. Off until each type is checked against the real Rust game.
             if(arg=="--online-1up-own"){online_shared_one_up=false;continue;}   // 1-Up games under this port's own key (its players only)
             if(arg=="--online-browse"){online_browse_test=true;continue;} // test aid: the session's own look at the other games opens the popup as F6 does (also in a --hidden run; --menu-input answers it)
             if(arg=="--online-pick"){online_pick=true;continue;} // test aid: join the first other game the server lists (travelling to its district), no popup
@@ -2010,6 +2012,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // the bank says which challenges are played online (global data AvailableOnline): 10 of the 13 1-Ups, 9 of 10 S.K.A.T.E.s ...
                 {const auto online_self=online_db.data(c);const auto online_flag=online_self?online_self->field("AvailableOnline"):std::nullopt;if(!online_flag||!online_flag->truthy())continue;}
                 online_list.push_back({c.name,online_play::challenge_wire_key(c.name,*net_type,&assets::attrib_hash64,online_shared_one_up),*net_type,stem,c.title_id});}
+            // ==== online ==== the games the Skate 2 port offers over SKATE 2's scripts (missions/skate2_challenge.hpp, the Rust port's
+            // filters): with the user's Skate 2 data and the type switched on they take the retail key, in place of this port's own
+            // game of the same spot, and the round host runs the grafted Skate 2 graph (both ports' players meet in them).
+            if(!online_skate2_types.empty())try{
+                const auto online_s2_big=online_facts::Skate2Tricks::find_db_big();
+                if(!online_s2_big)std::cout<<"ONLINE --online-skate2: no Skate 2 data found (SKATE2_DATA = the folder holding data/db/db.big, or a \"skate 2 data\" folder beside the game's)\n";
+                else{
+                    if(!online_skate2_db)online_skate2_db=std::make_shared<skate3::missions::Skate2Database>(*online_s2_big);
+                    const auto online_type_on=[&](int online_game_type){const char* online_word=online_game_type==4?"skate":online_game_type==53?"spot":online_game_type==31?"hom":"";
+                        return online_skate2_types=="all"||(*online_word&&online_skate2_types.find(online_word)!=std::string::npos);};
+                    std::vector<std::string> online_s2_warnings;std::size_t online_s2_count=0;
+                    for(const auto& g:skate3::missions::skate2_online_games(online_db,*options.game_big_dir/"db.big",options.game_big_dir->parent_path(),&online_s2_warnings)){
+                        if(!g.buildable||!online_type_on(g.game_type))continue;
+                        std::string online_stem=g.district;for(char& online_ch:online_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
+                        if(online_stem.starts_with("dist_"))online_stem=online_stem.substr(5);
+                        if(online_stem!="university"&&online_stem!="downtown"&&online_stem!="industrial")continue;
+                        const auto online_net=static_cast<std::uint8_t>(g.net_type);
+                        std::erase_if(online_list,[&](const online_play::ChallengeInfo& online_c){return online_c.name==g.name&&online_c.net_type==online_net;}); // this port's own game of the spot
+                        if(g.game_type==31)std::erase_if(online_list,[&](const online_play::ChallengeInfo& online_c){return online_c.net_type==online_net&&!online_c.skate2;}); // Hall of Meat: the shared games are other spots (type 31), this port's own (type 33) leave the list
+                        online_play::ChallengeInfo online_shared{g.name,g.key,online_net,online_stem,g.title_id};online_shared.skate2=true;online_shared.game_type=g.game_type;
+                        online_list.push_back(std::move(online_shared));++online_s2_count;}
+                    for(const auto& online_w:online_s2_warnings)std::cout<<"ONLINE Skate 2 games: "<<online_w<<'\n';
+                    std::cout<<"ONLINE "<<online_s2_count<<" games shared with the Skate 2 port over its scripts ("<<online_skate2_types<<"; Skate 2 data "<<online_s2_big->string()<<")\n";
+                }
+            }catch(const std::exception& online_e){std::cout<<"ONLINE no Skate 2 script games: "<<online_e.what()<<'\n';}
             std::cout<<"ONLINE "<<online_list.size()<<" challenges playable online (from the game's challenge bank)\n";
             online_play::Session::instance().set_challenges(std::move(online_list));
         }catch(const std::exception& e){std::cout<<"ONLINE no online challenges: "<<e.what()<<'\n';}
@@ -3811,6 +3838,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== the presentation skeleton as the wire's rig, the player's skin and each puppet's against it, the
         // central messages waiting to show (online_play.hpp)
         online_play::Rig online_rig;online_play::SkinBinding online_skin;std::vector<online_play::SkinBinding> online_puppet_skins;std::size_t online_board_slots=0;
+        bool online_vote_asked=false,online_vote_done=false; // ==== online ==== the local player's vote on the run being rated
         std::deque<std::string> online_notices;std::uint64_t online_notice_frame=0;bool online_notice_shown=false,online_labels_shown=false;
         // the lobby browser's state (shared with its popup's answer, which can outlive this frame loop)
         struct OnlineBrowser{std::vector<online_play::Session::Listing> games;std::size_t index=0;bool show=false,open=false,asked=false;std::optional<std::size_t> join;};
@@ -7207,6 +7235,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::string audio_scorable_name;
         std::int32_t audio_trick_id_latched=-1,audio_trick_id_2_latched=-1;
         std::string graph_tree_name; // HOST diagnostic: the MotionGraph's current tree after the last graph tick (PUSHING log)
+        // ==== online ==== the graph's animation outputs of the last tick that the online facts read (online_facts_frame.hpp)
+        bool online_facts_regular_stance=true,online_facts_fakie=false,online_facts_switch=false;std::uint32_t online_facts_trick_bits=0;
+        std::array<float,3> online_facts_ground_normal{0.f,1.f,0.f};
         const auto graph_tick=[&]{
             audio_launch_velocity=0.f;
             if(air!=Air::ground&&lab.skater())hips_max_turn=std::max(hips_max_turn,turn(hips_takeoff,hips_basis()));
@@ -7300,6 +7331,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const bool mongo = out.action_state.find("Mongo") != std::string::npos;
                     stats_feed.movement(position, rf::state_value(state), audio_push_contact, mongo);
                 }
+                online_facts_regular_stance=out.regular_stance;online_facts_fakie=out.riding_fakie;online_facts_switch=out.riding_switch; // ==== online ====
+                online_facts_trick_bits=out.score_flags;online_facts_ground_normal={out.wheel_normal[0],out.wheel_normal[1],out.wheel_normal[2]};
                 if(score_feed.loaded()&&menu&&menu->trick_display_screen()){
                     // One ScoreModule tick per game tick: the physical state, deck kinematics and the published scoring names.
                     gs::ScoreFrame frame;
@@ -7332,6 +7365,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(!score_localize_bound){score_localize_bound=true;auto* screen=menu->trick_display_screen();score_feed.set_localize([screen](std::string_view key){return screen->localize(key);});}
                     score_feed.set_units(menu->game_settings().units); // ProfileBackEnd +0xA8 for "{0:distance.N}" (ProcessDistance 824FE848)
                     assets::TrickDisplayEvents events{};
+#if defined(SKATE3_HAS_MISSIONS)
+                    score_feed.manuals_are_connectors=!(online_host&&online_host->running())||online_host->manuals_connect(); // ==== online ==== the running round's rule for the local skater
+#endif
                     if(score_feed.tick(out,frame,hud_input,events))menu->trick_display_screen()->publish(hud_input,events);
                     { // TU3's trick display update 82666BC0: when the sequence multiplier changes it posts UpdateMultiplier to the
                       // movie and, on reaching exactly x2 or x3, plays fe multiplyer_2 (1A67C3E0'088AC43D) / multiplyer_3
@@ -7753,6 +7789,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         pt.sequence_completed=t.sequence_completed;pt.sequence_points=t.sequence_points;pt.air_spin_180=score_feed.module().state().finished.air_spin_180;}}
                 if(pt.wiping_out)if(const auto bail=stats_feed.bail_result()){
                     pt.hom_bone_score=bail->score;for(const auto level:bail->levels)if(level>=assets::BailDamageLevel::break_part)++pt.bones_broken;}
+                if(score_feed.loaded()){ // ==== online ==== the rest of what the facts read (online_facts_frame.hpp)
+                    pt.physics=true;pt.score=&score_feed.module().state();pt.physical_state=rf::state_value(state);
+                    pt.regular_stance=online_facts_regular_stance;pt.riding_fakie=online_facts_fakie;pt.riding_switch=online_facts_switch;
+                    pt.anim_trick_bits=online_facts_trick_bits;pt.wheels_in_contact=score_wheel_count;
+                    pt.deck_velocity={f(b[8]),f(b[9]),f(b[10])};pt.ground_normal=online_facts_ground_normal;
+                    pt.grabbing_object=publication.offboard.flag_304;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                    if(lab.skater()){const auto online_parts=physical_parts(); // Neck1 1, LeftToeBase 15, RightToeBase 19; the skeleton root; the COM
+                        pt.points_valid=true;pt.root={roots.animation_to_world[3][0],roots.animation_to_world[3][1],roots.animation_to_world[3][2]};
+                        for(unsigned online_k=0;online_k<3;++online_k){pt.neck[online_k]=online_parts[1][3][online_k];pt.left_toe[online_k]=online_parts[15][3][online_k];pt.right_toe[online_k]=online_parts[19][3][online_k];}
+                        const auto& online_com=lab.skater()->com.centre_of_mass;pt.centre_of_mass={f(online_com[0]),f(online_com[1]),f(online_com[2])};}
+                    if(wipeout&&rf::state_category(state)==300u){const auto& online_ws=wipeout->state;
+                        pt.wipeout_state=true;pt.wipeout_teleport_pending=online_ws.teleport_pending;pt.wipeout_countdown=online_ws.teleport_countdown>=0;
+                        pt.wipeout_request_teleport=online_ws.request_teleport;pt.wipeout_time_until_teleport=online_ws.time_until_teleport;}
+                    if(grind&&air==Air::grind){const auto& online_g=grind->output().spline_guids_224_232;pt.grind_pathed_guid=online_g[0];pt.grind_local_guid=online_g[1];}
+#endif
+                }
                 online_host->sim_tick(pt);online_idle_tick=pt;online_idle_tick.events=nullptr;online_idle_tick.sequence_completed=false;online_idle_tick.went_off_board=false;online_ticked=true;
                 for(const auto& l:std::exchange(online_host->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
             }
@@ -12227,10 +12280,36 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_host->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
                         online_host->trick_label=[&](int id)->std::string{const auto* i=score_feed.loaded()?score_feed.catalog().info(id):nullptr;return i?i->name:std::to_string(id);};
                         online_host->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board);};
+                        { // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot (online_scenes.hpp), from both games' miscboot.big
+                            static std::shared_ptr<online_scenes::Playable> online_scene_table;
+                            if(!online_scene_table&&options.game_big_dir){online_scene_table=std::make_shared<online_scenes::Playable>();std::string online_scene_why;
+                                const auto online_s2_db=online_facts::Skate2Tricks::find_db_big();
+                                if(!online_s2_db)online_scene_why="no Skate 2 data";
+                                else online_scene_table->load(*options.game_big_dir/"miscboot.big",online_s2_db->parent_path().parent_path()/"big"/"miscboot.big",online_scene_why);
+                                std::cout<<"ONLINE scenes: "<<online_scene_why<<'\n';}
+                            if(online_scene_table)online_host->scene_length=[online_table=online_scene_table](const std::string& online_scene){return online_table->length(online_scene);};
+                        }
+                        if(score_feed.loaded()){ // ==== online ==== the facts' trick numbering: Skate 2's tables from the user's Skate 2 data (online_facts_frame.hpp)
+                            static std::shared_ptr<online_facts::Skate2Tricks> online_facts_tables;static std::string online_facts_why;
+                            if(!online_facts_tables){online_facts_tables=std::make_shared<online_facts::Skate2Tricks>();
+                                const auto online_s2=online_facts::Skate2Tricks::find_db_big();
+                                if(!online_s2)online_facts_why="no Skate 2 data found (SKATE2_DATA = the folder holding data/db/db.big)";
+                                else if(online_facts_tables->load(*online_s2,online_facts_why))
+                                    online_facts_why="Skate 2 trick tables from "+online_s2->string()+": "+std::to_string(online_facts_tables->trick_count())+" tricks, "+std::to_string(online_facts_tables->scorable_count())+" scorables";
+                                std::cout<<"ONLINE_FACTS "<<(online_facts_tables->loaded()?online_facts_why:"tricks keep their TU3 numbering: "+online_facts_why)<<'\n';}
+                            online_host->facts().catalog=&score_feed.catalog();online_host->facts().skate2=online_facts_tables;
+                            score_feed.module_mut().set_trick_indexer(online_facts::Skate2Tricks::indexer(online_facts_tables,&score_feed.catalog()));
+                            online_host->pattern_input=[&](int online_slot,const skate3::scoring::Pattern* online_pattern){
+                                if(online_pattern)score_feed.module_mut().activate_pattern(online_slot,*online_pattern);else score_feed.module_mut().deactivate_pattern(online_slot);};
+                        }
                         std::vector<std::filesystem::path> online_packs;try{online_packs=assets::find_dlc_bigs();}catch(const std::exception&){}
                         bool online_loaded=false;
                         if(options.game_big_dir){const auto online_big=*options.game_big_dir;
                             online_loaded=online_host->load(online_big/"db.big",online_packs,online_big.parent_path()/"content",*online_load);}
+                        if(online_loaded)if(const auto* online_info=online.challenge_info(*online_load);online_info&&online_info->skate2){ // ==== online ==== a game shared with the Skate 2 port: its script
+                            online_loaded=online_skate2_db&&online_host->load_skate2(online_skate2_db,*options.game_big_dir/"db.big");
+                            if(!online_loaded&&!online_skate2_db)online_host->error="the Skate 2 data is not loaded";
+                            for(const auto& online_line:std::exchange(online_host->log,{}))std::cout<<online_line<<'\n';}
                         if(!online_loaded){std::cout<<"ONLINE_CHALLENGE cannot load "<<*online_load<<": "<<(options.game_big_dir?online_host->error:std::string("no game data"))<<'\n';online_host.reset();}
                         else std::cout<<"ONLINE_CHALLENGE loaded "<<*online_load<<'\n';
                         online.round_loaded(online_loaded);
@@ -12240,10 +12319,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!online_started){std::cout<<"ONLINE_CHALLENGE cannot start "<<online_round->challenge<<": "<<(online_host?online_host->error:std::string("not loaded"))<<'\n';online_host.reset();online.leave_challenge();}
                         online_last_score_tick=-1;online_central_serial=0;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
                     }
+                    // ==== online ==== The local player's vote on another player's run (a Skate 2 graph's Spot Battle / Hall of Meat with three
+                    // or more players: Online.StartVoting). HOST: TU3's voting HUD (OnlineVotingHUD) is not ported; a central message asks and
+                    // the face buttons answer (X bad, A ok, B good, Y sick; keys 1 to 4), once a vote.
+                    if(online_host&&online_host->voting_shows()){
+                        if(!online_vote_asked){online_vote_asked=true;online_vote_done=false;online_notices.push_back("Rate the run: X Bad, A OK, B Good, Y Sick");}
+                        if(!online_vote_done){
+                            const WORD online_pad_buttons=found_slot>=0?pad_state.Gamepad.wButtons:0;
+                            const int online_vote=(online_pad_buttons&XINPUT_GAMEPAD_X)||viewer.key_pressed('1')?0:(online_pad_buttons&XINPUT_GAMEPAD_A)||viewer.key_pressed('2')?1
+                                :(online_pad_buttons&XINPUT_GAMEPAD_B)||viewer.key_pressed('3')?2:(online_pad_buttons&XINPUT_GAMEPAD_Y)||viewer.key_pressed('4')?3:-1;
+                            if(online_vote>=0){
+                                online_vote_done=true;online_host->vote(online_host->local(),online_vote);online.send_vote(online_vote);
+                                static constexpr std::array<const char*,4> online_vote_names{"Bad","OK","Good","Sick"};
+                                online_notices.push_back(std::string("You voted ")+online_vote_names[static_cast<std::size_t>(online_vote)]);
+                                std::cout<<"ONLINE_CHALLENGE voted "<<online_vote<<'\n';}
+                        }
+                    }else online_vote_asked=false;
                     for(auto& online_event:online.take_round_events()){
                         using OnlineKind=online_play::Session::RoundEvent::Kind;
                         if(!online_host)continue;
                         if(online_event.kind==OnlineKind::Left)online_host->player_left(online_event.index);
+                        else if(online_event.kind==OnlineKind::Vote)online_host->vote(online_event.index,online_event.score); // ==== online ==== another player's vote (a Skate 2 graph's voting)
                         else if(online_event.kind==OnlineKind::SyncReleased)online_host->sync_released(online_event.round);
                         else if(online_event.kind==OnlineKind::Results){ // the server's board: every game's own row
                             online_host->stop();
@@ -12265,7 +12361,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }else online_idle_seconds=0.;
                         for(const auto& online_out:online_host->take_outgoing())online.send_facts(online_out.tick,online_out.stint,online_out.notes,online_out.data);
                         if(const auto online_sync=online_host->take_sync_point())online.send_sync_point(*online_sync);
-                        if(const auto online_result=online_host->take_result())online.round_result(online_result->ranking,online_result->score,online_result->time,online_result->finish_reason);
+                        if(const auto online_result=online_host->take_result())online.round_result(online_result->ranking,online_result->score,online_result->time,online_result->finish_reason,online_result->players_choice);
                         for(const auto& l:std::exchange(online_host->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
                         if(menu&&online_host->running()){auto& ctx=online_host->context();
                             // central messages: the original hud2/hudcentral movie with the challenge's formatted text

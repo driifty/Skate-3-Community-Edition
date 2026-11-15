@@ -546,6 +546,147 @@ void facts() {
           "Facts round trip");
 }
 
+// FactsScope (skate2-core online/facts.rs): the masks of each challenge type, the round's scope, and that module's tests
+// (every_scope_round_trips, the_shared_frame_drops_what_no_other_console_reads, a_scope_sends_only_the_smooth_values_it_reads,
+// an_unchanged_tick_is_a_few_bytes, an_event_costs_one_tick, a_standing_frame_keeps_the_state_and_drops_the_events).
+MissionFrame scope_sample(std::uint32_t tick) {
+    const float t = float(tick);
+    MissionFrame frame;
+    frame.player = 3;
+    frame.local = true;
+    frame.position = {10.f + t * 0.1f, 2.f, -40.f + t * 0.05f};
+    frame.tester_base = {10.f + t * 0.1f, 1.2f, -40.f + t * 0.05f};
+    frame.tester_top = {10.f + t * 0.1f, 2.9f, -40.f + t * 0.05f};
+    frame.tester_centre_of_mass = {10.02f + t * 0.1f, 2.1f, -40.f + t * 0.05f};
+    frame.tester_valid = true;
+    frame.is_pushing = tick % 2 == 0;
+    frame.deck_speed = 4.5f + t * 0.01f;
+    frame.surface_speed = 4.4f + t * 0.01f;
+    frame.is_in_state_ground = true;
+    frame.manual_time = t;
+    frame.is_riding_fakie = tick % 3 == 1;
+    frame.is_riding_switch = tick % 2 == 1;
+    frame.current_gesture = 35;
+    frame.current_air_initial_scorable = -1;
+    if (tick == 3) {
+        FinishedAir air;
+        air.landed_successfully = true;
+        air.first_scorable_id = 17;
+        air.player_spin180_count = -2;
+        frame.finished_air = air;
+        EndedTrick trick;
+        trick.is_valid = true;
+        trick.trick_index = 5;
+        trick.score = 250.f;
+        trick.trick_attrib_key = 0x1234;
+        frame.tricks_ended.push_back(trick);
+        frame.hom_bail.bone_damage_levels[4] = 2;
+        frame.hom_bail.overall_duration = 0.5f;
+        frame.hom_score = 9000;
+        frame.vote = 3;
+        frame.is_teleport_finished = true;
+    }
+    return frame;
+}
+
+void facts_scopes() {
+    using namespace facts_group;
+    // The masks, from facts.rs for_challenge_type (OBJECTIVES = 0x0C252110).
+    check(OBJECTIVES == 0x0C252110u, "the objectives' groups");
+    check(FactsScope::for_challenge_type(4).groups() == 0x000F0901u, "S.K.A.T.E. scope");
+    check(FactsScope::for_challenge_type(8).groups() == 0x0C752112u && FactsScope::for_challenge_type(15).groups() == 0x0C752112u, "Best Trick / Jam scope");
+    check(FactsScope::for_challenge_type(9).groups() == 0x0C252118u, "Spot Battle scope");
+    check(FactsScope::for_challenge_type(19).groups() == 0x0C257150u, "Death Race scope");
+    check(FactsScope::for_challenge_type(31).groups() == 0x0C652118u, "Hall of Meat scope");
+    check(FactsScope::for_challenge_type(32).groups() == 0x00011820u, "1-Up scope (Skate 2's graph)");
+    check(FactsScope::for_challenge_type(42).groups() == 0xffffffffu && FactsScope::for_challenge_type(53) == FactsScope::all(), "other types read everything");
+    // The round's scope: a game running Skate 3's own graph reads everything, else the lobby's net type's game type.
+    check(FactsScope::for_round(4, true) == FactsScope::all(), "a 1-Up on Skate 3's own graph reads everything");
+    check(FactsScope::for_round(5, false) == FactsScope::for_challenge_type(4) && FactsScope::for_round(0, false) == FactsScope::for_challenge_type(9) &&
+              FactsScope::for_round(7, false) == FactsScope::for_challenge_type(31) && FactsScope::for_round(6, false) == FactsScope::for_challenge_type(19) &&
+              FactsScope::for_round(200, false) == FactsScope::all(),
+          "net challenge types to scopes");
+    // Smooth values: the tester's points always, the rest with their groups.
+    const FactsScope skate = FactsScope::for_challenge_type(4), spot = FactsScope::for_challenge_type(9);
+    int skate_reads = 0, spot_reads = 0, all_reads = 0;
+    for (std::size_t i = 0; i < FactsCoder::smooth_values; ++i) {
+        skate_reads += skate.reads_smooth(i) ? 1 : 0;
+        spot_reads += spot.reads_smooth(i) ? 1 : 0;
+        all_reads += FactsScope::all().reads_smooth(i) ? 1 : 0;
+    }
+    check(skate_reads == 10 && skate.reads_smooth(9) && spot_reads == 10 && spot.reads_smooth(11) && all_reads == 23, "the smooth values each scope reads");
+
+    bool trips = true;
+    for (const int type : {4, 8, 9, 15, 19, 31, 32, 42}) {
+        const FactsScope scope = FactsScope::for_challenge_type(type);
+        FactsCoder sender(scope), receiver(scope);
+        for (std::uint32_t tick = 0; tick < 8; ++tick) {
+            const auto data = sender.encode(scope.shared(scope_sample(tick)));
+            const auto decoded = receiver.decode(data, 3);
+            MissionFrame remote_in = scope_sample(tick);
+            remote_in.local = false;
+            const MissionFrame remote = scope.shared(remote_in);
+            if (!decoded || !(*decoded == remote)) {
+                if (trips) std::cerr << "facts scope " << type << " tick " << tick << (decoded ? " differs" : " does not decode") << "\n";
+                trips = false;
+            }
+        }
+    }
+    check(trips, "every scope round trips");
+
+    MissionFrame pushing = scope_sample(3);
+    pushing.is_pushing = true;
+    const MissionFrame shared = spot.shared(pushing);
+    check(shared.position == pushing.tester_base && shared.hom_bail == HomBail{} && shared.hom_score == 0 && shared.manual_time == 0.f && shared.is_pushing && shared.is_teleport_finished && !shared.vote &&
+              shared.tricks_ended.size() == 1,
+          "the shared frame drops what no other console reads");
+    check(FactsScope::all().shared(pushing).hom_bail.bone_damage_levels[4] == 2, "everything keeps the bail");
+    const MissionFrame activity = FactsScope::for_challenge_type(42).shared(pushing);
+    check(activity.manual_time == pushing.manual_time && activity.is_in_state_ground, "an activity reads every player's own state");
+    check(skate.shared(pushing).current_air_initial_scorable == -1 && skate.shared(pushing).current_gesture == GESTURE_NONE && spot.shared(pushing).deck_speed == 0.f, "out-of-scope groups stay at their defaults");
+
+    {
+        MissionFrame frame = skate.shared(scope_sample(0));
+        frame.surface_speed = 7.f;
+        frame.hom_bail.bail_speed = 3.f;
+        FactsCoder scoped(skate), everything;
+        const auto a = scoped.encode(frame), b = everything.encode(frame);
+        const auto decoded = FactsCoder(skate).decode(a, 3);
+        check(a.size() + 4 <= b.size() && decoded && decoded->surface_speed == 0.f && decoded->hom_bail.bail_speed == 0.f && decoded->deck_speed == frame.deck_speed,
+              "a scope sends only the smooth values it reads");
+        check(!FactsCoder(spot).decode(a, 3) || !(*FactsCoder(spot).decode(a, 3) == *decoded), "another scope does not read a scope's facts alike");
+    }
+    {
+        const FactsScope best = FactsScope::for_challenge_type(8);
+        FactsCoder sender;
+        const MissionFrame frame = best.shared(scope_sample(0));
+        (void)sender.encode(frame);
+        (void)sender.encode(frame);
+        check(sender.encode(frame).size() <= 4, "an unchanged tick is a few bytes");
+        FactsCoder moving_sender;
+        for (const std::uint32_t tick : {0u, 1u, 2u, 4u, 5u}) (void)moving_sender.encode(best.shared(scope_sample(tick)));
+        check(moving_sender.encode(best.shared(scope_sample(6))).size() <= 12, "a skater moving steadily is a few bytes");
+        FactsCoder event_sender;
+        MissionFrame still = best.shared(scope_sample(0));
+        still.tester_base = still.tester_top = still.tester_centre_of_mass = {0.f, 0.f, 0.f};
+        still.deck_speed = still.surface_speed = 0.f;
+        (void)event_sender.encode(still);
+        (void)event_sender.encode(still);
+        MissionFrame landed = still;
+        FinishedAir air;
+        air.landed_successfully = true;
+        air.first_scorable_id = 9;
+        air.height_to_peak = 1.5f;
+        landed.finished_air = air;
+        const auto landing = event_sender.encode(landed).size(), after = event_sender.encode(still).size();
+        check(landing > 12 && after <= 8, "an event costs one tick");
+    }
+    const MissionFrame all_shared = FactsScope::all().shared(scope_sample(3));
+    const MissionFrame standing = standing_frame(all_shared);
+    check(standing.tester_base == all_shared.tester_base && !standing.finished_air && standing.tricks_ended.empty() && !standing.is_teleport_finished && standing.hom_bail == all_shared.hom_bail,
+          "a standing frame keeps the state and drops the events");
+}
+
 } // namespace
 
 int main() {
@@ -556,6 +697,7 @@ int main() {
     transport();
     protocol();
     facts();
+    facts_scopes();
     if (failures == 0) std::cout << "online_net_tests: all passed\n";
     return failures == 0 ? 0 : 1;
 }

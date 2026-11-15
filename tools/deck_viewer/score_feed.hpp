@@ -97,6 +97,10 @@ public:
     }
     bool loaded() const { return module_ != nullptr; }
     const scoring::ScoreModule& module() const { return *module_; }
+    // ==== online ==== ChallengeManager.SetManualsAreConnectors of the running challenge (a Skate 2 graph's S.K.A.T.E. turns it
+    // off for the turn player): whether a manual links two tricks into one line. True outside a challenge.
+    bool manuals_are_connectors = true;
+    scoring::ScoreModule& module_mut() { return *module_; } // ==== online ==== the challenge's pattern input (online_facts_frame.hpp)
     const scoring::ScorableCatalog& catalog() const { return retail_->catalog; }
     const std::string& last_log() const { return log_; }
     const std::string& current_identifier() const { return current_identifier_; }
@@ -106,6 +110,7 @@ public:
     // The scoring module input of one tick (public for tests and the replay tools).
     scoring::FrameInput input(const TickOutput& out, const ScoreFrame& f) {
         scoring::FrameInput in;
+        in.manuals_are_connectors = manuals_are_connectors; // ==== online ==== ChallengeManager.SetManualsAreConnectors
         // Respawn / marker teleport: entering Teleporting 702 resets scoring like the S2 PhysOut reset
         // (Scoring2.SetResetValues -> ScoreModule::Reset; INFERRED for Skate 3: the external reset bit 0x2000000).
         const bool teleport = f.physical_state == 702u;

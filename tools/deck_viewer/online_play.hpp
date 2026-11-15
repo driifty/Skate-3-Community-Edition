@@ -62,6 +62,10 @@ struct ChallengeInfo {
     std::uint8_t net_type = 0;  // Sk8::Net::ChallengeType
     std::string map;            // the map it is on (lower-case stem)
     std::string title_id;       // its Title (a localisation id)
+    // A game shared with the Skate 2 port's players over SKATE 2's own script (missions/skate2_challenge.hpp: S.K.A.T.E.,
+    // Spot Battle, Hall of Meat): the retail key, and the round host runs the grafted Skate 2 graph instead of TU3's.
+    bool skate2 = false;
+    int game_type = 0;          // Skate 3 eChallengeTypes (4, 53, 31) of a skate2 game
 };
 
 // The challenge types the port runs (TU3's own graphs, as Party Play runs them) and their type on the wire; nullopt for
@@ -521,8 +525,9 @@ public:
         float time = 0.f;
     };
     struct RoundEvent {
-        enum class Kind { Left, SyncReleased, Results, Ended } kind = Kind::Ended;
-        int index = -1;          // Left: the player's challenge index
+        enum class Kind { Left, SyncReleased, Results, Ended, Vote } kind = Kind::Ended;
+        int index = -1;          // Left / Vote: the player's challenge index
+        int score = 0;           // Vote: 0 BAD, 1 OK, 2 GOOD, 3 SICK
         std::uint32_t round = 0; // SyncReleased
         std::vector<ResultRow> rows; // Results, in challenge index order
     };
@@ -623,9 +628,10 @@ public:
     }
     // The local script finished (Online.OnlineChallengeComplete): the server hears Complete now and this game's own row
     // of the results once every game completed.
-    void round_result(int ranking, int score, float time, int finish_reason = 1) {
+    void round_result(int ranking, int score, float time, int finish_reason = 1, bool players_choice = false) {
         if (!client_ || !round_running_) return;
         net::GameResult result;
+        result.players_choice = players_choice;
         result.event_time = time;
         result.score = score;
         result.finish_reason = static_cast<std::uint32_t>(std::max(0, finish_reason)); // 1 = a normal completion
@@ -636,6 +642,11 @@ public:
             client_->send(net::client_message::complete());
         }
         send_results();
+    }
+    // The local player's vote on the run just shown (a Skate 2 graph's Spot Battle / Hall of Meat with three or more players):
+    // the server passes it to the other games (ServerMessage::Vote), which carry it in their facts' notes.
+    void send_vote(int score) {
+        if (client_ && round_running_) client_->send(net::client_message::vote(score));
     }
     // This game cannot play the round (the challenge did not load): the others go on without it.
     void leave_challenge() {
@@ -663,6 +674,11 @@ public:
     bool challenge_game() const { return in_game_ && game_type_ != net::challenge::ONLINE_FREE_SKATE; }
     bool round_busy() const { return round_running_ || round_loading_; }
     const std::vector<ChallengeInfo>& challenges() const { return challenges_; }
+    const ChallengeInfo* challenge_info(std::string_view name) const {
+        for (const ChallengeInfo& c : challenges_)
+            if (c.name == name) return &c;
+        return nullptr;
+    }
     // The game's challenge (its collection's name), empty in a free skate.
     std::string game_challenge() const {
         const ChallengeInfo* challenge = in_game_ ? challenge_of(game_type_, location_) : nullptr;
@@ -1321,7 +1337,17 @@ private:
                 player_left_round(m.user_id);
             }
             break;
-        default: break; // timers, votes: not played
+        case Kind::Vote: // another player's vote: the round host carries it (online_challenge.hpp Host::vote)
+            if (round_running_)
+                if (const auto found = std::find(round_users_.begin(), round_users_.end(), m.user_id); found != round_users_.end()) {
+                    RoundEvent vote_event;
+                    vote_event.kind = RoundEvent::Kind::Vote;
+                    vote_event.index = static_cast<int>(found - round_users_.begin());
+                    vote_event.score = static_cast<int>(m.score);
+                    round_events_.push_back(std::move(vote_event));
+                }
+            break;
+        default: break; // timers: not played
         }
     }
 

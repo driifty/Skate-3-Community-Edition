@@ -105,7 +105,11 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     });
     add("ChallengeManager", "SwitchCamera", [&g](ChallengeRuntime&, Args a) -> Out { g.set_input_player(geti(a, 0)); return {}; }); // 0x82844960
     add("ChallengeManager", "SwitchChallengeCamera", none); // 0x828449A8: static camera at a locator (UseStaticCameras is false here)
-    add("ChallengeManager", "SetManualsAreConnectors", none); // 0x828443F8: players[+116] (scoring connector rule)
+    add("ChallengeManager", "SetManualsAreConnectors", [&g](ChallengeRuntime&, Args a) -> Out { // 0x828443F8: players[+116] (scoring connector rule)
+        // ==== online ==== Skate 2 graph: the Rust port's players.rs (on, player): the local row's scoring only
+        if (g.skate2_graph()) g.manuals_are_connectors(geti(a, 1, g.local_player()), getb(a, 0, true));
+        return {};
+    });
 
     // ---------------------------------------------------------------- GameMode (debug tweakables, retail values)
     add("GameMode", "OneUpSpeedRounds", ret_false);    // 0x82839358
@@ -141,10 +145,44 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         return {};
     });
     // Voting (ChallengeVotingManager): InitVoting creates the "voting" HUD group, StartVoting opens it; offline nobody else votes.
-    add("Online", "InitVoting", none);
-    add("Online", "DeInitVoting", none);
-    add("Online", "StartVoting", none);
-    add("Online", "StopVoting", none);
+    // ==== online ==== A Skate 2 graph votes as the Rust port's challenge/voting.rs (VOT:120-206): StopVoting averages the
+    // connected non-votee players' scores (OK = 1 for one who did not vote) in f32 and posts votingcomplete { PlayerID, Score }.
+    add("Online", "InitVoting", [&c, &g](ChallengeRuntime&, Args) -> Out {
+        if (g.skate2_graph()) c.voting.initialized = true;
+        return {};
+    });
+    add("Online", "DeInitVoting", [&c, &g](ChallengeRuntime&, Args) -> Out {
+        if (g.skate2_graph() && c.voting.initialized) {
+            c.voting.initialized = false;
+            c.voting.clear();
+        }
+        return {};
+    });
+    add("Online", "StartVoting", [&c, &g](ChallengeRuntime&, Args a) -> Out {
+        if (!g.skate2_graph() || !c.voting.initialized) return {};
+        if (c.voting.in_voting) c.voting.clear();
+        c.voting.votee = geti(a, 0);
+        c.voting.local_player = g.network_local_player();
+        c.voting.in_voting = true;
+        return {};
+    });
+    add("Online", "StopVoting", [&c, &g, trace](ChallengeRuntime& r, Args) -> Out {
+        if (!g.skate2_graph() || !c.voting.initialized) return {};
+        int count = 0, total = 0;
+        for (int p = 0; p < std::clamp(g.player_count(), 0, 9); ++p)
+            if (p != c.voting.votee && !g.player_disconnected(p)) {
+                ++count;
+                total += c.voting.scores[static_cast<std::size_t>(p)];
+            }
+        const float average = count == 0 ? 0.f : static_cast<float>(total) / static_cast<float>(count);
+        V m = V::table();
+        m.set("PlayerID", num(static_cast<float>(c.voting.votee)));
+        m.set("Score", num(average));
+        trace("Online.StopVoting votee " + std::to_string(c.voting.votee) + " average " + std::to_string(average));
+        r.post("votingcomplete", m);
+        c.voting.clear();
+        return {};
+    });
     add("Online", "SetPlayersChoice", none);
 
     // ---------------------------------------------------------------- AI (Party Play competitors are all players)
@@ -170,8 +208,13 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     });
     add("AI", "RepositionAI", [&g, trace](ChallengeRuntime& r, Args a) -> Out { // 0x8284A950 -> TeleportPlayer 0x82D54C90
         const int id = geti(a, 0);
-        trace("AI.RepositionAI " + std::to_string(id) + " " + locator_of(a, 1));
-        g.teleport_player(r, id, locator_of(a, 1), geti(a, 2, id), getb(a, 3, false), getf(a, 4, 0), getb(a, 5, false));
+        // ==== online ==== Skate 2 graph (the Rust port's natives.rs ai_reposition): transitionTime defaults to 1.0 and an
+        // empty location falls back to the fourth argument's
+        const bool s2 = g.skate2_graph();
+        std::string locator = locator_of(a, 1);
+        if (s2 && locator.empty()) locator = locator_of(a, 3);
+        trace("AI.RepositionAI " + std::to_string(id) + " " + locator);
+        g.teleport_player(r, id, locator, geti(a, 2, id), getb(a, 3, false), getf(a, 4, s2 ? 1.0 : 0.0), getb(a, 5, false));
         return {};
     });
 
@@ -398,13 +441,45 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         c.skate.already_done.clear();
         c.skate.attempt.reset();
         c.skate.set.reset();
+        // Skate 2 (skate.rs reset): index -1, the first `limit` ring entries empty
+        c.skate.ring_index = -1;
+        for (int i = 0; i < std::clamp(c.skate.list_limit, 0, 5); ++i) c.skate.ring[static_cast<std::size_t>(i)].used = false;
         return {};
     });
     add("Skate", "ResetAttemptItem", [&c](ChallengeRuntime&, Args) -> Out { c.skate.attempt.reset(); return {}; }); // 0x82848340 (+228 = 0)
     add("Skate", "ResetSetItem", [&c](ChallengeRuntime&, Args) -> Out { c.skate.set.reset(); return {}; });         // 0x82848360 (+272 = 0)
-    add("Skate", "SetAlreadyBeenDoneListItemLimit", [&c](ChallengeRuntime&, Args a) -> Out { c.skate.list_limit = geti(a, 0, 5); return {}; });
+    add("Skate", "SetAlreadyBeenDoneListItemLimit", [&c, &g](ChallengeRuntime&, Args a) -> Out {
+        c.skate.list_limit = g.skate2_graph() ? std::min(geti(a, 0, 5), 5) : geti(a, 0, 5); // Skate 2: set_limit min(limit, 5)
+        return {};
+    });
     add("Skate", "AddTrickToAlreadyBeenDoneList", [&c, &g](ChallengeRuntime&, Args a) -> Out { // 0x82848188 -> 0x8256CE20
         const int trick = geti(a, 0), player = geti(a, 1);
+        if (g.skate2_graph()) {
+            // ==== online ==== skate.rs add_trick_to_already_been_done: repeated = an occupied entry of the first `limit`
+            // with the same trick AND the same absolute half-spin count; else the next ring entry and the set item, and
+            // pattern 0 armed with it.
+            const auto air = g.finished_air(player);
+            const int spin = air ? air->first : -1;
+            const bool switched = air && air->second;
+            const int limit = std::clamp(c.skate.list_limit, 0, 5);
+            for (int i = 0; i < limit; ++i) {
+                const auto& e = c.skate.ring[static_cast<std::size_t>(i)];
+                if (e.used && e.trick == trick && e.spin == spin) return {boolean(false)};
+            }
+            c.skate.ring_index += 1;
+            if (c.skate.ring_index == c.skate.list_limit) c.skate.ring_index = 0;
+            const int at = std::clamp(c.skate.ring_index, 0, 4);
+            c.skate.ring[static_cast<std::size_t>(at)] = {true, trick, spin, switched};
+            c.skate.set = SkateTrackers::Item{trick, player, spin, switched};
+            c.skate.current = at;
+            c.skate.already_done.clear(); // the HUD list, oldest to newest
+            for (int k = 1; k <= limit; ++k) {
+                const auto& e = c.skate.ring[static_cast<std::size_t>((at + k) % std::max(limit, 1))];
+                if (e.used) c.skate.already_done.push_back({e.trick, -1, e.spin, e.switched});
+            }
+            g.trick_pattern(true, trick);
+            return {boolean(true)};
+        }
         for (const auto& i : c.skate.already_done)
             if (i.trick == trick) return {boolean(false)}; // already been done
         SkateTrackers::Item item{trick, player, g.completed_air_180s(player), false};
@@ -416,19 +491,36 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         return {boolean(true)};
     });
     add("Skate", "UpdateAttemptItem", [&c, &g](ChallengeRuntime&, Args a) -> Out { // 0x82848278: the attempt (+228..+268)
+        if (g.skate2_graph()) { // skate.rs update_attempt_item: the finished air's |spin| (-1 without one) and switched start
+            const auto air = g.finished_air(geti(a, 1));
+            c.skate.attempt = SkateTrackers::Item{geti(a, 0), geti(a, 1), air ? air->first : -1, air && air->second};
+            return {};
+        }
         SkateTrackers::Item item{geti(a, 0), geti(a, 1), 0, false};
         if (const auto t = g.last_trick(geti(a, 1))) { item.spin = std::abs(t->first); item.flag = t->second; }
         c.skate.attempt = item;
         return {};
     });
     add("Skate", "MatchedPattern", [&c, &g](ChallengeRuntime&, Args a) -> Out { // 0x82847C08
+        if (g.skate2_graph()) {
+            // ==== online ==== skate.rs skate_matched_pattern: pattern 0 matched on the player's frame of this tick and its
+            // finished air's |spin| (0 without one) equal to the newest ring entry's (entry 0 while empty)
+            const int player = geti(a, 0);
+            if (!g.has_frame(player)) return {boolean(false)};
+            const auto air = g.finished_air(player);
+            const auto& current = c.skate.ring[static_cast<std::size_t>(std::clamp(c.skate.ring_index, 0, 4))];
+            return {boolean(g.pattern_matched(player) && current.spin == (air ? air->first : 0))};
+        }
         // TU3: the player's current trick (+9840, absolute value) equals the set item's trick (+36 of the current ABD row) and the
         // flip-in flags (+5764 / +5767 gated by +14626 / +14629) are set. INFERRED: last_trick() gives the scorable id and flag.
         const auto t = g.last_trick(geti(a, 0));
         const bool ok = t && t->second && c.skate.set && std::abs(t->first) == c.skate.set->trick;
         return {boolean(ok)};
     });
-    add("Skate", "ChallengeCompleted", none); // 0x8283D650 (a debug flag)
+    add("Skate", "ChallengeCompleted", [&g](ChallengeRuntime&, Args) -> Out { // 0x8283D650 (a debug flag)
+        if (g.skate2_graph()) g.trick_pattern(false, -1); // ==== online ==== Skate 2: DeactivateTrickPattern(0)
+        return {};
+    });
     add("Skate", "StartSkatePath", none);     // 0x82847FB8: AI pros only
     add("Skate", "SetPlayerRank", none);
     add("Skate", "SetPlayerOrder", none);
@@ -438,7 +530,10 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("Trick", "GetTrickIndexFromScorableID", [&g](ChallengeRuntime&, Args a) -> Out { return {num(g.trick_index(geti(a, 0)))}; }); // 0x8283D8F8
     add("Trick", "GetTrickName", [&g](ChallengeRuntime&, Args a) -> Out { return {V::string(g.trick_name(geti(a, 0)))}; }); // 0x8283DAB8
     add("Trick", "GetHOMScore", [&g](ChallengeRuntime&, Args a) -> Out { return {num(g.hom_score(geti(a, 0)))}; }); // 0x8283DDE0
-    add("Trick", "GetCompletedAir180Count", [&g](ChallengeRuntime&, Args a) -> Out { return {num(g.completed_air_180s(geti(a, 0)))}; }); // 0x8283DA20
+    add("Trick", "GetCompletedAir180Count", [&g](ChallengeRuntime&, Args a) -> Out { // 0x8283DA20
+        if (g.skate2_graph()) { const auto air = g.finished_air(geti(a, 0)); return {num(air ? air->first : 0)}; } // this tick's air, 0 without
+        return {num(g.completed_air_180s(geti(a, 0)))};
+    });
     add("Trick", "GetCompletedSequenceScore", [&g](ChallengeRuntime&, Args a) -> Out { return {num(g.completed_sequence_score(geti(a, 0)))}; }); // 0x8283DC98
     add("Trick", "IsInAirWithValidLaunchTrick", [&g](ChallengeRuntime&, Args a) -> Out { return {boolean(g.in_air_with_valid_launch(geti(a, 0)))}; }); // 0x8283CC30
 
@@ -465,8 +560,19 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("Telemetry", "RoundFinished", none);
     add("Telemetry", "SendAttempt", none);
     add("Transition", "EndTransition", none);
-    add("Trigger", "ResetTriggerVolumeState", none);
-    add("HOM", "EnableHOMVisuals", none);                       // 0x82856BE8: Hall of Meat's bone-break presentation
+    add("Trigger", "ResetTriggerVolumeState", [&g](ChallengeRuntime&, Args a) -> Out { // ==== online ==== Skate 2: SC:3313
+        if (g.skate2_graph() && !a.empty()) g.reset_trigger_volume(a[0]);
+        return {};
+    });
+    add("HOM", "EnableHOMVisuals", [&g](ChallengeRuntime&, Args a) -> Out { // 0x82856BE8: Hall of Meat's bone-break presentation
+        if (g.skate2_graph()) g.hom_visuals(getb(a, 0, true)); // ==== online ==== Skate 2 hom.rs: the local skater's HoM effect
+        return {};
+    });
+    // ==== online ==== Skate 2's HOM.GetHOMScore (players.rs: world.hom_wipeout_score); TU3 graphs keep it unbound
+    add("HOM", "GetHOMScore", [&g](ChallengeRuntime& r, Args a) -> Out {
+        if (g.skate2_graph()) return {num(g.hom_wipeout_score())};
+        return r.missing_native("HOM.GetHOMScore", a);
+    });
     add("ChallengeReplay", "GetLastFrameNumberWritten", [](ChallengeRuntime&, Args) -> Out { return {num(0)}; });
     add("SessionMarker", "SetSessionMarker", [&g](ChallengeRuntime&, Args) -> Out { g.session_marker(true); return {}; });
     add("SessionMarker", "ClearSessionMarker", [&g](ChallengeRuntime&, Args) -> Out { g.session_marker(false); return {}; });
@@ -762,7 +868,7 @@ void HeadlessPartyGame::policy(ChallengeRuntime& rt) {
     };
     const double skill_score = 5000.0 - 1500.0 * p;
     if (st == "wait_for_scoring" || st == "wait_for_copy" || st == "perform_run" || st == "challenge_running") at_[p].clear(); // skating off
-    const bool hom = self && self->field("ScoringBoundary") && !self->field("NumSequencesToEndTurn");
+    const bool hom = skate2_mode ? context && context->challenge_type == 31 : self && self->field("ScoringBoundary") && !self->field("NumSequencesToEndTurn");
     if (st == "wait_for_leader" || st == "wait_for_follower") {
         if (f == 20) post("triggerexitcollision", {{"VolumeID", V::string(field_str("TurnBasedStartVolume"))}, {"PlayerID", V::number(p)}});
     } else if (st == "wait_for_scoring" || st == "wait_for_copy") {
@@ -771,6 +877,7 @@ void HeadlessPartyGame::policy(ChallengeRuntime& rt) {
             const int trick = st == "wait_for_scoring" ? set_trick_++
                             : (p == 0 && context && context->skate.set ? context->skate.set->trick : 60 + p);
             last_trick_[p] = {trick, true};
+            air_now_.insert(p);
             post("aircompleted", {{"PlayerID", V::number(p)}, {"FirstScorableId", V::number(trick)}, {"Wipedout", V::number(0)}});
         }
     } else if (st == "perform_run" || (st == "challenge_running" && !hom)) {
@@ -787,6 +894,7 @@ void HeadlessPartyGame::policy(ChallengeRuntime& rt) {
     } else if (st == "challenge_running") { // hall_of_meat
         if (f == 20) {
             hom_[p] = static_cast<int>(skill_score);
+            last_hom_ = skill_score;
             post("wipeout", {{"PlayerID", V::number(p)}, {"IsAPhysicsTeleport", V::boolean(false)}});
             post("bonesbroken", {{"PlayerID", V::number(p)}});
         }
@@ -809,6 +917,8 @@ void HeadlessPartyGame::add_script_line(const std::string& line) {
 
 void HeadlessPartyGame::frame(ChallengeRuntime& rt, int frame) {
     frame_ = frame;
+    if (skate2_mode) rt.skate2_rules = true;
+    air_now_.clear();
     fades_.update([&rt](const std::string& message, V fields) { rt.post(message, std::move(fields)); });
     for (auto it = delayed_.begin(); it != delayed_.end();) {
         if (--it->first <= 0) { rt.post(it->second.first, it->second.second); it = delayed_.erase(it); }
