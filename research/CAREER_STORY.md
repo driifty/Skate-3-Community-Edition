@@ -959,3 +959,21 @@ Commits f3168c1 and the next. Session notes: team-logo-report.md.
   Seen: the team result of `street_univ_02` shows the Girl logo over the opposing panel.
 * The player's own logo (TeamData logo -> the predefined list) is bound the same way; NOT seen (the test save has the
   default logo and no team name).
+
+## 33. The poster's teammates (2026-11-15, commit ae508c9)
+
+Session notes: pick-teammate-report.md (the control `controls/pick_teammate` disassembled in full).
+
+* RECOVERED from the movies: the poster (`screens/challenge/challenge_signup`) and the Challenge Map import the control;
+  `challenge_info` shows the chosen teammates when `Mission.ShowCareerTeammates(isMap)` is true (`InitTeammates`: the
+  "Teammates:" block). The natives' shapes: `TeammateSelect.GetSelectedTeammates()` / `GetAvailableTeammates()` =
+  `[count, name ...]` (plain names), `GetNumTeammatesForChallenge()` = 1 or 2 (the control has two slots),
+  `GetTeamName()`, `Mission.HasUnlockedEnoughTeammatesForChallenge(isMap)`, `Mission.GetTeammateSelectionIndex(isMap)`,
+  `Mission.SetTeammateMenuIndex(isMap, index)`; the pick itself arrives as `Game.OnMenuSelect(menu, value, text)` with
+  value = the teammate's index + 1. The chooser is the poster's state 30 and the map's state 22.
+* The port answers the poster's natives from data: a challenge is a team challenge when its global record has `Teams`;
+  the teammates needed = `Competitors.Count - 1` (INFERRED: no field holds the number; the native bodies are not
+  decompiled); the names are the profile's roster; the ones who come along are the first of it. Seen: the Campus
+  Competition poster shows the Teammates block for a profile with one teammate.
+* NOT done: the interactive chooser (which host event sends state 30 / 22, and when the pick is final, are not in the
+  movies), the same natives on the Challenge Map, gating Accept on the count.
