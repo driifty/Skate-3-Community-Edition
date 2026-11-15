@@ -3158,6 +3158,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<double> reel_end;int reel_idle_frames=0; // the recording time the running reel ends at (kept across its scenes)
         std::vector<std::string> round_hulls; // ==== career story ==== the contest round's props hulls the graph has loaded
         std::map<int,viewer::host::ChallengeBridge::AiTeleport> rider_places; // ==== career story ==== AI.RepositionAI of the riders, until applied
+        float photo_contrast=0.f; // (D-pad left / right: the movie's Contrast glyphs; HOST step and range as brightness / saturation)
         float photo_brightness=0.f,photo_saturation=0.f;bool photo_look_set=false; // ==== career story ==== the photo picker's picture effects (0 = as shot)
         // ==== cutscenes ==== the speech of the scene being played (nis_speech.hpp: the take's channel 32 / 33 events -> nis.big
         // streams). User play 2026-11-15: "no voicelines in cutscenes".
@@ -3175,6 +3176,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // are EALayer3 (no decoder in the port) and the living-world voices are not wired: NOT played.
         std::map<std::string,std::shared_ptr<viewer::spch_speech::Project>> spch_projects;
         std::unique_ptr<viewer::spch_speech::Line> spch_line;std::mt19937 spch_random{std::random_device{}()};double spch_clock=0.;
+        // the main cast (maincastspeech.big, EALayer3): the sentence of the mission line whose bank is the speaker's. HOST gates in
+        // place of TU3's per-event tuning (aud_speecheventtuning: probability, min repeat, speaker gap; NOT read): the same
+        // (speaker, line) not again within 12 s, and 3 s of quiet after a main cast line.
+        double spch_time=0.,spch_quiet_until=0.;std::map<std::pair<int,int>,double> spch_last;
         double nis_fade_out=0.; // gameplay fades up from black after a scene (the OUT effect StopNISTransitionInCallback 0x82820828 starts)
         struct CutsceneActor{std::string scene,schema,file,clip;std::size_t instance=0;std::array<float,3> offset{};float start=0.f;};
         std::vector<CutsceneActor> cutscene_cast;
@@ -8270,14 +8275,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(want.empty()&&menu&&menu->end_challenge_active())want=mission_dmo_id;
 #if defined(SKATE3_HAS_CHALLENGE)
                     if(challenge_bridge){ // ==== career story ==== the challenge's voice lines
-                        for(const auto& line:challenge_bridge->take_speech_requests()){
+                        auto speech_lines=challenge_bridge->take_speech_requests();
+                        // a presentation event's speech (Objectives.PresentationEvent(.., 3, "Reda", "308")): the character by name
+                        // (TU3 hashes it through the eSk8Characters table: the two names the retail events use)
+                        if(mission_host)for(const auto& [name,id]:mission_host->take_presentation_speech()){
+                            const int character=name=="Reda"?30:name=="SkateCoach"?31:name=="CameraMan"?40:-1;
+                            if(character>=0&&id>0)speech_lines.push_back({character,id,0,104});}
+                        spch_time+=static_cast<double>(lab.timestep());
+                        for(const auto& line:speech_lines){
                             if(line.id<5000){
                                 static std::set<std::pair<int,int>> told;
                                 const auto once=[&](const char* why){if(told.insert({line.character,line.id}).second)std::cout<<"CHALLENGE_SPEECH character "<<line.character<<" id "<<line.id<<": "<<why<<std::endl;};
                                 const char* project=line.character==40?"cameraman":(line.character==35||line.character==36)?"announcer":nullptr;
-                                if(!project){once("a main cast / living-world SPCH line, not played yet");continue;}
+                                const bool cast=!project;if(cast)project="maincast";
                                 if(menu_options.mute_audio||!options.game_big_dir||!viewer::audio::rwac::AudioEngine::enabled())continue;
                                 if(spch_line||story_nis)continue; // one voice-over at a time (TU3: an event without the interrupt bit is dropped)
+                                if(cast){const auto last=spch_last.find({line.character,line.id});
+                                    if(spch_time<spch_quiet_until||(last!=spch_last.end()&&spch_time-last->second<12.))continue;}
                                 auto found=spch_projects.find(project);
                                 if(found==spch_projects.end()){
                                     std::shared_ptr<viewer::spch_speech::Project> loaded;
@@ -8295,8 +8309,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     // a line about a skater (param = -100 - his index; the new-leader line 411): the player is parameter 4 = 1
                                     // (seen in the data: 411 with it draws 411_35_Newlead_Plyr); a pro needs his pro_id_ANN mask: NOT YET
                                     if(line.param==-100)parameters[4]=1u;}
-                                auto samples=found->second->pick(line.id,parameters,spch_random);
-                                if(samples.empty()){once("no SPCH sentence for these parameters (silent)");continue;}
+                                auto samples=cast?found->second->pick_speaker(line.id,line.character,spch_random):found->second->pick(line.id,parameters,spch_random);
+                                if(samples.empty()){once(cast?"no main cast sentence of this speaker (a living-world voice, or none: silent)":"no SPCH sentence for these parameters (silent)");continue;}
+                                if(cast)spch_last[{line.character,line.id}]=spch_time;
                                 spch_line=std::make_unique<viewer::spch_speech::Line>(found->second,std::move(samples),std::string(project)+" line "+std::to_string(line.id));
                                 spch_clock=0.;continue;}
                             if(menu_options.mute_audio||!options.game_big_dir||!viewer::audio::rwac::AudioEngine::enabled())continue;
@@ -8312,7 +8327,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(spch_line){
                             spch_clock+=static_cast<double>(lab.timestep());
                             spch_line->update(menu?std::clamp(menu->game_settings().dialog_volume,0.f,1.f):1.f);
-                            if(spch_line->finished()||spch_clock>30.)spch_line.reset();}
+                            if(spch_line->finished()||spch_clock>30.){spch_line.reset();spch_quiet_until=spch_time+3.;}}
                         if(challenge_speech){
                             challenge_speech_clock+=static_cast<double>(lab.timestep()); // (this block runs once per physics tick)
                             challenge_speech->update(challenge_speech_clock,menu?std::clamp(menu->game_settings().dialog_volume,0.f,1.f):1.f);
@@ -8464,7 +8479,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             // locator, on the recorded chain that begins nearest to it (HOST: TU3's AI picks among the round's
                             // FilterPaths set); held there until the graph starts its path again.
                             if(const auto place=rider_places.find(id);place!=rider_places.end()&&lw_system->rider_active(id)&&rider_lines&&!rider_lines->routes.empty()){
-                                if(const auto found=active->locator_slots.find(place->second.locator);found!=active->locator_slots.end()&&!found->second.empty()){
+                                // (a record names a locator that begins with a digit with a leading underscore: `_1up_univ_01_startlocator_round_1`
+                                // for the group's `1up_univ_01_startlocator_round_1`; both spellings are tried)
+                                auto found=active->locator_slots.find(place->second.locator);
+                                if(found==active->locator_slots.end()&&place->second.locator.starts_with('_'))found=active->locator_slots.find(place->second.locator.substr(1));
+                                if(found==active->locator_slots.end())found=active->locator_slots.find('_'+place->second.locator);
+                                if(found!=active->locator_slots.end()&&!found->second.empty()){
                                     const auto& slots=found->second;
                                     const auto spot=slots[(std::min)(static_cast<std::size_t>((std::max)(0,place->second.position)),slots.size()-1)];
                                     std::size_t best=0;float best_d=std::numeric_limits<float>::max();
@@ -10878,12 +10898,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             else if((lt&&!lt_held)||action=="photo_previous")in=assets::FeInput::tab_previous;}
                         rt_held=rt;lt_held=lt;}
                     if(menu->photo_index()){ // ==== career story ==== the picker's picture effects on the held scene (the hints the movie shows):
-                        // D-pad up / down brightness, LB / RB saturation. HOST step sizes (INFERRED); contrast (D-pad left / right), depth of
-                        // field (X) and the camera rotate / zoom sticks are NOT done (their neutral values / TU3 ranges are not recovered).
+                        // D-pad up / down brightness, LB / RB saturation, D-pad left / right contrast (the Replay Editor's contrast value,
+                        // 0 = as shot: INFERRED neutral). HOST step sizes (INFERRED); depth of field (X) and the camera rotate / zoom
+                        // sticks are NOT done (TU3 ranges not recovered).
                         if(edge(XINPUT_GAMEPAD_DPAD_UP))photo_brightness=(std::min)(0.5f,photo_brightness+0.05f);
                         if(edge(XINPUT_GAMEPAD_DPAD_DOWN))photo_brightness=(std::max)(-0.5f,photo_brightness-0.05f);
                         if(edge(XINPUT_GAMEPAD_RIGHT_SHOULDER))photo_saturation=(std::min)(1.f,photo_saturation+0.1f);
-                        if(edge(XINPUT_GAMEPAD_LEFT_SHOULDER))photo_saturation=(std::max)(-1.f,photo_saturation-0.1f);}
+                        if(edge(XINPUT_GAMEPAD_LEFT_SHOULDER))photo_saturation=(std::max)(-1.f,photo_saturation-0.1f);
+                        if(edge(XINPUT_GAMEPAD_DPAD_RIGHT))photo_contrast=(std::min)(1.f,photo_contrast+0.1f);
+                        if(edge(XINPUT_GAMEPAD_DPAD_LEFT))photo_contrast=(std::max)(-1.f,photo_contrast-0.1f);}
                     end_screen_buttons=end_pad;
                     if(in){end_screen_input_consumed=true;if(const auto choice=menu->end_challenge_input(*in)){
                         std::cout<<"MISSION_END_SCREEN choice "<<assets::end_mission_option_text(*choice)<<'\n';
@@ -11040,12 +11063,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 {static std::uint64_t map_completions=~0ull;if(menu&&mission_host->completions()!=map_completions){map_completions=mission_host->completions();mission_host->populate_map(menu->mission_map_model());}}
                 if(menu)mission_host->fill(menu->mission_entry_model());
                 if(menu){ // ==== career story ==== the photo picker's effects are the renderer's replay look, while the picker is open
-                    if(menu->photo_index()&&(photo_brightness!=0.f||photo_saturation!=0.f)){viewer::DebugViewer::ReplayLook look; // (untouched: the picture as shot, no look at all)
+                    if(menu->photo_index()&&(photo_brightness!=0.f||photo_saturation!=0.f||photo_contrast!=0.f)){viewer::DebugViewer::ReplayLook look;
+                        if(photo_contrast!=0.f){look.contrast_near=photo_contrast;look.contrast_far=photo_contrast;} // (untouched: the picture as shot, no look at all)
                         if(photo_brightness!=0.f){look.brightness_near=photo_brightness;look.brightness_far=photo_brightness;}
                         if(photo_saturation!=0.f)look.saturate=photo_saturation;
                         viewer.set_replay_look(look);photo_look_set=true;}
                     else if(photo_look_set){viewer.set_replay_look(std::nullopt);photo_look_set=false;}
-                    if(!menu->photo_index())photo_brightness=photo_saturation=0.f;}
+                    if(!menu->photo_index())photo_brightness=photo_saturation=photo_contrast=0.f;}
                 if(menu&&menu->hud_objective_screen()){auto objective_box=mission_host->objective_hud_model();
                     if(menu->photo_index())objective_box={}; // ==== career story ==== the photo picker has the bottom of the screen: no objective box under it
                     menu->hud_objective_screen()->set_model(std::move(objective_box));}
@@ -12426,6 +12450,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(fixed_camera_at&&fixed_camera_look){FreeFlyCamera fc=cam;fc.position=*fixed_camera_at;fc.look_at(*fixed_camera_look);fc.roll=0.f;viewer.set_gameplay_camera(fc);frame_camera=fc;}
                 if(mission_leader_cam&&lw_system)if(const auto lp=lw_system->leader_position()){FreeFlyCamera lc=cam;const Vec3 at{(*lp)[0],(*lp)[1]+.9f,(*lp)[2]};
                     lc.position=at+(inspection_offset?*inspection_offset:Vec3{2.5f,.6f,2.5f});lc.look_at(at+(inspection_look?*inspection_look:Vec3{}));lc.roll=0.f;viewer.set_gameplay_camera(lc);frame_camera=lc;}
+#if defined(SKATE3_HAS_CHALLENGE)
+                // ==== career story ==== the challenge's camera on another skater (Online / ChallengeManager.SwitchCamera(id): the
+                // pro's turn of a 1-Up). HOST: a trailing camera 4 m behind and 1.2 m over him (TU3: that skater's own gameplay camera).
+                {   static int chase_who=0;static Vec3 chase_eye{};
+                    const int who=challenge_bridge&&challenge_bridge->running()?challenge_bridge->camera_skater():0;
+                    const auto rider=who>0&&lw_system?lw_system->rider_position(who):std::nullopt;
+                    if(!rider)chase_who=0;
+                    else{
+                        const Vec3 at{(*rider)[0],(*rider)[1]+.9f,(*rider)[2]};
+                        if(chase_who!=who){chase_who=who;chase_eye=at+Vec3{0.f,1.2f,4.f};std::cout<<"CHALLENGE_CAMERA on skater "<<who<<std::endl;}
+                        float dx=at.x-chase_eye.x,dz=at.z-chase_eye.z;const float reach=std::sqrt(dx*dx+dz*dz);
+                        if(reach>1e-3f){dx/=reach;dz/=reach;}else{dx=0.f;dz=-1.f;}
+                        if(reach>12.f||reach<2.f||reach>4.f){const float keep=reach>12.f?4.f:reach<2.f?2.f:4.f;chase_eye.x=at.x-dx*keep;chase_eye.z=at.z-dz*keep;} // a teleport, too close, or trailing
+                        chase_eye.y+=(at.y+1.2f-chase_eye.y)*0.1f;
+                        FreeFlyCamera cc=cam;cc.position=chase_eye;cc.look_at(at);cc.roll=0.f;viewer.set_gameplay_camera(cc);frame_camera=cc;}
+                }
+#endif
                 if(debug_cam){viewer.set_gameplay_camera(debug_cam->camera);viewer.set_gameplay_camera_previous(debug_cam->previous);} // ==== playtest ==== F2 debug camera (not recorded)
 #if defined(SKATE3_HAS_CHALLENGE)
                 // ==== cutscenes ==== the cutscene's camera: the ICE take at the scene time (ICECameraMover; the story scenes' cameras are

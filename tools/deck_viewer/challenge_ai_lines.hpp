@@ -134,6 +134,15 @@ inline std::optional<ChallengeLines> load_challenge_lines(const std::filesystem:
         chains.emplace_back(seconds, chain);
         if (seconds > best_seconds) { best_seconds = seconds; out.route = std::move(chain); }
     }
+    // ==== career story ==== a file whose paths all feed one another has no head (1up_univ_01: the pro's lines end near one
+    // another's starts, so the search above found no route and the pro never rode): each path is then a route of its own
+    // (HOST: a 1-Up line = one recorded path; which line TU3's FindNewPath gives the pro each turn is not recovered).
+    if (chains.empty())
+        for (std::size_t i = 0; i < path_count; ++i)
+            if (usable(i)) {
+                chains.emplace_back(out.lines.paths[i].seconds(), std::vector<std::size_t>{i});
+                if (out.lines.paths[i].seconds() > best_seconds) { best_seconds = out.lines.paths[i].seconds(); out.route = {i}; }
+            }
     std::stable_sort(chains.begin(), chains.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     for (auto& chain : chains) out.routes.push_back(std::move(chain.second));
     return out;

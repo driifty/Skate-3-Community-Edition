@@ -94,6 +94,11 @@ class MissionHost {
     struct PresentationGroup { std::string objective, source; std::vector<missions::PresentationEvent> events; std::size_t next{}; float wait{}; };
     std::vector<PresentationGroup> presentations_;
     std::string last_speech_;
+    // ==== career story ==== presentation events of type 3 (a character's name + a mission speech id): taken by the game's speech
+    std::vector<std::pair<std::string,int>> presentation_speech_;std::set<std::string> speech_logged_;
+public:
+    std::vector<std::pair<std::string,int>> take_presentation_speech(){return std::exchange(presentation_speech_,{});}
+private:
     std::vector<std::pair<std::string,std::vector<missions::NativeValue>>> requests_;
     std::function<std::optional<missions::NativeValue>(std::string_view,const std::vector<missions::NativeValue>&)> native_host_;
     bool marker_set_{};
@@ -980,7 +985,8 @@ public:
                 if(ev.type==57u){const auto b=editor_action_button(ev.arg1.empty()?ev.arg2:ev.arg1);if(!b.empty())callout_buttons_.push_back(b);continue;}
                 if(ev.type==20u){if(g.source=="activate"||!callout_)callout_buttons_.clear();callout_=ev.arg2.empty()?ev.arg1:ev.arg2;std::cout<<"MISSION_CALLOUT show "<<*callout_<<" ("<<g.objective<<" "<<g.source<<")\n";}
                 else if(ev.type==21u){if(callout_)std::cout<<"MISSION_CALLOUT hide ("<<g.objective<<" "<<g.source<<")\n";callout_.reset();callout_buttons_.clear();}
-                else if(ev.type==3u){last_speech_=ev.arg1+" "+ev.arg2;std::cout<<"MISSION_SPEECH "<<ev.arg1<<" line "<<ev.arg2<<" ("<<g.objective<<" "<<g.source<<"; speech playback not ported)\n";}
+                else if(ev.type==3u){last_speech_=ev.arg1+" "+ev.arg2;presentation_speech_.push_back({ev.arg1,std::atoi(ev.arg2.c_str())}); // -> the game's speech (main.cpp)
+                    if(speech_logged_.insert(last_speech_).second)std::cout<<"MISSION_SPEECH "<<ev.arg1<<" line "<<ev.arg2<<" ("<<g.objective<<" "<<g.source<<")\n";}
                 else if(ev.type==4u){float seconds=0.f;try{seconds=std::stof(ev.arg1);}catch(...){}if(seconds>0.f){g.wait=seconds;break;}}
                 else std::cout<<"MISSION_PRESENTATION event "<<ev.type<<(ev.arg1.empty()?"":" "+ev.arg1)<<(ev.arg2.empty()?"":" "+ev.arg2)<<" ("<<g.objective<<" "<<g.source<<"; not run)\n";
             }

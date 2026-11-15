@@ -111,6 +111,42 @@ public:
         }
         return out;
     }
+    // The samples of one sentence of the mission line SPOKEN BY `speaker` (an eSk8Characters number): the sentences whose
+    // first phrase is a bank named `<mission>_<speaker>_...`. HOST: TU3 selects by the speaker's Pro_ID / IP_ID masks of
+    // aud_characteristics (parameters 1 / 2); the bank names carry the same speaker, so no mask table is needed.
+    std::vector<Sample> pick_speaker(int mission, int speaker, std::mt19937& random) const {
+        std::vector<const Sentence*> allowed;
+        std::vector<float> weights;
+        const auto speaker_of = [](const std::string& stem) { // NNN_TT_name -> TT
+            const auto first = stem.find('_');
+            if (first == std::string::npos) return -1;
+            const auto second = stem.find('_', first + 1);
+            const std::string digits = stem.substr(first + 1, second == std::string::npos ? std::string::npos : second - first - 1);
+            if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos) return -1;
+            return std::atoi(digits.c_str());
+        };
+        for (const auto id : events_of(mission)) {
+            const Event* e = event(id);
+            if (!e) continue;
+            for (const auto& sentence : e->sentences) {
+                if (sentence.phrases.empty()) continue;
+                const auto bank = banks_.find(sentence.phrases.front().bank_id);
+                if (bank == banks_.end() || bank->second.samples.empty() || speaker_of(bank->second.stem) != speaker) continue;
+                allowed.push_back(&sentence);
+                weights.push_back((std::max)(sentence.weight, 0.001f));
+            }
+        }
+        std::vector<Sample> out;
+        if (allowed.empty()) return out;
+        std::discrete_distribution<std::size_t> draw(weights.begin(), weights.end());
+        for (const auto& phrase : allowed[draw(random)]->phrases) {
+            const auto bank = banks_.find(phrase.bank_id);
+            if (bank == banks_.end() || bank->second.samples.empty()) continue;
+            std::uniform_int_distribution<std::size_t> which(0, bank->second.samples.size() - 1);
+            out.push_back(bank->second.samples[which(random)]);
+        }
+        return out;
+    }
     // A sample's codec (the .snr header's low nibble of byte 0): 3 EA-XMA, 5 EALayer3.
     static int codec(const Sample& sample) { return sample.header[0] & 0x0F; }
     // The sample decoded whole. nullopt: no .dat, or a codec the port cannot decode (maincast's EALayer3).

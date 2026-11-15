@@ -845,3 +845,37 @@ contest-opponents-report.md, team-contests-report.md, challenge-speech-report.md
   (ResolveOffBoardStatus 824712E0: a 5-frame debounce, then ToggleOffBoardState) is NOT ported. The "A-pose" half of the
   report has no found cause (no bind-pose source in the pose path; the held landing frame and a stale graph after a
   retry were the candidates).
+
+## 29. Main cast voices, the 1-Up pro and camera, and two items closed (2026-11-15 late night)
+
+Commits 08c83c2 and the one after it on `career-story`. Session notes: filmer-report.md, NOTES.md.
+
+* **The main cast speaks** (EALayer3). `viewer/src/rwac/ealayer3.hpp` is a C++ port of the Rust engine's
+  `rwac/ealayer3` (the Skate 2 port's decoder, itself checked against the 2009 debug executable); `CodecDecoder::create`
+  now answers codecs 5 / 6 / 7. Every sample of a 1561-sample sweep of `maincastspeech.big` decodes to its declared
+  length (all mono 44.1 kHz but ten stereo samples of `1016_30_wrap_idea`); NOT checked bit for bit against the Rust.
+  The game plays a main cast line by SPEAKER: `Project::pick_speaker` takes the sentences of the mission line whose
+  first bank is named `<id>_<speaker>_...` (HOST: TU3 selects by the speaker's Pro_ID / IP_ID masks of
+  `aud_characteristics`; the bank names carry the same speaker). Presentation events of type 3
+  (`Objectives.PresentationEvent(.., 3, "Reda", "308")`: Reda = 30, SkateCoach = 31) feed the same path. HOST gates in
+  place of the per-event tuning (`aud_speecheventtuning`, NOT read): the same (speaker, line) not again within 12 s and
+  3 s of quiet after a line. Seen with the audio engine on a null device: `308_30_follow_chatter` and
+  `309_30_follow_behind` in Shingo's Turn, `1307_37_Burn_start` and `1011_37_burn_succ_PC` in a photo challenge. NOT
+  heard by anyone yet (levels, timing). Living-world voices are still not wired.
+* **The announcer's new-leader line** (08c83c2). `PlayNPCSpeechUsingAttributeAndSkaterIndex(rec, index)` is bound; the
+  player (index 0) is SPCH parameter 4 = 1 (`411_35_Newlead_Plyr`); a pro's line needs his `pro_id_ANN` mask: silent.
+* **The 1-Up pro rides and the camera goes to him.** `1up_univ_01` found "0 AI path chains" although its AIPATH file has
+  12 paths: every path is fed by another, so the head search found none. A file without a head now gives each path as
+  its own route (HOST: which line TU3 gives the pro each turn is not recovered). `Online.SwitchCamera(id)` /
+  `ChallengeManager.SwitchCamera(id)` put a trailing camera on that rider (HOST: 4 m behind, 1.2 m up; TU3 uses the
+  skater's own gameplay camera). A record names a locator that begins with a digit with a leading underscore
+  (`_1up_univ_01_startlocator_round_1`); both spellings are tried for `AI.RepositionAI`, but that locator is still not
+  found in the challenge's group (OPEN: the pro starts on the first line, not at the round's own start). Seen: Cardiel rides the pool
+  on his turn with the camera on him, his score counts up, "The Legend, your turn!" brings the camera back.
+* **The photo picker's contrast** (D-pad left / right, the Replay Editor's contrast value; neutral 0 INFERRED).
+* **Closed: the filmer.** The retail scripts and data never spawn one: no filmer / camera-man / follow-player native
+  exists, the films without `Competitors` spawn nothing, and Shingo's Turn's one AI is Reda. "Shingo films you" is text
+  and the camera man's voice (character 40). A visible filmer would be a port invention.
+* **Closed: `1up_dwmc_01`.** The headless sweep over all 555 challenges ends this DLC 1-Up early with a Lua error: none
+  of its records has a `Competitors` field ("No NPC found for single-player challenge!"), so it is an online / party
+  1-Up without a pro in the retail data.

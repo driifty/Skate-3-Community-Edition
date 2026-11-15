@@ -231,6 +231,12 @@ public:
         // already stands in it enters it again on the next test (contest_shared run_round calls it for every spot volume: a
         // sequence scores only after triggerentercollision set hitSpotVol, and at the Maloof park the round starts inside
         // the spot). INFERRED from the script's use; the native itself is not traced.
+        // ==== career story ==== Online.SwitchCamera(id) / ChallengeManager.SwitchCamera(id): the gameplay camera goes to that
+        // skater (a 1-Up: the competitor whose turn it is; the local player's id gives it back)
+        if (n == "Online.SwitchCamera" || n == "ChallengeManager.SwitchCamera") {
+            camera_skater_ = integer(r, 0);
+            return;
+        }
         if (n == "Trigger.ResetTriggerVolumeState") {
             if (!r.args.empty() && std::holds_alternative<challenge::U64>(r.args[0])) {
                 const auto volume = std::get<challenge::U64>(r.args[0]).value;
@@ -697,6 +703,7 @@ private:
     std::string last_modified_;
     bool sim_paused_{}, pause_menu_{true}, placed_{}, won_presented_{}, killed_presented_{}, lost_reported_{}, was_wiping_{};
     std::map<std::pair<int, std::uint64_t>, bool> inside_; // (skater, volume): inside the challenge's trigger volumes
+    int camera_skater_{};
     std::set<std::uint64_t> reset_volumes_; // volumes the graph reset (Trigger.ResetTriggerVolumeState): the player standing inside enters
     float last_sequence_score_{}, last_sequence_grind_{}, sequence_grind_{}, last_grind_{};
     struct ProRun { int id{}; std::vector<std::pair<std::uint64_t, float>> landings; std::size_t next{}; }; // frame, sequence score
@@ -740,6 +747,7 @@ public:
         if (contest_state_ == "setup_round" || contest_state_ == "countdown") return contest_round_ + 1;
         return 0;
     }
+    int camera_skater() const { return camera_skater_; } // the skater the challenge's camera follows (0: the local player)
     struct MissionSpeech { int character{}, id{}, param{}, host{104}; }; // AudioSystem::PlayMissionSpeech requests, in call order (host: the challenge's HostCharacter)
     std::vector<MissionSpeech> take_speech_requests() { return std::exchange(speech_requests_, {}); }
 private:
@@ -1257,6 +1265,7 @@ private:
         won_presented_ = lost_reported_ = killed_presented_ = false;
         sim_paused_ = false;
         inside_.clear();
+        camera_skater_ = 0;
         reset_volumes_.clear();
         last_points_.clear();
         nis_queue_.clear();
