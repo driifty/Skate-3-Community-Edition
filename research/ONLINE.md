@@ -212,6 +212,24 @@ game the session looks once by itself and the popup comes up when there is somet
 district is joined by travelling there (`MapTravelRequest`; the session joins once that map is up). `--online-pick`
 (test aid) joins the first listed game without the popup.
 
+**The pause menu online (TU3's online crossbar modes, 2026-11-15).** In an online game the pause crossbar is TU3's own
+online mode: `ONLINE_FREESKATE` in a free skate, `ONLINE_CHALLENGE` in a challenge game (title "Online Freeskate > Xbox
+LIVE" / "Online Challenge > Xbox LIVE"). The modes are read out of the executable like the others (`CrossbarTables`):
+their row accessor is not a leaf, it calls a chooser for the Multiplayer tab that returns one of several row lists by
+the session's state (ONLINE_FREESKATE accessor 0x825E83B8, chooser 0x8261FCB0, plain table 0x82205C88; ONLINE_CHALLENGE
+0x825E8448 / 0x8261FF58 / 0x82205E10), so `crossbar_menu.cpp` `dynamic_rows` evaluates the plain path and collects the
+chooser's lists (`CrossbarMode::variants`). Which list a state takes is INFERRED from the lists' contents
+(`CrossbarMenuModel::online_rows`): a round under way = the plain table (Player List, Contacts, Quit Session); the
+lobby = the list with Host Actions for the host (the challenge mode's also has Start Challenge), the one without for a
+guest; the team, ranked and activity lists are never taken. `PauseMenuHost::set_online_mode` switches the mode while
+the pause stack is closed and goes back to the mode it replaced when the game is left. HOST: TU3's Online Challenge
+Map, lobby and Player List screens are not ported; the rows close the menu and the game's popup stands in
+(`main.cpp`, `OnlineMenu`): Online Challenge Map = the game type (1-Up, S.K.A.T.E., Spot Battle, Hall of Meat, Online
+Free Skate), then that type's spots, this district's first, three to a page; a spot of another district is travelled
+to. The choice goes to `Session::choose_challenge` (leaves the game, matchmakes the challenge; kept across map
+loads), Start Challenge to `start_now`, Quit Session to `quit` (offline until the next start of the game). Host
+Actions, Contacts, Xbox LIVE Party, Sign In, the replay editor and the Trick Guide are greyed out in these modes.
+
 **Checked.** Lab: `skate3_challenge_lab db.big x --party-all 2 --online --game-mode 5` runs all 72 placed challenges
 of the four graphs to their end as network games (auto-play). Two hidden game clients through the real Rust server
 (built locally with the release key): see HANDOFF.md for the runs. `online_net` test: the facts coder's round trip,

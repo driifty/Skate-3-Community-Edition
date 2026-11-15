@@ -1,3 +1,17 @@
+ONLINE PAUSE MENU (2026-11-15, Claude online session; user: "how do i access the challenges ive still got the non online menu
+make it use the state that exists for being in a online match"). Branch `online` (user: never merged into main, it becomes the
+modded branch). Doc: research/ONLINE.md "The pause menu online".
+- In an online game the pause crossbar is TU3's ONLINE_FREESKATE / ONLINE_CHALLENGE mode, read from the executable (crossbar_menu.cpp
+  dynamic_rows / coded_title; CrossbarMode::variants; CrossbarFacts online_host / online_round). Rows: Online Challenge Map, Start
+  Challenge (host, challenge lobby), Player List, Quit Session work (PauseFrontEnd take_online_action -> main.cpp OnlineMenu popups ->
+  Session choose_challenge / start_now / quit); Host Actions, Contacts, Xbox LIVE Party greyed out.
+- Checked hidden on the local Rust server: pause -> Multiplayer tab -> Online Challenge Map -> 1-Up -> first spot: "the player chose
+  1up_univ_02", game left, a 1-Up game made, mode ONLINE_CHALLENGE with Start Challenge; screenshots of both menus and both popups.
+- NOT checked: Start Challenge with two players, Quit Session, a spot in another district (travel), a guest's rows.
+- IN WORK (not in this entry's commit): S.K.A.T.E. / Spot Battle / Hall of Meat shared with Skate 2 players by running Skate 2's own
+  graphs (notes online.md checkpoint 15 on; specs online-s2-graft.md, online-s2-natives-skate.md, online-s2-facts-s3mode.md; Opus
+  workers on the data layer (missions/skate2_challenge.*) and the facts (online/facts.*, local_frame)).
+
 ONLINE AGAINST THE REAL SKATE 2 RUST GAME (2026-11-15, Claude online session, after the goal check said challenges with Skate 2
 players and the physics report were not evidenced). Branch `online`, on top of 1556062; NOT merged, not pushed. Doc: research/ONLINE.md
 "Which games ...", "Against a Rust-port game (RUN)", "Physics", "Testing against the Rust game". Notes: side-session online.md

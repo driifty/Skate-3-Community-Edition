@@ -27,10 +27,13 @@ struct CrossbarScreenTemplate { std::string name, movie; };
 struct SettingsRow { std::string id, widget; };
 struct SettingsScreen { std::string title; std::vector<int> rows; };
 struct CrossbarMode {
-    std::string key, title; // key: Career, CareerPark, FreePlay, FreePlayPark, FreeSkateRestricted, ...
+    std::string key, title; // key: Career, CareerPark, FreePlay, FreePlayPark, FreeSkateRestricted, ONLINE_FREESKATE, ONLINE_CHALLENGE ...
     std::uint32_t slots{};
     std::vector<CrossbarTab> tabs;
     std::uint32_t vtable{};
+    // ==== online ==== the online modes' Multiplayer tab: its row accessor is code that picks one of these lists by the
+    // session's state (host or not, lobby or round, team game ...); `tabs` has the accessor's plain table.
+    std::vector<std::vector<std::string>> variants;
 };
 struct CrossbarTables {
     std::vector<CrossbarCategory> categories;
@@ -73,6 +76,8 @@ struct CrossbarFacts {
     bool trick_analyzer = false, manual_meter = false;
     // HOST: in a running challenge, the SinglePlayer tab uses the mission pause rows.
     bool challenge_active = false;
+    // ==== online ==== the online modes (ONLINE_FREESKATE / ONLINE_CHALLENGE): this player hosts the game; a round is under way.
+    bool online_host = false, online_round = false;
 };
 
 class CrossbarMenuModel {
@@ -120,6 +125,7 @@ public:
 private:
     std::vector<const CrossbarItem*> rows(int menu) const;
     std::vector<const CrossbarTab*> visible_tabs() const;
+    const std::vector<std::string>& online_rows(const CrossbarTab&) const; // ==== online ==== the Multiplayer tab's list for facts.online_*
     const CrossbarTables* tables_;
     const AptLocalization* localization_;
     const CrossbarMode* mode_;

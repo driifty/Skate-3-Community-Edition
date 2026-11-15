@@ -568,7 +568,10 @@ public:
 
     // Each run_viewer: the settings in force and the map being loaded. Starts (or restarts) the connection when the
     // settings changed, and picks the district's free skate; a map with none leaves the game it was in.
-    void configure(const Settings& settings, std::string_view map_stem, Hash64 hash) {
+    void configure(const Settings& configured, std::string_view map_stem, Hash64 hash) {
+        Settings settings = configured; // with what the player chose in the pause menu since
+        if (challenge_choice_) settings.challenge = *challenge_choice_;
+        if (quit_) settings.enabled = false;
         hash_ = hash;
         std::string stem(map_stem);
         for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -654,6 +657,62 @@ public:
     bool connected() const { return signed_in_; }
     std::size_t players() const { return remotes_.size() + (in_game_ ? 1 : 0); }
     const std::string& nickname() const { return nickname_; }
+
+    // ---- the pause menu's online rows (TU3's ONLINE_FREESKATE / ONLINE_CHALLENGE crossbar modes) ----
+    bool is_host() const { return in_game_ && host_ == user_id_; }
+    bool challenge_game() const { return in_game_ && game_type_ != net::challenge::ONLINE_FREE_SKATE; }
+    bool round_busy() const { return round_running_ || round_loading_; }
+    const std::vector<ChallengeInfo>& challenges() const { return challenges_; }
+    // The game's challenge (its collection's name), empty in a free skate.
+    std::string game_challenge() const {
+        const ChallengeInfo* challenge = in_game_ ? challenge_of(game_type_, location_) : nullptr;
+        return challenge ? challenge->name : std::string();
+    }
+    // Everyone in the game, this player first, then by slot.
+    std::vector<std::string> player_names() const {
+        std::vector<std::string> names;
+        if (!in_game_) return names;
+        names.push_back(nickname_ + (host_ == user_id_ ? " (host)" : ""));
+        std::vector<const Remote*> others;
+        for (const auto& [id, remote] : remotes_) others.push_back(&remote);
+        std::sort(others.begin(), others.end(), [](const Remote* a, const Remote* b) { return a->slot < b->slot; });
+        for (const Remote* remote : others) names.push_back(remote->name + (remote->user_id == host_ ? " (host)" : ""));
+        return names;
+    }
+    // Online Challenge Map: play this challenge from now on (empty: the district's online free skate). The game it is in
+    // is left; the next matchmaking finds or makes a game of it. The choice outlives map travel (configure keeps it).
+    void choose_challenge(std::string name) {
+        std::cout << "ONLINE the player chose " << (name.empty() ? std::string("online free skate") : name) << '\n';
+        challenge_choice_ = name;
+        settings_.challenge = std::move(name);
+        wanted_warned_ = false;
+        pending_join_.reset();
+        if (in_game_) leave_game();
+        lobbies_.reset();
+        matchmake_at_ = 0.0;
+        list_requested_ = joined_requested_ = false;
+    }
+    // Start Challenge: the host starts the round now. False (with a line for the player) when it cannot start yet.
+    bool start_now() {
+        if (!client_ || !in_game_ || host_ != user_id_ || game_type_ == net::challenge::ONLINE_FREE_SKATE || round_loading_ || round_running_) return false;
+        std::size_t ready = local_started_ ? 1 : 0;
+        for (const auto& [id, remote] : remotes_) ready += remote.newest ? 1 : 0;
+        if (ready < challenge_min_players(game_type_)) {
+            say("Waiting for more skaters: this challenge needs " + std::to_string(challenge_min_players(game_type_)));
+            return false;
+        }
+        std::cout << "ONLINE the host starts the challenge (" << ready << " skaters)\n";
+        client_->send(net::client_message::game_request(net::request::START_GAME, 0));
+        start_at_ = now_ + 5.0;
+        return true;
+    }
+    // Quit Session: offline until the game is started again (configure keeps it off).
+    void quit() {
+        std::cout << "ONLINE the player quit the session\n";
+        quit_ = true;
+        settings_.enabled = false;
+        stop();
+    }
 
     // Once after a game was joined (or moved): the name of its location's challenge collection and the player's slot,
     // for the game to put the skater at that location's spawn.
@@ -1427,6 +1486,8 @@ private:
     net::GameAttributes attributes_;
     // Challenges.
     std::vector<ChallengeInfo> challenges_;
+    std::optional<std::string> challenge_choice_; // the pause menu's Online Challenge Map choice (empty: free skate)
+    bool quit_ = false;                           // Quit Session
     bool wanted_warned_ = false;
     bool round_loading_ = false, round_running_ = false, round_complete_sent_ = false, round_all_complete_ = false, round_results_sent_ = false;
     std::vector<std::uint64_t> round_users_; // by challenge index

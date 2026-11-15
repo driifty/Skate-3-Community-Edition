@@ -585,6 +585,11 @@ void PauseFrontEnd::input(FeInput input) {
                 // global/restartchallenge or global/abandonchallenge handler (objectives_shared / tutorials stategraphs).
                 challenge_action_=item->name;crossbar_.close();state_=State::closed;
                 events.push_back("FE challenge action "+item->name);
+            } else if(item->name=="OnlineChallengeMap"||item->name=="OnlineStartChallenge"||item->name=="PlayerList"||item->name=="QuitSession"){
+                // ==== online ==== the online modes' Multiplayer rows: the menu closes and the host acts (HOST: TU3's online
+                // challenge map, lobby and player list screens are not ported; the game shows its popups instead).
+                online_action_=item->name;crossbar_.close();state_=State::closed;
+                events.push_back("FE online action "+item->name);
             } else if (item->sub_option_kind >= 0 && crossbar_.model().num_sub_options() > 0) { // row select 0x8261BC30 -> 0x8261DA58
                 crossbar_.open_sub_options();
                 events.push_back("crossbar sub-options " + item->name);

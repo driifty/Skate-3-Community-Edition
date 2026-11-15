@@ -334,7 +334,8 @@ public:
                 if(j==1)save(id);});
         });
     }
-    std::string crossbar_mode()const{return crossbar_model->mode().key;} // carried to the next district's menu
+    std::string crossbar_mode()const{return !crossbar_model->mode().variants.empty()&&!offline_mode_.empty()?offline_mode_:crossbar_model->mode().key;} // carried to the next district's menu (==== online ==== never an online mode: the session sets that)
+    std::string offline_mode_; // ==== online ==== the mode under an online one
     void set_challenge_active(bool active){crossbar_model->set_challenge_active(active);}
     // ==== Call Skater ==== the called skaters (recipes; a teammate is its characters_marquee name teammate_0N) shown as spawned;
     // the host reads skate_with_model().chosen / dismissed. The list is rebuilt each time the screen opens (build_call_skater_rows).
@@ -802,6 +803,28 @@ public:
     }
     bool take_resume_career_request(){return pause_fe->take_resume_career_request();}
     std::string take_challenge_action(){return pause_fe->take_challenge_action();} // ==== career chain ====
+    // ==== online ==== In an online game the crossbar is TU3's online mode (ONLINE_FREESKATE / ONLINE_CHALLENGE: Online Challenge
+    // Map, Start Challenge, Player List, Quit Session ...); out of it, the mode it had before. Changed only while the pause
+    // stack is closed. `mode` empty: not in an online game.
+    std::string take_online_action(){return pause_fe->take_online_action();}
+    void set_online_mode(std::string_view mode,bool host,bool round){
+        if(pause_fe->active()&&!pause_fe->closed())return;
+        const bool online_now=!crossbar_model->mode().variants.empty();
+        if(mode.empty()){
+            if(online_now){crossbar_model->set_mode(offline_mode_.empty()?std::string_view("FreePlay"):std::string_view(offline_mode_));std::cout<<"FE crossbar mode "<<crossbar_model->mode().key<<" (offline)\n";}
+            return;
+        }
+        if(crossbar_model->mode().key!=mode){
+            if(!crossbar_tables->mode(mode))return; // tables without the online modes: the menu stays as it is
+            if(!online_now)offline_mode_=crossbar_model->mode().key;
+            crossbar_model->set_mode(mode);
+            std::cout<<"FE crossbar mode "<<crossbar_model->mode().key<<" (online)\n";
+        }
+        if(crossbar_model->facts.online_host!=host||crossbar_model->facts.online_round!=round){
+            crossbar_model->facts.online_host=host;crossbar_model->facts.online_round=round;
+            crossbar_model->set_mode(mode); // the rows changed: back to the first row
+        }
+    }
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}

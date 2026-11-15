@@ -521,7 +521,10 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   scripted ticks at game speed (use this one for anything about sound).
 - The game spells its multiplier FE sounds "multiplyer" (`multiplyer_2`, `multiplyer_3`): search the data for both spellings.
 
-## Online play (2026-11-15, branch `online`, not merged)
+## Online play (2026-11-15, branch `online`: never merged into main)
+
+- USER DECISION (2026-11-15): this branch is NOT merged into main, ever. It stays a separate branch and will become the MODDED
+  branch. Do not offer to merge it; main-only work does not come here by merge either unless the user asks.
 
 - HOST feature: a client of the Skate 2 Rust port's dedicated servers (not TU3's lockstep online). `online/` is the wire layer
   (a C++ port of skate2-net's client half), `tools/deck_viewer/online_play.hpp` the game's session; details and open items in
