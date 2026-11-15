@@ -228,6 +228,10 @@ public:
         h.available = [this](std::string_view id) { return available(id); };
         h.completed = [this](std::string_view id) { return completed(id); };
         h.killed = [this](std::string_view id) { return progression_.status(assets::attrib_hash64(id)) == 1; }; // Progression status: 0 Owned, 1 Killed
+        h.reward_preview = [this](std::string_view id) {
+            const auto preview = progression_.reward_preview(std::string(id));
+            return std::array<std::uint32_t, 2>{preview.owned, preview.killed};
+        };
         h.complete = [this](std::string_view id, bool killed) { return complete(id, killed); };
         h.pending_auto_signup = [this] { return pending_auto_signup(); };
         h.consume_auto_signup = [this] { consume_auto_signup(); };

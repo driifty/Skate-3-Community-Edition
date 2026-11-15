@@ -54,6 +54,9 @@ struct MissionEntryScreen::Movie : AptHost {
         if(method=="IsChallengeKillable")return AptValue::of(model.killable&&!model.killed_objectives.empty());
         if(method=="IsChallengeOwned")return AptValue::of(model.owned);
         if(method=="IsChallengeKilled")return AptValue::of(model.killed);
+        if(method=="AreRewardsShownForChallenge")return AptValue::of(model.rewards_shown);
+        if(method=="GetBoardSalesReward")return AptValue::of(static_cast<double>(arg(1).to_boolean()?model.killed_reward:model.owned_reward)); // (isMap, killedBlock)
+        if(method=="GetCoopBoardSaleBonusReward")return AptValue::of(0.);
         if(method=="SignUp_GetObjectiveTitle"){
             const auto index=static_cast<int>(arg(0).to_number());
             const auto& rows=arg(1).to_boolean()?model.killed_objectives:model.objectives; // (index, killed)
@@ -61,7 +64,7 @@ struct MissionEntryScreen::Movie : AptHost {
         }
         if(method=="GetCICMenuOptions"||method=="GetSelectedTeammates"||method=="GetCompetitors")return AptValue::of(AptScript::make_array({}));
         // These optional data services are not supplied by the local entry test.
-        if(method=="AreRewardsShownForChallenge"||method=="ShowCareerTeammates"||method=="IsCompetitorsEnabled"||method=="IsImageEnabled"||method=="HasTutorialNIS"||method=="GetSignUpHasStats")return AptValue::of(false);
+        if(method=="ShowCareerTeammates"||method=="IsCompetitorsEnabled"||method=="IsImageEnabled"||method=="HasTutorialNIS"||method=="GetSignUpHasStats")return AptValue::of(false);
         if(method=="OnMenuGetItemEnabled")return AptValue::of(true);
         if(object.text=="_global.FELanguage"&&method=="GetLocalizedFormatNumberString")return AptValue::of(std::to_string(static_cast<int>(arg(0).to_number())));
         missing.insert(object.text+"."+std::string(method));return {};
@@ -74,15 +77,15 @@ struct MissionEntryScreen::Movie : AptHost {
         }
         // The movie's reward sample text is not live career data. Keep this
         // optional authored section disabled until the reward provider exists.
-        if(!is_overlay){
+        if(!is_overlay&&!model.rewards_shown){ // (with the rewards fed, the movie's InitRewards sets these itself)
             if(model.objectives.empty())if(auto* objectives=player->root().find("mContent.mChallengeInfo.mObjectives"))objectives->set_visible(false);
-            // Original challenge_info has both standalone and per-objective
-            // reward displays. Keep their labels/icons/sample amounts together.
             for(const char* path:{"mContent.mChallengeInfo.mBoards","mContent.mChallengeInfo.mOnlineBonus"})
                 if(auto* section=player->root().find(path))section->set_visible(false);
             for(const char* group:{"mOwnedObjectives","mKilledObjectives"})
                 for(const char* part:{"mBoardtext","mBoardIcon","titleText"})
                     if(auto* section=player->root().find(std::string("mContent.mChallengeInfo.mObjectives.")+group+"."+part))section->set_visible(false);
+        }else if(!is_overlay){
+            if(model.objectives.empty())if(auto* objectives=player->root().find("mContent.mChallengeInfo.mObjectives"))objectives->set_visible(false);
         }
     }
 };

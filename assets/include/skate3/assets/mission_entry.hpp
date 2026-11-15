@@ -12,6 +12,9 @@ struct MissionEntryModel {
     // ("Own it:" / "Kill it:"); killable and owned: the Kill it list alone; not killable: Own it alone.
     std::vector<std::string> killed_objectives;
     bool killable=false,owned=false,killed=false;
+    // Mission.AreRewardsShownForChallenge / GetBoardSalesReward(isMap, killedBlock): the board sales of the Owned and the
+    // Killed block; the movie's InitRewards shows a line while its amount is > 0 and not earned yet.
+    bool rewards_shown=false;std::uint32_t owned_reward=0,killed_reward=0;
     bool can_accept=false;
 };
 // Plays the original actionoverlay2/challenge_signup movies and imported controls.

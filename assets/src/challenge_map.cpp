@@ -196,7 +196,7 @@ void ChallengeMapScreen::update(double seconds) {
         if (clock_ > frame * 16) clock_ = 0.0;
     }
     if (screen_ && anchor_moved_ && ready()) { anchor_moved_ = false; refresh_map_cursor(); set_screen_state(update_cursor); }
-    if(screen_&&details_){
+    if(screen_&&details_&&!(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&model_.items[static_cast<std::size_t>(model_.selected)].rewards_shown)){ // (fed rewards: InitRewards sets these)
         for(const char* path:{"mcChallengeInfo.mBoards","mcChallengeInfo.mOnlineBonus"})if(auto* c=screen_->root().find(path))c->set_visible(false);
         for(const char* group:{"mOwnedObjectives","mKilledObjectives"})for(const char* part:{"mBoardtext","mBoardIcon","titleText"})
             if(auto* c=screen_->root().find(std::string("mcChallengeInfo.mObjectives.")+group+"."+part))c->set_visible(false);
@@ -303,7 +303,12 @@ AptValue ChallengeMapScreen::invoke(const AptValue& object, std::string_view met
             const auto* item=model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()?&model_.items[static_cast<std::size_t>(model_.selected)]:nullptr;
             if(!item)return AptValue::of(false);
             return AptValue::of(method=="IsChallengeKillable"?item->killable&&!item->killed_objectives.empty():method=="IsChallengeOwned"?item->owned:item->killed);}
-        if(method=="AreRewardsShownForChallenge"||method=="ShowCareerTeammates")return AptValue::of(false);
+        if(method=="AreRewardsShownForChallenge"||method=="GetBoardSalesReward"||method=="GetCoopBoardSaleBonusReward"){ // the selected row's reward lines
+            const auto* item=model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()?&model_.items[static_cast<std::size_t>(model_.selected)]:nullptr;
+            if(method=="AreRewardsShownForChallenge")return AptValue::of(item&&item->rewards_shown);
+            if(method=="GetCoopBoardSaleBonusReward"||!item)return AptValue::of(0.);
+            return AptValue::of(static_cast<double>(args.size()>1&&args[1].to_boolean()?item->killed_reward:item->owned_reward));} // (isMap, killedBlock)
+        if(method=="ShowCareerTeammates")return AptValue::of(false);
     }
     if (path == "_global.Game") return game(method, args);
     if (path == "_global.Audio") {

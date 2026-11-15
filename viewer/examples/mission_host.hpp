@@ -235,6 +235,7 @@ public:
     struct RetailCareer {
         std::function<bool(std::string_view)> available, completed;
         std::function<bool(std::string_view)> killed; // completed as Killed It (the stored tier)
+        std::function<std::array<std::uint32_t,2>(std::string_view)> reward_preview; // board sales of the Owned / Killed blocks
         std::function<bool(std::string_view,bool)> complete; // (id, killed it) -> the career advanced
         std::function<std::optional<std::string>()> pending_auto_signup;
         std::function<void()> consume_auto_signup;
@@ -612,6 +613,7 @@ public:
                 for(const auto& line:killed_rows(m))row.killed_objectives.push_back(text(line));
                 row.killable=!m.killed_it_groups.empty();row.owned=!content_browser_&&career_completed(m.id);row.killed=!content_browser_&&career_killed(m.id);
                 if(row.killed)row.icon="killed";else if(row.owned)row.icon="owned";
+                if(retail_career_&&retail_career_->reward_preview&&!content_browser_){const auto reward=retail_career_->reward_preview(m.id);row.rewards_shown=true;row.owned_reward=reward[0];row.killed_reward=reward[1];}
                 if(m.start)row.map_offset=map_offset(m.district,(*m.start)[12],(*m.start)[14]); // the cursor; its ChallengeIcon is not ported
                 (!content_browser_&&career_completed(m.id)?done_category:category).children.push_back(std::move(row));
             }
@@ -776,6 +778,8 @@ public:
         for(auto index:selected->owned_objectives)if(index<selected->objectives.size()&&!selected->objectives[index].label_hint.empty())model.objectives.push_back(format_objective(selected->objectives[index].label_hint,selected->follow_max_distance_meters));
         model.killed_objectives=killed_rows(*selected);
         model.killable=!selected->killed_it_groups.empty();model.owned=career_completed(selected->id);model.killed=career_killed(selected->id);
+        if(retail_career_&&retail_career_->reward_preview&&!content_browser_){ // the reward lines (InitRewards): the career's board sales
+            const auto reward=retail_career_->reward_preview(selected->id);model.rewards_shown=true;model.owned_reward=reward[0];model.killed_reward=reward[1];}
         // ==== career story ==== an Own the Lot's poster lists its activities (HOST: TU3's activity list is not traced); the one the
         // accept starts is marked, the completed ones too.
         if(graph_flow_&&model.objectives.empty()){

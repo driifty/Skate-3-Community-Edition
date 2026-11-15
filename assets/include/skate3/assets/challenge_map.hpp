@@ -32,6 +32,7 @@ struct ChallengeMapModel {
         // GetChallengeObjectiveTitle(index, killed), Mission.IsChallengeKillable / Owned / Killed(isMap))
         std::vector<std::u16string> killed_objectives;
         bool killable=false,owned=false,killed=false;
+        bool rewards_shown=false;std::uint32_t owned_reward=0,killed_reward=0; // Mission.AreRewardsShownForChallenge / GetBoardSalesReward
         // The row's map icon (sub_8264A2A0 AddIcon): its locator through the row world's tMapInfo / Vector2 (sub_8268DB68),
         // as a stage offset from the MapRenderComponent clip; map_icon: fe_map_icons name ("teleport"), empty = cursor only.
         std::optional<std::array<float, 2>> map_offset;

@@ -156,6 +156,12 @@ private:
     assets::ChallengeDb::Ref anywhere(std::string_view class_name, std::uint64_t key) const;
     mutable std::map<std::string, std::string, std::less<>> class_vault_; // where a class was found last
     Payment pay(const std::string& id, std::uint64_t key, int type);    // 0x827CDDD8
+public:
+    // ==== career story ==== what a challenge pays in board sales: its BlockOwned and BlockKilled (the amounts pay() adds),
+    // for the poster's reward lines (Mission.GetBoardSalesReward).
+    struct RewardPreview { std::uint32_t owned = 0, killed = 0; };
+    RewardPreview reward_preview(const std::string& id) const;
+private:
     void record_tier(std::uint64_t key, int tier);                      // 0x82C1D878
     std::map<std::uint64_t, std::vector<std::uint64_t>> lot_children_;  // parent challenge -> its Own the Lot activities
     std::map<std::uint64_t, std::uint64_t> lot_parent_;

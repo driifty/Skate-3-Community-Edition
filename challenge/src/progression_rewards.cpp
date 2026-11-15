@@ -185,6 +185,19 @@ void Progression::clear_pending_rewards() { // 0x827CD150's last branch
     tracker.shown.clear();
 }
 
+Progression::RewardPreview Progression::reward_preview(const std::string& id) const {
+    RewardPreview out;
+    const auto records = find_challenge(db_, id);
+    if (!records || !records->global_data) return out;
+    const auto sales = [&](std::uint64_t field) -> std::uint32_t {
+        const auto* value = db_.field(records->global_data, field);
+        return value && !value->array && value->raw.size() >= 16 ? be32(value->raw, 4) : 0u;
+    };
+    out.owned = sales(kBlockOwned);
+    out.killed = sales(kBlockKilled);
+    return out;
+}
+
 // ------------------------------------------------------------------------------------------------------- completion
 Progression::Payment Progression::pay(const std::string& id, std::uint64_t key, int type) { // 0x827CDDD8
     Payment out;
