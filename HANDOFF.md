@@ -1,3 +1,11 @@
+PARTY PLAY CONFIRMATION POPUP NAVIGATION (2026-11-15, branch `party-play`; the entries below stay as written):
+- User: in the Exit Party Play / Restart Challenge popup the pad could not move between No and Yes.
+- Cause (R): popup/sk8popup's UpdateInput (movie 0x17E3) hands every key but a cancelling AptPrevious to
+  mcPanel.mMenuPicker.UpdateInput, which moves the highlight; assets::ChoicePopup::on_input kept its own index on up / down
+  and never called update_input, so the movie's highlight never moved (every ChoicePopup: park flows, world spawner too).
+- Fix: ChoicePopup forwards up / down to the movie and takes the row from Game.OnMenuHilight(menu, row) (the clamped step
+  stays as the fallback, INFERRED). Hidden check runs popup1 / popup2 (scratch runs_popup.ps1): research/PARTY_PLAY.md 13.
+
 PARTY PLAY S.K.A.T.E. HUD, SPAWN SLOTS, ARENA LINES, LOADING STALLS (2026-11-15, branch `party-play`; the entries below stay as written):
 - User: party load frame rate bad; S.K.A.T.E. wrong (retail: no multiplier / trick text, tricks listed down the left side); Piers spawn
   wrong; missing the arena lines. Retail clip M:\videos\Videos\2026-11-15 16-44-28\2026-11-15 16-44-28_BOTTOM.mp4 (skate_indu_02).

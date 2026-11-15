@@ -503,6 +503,10 @@ mark the spot once the turn runs.
     the party at once (the end screen's district reload at the skater's position, HOST for TU3's in-place unload) and Restart posts
     `restartchallenge` to the graph. Start does not open the menu while the graph has the pause disabled. Not done: the end screen's
     Exit / Rematch popups (0xD5 / 0xD9) before their actions.
+  - The popup's No / Yes (R, fixed 2026-11-15 after the user's test: the pad could not move): sk8popup's UpdateInput (movie 0x17E3)
+    passes every key but a cancelling AptPrevious to `mcPanel.mMenuPicker.UpdateInput`, which moves the highlight and reports the
+    row with `Game.OnMenuHilight(menu, row)`. `assets::ChoicePopup` now forwards up / down and keeps that row (its own clamped step is
+    the fallback, I); before, it only stepped its own index, so the highlight stayed on the first option in every ChoicePopup.
 - **The intro's fisheye and filters (R pass / shader / texture, I constants).** The retail capture's fly-through shots are barrel-warped
   with a dark round lens edge, and flash white at the cuts. Not an ICE channel: the take keys no FISHEYE (channel 15), and the live
   fisheye block (ICEPostFX +0x130..+0x154) is read nowhere but its WarpMultiplier (+0x150) in SetParameters (side notes
