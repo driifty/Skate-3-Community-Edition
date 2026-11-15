@@ -124,6 +124,7 @@ public:
     const std::string& error() const { return error_; }
     std::vector<std::string> take_log();
     void log(std::string line) { log_.push_back(std::move(line)); }
+    bool trace_calls = false; // diagnostic: every native call into the log ("CALL Module.Name arguments")
 
     // The activity's persistent table, read back by the host (scores, letters, turn order ...).
     ChallengeValue vars_snapshot(int depth = 3) const;

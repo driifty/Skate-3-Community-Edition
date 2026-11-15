@@ -4,6 +4,7 @@
 #include "skate3/online/client.hpp"
 #include "skate3/online/codec.hpp"
 #include "skate3/online/crypto.hpp"
+#include "skate3/online/facts.hpp"
 #include "skate3/online/frames.hpp"
 #include "skate3/online/protocol.hpp"
 #include "skate3/online/range.hpp"
@@ -453,6 +454,98 @@ void protocol() {
           "GameJoined");
 }
 
+// The challenge facts (facts.hpp): a run of one player's frames through the coder and back (its state is the whole
+// round's: smooth values against their extrapolation, the layout against the last one), the standing frame, and the
+// Facts message as the server relays it.
+void facts() {
+    FactsScope scope;
+    FactsCoder encoder, decoder;
+    MissionFrame frame;
+    frame.player = 3;
+    frame.local = true;
+    frame.tester_valid = true;
+    frame.is_regular_stance = true;
+    bool all = true;
+    std::size_t bytes = 0;
+    for (int tick = 0; tick < 240; ++tick) {
+        const float t = float(tick) / 60.f;
+        frame.tester_base = {170.f + 4.f * t, 64.f + 0.3f * std::sin(3.f * t), -199.f - 2.f * t * t};
+        frame.tester_top = {frame.tester_base[0], frame.tester_base[1] + 1.7f, frame.tester_base[2]};
+        frame.tester_centre_of_mass = {frame.tester_base[0], frame.tester_base[1] + 0.9f, frame.tester_base[2]};
+        frame.position = frame.tester_base;
+        frame.deck_speed = 4.f + t;
+        frame.is_in_state_air = frame.skateboard_airborne = tick % 60 >= 40;
+        frame.current_air_initial_scorable = frame.is_in_state_air ? 17 : -1;
+        frame.sequence_begun = tick % 60 == 40;
+        frame.finished_air.reset();
+        frame.sequence_completed.reset();
+        frame.tricks_ended.clear();
+        frame.is_teleport_finished = tick == 5;
+        if (tick % 60 == 59) {
+            FinishedAir air;
+            air.landed_successfully = tick != 119;
+            air.first_scorable_id = 17;
+            air.player_spin180_count = tick / 60;
+            frame.finished_air = air;
+            FinishedSequence sequence;
+            sequence.score = std::uint32_t(100 * tick);
+            sequence.successfully = air.landed_successfully;
+            frame.sequence_completed = sequence;
+            frame.finished_sequence_score = sequence.score;
+            EndedTrick trick;
+            trick.is_valid = true;
+            trick.trick_index = 17;
+            trick.score = 123.5f;
+            frame.tricks_ended.push_back(trick);
+        }
+        frame.just_wiped_out = tick == 119;
+        frame.wiping_out = frame.hom_bail_in_progress = tick >= 119 && tick < 150;
+        frame.hom_score = frame.wiping_out ? 2500u : 0u;
+        const MissionFrame shared = scope.shared(frame);
+        const Bytes data = encoder.encode(shared);
+        bytes += data.size();
+        const auto back = decoder.decode(data, 3);
+        MissionFrame expected = shared;
+        expected.local = false;
+        if (!back || !(*back == expected)) {
+            if (all) std::cerr << "facts: tick " << tick << (back ? " differs" : " does not decode") << "\n";
+            all = false;
+        }
+    }
+    check(all, "a run of facts through the coder");
+    check(bytes < 240 * 40, "facts stay small (" + std::to_string(bytes / 240) + " bytes a tick)");
+    check(!decoder.decode(Bytes{0xff, 0xff, 0xff}, 3), "malformed facts are refused");
+
+    MissionFrame standing = standing_frame(frame);
+    check(!standing.finished_air && !standing.sequence_completed && standing.tricks_ended.empty() && !standing.is_teleport_finished && standing.tester_base == frame.tester_base, "a standing frame keeps the place and drops the events");
+
+    FactsNotes notes;
+    notes.votes.emplace_back(std::uint8_t(2), -3);
+    notes.left.push_back(5);
+    notes.syncing = true;
+    Presented nis;
+    nis.notification = 1;
+    nis.seq = 7;
+    notes.presented.push_back(nis);
+    Presented speech;
+    speech.speech = true;
+    speech.seq = 2;
+    speech.character = -4;
+    speech.id = 99;
+    notes.presented.push_back(speech);
+    const Bytes payload{1, 2, 3, 4, 5};
+    Bytes relayed = client_message::facts(1234567, 3, notes, payload); // the client's (tag 12) as the server relays it (tag 17, the sender's slot)
+    check(!relayed.empty() && relayed[0] == 12, "Facts is client message 12");
+    relayed[0] = 4;
+    relayed.insert(relayed.begin(), 17);
+    const auto message = decode_server_message(relayed);
+    check(message && message->kind == ServerMessage::Kind::Facts && message->slot == 4 && message->tick == 1234567 && message->stint == 3 && message->data == payload && message->notes.syncing &&
+              message->notes.votes.size() == 1 && message->notes.votes[0].first == 2 && message->notes.votes[0].second == -3 && message->notes.left == std::vector<std::uint8_t>{5} &&
+              message->notes.presented.size() == 2 && !message->notes.presented[0].speech && message->notes.presented[0].notification == 1 && message->notes.presented[0].seq == 7 &&
+              message->notes.presented[1].speech && message->notes.presented[1].seq == 2 && message->notes.presented[1].character == -4 && message->notes.presented[1].id == 99,
+          "Facts round trip");
+}
+
 } // namespace
 
 int main() {
@@ -462,6 +555,7 @@ int main() {
     frames();
     transport();
     protocol();
+    facts();
     if (failures == 0) std::cout << "online_net_tests: all passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -112,20 +112,28 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("GameMode", "SkateSpeedRounds", ret_false);    // 0x82839358
     add("GameMode", "SpotBattleHOMRoundOverride", ret_false); // 0x82839358
     add("GameMode", "SpotBattleHOMNumRounds", [](ChallengeRuntime&, Args) -> Out { return {num(2)}; }); // 0x828393B8
-    add("GameMode", "GetMinPlayersForVoting", [](ChallengeRuntime&, Args) -> Out { return {num(3)}; }); // 0x828393E8
+    add("GameMode", "GetMinPlayersForVoting", [&g](ChallengeRuntime&, Args) -> Out { return {num(g.min_players_for_voting())}; }); // 0x828393E8
 
     // ---------------------------------------------------------------- Online (offline answers: IsNetworkGame() == 0)
-    add("Online", "IsOnline", ret_false);                 // 0x82846248
+    add("Online", "IsOnline", [&g](ChallengeRuntime&, Args) -> Out { return {boolean(g.online())}; }); // 0x82846248
     add("Online", "IsTeamChallenge", ret_false);          // 0x82846340
-    add("Online", "IsPlayerDisconnected", ret_false);     // 0x82847208
-    add("Online", "GetLocalPlayerID", [&g](ChallengeRuntime&, Args) -> Out { return {num(g.input_player())}; }); // 0x828466C8
+    add("Online", "IsPlayerDisconnected", [&g](ChallengeRuntime&, Args a) -> Out { return {boolean(g.player_disconnected(geti(a, 0)))}; }); // 0x82847208
+    add("Online", "GetLocalPlayerID", [&g](ChallengeRuntime&, Args) -> Out { return {num(g.local_player())}; }); // 0x828466C8
     add("Online", "GetNumOnlineSkaters", [&g](ChallengeRuntime&, Args) -> Out { return {num(g.player_count())}; }); // 0x82846778
     add("Online", "GetSkaterName", [&g](ChallengeRuntime&, Args a) -> Out { return {V::string(g.player_name(geti(a, 0)))}; }); // 0x828464C8
     add("Online", "GetTeam", [](ChallengeRuntime&, Args) -> Out { return {num(1)}; }); // 0x828463D8: players[+112] + 1 (team 0)
     add("Online", "GetGhostID", [](ChallengeRuntime&, Args) -> Out { return {num(6)}; }); // 0x82847998
     add("Online", "SwitchCamera", [&g](ChallengeRuntime&, Args a) -> Out { g.set_input_player(geti(a, 0)); return {}; }); // 0x82844960
-    add("Online", "OnlineChallengeRoundSyncPoint", none); // 0x82846E58: network game only
-    add("Online", "OnlineChallengeComplete", none);       // 0x82846878: network game only
+    add("Online", "OnlineChallengeRoundSyncPoint", [&g, trace](ChallengeRuntime& r, Args a) -> Out { // 0x82846E58: network game only
+        trace("Online.OnlineChallengeRoundSyncPoint " + std::to_string(geti(a, 0)));
+        g.online_round_sync_point(r, geti(a, 0));
+        return {};
+    });
+    add("Online", "OnlineChallengeComplete", [&g, trace](ChallengeRuntime& r, Args a) -> Out { // 0x82846878: network game only
+        trace("Online.OnlineChallengeComplete (" + std::to_string(a.size()) + " arguments)");
+        g.online_challenge_complete(r, a);
+        return {};
+    });
     add("Online", "UnpauseSim", none);                    // 0x828471B8: pulls the online sign-in pause
     add("Online", "LeaveGame", [&c, trace](ChallengeRuntime&, Args) -> Out { // 0x828465E0: Flow message 15 (back to the FE)
         c.challenge_completed = true;

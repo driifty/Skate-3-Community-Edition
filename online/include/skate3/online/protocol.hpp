@@ -151,6 +151,9 @@ Bytes challenge_loaded();
 Bytes sync_point(std::uint32_t round);
 Bytes complete();
 Bytes results(const GameResult& result);
+// One challenge tick's facts of the local player (facts.hpp): `tick` its own tick counter, `stint` which run of facts
+// this is, `data` the coder's bytes.
+Bytes facts(std::uint32_t tick, std::uint32_t stint, const FactsNotes& notes, ByteSpan data);
 Bytes frames(const EncodedRun& run);
 struct FrameAckEntry {
     std::uint8_t slot;

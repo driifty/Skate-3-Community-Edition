@@ -6,8 +6,10 @@
 //
 // What this does: signs in under the player's nickname, joins (or makes) the public online free skate of the district the
 // player is in, sends the local skater every tick and shows the other players of the game on the puppet slots the viewer
-// reserved (the default skater), each under its name. Challenges and freeskate activities are not played: a proposed
-// activity is accepted and left as it loads, so the game's other players can still play it.
+// reserved (the default skater), each under its name. With a challenge chosen (Settings::challenge) it joins or makes
+// that challenge's game instead and plays its rounds: the server's round flow is here, the round itself (the challenge
+// script on every player's facts) in online_challenge.hpp, and main.cpp carries the facts between the two. Freeskate
+// activities are not played: a proposed activity is accepted and left as it loads, so the others can still play it.
 //
 // The session is one per process (Session::instance()): run_viewer is entered again for every map load and the connection
 // has to outlive it. Off unless config.ini says `online = on` (or --online); never in a --hidden run without --online.
@@ -43,10 +45,50 @@ inline constexpr std::size_t max_remotes = net::MAX_PLAYERS - 1; // the other pl
 
 struct Settings {
     bool enabled = false;
-    std::string name;   // 1 to 16 letters, digits, spaces, - _ '
-    std::string server; // "host:port"; empty = the build's default server
+    std::string name;      // 1 to 16 letters, digits, spaces, - _ '
+    std::string server;    // "host:port"; empty = the build's default server
+    std::string challenge; // the challenge to play (its collection's name, e.g. 1up_univ_01); empty = online free skate
+    // HOST (no lobby screen yet): the game's host starts the challenge this many seconds after enough skaters are in
+    // (0 = never), and again after every round.
+    double start_seconds = 15.0;
+    bool start_alone = false; // test aid: start with one player where the challenge's type allows it
     bool operator==(const Settings&) const = default;
 };
+
+// A challenge this game can play online (online_challenge.hpp runs it), listed from the retail challenge bank.
+struct ChallengeInfo {
+    std::string name;           // its `challenges` collection
+    std::uint64_t key = 0;      // what the server knows it by (challenge_wire_key)
+    std::uint8_t net_type = 0;  // Sk8::Net::ChallengeType
+    std::string map;            // the map it is on (lower-case stem)
+};
+
+// The challenge types the port runs (TU3's own graphs, as Party Play runs them) and their type on the wire; nullopt for
+// any other. eChallengeTypes: 32 1-Up, 4 S.K.A.T.E., 53 Spot Battle, 33 Hall of Meat (battle).
+inline std::optional<std::uint8_t> challenge_net_type(int game_type) {
+    switch (game_type) {
+    case 32: return net::challenge::ONE_UP;
+    case 4: return net::challenge::SKATE;
+    case 53: return net::challenge::OWN_THE_SPOT;
+    case 33: return net::challenge::HALL_OF_MEAT;
+    default: return std::nullopt;
+    }
+}
+
+// The key a challenge's games are made under. A Skate 2 Rust port game on a Skate 3 map runs Skate 3's own graph only
+// for 1-Up; its S.K.A.T.E., Spot Battle and Hall of Meat run Skate 2's scripts over the Skate 3 spot, which this port
+// does not have, and two games running different scripts cannot share a round (research/ONLINE.md). The server only
+// offers a player the games whose key its build lists (its Content message), so those three types are made under a key
+// of this port's own: the port's players find each other and the Rust port's players never see the game. 1-Up keeps
+// the retail key (the collection's StringHash64) so both ports meet in it.
+inline std::uint64_t challenge_wire_key(std::string_view name, std::uint8_t net_type, std::uint64_t (*hash)(std::string_view)) {
+    if (net_type == net::challenge::ONE_UP) return hash(name);
+    return hash("skate3-native/" + std::string(name));
+}
+
+inline std::size_t challenge_min_players(std::uint8_t net_type) { // the server's min_participants
+    return net_type == net::challenge::OWN_THE_SPOT || net_type == net::challenge::HALL_OF_MEAT || net_type == net::challenge::DEATH_RACE ? 1 : 2;
+}
 
 // ---- maths (HOST presentation maths, column-major matrices like the viewer's) ----
 
@@ -455,6 +497,35 @@ public:
 
     using Hash64 = std::uint64_t (*)(std::string_view);
 
+    // ---- a challenge round (online_challenge.hpp runs it; main.cpp carries these between the two) ----
+    struct RoundStart { // GameReset(Challenge): the round starts
+        std::string challenge;          // its collection's name
+        std::vector<std::string> names; // the players by challenge index
+        int local = 0;                  // this game's index
+        std::uint32_t seed = 0;         // the script's random seed
+    };
+    struct RoundFacts { // another player's facts of one tick, in arrival order
+        int index = 0;
+        std::uint32_t tick = 0, stint = 0;
+        net::FactsNotes notes;
+        net::Bytes data;
+    };
+    struct ResultRow {
+        std::string name;
+        int ranking = 0, score = 0;
+        float time = 0.f;
+    };
+    struct RoundEvent {
+        enum class Kind { Left, SyncReleased, Results, Ended } kind = Kind::Ended;
+        int index = -1;          // Left: the player's challenge index
+        std::uint32_t round = 0; // SyncReleased
+        std::vector<ResultRow> rows; // Results, in challenge index order
+    };
+
+    // The challenges this build can play online, once per process (from the retail challenge bank).
+    bool has_challenges() const { return !challenges_.empty(); }
+    void set_challenges(std::vector<ChallengeInfo> challenges) { challenges_ = std::move(challenges); }
+
     // Each run_viewer: the settings in force and the map being loaded. Starts (or restarts) the connection when the
     // settings changed, and picks the district's free skate; a map with none leaves the game it was in.
     void configure(const Settings& settings, std::string_view map_stem, Hash64 hash) {
@@ -480,6 +551,53 @@ public:
             if (in_game_) leave_game();
             list_requested_ = joined_requested_ = false;
         }
+        // The frame loop that ran a round is gone: this game is out of it (the others go on).
+        if (in_game_ && (round_running_ || round_loading_)) leave_challenge();
+        round_loading_ = false;
+        end_round();
+        round_events_.clear();
+        wanted_warned_ = false;
+    }
+
+    bool in_round() const { return round_running_; }
+    // GameReset(LoadChallenge): the challenge to load (its collection's name). The game answers round_loaded().
+    std::optional<std::string> take_round_load() { return std::exchange(round_load_, std::nullopt); }
+    void round_loaded(bool ok) {
+        if (!client_ || !round_loading_) return;
+        if (ok) client_->send(net::client_message::challenge_loaded());
+        else leave_challenge();
+    }
+    std::optional<RoundStart> take_round_start() { return std::exchange(round_start_, std::nullopt); }
+    std::vector<RoundFacts> take_round_facts() { return std::exchange(round_facts_, {}); }
+    std::vector<RoundEvent> take_round_events() { return std::exchange(round_events_, {}); }
+    // The local player's facts of one challenge tick.
+    void send_facts(std::uint32_t tick, std::uint32_t stint, const net::FactsNotes& notes, net::ByteSpan data) {
+        if (client_ && round_running_) client_->send(net::client_message::facts(tick, stint, notes, data));
+    }
+    void send_sync_point(std::uint32_t round) {
+        if (client_ && round_running_) client_->send(net::client_message::sync_point(round));
+    }
+    // The local script finished (Online.OnlineChallengeComplete): the server hears Complete now and this game's own row
+    // of the results once every game completed.
+    void round_result(int ranking, int score, float time) {
+        if (!client_ || !round_running_) return;
+        net::GameResult result;
+        result.event_time = time;
+        result.score = score;
+        result.finish_reason = 1; // a normal completion
+        result.ranking = static_cast<std::uint16_t>(std::clamp(ranking, 0, 0xffff));
+        round_result_ = result;
+        if (!round_complete_sent_) {
+            round_complete_sent_ = true;
+            client_->send(net::client_message::complete());
+        }
+        send_results();
+    }
+    // This game cannot play the round (the challenge did not load): the others go on without it.
+    void leave_challenge() {
+        if (client_ && (round_running_ || round_loading_)) client_->send(net::client_message::leave_challenge());
+        round_loading_ = false;
+        end_round();
     }
 
     // The frame loop ended (another map loads, the same one loads again, or the game is closing): the game's thread is
@@ -521,7 +639,8 @@ public:
             handle(event);
         }
         if (!client_) return;
-        if (signed_in_ && !in_game_ && !location_keys_.empty()) matchmake();
+        if (signed_in_ && !in_game_ && (!location_keys_.empty() || wanted())) matchmake();
+        host_start();
         if (in_game_ && now - alive_sent_ >= 0.25) { // no frame went out (paused, a menu up): still here
             client_->send(net::client_message::busy());
             alive_sent_ = now;
@@ -609,7 +728,7 @@ public:
         if (!client_) return "not connected";
         if (!signed_in_) return "connecting to " + server_;
         if (!in_game_) return "signed in as " + nickname_;
-        return "in game " + std::to_string(game_) + " with " + std::to_string(remotes_.size()) + " other(s)";
+        return "in game " + std::to_string(game_) + " with " + std::to_string(remotes_.size()) + " other(s)" + (round_running_ ? ", in a round" : "");
     }
 
 private:
@@ -637,6 +756,8 @@ private:
         signed_in_ = in_game_ = false;
         remotes_.clear();
         reset_local();
+        round_loading_ = false;
+        end_round();
     }
 
     void reset_local() {
@@ -654,11 +775,97 @@ private:
         remotes_.clear();
         reset_local();
         list_requested_ = joined_requested_ = false;
+        round_loading_ = false;
+        end_round();
+    }
+
+    // ---- challenges ----
+    const ChallengeInfo* challenge_of(std::uint8_t net_type, std::uint64_t key) const {
+        for (const ChallengeInfo& c : challenges_)
+            if (c.net_type == net_type && c.key == key && c.map == map_) return &c;
+        return nullptr;
+    }
+    // The challenge the settings ask for, when it is on this map.
+    const ChallengeInfo* wanted() {
+        if (settings_.challenge.empty()) return nullptr;
+        for (const ChallengeInfo& c : challenges_)
+            if (c.name == settings_.challenge && c.map == map_) return &c;
+        if (!wanted_warned_) {
+            wanted_warned_ = true;
+            std::cout << "ONLINE the challenge \"" << settings_.challenge << "\" is not one this build plays online in this district: online free skate instead\n";
+        }
+        return nullptr;
+    }
+    // Whether a game of this type at this key is somewhere this map has.
+    bool place_known(std::uint8_t net_type, std::uint64_t key) const {
+        if (net_type == net::challenge::ONLINE_FREE_SKATE) return std::find(location_keys_.begin(), location_keys_.end(), key) != location_keys_.end();
+        return challenge_of(net_type, key) != nullptr;
+    }
+    void end_round() {
+        if (round_running_) {
+            RoundEvent event;
+            event.kind = RoundEvent::Kind::Ended;
+            round_events_.push_back(std::move(event));
+        }
+        round_running_ = round_complete_sent_ = round_all_complete_ = round_results_sent_ = false;
+        round_users_.clear();
+        round_names_.clear();
+        round_result_.reset();
+        round_start_.reset();
+        round_load_.reset();
+        round_facts_.clear();
+        start_at_ = 0.0;
+    }
+    void send_results() {
+        if (!client_ || !round_running_ || !round_all_complete_ || round_results_sent_) return;
+        round_results_sent_ = true;
+        client_->send(net::client_message::results(round_result_.value_or(net::GameResult{})));
+    }
+    // HOST: as the game's host, start the challenge once enough skaters are in the world (their frames arrive) and
+    // nobody is still arriving. TU3's host starts it from the lobby screen, which the port does not have yet.
+    void host_start() {
+        if (!client_ || !in_game_ || round_loading_ || round_running_ || host_ != user_id_ || settings_.start_seconds <= 0.0 || game_type_ == net::challenge::ONLINE_FREE_SKATE) {
+            start_at_ = 0.0;
+            return;
+        }
+        std::size_t ready = local_started_ ? 1 : 0;
+        for (const auto& [id, remote] : remotes_) ready += remote.newest ? 1 : 0;
+        const std::size_t needed = settings_.start_alone ? challenge_min_players(game_type_) : std::max<std::size_t>(2, challenge_min_players(game_type_));
+        if (ready < needed || ready != remotes_.size() + 1) {
+            start_at_ = 0.0;
+            return;
+        }
+        if (start_at_ == 0.0) {
+            start_at_ = now_ + settings_.start_seconds;
+            say("The challenge starts in " + std::to_string(static_cast<int>(settings_.start_seconds + 0.5)) + " seconds");
+        } else if (now_ >= start_at_) {
+            std::cout << "ONLINE asking the server to start the challenge (" << ready << " skaters)\n";
+            client_->send(net::client_message::game_request(net::request::START_GAME, 0));
+            start_at_ = now_ + 5.0; // asked again if the server did not take it (someone was not in the world yet)
+        }
     }
 
     // Finds a game: the fullest public free skate in this district, else a new one at the district's first location.
     void matchmake() {
         if (now_ < matchmake_at_) return;
+        if (const ChallengeInfo* challenge = wanted()) { // a game of that challenge, or a new one
+            if (joined_requested_) {
+                if (now_ - join_at_ > 10.0) joined_requested_ = false; // no answer: ask again
+                return;
+            }
+            joined_requested_ = true;
+            join_at_ = now_;
+            net::PlayNow play;
+            play.mode = net::PlayNowMode::Custom;
+            play.challenge_type = challenge->net_type;
+            play.challenge_key = challenge->key;
+            play.fallback_key = challenge->key;
+            play.game_version = std::string(net::game_version());
+            std::cout << "ONLINE looking for a game of " << challenge->name << " (type " << int(challenge->net_type) << ")\n";
+            client_->send(net::client_message::play_now_request(play));
+            return;
+        }
+        if (location_keys_.empty()) return;
         if (!list_requested_) {
             list_requested_ = true;
             list_at_ = now_;
@@ -696,6 +903,10 @@ private:
     }
 
     void arrive() {
+        if (const ChallengeInfo* challenge = challenge_of(game_type_, location_)) {
+            arrival_ = std::make_pair(challenge->name, slot_);
+            return;
+        }
         for (std::size_t k = 0; k < location_keys_.size(); ++k)
             if (location_keys_[k] == location_) arrival_ = std::make_pair(location_names_[k], slot_);
     }
@@ -735,6 +946,15 @@ private:
             signed_in_ = true;
             user_id_ = event.user_id;
             say("Signed in as " + nickname_);
+            { // what this build can play: the server offers it no other game (and nobody a game it cannot play)
+                std::vector<std::uint64_t> keys;
+                if (hash_)
+                    for (const District& district : districts)
+                        for (const std::string_view name : district.locations)
+                            if (!name.empty()) keys.push_back(hash_(name));
+                for (const ChallengeInfo& c : challenges_) keys.push_back(c.key);
+                client_->send(net::client_message::content(keys));
+            }
             break;
         case Kind::Disconnected: {
             const net::Disconnect& why = event.disconnect;
@@ -779,7 +999,19 @@ private:
                 while (from->frames.size() > 600) from->frames.erase(from->frames.begin());
             }
             break;
-        case Kind::Facts: break; // challenges are not played
+        case Kind::Facts:
+            if (round_running_) {
+                const auto found = std::find(round_users_.begin(), round_users_.end(), event.user_id);
+                if (found == round_users_.end()) break;
+                RoundFacts facts;
+                facts.index = static_cast<int>(found - round_users_.begin());
+                facts.tick = event.message.tick;
+                facts.stint = event.message.stint;
+                facts.notes = std::move(event.message.notes);
+                facts.data = std::move(event.message.data);
+                round_facts_.push_back(std::move(facts));
+            }
+            break;
         case Kind::Message: message(event.message); break;
         }
     }
@@ -801,12 +1033,20 @@ private:
             slot_ = m.slot;
             host_ = m.host;
             location_ = m.attributes.challenge_key;
+            game_type_ = m.attributes.challenge_type;
+            attributes_ = m.attributes;
             remotes_.clear();
             reset_local();
+            round_loading_ = false;
+            end_round();
             for (const net::PlayerInfo& player : m.players) add_remote(player);
-            std::cout << "ONLINE joined game " << m.game << " in slot " << int(m.slot) << " with " << remotes_.size() << " other player(s)\n";
-            say(remotes_.empty() ? "Online free skate: waiting for skaters" : "Online free skate: " + std::to_string(remotes_.size() + 1) + " skaters");
-            if (std::find(location_keys_.begin(), location_keys_.end(), location_) == location_keys_.end()) { // not a place on this map
+            std::cout << "ONLINE joined game " << m.game << " (type " << int(game_type_) << ", phase " << int(m.phase) << ") in slot " << int(m.slot) << " with " << remotes_.size() << " other player(s)" << (host_ == user_id_ ? ", as its host" : "") << '\n';
+            {
+                const ChallengeInfo* challenge = challenge_of(game_type_, location_);
+                const std::string what = challenge ? "Online challenge" : "Online free skate";
+                say(remotes_.empty() ? what + ": waiting for skaters" : what + ": " + std::to_string(remotes_.size() + 1) + " skaters");
+            }
+            if (!place_known(game_type_, location_)) { // not a place on this map
                 say("That game is in another district");
                 leave_game();
             } else {
@@ -821,6 +1061,7 @@ private:
             }
             break;
         case Kind::PlayerLeave:
+            player_left_round(m.user_id);
             if (remote(m.user_id)) {
                 say(name_of(m.user_id) + (m.code == net::leave::QUIT ? " has left" : m.code == net::leave::KICKED_BY_HOST ? " was kicked" : " lost connection"));
                 remotes_.erase(m.user_id);
@@ -831,6 +1072,8 @@ private:
             in_game_ = false;
             remotes_.clear();
             reset_local();
+            round_loading_ = false;
+            end_round();
             joined_requested_ = true; // not straight back in
             join_at_ = now_ + 50.0;
             break;
@@ -838,15 +1081,17 @@ private:
         case Kind::HostChanged: host_ = m.user_id; break;
         case Kind::GameChange:
             // The host moves the game: a place of this map is fine, any other is somewhere this game is not.
-            if (std::find(location_keys_.begin(), location_keys_.end(), m.challenge_key) == location_keys_.end()) {
+            if (!place_known(m.challenge_type, m.challenge_key)) {
                 say("The host moved the game to another district");
                 leave_game();
             }
             break;
         case Kind::GameAttributes: {
-            const bool moved = m.attributes.challenge_key != location_;
+            const bool moved = m.attributes.challenge_key != location_ || m.attributes.challenge_type != game_type_;
             location_ = m.attributes.challenge_key;
-            if (std::find(location_keys_.begin(), location_keys_.end(), location_) == location_keys_.end()) leave_game();
+            game_type_ = m.attributes.challenge_type;
+            attributes_ = m.attributes;
+            if (!place_known(game_type_, location_)) leave_game();
             else if (moved) arrive(); // the host moved the game within this district
             break;
         }
@@ -858,13 +1103,122 @@ private:
                 say(name_of(m.user_id) + " proposed an activity");
             }
             break;
-        case Kind::GameReset:
-            if (m.code == net::reset::LOAD_CHALLENGE && std::find(m.reset_participants.begin(), m.reset_participants.end(), user_id_) != m.reset_participants.end()) {
-                client_->send(net::client_message::leave_challenge());
-                say("An activity started: watching from the lobby");
+        case Kind::GameReset: game_reset(m); break;
+        case Kind::AllPlayersComplete:
+            if (!round_running_) break;
+            round_all_complete_ = true;
+            if (!round_complete_sent_) { // the others finished first: this game's script has not
+                round_complete_sent_ = true;
+                client_->send(net::client_message::complete());
+            }
+            send_results();
+            break;
+        case Kind::FinalResults: {
+            if (!round_running_) break;
+            RoundEvent event;
+            event.kind = RoundEvent::Kind::Results;
+            for (std::size_t index = 0; index < round_users_.size(); ++index) {
+                const std::uint64_t user = round_users_[index];
+                ResultRow row;
+                row.name = index < round_names_.size() ? round_names_[index] : name_of(user); // a player who left since keeps its name
+                for (const net::PlayerStats& stats : m.results)
+                    if (stats.user_id == user) {
+                        row.ranking = stats.result.ranking;
+                        row.score = stats.result.score;
+                        row.time = stats.result.event_time;
+                    }
+                event.rows.push_back(std::move(row));
+            }
+            round_events_.push_back(std::move(event));
+            break;
+        }
+        case Kind::ExitPostChallenge:
+            // The host says what is played next (within five seconds): the same challenge again.
+            if (host_ == user_id_) client_->send(net::client_message::reset_attributes(attributes_));
+            break;
+        case Kind::SyncPoint:
+            if (round_running_) {
+                RoundEvent event;
+                event.kind = RoundEvent::Kind::SyncReleased;
+                event.round = m.round;
+                round_events_.push_back(std::move(event));
             }
             break;
-        default: break; // challenge flow, timers, votes: not played
+        case Kind::ChallengeLeave:
+            if (m.user_id == user_id_) {
+                if (round_running_ || round_loading_) say("You were removed from the challenge");
+                round_loading_ = false;
+                end_round();
+            } else if (round_running_ && std::find(round_users_.begin(), round_users_.end(), m.user_id) != round_users_.end()) {
+                say(name_of(m.user_id) + " has left the challenge");
+                player_left_round(m.user_id);
+            }
+            break;
+        default: break; // timers, votes: not played
+        }
+    }
+
+    void player_left_round(std::uint64_t user) {
+        if (!round_running_) return;
+        const auto found = std::find(round_users_.begin(), round_users_.end(), user);
+        if (found == round_users_.end()) return;
+        RoundEvent event;
+        event.kind = RoundEvent::Kind::Left;
+        event.index = static_cast<int>(found - round_users_.begin());
+        round_events_.push_back(std::move(event));
+    }
+
+    // GameReset: the server's round flow (LoadChallenge -> Challenge -> ... -> LobbySkate).
+    void game_reset(const net::ServerMessage& m) {
+        const bool listed = std::find(m.reset_participants.begin(), m.reset_participants.end(), user_id_) != m.reset_participants.end();
+        switch (m.code) {
+        case net::reset::LOAD_CHALLENGE: {
+            end_round();
+            round_loading_ = false;
+            if (!listed) {
+                say("A challenge started without you: watching");
+                break;
+            }
+            const ChallengeInfo* challenge = m.activity == 0 ? challenge_of(game_type_, location_) : nullptr;
+            if (!challenge) { // a freeskate activity, or a challenge this build does not run: the others play it
+                client_->send(net::client_message::leave_challenge());
+                say(m.activity ? "An activity started: watching from the lobby" : "That challenge cannot be played here: watching");
+                break;
+            }
+            // The game loads the challenge's data and answers (round_loaded): the server waits for every player.
+            round_loading_ = true;
+            round_load_ = challenge->name;
+            std::cout << "ONLINE challenge " << challenge->name << " loading (session " << m.session << ")\n";
+            break;
+        }
+        case net::reset::CHALLENGE: {
+            const ChallengeInfo* challenge = challenge_of(game_type_, location_);
+            if (!round_loading_ || !listed || !challenge) { // dropped during the load, or never in it
+                round_loading_ = false;
+                break;
+            }
+            round_loading_ = false;
+            end_round();
+            RoundStart start;
+            start.challenge = challenge->name;
+            start.seed = m.seed;
+            for (const std::uint64_t user : m.reset_participants) { // packed from index 0: the players by challenge index
+                if (user == 0) break;
+                if (user == user_id_) start.local = static_cast<int>(round_users_.size());
+                round_users_.push_back(user);
+                start.names.push_back(name_of(user));
+            }
+            round_names_ = start.names;
+            round_running_ = true;
+            std::cout << "ONLINE challenge " << challenge->name << " starts: " << round_users_.size() << " players, this game is player " << start.local + 1 << ", seed " << m.seed << '\n';
+            round_start_ = std::move(start);
+            break;
+        }
+        default: // LobbySkate: the round is over (or was called off)
+            if (round_running_ || round_loading_) std::cout << "ONLINE back to the lobby skate\n";
+            round_loading_ = false;
+            end_round();
+            break;
         }
     }
 
@@ -956,6 +1310,20 @@ private:
     bool signed_in_ = false, in_game_ = false, list_requested_ = false, joined_requested_ = false, loading_ = false;
     std::optional<std::vector<net::LobbyInfo>> lobbies_;
     std::uint64_t user_id_ = 0, host_ = 0, location_ = 0;
+    std::uint8_t game_type_ = net::challenge::ONLINE_FREE_SKATE;
+    net::GameAttributes attributes_;
+    // Challenges.
+    std::vector<ChallengeInfo> challenges_;
+    bool wanted_warned_ = false;
+    bool round_loading_ = false, round_running_ = false, round_complete_sent_ = false, round_all_complete_ = false, round_results_sent_ = false;
+    std::vector<std::uint64_t> round_users_; // by challenge index
+    std::vector<std::string> round_names_;
+    std::optional<net::GameResult> round_result_;
+    std::optional<RoundStart> round_start_;
+    std::optional<std::string> round_load_;
+    std::vector<RoundFacts> round_facts_;
+    std::vector<RoundEvent> round_events_;
+    double start_at_ = 0.0;
     std::uint32_t game_ = 0;
     std::uint8_t slot_ = 0;
     std::map<std::uint64_t, Remote> remotes_;

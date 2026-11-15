@@ -136,6 +136,15 @@ int lua_native(lua_State* L) {
     std::vector<ChallengeValue> args;
     args.reserve(static_cast<std::size_t>(n));
     for (int i = 1; i <= n; ++i) args.push_back(ChallengeRuntime::read(L, i, 3));
+    if (rt->trace_calls) {
+        std::string line = std::string("CALL ") + lua_tostring(L, lua_upvalueindex(3));
+        for (const auto& a : args) {
+            using Kind = ChallengeValue::Kind;
+            line += a.kind == Kind::Number ? " " + std::to_string(a.n) : a.kind == Kind::String ? " \"" + a.s + "\"" : a.kind == Kind::Bool ? (a.b ? " true" : " false")
+                  : a.kind == Kind::Nil ? " nil" : a.kind == Kind::Table ? " {..}" : " <" + a.s + ">";
+        }
+        rt->log(std::move(line));
+    }
     std::vector<ChallengeValue> results;
     try {
         results = (*fn)(*rt, args);

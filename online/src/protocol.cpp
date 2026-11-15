@@ -360,6 +360,34 @@ Bytes results(const GameResult& result) {
     return w.take();
 }
 
+Bytes facts(std::uint32_t tick, std::uint32_t stint, const FactsNotes& notes, ByteSpan data) {
+    Writer w;
+    w.u8(12);
+    w.varint(tick);
+    w.varint(stint);
+    const std::size_t votes = std::min(notes.votes.size(), MAX_PLAYERS), left = std::min(notes.left.size(), MAX_PLAYERS), presented = std::min(notes.presented.size(), MAX_PRESENTED);
+    w.varint(votes | left << 4 | (notes.syncing ? 1u : 0u) << 8 | presented << 9);
+    for (std::size_t i = 0; i < votes; ++i) {
+        w.u8(notes.votes[i].first);
+        w.signed_(notes.votes[i].second);
+    }
+    for (std::size_t i = 0; i < left; ++i) w.u8(notes.left[i]);
+    for (std::size_t i = 0; i < presented; ++i) {
+        const Presented& event = notes.presented[i];
+        if (event.speech) {
+            w.u8(0);
+            w.varint(event.seq);
+            w.signed_(event.character);
+            w.signed_(event.id);
+        } else {
+            w.u8(event.notification);
+            w.varint(event.seq);
+        }
+    }
+    w.bytes(data);
+    return w.take();
+}
+
 Bytes frames(const EncodedRun& run) {
     Writer w;
     w.u8(13);

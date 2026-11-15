@@ -178,6 +178,17 @@ public:
     virtual void session_marker(bool set) = 0;
     virtual void reset_dmos() = 0;
     virtual void hud_changed() {}                               // a HUD / results native ran (the host redraws)
+    // ==== online ==== a network game (TU3 IsNetworkGame; research/ONLINE.md): the Online natives answer for it. Offline
+    // (Party Play) keeps the answers above: not online, the local player is the input player, nobody is disconnected.
+    virtual bool online() const { return false; }                 // Online.IsOnline 0x82846248
+    virtual int local_player() const { return input_player(); }   // Online.GetLocalPlayerID 0x828466C8
+    virtual bool player_disconnected(int) const { return false; } // Online.IsPlayerDisconnected 0x82847208
+    // Online.OnlineChallengeRoundSyncPoint 0x82846E58 (round, location): every game waits there for the others.
+    virtual void online_round_sync_point(ChallengeRuntime&, int /*round*/) {}
+    // Online.OnlineChallengeComplete 0x82846878: the local game's challenge is over; its arguments are the result(s).
+    virtual void online_challenge_complete(ChallengeRuntime&, std::span<const ChallengeValue> /*arguments*/) {}
+    // GameMode.GetMinPlayersForVoting 0x828393E8 (retail 3): a round of that many players votes on each run.
+    virtual int min_players_for_voting() const { return 3; }
 };
 
 void register_challenge_natives(ChallengeRuntime&, ChallengeGame&, ChallengeContext&);
@@ -246,6 +257,7 @@ public:
     // trick; 1up / spot_battle: score a line; hall_of_meat: bail). Player p scores 5000 - 1500 p; in S.K.A.T.E. player 0 copies
     // every trick and the others miss.
     bool auto_play = false;
+    bool online_mode = false; // ==== online ==== the lab's --online: the Online natives answer as in a network game (player 0 local)
     int rematches = 0;  // the end dialog answers Retry / Rematch (hudretry) this many times before Continue
     std::shared_ptr<const ChallengeDataProvider> self;
     void frame(ChallengeRuntime&, int frame);
@@ -279,6 +291,10 @@ public:
     void session_marker(bool) override {}
     void reset_dmos() override {}
     void hud_changed() override;
+    bool online() const override { return online_mode; }
+    int local_player() const override { return online_mode ? 0 : input_; }
+    void online_round_sync_point(ChallengeRuntime&, int) override { delayed_.push_back({1, {"onlinesynccomplete", ChallengeValue::table()}}); }
+    int min_players_for_voting() const override { return online_mode ? 99 : 3; } // as the online host: no voting
 
 private:
     struct Event { int frame; std::string message; std::vector<std::pair<std::string, std::string>> fields; };

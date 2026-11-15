@@ -11,6 +11,7 @@
 #include "skate3/assets/game_data.hpp"
 
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 
 #include <fstream>
@@ -46,6 +47,8 @@ int main(int argc, char** argv) {
     }
     std::vector<std::filesystem::path> dlc;
     bool list = false, trace = false, auto_play = false;
+    std::string strings;
+    bool online = false; int game_mode = 2; // ==== online ==== --online: the Online natives answer as in a network game; --game-mode N
     std::string fields, script, spatial;
     int party = 0, party_all = 0, rematches = 0, frames = 60 * 60 * 20; // 20 min: 4-player Spot Battles with TU3's fades run ~16
     for (int i = 3; i < argc; ++i) {
@@ -54,6 +57,9 @@ int main(int argc, char** argv) {
         else if (a == "--list") list = true;
         else if (a == "--trace") trace = true;
         else if (a == "--auto") auto_play = true;
+        else if (a == "--online") online = true;
+        else if (a == "--strings" && i + 1 < argc) strings = argv[++i]; // "state:message": the handler chunk's text constants
+        else if (a == "--game-mode" && i + 1 < argc) game_mode = std::stoi(argv[++i]);
         else if (a == "--spatial" && i + 1 < argc) spatial = argv[++i];
         else if (a == "--fields" && i + 1 < argc) fields = argv[++i];
         else if (a == "--party" && i + 1 < argc) party = std::stoi(argv[++i]);
@@ -83,9 +89,10 @@ int main(int argc, char** argv) {
                     HeadlessPartyGame game(party_all);
                     game.auto_play = true;
                     game.self = self;
+                    game.online_mode = online; // ==== online ==== --party-all N --online [--game-mode 5]: every one as a network game
                     ChallengeRuntime rt(graph, self, c.key);
                     ChallengeContext ctx;
-                    ctx.game_mode = 2;
+                    ctx.game_mode = game_mode;
                     ctx.challenge_name = c.name;
                     ctx.challenge_type = c.type;
                     game.context = &ctx;
@@ -107,6 +114,14 @@ int main(int argc, char** argv) {
             std::cout << "PARTY_ALL " << played << " challenges, " << failed << " not finished\n";
             return failed == 0 && played > 0 ? 0 : 1;
         }
+        if (std::string(argv[2]) == "--challenges") { // ==== online ==== every challenge: name, key, type, graph, world, start locator
+            for (const auto& c : db.challenges()) {
+                char key[24];
+                std::snprintf(key, sizeof key, "%016llX", static_cast<unsigned long long>(c.key));
+                std::cout << "CHALLENGE " << c.name << " key=" << key << " type=" << c.type << " graph=" << c.graph << " world=" << c.world << " start=" << c.start_locator << " source=" << c.source << '\n';
+            }
+            return 0;
+        }
         const auto ch = db.challenge(argv[2]);
         if (!ch) { std::cerr << "no challenge " << argv[2] << '\n'; return 1; }
         std::cout << "CHALLENGE " << ch->name << " graph=" << ch->graph << " type=" << ch->type << " title=" << ch->title_id
@@ -122,6 +137,21 @@ int main(int argc, char** argv) {
             }
         }
         std::cout << "GRAPH " << graph.states.size() << " states, " << handlers << " handlers\n";
+        if (!strings.empty()) { // diagnostic: the printable runs (3+ characters) of one handler's Lua chunk, in order
+            const auto colon = strings.find(':');
+            for (const auto& st : graph.states)
+                for (const auto& h : st.handlers)
+                    if (st.name == strings.substr(0, colon) && (colon == std::string::npos || h.message == strings.substr(colon + 1))) {
+                        std::cout << "HANDLER " << st.name << ':' << h.message << '\n';
+                        std::string run;
+                        for (const auto byte : h.bytecode) {
+                            if (byte >= 32 && byte < 127) { run += static_cast<char>(byte); continue; }
+                            if (run.size() >= 3) std::cout << "  " << run << '\n';
+                            run.clear();
+                        }
+                    }
+            return 0;
+        }
         const auto self = db.data(*ch);
         if (!spatial.empty()) { // where the challenge's locators and volumes come from at run time
             const auto t0 = std::chrono::steady_clock::now();
@@ -173,6 +203,7 @@ int main(int argc, char** argv) {
         game.auto_play = auto_play;
         game.rematches = rematches;
         game.self = self;
+        game.online_mode = online;
         if (!script.empty()) {
             std::ifstream in(script);
             std::string line;
@@ -180,11 +211,12 @@ int main(int argc, char** argv) {
         }
         ChallengeRuntime rt(graph, self, ch->key);
         ChallengeContext ctx;
-        ctx.game_mode = 2; // Challenge.GameMode.PartyPlay
+        ctx.game_mode = game_mode; // Challenge.GameMode.PartyPlay unless --game-mode
         ctx.challenge_name = ch->name;
         ctx.challenge_type = ch->type;
         game.context = &ctx;
         register_challenge_natives(rt, game, ctx);
+        rt.trace_calls = trace;
         rt.start();
         std::string last_state;
         for (int f = 0; f < frames; ++f) {

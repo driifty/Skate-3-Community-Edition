@@ -76,6 +76,7 @@ struct Config {
     std::optional<bool> online;                    // ==== online ==== unset = off
     std::optional<std::string> online_name;        // 1 to 16 letters, digits, spaces, - _ '
     std::optional<std::string> online_server;      // "host:port"; empty = the build's default server
+    std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_01 ...); empty = online free skate
 };
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
@@ -109,12 +110,16 @@ inline const char* default_text =
     "\n"
     "# Online (on / off): skate with other players on the Skate 2 PC port's online servers. You join the public online\n"
     "# free skate of the map you are on (University, Downtown or Industrial); other players show as your own skater's\n"
-    "# look for now, under their names. Challenges are not played.\n"
+    "# look for now, under their names.\n"
     "online = off\n"
     "# Your name online: 1 to 16 letters, digits, spaces, - _ or '.\n"
     "online_name =\n"
     "# The online server, as host:port. Empty = this build's own server.\n"
     "online_server =\n"
+    "# An online challenge to play instead of free skate: the name of a 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat\n"
+    "# spot on the map you are on (1up_univ_01, skate_univ_01, ots_univ_01_ol, hom_univ_01 ...). You join a game of it or\n"
+    "# make one; whoever made the game starts it 15 seconds after a second skater arrives. Empty = free skate.\n"
+    "online_challenge =\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -219,6 +224,8 @@ inline Config load(const std::filesystem::path& path) {
             config.online_name = value;
         } else if (key == "online_server") {
             config.online_server = value;
+        } else if (key == "online_challenge") {
+            config.online_challenge = value;
         } else if (key == "discord_status") { // ==== discord ====
             config.discord_status = parse_bool(value);
             if (!config.discord_status) std::cout << "CONFIG line " << number << ": discord_status needs on or off, got \"" << value << "\"\n";
@@ -265,7 +272,8 @@ inline Config load(const std::filesystem::path& path) {
               << ", discord_status " << (config.discord_status ? (*config.discord_status ? "on" : "off") : "(unset: on)")
               << ", online " << (config.online ? (*config.online ? "on" : "off") : "(unset: off)")
               << ", online_name " << (config.online_name && !config.online_name->empty() ? *config.online_name : "(unset)")
-              << ", online_server " << (config.online_server && !config.online_server->empty() ? *config.online_server : "(unset: the build's)") << '\n';
+              << ", online_server " << (config.online_server && !config.online_server->empty() ? *config.online_server : "(unset: the build's)")
+              << ", online_challenge " << (config.online_challenge && !config.online_challenge->empty() ? *config.online_challenge : "(unset: free skate)") << '\n';
     return config;
 }
 

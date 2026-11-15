@@ -66,9 +66,73 @@ The build prints the build id (`online: release 0.3.4, build 6342bfb2`); the ser
   bundle and the retail board: no remote look is built), each under its name in its player colour; hidden after three
   seconds without frames.
 - Joins, leaves, chat lines and connection notices show as hudcentral messages.
-- Freeskate activities and challenges are not played. A proposed activity is accepted and left as it loads
-  (`LeaveChallenge`), because a proposal waits for every skater in the game's world: the other players can still play
-  it and this game watches from the lobby.
+- Freeskate activities are not played. A proposed activity is accepted and left as it loads (`LeaveChallenge`),
+  because a proposal waits for every skater in the game's world: the other players can still play it and this game
+  watches from the lobby.
+- Challenges: see "Challenges" below.
+
+## Challenges (2026-11-15)
+
+config.ini `online_challenge = <name>` (or `--online-challenge NAME`) plays a challenge instead of free skate: the
+name of a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district the player is in
+(`1up_univ_01`, `skate_univ_01`, `ots_univ_01_ol`, `hom_univ_01` ...; 72 in the three districts, listed at start from
+the retail challenge bank: `skate3_challenge_lab db.big --challenges`). The game joins a game of that challenge or
+makes one (PlayNow Custom: type, key), arrives at the challenge's start locator, and plays its rounds.
+
+**How a round runs (the Rust port's protocol, its docs/online/facts.md).** Not TU3's lockstep of simulations: each
+game simulates only its own skater and sends, tick by tick, the facts the challenge reads of it (a `MissionFrame`:
+the trigger tester's three points, air / sequence / wipeout / Hall of Meat events ..., `online/facts.hpp`, a port of
+`skate2-core/src/online/facts.rs`: 23 smooth floats as Elias-gamma deltas against a two-point extrapolation, the rest
+as an XOR delta of a fixed layout). Every game runs the whole challenge script for every player on those frames, in
+the same tick order, so turns, scores and results come out of the shared run.
+
+- `tools/deck_viewer/online_challenge.hpp` `online_challenge::Host`: TU3's own challenge graph (the `missions/`
+  ChallengeRuntime, as Party Play runs it: research/PARTY_PLAY.md) with one seat per player. The local seat is fed from
+  the ScoreModule's events (the Party Play mapping), the others from the network. Game mode 5
+  (`Challenge.GameMode.OnlineChallenge`), `Online.IsOnline` true, `Online.GetLocalPlayerID` this game's index.
+- Pacing (the Rust port's `Round::contributors`): before the first turn every player paces (sends its facts every
+  tick; a tick runs once every pacing player's facts for it are in); once `AI.RepositionAI(..., setCamera = true)`
+  names a turn player, that player and any player being teleported. Both flags are set at the call, as the Rust
+  port's `challenge/natives.rs` does. FOUND: Skate 3's `1up` graph switches turns with `Online.SwitchCamera` only, so
+  in 1-Up every player paces every tick. A player that begins to pace again starts a new stint.
+- Script random numbers: `Sk8::Random::RandValue` as the Rust port has it (six words, add with carry), seeded from
+  the Challenge reset's seed: every game draws the same start player and bonus objective.
+- Sync points: `spot_battle` and `hall_of_meat` call `Online.OnlineChallengeRoundSyncPoint(round, location)` in
+  `countdown` and wait for the message `onlinesynccomplete` (its handler: `Online.UnpauseSim`, `AI.PinAI(LocalPlayerID)`,
+  the teleport delay timer). The host stops its ticks and facts there, the session sends `SyncPoint{round}`, and on the
+  server's release every game counts its ticks from `sync points so far << 20` and the script gets the message.
+- Round flow in `online_play::Session` (the server's, server.rs): `GameReset(LoadChallenge)` -> the game loads the
+  challenge (database, graph, mission locations and volumes: seconds, the connection says `Busy`) and answers
+  `ChallengeLoaded`; `GameReset(Challenge)` -> the round starts (its participants table = the player indices, its
+  seed); `Facts` both ways; `Complete` when the script calls `Online.OnlineChallengeComplete` (its own row = this
+  game's result); `Results` after `AllPlayersComplete`; `FinalResults` -> the rows as central messages, ticks stop;
+  `ExitPostChallenge` -> the host sends `ResetAttributes` (the same challenge again); `GameReset(LobbySkate)` -> the
+  round is over. A player who leaves is disconnected at the first tick its facts are missing (`playerdisconnected`).
+- HUD: the Party Play screens the same graphs drive (hudcentral, the timer, the leaderboard, the 3-2-1), the
+  challenge effect fade. The local skater is pinned / teleported by the script; the others move on their own games.
+- HOST (labelled in the code): no lobby screen yet, so the game's host starts the challenge 15 s after a second
+  skater is in the world (`--online-start SECONDS`, 0 = never; `--online-start-alone` test aid) and again after each
+  round; voting is off (`GameMode.GetMinPlayersForVoting` answers 99 online: the voting HUD is not ported, retail
+  needs 3 players for it); presentations, scenes and highlight reels are not played and complete on the next tick;
+  while the simulation does not step (pause menu) the skater stands and its facts still go out; a game that fell
+  behind sends up to three standing ticks more per tick to catch up.
+
+**Which games the Rust port's players share.** A Rust-port game on a Skate 3 map runs Skate 3's own graph only for
+1-Up (`challenge_stategraph\1up.vlt`); its S.K.A.T.E., Spot Battle and Hall of Meat run Skate 2's scripts over the
+Skate 3 spot (skate3.rs ONLINE_GRAFTS), which this port does not have, and two games running different scripts cannot
+share a round. The server lists and matches a game only for clients whose `Content` message has its key
+(server.rs `listed`, `play_now`), so:
+
+- this game sends `Content` after sign-in: the free skate locations and its challenges' keys;
+- 1-Up games use the retail key (`StringHash64` of the collection's name): both ports' players meet in them;
+- S.K.A.T.E., Spot Battle and Hall of Meat games are made under a key of this port's own
+  (`StringHash64("skate3-native/" + name)`, `online_play::challenge_wire_key`): this port's players find each other
+  there and the Rust port's players are never offered the game.
+
+**Checked.** Lab: `skate3_challenge_lab db.big x --party-all 2 --online --game-mode 5` runs all 72 placed challenges
+of the four graphs to their end as network games (auto-play). Two hidden game clients through the real Rust server
+(built locally with the release key): see HANDOFF.md for the runs. `online_net` test: the facts coder's round trip,
+the `Facts` message.
 
 ## The pose on the wire
 
@@ -109,7 +173,12 @@ LEFTUPLEGTWIST 77). PROVISIONAL: the rest pose of the 21 bones Skate 3 lacks is 
 - No protocol field says which physics a player uses (the Rust port's `skate3_physics` flag is local only), so
   nothing is reported.
 - Remote looks (recipes), remote sound (the audio record), the trick HUD record, spectating cameras, chat entry,
-  the lobby browser / online menus, teleporting to the game's spawn point, challenges and activities.
+  the lobby browser / online menus (a challenge is chosen in config.ini), freeskate activities (Skate 3's
+  `freeskate_ol_*` type 42 graphs), Death Race (`race_shared`), online voting, the results screen (the rows show as
+  central messages).
+- Challenges against a Rust-port game: PROVISIONAL. Not ported from the Rust port: the presentation leader rule (scene
+  and speech ends come only from the first pacing player's `FactsNotes.presented`), its Lua numbers (float; this
+  port's handlers compute in double) and its own natives' details. See HANDOFF.md for what was run.
 - The puppets are copies of the player's own bundle; with puppets reserved the viewer cannot swap the player's
   character in place (`replace_character` refuses while extra actors exist).
 - The puppet board is the rigid retail board on the SKATEBOARD_ROOT bone (trucks and wheels do not turn).
