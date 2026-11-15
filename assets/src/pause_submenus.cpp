@@ -318,6 +318,84 @@ constexpr std::array<const char*, 7> kExtrasOptions{"ID_EXTRA_CHEAT_CODE", "ID_E
                                                     "ID_EXTRA_PRE_SELL_CODE", "ID_EXTRA_CREDITS", "ID_EXTRA_LICENSES", "ID_SKATE_REEL_VIDEOS"};
 constexpr std::array<const char*, 2> kVideos{"ID_ATTRACT_VIDEO", "ID_EXTRA_VIDEO_1"}; // fe_movie entries shown in Extras
 } // namespace
+// ---------------------------------------------------------------- ==== online ==== Player List (online/friends.swf)
+PlayerListScreen::PlayerListScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "PlayerList", {"PlayerList"}) {}
+AptValue PlayerListScreen::global(std::string_view name) {
+    // The state registers its four mode names in this order (0x83027B84..); INFERRED value = index. It sends 1 on a select
+    // (8262DB80), 2 on B in the sub-menu (8262C408), 3 for the empty list's popup (8262E3A0).
+    static constexpr std::array<std::string_view, 4> kModes{"InitList", "GoToSubMenu", "GoToRootMenu", "HideList"};
+    constexpr std::string_view prefix = "FEPlayerListScreenMode_";
+    if (name.starts_with(prefix))
+        for (std::size_t i = 0; i < kModes.size(); ++i) if (name.substr(prefix.size()) == kModes[i]) return AptValue::of(static_cast<int>(i));
+    return RetailScreen::global(name);
+}
+void PlayerListScreen::on_prepare() {
+    rows_ = players ? players() : std::vector<Player>{};
+    actions_.clear();
+    level_ = selected_ = 0;
+    refresh_ = 0.0;
+    action_.reset();
+}
+void PlayerListScreen::on_open() { queue_state(rows_.empty() ? 3 : 0); } // InitList; HideList with nobody to list
+void PlayerListScreen::update(double seconds) {
+    RetailScreen::update(seconds);
+    if (!ready() || !players) return;
+    refresh_ += seconds;
+    if (refresh_ < 0.5) return;
+    refresh_ = 0.0;
+    auto now = players();
+    if (now == rows_) return;
+    rows_ = std::move(now);
+    if (level_ == 1) { level_ = 0; set_state(2); } // the sub-menu closes (its player may be the one who left)
+    selected_ = 0;
+    set_state(rows_.empty() ? 3 : 0);
+}
+bool PlayerListScreen::on_input(FeInput in) { // ReceiveInput 8262C408
+    if (in == FeInput::back) {
+        if (level_ == 0) return true;
+        level_ = 0;
+        play_sound("FE_SOUND_CORE_B_BUTTON");
+        set_state(2); // GoToRootMenu
+        return false;
+    }
+    update_input(key_of(in)); // up / down / A are the movie's (menu_picker)
+    return false;
+}
+std::optional<AptValue> PlayerListScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    if (object == "Game") {
+        if (method == "GetMenuItems") { // level 0: "#%s" a player; level 1: the action labels (table 0x83027B54 by action code)
+            std::vector<AptValue> items;
+            if (level_ == 0) for (const auto& p : rows_) items.push_back(AptValue::of("#" + p.name));
+            else for (const int code : actions_) items.push_back(AptValue::of(std::string(code == 5 ? "ID_ONLINE_HUB_KICK_PLAYER" : "ID_PLAYER_LIST_MAKE_HOST")));
+            return array(std::move(items));
+        }
+        if (method == "OnMenuGetItemEnabled") return AptValue::of(true);
+        if (method == "OnMenuHilight") return AptValue{};
+        if (method == "OnMenuSelect") { // 8262DB80
+            const int index = static_cast<int>(arg_number(args, 1));
+            if (level_ == 0) {
+                if (index < 0 || static_cast<std::size_t>(index) >= rows_.size()) return AptValue{};
+                selected_ = index;
+                actions_.clear();
+                if (is_host && is_host()) actions_ = {5, 9}; // 8262C5B8: Kick and Make Host are the host's, on a player who is not the host
+                if (actions_.empty()) return AptValue{};     // HOST: nothing a guest can do to a player here
+                level_ = 1;
+                queue_state(1); // GoToSubMenu
+            } else if (index >= 0 && static_cast<std::size_t>(index) < actions_.size() && static_cast<std::size_t>(selected_) < rows_.size()) {
+                const auto& p = rows_[static_cast<std::size_t>(selected_)];
+                action_ = Action{actions_[static_cast<std::size_t>(index)], p.id, p.name};
+            }
+            return AptValue{};
+        }
+    }
+    if (object == "PlayerList") {
+        if (method == "PlayerListGetHeaderArray") return array(std::vector<AptValue>(rows_.size(), AptValue::of(false)));
+        if (method == "PlayerListTitle") return AptValue::of(std::string("ID_PLAYER_LIST_PLAYERS_TITLE"));
+        if (method == "PlayerListSubMenuTitle") return AptValue::of("#" + (static_cast<std::size_t>(selected_) < rows_.size() ? rows_[static_cast<std::size_t>(selected_)].name : std::string()));
+    }
+    return RetailScreen::native(object, method, args);
+}
+
 ExtrasScreen::ExtrasScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Extras", {}) {}
 bool ExtrasScreen::is_open() const {
     return RetailScreen::is_open() || (credits_ && credits_->is_open()) || (code_popup && code_popup->is_open()) || accepted_code_;

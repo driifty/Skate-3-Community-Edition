@@ -499,6 +499,12 @@ struct RemoteView {
     std::uint8_t slot = 0;
     Mat4 root = identity();
     std::vector<net::Bone> pose; // empty: nothing to show yet
+    int round_index = -1;        // the player's index in the round under way (-1: not in it)
+    // The player's own game camera at the moment on show (the frames carry it on sample ticks: the Rust port's
+    // remote_skater.rs camera_at): the camera matrix (rows X = up x at, up, at; then the position) and the camera
+    // frame's vertical field of view in degrees. A round shows it while the view is on that player (spectating).
+    std::optional<Mat4> camera;
+    float camera_fov = 0.f;
 };
 
 class Session {
@@ -733,12 +739,13 @@ public:
         std::string name;
         std::uint8_t slot = 0;
         bool local = false, host = false;
+        std::uint64_t user_id = 0;
     };
     std::vector<LobbyPlayer> lobby_players() const {
         std::vector<LobbyPlayer> players;
         if (!in_game_) return players;
-        players.push_back({nickname_, slot_, true, host_ == user_id_});
-        for (const auto& [id, remote] : remotes_) players.push_back({remote.name, remote.slot, false, remote.user_id == host_});
+        players.push_back({nickname_, slot_, true, host_ == user_id_, user_id_});
+        for (const auto& [id, remote] : remotes_) players.push_back({remote.name, remote.slot, false, remote.user_id == host_, remote.user_id});
         std::sort(players.begin(), players.end(), [](const LobbyPlayer& a, const LobbyPlayer& b) { return a.slot < b.slot; });
         return players;
     }
@@ -789,6 +796,19 @@ public:
         if (type == game_type_ && key == location_) return false;
         std::cout << "ONLINE the host moves the game to " << name << '\n';
         client_->send(net::client_message::request_change(type, key));
+        return true;
+    }
+    // The Player List's host actions (the server's KICK_PLAYER / MAKE_HOST requests, by user id).
+    bool kick(std::uint64_t user_id) {
+        if (!client_ || !in_game_ || host_ != user_id_ || user_id == user_id_ || !remotes_.contains(user_id)) return false;
+        std::cout << "ONLINE the host kicks " << name_of(user_id) << '\n';
+        client_->send(net::client_message::game_request(net::request::KICK_PLAYER, user_id));
+        return true;
+    }
+    bool make_host(std::uint64_t user_id) {
+        if (!client_ || !in_game_ || host_ != user_id_ || user_id == user_id_ || !remotes_.contains(user_id)) return false;
+        std::cout << "ONLINE the host hands the session to " << name_of(user_id) << '\n';
+        client_->send(net::client_message::game_request(net::request::MAKE_HOST, user_id));
         return true;
     }
     // Host Actions: Make Session Private / Public.
@@ -879,6 +899,14 @@ public:
     // The local skater at simulation tick count `ticks` (the simulation's own counter; a lower one than before is a
     // respawn): its root, pose on the wire rig, twist ratios (arm, forearm, forearm1, up-leg), board speed, and whether
     // it was just teleported.
+    // This game's own camera for the frames (TU3 / the Rust port: CameraMan's frame, CameraPresentation::DoSimSubmit): the
+    // camera matrix (rows X = up x at, up, at; then the position) and the frame's vertical field of view in degrees. The
+    // other games show it when their view is on this player. Set before send_local; never the camera of a player this
+    // game is itself watching.
+    void set_local_camera(const Mat4& camera, float fov_degrees) {
+        const Quat q = quat_of(camera);
+        local_camera_ = {camera[12], camera[13], camera[14], q.x, q.y, q.z, q.w, fov_degrees};
+    }
     void send_local(std::uint64_t ticks, const Mat4& root, std::vector<net::Bone> pose, const std::array<float, 4>& twist, float speed, bool teleported) {
         if (!client_ || !in_game_) return;
         if (!local_started_) {
@@ -924,6 +952,13 @@ public:
             last_pose_ = pose;
             frame.pose = std::move(pose);
             frame.twist = twist;
+            if (local_camera_) { // the rotation on the side of the one last sent, so a receiver blends it the short way
+                std::array<float, 8> camera = *local_camera_;
+                if (last_camera_ && (*last_camera_)[3] * camera[3] + (*last_camera_)[4] * camera[4] + (*last_camera_)[5] * camera[5] + (*last_camera_)[6] * camera[6] < 0.f)
+                    for (std::size_t lane = 3; lane < 7; ++lane) camera[lane] = -camera[lane];
+                last_camera_ = camera;
+                frame.camera.assign(camera.begin(), camera.end());
+            }
         }
         run_.push_back(std::move(frame));
         if (!ends) return;
@@ -944,6 +979,9 @@ public:
             view.puppet = remote.puppet;
             view.name = remote.name;
             view.slot = remote.slot;
+            if (round_running_)
+                for (std::size_t k = 0; k < round_users_.size(); ++k)
+                    if (round_users_[k] == user_id) view.round_index = static_cast<int>(k);
             if (remote.puppet >= 0 && remote.newest && now_ - remote.last_arrival <= 3.0) sample(remote, frame_seconds, view);
             else remote.showing = false; // frames stopped for three seconds: gone until they come again
             views.push_back(std::move(view));
@@ -1717,6 +1755,35 @@ private:
                 for (std::size_t lane = 8; lane < 11; ++lane) a[lane] += (b[lane] - a[lane]) * t;
             }
         }
+        // The owner's camera: the samples around the tick on show, blended as a replay's recorded camera is
+        // (CameraFrame::Lerp: the rotation slerped, the position and field of view lerped); the newest one at or before
+        // it where no later one has come or a teleport separates them.
+        const net::NetFrame* camera_before = nullptr;
+        const net::NetFrame* camera_after = nullptr;
+        for (auto it = after; it != remote.frames.begin();) {
+            --it;
+            if (it->second.camera.size() == net::CAMERA_VALUES) {
+                camera_before = &it->second;
+                break;
+            }
+        }
+        if (!camera_before) return;
+        for (auto it = after; it != remote.frames.end(); ++it)
+            if (it->second.camera.size() == net::CAMERA_VALUES) {
+                camera_after = &it->second;
+                break;
+            }
+        std::array<float, net::CAMERA_VALUES> c{};
+        std::copy(camera_before->camera.begin(), camera_before->camera.end(), c.begin());
+        Quat cq = normalized({c[3], c[4], c[5], c[6]});
+        if (camera_after && !teleported(camera_before->tick, camera_after->tick)) {
+            const float t = static_cast<float>(std::clamp((shown - camera_before->tick) / std::max(1.0, static_cast<double>(camera_after->tick - camera_before->tick)), 0.0, 1.0));
+            const auto& b = camera_after->camera;
+            cq = slerp(cq, normalized({b[3], b[4], b[5], b[6]}), t);
+            for (const std::size_t lane : {std::size_t(0), std::size_t(1), std::size_t(2), std::size_t(7)}) c[lane] += (b[lane] - c[lane]) * t;
+        }
+        view.camera = rigid(cq, c[0], c[1], c[2]);
+        view.camera_fov = c[7];
     }
 
     static constexpr double playout_delay = 7.0; // ticks behind the newest frame: a run's three and a late run's worth
@@ -1774,6 +1841,7 @@ private:
     std::vector<net::NetFrame> run_;
     std::vector<net::Bone> last_pose_;
     std::optional<Quat> last_root_;
+    std::optional<std::array<float, 8>> local_camera_, last_camera_; // set_local_camera; the one last sent
     std::uint32_t wire_tick_ = 0, run_tick_ = 0;
     std::uint64_t local_ticks_ = 0;
     bool local_started_ = false, last_teleport_ = false, recipe_sent_ = false;

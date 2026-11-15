@@ -328,6 +328,55 @@ checked against the user's video.
   1-Up round between two clients: the panel goes as the round loads, the round's leaderboard takes the movie, the panel
   is back after the results.
 
+**What a round shows: spectating, the letters board, the results (2026-11-15; the user: "skate doesnt really work, a
+normal skate game should have the other player spectated when its there turn").** Found by taking a PNG of a two-client
+S.K.A.T.E. round every few hundred frames (test aid: env `SKATE3_ONLINE_SHOTS=<dir>` + `SKATE3_ONLINE_SHOT_EVERY=<frames>`,
+scratchpad `round-shots.ps1`; the HUD groups' state is logged as `ONLINE_CHALLENGE hud ...`).
+- **Spectating.** The view of a round is on one player: TU3's `SkaterManager::SetLocalIndex`, set by `Online.SwitchCamera`
+  and by a teleport that takes the camera (`AI.RepositionAI`'s setCamera, as its fade out ends); `Host::view_player`.
+  When that is another player the game shows that player's OWN game camera, which the frames carry on sample ticks
+  (`NetFrame::camera`: position, rotation quaternion, the camera frame's vertical field of view in degrees; the Rust port's
+  `remote_skater.rs camera_values / camera_at` and `online_challenge.rs online_view`). The port did neither half: it sent
+  no camera (so a Skate 2 player whose view went to this port's skater kept their own camera) and never showed one. Now
+  `Session::set_local_camera` sends this game's camera (never the one it is watching) and `RemoteView::camera` is the
+  remote one at the moment on show (rotation slerped, position and FOV lerped, not across a teleport); `main.cpp` cuts
+  to it while the view is on that player and back when it returns. The camera matrix is TU3's camera frame: rows X = up
+  x at, up, at (the `look_basis` of `camera_rig.cpp`), then the position; a proper rotation, so it goes as a quaternion.
+  NOT run against the Rust game: only port to port, where both ends use the same conversion.
+- **The letters board of a SKATE 2 graph.** The leaderboard movie lists its rows by rank (`Leaderboard_GetLeaderboardNameBlock`
+  8265E510: the row whose rank is 1, 2, ...). TU3's graphs keep the ranks a ranking; SKATE 2's S.K.A.T.E. graph leaves a
+  player's rank 0 until the player is out, which put one player's name, colour and turn arrow on every row. HOST: ranks
+  that are not 1..n each once are shown in order: the players still in by player index, then the ones out by rank.
+- **The results.** TU3's throwdown types (1-Up, S.K.A.T.E.) end on `challenge/throwdownresults` (as Party Play shows it,
+  `PauseMenuHost::open_throwdown_results`): the server's board is each game's own row (its rank, the letters as its
+  score). HOST: one option, Continue; the screen also goes with the next round, the session, or after twelve seconds.
+  The other types still list their standings as lines.
+- **The spot's arrows.** `VisualIndicators` (Spot Battle's blue arrows over the spot): the round host keeps the nodes as
+  Party Play does (`Host::indicators`), and one drawer (`main.cpp draw_indicators`) serves both; a round's arrows go over
+  the career's sign-up emblems of that frame.
+- Not done (Party Play has the first for TU3's graphs): the intro banner and the scene's own camera (an online scene
+  only takes its time), the turn player's trick names on the watcher's HUD, the ABD list and the big letter message
+  (state only in both).
+
+**The Player List, Quit Session, the tabs (2026-11-15; the user: "player list has a UI use it", "i cant leave a game it
+doesnt do anything", "the carreer section is still there with nothing to press in online normally its just not there
+at all").**
+- Player List is TU3's screen: `online/friends.swf` (screen registry entry 64, FE state 57) in its Players mode,
+  `PlayerListScreen` (`assets/pause_submenus.*`; notes `online-player-list.md`): the session's other players a row; A on
+  one opens the movie's sub-menu with the host's Kick (TU3's confirmation `ID_MESSENGER_KICK_CONFIRM`) and Make Host
+  (the server's KICK_PLAYER / MAKE_HOST requests); a join or leave refreshes the list. Alone, TU3's state shows the popup
+  "You are the only player in the session." instead of the list, and so does the port. HOST: TU3's rows for everyone
+  (Send Friend Request, View gamer card) are the console's and are left out, so A does nothing for a guest.
+- Quit Session leaves at once. The port had put a Yes / No popup in front with No as its default, so A did nothing; TU3
+  has no confirmation (the user's capture goes straight to the loading screen).
+- An online mode's tab with no row to press is not shown (`CrossbarMenuModel::visible_tabs`): TU3's tables give
+  ONLINE_FREESKATE a Main tab (skate.Profile: Career) and a Create tab (Replay Editor), whose rows the port greys out.
+  The pause menu of a session then opens on the Xbox LIVE tab, with Learn and Options beside it, as ONLINE_CHALLENGE's.
+- RUN hidden, local Rust server, menu inputs: the list with one other player, the sub-menu (Kick, Make Host), Quit
+  Session from a private lobby (offline at once, Career crossbar), the free skate session's three tabs; a S.K.A.T.E.
+  round of two clients with each watching the other's turn through the other's camera, the board listing both, and the
+  results screen on the one left when the other went. NOT run: Kick and Make Host through to the server's answer.
+
 **S.K.A.T.E., Spot Battle and Hall of Meat with the Skate 2 port's players: SKATE 2's own scripts (2026-11-15).** For
 these three types on a Skate 3 map the Rust port runs SKATE 2's state graph of a template challenge (its
 `ChallengeCore.vlt`: `ol_skate_01_ot_plazastairs`, `f_1a_24_ots_svm13_rockgap_ol`, `ol_hom_20_svm05_megacompound`) with

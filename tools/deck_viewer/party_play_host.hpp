@@ -252,6 +252,8 @@ public:
     // The challenge's VisualIndicators nodes now up (every group): a location's world matrix (row-major, row 3 = position),
     // its ribbon_indicator / ribbon_spline_colour keys. Type 1 (a world-space arena spline) is kept but not drawn yet.
     struct Indicator { int type = 0; std::string locator; std::uint64_t spline = 0, ribbon_indicator = 0, colour = 0; Matrix at{}; bool placed = false; };
+    // ==== online ==== the same decode for an online round's indicators (online_challenge.hpp)
+    static bool decode_indicator(const V& item, Indicator& n) { return indicator_of(item, n); }
     std::vector<Indicator> indicators() const {
         std::vector<Indicator> out;
         for (const auto& [group, nodes] : indicator_groups_) for (const auto& [key, n] : nodes) out.push_back(n);

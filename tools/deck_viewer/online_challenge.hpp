@@ -415,7 +415,12 @@ public:
     // Online.SwitchCamera: the skater manager's local index (the view stays on this game's own skater: HOST). As the
     // Rust port has it (challenge/players.rs switch_camera, world.local_player): Online.GetLocalPlayerID answers that
     // index for the rest of the tick, and this game's own again from the next one.
-    void set_input_player(int id) override { camera_player_ = tick_local_ = id; }
+    void set_input_player(int id) override { camera_player_ = tick_local_ = view_player_ = id; }
+    // The player the view is on (TU3 SkaterManager::SetLocalIndex, "the camera's and HUD's skater"): the last one
+    // Online.SwitchCamera named or a teleport took the camera to (AI.RepositionAI's setCamera, as its fade out ends), as
+    // the Rust port follows it (online_challenge.rs online_switch_camera). This game's own skater until then. When it is
+    // another player, the game shows that player's own camera (the frames carry it): spectating.
+    int view_player() const { return view_player_ < 0 ? local_ : view_player_; }
     void set_active_player(int) override {}
     bool online() const override { return true; }
     int local_player() const override { return tick_local_; }
@@ -497,7 +502,7 @@ public:
         const auto move = [this, id, locator, m, moved, pos, set_local]() {
             Seat& p = seats_[static_cast<std::size_t>(id)];
             p.inside.clear();
-            if (set_local) tick_local_ = id; // SetLocalIndex with the teleport (at once, or as the fade out ends)
+            if (set_local) tick_local_ = view_player_ = id; // SetLocalIndex with the teleport (at once, or as the fade out ends)
             if (!moved || id != local_) return;
             Matrix spot = m; // GetSpawnLocation(location, posID): players sharing a locator stand 1.2 m apart (HOST)
             for (int k = 0; k < 3; ++k) spot[static_cast<std::size_t>(12 + k)] += spot[static_cast<std::size_t>(k)] * 1.2f * static_cast<float>(pos);
@@ -515,6 +520,43 @@ public:
     }
     void loading_screen(bool open, bool instant) override { fades_.loading_screen(open, instant); }
     bool teleport_fade_in_progress() const override { return fades_.transition(); }
+    // VisualIndicators (Spot Battle's arrows over the spot), kept as Party Play keeps them (party_play_host.hpp: one node a
+    // locator, AddVisualIndicator 82D4F720 / RemoveVisualIndicator 82D4F7E8) for the host to draw.
+    using Indicator = party_play::Host::Indicator;
+    std::vector<Indicator> indicators() const {
+        std::vector<Indicator> out;
+        for (const auto& [group, nodes] : indicator_groups_)
+            for (const auto& [key, n] : nodes) out.push_back(n);
+        return out;
+    }
+    void indicator_add(int group, const V& item) override {
+        Indicator n;
+        if (!party_play::Host::decode_indicator(item, n)) {
+            log.push_back("ONLINE_CHALLENGE indicator: not a visual indicator item (" + std::to_string(item.raw.size()) + " bytes)");
+            return;
+        }
+        auto& nodes = indicator_groups_[group];
+        const auto key = n.type == 1 ? std::to_string(n.spline) : n.locator;
+        if (nodes.contains(key)) return;
+        if (n.type == 0) {
+            if (const auto it = index_.locations.find(n.locator); it != index_.locations.end()) {
+                for (int r = 0; r < 4; ++r)
+                    for (int c = 0; c < 4; ++c) n.at[static_cast<std::size_t>(4 * r + c)] = it->second.rows[r][c];
+                n.placed = true;
+            } else {
+                log.push_back("ONLINE_CHALLENGE indicator: no location " + n.locator);
+            }
+        }
+        log.push_back("ONLINE_CHALLENGE indicator added (group " + std::to_string(group) + ", type " + std::to_string(n.type) + ", " + key + (n.placed ? ")" : ", not placed)"));
+        nodes.emplace(key, n);
+    }
+    void indicator_remove(int group, const V& item) override {
+        Indicator n;
+        const auto it = indicator_groups_.find(group);
+        if (it == indicator_groups_.end() || !party_play::Host::decode_indicator(item, n)) return;
+        it->second.erase(n.type == 1 ? std::to_string(n.spline) : n.locator);
+    }
+    void indicator_group_delete(int group) override { indicator_groups_.erase(group); }
     // The scripts pin and unpin vars.LocalPlayerID: each game its own skater.
     void pin_player(int id, bool pin) override {
         if (id != local_ || pinned_ == pin) return;
@@ -642,7 +684,7 @@ private:
             log.push_back("ONLINE_CHALLENGE teleport: no location " + locator + " (player " + std::to_string(id + 1) + ")");
         }
         const auto move = [this, id, locator, m, pos, set_local]() {
-            if (set_local) tick_local_ = id; // SetLocalIndex (at once, or as the fade out ends)
+            if (set_local) tick_local_ = view_player_ = id; // SetLocalIndex (at once, or as the fade out ends)
             if (id != local_ || id < 0 || id >= player_count() || seats_[static_cast<std::size_t>(id)].disconnected) return;
             if (m) {
                 Matrix spot = *m; // GetSpawnLocation(location, posID): players sharing a locator stand 1.2 m apart (HOST)
@@ -1132,7 +1174,8 @@ private:
     std::unique_ptr<sm::ChallengeContext> context_;
     std::unique_ptr<sm::ChallengeRuntime> runtime_;
     std::vector<Seat> seats_;
-    int local_ = 0, turn_ = -1, camera_player_ = 0;
+    int local_ = 0, turn_ = -1, camera_player_ = 0, view_player_ = -1;
+    std::map<int, std::map<std::string, Indicator>> indicator_groups_; // VisualIndicators groups by CreateGroup id
     int tick_local_ = 0;             // Online.GetLocalPlayerID this tick (see set_input_player)
     std::vector<double> hud_loaded_; // the HUD groups created since the last tick's flush: their hudloaded hashes
     // The presentation director.

@@ -208,6 +208,10 @@ public:
     // ==== online ==== Called as the Challenge Map screen is about to open, with whether the Online Challenge Map row
     // opened it: the host fills the model with that map's listings (the career's, or the online ones).
     std::function<void(bool online)> map_opening;
+    // ==== online ==== The Player List row opens its screen (add_screen "PlayerList") when this says there is someone to
+    // list; alone in the session (or without the screen) the row is the host's (take_online_action: TU3's "You are the only
+    // player in the session." popup).
+    std::function<bool()> player_list_ready;
     std::vector<std::string> events;   // FE state transitions, for diagnostics
     // A on a sub-option row (StartHub OnMenuSelect 0x8261E4A0, by the item's sub_option_kind); true closes the pause stack
     // (PopToState(0)), as On Screen Help does.

@@ -621,11 +621,31 @@ const std::vector<std::string>& CrossbarMenuModel::online_rows(const CrossbarTab
     return tab.items;
 }
 
+// ==== online ==== HOST: rows of the online modes this port has nothing behind (Xbox LIVE contacts and invites), and the
+// ones that would take the player out of the running game's world (the replay editor, the Trick Guide's scene, the career
+// profile). Host Actions is the host's (Make Session Private / Public).
+bool CrossbarMenuModel::online_row_enabled(std::string_view name) const {
+    if (name == "Contacts" || name == "XBLPartyInvite" || name == "ViewInvites" || name == "SignIn" || name == "ReplayEditor" || name == "TrickGuide" ||
+        name == "SkateProfileOffline") return false;
+    if (name == "HostOptions") return facts.online_host;
+    return true;
+}
+
 std::vector<const CrossbarTab*> CrossbarMenuModel::visible_tabs() const {
     std::vector<const CrossbarTab*> out;
-    for (const auto& tab : mode_->tabs)
-        if (!(facts.challenge_active && (mode_->key == "Career" || mode_->key == "CareerPark") && tab.category == "Multiplayer"))
-            out.push_back(&tab);
+    for (const auto& tab : mode_->tabs) {
+        if (facts.challenge_active && (mode_->key == "Career" || mode_->key == "CareerPark") && tab.category == "Multiplayer") continue;
+        // ==== online ==== HOST (the user: "the career section is still there with nothing to press in online, normally
+        // it's just not there at all"): TU3's tables give ONLINE_FREESKATE a Main tab (skate.Profile: Career) and a Create
+        // tab (Replay Editor), whose rows this port greys out. A tab of an online mode with no row to press is not shown.
+        if (!mode_->variants.empty()) {
+            bool usable = false;
+            for (const auto& name : tab.category == "Multiplayer" ? online_rows(tab) : tab.items)
+                if (tables_->item(name) && online_row_enabled(name) && !(name == "Project10" && !facts.project10_unlocked)) usable = true;
+            if (!usable) continue;
+        }
+        out.push_back(&tab);
+    }
     return out;
 }
 
@@ -659,12 +679,7 @@ bool CrossbarMenuModel::item_enabled(int option, int menu) const {
     const bool park = mode_->key == "CareerPark" || mode_->key == "FreePlayPark";
     const auto& name = r[static_cast<std::size_t>(option)]->name;
     if (park && (name == "SkateReel" || name == "SkateWith")) return false;
-    // ==== online ==== HOST: rows of the online modes this port has nothing behind (Xbox LIVE contacts and invites), and
-    // the ones that would take the player out of the running game's world (the replay editor, the Trick Guide's scene).
-    // Host Actions is the host's (Make Session Private / Public).
-    if (!mode_->variants.empty() && (name == "Contacts" || name == "XBLPartyInvite" || name == "ViewInvites" || name == "SignIn" ||
-                                     name == "ReplayEditor" || name == "TrickGuide" || name == "SkateProfileOffline")) return false;
-    if (!mode_->variants.empty() && name == "HostOptions") return facts.online_host;
+    if (!mode_->variants.empty()) return online_row_enabled(name); // ==== online ====
     return true;
 }
 int CrossbarMenuModel::current_option_index() const { return option_.empty() ? 0 : option_[static_cast<std::size_t>(menu_)]; }

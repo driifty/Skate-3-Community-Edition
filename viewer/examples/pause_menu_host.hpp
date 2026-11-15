@@ -391,6 +391,7 @@ public:
         return true;
     }
     const assets::TrickGuideScreen* trick_guide()const{return trick_guide_;}
+    assets::PlayerListScreen* player_list_screen()const{return player_list_;} // ==== online ==== (the host wires its players and takes its actions)
     assets::TextEntryPopup* text_entry()const{return save_park_.get();} // Save Park's name
     // Edit Skaters: the UI slot of the player card's portrait (kPortraitWidth x kPortraitHeight RGBA), filled by the host.
     static constexpr std::uint32_t kPortraitWidth=128,kPortraitHeight=256;
@@ -1386,13 +1387,15 @@ private:
                 {"GameSettings","source/screens/options/options"},{"TrickGuide","source/screens/tricks/trickguide"},
                 {"MusicPlayer","source/screens/musicplayer/musicplayertest"},{"Extras","source/screens/main/extras"},
                 {"SkateProfileOffline","source/screens/profile/offline_skateProfile"},{"MyCareerTeam","source/screens/TeamSkater_Selection/team_management"},
-                {"ReplayEditor",replay_movie},{"EnterSkatePark","source/screens/skatepark/parksetup"}}){
+                {"ReplayEditor",replay_movie},{"EnterSkatePark","source/screens/skatepark/parksetup"},
+                {"PlayerList","source/screens/online/friends"}}){ // ==== online ==== the Player List (FE state 57's movie)
             const auto context=load_movie(movie);
             if(!context){std::cerr<<"Missing FE movie "<<movie<<" ("<<row<<")\n";continue;}
             try{
                 std::unique_ptr<assets::RetailScreen> screen;
                 const std::string_view name=row;
-                if(name=="TrickGuide"){auto guide=std::make_unique<assets::TrickGuideScreen>(context);trick_guide_=guide.get(); // ==== trick guide ====
+                if(name=="PlayerList"){auto list=std::make_unique<assets::PlayerListScreen>(context);player_list_=list.get();screen=std::move(list);} // ==== online ====
+                else if(name=="TrickGuide"){auto guide=std::make_unique<assets::TrickGuideScreen>(context);trick_guide_=guide.get(); // ==== trick guide ====
                     if(o.game_big_dir)guide->db_big=*o.game_big_dir/"db.big";screen=std::move(guide);}
                 else if(name=="MusicPlayer")screen=std::make_unique<assets::MusicPlayerScreen>(context,settings_,&music_backend);
                 else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();screen=std::move(options);}
@@ -1750,6 +1753,7 @@ private:
         if(freeskate_options)freeskate_options->textures=fe_lookup;
         pause_fe->set_free_skate_options(freeskate_options.get());
         for(const auto& s:submenus_)pause_fe->add_screen(s->name(),s.get());
+        pause_fe->player_list_ready=[this]{return player_list_&&player_list_->players&&!player_list_->players().empty();}; // ==== online ====
         // Crossbar sub-options (StartHub OnMenuSelect 0x8261E4A0). Learn > On Screen Help (kind 4): sub 0 toggles the Trick
         // Analyzer (+0x9F) and turns the Manual Meter (+0xA1) off, sub 1 the reverse; then PopToState(0) closes the pause menu.
         if(park_setup_)pause_fe->add_screen("ParkSetup",park_setup_.get());
@@ -1980,6 +1984,7 @@ private:
     std::unique_ptr<assets::ConfirmPopup> cas_popup_;
     assets::TeamManagementScreen* team_=nullptr;
     assets::TrickGuideScreen* trick_guide_=nullptr;bool trick_guide_was_open_=false,keep_crossbar_=false; // ==== trick guide ====
+    assets::PlayerListScreen* player_list_=nullptr; // ==== online ==== the online modes' Player List screen
     bool cas_enter_request_=false,cas_exit_request_=false;
     std::filesystem::path cas_thumb_dir_;
     std::shared_ptr<const assets::BigArchive> cas_fe_big_; // the retail big/fedynamic.big (part thumbnails)

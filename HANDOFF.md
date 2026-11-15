@@ -20,6 +20,15 @@ Map" and "The pause menu online".
   with the host's arrow, its "Coach Frank Says" box the tutorial callout movie (hudtutorial) for 10 s a hint; both traced in
   TU3 (notes online-lobby-hud.md, research/ONLINE.md "The lobby HUD"). HOST: only hints that are true here are shown (no
   contacts on those servers). Screens checked against the video; a round still takes the leaderboard movie and gives it back.
+- ROUNDS AND MENU (same day; user: "skate doesnt really work ... the other player spectated when its there turn", "player list
+  has a UI use it", "i cant leave a game", "the carreer section is still there"): research/ONLINE.md "What a round shows" and
+  "The Player List, Quit Session, the tabs". Spectating = the turn player's own camera from the frames (the port now sends its
+  camera too: Skate 2 players could not watch this port's skater before); a Skate 2 graph's letters board listed one player on
+  every row (ranks 0 until out): fixed in the host block; 1-Up / S.K.A.T.E. end on TU3's throwdown results screen; Player List is
+  TU3's online/friends movie with the host's Kick / Make Host; Quit Session leaves at once (its popup defaulted to No); empty tabs
+  of the online modes are hidden; Spot Battle's arrows are drawn (one drawer with Party Play). Test aid: scratchpad
+  round-shots.ps1 (PNG every N frames of a two-client round). OPEN: intro banner / scene camera, the watched player's trick
+  names; the camera convention against the real Rust game; Kick / Make Host through to the server.
 
 S.K.A.T.E., SPOT BATTLE AND HALL OF MEAT SHARED WITH THE SKATE 2 RUST PORT: SKATE 2'S OWN SCRIPTS (2026-11-15, Claude online
 session; the goal check wanted the other challenge types shared with Skate 2 players and wire evidence of the Skate 3 physics

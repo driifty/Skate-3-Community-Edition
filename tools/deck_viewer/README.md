@@ -2754,7 +2754,10 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   (Online Challenge Map on the Challenge Map screen, Start Challenge, Player List, Host Actions > Make Session Private /
   Public, Quit Session = offline again, still signed in). In a lobby the HUD is TU3's: the "Challenge Lobby" / "Freeskate"
   panel (the leaderboard HUD: the game type or location, a row a player, an arrow on the host) and Coach Frank's hints
-  (the tutorial callout movie, 10 s each). config.ini
+  (the tutorial callout movie, 10 s each). In a turn-based round the view is on the player whose turn it is: another
+  player's turn shows through that player's own camera (the frames carry every game's camera). 1-Up and S.K.A.T.E. end on
+  TU3's versus results screen. Player List is TU3's screen (the host: Kick, Make Host); Quit Session leaves at once.
+  Test aid: env `SKATE3_ONLINE_SHOTS=<dir>` + `SKATE3_ONLINE_SHOT_EVERY=<frames>` takes PNGs through a round. config.ini
   `skate_barrier_break = on` is Skate 2's S.K.A.T.E. rule (getting off the board does not fail the attempt; a
   quality-of-life mod of this branch). A `--hidden` run stays offline unless `--online`. Test
   aids: `--online-trace`, `--online-start-alone`, `--online-pick` (join the first listed game), `--online-browse` (the popup
