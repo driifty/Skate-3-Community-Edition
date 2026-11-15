@@ -587,8 +587,16 @@ Map of the port's character pipeline for this: session notes `nis-actors-pipelin
 * THE TEAM FILMS are startable: `MissionHost::anywhere()` covers `anywhere_films` like the Anywhere photos (no location,
   started in place from the Challenge Map). A new-profile whole-career run completes 314 challenges, the ten team films
   included, which lets `team_film_unlock_complete` / the completionist actions count them. Story = 331 of 555 records
-  (`research/career_story_ids.txt`, CAREER_CHAIN.md). NOT YET: in the headless sweep a forced objective does not reach
-  their graph (being traced: session notes `team-films-diagnosis.md`), so they are unverified beyond "start and run".
+  (`research/career_story_ids.txt`, CAREER_CHAIN.md).
+  * Their objectives (RECOVERED, session notes `team-films-diagnosis.md`): each sub objective is one landed sequence with a
+    `multi_trick` trick (a bail, going off the board or using the session marker resets it); a master "Do any N tricks"
+    (N = 2..6) counts them; `film_anyw_11` is a single "Do any trick". No teammate, filmer, volume or locator.
+  * Two defects kept them from completing, both fixed: their `challenge_objectives_group` record lives only in the vault
+    `data/db/skatercollections`, which `ChallengeDb::follow` did not search (the graph's group was empty); and seven films
+    list the same objective record several times, which the catalogue de-duplicated (each repeat is now its own objective,
+    named `<name>@<n>`). All ten complete in the sweep (all 331 story records do), `team_film_unlock_complete` fires in the
+    full-career check and grants `cac_path_adfilm` (166 unlocks), and `film_anyw_11` runs in the game (hidden run tfilm1:
+    the objective box "Team Film Part 01 / Do any trick").
 * THE NEW TEAMMATE'S NAME: every row of the "New Teammate!" screen first opens the keyboard "Enter Skater's Name" (TU3
   OnMenuSelect 8264FB90), the entry popup of the Team Management names; the accepted name goes to the TeamData member record
   t-1 (OnUpdate 8264F750) and the row then runs (HOST: every row continues). A scripted hidden run is not asked.

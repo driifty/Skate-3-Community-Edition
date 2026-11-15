@@ -1789,6 +1789,24 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
         m.lot_parent_key = ref_key(*parent.value, parent.value->raw);
     m.owned_point_requirement = owned_groups.empty() ? 0u : owned_groups.front().points;
     for (const auto& group : killed_it_groups) m.killed_it_groups.push_back({group.members, group.points});
+    // A group may list the same objective record several times (the team films: "Do any 5 tricks" = a master objective and the
+    // same trick objective four times); each entry is an objective of its own. Every repeat becomes a copy named "<name>@<n>".
+    {
+        const auto separate = [&](std::vector<std::uint32_t>& list) {
+            std::unordered_map<std::uint32_t, int> seen;
+            for (auto& index : list) {
+                const int n = ++seen[index];
+                if (n == 1) continue;
+                missions::Objective copy = m.objectives[index];
+                copy.name += "@" + std::to_string(n);
+                m.objectives.push_back(std::move(copy));
+                index = static_cast<std::uint32_t>(m.objectives.size() - 1);
+            }
+        };
+        separate(m.owned_objectives);
+        for (auto& group : m.killed_it_groups) separate(group.objectives);
+    }
+
     return m;
 }
 

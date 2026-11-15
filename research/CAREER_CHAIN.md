@@ -468,27 +468,26 @@ pack's own bank), its `StateGraph` (column Graph: `data/db/challenge_stategraph/
 `skate3_challenge_bridge_check <data> --all` (the game-side flow without the renderer; objectives completed by force), i.e. how far
 the retail graph gets with what the game answers today. Test = that sweep for every row; `<id> --expect owned` for one.
 
-Last sweep: `CHALLENGE_BRIDGE sweep: challenges=555 killed=24 killed (no sign-up poster)=13 owned=108 owned (no sign-up poster)=227 running (no sign-up poster)=183`
+Last sweep: `CHALLENGE_BRIDGE sweep: challenges=555 killed=24 killed (no sign-up poster)=13 owned=108 owned (no sign-up poster)=237 running (no sign-up poster)=173`
 
-The story (column Story; `--career-complete all` on a new profile): 331 of the 555 catalogue challenges; 321 of them run start to
+The story (column Story; `--career-complete all` on a new profile): 331 of the 555 catalogue challenges; 331 of them run start to
 finish in the sweep. The others are not part of the career: Party Play / online events, free-skate locations and teleporters
 (no result by design), and records no progression action ever activates.
-Story challenges the sweep's scripted player does not finish: `film_anyw_01`, `film_anyw_02`, `film_anyw_11`, `film_anyw_12`, `film_anyw_21`, `film_anyw_22`, `film_anyw_31`, `film_anyw_32`, `film_anyw_41`, `film_anyw_42`.
 
 ### Base game (460)
 
 | Challenge | Family | District | Graph | Status | Story |
 |---|---|---|---|---|---|
-| `film_anyw_01` | anywhere_films |  | objectives_shared | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) | story |
-| `film_anyw_02` | anywhere_films |  | objectives_shared | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) | story |
-| `film_anyw_11` | anywhere_films |  | objectives_shared | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) | story |
-| `film_anyw_12` | anywhere_films |  | objectives_shared | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) | story |
-| `film_anyw_21` | anywhere_films |  | objectives_shared | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) | story |
-| `film_anyw_22` | anywhere_films |  | objectives_shared | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) | story |
-| `film_anyw_31` | anywhere_films |  | objectives_shared | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) | story |
-| `film_anyw_32` | anywhere_films |  | objectives_shared | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) | story |
-| `film_anyw_41` | anywhere_films |  | objectives_shared | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) | story |
-| `film_anyw_42` | anywhere_films |  | objectives_shared | retail graph stops in `challenge_running`: the game does not send what it waits for yet; no walk-up sign-up in the host (started directly) | story |
+| `film_anyw_01` | anywhere_films |  | objectives_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
+| `film_anyw_02` | anywhere_films |  | objectives_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
+| `film_anyw_11` | anywhere_films |  | objectives_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
+| `film_anyw_12` | anywhere_films |  | objectives_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
+| `film_anyw_21` | anywhere_films |  | objectives_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
+| `film_anyw_22` | anywhere_films |  | objectives_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
+| `film_anyw_31` | anywhere_films |  | objectives_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
+| `film_anyw_32` | anywhere_films |  | objectives_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
+| `film_anyw_41` | anywhere_films |  | objectives_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
+| `film_anyw_42` | anywhere_films |  | objectives_shared | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
 | `photo_anyw_01` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
 | `photo_anyw_02` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |
 | `photo_anyw_11` | anywhere_photos |  | photo_skate2 | retail graph runs start to finish (objectives forced); no walk-up sign-up in the host (started directly) | story |

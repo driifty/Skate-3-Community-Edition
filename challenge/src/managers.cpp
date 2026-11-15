@@ -219,7 +219,7 @@ void Managers::attach(ObjectiveGroup& group) {
         bool same = true;
         for (std::size_t k = 0; k < members.size() && same; ++k)
             same = group.objectives[k].record && members[k] < mission->objectives.size() &&
-                   assets::attrib_hash64(mission->objectives[members[k]].name) == group.objectives[k].record.collection->key;
+                   assets::attrib_hash64(std::string_view(mission->objectives[members[k]].name).substr(0, mission->objectives[members[k]].name.find('@'))) == group.objectives[k].record.collection->key;
         if (!same) continue;
         group.runtime = runtime;
         group.runtime_group = candidate;

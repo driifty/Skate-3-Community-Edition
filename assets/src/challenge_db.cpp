@@ -35,7 +35,7 @@ std::uint64_t be64(std::span<const std::uint8_t> s, std::size_t at) { return std
 // The vaults a reference falls back to (TU3's Attrib database is global; these are loaded for the whole game). The framework
 // vault holds the local data of nine freeskate_park_* challenges and `tutorial`, whose references name a vault file that is
 // not shipped.
-constexpr std::string_view kMainBanks[] = {"data/db/challengebanks/main", "data/db/progressionbanks/main", "data/db/challenge_local_data_framework"};
+constexpr std::string_view kMainBanks[] = {"data/db/challengebanks/main", "data/db/progressionbanks/main", "data/db/challenge_local_data_framework", "data/db/skatercollections"};
 } // namespace
 
 struct ChallengeDb::Vault {
