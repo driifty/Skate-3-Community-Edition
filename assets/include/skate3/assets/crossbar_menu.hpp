@@ -78,6 +78,8 @@ struct CrossbarFacts {
     bool challenge_active = false;
     // ==== online ==== the online modes (ONLINE_FREESKATE / ONLINE_CHALLENGE): this player hosts the game; a round is under way.
     bool online_host = false, online_round = false;
+    // ==== online ==== Host Actions' label: the game is private (Make Session Public) or public (Make Session Private).
+    bool online_private = false;
 };
 
 class CrossbarMenuModel {

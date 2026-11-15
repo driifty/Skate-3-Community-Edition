@@ -47,7 +47,11 @@ struct Settings {
     bool enabled = false;
     std::string name;      // 1 to 16 letters, digits, spaces, - _ '
     std::string server;    // "host:port"; empty = the build's default server
-    std::string challenge; // the challenge to play (its collection's name, e.g. 1up_univ_01); empty = online free skate
+    // The game starts OFFLINE, signed in: the player goes online from the pause menu's Online Challenge Map (TU3's flow).
+    // Test aids, what the game does by itself once signed in: `challenge` = play this challenge (its collection's name,
+    // e.g. 1up_univ_02), `auto_join` = join (or make) the district's public online free skate.
+    std::string challenge;
+    bool auto_join = false;
     // HOST (no lobby screen yet): the game's host starts the challenge this many seconds after enough skaters are in
     // (0 = never), and again after every round.
     double start_seconds = 15.0;
@@ -556,10 +560,19 @@ public:
         bool asked_by_player = false;
     };
     std::optional<Listings> take_listings() { return std::exchange(listings_, std::nullopt); }
+    // The Online Challenge Map's session list: the games the server listed last (the ones this build can join, the
+    // fullest first). refresh_sessions() asks again, at most every three seconds (the server answers one a second).
+    void refresh_sessions() {
+        if (!client_ || !signed_in_ || now_ - sessions_asked_ < 3.0) return;
+        sessions_asked_ = now_;
+        client_->send(net::client_message::list_lobbies());
+    }
+    const std::vector<Listing>& sessions() const { return sessions_; }
     // Joins a listed game: at once when it is on this map, else as soon as its map has loaded (the caller travels).
     void join_listing(const Listing& listing) {
         if (!client_ || !signed_in_) return;
         pending_join_ = listing;
+        wish_ = Wish(); // this game and no other: when it is gone the player is offline again
         if (listing.map != map_) return;
         if (in_game_) leave_game();
         matchmake_at_ = 0.0;
@@ -573,10 +586,7 @@ public:
 
     // Each run_viewer: the settings in force and the map being loaded. Starts (or restarts) the connection when the
     // settings changed, and picks the district's free skate; a map with none leaves the game it was in.
-    void configure(const Settings& configured, std::string_view map_stem, Hash64 hash) {
-        Settings settings = configured; // with what the player chose in the pause menu since
-        if (challenge_choice_) settings.challenge = *challenge_choice_;
-        if (quit_) settings.enabled = false;
+    void configure(const Settings& settings, std::string_view map_stem, Hash64 hash) {
         hash_ = hash;
         std::string stem(map_stem);
         for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -590,15 +600,36 @@ public:
                         location_names_.emplace_back(name);
                     }
         if (settings != settings_ || (settings.enabled && !client_)) {
+            const bool fresh = settings != settings_;
             settings_ = settings;
             stop();
             if (settings_.enabled) start();
+            if (fresh) { // what the game was started to do (a test aid); the player's own choice replaces it
+                wish_ = Wish();
+                if (!settings_.challenge.empty()) {
+                    wish_.kind = Wish::Kind::Challenge;
+                    wish_.name = settings_.challenge;
+                } else if (settings_.auto_join) {
+                    wish_.kind = Wish::Kind::FreeSkate;
+                }
+            }
         }
         if (map_ != stem) {
             map_ = stem;
-            if (in_game_) leave_game();
+            // The game is kept when it is (or is moving to) a place of the new map: the session moved here, or the
+            // player joined a game of this district. Any other game is left behind with the old map.
+            if (in_game_) {
+                const auto [type, key] = moving_ ? *moving_ : std::make_pair(game_type_, location_);
+                if (!place_known(type, key)) {
+                    leave_game();
+                    if (wish_.kind != Wish::Kind::None && wish_map() != map_) wish_ = Wish(); // the player went elsewhere
+                } else if (!moving_) {
+                    arrive();
+                }
+            }
             list_requested_ = joined_requested_ = false;
         }
+        travel_.reset();
         if (pending_join_ && pending_join_->map != stem) pending_join_.reset(); // the player went somewhere else instead
         // The frame loop that ran a round is gone: this game is out of it (the others go on).
         if (in_game_ && (round_running_ || round_loading_)) leave_challenge();
@@ -695,19 +726,73 @@ public:
         for (const Remote* remote : others) names.push_back(remote->name + (remote->user_id == host_ ? " (host)" : ""));
         return names;
     }
-    // Online Challenge Map: play this challenge from now on (empty: the district's online free skate). The game it is in
-    // is left; the next matchmaking finds or makes a game of it. The choice outlives map travel (configure keeps it).
-    void choose_challenge(std::string name) {
-        std::cout << "ONLINE the player chose " << (name.empty() ? std::string("online free skate") : name) << '\n';
-        challenge_choice_ = name;
-        settings_.challenge = std::move(name);
-        wanted_warned_ = false;
-        pending_join_.reset();
-        if (in_game_) leave_game();
-        lobbies_.reset();
-        matchmake_at_ = 0.0;
-        list_requested_ = joined_requested_ = false;
+    // ---- the Online Challenge Map (TU3: Join Public Game / Create Private Game / Move to Challenge) ----
+    // An online free skate: at `location` (a district's freeskate_* collection), or with none the fullest public one of
+    // this district (Solo Freeskate Here), a new one when there is none. `is_private`: a new game matchmaking never
+    // offers (the host opens it with Make Session Public). The game it is in is left. The choice outlives map travel.
+    void play_free_skate(std::string location, bool is_private) {
+        std::cout << "ONLINE the player chose an online free skate" << (location.empty() ? std::string(" here") : " at " + location) << (is_private ? " (private)" : "") << '\n';
+        wish_.kind = Wish::Kind::FreeSkate;
+        wish_.name = std::move(location);
+        wish_.is_private = is_private;
+        rematch();
     }
+    // A game of this challenge: a public one that has room, else a new one (`is_private`: always a new, private one).
+    void play_challenge(std::string name, bool is_private) {
+        std::cout << "ONLINE the player chose " << name << (is_private ? " (private)" : "") << '\n';
+        wish_.kind = Wish::Kind::Challenge;
+        wish_.name = std::move(name);
+        wish_.is_private = is_private;
+        rematch();
+    }
+    // Move to Challenge: the host takes the whole game to this challenge, or to a district's free skate location (the
+    // server's RequestChange; in the lobby only). Everyone follows, travelling to its district where they have to.
+    bool move_game(const std::string& name) {
+        if (!client_ || !in_game_ || host_ != user_id_ || round_loading_ || round_running_ || moving_) return false;
+        std::uint8_t type = net::challenge::ONLINE_FREE_SKATE;
+        std::uint64_t key = 0;
+        if (const ChallengeInfo* challenge = challenge_info(name)) {
+            type = challenge->net_type;
+            key = challenge->key;
+        } else if (hash_ && !free_skate_map(name).empty()) {
+            key = hash_(name);
+        } else {
+            return false;
+        }
+        if (type == game_type_ && key == location_) return false;
+        std::cout << "ONLINE the host moves the game to " << name << '\n';
+        client_->send(net::client_message::request_change(type, key));
+        return true;
+    }
+    // Host Actions: Make Session Private / Public.
+    bool game_private() const { return in_game_ && attributes_.is_private; }
+    bool set_private(bool is_private) {
+        if (!client_ || !in_game_ || host_ != user_id_) return false;
+        client_->send(net::client_message::game_request(net::request::CHANGE_PRIVATE_STATUS, is_private ? 1 : 0));
+        return true;
+    }
+    // The map (lower-case stem) of what the player asked for; this map's when it is nothing or "here".
+    std::string wish_map() const {
+        if (wish_.kind == Wish::Kind::Challenge) {
+            const ChallengeInfo* challenge = challenge_info(wish_.name);
+            return challenge ? challenge->map : map_;
+        }
+        if (wish_.kind == Wish::Kind::FreeSkate && !wish_.name.empty()) {
+            const std::string stem = free_skate_map(wish_.name);
+            return stem.empty() ? map_ : stem;
+        }
+        return map_;
+    }
+    // Once: the map the game went to (the host moved it to another district, or the game joined is in one). The caller
+    // travels there; the game is kept (configure) and the skater put at its place once that map is up.
+    std::optional<std::string> take_travel() { return std::exchange(travel_, std::nullopt); }
+    // Once per move the host announced: where the game is going (TU3: "Moving to <type>: <challenge>").
+    struct Move {
+        std::uint8_t net_type = 0;
+        std::string name, title_id;
+        bool other_district = false;
+    };
+    std::optional<Move> take_move() { return std::exchange(move_, std::nullopt); }
     // Start Challenge: the host starts the round now. False (with a line for the player) when it cannot start yet.
     bool start_now() {
         if (!client_ || !in_game_ || host_ != user_id_ || game_type_ == net::challenge::ONLINE_FREE_SKATE || round_loading_ || round_running_) return false;
@@ -722,12 +807,12 @@ public:
         start_at_ = now_ + 5.0;
         return true;
     }
-    // Quit Session: offline until the game is started again (configure keeps it off).
+    // Quit Session: out of the game, still signed in (TU3: back to the offline game, the Online Challenge Map goes on).
     void quit() {
         std::cout << "ONLINE the player quit the session\n";
-        quit_ = true;
-        settings_.enabled = false;
-        stop();
+        wish_ = Wish();
+        pending_join_.reset();
+        if (in_game_) leave_game();
     }
 
     // Once after a game was joined (or moved): the name of its location's challenge collection and the player's slot,
@@ -755,12 +840,8 @@ public:
             handle(event);
         }
         if (!client_) return;
-        if (signed_in_ && !in_game_ && (!location_keys_.empty() || wanted() || pending_join_)) matchmake();
-        // Once, a few seconds into the first game: are there other games to join? (The game offers them.)
-        if (in_game_ && !browse_offered_ && joined_at_ > 0.0 && now - joined_at_ > 4.0) {
-            browse_offered_ = true;
-            request_listings(false);
-        }
+        // No wish: signed in and offline (the player picks a game in the Online Challenge Map).
+        if (signed_in_ && !in_game_ && (wish_.kind != Wish::Kind::None || pending_join_)) matchmake();
         host_start();
         if (in_game_ && now - alive_sent_ >= 0.25) { // no frame went out (paused, a menu up): still here
             client_->send(net::client_message::busy());
@@ -906,14 +987,26 @@ private:
             if (c.net_type == net_type && c.key == key && c.map == map_) return &c;
         return nullptr;
     }
-    // The challenge the settings ask for, when it is on this map.
-    const ChallengeInfo* wanted() {
-        if (settings_.challenge.empty()) return nullptr;
+    // The same on any district's map (a game that is moving, or one to travel to).
+    const ChallengeInfo* challenge_anywhere(std::uint8_t net_type, std::uint64_t key) const {
         for (const ChallengeInfo& c : challenges_)
-            if (c.name == settings_.challenge && c.map == map_) return &c;
-        if (!wanted_warned_) {
+            if (c.net_type == net_type && c.key == key) return &c;
+        return nullptr;
+    }
+    // The challenge the player asked for, when this map has it (another district's: the caller travels there first).
+    const ChallengeInfo* wanted() {
+        if (wish_.kind != Wish::Kind::Challenge) return nullptr;
+        bool known = false;
+        for (const ChallengeInfo& c : challenges_)
+            if (c.name == wish_.name) {
+                if (c.map == map_) return &c;
+                known = true;
+            }
+        if (!known && !wanted_warned_) {
             wanted_warned_ = true;
-            std::cout << "ONLINE the challenge \"" << settings_.challenge << "\" is not one this build plays online in this district: online free skate instead\n";
+            std::cout << "ONLINE the challenge \"" << wish_.name << "\" is not one this build plays online: staying offline\n";
+            say("That challenge is not one this game plays online");
+            wish_ = Wish();
         }
         return nullptr;
     }
@@ -966,7 +1059,38 @@ private:
         }
     }
 
-    // Finds a game: the fullest public free skate in this district, else a new one at the district's first location.
+    // The player chose something else: out of the game, and matchmaking starts over.
+    void rematch() {
+        wanted_warned_ = false;
+        pending_join_.reset();
+        if (in_game_) leave_game();
+        lobbies_.reset();
+        matchmake_at_ = 0.0;
+        list_requested_ = joined_requested_ = false;
+    }
+    // The map of a district's free skate location (its collection's name); empty when it is not one.
+    static std::string free_skate_map(std::string_view location) {
+        for (const District& district : districts)
+            for (const std::string_view name : district.locations)
+                if (!name.empty() && name == location) return std::string(district.map_stem);
+        return {};
+    }
+    // The map a game of this type at this key is on; empty when this build has no such place.
+    std::string map_of(std::uint8_t net_type, std::uint64_t key) const {
+        if (net_type == net::challenge::ONLINE_FREE_SKATE) {
+            if (hash_)
+                for (const District& district : districts)
+                    for (const std::string_view name : district.locations)
+                        if (!name.empty() && hash_(name) == key) return std::string(district.map_stem);
+            return {};
+        }
+        const ChallengeInfo* challenge = challenge_anywhere(net_type, key);
+        return challenge ? challenge->map : std::string();
+    }
+
+    // Finds the game the player asked for: the one picked in the session list; a game of the chosen challenge; an online
+    // free skate at the chosen location, or the fullest public one in this district (a new one at the district's first
+    // location when there is none).
     void matchmake() {
         if (now_ < matchmake_at_) return;
         if (pending_join_ && pending_join_->map == map_) { // the game the player picked in the browser
@@ -983,7 +1107,10 @@ private:
             client_->send(net::client_message::join_lobby(pending_join_->game));
             return;
         }
-        if (const ChallengeInfo* challenge = wanted()) { // a game of that challenge, or a new one
+        if (pending_join_) return; // its map is loading
+        if (wish_.kind == Wish::Kind::Challenge) { // a game of that challenge, or a new one
+            const ChallengeInfo* challenge = wanted();
+            if (!challenge) return; // its district's map is loading (or it is not a challenge this build plays)
             if (joined_requested_) {
                 if (now_ - join_at_ > 10.0) joined_requested_ = false; // no answer: ask again
                 return;
@@ -995,8 +1122,37 @@ private:
             play.challenge_type = challenge->net_type;
             play.challenge_key = challenge->key;
             play.fallback_key = challenge->key;
+            play.is_private = wish_.is_private;
             play.game_version = std::string(net::game_version());
-            std::cout << "ONLINE looking for a game of " << challenge->name << " (type " << int(challenge->net_type) << ")\n";
+            std::cout << "ONLINE " << (wish_.is_private ? "making a private game of " : "looking for a game of ") << challenge->name << " (type " << int(challenge->net_type) << ")\n";
+            client_->send(net::client_message::play_now_request(play));
+            return;
+        }
+        if (wish_.kind != Wish::Kind::FreeSkate) return;
+        if (!wish_.name.empty() || wish_.is_private) { // the location the player picked (private: a new game there)
+            std::uint64_t key = 0;
+            if (wish_.name.empty()) {
+                if (location_keys_.empty()) return;
+                key = location_keys_.front();
+            } else {
+                for (std::size_t k = 0; k < location_names_.size(); ++k)
+                    if (location_names_[k] == wish_.name) key = location_keys_[k];
+                if (!key) return; // its district's map is loading
+            }
+            if (joined_requested_) {
+                if (now_ - join_at_ > 10.0) joined_requested_ = false; // no answer: ask again
+                return;
+            }
+            joined_requested_ = true;
+            join_at_ = now_;
+            net::PlayNow play;
+            play.mode = net::PlayNowMode::Freeskate;
+            play.challenge_type = net::challenge::ONLINE_FREE_SKATE;
+            play.challenge_key = key;
+            play.fallback_key = key;
+            play.is_private = wish_.is_private;
+            play.game_version = std::string(net::game_version());
+            std::cout << "ONLINE " << (wish_.is_private ? "making a private free skate" : "looking for a free skate") << (wish_.name.empty() ? std::string(" here") : " at " + wish_.name) << '\n';
             client_->send(net::client_message::play_now_request(play));
             return;
         }
@@ -1160,11 +1316,7 @@ private:
         using Kind = net::ServerMessage::Kind;
         switch (m.kind) {
         case Kind::Lobbies:
-            if (!browse_requested_) {
-                lobbies_ = m.lobbies;
-                break;
-            }
-            browse_requested_ = false;
+            lobbies_ = m.lobbies;
             {
                 Listings out;
                 out.asked_by_player = browse_by_player_;
@@ -1195,14 +1347,15 @@ private:
                     if (!listing.map.empty()) out.games.push_back(std::move(listing)); // else: somewhere this build does not have
                 }
                 std::stable_sort(out.games.begin(), out.games.end(), [](const Listing& a, const Listing& b) { return a.players > b.players; });
-                std::cout << "ONLINE " << out.games.size() << " other game(s) to join of " << m.lobbies.size() << " listed\n";
-                listings_ = std::move(out);
+                if (out.games.size() != sessions_.size() || browse_requested_) std::cout << "ONLINE " << out.games.size() << " other game(s) to join of " << m.lobbies.size() << " listed\n";
+                sessions_ = out.games;
+                if (std::exchange(browse_requested_, false)) listings_ = std::move(out);
             }
             break;
         case Kind::PlayNowResult:
             if (m.code != net::play_now::JOINED) {
                 std::cout << "ONLINE matchmaking result " << int(m.code) << '\n';
-                if (pending_join_) say(m.code == net::play_now::FULL ? "That game is full" : "That game is gone");
+                if (pending_join_) say(m.code == net::play_now::FULL ? "ID_SIDEKICK_ONLINE_SESSION_FULL_ERROR" : "That game is gone");
                 pending_join_.reset();
                 list_requested_ = joined_requested_ = false; // the game went: look again, not at once
                 matchmake_at_ = now_ + 3.0;
@@ -1229,11 +1382,14 @@ private:
                 const std::string what = challenge ? "Online challenge" : "Online free skate";
                 say(remotes_.empty() ? what + ": waiting for skaters" : what + ": " + std::to_string(remotes_.size() + 1) + " skaters");
             }
-            if (!place_known(game_type_, location_)) { // not a place on this map
-                say("That game is in another district");
-                leave_game();
-            } else {
+            moving_.reset();
+            if (place_known(game_type_, location_)) {
                 arrive();
+            } else if (const std::string to = map_of(game_type_, location_); !to.empty()) {
+                travel_ = to; // another district: the game is kept, the caller travels there (configure puts the skater at it)
+            } else {
+                say("That game is somewhere this game does not have");
+                leave_game();
             }
             break;
         }
@@ -1257,27 +1413,67 @@ private:
             reset_local();
             round_loading_ = false;
             end_round();
-            joined_requested_ = true; // not straight back in
-            join_at_ = now_ + 50.0;
+            wish_ = Wish(); // not straight back in: offline until the player picks a game again
+            pending_join_.reset();
             break;
         case Kind::Chat: say("[" + name_of(m.user_id) + "]: " + m.text); break;
         case Kind::HostChanged: host_ = m.user_id; break;
-        case Kind::GameChange:
-            // The host moves the game: a place of this map is fine, any other is somewhere this game is not.
-            if (!place_known(m.challenge_type, m.challenge_key)) {
-                say("The host moved the game to another district");
+        case Kind::GameChange: {
+            // The host moves the game (TU3: "Session is moving to a new location"). A place of this map is fine; one of
+            // another district is travelled to, the game kept (take_travel); anything else this build does not have.
+            const std::string to = map_of(m.challenge_type, m.challenge_key);
+            if (to.empty()) {
+                say("The host moved the game somewhere this game does not have");
                 leave_game();
+                wish_ = Wish();
+                break;
             }
+            moving_ = std::make_pair(m.challenge_type, m.challenge_key);
+            Move move;
+            move.net_type = m.challenge_type;
+            move.other_district = to != map_;
+            if (const ChallengeInfo* challenge = challenge_anywhere(m.challenge_type, m.challenge_key)) {
+                move.name = challenge->name;
+                move.title_id = challenge->title_id;
+            }
+            move_ = std::move(move);
+            std::cout << "ONLINE the game is moving (type " << int(m.challenge_type) << ", map " << to << ")\n";
+            if (to != map_) travel_ = to;
             break;
+        }
         case Kind::GameAttributes: {
             const bool moved = m.attributes.challenge_key != location_ || m.attributes.challenge_type != game_type_;
             location_ = m.attributes.challenge_key;
             game_type_ = m.attributes.challenge_type;
             attributes_ = m.attributes;
-            if (!place_known(game_type_, location_)) leave_game();
-            else if (moved) arrive(); // the host moved the game within this district
+            moving_.reset();
+            if (wish_.kind != Wish::Kind::None && moved) { // the wish follows the game (a lost connection comes back to it)
+                if (const ChallengeInfo* challenge = challenge_anywhere(game_type_, location_)) {
+                    wish_.kind = Wish::Kind::Challenge;
+                    wish_.name = challenge->name;
+                } else {
+                    wish_.kind = Wish::Kind::FreeSkate;
+                    wish_.name.clear();
+                    if (hash_)
+                        for (const District& district : districts)
+                            for (const std::string_view name : district.locations)
+                                if (!name.empty() && hash_(name) == location_) wish_.name = std::string(name);
+                }
+            }
+            if (place_known(game_type_, location_)) {
+                if (moved) arrive(); // the host moved the game within this district
+            } else if (const std::string to = map_of(game_type_, location_); !to.empty()) {
+                travel_ = to; // not on its way there yet (the announcement was missed)
+            } else {
+                leave_game();
+                wish_ = Wish();
+            }
             break;
         }
+        case Kind::PrivacyChanged:
+            attributes_.is_private = m.is_private;
+            say(m.is_private ? "The session is private" : "The session is public");
+            break;
         case Kind::GameProposal:
             // A freeskate activity: this game cannot play one, and a proposal waits for every skater in the world, so it
             // is accepted here and left as it loads (GameReset below) for the others to play.
@@ -1503,8 +1699,10 @@ private:
     bool signed_in_ = false, in_game_ = false, list_requested_ = false, joined_requested_ = false, loading_ = false;
     std::optional<std::vector<net::LobbyInfo>> lobbies_;
     // The lobby browser.
-    bool browse_requested_ = false, browse_by_player_ = false, browse_offered_ = false;
+    bool browse_requested_ = false, browse_by_player_ = false;
     std::optional<Listings> listings_;
+    std::vector<Listing> sessions_; // the Online Challenge Map's session list
+    double sessions_asked_ = -10.0;
     std::optional<Listing> pending_join_;
     double joined_at_ = 0.0;
     std::uint64_t user_id_ = 0, host_ = 0, location_ = 0;
@@ -1512,8 +1710,16 @@ private:
     net::GameAttributes attributes_;
     // Challenges.
     std::vector<ChallengeInfo> challenges_;
-    std::optional<std::string> challenge_choice_; // the pause menu's Online Challenge Map choice (empty: free skate)
-    bool quit_ = false;                           // Quit Session
+    // What the player asked for in the Online Challenge Map. None: signed in and in no game (the offline game).
+    struct Wish {
+        enum class Kind { None, FreeSkate, Challenge } kind = Kind::None;
+        std::string name;        // FreeSkate: a location's collection (empty: this district's fullest); Challenge: its collection
+        bool is_private = false; // Create Private Game
+    };
+    Wish wish_;
+    std::optional<std::pair<std::uint8_t, std::uint64_t>> moving_; // GameChange: where the host is taking the game
+    std::optional<std::string> travel_;                            // take_travel
+    std::optional<Move> move_;                                     // take_move
     bool wanted_warned_ = false;
     bool round_loading_ = false, round_running_ = false, round_complete_sent_ = false, round_all_complete_ = false, round_results_sent_ = false;
     std::vector<std::uint64_t> round_users_; // by challenge index

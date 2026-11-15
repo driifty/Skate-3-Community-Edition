@@ -24,6 +24,13 @@ struct ChallengeMapModel {
         std::u16string helper;   // GetMapHelperInfoString
         bool selectable = true;  // IsSelectAvailable
         bool can_sign_up=false,can_travel=true;
+        // ==== online ==== the Online Challenge Map's rows. `options`: the details panel's choices in place of Teleport /
+        // Sign Up (string ids: Join Public Game, Create Private Game, Move to Challenge); the one chosen is
+        // ChallengeMapModel::option_request. `immediate`: a map command (Quick Match, Solo Freeskate Here): A acts at once,
+        // no details panel.
+        std::vector<std::string> options;
+        bool immediate=false;
+        int listed=-1; // the "(n)" of a row with children, when it is not their number (headers and map commands among them)
         std::vector<Item> children;
         std::string mission_id; // local source-backed mission provider; no career save gating
         std::u16string description;
@@ -50,6 +57,7 @@ struct ChallengeMapModel {
     bool cursor_visible = false;                  // state +242
     float cursor[2]{};                            // state +256, +260
     bool signup_request=false;
+    int option_request=0;         // ==== online ==== which of the row's `options` was chosen
     std::string teleport_request; // consumed once by the host
     std::string default_map = "map1024";         // GetDefaultMapTexture (sub_8262E5C8)
 };
@@ -197,6 +205,9 @@ public:
     std::string take_challenge_action(){return std::exchange(challenge_action_,{});}
     // ==== online ==== an online mode's Multiplayer row the player chose (OnlineChallengeMap / OnlineStartChallenge / PlayerList / QuitSession).
     std::string take_online_action(){return std::exchange(online_action_,{});}
+    // ==== online ==== Called as the Challenge Map screen is about to open, with whether the Online Challenge Map row
+    // opened it: the host fills the model with that map's listings (the career's, or the online ones).
+    std::function<void(bool online)> map_opening;
     std::vector<std::string> events;   // FE state transitions, for diagnostics
     // A on a sub-option row (StartHub OnMenuSelect 0x8261E4A0, by the item's sub_option_kind); true closes the pause stack
     // (PopToState(0)), as On Screen Help does.

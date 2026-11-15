@@ -54,10 +54,12 @@ The build prints the build id (`online: release 0.3.4, build 6342bfb2`); the ser
 
 - config.ini `online = on` (default off), `online_name`, `online_server`; or `--online`, `--online-name`,
   `--online-server`. A `--hidden` run stays offline unless `--online`.
-- One session per process (`online_play::Session::instance()`), kept across map loads. On a district map (University,
-  DownTown, Industrial) it asks for the lobby list and joins the fullest public online free skate at one of that
-  district's locations, else matchmakes at the district's first location (which makes a public game). Leaving the map
-  leaves the game. The locations are the `freeskate_<district>_<area>` collection names typed into `online_play.hpp`
+- One session per process (`online_play::Session::instance()`), kept across map loads. It signs in and stays out of
+  every game: the game starts OFFLINE, and the player goes online from the pause menu ("Going online: the Online
+  Challenge Map" below). With the test aid `--online-join` (or once the player picks Solo Freeskate Here), on a district
+  map (University, DownTown, Industrial) it asks for the lobby list and joins the fullest public online free skate at
+  one of that district's locations, else matchmakes at the district's first location (which makes a public game).
+  Leaving the map leaves the game. The locations are the `freeskate_<district>_<area>` collection names typed into `online_play.hpp`
   (key = `attrib_hash64(name)`, the `challenges` collection key). CHECKED 2026-11-15 against the bank
   (`skate3_challenge_lab db.big --challenges`, type 22): all sixteen exist with those keys. The parks' and DLC maps'
   free skates (`freeskate_park_*`, `freeskate_sksc_hub`, `freeskate_dlc_*`) are not joined: the Rust port offers
@@ -223,13 +225,67 @@ chooser's lists (`CrossbarMode::variants`). Which list a state takes is INFERRED
 (`CrossbarMenuModel::online_rows`): a round under way = the plain table (Player List, Contacts, Quit Session); the
 lobby = the list with Host Actions for the host (the challenge mode's also has Start Challenge), the one without for a
 guest; the team, ranked and activity lists are never taken. `PauseMenuHost::set_online_mode` switches the mode while
-the pause stack is closed and goes back to the mode it replaced when the game is left. HOST: TU3's Online Challenge
-Map, lobby and Player List screens are not ported; the rows close the menu and the game's popup stands in
-(`main.cpp`, `OnlineMenu`): Online Challenge Map = the game type (1-Up, S.K.A.T.E., Spot Battle, Hall of Meat, Online
-Free Skate), then that type's spots, this district's first, three to a page; a spot of another district is travelled
-to. The choice goes to `Session::choose_challenge` (leaves the game, matchmakes the challenge; kept across map
-loads), Start Challenge to `start_now`, Quit Session to `quit` (offline until the next start of the game). Host
-Actions, Contacts, Xbox LIVE Party, Sign In, the replay editor and the Trick Guide are greyed out in these modes.
+the pause stack is closed and goes back to the mode it replaced when the game is left. Online Challenge Map opens the
+Challenge Map screen with the online listings (next section); Start Challenge goes to `Session::start_now`, Quit
+Session to `quit` (out of the game, still signed in: the offline game again, as TU3 returns to the Career crossbar).
+Host Actions (sub-option kind 2: TU3's Allow / Disable Challenge Proposals, Make Session Private / Public, Reset All
+Objects) shows its privacy row only, labelled by what it does next (`CrossbarFacts::online_private`), and sends the
+server's CHANGE_PRIVATE_STATUS: HOST, the Skate 2 port's servers have no challenge proposals and no shared object
+reset. HOST: TU3's Player List screen is not ported; the game's popup stands in (alone: TU3's own line
+`ID_PLAYER_LIST_EMPTY_PLAYER_LIST`). Contacts, Xbox LIVE Party, View Invites, Sign In, the replay editor and the Trick
+Guide are greyed out in these modes.
+
+**Going online: the Online Challenge Map (2026-11-15, the user's retail run-through `M:\videos\Videos\online
+example.mp4`).** The user: "why are you spawning me in a online session spawn me offline", "basically just keep versus
+and freeskate as thats all skate 2s online has". So the game starts offline (signed in to the server, in no game) and
+the retail route is the way in: pause, Career > Multiplayer, Online Challenge Map. That row (and the online modes' row
+of the same name) opens the ported Challenge Map screen; `PauseFrontEnd::map_opening(online)` lets the host fill the
+model as it opens (`MissionHost::populate_online_map`, the career's listings again for the Challenge Map row).
+- The listings follow TU3's `online` map listing in db.big (classes map_listing / map_category / map_commands /
+  map_filter; order field 982BD1EAE2334504), with its strings. Retail's tabs are Team | Career | Freeskate | Versus;
+  HOST: Team and Career are left out (the Skate 2 port's servers have neither), and so are Versus: Ranked, the team
+  lobby rows and the game types that port does not share (Street / Tranny Contests, Deathrace, Domination).
+  - **Freeskate** (`ID_FREESKATEOPTION_START`): header Freeskate Options (`ID_MAP_COMMAND_FREESKATE_OPTIONS`, only out
+    of a session, as TU3's filter `MapMode.GetOnlineMode() == NotInSession`) with Solo Freeskate Here
+    (`online_freeskate_here_solo`); header Freeskate Locations with Downtown, Industrial and University District
+    (`online_freeskate_<district>`, orders 5, 6, 7; helper `ID_MAP_HELPER_OL_FREESKATE_*`), each listing that district's
+    `freeskate_*` collections by their own titles, with their map icons.
+  - **Versus** (`ID_MAP_FILTER_VERSUS`): header Versus: Unranked, Quick Match (out of a session), then Spot Battle, Hall
+    Of Meat Battle, S.K.A.T.E., 1-Up (`online_competitive_*` orders 5, 6, 11, 12; labels
+    `ID_MAP_FILTER_CHALLENGETYPES_*`, helpers `ID_MAP_HELPER_OL_COMP_*`) with the number of spots. A type's listing
+    opens with Versus Options > Quick Match (`online_versus_unranked_challengetypequickmatch`), then the spots under a
+    header a district. INFERRED: retail groups a type's spots by its own categories ("Spot Battles", "Session Spots");
+    the district headers are this port's.
+  - **Sessions** (out of a session only): the server's games (`list_lobbies`, asked for while the pause menu is up, at
+    most every 3 s), one row a game: type, spot, players, with the spot's map cursor. HOST: TU3 has no such list; it
+    is the Skate 2 port's lobby browser on this screen. F6 still opens the popup browser.
+- A row's details panel (`ChallengeMapModel::Item::options`, the choice in `option_request`): out of a session
+  **Join Public Game** (`ID_UNRANKED_GAME_TYPE_JOIN`) / **Create Private Game** (`ID_UNRANKED_GAME_TYPE_CREATE`); in one,
+  the host's **Move to Challenge** (`ID_ONLINE_MOVE_TO_CHALLENGE`), nothing for a guest. Map command rows
+  (`Item::immediate`) act on A with no panel. Row ids: `online:solo`, `online:free:<location>`, `online:quick`,
+  `online:quick:<type>`, `online:<challenge>`, `online:join:<game>`.
+- What the rows do on the Rust server (`online_play.hpp`; the player's choice is `Session::Wish`, none = offline):
+  Join Public Game = PlayNow Custom / Freeskate with the spot's key (a public game of it with room, else a new public
+  one); Create Private Game = the same with `private` (always a new game; that server lets nobody into a private game,
+  so the host opens it with Host Actions > Make Session Public); Solo Freeskate Here = the fullest public free skate of
+  this district, else a new one; Quick Match = the server's list, then the best game with room (of that type; this
+  district's first, a lobby before a round under way); a Sessions row = `join_lobby`. Move to Challenge = the host's
+  `RequestChange` (lobby only): everyone gets GameChange, then GameAttributes 2 s later. A place of another district
+  is travelled to with the game KEPT (`take_travel`; `configure` keeps a game that is, or is moving to, a place of the
+  new map; the connection's thread says Busy during the load); the HUD line is TU3's "The Host has changed the game
+  settings." and "Moving to <type>: <challenge>" / "Session is moving to a new location". A spot of another district
+  picked out of a session loads that district first, then matchmakes.
+- Test aids: `--online-join` (the old behaviour: the district's free skate once signed in), `--online-challenge NAME`
+  (that challenge once signed in), env `SKATE3_TEST_TELEPORT="FRAME:online:<row>[@option];..."` (a map row without the
+  menu), `--menu-input` for the real screens.
+- RUN 2026-11-15, hidden, local Rust server: offline start (signed in, no game); pause > right > A opens the map with
+  Freeskate / Versus / Sessions (screens checked against the video); Create Private Game at `ots_univ_01_ol`, Move to
+  Challenge to `skate_univ_01` (same district), to `skate_dwtn_02` (Downtown: travel, the same game) and to
+  `freeskate_university_central` (back, ONLINE_FREESKATE mode), one game on the server throughout; Host Actions >
+  Make Session Public ("The session is public"); three clients in one public 1-Up game: made from a map row, joined by
+  Quick Match, joined from the Sessions tab with menu inputs. NOT run: the Skate 2 Rust GAME as a member of a session
+  that moves, a guest's view of a cross-district move, the live server.
+- Not ported: TU3's "Challenge Lobby" HUD panel (bottom right: type and player names) and its Coach Frank line.
 
 **S.K.A.T.E., Spot Battle and Hall of Meat with the Skate 2 port's players: SKATE 2's own scripts (2026-11-15).** For
 these three types on a Skate 3 map the Rust port runs SKATE 2's state graph of a template challenge (its

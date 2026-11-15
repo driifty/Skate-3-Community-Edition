@@ -806,9 +806,13 @@ public:
     // ==== online ==== In an online game the crossbar is TU3's online mode (ONLINE_FREESKATE / ONLINE_CHALLENGE: Online Challenge
     // Map, Start Challenge, Player List, Quit Session ...); out of it, the mode it had before. Changed only while the pause
     // stack is closed. `mode` empty: not in an online game.
-    std::string take_online_action(){return pause_fe->take_online_action();}
-    void set_online_mode(std::string_view mode,bool host,bool round){
+    std::string take_online_action(){if(!online_host_action_.empty())return std::exchange(online_host_action_,{});return pause_fe->take_online_action();}
+    std::string online_host_action_; // Host Actions' sub-option ("HostPrivacy")
+    // The Challenge Map screen is about to open (true: by the Online Challenge Map row): the host fills its listings.
+    void set_map_opening(std::function<void(bool online)> opening){pause_fe->map_opening=std::move(opening);}
+    void set_online_mode(std::string_view mode,bool host,bool round,bool is_private=false){
         if(pause_fe->active()&&!pause_fe->closed())return;
+        crossbar_model->facts.online_private=is_private;
         const bool online_now=!crossbar_model->mode().variants.empty();
         if(mode.empty()){
             if(online_now){crossbar_model->set_mode(offline_mode_.empty()?std::string_view("FreePlay"):std::string_view(offline_mode_));std::cout<<"FE crossbar mode "<<crossbar_model->mode().key<<" (offline)\n";}
@@ -1798,6 +1802,9 @@ private:
             }
         }
         pause_fe->sub_option_selected=[this](const assets::CrossbarItem& item,int sub){
+            if(item.sub_option_kind==2&&!crossbar_model->mode().variants.empty()){ // ==== online ==== Host Actions: Make Session Private / Public
+                online_host_action_="HostPrivacy";std::cout<<"ONLINE_HUB sub-option "<<sub<<" Host Actions: privacy\n";return true;
+            }
             if(item.sub_option_kind==0){ // skate.Park (0x8261E564): 0 New Park pushes ParkSetup (state 58); 1 My Parks a browser of saved parks
                 // (state 59); 2 Community Parks is online; 3 Tutorial starts the tut_park_01 challenge.
                 if(sub==0&&park_setup_){pause_fe->open_screen("ParkSetup");return false;}

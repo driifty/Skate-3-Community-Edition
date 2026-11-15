@@ -659,11 +659,12 @@ bool CrossbarMenuModel::item_enabled(int option, int menu) const {
     const bool park = mode_->key == "CareerPark" || mode_->key == "FreePlayPark";
     const auto& name = r[static_cast<std::size_t>(option)]->name;
     if (park && (name == "SkateReel" || name == "SkateWith")) return false;
-    // ==== online ==== HOST: rows of the online modes this port has nothing behind (Xbox LIVE contacts and invites, the
-    // host's lobby options), and the ones that would take the player out of the running game's world (the replay editor,
-    // the Trick Guide's scene).
-    if (!mode_->variants.empty() && (name == "Contacts" || name == "XBLPartyInvite" || name == "HostOptions" || name == "SignIn" ||
+    // ==== online ==== HOST: rows of the online modes this port has nothing behind (Xbox LIVE contacts and invites), and
+    // the ones that would take the player out of the running game's world (the replay editor, the Trick Guide's scene).
+    // Host Actions is the host's (Make Session Private / Public).
+    if (!mode_->variants.empty() && (name == "Contacts" || name == "XBLPartyInvite" || name == "ViewInvites" || name == "SignIn" ||
                                      name == "ReplayEditor" || name == "TrickGuide" || name == "SkateProfileOffline")) return false;
+    if (!mode_->variants.empty() && name == "HostOptions") return facts.online_host;
     return true;
 }
 int CrossbarMenuModel::current_option_index() const { return option_.empty() ? 0 : option_[static_cast<std::size_t>(menu_)]; }
@@ -676,6 +677,8 @@ std::u16string CrossbarMenuModel::option_helper_description() const { // 0x8261E
     const auto* item = current_item();
     if (level_ == 2) {
         const int kind = sub_option_kind();
+        if (kind == 2 && !mode_->variants.empty()) // ==== online ==== Host Actions shows its privacy row only (below)
+            return sub_option_ == 0 ? localize(tables_->sub_option_helpers[2][1]) : std::u16string();
         if (kind >= 0 && static_cast<std::size_t>(kind) < tables_->sub_option_helpers.size() && sub_option_ >= 0 && sub_option_ < 6)
             return localize(tables_->sub_option_helpers[static_cast<std::size_t>(kind)][static_cast<std::size_t>(sub_option_)]);
         return {};
@@ -689,6 +692,10 @@ int CrossbarMenuModel::sub_option_kind() const {
 int CrossbarMenuModel::num_sub_options() const { // GetNumSubOptions 0x8261DB48: the kind's non-null labels
     const int kind = sub_option_kind();
     if (kind < 0 || static_cast<std::size_t>(kind) >= tables_->sub_option_labels.size()) return 0;
+    // ==== online ==== Host Actions (kind 2: Allow / Disable Challenge Proposals, Make Session Private / Public, Reset All
+    // Objects). HOST: the Skate 2 port's servers have no challenge proposals and no shared object reset, which leaves the
+    // privacy row.
+    if (kind == 2 && !mode_->variants.empty()) return 1;
     int n = 0;
     for (const auto& label : tables_->sub_option_labels[static_cast<std::size_t>(kind)]) if (!label.empty()) ++n;
     // Kind 0 (skate.Park) drops the last entry (Tutorial) unless the game-mode word 0x830B7AE8 is 1.
@@ -701,6 +708,8 @@ std::u16string CrossbarMenuModel::sub_option_name(int index) const { // GetSubOp
     if (kind < 0 || static_cast<std::size_t>(kind) >= tables_->sub_option_labels.size() || index < 0 || index >= 6) return {};
     if (kind == 4 && index == 0 && facts.trick_analyzer) return localize("ID_CROSSBAR_TRICK_ANALYZER_OFF");
     if (kind == 4 && index == 1 && facts.manual_meter) return localize("ID_CROSSBAR_MANUAL_METER_OFF");
+    if (kind == 2 && !mode_->variants.empty()) // ==== online ==== the label is what the row does next
+        return index == 0 ? localize(facts.online_private ? "ID_ONLINE_HUB_MAKE_PUBLIC_SLOT" : "ID_ONLINE_HUB_MAKE_PRIVATE_SLOT") : std::u16string();
     return localize(tables_->sub_option_labels[static_cast<std::size_t>(kind)][static_cast<std::size_t>(index)]);
 }
 bool CrossbarMenuModel::move_sub_option(int delta) { // StartHub ReceiveInput 0x8261B560, level 2: up/down wrap

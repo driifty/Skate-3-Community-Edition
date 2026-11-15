@@ -2735,11 +2735,14 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
 - **Online play (HOST, 2026-11-15, `online_play.hpp`, `online_challenge.hpp`, `online/`; research/ONLINE.md):** config.ini
   `online = on` (default off), `online_name`, `online_server` (empty = the build's own), `online_challenge`; or `--online`,
   `--online-name N`, `--online-server HOST:PORT`, `--online-challenge NAME`. The game is a client of the Skate 2 PC port's
-  online servers (not TU3's own online). On University, DownTown or Industrial it joins the fullest public online free skate
-  of that district, else makes one; the other players show as copies of the player's own skater under their names. **F6**
-  lists the other games it can join in the game's popup (Join this game / Next game / Stay here; it also comes up by itself
-  a few seconds into the first game when there is one); a game on another district is joined by loading that district. With
-  `online_challenge = <name>` (a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district: `1up_univ_02`,
+  online servers (not TU3's own online). It starts OFFLINE (signed in, in no game); going online is TU3's route: pause,
+  Multiplayer, **Online Challenge Map**, which opens the Challenge Map screen with TU3's online listings: tabs Freeskate
+  (Solo Freeskate Here, the districts' locations), Versus (Quick Match, Spot Battle, Hall Of Meat Battle, S.K.A.T.E., 1-Up
+  and their spots) and Sessions (the games on the server); a spot's details offer Join Public Game / Create Private Game,
+  and Move to Challenge to the host of a session (everyone follows, across districts too). The other players show as copies
+  of the player's own skater under their names. **F6** lists the other games in the game's popup (Join this game / Next
+  game / Stay here); a game on another district is joined by loading that district. Test aid `--online-join`: straight
+  into the district's public free skate. With `online_challenge = <name>` (a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district: `1up_univ_02`,
   `skate_univ_01`, `ots_univ_01_ol`, `hom_univ_01` ...; those the bank marks AvailableOnline) it joins or makes that
   challenge's game and plays its rounds (the challenge runs on every game from each player's own facts; whoever made the
   game starts it 15 s after a second skater arrives: `--online-start SECONDS`). 1-Up games are shared with the Skate 2 PC
@@ -2748,7 +2751,8 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   game's): that port runs SKATE 2's scripts for them, and so does this one then (`missions/skate2_challenge.*`,
   `--online-skate2 <skate,spot,hom|all|none>`, default all; whole games tick for tick against the real Rust game); without
   the data they are games between players of this port. In an online game the pause menu is TU3's online crossbar mode
-  (Online Challenge Map on the Challenge Map screen, Start Challenge, Player List, Quit Session). config.ini
+  (Online Challenge Map on the Challenge Map screen, Start Challenge, Player List, Host Actions > Make Session Private /
+  Public, Quit Session = offline again, still signed in). config.ini
   `skate_barrier_break = on` is Skate 2's S.K.A.T.E. rule (getting off the board does not fail the attempt; a
   quality-of-life mod of this branch). A `--hidden` run stays offline unless `--online`. Test
   aids: `--online-trace`, `--online-start-alone`, `--online-pick` (join the first listed game), `--online-browse` (the popup

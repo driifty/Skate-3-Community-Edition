@@ -532,6 +532,10 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   changes tick by tick (research/ONLINE.md). The Rust port's shared Hall of Meat games are Skate 3's type 31 ones (`hom_*_sp`),
   not the type 33 battles.
 - Quality-of-life mods (the user's term) live on this branch only: `skate_barrier_break` is the first. Never port them to main.
+- USER DECISION (2026-11-15): the game starts OFFLINE and never joins a session by itself; going online is TU3's route (pause,
+  Multiplayer, Online Challenge Map: research/ONLINE.md "Going online"). Only the Freeskate and Versus tabs exist ("thats all
+  skate 2s online has") plus the Sessions list; rows keep TU3's strings and order from db.big's `online` map listing. Tests that
+  need a game at start pass `--online-join` or `--online-challenge NAME`; `--online` alone only signs in.
 
 - USER DECISION (2026-11-15): this branch is NOT merged into main, ever. It stays a separate branch and will become the MODDED
   branch. Do not offer to merge it; main-only work does not come here by merge either unless the user asks.

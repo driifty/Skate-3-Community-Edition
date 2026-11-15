@@ -1,3 +1,21 @@
+ONLINE STARTS OFFLINE; GOING ONLINE IS TU3'S ONLINE CHALLENGE MAP (2026-11-15, Claude online session; the user's retail
+run-through video: "spawn me offline", "where is the session browser", "basically just keep versus and freeskate as thats all
+skate 2s online has"). Branch `online` (never merged into main). Doc: research/ONLINE.md "Going online: the Online Challenge
+Map" and "The pause menu online".
+- The session signs in and joins nothing (`online_play.hpp` `Session::Wish`, none = offline). Pause > Multiplayer > Online
+  Challenge Map opens the Challenge Map screen with TU3's online listings (`MissionHost::populate_online_map`, filled as the
+  screen opens through `PauseFrontEnd::map_opening`): tabs Freeskate, Versus, Sessions (the server's games; not in a session).
+  Strings and order are TU3's (`online` map listing in db.big); Team, Career, ranked and the unshared types are left out.
+- A spot's details: Join Public Game / Create Private Game (`Item::options`, `option_request`); in a session the host's Move to
+  Challenge (`Session::move_game`, the server's RequestChange; everyone follows, a place of another district by map travel with
+  the game kept). Quick Match / Solo Freeskate Here act at once (`Item::immediate`). Host Actions = Make Session Private /
+  Public. Quit Session = offline again, still signed in.
+- Test aids: `--online-join`, `--online-challenge NAME`, env `SKATE3_TEST_TELEPORT="FRAME:online:<row>[@option]"`.
+- RUN hidden on the local Rust server (list in research/ONLINE.md): offline start, the three tabs and the details panels as
+  screenshots against the video, private game + three moves (two across districts) on one server game, Make Session Public,
+  three clients into one game by map row / Quick Match / the Sessions tab. NOT run: with the Rust game as a member, on the
+  live server, a guest's side of a cross-district move. Not ported: TU3's Challenge Lobby HUD panel.
+
 S.K.A.T.E., SPOT BATTLE AND HALL OF MEAT SHARED WITH THE SKATE 2 RUST PORT: SKATE 2'S OWN SCRIPTS (2026-11-15, Claude online
 session; the goal check wanted the other challenge types shared with Skate 2 players and wire evidence of the Skate 3 physics
 report; user allowed Opus workers: "start some opus agents up on ts for your workers too"). Branch `online` (NEVER merged into
