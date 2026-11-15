@@ -10450,7 +10450,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     std::cout<<"NIS_SPEECH bank: "<<nis_speech_bank->size()<<" speech ids in audio/english/nis.big"<<std::endl;}
                                 catch(const std::exception& error){std::cout<<"NIS_SPEECH unavailable: "<<error.what()<<std::endl;}}
                             std::vector<viewer::nis_speech::Scene::Event> events;
-                            for(const auto& event:track.audio)if(event.command==1||event.command==2)events.push_back({event.start,event.id});
+                            // one line per speech id: a Queue (1) and a Play (2) of the same id are the same line (queued, then
+                            // started at the Play's time); a line that is only queued starts at its Queue time (INFERRED)
+                            for(const auto& event:track.audio)if(event.command==1||event.command==2){
+                                const auto known=std::find_if(events.begin(),events.end(),[&](const auto& e){return e.id==event.id;});
+                                if(known==events.end())events.push_back({event.start,event.id});
+                                else if(event.command==2)known->start=event.start;}
                             if(nis_speech_bank&&!events.empty())nis_speech=std::make_unique<viewer::nis_speech::Scene>(nis_speech_bank,story_nis->name,events);
                             std::cout<<"NIS_SPEECH "<<story_nis->name<<": "<<events.size()<<" speech event(s) in the take"<<(nis_speech?", "+std::to_string(nis_speech->lines())+" with a stream":"")<<std::endl;}}
                     // the Dialogue slider (TU3: the Master object's DMix input 3); the speech starts with the scene's clock

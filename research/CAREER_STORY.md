@@ -661,3 +661,73 @@ Spec: session notes `tu3-contest-hud-results.md` (movies, their natives, TU3's d
 * INFERRED / HOST: the number grouping (commas), the no-variant text, `NumberToDistance` without a unit, the DPO distance
   text. NOT YET: the 1-Up result screen (24), the team result screen (35), Highlight Reel; paging from the round table to
   the final standings was not confirmed by eye.
+
+## 26. The user's second playtest: eleven reports (2026-11-15, commit db20743)
+
+The user played `career-story.bat` (build 437d925) and reported eleven things. Causes and changes; everything below was
+checked in hidden scripted runs only (session notes NOTES.md, runs ftl4, moa1..moa4).
+
+* **Movin' On Up (`film_univ_09`, Start Park) arrived as a T-pose, "no menu"** (REPRODUCED, run moa1: 0 physics ticks in the
+  scene). The auto sign-up's arrival opened the poster on frame 0 while the story's presentations behind the teleport
+  (`Create_start_intro`) were still queued. The poster is modal, the simulation is held, the skater never got a pose, and
+  the scene then played over the hidden poster (pad presses reached the poster). Now the arrival's sign-up waits until the
+  presentation queue is empty and gameplay has faded up (`RetailCareer::events_pending`, `deferred_signup` in main.cpp).
+  The poster's view is the challenge's own sign-up camera (the gap between the ramps), not the skater.
+* **No outline / arrows for the dumpster** (RECOVERED, session notes mission-pres-report.md). `tut_univ_01` has no
+  presentation geometry. The visuals are objective-level VisualIndicators of the challenge's objective records: two
+  `left_chevron` ribbons, the kind-1 box spline `2C7017070026004F` around `tut_univ_01_target_volume_01`, an `arrow` over
+  dumpster 1002, and an `arrow` over the target for the next objective. The port already draws these, but
+  `retail_catalog.cpp` looked the group's volumes, locators and splines up under the challenge id while the missions.big
+  group is the ASSET GROUP of the challenge's Location (`film_univ_09` -> `tut_univ_01`; also `film_skpk_univ_01`,
+  `tut_skpk_01..05`, `hom_*_sp`), so all were dropped. The asset group is now the fallback. Run moa4: 5 spline indicators,
+  the box (34 segments), chevrons and arrow on screen, both dumpsters spawned.
+* **The dumpsters**: the placement reader was right (2 x `bc_DMO_UN_DumpsterClosed`); the join was wrong:
+  `DMOs.AddDMOVolumeTester(guid)` took the k-th placed prop for the k-th distinct GUID, which swapped them. The GUID is
+  the placement's id (+0x60 of the group's DMO table, `MissionDmo::script_guid`); the tester now matches it.
+* **No voice lines in cutscenes** (RECOVERED, session notes nis-speech-report.md). A scene's ICE take carries its audio on
+  channels 32 (AUDIO_SPEECH) / 33 (AUDIO_POST): command + speech id. The id names a stream of
+  `data/audio/<language>/nis.big` (`TT_IIII_TAG_N.sns`, 8-byte headers in the nested `nisresident.big`), EA-XMA, 48 kHz;
+  the story scenes' `99_60xx` streams are the scene's whole 5-channel mix. `assets::trick_guide::CameraTrack::audio` reads
+  the events; `tools/deck_viewer/nis_speech.hpp` indexes the bank, decodes the stream with the port's own decoder on a
+  worker and plays it on the audio engine at the scene's clock (HOST: a host source, not SndPlayer1 + a stream pool),
+  with the Dialogue slider. Seen: `99_6013` (02_Reda_Passes_Baton, 25.0 s), `99_6020` (03, 50.1 s), `40_8756`
+  (Create_start_intro). INFERRED: the 5-channel order L C R Ls Rs. Scenes that are movies (01, 06, 08) have their sound in
+  the movie. Not heard by a person yet.
+* **Pause menu / controls in cutscenes**: the menu's pad, the LB quick menu / marker shortcuts and the sign-up input are
+  off while a scene, a story movie or its fade runs (A still skips).
+* **Follow character flicker**: the AI skaters advanced and were posed only on physics ticks. Their palettes of the last
+  two simulation steps are now blended at the frame's tick fraction (`lw::System::pose(viewer, alpha, steps)`,
+  `pose_between`), as the player's poses are.
+* **Can't collide with the leader**: the AI skaters' capsules were in the solve (trunk only, 60 kg) but nothing reacted.
+  The body capsule now covers the whole skater (75 kg) and a touch of the player's skeleton at a closing speed of 2.5 m/s
+  or more bails the player through the living-world push (HOST threshold, INFERRED; TU3: both are full actors and the
+  ordinary impact feedback bails). The AI skater itself rides on (no AI bail yet).
+* **Challenge start teleport "bugs out sometimes"**: an accept on the board used the host deck drop (it only replaced the
+  deck's transform). It now uses the game's teleport (Teleporting 702 -> 100), as the story's teleports and the session
+  marker do. Not reproduced before the change; not exercised on the board by a scripted run (the scripted player is off
+  the board at the accept).
+* **First Thrasher photo (`photo_univ_05`), the photographer is missing before and after**: the photographer is the
+  world's sign-up character (michael_burnette, OnStart 2) and the port removed him when his challenge started. TU3
+  `IsAllowedToSpawnWithCurrentChallengeState` 82556A68 removes only OnStart 0. He now stays at his sign-up spot (his
+  alternate locator `photo_univ_05_photographer` is not read yet). The PHOTO_INTRO / PHOTO_OUTRO scenes are camera-only.
+  NOT YET: the outro scene is never requested (PlayHighlightReel, `NIS.GetPhotoNISCount`, `FrontEnd.OpenPhotoSelection`).
+* **Killed Its don't exist** (session notes killedit-contesttype-photo-report.md, poster-killit-report.md): the Killed path
+  worked, but nothing showed that a Kill It goal exists. The poster and the Challenge Map detail are the same control
+  (`controls/challenge_info`); it reads `SignUp_GetNumObjectives(killed)` / `SignUp_GetObjectiveTitle(i, killed)` (map:
+  `FEChallengeMap` twins) and `Mission.IsChallengeKillable / IsChallengeOwned / IsChallengeKilled`: killable and not owned
+  -> the Own it and Kill it lists cross-fade, killable and owned -> the Kill it list. The models now carry both lists and
+  the standing; map rows get the `owned` / `killed` icon. Facts: only some challenges are killable (photo 27 of 38, film 25
+  of 38, no follow challenge, no contest; races by time, Own the Spot by score). NOT YET: the reward lines on the poster
+  (`AreRewardsShownForChallenge` + `GetBoardSalesReward`). A completed challenge has no walk-in sign-up (user request
+  2026-11-11), so a Kill It replay starts from the Challenge Map.
+* **Street contests, the type line (bottom right of the standings box)**: only `LeaderboardHUDSetVariantString` was
+  handled. `HUD2.LeaderboardHUDSetVariantType(group, Contest.eContestType, normal)` now gives the string id (RECOVERED TU3
+  0x828519E8: `ID_CONTEST_VARIANT_` + SEQUENCE, SEQUENCE_GRAB, SEQUENCE_GRIND, SEQUENCE_FLIP, SEQUENCE_FOOTPLANT,
+  SEQUENCE_HANDPLANT, SEQUENCE_HIPPYJUMP, GRIND_LENGTH, SPEED, AIR_DISTANCE, AIR_GRAB_TIME, AIR_HEIGHT, AIR_SPIN; `_JAM`
+  when not normal); the variant is cleared by LeaderboardHUDInit. Not seen in a run.
+* **"Shingo in Shingo's Turn is Reda"**: NOT changed. The retail record of `ftl_univ_03` names Giovanni Reda as the leader
+  (HostCharacter 104, the same competitor record as PCU Tour) and its description says Shingo films the player following
+  Reda. Shingo would be the filmer, which the port does not spawn. To settle against retail footage.
+* Found on the way, NOT done: 44 of 401 challenge groups hold real static geometry in `cPres_Global.xsf` (contest props:
+  `street_univ_01`, `street_dtwn_01`, `street_indu_*_props`, `vert_*`, `promo_jump_shark_hull_*`, some photo / film / otl /
+  hom groups); the port loads a group's Sim only, and the viewer has no run-time world-mesh add.

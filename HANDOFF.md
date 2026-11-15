@@ -243,6 +243,13 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   hud2/leaderboardhud (LeaderboardHudScreen) from the graph's Leaderboard HUD values, hudComponents/endchallengeoptions
   (EndChallengeScreen with tables) from the captured FrontEnd.Results_* blocks; contest opponents named after their pros;
   `--challenge-test-sequence F:SCORE` test flag. Open: DPO HUD movie, 1-Up / team result screens, Highlight Reel.
+- Then (2026-11-15, commit db20743): THE USER'S SECOND PLAYTEST (11 reports; research/CAREER_STORY.md section 26):
+  sign-up poster waits for the story's presentations (Movin' On Up T-pose), challenge asset group as the fallback for
+  volumes / locators / indicator splines (dumpster outline + arrows), DMO testers by script GUID, cutscene speech from
+  nis.big (tools/deck_viewer/nis_speech.hpp), cutscene input lock, AI skater pose blend + body bump bail, on-board accept
+  through the game's teleport, OnStart 2 sign-up characters stay, Kill It lists on the poster / map,
+  LeaderboardHUDSetVariantType. Open: the reward lines on the poster, the photo outro scene, the filmer AI (Shingo),
+  challenge groups' static Pres geometry (44 groups), AI skater bail.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
