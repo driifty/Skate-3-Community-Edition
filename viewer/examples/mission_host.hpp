@@ -262,7 +262,7 @@ public:
         // other online variants are never made available by the career)
         std::string family=m.family;
         if(family.starts_with("dlc_"))if(const auto pack=family.find('_',4);pack!=std::string::npos)family=family.substr(pack+1); // dlc_<pack>_<family>
-        for(const char* name:{"films","photos","anywhere_photos","follow_the_leaders","tutorial","hall_of_meats","own_the_spots","races","street","vert","demos",
+        for(const char* name:{"films","photos","anywhere_photos","anywhere_films","follow_the_leaders","tutorial","hall_of_meats","own_the_spots","races","street","vert","demos",
                               "1ups","dominations","own_the_lots"})if(family==name)return true; // S.K.A.T.E. records are Party Play events: no career graph ever activates one
         return false;
     }
@@ -394,8 +394,8 @@ public:
     // ==== Anywhere photos ==== (photo_anyw_*: Billboard / Ad photos). Retail: started from the Challenge Map where the player is; the LB
     // quick menu's B row reads ID_PHONELIST_PLACE_PHOTOGRAPHER while HUDComponents.GetPhoneListCanShowPhotographerOption is true
     // (hudphonelist.apt, RECOVERED) and places the photographer (AnywherePhotoManager, native, not traced).
-    static bool anywhere(const missions::Mission& m){return m.family=="anywhere_photos";}
-    bool photographer_option()const{return runtime_&&anywhere(runtime_->mission());}
+    static bool anywhere(const missions::Mission& m){return m.family=="anywhere_photos"||m.family=="anywhere_films";} // no location: started in place (the Anywhere photos, the teammates' team films)
+    bool photographer_option()const{return runtime_&&runtime_->mission().family=="anywhere_photos";}
     const std::optional<std::array<float,16>>& photographer()const{return photographer_;}
     std::uint64_t photographer_version()const{return photographer_version_;}
     void set_bumpers(bool left,bool right){left_bumper_=left;right_bumper_=right;}
