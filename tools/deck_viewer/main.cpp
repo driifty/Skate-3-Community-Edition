@@ -3109,6 +3109,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             bool skip_at_once=false;}; // TU3 IsNISSkippable 82820068: only STORY / SPOT_INTRO / PRO_CHALLENGE_INTRO scenes hold the skip for 2 s (HOST: set for the celebrations, type 27) // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
         std::optional<StoryNis> story_nis;
         std::vector<std::string> round_hulls; // ==== career story ==== the contest round's props hulls the graph has loaded
+        float photo_brightness=0.f,photo_saturation=0.f;bool photo_look_set=false; // ==== career story ==== the photo picker's picture effects (0 = as shot)
         // ==== cutscenes ==== the speech of the scene being played (nis_speech.hpp: the take's channel 32 / 33 events -> nis.big
         // streams). User play 2026-11-15: "no voicelines in cutscenes".
         std::shared_ptr<viewer::nis_speech::Bank> nis_speech_bank;bool nis_speech_tried=false;
@@ -10735,6 +10736,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if((rt&&!rt_held)||action=="photo_next")in=assets::FeInput::tab_next;
                             else if((lt&&!lt_held)||action=="photo_previous")in=assets::FeInput::tab_previous;}
                         rt_held=rt;lt_held=lt;}
+                    if(menu->photo_index()){ // ==== career story ==== the picker's picture effects on the held scene (the hints the movie shows):
+                        // D-pad up / down brightness, LB / RB saturation. HOST step sizes (INFERRED); contrast (D-pad left / right), depth of
+                        // field (X) and the camera rotate / zoom sticks are NOT done (their neutral values / TU3 ranges are not recovered).
+                        if(edge(XINPUT_GAMEPAD_DPAD_UP))photo_brightness=(std::min)(0.5f,photo_brightness+0.05f);
+                        if(edge(XINPUT_GAMEPAD_DPAD_DOWN))photo_brightness=(std::max)(-0.5f,photo_brightness-0.05f);
+                        if(edge(XINPUT_GAMEPAD_RIGHT_SHOULDER))photo_saturation=(std::min)(1.f,photo_saturation+0.1f);
+                        if(edge(XINPUT_GAMEPAD_LEFT_SHOULDER))photo_saturation=(std::max)(-1.f,photo_saturation-0.1f);}
                     end_screen_buttons=end_pad;
                     if(in){end_screen_input_consumed=true;if(const auto choice=menu->end_challenge_input(*in)){
                         std::cout<<"MISSION_END_SCREEN choice "<<assets::end_mission_option_text(*choice)<<'\n';
@@ -10890,6 +10898,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // every completion (they were built once at startup, so finished challenges never moved to Completed).
                 {static std::uint64_t map_completions=~0ull;if(menu&&mission_host->completions()!=map_completions){map_completions=mission_host->completions();mission_host->populate_map(menu->mission_map_model());}}
                 if(menu)mission_host->fill(menu->mission_entry_model());
+                if(menu){ // ==== career story ==== the photo picker's effects are the renderer's replay look, while the picker is open
+                    if(menu->photo_index()&&(photo_brightness!=0.f||photo_saturation!=0.f)){viewer::DebugViewer::ReplayLook look; // (untouched: the picture as shot, no look at all)
+                        if(photo_brightness!=0.f){look.brightness_near=photo_brightness;look.brightness_far=photo_brightness;}
+                        if(photo_saturation!=0.f)look.saturate=photo_saturation;
+                        viewer.set_replay_look(look);photo_look_set=true;}
+                    else if(photo_look_set){viewer.set_replay_look(std::nullopt);photo_look_set=false;}
+                    if(!menu->photo_index())photo_brightness=photo_saturation=0.f;}
                 if(menu&&menu->hud_objective_screen()){auto objective_box=mission_host->objective_hud_model();
                     if(menu->photo_index())objective_box={}; // ==== career story ==== the photo picker has the bottom of the screen: no objective box under it
                     menu->hud_objective_screen()->set_model(std::move(objective_box));}
