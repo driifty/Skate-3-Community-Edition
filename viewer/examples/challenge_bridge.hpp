@@ -22,6 +22,7 @@
 #include <algorithm>
 #include "skate3/assets/hud_leaderboard.hpp"
 #include <array>
+#include <cstring>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -558,6 +559,25 @@ private:
                     if (const auto* list = db_.field(*records, assets::attrib_hash64("Competitors")); list && list->array && static_cast<std::size_t>(id - 1) < list->array->items.size()) {
                         const auto& item = list->array->items[static_cast<std::size_t>(id - 1)];
                         const auto word = [&](std::size_t at) { return std::uint64_t(item[at]) << 24 | std::uint64_t(item[at + 1]) << 16 | std::uint64_t(item[at + 2]) << 8 | item[at + 3]; };
+                        // A contest's Competitors item is 8 bytes: a string-pool offset of an `ai_characters` record name
+                        // (`puig_contests`, `reynolds_race`: a pro's variant record, session notes tu3-celebration-scenes.md).
+                        // HOST: the pro's name is that name without its variant suffix (TU3 shows the character's own name).
+                        if (item.size() == 8 && word(0) < list->heap.size()) {
+                            const auto* begin = reinterpret_cast<const char*>(list->heap.data()) + word(0);
+                            const auto* end = reinterpret_cast<const char*>(list->heap.data()) + list->heap.size();
+                            std::string name(begin, std::find(begin, end, '\0'));
+                            for (const char* suffix : {"_contests", "_contest", "_race", "_races", "_vert", "_street", "_demo", "_1up"})
+                                if (name.size() > std::strlen(suffix) && name.ends_with(suffix)) { name.resize(name.size() - std::strlen(suffix)); break; }
+                            if (!name.empty() && std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; })) {
+                                bool start = true;
+                                for (auto& c : name) {
+                                    if (c == '_') { c = ' '; start = true; continue; }
+                                    if (start) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                                    start = false;
+                                }
+                                return name;
+                            }
+                        }
                         const std::size_t at = item.size() >= 24 ? 8 : 0;
                         if (item.size() >= at + 8 && records->db) {
                             std::string name = records->db->name(word(at) << 32 | word(at + 4));
