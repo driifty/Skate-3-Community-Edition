@@ -1471,7 +1471,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path skater_profile="private/skater-drives.s3skel",skater_rig="private/skater-rig.s3rig",skater_parents="private/skater-parents.s3parents";
         std::filesystem::path character_model="private/skater-skinned.s3skater";bool draw_character=true;
         unsigned actor_test_copies=0; // --actor-test N: diagnostic copies of the posed character (living world actor pool render check)
-        static bool online_pick=false; /* --online-pick, once per process */ static bool online_browse_test=false; /* --online-browse */ static bool online_shared_one_up=true; /* --online-1up-own turns it off */ static std::string online_skate2_types; /* --online-skate2 skate,spot,hom|all: the types shared with the Skate 2 port over ITS scripts */ static std::shared_ptr<const skate3::missions::Skate2Database> online_skate2_db; online_play::Settings online_settings;bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
+        static bool online_pick=false; /* --online-pick, once per process */ static bool online_browse_test=false; /* --online-browse */ static std::optional<online_challenge::Host::TurnTrick> online_turn_trick; /* --online-turn-trick PUSH:FLICK[:VOLUME] (HOST test aid) */ static bool skate_barrier_break=false; /* ==== barrier break ==== config.ini skate_barrier_break / --skate-barrier-break */ static bool online_shared_one_up=true; /* --online-1up-own turns it off */ static std::string online_skate2_types; /* --online-skate2 skate,spot,hom|all: the types shared with the Skate 2 port over ITS scripts */ static std::shared_ptr<const skate3::missions::Skate2Database> online_skate2_db; online_play::Settings online_settings;bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
         std::size_t lw_policy_peds=40,lw_policy_ai=3; // --lw-peds N / --lw-ai N: pedestrian pool cap / ambient AI skaters (TU3 40 / 3)
         std::optional<Vec3> fixed_camera_at,fixed_camera_look;
         std::vector<std::array<float,2>> stream_path; float stream_speed=15.f,stream_height=25.f; // ==== world streaming ==== --stream-path test
@@ -1648,6 +1648,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--online-start-alone"){online_settings.start_alone=true;continue;} // test aid: one player is enough where the type allows it
             if(arg=="--online-1up-shared"){online_shared_one_up=true;continue;} // the default: 1-Up games under the retail key, shared with the Skate 2 Rust port's players
             if(arg=="--online-skate2"&&i+1<argc){online_skate2_types=argv[++i];continue;} // ==== online ==== S.K.A.T.E. / Spot Battle / Hall of Meat games under the retail key, run on SKATE 2's scripts (needs the user's Skate 2 data): skate,spot,hom or all. Off until each type is checked against the real Rust game.
+            if(arg=="--online-turn-trick"&&i+1<argc){ // ==== online ==== HOST test aid: a push and a kickflip on each of this game's turns (online_challenge.hpp TurnTrick)
+                online_challenge::Host::TurnTrick online_spec;std::istringstream online_in(argv[++i]);std::string online_field;
+                if(std::getline(online_in,online_field,':')&&!online_field.empty())online_spec.push=std::stoi(online_field);
+                if(std::getline(online_in,online_field,':')&&!online_field.empty())online_spec.flick=std::stoi(online_field);
+                if(std::getline(online_in,online_field,':'))online_spec.volume=online_field;
+                online_turn_trick=online_spec;continue;}
+            if(arg=="--skate-barrier-break"){skate_barrier_break=true;continue;} // ==== barrier break ==== Skate 2's S.K.A.T.E. rule (config.ini skate_barrier_break)
             if(arg=="--online-1up-own"){online_shared_one_up=false;continue;}   // 1-Up games under this port's own key (its players only)
             if(arg=="--online-browse"){online_browse_test=true;continue;} // test aid: the session's own look at the other games opens the popup as F6 does (also in a --hidden run; --menu-input answers it)
             if(arg=="--online-pick"){online_pick=true;continue;} // test aid: join the first other game the server lists (travelling to its district), no popup
@@ -1837,6 +1844,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.online_name&&!config.online_name->empty())online_settings.name=*config.online_name;
                 if(config.online_server)online_settings.server=*config.online_server;
                 if(config.online_challenge)online_settings.challenge=*config.online_challenge;
+                if(config.skate_barrier_break)skate_barrier_break=*config.skate_barrier_break; // ==== barrier break ====
                 continue;}
             if(arg=="--speed-wobble-strength"&&i+1<argc){speed_wobble_strength=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_wobble_strength_max);continue;} // ==== speed wobble ====
             if(arg=="--speed-wobble-start"&&i+1<argc){speed_wobble_start=std::clamp(std::stof(argv[++i]),playtest_config::speed_wobble_start_min,playtest_config::speed_wobble_start_max);continue;}
@@ -1982,6 +1990,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         struct OnlineLoadGuard{~OnlineLoadGuard(){online_play::Session::instance().loading();}} online_load_guard; // an early way out of this function (the frame loop's end says so itself)
         if (options.screenshot && !options.frames) options.frames = 240;
         std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount, F5 toggles)":"off (TU3, F5 toggles)")<<'\n'; // ==== v10 bounce pop ====
+        if(skate_barrier_break)std::cout<<"SKATE_BARRIER_BREAK on (Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt)\n"; // ==== barrier break ====
         { // ==== exposure ==== the keys' value of this launch, else --exposure-ev, else config.ini, else 0 (the retail image)
             const char* source=g_session_exposure_ev?"keys this launch":exposure_ev_arg?"--exposure-ev":exposure_config.empty()?"default":"config.ini";
             if(exposure_ev_arg)exposure_ev=*exposure_ev_arg;
@@ -9990,7 +9999,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     party->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
                     party->trick_label=[&](int id)->std::string{const auto* i=score_feed.loaded()?score_feed.catalog().info(id):nullptr;return i?i->name:std::to_string(id);};
                     party->localize=[&](std::string_view key){return menu->localize_utf8(key);};
-                    party->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board);};
+                    party->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board);};party->barrier_break=skate_barrier_break; // ==== barrier break ====
                     party->show_player=[&](int,const std::string& recipe){party_swap_wanted=recipe;};
                     const auto colon=party_play_arg.find(':');
                     const std::string challenge=party_play_arg.substr(0,colon);std::vector<std::string> pros;
@@ -11334,7 +11343,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // --script-realtime: the script feeds the pad of each real-time fixed tick (as a player's pad would), so
                 // sounds play at game speed; the run ends 2 s after the script (HOST test automation).
                 while (accumulator >= step && steps < 8) {
-                    const auto rs=record_tick<record_ticks?record_script->pad(record_tick):viewer::host::ScriptPad{};
+                    auto rs=record_tick<record_ticks?record_script->pad(record_tick):viewer::host::ScriptPad{};
+#if defined(SKATE3_HAS_MISSIONS)
+                    if(online_turn_trick&&online_host&&online_host->running())online_host->turn_trick(*online_turn_trick,rs.buttons,rs.right_x,rs.right_y); // ==== online ==== HOST test aid
+#endif
                     record_marker_buttons=rs.buttons;
                     tick_pads={};tick_pads[0]=gs::PadState{rs.buttons,rs.left_trigger,rs.right_trigger,rs.left_x,rs.left_y,rs.right_x,rs.right_y,false};tick_device=0;
                     const viewer::host::RawPad raw{rs.left_x,(rs.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(rs.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,rs.left_y,rs.right_x,rs.right_y};
@@ -12280,6 +12292,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_host->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
                         online_host->trick_label=[&](int id)->std::string{const auto* i=score_feed.loaded()?score_feed.catalog().info(id):nullptr;return i?i->name:std::to_string(id);};
                         online_host->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board);};
+                        online_host->barrier_break=skate_barrier_break; // ==== barrier break ====
                         { // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot (online_scenes.hpp), from both games' miscboot.big
                             static std::shared_ptr<online_scenes::Playable> online_scene_table;
                             if(!online_scene_table&&options.game_big_dir){online_scene_table=std::make_shared<online_scenes::Playable>();std::string online_scene_why;

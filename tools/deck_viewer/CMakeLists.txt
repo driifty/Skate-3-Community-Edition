@@ -334,6 +334,13 @@ set(_online_presentation_db "${SKATE3_STOCK_ASSET_ROOT}/private/stock/data/anim/
 if(EXISTS "${_online_presentation_db}")
   add_test(NAME online_play_pose COMMAND skate3_online_play_tests "${_online_presentation_db}")
 endif()
+# ==== online ==== the trigger tester overlap as the Skate 2 Rust port computes it (online_trigger_overlap.hpp); data-free
+add_executable(skate3_online_trigger_overlap_tests online_trigger_overlap_tests.cpp)
+target_link_libraries(skate3_online_trigger_overlap_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_online_trigger_overlap_tests PRIVATE /W4 /WX /fp:strict /permissive-)
+endif()
+add_test(NAME online_trigger_overlap COMMAND skate3_online_trigger_overlap_tests)
 add_executable(skate3_board_animation_tests board_animation_tests.cpp)
 target_link_libraries(skate3_board_animation_tests PRIVATE skate3_anim_host skate3_core)
 get_filename_component(_board_animation_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/board-animation-ref-stage/trace.txt" ABSOLUTE)

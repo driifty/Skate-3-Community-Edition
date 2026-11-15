@@ -167,6 +167,8 @@ class Host final : public sm::ChallengeGame {
 public:
     // ---- the viewer's side (main.cpp)
     std::function<bool(const Matrix&, bool on_board)> teleport;          // location_teleport: the skater on show
+    // ==== barrier break ==== config.ini skate_barrier_break: Skate 2's S.K.A.T.E. rule (no failure for getting off the board)
+    bool barrier_break = false;
     std::function<void(int player, const std::string& recipe)> show_player; // swap the skater on show to that player's pro
     std::function<const skate3::scoring::ScorableInfo*(int)> scorable;  // the TU3 scorable table (score feed catalog)
     std::function<std::string(int)> trick_label;                         // a scorable's display name
@@ -645,7 +647,9 @@ private:
         if (t.wipeout_over && !wipeout_over_) post_now("wipeoutalmostover", {{"PlayerID", pid}, {"TimeToTeleport", V::number(0.5)}});
         if (!t.wiping_out && wiping_) post_now("wipeoutover", {{"PlayerID", pid}});
         if (t.bones_broken > bones_ && bones_ >= 0 && t.wiping_out) post_now("bonesbroken", {{"PlayerID", pid}});
-        if (t.went_off_board) post_now("skateroffboard", {{"PlayerID", pid}});
+        // ==== barrier break ==== TU3's S.K.A.T.E. graph fails an attempt on skateroffboard ("Went offboard!!!"), a handler
+        // Skate 2's graph does not have: with the setting on the message is not posted in a S.K.A.T.E. (Skate 2's rule).
+        if (t.went_off_board && !(barrier_break && challenge_.type == 4)) post_now("skateroffboard", {{"PlayerID", pid}});
         wiping_ = t.wiping_out;
         wipeout_over_ = t.wipeout_over;
         bones_ = t.bones_broken;

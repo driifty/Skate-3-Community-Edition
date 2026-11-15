@@ -77,6 +77,7 @@ struct Config {
     std::optional<std::string> online_name;        // 1 to 16 letters, digits, spaces, - _ '
     std::optional<std::string> online_server;      // "host:port"; empty = the build's default server
     std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_02 ...); empty = online free skate
+    std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
 };
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
@@ -122,6 +123,12 @@ inline const char* default_text =
     "# make one; whoever made the game starts it 15 seconds after a second skater arrives. 1-Up games are shared with\n"
     "# Skate 2 PC port players; the other three are between players of this game. Empty = free skate.\n"
     "online_challenge =\n"
+    "\n"
+    "# S.K.A.T.E. barrier break (on / off): Skate 2's rule. Skate 3 fails your attempt the moment you get off your board;\n"
+    "# Skate 2 did not, so you could clear out of the S.K.A.T.E. area in the air, hop off your board before landing and\n"
+    "# then set your trick anywhere outside the area. On brings that back for your own skater (and for everyone in Party\n"
+    "# Play). Games played with Skate 2 PC port players run Skate 2's own rules and always allow it.\n"
+    "skate_barrier_break = off\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -228,6 +235,9 @@ inline Config load(const std::filesystem::path& path) {
             config.online_server = value;
         } else if (key == "online_challenge") {
             config.online_challenge = value;
+        } else if (key == "skate_barrier_break") { // ==== barrier break ====
+            config.skate_barrier_break = parse_bool(value);
+            if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";
         } else if (key == "discord_status") { // ==== discord ====
             config.discord_status = parse_bool(value);
             if (!config.discord_status) std::cout << "CONFIG line " << number << ": discord_status needs on or off, got \"" << value << "\"\n";

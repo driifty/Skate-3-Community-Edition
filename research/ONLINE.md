@@ -230,6 +230,79 @@ to. The choice goes to `Session::choose_challenge` (leaves the game, matchmakes 
 loads), Start Challenge to `start_now`, Quit Session to `quit` (offline until the next start of the game). Host
 Actions, Contacts, Xbox LIVE Party, Sign In, the replay editor and the Trick Guide are greyed out in these modes.
 
+**S.K.A.T.E., Spot Battle and Hall of Meat with the Skate 2 port's players: SKATE 2's own scripts (2026-11-15).** For
+these three types on a Skate 3 map the Rust port runs SKATE 2's state graph of a template challenge (its
+`ChallengeCore.vlt`: `ol_skate_01_ot_plazastairs`, `f_1a_24_ots_svm13_rockgap_ol`, `ol_hom_20_svm05_megacompound`) with
+the Skate 3 game's data grafted into the template's records, on Skate 2's natives. This port can now run the same
+script on the same data, built at run time from the user's own two installs (nothing of either game is in the repo):
+
+- `missions/skate2_challenge.*`: Skate 2's `data\db\db.big` (a BIG4 archive) and its vaults read with the Rust port's
+  lookup rules (`Skate2Database`); `build_skate2_online_challenge` grafts a Skate 3 game onto its template as that
+  port's `attrib_db.rs graft()` does (a new record under the template's PARENT with the template's own values minus the
+  dropped fields, plus the Skate 3 values from the game's own records; a dropped field Skate 3 has no value for reads
+  the parent chain), with that port's script fixes (`script_fixes.rs`: the S.K.A.T.E. `prepare_follower` bytecode
+  correction and `check_players` wrapper, the three Spot Battle "Skate 3 rules" wrappers; the Lua text verbatim,
+  compiled at run time); `skate2_online_games` lists the games that port offers with its filters (9 S.K.A.T.E., 32 Spot
+  Battles, 17 Halls of Meat: Skate 3's type 31 `hom_*_sp` games, not the type 33 ones this port plays among itself);
+  `skate2_port_graph` hands the result to `ChallengeRuntime`. Lab: `skate3_challenge_lab <s3 db.big> <game> --skate2
+  <s2 db.big>` (`--list`, `--party N --online --game-mode 5 --auto`), `--skate2-games`, `--skate2-all`.
+- The runtime and the natives follow the Rust port's Skate 2 natives behind switches whose defaults keep TU3's
+  behaviour (`ChallengeRuntime::skate2_rules`, `ChallengeGame::skate2_graph`): the current state's handlers before
+  `global`'s, an expired timer kept one update, `HOM.GetHOMScore`, `AI.RepositionAI`'s 1.0 s default, `Skate.*` (a
+  ring of five set tricks, repeated = same trick and spin, `MatchedPattern` on the facts' pattern flags and spin), the
+  voting natives, `Trigger.ResetTriggerVolumeState`, the 5-argument `Online.OnlineChallengeComplete`.
+- The round host (`online_challenge.hpp`, `load_skate2` / `use_skate2_challenge`): the facts in the Skate 2 game
+  type's scope (S.K.A.T.E. 4, Spot Battle as Own the Spot 9, Hall of Meat 31: `FactsScope::for_challenge_type`), the
+  Rust port's trigger tester (a cylinder from the facts' three tester points), votes through the facts' notes, and
+  scenes: that port plays a scene the script asks for only when it is one of Skate 3's camera scenes that Skate 2's
+  scene directory lacks (`online_scenes.hpp` reads `data\scene\scene_000.bin` of both games' `miscboot.big`); such a
+  scene runs its length here (HOST: not filmed) and its end reaches the script through the round's presentation
+  leader, as there; any other scene goes as "no scene".
+- The facts are filled as the Rust port's Skate 3 physics mode fills them (`online_facts_frame.hpp`; see "Physics").
+- The Skate 2 data is found through the environment variable `SKATE2_DATA` (the folder holding `data\db\db.big`) or a
+  `skate 2 data` folder beside the game's folders. Without it nothing changes: the three types stay games of this
+  port's own (TU3's graphs, this port's own keys).
+- `--online-skate2 <skate,spot,hom|all>` puts the shared games in the list under the retail key (in place of this
+  port's own game of the same spot). OFF by default until a type has run tick for tick against the real Rust game: a
+  round that diverges stalls the other players, and those would be real players on the live server.
+
+**The trigger test of a Skate 2 script round (RUN 2026-11-15).** Every game derives a player's enter / exit of the
+challenge's volumes from the facts' three tester points, and the script acts on them (S.K.A.T.E.: leaving the start
+volume starts the attempt), so the answer has to be the same on every game, tick for tick. The Rust port tests the
+tester cylinder against the trigger's box with its port of RenderWare's `Overlap`: sixteen candidate separating
+directions (the cylinder's axis, the box's three normals, six rim / corner-edge pairs, six centre-line / silhouette-edge
+pairs), the best of them, `!(separation > fatness1 + fatness2 + padding)`, behind an inclusive bounds test. That is not
+an exact distance: it goes on reporting an overlap a little after the shapes have parted. `online_trigger_overlap.hpp`
+ports it operation for operation in single precision (`std::fma` where the Rust code has `mul_add`; /fp:strict), and
+`Host::tester_overlaps` calls it; ctest `online_trigger_overlap` replays recorded tester points against the recorded
+volume (overlap through tick 1894, apart from 1895, the Rust game's exit tick). History of the difference, for whoever
+touches this again: an exact convex distance test in float flickered in and out at world coordinates (41 ticks early),
+the same test in doubles was 1 tick early, the port of the Rust routine is on the tick.
+
+**Against the Rust game, S.K.A.T.E. (RUN 2026-11-15).** The Rust game hosting `skate_univ_01`
+(`SKATE2_DIAGNOSTIC_ONLINE=create:5:skate_univ_01`), this port joining with `--online-skate2 all`: the round loads
+("runs Skate 2's script (template ol_skate_01_ot_plazastairs, 1 script fix group(s))"), the intro scene `skate_univ_01`
+runs 300 ticks and both games leave `pres_overview` on the Rust leader's announcement at tick 336, and a game of many
+turns ran with 78 of 78 state changes on the same tick (to tick 15212, where the test's time limit stopped the Rust
+game). Compare two logs with the session's `cmp_states.py <rust log> <port log> <challenge>` (Rust `career graph <name>
+@N: enter <state>`, this port `ONLINE_CHALLENGE @N-1 STATE a -> b`); the Rust game prints its trigger events as `career
+trigger: enter|exit 0x<guid> player N`, this port as `ONLINE_CHALLENGE @T trigger enter|exit 0x<guid> player N base ..
+com .. top ..`, and `SKATE2_TRACE_ONLINE_INPUTS=<from>-<to>` makes the Rust game print every player's frame of those
+ticks.
+
+**S.K.A.T.E. barrier break (a setting of this branch, user request 2026-11-15; a quality-of-life mod: never on
+main).** Skate 3's S.K.A.T.E. graph is Skate 2's plus one handler: `skateroffboard` in `wait_for_scoring` and
+`wait_for_copy` ("Went offboard!!!", the attempt fails with "Invalid trick attempt"). Skate 2's graph has no such
+handler, and in both graphs leaving the spot volume in the air with a valid launch trick does not fail the attempt and
+the entered-volume flags stay set, so in Skate 2 a player could clear out of the S.K.A.T.E. area in the air, get off
+the board before landing, and then set the trick anywhere outside it. `config.ini` `skate_barrier_break = on`
+(`--skate-barrier-break`; default off) brings that back where TU3's graph runs: Party Play does not post
+`skateroffboard` in a S.K.A.T.E. (`party_play::Host::barrier_break`), and in an online round of TU3's graph the local
+skater's facts do not report the off-board flags (`online_challenge.hpp local_frame`), so no game posts the message and
+the round stays in step. A round shared with the Skate 2 port runs Skate 2's own graph and allows it whatever the
+setting. Checked hidden in Party Play (`skate_indu_03`, a pad that gets off the board during the attempt): off, "Leader
+failed because of invalid trick" at once; on, the attempt goes on.
+
 **Checked.** Lab: `skate3_challenge_lab db.big x --party-all 2 --online --game-mode 5` runs all 72 placed challenges
 of the four graphs to their end as network games (auto-play). Two hidden game clients through the real Rust server
 (built locally with the release key): see HANDOFF.md for the runs. `online_net` test: the facts coder's round trip,

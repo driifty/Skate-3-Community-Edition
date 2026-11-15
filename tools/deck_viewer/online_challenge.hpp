@@ -27,6 +27,7 @@
 #if defined(SKATE3_HAS_MISSIONS)
 #include "party_play_host.hpp"
 #include "online_facts_frame.hpp"
+#include "online_trigger_overlap.hpp"
 #include "skate3/missions/skate2_challenge.hpp"
 #include "skate3/online/facts.hpp"
 #include "skate3/online/protocol.hpp"
@@ -96,6 +97,35 @@ public:
     // plays at a Skate 3 spot (one of Skate 3's camera scenes that Skate 2 lacks), nullopt for any other, which goes as "no
     // scene". Unset: no scene plays.
     std::function<std::optional<float>(const std::string& scene)> scene_length;
+    // ==== online ==== HOST test aid (--online-turn-trick PUSH:FLICK[:VOLUME], as the Rust game's
+    // SKATE2_DIAGNOSTIC_TURN_TRICK): each time the round unpins the local skater, A held for `push` ticks, then a kickflip
+    // (right stick down up to 30 ticks, then up-left 4 ticks) at tick `flick` after the unpin, or, with a volume (a
+    // trigger's id as the data names it, hex), that many ticks after the skater entered it.
+    struct TurnTrick {
+        int push = 60, flick = 240;
+        std::string volume;
+    };
+    void turn_trick(const TurnTrick& spec, std::uint16_t& buttons, std::int16_t& right_x, std::int16_t& right_y) const {
+        if (pinned_ || unpinned_ticks_ < 0) return;
+        if (unpinned_ticks_ < spec.push) buttons |= 0x1000; // A
+        int ticks = unpinned_ticks_;
+        if (!spec.volume.empty()) {
+            const auto entered = entered_at_.find(spec.volume);
+            if (entered == entered_at_.end()) return;
+            ticks = sim_count_ - entered->second;
+        }
+        const int windup = std::min(spec.flick, 30);
+        if (ticks >= spec.flick - windup && ticks < spec.flick) {
+            right_x = 0;
+            right_y = -32768;
+        } else if (ticks >= spec.flick && ticks < spec.flick + 4) {
+            right_x = -32768;
+            right_y = 32767;
+        }
+    }
+    // ==== barrier break ==== config.ini skate_barrier_break: Skate 2's rule for the local skater in a S.K.A.T.E. of TU3's graph
+    // (see local_frame). Set before begin().
+    bool barrier_break = false;
     std::vector<std::string> log; // ONLINE_CHALLENGE lines for stdout
     std::string error;
 
@@ -349,6 +379,9 @@ public:
     // whose facts are in (at most four, catching up).
     void sim_tick(const party_play::Tick& t) {
         if (!runtime_ || stopped_) return;
+        ++sim_count_; // the test aid's clock (turn_trick)
+        if (pinned_) unpinned_ticks_ = -1;
+        else if (++unpinned_ticks_ == 0) entered_at_.clear();
         // ==== online ==== the local scene ran its length: its end is logged, numbered as every game numbers its scene ends
         // (the Rust port's log_presentation: one counter for all NIS events)
         if (scene_ticks_ > 0 && --scene_ticks_ == 0) {
@@ -837,7 +870,13 @@ private:
     // The local skater's mission frame of this tick (online_facts_frame.hpp: as the Rust port's Skate 3 physics mode fills it).
     net::MissionFrame local_frame(const party_play::Tick& t) {
         if (std::exchange(teleport_done_, false)) facts_.request_teleport();
-        return facts_.build(t, local_);
+        net::MissionFrame frame = facts_.build(t, local_);
+        // ==== barrier break ==== (the user's setting, Skate 2's S.K.A.T.E. rule): TU3's S.K.A.T.E. graph fails an attempt on
+        // skateroffboard, which every game posts from this skater's off-board flags. With the setting on they are not
+        // reported in a round of TU3's graph, so no game posts it and the round stays in step. A round of Skate 2's own
+        // graph has no such handler and needs nothing.
+        if (barrier_break && challenge_.type == 4 && !skate2_graph_) frame.is_offboard_and_not_hippy_jumping = frame.was_offboard_and_not_hippy_jumping = false;
+        return frame;
     }
 
     net::MissionFrame standing_of(int index) const {
@@ -1008,70 +1047,9 @@ private:
     // state changes or teleports (only Trigger.ResetTriggerVolumeState and the round's start).
     // HOST: one message per change (VolumeID as the data names it; Rust posts the pathed guid and the local id, of which
     // the script reacts to the one its data holds); the volumes are the challenge's (the others' messages act on nothing);
-    // the volume is the box with its fatness as a rounded margin, the overlap found by alternating projections.
+    // the overlap is the Rust port's RenderWare Overlap of the tester cylinder and the volume box (online_trigger_overlap.hpp).
     static bool tester_overlaps(const sa::ArenaTriggerVolume& v, const net::MissionFrame& f) {
-        // In doubles, with every point taken relative to the box's centre: at world coordinates a float's rounding (about
-        // 1e-5 m at 200 m) is larger than any honest "the gap is zero" tolerance, and a tester well inside a volume read as
-        // outside on some ticks (run against the Rust game 2026-11-15: its start volume exit came 41 ticks early).
-        using P = std::array<double, 3>;
-        const auto sub = [](const P& a, const P& b) { return P{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
-        const auto dot = [](const P& a, const P& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
-        const auto normalize = [&](const P& a) {
-            const double l2 = dot(a, a);
-            if (l2 == 0.0) return P{0.0, 0.0, 0.0};
-            const double inv = 1.0 / std::sqrt(l2);
-            return P{a[0] * inv, a[1] * inv, a[2] * inv};
-        };
-        const P origin{v.rows[3][0], v.rows[3][1], v.rows[3][2]};
-        const auto local = [&](const std::array<float, 3>& q) { return P{q[0] - origin[0], q[1] - origin[1], q[2] - origin[2]}; };
-        const P base = local(f.tester_base), top = local(f.tester_top), com = local(f.tester_centre_of_mass);
-        const P z = normalize(sub(base, com));
-        const double height = std::sqrt(dot(sub(top, base), sub(top, base)));
-        // the tester's sizes as the Rust port computes them, in single precision (fmadds)
-        const float half_f = std::fma(static_cast<float>(height), 0.5f, 0.05f);
-        const double half = half_f, offset = static_cast<double>(-0.02f + half_f);
-        const P centre{base[0] - z[0] * offset, base[1] - z[1] * offset, base[2] - z[2] * offset};
-        constexpr double radius = 0.34f;
-        // The box: unit axes and half extents, centred on the origin.
-        std::array<P, 3> axes{};
-        P extent{};
-        for (std::size_t k = 0; k < 3; ++k) {
-            const P a{v.rows[k][0], v.rows[k][1], v.rows[k][2]};
-            const double len = std::sqrt(dot(a, a));
-            if (len <= 0.0) return false;
-            axes[k] = {a[0] / len, a[1] / len, a[2] / len};
-            extent[k] = v.half_extent[k];
-        }
-        const auto to_box = [&](const P& q) { // the closest point of the box
-            P out{0.0, 0.0, 0.0};
-            for (std::size_t k = 0; k < 3; ++k) {
-                const double t = std::clamp(dot(q, axes[k]), -extent[k], extent[k]);
-                for (std::size_t i = 0; i < 3; ++i) out[i] += axes[k][i] * t;
-            }
-            return out;
-        };
-        const auto to_cylinder = [&](const P& q) { // the closest point of the solid cylinder
-            const P d = sub(q, centre);
-            const double dz = dot(d, z);
-            const double along = (z[0] == 0.0 && z[1] == 0.0 && z[2] == 0.0) ? 0.0 : std::clamp(dz, -half, half);
-            const P radial{d[0] - z[0] * dz, d[1] - z[1] * dz, d[2] - z[2] * dz};
-            const double r = std::sqrt(dot(radial, radial));
-            const double scale = r > radius ? radius / r : 1.0;
-            return P{centre[0] + z[0] * along + radial[0] * scale, centre[1] + z[1] * along + radial[1] * scale, centre[2] + z[2] * along + radial[2] * scale};
-        };
-        const double reach = std::max(0.0, static_cast<double>(v.fatness)) + 1e-6; // touching counts
-        P a = centre, b = to_box(a);
-        for (int i = 0; i < 96; ++i) {
-            const P gap = sub(a, b);
-            if (dot(gap, gap) <= reach * reach) return true;
-            const P a2 = to_cylinder(b), b2 = to_box(a2);
-            const P da = sub(a2, a), db = sub(b2, b);
-            a = a2;
-            b = b2;
-            if (dot(da, da) + dot(db, db) < 1e-20) break;
-        }
-        const P gap = sub(a, b);
-        return dot(gap, gap) <= reach * reach;
+        return online_trigger::tester_overlaps(f.tester_base, f.tester_top, f.tester_centre_of_mass, v);
     }
     void triggers_skate2(const net::MissionFrame& f) {
         if (!f.tester_valid) return;
@@ -1089,6 +1067,7 @@ private:
         };
         for (const auto& vid : now)
             if (!s.inside.contains(vid)) {
+                if (f.player == local_ && !pinned_) entered_at_[vid] = sim_count_; // turn_trick
                 traced("enter", vid);
                 post_now("triggerentercollision", {{"VolumeID", V::string(vid)}, {"PlayerID", V::number(f.player)}});
             }
@@ -1157,6 +1136,10 @@ private:
     int tick_local_ = 0;             // Online.GetLocalPlayerID this tick (see set_input_player)
     std::vector<double> hud_loaded_; // the HUD groups created since the last tick's flush: their hudloaded hashes
     // The presentation director.
+    // turn_trick (HOST test aid): the simulation ticks, the ticks since the local skater was unpinned (-1 pinned), and when
+    // it entered each volume since
+    int sim_count_ = 0, unpinned_ticks_ = -1;
+    std::map<std::string, int> entered_at_;
     enum class Wait { none, effect, timer, teleport, scene };
     // ==== online ==== scenes of a Skate 2 graph round (scene_length): the one running here, the ends logged and not yet
     // delivered, the count of ends seen
