@@ -977,3 +977,31 @@ Session notes: pick-teammate-report.md (the control `controls/pick_teammate` dis
   Competition poster shows the Teammates block for a profile with one teammate.
 * NOT done: the interactive chooser (which host event sends state 30 / 22, and when the pick is final, are not in the
   movies), the same natives on the Challenge Map, gating Accept on the count.
+
+## 34. The NPC animation review (2026-11-15, after 700e54c)
+
+Session notes: npc-animation-review.md (a review of ambient skaters, challenge riders and pedestrians with the living
+world's telemetry: `SKATE3_LW_DIAG=snaps=1;events=1;telemetry=<csv>`). The user's words: "in general the animations that
+the npc are doing is just really ass".
+
+* **A skater stayed off his board for good** (the review's finding 1; 3 of 6 ambient runs and the contest run). After
+  an off-board stretch of a line (node flag 8: he runs beside the board) the next riding node found the graph still in
+  a no-board tree, and he slid along the line, through grinds and airs, as a standing figure until he unspawned. The
+  port never writes TU3's mount (ResolveOffBoardStatus 824712E0 -> ToggleOffBoardState: NOT ported). HOST: on a riding
+  node with the graph in an `NB_` tree the skater gets a new graph, which starts riding (a cut, no mount animation).
+  Seen (telemetry of a 6300-frame team contest): 843 rows of `NB_RUN / NB_SPRINT` on flag-8 nodes over four skaters and
+  no row of an `NB_` clip on a riding node; each went on riding.
+* **Challenge riders turned 90 to 180 degrees at flip-trick landings** (finding 2). A rider (a contest / 1-Up / race
+  opponent) had the follow leader's root rule (the board frame on the ground, the skater frame in the air), but a rider
+  is any pro on a line another skater recorded, as an ambient skater is: he now takes the ambient root rule (the
+  recorded skater frame, his own facing kept). Seen in the same contest scenario: pose snaps of the riders 25 before
+  (Koston 12, Carroll 9, Cole 4), 2 after (Koston 2), over a longer ride.
+* **A contest rider on a one-path chain stood still when it ended** (finding 3). A contest rider's route now goes on
+  with the recorded path that begins nearest the end of the last one, within the 4 m of TU3's FindNewPath search
+  (another path first, else the same one), up to 150 s. HOST: TU3's AI picks among the round's FilterPaths set. (The
+  graph also puts a rider back on his start locator during the round: seen at about 63 s.)
+* NOT changed (the review's lower findings): a 90-degree facing pop on the first pose of a placed rider; an ambient
+  skater that finds no line to join stands at the end of his line; AI skaters unspawn at 120 m at full opacity;
+  pedestrians' stand-turn clips pivot with a little foot slide. No reference pose (A / T pose) was seen on ambient
+  skaters or pedestrians; the leader's two cases are sections 28 and 31.
+* Also: the Challenge Map answers the teammate natives as the poster does (section 33). NOT seen in a run.

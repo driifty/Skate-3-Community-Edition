@@ -33,6 +33,7 @@ struct ChallengeMapModel {
         std::vector<std::u16string> killed_objectives;
         bool killable=false,owned=false,killed=false;
         bool rewards_shown=false;std::uint32_t owned_reward=0,killed_reward=0; // Mission.AreRewardsShownForChallenge / GetBoardSalesReward
+        int teammate_slots=0; // ==== career story ==== a team challenge: the teammates it needs (1 or 2; 0 = not a team challenge)
         // The row's map icon (sub_8264A2A0 AddIcon): its locator through the row world's tMapInfo / Vector2 (sub_8268DB68),
         // as a stage offset from the MapRenderComponent clip; map_icon: fe_map_icons name ("teleport"), empty = cursor only.
         std::optional<std::array<float, 2>> map_offset;
@@ -44,6 +45,9 @@ struct ChallengeMapModel {
     };
     struct Listing { std::vector<Item> items; int selected=0; };
     std::vector<Listing> listings; // local providers, one per authored tab label
+    // ==== career story ==== the profile's teammates and team name (the info panel's Teammates block; mission_entry.hpp has
+    // the natives' contract and what is INFERRED)
+    std::vector<std::string> teammates;std::string team_name;
     std::vector<std::u16string> super_categories; // GetSuperCategories (sub_8262F328)
     int super_category = 0;                       // GetCurrentSuperCategoryIndex (manager +408)
     std::vector<Item> items;                      // the top listing's rows

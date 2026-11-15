@@ -308,7 +308,24 @@ AptValue ChallengeMapScreen::invoke(const AptValue& object, std::string_view met
             if(method=="AreRewardsShownForChallenge")return AptValue::of(item&&item->rewards_shown);
             if(method=="GetCoopBoardSaleBonusReward"||!item)return AptValue::of(0.);
             return AptValue::of(static_cast<double>(args.size()>1&&args[1].to_boolean()?item->killed_reward:item->owned_reward));} // (isMap, killedBlock)
-        if(method=="ShowCareerTeammates")return AptValue::of(false);
+        if(method=="ShowCareerTeammates"||method=="HasUnlockedEnoughTeammatesForChallenge"){ // ==== career story ==== the selected row's teammates
+            const auto* item=model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()?&model_.items[static_cast<std::size_t>(model_.selected)]:nullptr;
+            const int slots=item?item->teammate_slots:0;
+            if(method=="ShowCareerTeammates")return AptValue::of(slots>0&&!model_.teammates.empty());
+            return AptValue::of(slots<=0||model_.teammates.size()>=static_cast<std::size_t>(slots));}
+        if(method=="GetTeammateSelectionIndex")return AptValue::of(0);
+        if(method=="SetTeammateMenuIndex")return AptValue{};
+    }
+    if(path=="_global.TeammateSelect"){ // [count, name ...]; 1 or 2 slots; the team's name
+        const auto* item=model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()?&model_.items[static_cast<std::size_t>(model_.selected)]:nullptr;
+        const std::size_t slots=static_cast<std::size_t>(std::clamp(item?item->teammate_slots:0,0,2));
+        if(method=="GetSelectedTeammates"||method=="GetAvailableTeammates"){
+            const std::size_t count=method=="GetSelectedTeammates"?(std::min)(model_.teammates.size(),slots):model_.teammates.size();
+            std::vector<AptValue> items{AptValue::of(static_cast<int>(count))};
+            for(std::size_t i=0;i<count;++i)items.push_back(AptValue::of(model_.teammates[i]));
+            return AptValue::of(AptScript::make_array(std::move(items)));}
+        if(method=="GetNumTeammatesForChallenge")return AptValue::of(static_cast<int>((std::max)(std::size_t{1},slots)));
+        if(method=="GetTeamName")return AptValue::of(model_.team_name);
     }
     if (path == "_global.Game") return game(method, args);
     if (path == "_global.Audio") {

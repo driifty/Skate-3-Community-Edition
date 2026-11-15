@@ -3310,7 +3310,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         std::array<ftl_ribbon::Style,3> park_ribbon_styles{};bool park_ribbons_ready=false;      // ==== skate.Park ==== editor ribbons
 #if defined(SKATE3_HAS_MISSIONS)
-        if(mission_host&&menu)mission_host->populate_map(menu->mission_map_model());
+        // ==== career story ==== the Challenge Map rows of team challenges: the teammates each needs (as the poster: `Teams` and
+        // the opposing `Competitors` of the challenge's global record), and the profile's roster for the info panel
+        const auto map_teams=[&](assets::ChallengeMapModel& model){
+#if defined(SKATE3_HAS_CHALLENGE)
+            if(!retail_challenges||!retail_challenges->db||!menu)return;
+            const auto slots_of=[&](const std::string& id){
+                static std::map<std::string,int> known;
+                if(const auto found=known.find(id);found!=known.end())return found->second;
+                int slots=0;
+                if(const auto records=challenge::find_challenge(*retail_challenges->db,id);records&&records->global_data){
+                    const auto* teams=retail_challenges->db->field(records->global_data,"Teams");
+                    const auto* others=retail_challenges->db->field(records->global_data,"Competitors");
+                    if(teams&&!teams->array&&std::any_of(teams->raw.begin(),teams->raw.end(),[](std::uint8_t b){return b!=0;})&&others&&others->array)
+                        slots=std::clamp(static_cast<int>(others->array->items.size())-1,1,2);}
+                return known[id]=slots;};
+            const auto walk=[&](auto& self,std::vector<assets::ChallengeMapModel::Item>& items)->void{
+                for(auto& item:items){if(!item.mission_id.empty())item.teammate_slots=slots_of(item.mission_id);self(self,item.children);}};
+            for(auto& listing:model.listings)walk(walk,listing.items);
+            model.teammates=menu->teammate_names();
+            if(const auto* team=menu->team_screen())model.team_name=team->team_name();
+#else
+            (void)model;
+#endif
+        };
+        if(mission_host&&menu){mission_host->populate_map(menu->mission_map_model());map_teams(menu->mission_map_model());}
 #endif
         const bool showed_loading=static_cast<bool>(preloader);
         const auto retained_picker_window=arrival&&arrival->scene_swap?carried_window:std::shared_ptr<void>{};
@@ -8558,6 +8582,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         const float dx=head[0]-spot[12],dy=head[1]-spot[13],dz=head[2]-spot[14],d=dx*dx+dy*dy+dz*dz;
                                         if(d<best_d){best_d=d;best=k;}}
                                     std::vector<const lw::AiPath*> route;for(const auto index:rider_lines->routes[best])route.push_back(&rider_lines->lines.paths[index]);
+                                    // ==== career story ==== a CONTEST rider rides on when his line ends (npc-animation-review.md finding 3:
+                                    // riders on a one-path chain rode about 20 s and stood still for the rest of the 90 s round): the route
+                                    // goes on with the recorded path that begins nearest the end of the last one, within the 4 m of TU3's
+                                    // FindNewPath search (another path first, else the same one again), up to 150 s. HOST: TU3's AI picks
+                                    // among the round's FilterPaths set.
+                                    if(challenge_bridge->contest_round()>0){
+                                        float route_seconds=0.f;for(const auto* p:route)route_seconds+=p->seconds();
+                                        while(route_seconds<150.f&&route.size()<64){
+                                            const auto& end=route.back()->nodes.back().position;const lw::AiPath* next=nullptr;float nearest=16.f;
+                                            for(int pass=0;pass<2&&!next;++pass)for(const auto& p:rider_lines->lines.paths){
+                                                if(p.nodes.size()<2||((&p==route.back())!=(pass==1)))continue;
+                                                const auto& head=p.nodes.front().position;const float ex=head[0]-end[0],ey=head[1]-end[1],ez=head[2]-end[2],gap=ex*ex+ey*ey+ez*ez;
+                                                if(gap<nearest){nearest=gap;next=&p;}}
+                                            if(!next)break;
+                                            route.push_back(next);route_seconds+=next->seconds();}}
                                     std::filesystem::path own_model;
                                     if(const auto models=mission_opponent_models.find(viewer::host::MissionNpcTables::lower(active->id));
                                        models!=mission_opponent_models.end())if(const auto entry=challenge_bridge->competitor_index(id);entry&&static_cast<std::size_t>(*entry)<models->second.size())own_model=models->second[static_cast<std::size_t>(*entry)];
@@ -11148,7 +11187,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 // ==== missions ==== the challenge map listings (Active / Completed) follow the career: rebuild them after
                 // every completion (they were built once at startup, so finished challenges never moved to Completed).
-                {static std::uint64_t map_completions=~0ull;if(menu&&mission_host->completions()!=map_completions){map_completions=mission_host->completions();mission_host->populate_map(menu->mission_map_model());}}
+                {static std::uint64_t map_completions=~0ull;if(menu&&mission_host->completions()!=map_completions){map_completions=mission_host->completions();mission_host->populate_map(menu->mission_map_model());map_teams(menu->mission_map_model());}}
                 if(menu)mission_host->fill(menu->mission_entry_model());
 #if defined(SKATE3_HAS_CHALLENGE)
                 // ==== career story ==== the poster of a team challenge: its teammates, from the challenge's own records (`Teams`,

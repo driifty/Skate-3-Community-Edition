@@ -2944,6 +2944,20 @@ private:
         // graph has left the landing, then the off-board one (stand / walk / run). TU3's own switch is
         // ResolveOffBoardStatus 824712E0 (a 5-frame debounce, then ToggleOffBoardState): NOT ported.
         s.offboard = (n.flags & 8) != 0 && !(a.graph && a.graph->tree_name() == "BLEND_LAND");
+        // ==== career story ==== (user play 2026-11-15: "the animations that the npc are doing"; session notes
+        // npc-animation-review.md finding 1: after an off-board stretch a skater stayed in NB_STAND_0_CYC and slid along its
+        // next line, through grinds and airs, as a standing figure) back on a riding node with the graph still in a no-board
+        // tree: the port never writes TU3's mount (ResolveOffBoardStatus 824712E0 -> ToggleOffBoardState; NOT ported), so the
+        // skater gets a new graph, which starts riding. HOST: a cut, no mount animation.
+        if ((n.flags & 8) == 0 && a.graph && a.graph->tree_name().starts_with("NB_")) {
+            const bool foot = a.foot_flip;
+            reset_graph_state(a);
+            a.graph.reset();
+            a.graph_failed = false;
+            ensure_graph(a);
+            a.foot_flip = foot;
+            if (!a.graph) { ride(a, policy_.ride_blend); return; }
+        }
         if (!s.grind.empty()) air = false; // a grind rides a rail: ground-side observations, grind physical state
         // GenerateSpeedIntents 8246BAA8 -> GeneratePushIntents / GenerateBrakeIntents (doc 22 sec. 10, npc_intents.hpp). `desired` is the line's speed at the
         // look-ahead node; the rubber band scales the replay rate, which scales the measured and the desired speed alike.
@@ -3372,7 +3386,12 @@ private:
             //   ambient skater redraws its flips (RandomSwap), so a recorded kickflip can be its shove-it and the recorded deck no
             //   longer says which way its own deck points (taking the facing from it, or from the graph's bits alone, turned the
             //   body 180 degrees in one tick about every 30 s of riding).
-            const bool ambient_root = !a.leader && graph_ready(a);
+            // ==== career story ==== a challenge RIDER (a contest / 1-Up / race opponent on a recorded line) takes the same root:
+            // with the follow leader's rule (the board frame on the ground, the skater frame in the air) the riders turned 90 to
+            // 180 degrees at flip-trick landings (npc-animation-review.md finding 2: 38 of 44 pose snaps of a contest run, yaw
+            // jumps of about pi where the node flags go 5 -> 1 or 4 -> 0), because a rider is any pro on a line recorded by
+            // another skater, as an ambient skater is.
+            const bool ambient_root = (!a.leader || a.rider > 0) && graph_ready(a);
             if (ambient_root) {
                 q = sample.skater;
                 const Mat4 have = pose_matrix(q, {0.f, 0.f, 0.f});
