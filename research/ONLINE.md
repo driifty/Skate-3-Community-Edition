@@ -120,8 +120,9 @@ the same tick order, so turns, scores and results come out of the shared run.
   while the simulation does not step (pause menu) the skater stands and its facts still go out; a game that fell
   behind sends up to three standing ticks more per tick to catch up.
 
-**Which games the Rust port's players share: free skate and 1-Up.** Two games share a round only when they run the
-same script the same way, tick for tick. A Rust-port game on a Skate 3 map runs Skate 3's own graph for 1-Up
+**Which games the Rust port's players share: free skate and 1-Up (and, with the user's Skate 2 data, the other three:
+see "S.K.A.T.E., Spot Battle and Hall of Meat with the Skate 2 port's players" below, which replaces what this
+paragraph says about them).** Two games share a round only when they run the same script the same way, tick for tick. A Rust-port game on a Skate 3 map runs Skate 3's own graph for 1-Up
 (`challenge_stategraph\\1up.vlt`) and Skate 2's scripts over the Skate 3 spot for S.K.A.T.E., Spot Battle and Hall of
 Meat (skate3.rs ONLINE_GRAFTS), which this port does not have. The server lists and matches a game only for clients
 whose `Content` message has its key (server.rs `listed`, `play_now`), so:
@@ -259,12 +260,15 @@ script on the same data, built at run time from the user's own two installs (not
   scene runs its length here (HOST: not filmed) and its end reaches the script through the round's presentation
   leader, as there; any other scene goes as "no scene".
 - The facts are filled as the Rust port's Skate 3 physics mode fills them (`online_facts_frame.hpp`; see "Physics").
-- The Skate 2 data is found through the environment variable `SKATE2_DATA` (the folder holding `data\db\db.big`) or a
-  `skate 2 data` folder beside the game's folders. Without it nothing changes: the three types stay games of this
-  port's own (TU3's graphs, this port's own keys).
-- `--online-skate2 <skate,spot,hom|all>` puts the shared games in the list under the retail key (in place of this
-  port's own game of the same spot). OFF by default until a type has run tick for tick against the real Rust game: a
-  round that diverges stalls the other players, and those would be real players on the live server.
+- The Skate 2 data is found through `config.ini` `skate2_data` (the folder holding `data\db\db.big`; it sets the
+  environment variable `SKATE2_DATA`) or a `skate 2 data` folder beside the game's folders. Without it nothing changes:
+  the three types stay games of this port's own (TU3's graphs, this port's own keys).
+- With the data, the shared games are in the list under the retail key, in place of this port's own game of the same
+  spot (Hall of Meat: the type 31 games in place of the type 33 ones). That is the default since each type ran a whole
+  game tick for tick against the real Rust game (below); `--online-skate2 <skate,spot,hom|all|none>` narrows it or
+  turns it off (`none`: this port's own games of TU3's graphs). A round that diverges would stall the other players,
+  and those are real players on the live server: after any change to the script path, run the Rust game as a peer
+  again before shipping it.
 
 **The trigger test of a Skate 2 script round (RUN 2026-11-15).** Every game derives a player's enter / exit of the
 challenge's volumes from the facts' three tester points, and the script acts on them (S.K.A.T.E.: leaving the start
@@ -288,7 +292,19 @@ game). Compare two logs with the session's `cmp_states.py <rust log> <port log> 
 @N: enter <state>`, this port `ONLINE_CHALLENGE @N-1 STATE a -> b`); the Rust game prints its trigger events as `career
 trigger: enter|exit 0x<guid> player N`, this port as `ONLINE_CHALLENGE @T trigger enter|exit 0x<guid> player N base ..
 com .. top ..`, and `SKATE2_TRACE_ONLINE_INPUTS=<from>-<to>` makes the Rust game print every player's frame of those
-ticks.
+ticks. Later runs the same day, all whole games with every state change on the same tick: S.K.A.T.E. with both
+skaters sent into the spot (`SKATE2_DIAGNOSTIC_TURN_TRICK=150:15::d-ul:2c701706001501bf` there, `--online-turn-trick
+150:15:2c701706001501bf` here): 111 of 111; this port's kickflip in the spot is the set trick on both games ("Trick
+set!"), the Rust player does not copy it and takes a letter, "Repeated Trick!" on later turns, results. Spot Battle
+`ots_univ_01_ol` (`create:0:...`; give the Rust test peer `SKATE2_DIAGNOSTIC_ONLINE_START=7200`, a one-player type
+starts alone otherwise): 28 of 28, three rounds, the flythrough scene `ots_univ_01_intro` (420 ticks). Hall of Meat
+`hom_univ_01_sp` (`create:7:...`): 28 of 28. 1-Up `1up_univ_02` with the Rust game in its Skate 3 physics mode: 41 of
+41, and its printed frame of this port's player carries the ended trick with `trick_attrib_key 0x720b8465436ff5c4` =
+`StringHash64("kickflip")`, `trick_index 114`, type 2: the trick as that port's own Skate 3 physics mode names it.
+S.K.A.T.E. with THIS port hosting (the Rust game `join:5`): the port, as the presentation leader, announces the intro
+scene's end, and the games run in step. Not exercised: a successful copy in S.K.A.T.E., a scored line in Spot Battle,
+a scored bail in Hall of Meat (the test pads scored nothing there), three or more players (voting), a player leaving
+mid-round.
 
 **S.K.A.T.E. barrier break (a setting of this branch, user request 2026-11-15; a quality-of-life mod: never on
 main).** Skate 3's S.K.A.T.E. graph is Skate 2's plus one handler: `skateroffboard` in `wait_for_scoring` and

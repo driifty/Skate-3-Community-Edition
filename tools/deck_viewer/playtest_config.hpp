@@ -78,6 +78,7 @@ struct Config {
     std::optional<std::string> online_server;      // "host:port"; empty = the build's default server
     std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_02 ...); empty = online free skate
     std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
+    std::optional<std::string> skate2_data;        // ==== online ==== the user's Skate 2 data folder (holds data/db/db.big); empty = look beside the game's folders
 };
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
@@ -119,10 +120,15 @@ inline const char* default_text =
     "# The online server, as host:port. Empty = this build's own server.\n"
     "online_server =\n"
     "# An online challenge to play instead of free skate: the name of a 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat\n"
-    "# spot on the map you are on (1up_univ_02, skate_univ_01, ots_univ_01_ol, hom_univ_01 ...). You join a game of it or\n"
+    "# spot on the map you are on (1up_univ_02, skate_univ_01, ots_univ_01_ol, hom_univ_01_sp ...). You join a game of it or\n"
     "# make one; whoever made the game starts it 15 seconds after a second skater arrives. 1-Up games are shared with\n"
-    "# Skate 2 PC port players; the other three are between players of this game. Empty = free skate.\n"
+    "# Skate 2 PC port players; S.K.A.T.E., Spot Battle and Hall of Meat are too when your Skate 2 data is found (below),\n"
+    "# else those three are between players of this game. Empty = free skate. In game: pause, Online Challenge Map.\n"
     "online_challenge =\n"
+    "# Your Skate 2 data folder (the one holding data\\db\\db.big), for S.K.A.T.E., Spot Battle and Hall of Meat games shared\n"
+    "# with Skate 2 PC port players: those run Skate 2's own challenge scripts, read from your copy of Skate 2. Empty = a\n"
+    "# folder named \"skate 2 data\" beside the game's folders, if there is one.\n"
+    "skate2_data =\n"
     "\n"
     "# S.K.A.T.E. barrier break (on / off): Skate 2's rule. Skate 3 fails your attempt the moment you get off your board;\n"
     "# Skate 2 did not, so you could clear out of the S.K.A.T.E. area in the air, hop off your board before landing and\n"
@@ -235,6 +241,8 @@ inline Config load(const std::filesystem::path& path) {
             config.online_server = value;
         } else if (key == "online_challenge") {
             config.online_challenge = value;
+        } else if (key == "skate2_data") { // ==== online ====
+            config.skate2_data = value;
         } else if (key == "skate_barrier_break") { // ==== barrier break ====
             config.skate_barrier_break = parse_bool(value);
             if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";

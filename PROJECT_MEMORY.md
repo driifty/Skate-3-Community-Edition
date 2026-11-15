@@ -523,6 +523,16 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
 
 ## Online play (2026-11-15, branch `online`: never merged into main)
 
+- Skate 2 script rounds (2026-11-15): S.K.A.T.E., Spot Battle and Hall of Meat games shared with the Skate 2 Rust port run
+  SKATE 2'S graph (grafted at run time from the user's Skate 2 db.big, missions/skate2_challenge.*), not TU3's. Rules for
+  anyone touching them: everything the script sees must come out the way the RUST PORT computes it, however odd (its Skate 2
+  natives, its facts scopes, its RenderWare overlap for triggers, which over-reports overlap by a tick or two against an exact
+  test, its scene rule), and all of it stays behind `skate2_graph` / `skate2_rules` switches so TU3's own graphs (Party Play,
+  the port's own online games, 1-Up) do not change. A change is checked by running the Rust game as a peer and comparing state
+  changes tick by tick (research/ONLINE.md). The Rust port's shared Hall of Meat games are Skate 3's type 31 ones (`hom_*_sp`),
+  not the type 33 battles.
+- Quality-of-life mods (the user's term) live on this branch only: `skate_barrier_break` is the first. Never port them to main.
+
 - USER DECISION (2026-11-15): this branch is NOT merged into main, ever. It stays a separate branch and will become the MODDED
   branch. Do not offer to merge it; main-only work does not come here by merge either unless the user asks.
 

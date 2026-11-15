@@ -1,3 +1,46 @@
+S.K.A.T.E., SPOT BATTLE AND HALL OF MEAT SHARED WITH THE SKATE 2 RUST PORT: SKATE 2'S OWN SCRIPTS (2026-11-15, Claude online
+session; the goal check wanted the other challenge types shared with Skate 2 players and wire evidence of the Skate 3 physics
+report; user allowed Opus workers: "start some opus agents up on ts for your workers too"). Branch `online` (NEVER merged into
+main: it becomes the modded branch). Doc: research/ONLINE.md "S.K.A.T.E., Spot Battle and Hall of Meat with the Skate 2 port's
+players", "The trigger test of a Skate 2 script round", "Against the Rust game, S.K.A.T.E.", "S.K.A.T.E. barrier break". Notes:
+side-session online.md checkpoints 15 to 24; specs online-s2-graft.md, online-s2-natives-skate.md, online-s2-natives-ots-hom.md,
+online-s2-facts-s3mode.md; workers' notes online-s2-data-layer.md, online-s2-facts-work.md, online-s2-natives-work.md,
+online-s2-trigger-overlap.md.
+- What it is: for these three types on a Skate 3 map the Rust port runs SKATE 2's state graph of a template challenge with the
+  Skate 3 game's data grafted in. The port now builds that challenge at run time from the user's Skate 2 db.big
+  (missions/skate2_challenge.*), runs it on the runtime with the Rust port's Skate 2 native semantics behind switches
+  (ChallengeRuntime::skate2_rules, ChallengeGame::skate2_graph, Host::load_skate2 / use_skate2_challenge), sends facts as the Rust
+  port's Skate 3 physics mode fills and scopes them (online_facts_frame.hpp, FactsScope), plays the spot's intro / flythrough
+  scene as that port does (online_scenes.hpp, the presentation leader announces its end), and tests triggers with an exact port
+  of the Rust port's RenderWare overlap (online_trigger_overlap.hpp).
+- Switch: `--online-skate2 <skate,spot,hom|all|none>`, default all; the Skate 2 data is found by config.ini `skate2_data` (env
+  SKATE2_DATA) or a "skate 2 data" folder beside the game's folders; without the data the three types stay this port's own games.
+- RUN against the real Rust game (the test peer built from its source; local server; the Rust game hosting, this port joining):
+  - S.K.A.T.E. skate_univ_01: 111 of 111 state changes on the same tick, a whole game: this port's kickflip in the spot is the
+    set trick on both games ("Trick set!"), the Rust player does not copy and takes letters, "Repeated Trick!" x10, results.
+  - Spot Battle ots_univ_01_ol: 28 of 28, a whole game of 3 rounds, the flythrough scene, the same results on both.
+  - Hall of Meat hom_univ_01_sp: 28 of 28, a whole game, the same results on both.
+  - 1-Up 1up_univ_02 (regression, the Rust game in its Skate 3 physics mode): 41 of 41, a whole game.
+  - WIRE: the Rust game's printed frame of this port's player (SKATE2_TRACE_ONLINE_INPUTS) has the ended trick with
+    trick_attrib_key 0x720b8465436ff5c4 = StringHash64("kickflip"), trick_index 114, type 2 (flip): Skate 3's trick key as its
+    own Skate 3 physics mode computes it (skate3_catalog.rs lookup).
+- NOT exercised yet: a successful COPY in S.K.A.T.E. (MatchedPattern true between the two games: the Rust test skater never
+  reached the spot), a scored line in Spot Battle, a scored bail in Hall of Meat (both games scored 0 in those runs), three or
+  more players (voting; the vote presses are wired: X / A / B / Y or keys 1 to 4), a player leaving mid-round, the bail limit
+  (Host::bail_limit_seconds is not applied to the wipeout owner). Death Race is not built (the port has no race).
+- Lessons: (1) a build that starts while a worker is still editing a header keeps the OLD code and MSBuild then sees it as up to
+  date: touch the header and rebuild. (2) Types that need one player start alone on the Rust test peer after its start ticks:
+  give it `-Start 7200` so the port is in before the round. (3) The user's exe is built from a CLEAN checkout
+  (scratchpad user-build.ps1 -Install: detached worktree ..\skate3-online-user, build folder builds\online-user, exe copied into
+  builds\online), never from the shared worktree while workers edit it.
+- BARRIER BREAK (user request, QOL mod: never on main): config.ini `skate_barrier_break` (default off; --skate-barrier-break):
+  Skate 2's S.K.A.T.E. rule, getting off the board does not fail the attempt (TU3's graph has an extra `skateroffboard` handler).
+  Party Play does not post the message in a S.K.A.T.E.; online the local frame drops the off-board flags in a round of TU3's
+  graph. Checked hidden in Party Play.
+- Tests: ctest 196 of 196 (builds\online-natives); lab --party-all 2 --online --game-mode 5 and --party-all 3: 72 / 0.
+- Test tools (session scratchpad): interop-run.ps1 (the Rust game + this port; -HostOurs), cmp_states.py (state changes of two
+  logs), trick_keys.py (the tricks in a Rust frame dump), party-run.ps1; port test aid `--online-turn-trick PUSH:FLICK[:VOLUME]`.
+
 ONLINE PAUSE MENU (2026-11-15, Claude online session; user: "how do i access the challenges ive still got the non online menu
 make it use the state that exists for being in a online match"). Branch `online` (user: never merged into main, it becomes the
 modded branch). Doc: research/ONLINE.md "The pause menu online".
