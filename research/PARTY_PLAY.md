@@ -78,7 +78,7 @@ tried without it).
 | Fades (challenge effects, faded teleports, FE loading fader) | `ChallengeFades` (challenge_natives.cpp), drawn by pause_menu_host `set_party_fade` | R (section 7) |
 | Intro NIS (fly-through camera, grade, event banner) | party_play_host.hpp `start_nis` / `nis_camera` / `nis_grade`, trick_guide.cpp (ICE take), `HudSpotFoundScreen` (hud_spotfound.cpp) | R data / code, I timings (section 8) |
 | Spot visual indicators (blue arrows) | VisualIndicators natives -> party_play_host.hpp `indicator_add`, drawn by main.cpp with `location_ribbon.hpp` | R (section 8) |
-| Waiting players' ghosts | main.cpp `party_ghosts` (extra actors), DebugViewer `swap_with_extra_actors` | R look, P one simulated skater (section 8) |
+| Waiting players' ghosts | main.cpp `party_ghosts` (extra actors), DebugViewer `swap_with_extra_actors`; solid / knocked over: party_ghost_body.hpp | R look, P one simulated skater (section 8); R rules, H split simulation (section 12) |
 | Countdown pin (AI.PinAI / UnpinAI) | party_play_host.hpp `pin_player`, main.cpp `control_tick` | R message, I neutral pad |
 | Ready screen | `PartyPlayStartScreen` (pause_submenus.cpp), FE blur (normal floors) behind it | R natives, I A -> hudcomplete, I blur request |
 | Central messages / timer | hud2/hudcentral, hud2/hudtimer (existing hosts) | R movies |
@@ -194,7 +194,8 @@ Earlier runs (development):
   field hashes.
 - Party Play needs the "play" DLC pack (the screens); the 1-Up end after `Online.LeaveGame` offers the party options (INFERRED).
 - One skater is simulated (pro swapped per turn); the waiting players stand as see-through actors playing the stock idle
-  (section 8), not as skaters (no collision, no own physics). Not drawn: NIS scenes with characters, highlight reels, speech;
+  (section 8); since section 12 their own physical skeleton is solid and is simulated near the live skater (knocked over by TU3's
+  wipeout rules), but not as full skaters (no riding, no recovery after a fall). Not drawn: NIS scenes with characters, highlight reels, speech;
   the intro NIS's fisheye vignette, bloom flashes, audio (99_9133_ots_carve) and dutch roll (section 8).
 - The ITeleportManager test TeleportPlayer asks first (vt+20, with the location hash: when true it teleports at once and only
   waits 30 updates) was not identified; the port always fades out.
@@ -208,7 +209,7 @@ Earlier runs (development):
   row+56 = local player, row+8 team), `SetRank` 0x82851598 row+0, `SetInt` 0x82851680 row+4, `SetFloat` 0x828517D0 row+16,
   `SetIgnoreStatus` 0x82851708 row+57, `SetPlayerHighlight` 0x82851B20 row+56, `LeaderboardSetTurn` 0x828513C8 row+58 (with
   its 4th argument only that row), `SetVariantString` 0x82851AA0 -> `SetContestVariantNameString` 0x8266A800 (+424 = the
-  localized text, "#" for ID_COMMON_UNKNOWN). The graphs call Reset then Init (skate check_players, spot / hom reset, 1up
+  localized text; "#Unknown" for ID_COMMON_UNKNOWN or "#Unknown", which Reset passes: corrected 2026-11-15, section 12). The graphs call Reset then Init (skate check_players, spot / hom reset, 1up
   check_players). Layouts (BindEnum 0x8284DF88): IntStringInt 0 (Spot Battle, Hall of Meat), ThrowDown 1 (1-Up), Skate 7.
 - **R** The movie's natives (HUDComponentsCmdTranslator): `Leaderboard_GetSetupDataBlock` 0x8265DBC8 [+412, +384, +556, +424,
   +562, online, +563]; `Leaderboard_GetLeaderboardNameBlock` 0x8265E510 [the names in rank order, 2 team names];
@@ -419,3 +420,59 @@ mark the spot once the turn runs.
   planted shoe on the floor; the log gives the planted foot's toe-base joint 0.038 m and ankle 0.121 m above the floor (inside the
   shoe), the board foot's 0.12 / 0.21 m. spot12 (a whole Spot Battle, 6 turns, results): every waiting player placed the same
   way, 0 validation messages.
+
+## 12. The waiting players can be hit and knocked over; the leaderboard's variant line (the user's retail play, 2026-11-15)
+
+- **The user** (retail capture `M:\videos\Videos\players cant be hit.mp4`, Wrong Hole = ots_dwtn_02_ol, an emulator window at 1280x720): the
+  live player ollies at about 5 m/s into the waiting player standing on his board; both bail and lie side by side. The port's
+  waiting players were drawn only (no collision).
+- **TU3 (R, traced 2026-11-15 on the IDB copy; side-session note party-play-skater-hit.md).** Every party skater is simulated.
+  There is no skater-on-skater rule beyond the ordinary skeleton feedback: no skater OnEntityCollision (only Vehicle 82C3C150,
+  DynamicObject 82C54618, Pedestrian 82E38FB8), no message, no impulse (Processed2488 bit 21 / 944 is the COM velocity seeded at
+  a bail, the 1792 block is the AI skaters' trajectory input). SkeletonCollision 82BD4A30: a contact with another skater's riding
+  skeleton (group 5) is |relative velocity . normal| x physics_collision SkaterSkeletonScalar (0.5) and makes the ground
+  thresholds x SkaterSkaterThresholdScalar (1.5, check_ground 82D8F9E0); a wiping-out skater's ragdoll (groups 6 / 7) is the
+  generic case, unscaled against the plain Wipeout_GroundSkeletonMaxContact 8.5. The native group table pairs skeletons (5-5)
+  and boards (4-4), never a riding board with a skeleton (4-5). Island::InitWorld 82764FE8 builds a SkaterSkater pipeline.
+- **Port** (`tools/deck_viewer/party_ghost_body.hpp`, main.cpp `party_set_shapes` and the tick loop after `lab.tick`):
+  - Solid (R shapes): each shown waiting player's skeleton is the skater physics profile's 24 parts (SkaterAssembly, SetUpNormal
+    82BE7280: group 5, animated masses) posed on his stand animation through map_animation_parts (anim_parts.hpp; checked: the
+    skeleton's hips part 0.921 m above the floor = the drawn HIPS joint), plus his board as one box (group 4, the board bundle's
+    bounds); given to the live solve as DeckLab external bodies. The live skater's side is the existing TU3 feedback and wipeout
+    checks (it bails or bumps by TU3's rule).
+    HOST: a waiting player is solid only once the live skater has been 1.5 m clear of him this turn: the port's one skater changes
+    pro where the last player stood, on top of the player who just became a waiting one (TU3 has two skaters there); without this
+    the live skater bailed in the intro (conflicting contacts, spot13). A teleport of the live skater (his ticks restart or his hips
+    jump 3 m) clears that, and a waiting player not yet simulated is left out while the live hips are within 1 m of his.
+  - Simulated near the live skater (H): within 2.5 m between the hips his skeleton runs in a DeckLab of its own with his board,
+    driven to the stand pose as the live skater's skeleton is to its animation (update_animation + the four root targets);
+    contacts slacken the bone drives for CollisionEffectTime (82BD4A30's timer, the drive weight). The live solve stays the only
+    place the two skeletons meet: his parts are refreshed every tick (`party_set_shapes`) and each part takes the velocity the
+    live solve gave it (new `DeckLab::SolvedContacts::external_velocities`). Back to the animation past 4 m once still.
+  - Knocked over (R rules): TU3's ground check on his side: pose error (PoseErrors 82BEBEA8 over parts 23, 17, 18, 16, 21, 22, 20,
+    1) over Wipeout_GroundMaxSquash 0.6, or the strongest contact on a skeleton part (the hitter's part velocity . normal; x0.5
+    from a riding skeleton against 8.5 x 1.5 = 12.75, unscaled from a ragdoll against 8.5; arms against ...MaxContactArms 30).
+    I: his own velocity is zero (a stationary skater). Then WipeoutGround Enter (wipeout_owner enter 82D3B5E8: SetUpRagdoll,
+    board group 7) on that skeleton, and every tick update_weights + ragdoll_strengths (82BEB0C8). H: the bone drives aim at the
+    stand pose (TU3: the wipeout state's clips); no control profiles; no recovery: he lies until his next placement (the next turn).
+  - Drawn: every joint follows its physical part rigidly (from the stand target while standing, from the fall once down).
+  - Diagnostics: `SKATE3_PARTY_GHOST_AHEAD=<m>` keeps the waiting players on the live skater's line until 2.5 m away (tests only);
+    `SKATE3_PARTY_TRACE=1` prints the contacts and pushes.
+  - Stack (HOST build): main.cpp run_viewer's frame is about 620 KB and the owners it calls add about 200 KB, so the default 1 MB
+    main-thread stack was a few KB from overflowing; this work's additions tipped it (0xC00000FD loading the free-play scene after
+    a party). The viewer now links with /STACK:16777216 (tools/deck_viewer/CMakeLists.txt); the header's functions are noinline
+    and each waiting player's skeleton is on the heap.
+- **Checked** (hidden, Wrong Hole at 1280x720, `--validation`, 0 messages; scratch runs hit*/fast*/knock1):
+  - a straight push: the live board stops on his board box (no body contact, as the native table);
+  - an ollie into his head at 5.6 m/s: he is shoved 0.40 m off his pose (a visible stagger) and stays up;
+  - three pushes and an ollie into him: the hitter bails on the contact (requests 1), his ragdoll hits the waiting player's leg at
+    8.92 m/s > 8.5, the waiting player falls (hips from 0.92 m to 0.16 m above the floor) and both lie side by side, as the
+    retail capture; he stands at his spot again at the next turn.
+  - The pure riding-contact path rarely knocks anyone over (x0.5 against 12.75); the retail-like case is the bail into him.
+- **The leaderboard's empty line (R).** Retail at Wrong Hole shows the title then the rows; the port showed an empty band under
+  the title. LeaderboardHUDData Reset 0x8266A5D0 calls SetContestVariantNameString 0x8266A800 with ID_COMMON_UNKNOWN, which copies
+  the literal "#Unknown" (0x821F5A90; also for "#Unknown" itself); the movie's SetupScreen hides the variant line only for
+  "#Unknown" / "ID_COMMON_UNKNOWN" (and in 1-Up / S.K.A.T.E.). The port sent "#", so every board without a variant had the empty
+  line (Spot Battle spots 01-06, Hall of Meat). Fixed in hud_leaderboard.cpp. Spot Battle sets ID_VARIANT_SESSIONSPOT only when
+  the challenge's CumulativeScoring is true (spot_battle reset: `if vars.UseCumulativePoints`): spots 10-14 and dwtn_05 ("Session
+  Spot" is right at Rosalita Park, ots_dwtn_10_ol), not 01-06. Side by side with the user's crop at 1280x720: same box.

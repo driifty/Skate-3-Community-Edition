@@ -1,3 +1,22 @@
+PARTY PLAY WAITING PLAYERS SOLID + KNOCKED OVER, LEADERBOARD LINE (2026-11-15, branch `party-play`; the entries below stay as written):
+- User's retail clip (players cant be hit.mp4, Wrong Hole = ots_dwtn_02_ol): ollie into the standing waiting player, both bail.
+- New tools/deck_viewer/party_ghost_body.hpp: each shown waiting player's skeleton = the skater profile's 24 parts posed on his stand
+  (map_animation_parts) + his board box, external bodies in the live solve (main.cpp party_set_shapes). Within 2.5 m of the live
+  skater it is simulated in its own DeckLab (drives to the stand, CollisionEffectTime slackens them, each part takes the push the
+  live solve gave it: new DeckLab::SolvedContacts::external_velocities). Knocked over by TU3's ground check from his side (pose
+  error > Wipeout_GroundMaxSquash 0.6, or contact force: riding skeleton x0.5 vs 8.5 x 1.5, ragdoll unscaled vs 8.5), then
+  WipeoutGround Enter + ragdoll weights; lies until the next turn. TU3 has no other skater-on-skater rule (Sonnet trace, side note
+  party-play-skater-hit.md). Checked: bail into him knocks him over (both lie side by side like retail), head hit = 0.40 m stagger.
+  HOST: solid only once the live skater was 1.5 m clear of him this turn (the one skater changes pro on top of the last player).
+  Diagnostics SKATE3_PARTY_GHOST_AHEAD=<m>, SKATE3_PARTY_TRACE=1.
+- Leaderboard: no-variant text is "#Unknown" (Reset 0x8266A5D0 -> SetContestVariantNameString 0x8266A800), which the movie hides;
+  the port sent "#" -> empty band under the title (Spot 01-06, HOM). "Session Spot" stays for CumulativeScoring spots (10-14).
+- STACK: main.cpp run_viewer's frame is ~620 KB (dumpbin: sub rsp 0x9B508) and the owners it calls add ~200 KB, so the default
+  1 MB main-thread stack was a few KB from overflowing; this branch's additions tipped it (0xC00000FD loading the free-play scene
+  after a party). tools/deck_viewer/CMakeLists.txt now links skate3_deck_viewer with /STACK:16777216 (16 MB reserve); the new
+  header's functions are noinline and the waiting player's skeleton lives on the heap. Anyone growing run_viewer: watch this.
+  research/PARTY_PLAY.md section 12.
+
 PARTY PLAY THREE ITEMS DONE (2026-11-15, branch `party-play`; the PARTY PLAY entries below stay as written, the OPEN ITEMS entry is now done):
 - Press A screen: FeBlur normal floors 90/85/81 (was the dark 30). The retail capture at 60 fps proves it: equal-channel fade steps
   (tint 240..105, 15 per FE update) then R > G > B at x0.114/0.100/0.080; the port now keeps x0.124/0.111/0.101 (was 0.013).

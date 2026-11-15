@@ -103,8 +103,12 @@ AptValue HudLeaderboardScreen::invoke(const AptValue& object, std::string_view m
     const auto array = [](std::vector<AptValue> items) { return AptValue::of(AptScript::make_array(std::move(items))); };
     if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
     if (object.text == "_global.HUDComponents") {
-        if (method == "Leaderboard_GetSetupDataBlock") // 0x8265DBC8
-            return array({AptValue::of(data_.count), AptValue::of(0), AptValue::of(data_.layout), AptValue::of("#" + data_.variant),
+        // 0x8265DBC8. +424 with no variant: LeaderboardHUDData Reset 0x8266A5D0 calls SetContestVariantNameString 0x8266A800 with
+        // "ID_COMMON_UNKNOWN", which copies the literal "#Unknown" (0x821F5A90); the movie's SetupScreen hides the variant line only
+        // for "#Unknown" / "ID_COMMON_UNKNOWN" (RECOVERED). A bare "#" showed an empty line (Spot Battle without CumulativeScoring, HOM).
+        if (method == "Leaderboard_GetSetupDataBlock")
+            return array({AptValue::of(data_.count), AptValue::of(0), AptValue::of(data_.layout),
+                          AptValue::of(data_.variant.empty() ? std::string("#Unknown") : "#" + data_.variant),
                           AptValue::of(data_.teams), AptValue::of(false), AptValue::of(data_.show_players)});
         if (method == "Leaderboard_GetLeaderboardNameBlock") { // 0x8265E510: names in rank order, then the two team names
             std::vector<AptValue> items;
