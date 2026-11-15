@@ -286,6 +286,11 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
 - Then (2026-11-15, commits f3168c1, 0507c04; section 32): team logos are read from db.big + fedynamic.big (the
   converted list is only the fallback); the opposing team's logo = the brand logo of its name (seven names, seven
   files: INFERRED from the one-to-one match).
+- Then (2026-11-15, commits ae508c9, 4b0d71e; sections 33, 34): the poster and the Challenge Map show a team
+  challenge's teammates (the chooser itself is not entered); NPC ANIMATION REVIEW fixes: a skater who ran beside his
+  board gets back on (a new graph on a riding node), challenge riders take the ambient root rule (no more turns at
+  flip landings), contest rider routes go on past a one-path chain. Review method: SKATE3_LW_DIAG
+  snaps=1;events=1;telemetry=<csv> (session notes npc-animation-review.md).
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
