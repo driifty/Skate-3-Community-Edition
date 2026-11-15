@@ -1074,7 +1074,8 @@ Checked in hidden runs (street_univ_02, one teammate slot):
 | 2 teammates | A, B, A, A | B returns to the poster body, second A re-opens, `teammates chosen: 1`, rider 1 is `teammate_01_...` |
 | 1 teammate | A | no chooser, the challenge starts with `teammate_01_...` |
 | 2 teammates, ftl_univ_01 (no team) | A | no chooser, the challenge starts |
+| 3 teammates, race_univ_02 (2 slots) | A, A, A, down, A | first pick 1, the same again is refused, `teammates chosen: 1 2`, riders 1 and 2 are `teammate_01_...` and `teammate_02_...` |
 
-Not done: the Challenge Map's own chooser (state 22, `mMode_ChallengeMap`) is not entered; a challenge started from
-the map takes the first teammates of the roster. Not seen in a run: a challenge with two teammate slots and three or
-more teammates (the same code path, two picks).
+Not done: the Challenge Map's own chooser (state 22, `mMode_ChallengeMap`) is not entered. A challenge picked on the
+map still reaches this poster (the map's sign-up teleports and opens the confirmation: `MissionHost::map_signup`), so
+the poster's chooser applies there too (by reading the code, not seen in a run).
