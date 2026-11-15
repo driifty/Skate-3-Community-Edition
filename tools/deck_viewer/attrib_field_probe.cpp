@@ -5,6 +5,7 @@
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/object_dropper.hpp"
 #include "skate3/assets/rx2_world.hpp"
+#include "skate3/assets/rx2_ui_textures.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -14,6 +15,28 @@
 
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
+    if (std::strcmp(argv[1], "--rx2tex") == 0 && argc > 5) { // --rx2tex ARCHIVE.big ENTRY NAME OUT.ppm: one named RX2 texture's mip 0 (RGB, then A)
+        const skate3::assets::BigArchive archive(argv[2]);
+        const auto* entry = archive.find(argv[3]);
+        if (!entry) { std::puts("no such entry"); return 1; }
+        const auto bytes = archive.read(*entry);
+        auto t = skate3::assets::decode_rx2_texture(bytes, argv[4]);
+        if (!t) t = skate3::assets::decode_rx2_rgb565_texture(bytes, argv[4]);
+        if (!t) { std::puts("no such texture (or format)"); return 1; }
+        std::printf("%s %ux%u\n", argv[4], t->width, t->height);
+        for (int pass = 0; pass < 2; ++pass) {
+            const std::string out = std::string(argv[5]) + (pass ? ".alpha.pgm" : "");
+            std::FILE* f = nullptr;
+            if (fopen_s(&f, out.c_str(), "wb") != 0 || !f) return 1;
+            std::fprintf(f, pass ? "P5\n%u %u\n255\n" : "P6\n%u %u\n255\n", t->width, t->height);
+            for (std::size_t i = 0; i < std::size_t(t->width) * t->height; ++i) {
+                if (pass) std::fputc(t->rgba[4 * i + 3], f);
+                else std::fwrite(&t->rgba[4 * i], 1, 3, f);
+            }
+            std::fclose(f);
+        }
+        return 0;
+    }
     if (std::strcmp(argv[1], "--dmo") == 0 && argc > 3) { // --dmo PARKASSETS.big NAME: every RX2 dictionary object of one DMO model
         const skate3::assets::BigArchive archive(argv[2]);
         const auto catalog = skate3::assets::load_dropper_catalog(archive);

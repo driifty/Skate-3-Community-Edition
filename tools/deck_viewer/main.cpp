@@ -2560,6 +2560,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // (map_stem set above while IsSkatePark): the line above used to drop the "Park" the block above appends, so a park's pause
         // menu showed the district rows (no Save Park) and LB + B took the park for the open world (no editor).
         if(!menu_options.map_stem.empty())menu_options.crossbar_mode+="Park";
+        // ==== Party Play ==== RECOVERED: the crossbar's mode selector sub_8261B1F0 (run on every open) takes mode 7 for GM_PartyPlay with
+        // no other condition: "#Party Play" (vtable 0x82303EBC): Restart Challenge / Exit Party Play, Replay Editor, Trick Guide, Game
+        // Settings / Sign In (research/PARTY_PLAY.md section 13).
+        if(!party_play_arg.empty())menu_options.crossbar_mode="#Party Play";
         if(menu_enabled||mission_entries_enabled) {
             if(previous_menu&&arrival&&arrival->scene_swap&&!arrival->cas){ // ==== Create-A-Skater ==== a rebuilt skater reloads the menu host (below): a reused one draws the grid blank
                 menu=std::move(previous_menu);reused_picker_menu=true;loading_host=menu.get();
@@ -3510,6 +3514,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ActionGraph to NoInputBrake (noinputbrake.xml: MG intent Brake) -> Brake.Stationary, the stand of forcebrake.xml,
             // R_STAND_IDLE2_N_0_CYC. INFERRED: the B_STAND tree's leaf is that clip.
             const char* stand=lw_skaters->has_clip("R_STAND_IDLE2_N_0_CYC")?"R_STAND_IDLE2_N_0_CYC":"R_IDLE_RIDE_N_0_CYC";
+            // His pro's natural stance (characters_marquee's regular flag, as the live skater's at his turn): the OnBoard bank is
+            // goofy-authored, so a regular rider's stand plays mirrored (lw::Pedestrian::base_mirror, as the living world's riders).
+            {const auto colon=party_play_arg.find(':');std::string recipe;
+             if(colon!=std::string::npos){std::istringstream in(party_play_arg.substr(colon+1));int n=0;for(std::string r;std::getline(in,r,',');++n)if(n==player){recipe=r;break;}}
+             const auto regular=menu&&!recipe.empty()?menu->marquee_regular_stance(recipe):std::nullopt;
+             g.actor.base_mirror=regular.value_or(true);
+             std::cout<<"PARTY_PLAY ghost player "<<player+1<<" ("<<recipe<<") stands "<<(g.actor.base_mirror?"regular":"goofy")<<(regular?"":" (no marquee row: regular)")<<"\n";}
             g.actor.play(*lw_skaters,stand,0.4f*static_cast<float>(player),true);
             g.actor.attachment=lw::Pedestrian::Attachment{i+1,viewer.extra_actor_joint_names(i+1).size(),lw::bone_index(*lw_skaters,"SKATEBOARD_ROOT")};
             g.board_bounds=viewer.extra_actor_bind_bounds(i+1);
@@ -3758,6 +3769,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::int32_t party_last_score_tick=-1;
         std::set<std::string> party_shots_taken;std::vector<std::pair<std::uint64_t,std::filesystem::path>> party_shots_due; // SKATE3_PARTY_SHOTS
         std::string party_after_end;                                               // "exit" / "settings" once the graph completes
+        // ==== Party Play ==== the "#Party Play" pause rows' Yes (research/PARTY_PLAY.md section 13): "exit" leaves the party now, "restart"
+        // sends the graph restartchallenge
+        std::string party_pause_row;
         bool party_end_open=false;WORD party_buttons=0;
         std::optional<assets::FeInput> party_fe_scripted;                          // a --menu-input select / back / option for the party screens
 #endif
@@ -9442,12 +9456,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // walk-in teleports (Teleport.ToWorldFileLocation 82D5C8F0 -> TeleportLocalToWorldLocation(.., onboard 1, large 0)) pass 1, and
         // their same-world path (TeleportLocalPlayer 82864918 -> TeleportPlayer 82864038 -> Actor::Teleport(matrix, onboard, 1)) runs
         // AdjustSpawnPosition inside 825926F8 (its a4 != 0 branch). Both end in Teleporting 702 -> TeleportPlayerNow (RECOVERED).
-        const auto location_teleport=[&](const std::array<float,16>& m,bool on_board=false)->bool{
+        // `foot`: the leading foot to spawn in (the checkpoint encoding); none keeps the skater's own (the map / Lua teleports).
+        const auto location_teleport=[&](const std::array<float,16>& m,bool on_board=false,std::optional<std::uint32_t> foot=std::nullopt)->bool{
             if(!(respawn&&wipeout&&graph&&lab.skater()))return false;
             viewer::marker::Mark t=rf::kIdentity;for(unsigned c=0;c<4;++c)t[c]={m[4*c],m[4*c+1],m[4*c+2],c==3?1.f:0.f};
             const rf::V4 start{t[3][0],t[3][1]+0.75f,t[3][2],0.f},end{start[0],start[1]-500.f,start[2],0.f};
             if(trajectory_world)if(const auto hit=trajectory_world->thin_line_hit(start,end))t[3]={hit->position[0],hit->position[1]+0.15f,hit->position[2],t[3][3]};
-            const auto stance=graph->checkpoint_stance();graph->request_checkpoint_stance(stance);
+            const auto stance=foot?*foot:graph->checkpoint_stance();graph->request_checkpoint_stance(stance);
             respawn->reply=rsp::Candidate{t,stance,!on_board,0.f};teleport_reply_pending=true;
             manual_on_board=on_board; // ==== skate3-phys ==== request_manual
             std::cout<<"WORLD location teleport to "<<t[3][0]<<','<<t[3][1]<<','<<t[3][2]<<(on_board?" on board":" off board")<<" stance "<<stance
@@ -9947,8 +9962,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     party->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
                     party->trick_label=[&](int id)->std::string{const auto* i=score_feed.loaded()?score_feed.catalog().info(id):nullptr;return i?i->name:std::to_string(id);};
                     party->localize=[&](std::string_view key){return menu->localize_utf8(key);};
-                    party->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board);};
-                    party->show_player=[&](int,const std::string& recipe){party_swap_wanted=recipe;};
+                    // A turn's teleport spawns the skater in a stance, not the one he was riding in. RECOVERED: the party teleport is
+                    // cTeleportManager::TeleportPlayer 82864038 -> cMsgTeleport (GameMode PartyPlay always takes it) -> PlayerUI 82899560
+                    // builds PlayerTeleportData {player, footForward = PlayerUI+192 (cMsgSetSpawnStance's value), matrix, onboard} ->
+                    // SkaterManager::OnCommand 82597A70 case 5 -> Actor::SpawnFootForwardStance 82592C08 -> ResetToGivenStance, so a
+                    // switch ride or a bail never carries into a turn. INFERRED: that spawn stance is the player's natural one (who sets
+                    // PlayerUI+192 in a party was not traced; each TU3 player has his own skater with his pro's stance), HOST: one skater,
+                    // so the pro's natural stance is set at the swap (show_player) before the teleport asks for its leading foot.
+                    party->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board,graph?std::optional<std::uint32_t>(graph->natural_checkpoint_stance()):std::nullopt);};
+                    party->show_player=[&](int,const std::string& recipe){
+                        party_swap_wanted=recipe;
+                        // the pro's natural stance (his characters_marquee regular flag, as Free Play's rows set it)
+                        if(graph)if(const auto regular=menu->marquee_regular_stance(recipe)){graph->set_natural_stance(*regular);std::cout<<"PARTY_PLAY natural stance "<<(*regular?"regular":"goofy")<<" ("<<recipe<<")\n";}
+                    };
                     const auto colon=party_play_arg.find(':');
                     const std::string challenge=party_play_arg.substr(0,colon);std::vector<std::string> pros;
                     if(colon!=std::string::npos){std::istringstream in(party_play_arg.substr(colon+1));for(std::string r;std::getline(in,r,',');)pros.push_back(r);}
@@ -10006,6 +10032,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     static const std::vector<std::uint64_t> party_shot_frames=[]{std::vector<std::uint64_t> v;char* e=nullptr;std::size_t n=0; // SKATE3_PARTY_SHOT_FRAMES=f,f,...
                         if(_dupenv_s(&e,&n,"SKATE3_PARTY_SHOT_FRAMES")==0&&e){std::istringstream in(e);for(std::string t;std::getline(in,t,',');)if(!t.empty())v.push_back(std::stoull(t));}std::free(e);return v;}();
                     for(const auto f:party_shot_frames)if(party_shot_dir&&viewer.presented_frames()==f)party_shots_due.emplace_back(f,std::filesystem::path(party_shot_dir)/("frame_"+std::to_string(f)+".png"));
+                    { // test aid: SKATE3_PARTY_NIS_SHOTS=t,t,... shots at those intro take times (seconds; the frame rate of a hidden run varies)
+                        static std::vector<double> nis_shot_times=[]{std::vector<double> v;char* e=nullptr;std::size_t n=0;
+                            if(_dupenv_s(&e,&n,"SKATE3_PARTY_NIS_SHOTS")==0&&e){std::istringstream in(e);for(std::string t;std::getline(in,t,',');)if(!t.empty())v.push_back(std::stod(t));}std::free(e);return v;}();
+                        if(party_shot_dir)if(const auto t=party->nis_take_time())for(auto it=nis_shot_times.begin();it!=nis_shot_times.end();)
+                            if(*t>=*it){char name[48];std::snprintf(name,sizeof name,"nis_%.3f_at_%.3f.png",*it,*t);party_shots_due.emplace_back(viewer.presented_frames(),std::filesystem::path(party_shot_dir)/name);it=nis_shot_times.erase(it);}else ++it;
+                    }
                     for(auto it=party_shots_due.begin();it!=party_shots_due.end();){
                         if(viewer.presented_frames()>=it->first){viewer.request_screenshot(it->second);std::cout<<"PARTY_PLAY screenshot "<<it->second.string()<<'\n';it=party_shots_due.erase(it);}else ++it;}
                     // central messages: the original hud2/hudcentral movie with the challenge's formatted text
@@ -10277,7 +10309,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     for(const auto& l:std::exchange(party->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
                     // Exit Party Play / Change Settings once the graph is done: back to this district without the party (the career's
                     // own skater), with the Party Play setup open for Change Settings (INFERRED: TU3 restores the saved game mode).
-                    if(party->finished()&&(party_after_end=="exit"||party_after_end=="settings")){
+                    // Restart Challenge's Yes: RestartMainChallenge(mgr, 0) 0x82BD2008 tells the activity's listeners; the graph's
+                    // global/restartchallenge (turn_based_uniform: DisablePauseMenuAndBackpack, then restarted -> setup) runs the whole
+                    // challenge again with the same players (R mechanism, I: the message is that handler's).
+                    if(party_pause_row=="restart"){party_pause_row.clear();std::cout<<"PARTY_PLAY restart challenge (pause row)"<<std::endl;party->post("restartchallenge");}
+                    // Exit Party Play's Yes (pause row) leaves at once, the graph unfinished: TU3's Flow message 30 unloads the challenge
+                    // (cChallengeAssetManager::UnloadAll), sets GM_SinglePlayer, ResetGame and re-applies the career skater, with no world
+                    // reload and no teleport (StateLoading 0x82708308 / 0x82708390): the career skater where the player stands. HOST: the
+                    // same district reload as the end screen's exit, at the skater's position.
+                    const bool leave_now=party_pause_row=="exit";if(leave_now){party_pause_row.clear();party_after_end="exit";std::cout<<"PARTY_PLAY exit party play (pause row)"<<std::endl;}
+                    if(leave_now||(party->finished()&&(party_after_end=="exit"||party_after_end=="settings"))){
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest back{};back.map=options.map;back.party_play=false;
                         {std::ostringstream at;at<<f(lab.body()[4])<<','<<f(lab.body()[5])<<','<<f(lab.body()[6]);back.spawn_at=at.str();back.skate_with=true;}
@@ -10731,6 +10772,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::cerr<<"THROWDOWN test opened "<<ok<<std::endl;}
                 }
                 if(!menu_enabled)menu_buttons&=static_cast<WORD>(~XINPUT_GAMEPAD_START);
+#if defined(SKATE3_HAS_MISSIONS)
+                // ==== Party Play ==== RECOVERED: Start pushes the crossbar (0x825EB998) only while StateManagerFrontEnd+0x82 is clear, the byte
+                // the graphs set and clear with Pause.DisablePauseMenuAndBackpack / EnablePauseMenuAndBackpack (0x82840A28 / 0x82840A58):
+                // turn_based_uniform disables it from `initial` until the countdown's timerexpired, so no pause in the intro, the ready
+                // screen's setup or the 3-2-1 (research/PARTY_PLAY.md section 13). A menu already open still takes Start.
+                if(party&&party->running()&&party->context().pause_disabled&&!menu->active())menu_buttons&=static_cast<WORD>(~XINPUT_GAMEPAD_START);
+#endif
                 if(menu->in_challenge_map()){
                     // Original map tabs show LT/RT glyphs; translate their analog
                     // edges into the same FE tab events already used by shoulders.
@@ -10850,7 +10898,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 session.settings=menu->freeskate_options_model();
 #if defined(SKATE3_HAS_MISSIONS)
-                if(const auto challenge_action=menu->take_challenge_action();!challenge_action.empty()&&mission_host){ // ==== career chain ==== Career Challenge rows
+                if(const auto challenge_action=menu->take_challenge_action();!challenge_action.empty()&&party&&party->running()){ // ==== Party Play ==== the "#Party Play" rows
+                    // RECOVERED: each asks first (WARNING, No / Yes); Yes on Exit Party Play (sub_8261CC60) resets the roster to the one local
+                    // player and sends Flow message 30, Yes on Restart Challenge (RetrySelectedCallback 0x8261D600) RestartMainChallenge(0).
+                    if(challenge_action=="ExitPartyPlay")menu->confirm_crossbar_row("ID_QUIT_GAME_MESSAGE_NO_DATA_LOSS",[&party_pause_row]{party_pause_row="exit";});
+                    else if(challenge_action=="RestartChallenge")menu->confirm_crossbar_row("ID_OPTIONS_MENU_RETRY_CHALLENGE",[&party_pause_row]{party_pause_row="restart";});
+                    std::cout<<"PARTY_PLAY pause row "<<challenge_action<<" (asks first)"<<std::endl;
+                }else if(!challenge_action.empty()&&mission_host){ // ==== career chain ==== Career Challenge rows
                     if(challenge_action=="RestartChallenge"){ // global/restartchallenge -> restarted -> setup: the challenge again from its start
                         if(const auto* active=mission_host->active_mission()){const std::string id=active->id;mission_host->restart(id);}}
                     else if(challenge_action=="QuitChallenge")mission_host->quit();
@@ -11641,10 +11695,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(party&&party->running())if(const auto shot=party->nis_camera()){
                     FreeFlyCamera nc=cam;nc.position={shot->eye[0],shot->eye[1],shot->eye[2]};nc.look_at({shot->look[0],shot->look[1],shot->look[2]});nc.roll=0.f;nc.fov_y=shot->fov_y_radians();
                     viewer.set_gameplay_camera(nc);viewer.set_gameplay_camera_previous(nc);frame_camera=nc;
-                    // the take's grade (ICE contrast / saturate / tint: the spot intros' blue, grey "night vision" shots)
-                    if(const auto g=party->nis_grade()){viewer::DebugViewer::ReplayLook look;look.contrast_near=g->contrast_near;look.contrast_far=g->contrast_far;
-                        look.midpoint_near=g->midpoint_near;look.midpoint_far=g->midpoint_far;look.saturate=g->saturate;look.modulate_near=g->modulate_near;look.modulate_far=g->modulate_far;
-                        viewer.set_replay_look(look);}}
+                    // the take's grade (ICE contrast / saturate / tint: the spot intros' blue, grey "night vision" shots), its bloom (the
+                    // flashes at the cuts) and, for the whole take, TU3's fisheye final pass (PostFX+3420 4414 while an NIS runs:
+                    // postfx_basictex_fisheyePS; research/PARTY_PLAY.md section 13)
+                    static const bool no_lens=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_NO_LENS")==0&&e;std::free(e);return on;}(); // test aid (A / B)
+                    viewer::DebugViewer::ReplayLook look;look.fisheye=!no_lens;
+                    if(const auto g=party->nis_grade()){look.contrast_near=g->contrast_near;look.contrast_far=g->contrast_far;
+                        look.midpoint_near=g->midpoint_near;look.midpoint_far=g->midpoint_far;look.saturate=g->saturate;look.modulate_near=g->modulate_near;look.modulate_far=g->modulate_far;}
+                    if(const auto b=party->nis_bloom()){look.bloom_threshold=b->threshold;look.bloom_intensity=b->intensity;}
+                    viewer.set_replay_look(look);}
 #endif
                 // --mission-leader-cam (HOST diagnostic): frame the FTL leader for animation captures.
                 if(fixed_camera_at&&fixed_camera_look){FreeFlyCamera fc=cam;fc.position=*fixed_camera_at;fc.look_at(*fixed_camera_look);fc.roll=0.f;viewer.set_gameplay_camera(fc);frame_camera=fc;}

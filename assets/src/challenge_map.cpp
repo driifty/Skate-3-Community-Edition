@@ -580,6 +580,11 @@ void PauseFrontEnd::input(FeInput input) {
             } else if(item->name=="ResumeCareer"){
                 resume_career_=true;crossbar_.close();state_=State::closed;
                 events.push_back("FE resume career requested");
+            } else if(crossbar_.model().mode().key=="#Party Play"&&(item->name=="RestartChallenge"||item->name=="ExitPartyPlay")){
+                // ==== Party Play ==== the "#Party Play" rows ask first (0x8261C0E4 / 0x8261C5AC open a No / Yes popup over the crossbar,
+                // research/PARTY_PLAY.md section 13): the crossbar stays up and the host shows the popup (confirm_crossbar_row).
+                challenge_action_=item->name;
+                events.push_back("FE challenge action "+item->name+" (asks first)");
             } else if(item->name=="RestartChallenge"||item->name=="QuitChallenge"||item->name=="ChallengeObjectives"){
                 // ==== career chain ==== the Career Challenge rows: the menu closes (PopToState 0) and the host runs the challenge's
                 // global/restartchallenge or global/abandonchallenge handler (objectives_shared / tutorials stategraphs).

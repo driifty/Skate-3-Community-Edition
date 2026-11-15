@@ -196,7 +196,7 @@ Earlier runs (development):
 - One skater is simulated (pro swapped per turn); the waiting players stand as see-through actors playing the stock idle
   (section 8); since section 12 their own physical skeleton is solid and is simulated near the live skater (knocked over by TU3's
   wipeout rules), but not as full skaters (no riding, no recovery after a fall). Not drawn: NIS scenes with characters, highlight reels, speech;
-  the intro NIS's fisheye vignette, bloom flashes, audio (99_9133_ots_carve) and dutch roll (section 8).
+  the intro NIS's audio (99_9133_ots_carve) and dutch roll (section 8; the fisheye vignette and the bloom flashes: section 13).
 - The ITeleportManager test TeleportPlayer asks first (vt+20, with the location hash: when true it teleports at once and only
   waits 30 updates) was not identified; the port always fades out.
 - Locations of DLC worlds whose start locator is only in a `.loc` table (4 of 90) keep no start and cannot be travelled to.
@@ -333,8 +333,8 @@ mark the spot once the turn runs.
     `HudSpotFoundScreen` hosts challenge/spotfound (fedata.big): Mission.GetIsPartyPlayMission true, GetTitle = the challenge's
     localized title, SetState 4 at id 2, **I** SetState 5 (its BottomLeft outro) as the BLACK_FADE starts; **I** that the NIS
     state table opens spotfound for id 2 (the table did not decompile; the movie's labels and natives fit).
-  - Not done: the round fisheye / dark circular vignette (not keyed in the take: ICE general post-fx defaults, untraced), the
-    bloom threshold flashes at the cuts (channel 13), the take's audio (channel 33: id 9133 = audio/post.big 99_9133_ots_carve), the
+  - Not done here (done in section 13: the round fisheye / dark circular vignette, the bloom threshold flashes at the cuts), the
+    take's audio (channel 33: id 9133 = audio/post.big 99_9133_ots_carve), the
     camera's dutch roll (the trick guide ignores it too). Hall of Meat's takes are camera only (no grade, no banner).
 - **Spot visual indicators** (R): VisualIndicators.CreateGroup 0x82D50598, AddIndicator 0x82D500A8 ->
   cVisualIndicatorGroup::AddVisualIndicator 0x82D4F720 (one node per locator: its matrix, the item's ribbon_indicator and
@@ -476,3 +476,90 @@ mark the spot once the turn runs.
   line (Spot Battle spots 01-06, Hall of Meat). Fixed in hud_leaderboard.cpp. Spot Battle sets ID_VARIANT_SESSIONSPOT only when
   the challenge's CumulativeScoring is true (spot_battle reset: `if vars.UseCumulativePoints`): spots 10-14 and dwtn_05 ("Session
   Spot" is right at Rosalita Park, ots_dwtn_10_ol), not 01-06. Side by side with the user's crop at 1280x720: same box.
+
+## 13. Leaving / restarting a party, the next player's stance, the intro's fisheye (the user's retail play, 2026-11-15)
+
+- The user: the waiting players' collision works; there is no way out of Party Play (no menu row); after a turn that ended in a
+  bail the next player stood on the wrong foot; the intro needs its fisheye and filters.
+- **The pause menu: Restart Challenge / Exit Party Play (R, side notes party-play-pause.md).** The user could not leave Party Play: the
+  port showed the career crossbar in a party scene. TU3's crossbar selector `sub_8261B1F0` (run on every open) takes mode 7 for
+  GM_PartyPlay with no other condition: "#Party Play" (vtable 0x82303EBC, title 0x82620930), rows SinglePlayer [6 RestartChallenge,
+  48 ExitPartyPlay], Create [ReplayEditor], Learn [TrickGuide], Options [GameSettings, SignIn]; its row predicate 0x82620870 enables
+  every row. Row dispatch `sub_8261BC30` (jump table 0x8261BD24):
+  - ExitPartyPlay (0x8261C5AC): a popup WARNING / ID_QUIT_GAME_MESSAGE_NO_DATA_LOSS ("Are you sure you want to quit?"), ID_COMMON_NO /
+    ID_COMMON_YES over the crossbar; No (or B) closes it, the crossbar stays. Yes (`sub_8261CC60`): PlayersBackEnd back to the one local
+    player, Flow message 30, `sub_8261AFA0` (unpause, pop the crossbar). Message 30 (StateMainGameFlow::FilterImpl 0x8270B3D0 case 30):
+    the loading screen, cChallengeAssetManager::UnloadAll, sGameInfo.gameMode = GM_SinglePlayer, GameModule::ResetGame, the career
+    skater's attributes again (ApplyPlayerAttributes(0)), PostLoadingState: no world reload, no teleport. The results screen's Exit
+    (EndChallengeOptions 0x825F13F8 case 16, popup 0xD5) does the same.
+  - RestartChallenge (0x8261C0E4, the career row's code): popup 0x10C WARNING / ID_OPTIONS_MENU_RETRY_CHALLENGE ("Are you sure you wish
+    to restart the current challenge?"), No / Yes; Yes (RetrySelectedCallback 0x8261D600): cActivityManager::RestartMainChallenge(mgr,
+    0) 0x82BD2008, unpause, pop. The graph's global/restartchallenge (turn_based_uniform: DisablePauseMenuAndBackpack, restarted ->
+    setup) plays the whole challenge again with the same players (I: the restart reaches the graph as that message).
+  - When Start opens it (0x825EB998): not while StateManagerFrontEnd+0x82 is set, the byte `Pause.DisablePauseMenuAndBackpack` /
+    `EnablePauseMenuAndBackpack` (0x82840A28 / 0x82840A58) set and clear. turn_based_uniform disables it in `initial` and enables it
+    at the countdown's timerexpired: no pause in the intro, the ready screen's setup or the 3-2-1 (I: the ready screen is also an FE
+    state, which refuses Start).
+  - Port: a party scene's crossbar is "#Party Play" (main.cpp `menu_options.crossbar_mode`); the two rows keep the crossbar up and the
+    host asks first (`PauseMenuHost::confirm_crossbar_row`, the park flows' sk8popup popup); Yes closes the front end, then Exit leaves
+    the party at once (the end screen's district reload at the skater's position, HOST for TU3's in-place unload) and Restart posts
+    `restartchallenge` to the graph. Start does not open the menu while the graph has the pause disabled. Not done: the end screen's
+    Exit / Rematch popups (0xD5 / 0xD9) before their actions.
+- **The intro's fisheye and filters (R pass / shader / texture, I constants).** The retail capture's fly-through shots are barrel-warped
+  with a dark round lens edge, and flash white at the cuts. Not an ICE channel: the take keys no FISHEYE (channel 15), and the live
+  fisheye block (ICEPostFX +0x130..+0x154) is read nowhere but its WarpMultiplier (+0x150) in SetParameters (side notes
+  party-play-fisheye.md).
+  - R: the final post pass `sub_827EE180` (from 0x827F50B0 when PostFX+3429) picks its effect from PostFX+3420: 0x80 the
+    fisheye + noise program (the session marker's TV static), else 0x20 / 0x1000 `postfx_basictex_fisheyePS` (effect 0x20559385), else
+    a plain copy. 0x827F4D28 sets 3420 every frame: 5 in gameplay (plain), 4414 (0x113E: 0x20 and 0x1000) while an NIS runs (the
+    NISManager virtual), the ICE post-fx are active, the ICELITE editor is on.
+  - R: `postfx_basictex_fisheyePS` (translated ucode, literals c254 (-1, 0.5, 0, 0), c255 (-0.5, -0.8888889, 1, 1.7777778)):
+    p = ((u - 0.5) * 16/9, v - 0.5); rr = (u - 0.5)^2 + (v - 0.5)^2; scene = tex(screen, (uv - 0.5) * (Warp.x * rr^2 + Warp.y) + 0.5);
+    vig = tex(f_vignette_texture, (VignetteUVOffset.x + 1 - |p| * Warp.z, VignetteUVOffset.y)); out = scene * ((sat(vig +
+    VignetteUVOffset.w) - 1) * bTint.y + 1).
+  - R: f_vignette_texture is `vignette_gradient.Texture` (PostFX::SetTexturePointers 827ED6A0, PostFX+3048) in miscboot.big
+    data/content/textures/globaltextures.rx2: 512 x 2, row 0 black at u < 0.06 rising to white by u = 0.31.
+  - I: f_Fisheye_Warp = postfx/main's three floats SetParameters loads into PostFX+0x440 every frame (Hash ..5E35E90C 0.72,
+    ..09FC3D00 0.9, ..5DF6C989 1.0): the effect's parameter table binds by a name hash that was not resolved, so the member behind c1
+    is inferred; the ICE branch lerps +0x440 with the WarpMultiplier (default 1, read as unchanged). f_VignetteUVOffset (0, 0.25, 0,
+    0) and f_bTint (0, 1, 0, 0) (PostFX+0xD66 = 1, as the uber pass's): with Warp.z = 1 the vignette's black edge is at |p| = 0.94,
+    which is where the retail capture (2560 x 1440) has it on every clean ray (0.916 - 0.942).
+  - Bloom (R data, I / HOST mapping): the take's channel 13 (override 114 on in every interval) writes ICEUserChannelBloom's live
+    threshold / intensity (82678780; ICE defaults 1.4 / 0.5). ots_dwtn_04_intro: intensity 1.0, threshold 1.40 -> 0.60 over each
+    shot, 0.60 -> -0.23 into the cut (the dip lands on the camera cut, 0.836 s), back to 1.40 within 0.13 s. SetParameters' ICE
+    branch halves the live threshold (827F3D20: bloomThreshold * 0.5) before the bloom setup 827EF1F0, whose mapping onto the pass
+    was not traced. The port moves the bloom collection's threshold by 0.5 x (take - 1.4) and scales the bloom by intensity / 0.5
+    (HOST). Checked against the retail capture's first cut (frame means, Ninth Dimension): the full offset whitened the frame
+    0.3 s too early, the take's value used as the threshold stayed far below retail's flash; with 0.5 the bloom builds through the
+    shot and washes the frame at the cut like retail (a little weaker at the peak, a little stronger mid-shot). Test aids
+    SKATE3_LENS_BLOOM_K=<k>, SKATE3_LENS_BLOOM_DIRECT=1.
+  - Port: `renderer/shaders/fisheye.frag` (the program above) as a final pass before the FE blur and the UI (`FrameParams::lens`,
+    `VulkanRenderer::set_vignette_texture`, the texture read at run time with the board occlusion sprite); the party host turns it on
+    for the whole take (DebugViewer::ReplayLook::fisheye) with the take's bloom (`party_play::Host::nis_bloom`); ICE channels 13 / 15
+    now load with the takes (trick_guide.cpp). Test aids: SKATE3_PARTY_NIS_SHOTS=t,t (shots at take times), SKATE3_NO_LENS=1.
+    Not done: the take's audio, the dutch roll; SetParameters' VMX use of the ICE fisheye block (fisheyeH/VWarpMultiplier,
+    VignetteMultiplier, VUpscaler, WarpMultiplier x 20, WarpPower x 11.25, stored to PostFX +0x1A0 / +0x330..+0x350) was not run
+    through vmx_run.py, so whether it changes the shader constants in an NIS is open.
+  - Checked (hidden, ots_dwtn_04_ol, retail capture aligned by the banner's onset 23.017 s = take 5.533 s and the first cut 3
+    frames later than the take's): the same shots, barrel and round black edge; 0 validation messages.
+- **The next player's stance (R chain, I source).** The user: after a turn that ended in a bail (riding switch), the next player
+  stood through the 3-2-1 with the wrong foot on the ground. The port has one skater and kept the stance it was in (location
+  teleport = the current checkpoint stance), and it never gave a swapped-in pro his own natural stance.
+  - R: a party teleport is `cChallengeTeleportManager::TeleportPlayerNow` 0x82D550A8 -> `cTeleportManager::TeleportPlayer`
+    0x82864330 / 0x82864038, which in GameMode PartyPlay (sGameInfo.gameMode == 2) always posts `cMsgTeleport` (0x8FCDC5E2: matrix,
+    onboard, session-marker byte; no stance) unless the skater takes Actor::Teleport directly. `PlayerUI` 0x82899560 turns it into
+    `PlayerTeleportData {player, footForward = PlayerUI+192, matrix, onboard, marker}`; `SkaterManager::OnCommand` 0x82597A70 case 5:
+    AdjustSpawnPosition, CensusMan::ClearPoint, `Actor::SpawnFootForwardStance` 0x82592C08 (actor+1876 = foot, the animation's
+    given stance), `Actor::Teleport` 0x825926F8 -> ResetToGivenStance. So every turn starts in a spawn stance, never the ridden one.
+  - I: PlayerUI+192 is the spawn stance `cMsgSetSpawnStance` (0x8BAC4885, Deliver 0x8238D1B8) last set (StateLoading::SendTeleportMsg
+    0x827070C0 posts it before its teleport with the profile's stance); who sets it in a party was not traced. Each TU3 player has
+    his own skater with his pro's natural stance, and the user's retail play shows the natural foot down: the port spawns each turn
+    in the shown pro's natural stance.
+  - Port: at each SetPlayer (`show_player`) the skater takes the pro's natural stance from his characters_marquee leaf (the regular
+    flag A43E91B7F8380244, `PauseMenuHost::marquee_regular_stance`, the field Free Play's rows read), and the party teleport asks for
+    that stance's leading foot (`GraphSkater::natural_checkpoint_stance`: 1 regular, 0 goofy) instead of the current one. The waiting
+    players' stand plays mirrored for a regular pro (the OnBoard bank is goofy-authored; `lw::Pedestrian::base_mirror`), so each
+    waiting player stands on his own natural foot too (before: every waiting player stood goofy).
+- Checked (hidden, `--validation`, 0 messages): Exit Party Play through its popup leaves for the district in the Career mode (scratch
+  pause_exit); Restart Challenge through its popup runs challenge_cleanup -> reset -> the intro -> countdown -> play (pause_restart);
+  a whole Spot Battle (stance1: Mike Carroll goofy, stance 0 at each of his turns; Chris Cole regular, stance 1).

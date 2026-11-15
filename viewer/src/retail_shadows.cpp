@@ -168,6 +168,8 @@ RetailShadowData load_retail_shadow_data(const std::filesystem::path& big_dir, s
     const auto rx2 = boot.read(*entry);
     out.board_occlusion = assets::decode_rx2_rgb565_texture(rx2, "board_occlusion.Texture");
     if (!out.board_occlusion) throw std::runtime_error("shadow data: board_occlusion.Texture missing");
+    out.vignette_gradient = assets::decode_rx2_texture(rx2, "vignette_gradient.Texture");
+    if (!out.vignette_gradient) out.vignette_gradient = assets::decode_rx2_rgb565_texture(rx2, "vignette_gradient.Texture");
     return out;
 }
 

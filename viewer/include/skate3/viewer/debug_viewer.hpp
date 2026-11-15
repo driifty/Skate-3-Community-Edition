@@ -413,6 +413,11 @@ public:
         // ICE (full) takes: ICEUserChannelTint's near / far colours, the colour matrices' modulate (Party Play's intro NIS)
         std::optional<std::array<float, 3>> modulate_near, modulate_far;
         bool green_screen = false, player_visible = true;
+        // ==== Party Play ==== an NIS take (research/PARTY_PLAY.md section 13): TU3's fisheye final pass (PostFX+3420 4414 while an NIS
+        // runs: postfx_basictex_fisheyePS with postfx/main's warp and the vignette_gradient), and ICEUserChannelBloom's live values
+        // (+0x94 threshold, +0x98 intensity; ICE defaults 1.4 / 0.5) where the take's bloom channel is on.
+        bool fisheye = false;
+        std::optional<float> bloom_threshold, bloom_intensity;
     };
     void set_replay_look(std::optional<ReplayLook>);
     // While held, frames update as usual but draw and present nothing (the window keeps its last presented frame). The photo host

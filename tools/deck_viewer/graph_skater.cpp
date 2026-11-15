@@ -533,6 +533,7 @@ void GraphSkater::set_speed_wobble_tuning(float strength, float start_offset) { 
 }
 void GraphSkater::set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right) { impl_->gesture_selections = up_down_left_right; }
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater ? impl_->skater->checkpoint_stance() : 0u; } // a stopped graph has no skater
+std::uint32_t GraphSkater::natural_checkpoint_stance() const { return impl_->skater ? impl_->skater->natural_checkpoint_stance() : 1u; }
 void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { if (impl_->skater) impl_->skater->request_checkpoint_stance(foot); }
 // ==== end respawn ====
 

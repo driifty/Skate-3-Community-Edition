@@ -308,6 +308,16 @@ public:
             std::cout<<"PARK_POPUP "<<description<<(wait.cancelable?" (B cancels)":"")<<'\n';
         });
     }
+    // ==== Party Play ==== a "#Party Play" crossbar row's confirmation (RECOVERED, research/PARTY_PLAY.md section 13): Exit Party Play
+    // (row 48, 0x8261C5AC) opens WARNING / ID_QUIT_GAME_MESSAGE_NO_DATA_LOSS, Restart Challenge (row 6, 0x8261C0E4) popup 0x10C WARNING /
+    // ID_OPTIONS_MENU_RETRY_CHALLENGE, both No / Yes over the crossbar. No (or B) closes the popup and the crossbar is back; Yes (option
+    // 1) runs the row's action and then sub_8261AFA0 unpauses and pops the crossbar: here the front end closes, then `yes` runs.
+    void confirm_crossbar_row(std::string description,std::function<void()> yes){
+        show_park_popup(std::move(description),{"ID_COMMON_NO","ID_COMMON_YES"},0,[this,yes=std::move(yes)](int i){
+            if(i!=1)return;
+            if(pause_fe->active()&&!pause_fe->closed())pause_fe->toggle();
+            if(yes)yes();},"ID_COMMON_WARNING_TITLE",assets::PopupWait{true});
+    }
     // 0x8270A398 event 0: the duplicate-name check, then sub_82511FC0 (new file or overwrite) with TU3's popups.
     void save_park_checked(){
         const auto write=[this](std::optional<std::uint32_t> overwrite,std::vector<std::uint8_t> screenshot,std::vector<std::uint8_t> thumbnail){
@@ -580,6 +590,26 @@ public:
     std::function<std::array<std::vector<assets::PartyPlayScreen::Location>,4>()> party_play_locations;
     // A localization key as UTF-8 (the base strings, then the DLC packs'); the key itself when nothing has it.
     std::string localize_utf8(std::string_view key)const{const auto t=crossbar_model->localize(key);return t.empty()?std::string(key):assets::fe_utf8(t);}
+    // ==== Party Play ==== a pro's natural stance: the regular flag (Hash A43E91B7F8380244) of his characters_marquee leaf, the
+    // field the Free Play / Call Skater rows read. The party lists name a pro by its collection (load_skaters), the rows by the
+    // recipe field: either matches. nullopt without db.big or for an unknown name.
+    std::optional<bool> marquee_regular_stance(std::string_view name)const{
+        if(!sound_db)return std::nullopt;
+        const auto& db=*sound_db;
+        const auto* root=db.find_collection("characters_marquee","default");
+        if(!root)return std::nullopt;
+        const auto recipe_field=assets::attrib_hash64("recipe");
+        for(const auto& c:db.collections()){
+            if(c.class_key!=root->class_key)continue;
+            try{
+                bool match=db.name(c.key)==name;
+                if(!match){const auto f=db.resolve_field(c,recipe_field);match=f&&f->value&&f->value->text()==name;}
+                if(!match)continue;
+                const auto r=db.resolve_field(c,0xA43E91B7F8380244ull);
+                return r&&r->value&&std::any_of(r->value->raw.begin(),r->value->raw.end(),[](std::uint8_t b){return b!=0;});
+            }catch(const std::exception&){}
+        }
+        return std::nullopt;}
     // ==== Party Play ==== the ready screen between turns (partyplay/partyplay_start, FE state 32): FrontEnd.OpenPressADialog.
     bool open_party_start(int player,int round){if(!party_start_)return false;party_start_->setup(player,round);if(party_start_->is_open())party_start_->close();party_start_->open();return true;}
     // ==== Party Play ==== this frame's fades (party_play_host.hpp, sm::ChallengeFades), set every frame a party runs: `world` = the

@@ -120,7 +120,7 @@ inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const
                 start = text;
             } else ++missing;
             out[static_cast<std::size_t>(event - types.begin())].push_back({c.name, c.title_id, stream, start});
-            if (trace) std::printf("PARTY_PLAY location key %016llX source %d %s\n", static_cast<unsigned long long>(c.key), c.source, c.name.c_str());
+            if (trace) std::printf("PARTY_PLAY location key %016llX source %d %s %s at %s\n", static_cast<unsigned long long>(c.key), c.source, c.name.c_str(), stream.c_str(), start.c_str());
         }
         std::printf("PARTY_PLAY locations from the game data: %zu Spot Battle, %zu S.K.A.T.E., %zu Hall of Meat, %zu 1-Up (%zu without a start, %zu global locators)\n",
                     out[0].size(), out[1].size(), out[2].size(), out[3].size(), missing, located.size());
@@ -249,6 +249,7 @@ public:
         return sa::trick_guide::evaluate(nis_.tracks.front(), param, {});
     }
     int nis_overlay() const { return nis_.phase == 2 ? nis_.overlay : 0; } // INFERRED: the banner goes out as the BLACK_FADE starts
+    std::optional<double> nis_take_time() const { return nis_.phase == 2 ? std::optional<double>(nis_.t) : std::nullopt; } // test aid: shots by take time
     // The take's grade now (ICE contrast / saturate / tint channels where their interval enables them): what main.cpp gives
     // DebugViewer::set_replay_look. nullopt outside the take or when no channel is on.
     struct NisGrade {
@@ -272,6 +273,18 @@ public:
         }
         if (!any) return std::nullopt;
         return g;
+    }
+    // The take's bloom now (ICE channel 13 where its interval's override 114 is on: the threshold dips at the cuts, research/PARTY_PLAY.md
+    // section 13). nullopt outside the take or where the channel is off (TU3 then keeps the ICE defaults 1.4 / 0.5).
+    struct NisBloom { float threshold = 1.4f, intensity = 0.5f; };
+    std::optional<NisBloom> nis_bloom() const {
+        if (nis_.phase < 2 || nis_.phase > 3 || nis_.tracks.empty()) return std::nullopt;
+        const auto& track = nis_.tracks.front();
+        if (!track.bloom) return std::nullopt;
+        const double param = nis_.length > 0 ? std::clamp(nis_.t / nis_.length, 0.0, 1.0) : 0.0;
+        const auto [f, v] = track.bloom->at(param);
+        if (f.empty() || !f[0] || v.size() < 2) return std::nullopt;
+        return NisBloom{v[1], v[0]};
     }
     bool nis_playing() const { return nis_.phase != 0; }
     float loading_fade() const { return fades_.loading_alpha(); }

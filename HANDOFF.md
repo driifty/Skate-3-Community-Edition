@@ -1,3 +1,21 @@
+PARTY PLAY EXIT / RESTART ROWS, NEXT PLAYER'S STANCE, INTRO FISHEYE + BLOOM (2026-11-15, branch `party-play`; the entries below stay as written):
+- User's retail test of 63acf9b: waiting-player collision works; no way to leave Party Play (no pause row); after a bail the next player
+  stood on the wrong foot; wants the intro's fisheye + filters. Sonnet traces: side notes party-play-pause.md, party-play-fisheye.md.
+- Pause: a party scene's crossbar is TU3's "#Party Play" mode (selector 0x8261B1F0 mode 7, vtable 0x82303EBC: Restart Challenge, Exit
+  Party Play, Replay Editor, Trick Guide, Game Settings, Sign In). Both rows ask first (WARNING popups ID_QUIT_GAME_MESSAGE_NO_DATA_LOSS
+  / ID_OPTIONS_MENU_RETRY_CHALLENGE, No / Yes; PauseMenuHost::confirm_crossbar_row); Yes on Exit leaves for the district in the Career
+  mode (TU3 Flow message 30: unload, GM_SinglePlayer, career skater; HOST district reload), Yes on Restart posts restartchallenge
+  (the graph replays from its intro). Start is refused while the graph has Pause.DisablePauseMenuAndBackpack on (intro, ready, 3-2-1).
+- Stance: R the party teleport (cMsgTeleport -> PlayerUI 82899560 -> OnCommand case 5 -> SpawnFootForwardStance) spawns each turn in a
+  stance, never the ridden one; the port sets each pro's natural stance (characters_marquee regular flag) at the swap and requests its
+  leading foot (GraphSkater::natural_checkpoint_stance); waiting players' stand mirrored for regular pros (bank is goofy-authored).
+- Fisheye: R PostFX+3420 = 4414 in an NIS -> final pass postfx_basictex_fisheyePS (translated: renderer/shaders/fisheye.frag,
+  FrameParams::lens, VulkanRenderer::set_vignette_texture = miscboot.big globaltextures.rx2 vignette_gradient); I constants: warp =
+  postfx/main (0.72, 0.9, 1.0), offset (0, 0.25, 0, 0), tint.y 1 (retail black edge at r = 0.94 matches). Bloom: take channel 13 (now
+  loaded with 15 in trick_guide.cpp), HOST mapping threshold + 0.5 x (take - 1.4) (R factor bloomThreshold * 0.5), intensity / 0.5.
+  Test aids SKATE3_PARTY_NIS_SHOTS, SKATE3_NO_LENS, SKATE3_LENS_BLOOM_K / _DIRECT. Open: SetParameters' VMX use of the ICE fisheye
+  block (not run through vmx_run.py). research/PARTY_PLAY.md section 13.
+
 PARTY PLAY WAITING PLAYERS SOLID + KNOCKED OVER, LEADERBOARD LINE (2026-11-15, branch `party-play`; the entries below stay as written):
 - User's retail clip (players cant be hit.mp4, Wrong Hole = ots_dwtn_02_ol): ollie into the standing waiting player, both bail.
 - New tools/deck_viewer/party_ghost_body.hpp: each shown waiting player's skeleton = the skater profile's 24 parts posed on his stand

@@ -61,6 +61,9 @@ struct CameraTrack {
         std::pair<std::vector<std::uint32_t>, std::vector<float>> at(double param) const;
     };
     std::optional<PostChannel> contrast, saturate, tint;
+    // ICE channel 13 BLOOM (elements 36 intensity, 37 threshold; interval flag 114) and 15 FISHEYE (46 horizontal, 47 multiplier,
+    // 48 vertical; flag 117), as ICE::RegisterElements quantises them (research/PARTY_PLAY.md section 13).
+    std::optional<PostChannel> bloom, fisheye;
 };
 // The camera tracks of `scene` in data/scene/ice_000.bin (index = trickbook_camera_tracks number). Empty when unreadable.
 std::vector<CameraTrack> load_camera_tracks(const std::filesystem::path& scene_big, std::uint32_t scene = kViewScene,
