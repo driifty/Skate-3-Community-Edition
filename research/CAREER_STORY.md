@@ -600,5 +600,6 @@ Map of the port's character pipeline for this: session notes `nis-actors-pipelin
 * THE NEW TEAMMATE'S NAME: every row of the "New Teammate!" screen first opens the keyboard "Enter Skater's Name" (TU3
   OnMenuSelect 8264FB90), the entry popup of the Team Management names; the accepted name goes to the TeamData member record
   t-1 (OnUpdate 8264F750) and the row then runs (HOST: every row continues). A scripted hidden run is not asked.
-  FOUND, not changed: `save_hooks::read_team / collect_team` treat member record 0's name as the player's; in TU3 record
-  t-1 is teammate t's name (825C38F0).
+  FIXED with it: `save_hooks::read_team / collect_team` treated member record 0's name as the player's and wrote the
+  player's name there; in TU3 record t-1 is teammate t's name (825C38F0; 146 of 148 real saves, research/CALL_SKATER.md)
+  and the player's name is ProfileData's only. The team screen no longer overwrites teammate 1's name.
