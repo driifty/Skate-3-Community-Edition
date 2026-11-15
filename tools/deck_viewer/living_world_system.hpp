@@ -528,6 +528,8 @@ public:
                 a.rider = 0; a.line = nullptr; a.pinned = false; a.rider_route.clear(); a.rider_link = 0;
             }
     }
+    // The riders (AI ids) that landed a line since the last call.
+    std::vector<int> take_rider_landings() { return std::exchange(rider_landings_, {}); }
     bool has_riders() const { return std::any_of(ais_.begin(), ais_.end(), [](const AiSlot& a) { return a.rider > 0; }); }
     void pin_leader() { if (AiSlot* a = leader_slot(); a && a->active) a->pinned = true; }
     void unpin_leader() { if (AiSlot* a = leader_slot(); a && a->active) a->pinned = false; }
@@ -1453,6 +1455,7 @@ private:
         // follow rubber band and the leader-only rigs. 0 = not a rider (the follow leader is `leader` with rider 0).
         int rider = 0;
         std::vector<const AiPath*> rider_route;
+        int rider_tricks = 0; // a rider's tricks since his last landing (rider_landings_)
         std::size_t rider_link = 0;
         bool pinned = false;        // AI.PinAI after entering the authored FTL end volume
         // Actor opacity +0x74C: 0 from the Actor constructor 82590DC0, +dT a frame to 1 (UpdateSkaterOpacity 82594488).
@@ -3318,7 +3321,7 @@ private:
             if (a.join_time >= 0.f) a.join_time += dt;
             const auto i = node_at(*a.line, a.seconds);
             for (std::size_t n = a.node + 1; n <= i; ++n) {
-                if (a.line->nodes[n].event == 1) ai_trick(a, n);
+                if (a.line->nodes[n].event == 1) { ai_trick(a, n); if (a.rider > 0) ++a.rider_tricks; }
                 else if (a.line->nodes[n].event == 2 && (a.leader || graph_ready(a))) ai_end_trick(a, n);
             }
             a.node = i;
@@ -3339,6 +3342,9 @@ private:
             a.ground_time = air ? 0.f : a.ground_time + dt;
             a.push_time = a.graph_pushing || a.move == Move::push ? a.push_time + dt : 0.f;
             a.grind_time = a.grind_name.empty() ? 0.f : a.grind_time + dt;
+            // ==== career story ==== a challenge rider has landed a line: tricks since the last landing, then 0.4 s on the ground
+            // off any rail (the game's score model lands its sequences on these: take_rider_landings)
+            if (a.rider > 0 && a.rider_tricks > 0 && !air && a.grind_name.empty() && a.ground_time >= 0.4f) { rider_landings_.push_back(a.rider); a.rider_tricks = 0; }
             a.actor.advance(*skater_bank_, dt);
             // The frame the body is rooted in.
             // A graph-driven skater (the leader, and since 2026-11-12b every ambient skater whose driver loaded): the leader's rule
@@ -3831,6 +3837,7 @@ private:
     ChaseRow chase_zombie_{8.f, 1u}, chase_pedestrians_{65.f, 2u};
     bool skater_down_ = false;
     std::size_t ai_bumps_ = 0;
+    std::vector<int> rider_landings_;
     std::optional<std::array<float, 3>> takedown_push_;
     std::size_t chases_ = 0, attempts_ = 0, takedown_hits_ = 0, takedown_misses_ = 0;
     const ClipBank* skater_bank_ = nullptr;

@@ -1005,3 +1005,25 @@ the npc are doing is just really ass".
   pedestrians' stand-turn clips pivot with a little foot slide. No reference pose (A / T pose) was seen on ambient
   skaters or pedestrians; the leader's two cases are sections 28 and 31.
 * Also: the Challenge Map answers the teammate natives as the poster does (section 33). NOT seen in a run.
+
+## 35. Contest scores land with the riders; what is left and why (2026-11-15, after f180fca)
+
+* **A contestant's modelled sequence lands with his rider.** The living world reports a rider's landed line (tricks
+  since the last landing, then 0.4 s on the ground off any rail: `take_rider_landings`); the bridge's contest score
+  model lands that contestant's next sequence on such a landing, from 6 s before the model's time, or 8 s after it when
+  no line was landed. A contestant without a rider (the DLC parks have no AI paths) keeps the timer. The AMOUNTS are
+  still the model's (the round's data ranges). NOT done: TU3 scores the AI's own tricks through the trick system (the
+  scoring vault has `BaseScore` by `ScorableID`, and the path nodes carry scorable ids; a sum of base scores would
+  leave out the modifiers and under-score the pros, so it was not used). Seen: the team contest's round still lands
+  nine model sequences. A solo-run round (`street_univ_01` round 1) has no model: the script draws the AI scores.
+
+### Left open on this branch, and why
+
+* The interactive teammate chooser (poster state 30, map state 22): the natives' shapes are known (section 33), but
+  which host event opens it and when the pick is final are not in the movies, and the natives' bodies are not
+  decompiled. Today the first teammates of the roster come along.
+* Photo picker: depth of field (the port has no depth-of-field pass), the camera sticks (the input code is not
+  recovered), the magazine page (`screens/mags_promo/mags_promo`, shown only for cover challenges: the class test and
+  the page's data are not recovered).
+* Folding in the party-play branch: the user's decision (that branch waits for his own test).
+* Everything here is checked in hidden scripted runs, telemetry and headless tools only; the user has not played it.

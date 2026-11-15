@@ -704,6 +704,7 @@ private:
     bool sim_paused_{}, pause_menu_{true}, placed_{}, won_presented_{}, killed_presented_{}, lost_reported_{}, was_wiping_{};
     std::map<std::pair<int, std::uint64_t>, bool> inside_; // (skater, volume): inside the challenge's trigger volumes
     int camera_skater_{};
+    std::set<int> rider_landed_, contest_ridden_; // riders that landed a line this tick / in this round
     std::set<std::uint64_t> reset_volumes_; // volumes the graph reset (Trigger.ResetTriggerVolumeState): the player standing inside enters
     float last_sequence_score_{}, last_sequence_grind_{}, sequence_grind_{}, last_grind_{};
     struct ProRun { int id{}; std::vector<std::pair<std::uint64_t, float>> landings; std::size_t next{}; }; // frame, sequence score
@@ -760,6 +761,8 @@ public:
         return before;
     }
     std::string hud_name(int id) const { return skater_name(id); } // a skater's name as the standings show it
+    // A challenge rider landed a line (the living world's take_rider_landings): the contest's score model lands with him.
+    void rider_landed(int id) { rider_landed_.insert(id); contest_ridden_.insert(id); }
     int camera_skater() const { return camera_skater_; } // the skater the challenge's camera follows (0: the local player)
     struct MissionSpeech { int character{}, id{}, param{}, host{104}; }; // AudioSystem::PlayMissionSpeech requests, in call order (host: the challenge's HostCharacter)
     std::vector<MissionSpeech> take_speech_requests() { return std::exchange(speech_requests_, {}); }
@@ -1094,6 +1097,7 @@ private:
         }
     }
     void start_contest_ai() {
+        contest_ridden_.clear();
         contest_ai_.clear();
         contest_spots_.clear();
         const auto round = contest_round(contest_round_);
@@ -1128,7 +1132,7 @@ private:
         }
         if (!contest_ai_.empty())
             std::cout << "CHALLENGE_BRIDGE [" << runtime_.frame() << "] contest round " << contest_round_ << ": " << contest_ai_.size() << " model contestant(s), variant " << round->variant
-                      << (round->cumulative ? " cumulative" : " best single") << ", " << round->time << " s, AI adjustment " << round->adjust << " (score model: the riders do no tricks yet)" << std::endl;
+                      << (round->cumulative ? " cumulative" : " best single") << ", " << round->time << " s, AI adjustment " << round->adjust << " (score model; a contestant whose rider is on screen lands it with the rider)" << std::endl;
         for (const auto& i : round->indicators)
             std::cout << "CHALLENGE_BRIDGE contest round " << contest_round_ << " indicator: " << i[0] << " bytes, kind " << i[1] << ", guid 0x" << std::hex << i[2] << " class 0x" << i[3] << " key 0x"
                       << i[4] << std::dec << std::endl;
@@ -1152,7 +1156,13 @@ private:
     }
     void tick_contest_ai() {
         for (auto& [skater, ai] : contest_ai_) {
-            if (ai.next >= ai.events.size() || runtime_.frame() < ai.events[ai.next].frame) continue;
+            if (ai.next >= ai.events.size()) continue;
+            // ==== career story ==== a contestant whose rider is on screen lands his modelled sequence WITH the rider: on a
+            // landed line from 6 s before the model's time, or 8 s after it when no line was landed. The amounts stay the
+            // model's (the round's data ranges). TU3 scores the AI's own tricks through the trick system: NOT done.
+            if (const auto due = ai.events[ai.next].frame; contest_ridden_.contains(skater) && ai.events[ai.next].kind == 0) {
+                if (!(rider_landed_.contains(skater) && runtime_.frame() + 360 >= due) && runtime_.frame() < due + 480) continue;
+            } else if (runtime_.frame() < due) continue;
             const auto event = ai.events[ai.next++];
             const float id = static_cast<float>(skater);
             if (trace_) std::cout << "CHALLENGE_BRIDGE [" << runtime_.frame() << "] contest skater " << skater << (event.kind == 0 ? " lands a sequence: " : event.kind == 1 ? " lands an air: " : " ends a grind: ") << event.value << std::endl;
@@ -1174,6 +1184,7 @@ private:
                                                  {{"PlayerID", id}, {"Wipedout", 0.f}, {"UsedSessionMarker", false}, {"GrindLength", event.value}, {"PathedSplineID", challenge::U64{0}}, {"LocalSplineID", challenge::U64{0}}}});
             }
         }
+        rider_landed_.clear();
     }
     // ==== 1-Up ==== the pro's run. TU3 plays a recorded pro path (AI.StartPath; the path set by skill level) whose tricks score
     // through the trick system like the player's, times the score bias. The port has no recorded pro lines yet, so the run is

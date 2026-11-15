@@ -8544,6 +8544,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // Their positions go to the bridge every tick (trigger volumes: the splits and the finish; the estimated time to finish).
                     // HOST: which path TU3 gives which racer is not recovered (the chains in length order, round robin); the riders are
                     // the living world's ambient cast (they need AI skaters loaded: --living-world).
+                    for(const int landed:lw_system->take_rider_landings())if(challenge_bridge&&challenge_bridge->running())challenge_bridge->rider_landed(landed); // ==== career story ==== the score model lands with the rider
                     if(challenge_bridge&&challenge_bridge->running()&&active&&!follow){
                         if(rider_accepts!=mission_host->accepts()){rider_accepts=mission_host->accepts();
                             lw_system->stop_riders();challenge_bridge->clear_riders();rider_lines.reset();rider_failed.clear();
