@@ -93,7 +93,12 @@ struct ParkLocation {
     std::uint32_t key = 0;                               // GetHashValue32(name): the cLocationManager lookup key
     ParkRows rows{};                                     // x, y, z axis rows and the position (row 3)
     std::string source;                                  // "<archive>:<directory>" (+ " .loc" for the XML table)
+    std::vector<ParkRows> spawn_slots;                   // the record's spawn slots (+0x60 count, +0x64 offset; 112-byte entries, matrix at +0)
 };
+// cLocationManager::GetSpawnLocation 0x82910EB0 (RECOVERED): slot `index` when the locator has spawn slots and it is in range; slot
+// 0's axes at its position + (0, 0, -5 x index) (world axes) when out of range; without slots the locator's own axes at its position
+// + (0, 0, -5 x index).
+ParkRows spawn_location(const ParkLocation& location, int index);
 // 0x00EB0009 table: {u32 count, u32, u32, u32 first (32), u32 end (first + 128 * count)}, then 128-byte records: +0 x/y/z axes and
 // position (vec4 each), +0x40 / +0x50 bounds min / max (position -+ 1 in the parks), +0x60 spawn-slot count, +0x64 slot pointer,
 // +0x68 name offset, +0x6C category name offset ("world"), +0x70 a u64 that is NOT GetHashValue32(name) (UNKNOWN; checked on the

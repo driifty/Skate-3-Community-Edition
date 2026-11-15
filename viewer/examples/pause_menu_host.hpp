@@ -21,6 +21,7 @@
 #include "skate3/assets/hud_countdown.hpp"
 #include "skate3/assets/hud_spotfound.hpp"
 #include "skate3/assets/hud_leaderboard.hpp"
+#include "skate3/assets/hud_abd.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "park_session.hpp" // ==== skate.Park ==== the park backend (SPARK_SKATER saves)
 #include "skate3/assets/jpeg.hpp"
@@ -235,6 +236,26 @@ public:
     assets::HudCountdownScreen* hud_countdown_screen()const{return hud_countdown_.get();} // ==== Party Play ==== 3-2-1-GO
     assets::HudSpotFoundScreen* hud_spotfound_screen()const{return hud_spotfound_.get();} // ==== Party Play ==== the spot intro's event banner
     assets::HudLeaderboardScreen* hud_leaderboard_screen()const{return hud_leaderboard_.get();} // ==== Party Play ==== leaderboard
+    assets::HudAbdScreen* hud_abd_screen()const{return hud_abd_.get();} // ==== Party Play ==== S.K.A.T.E.'s already-been-done / set / copy column
+    // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, on): S.K.A.T.E. hides the trick display (trick text, score, multiplier)
+    // for the whole game; its movie neither updates nor draws while hidden (the component's update stops, research/PARTY_PLAY.md 14)
+    void set_trick_display_hidden(bool hidden){trick_display_hidden_=hidden;}
+    // ==== Party Play ==== the gFETrickGuideGestures name of a scoring_trick's first input (TrickButtonInputs Hash_03ACC9F200807B87
+    // [0], 58 / 59 -> none), read from db.big at run time; "" when the trick or the field is missing
+    std::string trick_gesture(std::string_view identifier){
+        if(identifier.empty()||!sound_db)return {};
+        if(const auto it=trick_gestures_.find(identifier);it!=trick_gestures_.end())return it->second;
+        std::string out;
+        try{const auto& db=*sound_db;
+            const auto* c=db.find_collection("scoring_trick",identifier);
+            if(!c){std::string low(identifier);for(auto& ch:low)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));c=db.find_collection("scoring_trick",low);}
+            if(c)if(const auto f=db.resolve_field(*c,0x03ACC9F200807B87ull);f&&f->value&&f->value->array&&!f->value->array->items.empty()&&f->value->array->items.front().size()>=4){
+                const auto& b=f->value->array->items.front();
+                const int input=static_cast<int>(std::uint32_t{b[0]}<<24|std::uint32_t{b[1]}<<16|std::uint32_t{b[2]}<<8|b[3]);
+                out=assets::TrickAnalyzerHud::gesture_name(input==58||input==59?0:input);}
+        }catch(const std::exception&){}
+        trick_gestures_.emplace(std::string(identifier),out);
+        return out;}
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
         auto* screen=open_end_screen();if(!screen)return std::nullopt;
@@ -794,6 +815,7 @@ public:
             crossbar_model->progression=progress;crossbar_model->facts=facts;
         }
         loading_outro=false;previous_buttons=0;
+        trick_display_hidden_=false;if(hud_abd_)hud_abd_->show(false); // ==== Party Play ==== a party's HUD switches end with its scene
     }
     assets::SpawnSkaterScreen* spawn_skater_screen()const{return spawn_skater.get();}
     assets::SpawnSkaterModel& spawn_skater_model(){return spawn_model;}
@@ -958,13 +980,14 @@ public:
         // leaderboard behind "Player 2 ready!" though spot_battle never hides it) Party Play's ready screen, FE state 32.
         const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false);
         if(!loading_outro)party_black(party_fade_[0]); // ==== Party Play ==== the challenge effect fade, under the HUD (set_party_fade)
-        if(trick_display&&hud&&!hud_off&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
+        if(trick_display&&hud&&!hud_off&&!loading_outro&&!trick_display_hidden_){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(hud_central&&!hud_off&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
         if(killed_it_&&!hud_off&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
         if(hud_objective&&!hud_off&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
         if(hud_distance&&!hud_off&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!hud_off&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
         if(hud_leaderboard_&&!hud_off&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== Party Play ==== leaderboard
+        if(hud_abd_&&hud_abd_->showing()&&!hud_off&&!loading_outro){hud_abd_->update(dt);hud_abd_->render(pause_vertices,pause_batches);} // ==== Party Play ==== S.K.A.T.E. column
         if(hud_countdown_){if(!hud_off&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
             for(const auto& cue:std::exchange(hud_countdown_->sounds,{}))dispatch_sound(cue);}
         if(hud_spotfound_){if(!pause_fe->active()&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
@@ -1437,6 +1460,8 @@ private:
         if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====
             hud_leaderboard_->localize=[this](std::string_view id){return localize_utf8(id);};}
             catch(const std::exception& e){std::cerr<<"HUD Leaderboard unavailable: "<<e.what()<<std::endl;}
+        if(const auto abd=load_movie("source/screens/hud2/hudabd"))try{hud_abd_=std::make_unique<assets::HudAbdScreen>(abd);configure_screen(*hud_abd_);hud_abd_->open();} // ==== Party Play ==== S.K.A.T.E.
+            catch(const std::exception& e){std::cerr<<"HUD ABD unavailable: "<<e.what()<<std::endl;}
         if(const auto countdown=load_movie("source/screens/hud2/hudcountdown"))try{hud_countdown_=std::make_unique<assets::HudCountdownScreen>(countdown);} // ==== Party Play ====
             catch(const std::exception& e){std::cerr<<"HUD Countdown unavailable: "<<e.what()<<std::endl;}
         if(const auto banner=load_movie("source/screens/challenge/spotfound"))try{hud_spotfound_=std::make_unique<assets::HudSpotFoundScreen>(banner);} // ==== Party Play ====
@@ -2231,6 +2256,9 @@ private:
     std::unique_ptr<assets::HudCountdownScreen> hud_countdown_;
     std::unique_ptr<assets::HudSpotFoundScreen> hud_spotfound_; // ==== Party Play ==== challenge/spotfound
     std::unique_ptr<assets::HudLeaderboardScreen> hud_leaderboard_;
+    std::unique_ptr<assets::HudAbdScreen> hud_abd_;              // ==== Party Play ==== hud2/hudabd
+    bool trick_display_hidden_=false;                            // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, false)
+    std::map<std::string,std::string,std::less<>> trick_gestures_; // ==== Party Play ==== trick_gesture's cache
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)
     assets::TrickAnalyzerInput analyzer_input_; // ==== trick analyzer ==== GameInputManager + 112

@@ -184,8 +184,7 @@ Earlier runs (development):
 
 ## 5. Not done
 
-- **HUD movies during play**: hudabd (S.K.A.T.E.'s set / copy trick and already-been-done list), hudthrowmes, dpo and
-  homscoring are not hosted; their HUD2 calls are kept in `ChallengeHud`. Drawn: the leaderboard, the central messages, the
+- **HUD movies during play**: hudthrowmes, dpo and homscoring are not hosted (hudabd since section 14); their HUD2 calls are kept in `ChallengeHud`. Drawn: the leaderboard, the central messages, the
   timer, the 3-2-1-GO, the ready screen and the results.
 - The LeaderboardHUD component's own update (which SetState it sends when) was not found; the host's order is INFERRED from the
   movie script (section 6).
@@ -345,8 +344,7 @@ mark the spot once the turn runs.
   miscload.big visual_indicators_sk82.rx2, Offset (0, 1, 0), not a billboard), colour `default` (visual_indicator_blue /
   _bg_blue). Drawn as TU3's location ribbon (VDWriter::AddLocationRibbon -> VIPresentation 0x827AEF08 -> SplineIndicator; the
   sign-up emblems' code, now shared in tools/deck_viewer/location_ribbon.hpp). **I** the locator's rotation as the shape's axes
-  and the Offset added in world space (SetLocalToWorldMatrix 0x827B14E0 not traced). Type 1 items (skate's arena spline) are
-  not drawn yet.
+  and the Offset added in world space (SetLocalToWorldMatrix 0x827B14E0 not traced). Type 1 items (skate's arena spline): section 14.
 - **Waiting players' ghosts**: TU3 draws a skater that is not collidable at opacity 0.5 (sub_8278C4D8; technique `ghost`, a
   depth pre-pass then SrcAlpha / InvSrcAlpha), and Ghost::UpdateActorInfo 0x8266CA50 ghosts a teleported skater standing still
   (R; who spawns the Ghost object offline was not found). **P** One skater is simulated, so each waiting player (placed, not on
@@ -563,3 +561,54 @@ mark the spot once the turn runs.
 - Checked (hidden, `--validation`, 0 messages): Exit Party Play through its popup leaves for the district in the Career mode (scratch
   pause_exit); Restart Challenge through its popup runs challenge_cleanup -> reset -> the intro -> countdown -> play (pause_restart);
   a whole Spot Battle (stance1: Mike Carroll goofy, stance 0 at each of his turns; Chris Cole regular, stance 1).
+
+## 14. S.K.A.T.E.'s HUD, spawn slots, arena lines; the party's loading stalls (the user's retail play, 2026-11-15)
+
+- **The user** (retail clip `M:\videos\Videos\2026-11-15 16-44-28\2026-11-15 16-44-28_BOTTOM.mp4`, Piers of SKATE = skate_indu_02):
+  no multiplier or trick text during S.K.A.T.E.; the tricks are listed down the left side ("Already been done:", then "Set the trick" /
+  "Copy the trick" with a right-stick gesture glyph and the trick's name, red when not copied, green when copied); blue lines outline
+  the arena on the ground; the port's spawn on the pier was wrong; loading into a party had a bad frame rate.
+- **The trick display (R, side notes party-play-skate-hud.md).** skate's `setup_skate/stateenter` calls `HUD2.Show('main',
+  TrickDisplayHUD, false)` (and `HOM.EnableHOMVisuals(false)`), `complete/stateenter` turns both back on. HUD2.Show 0x82850138 sets the
+  in-game group "main"'s TrickDisplayHUD (gHUDComponentNames[8], movie hud2/trickdisplay2) visible byte; HUDManager2::Update 0x82C0F870
+  sends it OnHide and its update 0x82666BC0 stops: no trick text, spins, multiplier or score for the whole game. The port's HUD2.Show
+  only knew challenge groups: now `ChallengeHud::trick_display`, and PauseMenuHost::set_trick_display_hidden stops the trick display's
+  movie (reset when the party's scene ends). Not done: HOM.EnableHOMVisuals.
+- **The ABD column (R).** `hud2/hudabd` (fedata / fedynamic), component ABDHUD (index 14, vtable 0x82305CD8): OnShow 0x82667450 state 1
+  (show + update all), OnHide 0x82666FF0 state 2, Update 0x826675E0 while ABDHUDData is dirty: list 4, set trick 5, copy trick 6, list
+  visible 7 / hidden 8. The movie reads `HUDComponents.ABD_GetNumTricksInList`, `ABD_GetTrickHalNames` (the names then the spins),
+  `ABD_GetTrickSetData` / `ABD_GetTricCopyData` ([HAL name, gesture, spin]), `ABD_GetMoveToUpperPosition` (false) and
+  `PlayerStance_IsRegular`, shows a spin as "NAME 360", and compares the copy with the set itself (success / failed animations, the
+  FE_SOUND_GESTURE_COPY_SUCCESS / _FAIL cues). The data (HUD2.ABDHUDRefreshSetTrick 0x82852858 / CopyTrick 0x828528D0 / TrickList
+  0x82852678, ABDHUDSetListVisible 0x82852AF0): a trick is TrickScoringSettings' HAL name, gFETrickGuideGestures[TrickButtonInputs[0]]
+  (58 / 59 -> none) and 180 x |completed air 180s|; empty = "#", "none", 0; the list is the ring of `limit` (at most 5) slots in slot
+  order, "#" rows included. Skate.AddTrickToAlreadyBeenDoneList 0x8256CE20 refuses the same trick with the same spin count and advances
+  the ring (index + 1 mod limit), setting the set item. Port: `assets::HudAbdScreen` (hud_abd.cpp, a RetailScreen: the localizer,
+  sounds, edge offset and gesture_item come with it), `ChallengeHud::Abd` (TU3's ABDHUDData with serials for its dirty bytes), the
+  HAL name from the scoring_trick's TrickName_HAL (`ScoreFeed::trick_hal`), the gesture from db.big's scoring_trick
+  TrickButtonInputs (`PauseMenuHost::trick_gesture`, Hash_03ACC9F200807B87, read at run time). The skate graph shows ABDHUD in
+  round_setup, hides the list while a follower copies (prepare_follower) and deletes the group in complete.
+- **Spawn slots (R).** cLocationManager::GetSpawnLocation 0x82910EB0: a locator with spawn slots (its record's +0x60 count, +0x64
+  offset; 112-byte entries, the matrix first) gives slot posID, out of range slot 0 moved (0, 0, -5 posID) in world axes; without
+  slots the locator moved the same way. The port read only the locator: S.K.A.T.E.'s leader (skate_indu_02_startlocator_01, 6 slots)
+  now spawns at slot 0, 11 m further along the pier (where the retail clip has him), the follower at the wait locator's slot 1. Every
+  party teleport goes through it (`assets::spawn_location`); the waiting players lost the port's 1.5 m posID spread (HOST).
+- **The arena lines (R data, I style).** skate's VisualIndicators item of type 1 names a world-space spline: an EB0021 record in the
+  challenge's own mission group in missions.big (skate_indu_02's 2C70170700400002: data/content/missions/skate_indu_02/cSim_Global.xsf,
+  the Sim stream, 16 segments, header flags 8; `party_play::Host::arena_spline` searches the group named after the challenge, then the
+  groups holding its trigger volumes, every stream; `skate3_attrib_field_probe --arena-splines missions.big GROUP` lists them). The
+  port's finder had only taken world-space splines with flag bit 0 or 1; looked up by id it now takes any flags. Built as Spline::InitFromSplineHeader 0x827B0490 does (find_indicator_spline_tu3) and drawn with the location ribbon's
+  SplineBlock at the spline's centre on world axes. INFERRED: the item has no ribbon_indicator of its own, so the class's `default`
+  collection (D7EDBD362D7D2152) gives the ribbon, as an Attrib lookup of an empty RefSpec does; colour `default` (visual_indicator_blue).
+- **Loading stalls (HOST).** SKATE3_FRAME_PROFILE on a party load: the steady frame time equals a party-less scene's; the stalls were a
+  2 s frame when the party started (the challenge database and the 471 mission groups read on the game thread) and about 0.6 s per pro
+  swap (DebugViewer::replace_character rebuilds and re-uploads the whole visual map), three of them around the intro (the career
+  skater -> player 1 in the fly-through, then player 2 and back to player 1 as the countdown's SetPlayer calls go through each player).
+  Now: the data is read on a worker from the scene's load (`party_play::Host::prepare`); the scene's own skater is player 1's pro
+  (built behind the loading screen, so no swap in the intro); a swap waits until the wanted pro has held for 20 frames (the countdown's
+  back-and-forth costs none). A real turn change still swaps once, under the turn change's black.
+- **Checked** (hidden, `--validation`, 0 messages; scratch runs skate1..5, pad_skate_push.txt pushes into the arena before each flick):
+  the leader spawns on the boardwalk between the banner lamp posts (retail's spot), the blue outline lies on the concrete ahead, the
+  column shows "Set the trick", then after the leader's Heelflip "Already been done: Heelflip" and "Copy the trick" with the RS
+  gesture glyph and "Heelflip"; the follower's turn hides the list (the Copy block stays); no trick text, score or multiplier. The
+  load: no 2 s or 0.6 s stalls through the intro (worst frame 272 ms, the scene's first).

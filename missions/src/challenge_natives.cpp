@@ -205,6 +205,9 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("HUD2", "RemoveGroupFromActive", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { std::erase(c.hud.active, gets(a, 0)); hud_changed(); return {}; });
     add("HUD2", "Show", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82850138: component visible flag
         if (auto it = c.hud.groups.find(gets(a, 0)); it != c.hud.groups.end()) it->second.shown[geti(a, 1)] = getb(a, 2, false);
+        // the in-game HUD group "main" (always there in TU3, not a challenge group): its TrickDisplayHUD (gHUDComponentNames[8]) is
+        // the trick text / score / multiplier movie; HUDManager2::Update sends it OnHide (SetScreenState 19) and its update stops
+        if (gets(a, 0) == "main" && geti(a, 1) == 8) c.hud.trick_display = getb(a, 2, false);
         hud_changed();
         return {};
     });
@@ -312,23 +315,47 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         return {};
     });
     // ABD (S.K.A.T.E.): the set trick, the copy attempt and the already-been-done list (cSkateChallengeManager +228 / +272 / list).
-    add("HUD2", "ABDHUDRefreshSetTrick", [&c, &g, hud_changed](ChallengeRuntime&, Args) -> Out {
-        c.hud.abd.set_trick = c.skate.set && c.skate.set->trick >= 0 ? g.trick_name(c.skate.set->trick) : std::string();
+    // SetTrickRefresh / CopyTrickRefresh / SetListRefresh: an item's HAL name (TrickScoringSettings), the gesture of its first input
+    // and 180 x |completed air 180s|; an empty item is "#", "none", 0.
+    const auto abd_trick = [&g](const std::optional<SkateTrackers::Item>& item, bool gesture) {
+        ChallengeHud::Abd::Trick t;
+        if (!item || item->trick < 0) return t;
+        t.hal = g.trick_hal(item->trick);
+        if (gesture) t.gesture = g.trick_gesture(item->trick);
+        t.spin = 180 * std::abs(item->spin);
+        return t;
+    };
+    add("HUD2", "ABDHUDRefreshSetTrick", [&c, abd_trick, hud_changed](ChallengeRuntime&, Args) -> Out { // 0x82852858 (+272 mSetItem)
+        c.hud.abd.set = abd_trick(c.skate.set, true);
+        ++c.hud.abd.set_serial;
         hud_changed();
         return {};
     });
-    add("HUD2", "ABDHUDRefreshCopyTrick", [&c, &g, hud_changed](ChallengeRuntime&, Args) -> Out {
-        c.hud.abd.copy_trick = c.skate.attempt && c.skate.attempt->trick >= 0 ? g.trick_name(c.skate.attempt->trick) : std::string();
+    add("HUD2", "ABDHUDRefreshCopyTrick", [&c, abd_trick, hud_changed](ChallengeRuntime&, Args) -> Out { // 0x828528D0 (+228 mAttemptItem)
+        c.hud.abd.copy = abd_trick(c.skate.attempt, true);
+        ++c.hud.abd.copy_serial;
         hud_changed();
         return {};
     });
-    add("HUD2", "ABDHUDRefreshTrickList", [&c, &g, hud_changed](ChallengeRuntime&, Args) -> Out {
+    add("HUD2", "ABDHUDRefreshTrickList", [&c, abd_trick, hud_changed](ChallengeRuntime&, Args) -> Out { // 0x82852678
+        // row i = ring slot i (storage order, not recency) for i < the item limit (at most 5); the count ends at the limit, "#" rows
+        // included (SetHalName sets the count to index + 1)
         c.hud.abd.list.clear();
-        for (const auto& i : c.skate.already_done) c.hud.abd.list.push_back(g.trick_name(i.trick));
+        const int limit = std::clamp(c.skate.list_limit, 0, 5);
+        for (int i = 0; i < limit; ++i) {
+            const auto slot = static_cast<std::size_t>(i);
+            c.hud.abd.list.push_back(abd_trick(slot < c.skate.already_done.size() ? std::optional<SkateTrackers::Item>(c.skate.already_done[slot]) : std::nullopt, false));
+        }
+        ++c.hud.abd.list_serial;
         hud_changed();
         return {};
     });
-    add("HUD2", "ABDHUDSetListVisible", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.abd.list_visible = getb(a, 1, true); hud_changed(); return {}; });
+    add("HUD2", "ABDHUDSetListVisible", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82852AF0 (+16, dirty +2355)
+        c.hud.abd.list_visible = getb(a, 1, true);
+        ++c.hud.abd.visible_serial;
+        hud_changed();
+        return {};
+    });
     add("HUD2", "DPOSetTitle", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.title = gets(a, 1); hud_changed(); return {}; });
     add("HUD2", "DPOSetFormatType", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.format = geti(a, 1); hud_changed(); return {}; });
     add("HUD2", "DPOSetIcon", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.icon = geti(a, 1); hud_changed(); return {}; });
@@ -395,22 +422,27 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     });
     add("Skate", "ResetAttemptItem", [&c](ChallengeRuntime&, Args) -> Out { c.skate.attempt.reset(); return {}; }); // 0x82848340 (+228 = 0)
     add("Skate", "ResetSetItem", [&c](ChallengeRuntime&, Args) -> Out { c.skate.set.reset(); return {}; });         // 0x82848360 (+272 = 0)
-    add("Skate", "SetAlreadyBeenDoneListItemLimit", [&c](ChallengeRuntime&, Args a) -> Out { c.skate.list_limit = geti(a, 0, 5); return {}; });
+    add("Skate", "SetAlreadyBeenDoneListItemLimit", [&c](ChallengeRuntime&, Args a) -> Out { c.skate.list_limit = std::min(geti(a, 0, 5), 5); return {}; }); // 0x82848218: min(n, 5)
     add("Skate", "AddTrickToAlreadyBeenDoneList", [&c, &g](ChallengeRuntime&, Args a) -> Out { // 0x82848188 -> 0x8256CE20
         const int trick = geti(a, 0), player = geti(a, 1);
-        for (const auto& i : c.skate.already_done)
-            if (i.trick == trick) return {boolean(false)}; // already been done
         SkateTrackers::Item item{trick, player, g.completed_air_180s(player), false};
+        // RECOVERED (0x8256CE20): refused when the trick with the same spin count is in the first `limit` slots; else the ring of
+        // `limit` 44-byte slots advances (index = (index + 1) mod limit, -1 at first) and the slot is written
+        const int limit = std::clamp(c.skate.list_limit, 1, 5);
+        for (int i = 0; i < limit && i < static_cast<int>(c.skate.already_done.size()); ++i) {
+            const auto& d = c.skate.already_done[static_cast<std::size_t>(i)];
+            if (d.trick == trick && d.spin == item.spin) return {boolean(false)}; // already been done
+        }
         if (const auto t = g.last_trick(player)) item.flag = t->second;
-        c.skate.already_done.push_back(item);
-        if (static_cast<int>(c.skate.already_done.size()) > c.skate.list_limit) c.skate.already_done.erase(c.skate.already_done.begin());
-        c.skate.current = static_cast<int>(c.skate.already_done.size()) - 1;
+        c.skate.current = (c.skate.current + 1) % limit;
+        if (static_cast<int>(c.skate.already_done.size()) <= c.skate.current) c.skate.already_done.resize(static_cast<std::size_t>(c.skate.current) + 1);
+        c.skate.already_done[static_cast<std::size_t>(c.skate.current)] = item;
         c.skate.set = item; // the set trick the followers copy (+272)
         return {boolean(true)};
     });
     add("Skate", "UpdateAttemptItem", [&c, &g](ChallengeRuntime&, Args a) -> Out { // 0x82848278: the attempt (+228..+268)
-        SkateTrackers::Item item{geti(a, 0), geti(a, 1), 0, false};
-        if (const auto t = g.last_trick(geti(a, 1))) { item.spin = std::abs(t->first); item.flag = t->second; }
+        SkateTrackers::Item item{geti(a, 0), geti(a, 1), g.completed_air_180s(geti(a, 1)), false}; // the attempt's spin count, as the list's
+        if (const auto t = g.last_trick(geti(a, 1))) item.flag = t->second;
         c.skate.attempt = item;
         return {};
     });

@@ -21,6 +21,8 @@
 #include "skate3/assets/park_world_data.hpp"
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/trick_guide.hpp"
+#include "skate3/assets/rx2_world.hpp"
+#include "indicator_spline.hpp"
 #include <cstring>
 #include "skate3/io/long_path.hpp"
 #include "skate3/missions/challenge_data.hpp"
@@ -154,22 +156,46 @@ public:
     std::function<void(int player, const std::string& recipe)> show_player; // swap the skater on show to that player's pro
     std::function<const skate3::scoring::ScorableInfo*(int)> scorable;  // the TU3 scorable table (score feed catalog)
     std::function<std::string(int)> trick_label;                         // a scorable's display name
+    std::function<std::string(int)> trick_hal_name;                      // its scoring_trick's HAL name (TrickName_HAL), for ABDHUDData
+    std::function<std::string(int)> trick_gesture_name;                  // gFETrickGuideGestures[TrickButtonInputs[0]] of its scoring_trick
     std::function<std::string(std::string_view)> localize;               // ID_ -> UTF-8
     std::vector<std::string> log;                                        // PARTY_PLAY lines for stdout
     bool trace_events = std::getenv("SKATE3_PARTY_TRACE") != nullptr;     // every ScoreModule event in the log
 
     struct Player { std::string name, recipe; Matrix at{}; bool placed = false; int pos = 0; std::string locator; std::set<std::string> inside; std::uint64_t teleport_entry = ~0ull; std::string teleport_locator; };
 
+    // The game data a party reads before it starts: the challenge database (db.big + packs) and the mission groups' locations /
+    // volumes, about two seconds of loading. HOST: main.cpp reads it on a worker from the scene's load (TU3 loads a party behind
+    // PartyPlayLoadingState's loading screen), so the first frames do not stall on it.
+    struct Prepared {
+        std::unique_ptr<sm::ChallengeDatabase> db;
+        sa::MissionSpatialIndex index;
+        std::filesystem::path big_dir;
+        std::string error;
+    };
+    static Prepared prepare(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir) {
+        Prepared out;
+        try {
+            out.db = std::make_unique<sm::ChallengeDatabase>(db_big, dlc_bigs);
+            out.big_dir = db_big.parent_path();
+            out.index = sa::load_mission_spatial_index(content_dir, dlc_bigs);
+        } catch (const std::exception& e) { out.error = e.what(); out.db.reset(); }
+        return out;
+    }
     // Loads the challenge from db.big (+ packs) and the mission groups' locations / volumes; false (and `error`) when it cannot run.
     bool start(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir,
                const std::string& challenge, const std::vector<std::string>& recipes) {
+        return start(prepare(db_big, dlc_bigs, content_dir), challenge, recipes);
+    }
+    bool start(Prepared prepared, const std::string& challenge, const std::vector<std::string>& recipes) {
         try {
-            db_ = std::make_unique<sm::ChallengeDatabase>(db_big, dlc_bigs);
-            big_dir_ = db_big.parent_path();
+            if (!prepared.db) { error = prepared.error.empty() ? std::string("no challenge database") : prepared.error; return false; }
+            db_ = std::move(prepared.db);
+            big_dir_ = prepared.big_dir;
             const auto ch = db_->challenge(challenge);
             if (!ch) { error = "no challenge " + challenge + " in db.big"; return false; }
             challenge_ = *ch;
-            index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
+            index_ = std::move(prepared.index);
             players_.clear();
             for (std::size_t i = 0; i < recipes.size() && i < 4; ++i) {
                 Player p;
@@ -232,8 +258,45 @@ public:
     int shown() const { return shown_; }
     bool pinned() const { return pinned_; }
     // The challenge's VisualIndicators nodes now up (every group): a location's world matrix (row-major, row 3 = position),
-    // its ribbon_indicator / ribbon_spline_colour keys. Type 1 (a world-space arena spline) is kept but not drawn yet.
+    // its ribbon_indicator / ribbon_spline_colour keys. Type 1 (a world-space arena spline): arena_spline, drawn by main.cpp.
     struct Indicator { int type = 0; std::string locator; std::uint64_t spline = 0, ribbon_indicator = 0, colour = 0; Matrix at{}; bool placed = false; };
+    // The world-space arena spline `guid` of a type 1 item (S.K.A.T.E.'s glowing arena outline), read at run time from the challenge's
+    // own mission groups in missions.big (the group named after the challenge, then the groups that hold its trigger volumes), every
+    // stream of the group (its <group>_<stream>.xst tables; a spline-only arena is valid): the EB0021 record with that id, world-space
+    // flag, as Spline::InitFromSplineHeader 0x827B0490 builds it (find_indicator_spline_tu3). nullopt when no arena has it.
+    std::optional<skate3::viewer::IndicatorSplineTu3> arena_spline(std::uint64_t guid) const {
+        const auto lower = [](std::string v) { for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return v; };
+        std::vector<std::string> groups{challenge_.name};
+        for (const auto& v : volumes_) try {
+            if (const auto g = index_.volume_group.find(std::stoull(v, nullptr, 16)); g != index_.volume_group.end() &&
+                std::find(groups.begin(), groups.end(), g->second) == groups.end()) groups.push_back(g->second);
+        } catch (const std::exception&) {}
+        const auto missions = big_dir_.parent_path() / "content" / "missions.big";
+        std::vector<std::string> paths;
+        try { const sa::BigArchive big(missions); for (const auto& e : big.entries()) paths.push_back(e.path); } catch (const std::exception&) { return std::nullopt; }
+        for (const auto& group : groups) {
+            const auto prefix = lower("data/content/missions/" + group + "/");
+            std::set<std::string> streams;
+            for (const auto& path : paths) {
+                const auto l = lower(path);
+                if (!l.starts_with(prefix) || !l.ends_with(".xst")) continue;
+                const auto stem = path.substr(prefix.size(), path.size() - prefix.size() - 4);   // "<group>_<stream>"
+                if (stem.size() > group.size() + 1 && lower(stem.substr(0, group.size())) == lower(group)) streams.insert(stem.substr(group.size() + 1));
+            }
+            try {
+                sa::WorldArchive world(sa::WorldStreamLocation{missions, "data/content/missions/" + group});
+                for (const auto& stream : streams) {
+                    std::optional<skate3::viewer::IndicatorSplineTu3> found;
+                    world.for_each_asset(stream, 0, [&](const sa::StreamAsset& asset) {
+                        if (found) return;
+                        try { found = skate3::viewer::find_indicator_spline_tu3(asset.data, guid, true); } catch (const std::exception&) {}
+                    });
+                    if (found) return found;
+                }
+            } catch (const std::exception&) {}
+        }
+        return std::nullopt;
+    }
     std::vector<Indicator> indicators() const {
         std::vector<Indicator> out;
         for (const auto& [group, nodes] : indicator_groups_) for (const auto& [key, n] : nodes) out.push_back(n);
@@ -342,8 +405,13 @@ public:
         if (id < 0 || id >= player_count()) return;
         const auto it = index_.locations.find(locator);
         if (it == index_.locations.end()) { log.push_back("PARTY_PLAY teleport: no location " + locator + " (player " + std::to_string(id + 1) + ")"); return; }
+        // cTeleportManager::TeleportPlayer 0x82864330 -> cLocationManager::GetSpawnLocation(location, posID) 0x82910EB0 (RECOVERED): the
+        // locator's spawn slot `pos` (S.K.A.T.E.'s leader / follower spots), or the locator / slot 0 moved -5 m along world Z per posID
+        const auto spot = sa::spawn_location(it->second, pos);
         Matrix m{};
-        for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) m[static_cast<std::size_t>(4 * r + c)] = it->second.rows[r][c];
+        for (int r = 0; r < 4; ++r) { for (int c = 0; c < 3; ++c) m[static_cast<std::size_t>(4 * r + c)] = spot[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)]; m[static_cast<std::size_t>(4 * r + 3)] = r == 3 ? 1.f : 0.f; }
+        if (trace_events) log.push_back("PARTY_PLAY teleport player " + std::to_string(id + 1) + " to " + locator + " pos " + std::to_string(pos) + " (" +
+                                        std::to_string(it->second.spawn_slots.size()) + " spawn slots) at " + std::to_string(m[12]) + "," + std::to_string(m[13]) + "," + std::to_string(m[14]));
         const auto entry = rt.state_entries();
         const auto move = [this, id, locator, m, entry, set_local, pos]() {
             auto& p = players_[static_cast<std::size_t>(id)];
@@ -391,10 +459,10 @@ public:
         if (nodes.contains(key)) return;
         if (n.type == 0) {
             if (const auto it = index_.locations.find(n.locator); it != index_.locations.end()) {
-                for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) n.at[static_cast<std::size_t>(4 * r + c)] = it->second.rows[r][c];
+                for (int r = 0; r < 4; ++r) { for (int c = 0; c < 3; ++c) n.at[static_cast<std::size_t>(4 * r + c)] = it->second.rows[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)]; n.at[static_cast<std::size_t>(4 * r + 3)] = r == 3 ? 1.f : 0.f; }
                 n.placed = true;
             } else log.push_back("PARTY_PLAY indicator: no location " + n.locator); // TU3: a default matrix
-        } else log.push_back("PARTY_PLAY indicator: arena spline indicators are not drawn yet");
+        } else log.push_back("PARTY_PLAY indicator: arena spline " + std::to_string(n.spline));
         nodes.emplace(key, n);
     }
     void indicator_remove(int group, const V& item) override {
@@ -428,6 +496,8 @@ public:
     bool in_air_with_valid_launch(int) const override { return in_air_ && air_first_ >= 0 && (trick_type(air_first_) == 1 || trick_type(air_first_) == 2); }
     int trick_type(int id) const override { const auto* s = scorable ? scorable(id) : nullptr; return s ? static_cast<int>(s->type) : 0; }
     std::string trick_name(int id) const override { return trick_label ? trick_label(id) : std::to_string(id); }
+    std::string trick_hal(int id) const override { return trick_hal_name ? trick_hal_name(id) : "##" + trick_name(id); }
+    std::string trick_gesture(int id) const override { const auto g = trick_gesture_name ? trick_gesture_name(id) : std::string(); return g.empty() ? std::string("none") : g; }
     int trick_index(int id) const override { return id; } // INFERRED: TrickScoringSettings::LookupTrick's index = the scorable id here
     std::optional<std::pair<int, bool>> last_trick(int id) const override { const auto it = last_trick_.find(id); if (it == last_trick_.end()) return std::nullopt; return it->second; }
     double random(double lo, double hi) override { std::uniform_real_distribution<double> d(lo, hi); return d(rng_); }

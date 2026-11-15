@@ -1,3 +1,21 @@
+PARTY PLAY S.K.A.T.E. HUD, SPAWN SLOTS, ARENA LINES, LOADING STALLS (2026-11-15, branch `party-play`; the entries below stay as written):
+- User: party load frame rate bad; S.K.A.T.E. wrong (retail: no multiplier / trick text, tricks listed down the left side); Piers spawn
+  wrong; missing the arena lines. Retail clip M:\videos\Videos\2026-11-15 16-44-28\2026-11-15 16-44-28_BOTTOM.mp4 (skate_indu_02).
+- Trick display: R skate's setup_skate HUD2.Show('main', TrickDisplayHUD (8), false) hides trickdisplay2 for the game (complete shows it
+  again); the port ignored the 'main' group: now ChallengeHud::trick_display -> PauseMenuHost::set_trick_display_hidden.
+- ABD column: R hud2/hudabd (ABDHUD 14, vtable 0x82305CD8; states 1/2 show/hide, 4 list, 5 set, 6 copy, 7/8 list visibility; natives
+  ABD_GetNumTricksInList / ABD_GetTrickHalNames / ABD_GetTrickSetData / ABD_GetTricCopyData / ABD_GetMoveToUpperPosition). New
+  assets/src/hud_abd.cpp (HudAbdScreen, a RetailScreen); ChallengeHud::Abd = TU3 ABDHUDData (HAL name, first-input gesture, 180 x spins;
+  "#"/"none"/0 empty; ring list 0x8256CE20); HAL from ScoreFeed::trick_hal, gesture from db.big scoring_trick TrickButtonInputs
+  (PauseMenuHost::trick_gesture, read at run time). Side notes party-play-skate-hud.md.
+- Spawn: R GetSpawnLocation 0x82910EB0 spawn slots (+0x60 count, +0x64 offset, 112-byte entries) by posID, else -5 m world Z per posID;
+  ParkLocation::spawn_slots + assets::spawn_location for every party teleport (leader 11 m further along the pier, as retail).
+- Arena lines: type-1 VisualIndicators item = world-space EB0021 spline in the challenge's mission group (party_play::Host::arena_spline),
+  drawn as the location ribbon's SplineBlock at the spline centre; I: ribbon from ribbon_indicator "default" (the item has none).
+- Loading stalls (HOST): party data read on a worker from scene load (Host::prepare), the scene's skater is player 1's pro (no intro
+  swap), swaps wait for a 20-frame stable wanted pro (0.6 s each: replace_character re-uploads the whole visual map).
+  research/PARTY_PLAY.md section 14.
+
 PARTY PLAY EXIT / RESTART ROWS, NEXT PLAYER'S STANCE, INTRO FISHEYE + BLOOM (2026-11-15, branch `party-play`; the entries below stay as written):
 - User's retail test of 63acf9b: waiting-player collision works; no way to leave Party Play (no pause row); after a bail the next player
   stood on the wrong foot; wants the intro's fisheye + filters. Sonnet traces: side notes party-play-pause.md, party-play-fisheye.md.

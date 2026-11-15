@@ -15,6 +15,31 @@
 
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
+    if (std::strcmp(argv[1], "--arena-splines") == 0 && argc > 3) { // --arena-splines missions.big GROUP: each stream asset's RX2 records, EB0021 ids
+        for (const char* stream : {"Sim", "Pres", "Tex"}) try {
+            skate3::assets::WorldArchive world(skate3::assets::WorldStreamLocation{argv[2], std::string("data/content/missions/") + argv[3]});
+            world.for_each_asset(stream, 0, [&](const skate3::assets::StreamAsset& a) {
+                std::printf("%s asset %016llX type %08X size %zu cell %s\n", stream, static_cast<unsigned long long>(a.asset_id), a.asset_type, a.data.size(), a.cell.c_str());
+                const auto& b = a.data;
+                const auto word = [&](std::size_t o) -> std::uint32_t { return o + 4 <= b.size() ? (std::uint32_t{b[o]} << 24 | std::uint32_t{b[o + 1]} << 16 | std::uint32_t{b[o + 2]} << 8 | b[o + 3]) : 0u; };
+                if (b.size() < 0x40) return;
+                const std::size_t dir = word(0x30), n = word(0x20);
+                if (dir > b.size() || n > (b.size() - dir) / 24) { std::printf("   not an RW4 directory\n"); return; }
+                for (std::size_t i = 0; i < n; ++i) {
+                    const auto rec = dir + i * 24;
+                    const auto base = word(rec), size = word(rec + 8), type = word(rec + 20);
+                    std::printf("   record %08X base %u size %u\n", type, base, size);
+                    if (type != 0x00EB0021 || base + 12 > b.size()) continue;
+                    const std::size_t count = word(base), headers = word(base + 8);
+                    for (std::size_t j = 0; j < count && base + headers + j * 64 + 64 <= b.size(); ++j) {
+                        const auto h = base + headers + j * 64;
+                        std::printf("      spline %08X%08X flags %u segments %u\n", word(h + 8), word(h + 12), word(h + 48), word(h + 52));
+                    }
+                }
+            });
+        } catch (const std::exception& e) { std::printf("%s: %s\n", stream, e.what()); }
+        return 0;
+    }
     if (std::strcmp(argv[1], "--rx2tex") == 0 && argc > 5) { // --rx2tex ARCHIVE.big ENTRY NAME OUT.ppm: one named RX2 texture's mip 0 (RGB, then A)
         const skate3::assets::BigArchive archive(argv[2]);
         const auto* entry = archive.find(argv[3]);

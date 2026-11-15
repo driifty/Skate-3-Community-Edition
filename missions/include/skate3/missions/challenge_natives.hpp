@@ -69,11 +69,25 @@ struct ChallengeHud {
         }
     } leaderboard;
     struct SkateLetters { int letters = 0; bool on = false; bool flag = false; int serial = 0; } skate; // ShowSkateMessage
-    struct Abd {                        // ABDHUDData (S.K.A.T.E.'s set / copy tricks and the already-been-done list)
-        std::string set_trick, copy_trick;
-        std::vector<std::string> list;
+    // ABDHUDData (S.K.A.T.E.'s set / copy tricks and the already-been-done list; research/PARTY_PLAY.md section 14). RECOVERED (HUD2
+    // ABDHUDRefresh* 0x82852858 / 0x828528D0 / 0x82852678, ABDHUDSetListVisible 0x82852AF0): a trick is its HAL name, the gesture of
+    // its first input (gFETrickGuideGestures[TrickButtonInputs[0]]) and its spin in degrees (180 x |completed air 180s|); an empty
+    // one is "#" / "none" / 0. The serials stand for the data's dirty bytes (+2352 list, +2353 set, +2354 copy, +2355 list visible)
+    // that the ABD component's Update 0x826675E0 turns into the movie's states 4 / 5 / 6 / 7-8.
+    struct Abd {
+        struct Trick {
+            std::string hal = "#", gesture = "none";
+            int spin = 0;
+            bool operator==(const Trick&) const = default;
+        };
+        Trick set, copy;
+        std::vector<Trick> list;        // the already-been-done rows: one per list slot up to the item limit, "#" when empty
         bool list_visible = true;
+        int list_serial = 0, set_serial = 0, copy_serial = 0, visible_serial = 0;
     } abd;
+    // HUD2.Show('main', TrickDisplayHUD, on) 0x82850138: the in-game HUD group's trick display (trickdisplay2: trick text, score,
+    // multiplier). S.K.A.T.E. turns it off in setup_skate and on again in complete.
+    bool trick_display = true;
     struct Dpo { std::string title; int format = 0, icon = 0; double a = 0, b = 0; int colour = 2; } dpo;
 };
 
@@ -171,6 +185,9 @@ public:
     // Scorable table 0x820862A8 (24-byte rows): type at +0x10, name at +0x14.
     virtual int trick_type(int scorable) const = 0;
     virtual std::string trick_name(int scorable) const = 0;
+    // TrickScoringSettings(trick): the scoring_trick's HAL name and the gFETrickGuideGestures name of its first input (ABDHUDData).
+    virtual std::string trick_hal(int scorable) const { return trick_name(scorable); }
+    virtual std::string trick_gesture(int scorable) const { (void)scorable; return "none"; }
     virtual int trick_index(int scorable) const = 0;           // TrickScoringSettings::LookupTrick
     // The player's current trick for Skate.MatchedPattern / UpdateAttemptItem: scorable id (+9840) and flip-in flags.
     virtual std::optional<std::pair<int, bool>> last_trick(int id) const = 0;

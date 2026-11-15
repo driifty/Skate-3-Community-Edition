@@ -308,9 +308,26 @@ std::vector<ParkLocation> parse_arena_locations(std::span<const std::uint8_t> a)
             l.name = cstring(a, base + name, base + t.size, what);
             l.key = get_hash_value32(l.name);
             l.rows = rows_from(m);
+            // the spawn slots: +0x60 count, +0x64 offset from the table (as the name's), 112-byte entries whose first 64 bytes are the
+            // slot's matrix (GetSpawnLocation 0x82910EB0 reads slot i at pointer + 112 i)
+            const std::uint32_t slots = be32(a, at + 0x60, what), slot_offset = be32(a, at + 0x64, what);
+            if (slots > 0 && slots < 64 && slot_offset >= end && std::uint64_t(slot_offset) + std::uint64_t(slots) * 112u <= t.size)
+                for (std::uint32_t k = 0; k < slots; ++k) {
+                    std::array<float, 16> sm{};
+                    for (std::size_t q = 0; q < 16; ++q) sm[q] = bef(a, base + slot_offset + 112u * k + 4 * q, what);
+                    l.spawn_slots.push_back(rows_from(sm));
+                }
             out.push_back(std::move(l));
         }
     }
+    return out;
+}
+
+ParkRows spawn_location(const ParkLocation& location, int index) {
+    if (!location.spawn_slots.empty() && index >= 0 && static_cast<std::size_t>(index) < location.spawn_slots.size())
+        return location.spawn_slots[static_cast<std::size_t>(index)];
+    ParkRows out = location.spawn_slots.empty() ? location.rows : location.spawn_slots.front();
+    out[3][2] += -5.f * static_cast<float>(index);
     return out;
 }
 
