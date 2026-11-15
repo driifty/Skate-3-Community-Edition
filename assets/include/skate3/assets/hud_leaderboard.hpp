@@ -3,6 +3,7 @@
 
 #include "skate3/assets/apt_renderer.hpp"
 
+#include <array>
 #include <optional>
 #include <set>
 #include <string>
@@ -32,8 +33,21 @@ struct LeaderboardHudModel {
         std::string name;
         bool highlight = false; // the local player
         int slot = 0;
+        int team = -1;      // 0 / 1 in a team contest (Online.SetTeam(id, 1 | 2) minus one), else -1
         bool operator==(const Row&) const = default;
     };
+    // The two team rows (LeaderboardHUDSetTeamScore / SetTeamRank / SetTeamHighlight; Lua team 1 | 2 = index 0 | 1; the reset
+    // gives rank 1, scores 0, no highlight) and the team names (Teams.SetName, shown as '#' + name).
+    struct Team {
+        int value = 0;
+        float number = 0.f;
+        int rank = 1;
+        bool highlight = false;
+        std::string name;
+        bool operator==(const Team&) const = default;
+    };
+    bool teams = false;           // LeaderboardHUDInit's 4th argument (the setup block's isTeams)
+    std::array<Team, 2> team;     // [0] the top box (the player's team), [1] the bottom box
     int menu_type = 14;
     bool show_players = true;
     std::string variant; // the round variant's text ("" = none)

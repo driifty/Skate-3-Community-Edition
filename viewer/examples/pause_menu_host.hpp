@@ -212,6 +212,17 @@ public:
         if(end_photo_&&end_photo_->is_open())return end_photo_.get();
         if(end_failed_&&end_failed_->is_open())return end_failed_.get();return nullptr;}
     bool end_challenge_active()const{return open_end_screen()!=nullptr;}
+    // ==== career story ==== the profile's teammates' names in roster order (TeamData member record t - 1 is teammate t's
+    // name, TU3 8255A038); empty without a team in the save.
+    std::vector<std::string> teammate_names(){
+        std::vector<std::string> out;
+        try{auto& profile=profile_save();
+            if(const auto* t=profile.leaf(assets::save_tag::career_group,assets::kSaveTeamDataTag)){
+                const auto team=assets::decode_save_team_data(*t);
+                int active=0;for(const auto& member:team.members)active+=member.active?1:0; // GetNumActiveMembers 827CAEE8 (the player counts)
+                for(int i=0;i+1<active;++i)out.push_back(assets::SaveTeamData::text(team.members[static_cast<std::size_t>(i)].name));}}
+        catch(const std::exception&){}
+        return out;}
     // ==== career story ==== the photo picker's shot (0-based) while it is open: the held photo scene shows that shot.
     std::optional<int> photo_index()const{return end_photo_&&end_photo_->is_open()?std::optional<int>(end_photo_->photo_index()):std::nullopt;}
     // ==== career chain ==== the rewards overlay (screens/unlock/unlockoverlay, FERewardSummary) after the result screen's Continue.

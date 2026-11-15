@@ -22,7 +22,7 @@ const char* end_mission_option_text(EndMissionOption o) {
     return i < table.size() ? table[i] : "ID_COMMON_UNKNOWN";
 }
 EndChallengeScreen::EndChallengeScreen(std::shared_ptr<const AptMovieContext> movie, std::string name)
-    : RetailScreen(std::move(movie), std::move(name), {"Mission", "Audio", "HUDComponents"}) {}
+    : RetailScreen(std::move(movie), std::move(name), {"Mission", "Audio", "HUDComponents", "FELeaderboard"}) {}
 void EndChallengeScreen::set_photo_selection(int count, bool selectable, int layout) {
     photo_ = true;
     photo_count_ = std::max(0, count);
@@ -100,6 +100,32 @@ std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std:
         if (method == "GetWinState") return AptValue::of(won_);
         if (method == "GetEndMissionThrowDownType") return AptValue::of(throwdown_);
         if (method == "GetTitle") return AptValue::of(table_ < tables_.size() ? tables_[table_].title : std::string("#"));
+        // sMethod 825BD5A8 (mislabelled UnlockCmdTranslator::sMethod_Character_GetUnlockedList): 17 values, see EndChallengeTeams
+        if (method == "GetTeamResultsDataBlock") {
+            const auto& t = teams_;
+            std::vector<AptValue> data{AptValue::of(false), AptValue::of(0), AptValue::of(std::string("#")), AptValue::of(t.final_results),
+                                       AptValue::of(t.local_team), AptValue::of(t.local_row), AptValue::of(t.type)};
+            for (const auto& team : t.teams) {
+                data.push_back(AptValue::of(team.name));
+                data.push_back(AptValue::of(team.place));
+                data.push_back(AptValue::of(team.score));
+                data.push_back(AptValue::of(team.second));
+                std::vector<AptValue> rows;
+                for (const auto& row : team.rows) {
+                    std::vector<AptValue> cells;
+                    for (const auto& cell : row) cells.push_back(AptValue::of(cell));
+                    rows.push_back(AptValue::of(AptScript::make_array(std::move(cells))));
+                }
+                data.push_back(AptValue::of(AptScript::make_array(std::move(rows))));
+            }
+            return AptValue::of(AptScript::make_array(std::move(data)));
+        }
+        if (method == "GetResultsStatusText") return AptValue::of(std::string("#"));  // online only
+        if (method == "GetResultsStatusTimer") return AptValue::of(0);
+    }
+    if (object == "FELeaderboard" && method == "EndChallengeTeams_GetLeaderboardNavData") { // numRowsLeft, numRowsRight, selectedColumn, selectedRow, playerColumn, playerRank
+        return AptValue::of(AptScript::make_array({AptValue::of(static_cast<int>(teams_.teams[0].rows.size())), AptValue::of(static_cast<int>(teams_.teams[1].rows.size())),
+                                                  AptValue::of(0), AptValue::of(0), AptValue::of(teams_.local_team), AptValue::of(teams_.local_row + 1)}));
     }
     if (object == "HUDComponents") { // the standings table (FrontEndState_LeaderBoard's active block)
         const EndChallengeTable* t = table_ < tables_.size() ? &tables_[table_] : nullptr;
@@ -136,6 +162,11 @@ std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std:
         }
     }
     if (object == "Game" && method == "IsOnlineMode") return AptValue::of(false);
+    if (object == "Game" && method == "ImageRenderer_LoadTeamLogo") { // image_renderer.LoadTeamLogoTexture(team, 1)
+        std::string a; for (const auto& v : args) a += v.to_string() + ",";
+        events.push_back("LOGO ImageRenderer_LoadTeamLogo(" + a + ")"); return AptValue{};
+    }
+    if (object == "Mission" && method == "SetKilledItShakeActivation") return AptValue{}; // the win frame's effect hook (no-op)
     if (object == "HUDComponents") { // PhotoSelect_* (FrontEnd.OpenPhotoSelection state data +92 / +88)
         if (method == "PhotoSelect_GetNumPhotos") return AptValue::of(photo_count_);
         if (method == "PhotoSelect_IsSelectionAvail") return AptValue::of(photo_selectable_);

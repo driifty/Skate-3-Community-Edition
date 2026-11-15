@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "skate3/assets/retail_screen.hpp"
+#include <array>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace skate3::assets {
@@ -34,6 +36,23 @@ struct EndChallengeTable {
     std::vector<Row> rows; // sorted by place
 };
 
+// The team result movie hudComponents/endchallenge_teams (screen 35; FrontEndState_EndChallengeOptions for a contest whose
+// activity has the team flag, intermediate rounds and the final result alike). RECOVERED (session notes team-contests-report.md):
+// Mission.GetTeamResultsDataBlock() = 17 values: online, throwdown, title, isFinal, local team, local row, results type, then per
+// team (name, place, score string, second string, member rows).
+struct EndChallengeTeams {
+    struct Team {
+        std::string name;                          // '#'-literal team name (Teams.SetName; TU3 formats "#%s")
+        int place = 1;                             // 1 the winner, 2 the loser, equal = draw (final: the Results_SetPlayerData place)
+        std::string score, second;                 // '#'-literals; round results: round score, rounds won
+        std::vector<std::vector<std::string>> rows; // member rows: the cells of the type's columns ({rank, name, score} for 10 / 11, {name} for 13)
+    };
+    bool final_results = false; // Results_SetIsFinalResults
+    int type = 10;              // eResultsLBType of the active block: 10 TeamChallengeInt, 11 TeamChallengeFloat, 13 Name (final)
+    int local_team = 0, local_row = 0;
+    std::array<Team, 2> teams;  // 0 = red (the player's team), 1 = blue
+};
+
 class EndChallengeScreen final : public RetailScreen {
 public:
     // `name`: "EndChallengeSmall" (endchallenge_small / challengefailed_small) or "EndChallengeOptions" (the table movie).
@@ -44,6 +63,8 @@ public:
     // The 1-Up / S.K.A.T.E. result movie challenge/throwdownresults (screen 24): Mission.GetEndMissionThrowDownType 1 / 2;
     // its rows are the tables' rows, the score column being the number of letters.
     void set_throwdown(int type) { throwdown_ = type; }
+    // The team result movie hudComponents/endchallenge_teams (screen 35), name "EndChallengeTeams".
+    void set_team_results(EndChallengeTeams teams) { teams_ = std::move(teams); has_teams_ = true; }
     // The photo picker challenge/photoselect (screen 89 "PhotoSelect", opened by FrontEnd.OpenPhotoSelection(n)): n photos,
     // `selectable` = n >= 2 (HUDComponents.PhotoSelect_IsSelectionAvail; false = the movie shows only "Continue"), `layout`
     // = Mission.GetChallengePhotoLayout (0 Widescreen, 1 WidescreenSinglePage, 2 WidescreenTwoPage, 3 Standard,
@@ -71,6 +92,8 @@ private:
     std::vector<EndChallengeTable> tables_;
     std::size_t table_ = 0;
     int throwdown_ = 0;
+    EndChallengeTeams teams_;
+    bool has_teams_ = false;
     bool photo_ = false, photo_selectable_ = false, photo_confirmed_ = false;
     int photo_count_ = 0, photo_layout_ = 0, photo_index_ = 0;
     void on_open() override;

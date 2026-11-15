@@ -1050,6 +1050,7 @@ void Managers::bind_misc() {
     // Teams.SetName(team, name) / GetName(team) -> string or nil.
     runtime_.bind("Teams", "SetName", [this](Call& call) {
         team_names_[call.integer(1)] = call.string(2);
+        host().request(make_request("Teams.SetName", call)); // the game shows the names (the team standings box, the team result)
         return 0;
     });
     runtime_.bind("Teams", "GetName", [this](Call& call) {

@@ -329,7 +329,32 @@ public:
         }
         if (n == "HUD2.LeaderboardHUDReset") { board_.clear(); return; }
         // LeaderboardHUDInit(group, menuType, numPlayers, teams = false); LeaderboardHUDSetVariantString(group, key)
-        if (n == "HUD2.LeaderboardHUDInit") { board_.clear(); board_variant_.clear(); board_type_ = integer(r, 1); board_players_ = integer(r, 2); return; }
+        if (n == "HUD2.LeaderboardHUDInit") {
+            board_.clear(); board_variant_.clear(); board_type_ = integer(r, 1); board_players_ = integer(r, 2);
+            board_teams_ = r.args.size() > 3 && boolean(r, 3); // ==== career story ==== a team challenge's two team rows
+            team_rows_ = {};
+            return;
+        }
+        // ==== career story ==== team challenges (session notes team-contests-report.md): Online.SetTeam(id, 1 | 2) puts a skater
+        // on a team (team 1 = the player's: the player and his teammates; team 2 = the challenge's Competitors);
+        // Teams.SetName(team, name); LeaderboardHUDSetTeamScore / SetTeamRank / SetTeamHighlight(group, team, value).
+        if (n == "Online.SetTeam") { teams_[integer(r, 0)] = integer(r, 1) - 1; return; }
+        if (n == "Teams.SetName") {
+            const int team = integer(r, 0);
+            std::string name = text(r, 1);
+            if (!name.empty() && name.front() == '#') name.erase(0, 1);
+            if (team >= 1 && team <= 2) team_names_[static_cast<std::size_t>(team - 1)] = std::move(name);
+            return;
+        }
+        if (n == "HUD2.LeaderboardHUDSetTeamScore" || n == "HUD2.LeaderboardHUDSetTeamRank" || n == "HUD2.LeaderboardHUDSetTeamHighlight") {
+            const int team = integer(r, 1);
+            if (team < 1 || team > 2) return;
+            auto& row = team_rows_[static_cast<std::size_t>(team - 1)];
+            if (n == "HUD2.LeaderboardHUDSetTeamScore") row.value = real(r, 2);
+            else if (n == "HUD2.LeaderboardHUDSetTeamRank") row.rank = integer(r, 2);
+            else row.highlight = boolean(r, 2);
+            return;
+        }
         if (n == "HUD2.LeaderboardHUDSetVariantString") { board_variant_ = text(r, 1); return; }
         // LeaderboardHUDSetVariantType(group, Contest.eContestType, normal): the round's type line at the bottom right of the box
         // (user play 2026-11-15: "on street contests the challenge type doesn't show up"). RECOVERED TU3 0x828519E8: the string id
@@ -480,6 +505,13 @@ public:
         }
         if (r.name == "NIS.Skipped") return challenge::Value{false};
         if (r.name == "NIS.GetPhotoNISCount") return challenge::Value{static_cast<float>(photo_shots ? photo_shots(text(r, 0)) : 0)};
+        // ==== career story ==== team challenges: the save's team name; a skater's team (1 | 2); a string id's text as the
+        // scripts expect it from Localize.ConvertText(key) with no format arguments ('#' + the text: they strip the '#')
+        if (r.name == "Progression.GetTeamName" && !team_name.empty()) return challenge::Value{team_name};
+        if (r.name == "Online.GetTeam")
+            if (const auto it = teams_.find(integer(r, 0)); it != teams_.end()) return challenge::Value{static_cast<float>(it->second + 1)};
+        if (r.name == "Localize.ConvertText" && r.args.size() == 1 && localize)
+            if (const auto words = localize(text(r, 0))) return challenge::Value{"#" + *words};
         // Race.GetEstimatedTimeToFinish(id): seconds the racer still needs; strictly positive for an unfinished racer (the race
         // graph sorts unfinished AIs behind the player by countup + this).
         if (r.name == "Race.GetEstimatedTimeToFinish") {
@@ -552,6 +584,21 @@ public:
     std::optional<std::array<float, 6>> nis_override(const std::string& scene) const {
         const auto it = nis_overrides_.find(scene);
         return it == nis_overrides_.end() ? std::nullopt : std::optional<std::array<float, 6>>(it->second);
+    }
+    // ==== career story ==== which entry of the challenge's Competitors list AI skater `id` is: id - 1, except in a team
+    // challenge, where the list is the opposing team in id order and the player's teammates are not in it (nullopt).
+    std::optional<int> competitor_index(int id) const {
+        if (id <= 0) return std::nullopt;
+        if (teams_.empty()) return id - 1;
+        const auto mine = teams_.find(0);
+        const int my_team = mine != teams_.end() ? mine->second : 0;
+        const auto its = teams_.find(id);
+        if (its == teams_.end()) return id - 1;
+        if (its->second == my_team) return std::nullopt;
+        int before = 0;
+        for (const auto& [other, team] : teams_)
+            if (other > 0 && other < id && team != my_team) ++before;
+        return before;
     }
     // The additional hulls the graph asked to load (true) / unload (false) since the last call, in order.
     std::vector<std::pair<std::string, bool>> take_hull_requests() { return std::exchange(hull_requests_, {}); }
@@ -655,6 +702,11 @@ public:
 private:
     std::vector<AiTeleport> ai_teleports_;
     std::set<int> reels_played_;                              // the highlight reels whose scenes the game has played
+    std::map<int, int> teams_;                                // ==== career story ==== skater id -> team 0 | 1 (Online.SetTeam)
+    struct TeamRow { float value = 0.f; int rank = 1; bool highlight = false; };
+    std::array<TeamRow, 2> team_rows_;
+    std::array<std::string, 2> team_names_;                   // Teams.SetName, without the '#'
+    bool board_teams_ = false;
     std::vector<std::string> shown_rows_;
     std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path
     std::map<int, missions::Point> last_points_;               // each skater's point at the last trigger test
@@ -675,6 +727,21 @@ private:
     // joey_brezinski), else what the title names ("Joey Brezinski - 1-Up"), else a numbered label.
     std::string skater_name(int id) const {
         if (id <= 0) return local_player_name.empty() ? std::string("Player") : local_player_name;
+        // ==== career story ==== a team challenge: the Competitors list is the OPPOSING team in id order; the player's own team is
+        // the player and his teammates (TeamData member names; TU3's default "Teammate N")
+        if (!teams_.empty()) {
+            const auto mine = teams_.find(0);
+            const int my_team = mine != teams_.end() ? mine->second : 0;
+            if (const auto its = teams_.find(id); its != teams_.end()) {
+                int before = 0; // skaters of the same side with a lower id (the player not counted)
+                for (const auto& [other, team] : teams_)
+                    if (other > 0 && other < id && (team == my_team) == (its->second == my_team)) ++before;
+                if (its->second == my_team)
+                    return static_cast<std::size_t>(before) < teammate_names.size() && !teammate_names[static_cast<std::size_t>(before)].empty()
+                               ? teammate_names[static_cast<std::size_t>(before)] : "Teammate " + std::to_string(before + 1);
+                id = before + 1; // the k-th opponent = Competitors[k]
+            }
+        }
         if (activity_)
             for (const auto* records : {&activity_->records.global_data, &activity_->records.local_data})
                 if (*records)
@@ -762,11 +829,26 @@ public:
     }
     bool leaderboard_movie = false;
     std::string local_player_name; // the profile name (TU3 PlayersBackEnd name of the local player); empty: "Player"
+    // ==== career story ==== team challenges: the save's team name (Progression.GetTeamName), the teammates' names in roster
+    // order (TeamData member records), and the game's string table for Localize.ConvertText (key -> text, UTF-8)
+    std::string team_name;
+    std::vector<std::string> teammate_names;
+    std::function<std::optional<std::string>(const std::string& key)> localize;
     std::optional<assets::LeaderboardHudModel> leaderboard_model() const {
         if (!component_visible(kLeaderboardHud) || board_.empty()) return std::nullopt;
         assets::LeaderboardHudModel model;
         model.menu_type = board_type_;
         model.variant = board_variant_; // a string id: the game localizes it
+        model.teams = board_teams_ && !teams_.empty();
+        if (model.teams)
+            for (std::size_t t = 0; t < 2; ++t) {
+                auto& team = model.team[t];
+                team.number = team_rows_[t].value;
+                team.value = static_cast<int>(team.number);
+                team.rank = team_rows_[t].rank;
+                team.highlight = team_rows_[t].highlight;
+                team.name = !team_names_[t].empty() ? team_names_[t] : t == 0 ? team_name : std::string();
+            }
         const int players = std::max(board_players_, board_.rbegin()->first + 1);
         for (int id = 0; id < players && id < 8; ++id) { // MAX_PLAYERS_AVAILABLE = 8
             assets::LeaderboardHudModel::Row row;
@@ -777,6 +859,8 @@ public:
             row.name = skater_name(id);
             row.highlight = id == 0; // LeaderboardHUDInit: the local player's row
             row.slot = id;
+            if (model.teams)
+                if (const auto team = teams_.find(id); team != teams_.end()) row.team = team->second;
             model.rows.push_back(std::move(row));
         }
         return model;
@@ -1116,6 +1200,7 @@ private:
         pinned_.clear();
         spawned_.clear();
         started_.clear();
+        teams_.clear(); team_rows_ = {}; team_names_ = {}; board_teams_ = false;
         components_.clear();
         hud_timer_.reset();
         hud_countdown_.reset();

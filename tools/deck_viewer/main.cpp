@@ -3101,6 +3101,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(mission_host&&retail_challenges&&!mission_bundle_explicit&&!legacy_challenge_flow){
             challenge_bridge=std::make_unique<viewer::host::ChallengeBridge>(*retail_challenges->db,retail_challenges->catalog,*mission_host,challenge_trace);
             challenge_bridge->presents_nis=true; // ==== cutscenes ==== the game plays the graphs' camera-only cutscenes
+            challenge_bridge->localize=[&menu](const std::string& key)->std::optional<std::string>{ // Localize.ConvertText: the FE string table
+                if(!menu)return std::nullopt;
+                const auto text=menu->localize(key);if(!text)return std::nullopt;
+                std::string utf8;for(const char16_t c:*text){
+                    if(c<0x80)utf8.push_back(static_cast<char>(c));
+                    else if(c<0x800){utf8.push_back(static_cast<char>(0xC0|(c>>6)));utf8.push_back(static_cast<char>(0x80|(c&0x3F)));}
+                    else{utf8.push_back(static_cast<char>(0xE0|(c>>12)));utf8.push_back(static_cast<char>(0x80|((c>>6)&0x3F)));utf8.push_back(static_cast<char>(0x80|(c&0x3F)));}}
+                return utf8;};
             if(options.game_big_dir)challenge_bridge->photo_shots=[scene_big=*options.game_big_dir/"scene.big"](const std::string& scene){ // NIS.GetPhotoNISCount
                 try{const auto tracks=assets::trick_guide::load_camera_tracks(scene_big,assets::trick_guide::scene_hash(scene));
                     return tracks.empty()?0:static_cast<int>(tracks.front().photo_marks.size());}
@@ -8379,7 +8387,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 std::optional<std::array<float,16>> slot;if(static_cast<std::size_t>(id)<active->start_slots.size())slot=active->start_slots[static_cast<std::size_t>(id)];
                                 std::filesystem::path own_model; // ==== career story ==== the competitor's own character (AI slot id = Competitors index + 1)
                                 if(const auto models=mission_opponent_models.find(viewer::host::MissionNpcTables::lower(active->id));
-                                   models!=mission_opponent_models.end()&&static_cast<std::size_t>(id-1)<models->second.size())own_model=models->second[static_cast<std::size_t>(id-1)];
+                                   models!=mission_opponent_models.end())if(const auto entry=challenge_bridge->competitor_index(id);entry&&static_cast<std::size_t>(*entry)<models->second.size())own_model=models->second[static_cast<std::size_t>(*entry)];
                                 if(!lw_system->start_rider(id,std::move(route),slot,own_model)){rider_failed.insert(id);
                                     std::cout<<"CHALLENGE_RIDER "<<id<<": no free AI skater to ride (the living world's AI skaters are not loaded)"<<std::endl;}
                             }
@@ -8399,7 +8407,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     std::vector<const lw::AiPath*> route;for(const auto index:rider_lines->routes[best])route.push_back(&rider_lines->lines.paths[index]);
                                     std::filesystem::path own_model;
                                     if(const auto models=mission_opponent_models.find(viewer::host::MissionNpcTables::lower(active->id));
-                                       models!=mission_opponent_models.end()&&static_cast<std::size_t>(id-1)<models->second.size())own_model=models->second[static_cast<std::size_t>(id-1)];
+                                       models!=mission_opponent_models.end())if(const auto entry=challenge_bridge->competitor_index(id);entry&&static_cast<std::size_t>(*entry)<models->second.size())own_model=models->second[static_cast<std::size_t>(*entry)];
                                     lw_system->start_rider(id,std::move(route),spot,own_model);
                                     std::cout<<"CHALLENGE_RIDER "<<id<<" placed at "<<place->second.locator<<" slot "<<place->second.position<<" ("<<spot[12]<<','<<spot[13]<<','<<spot[14]
                                              <<"), chain "<<best<<" begins "<<std::sqrt(best_d)<<" m away"<<std::endl;
@@ -11086,7 +11094,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // standings the graph keeps (contests, races, 1-Ups) instead of text rows in the objective box
                 if(menu)if(auto* standings=menu->hud_leaderboard_screen()){
                     std::optional<assets::LeaderboardHudModel> model;
-                    if(challenge_bridge){challenge_bridge->leaderboard_movie=true;if(const auto* team=menu->team_screen())challenge_bridge->local_player_name=team->player_name;if(challenge_bridge->running())model=challenge_bridge->leaderboard_model();}
+                    if(challenge_bridge){challenge_bridge->leaderboard_movie=true;if(const auto* team=menu->team_screen()){challenge_bridge->local_player_name=team->player_name;challenge_bridge->team_name=team->team_name();
+                        static std::uint64_t names_accepts=~0ull; // (the save's teammate names: read once per accept)
+                        if(mission_host&&mission_host->accepts()!=names_accepts){names_accepts=mission_host->accepts();challenge_bridge->teammate_names=menu->teammate_names();}}if(challenge_bridge->running())model=challenge_bridge->leaderboard_model();}
                     if(model){
                         const auto words=[&](const std::string& key){
                             const auto text=menu->localize(key);if(!text)return key;

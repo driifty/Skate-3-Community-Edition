@@ -46,14 +46,18 @@ void LeaderboardHudScreen::set(std::optional<LeaderboardHudModel> model) {
     }
     // "dirty" (ranks, players, names, highlights, variant, type): SetupScreen + RefreshAll; a score alone: RefreshAll (state 5)
     bool dirty = !shown_ || model->menu_type != model_.menu_type || model->show_players != model_.show_players || model->variant != model_.variant ||
-                 model->title != model_.title || model->rows.size() != model_.rows.size();
+                 model->title != model_.title || model->rows.size() != model_.rows.size() || model->teams != model_.teams ||
+                 model->team[0].name != model_.team[0].name || model->team[1].name != model_.team[1].name ||
+                 model->team[0].rank != model_.team[0].rank || model->team[1].rank != model_.team[1].rank ||
+                 model->team[0].highlight != model_.team[0].highlight || model->team[1].highlight != model_.team[1].highlight;
     bool scores = false;
     for (std::size_t i = 0; !dirty && i < model->rows.size(); ++i) {
         const auto& a = model->rows[i];
         const auto& b = model_.rows[i];
-        dirty = a.rank != b.rank || a.name != b.name || a.highlight != b.highlight || a.slot != b.slot;
+        dirty = a.rank != b.rank || a.name != b.name || a.highlight != b.highlight || a.slot != b.slot || a.team != b.team;
         scores = scores || a.value != b.value || a.number != b.number;
     }
+    for (int t = 0; t < 2; ++t) scores = scores || model->team[t].value != model_.team[t].value || model->team[t].number != model_.team[t].number;
     model_ = std::move(*model);
     if (!shown_) { player_->root().set_visible(true); state(1); shown_ = true; }
     if (dirty) { state(3); state(4); }
@@ -103,34 +107,37 @@ AptValue LeaderboardHudScreen::invoke(const AptValue& object, std::string_view m
     if (object.text == "_global.FELeaderboard" && method == "GetVoipStatus") return AptValue::of(std::string("invisible"));
     if (object.text == "_global.HUDComponents") {
         const auto players = static_cast<int>(model_.rows.size());
+        const int top = static_cast<int>(std::count_if(model_.rows.begin(), model_.rows.end(), [](const auto& row) { return row.team == 0; })); // L+384
         if (method == "Leaderboard_GetSetupDataBlock")
-            return AptValue::of(AptScript::make_array({AptValue::of(players), AptValue::of(0), AptValue::of(model_.menu_type),
+            return AptValue::of(AptScript::make_array({AptValue::of(players), AptValue::of(model_.teams ? top : 0), AptValue::of(model_.menu_type),
                                                        AptValue::of(model_.variant.empty() ? std::string("#Unknown") : "#" + model_.variant),
-                                                       AptValue::of(false), AptValue::of(false), AptValue::of(model_.show_players)}));
+                                                       AptValue::of(model_.teams), AptValue::of(false), AptValue::of(model_.show_players)}));
         if (method == "Leaderboard_GetLeaderboardNameBlock") {
             std::vector<AptValue> names;
             for (std::size_t k = 0; k < model_.rows.size(); ++k) names.push_back(AptValue::of("#" + ranked(k)->name));
-            names.push_back(AptValue::of(std::string("#")));
-            names.push_back(AptValue::of(std::string("#")));
+            for (const auto& team : model_.team) names.push_back(AptValue::of("#" + (model_.teams ? team.name : std::string())));
             return AptValue::of(AptScript::make_array(std::move(names)));
         }
         if (method == "Leaderboard_GetLeaderboardDataBlock") {
             std::vector<AptValue> data;
+            int next[2] = {0, top}; // sub_8265DFD8: the display index counts inside the team's column (team 1 starts after team 0's rows)
             for (std::size_t k = 0; k < model_.rows.size(); ++k) {
                 const auto& row = *ranked(k);
+                const int index = model_.teams && row.team >= 0 ? next[row.team & 1]++ : static_cast<int>(k);
                 data.push_back(AptValue::of(row.rank));
                 data.push_back(AptValue::of(row.value));
                 data.push_back(AptValue::of(leaderboard_hud_value(model_.menu_type, row.value, row.number)));
                 data.push_back(AptValue::of(row.highlight));
                 data.push_back(AptValue::of(false));                 // turn (party play)
-                data.push_back(AptValue::of(0));                     // team + 1: none
-                data.push_back(AptValue::of(static_cast<int>(k)));   // index in its column
+                data.push_back(AptValue::of(model_.teams && row.team >= 0 ? row.team + 1 : 0)); // team + 1 (0 none)
+                data.push_back(AptValue::of(index));                 // display row clip: index in its column
                 data.push_back(AptValue::of(row.slot));
             }
-            for (int team = 0; team < 2; ++team) {
-                data.push_back(AptValue::of(std::string("#0")));
-                data.push_back(AptValue::of(team + 1));
-                data.push_back(AptValue::of(false));
+            for (const auto& team : model_.team) { // score string (layout 6: "%.1f"), rank, highlight
+                data.push_back(AptValue::of(model_.menu_type == 6 ? [&] { char text[48]; std::snprintf(text, sizeof text, "#%.1f", static_cast<double>(team.number)); return std::string(text); }()
+                                                                  : leaderboard_hud_value(model_.menu_type, team.value, team.number)));
+                data.push_back(AptValue::of(team.rank));
+                data.push_back(AptValue::of(team.highlight));
             }
             return AptValue::of(AptScript::make_array(std::move(data)));
         }
