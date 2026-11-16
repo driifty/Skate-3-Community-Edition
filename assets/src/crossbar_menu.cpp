@@ -552,6 +552,14 @@ CrossbarMenuModel::CrossbarMenuModel(const CrossbarTables& tables, const AptLoca
     quit_challenge_item_.name = "QuitChallenge";
     quit_challenge_item_.label = "##Quit Challenge";
     quit_challenge_item_.help = "##Quit the current challenge";
+    // ==== online ==== Leave Challenge: a PC addition of the Skate 2 Rust port (its pause menu's row above Quit Game), which TU3
+    // does not have. HOST (the user: "its not in skate 3 so just add it above the quit section and just reuse the icon for
+    // it"): Quit Session's row with its own name and label, listed above Quit Session while facts.online_leave.
+    if (const auto* leave_source = tables.item("QuitSession")) leave_challenge_item_ = *leave_source;
+    leave_challenge_item_.name = "LeaveChallenge";
+    leave_challenge_item_.label = "##Leave Challenge";
+    leave_challenge_item_.help = "##Leave the challenge and wait in the lobby";
+    leave_challenge_item_.sub_option_kind = -1;
 }
 
 bool CrossbarMenuModel::set_mode(std::string_view key) {
@@ -595,10 +603,14 @@ std::vector<const CrossbarItem*> CrossbarMenuModel::rows(int menu) const {
         out.push_back(&quit_challenge_item_);
         return out;
     }
-    for (const auto& name : !mode_->variants.empty() && tab.category == "Multiplayer" ? online_rows(tab) : tab.items) {
+    const bool online_tab = !mode_->variants.empty() && tab.category == "Multiplayer";
+    bool leave_listed = !(online_tab && facts.online_leave);
+    for (const auto& name : online_tab ? online_rows(tab) : tab.items) {
         if (name == "Project10" && !facts.project10_unlocked) continue;
+        if (!leave_listed && name == "QuitSession") { out.push_back(&leave_challenge_item_); leave_listed = true; } // above Quit Session
         if (const auto* item = tables_->item(name)) out.push_back(item);
     }
+    if (!leave_listed) out.push_back(&leave_challenge_item_);
     return out;
 }
 

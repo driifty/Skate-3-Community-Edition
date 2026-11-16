@@ -624,6 +624,11 @@ void PauseFrontEnd::input(FeInput input) {
                 // global/restartchallenge or global/abandonchallenge handler (objectives_shared / tutorials stategraphs).
                 challenge_action_=item->name;crossbar_.close();state_=State::closed;
                 events.push_back("FE challenge action "+item->name);
+            } else if(item->name=="LeaveChallenge"){
+                // ==== online ==== Leave Challenge asks first, as the Party Play rows do: the crossbar stays up and the host shows the
+                // No / Yes popup over it (confirm_crossbar_row).
+                online_action_=item->name;
+                events.push_back("FE online action "+item->name+" (asks first)");
             } else if(item->name=="OnlineChallengeMap"||item->name=="OnlineStartChallenge"||item->name=="QuitSession"||
                       (item->name=="PlayerList"&&!(screens_.contains("PlayerList")&&player_list_ready&&player_list_ready()))){
                 // ==== online ==== the online modes' Multiplayer rows the host acts on: the menu closes (Start Challenge, Quit

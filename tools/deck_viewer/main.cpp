@@ -12310,7 +12310,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu){ // ==== online ==== in an online game the pause crossbar is TU3's online mode (pause_menu_host.hpp set_online_mode)
                 auto& online_for_menu=online_play::Session::instance();
                 const bool online_in=online_for_menu.enabled()&&online_for_menu.in_game();
-                menu->set_online_mode(online_in?(online_for_menu.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE"):"",online_in&&online_for_menu.is_host(),online_in&&online_for_menu.round_busy(),online_for_menu.game_private());
+                menu->set_online_mode(online_in?(online_for_menu.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE"):"",online_in&&online_for_menu.is_host(),online_in&&online_for_menu.round_busy(),online_for_menu.game_private(),online_in&&online_for_menu.can_leave_challenge());
                 if(menu_open&&!online_in)online_for_menu.refresh_sessions(); // the Online Challenge Map's Sessions tab: the server's list while the pause menu is up
                 if(!online_list_hooked){online_list_hooked=true; // the Player List screen (online/friends.swf): the session's other players, by slot
                     if(auto* online_pl=menu->player_list_screen()){
@@ -12822,10 +12822,42 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // ==== online ==== the pause menu's online rows (TU3's ONLINE_FREESKATE / ONLINE_CHALLENGE crossbar modes) and the
                     // Online Challenge Map's rows. HOST: TU3's player list screen is not ported; the game's popup stands in.
                     if(menu){
+                        { // test aid (HOST): env SKATE3_ONLINE_TEST_LEAVE=<round tick>: from that tick of a round this client opens the pause
+                          // menu, walks its rows to Leave Challenge, takes it and answers Yes; with SKATE3_ONLINE_SHOTS=<dir> PNGs of the
+                          // row (leave_row.png), the popup (leave_popup.png) and the game two seconds later (leave_after.png).
+                            static const long long online_leave_tick=[]{char* e=nullptr;std::size_t n=0;long long v=-1;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_LEAVE")==0&&e&&*e)v=std::atoll(e);std::free(e);return v;}();
+                            static const std::string online_leave_shots=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e)v=e;std::free(e);return v;}();
+                            static int online_leave_step=0,online_leave_tries=0;static std::uint64_t online_leave_frame=0;
+                            const auto online_leave_shot=[&](const char* online_shot_name){if(!online_leave_shots.empty())viewer.request_screenshot(std::filesystem::path(online_leave_shots)/online_shot_name);};
+                            if(online_leave_tick>=0&&online_leave_step<8&&viewer.presented_frames()>=online_leave_frame){
+                                online_leave_frame=viewer.presented_frames()+10;
+                                if(online_leave_step==0){
+                                    if(online_host&&online_host->running()&&static_cast<long long>(online_host->processed())>=online_leave_tick&&online.can_leave_challenge()){
+                                        if(!menu->active())menu->toggle();
+                                        online_leave_step=1;online_leave_frame+=30;}}
+                                else if(online_leave_step==1){
+                                    if(menu->selected_crossbar_item()=="LeaveChallenge"){online_leave_shot("leave_row.png");online_leave_step=2;online_leave_frame+=20;}
+                                    else if(++online_leave_tries>60){std::cout<<"ONLINE leave test: no Leave Challenge row\n";online_leave_step=8;}
+                                    else menu->input(online_leave_tries%8==0?assets::FeInput::tab_next:assets::FeInput::down);}
+                                else if(online_leave_step==2){menu->input(assets::FeInput::select);online_leave_step=3;online_leave_frame+=30;}
+                                else if(online_leave_step==3){menu->input(assets::FeInput::down);online_leave_step=4;}
+                                else if(online_leave_step==4){online_leave_shot("leave_popup.png");online_leave_step=5;}
+                                else if(online_leave_step==5){menu->input(assets::FeInput::select);online_leave_step=6;online_leave_frame+=110;std::cout<<"ONLINE leave test: answered Yes\n";}
+                                else if(online_leave_step==6){online_leave_shot("leave_after.png");online_leave_step=7;
+                                    std::cout<<"ONLINE leave test: round host "<<(online_host?"still up":"gone")<<", in a round "<<online.in_round()<<", menu "<<(menu->active()?"open":"closed")<<"\n";}
+                                else online_leave_step=8;
+                            }
+                        }
                         if(const auto online_action=menu->take_online_action();!online_action.empty()){
                             std::cout<<"ONLINE menu: "<<online_action<<'\n';
                             if(online_action=="PlayerList"){online_menu_state->stage=2;online_menu_state->show=true;}
                             else if(online_action=="QuitSession")online_menu_state->quit=true; // TU3 leaves at once: no confirmation (the user's retail capture)
+                            // Leave Challenge (the Skate 2 Rust port's pause row and its wording; not in TU3): No / Yes over the crossbar,
+                            // then the server takes this player out of the round, which goes on for the others; this game is back in the
+                            // lobby at once (Session::leave_challenge ends the round here: the Ended event takes the round's host down).
+                            else if(online_action=="LeaveChallenge")menu->confirm_crossbar_row("#Leave the challenge? You will wait in the lobby until the others finish.",[]{
+                                auto& online_leaving=online_play::Session::instance();
+                                if(online_leaving.can_leave_challenge()){online_leaving.leave_challenge();std::cout<<"ONLINE left the challenge for the lobby\n";}});
                             else if(online_action=="OnlineStartChallenge"){if(online.start_now())online_notices.push_back("Starting the challenge");}
                             else if(online_action=="HostPrivacy"){if(!online.set_private(!online.game_private()))online_notices.push_back("Only the host changes the session");} // Host Actions: Make Session Private / Public
                             else if(online_action=="OnlineChallengeMap")online_notices.push_back("The Online Challenge Map needs the Challenge Map screen (the game's data)");
