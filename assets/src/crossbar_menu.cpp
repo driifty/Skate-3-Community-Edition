@@ -595,10 +595,20 @@ std::vector<const CrossbarItem*> CrossbarMenuModel::rows(int menu) const {
         out.push_back(&quit_challenge_item_);
         return out;
     }
-    for (const auto& name : !mode_->variants.empty() && tab.category == "Multiplayer" ? online_rows(tab) : tab.items) {
+    const bool online_tab = !mode_->variants.empty() && tab.category == "Multiplayer";
+    for (const auto& name : online_tab ? online_rows(tab) : tab.items) {
         if (name == "Project10" && !facts.project10_unlocked) continue;
         if (const auto* item = tables_->item(name)) out.push_back(item);
     }
+    // ==== online ==== HOST: Edit Skaters in a session's lobby. TU3's online modes have no such row (their Main tab holds
+    // the career profile only); the Skate 2 Rust port added one to its online pause menu (session/online/edit_skater.rs:
+    // offered while no round runs), and the user asked for it here (2026-11-16: "i cant edit skater now"). It is the
+    // Career mode's own row (MyCareerTeam: the team screen, Edit Skater under it), above Quit Session.
+    if (online_tab && !facts.online_round)
+        if (const auto* edit = tables_->item("MyCareerTeam"); edit && std::find(out.begin(), out.end(), edit) == out.end()) {
+            const auto quit = std::find_if(out.begin(), out.end(), [](const CrossbarItem* item) { return item->name == "QuitSession"; });
+            out.insert(quit, edit);
+        }
     return out;
 }
 

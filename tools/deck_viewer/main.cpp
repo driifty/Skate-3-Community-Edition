@@ -1992,7 +1992,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== HOST: the connection is the process's (map travel runs this again and keeps it). A --hidden (scripted)
         // run stays offline unless --online asks for it: tests must not show up on the server.
         if(online_arg)online_settings.enabled=true;else if(options.hidden)online_settings.enabled=false;
-        online_play::Session::instance().configure(online_settings,options.map.stem().string(),&assets::attrib_hash64);
+        // The character-creator set (Edit Skater, the Free Play picker, the Trick Guide's stage) is not a place of the game:
+        // the session keeps the game it is in while the set is up (it says Busy from there), as the Skate 2 Rust port
+        // keeps a player in the lobby under its Edit Skater.
+        online_play::Session::instance().configure(online_settings,options.map.stem().string(),&assets::attrib_hash64,scene_picker);
         struct OnlineLoadGuard{~OnlineLoadGuard(){online_play::Session::instance().loading();}} online_load_guard; // an early way out of this function (the frame loop's end says so itself)
         if (options.screenshot && !options.frames) options.frames = 240;
         std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount, F5 toggles)":"off (TU3, F5 toggles)")<<'\n'; // ==== v10 bounce pop ====
@@ -2245,14 +2248,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(options.skinned_character_model)for(unsigned k=0;k<actor_test_copies;++k)options.extra_actor_models.push_back(*options.skinned_character_model);
         // ==== online ==== the other players' puppets. The viewer's actor list is fixed at creation, so the slots are reserved here
         // (a skater and a board each) and drawn only while a remote skater is on them. They are copies of the player's own
-        // character bundle: no remote look is built yet (user 2026-11-15: "just load the default skater for other players").
+        // character bundle until a player's own look is built (online_looks.hpp: the Recipe each player sends).
+        // Not in the character-creator set: nobody else is there, and the puppets' actors stopped Edit Skater and the Free
+        // Play picker from swapping the skater in place (DebugViewer::replace_character had no sources for them).
         const std::size_t online_first=options.extra_actor_models.size();std::size_t online_puppets=0;
-        if(online_settings.enabled&&options.skinned_character_model&&skate3::io::exists("private/retail-board/board.s3skater"))
+        if(online_settings.enabled&&!scene_picker&&options.skinned_character_model&&skate3::io::exists("private/retail-board/board.s3skater"))
             for(;online_puppets<online_play::max_remotes;++online_puppets){options.extra_actor_models.push_back(*options.skinned_character_model);options.extra_actor_models.push_back("private/retail-board/board.s3skater");}
         if(online_settings.enabled&&!park_editor::label_font_scale&&options.game_big_dir)try{ // the name tags' font scale (fe_fonts futuraheavy), as the park editor's labels read it
             park_editor::load_label_font(assets::load_attrib_database(*options.game_big_dir/"db.big"));
         }catch(const std::exception& e){std::cout<<"ONLINE name tags unavailable: "<<e.what()<<'\n';}
-        if(online_settings.enabled)std::cout<<"ONLINE "<<online_puppets<<" puppet slots from actor "<<online_first<<(online_puppets?"":" (no skinned character or retail board: other players are not drawn)")<<'\n';
+        if(online_settings.enabled)std::cout<<"ONLINE "<<online_puppets<<" puppet slots from actor "<<online_first<<(online_puppets?"":scene_picker?" (the character-creator set: no other players here)":" (no skinned character or retail board: other players are not drawn)")<<'\n';
         // ==== living world ==== the pedestrian presentation bank (hierarchy, T-poses, clips); actors join the viewer as extra actors.
         // ==== missions ==== the follow-the-leader host character. PROVISIONAL: only Reda (ftl_univ_* HostCharacter 104,
         // giovanni_reda; private/npcs/reda-source.json) has a converted model; other leaders are not spawned yet.
@@ -2714,7 +2719,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!menu) std::cout<<"Pause menu disabled: original frontend unavailable\n";
             // ==== trick guide ==== a reused host may already show the crossbar; ==== Call Skater ==== a screen still playing its outro (Call
             // Skater leaving the set) leaves the front end closed: the crossbar opens
-            else if(open_menu&&menu_enabled&&menu->front_end_closed()) menu->toggle();
+            else{
+                // ==== online ==== arriving with a session up (back from Edit Skater's set, another district of the game): the
+                // crossbar is the session's before it opens here (set_online_mode only changes a closed stack)
+                if(auto& online_at_load=online_play::Session::instance();online_at_load.enabled()&&online_at_load.in_game()&&menu->front_end_closed())
+                    menu->set_online_mode(online_at_load.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE",online_at_load.is_host(),online_at_load.round_busy(),online_at_load.game_private());
+                if(open_menu&&menu_enabled&&menu->front_end_closed()) menu->toggle();
+            }
             if(menu)menu->set_trick_analyzer_trace(trick_analyzer_trace); // ==== trick analyzer ====
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
 #if defined(SKATE3_HAS_MISSIONS)
@@ -12986,7 +12997,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(wipeout&&wipeout->turn_bail_limit){wipeout->turn_bail_limit.reset();std::cout<<"ONLINE_CHALLENGE wipeout limit off\n";}
                         if(std::exchange(online_indicators_drawn,false))draw_indicators({},"ONLINE_CHALLENGE",{});
                         std::cout<<"ONLINE_CHALLENGE round over\n";};
-                    if(const auto online_load=online.take_round_load()){ // the server's loading phase: the challenge's data (seconds, so the game says Busy)
+                    if(scene_picker){if(online.take_round_load()){std::cout<<"ONLINE a round is loading while the character-creator set is up: this game sits it out\n";online.round_loaded(false);}} // Edit Skater: not in the district
+                    else if(const auto online_load=online.take_round_load()){ // the server's loading phase: the challenge's data (seconds, so the game says Busy)
                         if(online_host)online_round_over();
                         online_results_until={}; // the next round: the last one's results screen goes
                         online.loading();

@@ -780,19 +780,25 @@ public:
 
     // Each run_viewer: the settings in force and the map being loaded. Starts (or restarts) the connection when the
     // settings changed, and picks the district's free skate; a map with none leaves the game it was in.
-    void configure(const Settings& settings, std::string_view map_stem, Hash64 hash) {
+    // `scene`: the character-creator set (Edit Skater, the Free Play picker, the Trick Guide's stage), which is not a
+    // place of the game. The map, its locations and the game the session is in stay as they are: nothing is sent from
+    // the set (update() says Busy), and the district the player comes back to is the one the game is on.
+    void configure(const Settings& settings, std::string_view map_stem, Hash64 hash, bool scene = false) {
         hash_ = hash;
         std::string stem(map_stem);
         for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        location_keys_.clear();
-        location_names_.clear();
-        for (const District& district : districts)
-            if (district.map_stem == stem)
-                for (const std::string_view name : district.locations)
-                    if (!name.empty()) {
-                        location_keys_.push_back(hash(name));
-                        location_names_.emplace_back(name);
-                    }
+        if (scene) stem = map_;
+        else {
+            location_keys_.clear();
+            location_names_.clear();
+            for (const District& district : districts)
+                if (district.map_stem == stem)
+                    for (const std::string_view name : district.locations)
+                        if (!name.empty()) {
+                            location_keys_.push_back(hash(name));
+                            location_names_.emplace_back(name);
+                        }
+        }
         if (settings != settings_ || (settings.enabled && !client_)) {
             const bool fresh = settings != settings_;
             settings_ = settings;
@@ -823,8 +829,8 @@ public:
             }
             list_requested_ = joined_requested_ = false;
         }
-        travel_.reset();
-        if (pending_join_ && pending_join_->map != stem) pending_join_.reset(); // the player went somewhere else instead
+        if (!scene) travel_.reset();
+        if (!scene && pending_join_ && pending_join_->map != stem) pending_join_.reset(); // the player went somewhere else instead
         // The frame loop that ran a round is gone: this game is out of it (the others go on).
         if (in_game_ && (round_running_ || round_loading_)) leave_challenge();
         round_loading_ = false;
