@@ -141,8 +141,10 @@ public:
         if (f.empty() || !f[0] || v.size() < 2) return std::nullopt;
         return Bloom{v[1], v[0]};
     }
-    // The take's overlay id (eSk8HUDNISState: 2 / 6 = the SpotFound banner); 0 once the black starts coming in.
-    int overlay() const { return phase_ == Phase::take && !tracks_.empty() && total_ - elapsed_ > kFadeTicks ? overlay_ : 0; }
+    // The take's overlay id (eSk8HUDNISState: 2 / 6 = the SpotFound banner) for as long as the take runs: Party Play's intro
+    // keeps it to the end of its take too (its black comes after the take; here the black comes in over the take's last half
+    // second and the banner, drawn over it, stays readable as long as there).
+    int overlay() const { return phase_ == Phase::take && !tracks_.empty() ? overlay_ : 0; }
     float black() const { return black_; }
     // The in-game HUD is off: the scene's picture (or its load black) is up.
     bool playing() const { return phase_ == Phase::take && (pending_.valid() || !tracks_.empty()); }

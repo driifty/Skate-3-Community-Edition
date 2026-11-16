@@ -404,7 +404,10 @@ components in TU3 (the component numbers, the trick display switch and the lette
   tick with and without it). The take is read on a worker thread (the whole of scene.big's ice_000.bin is parsed); the
   picture is black until it is ready. HOST: retail's load screen and StopNIS fades are longer than the scene's length, so
   the show fits inside the count (black lifting over the first half second, coming in over the last, half a second back
-  to the game after it). The scene comes before the view on another player, as in the Rust port's `online_view`.
+  to the game after it; the banner stays up to the end of the take, over that black, as long as Party Play's intro keeps
+  it). After the party-play merge the scene also has the intro's fisheye final pass and the take's bloom, as Party Play's
+  intro (research/PARTY_PLAY.md section 13). The scene comes before the view on another player, as in the Rust port's
+  `online_view`. Seen: skate_univ_01 (5 s, no overlay interval) and ots_univ_01_intro (7 s, banner "Spot Battle / The Kink").
 - **The turn's bail limit.** The Skate 2 port ends a wipeout in an online S.K.A.T.E. turn after 5 s and in a Spot Battle
   turn after 4 s (its `TURN_BAIL_LIMIT` / `SPOT_BATTLE_BAIL_LIMIT`, in either physics; Hall of Meat has none), so a bail
   kept going cannot hold the next player's turn. The port had the number (`Host::bail_limit_seconds`) and never used it:
