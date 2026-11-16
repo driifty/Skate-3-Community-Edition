@@ -54,6 +54,13 @@ int main(int argc, char** argv) {
         notes.clear();
         (void)mag::compose(cover, solid(1280, 720, 10, 20, 30), sources, &notes);
         check(notes.size() == 1, "a missing picture is noted");
+        // the looked-up texture (the team logo): drawn when there is one, nothing without
+        cover.layers = {layer(1, 360, 0, 560, 720), layer(5, 700, 100, 50, 25)};
+        const auto bare = mag::compose(cover, solid(1280, 720, 10, 20, 30), sources);
+        check(pixel(bare, 350, 110, 10, 20, 30), "no logo: the logo layer draws nothing");
+        sources.looked_up = solid(4, 2, 0, 255, 0);
+        const auto with_logo = mag::compose(cover, solid(1280, 720, 10, 20, 30), sources);
+        check(pixel(with_logo, 350, 110, 0, 255, 0) && pixel(with_logo, 400, 110, 10, 20, 30), "the logo fills its rectangle");
     }
     // 2. a frame that is not 16:9 and not 720 lines: the centred 16:9 part, at the frame's resolution
     {
