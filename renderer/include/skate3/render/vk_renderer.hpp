@@ -237,6 +237,15 @@ struct FrameParams {
     bool has_motion_previous = false;
     Mat4 motion_previous_view_projection{};
     ScreenBlur screen_blur; // applied after the scene, before `ui`
+    // TU3's fisheye final pass (postfx_basictex_fisheyePS, fisheye.frag): PostFX sub_827EE180 picks it while PostFX+3420 has 0x20 /
+    // 0x1000 (an NIS / ICE camera; research/PARTY_PLAY.md section 13). Drawn after the scene, before screen_blur and `ui`; needs
+    // VulkanRenderer::set_vignette_texture (f_vignette_texture). The constants are the shader's.
+    struct Lens {
+        bool enabled = false;
+        float vignette_uv_offset[4]{}; // f_VignetteUVOffset
+        float warp[4]{0.f, 1.f, 0.f, 0.f}; // f_Fisheye_Warp (x * rr^2 + y, z the vignette radius scale)
+        float tint[4]{0.f, 1.f, 0.f, 0.f}; // f_bTint (y: the vignette's weight)
+    } lens;
     UiFrame ui; // original APT frontend geometry, composited after the 3D scene
     std::span<const RibbonVertex> ribbons; // visual-indicator ribbons (world space), needs upload_ui_textures
     std::span<const RibbonBatch> ribbon_batches;
@@ -342,6 +351,8 @@ public:
     // The retail deck occlusion sprite (globaltextures.rx2 board_occlusion.Texture).
     // Until set, a white texture is bound (no occlusion).
     void set_board_occlusion_texture(const assets::SkateTexture&);
+    // The fisheye pass's f_vignette_texture (miscboot.big globaltextures.rx2 `vignette_gradient`, FrameParams::lens).
+    void set_vignette_texture(const assets::SkateTexture&);
     void set_colour_lut_texture(const assets::SkateTexture&);
     // Uploads decoded RX2 UI textures in the same order used by UiVertex::texture.
     void upload_ui_textures(std::span<const assets::SkateTexture>);

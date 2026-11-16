@@ -371,24 +371,25 @@ components in TU3 (the component numbers, the trick display switch and the lette
   record's trick, spins, flips and events). Before, a Skate 2 game watching this port's skater had a blank trick HUD and
   this port showed its own last trick. HOST: the context list (big tricks, cleared entities) is neither sent nor shown.
   Seen port to port (the watcher shows "Heelflip" and 100 as the other lands it); NOT run against the Rust game.
-- **S.K.A.T.E.'s trick panel** (`hud2/hudabd`, component ABDHUD = 14; `assets/hud_skate.hpp HudAbdScreen`): "Already been
-  done:" with the list's five slots, "Set the trick" with the trick's name and its stick gesture, "Copy the trick" with the
-  attempt (the movie itself compares the two and plays success / failed). `ChallengeHud::Abd` now holds what TU3's
-  ABDHUDData holds (set and copy items: name, gesture art, spin in degrees; the list in SLOT order with empty slots; list
-  and panel visibility) and the natives fill it as TU3's do (`ABDHUDRefreshSetTrick` / `CopyTrick` / `TrickList`,
-  `ABDHUDClearList`, `ABDHUDSetListVisible`, `SetABDGestureVisible`). The component's SetState order is TU3's (4 list, 5
-  set, 6 copy, 7 / 8 list shown / hidden, 100 / 101 panels; 1 / 2 on show / hide). A Skate 2 graph numbers its tricks by
-  the facts' trick index, not by scorable: `Skate2Tricks::index_key` -> the collection (`ScoreFeed::collection_of`) -> its
-  name (`trick_display_name`) and its first input's gesture art (`PauseMenuHost::trick_gesture`, the trick analyzer's
-  table); before, the name was looked up as a scorable id.
+- **S.K.A.T.E.'s trick panel** (`hud2/hudabd`, component ABDHUD = 14): "Already been done:" with the list's five
+  slots, "Set the trick" with the trick's name and its stick gesture, "Copy the trick" with the attempt (the movie itself
+  compares the two and plays success / failed). The host, `ChallengeHud::Abd` and the HUD2 ABD natives are PARTY PLAY's
+  (`assets/hud_abd.hpp HudAbdScreen`, research/PARTY_PLAY.md section 14: merged into this branch the same day; this
+  branch had built its own first and dropped it for theirs, so there is one). What is online's: the round block feeds the
+  screen from the round's `ChallengeHud` exactly as the Party Play block does, and the Skate 2 graph paths behind
+  `skate2_graph`: the list rows are Skate 2's ring slots (`SkateTrackers::ring`), an item's spin is its |half turns| (-1 =
+  no air), and a trick number is the facts' trick index, not a scorable: `Skate2Tricks::index_key` -> the collection
+  (`ScoreFeed::collection_of`) -> its HAL name (`ScoreFeed::trick_hal_of`, the round host's `trick_hal_name`) and its first
+  input's gesture art (`PauseMenuHost::trick_gesture`, read from db.big); before, the name was looked up as a scorable id.
 - **The big letter** (`hud2/hudthrowmes`, ThrowDownMessageHUD = 19; `HudThrowMessageScreen`): one banner per
   `HUD2.ShowSkateMessage` (S.K.A.T.E. letters 1..5; 1-Up's are the same call with skate mode off, states 6..8). The
   component is never shown by a script: its update sends the state whether or not it is visible and the movie shows
   itself. The component's cue goes out as `FE sound 0x<key half>` beside the movie's own.
 - **The in-game trick display in S.K.A.T.E.** TU3's graph hides it for the whole game (`HUD2.Show("main", TrickDisplayHUD
   = 8, false)` in setup_skate, shown again in complete). "main" is the in-game HUD's own group, which no challenge creates,
-  so the port's `HUD2.Show` dropped the call: `ChallengeHud::main_shown` keeps it now and the round block hides the trick
-  display while it holds (`PauseMenuHost::hide_trick_display`).
+  so the port's `HUD2.Show` dropped the call: `ChallengeHud::trick_display` keeps it (Party Play's) and the round block
+  hides the trick display while it holds (`PauseMenuHost::set_trick_display_hidden`). Skate 2's S.K.A.T.E. script makes the
+  same call, so an online S.K.A.T.E. has no trick names either way.
 - **The vote** (`hud2/hudonlinevoting`, OnlineVotingHUD; `HudVotingScreen`): up for every player but the one on show while
   a vote runs (a Skate 2 graph's Spot Battle / Hall of Meat with three or more players), starts every vote at OK, and A / B /
   X / Y (keys 1 to 4) choose Fail / Whatevs / Tight / Sick = scores 0 to 3, as Skate 3's movie lays its labels on the pad's

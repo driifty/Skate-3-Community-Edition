@@ -90,6 +90,7 @@ public:
     std::function<bool(const Matrix&, bool on_board)> teleport;         // location_teleport: the local skater
     std::function<const skate3::scoring::ScorableInfo*(int)> scorable;  // the TU3 scorable table (score feed catalog)
     std::function<std::string(int)> trick_label;
+    std::function<std::string(int)> trick_hal_name;                      // its scoring_trick's HAL name (ABDHUDData), as party_play::Host
     std::function<std::string(int)> trick_art;                           // the gesture_item art of a trick's first input
     // ==== online facts ==== the local ScoreModule's pattern input (ChallengeScoring patterns, S.K.A.T.E.): slot 0..2, the
     // pattern to activate or nullptr to deactivate; taken up at the module's next step. The script side calls it.
@@ -625,7 +626,8 @@ public:
         return s ? static_cast<int>(s->type) : 0;
     }
     std::string trick_name(int id) const override { return trick_label ? trick_label(id) : std::to_string(id); }
-    std::string trick_gesture(int id) const override { return trick_art ? trick_art(id) : std::string(); }
+    std::string trick_hal(int id) const override { return trick_hal_name ? trick_hal_name(id) : "##" + trick_name(id); }
+    std::string trick_gesture(int id) const override { const auto g = trick_art ? trick_art(id) : std::string(); return g.empty() ? std::string("none") : g; }
     int trick_index(int id) const override { return facts_.catalog ? facts_.trick_index(id) : id; } // ==== online facts ==== GetTrickIndexFromScorableID
     std::optional<std::pair<int, bool>> last_trick(int id) const override { return seat(id) ? seat(id)->last_trick : std::nullopt; }
     double random(double lo, double hi) override { return random_.range(static_cast<float>(lo), static_cast<float>(hi)); }

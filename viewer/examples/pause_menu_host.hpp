@@ -22,6 +22,7 @@
 #include "skate3/assets/hud_spotfound.hpp"
 #include "skate3/assets/hud_leaderboard.hpp"
 #include "skate3/assets/hud_skate.hpp"
+#include "skate3/assets/hud_abd.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "park_session.hpp" // ==== skate.Park ==== the park backend (SPARK_SKATER saves)
 #include "skate3/assets/jpeg.hpp"
@@ -236,23 +237,61 @@ public:
     assets::HudCountdownScreen* hud_countdown_screen()const{return hud_countdown_.get();} // ==== Party Play ==== 3-2-1-GO
     assets::HudSpotFoundScreen* hud_spotfound_screen()const{return hud_spotfound_.get();} // ==== Party Play ==== the spot intro's event banner
     assets::HudLeaderboardScreen* hud_leaderboard_screen()const{return hud_leaderboard_.get();} // ==== Party Play ==== leaderboard
-    assets::HudAbdScreen* hud_abd_screen()const{return hud_abd_.get();} // ==== online ==== S.K.A.T.E. trick panel (hud2/hudabd)
-    // ==== online ==== A challenge hid the in-game HUD's trick display (HUD2.Show("main", TrickDisplayHUD, false): S.K.A.T.E.): not
-    // drawn this frame. Set every frame it holds, as set_party_nis.
-    void hide_trick_display(){trick_display_off_=true;}
+    assets::HudAbdScreen* hud_abd_screen()const{return hud_abd_.get();} // ==== Party Play ==== S.K.A.T.E.'s already-been-done / set / copy column
+    // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, on): S.K.A.T.E. hides the trick display (trick text, score, multiplier)
+    // for the whole game; its movie neither updates nor draws while hidden (the component's update stops, research/PARTY_PLAY.md 14)
+    void set_trick_display_hidden(bool hidden){trick_display_hidden_=hidden;}
+    // ==== Party Play ==== the gFETrickGuideGestures name of a scoring_trick's first input (TrickButtonInputs Hash_03ACC9F200807B87
+    // [0], 58 / 59 -> none), read from db.big at run time; "" when the trick or the field is missing
+    std::string trick_gesture(std::string_view identifier){
+        if(identifier.empty()||!sound_db)return {};
+        if(const auto it=trick_gestures_.find(identifier);it!=trick_gestures_.end())return it->second;
+        std::string out;
+        try{const auto& db=*sound_db;
+            const auto* c=db.find_collection("scoring_trick",identifier);
+            if(!c){std::string low(identifier);for(auto& ch:low)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));c=db.find_collection("scoring_trick",low);}
+            if(c)if(const auto f=db.resolve_field(*c,0x03ACC9F200807B87ull);f&&f->value&&f->value->array&&!f->value->array->items.empty()&&f->value->array->items.front().size()>=4){
+                const auto& b=f->value->array->items.front();
+                const int input=static_cast<int>(std::uint32_t{b[0]}<<24|std::uint32_t{b[1]}<<16|std::uint32_t{b[2]}<<8|b[3]);
+                out=assets::TrickAnalyzerHud::gesture_name(input==58||input==59?0:input);}
+        }catch(const std::exception&){}
+        trick_gestures_.emplace(std::string(identifier),out);
+        return out;}
     assets::HudThrowMessageScreen* hud_throw_message_screen()const{return hud_throw_message_.get();} // ==== online ==== the big letters (hud2/hudthrowmes)
     assets::HudVotingScreen* hud_voting_screen()const{return hud_voting_.get();} // ==== online ==== the vote on a run (hud2/hudonlinevoting)
-    // ==== online ==== the gesture_item art of a scoring_trick's first input (TrickButtonInputs[0] -> gFETrickGuideGestures, as the
-    // trick analyzer's SetTrick reads it); "" for a trick with no record.
-    std::string trick_gesture(std::string_view identifier)const{
-        const auto same=[](std::string_view a,std::string_view b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[](char x,char y){return std::tolower(static_cast<unsigned char>(x))==std::tolower(static_cast<unsigned char>(y));});};
-        for(const auto& [name,input]:analyzer_inputs_)if(same(name,identifier))return assets::TrickAnalyzerHud::gesture_name(input);
-        return {};}
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
         auto* screen=open_end_screen();if(!screen)return std::nullopt;
         if(screen->input(input)){screen->close();return screen->take_choice();}
         return std::nullopt;}
+    // ==== Party Play ==== the option a button would pick on the open end options (throwdown results or end challenge), unpicked.
+    std::optional<assets::EndMissionOption> end_option_for(assets::FeInput input)const{
+        if(throwdown_results_active())return throwdown_results_->option_for(input);
+        if(const auto* screen=open_end_screen())return screen->option_for(input);
+        return std::nullopt;}
+    // FrontEndState_EndChallengeOptions::OptionSelect 0x825F13F8 (R): Exit Party Play (16) always opens popup 0xD5 and Retry /
+    // Rematch (1 / 2) popup 0xD9 when the state's +61 is set (OpenContinueRetryDialog's first argument, the graphs' "won"), both
+    // WARNING / description / No, Yes (templates at 0x8302804C + 56 n); only Yes (1) runs the option (sub_825F1B08 / sub_825F1A08),
+    // No closes the popup and the end options stay (the state is not popped). B cancels: I (as the crossbar's confirmations).
+    bool open_end_popup(std::string description){
+        if(!end_popup_)return false;
+        end_popup_->title_id="ID_COMMON_WARNING_TITLE";end_popup_->description_id=std::move(description);
+        end_popup_->options={"ID_COMMON_NO","ID_COMMON_YES"};end_popup_->default_option=0;end_popup_->cancelable=true;
+        end_popup_answer_.reset();
+        end_popup_->chosen=[this](int i){end_popup_answer_=i==1;};
+        end_popup_->cancelled=[this]{end_popup_answer_=false;};
+        if(end_popup_->is_open())end_popup_->close();
+        end_popup_->open();std::cout<<"END_POPUP "<<end_popup_->description_id<<'\n';return true;}
+    bool end_popup_active()const{return end_popup_&&end_popup_->is_open()&&!end_popup_answer_;}
+    // A pad input for the popup; the answer (true = Yes) once it closes.
+    std::optional<bool> end_popup_input(assets::FeInput input){
+        if(!end_popup_active())return std::nullopt;
+        if(end_popup_->input(input))end_popup_->close();
+        return std::exchange(end_popup_answer_,std::nullopt);}
+    // Yes: the end options leave with the chosen option (the state pops).
+    void close_end_screens(){
+        if(throwdown_results_active())throwdown_results_->close();
+        if(auto* screen=open_end_screen())screen->close();}
     assets::HudObjectiveScreen* hud_objective_screen()const{return hud_objective.get();}
     assets::HudDistanceScreen* hud_distance_screen()const{return hud_distance.get();}
     assets::FreeSkateOptionsScreen* freeskate_options_screen()const{return freeskate_options.get();}
@@ -316,10 +355,22 @@ public:
             // ==== skate.Park editor ==== over the TU3 editor (FE state 53 / 55, or its quick menu) the popup is an overlay: the
             // editor's movie stays under it and is the current screen again after the choice, with no pause menu in between (TU3:
             // StateManagerFrontEnd's popup list over the state, E+52 / S+52 = 1 until the callback). Elsewhere (Save Park, My Parks)
-            // it replaces the screen as before.
-            if(!((park_editor_on_top()||park_editor_under_overlay())&&pause_fe->push_overlay("ParkPopup")))pause_fe->open_screen("ParkPopup");
+            // it replaces the screen as before. ==== Party Play ==== over the crossbar (a "#Party Play" row's confirmation) it is TU3's
+            // popup over the crossbar state: the crossbar stays drawn under it and is current again after the choice.
+            if(pause_fe->in_crossbar()&&pause_fe->push_crossbar_popup("ParkPopup")){}
+            else if(!((park_editor_on_top()||park_editor_under_overlay())&&pause_fe->push_overlay("ParkPopup")))pause_fe->open_screen("ParkPopup");
             std::cout<<"PARK_POPUP "<<description<<(wait.cancelable?" (B cancels)":"")<<'\n';
         });
+    }
+    // ==== Party Play ==== a "#Party Play" crossbar row's confirmation (RECOVERED, research/PARTY_PLAY.md section 13): Exit Party Play
+    // (row 48, 0x8261C5AC) opens WARNING / ID_QUIT_GAME_MESSAGE_NO_DATA_LOSS, Restart Challenge (row 6, 0x8261C0E4) popup 0x10C WARNING /
+    // ID_OPTIONS_MENU_RETRY_CHALLENGE, both No / Yes over the crossbar. No (or B) closes the popup and the crossbar is back; Yes (option
+    // 1) runs the row's action and then sub_8261AFA0 unpauses and pops the crossbar: here the front end closes, then `yes` runs.
+    void confirm_crossbar_row(std::string description,std::function<void()> yes){
+        show_park_popup(std::move(description),{"ID_COMMON_NO","ID_COMMON_YES"},0,[this,yes=std::move(yes)](int i){
+            if(i!=1)return;
+            if(pause_fe->active()&&!pause_fe->closed())pause_fe->toggle();
+            if(yes)yes();},"ID_COMMON_WARNING_TITLE",assets::PopupWait{true});
     }
     // 0x8270A398 event 0: the duplicate-name check, then sub_82511FC0 (new file or overwrite) with TU3's popups.
     void save_park_checked(){
@@ -595,6 +646,26 @@ public:
     std::function<std::array<std::vector<assets::PartyPlayScreen::Location>,4>()> party_play_locations;
     // A localization key as UTF-8 (the base strings, then the DLC packs'); the key itself when nothing has it.
     std::string localize_utf8(std::string_view key)const{const auto t=crossbar_model->localize(key);return t.empty()?std::string(key):assets::fe_utf8(t);}
+    // ==== Party Play ==== a pro's natural stance: the regular flag (Hash A43E91B7F8380244) of his characters_marquee leaf, the
+    // field the Free Play / Call Skater rows read. The party lists name a pro by its collection (load_skaters), the rows by the
+    // recipe field: either matches. nullopt without db.big or for an unknown name.
+    std::optional<bool> marquee_regular_stance(std::string_view name)const{
+        if(!sound_db)return std::nullopt;
+        const auto& db=*sound_db;
+        const auto* root=db.find_collection("characters_marquee","default");
+        if(!root)return std::nullopt;
+        const auto recipe_field=assets::attrib_hash64("recipe");
+        for(const auto& c:db.collections()){
+            if(c.class_key!=root->class_key)continue;
+            try{
+                bool match=db.name(c.key)==name;
+                if(!match){const auto f=db.resolve_field(c,recipe_field);match=f&&f->value&&f->value->text()==name;}
+                if(!match)continue;
+                const auto r=db.resolve_field(c,0xA43E91B7F8380244ull);
+                return r&&r->value&&std::any_of(r->value->raw.begin(),r->value->raw.end(),[](std::uint8_t b){return b!=0;});
+            }catch(const std::exception&){}
+        }
+        return std::nullopt;}
     // ==== Party Play ==== the ready screen between turns (partyplay/partyplay_start, FE state 32): FrontEnd.OpenPressADialog.
     bool open_party_start(int player,int round){if(!party_start_)return false;party_start_->setup(player,round);if(party_start_->is_open())party_start_->close();party_start_->open();return true;}
     // ==== Party Play ==== this frame's fades (party_play_host.hpp, sm::ChallengeFades), set every frame a party runs: `world` = the
@@ -779,6 +850,7 @@ public:
             crossbar_model->progression=progress;crossbar_model->facts=facts;
         }
         loading_outro=false;previous_buttons=0;
+        trick_display_hidden_=false;if(hud_abd_)hud_abd_->show(false); // ==== Party Play ==== a party's HUD switches end with its scene
     }
     assets::SpawnSkaterScreen* spawn_skater_screen()const{return spawn_skater.get();}
     assets::SpawnSkaterModel& spawn_skater_model(){return spawn_model;}
@@ -896,7 +968,7 @@ public:
             if(park_edit_.fe_mode==2)for(const auto d:directions)pause_fe->input(d); // the catalogue lists (the sticks drive the cursor elsewhere)
             previous_buttons=buttons;
         } else
-        if (pressed(XINPUT_GAMEPAD_START)&&!editor_overlay&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()){
+        if (pressed(XINPUT_GAMEPAD_START)&&!editor_overlay&&!pause_fe->crossbar_popup_open()&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()){
             if(!pause_fe->active())queue_fe_sound(0x69374FA0u); // TU3 FE pre-handler 825EB998: fe pause_menu, then the Start hub (state 56)
             pause_fe->toggle();} // the replay editor reads Start itself (help) // Edit Skater: Start is not a pause // the park editor's quick menu / popups: Start is ignored (825CFEE8, the popup list)
         if(!replay_active())replay_pad_seeded_=false;
@@ -969,16 +1041,14 @@ public:
         // leaderboard behind "Player 2 ready!" though spot_battle never hides it) Party Play's ready screen, FE state 32.
         const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false);
         if(!loading_outro)party_black(party_fade_[0]); // ==== Party Play ==== the challenge effect fade, under the HUD (set_party_fade)
-        const bool trick_display_off=std::exchange(trick_display_off_,false); // ==== online ==== hide_trick_display
-        if(trick_display&&hud&&!hud_off&&!trick_display_off&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
+        if(trick_display&&hud&&!hud_off&&!loading_outro&&!trick_display_hidden_){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(hud_central&&!hud_off&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
         if(killed_it_&&!hud_off&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
         if(hud_objective&&!hud_off&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
         if(hud_distance&&!hud_off&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!hud_off&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
         if(hud_leaderboard_&&!hud_off&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== Party Play ==== leaderboard
-        if(hud_abd_){if(!hud_off&&!loading_outro){hud_abd_->update(dt);hud_abd_->render(pause_vertices,pause_batches);} // ==== online ==== S.K.A.T.E. trick panel
-            for(const auto& cue:std::exchange(hud_abd_->sounds,{}))dispatch_sound(cue);}
+        if(hud_abd_&&hud_abd_->showing()&&!hud_off&&!loading_outro){hud_abd_->update(dt);hud_abd_->render(pause_vertices,pause_batches);} // ==== Party Play ==== S.K.A.T.E. column
         if(hud_throw_message_){if(!hud_off&&!loading_outro){hud_throw_message_->update(dt);hud_throw_message_->render(pause_vertices,pause_batches);} // ==== online ==== the big letters
             for(const auto& cue:std::exchange(hud_throw_message_->sounds,{}))dispatch_sound(cue);}
         if(hud_voting_&&!hud_off&&!loading_outro){hud_voting_->update(dt);hud_voting_->render(pause_vertices,pause_batches);} // ==== online ==== the vote on a run
@@ -1007,6 +1077,7 @@ public:
             if(!pause_fe->active()&&!loading_outro)throwdown_results_->render(pause_vertices,pause_batches);
             if(td_trace)std::cerr<<"THROWDOWN done"<<std::endl;}
         if(throwdown_results_){for(const auto& cue:throwdown_results_->sounds)dispatch_sound(cue);throwdown_results_->sounds.clear();}
+        if(end_popup_&&end_popup_->is_open()){end_popup_->update(dt);if(!pause_fe->active()&&!loading_outro)end_popup_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 0xD5 / 0xD9
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
@@ -1456,9 +1527,7 @@ private:
         if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====
             hud_leaderboard_->localize=[this](std::string_view id){return localize_utf8(id);};}
             catch(const std::exception& e){std::cerr<<"HUD Leaderboard unavailable: "<<e.what()<<std::endl;}
-        if(const auto abd=load_movie("source/screens/hud2/hudabd"))try{hud_abd_=std::make_unique<assets::HudAbdScreen>(abd); // ==== online ==== S.K.A.T.E. trick panel
-            hud_abd_->localize=[this](std::string_view id){return localize_utf8(id);};
-            hud_abd_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}
+        if(const auto abd=load_movie("source/screens/hud2/hudabd"))try{hud_abd_=std::make_unique<assets::HudAbdScreen>(abd);configure_screen(*hud_abd_);hud_abd_->open();} // ==== Party Play ==== S.K.A.T.E.
             catch(const std::exception& e){std::cerr<<"HUD ABD unavailable: "<<e.what()<<std::endl;}
         if(const auto letters=load_movie("source/screens/hud2/hudthrowmes"))try{hud_throw_message_=std::make_unique<assets::HudThrowMessageScreen>(letters);} // ==== online ==== the big letters
             catch(const std::exception& e){std::cerr<<"HUD ThrowDownMessage unavailable: "<<e.what()<<std::endl;}
@@ -1619,6 +1688,8 @@ private:
         // Create > Save Park (park modes; flow 0x8270A278): name the park with the keyboard (ID_SKATEPARK_NAME_PARK, its current
         // name), then save. The port's park save: the name in private/parks/<park>.name beside the layout My Parks lists.
         if(const auto context=load_movie("source/screens/popup/sk8popup")){
+            try{end_popup_=std::make_unique<assets::ChoicePopup>(context);configure_screen(*end_popup_);} // ==== Party Play ==== over the end options
+            catch(const std::exception& e){std::cerr<<"FE screen Popup (end options) unavailable: "<<e.what()<<'\n';}
             try{park_popup_=std::make_unique<assets::ChoicePopup>(context);configure_screen(*park_popup_);} // ==== world spawner ==== the option
             catch(const std::exception& e){std::cerr<<"FE screen Popup unavailable: "<<e.what()<<'\n';}       // popups in the open world too (825C6548)
             if(extras_)try{ // ==== cheat codes ==== Extras > Enter Cheat Code: the keyboard stand-in, drawn over Extras by the screen itself
@@ -1997,6 +2068,8 @@ private:
     std::unique_ptr<assets::TextEntryPopup> cheat_entry_; // ==== cheat codes ==== owned here, opened and drawn by ExtrasScreen (code_popup)
     std::unique_ptr<assets::TextEntryPopup> name_entry_;  // ==== text entry ==== the team / teammate name, TeamManagementScreen::name_popup
     std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows
+    std::unique_ptr<assets::ChoicePopup> end_popup_;      // ==== Party Play ==== 0xD5 / 0xD9 over the end options (open_end_popup)
+    std::optional<bool> end_popup_answer_;
     std::unique_ptr<assets::ObjectQuickMenuScreen> quick_menu_; // ==== skate.Park editor ==== FE state 54 (objectdropper/objectquickmenu)
     bool catalog_is_park_=false;                          // the dropper catalogue holds the park worlds' (terrain + DMO) items
     bool lt_down=false,rt_down=false;                     // the triggers as the editor last saw them (LT 10 / 54, RT 7 / 51)
@@ -2264,8 +2337,9 @@ private:
     std::unique_ptr<assets::HudCountdownScreen> hud_countdown_;
     std::unique_ptr<assets::HudSpotFoundScreen> hud_spotfound_; // ==== Party Play ==== challenge/spotfound
     std::unique_ptr<assets::HudLeaderboardScreen> hud_leaderboard_;
-    std::unique_ptr<assets::HudAbdScreen> hud_abd_; // ==== online ==== hud2/hudabd
-    bool trick_display_off_=false; // ==== online ==== hide_trick_display, this frame
+    std::unique_ptr<assets::HudAbdScreen> hud_abd_;              // ==== Party Play ==== hud2/hudabd
+    bool trick_display_hidden_=false;                            // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, false)
+    std::map<std::string,std::string,std::less<>> trick_gestures_; // ==== Party Play ==== trick_gesture's cache
     std::unique_ptr<assets::HudThrowMessageScreen> hud_throw_message_; // ==== online ==== hud2/hudthrowmes
     std::unique_ptr<assets::HudVotingScreen> hud_voting_; // ==== online ==== hud2/hudonlinevoting
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;

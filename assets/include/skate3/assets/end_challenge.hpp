@@ -35,6 +35,9 @@ public:
     explicit ThrowdownResultsScreen(std::shared_ptr<const AptMovieContext>);
     void setup(std::vector<EndMissionOption> slots, int throwdown_type, std::string title, std::vector<ThrowdownRow> rows, bool won);
     std::optional<EndMissionOption> take_choice() { auto c = choice_; choice_.reset(); return c; }
+    // The option the button would pick (A / B / X = slots 0 / 1 / 2, resolved), without picking it: the host asks TU3's popups
+    // (OptionSelect 0x825F13F8: 0xD5 Exit Party Play, 0xD9 Retry / Rematch) over the screen first.
+    std::optional<EndMissionOption> option_for(FeInput) const;
     std::vector<std::string> sounds;
 protected:
     bool on_input(FeInput) override;
@@ -55,6 +58,7 @@ public:
     void setup(std::vector<EndMissionOption> slots, bool won, bool killed_it);
     // The option the player chose (resolved), once; the screen asks to close after a choice.
     std::optional<EndMissionOption> take_choice() { auto c = choice_; choice_.reset(); return c; }
+    std::optional<EndMissionOption> option_for(FeInput) const; // as ThrowdownResultsScreen::option_for
     std::vector<std::string> sounds; // Audio.PlaySound cue names (FE_SOUND_RESULTS_SCREEN), drained by the host
 protected:
     bool on_input(FeInput) override;

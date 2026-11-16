@@ -7,54 +7,8 @@
 #include <vector>
 
 namespace skate3::assets {
-// The original hud2/hudabd movie: S.K.A.T.E.'s trick panel (component ABDHUD over ABDHUDData): the trick the leader SET, the
-// trick the follower just tried (COPY) and the already-been-done list.
-// RECOVERED (movie bytecode, private/hud-data/actions/*_hudabd.txt, and ABDHUD::Update 826675E0; side-session notes
-// online-skate-hud.md): SetState 1 Show(true) + UpdateAll, 2 Show(false), 3 UpdateAll, 4 the list, 5 the set trick, 6 the copy
-// trick, 7 / 8 the list visible / hidden, 100 / 101 the title and the two trick panels shown / hidden. Natives on HUDComponents:
-// ABD_GetNumTricksInList -> N; ABD_GetTrickHalNames -> N names then N spins (a spin above 0 shows as name + " " + spin);
-// ABD_GetTrickSetData / ABD_GetTricCopyData -> [name, gesture, spin] (an empty item is ["#", "none", 0]);
-// ABD_GetMoveToUpperPosition -> bool. The component, when its data is dirty, sends 4, 5, 6, 7 / 8, 100 / 101 for the parts
-// that changed; Show sends 1, Hide 2. The copy panel plays "success" / "failed" by comparing the copy with the set trick.
-// HOST: a trick's gesture art (gFETrickGuideGestures of its first input) is not looked up, so the items carry "none".
-class HudAbdScreen final : public AptHost {
-public:
-    struct Trick {
-        std::string name = "#";      // a HAL id, or "#literal"; "#" = empty
-        std::string gesture = "none";
-        int spin = 0;                // degrees (180 x the air's half turns); 0 = none shown
-        bool operator==(const Trick&) const = default;
-    };
-    struct Data {
-        std::vector<Trick> list;     // the list's slots in slot order (an empty slot: "#")
-        Trick set, copy;
-        bool list_visible = true, gesture_visible = true;
-        bool operator==(const Data&) const = default;
-    };
-    explicit HudAbdScreen(std::shared_ptr<const AptMovieContext>);
-    ~HudAbdScreen() override;
-    void set(const Data&);            // the data; refreshes the changed parts when shown
-    void show(bool on);
-    bool showing() const { return shown_; }
-    void update(double seconds);
-    void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
-    std::function<std::string(std::string_view id)> localize; // FELanguage.GetLocalizedFormatString (UTF-8)
-    std::function<const AptTextureBinding*(std::string_view)> textures; // the gesture item's art (host lookup)
-    const AptTextureBinding* image_texture(std::string_view name) const override { return textures ? textures(name) : nullptr; }
-    std::vector<std::string> sounds;  // Audio.PlaySound cues for the host (FE_SOUND_GESTURE_COPY_SUCCESS / _FAIL)
-    const std::set<std::string>& missing() const { return missing_; }
-    AptValue global(std::string_view) override;
-    AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
-private:
-    void state(int);
-    std::shared_ptr<const AptMovieContext> movie_;
-    std::unique_ptr<AptPlayer> player_;
-    AptValue screen_;
-    Data data_;
-    bool shown_{};
-    double clock_{};
-    std::set<std::string> missing_;
-};
+// The round HUD movies of an online game that Party Play does not host (hud2/hudabd, S.K.A.T.E.'s trick panel, is
+// hud_abd.hpp).
 
 // The original hud2/hudthrowmes movie: the big S-K-A-T-E / 1-U-P letters when a player takes one (component
 // ThrowDownMessageHUD, HUD2.ShowSkateMessage 82850F18: state, skate mode, flag).

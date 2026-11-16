@@ -107,7 +107,9 @@ inline std::optional<IndicatorSplineTu3> find_indicator_spline_tu3(
             const auto header = base + headers + j * 64;
             const auto id = (std::uint64_t{word(header + 8)} << 32) | word(header + 12);
             if (id != guid) continue;
-            if ((word(header + 48) & (world_space ? 3u : 1u)) == 0) return std::nullopt; // as find_indicator_spline
+            // as find_indicator_spline for the shapes; a world-space arena spline asked for by its id is taken whatever its flags (S.K.A.T.E.'s
+            // arena outlines carry flag 8, film_univ_05's grind highlight flag 2: Party Play section 14)
+            if (!world_space && (word(header + 48) & 1u) == 0) return std::nullopt;
             IndicatorSplineTu3 s;
             s.flags = word(header + 48);
             s.segments = (std::min)(word(header + 52), 64u);

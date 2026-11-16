@@ -527,6 +527,10 @@ add_test(NAME respawn_camera_vs_rust COMMAND skate3_respawn_camera_tests "${_res
 
 if(MSVC)
   target_compile_options(skate3_deck_viewer PRIVATE /bigobj)
+  # main.cpp's run_viewer keeps about 620 KB of locals in one frame, and the owners it calls add 200 KB more, which left the default
+  # 1 MB main-thread stack a few KB short (Party Play 2026-11-15: a stack overflow, or an access violation past the guard page, while
+  # loading a free-play scene). 16 MB is reserved, and committed only as it is used.
+  target_link_options(skate3_deck_viewer PRIVATE /STACK:16777216)
 endif()
 
 # TU3 ScoreModule port (research/SCORING_1TO1.md): rule tests on synthetic data, and TU3-derived scenarios on the user's own

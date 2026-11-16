@@ -659,6 +659,7 @@ struct DebugViewer::Impl {
     // ==== replay-camera-menu ==== set_replay_look (one frame) and the inputs of the default colour matrix (post_fx/colour_matrix, the
     // stand-in for TU3's block A at Presentation+0x7A90, whose fill was not traced: PROVISIONAL)
     std::optional<DebugViewer::ReplayLook> replay_look;
+    std::optional<std::array<float, 3>> lens_warp; // ==== Party Play ==== postfx/main's fisheye warp (the fisheye pass's f_Fisheye_Warp)
     std::vector<render::RibbonVertex> replay_overlay;
     struct ColourInputs { float c = 1.f, m = 0.5f, s = 1.f; std::array<float, 4> b{}, k{1.f, 1.f, 1.f, 0.f}; };
     std::array<ColourInputs, 2> colour_defaults{}; // near, far
@@ -1883,6 +1884,7 @@ struct DebugViewer::Impl {
                 retail_shadows = offload([&]{return load_retail_shadow_data(*options.game_big_dir, options.shadow_location,
                                                                             skate ? std::string_view(skate->name) : std::string_view{});});
                 renderer->set_board_occlusion_texture(*retail_shadows->board_occlusion);
+                if (retail_shadows->vignette_gradient) renderer->set_vignette_texture(*retail_shadows->vignette_gradient); // ==== Party Play ==== the fisheye pass
                 const auto& c = retail_shadows->cascades;
                 std::cout << "RETAIL_SHADOWS cascade_shadowmap half_extents=" << c.half_extent[0] << ',' << c.half_extent[1] << ','
                           << c.half_extent[2] << " margin=" << c.depth_margin << " sigma=" << c.blur_sigma_5 << ',' << c.blur_sigma_3
@@ -2035,6 +2037,15 @@ struct DebugViewer::Impl {
                 params.bloom={options.bloom,true,false,value(0x1C226B5FDD1A430Dull),value(0x9EF7C9EADE67E97Cull),value(0xF3DCD6B381BCE484ull),value(0x88EBAC70289B826Dull)};
             }
             load_park_postfx(db,bloom);
+            // ==== Party Play ==== the fisheye pass's f_Fisheye_Warp: postfx/main's three floats PostFX::SetParameters loads into PostFX+0x440
+            // every frame (fields ..5E35E90C, ..09FC3D00, ..5DF6C989; research/PARTY_PLAY.md section 13). INFERRED that +0x440 is the
+            // shader's c1 (the name hash of the effect's parameter table was not resolved); z = 1 puts the vignette's black edge at
+            // r = 0.94 of the screen height, where the retail capture has it.
+            if(const auto* postfx_main=db.find_collection("postfx","main"))try{
+                const auto number=[&](std::uint64_t key){const auto f=db.resolve_field(*postfx_main,key);if(!f||!f->value||f->value->raw.size()!=4)throw std::runtime_error("postfx/main field");return f->value->as_float();};
+                lens_warp={number(0x03D419B25E35E90Cull),number(0xC83E225B09FC3D00ull),number(0xD35E9A015DF6C989ull)};
+                std::cout<<"LENS fisheye warp ("<<(*lens_warp)[0]<<", "<<(*lens_warp)[1]<<", "<<(*lens_warp)[2]<<") from postfx/main\n";
+            }catch(const std::exception& e){std::cout<<"LENS no fisheye warp: "<<e.what()<<'\n';}
             try{if(options.colour_grade){renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
             std::cout<<"WORLD_EXPOSURE "<<params.world_exposure<<" [fixed authored maximum; reference baseline, not adaptive Xbox verification]\n";
         }
@@ -2707,6 +2718,26 @@ struct DebugViewer::Impl {
             const auto look = *std::exchange(replay_look, std::nullopt);
             auto& q = photo_params.emplace(params); // a copy: `params` persists
             q.ice_postfx = true; // PostFX 0x827F4D28: set 4414 while ICELITEManager::IsEditorOn
+            // ==== Party Play ==== an NIS take (research/PARTY_PLAY.md section 13). R: 4414's bits 0x20 / 0x1000 make sub_827EE180 draw
+            // postfx_basictex_fisheyePS (the noise bit 0x80 stays off). I: f_Fisheye_Warp = postfx/main's warp, f_VignetteUVOffset
+            // (0, 0.25, 0, 0) (row 0 of the 512 x 2 gradient, offset 0: the retail capture's black edge at r = 0.94), f_bTint
+            // (0, 1, 0, 0) (PostFX+0xD66 = 1, as the uber pass's). Only for the hosts that ask (the Replay Editor's look keeps none).
+            if (look.fisheye && lens_warp) {
+                q.lens.enabled = true;
+                q.lens.warp[0] = (*lens_warp)[0]; q.lens.warp[1] = (*lens_warp)[1]; q.lens.warp[2] = (*lens_warp)[2]; q.lens.warp[3] = 0.f;
+                q.lens.vignette_uv_offset[0] = 0.f; q.lens.vignette_uv_offset[1] = 0.25f; q.lens.vignette_uv_offset[2] = 0.f; q.lens.vignette_uv_offset[3] = 0.f;
+                q.lens.tint[0] = 0.f; q.lens.tint[1] = 1.f; q.lens.tint[2] = 0.f; q.lens.tint[3] = 0.f;
+            }
+            // The take's bloom (ICEUserChannelBloom 82678780 -> live +0x94 / +0x98; SetParameters' ICE branch reads them, its mapping onto
+            // the bloom pass was not traced). HOST: the threshold moves the bloom collection's by the take's offset from the ICE default
+            // 1.4 (the cuts' -0.23 makes the pass's threshold negative: the whole frame blooms, the retail white flash), and the
+            // intensity scales the bloom's two contributions by its ratio to the ICE default 0.5.
+            static const bool bloom_direct = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_LENS_BLOOM_DIRECT") == 0 && e; std::free(e); return on; }(); // test aid (A / B): the take's threshold as the pass's
+            // The offset's weight: SetParameters' ICE branch halves the live threshold (827F3D20: bloomThreshold * 0.5) before the bloom
+            // setup 827EF1F0 (R factor; I that the port's pass takes it as an offset). Test aid SKATE3_LENS_BLOOM_K=<k> replaces 0.5.
+            static const float bloom_k = [] { char* e = nullptr; std::size_t n = 0; float k = 0.5f; if (_dupenv_s(&e, &n, "SKATE3_LENS_BLOOM_K") == 0 && e) k = std::strtof(e, nullptr); std::free(e); return k; }();
+            if (look.bloom_threshold) q.bloom.threshold = bloom_direct ? *look.bloom_threshold : params.bloom.threshold + bloom_k * (*look.bloom_threshold - 1.4f);
+            if (look.bloom_intensity) { const float k = *look.bloom_intensity / 0.5f; q.bloom.medium = params.bloom.medium * k; q.bloom.fine = params.bloom.fine * k; }
             if (look.green_screen) {
                 // RenderMan +0x347AC: the set loses bloom ((set & ~0x17) | 2, 0x827F5038); SetParameters takes its default branch (the
                 // keyed colours unused, sub_827E0E68 false); the draw predicate 0x827F9D40 skips every non-skater entity; 0x827FE8D8 fills

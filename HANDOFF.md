@@ -6,11 +6,19 @@ online-round-intro.md, online-voting-hud.md, online-round-hud-port.md (for the P
 - THE TRICK HUD RECORD: frames carry the trick display's state of their skater (the Rust port's hud_record.rs, 16 words);
   `online_hud_record.hpp`, `ScoreFeed::hud_record` (sent every tick) and `ScoreFeed::watched_step` (the trick display fed from
   the watched player's records while the round's view is on that player). A Skate 2 game watching this port had a blank trick HUD.
-- S.K.A.T.E.: `assets/hud_skate.hpp` hosts hud2/hudabd (already been done list, set trick, copy trick with the stick gesture art;
-  `ChallengeHud::Abd` is now TU3's ABDHUDData) and hud2/hudthrowmes (the big letter per ShowSkateMessage, 1-Up's too). A Skate 2
-  graph's trick numbers are facts trick indices: they are resolved through the Skate 2 tables now (they were read as scorable
-  ids). `HUD2.Show("main", TrickDisplayHUD, false)` is kept (`ChallengeHud::main_shown`): S.K.A.T.E. hides the normal trick
-  display for the whole game, as both games' scripts ask.
+- S.K.A.T.E.: the trick panel (hud2/hudabd: already been done list, set trick, copy trick with the stick gesture art) is PARTY
+  PLAY's host (`assets/hud_abd.hpp`, its `ChallengeHud::Abd` and natives), fed by the online round block; `assets/hud_skate.hpp`
+  hosts hud2/hudthrowmes (the big letter per ShowSkateMessage, 1-Up's too). A Skate 2 graph's trick numbers are facts trick
+  indices: they are resolved through the Skate 2 tables now (they were read as scorable ids). S.K.A.T.E. hides the normal trick
+  display for the whole game (`ChallengeHud::trick_display`), as both games' scripts ask.
+- PARTY PLAY MERGED AGAIN (party-play 3eb2043 into online, same day): this session had built its own hudabd host before seeing
+  that party-play had one since 2026-11-15 (the user had pointed at it: "the partyplay version has alot of these challenges
+  fleshed out have look now"). The merge keeps party-play's and drops this branch's copy. It also brings Party Play's intro
+  fisheye and bloom (the online scene show uses both), the arena outline, the waiting players' bodies, the confirmation popups.
+  LESSON: before building a round screen here, `git log online..party-play` and read side-session `party-play-*.md`.
+  STILL TO COME from party-play (uncommitted there on 2026-11-16: `assets/hud_party.hpp` HudThrowMesScreen, HudDpoScreen,
+  HudHomScoringScreen): at the next merge keep ITS throw-message host and drop `HudThrowMessageScreen` here, and feed its DPO
+  (1-Up's score to beat) and Hall of Meat scoring screens from the online round block.
 - THE VOTE: hud2/hudonlinevoting (`HudVotingScreen`) in rounds of three or more; a press of another button changes the vote.
 - THE INTRO SCENE: `nis_show.hpp` plays the scene the round is counting (`Host::scene_view`): camera, grade, banner, HUD off.
   Display only; the round's count and the leader's announcement are untouched.
@@ -286,6 +294,81 @@ rebuilt.
   use |COM v|. Details and addresses: research/AUDIO_CORE_PORT.md "Falling wind". Diagnostic: SKATE3_SOS_TRACE=1.
 - Not heard on speakers by Claude; the user merged without testing. If a wind-like sound still plays while rolling, the rocket
   jet layer above 35 km/h (still on the old decoded-WAV renderer, in-repo builds only) is the next suspect.
+PARTY PLAY POPUPS OVER THE CROSSBAR AND THE END OPTIONS (2026-11-16, branch `party-play`; the entries below stay as written):
+- Over the crossbar: TU3's OpenPopup puts the popup on the FE popup list over the current state (the crossbar stays up). New
+  PauseFrontEnd::push_crossbar_popup (crossbar drawn and current under it, the popup gets the input, Start ignored); before, the
+  Exit / Restart confirmation replaced the crossbar over a black screen.
+- End options (R, FrontEndState_EndChallengeOptions::OptionSelect 0x825F13F8): Exit Party Play always asks popup 0xD5, Retry /
+  Rematch ask popup 0xD9 (WARNING / ID_REMATCH_CONFIRM_MESSAGE / No, Yes; templates 0x8302804C + 56 n read from tu3-mapped.bin) when
+  +61 = OpenContinueRetryDialog's first argument (the party graphs' "won") is set; No keeps the end options. Port: the end screens'
+  option_for, PauseMenuHost::open_end_popup (its own sk8popup), main.cpp asks first; D-pad / stick move the end popup.
+- Test aid: --menu-input endrel/N:action (N frames after the results open); SKATE3_PARTY_SHOTS end_* popup shots.
+- Checked hidden: popup3 (crossbar under the popup), endpop2 (Hall of Meat: Rematch -> 0xD9 -> No, Exit -> 0xD5 -> down -> Yes -> exit),
+  0 validation messages; ctest 198/198. research/PARTY_PLAY.md section 13.
+
+PARTY PLAY CONFIRMATION POPUP NAVIGATION (2026-11-15, branch `party-play`; the entries below stay as written):
+- User: in the Exit Party Play / Restart Challenge popup the pad could not move between No and Yes.
+- Cause (R): popup/sk8popup's UpdateInput (movie 0x17E3) hands every key but a cancelling AptPrevious to
+  mcPanel.mMenuPicker.UpdateInput, which moves the highlight; assets::ChoicePopup::on_input kept its own index on up / down
+  and never called update_input, so the movie's highlight never moved (every ChoicePopup: park flows, world spawner too).
+- Fix: ChoicePopup forwards up / down to the movie and takes the row from Game.OnMenuHilight(menu, row) (the clamped step
+  stays as the fallback, INFERRED). Hidden check runs popup1 / popup2 (scratch runs_popup.ps1): research/PARTY_PLAY.md 13.
+
+PARTY PLAY S.K.A.T.E. HUD, SPAWN SLOTS, ARENA LINES, LOADING STALLS (2026-11-15, branch `party-play`; the entries below stay as written):
+- User: party load frame rate bad; S.K.A.T.E. wrong (retail: no multiplier / trick text, tricks listed down the left side); Piers spawn
+  wrong; missing the arena lines. Retail clip M:\videos\Videos\2026-11-15 16-44-28\2026-11-15 16-44-28_BOTTOM.mp4 (skate_indu_02).
+- Trick display: R skate's setup_skate HUD2.Show('main', TrickDisplayHUD (8), false) hides trickdisplay2 for the game (complete shows it
+  again); the port ignored the 'main' group: now ChallengeHud::trick_display -> PauseMenuHost::set_trick_display_hidden.
+- ABD column: R hud2/hudabd (ABDHUD 14, vtable 0x82305CD8; states 1/2 show/hide, 4 list, 5 set, 6 copy, 7/8 list visibility; natives
+  ABD_GetNumTricksInList / ABD_GetTrickHalNames / ABD_GetTrickSetData / ABD_GetTricCopyData / ABD_GetMoveToUpperPosition). New
+  assets/src/hud_abd.cpp (HudAbdScreen, a RetailScreen); ChallengeHud::Abd = TU3 ABDHUDData (HAL name, first-input gesture, 180 x spins;
+  "#"/"none"/0 empty; ring list 0x8256CE20); HAL from ScoreFeed::trick_hal, gesture from db.big scoring_trick TrickButtonInputs
+  (PauseMenuHost::trick_gesture, read at run time). Side notes party-play-skate-hud.md.
+- Spawn: R GetSpawnLocation 0x82910EB0 spawn slots (+0x60 count, +0x64 offset, 112-byte entries) by posID, else -5 m world Z per posID;
+  ParkLocation::spawn_slots + assets::spawn_location for every party teleport (leader 11 m further along the pier, as retail).
+- Arena lines: type-1 VisualIndicators item = world-space EB0021 spline in the challenge's mission group (party_play::Host::arena_spline),
+  drawn as the location ribbon's SplineBlock at the spline centre; I: ribbon from ribbon_indicator "default" (the item has none).
+- Loading stalls (HOST): party data read on a worker from scene load (Host::prepare), the scene's skater is player 1's pro (no intro
+  swap), swaps wait for a 20-frame stable wanted pro (0.6 s each: replace_character re-uploads the whole visual map).
+  research/PARTY_PLAY.md section 14.
+
+PARTY PLAY EXIT / RESTART ROWS, NEXT PLAYER'S STANCE, INTRO FISHEYE + BLOOM (2026-11-15, branch `party-play`; the entries below stay as written):
+- User's retail test of 63acf9b: waiting-player collision works; no way to leave Party Play (no pause row); after a bail the next player
+  stood on the wrong foot; wants the intro's fisheye + filters. Sonnet traces: side notes party-play-pause.md, party-play-fisheye.md.
+- Pause: a party scene's crossbar is TU3's "#Party Play" mode (selector 0x8261B1F0 mode 7, vtable 0x82303EBC: Restart Challenge, Exit
+  Party Play, Replay Editor, Trick Guide, Game Settings, Sign In). Both rows ask first (WARNING popups ID_QUIT_GAME_MESSAGE_NO_DATA_LOSS
+  / ID_OPTIONS_MENU_RETRY_CHALLENGE, No / Yes; PauseMenuHost::confirm_crossbar_row); Yes on Exit leaves for the district in the Career
+  mode (TU3 Flow message 30: unload, GM_SinglePlayer, career skater; HOST district reload), Yes on Restart posts restartchallenge
+  (the graph replays from its intro). Start is refused while the graph has Pause.DisablePauseMenuAndBackpack on (intro, ready, 3-2-1).
+- Stance: R the party teleport (cMsgTeleport -> PlayerUI 82899560 -> OnCommand case 5 -> SpawnFootForwardStance) spawns each turn in a
+  stance, never the ridden one; the port sets each pro's natural stance (characters_marquee regular flag) at the swap and requests its
+  leading foot (GraphSkater::natural_checkpoint_stance); waiting players' stand mirrored for regular pros (bank is goofy-authored).
+- Fisheye: R PostFX+3420 = 4414 in an NIS -> final pass postfx_basictex_fisheyePS (translated: renderer/shaders/fisheye.frag,
+  FrameParams::lens, VulkanRenderer::set_vignette_texture = miscboot.big globaltextures.rx2 vignette_gradient); I constants: warp =
+  postfx/main (0.72, 0.9, 1.0), offset (0, 0.25, 0, 0), tint.y 1 (retail black edge at r = 0.94 matches). Bloom: take channel 13 (now
+  loaded with 15 in trick_guide.cpp), HOST mapping threshold + 0.5 x (take - 1.4) (R factor bloomThreshold * 0.5), intensity / 0.5.
+  Test aids SKATE3_PARTY_NIS_SHOTS, SKATE3_NO_LENS, SKATE3_LENS_BLOOM_K / _DIRECT. Open: SetParameters' VMX use of the ICE fisheye
+  block (not run through vmx_run.py). research/PARTY_PLAY.md section 13.
+
+PARTY PLAY WAITING PLAYERS SOLID + KNOCKED OVER, LEADERBOARD LINE (2026-11-15, branch `party-play`; the entries below stay as written):
+- User's retail clip (players cant be hit.mp4, Wrong Hole = ots_dwtn_02_ol): ollie into the standing waiting player, both bail.
+- New tools/deck_viewer/party_ghost_body.hpp: each shown waiting player's skeleton = the skater profile's 24 parts posed on his stand
+  (map_animation_parts) + his board box, external bodies in the live solve (main.cpp party_set_shapes). Within 2.5 m of the live
+  skater it is simulated in its own DeckLab (drives to the stand, CollisionEffectTime slackens them, each part takes the push the
+  live solve gave it: new DeckLab::SolvedContacts::external_velocities). Knocked over by TU3's ground check from his side (pose
+  error > Wipeout_GroundMaxSquash 0.6, or contact force: riding skeleton x0.5 vs 8.5 x 1.5, ragdoll unscaled vs 8.5), then
+  WipeoutGround Enter + ragdoll weights; lies until the next turn. TU3 has no other skater-on-skater rule (Sonnet trace, side note
+  party-play-skater-hit.md). Checked: bail into him knocks him over (both lie side by side like retail), head hit = 0.40 m stagger.
+  HOST: solid only once the live skater was 1.5 m clear of him this turn (the one skater changes pro on top of the last player).
+  Diagnostics SKATE3_PARTY_GHOST_AHEAD=<m>, SKATE3_PARTY_TRACE=1.
+- Leaderboard: no-variant text is "#Unknown" (Reset 0x8266A5D0 -> SetContestVariantNameString 0x8266A800), which the movie hides;
+  the port sent "#" -> empty band under the title (Spot 01-06, HOM). "Session Spot" stays for CumulativeScoring spots (10-14).
+- STACK: main.cpp run_viewer's frame is ~620 KB (dumpbin: sub rsp 0x9B508) and the owners it calls add ~200 KB, so the default
+  1 MB main-thread stack was a few KB from overflowing; this branch's additions tipped it (0xC00000FD loading the free-play scene
+  after a party). tools/deck_viewer/CMakeLists.txt now links skate3_deck_viewer with /STACK:16777216 (16 MB reserve); the new
+  header's functions are noinline and the waiting player's skeleton lives on the heap. Anyone growing run_viewer: watch this.
+  research/PARTY_PLAY.md section 12.
+
 PARTY PLAY THREE ITEMS DONE (2026-11-15, branch `party-play`; the PARTY PLAY entries below stay as written, the OPEN ITEMS entry is now done):
 - Press A screen: FeBlur normal floors 90/85/81 (was the dark 30). The retail capture at 60 fps proves it: equal-channel fade steps
   (tint 240..105, 15 per FE update) then R > G > B at x0.114/0.100/0.080; the port now keeps x0.124/0.111/0.101 (was 0.013).

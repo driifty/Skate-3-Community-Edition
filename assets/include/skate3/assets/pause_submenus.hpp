@@ -447,8 +447,10 @@ struct PopupWait {
     std::function<void()> elapsed;
 };
 // A TU3 option popup over popup/sk8popup (FE popup templates: a title, a description and 0..n option ids, e.g.
-// ID_SKATEPARK_ALREADY_EXISTS with [ID_COMMON_YES, ID_COMMON_NO]). The movie's menu picker moves the highlight; the host keeps
-// the same index (up / down, clamped: INFERRED) and reports A as chosen(index), B (when cancelable) as cancelled(). A popup
+// ID_SKATEPARK_ALREADY_EXISTS with [ID_COMMON_YES, ID_COMMON_NO]). The movie's menu picker moves the highlight (sk8popup's
+// UpdateInput hands every key but a cancelling B to mcPanel.mMenuPicker.UpdateInput, R) and reports the row with
+// Game.OnMenuHilight(menu, row); the host keeps that index (stepped and clamped first, INFERRED, for a picker that reports
+// nothing) and reports A as chosen(index), B (when cancelable) as cancelled(). A popup
 // without options (0x26 ID_ONLINE_SIGNING_IN) has nothing for A to choose (INFERRED: the movie offers no button).
 class ChoicePopup final : public RetailScreen {
 public:

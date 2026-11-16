@@ -467,8 +467,10 @@ void DeckLab::tick(const CollisionWorld& world){
         last_contacts_.insert(last_contacts_.end(),separate_debug.begin(),separate_debug.end());}
     solved_.rows.clear();for(const auto& c:constraints)solved_.rows.push_back(c.words);
     solved_.actor_base=actor_base;solved_.target_base=target_base;solved_.world_id=world_index;
-    solved_.external_base=external_base;solved_.external_bodies.clear();solved_.external_groups.clear(); // ==== living world ====
-    for(auto& e:external_){solved_.external_bodies.push_back(e.body);solved_.external_groups.push_back(e.group);
+    solved_.external_base=external_base;solved_.external_bodies.clear();solved_.external_groups.clear();solved_.external_velocities.clear(); // ==== living world ====
+    for(std::size_t x=0;x<external_.size();++x){auto& e=external_[x];solved_.external_bodies.push_back(e.body);solved_.external_groups.push_back(e.group);
+        {auto body=e.body;auto reaction=reactions[external_base+x];dynamic_update_candidate(body,reaction,profile_.simulation,e.inertia,reference_body_candidate()); // ==== Party Play ====
+         solved_.external_velocities.push_back({f(body[8]),f(body[9]),f(body[10])});}
         for(unsigned k=0;k<3;++k)e.body[4+k]=u(f(e.body[4+k])+f(e.body[8+k])*f(profile_.simulation[40]));} // HOST: on at its velocity until the owner places it again
     solved_.pool_base=pool_base;solved_.pool_bodies.clear();solved_.pool_groups.clear(); // ==== DMO physics ====
     if(pool_size){solved_.pool_bodies=pool_->body_words();solved_.pool_groups=pool_->groups();}

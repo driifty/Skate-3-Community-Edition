@@ -111,8 +111,10 @@ public:
     // hold the reaction ids: board parts 0..6, hook 7, skater actor_base + part,
     // targets target_base + i, the static world world_id.
     // ==== living world ==== the external capsules follow the world: external_base + i, their bodies and groups.
+    // ==== Party Play ==== external_velocities: each external body's linear velocity after the solve (its reaction through the body
+    // update): the push the owner otherwise drops (a simulated waiting player takes it, tools/deck_viewer/party_ghost_body.hpp).
     struct SolvedContacts{std::vector<std::array<std::uint32_t,64>> rows;std::size_t actor_base{},target_base{},world_id{};
-        std::size_t external_base{};std::vector<BodyWords> external_bodies;std::vector<std::uint32_t> external_groups;
+        std::size_t external_base{};std::vector<BodyWords> external_bodies;std::vector<std::uint32_t> external_groups;std::vector<Vec3> external_velocities;
         std::size_t pool_base{};std::vector<BodyWords> pool_bodies;std::vector<std::uint32_t> pool_groups;}; // ==== DMO physics ==== the body pool (ids pool_base..), words before integration
     // ==== DMO physics ==== (viewer/examples/dmo_physics.hpp; research/park_editor/entry_exit.md 5.12) the rigid bodies of another pool
     // stepped in THIS simulation. TU3 runs one rw::physics simulation for the SkaterPool (skater and board assemblies) and the DMOPool

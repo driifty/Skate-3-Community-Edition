@@ -104,6 +104,15 @@ public:
     bool manuals_are_connectors = true;
     scoring::ScoreModule& module_mut() { return *module_; } // ==== online ==== the challenge's pattern input (online_facts_frame.hpp)
     const scoring::ScorableCatalog& catalog() const { return retail_->catalog; }
+    // ==== Party Play ==== a scorable's scoring_trick HAL name (TrickName_HAL, ABDHUDData's trick name: the movie localizes it), else
+    // "##" + its localized label (a literal for the FE localizer); "" for an unknown id.
+    std::string trick_hal(int scorable) const {
+        const auto* info = retail_ ? retail_->catalog.info(scorable) : nullptr;
+        if (!info) return {};
+        if (const auto* t = retail_->tricks.find(info->name); t && !t->label.empty()) return t->label;
+        return "##" + trick_label(info->name);
+    }
+    std::string trick_collection(int scorable) const { const auto* info = retail_ ? retail_->catalog.info(scorable) : nullptr; return info ? info->name : std::string(); }
     const std::string& last_log() const { return log_; }
     const std::string& current_identifier() const { return current_identifier_; }
     const MissionTelemetry& telemetry() const { return telemetry_; }
@@ -388,6 +397,12 @@ public:
         return found == watched_keys_.end() ? nullptr : &found->second;
     }
     std::string trick_display_name(std::string_view collection) const { return retail_ ? trick_label(collection) : std::string(collection); }
+    // ==== online ==== as trick_hal (above) for a collection: its TrickName_HAL, else "##" + its label (a literal).
+    std::string trick_hal_of(std::string_view collection) const {
+        if (!retail_ || collection.empty()) return {};
+        if (const auto* t = retail_->tricks.find(collection); t && !t->label.empty()) return t->label;
+        return "##" + trick_label(collection);
+    }
     // ==== online ==== A WATCHED skater's record (the round's view is on another player): one step of its trick display, through
     // a second TrickNameDisplay fed what PhysOutModule_Hud::Update reads (the trick by its key, spins, flips, the sequence and
     // wipeout pulses). True when `input` changed. HOST: no context list, no momentum timer (the record carries neither).

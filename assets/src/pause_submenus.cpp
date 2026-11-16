@@ -1462,13 +1462,25 @@ void ChoicePopup::on_open() {
 }
 bool ChoicePopup::on_input(FeInput in) {
     const int n = static_cast<int>(options.size());
-    if (in == FeInput::up && index_ > 0) --index_;
-    else if (in == FeInput::down && index_ + 1 < n) ++index_;
-    else if (in == FeInput::select && n > 0) { if (chosen) chosen(index_); return true; }
+    if (in == FeInput::up || in == FeInput::down) {
+        if (in == FeInput::up && index_ > 0) --index_;
+        else if (in == FeInput::down && index_ + 1 < n) ++index_;
+        // sk8popup UpdateInput (0x17E3 in the movie): any key but a cancelling AptPrevious goes to mcPanel.mMenuPicker.UpdateInput, which
+        // moves the highlight and answers Game.OnMenuHilight (native below). Without it the highlight never moved (Party Play's Exit /
+        // Restart confirmations, 2026-11-15).
+        update_input(key_of(in));
+        return false;
+    }
+    if (in == FeInput::select && n > 0) { if (chosen) chosen(index_); return true; }
     else if (in == FeInput::back && cancelable) { if (cancelled) cancelled(); return true; }
     return false;
 }
 std::optional<AptValue> ChoicePopup::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    if (object == "Game" && method == "OnMenuHilight") { // the picker's row (menu, row), as the other menu_picker screens read it
+        const int row = static_cast<int>(arg_number(args, 1));
+        if (row >= 0 && row < static_cast<int>(options.size())) index_ = row;
+        return AptValue{};
+    }
     if (object != "Popup") return std::nullopt;
     if (method == "GetDescription") return AptValue::of(description_id);
     if (method == "GetTitle") return AptValue::of(title_id);

@@ -133,6 +133,14 @@ public:
         if (!any) return std::nullopt;
         return g;
     }
+    // The take's bloom (ICE channel; party_play_host.hpp nis_bloom): threshold and intensity where its interval enables it.
+    struct Bloom { float threshold = 1.4f, intensity = 0.5f; };
+    std::optional<Bloom> bloom() const {
+        if (phase_ != Phase::take || tracks_.empty() || !tracks_.front().bloom) return std::nullopt;
+        const auto [f, v] = tracks_.front().bloom->at(param());
+        if (f.empty() || !f[0] || v.size() < 2) return std::nullopt;
+        return Bloom{v[1], v[0]};
+    }
     // The take's overlay id (eSk8HUDNISState: 2 / 6 = the SpotFound banner); 0 once the black starts coming in.
     int overlay() const { return phase_ == Phase::take && !tracks_.empty() && total_ - elapsed_ > kFadeTicks ? overlay_ : 0; }
     float black() const { return black_; }
