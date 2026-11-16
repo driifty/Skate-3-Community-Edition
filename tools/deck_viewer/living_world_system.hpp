@@ -375,6 +375,11 @@ public:
             a->join_p = {(*authored_spawn)[12], (*authored_spawn)[13], (*authored_spawn)[14]};
             a->join_q = helpers::rotation_of(*authored_spawn);
             a->join_time = 0.f;
+            { // ==== career story ==== the locator floats over the ground (Shingo's Turn: 0.13 m over the line's deck height, events=1
+              // "off the ground"); retail's AI is a physical skater and stands on the ground through the countdown: the line's height
+                const float deck_height = sample_path(*a->line, 0.f).position[1];
+                if (std::fabs(deck_height - a->actor.world[13]) < 0.5f) { a->actor.world[13] = deck_height; a->join_p[1] = deck_height; }
+            }
             const auto& m = *authored_spawn;
             const auto s0 = sample_path(*a->line, 0.f);
             const Mat4 sk = pose_matrix(s0.skater, s0.position), bd = pose_matrix(s0.board, s0.position);
@@ -3346,6 +3351,11 @@ private:
         a.deck_turn = false;
         a.join_time = -1.f;
         if (!a.active) a.fade = 0.f; // a new Actor (SkaterManager::SpawnAi 82598600)
+        // ==== career story ==== (user play 2026-11-16, Shingo's Turn against retail: "the start is really buggy ... in retail he
+        // just starts like on his board") a challenge's skater is THERE when the challenge starts: retail shows him standing on
+        // his board as the screen comes back, with no fade. The 1 s fade-in is the ambient spawn's (HOST) and left him a ghost,
+        // or after a restart not drawn at all, through the countdown.
+        if (a.leader) a.fade = 1.f;
         // ==== career story ==== (user play 2026-11-15: "sliding along in A pose"; seen after a retry: arms straight out through
         // the countdown) a placed skater stands on the idle ride CLIP. ride() would hand him the graph's pose, and a graph that
         // has not been evaluated yet (new, and the skater is pinned until the countdown ends) still holds its reference pose.

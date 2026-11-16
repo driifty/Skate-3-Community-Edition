@@ -11472,7 +11472,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(menu->killed_it_screen())for(const auto& m:menu->killed_it_screen()->missing())if(central_missing.insert(m).second)std::cout<<"KILLED_IT native not answered: "<<m<<'\n';
                     for(const auto& m:central->missing())if(central_missing.insert(m).second)std::cout<<"HUD_CENTRAL native not answered: "<<m<<'\n';}
                 for(const auto& [frame,path]:mission_shots)if(viewer.presented_frames()==frame){viewer.request_screenshot(path);std::cout<<"MISSION_SHOT frame "<<frame<<" trail points "<<ftl_trail.size()<<" -> "<<path.string()<<'\n';}
-                if(menu&&menu->hud_timer_screen())menu->hud_timer_screen()->set_time(mission_host->follow_remaining()); // ==== missions ==== FollowTheLeaderRemainingTimer on hud2/hudtimer
+                // ==== missions ==== FollowTheLeaderRemainingTimer. Retail shows it as a plain number of seconds where the distance
+                // readout was (the user's retail clip, 2026-11-16), not on hud2/hudtimer's 0:09.58 clock: MissionHost::distance_hud_model.
+                if(menu&&menu->hud_timer_screen())menu->hud_timer_screen()->set_time(std::nullopt);
 #if defined(SKATE3_HAS_CHALLENGE)
                 // ==== career story ==== the Leaderboard HUD (HUD2 component 10): the game's hud2/leaderboardhud movie shows the
                 // standings the graph keeps (contests, races, 1-Ups) instead of text rows in the objective box
@@ -11530,7 +11532,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         return axis==0?-component(2):axis==2?component(0):component(1);};
                     // User's retail-reference correction: the endpoint arrow appears when the leader reaches its endpoint.
                     const auto& mission_definition=mission_host->definition();
-                    if (mission_host->leader_reached_end_volume() && mission_definition.endpoint_indicator && options.game_big_dir) {
+                    if ((mission_host->leader_reached_end_volume() || mission_host->endpoint_shown()) && mission_definition.endpoint_indicator && options.game_big_dir) {
                         const auto& endpoint=*mission_definition.endpoint_indicator;
                         if (endpoint_guid!=endpoint.spline_guid) {
                             endpoint_guid=endpoint.spline_guid;

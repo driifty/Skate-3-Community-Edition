@@ -196,6 +196,7 @@ private:
     // by h_F391D911B79101B2 as eChallengeFlow.Lose -> CentralMessageHALIDChallengeFailed -> the end screen.
     std::optional<float> follow_remaining_;
     bool leader_end_volume_reached_{};
+    bool endpoint_event_{}; // presentation event 66 ran (the finish indicator is shown)
     std::uint64_t failures_{}, timer_ends_{};
     std::string last_failed_id_,failed_message_;
     static std::string format_objective(std::string value,std::optional<float> distance_meters){
@@ -378,6 +379,7 @@ public:
     // The follow countdown (seconds left) while it runs; leader_arrived() starts it once per attempt.
     std::optional<float> follow_remaining()const{return follow_remaining_;}
     bool leader_reached_end_volume()const{return leader_end_volume_reached_;}
+    bool endpoint_shown()const{return endpoint_event_;} // presentation event 66 ran: the finish indicator is up
     bool follow_active()const{return runtime_!=nullptr;}
     // An objective of the running challenge already latched complete (its spline indicator stops glowing).
     bool objective_latched(std::size_t index)const{if(!runtime_)return true;const auto& o=runtime_->mission().objectives;return index>=o.size()||latched_.contains(o[index].name);} // a challenge is running (its endpoint indicator is up)
@@ -428,7 +430,7 @@ public:
         runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);
         kill_it_replay_=career_completed(m->id)&&!m->killed_it_groups.empty();
         photographer_.reset();++photographer_version_;
-        ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
+        ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;
         last_tick_=(std::numeric_limits<std::uint64_t>::max)();
         std::cout<<"MISSION_ENTRY anywhere "<<m->id<<" ("<<m->title<<"): place the photographer (LB + B)"<<std::endl;return true;}
     bool is_anywhere(std::string_view id)const{const auto* m=catalog_.find(id);return m&&anywhere(*m);}
@@ -590,6 +592,8 @@ public:
         const auto* mission=active_mission();
         if(mission&&mission->follow_max_distance_meters&&leader_distance_&&*leader_distance_>=0.f&&!follow_remaining_&&(!retail_graph_||graph_distance_meter_)){ // hidden once the leader is in FTLEndVolume
             model.visible=true;model.meters=leader_distance_;model.max_meters=mission->follow_max_distance_meters;
+        }else if(mission&&mission->follow_max_distance_meters&&follow_remaining_){ // the end countdown takes the readout's place (whole seconds, red)
+            model.visible=true;model.countdown=static_cast<int>(std::ceil((std::max)(0.f,*follow_remaining_)));
         }
         return model;
     }
@@ -676,7 +680,7 @@ public:
         entries_.leave();initial_=m;reset();
         runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);
         kill_it_replay_=career_completed(m->id)&&!m->killed_it_groups.empty();
-        ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
+        ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;
         last_tick_=(std::numeric_limits<std::uint64_t>::max)();
         std::cout<<"MISSION_ENTRY retry "<<m->id<<'\n';return true;}
     const std::string& last_completed_id()const{return last_completed_id_;}
@@ -687,7 +691,7 @@ public:
         if(!runtime_)return false;
         const auto& m=runtime_->mission();
         std::cout<<"MISSION_QUIT "<<m.id<<" (global/abandonchallenge; quit speech "<<(m.audio_player_quit.empty()?std::string("-"):m.audio_player_quit)<<" not played)"<<std::endl;
-        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;
         sequence_active_=false;callout_.reset();presentations_.clear();return true;}
     // ==== missions ==== SignUp.SetAutoSignUp (completion scripts, RECOVERED): the challenge whose sign-up opens after the
     // end screen's Continue. Kept pending until the viewer can route to its sign-up and open the poster (user retail
@@ -711,7 +715,7 @@ public:
         const auto& mission=*chosen;
         runtime_=std::make_unique<missions::ObjectiveRuntime>(mission);
         kill_it_replay_=career_completed(mission.id)&&!mission.killed_it_groups.empty();
-        entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;sequence_active_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();
+        entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;sequence_active_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();
         std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)"<<std::endl;return true;}
     void map_signup(std::string_view id){if(freeplay_||!entries_.open(id))throw std::runtime_error("Map challenge has no source-backed signup in this mode");std::cout<<"MISSION_ENTRY map confirmation "<<id<<'\n';}
     bool modal()const{return entries_.state()==missions::EntryController::State::confirmation;}
@@ -721,7 +725,7 @@ public:
     // mChallengeInfo, mState_UpdateObjectives, ID_COMMON_BACK). The game stays paused while it is open.
     bool objectives_view_open()const{return objectives_view_;}
     void open_objectives_view(){if(runtime_){objectives_view_=true;std::cout<<"MISSION_PAUSE Challenge Objectives "<<runtime_->mission().id<<std::endl;}}
-    void reset(){if(runtime_)runtime_->reset();owned_pending_tick_.reset();callout_.reset();presentations_.clear();requests_.clear();testers_.clear();tester_guids_.clear();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();completed_groups_.clear();latched_.clear();completed_names_.clear();acc_={};follow_remaining_.reset();leader_end_volume_reached_=false;sequence_active_=false;}
+    void reset(){endpoint_event_=false;if(runtime_)runtime_->reset();owned_pending_tick_.reset();callout_.reset();presentations_.clear();requests_.clear();testers_.clear();tester_guids_.clear();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();completed_groups_.clear();latched_.clear();completed_names_.clear();acc_={};follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;sequence_active_=false;}
     bool input(WORD buttons,bool key_accept,bool key_decline,bool paused,std::string_view scripted={},bool suppress_actions=false){
         if(freeplay_)return false;
         const auto pressed=[&](WORD bit){return (buttons&bit)&&!(previous_buttons_&bit);};
@@ -988,6 +992,10 @@ public:
                 else if(ev.type==3u){last_speech_=ev.arg1+" "+ev.arg2;presentation_speech_.push_back({ev.arg1,std::atoi(ev.arg2.c_str())}); // -> the game's speech (main.cpp)
                     if(speech_logged_.insert(last_speech_).second)std::cout<<"MISSION_SPEECH "<<ev.arg1<<" line "<<ev.arg2<<" ("<<g.objective<<" "<<g.source<<")\n";}
                 else if(ev.type==4u){float seconds=0.f;try{seconds=std::stof(ev.arg1);}catch(...){}if(seconds>0.f){g.wait=seconds;break;}}
+                // ==== career story ==== 66: show a visual indicator (arg1 its style, e.g. race_final; arg2 its name). Shingo's Turn
+                // runs it on the first objective's activation, and retail shows the finish arrow from the start of the challenge
+                // (the user's retail clip, 2026-11-16). The port's one mission indicator is the endpoint arrow: shown from here on.
+                else if(ev.type==66u){endpoint_event_=true;std::cout<<"MISSION_ENDPOINT shown by presentation event 66 "<<ev.arg1<<' '<<ev.arg2<<" ("<<g.objective<<' '<<g.source<<")\n";}
                 else std::cout<<"MISSION_PRESENTATION event "<<ev.type<<(ev.arg1.empty()?"":" "+ev.arg1)<<(ev.arg2.empty()?"":" "+ev.arg2)<<" ("<<g.objective<<" "<<g.source<<"; not run)\n";
             }
         }
@@ -1077,7 +1085,7 @@ public:
     void graph_abandoned(){
         if(!runtime_)return;
         std::cout<<"MISSION_ABANDONED "<<runtime_->mission().id<<" [retail state graph]"<<std::endl;
-        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;
         sequence_active_=false;callout_.reset();presentations_.clear();
     }
 private:

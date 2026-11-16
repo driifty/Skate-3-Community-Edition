@@ -324,6 +324,21 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
 - Then (2026-11-16; section 38): the photo picker's sticks work: left stick turns the held photo's camera about the
   skater, right stick zooms the lens (HOST rates and limits: TU3's stick reader was not recovered); Y and another
   shot reset. Test hook actions photo_rotate / photo_zoom. Depth of field (X) is still not done (no DOF pass).
+- Then (2026-11-16 evening; research/CAREER_STORY.md section 39): USER REPORT 5, Shingo's Turn (ftl_univ_03) played in the
+  port and in retail (clips M:\videos\Videos\our version.mp4 and 2026-11-16 18-52-34.mp4): "feet keep clipping in the
+  board / tricks are wrong / angles of the skater is off", the trail should fade near the player, the end timer differs,
+  the start is buggy. FOUND: the follow leader had neither of the two things the player's skater has. FIXED (c242149 and
+  the commit after): (1) npc_feet.hpp plants his feet on the DRAWN deck (two-bone IK, off in the air; ctest npc_feet);
+  (2) his root follows Skeleton::UpdateRootTransforms 82BE0318 like skeleton_root.hpp (the pose's deck joint on the
+  board, heading aligned, attitude from a reckoning stand-in = the recorded skater frame's up) instead of being
+  rooted in the recorded board frame; (3) the deck's rest rotation from the bank's riding pose; (4) no fade-in at the
+  start and he stands on the ground; (5) the trail is a short fading streak; (6) the end countdown is plain seconds
+  in the distance readout; (7) presentation event 66 shows the finish arrow from the start. Diagnostics:
+  SKATE3_LW_DIAG board_gap=1 / leader_feet=off / leader_root=board. OPEN from the report: after a restart the player
+  camera hides Reda behind the player's body; flip tricks in the air not compared with retail; the bench grind at the
+  end; the OWNED emblem; riders (contest / 1-Up) and ambient skaters do not have (1) and (2). THE USER HAD THE TEST
+  BUILD OPEN: everything was checked in a separately linked skate3_deck_viewer_dev.exe (session scratchpad
+  build_dev.ps1); builds\career-story's real exe must be rebuilt (and the full ctest run) once their game is closed.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

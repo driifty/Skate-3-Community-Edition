@@ -1168,3 +1168,93 @@ The picker movie shows the hints "LS Rotate camera" and "RS Zoom camera". Until 
 
 Still not done in the picker: depth of field (X). TU3 cycles 0, 0.05, 0.1, 0.15, 0.2 and posts
 `cMsgNISPhotoAdjustDOFIntensity`; the port's renderer has no depth-of-field pass.
+
+## 39. The follow leader against retail: feet, body, start, trail, end countdown (2026-11-16, user report 5)
+
+The user played Shingo's Turn (`ftl_univ_03`, the leader is Reda) in the port and in retail and sent both clips
+(`M:\videos\Videos\our version.mp4`, `M:\videos\Videos\2026-11-16 18-52-34.mp4`). Their words: "the shingos turn
+animations are soo off man / the feet keep clipping in the board / the tricks are wrong / angles of the skater is off",
+then "the line has like smoothing it fades on the bit thats close to me / the ender timer is different its like the
+normal countdown / the start is really buggy in our in retail he just starts like on his board / i think you need to
+add the same shit you do for the player character to fix this".
+
+### What was wrong (measured)
+
+The leader replays a recorded line. His deck is drawn at the line's recorded orientation; his body is the stock graph's
+pose. Two things the player's skater has were missing for him:
+
+1. Nothing put his feet on the drawn deck. `SKATE3_LW_DIAG=board_gap=1` prints the angle between the drawn deck and
+   the pose's own deck joint per graph tree: 5 degrees in plain riding and pushing (constant), salad grind 10,
+   noseslide 16, 50-50 8 (peaks of 58), ollie 20 (peaks of 50). The feet stand on the pose's deck, so they cut through
+   the drawn one.
+2. His body was rooted in the recorded BOARD frame at the line point. So the body leaned with every pitch and roll of
+   the deck (a salad grind's nose-up, a 50-50's tilt) and took the deck's turn in slides on top of the turn the slide
+   pose already holds.
+
+The constant 5 degrees came from the deck's rest rotation being captured once from the live pose, at a tick where the
+pose was still blending out of the placement clip `R_IDLE_RIDE_N_0_CYC`, whose deck joint points the other way round
+than the graph poses' (measured: 175 degrees apart).
+
+### What retail does, and the port's version of it
+
+- RECOVERED (the player's port, `tools/deck_viewer/skeleton_root.hpp`, TU3 `Skeleton::UpdateRootTransforms` 82BE0318):
+  `animation -> world = T(board position) x reckoning x heading alignment x T(-animation board translation)`. The
+  animation's deck joint sits on the board; the heading alignment turns the animation so its deck points along the
+  real deck (re-derived every ground tick, kept in the air); the attitude is the reckoning frame's, not the deck's.
+- RECOVERED (the player's port, `foot_ik.hpp`, TU3 foot IK 82BEDCF8 ...): the feet are solved onto the physical deck.
+- Retail's AI skater is a physical skater, so both apply to it. The port's leader has no physics, so:
+  - `living_world_system.hpp`: the leader's root follows the same formula. HOST stand-in for the reckoning: the up of
+    the line's recorded SKATER frame and the facing of the earlier rule. The heading comes from the pose's deck joint
+    (the nearer of its two half-turns); the air keeps the last heading and deck offset. The drawn board sits at the
+    line point. `leader_root=board` restores the old root.
+  - `npc_feet.hpp` (HOST model of the foot IK, not a port of the physical solve): a foot standing on the pose's deck
+    (inside the deck's outline, near its top) is carried by the rotation pose-deck -> drawn-deck and its leg is bent
+    with a two-bone solve that keeps the knee's side; eased out over the first 0.08 s of an air and in over 0.12 s
+    on the ground. `leader_feet=off` disables it. ctest `npc_feet`.
+  - The deck's rest rotation comes from the bank's riding pose (turned half round to match the graph pose's deck).
+- After: the gap is 3.4 degrees riding, 2.3 pushing, 2.6 in the noseslide; on the 50-50 ledge grind by the bookstore
+  he stands upright, sideways, with both feet on the board, as in the retail clip (before: bent over, tilted with the
+  board). Session notes `runs\rootA\compare3.jpg`.
+
+### The start
+
+- Retail: the screen comes back with Reda standing on his board about 10 ft ahead; he waits about 1.5 s and pushes off.
+- The port: the ambient spawn's 1 s fade-in left him a ghost through the countdown: a challenge's skater now starts
+  at full opacity. His start slot floats 0.13 m over the ground (the locator's height): he now stands at the line's
+  deck height. Seen in a hidden run: visible and standing from the first frame.
+- NOT fixed: after a RESTART the player's camera frames the player left of centre and the player's own body hides
+  Reda for the countdown (he is there: the leader camera shows him). Retail frames the player right of centre. That
+  is the player camera's framing after a teleport, not the leader.
+
+### The trail
+
+Retail's trail is a short pale streak behind the leader's board, a few metres long, gone before it reaches a follower
+who is close. The port drew all 71 points (about 17 m) as a solid blue band. HOST (guided by the clip; the follow
+indicator's own visual record and its fade graph were never read): opacity falls from the newest point to nothing
+over 4.5 m, the alpha pass under the additive band is weak, the band is 0.6 of the `smallarrow` width
+(`tools/deck_viewer/follow_trail.hpp`).
+
+### The end
+
+- Retail shows the end countdown as a plain number of seconds, red, where the distance readout was ("10", "9" ...).
+  The port showed hud2/hudtimer's `0:09.58`. Now `HudDistanceModel::countdown` puts the whole seconds in the distance
+  readout (INFERRED the same movie; the native that feeds it was not traced).
+- The finish ARROW: retail shows the large down arrow at the end from the start of the challenge. The graph runs
+  presentation event 66 (`race_final`, the indicator `ftl_univ_03_vi_01`) on the first objective's activation; the port
+  logged it as "not run" and showed its endpoint arrow only once the leader had arrived. Event 66 now shows it
+  (`MissionHost::endpoint_shown`). Seen in a hidden run: the arrow over the finish, the red "9" of the countdown.
+- NOT done: the OWNED emblem animation (the port shows "Challenge Complete!" first), and Reda's bench grind at the
+  very end of the route (the port's leader ends beside the bench).
+
+### Not looked at yet
+
+- Flip tricks in the air: the board spins from the record, the body plays the graph's flip clip; whether each recorded
+  trick is the one retail shows was not compared frame by frame.
+- Contest / 1-Up riders and ambient skaters do not have the feet step or the new root (only the follow leader).
+
+### Method
+
+Hidden runs of `ftl_univ_03` with `--mission-leader-cam --mission-follow-diag 0.5` (under 1 s the stand-in is put
+on the leader's trail every 40 frames, so the challenge does not fail) and `--mission-shot-at`; presented frame = the
+log's "graph grind ... at frame N" + about 75. The user had the test build open, so the exe was linked beside it as
+`skate3_deck_viewer_dev.exe` (session scratchpad `build_dev.ps1`; `run_hidden.ps1` takes `SKATE3_TEST_EXE_NAME`).
