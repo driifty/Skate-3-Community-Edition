@@ -1,3 +1,15 @@
+PARTY PLAY POPUPS OVER THE CROSSBAR AND THE END OPTIONS (2026-11-16, branch `party-play`; the entries below stay as written):
+- Over the crossbar: TU3's OpenPopup puts the popup on the FE popup list over the current state (the crossbar stays up). New
+  PauseFrontEnd::push_crossbar_popup (crossbar drawn and current under it, the popup gets the input, Start ignored); before, the
+  Exit / Restart confirmation replaced the crossbar over a black screen.
+- End options (R, FrontEndState_EndChallengeOptions::OptionSelect 0x825F13F8): Exit Party Play always asks popup 0xD5, Retry /
+  Rematch ask popup 0xD9 (WARNING / ID_REMATCH_CONFIRM_MESSAGE / No, Yes; templates 0x8302804C + 56 n read from tu3-mapped.bin) when
+  +61 = OpenContinueRetryDialog's first argument (the party graphs' "won") is set; No keeps the end options. Port: the end screens'
+  option_for, PauseMenuHost::open_end_popup (its own sk8popup), main.cpp asks first; D-pad / stick move the end popup.
+- Test aid: --menu-input endrel/N:action (N frames after the results open); SKATE3_PARTY_SHOTS end_* popup shots.
+- Checked hidden: popup3 (crossbar under the popup), endpop2 (Hall of Meat: Rematch -> 0xD9 -> No, Exit -> 0xD5 -> down -> Yes -> exit),
+  0 validation messages; ctest 198/198. research/PARTY_PLAY.md section 13.
+
 PARTY PLAY CONFIRMATION POPUP NAVIGATION (2026-11-15, branch `party-play`; the entries below stay as written):
 - User: in the Exit Party Play / Restart Challenge popup the pad could not move between No and Yes.
 - Cause (R): popup/sk8popup's UpdateInput (movie 0x17E3) hands every key but a cancelling AptPrevious to

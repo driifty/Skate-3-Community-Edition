@@ -31,16 +31,19 @@ void EndChallengeScreen::setup(std::vector<EndMissionOption> slots, bool won, bo
     killed_it_ = killed_it;
     choice_.reset();
 }
-bool EndChallengeScreen::on_input(FeInput input) {
+std::optional<EndMissionOption> EndChallengeScreen::option_for(FeInput input) const {
     // FrontEndState_EndChallengeOptions::ReceiveInput 825F12E8: A / B / X pick option 0 / 1 / 2 (the glyphs AddItem
     // gave them). INFERRED: the FeInput select / back / option codes are the A / B / X buttons of the crossbar tables.
     int index = input == FeInput::select ? 0 : input == FeInput::back ? 1 : input == FeInput::option ? 2 : -1;
-    if (index < 0) return false;
+    if (index < 0) return std::nullopt;
     int count = 0;
     while (count < static_cast<int>(slots_.size()) && slots_[count] != EndMissionOption::Unknown) ++count;
-    if (index >= count) return false;
-    choice_ = resolve_end_mission_option(slots_[index], won_);
-    return true;
+    if (index >= count) return std::nullopt;
+    return resolve_end_mission_option(slots_[index], won_);
+}
+bool EndChallengeScreen::on_input(FeInput input) {
+    choice_ = option_for(input);
+    return choice_.has_value();
 }
 std::optional<AptValue> EndChallengeScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     if (object == "Mission") {
@@ -77,11 +80,14 @@ void ThrowdownResultsScreen::setup(std::vector<EndMissionOption> slots, int thro
     won_ = won;
     choice_.reset();
 }
-bool ThrowdownResultsScreen::on_input(FeInput input) {
+std::optional<EndMissionOption> ThrowdownResultsScreen::option_for(FeInput input) const {
     const int index = input == FeInput::select ? 0 : input == FeInput::back ? 1 : input == FeInput::option ? 2 : -1;
-    if (index < 0 || index >= static_cast<int>(slots_.size()) || slots_[static_cast<std::size_t>(index)] == EndMissionOption::Unknown) return false;
-    choice_ = resolve_end_mission_option(slots_[static_cast<std::size_t>(index)], won_);
-    return true;
+    if (index < 0 || index >= static_cast<int>(slots_.size()) || slots_[static_cast<std::size_t>(index)] == EndMissionOption::Unknown) return std::nullopt;
+    return resolve_end_mission_option(slots_[static_cast<std::size_t>(index)], won_);
+}
+bool ThrowdownResultsScreen::on_input(FeInput input) {
+    choice_ = option_for(input);
+    return choice_.has_value();
 }
 std::optional<AptValue> ThrowdownResultsScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     static const bool trace = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_TRACE_THROWDOWN") == 0 && e; std::free(e); return on; }();

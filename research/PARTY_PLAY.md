@@ -501,8 +501,21 @@ mark the spot once the turn runs.
   - Port: a party scene's crossbar is "#Party Play" (main.cpp `menu_options.crossbar_mode`); the two rows keep the crossbar up and the
     host asks first (`PauseMenuHost::confirm_crossbar_row`, the park flows' sk8popup popup); Yes closes the front end, then Exit leaves
     the party at once (the end screen's district reload at the skater's position, HOST for TU3's in-place unload) and Restart posts
-    `restartchallenge` to the graph. Start does not open the menu while the graph has the pause disabled. Not done: the end screen's
-    Exit / Rematch popups (0xD5 / 0xD9) before their actions.
+    `restartchallenge` to the graph. Start does not open the menu while the graph has the pause disabled.
+  - Over the crossbar (2026-11-16): StateManagerFrontEndBase::OpenPopup puts the popup on the FE's popup list over the current state, so
+    the crossbar (state 56) stays up under it. `PauseFrontEnd::push_crossbar_popup` keeps the crossbar drawn and current under the popup,
+    gives the popup the input, and Start is ignored while it is up (the popup list, as over the park editor); before, the popup replaced
+    the crossbar and the screen behind it was black.
+  - The end options' popups (R, FrontEndState_EndChallengeOptions::OptionSelect 0x825F13F8): Exit Party Play (option 16) always opens
+    popup 0xD5 (template 0x8302804C + 56 x 213: ID_COMMON_WARNING_TITLE / ID_QUIT_GAME_MESSAGE_NO_DATA_LOSS / ID_COMMON_NO, ID_COMMON_YES,
+    callback sub_825F1B08); Retry / Rematch (1 / 2) open popup 0xD9 (template 217: WARNING / ID_REMATCH_CONFIRM_MESSAGE / No, Yes,
+    callback sub_825F1A08) when the state's +61 is set, else run sub_825F1A08(0, 1) at once. +61 is FrontEnd.OpenContinueRetryDialog's
+    first argument (0x82854360): spot_battle and hall_of_meat pass true, 1up challengeWon, skate true unless the winner is an npc, so a
+    party's Rematch asks. Only Yes runs the option; No closes the popup and the end options stay (the state is not popped). Port:
+    `EndChallengeScreen` / `ThrowdownResultsScreen::option_for` (the option a button picks, unpicked), `PauseMenuHost::open_end_popup`
+    (its own sk8popup ChoicePopup drawn over the end screens), main.cpp asks before the choice and applies it on Yes; the end popup moves
+    with the D-pad or the left stick. I: B cancels both (as the crossbar's confirmations); the end screen 1-Up shows after
+    Online.LeaveGame (no OpenContinueRetryDialog) keeps +61 clear, so its Rematch does not ask.
   - The popup's No / Yes (R, fixed 2026-11-15 after the user's test: the pad could not move): sk8popup's UpdateInput (movie 0x17E3)
     passes every key but a cancelling AptPrevious to `mcPanel.mMenuPicker.UpdateInput`, which moves the highlight and reports the
     row with `Game.OnMenuHilight(menu, row)`. `assets::ChoicePopup` now forwards up / down and keeps that row (its own clamped step is

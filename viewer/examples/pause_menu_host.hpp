@@ -261,6 +261,34 @@ public:
         auto* screen=open_end_screen();if(!screen)return std::nullopt;
         if(screen->input(input)){screen->close();return screen->take_choice();}
         return std::nullopt;}
+    // ==== Party Play ==== the option a button would pick on the open end options (throwdown results or end challenge), unpicked.
+    std::optional<assets::EndMissionOption> end_option_for(assets::FeInput input)const{
+        if(throwdown_results_active())return throwdown_results_->option_for(input);
+        if(const auto* screen=open_end_screen())return screen->option_for(input);
+        return std::nullopt;}
+    // FrontEndState_EndChallengeOptions::OptionSelect 0x825F13F8 (R): Exit Party Play (16) always opens popup 0xD5 and Retry /
+    // Rematch (1 / 2) popup 0xD9 when the state's +61 is set (OpenContinueRetryDialog's first argument, the graphs' "won"), both
+    // WARNING / description / No, Yes (templates at 0x8302804C + 56 n); only Yes (1) runs the option (sub_825F1B08 / sub_825F1A08),
+    // No closes the popup and the end options stay (the state is not popped). B cancels: I (as the crossbar's confirmations).
+    bool open_end_popup(std::string description){
+        if(!end_popup_)return false;
+        end_popup_->title_id="ID_COMMON_WARNING_TITLE";end_popup_->description_id=std::move(description);
+        end_popup_->options={"ID_COMMON_NO","ID_COMMON_YES"};end_popup_->default_option=0;end_popup_->cancelable=true;
+        end_popup_answer_.reset();
+        end_popup_->chosen=[this](int i){end_popup_answer_=i==1;};
+        end_popup_->cancelled=[this]{end_popup_answer_=false;};
+        if(end_popup_->is_open())end_popup_->close();
+        end_popup_->open();std::cout<<"END_POPUP "<<end_popup_->description_id<<'\n';return true;}
+    bool end_popup_active()const{return end_popup_&&end_popup_->is_open()&&!end_popup_answer_;}
+    // A pad input for the popup; the answer (true = Yes) once it closes.
+    std::optional<bool> end_popup_input(assets::FeInput input){
+        if(!end_popup_active())return std::nullopt;
+        if(end_popup_->input(input))end_popup_->close();
+        return std::exchange(end_popup_answer_,std::nullopt);}
+    // Yes: the end options leave with the chosen option (the state pops).
+    void close_end_screens(){
+        if(throwdown_results_active())throwdown_results_->close();
+        if(auto* screen=open_end_screen())screen->close();}
     assets::HudObjectiveScreen* hud_objective_screen()const{return hud_objective.get();}
     assets::HudDistanceScreen* hud_distance_screen()const{return hud_distance.get();}
     assets::FreeSkateOptionsScreen* freeskate_options_screen()const{return freeskate_options.get();}
@@ -324,8 +352,10 @@ public:
             // ==== skate.Park editor ==== over the TU3 editor (FE state 53 / 55, or its quick menu) the popup is an overlay: the
             // editor's movie stays under it and is the current screen again after the choice, with no pause menu in between (TU3:
             // StateManagerFrontEnd's popup list over the state, E+52 / S+52 = 1 until the callback). Elsewhere (Save Park, My Parks)
-            // it replaces the screen as before.
-            if(!((park_editor_on_top()||park_editor_under_overlay())&&pause_fe->push_overlay("ParkPopup")))pause_fe->open_screen("ParkPopup");
+            // it replaces the screen as before. ==== Party Play ==== over the crossbar (a "#Party Play" row's confirmation) it is TU3's
+            // popup over the crossbar state: the crossbar stays drawn under it and is current again after the choice.
+            if(pause_fe->in_crossbar()&&pause_fe->push_crossbar_popup("ParkPopup")){}
+            else if(!((park_editor_on_top()||park_editor_under_overlay())&&pause_fe->push_overlay("ParkPopup")))pause_fe->open_screen("ParkPopup");
             std::cout<<"PARK_POPUP "<<description<<(wait.cancelable?" (B cancels)":"")<<'\n';
         });
     }
@@ -907,7 +937,7 @@ public:
             if(park_edit_.fe_mode==2)for(const auto d:directions)pause_fe->input(d); // the catalogue lists (the sticks drive the cursor elsewhere)
             previous_buttons=buttons;
         } else
-        if (pressed(XINPUT_GAMEPAD_START)&&!editor_overlay&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()){
+        if (pressed(XINPUT_GAMEPAD_START)&&!editor_overlay&&!pause_fe->crossbar_popup_open()&&entry_model.view!=assets::MissionEntryModel::View::confirmation&&!cas_open()&&!replay_active()){
             if(!pause_fe->active())queue_fe_sound(0x69374FA0u); // TU3 FE pre-handler 825EB998: fe pause_menu, then the Start hub (state 56)
             pause_fe->toggle();} // the replay editor reads Start itself (help) // Edit Skater: Start is not a pause // the park editor's quick menu / popups: Start is ignored (825CFEE8, the popup list)
         if(!replay_active())replay_pad_seeded_=false;
@@ -1013,6 +1043,7 @@ public:
             if(!pause_fe->active()&&!loading_outro)throwdown_results_->render(pause_vertices,pause_batches);
             if(td_trace)std::cerr<<"THROWDOWN done"<<std::endl;}
         if(throwdown_results_){for(const auto& cue:throwdown_results_->sounds)dispatch_sound(cue);throwdown_results_->sounds.clear();}
+        if(end_popup_&&end_popup_->is_open()){end_popup_->update(dt);if(!pause_fe->active()&&!loading_outro)end_popup_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 0xD5 / 0xD9
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
@@ -1616,6 +1647,8 @@ private:
         // Create > Save Park (park modes; flow 0x8270A278): name the park with the keyboard (ID_SKATEPARK_NAME_PARK, its current
         // name), then save. The port's park save: the name in private/parks/<park>.name beside the layout My Parks lists.
         if(const auto context=load_movie("source/screens/popup/sk8popup")){
+            try{end_popup_=std::make_unique<assets::ChoicePopup>(context);configure_screen(*end_popup_);} // ==== Party Play ==== over the end options
+            catch(const std::exception& e){std::cerr<<"FE screen Popup (end options) unavailable: "<<e.what()<<'\n';}
             try{park_popup_=std::make_unique<assets::ChoicePopup>(context);configure_screen(*park_popup_);} // ==== world spawner ==== the option
             catch(const std::exception& e){std::cerr<<"FE screen Popup unavailable: "<<e.what()<<'\n';}       // popups in the open world too (825C6548)
             if(extras_)try{ // ==== cheat codes ==== Extras > Enter Cheat Code: the keyboard stand-in, drawn over Extras by the screen itself
@@ -1990,6 +2023,8 @@ private:
     std::unique_ptr<assets::TextEntryPopup> cheat_entry_; // ==== cheat codes ==== owned here, opened and drawn by ExtrasScreen (code_popup)
     std::unique_ptr<assets::TextEntryPopup> name_entry_;  // ==== text entry ==== the team / teammate name, TeamManagementScreen::name_popup
     std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows
+    std::unique_ptr<assets::ChoicePopup> end_popup_;      // ==== Party Play ==== 0xD5 / 0xD9 over the end options (open_end_popup)
+    std::optional<bool> end_popup_answer_;
     std::unique_ptr<assets::ObjectQuickMenuScreen> quick_menu_; // ==== skate.Park editor ==== FE state 54 (objectdropper/objectquickmenu)
     bool catalog_is_park_=false;                          // the dropper catalogue holds the park worlds' (terrain + DMO) items
     bool lt_down=false,rt_down=false;                     // the triggers as the editor last saw them (LT 10 / 54, RT 7 / 51)

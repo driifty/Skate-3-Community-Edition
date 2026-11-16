@@ -3793,6 +3793,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // sends the graph restartchallenge
         std::string party_pause_row;
         bool party_end_open=false;WORD party_buttons=0;
+        // the end option waiting for its popup's Yes (0xD5 / 0xD9), and the end options' +61 (OpenContinueRetryDialog's "won")
+        std::optional<assets::EndMissionOption> party_end_asked;bool party_end_won=false;int party_stick=0;std::uint64_t party_end_frame=0;
         std::optional<assets::FeInput> party_fe_scripted;                          // a --menu-input select / back / option for the party screens
 #endif
         std::vector<Mat4> cas_bind_inverse;      // inverse(T * CAC bind global) per bone
@@ -10337,6 +10339,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const WORD pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (pad&bit)&&!(party_buttons&bit);};
                     std::optional<assets::FeInput> party_in;
                     if(edge(XINPUT_GAMEPAD_A))party_in=assets::FeInput::select;else if(edge(XINPUT_GAMEPAD_B))party_in=assets::FeInput::back;else if(edge(XINPUT_GAMEPAD_X))party_in=assets::FeInput::option;
+                    { // the end options' popup (0xD5 / 0xD9) moves No / Yes with the D-pad or the left stick past half way (fe_stick's 0.5)
+                        const int stick=pad_state.Gamepad.sThumbLY>16383?1:pad_state.Gamepad.sThumbLY<-16384?-1:0;
+                        if(menu->end_popup_active()&&!party_in){
+                            if(edge(XINPUT_GAMEPAD_DPAD_UP)||(stick>0&&party_stick<=0))party_in=assets::FeInput::up;
+                            else if(edge(XINPUT_GAMEPAD_DPAD_DOWN)||(stick<0&&party_stick>=0))party_in=assets::FeInput::down;}
+                        party_stick=stick;}
                     party_buttons=pad;
                     if(party_fe_scripted){party_in=*party_fe_scripted;party_fe_scripted.reset();}
                     if(menu->party_start_active()&&party_in){
@@ -10362,17 +10370,36 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // final standings on the leaderboard HUD (hud2/leaderboardhud), which stays up beside the end options.
                         if(type==1||type==2)party_end_open=menu->open_throwdown_results(slots,type,title,rows,true)||menu->open_end_challenge(slots,true,false);
                         else party_end_open=menu->open_end_challenge(slots,true,false);
+                        party_end_frame=viewer.presented_frames(); // --menu-input endrel/N
                         party_shot("results",20);
                         std::cout<<"PARTY_PLAY end screen ("<<slots.size()<<" options, winner "<<ctx.winner<<")\n";
                         for(std::size_t i=0;i<ctx.results.rows.size();++i){const auto& r=ctx.results.rows[i];std::string v;for(const auto& x:r.values)v+=" "+(x.kind==party_play::V::Kind::Number?std::to_string(static_cast<long long>(x.n)):x.s);
                             std::cout<<"PARTY_PLAY result "<<i+1<<": "<<r.name<<v<<'\n';}
                     };
-                    if(ctx.results.dialog=="continue_retry"&&!party_end_open){ctx.results.dialog="continue_retry_open";open_end(ctx.results.end_options);}
+                    if(ctx.results.dialog=="continue_retry"&&!party_end_open){ctx.results.dialog="continue_retry_open";party_end_won=ctx.results.retry_allowed;open_end(ctx.results.end_options);}
                     // the graph left the game (1up's party branch: Online.LeaveGame): the party's own options (INFERRED), not the
                     // single-player Continue_Retry / Retry_Quit its show_results set before branching
-                    if(party->finished()&&!party_end_open&&party_after_end.empty()&&ctx.results.dialog!="continue_retry_open"){party_after_end="ask";open_end({});}
+                    // (I: no OpenContinueRetryDialog here, so +61 is not set and Rematch does not ask)
+                    if(party->finished()&&!party_end_open&&party_after_end.empty()&&ctx.results.dialog!="continue_retry_open"){party_after_end="ask";party_end_won=false;open_end({});}
                     if(party_end_open&&party_in){
-                        auto choice=menu->throwdown_results_active()?menu->throwdown_results_input(*party_in):menu->end_challenge_input(*party_in);
+                        std::optional<assets::EndMissionOption> choice;
+                        if(menu->end_popup_active()){ // TU3's 0xD5 / 0xD9 over the end options: Yes runs the option, No leaves the options up
+                            const bool moved=*party_in==assets::FeInput::up||*party_in==assets::FeInput::down;
+                            if(const auto yes=menu->end_popup_input(*party_in)){
+                                std::cout<<"PARTY_PLAY end popup "<<(*yes?"Yes":"No")<<'\n';
+                                if(!*yes)party_shot("end_after_no",15);
+                                if(*yes&&party_end_asked){menu->close_end_screens();choice=party_end_asked;}
+                                party_end_asked.reset();}
+                            else if(moved)party_shot("end_popup_moved",15);
+                        }else{ // OptionSelect 0x825F13F8: Exit Party Play asks (0xD5), Retry / Rematch ask (0xD9) when +61 is set
+                            const auto picked=menu->end_option_for(*party_in);
+                            const bool ask=picked&&(*picked==assets::EndMissionOption::ExitPartyPlay||
+                                ((*picked==assets::EndMissionOption::Rematch||*picked==assets::EndMissionOption::Retry)&&party_end_won));
+                            if(ask&&menu->open_end_popup(*picked==assets::EndMissionOption::ExitPartyPlay?"ID_QUIT_GAME_MESSAGE_NO_DATA_LOSS":"ID_REMATCH_CONFIRM_MESSAGE")){
+                                party_end_asked=picked;std::cout<<"PARTY_PLAY end choice "<<assets::end_mission_option_text(*picked)<<" (asks first)\n";
+                                party_shot(*picked==assets::EndMissionOption::ExitPartyPlay?"end_exit_popup":"end_rematch_popup",20);}
+                            else choice=menu->throwdown_results_active()?menu->throwdown_results_input(*party_in):menu->end_challenge_input(*party_in);
+                        }
                         if(choice){
                             party_end_open=false;const bool done=party->finished();ctx.results.dialog.clear();
                             std::cout<<"PARTY_PLAY end choice "<<assets::end_mission_option_text(*choice)<<'\n';
@@ -10748,6 +10775,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!menu_inputs.empty()){ // ==== pause submenus ==== --menu-input test script ("|" ends this scene's part: a CAS reload runs the rest)
                     std::istringstream commands(menu_inputs.substr(0,menu_inputs.find('|')));std::string token;
                     while(std::getline(commands,token,',')){
+                        std::uint64_t frame_base=0;
                         // "mode/frame:action" runs only in that mode (career / picker / freeplay, as SKATE3_SCENE_INPUT), so one script
                         // survives the Free Play picker's round trip through the character-creator set (which restores the arguments)
                         if(const auto slash=token.find('/');slash!=std::string::npos&&slash<token.find(':')){
@@ -10755,14 +10783,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                             // ==== Party Play ==== "ready/F:select" only while the ready screen is up, "end/F:back" only on the results
                             // "free/F:..." only in a scene without a party (where Exit Party Play / Change Settings return to)
-                            if(scope=="ready"||scope=="end"){if(!party||!(scope=="ready"?menu->party_start_active():party_end_open))continue;}
+                            // "endrel/N:..." on the results, N frames after they opened (a game's length varies run to run)
+                            if(scope=="endrel"){if(!party||!party_end_open)continue;frame_base=party_end_frame;}
+                            else if(scope=="ready"||scope=="end"){if(!party||!(scope=="ready"?menu->party_start_active():party_end_open))continue;}
                             else if(scope=="free"){if(!party_play_arg.empty())continue;}
                             else
 #endif
                             if(scope!=(scene_picker?"picker":session.active?"freeplay":"career"))continue;
                             token=token.substr(slash+1);}
                         const auto colon=token.find(':');
-                        if(colon==std::string::npos||std::stoull(token.substr(0,colon))!=viewer.presented_frames())continue;
+                        if(colon==std::string::npos||std::stoull(token.substr(0,colon))+frame_base!=viewer.presented_frames())continue;
                         const auto action=token.substr(colon+1);
                         static const std::map<std::string,assets::FeInput,std::less<>> fe{{"up",assets::FeInput::up},{"down",assets::FeInput::down},
                             {"left",assets::FeInput::left},{"right",assets::FeInput::right},{"select",assets::FeInput::select},{"back",assets::FeInput::back},

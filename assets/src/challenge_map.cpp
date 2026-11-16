@@ -482,6 +482,15 @@ bool PauseFrontEnd::push_overlay(std::string_view row) {
     return true;
 }
 
+bool PauseFrontEnd::push_crossbar_popup(std::string_view row) {
+    const auto found = screens_.find(row);
+    if (found == screens_.end() || !found->second || state_ != State::crossbar) return false;
+    crossbar_popup_ = found->second;
+    crossbar_popup_->open();
+    events.push_back("FE popup " + std::string(row) + " (over the crossbar)");
+    return true;
+}
+
 bool PauseFrontEnd::open_screen_over_set(std::string_view row) {
     if (!open_screen_alone(row)) return false;
     screen_over_set_ = true;
@@ -509,6 +518,7 @@ void PauseFrontEnd::toggle() {
         break;
     case State::crossbar:
         if (crossbar_.closing()) return;
+        if (crossbar_popup_) { crossbar_popup_->close(); crossbar_popup_ = nullptr; } // a host-driven close takes the popup with it
         crossbar_.close();
         state_ = State::closed;
         events.push_back("FE pop crossbar");
@@ -537,6 +547,17 @@ void PauseFrontEnd::toggle() {
 }
 
 void PauseFrontEnd::input(FeInput input) {
+    if (crossbar_popup_) { // the popup list takes the input before the state under it (push_crossbar_popup)
+        if (state_ != State::crossbar) crossbar_popup_ = nullptr;
+        else {
+            if (crossbar_popup_->input(input)) {
+                crossbar_popup_->close();
+                crossbar_popup_ = nullptr;
+                events.push_back("FE popup closed (the crossbar is current again)");
+            }
+            return;
+        }
+    }
     if (state_ == State::crossbar && crossbar_.model().menu_level() == 2) { // StartHub ReceiveInput 0x8261B560, sub-option level
         switch (input) {
         case FeInput::up: crossbar_.navigate_sub_option(-1); return;
