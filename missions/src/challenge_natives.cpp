@@ -255,6 +255,7 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("HUD2", "RemoveGroupFromActive", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { std::erase(c.hud.active, gets(a, 0)); hud_changed(); return {}; });
     add("HUD2", "Show", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82850138: component visible flag
         if (auto it = c.hud.groups.find(gets(a, 0)); it != c.hud.groups.end()) it->second.shown[geti(a, 1)] = getb(a, 2, false);
+        else if (gets(a, 0) == "main") c.hud.main_shown[geti(a, 1)] = getb(a, 2, false); // the in-game HUD's own group
         hud_changed();
         return {};
     });
@@ -362,23 +363,48 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         return {};
     });
     // ABD (S.K.A.T.E.): the set trick, the copy attempt and the already-been-done list (cSkateChallengeManager +228 / +272 / list).
-    add("HUD2", "ABDHUDRefreshSetTrick", [&c, &g, hud_changed](ChallengeRuntime&, Args) -> Out {
-        c.hud.abd.set_trick = c.skate.set && c.skate.set->trick >= 0 ? g.trick_name(c.skate.set->trick) : std::string();
+    // RECOVERED (SetTrickRefresh / CopyTrickRefresh / SetListRefresh): an item with no pattern is "#" / "none" / 0; else the
+    // trick's HAL name, the art of its first input and 180 x |its air's half turns|. `turns`: a Skate 2 graph keeps the |half
+    // turns| in the item (-1 without an air); TU3's item keeps the count as read.
+    const auto abd_item = [&g](int trick, int turns) {
+        ChallengeHud::Abd::Item out;
+        if (trick < 0) return out;
+        out.name = g.trick_name(trick);
+        out.gesture = g.trick_gesture(trick);
+        out.spin = 180 * std::max(0, g.skate2_graph() ? turns : std::abs(turns));
+        return out;
+    };
+    add("HUD2", "ABDHUDRefreshSetTrick", [&c, abd_item, hud_changed](ChallengeRuntime&, Args) -> Out { // 0x82852858: the set item (+272)
+        c.hud.abd.set = c.skate.set ? abd_item(c.skate.set->trick, c.skate.set->spin) : ChallengeHud::Abd::Item{};
         hud_changed();
         return {};
     });
-    add("HUD2", "ABDHUDRefreshCopyTrick", [&c, &g, hud_changed](ChallengeRuntime&, Args) -> Out {
-        c.hud.abd.copy_trick = c.skate.attempt && c.skate.attempt->trick >= 0 ? g.trick_name(c.skate.attempt->trick) : std::string();
+    add("HUD2", "ABDHUDRefreshCopyTrick", [&c, &g, abd_item, hud_changed](ChallengeRuntime&, Args) -> Out { // 0x828528D0: the attempt (+228)
+        // HOST: TU3's attempt keeps its air's count; the port's TU3 attempt item does not, so the player's last air is read here.
+        c.hud.abd.copy = !c.skate.attempt ? ChallengeHud::Abd::Item{}
+            : abd_item(c.skate.attempt->trick, g.skate2_graph() ? c.skate.attempt->spin : g.completed_air_180s(c.skate.attempt->player));
         hud_changed();
         return {};
     });
-    add("HUD2", "ABDHUDRefreshTrickList", [&c, &g, hud_changed](ChallengeRuntime&, Args) -> Out {
-        c.hud.abd.list.clear();
-        for (const auto& i : c.skate.already_done) c.hud.abd.list.push_back(g.trick_name(i.trick));
+    add("HUD2", "ABDHUDRefreshTrickList", [&c, &g, abd_item, hud_changed](ChallengeRuntime&, Args) -> Out { // 0x82852678
+        // One row per list slot, 0 .. the limit, in slot order (not oldest to newest); an unused slot is an empty row.
+        const int limit = std::clamp(c.skate.list_limit, 0, 5);
+        c.hud.abd.list.assign(static_cast<std::size_t>(limit), {});
+        for (int i = 0; i < limit; ++i) {
+            auto& row = c.hud.abd.list[static_cast<std::size_t>(i)];
+            if (g.skate2_graph()) {
+                const auto& e = c.skate.ring[static_cast<std::size_t>(i)];
+                if (e.used) row = abd_item(e.trick, e.spin);
+            } else if (i < static_cast<int>(c.skate.already_done.size())) {
+                row = abd_item(c.skate.already_done[static_cast<std::size_t>(i)].trick, c.skate.already_done[static_cast<std::size_t>(i)].spin);
+            }
+        }
         hud_changed();
         return {};
     });
-    add("HUD2", "ABDHUDSetListVisible", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.abd.list_visible = getb(a, 1, true); hud_changed(); return {}; });
+    add("HUD2", "ABDHUDClearList", [&c, hud_changed](ChallengeRuntime&, Args) -> Out { c.hud.abd.list.clear(); hud_changed(); return {}; }); // 0x82852948: count 0
+    add("HUD2", "ABDHUDSetListVisible", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.abd.list_visible = getb(a, 1, true); hud_changed(); return {}; }); // 0x82852AF0
+    add("HUD2", "SetABDGestureVisible", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.abd.gesture_visible = getb(a, 1, false); hud_changed(); return {}; }); // 0x828525D8
     add("HUD2", "DPOSetTitle", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.title = gets(a, 1); hud_changed(); return {}; });
     add("HUD2", "DPOSetFormatType", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.format = geti(a, 1); hud_changed(); return {}; });
     add("HUD2", "DPOSetIcon", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.icon = geti(a, 1); hud_changed(); return {}; });

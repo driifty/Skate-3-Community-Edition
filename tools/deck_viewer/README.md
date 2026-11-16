@@ -2755,9 +2755,17 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   Public, Quit Session = offline again, still signed in). In a lobby the HUD is TU3's: the "Challenge Lobby" / "Freeskate"
   panel (the leaderboard HUD: the game type or location, a row a player, an arrow on the host) and Coach Frank's hints
   (the tutorial callout movie, 10 s each). In a turn-based round the view is on the player whose turn it is: another
-  player's turn shows through that player's own camera (the frames carry every game's camera). 1-Up and S.K.A.T.E. end on
+  player's turn shows through that player's own camera (the frames carry every game's camera) and that player's tricks on
+  the trick display (the frames carry every game's trick HUD record). A round's screens are the game's own movies: the
+  spot's intro scene (its camera, grade and banner: `nis_show.hpp`), S.K.A.T.E.'s trick panel (already been done / set /
+  copy, `hud2/hudabd`) and big letters (`hud2/hudthrowmes`, 1-Up's too), the vote on a run in rounds of three or more
+  (`hud2/hudonlinevoting`: A Fail, B Whatevs, X Tight, Y Sick, keys 1 to 4); S.K.A.T.E. hides the normal trick display as TU3's
+  script does. 1-Up and S.K.A.T.E. end on
   TU3's versus results screen. Player List is TU3's screen (the host: Kick, Make Host); Quit Session leaves at once.
-  Test aid: env `SKATE3_ONLINE_SHOTS=<dir>` + `SKATE3_ONLINE_SHOT_EVERY=<frames>` takes PNGs through a round. config.ini
+  Test aids: env `SKATE3_ONLINE_SHOTS=<dir>` + `SKATE3_ONLINE_SHOT_EVERY=<frames>` takes PNGs through a round, env
+  `SKATE3_ONLINE_VOTE=<0..3>` votes that on every run, env `SKATE3_ONLINE_TEST_BAIL=<round tick>[:<limit seconds>]` requests
+  a wipeout at that tick of a round (a wipeout in an online S.K.A.T.E. / Spot Battle turn ends after 5 s / 4 s, the Skate
+  2 port's rule). config.ini
   `skate_barrier_break = on` is Skate 2's S.K.A.T.E. rule (getting off the board does not fail the attempt; a
   quality-of-life mod of this branch). A `--hidden` run stays offline unless `--online`. Test
   aids: `--online-trace`, `--online-start-alone`, `--online-pick` (join the first listed game), `--online-browse` (the popup

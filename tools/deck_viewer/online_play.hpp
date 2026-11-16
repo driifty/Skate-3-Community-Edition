@@ -15,6 +15,7 @@
 // has to outlive it. Off unless config.ini says `online = on` (or --online); never in a --hidden run without --online.
 #include "skate3/online/client.hpp"
 #include "skate3/online/release.hpp"
+#include "online_hud_record.hpp"
 #include "skate3/render/camera.hpp"
 #include "presentation_helpers.hpp"
 
@@ -490,6 +491,10 @@ struct Remote {
     bool showing = false;      // `shown` is set
     double last_arrival = 0.0; // local seconds
     int puppet = -1;           // which reserved slot draws it
+    // The trick HUD records passed so far (online_hud_record.hpp): the tick they are followed to and the last valid one.
+    bool hud_following = false;
+    std::uint32_t hud_tick = 0;
+    std::optional<online_hud::Record> hud_last;
 };
 
 // What the game draws for one remote this frame.
@@ -505,6 +510,10 @@ struct RemoteView {
     // frame's vertical field of view in degrees. A round shows it while the view is on that player (spectating).
     std::optional<Mat4> camera;
     float camera_fov = 0.f;
+    // The player's trick HUD records since the last frame drawn, oldest first (only the ticks where something happened),
+    // and the newest one: what a watching game's trick display shows.
+    std::vector<online_hud::Step> hud_steps;
+    std::optional<online_hud::Record> hud_latest;
 };
 
 class Session {
@@ -912,6 +921,8 @@ public:
     // camera matrix (rows X = up x at, up, at; then the position) and the frame's vertical field of view in degrees. The
     // other games show it when their view is on this player. Set before send_local; never the camera of a player this
     // game is itself watching.
+    // This game's own trick HUD record of the tick (online_hud_record.hpp encode): every frame carries the latest one.
+    void set_local_hud(std::vector<std::uint32_t> words) { local_hud_ = std::move(words); }
     void set_local_camera(const Mat4& camera, float fov_degrees) {
         const Quat q = quat_of(camera);
         local_camera_ = {camera[12], camera[13], camera[14], q.x, q.y, q.z, q.w, fov_degrees};
@@ -944,6 +955,7 @@ public:
         frame.header[net::ROOT_WORD + 5] = float_bits(root[13]);
         frame.header[net::ROOT_WORD + 6] = float_bits(root[14]);
         frame.header[net::SPEED_WORD] = float_bits(speed);
+        frame.hud = local_hud_;                                         // the trick HUD record (empty before the first scoring tick)
         frame.header[47] = 0x0000FF00u;                                // player 0, opaque
         frame.header[48] = 0xC000u | (teleported ? 0x1000u : 0u);      // local, collidable, teleported
         // A run ends in a sample (the tick that carries the pose): every third tick, and a teleport and the tick after.
@@ -992,7 +1004,7 @@ public:
                 for (std::size_t k = 0; k < round_users_.size(); ++k)
                     if (round_users_[k] == user_id) view.round_index = static_cast<int>(k);
             if (remote.puppet >= 0 && remote.newest && now_ - remote.last_arrival <= 3.0) sample(remote, frame_seconds, view);
-            else remote.showing = false; // frames stopped for three seconds: gone until they come again
+            else remote.showing = remote.hud_following = false; // frames stopped for three seconds: gone until they come again
             views.push_back(std::move(view));
         }
         return views;
@@ -1708,6 +1720,28 @@ private:
         }
         const double shown = remote.shown;
         const auto key = static_cast<std::uint32_t>(std::max(0.0, std::floor(shown)));
+        // The trick HUD records up to the tick on show, in order (the Rust port's HudFollower::pass): a malformed or
+        // missing one is a lost tick; the events are what moved between two valid records. Following starts at the
+        // record on show, without the history before it.
+        {
+            auto from = remote.hud_following ? remote.frames.upper_bound(remote.hud_tick) : remote.frames.upper_bound(key);
+            if (!remote.hud_following) {
+                remote.hud_last.reset();
+                if (from != remote.frames.begin()) from = std::prev(from); // the frame on show
+            }
+            for (auto it = from; it != remote.frames.end() && it->first <= key; ++it) {
+                const auto record = online_hud::decode(it->second.hud);
+                if (!record) continue;
+                if (remote.hud_last) {
+                    const online_hud::Events events = online_hud::between(*remote.hud_last, *record);
+                    if (events.any() && view.hud_steps.size() < 600) view.hud_steps.push_back({*record, events});
+                }
+                remote.hud_last = record;
+            }
+            remote.hud_following = true;
+            remote.hud_tick = key;
+            view.hud_latest = remote.hud_last;
+        }
         // Root: the frames at and after the tick on show.
         auto after = remote.frames.upper_bound(key);
         if (after == remote.frames.begin()) return; // nothing as old as that yet
@@ -1851,6 +1885,7 @@ private:
     std::vector<net::Bone> last_pose_;
     std::optional<Quat> last_root_;
     std::optional<std::array<float, 8>> local_camera_, last_camera_; // set_local_camera; the one last sent
+    std::vector<std::uint32_t> local_hud_;                           // set_local_hud
     std::uint32_t wire_tick_ = 0, run_tick_ = 0;
     std::uint64_t local_ticks_ = 0;
     bool local_started_ = false, last_teleport_ = false, recipe_sent_ = false;

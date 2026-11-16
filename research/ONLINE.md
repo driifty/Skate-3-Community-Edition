@@ -357,9 +357,64 @@ scratchpad `round-shots.ps1`; the HUD groups' state is logged as `ONLINE_CHALLEN
 - **The spot's arrows.** `VisualIndicators` (Spot Battle's blue arrows over the spot): the round host keeps the nodes as
   Party Play does (`Host::indicators`), and one drawer (`main.cpp draw_indicators`) serves both; a round's arrows go over
   the career's sign-up emblems of that frame.
-- Not done (Party Play has the first for TU3's graphs): the intro banner and the scene's own camera (an online scene
-  only takes its time), the turn player's trick names on the watcher's HUD, the ABD list and the big letter message
-  (state only in both).
+
+**The round's own screens (2026-11-16; the user: "get on that shi" = the list left the evening before).** All on the
+game's own movies; each was looked at in PNGs of two-client rounds on the local server (`round-shots.ps1`), not only in
+the state log. Notes: side-session `online-trick-hud-record.md`, `online-skate-hud.md`, `online-round-intro.md`,
+`online-voting-hud.md`; the Party Play session's `party-play-skate-hud.md` and `party-play-hud-more.md` traced the same
+components in TU3 (the component numbers, the trick display switch and the letter cues below are theirs).
+- **The watched player's tricks (the trick HUD record).** A frame carries what the trick display shows of its skater at
+  that tick (`NetFrame::hud`, the Rust port's `online/hud_record.rs`: 16 words, state and wrapping event counters, the
+  trick as its 64-bit Vault key). `online_hud_record.hpp` is that format; `ScoreFeed::hud_record` fills this game's (sent
+  every tick through `Session::set_local_hud`), and while the round's view is on another player the trick display is fed
+  from that player's records (`RemoteView::hud_steps`, `ScoreFeed::watched_step`: a second `TrickNameDisplay` on the
+  record's trick, spins, flips and events). Before, a Skate 2 game watching this port's skater had a blank trick HUD and
+  this port showed its own last trick. HOST: the context list (big tricks, cleared entities) is neither sent nor shown.
+  Seen port to port (the watcher shows "Heelflip" and 100 as the other lands it); NOT run against the Rust game.
+- **S.K.A.T.E.'s trick panel** (`hud2/hudabd`, component ABDHUD = 14; `assets/hud_skate.hpp HudAbdScreen`): "Already been
+  done:" with the list's five slots, "Set the trick" with the trick's name and its stick gesture, "Copy the trick" with the
+  attempt (the movie itself compares the two and plays success / failed). `ChallengeHud::Abd` now holds what TU3's
+  ABDHUDData holds (set and copy items: name, gesture art, spin in degrees; the list in SLOT order with empty slots; list
+  and panel visibility) and the natives fill it as TU3's do (`ABDHUDRefreshSetTrick` / `CopyTrick` / `TrickList`,
+  `ABDHUDClearList`, `ABDHUDSetListVisible`, `SetABDGestureVisible`). The component's SetState order is TU3's (4 list, 5
+  set, 6 copy, 7 / 8 list shown / hidden, 100 / 101 panels; 1 / 2 on show / hide). A Skate 2 graph numbers its tricks by
+  the facts' trick index, not by scorable: `Skate2Tricks::index_key` -> the collection (`ScoreFeed::collection_of`) -> its
+  name (`trick_display_name`) and its first input's gesture art (`PauseMenuHost::trick_gesture`, the trick analyzer's
+  table); before, the name was looked up as a scorable id.
+- **The big letter** (`hud2/hudthrowmes`, ThrowDownMessageHUD = 19; `HudThrowMessageScreen`): one banner per
+  `HUD2.ShowSkateMessage` (S.K.A.T.E. letters 1..5; 1-Up's are the same call with skate mode off, states 6..8). The
+  component is never shown by a script: its update sends the state whether or not it is visible and the movie shows
+  itself. The component's cue goes out as `FE sound 0x<key half>` beside the movie's own.
+- **The in-game trick display in S.K.A.T.E.** TU3's graph hides it for the whole game (`HUD2.Show("main", TrickDisplayHUD
+  = 8, false)` in setup_skate, shown again in complete). "main" is the in-game HUD's own group, which no challenge creates,
+  so the port's `HUD2.Show` dropped the call: `ChallengeHud::main_shown` keeps it now and the round block hides the trick
+  display while it holds (`PauseMenuHost::hide_trick_display`).
+- **The vote** (`hud2/hudonlinevoting`, OnlineVotingHUD; `HudVotingScreen`): up for every player but the one on show while
+  a vote runs (a Skate 2 graph's Spot Battle / Hall of Meat with three or more players), starts every vote at OK, and A / B /
+  X / Y (keys 1 to 4) choose Fail / Whatevs / Tight / Sick = scores 0 to 3, as Skate 3's movie lays its labels on the pad's
+  diamond (the Skate 2 port's own HUD has X / A / B / Y; the scores on the wire are the same). A press of another button
+  changes the vote (once a run before).
+  The screen reads no data: SetState 1 / 2 show / hide, 3 + score the vote.
+- **The round's scene** (the spot's intro: `tools/deck_viewer/nis_show.hpp`). The round only counts a scene's length and
+  waits for the leader's announcement (`Host::start_scene`); `Host::scene_view` now tells the viewer which scene is being
+  counted, and `nis_show::Show` plays its ICE take beside the count: the camera, the take's grade, the overlay channel's
+  SpotFound banner with the challenge's title (`hud_spotfound`, where the take has one), the in-game HUD off. Display
+  only: it reads the count, never changes it and posts nothing, so the lockstep is as before (the same `scene ended`
+  tick with and without it). The take is read on a worker thread (the whole of scene.big's ice_000.bin is parsed); the
+  picture is black until it is ready. HOST: retail's load screen and StopNIS fades are longer than the scene's length, so
+  the show fits inside the count (black lifting over the first half second, coming in over the last, half a second back
+  to the game after it). The scene comes before the view on another player, as in the Rust port's `online_view`.
+- **The turn's bail limit.** The Skate 2 port ends a wipeout in an online S.K.A.T.E. turn after 5 s and in a Spot Battle
+  turn after 4 s (its `TURN_BAIL_LIMIT` / `SPOT_BATTLE_BAIL_LIMIT`, in either physics; Hall of Meat has none), so a bail
+  kept going cannot hold the next player's turn. The port had the number (`Host::bail_limit_seconds`) and never used it:
+  `wipeout_owner.hpp Owner::turn_bail_limit` now applies it where that port does (after `manage_recovery`: past the limit
+  the reset is pending with the usual fade), set from the round each simulation tick and cleared when it ends. Test aid:
+  env `SKATE3_ONLINE_TEST_BAIL=<round tick>[:<limit seconds>]` requests a wipeout at that tick of a round. Seen: with
+  the limit shortened to 1.5 s a requested wipeout is ended by it at 1.52 s and the reset follows at 2.05 s; under the
+  real 5 s a plain fall recovers by itself at 5.1 s (its own recovery was pending before the limit), so the limit only
+  acts on a bail that is kept going. NOT seen: such a kept-going bail.
+- Not done: the 1-Up "score to beat" bar (DPOHUD) and Hall of Meat's scoring HUD (traced in `party-play-hud-more.md`),
+  the trick record's context list, a name for a Skate 2 trick this game has no collection for (shown as "Trick <index>").
 
 **The Player List, Quit Session, the tabs (2026-11-15; the user: "player list has a UI use it", "i cant leave a game it
 doesnt do anything", "the carreer section is still there with nothing to press in online normally its just not there
@@ -511,12 +566,14 @@ LEFTUPLEGTWIST 77). PROVISIONAL: the rest pose of the 21 bones Skate 3 lacks is 
   bind are INFERRED from the identical bind poses.
 - No protocol field says which physics a player uses (the Rust port's `skate3_physics` flag is local only), so
   nothing is reported.
-- Remote looks (recipes), remote sound (the audio record), the trick HUD record, spectating cameras, chat entry,
-  the lobby browser / online menus (a challenge is chosen in config.ini), freeskate activities (Skate 3's
-  `freeskate_ol_*` type 42 graphs), Death Race (`race_shared`), online voting, the results screen (the rows show as
-  central messages).
-- Against a Rust-port game: S.K.A.T.E., Spot Battle and Hall of Meat are not shared (it runs Skate 2's scripts for
-  them); 1-Up with three or more players and a Rust player leaving mid-round were not run.
+- Remote looks (recipes: other players are copies of the player's own skater, the user's choice of 2026-11-15; what
+  the protocol offers and what the viewer would need is in the side-session notes `online-remote-looks.md`), remote
+  sound (the audio record), chat entry, freeskate activities (Skate 3's `freeskate_ol_*` type 42 graphs), Death Race
+  (`race_shared`), 1-Up's score-to-beat bar and Hall of Meat's scoring HUD, the results screen of Spot Battle and Hall
+  of Meat (the rows show as central messages). Done since this list was first written: the trick HUD record, spectating
+  cameras, the online menus and the session browser, the voting HUD, the versus results screen (sections above).
+- Against a Rust-port game: 1-Up with three or more players and a Rust player leaving mid-round were not run; the
+  round screens of 2026-11-16 (the trick record, the vote, the spectating camera) were only run port to port.
 - The puppets are copies of the player's own bundle; with puppets reserved the viewer cannot swap the player's
   character in place (`replace_character` refuses while extra actors exist).
 - The puppet board is the rigid retail board on the SKATEBOARD_ROOT bone (trucks and wheels do not turn).

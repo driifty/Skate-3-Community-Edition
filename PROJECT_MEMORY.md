@@ -536,6 +536,16 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   Multiplayer, Online Challenge Map: research/ONLINE.md "Going online"). Only the Freeskate and Versus tabs exist ("thats all
   skate 2s online has") plus the Sessions list; rows keep TU3's strings and order from db.big's `online` map listing. Tests that
   need a game at start pass `--online-join` or `--online-challenge NAME`; `--online` alone only signs in.
+- A round's screens (2026-11-16) are the game's own HUD movies (`assets/hud_skate.hpp`: hudabd, hudthrowmes, hudonlinevoting;
+  the leaderboard, timer, countdown and central message as Party Play has them), fed from `ChallengeHud` as TU3's components
+  are fed. Rules: (1) anything that only SHOWS a round (the intro scene `nis_show.hpp`, the watched player's trick display,
+  spectating cameras) reads the round and never changes what the script sees or when: the lockstep must run the same with
+  it off. (2) The in-game HUD's group "main" is not a challenge group; `HUD2.Show("main", ...)` is kept in
+  `ChallengeHud::main_shown` (S.K.A.T.E. hides the trick display for the whole game, in both games' scripts). (3) A Skate 2
+  graph numbers tricks by the facts' trick index (`Skate2Tricks::index_key`), a TU3 graph by scorable id. (4) Skate 3's
+  voting movie puts scores 0..3 (Fail, Whatevs, Tight, Sick) on A, B, X, Y; Skate 2's HUD uses X, A, B, Y for the same
+  scores. (5) Before tracing a HUD component in TU3, read the Party Play session's notes (side-session `party-play-*.md`):
+  the same components serve both.
 
 - USER DECISION (2026-11-15): this branch is NOT merged into main, ever. It stays a separate branch and will become the MODDED
   branch. Do not offer to merge it; main-only work does not come here by merge either unless the user asks.

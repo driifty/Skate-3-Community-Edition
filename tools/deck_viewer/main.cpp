@@ -131,6 +131,7 @@ static const skate3::viewer::host::CareerNames& career_names(){
 #include "party_play_host.hpp" // ==== Party Play ==== TU3's party rounds (research/PARTY_PLAY.md)
 #include "online_challenge.hpp" // ==== online ==== an online challenge round: the same graphs on every player's facts
 #include "online_scenes.hpp"    // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot
+#include "nis_show.hpp"         // ==== online ==== such a scene on show (camera, grade, banner): display only
 #include <optional>
 #include <utility>
 #include <fstream>
@@ -3815,7 +3816,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<party_play::Host> party;
         // ==== online ==== an online challenge round (online_challenge.hpp), made when the server starts one
         std::unique_ptr<online_challenge::Host> online_host;std::int32_t online_last_score_tick=-1;
-        int online_central_serial=0;std::uint64_t online_central_hide=0;int online_countdown_shown=-1;std::uint64_t online_countdown_hide=0;
+        int online_central_serial=0,online_letters_serial=0;std::uint64_t online_central_hide=0;int online_countdown_shown=-1;std::uint64_t online_countdown_hide=0;
         party_play::Tick online_idle_tick;double online_idle_seconds=0.;bool online_ticked=false;
         std::future<PickerRead> party_read;                                        // a pro's model read for an in-place swap
         std::map<std::string,viewer::DebugViewer::CharacterSwap> party_swaps;      // pros already read, by recipe
@@ -3850,7 +3851,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== the presentation skeleton as the wire's rig, the player's skin and each puppet's against it, the
         // central messages waiting to show (online_play.hpp)
         online_play::Rig online_rig;online_play::SkinBinding online_skin;std::vector<online_play::SkinBinding> online_puppet_skins;std::size_t online_board_slots=0;
-        bool online_vote_asked=false,online_vote_done=false; // ==== online ==== the local player's vote on the run being rated
+        bool online_vote_asked=false;int online_vote_last=1; // ==== online ==== the local player's vote on the run being rated (OK until a press)
         bool online_lobby_board=false; // ==== online ==== the lobby panel is up (the leaderboard HUD outside a round)
         bool online_indicators_drawn=false; // ==== online ==== a round's VisualIndicators are up (the spot's arrows)
         // ==== online ==== the end of a versus game: TU3's results screen (challenge/throwdownresults, as Party Play shows it) until
@@ -3860,6 +3861,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // camera of the frame (what its frames carry to the others), and the camera of the player the round's view is on, as that
         // player's own game sent it (the Rust port shows exactly that: online_challenge.rs online_view); its previous one for the blur.
         std::optional<FreeFlyCamera> online_own_camera,online_spectate_camera,online_spectate_previous;int online_spectating=-1;
+        // ==== online ==== the round's scene on show (nis_show.hpp: the spot intro's camera, grade and banner): display only, beside
+        // the round's own count of the scene; one step per simulation tick of the round (online_show_tick, after each sim_tick).
+        nis_show::Show online_show;std::uint32_t online_show_serial=0;int online_show_overlay=0;
+        const auto online_show_tick=[&]{
+            if(!online_host)return;
+            if(const auto online_scene=online_host->scene_view();online_scene&&online_scene->serial!=online_show_serial){online_show_serial=online_scene->serial;
+                if(options.game_big_dir)online_show.start(*options.game_big_dir,online_scene->name,online_scene->total-online_scene->elapsed);
+                return;} // the count starts with the next tick
+            if(const auto online_show_line=online_show.advance();!online_show_line.empty())std::cout<<"ONLINE_CHALLENGE "<<online_show_line<<'\n';};
+        // ==== online ==== the trick display follows the watched player (TU3: the HUD's skater is the local index too): that
+        // player's trick HUD records (online_hud_record.hpp) go to the movie in place of this game's own, which waits.
+        bool online_hud_watching=false;assets::TrickDisplayInput online_watched_input;
         // ==== online ==== the lobby's Coach Frank hint (TU3's TutorialInstructionHUD: the hudtutorial movie, 10 s a hint) and when it goes
         std::optional<std::string> online_callout;std::chrono::steady_clock::time_point online_callout_until{};bool online_after_round=false,online_could_start=false;
         std::deque<std::string> online_notices;std::uint64_t online_notice_frame=0;bool online_notice_shown=false,online_labels_shown=false;
@@ -7395,7 +7408,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                     score_feed.manuals_are_connectors=!(online_host&&online_host->running())||online_host->manuals_connect(); // ==== online ==== the running round's rule for the local skater
 #endif
-                    if(score_feed.tick(out,frame,hud_input,events))menu->trick_display_screen()->publish(hud_input,events);
+                    if(score_feed.tick(out,frame,hud_input,events)&&!online_hud_watching)menu->trick_display_screen()->publish(hud_input,events);
+                    online_play::Session::instance().set_local_hud(online_hud::encode(score_feed.hud_record())); // ==== online ==== this tick's trick HUD record for the frames
                     { // TU3's trick display update 82666BC0: when the sequence multiplier changes it posts UpdateMultiplier to the
                       // movie and, on reaching exactly x2 or x3, plays fe multiplyer_2 (1A67C3E0'088AC43D) / multiplyer_3
                       // (E7F82666'1375333F) with AudioSystem::PlayMenuSound. Nothing plays for x1.5 or on the way back to x1.
@@ -7833,7 +7847,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(grind&&air==Air::grind){const auto& online_g=grind->output().spline_guids_224_232;pt.grind_pathed_guid=online_g[0];pt.grind_local_guid=online_g[1];}
 #endif
                 }
-                online_host->sim_tick(pt);online_idle_tick=pt;online_idle_tick.events=nullptr;online_idle_tick.sequence_completed=false;online_idle_tick.went_off_board=false;online_ticked=true;
+                online_host->sim_tick(pt);online_show_tick();
+                if(wipeout){auto online_bail_limit=online_host->running()?online_host->bail_limit_seconds():std::nullopt; // the round's wipeout limit, into the physics
+                    { // test aid (HOST): SKATE3_ONLINE_TEST_BAIL=<round tick>[:<limit seconds>] requests a wipeout (reason 16) at that tick of a round and can shorten the limit
+                        static const std::pair<long,float> online_bail_test=[]{char* e=nullptr;std::size_t n=0;std::pair<long,float> v{-1,0.f};
+                            if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_BAIL")==0&&e&&*e){char* online_rest=nullptr;v.first=std::strtol(e,&online_rest,10);if(online_rest&&*online_rest==':')v.second=std::strtof(online_rest+1,nullptr);}
+                            std::free(e);return v;}();
+                        static bool online_bail_done=false;static std::uint64_t online_bail_seen=0;
+                        if(online_bail_test.second>0.f&&online_bail_limit)online_bail_limit=online_bail_test.second;
+                        if(online_bail_test.first>=0&&!online_bail_done&&online_host->running()&&static_cast<long>(online_host->processed())>=online_bail_test.first){online_bail_done=true;
+                            wipeout->requests.request(16,0.f);std::cout<<"ONLINE_CHALLENGE test bail requested at round tick "<<online_host->processed()<<" (lab tick "<<lab.ticks()<<")\n";}
+                        if(wipeout->turn_bail_limited!=online_bail_seen){online_bail_seen=wipeout->turn_bail_limited;
+                            std::cout<<"ONLINE_CHALLENGE wipeout ended by the round's limit at "<<wipeout->state.time<<" s (lab tick "<<lab.ticks()<<")\n";}
+                    }
+                    if(online_bail_limit!=wipeout->turn_bail_limit){wipeout->turn_bail_limit=online_bail_limit;
+                        std::cout<<"ONLINE_CHALLENGE wipeout limit "<<(online_bail_limit?std::to_string(*online_bail_limit)+" s":std::string("off"))<<'\n';}}
+                online_idle_tick=pt;online_idle_tick.events=nullptr;online_idle_tick.sequence_completed=false;online_idle_tick.went_off_board=false;online_ticked=true;
                 for(const auto& l:std::exchange(online_host->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
             }
             if(mission_host){const auto& b=lab.body();
@@ -11663,6 +11692,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(online_spectate_camera){
                     viewer.set_gameplay_camera(*online_spectate_camera);viewer.set_gameplay_camera_previous(online_spectate_previous?*online_spectate_previous:*online_spectate_camera);
                     frame_camera=*online_spectate_camera;}
+                // ==== online ==== the round's scene on show: its ICE camera (hard cuts, no motion blur across them) and the take's
+                // grade, as Party Play's intro above; before the view on another player, as the Rust port's online_view has it.
+                if(online_host)if(const auto online_shot=online_show.camera()){
+                    FreeFlyCamera online_nc=cam;online_nc.position={online_shot->eye[0],online_shot->eye[1],online_shot->eye[2]};online_nc.look_at({online_shot->look[0],online_shot->look[1],online_shot->look[2]});online_nc.roll=0.f;online_nc.fov_y=online_shot->fov_y_radians();
+                    viewer.set_gameplay_camera(online_nc);viewer.set_gameplay_camera_previous(online_nc);frame_camera=online_nc;
+                    if(const auto online_grade=online_show.grade()){viewer::DebugViewer::ReplayLook online_look;online_look.contrast_near=online_grade->contrast_near;online_look.contrast_far=online_grade->contrast_far;
+                        online_look.midpoint_near=online_grade->midpoint_near;online_look.midpoint_far=online_grade->midpoint_far;online_look.saturate=online_grade->saturate;online_look.modulate_near=online_grade->modulate_near;online_look.modulate_far=online_grade->modulate_far;
+                        viewer.set_replay_look(online_look);}}
 #endif
                 // --mission-leader-cam (HOST diagnostic): frame the FTL leader for animation captures.
                 if(fixed_camera_at&&fixed_camera_look){FreeFlyCamera fc=cam;fc.position=*fixed_camera_at;fc.look_at(*fixed_camera_look);fc.roll=0.f;viewer.set_gameplay_camera(fc);frame_camera=fc;}
@@ -12167,6 +12204,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const bool online_watching=online_view_player>=0&&online_view_player!=online_host->local();
                     online_spectate_previous=online_watching?online_spectate_camera:std::nullopt;online_spectate_camera.reset();
                     if(online_puppets&&online_rig.usable())for(const auto& view:online.remote_views(frame_seconds)){
+                        if(online_watching&&view.round_index==online_view_player&&view.hud_latest&&menu&&menu->trick_display_screen()&&score_feed.loaded()){
+                            // the watched player's trick display: each tick where something happened, then the newest state
+                            if(!std::exchange(online_hud_watching,true)){score_feed.watched_reset();online_watched_input={};}
+                            assets::TrickDisplayEvents online_ev{};
+                            for(const auto& online_step:view.hud_steps)if(score_feed.watched_step(online_step,online_watched_input,online_ev))menu->trick_display_screen()->publish(online_watched_input,online_ev);
+                            if(score_feed.watched_step({*view.hud_latest,{}},online_watched_input,online_ev))menu->trick_display_screen()->publish(online_watched_input,online_ev);
+                        }
                         if(online_watching&&view.round_index==online_view_player&&view.camera&&!view.pose.empty()){
                             const Mat4& m=*view.camera;FreeFlyCamera sc;sc.position={m[12],m[13],m[14]};
                             const Vec3 at=render::normalize(Vec3{m[8],m[9],m[10]}),up_cam=render::normalize(Vec3{m[4],m[5],m[6]});
@@ -12196,6 +12240,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             for(std::size_t v=first;v<online_labels.size();++v)for(std::size_t c=0;c<3;++c)online_labels[v].colour[c]=colour[c];}
                     }
                     if(!online_spectate_camera&&online_spectating>=0){online_spectating=-1;std::cout<<"ONLINE_CHALLENGE view on this game's skater\n";}
+                    if(!online_watching&&std::exchange(online_hud_watching,false)&&menu&&menu->trick_display_screen())menu->trick_display_screen()->publish(hud_input,{}); // this game's own trick display again
                     for(std::size_t k=0;k<online_puppets;++k)if(!online_drawn[k]&&online_first+2*k+1<viewer.extra_actor_count()){viewer.set_extra_actor_poses(online_first+2*k,{});viewer.set_extra_actor_poses(online_first+2*k+1,{});}
                     if(!(park_editor::hand&&park_editor::hand->active())&&(!online_labels.empty()||online_labels_shown)){online_labels_shown=!online_labels.empty();viewer.set_park_labels(std::move(online_labels));}
                     // Joins, leaves, chat and connection notices: one central message at a time (hud2/hudcentral), 2.5 s each.
@@ -12433,8 +12478,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(menu){if(auto* t=menu->hud_timer_screen())t->set_time(std::nullopt);
                             if(auto* board=menu->hud_leaderboard_screen();board&&board->showing())board->show(false);
                             if(auto* cd=menu->hud_countdown_screen())cd->hide();
+                            if(auto* online_abd=menu->hud_abd_screen())online_abd->show(false);
+                            if(online_show_overlay==2||online_show_overlay==6)if(auto* online_banner=menu->hud_spotfound_screen())online_banner->hide();
+                            if(auto* online_letters=menu->hud_throw_message_screen())online_letters->show(false);
                             menu->set_party_fade(0.f,0.f);}
-                        online_after_round=true;
+                        online_after_round=true;online_show.stop();online_show_serial=0;online_show_overlay=0;
+                        if(wipeout&&wipeout->turn_bail_limit){wipeout->turn_bail_limit.reset();std::cout<<"ONLINE_CHALLENGE wipeout limit off\n";}
                         if(std::exchange(online_indicators_drawn,false))draw_indicators({},"ONLINE_CHALLENGE");
                         std::cout<<"ONLINE_CHALLENGE round over\n";};
                     if(const auto online_load=online.take_round_load()){ // the server's loading phase: the challenge's data (seconds, so the game says Busy)
@@ -12443,7 +12492,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online.loading();
                         online_host=std::make_unique<online_challenge::Host>();
                         online_host->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
-                        online_host->trick_label=[&](int id)->std::string{const auto* i=score_feed.loaded()?score_feed.catalog().info(id):nullptr;return i?i->name:std::to_string(id);};
                         online_host->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board);};
                         online_host->barrier_break=skate_barrier_break; // ==== barrier break ====
                         { // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot (online_scenes.hpp), from both games' miscboot.big
@@ -12464,6 +12512,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     online_facts_why="Skate 2 trick tables from "+online_s2->string()+": "+std::to_string(online_facts_tables->trick_count())+" tricks, "+std::to_string(online_facts_tables->scorable_count())+" scorables";
                                 std::cout<<"ONLINE_FACTS "<<(online_facts_tables->loaded()?online_facts_why:"tricks keep their TU3 numbering: "+online_facts_why)<<'\n';}
                             online_host->facts().catalog=&score_feed.catalog();online_host->facts().skate2=online_facts_tables;
+                            // A trick of the round's script (S.K.A.T.E.'s set / copy / list items): a Skate 2 graph numbers tricks by
+                            // the facts' trick index (a Skate 2 leaf collection, else a Skate 3-only scorable), a TU3 graph by scorable id.
+                            const auto online_trick_collection=[&,online_ttables=online_facts_tables,online_tround=online_host.get()](int online_tid)->std::string{
+                                if(online_tround->skate2_graph()&&online_ttables->loaded()){
+                                    if(const auto online_tkey=online_ttables->index_key(online_tid)){const auto* online_tname=score_feed.collection_of(*online_tkey);return online_tname?*online_tname:std::string();}
+                                    online_tid=online_ttables->index_scorable(online_tid);}
+                                const auto* online_tinfo=score_feed.catalog().info(online_tid);return online_tinfo?online_tinfo->name:std::string();};
+                            online_host->trick_label=[&,online_trick_collection](int online_tid)->std::string{const auto online_tcol=online_trick_collection(online_tid);
+                                return online_tcol.empty()?"Trick "+std::to_string(online_tid):score_feed.trick_display_name(online_tcol);};
+                            online_host->trick_art=[&,online_trick_collection](int online_tid)->std::string{return menu?menu->trick_gesture(online_trick_collection(online_tid)):std::string();};
                             score_feed.module_mut().set_trick_indexer(online_facts::Skate2Tricks::indexer(online_facts_tables,&score_feed.catalog()));
                             online_host->pattern_input=[&](int online_slot,const skate3::scoring::Pattern* online_pattern){
                                 if(online_pattern)score_feed.module_mut().activate_pattern(online_slot,*online_pattern);else score_feed.module_mut().deactivate_pattern(online_slot);};
@@ -12483,22 +12541,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(const auto online_round=online.take_round_start()){ // the Challenge reset: the round starts on every game
                         const bool online_started=online_host&&online_host->loaded()&&online_host->loaded_challenge()==online_round->challenge&&online_host->begin(online_round->names,online_round->local,online_round->seed);
                         if(!online_started){std::cout<<"ONLINE_CHALLENGE cannot start "<<online_round->challenge<<": "<<(online_host?online_host->error:std::string("not loaded"))<<'\n';online_host.reset();online.leave_challenge();}
-                        online_last_score_tick=-1;online_central_serial=0;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
+                        online_last_score_tick=-1;online_central_serial=0;online_letters_serial=0;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
                     }
                     // ==== online ==== The local player's vote on another player's run (a Skate 2 graph's Spot Battle / Hall of Meat with three
-                    // or more players: Online.StartVoting). HOST: TU3's voting HUD (OnlineVotingHUD) is not ported; a central message asks and
-                    // the face buttons answer (X bad, A ok, B good, Y sick; keys 1 to 4), once a vote.
+                    // or more players: Online.StartVoting), on the game's voting HUD (hud2/hudonlinevoting, OnlineVotingHUD): it is up for
+                    // everyone but the player on show, starts every vote at OK, and the face buttons choose as Skate 3's movie lays them
+                    // out: A Fail (bad), B Whatevs (ok), X Tight (good), Y Sick; keys 1 to 4 in that order. (The Skate 2 port's own HUD has X bad,
+                    // A ok, B good, Y sick: the scores are the same, the buttons follow each game's movie.) A press of another button
+                    // changes the vote, as in the Skate 2 port. Without the movie a notice asks.
+                    {auto* online_voting=menu?menu->hud_voting_screen():nullptr;const bool online_voting_on=online_host&&online_host->voting_shows();
+                     if(online_voting&&online_voting_on!=online_voting->showing()){online_voting->show(online_voting_on);std::cout<<"ONLINE_CHALLENGE voting HUD "<<(online_voting_on?"shown":"hidden")<<'\n';
+                        for(const auto& online_voting_missing:online_voting->missing())std::cout<<"ONLINE_CHALLENGE voting HUD: no native "<<online_voting_missing<<'\n';}}
                     if(online_host&&online_host->voting_shows()){
-                        if(!online_vote_asked){online_vote_asked=true;online_vote_done=false;online_notices.push_back("Rate the run: X Bad, A OK, B Good, Y Sick");}
-                        if(!online_vote_done){
+                        if(!online_vote_asked){online_vote_asked=true;online_vote_last=1;if(!(menu&&menu->hud_voting_screen()))online_notices.push_back("Rate the run: A Fail, B Whatevs, X Tight, Y Sick");}
+                        {
                             const WORD online_pad_buttons=found_slot>=0?pad_state.Gamepad.wButtons:0;
-                            const int online_vote=(online_pad_buttons&XINPUT_GAMEPAD_X)||viewer.key_pressed('1')?0:(online_pad_buttons&XINPUT_GAMEPAD_A)||viewer.key_pressed('2')?1
-                                :(online_pad_buttons&XINPUT_GAMEPAD_B)||viewer.key_pressed('3')?2:(online_pad_buttons&XINPUT_GAMEPAD_Y)||viewer.key_pressed('4')?3:-1;
-                            if(online_vote>=0){
-                                online_vote_done=true;online_host->vote(online_host->local(),online_vote);online.send_vote(online_vote);
-                                static constexpr std::array<const char*,4> online_vote_names{"Bad","OK","Good","Sick"};
-                                online_notices.push_back(std::string("You voted ")+online_vote_names[static_cast<std::size_t>(online_vote)]);
-                                std::cout<<"ONLINE_CHALLENGE voted "<<online_vote<<'\n';}
+                            const int online_vote=(online_pad_buttons&XINPUT_GAMEPAD_A)||viewer.key_pressed('1')?0:(online_pad_buttons&XINPUT_GAMEPAD_B)||viewer.key_pressed('2')?1
+                                :(online_pad_buttons&XINPUT_GAMEPAD_X)||viewer.key_pressed('3')?2:(online_pad_buttons&XINPUT_GAMEPAD_Y)||viewer.key_pressed('4')?3:-1;
+                            static const int online_vote_test=[]{char* e=nullptr;std::size_t n=0;int v=-1;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_VOTE")==0&&e&&*e)v=std::clamp(std::atoi(e),0,3);std::free(e);return v;}(); // test aid (HOST): SKATE3_ONLINE_VOTE=<0..3> votes that on every run
+                            if(const int online_vote_now=online_vote>=0?online_vote:online_vote_test;online_vote_now>=0&&online_vote_now!=online_vote_last){
+                                online_vote_last=online_vote_now;online_host->vote(online_host->local(),online_vote_now);online.send_vote(online_vote_now);
+                                static constexpr std::array<const char*,4> online_vote_names{"Fail","Whatevs","Tight","Sick"};
+                                if(auto* online_voting=menu?menu->hud_voting_screen():nullptr)online_voting->set_vote(online_vote_now);
+                                else online_notices.push_back(std::string("You voted ")+online_vote_names[static_cast<std::size_t>(online_vote_now)]);
+                                std::cout<<"ONLINE_CHALLENGE voted "<<online_vote_now<<'\n';}
                         }
                     }else online_vote_asked=false;
                     for(auto& online_event:online.take_round_events()){
@@ -12556,7 +12622,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // player's facts, so the skater stands where it was for those ticks (HOST: TU3 cannot pause online).
                         if(!std::exchange(online_ticked,false)&&online_host->running()){
                             online_idle_seconds=std::min(online_idle_seconds+frame_seconds,0.25);
-                            for(;online_idle_seconds>=1./60.;online_idle_seconds-=1./60.)online_host->sim_tick(online_idle_tick);
+                            for(;online_idle_seconds>=1./60.;online_idle_seconds-=1./60.){online_host->sim_tick(online_idle_tick);online_show_tick();}
                         }else online_idle_seconds=0.;
                         for(const auto& online_out:online_host->take_outgoing())online.send_facts(online_out.tick,online_out.stint,online_out.notes,online_out.data);
                         if(const auto online_sync=online_host->take_sync_point())online.send_sync_point(*online_sync);
@@ -12617,6 +12683,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 bool on=false;for(const auto& [name,group]:ctx.hud.groups)if(const auto it=group.shown.find(10);it!=group.shown.end()&&it->second)on=true;
                                 if(on!=board->showing()){board->show(on);std::cout<<"ONLINE_CHALLENGE leaderboard "<<(on?"shown":"hidden")<<" ("<<d.count<<" players, layout "<<d.layout<<")\n";}
                             }
+                            // HUD2.Show("main", TrickDisplayHUD = 8, false): the in-game HUD's trick display is off (S.K.A.T.E., for the whole game)
+                            if(!ctx.hud.main_component(8))menu->hide_trick_display();
+                            {static bool online_main_trick_display=true;if(const bool online_td=ctx.hud.main_component(8);online_td!=online_main_trick_display){online_main_trick_display=online_td;
+                                std::cout<<"ONLINE_CHALLENGE trick display "<<(online_td?"shown":"hidden")<<" by the round\n";}}
+                            // S.K.A.T.E.'s trick panel (hud2/hudabd), shown while a group has HUD2.Show(group, ABDHUD = 14, true): the
+                            // set trick, the copy attempt and the already-been-done list as the script's ABDHUD* calls left them.
+                            if(auto* online_abd=menu->hud_abd_screen()){
+                                const auto online_abd_item=[](const skate3::missions::ChallengeHud::Abd::Item& online_abd_i){return assets::HudAbdScreen::Trick{"#"+online_abd_i.name,online_abd_i.gesture,online_abd_i.spin};};
+                                assets::HudAbdScreen::Data online_abd_data;
+                                for(const auto& online_abd_i:ctx.hud.abd.list)online_abd_data.list.push_back(online_abd_item(online_abd_i));
+                                online_abd_data.set=online_abd_item(ctx.hud.abd.set);online_abd_data.copy=online_abd_item(ctx.hud.abd.copy);
+                                online_abd_data.list_visible=ctx.hud.abd.list_visible;online_abd_data.gesture_visible=ctx.hud.abd.gesture_visible;
+                                static assets::HudAbdScreen::Data online_abd_logged;
+                                if(online_abd_data!=online_abd_logged){online_abd_logged=online_abd_data;std::string online_abd_rows;for(const auto& online_abd_i:online_abd_data.list)online_abd_rows+=" ["+online_abd_i.name.substr(1)+(online_abd_i.spin?" "+std::to_string(online_abd_i.spin):std::string())+"]";
+                                    std::cout<<"ONLINE_CHALLENGE trick panel set \""<<online_abd_data.set.name.substr(1)<<"\" "<<online_abd_data.set.spin<<" ("<<online_abd_data.set.gesture<<") copy \""<<online_abd_data.copy.name.substr(1)<<"\" "<<online_abd_data.copy.spin<<" ("<<online_abd_data.copy.gesture<<") list"<<online_abd_rows<<(online_abd_data.list_visible?"":" (hidden)")<<(online_abd_data.gesture_visible?"":" (panels hidden)")<<'\n';}
+                                online_abd->set(online_abd_data);
+                                bool online_abd_on=false;for(const auto& [online_abd_gn,online_abd_g]:ctx.hud.groups)if(const auto online_abd_it=online_abd_g.shown.find(14);online_abd_it!=online_abd_g.shown.end()&&online_abd_it->second)online_abd_on=true;
+                                if(online_abd_on!=online_abd->showing()){online_abd->show(online_abd_on);std::cout<<"ONLINE_CHALLENGE trick panel "<<(online_abd_on?"shown":"hidden")<<'\n';}
+                                for(const auto& online_abd_missing:online_abd->missing()){static std::set<std::string> online_abd_told;if(online_abd_told.insert(online_abd_missing).second)std::cout<<"ONLINE_CHALLENGE trick panel: no native "<<online_abd_missing<<'\n';}
+                            }
+                            // the big S-K-A-T-E / 1-U-P letter (hud2/hudthrowmes, ThrowDownMessageHUD = 19): one banner per HUD2.ShowSkateMessage
+                            if(auto* online_letters=menu->hud_throw_message_screen();online_letters&&ctx.hud.skate.serial!=online_letters_serial){
+                                online_letters_serial=ctx.hud.skate.serial;online_letters->message(ctx.hud.skate.letters,ctx.hud.skate.on,ctx.hud.skate.flag);
+                                std::cout<<"ONLINE_CHALLENGE letter message "<<ctx.hud.skate.letters<<(ctx.hud.skate.on?" (S.K.A.T.E.)":" (1-Up)")<<'\n';}
                             // HUD2.StartCountdown: the 3-2-1-GO (hud2/hudcountdown) follows the countdown timer's whole seconds
                             if(auto* cd=menu->hud_countdown_screen()){
                                 std::optional<double> left;
@@ -12627,7 +12717,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 if(ctx.hud.countdown.on&&!left)ctx.hud.countdown.on=false; // its timer expired or was removed
                                 if(online_countdown_hide&&viewer.presented_frames()>=online_countdown_hide){cd->hide();online_countdown_hide=0;online_countdown_shown=-1;}
                             }
-                            menu->set_party_fade(online_host->effect_fade(),online_host->loading_fade()); // the challenge effect fade, the FE loading fader
+                            menu->set_party_nis(online_show.playing()); // the in-game HUD is off while the scene is on show (its banner stays)
+                            menu->set_party_fade(std::max(online_host->effect_fade(),online_show.black()),online_host->loading_fade()); // the challenge effect fade and the scene's black, the FE loading fader
+                            // the scene's overlay channel: id 2 / 6 -> challenge/spotfound's BottomLeft intro with the challenge's title, its outro
+                            // as the scene's black comes in (as Party Play's intro)
+                            if(auto* online_banner=menu->hud_spotfound_screen()){
+                                const int online_overlay=online_show.overlay();
+                                if(online_overlay!=online_show_overlay){
+                                    const bool online_up=online_overlay==2||online_overlay==6,online_was=online_show_overlay==2||online_show_overlay==6;
+                                    if(online_up&&!online_was){const auto& online_title=online_host->challenge().title_id;const auto online_text=online_title.empty()?std::string():menu->localize_utf8(online_title);
+                                        online_banner->show(online_text,true);std::cout<<"ONLINE_CHALLENGE banner \""<<online_text<<"\"\n";}
+                                    else if(online_was&&!online_up)online_banner->hide();
+                                    online_show_overlay=online_overlay;}
+                            }
                             // the spot's arrows (VisualIndicators), drawn as Party Play draws them; over the career's sign-up emblems of this frame
                             if(const auto online_nodes=online_host->indicators();!online_nodes.empty()||online_indicators_drawn){online_indicators_drawn=!online_nodes.empty();draw_indicators(online_nodes,"ONLINE_CHALLENGE");}
                         }

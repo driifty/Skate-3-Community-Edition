@@ -30,6 +30,11 @@ struct ChallengeHud {
     };
     std::map<std::string, Group> groups;
     std::vector<std::string> active;    // HUDManager2::AddGroupToActive order
+    // The in-game HUD group "main" (FrontEndManager::StartInGame 825D99C8: central, minimap, trickdisplay, homscoring ...), which
+    // always exists and no challenge creates: what HUD2.Show("main", component, on) left of its components (absent: as free
+    // skate has it). S.K.A.T.E.'s setup_skate hides TrickDisplayHUD (8) for the whole game; its complete state shows it again.
+    std::map<int, bool> main_shown;
+    bool main_component(int component) const { const auto it = main_shown.find(component); return it == main_shown.end() || it->second; }
     struct Central {                    // the "central" HUD instance (0x82663F38 / 0x826640F0 / 0x82664038)
         std::string id;                 // HAL id (or literal) of the message
         int type = 0;                   // the int argument (HUD2.eMessageColour / message kind)
@@ -70,10 +75,20 @@ struct ChallengeHud {
         }
     } leaderboard;
     struct SkateLetters { int letters = 0; bool on = false; bool flag = false; int serial = 0; } skate; // ShowSkateMessage
-    struct Abd {                        // ABDHUDData (S.K.A.T.E.'s set / copy tricks and the already-been-done list)
-        std::string set_trick, copy_trick;
-        std::vector<std::string> list;
+    // ABDHUDData (S.K.A.T.E.'s set / copy tricks and the already-been-done list). RECOVERED (Reset 8266A950, the HUD2 ABD*
+    // natives 82852678.. and the movie's readers 82662E08..): +12 the list's row count, +16 list visible, +17 the title and
+    // trick panels visible, rows +20 + 260 i (name[256], spin), +1320 the set item (name, gesture, spin), +1836 the copy item.
+    struct Abd {
+        struct Item {
+            std::string name;           // ChallengeGame::trick_name of the trick; empty = no trick (TU3 "#")
+            std::string gesture = "none"; // ChallengeGame::trick_gesture: gFETrickGuideGestures of its first input; "none" = no trick
+            int spin = 0;               // degrees: 180 x the air's half turns
+            bool operator==(const Item&) const = default;
+        };
+        Item set, copy;
+        std::vector<Item> list;         // the rows in SLOT order (an unused slot: an empty item)
         bool list_visible = true;
+        bool gesture_visible = true;    // SetABDGestureVisible
     } abd;
     struct Dpo { std::string title; int format = 0, icon = 0; double a = 0, b = 0; int colour = 2; } dpo;
 };
@@ -194,6 +209,9 @@ public:
     // Scorable table 0x820862A8 (24-byte rows): type at +0x10, name at +0x14.
     virtual int trick_type(int scorable) const = 0;
     virtual std::string trick_name(int scorable) const = 0;
+    // The gesture_item art of a trick's first input (TrickScoringSettings TrickButtonInputs[0] -> gFETrickGuideGestures; 58 / 59
+    // -> ""), for the S.K.A.T.E. trick panel.
+    virtual std::string trick_gesture(int /*scorable*/) const { return {}; }
     virtual int trick_index(int scorable) const = 0;           // TrickScoringSettings::LookupTrick
     // The player's current trick for Skate.MatchedPattern / UpdateAttemptItem: scorable id (+9840) and flip-in flags.
     virtual std::optional<std::pair<int, bool>> last_trick(int id) const = 0;

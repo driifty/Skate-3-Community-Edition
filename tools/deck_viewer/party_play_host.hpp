@@ -172,6 +172,7 @@ public:
     std::function<void(int player, const std::string& recipe)> show_player; // swap the skater on show to that player's pro
     std::function<const skate3::scoring::ScorableInfo*(int)> scorable;  // the TU3 scorable table (score feed catalog)
     std::function<std::string(int)> trick_label;                         // a scorable's display name
+    std::function<std::string(int)> trick_art;                           // the gesture_item art of a scorable's first input
     std::function<std::string(std::string_view)> localize;               // ID_ -> UTF-8
     std::vector<std::string> log;                                        // PARTY_PLAY lines for stdout
     bool trace_events = std::getenv("SKATE3_PARTY_TRACE") != nullptr;     // every ScoreModule event in the log
@@ -435,6 +436,7 @@ public:
     bool in_air_with_valid_launch(int) const override { return in_air_ && air_first_ >= 0 && (trick_type(air_first_) == 1 || trick_type(air_first_) == 2); }
     int trick_type(int id) const override { const auto* s = scorable ? scorable(id) : nullptr; return s ? static_cast<int>(s->type) : 0; }
     std::string trick_name(int id) const override { return trick_label ? trick_label(id) : std::to_string(id); }
+    std::string trick_gesture(int id) const override { return trick_art ? trick_art(id) : std::string(); }
     int trick_index(int id) const override { return id; } // INFERRED: TrickScoringSettings::LookupTrick's index = the scorable id here
     std::optional<std::pair<int, bool>> last_trick(int id) const override { const auto it = last_trick_.find(id); if (it == last_trick_.end()) return std::nullopt; return it->second; }
     double random(double lo, double hi) override { std::uniform_real_distribution<double> d(lo, hi); return d(rng_); }

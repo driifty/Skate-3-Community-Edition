@@ -1,3 +1,31 @@
+ONLINE ROUNDS: THE GAME'S OWN SCREENS (2026-11-16, Claude online session; the user: "get on that shi" = the list saved the
+evening before: round intro, the watched player's trick names, S.K.A.T.E.'s set / copy / list HUD and big letters, Kick / Make
+Host through the server, then the older open items). Branch `online` (never merged into main). Doc: research/ONLINE.md "The
+round's own screens". Notes: side-session online.md checkpoints 32 on, online-trick-hud-record.md, online-skate-hud.md,
+online-round-intro.md, online-voting-hud.md, online-round-hud-port.md (for the Party Play session: the classes are generic).
+- THE TRICK HUD RECORD: frames carry the trick display's state of their skater (the Rust port's hud_record.rs, 16 words);
+  `online_hud_record.hpp`, `ScoreFeed::hud_record` (sent every tick) and `ScoreFeed::watched_step` (the trick display fed from
+  the watched player's records while the round's view is on that player). A Skate 2 game watching this port had a blank trick HUD.
+- S.K.A.T.E.: `assets/hud_skate.hpp` hosts hud2/hudabd (already been done list, set trick, copy trick with the stick gesture art;
+  `ChallengeHud::Abd` is now TU3's ABDHUDData) and hud2/hudthrowmes (the big letter per ShowSkateMessage, 1-Up's too). A Skate 2
+  graph's trick numbers are facts trick indices: they are resolved through the Skate 2 tables now (they were read as scorable
+  ids). `HUD2.Show("main", TrickDisplayHUD, false)` is kept (`ChallengeHud::main_shown`): S.K.A.T.E. hides the normal trick
+  display for the whole game, as both games' scripts ask.
+- THE VOTE: hud2/hudonlinevoting (`HudVotingScreen`) in rounds of three or more; a press of another button changes the vote.
+- THE INTRO SCENE: `nis_show.hpp` plays the scene the round is counting (`Host::scene_view`): camera, grade, banner, HUD off.
+  Display only; the round's count and the leader's announcement are untouched.
+- THE BAIL LIMIT: an online S.K.A.T.E. / Spot Battle turn's wipeout ends after 5 s / 4 s (the Rust port's rule; it was computed
+  and never applied): `wipeout_owner.hpp Owner::turn_bail_limit`.
+- RUN (hidden clients, local Rust server, PNGs looked at): Kick and Make Host through the server; the watcher showing the other
+  player's "Heelflip" and score; the S.K.A.T.E. panel through set, copy (both green) and a missed copy; the big S; the trick
+  display gone during S.K.A.T.E.; the intro cameras of skate_univ_01 and ots_univ_01_intro (banner "The Kink") with the scene
+  ending on the same tick as before; a three-player Spot Battle (the first of this port) with the voting HUD; a requested
+  wipeout ended by a shortened limit. ctest: see the commit message. NOT run: any of it against the real Rust game or on the
+  live server; a bail kept going past the real 5 s limit.
+- OPEN: 1-Up's score-to-beat bar (DPOHUD) and Hall of Meat's scoring HUD (traced by the Party Play session,
+  party-play-hud-more.md), Death Race, the record's context list. Other players are still copies of the player's own skater
+  (the user: "just load the default skater for other players"; options in notes online-remote-looks.md).
+
 ONLINE STARTS OFFLINE; GOING ONLINE IS TU3'S ONLINE CHALLENGE MAP (2026-11-15, Claude online session; the user's retail
 run-through video: "spawn me offline", "where is the session browser", "basically just keep versus and freeskate as thats all
 skate 2s online has"). Branch `online` (never merged into main). Doc: research/ONLINE.md "Going online: the Online Challenge

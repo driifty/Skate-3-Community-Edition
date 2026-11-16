@@ -99,6 +99,7 @@ public:
     // LookupTrick: case-insensitive collection name.
     const TrickSettings* find(std::string_view collection_name) const;
     std::size_t size() const { return tricks_.size(); }
+    const std::map<std::string, TrickSettings, std::less<>>& all() const { return tricks_; } // by lower-case collection name
 private:
     std::map<std::string, TrickSettings, std::less<>> tricks_;
 };

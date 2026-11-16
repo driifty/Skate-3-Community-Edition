@@ -90,6 +90,7 @@ public:
     std::function<bool(const Matrix&, bool on_board)> teleport;         // location_teleport: the local skater
     std::function<const skate3::scoring::ScorableInfo*(int)> scorable;  // the TU3 scorable table (score feed catalog)
     std::function<std::string(int)> trick_label;
+    std::function<std::string(int)> trick_art;                           // the gesture_item art of a trick's first input
     // ==== online facts ==== the local ScoreModule's pattern input (ChallengeScoring patterns, S.K.A.T.E.): slot 0..2, the
     // pattern to activate or nullptr to deactivate; taken up at the module's next step. The script side calls it.
     std::function<void(int slot, const skate3::scoring::Pattern* pattern)> pattern_input;
@@ -334,6 +335,17 @@ public:
     bool finished() const { return context_ && context_->challenge_completed; }
     int local() const { return local_; }
     std::uint32_t processed() const { return processed_; }
+    // The scene this game is counting (start_scene), for the picture (nis_show.hpp): its name, its length and how much of it
+    // has run in simulation ticks, and a number that changes with every scene started. Read only: the round does not depend on it.
+    struct SceneView {
+        std::string name;
+        int total = 0, elapsed = 0;
+        std::uint32_t serial = 0;
+    };
+    std::optional<SceneView> scene_view() const {
+        if (scene_ticks_ <= 0) return std::nullopt;
+        return SceneView{scene_name_, scene_total_, scene_total_ - scene_ticks_, scene_serial_};
+    }
     // How many simulation ticks the round has waited at its next tick for another player's facts.
     int waiting_ticks() const { return waiting_; }
     const std::string& player_name_of(int index) const { return seats_[static_cast<std::size_t>(index)].name; }
@@ -613,6 +625,7 @@ public:
         return s ? static_cast<int>(s->type) : 0;
     }
     std::string trick_name(int id) const override { return trick_label ? trick_label(id) : std::to_string(id); }
+    std::string trick_gesture(int id) const override { return trick_art ? trick_art(id) : std::string(); }
     int trick_index(int id) const override { return facts_.catalog ? facts_.trick_index(id) : id; } // ==== online facts ==== GetTrickIndexFromScorableID
     std::optional<std::pair<int, bool>> last_trick(int id) const override { return seat(id) ? seat(id)->last_trick : std::nullopt; }
     double random(double lo, double hi) override { return random_.range(static_cast<float>(lo), static_cast<float>(hi)); }
@@ -1194,13 +1207,19 @@ private:
     std::vector<NisLog> nis_log_;
     std::uint32_t nis_seen_ = 0;
     int scene_ticks_ = 0;
+    std::string scene_name_;        // scene_view
+    int scene_total_ = 0;
+    std::uint32_t scene_serial_ = 0;
     bool plays_scene(const std::string& scene) const { return scene_length && !scene.empty() && scene_length(scene).has_value(); }
-    // The scene starts here: it runs its length in simulation ticks (HOST: not filmed). One still running: the new one is
+    // The scene starts here: it runs its length in simulation ticks (the viewer shows it: scene_view). One still running: the new one is
     // dropped on this game, as the Rust port drops it; the leader's announcement moves the script on all the same.
     void start_scene(const std::string& scene) {
         const auto seconds = scene_length ? scene_length(scene) : std::nullopt;
         if (!seconds || scene_ticks_ > 0) return;
         scene_ticks_ = std::max(1, static_cast<int>(*seconds * 60.f + 0.5f));
+        scene_name_ = scene;
+        scene_total_ = scene_ticks_;
+        ++scene_serial_;
         log.push_back("ONLINE_CHALLENGE scene " + scene + " (" + std::to_string(scene_ticks_) + " ticks)");
     }
     std::map<int, std::vector<V>> presentations_; // each group's events (scene events are not kept)

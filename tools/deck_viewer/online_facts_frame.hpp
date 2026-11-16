@@ -235,6 +235,13 @@ public:
         const auto* info = tu3.info(id);
         return info && host_id(tu3, id) >= scorable_count_ ? static_cast<std::int32_t>(info->type) : 0;
     }
+    // What a trick index names (lookup_index): a Skate 2 leaf collection's Vault key, else (past Skate 2's tricks, or with no
+    // Skate 2 data) the TU3 scorable id of index_scorable.
+    std::optional<std::uint64_t> index_key(std::int32_t index) const {
+        if (!loaded_ || index < 0 || static_cast<std::size_t>(index) >= leaves_.size()) return std::nullopt;
+        return leaves_[static_cast<std::size_t>(index)];
+    }
+    std::int32_t index_scorable(std::int32_t index) const { return loaded_ ? index - static_cast<std::int32_t>(leaves_.size()) : index; }
     // The ScoreModule's pattern numbering (Sequence::AddScorable: lookup_id(id).trick_index, info(id).trick_type). The
     // tables are shared with the module, so they outlive the round that loaded them.
     static sc::TrickIndexer indexer(std::shared_ptr<const Skate2Tricks> tables, const sc::ScorableCatalog* tu3) {

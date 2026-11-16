@@ -383,6 +383,10 @@ struct Owner {
     float landing_angle_2736{};       // Processed2736 <- Skateboard172 of the completed tick
     wo::Output output{};              // Fill 82D3EEE8 of the completed tick (state 300)
     std::uint64_t wipeouts{}, ragdoll_requests{};
+    // ==== online ==== An online turn's wipeout limit in seconds (the Skate 2 port's rule, its PhysicalGameInfo turn_bail_limit:
+    // S.K.A.T.E. 5 s, Spot Battle 4 s; none elsewhere): the viewer sets it while such a round runs.
+    std::optional<float> turn_bail_limit;
+    std::uint64_t turn_bail_limited{}; // wipeouts that limit ended (for the log)
     // ==== bail physics ==== the skater's self-collision table SetUpNormal goes back to (82BE7294: the normal table the
     // SkaterAssembly was built with, TU3's 82BE82C0 in the viewer; captured at the first ragdoll set-up: research/BAILS.md 8)
     std::optional<std::array<std::array<bool, 26>, 26>> normal_self_culling;
@@ -978,6 +982,14 @@ inline void advance(Owner& o, AdvanceContext& c) {
     if (s.move_board && s.board_move_frames < 21u)
         throw std::logic_error("HOST: the wipeout board offset force needs a MoveBoard producer (Processed2472 bit 11)");
     wo::manage_recovery(s, p.flags_2468, p.flags_2472, p.flags_2484, p.timestep_2604, o.s.recovery);
+    // ==== online ==== The Skate 2 port's rule for an online turn (its skate3 wipeout_states/update.rs, after manage_recovery): the
+    // wipeout ends by the round's limit at the latest, however long Hall of Meat moves keep the body responding, so a bail
+    // cannot hold the next player's turn. The reset then runs its usual fade.
+    if (o.turn_bail_limit && !s.prevent_manual && !s.teleport_pending && s.time > *o.turn_bail_limit) {
+        s.teleport_pending = true;
+        s.time_until_teleport = o.s.recovery.fade_time;
+        ++o.turn_bail_limited;
+    }
     o.prediction.advance(s, *c.world, position, c.gravity);
 }
 // lifecycle.rs post_physics (82D3ED30).

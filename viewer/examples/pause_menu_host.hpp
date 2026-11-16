@@ -21,6 +21,7 @@
 #include "skate3/assets/hud_countdown.hpp"
 #include "skate3/assets/hud_spotfound.hpp"
 #include "skate3/assets/hud_leaderboard.hpp"
+#include "skate3/assets/hud_skate.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "park_session.hpp" // ==== skate.Park ==== the park backend (SPARK_SKATER saves)
 #include "skate3/assets/jpeg.hpp"
@@ -235,6 +236,18 @@ public:
     assets::HudCountdownScreen* hud_countdown_screen()const{return hud_countdown_.get();} // ==== Party Play ==== 3-2-1-GO
     assets::HudSpotFoundScreen* hud_spotfound_screen()const{return hud_spotfound_.get();} // ==== Party Play ==== the spot intro's event banner
     assets::HudLeaderboardScreen* hud_leaderboard_screen()const{return hud_leaderboard_.get();} // ==== Party Play ==== leaderboard
+    assets::HudAbdScreen* hud_abd_screen()const{return hud_abd_.get();} // ==== online ==== S.K.A.T.E. trick panel (hud2/hudabd)
+    // ==== online ==== A challenge hid the in-game HUD's trick display (HUD2.Show("main", TrickDisplayHUD, false): S.K.A.T.E.): not
+    // drawn this frame. Set every frame it holds, as set_party_nis.
+    void hide_trick_display(){trick_display_off_=true;}
+    assets::HudThrowMessageScreen* hud_throw_message_screen()const{return hud_throw_message_.get();} // ==== online ==== the big letters (hud2/hudthrowmes)
+    assets::HudVotingScreen* hud_voting_screen()const{return hud_voting_.get();} // ==== online ==== the vote on a run (hud2/hudonlinevoting)
+    // ==== online ==== the gesture_item art of a scoring_trick's first input (TrickButtonInputs[0] -> gFETrickGuideGestures, as the
+    // trick analyzer's SetTrick reads it); "" for a trick with no record.
+    std::string trick_gesture(std::string_view identifier)const{
+        const auto same=[](std::string_view a,std::string_view b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[](char x,char y){return std::tolower(static_cast<unsigned char>(x))==std::tolower(static_cast<unsigned char>(y));});};
+        for(const auto& [name,input]:analyzer_inputs_)if(same(name,identifier))return assets::TrickAnalyzerHud::gesture_name(input);
+        return {};}
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
         auto* screen=open_end_screen();if(!screen)return std::nullopt;
@@ -956,13 +969,19 @@ public:
         // leaderboard behind "Player 2 ready!" though spot_battle never hides it) Party Play's ready screen, FE state 32.
         const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false);
         if(!loading_outro)party_black(party_fade_[0]); // ==== Party Play ==== the challenge effect fade, under the HUD (set_party_fade)
-        if(trick_display&&hud&&!hud_off&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
+        const bool trick_display_off=std::exchange(trick_display_off_,false); // ==== online ==== hide_trick_display
+        if(trick_display&&hud&&!hud_off&&!trick_display_off&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(hud_central&&!hud_off&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
         if(killed_it_&&!hud_off&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
         if(hud_objective&&!hud_off&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
         if(hud_distance&&!hud_off&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!hud_off&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
         if(hud_leaderboard_&&!hud_off&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== Party Play ==== leaderboard
+        if(hud_abd_){if(!hud_off&&!loading_outro){hud_abd_->update(dt);hud_abd_->render(pause_vertices,pause_batches);} // ==== online ==== S.K.A.T.E. trick panel
+            for(const auto& cue:std::exchange(hud_abd_->sounds,{}))dispatch_sound(cue);}
+        if(hud_throw_message_){if(!hud_off&&!loading_outro){hud_throw_message_->update(dt);hud_throw_message_->render(pause_vertices,pause_batches);} // ==== online ==== the big letters
+            for(const auto& cue:std::exchange(hud_throw_message_->sounds,{}))dispatch_sound(cue);}
+        if(hud_voting_&&!hud_off&&!loading_outro){hud_voting_->update(dt);hud_voting_->render(pause_vertices,pause_batches);} // ==== online ==== the vote on a run
         if(hud_countdown_){if(!hud_off&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
             for(const auto& cue:std::exchange(hud_countdown_->sounds,{}))dispatch_sound(cue);}
         if(hud_spotfound_){if(!pause_fe->active()&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
@@ -1437,6 +1456,15 @@ private:
         if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====
             hud_leaderboard_->localize=[this](std::string_view id){return localize_utf8(id);};}
             catch(const std::exception& e){std::cerr<<"HUD Leaderboard unavailable: "<<e.what()<<std::endl;}
+        if(const auto abd=load_movie("source/screens/hud2/hudabd"))try{hud_abd_=std::make_unique<assets::HudAbdScreen>(abd); // ==== online ==== S.K.A.T.E. trick panel
+            hud_abd_->localize=[this](std::string_view id){return localize_utf8(id);};
+            hud_abd_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}
+            catch(const std::exception& e){std::cerr<<"HUD ABD unavailable: "<<e.what()<<std::endl;}
+        if(const auto letters=load_movie("source/screens/hud2/hudthrowmes"))try{hud_throw_message_=std::make_unique<assets::HudThrowMessageScreen>(letters);} // ==== online ==== the big letters
+            catch(const std::exception& e){std::cerr<<"HUD ThrowDownMessage unavailable: "<<e.what()<<std::endl;}
+        if(const auto voting=load_movie("source/screens/hud2/hudonlinevoting"))try{hud_voting_=std::make_unique<assets::HudVotingScreen>(voting); // ==== online ==== the vote on a run
+            hud_voting_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}
+            catch(const std::exception& e){std::cerr<<"HUD OnlineVoting unavailable: "<<e.what()<<std::endl;}
         if(const auto countdown=load_movie("source/screens/hud2/hudcountdown"))try{hud_countdown_=std::make_unique<assets::HudCountdownScreen>(countdown);} // ==== Party Play ====
             catch(const std::exception& e){std::cerr<<"HUD Countdown unavailable: "<<e.what()<<std::endl;}
         if(const auto banner=load_movie("source/screens/challenge/spotfound"))try{hud_spotfound_=std::make_unique<assets::HudSpotFoundScreen>(banner);} // ==== Party Play ====
@@ -2236,6 +2264,10 @@ private:
     std::unique_ptr<assets::HudCountdownScreen> hud_countdown_;
     std::unique_ptr<assets::HudSpotFoundScreen> hud_spotfound_; // ==== Party Play ==== challenge/spotfound
     std::unique_ptr<assets::HudLeaderboardScreen> hud_leaderboard_;
+    std::unique_ptr<assets::HudAbdScreen> hud_abd_; // ==== online ==== hud2/hudabd
+    bool trick_display_off_=false; // ==== online ==== hide_trick_display, this frame
+    std::unique_ptr<assets::HudThrowMessageScreen> hud_throw_message_; // ==== online ==== hud2/hudthrowmes
+    std::unique_ptr<assets::HudVotingScreen> hud_voting_; // ==== online ==== hud2/hudonlinevoting
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)
     assets::TrickAnalyzerInput analyzer_input_; // ==== trick analyzer ==== GameInputManager + 112
