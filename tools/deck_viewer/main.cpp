@@ -12652,7 +12652,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(const auto online_arrival=online.take_arrival()){
                         auto online_place=mission_host?mission_host->challenge_start(online_arrival->first):std::nullopt;
                         if(online_place){const float side=1.2f*static_cast<float>(online_arrival->second);for(std::size_t axis=0;axis<3;++axis)(*online_place)[12+axis]+=(*online_place)[axis]*side;}
-                        const bool online_moved=online_place&&location_teleport(*online_place,true);
+                        // In the skater's natural stance, as Party Play's turn teleports (the block at party->teleport: TU3's teleport
+                        // spawns in PlayerUI's spawn stance through SpawnFootForwardStance, never in the stance being ridden). Without
+                        // the foot the teleport kept the current one, so a player who joined while rolling switch or fakie spawned switch.
+                        const bool online_moved=online_place&&location_teleport(*online_place,true,graph?std::optional<std::uint32_t>(graph->natural_checkpoint_stance()):std::nullopt);
                         std::cout<<"ONLINE arrival at "<<online_arrival->first<<(online_moved?"":online_place?": no game owner systems, staying here":": no locator in this district, staying here")<<'\n';}
 #endif
                     // The other players: each one's frames around its moment on show, on its puppet (a skater and a board);
@@ -12992,7 +12995,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online.loading();
                         online_host=std::make_unique<online_challenge::Host>();
                         online_host->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
-                        online_host->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board);};
+                        online_host->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board,graph?std::optional<std::uint32_t>(graph->natural_checkpoint_stance()):std::nullopt);}; // a round's teleports: the natural stance, as Party Play's (a switch ride or a bail never carries into a turn)
                         online_host->barrier_break=skate_barrier_break; // ==== barrier break ====
                         { // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot (online_scenes.hpp), from both games' miscboot.big
                             static std::shared_ptr<online_scenes::Playable> online_scene_table;

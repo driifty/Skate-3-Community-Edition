@@ -495,6 +495,16 @@ exisiting like popup message thing like skate 2 does").**
   running game with the log readable beside it. NOT seen: a real keyboard (hidden runs cannot press keys; T, Enter and Esc are
   read as the other prompts' keys are), the live server, a line from the Rust game.
 
+**Spawning in switch (2026-11-16 night; the user: "when i spawn in sometimes im in switch, it was a bug in the party play
+build too so look how it fixed that").** Party Play's fix (main.cpp, the comment at `party->teleport`): TU3's teleport spawns
+the skater in PlayerUI's spawn stance (PlayerTeleportData.footForward -> Actor::SpawnFootForwardStance -> ResetToGivenStance),
+never in the stance being ridden, so its turn teleports pass `graph->natural_checkpoint_stance()` to `location_teleport`. The
+two online teleports did not (the arrival at a joined game's location, a round's teleports through `online_host->teleport`):
+without a foot `location_teleport` keeps `checkpoint_stance()`, the stance of that moment, which is the other foot while the
+skater rides switch or rolls fakie. Both now pass the natural stance. Seen: a two-client S.K.A.T.E. round on the local server,
+every arrival and round teleport logged with the natural stance. NOT reproduced: the switch spawn itself (the hidden test
+skaters stand still, so the old and the new foot are the same there).
+
 **The Player List, Quit Session, the tabs (2026-11-15; the user: "player list has a UI use it", "i cant leave a game it
 doesnt do anything", "the carreer section is still there with nothing to press in online normally its just not there
 at all").**
