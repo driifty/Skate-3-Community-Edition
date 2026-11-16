@@ -321,6 +321,9 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   this work (sk83_tu3-career-story-team.i64, then -mag.i64: "Database is empty", error 1228); make a fresh copy from a
   good one for the next batch and keep runs short. Still open on the branch: photo depth of field and camera sticks,
   real trick scoring for contest opponents, the party-play fold-in (the user's call), the user's retest.
+- Then (2026-11-16; section 38): the photo picker's sticks work: left stick turns the held photo's camera about the
+  skater, right stick zooms the lens (HOST rates and limits: TU3's stick reader was not recovered); Y and another
+  shot reset. Test hook actions photo_rotate / photo_zoom. Depth of field (X) is still not done (no DOF pass).
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

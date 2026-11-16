@@ -1150,3 +1150,21 @@ Checked:
   billboard, a three-teammate profile) -> page 6 with the teammate's name in the band.
 - Not seen in a run: the team name and team logo layers (the test profiles have no team name or logo), a two page
   spread in the game (only as a composite from the check tool), the picker's look values on a page.
+
+## 38. The photo picker's camera rotate and zoom (2026-11-16, after 8f0451d)
+
+The picker movie shows the hints "LS Rotate camera" and "RS Zoom camera". Until now the sticks did nothing.
+
+- TU3 (session notes `photo-picker-rest-report.md`): the photo camera has the messages `cMsgNISPhotoAvatarMove {MoveX,
+  MoveY}` and `cMsgNISPhotoAdjustLens {FOVDelta}`. The picker's own input handler (`sub_82617458`) has no stick case, so
+  the sticks are read somewhere else; who reads them, the rates and the limits are NOT RECOVERED.
+- HOST (all values are the port's own): the left stick turns the held photo's camera about the skater, 60 degrees per
+  second within +-60 degrees sideways and 30 degrees per second within +-30 degrees up / down, keeping its distance; the
+  right stick narrows or widens the lens between 0.4 and 1.5 of the shot's field of view. Y (reset) and stepping to
+  another shot put both back. The magazine page keeps what was set (the photo behind and on the page is the same view).
+- Test hook: `--mission-entry-input F:photo_rotate` and `F:photo_zoom` (one step each). Run `sticks1`
+  (scratchpad `run_sticks.ps1`, photo_univ_05): the view turns after photo_rotate, closes in after each photo_zoom,
+  and is the plain shot again on the next photo.
+
+Still not done in the picker: depth of field (X). TU3 cycles 0, 0.05, 0.1, 0.15, 0.2 and posts
+`cMsgNISPhotoAdjustDOFIntensity`; the port's renderer has no depth-of-field pass.

@@ -3198,6 +3198,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<viewer::magazine::Cover> magazine_cover;
         const auto magazine_shot=std::make_shared<std::optional<render::Capture>>();
         float photo_brightness=0.f,photo_saturation=0.f;bool photo_look_set=false; // ==== career story ==== the photo picker's picture effects (0 = as shot)
+        // ==== career story ==== the picker's camera: rotate about the skater (radians) and the lens (log of the field-of-view
+        // factor), for the shot they were made on
+        float photo_orbit_yaw=0.f,photo_orbit_pitch=0.f,photo_zoom=0.f;int photo_camera_shot=-1;
         // ==== cutscenes ==== the speech of the scene being played (nis_speech.hpp: the take's channel 32 / 33 events -> nis.big
         // streams). User play 2026-11-15: "no voicelines in cutscenes".
         std::shared_ptr<viewer::nis_speech::Bank> nis_speech_bank;bool nis_speech_tried=false;
@@ -11048,7 +11051,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(edge(XINPUT_GAMEPAD_LEFT_SHOULDER))photo_saturation=photo_step(1,-1);
                         if(edge(XINPUT_GAMEPAD_DPAD_RIGHT))photo_contrast=photo_step(2,1);
                         if(edge(XINPUT_GAMEPAD_DPAD_LEFT))photo_contrast=photo_step(2,-1);
-                        if(edge(XINPUT_GAMEPAD_Y)){photo_brightness=photo_saturation=photo_contrast=0.f;photo_steps={-1,-1,-1};}}
+                        if(edge(XINPUT_GAMEPAD_Y)){photo_brightness=photo_saturation=photo_contrast=0.f;photo_steps={-1,-1,-1};photo_orbit_yaw=photo_orbit_pitch=photo_zoom=0.f;}
+                        { // The movie's hints "LS Rotate camera" / "RS Zoom camera". TU3: the photo camera takes cMsgNISPhotoAvatarMove
+                          // {MoveX, MoveY} and cMsgNISPhotoAdjustLens {FOVDelta} (names recovered; who reads the sticks, the rates and the
+                          // limits are NOT). HOST: the left stick turns the camera about the skater (60 deg/s, within +-60 deg, and
+                          // 30 deg/s within +-30 deg up / down), the right stick narrows or widens the lens (0.4 .. 1.5 of the shot's
+                          // field of view); Y and another shot reset both. Scripted: photo_rotate, photo_zoom (one step each).
+                            const auto axis=[](SHORT raw){const float f=static_cast<float>(raw)/32767.f;return std::fabs(f)<0.24f?0.f:(f-(f>0.f?0.24f:-0.24f))/0.76f;};
+                            const float stick_dt=static_cast<float>(frame_seconds);
+                            photo_orbit_yaw=std::clamp(photo_orbit_yaw+axis(pad_state.Gamepad.sThumbLX)*stick_dt*1.05f+(action=="photo_rotate"?0.5f:0.f),-1.05f,1.05f);
+                            photo_orbit_pitch=std::clamp(photo_orbit_pitch+axis(pad_state.Gamepad.sThumbLY)*stick_dt*0.52f,-0.52f,0.52f);
+                            photo_zoom=std::clamp(photo_zoom-axis(pad_state.Gamepad.sThumbRY)*stick_dt*0.8f-(action=="photo_zoom"?0.45f:0.f),-0.9f,0.4f);
+                            if(photo_camera_shot!=*menu->photo_index()){photo_camera_shot=*menu->photo_index();photo_orbit_yaw=photo_orbit_pitch=photo_zoom=0.f;}}}
                     end_screen_buttons=end_pad;
                     if(in){end_screen_input_consumed=true;if(const auto choice=menu->end_challenge_input(*in)){
                         std::cout<<"MISSION_END_SCREEN choice "<<assets::end_mission_option_text(*choice)<<'\n';
@@ -11265,7 +11279,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(photo_saturation!=0.f)look.saturate=photo_saturation;
                         viewer.set_replay_look(look);photo_look_set=true;}
                     else if(photo_look_set){viewer.set_replay_look(std::nullopt);photo_look_set=false;}
-                    if(!menu->photo_index()){photo_brightness=photo_saturation=photo_contrast=0.f;photo_steps={-1,-1,-1};}
+                    if(!menu->photo_index()){photo_brightness=photo_saturation=photo_contrast=0.f;photo_steps={-1,-1,-1};photo_orbit_yaw=photo_orbit_pitch=photo_zoom=0.f;photo_camera_shot=-1;}
                     // ==== career story ==== the magazine page: the picker's confirm asks for the photo. One frame is drawn without
                     // UI (with the picker's look), then the challenge's photo effect layers are laid over it and the crop becomes the
                     // "photo:career" image the page movie loads (TU3 827E1F58 on the render thread; here on the CPU: HOST).
@@ -12769,7 +12783,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto carry=[&](std::array<float,3>& p){p={m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12],m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13],m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]};};
                         carry(shot.eye);if(!story_nis->look_at_player)carry(shot.look);}
                     if(story_nis->look_at_player)shot.look=nis_avatars.player; // a photo scene looks at the skater (take LOOK space 0; INFERRED)
-                    FreeFlyCamera nc=cam;nc.position={shot.eye[0],shot.eye[1],shot.eye[2]};nc.look_at({shot.look[0],shot.look[1],shot.look[2]});nc.roll=0.f;nc.fov_y=shot.fov_y_radians();
+                    float picker_lens=1.f;
+                    if(menu&&menu->photo_index()){ // ==== career story ==== the picker's camera rotate / zoom (HOST, see the picker's input)
+                        picker_lens=std::exp(photo_zoom);
+                        const float dx=shot.eye[0]-shot.look[0],dy=shot.eye[1]-shot.look[1],dz=shot.eye[2]-shot.look[2];
+                        const float radius=std::sqrt(dx*dx+dy*dy+dz*dz);
+                        if(radius>1e-3f&&(photo_orbit_yaw!=0.f||photo_orbit_pitch!=0.f)){
+                            const float yaw=std::atan2(dx,dz)+photo_orbit_yaw;
+                            const float pitch=std::clamp(std::asin(std::clamp(dy/radius,-1.f,1.f))+photo_orbit_pitch,-1.3f,1.3f);
+                            shot.eye={shot.look[0]+radius*std::cos(pitch)*std::sin(yaw),shot.look[1]+radius*std::sin(pitch),shot.look[2]+radius*std::cos(pitch)*std::cos(yaw)};}}
+                    FreeFlyCamera nc=cam;nc.position={shot.eye[0],shot.eye[1],shot.eye[2]};nc.look_at({shot.look[0],shot.look[1],shot.look[2]});nc.roll=0.f;nc.fov_y=std::clamp(shot.fov_y_radians()*picker_lens,0.05f,2.2f);
                     viewer.set_gameplay_camera(nc);viewer.set_gameplay_camera_previous(nc);frame_camera=nc;nis_focus=shot.eye;
                     for(const auto& actor:story_nis->actors){ // the cast at the scene's clock (the clip holds its last frame)
                         const float at=std::clamp(static_cast<float>(story_nis->time)+actor.start,0.f,lw::ClipBank::duration(*actor.clip));
