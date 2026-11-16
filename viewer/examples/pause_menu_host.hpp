@@ -262,6 +262,7 @@ public:
         trick_gestures_.emplace(std::string(identifier),out);
         return out;}
     assets::HudVotingScreen* hud_voting_screen()const{return hud_voting_.get();} // ==== online ==== the vote on a run (hud2/hudonlinevoting)
+    assets::HudEventLogScreen* hud_eventlog_screen()const{return hud_eventlog_.get();} // ==== online ==== the event log, top left: joins, leaves, chat (hud2/hud_online_eventlog2)
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
         auto* screen=open_end_screen();if(!screen)return std::nullopt;
@@ -431,7 +432,7 @@ public:
     // the one taking keys now (null: none); the host feeds it the window's key queue (TextEntryPopup::key). A new typed entry
     // goes in this list, not into its own key handling.
     assets::TextEntryPopup* typing()const{
-        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get()})if(entry&&entry->entering())return entry;
+        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get()})if(entry&&entry->entering())return entry;
         return nullptr;}
     // Extras > Enter Cheat Code: the accepted text reaches extras_screen()->on_code.
     assets::ExtrasScreen* extras_screen()const{return extras_;}
@@ -460,6 +461,17 @@ public:
     const assets::TrickGuideScreen* trick_guide()const{return trick_guide_;}
     assets::PlayerListScreen* player_list_screen()const{return player_list_;} // ==== online ==== (the host wires its players and takes its actions)
     assets::TextEntryPopup* text_entry()const{return save_park_.get();} // Save Park's name
+    // ==== online chat ==== (PC addition, as the Skate 2 Rust port's: T opens "Lobby Chat", Enter sends the line.) The prompt is
+    // the same keyboard stand-in on popup/sk8popup, but over the RUNNING game: it is not a pause state (the pause stack is not
+    // touched, active() stays false, the HUD stays up), so main.cpp feeds it the keyboard alone (chat_input: Enter / Esc) and the
+    // pad keeps playing. A pause state opening takes it down. chat_accepted gets the line as typed.
+    std::function<void(const std::string&)> chat_accepted;
+    bool has_chat()const{return chat_entry_!=nullptr;}
+    bool open_chat(){if(!chat_entry_||chat_entry_->is_open()||pause_fe->active())return false;chat_entry_->open();return true;}
+    bool chat_typing()const{return chat_entry_&&chat_entry_->entering();}
+    void chat_input(assets::FeInput in){if(chat_typing()&&chat_entry_->input(in))chat_entry_->close();}
+    void close_chat(){if(chat_typing()){chat_entry_->cancel();chat_entry_->close();}}
+    // The lines themselves are shown by the game's online event log at the top left (hud_eventlog_screen), as the Rust port's.
     // Edit Skaters: the UI slot of the player card's portrait (kPortraitWidth x kPortraitHeight RGBA), filled by the host.
     static constexpr std::uint32_t kPortraitWidth=128,kPortraitHeight=256;
     std::optional<std::uint32_t> portrait_slot()const{return portrait_slot_;}
@@ -838,6 +850,7 @@ public:
         if(save_park_)report(*save_park_);
         if(cheat_entry_)report(*cheat_entry_);
         if(name_entry_)report(*name_entry_);
+        if(chat_entry_)report(*chat_entry_);
         if(import_skater_)report(*import_skater_);
         if(create_skater_)report(*create_skater_);
     }
@@ -1057,6 +1070,7 @@ public:
         if(hud_homscoring_&&!hud_off&&!loading_outro){hud_homscoring_->update(dt);hud_homscoring_->render(pause_vertices,pause_batches);} // ==== Party Play ==== HoM score (plays its outro)
         if(hud_throwmes_&&!hud_off&&!loading_outro){hud_throwmes_->update(dt);hud_throwmes_->render(pause_vertices,pause_batches);} // ==== Party Play ==== letters (the movie hides itself)
         if(hud_voting_&&!hud_off&&!loading_outro){hud_voting_->update(dt);hud_voting_->render(pause_vertices,pause_batches);} // ==== online ==== the vote on a run
+        if(hud_eventlog_){hud_eventlog_->update(dt);if(hud_eventlog_->lines()&&!hud_off&&!loading_outro)hud_eventlog_->render(pause_vertices,pause_batches);} // ==== online ==== the event log (its lines time out under a pause too)
         if(hud_countdown_){if(!hud_off&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
             for(const auto& cue:std::exchange(hud_countdown_->sounds,{}))dispatch_sound(cue);}
         if(hud_spotfound_){if(!pause_fe->active()&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
@@ -1083,6 +1097,38 @@ public:
             if(td_trace)std::cerr<<"THROWDOWN done"<<std::endl;}
         if(throwdown_results_){for(const auto& cue:throwdown_results_->sounds)dispatch_sound(cue);throwdown_results_->sounds.clear();}
         if(end_popup_&&end_popup_->is_open()){end_popup_->update(dt);if(!pause_fe->active()&&!loading_outro)end_popup_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 0xD5 / 0xD9
+        if(chat_entry_&&chat_entry_->is_open()){ // ==== online chat ==== the prompt over the running game; a pause state takes it down
+            if(pause_fe->active())close_chat();
+            chat_entry_->update(dt);
+            if(!pause_fe->active()&&!loading_outro){
+                // HOST: the popup movie dims the whole stage (an untextured full-stage shape, made for a paused game). The game
+                // runs on under this prompt and the player still skates, so that shape is drawn at a third of its opacity and
+                // the prompt's own rows (everything the movie draws over it) get a dark band behind them to stay readable.
+                const std::size_t first_batch=pause_batches.size();
+                chat_entry_->render(pause_vertices,pause_batches);
+                std::optional<std::size_t> dimmer;
+                for(std::size_t b=first_batch;b<pause_batches.size();++b){
+                    const auto& batch=pause_batches[b];float x0=1.f,x1=-1.f,y0=1.f,y1=-1.f;bool flat=batch.vertex_count>0;
+                    for(std::uint32_t v=batch.first_vertex;v<batch.first_vertex+batch.vertex_count;++v){const auto& q=pause_vertices[v];
+                        flat=flat&&q.texture==0xffffffffu;x0=std::min(x0,q.position[0]);x1=std::max(x1,q.position[0]);y0=std::min(y0,q.position[1]);y1=std::max(y1,q.position[1]);}
+                    if(flat&&x0<=-0.99f&&x1>=0.99f&&y0<=-0.99f&&y1>=0.99f){
+                        dimmer=b;
+                        for(std::uint32_t v=batch.first_vertex;v<batch.first_vertex+batch.vertex_count;++v)pause_vertices[v].colour[3]*=0.33f;}
+                }
+                if(dimmer&&*dimmer+1<pause_batches.size()){
+                    float x0=1.f,x1=-1.f,y0=1.f,y1=-1.f,shown=0.f;
+                    for(std::size_t b=*dimmer+1;b<pause_batches.size();++b)for(std::uint32_t v=pause_batches[b].first_vertex;v<pause_batches[b].first_vertex+pause_batches[b].vertex_count;++v){
+                        const auto& q=pause_vertices[v];x0=std::min(x0,q.position[0]);x1=std::max(x1,q.position[0]);y0=std::min(y0,q.position[1]);y1=std::max(y1,q.position[1]);shown=std::max(shown,q.colour[3]);}
+                    if(x1>x0&&y1>y0){ // drawn straight after the dimmer: its vertices are the newest, its batch goes in between
+                        const render::UiBatch band{static_cast<std::uint32_t>(pause_vertices.size()),6,false};
+                        const float bx0=x0-0.02f,bx1=x1+0.02f,by0=y0-0.03f,by1=y1+0.03f;
+                        for(const auto xy:std::array<std::array<float,2>,6>{{{bx0,by0},{bx1,by0},{bx1,by1},{bx0,by0},{bx1,by1},{bx0,by1}}}){
+                            render::UiVertex q;q.position[0]=xy[0];q.position[1]=xy[1];q.colour[0]=q.colour[1]=q.colour[2]=0.f;q.colour[3]=0.55f*shown;q.texture=0xffffffffu;pause_vertices.push_back(q);}
+                        pause_batches.insert(pause_batches.begin()+static_cast<std::ptrdiff_t>(*dimmer)+1,band);
+                    }
+                }
+            }
+        }
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
@@ -1546,6 +1592,8 @@ private:
         if(const auto voting=load_movie("source/screens/hud2/hudonlinevoting"))try{hud_voting_=std::make_unique<assets::HudVotingScreen>(voting); // ==== online ==== the vote on a run
             hud_voting_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}
             catch(const std::exception& e){std::cerr<<"HUD OnlineVoting unavailable: "<<e.what()<<std::endl;}
+        if(const auto eventlog=load_movie("source/screens/hud2/hud_online_eventlog2"))try{hud_eventlog_=std::make_unique<assets::HudEventLogScreen>(eventlog);} // ==== online ==== the event log
+            catch(const std::exception& e){std::cerr<<"HUD OnlineEventLog unavailable: "<<e.what()<<std::endl;}
         if(const auto countdown=load_movie("source/screens/hud2/hudcountdown"))try{hud_countdown_=std::make_unique<assets::HudCountdownScreen>(countdown);} // ==== Party Play ====
             catch(const std::exception& e){std::cerr<<"HUD Countdown unavailable: "<<e.what()<<std::endl;}
         if(const auto banner=load_movie("source/screens/challenge/spotfound"))try{hud_spotfound_=std::make_unique<assets::HudSpotFoundScreen>(banner);} // ==== Party Play ====
@@ -1710,6 +1758,12 @@ private:
             if(team_)try{ // ==== text entry ==== Edit Skaters > team / teammate name: the same stand-in, drawn over the team screen
                 name_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*name_entry_);team_->name_popup=name_entry_.get();
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (name entry) unavailable: "<<e.what()<<'\n';}
+            try{ // ==== online chat ==== T in an online game: the server's limits (1 to 200 printable ASCII characters)
+                chat_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*chat_entry_);
+                chat_entry_->title_id="#Lobby Chat";chat_entry_->show_count=true; // the Rust port's heading
+                chat_entry_->max_length=200;for(char c=0x20;c<0x7f;++c)chat_entry_->valid_characters+=c;
+                chat_entry_->accepted=[this](const std::string& line){if(chat_accepted)chat_accepted(line);};
+            }catch(const std::exception& e){std::cerr<<"FE screen Popup (chat) unavailable: "<<e.what()<<'\n';}
             if(!o.map_stem.empty())try{
                 save_park_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*save_park_);
                 save_park_->title_id="ID_SKATEPARK_NAME_PARK";
@@ -2079,6 +2133,7 @@ private:
     std::unique_ptr<assets::TextEntryPopup> save_park_;
     std::unique_ptr<assets::TextEntryPopup> cheat_entry_; // ==== cheat codes ==== owned here, opened and drawn by ExtrasScreen (code_popup)
     std::unique_ptr<assets::TextEntryPopup> name_entry_;  // ==== text entry ==== the team / teammate name, TeamManagementScreen::name_popup
+    std::unique_ptr<assets::TextEntryPopup> chat_entry_;  // ==== online chat ==== the chat prompt over the running game (open_chat)
     std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows
     std::unique_ptr<assets::ChoicePopup> end_popup_;      // ==== Party Play ==== 0xD5 / 0xD9 over the end options (open_end_popup)
     std::optional<bool> end_popup_answer_;
@@ -2356,6 +2411,7 @@ private:
     bool trick_display_hidden_=false;                            // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, false)
     std::map<std::string,std::string,std::less<>> trick_gestures_; // ==== Party Play ==== trick_gesture's cache
     std::unique_ptr<assets::HudVotingScreen> hud_voting_; // ==== online ==== hud2/hudonlinevoting
+    std::unique_ptr<assets::HudEventLogScreen> hud_eventlog_; // ==== online ==== hud2/hud_online_eventlog2
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;
     std::map<std::string,int,std::less<>> analyzer_inputs_; // scoring_trick -> first input (private/menu/analyzer.txt)
     assets::TrickAnalyzerInput analyzer_input_; // ==== trick analyzer ==== GameInputManager + 112

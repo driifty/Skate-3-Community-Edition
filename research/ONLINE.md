@@ -460,6 +460,40 @@ and NO multiplier, "Spot Owned!" as the lead changes.
 - Seen (two hidden clients, `ots_univ_10_ol`, a Session Spot): the timer from 65, "Score 0 / 29" then "1,558 / 1,558",
   "Megapark / Session Spot" with the scores, a 1,435 point sequence at x1.00 with no multiplier or line, "Spot Owned!".
 
+**Text chat and the online event log (2026-11-16 night; the user: "make pressing T open a text prompt to type in chat and add
+a chat view in the top right", then, on seeing a panel drawn by the host there: "i meant the top left and use the already
+exisiting like popup message thing like skate 2 does").**
+- **The event log is the game's own**: `hud2/hud_online_eventlog2` (template HUD2_OnlineEventLog, component onlineeventlog of
+  the "onlinehuds" group), the five lines at the top left, hosted by `assets/hud_skate.hpp HudEventLogScreen`. RECOVERED from
+  the movie's bytecode (`private/hud-data/actions/*_hud_online_eventlog2.txt`): Refresh reads `EventLog.GetNumEntries()` and
+  `EventLog.GetLogEntries()` = [text0, state0, text1, state1, ...]; state 0 plays the line's "intro", 1 its "outro", anything
+  else stops it on "shown"; SetState 1 = Refresh, 2 / 3 = Show(true / false). The log's timing is the Skate 2 port's
+  event_log.rs (Skate 2's FE::OnlineEventLog: a line shown from update 20, its outro from 1180, gone at 1200, a full log
+  drops its oldest); TU3's own FE::OnlineEventLog is NOT traced, the movie is the same one.
+- **What goes in it** (`Session::take_events`): a player joined ("{0:s} joined.", ID_ONLINE_EVENT_JOIN_SKATER) or left
+  ("{0:s} left.", ID_ONLINE_EVENT_LEAVE; kicked / lost connection in the host's words), and a chat line as "[name]: line",
+  broken at spaces into rows of 50 characters (the Rust port's chat::lines; each row is a line of the log). These were central
+  messages before; the other session notices still are (TU3 has event strings for the host change, the move, private /
+  public: not routed yet). The log is cleared when the game is left. It keeps timing out under a pause and is not drawn there.
+- **The prompt**: T on the keyboard, once the server said ChatEnabled (the Rust port's key and rule: the server relays a
+  player's lines once it holds its recipe and a frame; `Session::chat_enabled`). `PauseMenuHost::open_chat`: the keyboard
+  stand-in every typed entry uses (TextEntryPopup on popup/sk8popup, "Lobby Chat: <line>|" and "12/200" under it), but over the
+  RUNNING game: not a pause state (`active()` stays false, the HUD stays up, the skater keeps its pad). Enter sends the line
+  trimmed (an empty one sends nothing), Esc cancels, a pause state opening takes it down, leaving the game too. While it types:
+  a keyboard-driven pad (RPCS3 keyboard config) holds nothing, and the game's own keys (exposure arrows, the vote's 1..4, the
+  results' Enter) are not read. The server's limits are the prompt's: 1 to 200 printable ASCII characters; the server DROPS a
+  connection that sends any other line, so only a trimmed line that `net::valid_chat` passes is sent.
+  HOST: the popup movie dims the whole stage (made for a paused game); under this prompt that shape is drawn at a third of
+  its opacity and the prompt's rows get a dark band, so the player still sees where the skater rolls.
+- Test aids: env `SKATE3_ONLINE_TEST_CHAT=<line>` opens the prompt `SKATE3_ONLINE_TEST_CHAT_WAIT` (default 3) seconds after
+  the chat is enabled, types the line through the prompt and sends it; with `SKATE3_ONLINE_SHOTS=<dir>` PNGs of the prompt
+  (chat_prompt.png), of the log after the send (chat_view.png) and, on any client, a moment after its first chat line
+  (chat_heard.png). `--online-say` still sends one line without the prompt.
+- Seen (two hidden clients in one lobby, local Rust server): "Test ch_B joined." at the top left, a 102 character line typed
+  through the prompt on one client shown as three rows on both, the other's "yo nice line" under it, the prompt over the
+  running game with the log readable beside it. NOT seen: a real keyboard (hidden runs cannot press keys; T, Enter and Esc are
+  read as the other prompts' keys are), the live server, a line from the Rust game.
+
 **The Player List, Quit Session, the tabs (2026-11-15; the user: "player list has a UI use it", "i cant leave a game it
 doesnt do anything", "the carreer section is still there with nothing to press in online normally its just not there
 at all").**

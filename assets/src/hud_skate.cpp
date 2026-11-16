@@ -58,4 +58,71 @@ AptValue HudVotingScreen::invoke(const AptValue& object, std::string_view method
     missing_.insert(object.text + "." + std::string(method));
     return {};
 }
+
+// ---------------------------------------------------------------- hud2/hud_online_eventlog2
+HudEventLogScreen::HudEventLogScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {
+    if (!movie_) throw std::runtime_error("Original hud_online_eventlog2 movie missing");
+    player_ = std::make_unique<AptPlayer>(movie_, this);
+    player_->flush_actions();
+    // the controller is the root's `onlineEventLog` (onlineEventLog = new hud_online_eventlog2(this)); OnLoaded's second argument here
+    if (const auto controller = player_->variable(player_->root(), "onlineEventLog"); !controller.is_undefined()) screen_ = controller;
+    if (screen_.is_undefined()) throw std::runtime_error("Original hud_online_eventlog2 controller missing");
+}
+HudEventLogScreen::~HudEventLogScreen() = default;
+void HudEventLogScreen::refresh() {
+    const AptValue args[] = {AptValue::of(1)};
+    player_->call_method(screen_, "SetState", args);
+    player_->flush_actions();
+    dirty_ = false;
+}
+void HudEventLogScreen::add(std::string text) {
+    if (entries_.size() == kLines) entries_.erase(entries_.begin());
+    entries_.push_back({std::move(text), 0, 0});
+    dirty_ = true;
+}
+void HudEventLogScreen::clear() {
+    if (entries_.empty()) return;
+    entries_.clear();
+    dirty_ = true;
+}
+void HudEventLogScreen::update(double seconds) {
+    seconds = std::max(0., seconds);
+    log_clock_ += seconds;
+    for (int n = 0; log_clock_ >= 1. / 60. && n < 30; ++n) { // FE::OnlineEventLog::Update, once an FE update
+        log_clock_ -= 1. / 60.;
+        for (auto& e : entries_) {
+            ++e.timer;
+            if (e.timer == 20 && e.state != 2) e.state = 2;                       // shown: no refresh, the intro ends there itself
+            else if (e.timer == 1180 && e.state != 1) { e.state = 1; dirty_ = true; }
+        }
+        const auto before = entries_.size();
+        std::erase_if(entries_, [](const Entry& e) { return e.timer >= 1200; });
+        if (entries_.size() != before) dirty_ = true;
+    }
+    if (log_clock_ > 0.5) log_clock_ = 0.; // a long frame: no catching up
+    if (dirty_) refresh();
+    const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
+    clock_ += seconds;
+    for (int n = 0; clock_ >= step && n < 16; ++n) { clock_ -= step; player_->advance(); }
+}
+void HudEventLogScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { player_->render(v, b); }
+AptValue HudEventLogScreen::global(std::string_view name) {
+    if (name == "ScreenManager") return AptValue::path("_global.ScreenManager");
+    if (name == "EventLog") return AptValue::path("_global.EventLog");
+    if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
+    return {};
+}
+AptValue HudEventLogScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
+    if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
+    if (object.text == "_global.EventLog") {
+        if (method == "GetNumEntries") return AptValue::of(static_cast<int>(entries_.size()));
+        if (method == "GetLogEntries") {
+            std::vector<AptValue> items;
+            for (const auto& e : entries_) { items.push_back(AptValue::of(e.text)); items.push_back(AptValue::of(e.state)); }
+            return AptValue::of(AptScript::make_array(std::move(items)));
+        }
+    }
+    missing_.insert(object.text + "." + std::string(method));
+    return {};
+}
 }

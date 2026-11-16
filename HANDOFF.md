@@ -1,3 +1,16 @@
+ONLINE TEXT CHAT + THE EVENT LOG (2026-11-16 night, Claude online session; the user: T opens a text prompt, a chat view; then "top
+left and use the already existing popup message thing like skate 2 does"). Branch `online`. Doc: research/ONLINE.md "Text chat and
+the online event log".
+- THE EVENT LOG is TU3's own movie hud2/hud_online_eventlog2 (five lines, top left), `assets/hud_skate.hpp HudEventLogScreen`,
+  `PauseMenuHost::hud_eventlog_screen()`. `Session::take_events()` feeds it: joined / left in the game's wording, chat as
+  "[name]: line" in rows of 50 characters. Do NOT draw host panels for such things: the first version (a text panel top right) was
+  rejected by the user the moment he saw it.
+- THE PROMPT: T, `PauseMenuHost::open_chat` (TextEntryPopup over the running game, not a pause state); Enter sends, Esc cancels.
+  The server drops a connection for a line its prompt cannot make: only trimmed `net::valid_chat` lines are sent, and none before
+  the server's ChatEnabled.
+- RUN: two hidden clients on the local server (env SKATE3_ONLINE_TEST_CHAT types through the prompt), PNGs looked at. NOT run: a real
+  keyboard, the live server, the Rust game. TU3's FE::OnlineEventLog timing is the Skate 2 port's, not traced in TU3.
+
 ONLINE AFTER THE USER'S EVENING PLAY (2026-11-16, Claude online session; the user's retail capture of a Session Spot Spot
 Battle and five points: multiplier in Spot Battle, no timer anywhere, other players "framy", no points display, S.K.A.T.E. fine
 but for the timer). Branch `online`. Doc: research/ONLINE.md, the paragraph after "The round's own screens".

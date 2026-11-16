@@ -989,11 +989,44 @@ public:
     // A line in the game's text chat (the server relays it to everyone in the game): 1 to 200 printable ASCII characters,
     // none at either end a space (the server drops a connection that sends any other). The server takes it once this
     // player's skater is in the game's world (its frames have started).
+    // A line for the event log broken into rows of at most `width` characters at its spaces (a longer word fills its row and
+    // goes on in the next): the Rust port's chat::lines, 50 characters.
+    static std::vector<std::string> event_rows(std::string_view line, std::size_t width = 50) {
+        std::vector<std::string> rows;
+        std::string current;
+        std::size_t at = 0;
+        while (at < line.size()) {
+            const std::size_t space = line.find(' ', at);
+            std::string_view word = line.substr(at, space == std::string_view::npos ? std::string_view::npos : space - at);
+            at = space == std::string_view::npos ? line.size() : space + 1;
+            if (word.empty()) continue;
+            const std::size_t gap = current.empty() ? 0 : 1;
+            if (current.size() + gap + word.size() <= width) { if (gap) current += ' '; current += word; continue; }
+            if (word.size() > width) {
+                const std::size_t room = width > current.size() + gap ? width - current.size() - gap : 0;
+                if (room) { if (gap) current += ' '; current += word.substr(0, room); word.remove_prefix(room); }
+            }
+            if (!current.empty()) { rows.push_back(std::move(current)); current.clear(); }
+            while (word.size() > width) { rows.emplace_back(word.substr(0, width)); word.remove_prefix(width); }
+            current = word;
+        }
+        if (!current.empty()) rows.push_back(std::move(current));
+        return rows;
+    }
     bool send_chat(std::string_view text) {
-        if (!client_ || !in_game_ || !net::valid_chat(text)) return false;
+        if (!client_ || !in_game_ || !chat_enabled_ || !net::valid_chat(text)) return false;
         client_->send(net::client_message::chat(text));
         return true;
     }
+    // The server's ChatEnabled: this player's skater is in the game's world (the server holds its recipe and a frame of it), so
+    // its lines are relayed from now on; one sent earlier is dropped unseen. The Rust port opens its prompt on the same word.
+    bool chat_enabled() const { return in_game_ && chat_enabled_; }
+    // The lines for the game's online event log since the last call, oldest first (the HUD's five lines at the top left,
+    // FE::OnlineEventLog): a retail event (key = its string id, name = its {0:s}) or a line shown as it is (a chat line,
+    // "[name]: line", this player's own too: the server sends a line back to its sender). text is the line without the
+    // game's strings.
+    struct Event { std::string key, name, text; };
+    std::vector<Event> take_events() { return std::exchange(events_, {}); }
     double seconds_in_game() const { return in_game_ ? now_ - joined_at_ : 0.0; }
     // The Player List's host actions (the server's KICK_PLAYER / MAKE_HOST requests, by user id).
     bool kick(std::uint64_t user_id) {
@@ -1667,6 +1700,7 @@ private:
             break;
         case Kind::GameJoined: {
             in_game_ = true;
+            chat_enabled_ = false; // the server says ChatEnabled once this player's skater is in the new game's world
             pending_join_.reset();
             joined_at_ = now_;
             game_ = m.game;
@@ -1701,13 +1735,17 @@ private:
         case Kind::PlayerJoin:
             if (!m.players.empty()) {
                 add_remote(m.players[0]);
-                say(m.players[0].name + " has joined");
+                std::cout << "ONLINE " << m.players[0].name << " has joined\n";
+                events_.push_back({"ID_ONLINE_EVENT_JOIN_SKATER", m.players[0].name, m.players[0].name + " joined."}); // "{0:s} joined."
             }
             break;
         case Kind::PlayerLeave:
             player_left_round(m.user_id);
             if (remote(m.user_id)) {
-                say(name_of(m.user_id) + (m.code == net::leave::QUIT ? " has left" : m.code == net::leave::KICKED_BY_HOST ? " was kicked" : " lost connection"));
+                const std::string who = name_of(m.user_id);
+                std::cout << "ONLINE " << who << (m.code == net::leave::QUIT ? " has left" : m.code == net::leave::KICKED_BY_HOST ? " was kicked" : " lost connection") << '\n';
+                if (m.code == net::leave::QUIT) events_.push_back({"ID_ONLINE_EVENT_LEAVE", who, who + " left."}); // "{0:s} left."
+                else events_.push_back({"", who, who + (m.code == net::leave::KICKED_BY_HOST ? " was kicked." : " lost connection.")});
                 remotes_.erase(m.user_id);
             }
             break;
@@ -1721,7 +1759,13 @@ private:
             wish_ = Wish(); // not straight back in: offline until the player picks a game again
             pending_join_.reset();
             break;
-        case Kind::Chat: say("[" + name_of(m.user_id) + "]: " + m.text); break;
+        case Kind::ChatEnabled: chat_enabled_ = true; break;
+        case Kind::Chat: // into the event log (take_events), as the Rust port's: a line the game's prompt cannot make is not shown
+            if (net::valid_chat(m.text)) {
+                std::cout << "ONLINE chat [" << name_of(m.user_id) << "]: " << m.text << '\n';
+                events_.push_back({"", name_of(m.user_id), "[" + name_of(m.user_id) + "]: " + m.text});
+            }
+            break;
         case Kind::HostChanged:
             if (m.user_id == user_id_ && host_ != user_id_) hints_.push_back("ID_ONLINE_CHALLENGE_YOU_ARE_HOST");
             host_ = m.user_id;
@@ -2094,6 +2138,8 @@ private:
     std::uint8_t slot_ = 0;
     std::map<std::uint64_t, Remote> remotes_;
     std::vector<std::string> messages_;
+    std::vector<Event> events_;
+    bool chat_enabled_ = false;
     // The local skater's stream.
     std::vector<net::NetFrame> run_;
     std::vector<net::Bone> last_pose_;

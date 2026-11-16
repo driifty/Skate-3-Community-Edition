@@ -1444,8 +1444,11 @@ bool TextEntryPopup::on_input(FeInput in) {
 std::optional<AptValue> TextEntryPopup::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
     if (object != "Popup") return std::nullopt;
     if (method == "GetDescription") { // one line: the movie spaces its rows by body.maxscroll, 1 for an autosized field here
-        const std::string title = localize ? utf8(localize(title_id)) : title_id;
-        return AptValue::of("#" + title + ": " + edit_.display()); // the caret / the selection marked (TextEdit::display)
+        std::string text = "#";
+        if (!title_id.empty()) text += (title_id.front() == '#' ? title_id.substr(1) : localize ? utf8(localize(title_id)) : title_id) + ": ";
+        text += edit_.display(); // the caret / the selection marked (TextEdit::display)
+        if (show_count) text += "\n\n" + std::to_string(edit_.text().size()) + "/" + std::to_string(max_length);
+        return AptValue::of(text);
     }
     if (method == "GetNumOptions") return AptValue::of(1); // one option: the A button reads Continue
     if (method == "GetOption") return AptValue::of("ID_COMMON_CONTINUE");

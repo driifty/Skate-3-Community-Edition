@@ -10047,12 +10047,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             XINPUT_STATE pad_state{};
             int found_slot=-1;
             gs::Pads frame_pads{};
+            // ==== online chat ==== the chat prompt has the keyboard this frame (it is typed over the running game): the keys are
+            // letters, so a keyboard-driven pad holds nothing and the game's own keys (exposure, the vote's 1..4, Enter) are not read.
+            const bool online_chat_keys=menu&&menu->chat_typing();
             if(g_pads){ // ==== controllers ==== the four slots' pad words (XInput pads unchanged; PS pads / RPCS3 configs mapped)
                 std::array<std::optional<skate3::input::pad::SlotState>,skate3::input::pad::game_slots> slots;
                 g_pads->poll(slots,raw_frame_seconds);
                 for(DWORD slot=0;slot<XUSER_MAX_COUNT;++slot){
                     if(!slots[slot])continue;
-                    const auto& g=slots[slot]->pad;
+                    auto g=slots[slot]->pad;
+                    if(online_chat_keys&&g_pads->slot_source(slot)=="Keyboard")g={};
                     frame_pads[slot]=gs::PadState{g.buttons,g.left_trigger,g.right_trigger,g.left_x,g.left_y,g.right_x,g.right_y,slots[slot]->subtype_7};
                     if(found_slot<0){found_slot=static_cast<int>(slot);pad_state.Gamepad=XINPUT_GAMEPAD{g.buttons,g.left_trigger,g.right_trigger,g.left_x,g.left_y,g.right_x,g.right_y};}
                 }
@@ -10080,7 +10084,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                   // key repeats after 0.45 s every 0.12 s. Off while a menu is up (its text boxes type) and while a Keyboard pad of the
                   // input config has the arrows (RPCS3's keyboard default: the D-pad). --exposure-key-test FRAME,STEPS: STEPS presses
                   // (signed) from that presented frame, one a frame, through the same path (hidden runs cannot press keys).
-                    const bool up=viewer.key_down(VK_UP),down=viewer.key_down(VK_DOWN);
+                    const bool up=!online_chat_keys&&viewer.key_down(VK_UP),down=!online_chat_keys&&viewer.key_down(VK_DOWN);
                     const auto frame_number=viewer.presented_frames();
                     int dir=0;
                     if(exposure_key_test&&frame_number>=exposure_key_test->first&&exposure_key_test->second!=0){
@@ -11025,8 +11029,48 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
             if(menu) {
                 WORD menu_buttons=found_slot>=0?pad_state.Gamepad.wButtons:0;
+                // ==== online chat ==== T in an online game opens the chat prompt (PC addition, the Skate 2 Rust port's key and rule:
+                // once the server said ChatEnabled). It is the game's keyboard stand-in over the RUNNING game, not a pause: the pad
+                // keeps playing, the keyboard types, Enter sends the line (trimmed; an empty one sends nothing), Esc cancels. The T
+                // that opened it types nothing (the key queue starts empty). Test aid (HOST): env SKATE3_ONLINE_TEST_CHAT=<line>
+                // opens the prompt three seconds (SKATE3_ONLINE_TEST_CHAT_WAIT) after the chat is enabled, types the line a character every other frame and sends
+                // it; with SKATE3_ONLINE_SHOTS=<dir> a PNG of the prompt (chat_prompt.png) and of the event log after it (chat_view.png).
+                {
+                    auto& online_chat=online_play::Session::instance();
+                    if(!menu->chat_accepted)menu->chat_accepted=[](const std::string& online_typed){
+                        const auto online_first_char=online_typed.find_first_not_of(' ');
+                        if(online_first_char==std::string::npos)return;
+                        const std::string online_line=online_typed.substr(online_first_char,online_typed.find_last_not_of(' ')-online_first_char+1);
+                        std::cout<<(online_play::Session::instance().send_chat(online_line)?"ONLINE chat sent: ":"ONLINE chat line not sent: ")<<online_line<<'\n';};
+                    if(menu->chat_typing()&&!online_chat.chat_enabled()){menu->close_chat();std::cout<<"ONLINE chat prompt closed (not in a game)\n";}
+                    static const std::string online_chat_test=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_CHAT")==0&&e)v=e;std::free(e);return v;}();
+                    static const std::string online_chat_shots=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e)v=e;std::free(e);return v;}();
+                    static const double online_chat_test_after=[]{char* e=nullptr;std::size_t n=0;double v=3.0;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_CHAT_WAIT")==0&&e&&*e)v=std::atof(e);std::free(e);return v;}(); // seconds after the chat is enabled (SKATE3_ONLINE_TEST_CHAT_WAIT, default 3)
+                    static int online_chat_test_step=0;static std::size_t online_chat_test_typed=0;static double online_chat_test_wait=0.;static std::uint64_t online_chat_test_frame=0;
+                    bool online_chat_open_now=!online_chat_keys&&viewer.key_pressed('T');
+                    if(!online_chat_test.empty()&&online_chat.enabled()){
+                        if(online_chat_test_step==0&&online_chat.chat_enabled()){online_chat_test_wait+=frame_seconds;if(online_chat_test_wait>online_chat_test_after){online_chat_open_now=true;online_chat_test_step=1;}}
+                        else if(online_chat_test_step==1&&menu->chat_typing()){
+                            if(online_chat_test_typed<online_chat_test.size()){if(viewer.presented_frames()%2==0)menu->typing()->type(online_chat_test[online_chat_test_typed++]);online_chat_test_frame=viewer.presented_frames();}
+                            else if(viewer.presented_frames()==online_chat_test_frame+30&&!online_chat_shots.empty())viewer.request_screenshot(std::filesystem::path(online_chat_shots)/"chat_prompt.png");
+                            else if(viewer.presented_frames()>=online_chat_test_frame+60){menu->chat_input(assets::FeInput::select);online_chat_test_step=2;online_chat_test_frame=viewer.presented_frames();}
+                        }else if(online_chat_test_step==2&&viewer.presented_frames()==online_chat_test_frame+90){
+                            if(!online_chat_shots.empty())viewer.request_screenshot(std::filesystem::path(online_chat_shots)/"chat_view.png");
+                            std::cout<<"ONLINE chat test done: "<<(menu->hud_eventlog_screen()?menu->hud_eventlog_screen()->lines():0)<<" line(s) in the event log\n";online_chat_test_step=3;}
+                    }
+                    if(online_chat_open_now&&online_chat.enabled()&&online_chat.chat_enabled()&&!menu->active()&&!menu->freeskate_open()&&!menu->typing()&&!debug_cam&&!scene_picker)
+                        if(menu->open_chat())std::cout<<"ONLINE chat prompt open\n";
+                }
+                const bool online_chat_typing=menu->chat_typing()&&!menu->active();
                 // The menus take the pad only: the keyboard types in the open text entry below and nothing else.
-                if(!menu->active())viewer.set_text_input(false);
+                if(!menu->active()&&!online_chat_typing)viewer.set_text_input(false);
+                if(online_chat_typing){ // the chat prompt: the keyboard alone (the pad is the skater's)
+                    viewer.set_text_input(true);
+                    const auto clipboard=viewer.text_clipboard();
+                    for(const auto& key:viewer.consume_text_keys())menu->typing()->key(key,clipboard);
+                    if(viewer.key_pressed(VK_RETURN))menu->chat_input(assets::FeInput::select);
+                    else if(viewer.key_pressed(VK_ESCAPE)){menu->chat_input(assets::FeInput::back);std::cout<<"ONLINE chat prompt cancelled\n";}
+                }
                 if(menu->active()) {
                     // ==== text entry ==== Every typed entry is a TextEntryPopup over its screen (Extras' cheat code, Edit Skaters'
                     // team / teammate name, Save Park's name; TU3 pushes the console's keyboard): while one is up it takes the PC
@@ -12678,6 +12722,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(!(park_editor::hand&&park_editor::hand->active())&&(!online_labels.empty()||online_labels_shown)){online_labels_shown=!online_labels.empty();viewer.set_park_labels(std::move(online_labels));}
                     // Joins, leaves, chat and connection notices: one central message at a time (hud2/hudcentral), 2.5 s each.
                     for(auto& line:online.take_messages()){if(menu&&line.starts_with("ID_"))line=menu->localize_utf8(line);online_notices.push_back(std::move(line));}
+                    // ==== online chat ==== The game's event lines (a player joined or left, a chat line) go to the game's own online
+                    // event log at the top left (hud2/hud_online_eventlog2, PauseMenuHost::hud_eventlog_screen), as TU3 puts its
+                    // ID_ONLINE_EVENT_ lines there and the Skate 2 Rust port its chat: five lines, twenty seconds each, a chat line
+                    // "[name]: line" broken into rows of 50 characters. Without the movie (no game data) they are central messages.
+                    static bool online_chat_heard=false;
+                    for(auto& online_event:online.take_events()){
+                        std::string online_line=online_event.text;
+                        if(online_event.key.empty())online_chat_heard=true;
+                        if(menu&&!online_event.key.empty()){ // the game's own wording: "{0:s} joined."
+                            std::string online_format=menu->localize_utf8(online_event.key);
+                            if(const auto online_at=online_format.find("{0:s}");online_at!=std::string::npos){online_format.replace(online_at,5,online_event.name);online_line=std::move(online_format);}}
+                        if(auto* online_log=menu?menu->hud_eventlog_screen():nullptr)for(auto& online_row:online_play::Session::event_rows(online_line))online_log->add("#"+online_row);
+                        else online_notices.push_back(std::move(online_line));}
+                    if(menu&&menu->hud_eventlog_screen()){
+                        if(!online.in_game())menu->hud_eventlog_screen()->clear(); // FE::OnlineEventLog::Clear: the game left, the connection lost
+                        static const std::string online_view_shots=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e)v=e;std::free(e);return v;}();
+                        static std::uint64_t online_view_shot_frame=0; // test aid (HOST): a PNG a moment after the first chat line came (a client that only listens)
+                        if(!online_view_shots.empty()&&online_chat_heard&&online_view_shot_frame==0)online_view_shot_frame=viewer.presented_frames()+20;
+                        if(online_view_shot_frame&&viewer.presented_frames()==online_view_shot_frame){viewer.request_screenshot(std::filesystem::path(online_view_shots)/"chat_heard.png");std::cout<<"ONLINE event log: "<<menu->hud_eventlog_screen()->lines()<<" line(s)\n";}
+                    }
                     if(!online_say.empty()&&online.in_game()&&online.seconds_in_game()>5.0){ // --online-say
                         std::cout<<(online.send_chat(online_say)?"ONLINE said in the chat: ":"ONLINE could not send the chat line (1 to 200 printable ASCII characters): ")<<online_say<<'\n';online_say.clear();}
                     while(online_notices.size()>6)online_notices.pop_front();
@@ -12994,8 +13058,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!online_vote_asked){online_vote_asked=true;online_vote_last=1;if(!(menu&&menu->hud_voting_screen()))online_notices.push_back("Rate the run: A Fail, B Whatevs, X Tight, Y Sick");}
                         {
                             const WORD online_pad_buttons=found_slot>=0?pad_state.Gamepad.wButtons:0;
-                            const int online_vote=(online_pad_buttons&XINPUT_GAMEPAD_A)||viewer.key_pressed('1')?0:(online_pad_buttons&XINPUT_GAMEPAD_B)||viewer.key_pressed('2')?1
-                                :(online_pad_buttons&XINPUT_GAMEPAD_X)||viewer.key_pressed('3')?2:(online_pad_buttons&XINPUT_GAMEPAD_Y)||viewer.key_pressed('4')?3:-1;
+                            const auto online_vote_key=[&](int online_key){return !online_chat_keys&&viewer.key_pressed(online_key);}; // not while the chat prompt types
+                            const int online_vote=(online_pad_buttons&XINPUT_GAMEPAD_A)||online_vote_key('1')?0:(online_pad_buttons&XINPUT_GAMEPAD_B)||online_vote_key('2')?1
+                                :(online_pad_buttons&XINPUT_GAMEPAD_X)||online_vote_key('3')?2:(online_pad_buttons&XINPUT_GAMEPAD_Y)||online_vote_key('4')?3:-1;
                             static const int online_vote_test=[]{char* e=nullptr;std::size_t n=0;int v=-1;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_VOTE")==0&&e&&*e)v=std::clamp(std::atoi(e),0,3);std::free(e);return v;}(); // test aid (HOST): SKATE3_ONLINE_VOTE=<0..3> votes that on every run
                             if(const int online_vote_now=online_vote>=0?online_vote:online_vote_test;online_vote_now>=0&&online_vote_now!=online_vote_last){
                                 online_vote_last=online_vote_now;online_host->vote(online_host->local(),online_vote_now);online.send_vote(online_vote_now);
@@ -13047,7 +13112,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                     if(online_results_open&&menu){ // A (or Enter) is Continue; the screen also goes with the next round, the session or its twelve seconds
                         const WORD online_now_buttons=found_slot>=0?pad_state.Gamepad.wButtons:0;
-                        const bool online_a=((online_now_buttons&XINPUT_GAMEPAD_A)&&!(online_results_buttons&XINPUT_GAMEPAD_A))||viewer.key_pressed(VK_RETURN);
+                        const bool online_a=((online_now_buttons&XINPUT_GAMEPAD_A)&&!(online_results_buttons&XINPUT_GAMEPAD_A))||(!online_chat_keys&&viewer.key_pressed(VK_RETURN)); // Enter sends a chat line being typed
                         online_results_buttons=online_now_buttons;
                         bool online_close=!menu->throwdown_results_active()||!online.in_game()||std::chrono::steady_clock::now()>=online_results_until; // (the session's way back to its lobby leaves it up)
                         if(!online_close&&online_a&&!menu_open&&menu->throwdown_results_input(assets::FeInput::select))online_close=true;
