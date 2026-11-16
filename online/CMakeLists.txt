@@ -15,7 +15,7 @@ endif()
 # secret derived from it goes into the executable (as the Rust game's own executable carries it). Without the file
 # the build still works; its secret is all zero and no release server takes it. release-server.txt beside it names the
 # default server ("host:port").
-set(SKATE3_ONLINE_RELEASE_VERSION "0.3.4" CACHE STRING "The Skate 2 Rust port release whose servers online play joins")
+set(SKATE3_ONLINE_RELEASE_VERSION "0.3.5" CACHE STRING "The Skate 2 Rust port release whose servers online play joins")
 set(SKATE3_ONLINE_GAME_VERSION "skate2-pc/0.1.0/net2" CACHE STRING "The build string players are matched on (the Rust game's GAME_VERSION)")
 set(SKATE3_ONLINE_KEY_DIR "${CMAKE_SOURCE_DIR}/private/online" CACHE PATH "Folder of release-secret.txt and release-server.txt")
 add_executable(skate3_online_release_gen tools/release_gen.cpp src/crypto.cpp)
