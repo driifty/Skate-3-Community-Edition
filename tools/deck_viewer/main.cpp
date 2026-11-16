@@ -3784,6 +3784,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::string party_shown_recipe=party_initial_recipe; // the pro on show (player 1's is the scene's own skater)
         std::optional<std::string> party_swap_held;std::uint64_t party_swap_held_since=0; // the wanted pro and since when (the swap's settle)
         std::array<int,4> party_abd_serials{}; // the ABD data serials the hudabd movie has been sent (list, set, copy, list visibility)
+        // ==== Party Play ==== hudthrowmes / dpo / homscoring (research/PARTY_PLAY.md section 15): the context they were fed from (a
+        // rematch's new context starts its serials again), the letters' serial, the DPO's values and texts (0x8266AF68 rebuilds a text
+        // only when its value changes; the data ctor's -1), and this tick's bail (wiping out, its bone score)
+        const void* party_hud_ctx=nullptr;int party_skate_serial=0;double party_dpo_a=-1,party_dpo_b=-1;std::string party_dpo_text_a,party_dpo_text_b;
+        bool party_bail_on=false;int party_bail_score=0;bool party_hom_bail=false; // party_hom_bail: the HUD side has seen this bail start
         int party_central_serial=0;std::uint64_t party_central_hide=0;int party_countdown_shown=-1;std::uint64_t party_countdown_hide=0;
         int party_nis_overlay=0; // the NIS overlay id last seen (2 = SpotFound_BottomLeft: challenge/spotfound)
         std::int32_t party_last_score_tick=-1;
@@ -7805,6 +7810,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         pt.sequence_completed=t.sequence_completed;pt.sequence_points=t.sequence_points;pt.air_spin_180=score_feed.module().state().finished.air_spin_180;}}
                 if(pt.wiping_out)if(const auto bail=stats_feed.bail_result()){ // Hall of Meat: this bail's bone score and broken bones
                     pt.hom_bone_score=bail->score;for(const auto level:bail->levels)if(level>=assets::BailDamageLevel::break_part)++pt.bones_broken;}
+                if(pt.wiping_out&&!party_bail_on)party_bail_score=0; // StartWipeout 0x82774E88: the homscoring data's score starts at 0
+                party_bail_on=pt.wiping_out;if(pt.hom_bone_score)party_bail_score=static_cast<int>(*pt.hom_bone_score);
                 party->tick(pt);for(const auto& l:std::exchange(party->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
             }
             if(mission_host){const auto& b=lab.body();
@@ -10127,6 +10134,39 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(a.visible_serial!=party_abd_serials[3]){party_abd_serials[3]=a.visible_serial;abd->set_list_visible(a.list_visible);}
                         static std::set<std::string> abd_missing;for(const auto& m:abd->missing())if(abd_missing.insert(m).second)std::cout<<"PARTY_PLAY ABD native not answered: "<<m<<'\n';
                     }
+                    if(party_hud_ctx!=&ctx){party_hud_ctx=&ctx;party_skate_serial=0;party_dpo_a=party_dpo_b=-1;party_dpo_text_a.clear();party_dpo_text_b.clear();}
+                    // the letters (hud2/hudthrowmes): each HUD2.ShowSkateMessage is one SetState (S.K.A.T.E. n, 1-Up n + 5) and one native sound
+                    if(auto* tm=menu->hud_throwmes_screen()){const auto& s=ctx.hud.skate;
+                        if(s.serial!=party_skate_serial){party_skate_serial=s.serial;
+                            if(const auto h=tm->message(s.letters,s.on,s.flag))menu->queue_fe_sound(h);
+                            party_shot("throwmes",25);std::cout<<"PARTY_PLAY letters "<<s.letters<<(s.on?" (S.K.A.T.E.)":s.flag?" (1-Up, local)":" (1-Up)")<<"\n";}
+                        static std::set<std::string> tm_missing;for(const auto& m:tm->missing())if(tm_missing.insert(m).second)std::cout<<"PARTY_PLAY letters native not answered: "<<m<<'\n';}
+                    // the DPO bar (hud2/dpo): 1-Up's score to beat, Session Spot's score. HUD2.Show(group, DPOHUD (15)); the texts as 0x8266AF68
+                    // builds them from the format (Ints 0, Points 1, Time 2, Distance 3, Players 4)
+                    if(auto* dpo=menu->hud_dpo_screen()){const auto& p=ctx.hud.dpo;
+                        const auto number=[](double v){return assets::HudLeaderboardScreen::format_number(static_cast<long long>(static_cast<int>(v)));};
+                        const auto distance=[&](double v){char b[32];std::snprintf(b,sizeof b,"%.1f",v);return assets::fe_format(menu->localize_utf8("ID_COMMON_DISTANCE"),{b});};
+                        const auto time=[](double v){char b[32];const int t=static_cast<int>(v*100.0+.5);std::snprintf(b,sizeof b,"%d:%02d.%02d",t/6000,t/100%60,t%100);return std::string(b);}; // PROVISIONAL (no party graph uses Time)
+                        if(p.params_serial>0){
+                            // plain text, as TU3's natives give it: the movie joins A with " / " itself (a '#' would show)
+                            if(p.a!=party_dpo_a){party_dpo_a=p.a;party_dpo_text_a=p.format==3?distance(p.a):p.format==2?time(p.a):number(p.a);}
+                            if(p.b!=party_dpo_b){party_dpo_b=p.b;const auto n=std::to_string(static_cast<int>(p.b));
+                                party_dpo_text_b=(p.format==1?assets::fe_format(menu->localize_utf8("ID_DPO_STR_POINTS"),{n}):p.format==4?assets::fe_format(menu->localize_utf8("ID_DPO_STR_FINISHED"),{n}):
+                                    p.format==3?distance(p.b):p.format==2?time(p.b):assets::fe_format(menu->localize_utf8("ID_COMMON_NUMBER"),{n}));}}
+                        dpo->set({party_dpo_text_a,party_dpo_text_b,p.title,p.icon,1});
+                        bool on=false;for(const auto& [name,group]:ctx.hud.groups)if(const auto it=group.shown.find(15);it!=group.shown.end()&&it->second)on=true;
+                        if(on!=dpo->showing()){dpo->show(on);if(on)party_shot("dpo",40);std::cout<<"PARTY_PLAY DPO "<<(on?"shown":"hidden")<<" \""<<party_dpo_text_a<<"\" / \""<<party_dpo_text_b<<"\" "<<p.title<<"\n";}
+                        static std::set<std::string> dpo_missing;for(const auto& m:dpo->missing())if(dpo_missing.insert(m).second)std::cout<<"PARTY_PLAY DPO native not answered: "<<m<<'\n';}
+                    // Hall of Meat's bail score (hud2/homscoring): PhysOutModule_Hud shows it at a bail's start while the HoM visuals are on
+                    // (StartWipeout 0x82774E88: ChallengeHOMManager +0x2C, on for Hall of Meat), writes the score each tick of the bail
+                    // (UpdateHoM 0x82774828) and hides it when the skater recovers (ReactivateScoring 0x82774648). PROVISIONAL: the score is
+                    // the bone score alone (section 5), the metric and bonus rows stay under their thresholds.
+                    if(auto* hom=menu->hud_homscoring_screen()){
+                        if(party_bail_on&&!hom->showing()&&ctx.hom_visuals&&!party_hom_bail){hom->set({});hom->show(true);party_shot("homscoring",45);std::cout<<"PARTY_PLAY HoM score shown\n";}
+                        if(party_bail_on)party_hom_bail=true;
+                        else if(party_hom_bail){party_hom_bail=false;if(hom->showing()){hom->show(false);std::cout<<"PARTY_PLAY HoM score hidden ("<<party_bail_score<<")\n";}}
+                        if(hom->showing()){assets::HudHomScoringScreen::Data d;d.score=party_bail_score;hom->set(d);}
+                        static std::set<std::string> hom_missing;for(const auto& m:hom->missing())if(hom_missing.insert(m).second)std::cout<<"PARTY_PLAY HoM score native not answered: "<<m<<'\n';}
                     // HUD2.StartCountdown: the 3-2-1-GO (hud2/hudcountdown) follows the countdown timer's whole seconds (INFERRED)
                     if(auto* cd=menu->hud_countdown_screen()){
                         std::optional<double> left;

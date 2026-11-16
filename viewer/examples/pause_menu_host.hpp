@@ -22,6 +22,7 @@
 #include "skate3/assets/hud_spotfound.hpp"
 #include "skate3/assets/hud_leaderboard.hpp"
 #include "skate3/assets/hud_abd.hpp"
+#include "skate3/assets/hud_party.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "park_session.hpp" // ==== skate.Park ==== the park backend (SPARK_SKATER saves)
 #include "skate3/assets/jpeg.hpp"
@@ -237,6 +238,9 @@ public:
     assets::HudSpotFoundScreen* hud_spotfound_screen()const{return hud_spotfound_.get();} // ==== Party Play ==== the spot intro's event banner
     assets::HudLeaderboardScreen* hud_leaderboard_screen()const{return hud_leaderboard_.get();} // ==== Party Play ==== leaderboard
     assets::HudAbdScreen* hud_abd_screen()const{return hud_abd_.get();} // ==== Party Play ==== S.K.A.T.E.'s already-been-done / set / copy column
+    assets::HudThrowMesScreen* hud_throwmes_screen()const{return hud_throwmes_.get();} // ==== Party Play ==== S.K.A.T.E. / 1-Up letters
+    assets::HudDpoScreen* hud_dpo_screen()const{return hud_dpo_.get();} // ==== Party Play ==== 1-Up's score to beat, Session Spot's score
+    assets::HudHomScoringScreen* hud_homscoring_screen()const{return hud_homscoring_.get();} // ==== Party Play ==== Hall of Meat's bail score
     // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, on): S.K.A.T.E. hides the trick display (trick text, score, multiplier)
     // for the whole game; its movie neither updates nor draws while hidden (the component's update stops, research/PARTY_PLAY.md 14)
     void set_trick_display_hidden(bool hidden){trick_display_hidden_=hidden;}
@@ -846,6 +850,7 @@ public:
         }
         loading_outro=false;previous_buttons=0;
         trick_display_hidden_=false;if(hud_abd_)hud_abd_->show(false); // ==== Party Play ==== a party's HUD switches end with its scene
+        if(hud_throwmes_)hud_throwmes_->reset();if(hud_dpo_)hud_dpo_->show(false);if(hud_homscoring_)hud_homscoring_->show(false);
     }
     assets::SpawnSkaterScreen* spawn_skater_screen()const{return spawn_skater.get();}
     assets::SpawnSkaterModel& spawn_skater_model(){return spawn_model;}
@@ -1018,6 +1023,9 @@ public:
         if(hud_timer_&&!hud_off&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
         if(hud_leaderboard_&&!hud_off&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== Party Play ==== leaderboard
         if(hud_abd_&&hud_abd_->showing()&&!hud_off&&!loading_outro){hud_abd_->update(dt);hud_abd_->render(pause_vertices,pause_batches);} // ==== Party Play ==== S.K.A.T.E. column
+        if(hud_dpo_&&hud_dpo_->showing()&&!hud_off&&!loading_outro){hud_dpo_->update(dt);hud_dpo_->render(pause_vertices,pause_batches);} // ==== Party Play ==== DPO bar
+        if(hud_homscoring_&&!hud_off&&!loading_outro){hud_homscoring_->update(dt);hud_homscoring_->render(pause_vertices,pause_batches);} // ==== Party Play ==== HoM score (plays its outro)
+        if(hud_throwmes_&&!hud_off&&!loading_outro){hud_throwmes_->update(dt);hud_throwmes_->render(pause_vertices,pause_batches);} // ==== Party Play ==== letters (the movie hides itself)
         if(hud_countdown_){if(!hud_off&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
             for(const auto& cue:std::exchange(hud_countdown_->sounds,{}))dispatch_sound(cue);}
         if(hud_spotfound_){if(!pause_fe->active()&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
@@ -1493,6 +1501,15 @@ private:
             catch(const std::exception& e){std::cerr<<"HUD Leaderboard unavailable: "<<e.what()<<std::endl;}
         if(const auto abd=load_movie("source/screens/hud2/hudabd"))try{hud_abd_=std::make_unique<assets::HudAbdScreen>(abd);configure_screen(*hud_abd_);hud_abd_->open();} // ==== Party Play ==== S.K.A.T.E.
             catch(const std::exception& e){std::cerr<<"HUD ABD unavailable: "<<e.what()<<std::endl;}
+        // ==== Party Play ==== the S.K.A.T.E. / 1-Up letters, 1-Up's score to beat, Hall of Meat's bail score (research/PARTY_PLAY.md 15)
+        if(const auto m=load_movie("source/screens/hud2/hudthrowmes"))try{hud_throwmes_=std::make_unique<assets::HudThrowMesScreen>(m);configure_screen(*hud_throwmes_);hud_throwmes_->open();}
+            catch(const std::exception& e){std::cerr<<"HUD ThrowDownMessage unavailable: "<<e.what()<<std::endl;}
+        if(const auto m=load_movie("source/screens/hud2/dpo"))try{hud_dpo_=std::make_unique<assets::HudDpoScreen>(m);configure_screen(*hud_dpo_);hud_dpo_->open();
+            hud_dpo_->leaderboard_height=[this]{ // TU3's one _global: the leaderboard movie stores its height there (leaderboardhud 0x8C10)
+                return hud_leaderboard_&&hud_leaderboard_->player()?hud_leaderboard_->player()->global_member("LeaderboardHUD_Height").to_number():0.0;};}
+            catch(const std::exception& e){std::cerr<<"HUD DPO unavailable: "<<e.what()<<std::endl;}
+        if(const auto m=load_movie("source/screens/hud2/homscoring"))try{hud_homscoring_=std::make_unique<assets::HudHomScoringScreen>(m);configure_screen(*hud_homscoring_);hud_homscoring_->open();}
+            catch(const std::exception& e){std::cerr<<"HUD HOMScoring unavailable: "<<e.what()<<std::endl;}
         if(const auto countdown=load_movie("source/screens/hud2/hudcountdown"))try{hud_countdown_=std::make_unique<assets::HudCountdownScreen>(countdown);} // ==== Party Play ====
             catch(const std::exception& e){std::cerr<<"HUD Countdown unavailable: "<<e.what()<<std::endl;}
         if(const auto banner=load_movie("source/screens/challenge/spotfound"))try{hud_spotfound_=std::make_unique<assets::HudSpotFoundScreen>(banner);} // ==== Party Play ====
@@ -2292,6 +2309,9 @@ private:
     std::unique_ptr<assets::HudSpotFoundScreen> hud_spotfound_; // ==== Party Play ==== challenge/spotfound
     std::unique_ptr<assets::HudLeaderboardScreen> hud_leaderboard_;
     std::unique_ptr<assets::HudAbdScreen> hud_abd_;              // ==== Party Play ==== hud2/hudabd
+    std::unique_ptr<assets::HudThrowMesScreen> hud_throwmes_;    // ==== Party Play ==== hud2/hudthrowmes
+    std::unique_ptr<assets::HudDpoScreen> hud_dpo_;              // ==== Party Play ==== hud2/dpo
+    std::unique_ptr<assets::HudHomScoringScreen> hud_homscoring_; // ==== Party Play ==== hud2/homscoring
     bool trick_display_hidden_=false;                            // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, false)
     std::map<std::string,std::string,std::less<>> trick_gestures_; // ==== Party Play ==== trick_gesture's cache
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;

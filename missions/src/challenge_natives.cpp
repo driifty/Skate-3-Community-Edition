@@ -359,7 +359,8 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("HUD2", "DPOSetTitle", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.title = gets(a, 1); hud_changed(); return {}; });
     add("HUD2", "DPOSetFormatType", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.format = geti(a, 1); hud_changed(); return {}; });
     add("HUD2", "DPOSetIcon", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.icon = geti(a, 1); hud_changed(); return {}; });
-    add("HUD2", "DPOSetParams", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.a = getf(a, 1); c.hud.dpo.b = getf(a, 2); hud_changed(); return {}; });
+    add("HUD2", "DPOSetParams", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82852D20: a missing number is 0
+        c.hud.dpo.a = getf(a, 1); c.hud.dpo.b = getf(a, 2); ++c.hud.dpo.params_serial; hud_changed(); return {}; });
     add("HUD2", "DPOSetTeamColour", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { const int t = geti(a, 1, -1); c.hud.dpo.colour = t == 0 ? 0 : t == 1 ? 1 : 2; hud_changed(); return {}; });
 
     // ---------------------------------------------------------------- FrontEnd (results screen, dialogs)
@@ -491,7 +492,7 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("Telemetry", "SendAttempt", none);
     add("Transition", "EndTransition", none);
     add("Trigger", "ResetTriggerVolumeState", none);
-    add("HOM", "EnableHOMVisuals", none);                       // 0x82856BE8: Hall of Meat's bone-break presentation
+    add("HOM", "EnableHOMVisuals", [&c](ChallengeRuntime&, Args a) -> Out { c.hom_visuals = getb(a, 0, false); return {}; }); // 0x82856BE8 -> +0x2C
     add("ChallengeReplay", "GetLastFrameNumberWritten", [](ChallengeRuntime&, Args) -> Out { return {num(0)}; });
     add("SessionMarker", "SetSessionMarker", [&g](ChallengeRuntime&, Args) -> Out { g.session_marker(true); return {}; });
     add("SessionMarker", "ClearSessionMarker", [&g](ChallengeRuntime&, Args) -> Out { g.session_marker(false); return {}; });

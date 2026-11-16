@@ -1,3 +1,14 @@
+PARTY PLAY HUD MOVIES: LETTERS, DPO BAR, HALL OF MEAT BAIL SCORE (2026-11-16, branch `party-play`; the entries below stay as written):
+- Research agent (own IDA copy sk83_tu3-pp-hudmore.i64; side notes party-play-hud-more.md) traced ThrowDownMessageHUD 19
+  (hud2/hudthrowmes), DPOHUD 15 (hud2/dpo), HOMScoringHUD 13 (hud2/homscoring) and HOM.EnableHOMVisuals.
+- New assets/src/hud_party.cpp (HudThrowMesScreen / HudDpoScreen / HudHomScoringScreen, RetailScreen hosts of the original movies),
+  hosted in PauseMenuHost, fed in main.cpp: ShowSkateMessage -> SetState n (S.K.A.T.E.) / n + 5 (1-Up) + the native sound; DPO texts
+  built as 0x8266AF68 (plain strings: the movie joins them), LeaderboardHUD_Height from the leaderboard movie's _global (TU3 shares
+  it; HudLeaderboardScreen::player); homscoring shown at a bail start while ChallengeContext::hom_visuals (on for types 31 / 33, then
+  HOM.EnableHOMVisuals), the bone score each tick (PROVISIONAL: no bonus terms), hidden at the recovery.
+- Checked hidden (0 validation): 1-Up "Player 1 115 / 0 pts", Hall of Meat "1,450", S.K.A.T.E. letter S; ctest 198/198.
+  research/PARTY_PLAY.md section 15. Not done: broken-bone slow motion, free skate's Hall of Meat mode option.
+
 PARTY PLAY POPUPS OVER THE CROSSBAR AND THE END OPTIONS (2026-11-16, branch `party-play`; the entries below stay as written):
 - Over the crossbar: TU3's OpenPopup puts the popup on the FE popup list over the current state (the crossbar stays up). New
   PauseFrontEnd::push_crossbar_popup (crossbar drawn and current under it, the popup gets the input, Start ignored); before, the

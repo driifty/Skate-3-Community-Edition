@@ -230,6 +230,9 @@ public:
         context_->game_mode = 2; // Challenge.GameMode.PartyPlay
         context_->challenge_name = challenge_.name;
         context_->challenge_type = challenge_.type;
+        // ChallengeHOMManager's activity start (0x82568EE0, I: the name) calls EnableHOMVisuals(type == 31 || type == 33): Hall of Meat
+        // has the bail presentation on without a Lua call (research/PARTY_PLAY.md section 15)
+        context_->hom_visuals = challenge_.type == 31 || challenge_.type == 33;
         runtime_ = std::make_unique<sm::ChallengeRuntime>(db_->graph(challenge_), self_, challenge_.key);
         sm::register_challenge_natives(*runtime_, *this, *context_);
         for (auto& l : runtime_->take_log()) log.push_back("PARTY_PLAY " + l);

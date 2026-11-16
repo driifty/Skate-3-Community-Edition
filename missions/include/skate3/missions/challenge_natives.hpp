@@ -88,7 +88,9 @@ struct ChallengeHud {
     // HUD2.Show('main', TrickDisplayHUD, on) 0x82850138: the in-game HUD group's trick display (trickdisplay2: trick text, score,
     // multiplier). S.K.A.T.E. turns it off in setup_skate and on again in complete.
     bool trick_display = true;
-    struct Dpo { std::string title; int format = 0, icon = 0; double a = 0, b = 0; int colour = 2; } dpo;
+    // DPOHUD's data block 0 (ctor 0x8266ADA8; research/PARTY_PLAY.md section 15): the host builds the texts as 0x8266AF68 does, each
+    // when its value changes after the first DPOSetParams (params_serial counts them).
+    struct Dpo { std::string title = "#"; int format = 0, icon = 0; double a = 0, b = 0; int colour = 2; int params_serial = 0; } dpo;
 };
 
 struct ChallengeResults {               // FrontEnd.Results_* (the challenge results screen data, FEResults)
@@ -122,6 +124,10 @@ struct ChallengeContext {
     ChallengeResults results;
     SkateTrackers skate;
     bool pause_disabled = false;        // Pause.DisablePauseMenuAndBackpack
+    // ChallengeHOMManager +0x2C (HOM.EnableHOMVisuals 0x82856BE8 -> 0x82569450): the Hall of Meat bail presentation (the homscoring HUD
+    // on each bail, broken-bone slow motion). The activity's start (0x82568EE0, I: the name) turns it on for types 31 / 33 (Hall of Meat)
+    // and off otherwise; the graphs then switch it.
+    bool hom_visuals = false;
     int winner = -1, winning_team = -1; // Results.SetWinner / SetWinningTeam
     bool challenge_completed = false;   // Challenge.CompleteChallenge
     int completion = -1;                // its EActivityCompletionType
