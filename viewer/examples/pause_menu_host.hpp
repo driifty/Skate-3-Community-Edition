@@ -171,6 +171,18 @@ public:
     // ==== skate.Park ==== the ribbon labels' font (cFont, 0x82809168 by fe_fonts FileName) and text (LocalizerManager::FormatString):
     // the FE font loaded below by its family / AptName (bmpFont metrics, atlas slot in this table, fe_fonts layout), and a label's
     // localised string (nullopt when the key is missing).
+    // ==== career story ==== for the magazine picture (magazine_cover.hpp): the pixels of a named FE image, the player's
+    // team logo image name ("" when none), and the native font of a text layer (TU3 827E41C0: word1 2 = futuraoverprint,
+    // else futuraheavy; 3 = the debug font, which the port does not have: futuraheavy stands in).
+    const assets::SkateTexture* fe_image_pixels(std::string_view name)const{const auto* binding=fe_image(name);return binding?ui_texture(binding->slot):nullptr;}
+    std::string player_team_logo()const{return end_teams_&&end_teams_->team_logo?end_teams_->team_logo(0,std::string{}):std::string{};}
+    const assets::AptFontBinding* magazine_font(std::uint32_t word1)const{
+        const auto bank=pause_fonts.find(word1==2?"Futura Overprint":"Futura Std Medium");
+        if(bank==pause_fonts.end())return nullptr;
+        for(const auto& [alias,binding]:pause_fonts)if(binding.native_layout&&binding.atlas.slot==bank->second.atlas.slot)return &binding;
+        return &bank->second;}
+    // The CPU copy of a UI texture (a font atlas, a team logo ...): for pictures the host composes itself.
+    const assets::SkateTexture* ui_texture(std::uint32_t slot) const { return slot<pause_textures.size()?&pause_textures[slot]:nullptr; }
     const assets::AptFontBinding* fe_font(std::string_view name) const { const auto it=pause_fonts.find(std::string(name)); return it==pause_fonts.end()?nullptr:&it->second; }
     std::optional<std::u16string> localize(std::string_view key) const { return pause_localization?pause_localization->find(key):std::nullopt; }
     // A texture for world passes that share the APT table (visual-indicator ribbons); by name, added once. If this
@@ -248,7 +260,7 @@ public:
     bool magazine_open()const{return end_magazine_&&end_magazine_->is_open();}
     bool magazine_waiting()const{return magazine_wait_;}
     bool take_magazine_capture(){return std::exchange(magazine_capture_,false);}
-    static constexpr std::uint32_t kCareerPhotoWidth=1280,kCareerPhotoHeight=720;
+    static constexpr std::uint32_t kCareerPhotoWidth=1280,kCareerPhotoHeight=1280; // (stretched to the page clip: 560:720 .. 1280:648 crops)
     std::optional<std::uint32_t> career_photo_slot()const{return career_photo_slot_;}
     void show_magazine(){
         if(!magazine_wait_||!end_magazine_)return;
@@ -256,6 +268,7 @@ public:
         if(end_photo_&&end_photo_->is_open())end_photo_->close();
         end_magazine_->set_magazine(magazine_state_,"photo:career");
         end_magazine_->setup(photo_slots_,photo_won_,false);end_magazine_->open();
+        queue_fe_sound(0x93A305B8u); // the page appears (FrontEndState_MagazinePromo update 8264E778, phase 2 -> 3)
         std::cout<<"MISSION_END_SCREEN magazine page "<<magazine_state_<<std::endl;}
     // ==== career chain ==== the rewards overlay (screens/unlock/unlockoverlay, FERewardSummary) after the result screen's Continue.
     bool open_reward_summary(const assets::RewardSummaryModel& model){if(!reward_summary_)return false;reward_summary_->setup(model);reward_summary_->open();return true;}
@@ -312,6 +325,8 @@ public:
     std::optional<assets::EndMissionOption> end_challenge_input(assets::FeInput input){
         auto* screen=open_end_screen();if(!screen)return std::nullopt;
         if(magazine_wait_)return std::nullopt; // the photo is being taken: the picker takes nothing more
+        if(screen==end_magazine_.get()){ // FrontEndState_MagazinePromo input 8264EA88: A 0xEA167A71, B 0x4CC8B818
+            if(input==assets::FeInput::select)queue_fe_sound(0xEA167A71u);else if(input==assets::FeInput::back)queue_fe_sound(0x4CC8B818u);}
         if(screen->input(input)){
             if(screen==end_photo_.get()&&end_photo_->photo_confirmed()&&magazine_state_>=0&&end_magazine_&&career_photo_slot_){
                 (void)screen->take_choice();magazine_wait_=true;magazine_capture_=true;return std::nullopt;} // the page first

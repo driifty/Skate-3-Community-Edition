@@ -309,6 +309,18 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   texture, show_magazine), hidden run on photo_univ_05, docs section 37, ctest. The step list is the "END OF DAY" entry
   of the session notes NOTES.md (side-session-notes\...\career-story), the research is magazine-cover-report.md beside
   it. Nothing on career-story is merged or pushed; the user has not retested the branch.
+- Then (2026-11-16; research/CAREER_STORY.md section 37): THE MAGAZINE PAGE IS IN (the work in progress above is
+  finished). A cover photo challenge (29 of them: its photo_effects collection of db.big descends from magazine or
+  billboard) shows the photo on its magazine page / billboard after the picker's confirm: one frame is captured without
+  UI, the collection's layers (crop, page art from fedynamic.big, team logo, team name, a skater's name) are laid over
+  it on the CPU (tools/deck_viewer/magazine_cover.hpp), and the movie screens/mags_promo/mags_promo shows it. Tools:
+  skate3_magazine_check <data dir> [--challenge ID --out x.jpg], ctest magazine_cover. Seen in hidden runs: full page,
+  Thrasher page, billboard with a teammate's name. Not seen: team name / logo layers (no team in the test profiles),
+  a two page spread in the game. Differences left: B retries without the confirm popup, Y (Edit) does nothing, the
+  saved career photo is not written. IDA WARNING: two working copies of the database were damaged by headless runs in
+  this work (sk83_tu3-career-story-team.i64, then -mag.i64: "Database is empty", error 1228); make a fresh copy from a
+  good one for the next batch and keep runs short. Still open on the branch: photo depth of field and camera sticks,
+  real trick scoring for contest opponents, the party-play fold-in (the user's call), the user's retest.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

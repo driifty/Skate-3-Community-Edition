@@ -1079,3 +1079,74 @@ Checked in hidden runs (street_univ_02, one teammate slot):
 Not done: the Challenge Map's own chooser (state 22, `mMode_ChallengeMap`) is not entered. A challenge picked on the
 map still reaches this poster (the map's sign-up teleports and opens the confirmation: `MissionHost::map_signup`), so
 the poster's chooser applies there too (by reading the code, not seen in a run).
+
+## 37. The magazine page of a cover photo challenge (2026-11-16, after 0faa67c)
+
+After the photo picker of a cover challenge retail shows the photo on a magazine page or a billboard. The port now does
+too. Evidence: session notes `magazine-cover-report.md` and `magazine-layers-report.md` (TU3 decompiles), and the
+game data itself.
+
+What TU3 does (RECOVERED unless marked):
+
+- The picker's confirm (A, `sub_82617FE8`) tests the challenge: its `photo_effects` collection (Attrib class
+  `0x60510D20032AEBE9`; the collection has the challenge's own key, i.e. its name) must descend from `magazine`
+  (`sub_8264EB48`) or `billboard` (`sub_8264EC18`). No such record: the plain continue.
+- The page class (`sub_8264ECE8`, first ancestor found in this order): `magazine_singlepage_fullpage` 0,
+  `magazine_singlepage_thrasher` 1, `magazine_singlepage_sbm` 2, `magazine_twopage` 3 (4 widescreen), `billboard` 5
+  (6 widescreen). It is the SetState value of the movie `screens/mags_promo/mags_promo` (FE state 69
+  `FrontEndState_MagazinePromo`, screen 115).
+- The picture: the render thread draws the collection's layer array (field `0x0D381BFD790DB130`, 64-byte
+  `Sk8::Render::PhotoEffectLayer`, a challenge's own array replaces its parent's: INFERRED) over the captured scene
+  frame in array order, then cuts the crop rectangle out. Rectangles are in a 1280 x 720 frame. Layer types: 1 crop, 2
+  a picture by name (`data\fe\source\images\magazine\<name>.rx2`, the whole texture stretched to the rectangle, tinted),
+  3 a colour rectangle, 4 a fixed text, 5 the player's team logo, 6 the team name, 7 a skater's name, 8 an output size.
+- Type 7's name: the challenge's `challenge_global_data` Int8 `0x0AF3F024F18EAB9D`, 0 (or absent) = the profile name, N =
+  teammate N. In the data it is N for `photo_anyw_N1` / `photo_anyw_N2` (and the team films `film_anyw_N1` / `_N2`).
+- Text: word +4 picks the font (2 futuraoverprint, 3 the debug font, else futuraheavy), word +8 the alignment (2 right,
+  3 centre, else left), +12 a shadow flag, +52 a rotation in degrees. The font's own drawing code was not read, so the
+  anchor ((x, y) = top left of the line), the size (w = h = text height) and the pivot ((x, y)) are INFERRED; in the
+  runs the names land inside the caption bands of the page art, tilted like the bands.
+- The movie loads the picture with `MagazinePromo.GetPhotoMemcardAsset()` and shows button help Y Edit / B Retry /
+  A Continue. Offline input: A and Y finish, B opens a confirm popup (217) and then retries.
+
+The cover list, read from db.big (`skate3_magazine_check <data dir>`): 29 challenges.
+
+| page | challenges |
+|---|---|
+| 0 full page | photo_anyw_02 / 12 / 22 / 32 / 42, photo_dwtn_03 / 05 / 06, photo_indu_01 / 03, photo_univ_01 / 02 / 03 / 05 / 06 / 08 |
+| 1 Thrasher | photo_univ_04 |
+| 2 SBM | photo_indu_06 |
+| 3 / 4 two pages | photo_dwtn_01 / 02 / 04, photo_indu_02 / 04 / 05 |
+| 5 / 6 billboard | photo_anyw_01 / 11 / 21 / 31 / 41 |
+
+Not covers (no record): photo_dwtn_07, photo_ind_01, photo_univ_07, photo_univ_09. The DLC photo challenges' records sit
+below `dlc_*_photos`, not below magazine / billboard (their chains were not followed to the end: INFERRED not covers).
+
+The port:
+
+- `tools/deck_viewer/magazine_cover.hpp`: `read_cover` (page class and layers from the skatercollections vault at run
+  time) and `compose` (the layers over a frame, on the CPU). HOST: TU3 composes on the GPU into its own photo target;
+  the port captures ONE presented frame without the UI layer (`DebugViewer::request_capture(cb, true)`, with the
+  picker's brightness / contrast / saturation look on it) and composes at that frame's resolution, on the centred 16:9
+  part of it.
+- Page art is read from the retail `fedynamic.big` when the photo is taken. The team logo is the port's FE copy of
+  the logo picture (retail uses the Create-A-Character texture of the same logo: HOST substitution). Texts use the
+  front end's bitmap fonts with the fe_fonts row scale, as the menus do. The debug font (word 3) does not exist in the
+  port: futuraheavy stands in (no record uses it on a cover).
+- `EndChallengeScreen::set_magazine` hosts the movie; `PauseMenuHost` keeps the picker up until the picture is ready,
+  then swaps it for the page (`set_magazine_page`, `take_magazine_capture`, `show_magazine`); the picture is the FE
+  image `photo:career`. The held photo scene stays behind the page. The port renders widescreen: pages 4 and 6.
+- Sounds: page shown 0x93A305B8, A 0xEA167A71, B 0x4CC8B818 (the state's own).
+- Differences left: B retries at once (no confirm popup 217); Y (Edit) does nothing; the saved career photo
+  (a JPEG of the composite in the profile) is not written.
+
+Checked:
+
+- `skate3_magazine_cover_tests` (ctest `magazine_cover`): crop, picture, colour and text layers on synthetic frames, and
+  the page classes of six challenges from the user's db.big.
+- Hidden runs (scratchpad `run_mag1.ps1`, `run_mag4.ps1`; force_complete, then the picker):
+  photo_univ_05 -> `MAGAZINE photo_univ_05: a cover, page 0`, the page with the Thrasher art, the photo and the profile
+  name "The Legend" in the caption band, A -> `ID_COMMON_CONTINUE`; photo_univ_04 -> page 1; photo_anyw_11 (teammate 1's
+  billboard, a three-teammate profile) -> page 6 with the teammate's name in the band.
+- Not seen in a run: the team name and team logo layers (the test profiles have no team name or logo), a two page
+  spread in the game (only as a composite from the check tool), the picker's look values on a page.

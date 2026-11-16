@@ -65,6 +65,7 @@
 #include <deque>
 #include "challenge_ai_lines.hpp" // ==== missions ==== follow-the-leader lines
 #include "nis_speech.hpp"         // ==== cutscenes ==== the scenes' speech (nis.big)
+#include "magazine_cover.hpp"     // ==== career story ==== the magazine / billboard picture of a cover photo challenge
 #include "spch_speech.hpp"        // ==== career story ==== the challenges' SPCH voice lines (camera man, announcer)
 #include "indicator_spline.hpp"
 #include "follow_trail.hpp" // ==== missions ==== the follow trail ribbon
@@ -3192,6 +3193,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // (cMsgNISPhotoReset). INFERRED: which table is which effect (glyph order and value ranges). NOT done: depth of field
         // (X: field F35B9698B1AD85CB, the port has no DOF pass) and the camera sticks (not recovered).
         std::array<std::vector<float>,3> photo_tables;std::array<int,3> photo_steps{-1,-1,-1};bool photo_tables_read=false;
+        // ==== career story ==== the magazine page after the photo picker (magazine_cover.hpp): the open challenge's cover
+        // data, and the frame captured without UI for its picture
+        std::optional<viewer::magazine::Cover> magazine_cover;
+        const auto magazine_shot=std::make_shared<std::optional<render::Capture>>();
         float photo_brightness=0.f,photo_saturation=0.f;bool photo_look_set=false; // ==== career story ==== the photo picker's picture effects (0 = as shot)
         // ==== cutscenes ==== the speech of the scene being played (nis_speech.hpp: the take's channel 32 / 33 events -> nis.big
         // streams). User play 2026-11-15: "no voicelines in cutscenes".
@@ -11011,7 +11016,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if((rt&&!rt_held)||action=="photo_next")in=assets::FeInput::tab_next;
                             else if((lt&&!lt_held)||action=="photo_previous")in=assets::FeInput::tab_previous;}
                         rt_held=rt;lt_held=lt;}
-                    if(menu->photo_index()){ // ==== career story ==== the picker's picture effects on the held scene (the hints the movie shows):
+                    if(menu->photo_index()&&!menu->magazine_open()&&!menu->magazine_waiting()){ // ==== career story ==== the picker's picture effects on the held scene (the hints the movie shows):
                         // D-pad up / down brightness, LB / RB saturation, D-pad left / right contrast (the Replay Editor's contrast value,
                         // 0 = as shot: INFERRED neutral). HOST step sizes (INFERRED); depth of field (X) and the camera rotate / zoom
                         // sticks are NOT done (TU3 ranges not recovered).
@@ -11260,7 +11265,73 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(photo_saturation!=0.f)look.saturate=photo_saturation;
                         viewer.set_replay_look(look);photo_look_set=true;}
                     else if(photo_look_set){viewer.set_replay_look(std::nullopt);photo_look_set=false;}
-                    if(!menu->photo_index()){photo_brightness=photo_saturation=photo_contrast=0.f;photo_steps={-1,-1,-1};}}
+                    if(!menu->photo_index()){photo_brightness=photo_saturation=photo_contrast=0.f;photo_steps={-1,-1,-1};}
+                    // ==== career story ==== the magazine page: the picker's confirm asks for the photo. One frame is drawn without
+                    // UI (with the picker's look), then the challenge's photo effect layers are laid over it and the crop becomes the
+                    // "photo:career" image the page movie loads (TU3 827E1F58 on the render thread; here on the CPU: HOST).
+                    if(menu->take_magazine_capture())viewer.request_capture([shot=magazine_shot](const render::Capture& c){*shot=c;},true);
+                    if(magazine_shot->has_value()){
+                        viewer::magazine::Picture frame{(*magazine_shot)->width,(*magazine_shot)->height,std::move((*magazine_shot)->rgba)};
+                        magazine_shot->reset();
+                        viewer::magazine::Picture picture=frame;viewer::magazine::Notes notes;
+                        if(magazine_cover)try{
+                            std::optional<assets::BigArchive> frontend;
+                            if(options.game_big_dir&&skate3::io::is_regular_file(*options.game_big_dir/"fedynamic.big"))frontend.emplace(*options.game_big_dir/"fedynamic.big");
+                            viewer::magazine::Sources sources;
+                            sources.image=[&](std::string_view name)->std::optional<viewer::magazine::Picture>{
+                                if(!frontend)return std::nullopt;
+                                const std::string file="data/fe/source/images/magazine/"+std::string(name)+".rx2";
+                                const auto* entry=frontend->find(file);if(!entry)return std::nullopt;
+                                auto decoded=assets::decode_rx2_ui_textures(frontend->read(*entry),file);
+                                if(decoded.empty())return std::nullopt;
+                                return viewer::magazine::Picture{decoded.front().width,decoded.front().height,std::move(decoded.front().rgba)};};
+                            // type 5: the player's team logo (TU3 827E3070, key 0xFBE7577A; the port's copy is the FE logo picture)
+                            if(const auto logo=menu->player_team_logo();!logo.empty())if(const auto* pixels=menu->fe_image_pixels(logo))
+                                sources.looked_up=viewer::magazine::Picture{pixels->width,pixels->height,pixels->rgba};
+                            // type 6: the team name; type 7: a skater's name, the profile's or teammate N's by the challenge's
+                            // challenge_global_data Int8 0AF3F024F18EAB9D (TU3 827C7330 / 827C7418; 82616EC0 sends the index)
+                            const auto wide=[](std::string_view utf8){std::u32string out;
+                                for(std::size_t i=0;i<utf8.size();){const auto c=static_cast<unsigned char>(utf8[i]);
+                                    const std::size_t n=c<0x80?1u:c<0xE0?2u:c<0xF0?3u:4u;char32_t code=n==1?c:c&(0xFFu>>(n+1));
+                                    for(std::size_t k=1;k<n&&i+k<utf8.size();++k)code=code<<6|(static_cast<unsigned char>(utf8[i+k])&0x3Fu);
+                                    out.push_back(code);i+=n;}
+                                return out;};
+                            int name_index=0;
+                            if(const auto* shot_of=mission_host->active_mission())if(const auto records=challenge::find_challenge(*retail_challenges->db,shot_of->id);records&&records->global_data)
+                                if(const auto* who=retail_challenges->db->field(records->global_data,0x0AF3F024F18EAB9Dull);who&&!who->raw.empty())name_index=static_cast<std::int8_t>(who->raw.front()); // (an inline Int8 is the first byte)
+                            if(const auto* team=menu->team_screen()){sources.text6=wide(team->team_name());if(name_index<=0)sources.text7=wide(team->player_name);}
+                            if(name_index>0){const auto mates=menu->teammate_names();
+                                sources.text7=wide(static_cast<std::size_t>(name_index)<=mates.size()&&!mates[static_cast<std::size_t>(name_index-1)].empty()?mates[static_cast<std::size_t>(name_index-1)]:std::string("Teammate"));}
+                            struct LayerFont{viewer::magazine::Picture atlas;viewer::magazine::Font font;std::map<char32_t,viewer::magazine::Glyph> glyphs;};
+                            std::map<std::uint32_t,LayerFont> fonts;
+                            sources.font=[&](std::uint32_t word1)->const viewer::magazine::Font*{
+                                const std::uint32_t kind=word1==2?2u:0u;
+                                if(const auto found=fonts.find(kind);found!=fonts.end())return found->second.atlas.empty()?nullptr:&found->second.font;
+                                auto& made=fonts[kind];
+                                const auto* binding=menu->magazine_font(kind);const auto* pixels=binding?menu->ui_texture(binding->atlas.slot):nullptr;
+                                if(!binding||!pixels)return nullptr;
+                                made.atlas=viewer::magazine::Picture{pixels->width,pixels->height,pixels->rgba};
+                                made.font.atlas=&made.atlas;made.font.ascent=binding->metrics.ascent;
+                                if(binding->native_layout){made.font.scale_x=binding->native_layout->scale_x;made.font.scale_y=binding->native_layout->scale_y;
+                                    made.font.offset_x=binding->native_layout->offset_x;made.font.offset_y=binding->native_layout->offset_y;}
+                                else made.font.scale_x=made.font.scale_y=1.f/(std::max)(1.f,binding->metrics.line_height);
+                                made.font.glyph=[binding,&made](char32_t code)->const viewer::magazine::Glyph*{
+                                    if(const auto known=made.glyphs.find(code);known!=made.glyphs.end())return &known->second;
+                                    const auto* g=code<0x10000u?binding->metrics.mapped_glyph(static_cast<std::uint16_t>(code)):nullptr;
+                                    if(!g)return nullptr;
+                                    return &(made.glyphs[code]=viewer::magazine::Glyph{g->u,g->v,g->width,g->height,g->advance,g->x_offset,g->y_offset});};
+                                return &made.font;};
+                            std::cout<<"MAGAZINE texts: team \""<<(menu->team_screen()?menu->team_screen()->team_name():std::string{})<<"\", name index "<<name_index<<", logo "<<(sources.looked_up?"yes":"none")<<std::endl;
+                            picture=viewer::magazine::compose(*magazine_cover,frame,sources,&notes);}
+                        catch(const std::exception& e){std::cout<<"MAGAZINE composite failed: "<<e.what()<<std::endl;picture=frame;}
+                        for(const auto& note:notes)std::cout<<"MAGAZINE "<<note<<std::endl;
+                        if(menu->career_photo_slot()&&!picture.empty()){
+                            using Host=viewer::host::PauseMenuHost;
+                            auto fitted=viewer::magazine::fit(picture,Host::kCareerPhotoWidth,Host::kCareerPhotoHeight);
+                            assets::SkateTexture texture;texture.name="photo:career";texture.width=fitted.width;texture.height=fitted.height;texture.rgba=std::move(fitted.rgba);
+                            viewer.update_ui_texture(*menu->career_photo_slot(),texture);
+                            std::cout<<"MAGAZINE photo "<<frame.width<<'x'<<frame.height<<" -> composite "<<picture.width<<'x'<<picture.height<<std::endl;}
+                        menu->show_magazine();}}
                 if(menu&&menu->hud_objective_screen()){auto objective_box=mission_host->objective_hud_model();
                     if(menu->photo_index())objective_box={}; // ==== career story ==== the photo picker has the bottom of the screen: no objective box under it
                     menu->hud_objective_screen()->set_model(std::move(objective_box));}
@@ -11324,6 +11395,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::vector<assets::EndMissionOption> slots;for(const int option:dialog->options)slots.push_back(static_cast<assets::EndMissionOption>(option));
                         while(slots.size()<3)slots.push_back(assets::EndMissionOption::Unknown);
                         end_screen_opened=true;end_screen_lost=!dialog->won;central_failures=mission_host->failures();central_completions=mission_host->presented_wins();
+                        // ==== career story ==== a cover photo challenge: the picker's confirm shows the magazine page first (TU3
+                        // 82617FE8: cover test 8264EB48 || 8264EC18, class 8264ECE8). The port is widescreen: pages 4 / 6.
+                        magazine_cover.reset();
+                        if(menu&&dialog->photos>=0&&retail_challenges&&retail_challenges->db)
+                            if(const auto* shot_of=mission_host->active_mission())if(const auto* vault=retail_challenges->db->vault("data/db/skatercollections"))
+                                try{magazine_cover=viewer::magazine::read_cover(*vault,shot_of->id,true);
+                                    if(magazine_cover)std::cout<<"MAGAZINE "<<shot_of->id<<": a cover, page "<<magazine_cover->page<<" ("<<magazine_cover->family<<"), "<<magazine_cover->layers.size()<<" layer(s)"<<std::endl;
+                                    else std::cout<<"MAGAZINE "<<shot_of->id<<": not a cover"<<std::endl;}
+                                catch(const std::exception& e){std::cout<<"MAGAZINE cover data not read: "<<e.what()<<std::endl;}
+                        if(menu)menu->set_magazine_page(magazine_cover?magazine_cover->page:-1);
                         if(menu&&menu->open_end_challenge({slots[0],slots[1],slots[2]},dialog->won,dialog->killed,challenge_bridge->results_tables(),challenge_bridge->throwdown()?1:0,dialog->photos,challenge_bridge->team_results()))
                             std::cout<<"MISSION_END_SCREEN opened by the retail state graph ("<<(dialog->won?dialog->killed?"Killed It":"Owned It":"lost")<<")"<<std::endl;
                         else std::cout<<"MISSION_END_SCREEN could not open (retail state graph dialog)"<<std::endl;}
