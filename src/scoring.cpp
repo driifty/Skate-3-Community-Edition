@@ -447,6 +447,7 @@ struct ModuleImpl {
             pending_period = {};
         }
         emit(EventType::air_rewarded, kInvalidId, seq - before, scalar, just_landed);
+        m.events_.back().landed_ok = landed_ok; // the output's +0x2686 (cMsgAirCompleted Wipedout = !landed_ok)
         reward_pending = false; reward_frames = 0; air = 0.f; pending = 0.f;
     }
     // Wipeout (CheckSequence 82DA3840..38A0) / ScoreHolder::OffboardRunout 82DA6408: a pending air reward is lost.

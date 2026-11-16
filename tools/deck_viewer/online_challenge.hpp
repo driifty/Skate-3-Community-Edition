@@ -173,6 +173,13 @@ public:
     std::optional<int> trick_pattern_index() const { return trick_pattern_; }
     bool manuals_connect() const { return manuals_connect_; }
     bool hom_visuals_enabled() const { return hom_visuals_; }
+    // Physics::IsScoringMultiplierActive for the local skater while the round runs: does a sequence score with the multiplier
+    // (and count a line)? A Skate 2 graph (the Rust port's challenge/system.rs, Skate 2's 0x827accc8): off for OwnTheSpot (and
+    // Photo, BestTrick, MegaRamp, CreateASpot, which are not played online), on for the rest. A TU3 graph (0x82761548 outside a
+    // contest) reads the challenge's own setting (key 0xCB837EEF50958FBB): false in the 1-Ups' data (the Rust port's reading
+    // of it), and the user's retail capture of a Session Spot Spot Battle shows no multiplier through an 11 trick sequence.
+    // HOST: the setting itself is not read; Spot Battle (53) and 1-Up (32) are off, every other type on.
+    bool multiplier_active() const { return challenge_.type != 53 && challenge_.type != 32; }
     std::optional<float> bail_limit_seconds() const {
         if (!skate2_graph_) return std::nullopt;
         if (challenge_.type == 4) return 5.0f;

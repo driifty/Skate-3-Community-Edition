@@ -248,6 +248,9 @@ public:
         context_->game_mode = 2; // Challenge.GameMode.PartyPlay
         context_->challenge_name = challenge_.name;
         context_->challenge_type = challenge_.type;
+        // ChallengeHOMManager's activity start (0x82568EE0, I: the name) calls EnableHOMVisuals(type == 31 || type == 33): Hall of Meat
+        // has the bail presentation on without a Lua call (research/PARTY_PLAY.md section 15)
+        context_->hom_visuals = challenge_.type == 31 || challenge_.type == 33;
         runtime_ = std::make_unique<sm::ChallengeRuntime>(db_->graph(challenge_), self_, challenge_.key);
         sm::register_challenge_natives(*runtime_, *this, *context_);
         for (auto& l : runtime_->take_log()) log.push_back("PARTY_PLAY " + l);
@@ -709,11 +712,15 @@ private:
                                   " in_air " + std::to_string(t.in_air) + " value " + std::to_string(e.value) + " " + e.name);
                 if (e.type == EventType::sequence_began) post_now("sequencebegin", {{"PlayerID", pid}});
                 if (e.type == EventType::trick_begun && air_first_ < 0 && t.in_air && !e.tap) air_first_ = e.id;
-                if (e.type == EventType::air_rewarded) { // the landed air (its tap flag marks the landing reward, not a tap trick)
+                if (e.type == EventType::air_rewarded) { // the finished air (RewaredAirSequence 82DA6468 -> the output's +0x3932)
+                    // R (GenerateScoringMessages 82DF0878): cMsgAirCompleted's Wipedout = (output +0x2686 == 0), ScoreHolder +0x1C56: a
+                    // wipeout, runout or off-board during the reward delay takes the reward and clears it. Before, every reward went out
+                    // as landed, so a trick landed and bailed straight after (the user's clip, 2026-11-16) set S.K.A.T.E.'s trick.
+                    const bool landed = e.landed_ok;
                     spins_[id] = std::abs(t.air_spin_180);
                     last_trick_[id] = {air_first_, true};
-                    post_now("aircompleted", {{"PlayerID", pid}, {"FirstScorableId", V::number(air_first_)}, {"Wipedout", V::number(0)}});
-                    log.push_back("PARTY_PLAY player " + std::to_string(id + 1) + " landed " + (air_first_ >= 0 ? trick_name(air_first_) : std::string("an air")));
+                    post_now("aircompleted", {{"PlayerID", pid}, {"FirstScorableId", V::number(air_first_)}, {"Wipedout", V::number(landed ? 0 : 1)}});
+                    log.push_back("PARTY_PLAY player " + std::to_string(id + 1) + (landed ? " landed " : " bailed out of ") + (air_first_ >= 0 ? trick_name(air_first_) : std::string("an air")));
                     air_first_ = -1;
                 }
                 if (e.type == EventType::bailed && air_first_ >= 0) {

@@ -23,6 +23,7 @@ add_library(skate3_assets STATIC
   src/hud_leaderboard.cpp
   src/hud_skate.cpp
   src/hud_abd.cpp
+  src/hud_party.cpp
   src/welcome_setup.cpp
   src/freeskate_options.cpp
   src/phone_list.cpp

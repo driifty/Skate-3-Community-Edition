@@ -102,6 +102,13 @@ public:
     // ==== online ==== ChallengeManager.SetManualsAreConnectors of the running challenge (a Skate 2 graph's S.K.A.T.E. turns it
     // off for the turn player): whether a manual links two tricks into one line. True outside a challenge.
     bool manuals_are_connectors = true;
+    // ==== online ==== Physics::IsScoringMultiplierActive of the running challenge (the sequence multiplier and the line score;
+    // true outside a challenge). The viewer sets it from the online round (online_challenge.hpp Host::multiplier_active).
+    bool multiplier_active = true;
+    // The multiplier the trick display (and the HUD record) shows. HOST: while the challenge scores without it the module keeps
+    // whatever tier the skater had before the round and never changes it, so the display takes 1 (the user's retail Spot
+    // Battle capture shows no multiplier at all).
+    float shown_multiplier(float tier) const { return multiplier_active ? tier : 1.f; }
     scoring::ScoreModule& module_mut() { return *module_; } // ==== online ==== the challenge's pattern input (online_facts_frame.hpp)
     const scoring::ScorableCatalog& catalog() const { return retail_->catalog; }
     // ==== Party Play ==== a scorable's scoring_trick HAL name (TrickName_HAL, ABDHUDData's trick name: the movie localizes it), else
@@ -122,6 +129,7 @@ public:
     scoring::FrameInput input(const TickOutput& out, const ScoreFrame& f) {
         scoring::FrameInput in;
         in.manuals_are_connectors = manuals_are_connectors; // ==== online ==== ChallengeManager.SetManualsAreConnectors
+        in.multiplier_active = multiplier_active;           // ==== online ==== Physics::IsScoringMultiplierActive
         // Respawn / marker teleport: entering Teleporting 702 resets scoring like the S2 PhysOut reset
         // (Scoring2.SetResetValues -> ScoreModule::Reset; INFERRED for Skate 3: the external reset bit 0x2000000).
         const bool teleport = f.physical_state == 702u;
@@ -331,7 +339,7 @@ public:
             r.switched = out.riding_switch; r.fakie = out.riding_fakie;
             r.spins = std::clamp(s.hud.hippy_jumping ? s.hud.hippy_spin_180 : s.hud.air_spin_180, -online_hud::max_spins, online_hud::max_spins);
             r.flips = std::clamp(s.hud.hippy_jumping ? 0 : s.hud.air_body_flips, -online_hud::max_flips, online_hud::max_flips);
-            r.multiplier = std::max(0.f, online_hud::held(s.multiplier, online_hud::max_multiplier));
+            r.multiplier = std::max(0.f, online_hud::held(shown_multiplier(s.multiplier), online_hud::max_multiplier));
             r.hud_score = static_cast<std::uint32_t>(std::max(0, s.hud_points));
             r.line_score = static_cast<std::uint32_t>(std::max(0, s.line_points_int));
             r.line_seconds = online_hud::held(s.line_seconds, online_hud::max_seconds);
@@ -346,7 +354,7 @@ public:
         next.sequence_timer = rate > 0.f ? static_cast<int>(s.momentum_points / rate) : 0;
         next.line_time = s.line_seconds;
         next.line_capacity = retail_->tuning.LineTimerMaxPoints;
-        next.multiplier = s.multiplier;
+        next.multiplier = shown_multiplier(s.multiplier);
         next.clean = clean_; next.sketchy = sketchy_;
         // GetCurrentTrickStance [0],[1],[3]: the movie shows 'switch' for (1,1,_,0) and 'fakie' for (0,1,_,0)
         // (research/TRICKDISPLAY2_HUD.md UpdateStance). The flag meanings are UNKNOWN; these inputs produce the

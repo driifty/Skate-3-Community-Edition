@@ -184,8 +184,9 @@ Earlier runs (development):
 
 ## 5. Not done
 
-- **HUD movies during play**: hudthrowmes, dpo and homscoring are not hosted (hudabd since section 14); their HUD2 calls are kept in `ChallengeHud`. Drawn: the leaderboard, the central messages, the
-  timer, the 3-2-1-GO, the ready screen and the results.
+- **HUD movies during play**: all hosted (hudabd since section 14, hudthrowmes / dpo / homscoring since section 15). Drawn: the
+  leaderboard, the central messages, the timer, the 3-2-1-GO, the ready screen, the results, the S.K.A.T.E. column, the letters, the
+  DPO bar and Hall of Meat's bail score.
 - The LeaderboardHUD component's own update (which SetState it sends when) was not found; the host's order is INFERRED from the
   movie script (section 6).
 - Hall of Meat bonus points (82DADA30) and the homscoring HUD; bone score only (PROVISIONAL). The `scoring_wipeouts` bonus
@@ -629,3 +630,64 @@ mark the spot once the turn runs.
   column shows "Set the trick", then after the leader's Heelflip "Already been done: Heelflip" and "Copy the trick" with the RS
   gesture glyph and "Heelflip"; the follower's turn hides the list (the Copy block stays); no trick text, score or multiplier. The
   load: no 2 s or 0.6 s stalls through the intro (worst frame 272 ms, the scene's first).
+
+## 15. The other in-play HUD movies: the letters, the DPO bar, Hall of Meat's bail score (2026-11-16)
+
+Traced by a research agent on its own IDA copy (side notes party-play-hud-more.md: addresses, graph pcs, data offsets). Port:
+`assets/src/hud_party.cpp` (three RetailScreen hosts of the original movies), fed from `ChallengeHud` in main.cpp like the ABD column.
+- **ThrowDownMessageHUD (19, hud2/hudthrowmes) (R).** The movie reads no natives. HUD2.ShowSkateMessage(group, n, skate = true, local =
+  false) 0x82850F18 writes the component's data (+16 n, +12 skate, +13 local); its Update 0x82669468 -> 0x826692F8 sends SetState(n)
+  (S.K.A.T.E.: the n-th letter) or SetState(n + 5) (1-Up) and plays one native FE sound: S.K.A.T.E. 0x4490DB56 (letters 1..4) /
+  0x5221C726 (5); 1-Up letters 1 / 2 / 3: the local player's 0xCB9624A4 / 0x59708C04 / 0xBB725A63, the other's 0x806E8F25 / 0xA64002B7
+  / 0x29E6ED21. Update ignores the visibility and no graph shows the component: the movie shows itself (any state but -2). skate gives
+  `SkatersList[j].letters`, 1up end_run `(NumLetters, false, CurrentCompetitorIndex == LocalPlayerIndex)`. Port: `HudThrowMesScreen`.
+- **DPOHUD (15, hud2/dpo) (R).** A "numerator / denominator" bar with a title and an icon. OnShow 0x82667758 states 1 (SetupDPO) and 3,
+  OnHide state 2, Update 0x82667880 only while shown: 3 when dirty. DPO_GetParams (sub_8265D420; IDA's sMethod_DPO_GetParams 0x8265D540 is
+  DPO_IsUsingTwoDPOs) = [text A, text B, title, icon, highlight]. The texts (0x8266AF68, each rebuilt only when its value changes; the
+  ctor 0x8266ADA8 starts both values at -1): A = FormatNumber(a) (formats Ints 0 / Points 1 / Players 4), "%.1f" + ID_COMMON_DISTANCE
+  (3), a time (2); B = ID_COMMON_NUMBER (0) / ID_DPO_STR_POINTS (1) / ID_DPO_STR_FINISHED (4) with b, distance, time. DPOSetParams
+  0x82852D20 reads a missing number as 0. SetupDPO moves the bar to 684 - _global.LeaderboardHUD_Height when that is above 163: TU3's
+  one _global holds the leaderboard movie's height (leaderboardhud 0x8C10), so the host reads it from that movie. Users: 1-Up (setup:
+  DPOSetFormatType Points; each run: title = the round leader's "#name" or the set-score message, params (run best, round best); shown
+  at setup_run, hidden at end_round) and Spot Battle's Session Spots (UseCumulativePoints: ID_COMMON_SCORE, (turn score, best total)).
+  Port: `HudDpoScreen` (the texts built in main.cpp; Time is PROVISIONAL, no party graph uses it).
+- **HOMScoringHUD (13, hud2/homscoring) (R).** Not the graphs' (they only hide it): it lives in the "main" group and PhysOutModule_Hud
+  drives it. StartWipeout 0x82774E88 shows it at a bail's start when the physics external-input word has 0x200, UpdateHoM 0x82774828
+  writes the data each tick of the bail, ReactivateScoring 0x82774648 hides it when the skater recovers. States 1 / 2 / 3 (show, hide,
+  update while shown), 999 / 1000 (a HoM challenge completed in the bail: red background; not in Party Play). Natives HOM_GetScore
+  (d+12 = BailScoringOutData word 299), HOM_GetMultiplier, HOM_GetBonusScores / HOM_GetBonusData (five metric pairs: speed, drop, air
+  time, bail duration, rotation), HOM_GetBonusCollisionData / HOM_GetBonusCollisionScore (cars, DMOs, pedestrians; [" "] when empty).
+  The movie shows a metric only above its threshold (mSpeedThreshold 1, drop 1, air time 5, bail time 1, rotation 9) or with its flag.
+  Port: `HudHomScoringScreen`; PROVISIONAL: the score is the bone score (section 5), the metrics and bonuses 0, so the movie shows the
+  score alone.
+- **HOM.EnableHOMVisuals (R).** 0x82856BE8 -> ChallengeHOMManager (Simulation +0xDC +0x200) 0x82569450: byte +0x2C = the flag (+0x28 = the
+  activity when off). The activity's start (0x82568EE0, I: the name) calls it with type == 31 || type == 33, so Hall of Meat has it on
+  without Lua; skate's setup_skate / 1up / spot_battle turn it off, skate's complete on. Its reader 0x8275F430 builds the physics
+  external-input word: 0xFFFFFFF7 with a main challenge and the flag (0x4 broken-bone slow motion, 0x200 the homscoring HUD, 0x800 HoM
+  stats), else 0x1C0, or 0xFFFFF7F7 out of challenges with the Game Settings "Hall of Meat mode" on. Port: `ChallengeContext::hom_visuals`
+  gates the homscoring HUD. Not done: the broken-bone slow motion (main.cpp's camera keeps `broken_bone_slowmo` off) and free skate's
+  Hall of Meat mode option.
+- **Checked** (hidden, `--validation`, 0 messages; scratch runs_hud15 / runs_hud16): 1-Up (1up_univ_01) the bar above the leaderboard
+  "Set a Score 0 / 0 pts", then "Player 1 115 / 0 pts" during the run (the leaderboard's height moves it up, as SetupDPO does); Hall of
+  Meat (hom_univ_01) "THRASHER Hall of Meat 1,450" at the bottom left through each bail, hidden at the recovery (the score through
+  FELanguage.GetLocalizedFormatNumberString, the movie adds the '#'); S.K.A.T.E. (skate_indu_02) the big SKATE with the S lit after the
+  follower missed the Heelflip.
+
+## 16. S.K.A.T.E.: the timer between turns, a landed-then-bailed set (the user's clip, 2026-11-16)
+
+- **The user** (`M:\videos\Videos\2026-11-16 19-17-52.mp4`, Piers of SKATE): the countdown ran on (red 10, 09, 08 ...) through the
+  ready screen into the next player's turn; a 360 Flip landed on the board and bailed straight after showed "Trick set!".
+- **The timer (R).** HUD2.StartTimer 0x82850540 points the group's "timer" data at the timer id and makes the timer instance visible
+  (+8 = 1); skate's `wait_for_scoring/stateexit` and `wait_for_copy/stateexit` call `HUD2.Show(self.Name, TimerHUD, false)` while the
+  ChallengeTimer keeps running until it expires. The port showed any running timer: `ChallengeHud::Timer::group` + StartTimer's
+  `shown[0] = true`, and the host draws the timer only while that group's TimerHUD is visible.
+- **aircompleted's Wipedout (R).** PhysOutModule_MissionSystem::GenerateScoringMessages 0x82DF0878 sends cMsgAirCompleted (kind
+  0x33B34DCC: +16 PlayerID, +20 Wipedout, +24 UsedSessionMarker, +28 FirstScorableId, +32 WasSketchy; cMsgAirCompleted_BuildMessageTable
+  0x8239CB58) when the score output's byte +0x3932 is set, which ScoreHolder::RewaredAirSequence 0x82DA6468 does when it pays the air
+  (copying AirPeriodData, holder +0x12B0, to the output +0x1CE0). Wipedout = (output +0x2686 == 0) = ScoreHolder +0x1C56 (`landed_ok`),
+  cleared when a wipeout, runout or off-board takes the reward inside its 2-frame delay (CheckSequence 82DA3840). skate's
+  `wait_for_scoring/aircompleted` ignores a Wipedout air, and its `wipeout` handler fails the leader. The port sent every reward as
+  landed: `ScoreEvent::landed_ok` now carries +0x1C56 and party_play_host sends Wipedout = !landed_ok. Test: scoring_retail_vault
+  (clean landing 1, wipeout in the reward delay 0).
+- **Checked** (hidden, `--validation`, 0 messages; scratch runs_timer2 skate_timer1): the timer goes off at leader_success /
+  follower_not_copy and starts again at 15 with the next attempt; a follower's bailed air logged as "bailed out of", not landed.

@@ -3884,6 +3884,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<party_play::Host> party;
         // ==== online ==== an online challenge round (online_challenge.hpp), made when the server starts one
         std::unique_ptr<online_challenge::Host> online_host;std::int32_t online_last_score_tick=-1;
+        double online_dpo_a=-1,online_dpo_b=-1;std::string online_dpo_text_a,online_dpo_text_b;bool online_hom_bail=false; // the round's DPO values and texts, this bail seen (as Party Play's)
         int online_central_serial=0,online_letters_serial=0;std::array<int,4> online_abd_serials{};std::uint64_t online_central_hide=0;int online_countdown_shown=-1;std::uint64_t online_countdown_hide=0;
         party_play::Tick online_idle_tick;double online_idle_seconds=0.;bool online_ticked=false;
         std::future<PickerRead> party_read;                                        // a pro's model read for an in-place swap
@@ -3893,6 +3894,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::string party_shown_recipe=party_initial_recipe; // the pro on show (player 1's is the scene's own skater)
         std::optional<std::string> party_swap_held;std::uint64_t party_swap_held_since=0; // the wanted pro and since when (the swap's settle)
         std::array<int,4> party_abd_serials{}; // the ABD data serials the hudabd movie has been sent (list, set, copy, list visibility)
+        // ==== Party Play ==== hudthrowmes / dpo / homscoring (research/PARTY_PLAY.md section 15): the context they were fed from (a
+        // rematch's new context starts its serials again), the letters' serial, the DPO's values and texts (0x8266AF68 rebuilds a text
+        // only when its value changes; the data ctor's -1), and this tick's bail (wiping out, its bone score)
+        const void* party_hud_ctx=nullptr;int party_skate_serial=0;double party_dpo_a=-1,party_dpo_b=-1;std::string party_dpo_text_a,party_dpo_text_b;
+        bool party_bail_on=false;int party_bail_score=0;bool party_hom_bail=false; // party_hom_bail: the HUD side has seen this bail start
         int party_central_serial=0;std::uint64_t party_central_hide=0;int party_countdown_shown=-1;std::uint64_t party_countdown_hide=0;
         int party_nis_overlay=0; // the NIS overlay id last seen (2 = SpotFound_BottomLeft: challenge/spotfound)
         std::int32_t party_last_score_tick=-1;
@@ -7482,6 +7488,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     assets::TrickDisplayEvents events{};
 #if defined(SKATE3_HAS_MISSIONS)
                     score_feed.manuals_are_connectors=!(online_host&&online_host->running())||online_host->manuals_connect(); // ==== online ==== the running round's rule for the local skater
+                    score_feed.multiplier_active=!(online_host&&online_host->running())||online_host->multiplier_active(); // ==== online ==== Spot Battle and 1-Up score without the multiplier
 #endif
                     if(score_feed.tick(out,frame,hud_input,events)&&!online_hud_watching)menu->trick_display_screen()->publish(hud_input,events);
                     online_play::Session::instance().set_local_hud(online_hud::encode(score_feed.hud_record())); // ==== online ==== this tick's trick HUD record for the frames
@@ -7965,6 +7972,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         pt.sequence_completed=t.sequence_completed;pt.sequence_points=t.sequence_points;pt.air_spin_180=score_feed.module().state().finished.air_spin_180;}}
                 if(pt.wiping_out)if(const auto bail=stats_feed.bail_result()){ // Hall of Meat: this bail's bone score and broken bones
                     pt.hom_bone_score=bail->score;for(const auto level:bail->levels)if(level>=assets::BailDamageLevel::break_part)++pt.bones_broken;}
+                if(pt.wiping_out&&!party_bail_on)party_bail_score=0; // StartWipeout 0x82774E88: the homscoring data's score starts at 0
+                party_bail_on=pt.wiping_out;if(pt.hom_bone_score)party_bail_score=static_cast<int>(*pt.hom_bone_score);
                 party->tick(pt);for(const auto& l:std::exchange(party->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
             }
             if(online_host&&online_host->running()){ // ==== online ==== this tick's facts of the local skater to the round (online_challenge.hpp)
@@ -10371,7 +10380,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // the challenge timer (HUD2.StartTimer follows a ChallengeTimer; TimerHUD component 0)
                     if(auto* timer=menu->hud_timer_screen()){
                         std::optional<float> left;
-                        if(ctx.hud.timer.on)if(const auto s=party->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
+                        // shown while its group's TimerHUD is visible (StartTimer shows it; S.K.A.T.E. hides it as each attempt state exits,
+                        // the ChallengeTimer still running: without this the last turn's countdown ran on into the next player's)
+                        bool timer_shown=false;
+                        if(const auto g=ctx.hud.groups.find(ctx.hud.timer.group);g!=ctx.hud.groups.end())if(const auto it=g->second.shown.find(0);it!=g->second.shown.end())timer_shown=it->second;
+                        if(ctx.hud.timer.on&&timer_shown)if(const auto s=party->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
                         static int timer_state=-1;const int now_state=ctx.hud.timer.on?(left?2:1):0;
                         if(now_state!=timer_state){timer_state=now_state;std::cout<<"PARTY_PLAY timer HUD "<<(now_state==2?"counting":now_state==1?"on, no timer":"off")
                             <<" (timer "<<ctx.hud.timer.timer_id<<(left?", "+std::to_string(*left)+" s left":std::string())<<")\n";}
@@ -10412,6 +10425,39 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(a.visible_serial!=party_abd_serials[3]){party_abd_serials[3]=a.visible_serial;abd->set_list_visible(a.list_visible);}
                         static std::set<std::string> abd_missing;for(const auto& m:abd->missing())if(abd_missing.insert(m).second)std::cout<<"PARTY_PLAY ABD native not answered: "<<m<<'\n';
                     }
+                    if(party_hud_ctx!=&ctx){party_hud_ctx=&ctx;party_skate_serial=0;party_dpo_a=party_dpo_b=-1;party_dpo_text_a.clear();party_dpo_text_b.clear();}
+                    // the letters (hud2/hudthrowmes): each HUD2.ShowSkateMessage is one SetState (S.K.A.T.E. n, 1-Up n + 5) and one native sound
+                    if(auto* tm=menu->hud_throwmes_screen()){const auto& s=ctx.hud.skate;
+                        if(s.serial!=party_skate_serial){party_skate_serial=s.serial;
+                            if(const auto h=tm->message(s.letters,s.on,s.flag))menu->queue_fe_sound(h);
+                            party_shot("throwmes",25);std::cout<<"PARTY_PLAY letters "<<s.letters<<(s.on?" (S.K.A.T.E.)":s.flag?" (1-Up, local)":" (1-Up)")<<"\n";}
+                        static std::set<std::string> tm_missing;for(const auto& m:tm->missing())if(tm_missing.insert(m).second)std::cout<<"PARTY_PLAY letters native not answered: "<<m<<'\n';}
+                    // the DPO bar (hud2/dpo): 1-Up's score to beat, Session Spot's score. HUD2.Show(group, DPOHUD (15)); the texts as 0x8266AF68
+                    // builds them from the format (Ints 0, Points 1, Time 2, Distance 3, Players 4)
+                    if(auto* dpo=menu->hud_dpo_screen()){const auto& p=ctx.hud.dpo;
+                        const auto number=[](double v){return assets::HudLeaderboardScreen::format_number(static_cast<long long>(static_cast<int>(v)));};
+                        const auto distance=[&](double v){char b[32];std::snprintf(b,sizeof b,"%.1f",v);return assets::fe_format(menu->localize_utf8("ID_COMMON_DISTANCE"),{b});};
+                        const auto time=[](double v){char b[32];const int t=static_cast<int>(v*100.0+.5);std::snprintf(b,sizeof b,"%d:%02d.%02d",t/6000,t/100%60,t%100);return std::string(b);}; // PROVISIONAL (no party graph uses Time)
+                        if(p.params_serial>0){
+                            // plain text, as TU3's natives give it: the movie joins A with " / " itself (a '#' would show)
+                            if(p.a!=party_dpo_a){party_dpo_a=p.a;party_dpo_text_a=p.format==3?distance(p.a):p.format==2?time(p.a):number(p.a);}
+                            if(p.b!=party_dpo_b){party_dpo_b=p.b;const auto n=std::to_string(static_cast<int>(p.b));
+                                party_dpo_text_b=(p.format==1?assets::fe_format(menu->localize_utf8("ID_DPO_STR_POINTS"),{n}):p.format==4?assets::fe_format(menu->localize_utf8("ID_DPO_STR_FINISHED"),{n}):
+                                    p.format==3?distance(p.b):p.format==2?time(p.b):assets::fe_format(menu->localize_utf8("ID_COMMON_NUMBER"),{n}));}}
+                        dpo->set({party_dpo_text_a,party_dpo_text_b,p.title,p.icon,1});
+                        bool on=false;for(const auto& [name,group]:ctx.hud.groups)if(const auto it=group.shown.find(15);it!=group.shown.end()&&it->second)on=true;
+                        if(on!=dpo->showing()){dpo->show(on);if(on)party_shot("dpo",40);std::cout<<"PARTY_PLAY DPO "<<(on?"shown":"hidden")<<" \""<<party_dpo_text_a<<"\" / \""<<party_dpo_text_b<<"\" "<<p.title<<"\n";}
+                        static std::set<std::string> dpo_missing;for(const auto& m:dpo->missing())if(dpo_missing.insert(m).second)std::cout<<"PARTY_PLAY DPO native not answered: "<<m<<'\n';}
+                    // Hall of Meat's bail score (hud2/homscoring): PhysOutModule_Hud shows it at a bail's start while the HoM visuals are on
+                    // (StartWipeout 0x82774E88: ChallengeHOMManager +0x2C, on for Hall of Meat), writes the score each tick of the bail
+                    // (UpdateHoM 0x82774828) and hides it when the skater recovers (ReactivateScoring 0x82774648). PROVISIONAL: the score is
+                    // the bone score alone (section 5), the metric and bonus rows stay under their thresholds.
+                    if(auto* hom=menu->hud_homscoring_screen()){
+                        if(party_bail_on&&!hom->showing()&&ctx.hom_visuals&&!party_hom_bail){hom->set({});hom->show(true);party_shot("homscoring",45);std::cout<<"PARTY_PLAY HoM score shown\n";}
+                        if(party_bail_on)party_hom_bail=true;
+                        else if(party_hom_bail){party_hom_bail=false;if(hom->showing()){hom->show(false);std::cout<<"PARTY_PLAY HoM score hidden ("<<party_bail_score<<")\n";}}
+                        if(hom->showing()){assets::HudHomScoringScreen::Data d;d.score=party_bail_score;hom->set(d);}
+                        static std::set<std::string> hom_missing;for(const auto& m:hom->missing())if(hom_missing.insert(m).second)std::cout<<"PARTY_PLAY HoM score native not answered: "<<m<<'\n';}
                     // HUD2.StartCountdown: the 3-2-1-GO (hud2/hudcountdown) follows the countdown timer's whole seconds (INFERRED)
                     if(auto* cd=menu->hud_countdown_screen()){
                         std::optional<double> left;
@@ -10816,7 +10862,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(menu->killed_it_screen())for(const auto& m:menu->killed_it_screen()->missing())if(central_missing.insert(m).second)std::cout<<"KILLED_IT native not answered: "<<m<<'\n';
                     for(const auto& m:central->missing())if(central_missing.insert(m).second)std::cout<<"HUD_CENTRAL native not answered: "<<m<<'\n';}
                 for(const auto& [frame,path]:mission_shots)if(viewer.presented_frames()==frame){viewer.request_screenshot(path);std::cout<<"MISSION_SHOT frame "<<frame<<" trail points "<<ftl_trail.size()<<" -> "<<path.string()<<'\n';}
-                if(menu&&menu->hud_timer_screen())menu->hud_timer_screen()->set_time(mission_host->follow_remaining()); // ==== missions ==== FollowTheLeaderRemainingTimer on hud2/hudtimer
+                // ==== missions ==== FollowTheLeaderRemainingTimer on hud2/hudtimer. Only while this timer is up, and once more to take it
+                // down: the movie is shared with the challenge rounds (Party Play, online), and hiding it here every frame kept an
+                // online round's timer from ever showing (the user: "im missing the current time in all gamemodes").
+                if(menu&&menu->hud_timer_screen()){static bool mission_timer_up=false;const auto mission_timer_left=mission_host->follow_remaining();
+                    if(mission_timer_left||mission_timer_up){menu->hud_timer_screen()->set_time(mission_timer_left);mission_timer_up=mission_timer_left.has_value();}}
                 if(const auto left=mission_host->follow_remaining();left&&!timer_logged){timer_logged=true;std::cout<<"MISSION_TIMER countdown started at presented frame "<<viewer.presented_frames()<<" (hud2/hudtimer "<<(menu&&menu->hud_timer_screen()?menu->hud_timer_screen()->describe():std::string("not loaded"))<<")"<<'\n';}
                 if(const auto left5=mission_host->follow_remaining();left5&&*left5<5.f&&mission_complete_shot&&!timer_shot){timer_shot=true; // --mission-complete-shot also captures the follow countdown
                     auto path=*mission_complete_shot;path.replace_filename(path.stem().string()+"-timer.png");viewer.request_screenshot(path);std::cout<<"MISSION_TIMER screenshot "<<path.string()<<" at "<<*left5<<" s ("<<(menu&&menu->hud_timer_screen()?menu->hud_timer_screen()->describe():std::string("none"))<<")"<<'\n';}
@@ -12604,6 +12654,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         viewer.set_extra_actor_poses(instance+1,std::vector<Mat4>(online_board_slots,puppet.board));
                         online_drawn[static_cast<std::size_t>(view.puppet)]=true;
                         if(online_trace&&viewer.presented_frames()%120==0)std::cout<<"ONLINE remote "<<view.name<<" on puppet "<<view.puppet<<": hips "<<puppet.hips[12]<<' '<<puppet.hips[13]<<' '<<puppet.hips[14]<<" board "<<puppet.board[12]<<' '<<puppet.board[13]<<' '<<puppet.board[14]<<'\n';
+                        if(online_trace){ // how evenly this remote moves on screen: frames where a moving skater stood still (a playout that ran into its newest frame) and the playout's delay
+                            struct OnlineMotion{std::array<float,3> at{};bool seen=false;int frames=0,stalled=0;float least=1e9f,most=0.f;};
+                            static std::map<std::string,OnlineMotion> online_motion;auto& online_m=online_motion[view.name];
+                            const std::array<float,3> online_at{view.root[12],view.root[13],view.root[14]};
+                            if(online_m.seen){const float online_dx=online_at[0]-online_m.at[0],online_dy=online_at[1]-online_m.at[1],online_dz=online_at[2]-online_m.at[2];
+                                const float online_step=std::sqrt(online_dx*online_dx+online_dy*online_dy+online_dz*online_dz);
+                                ++online_m.frames;if(online_step<1e-6f)++online_m.stalled;online_m.least=std::min(online_m.least,online_step);online_m.most=std::max(online_m.most,online_step);}
+                            online_m.at=online_at;online_m.seen=true;
+                            if(viewer.presented_frames()%120==0&&online_m.frames){
+                                std::cout<<"ONLINE motion "<<view.name<<": "<<online_m.frames<<" frames, "<<(online_m.most>1e-4f?online_m.stalled:0)<<" stalled, step "<<online_m.least<<" to "<<online_m.most<<" m, shown "<<view.playout_delay<<" ticks behind its newest frame\n";
+                                online_m.frames=online_m.stalled=0;online_m.least=1e9f;online_m.most=0.f;}
+                        }
                         if(online_font&&park_editor::label_font_scale){
                             const std::size_t first=online_labels.size();
                             park_editor::append_label(online_labels,*online_font,*park_editor::label_font_scale,{puppet.hips[12],puppet.hips[13]+1.3f,puppet.hips[14]},{online_eye.x,online_eye.y,online_eye.z},view.name);
@@ -12852,7 +12914,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(auto* online_abd=menu->hud_abd_screen())online_abd->show(false);
                             menu->set_trick_display_hidden(false);
                             if(online_show_overlay==2||online_show_overlay==6)if(auto* online_banner=menu->hud_spotfound_screen())online_banner->hide();
-                            if(auto* online_letters=menu->hud_throw_message_screen())online_letters->show(false);
+                            if(auto* online_letters=menu->hud_throwmes_screen())online_letters->reset();
+                            if(auto* online_dpo=menu->hud_dpo_screen())online_dpo->show(false);
+                            if(auto* online_hom=menu->hud_homscoring_screen())online_hom->show(false);
                             menu->set_party_fade(0.f,0.f);}
                         online_after_round=true;online_show.stop();online_show_serial=0;online_show_overlay=0;
                         if(wipeout&&wipeout->turn_bail_limit){wipeout->turn_bail_limit.reset();std::cout<<"ONLINE_CHALLENGE wipeout limit off\n";}
@@ -12915,7 +12979,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(const auto online_round=online.take_round_start()){ // the Challenge reset: the round starts on every game
                         const bool online_started=online_host&&online_host->loaded()&&online_host->loaded_challenge()==online_round->challenge&&online_host->begin(online_round->names,online_round->local,online_round->seed);
                         if(!online_started){std::cout<<"ONLINE_CHALLENGE cannot start "<<online_round->challenge<<": "<<(online_host?online_host->error:std::string("not loaded"))<<'\n';online_host.reset();online.leave_challenge();}
-                        online_last_score_tick=-1;online_central_serial=0;online_letters_serial=0;online_abd_serials={};online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
+                        online_last_score_tick=-1;online_central_serial=0;online_letters_serial=0;online_abd_serials={};online_dpo_a=online_dpo_b=-1;online_dpo_text_a.clear();online_dpo_text_b.clear();online_hom_bail=false;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
                     }
                     // ==== online ==== The local player's vote on another player's run (a Skate 2 graph's Spot Battle / Hall of Meat with three
                     // or more players: Online.StartVoting), on the game's voting HUD (hud2/hudonlinevoting, OnlineVotingHUD): it is up for
@@ -13031,16 +13095,32 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             // the challenge timer (HUD2.StartTimer follows a ChallengeTimer; TimerHUD component 0)
                             if(auto* timer=menu->hud_timer_screen()){
                                 std::optional<float> left;
-                                if(ctx.hud.timer.on)if(const auto s=online_host->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
+                                // shown while its group's TimerHUD is visible (StartTimer shows it; S.K.A.T.E. hides it as each attempt state exits,
+                                // the ChallengeTimer still running), as Party Play's block
+                                bool online_timer_shown=false;
+                                if(const auto online_timer_g=ctx.hud.groups.find(ctx.hud.timer.group);online_timer_g!=ctx.hud.groups.end())
+                                    if(const auto online_timer_i=online_timer_g->second.shown.find(0);online_timer_i!=online_timer_g->second.shown.end())online_timer_shown=online_timer_i->second;
+                                if(ctx.hud.timer.on&&online_timer_shown)if(const auto s=online_host->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
+                                static int online_timer_state=-1;const int online_timer_now=ctx.hud.timer.on?(left?2:1):0;
+                                if(online_timer_now!=online_timer_state){online_timer_state=online_timer_now;std::cout<<"ONLINE_CHALLENGE timer HUD "<<(online_timer_now==2?"counting":online_timer_now==1?"on, not shown":"off")
+                                    <<" (timer "<<ctx.hud.timer.timer_id<<(left?", "+std::to_string(*left)+" s left":std::string())<<")\n";}
                                 timer->set_time(left);
                             }
                             // the leaderboard (hud2/leaderboardhud), shown while a group has HUD2.Show(group, LeaderboardHUD = 10, true)
                             if(auto* board=menu->hud_leaderboard_screen()){
                                 const auto& lb=ctx.hud.leaderboard;assets::HudLeaderboardScreen::Data d;
-                                d.layout=lb.menu_type;d.count=lb.count;d.teams=lb.teams;d.show_players=lb.show_players;d.party_play=true;
+                                d.layout=lb.menu_type;d.count=lb.count;d.teams=lb.teams;d.show_players=lb.show_players;
+                                d.party_play=false;d.online=true; // an online game: the highlighted row is this player's (+56), the arrow the turn (+58), as the lobby panel
                                 d.variant=lb.variant.empty()||lb.variant=="ID_COMMON_UNKNOWN"?std::string():lb.variant.starts_with("ID_")?menu->localize_utf8(lb.variant):lb.variant;
                                 d.title=online_host->challenge().title_id.empty()?std::string("#"):online_host->challenge().title_id;
                                 for(const auto& r:lb.rows)d.rows.push_back({r.name,r.rank,r.value,r.team,r.index,r.fvalue,r.fvalue2,r.highlight,r.ignored,r.turn,r.flag});
+                                // HOST: SKATE 2's OwnTheSpot and Hall of Meat graphs never mark a turn on the board; TU3's own put the arrow on the
+                                // player whose turn it is (the user's retail capture of a Spot Battle). Where the graph marked none, the arrow goes
+                                // on the player the round's view is on.
+                                {bool online_any_turn=false;for(const auto& online_board_row:d.rows)online_any_turn=online_any_turn||online_board_row.turn;
+                                 const int online_turn_player=online_host->view_player();
+                                 if(!online_any_turn&&online_host->skate2_graph()&&online_turn_player>=0&&static_cast<std::size_t>(online_turn_player)<d.rows.size())
+                                    d.rows[static_cast<std::size_t>(online_turn_player)].turn=true;}
                                 // The movie lists its rows by rank (Leaderboard_GetLeaderboardNameBlock 8265E510: the row whose rank is 1,
                                 // 2, ...). TU3's graphs keep the ranks a ranking; SKATE 2's S.K.A.T.E. graph leaves a player's rank 0 until
                                 // the player is out (then CurrentRank, counting down from the last place), which listed one player on
@@ -13084,9 +13164,37 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 for(const auto& online_abd_missing:online_abd->missing()){static std::set<std::string> online_abd_told;if(online_abd_told.insert(online_abd_missing).second)std::cout<<"ONLINE_CHALLENGE trick panel: no native "<<online_abd_missing<<'\n';}
                             }
                             // the big S-K-A-T-E / 1-U-P letter (hud2/hudthrowmes, ThrowDownMessageHUD = 19): one banner per HUD2.ShowSkateMessage
-                            if(auto* online_letters=menu->hud_throw_message_screen();online_letters&&ctx.hud.skate.serial!=online_letters_serial){
-                                online_letters_serial=ctx.hud.skate.serial;online_letters->message(ctx.hud.skate.letters,ctx.hud.skate.on,ctx.hud.skate.flag);
-                                std::cout<<"ONLINE_CHALLENGE letter message "<<ctx.hud.skate.letters<<(ctx.hud.skate.on?" (S.K.A.T.E.)":" (1-Up)")<<'\n';}
+                            if(auto* online_letters=menu->hud_throwmes_screen();online_letters&&ctx.hud.skate.serial!=online_letters_serial){
+                                online_letters_serial=ctx.hud.skate.serial;
+                                if(const auto online_letter_cue=online_letters->message(ctx.hud.skate.letters,ctx.hud.skate.on,ctx.hud.skate.flag))menu->queue_fe_sound(online_letter_cue);
+                                std::cout<<"ONLINE_CHALLENGE letter message "<<ctx.hud.skate.letters<<(ctx.hud.skate.on?" (S.K.A.T.E.)":ctx.hud.skate.flag?" (1-Up, local)":" (1-Up)")<<'\n';}
+                            // the DPO bar (hud2/dpo, Party Play's host): "Score  14,425 / 39,970" of a Session Spot Spot Battle (the turn's score over
+                            // the best total; the user's retail capture), 1-Up's score to beat. HUD2.Show(group, DPOHUD = 15); the texts as
+                            // 0x8266AF68 builds them from the format (Ints 0, Points 1, Time 2, Distance 3, Players 4), as the Party Play block
+                            if(auto* online_dpo=menu->hud_dpo_screen()){const auto& online_dpo_data=ctx.hud.dpo;
+                                const auto online_dpo_number=[](double v){return assets::HudLeaderboardScreen::format_number(static_cast<long long>(static_cast<int>(v)));};
+                                const auto online_dpo_distance=[&](double v){char b[32];std::snprintf(b,sizeof b,"%.1f",v);return assets::fe_format(menu->localize_utf8("ID_COMMON_DISTANCE"),{b});};
+                                const auto online_dpo_time=[](double v){char b[32];const int t=static_cast<int>(v*100.0+.5);std::snprintf(b,sizeof b,"%d:%02d.%02d",t/6000,t/100%60,t%100);return std::string(b);}; // PROVISIONAL, as Party Play's
+                                if(online_dpo_data.params_serial>0){
+                                    if(online_dpo_data.a!=online_dpo_a){online_dpo_a=online_dpo_data.a;online_dpo_text_a=online_dpo_data.format==3?online_dpo_distance(online_dpo_data.a):online_dpo_data.format==2?online_dpo_time(online_dpo_data.a):online_dpo_number(online_dpo_data.a);}
+                                    if(online_dpo_data.b!=online_dpo_b){online_dpo_b=online_dpo_data.b;const auto online_dpo_n=online_dpo_number(online_dpo_data.b); // grouped, as the retail capture shows it ("14,425 / 39,970")
+                                        online_dpo_text_b=(online_dpo_data.format==1?assets::fe_format(menu->localize_utf8("ID_DPO_STR_POINTS"),{online_dpo_n}):online_dpo_data.format==4?assets::fe_format(menu->localize_utf8("ID_DPO_STR_FINISHED"),{online_dpo_n}):
+                                            online_dpo_data.format==3?online_dpo_distance(online_dpo_data.b):online_dpo_data.format==2?online_dpo_time(online_dpo_data.b):assets::fe_format(menu->localize_utf8("ID_COMMON_NUMBER"),{online_dpo_n}));}}
+                                online_dpo->set({online_dpo_text_a,online_dpo_text_b,online_dpo_data.title,online_dpo_data.icon,1});
+                                bool online_dpo_on=false;for(const auto& [online_dpo_gn,online_dpo_g]:ctx.hud.groups)if(const auto online_dpo_it=online_dpo_g.shown.find(15);online_dpo_it!=online_dpo_g.shown.end()&&online_dpo_it->second)online_dpo_on=true;
+                                if(online_dpo_on!=online_dpo->showing()){online_dpo->show(online_dpo_on);std::cout<<"ONLINE_CHALLENGE score bar "<<(online_dpo_on?"shown":"hidden")<<" \""<<online_dpo_text_a<<"\" / \""<<online_dpo_text_b<<"\" "<<online_dpo_data.title<<'\n';}
+                                static std::string online_dpo_logged;if(online_dpo_on){const auto online_dpo_now=online_dpo_text_a+" / "+online_dpo_text_b;if(online_dpo_now!=online_dpo_logged){online_dpo_logged=online_dpo_now;std::cout<<"ONLINE_CHALLENGE score bar "<<online_dpo_now<<'\n';}}
+                                for(const auto& online_dpo_missing:online_dpo->missing()){static std::set<std::string> online_dpo_told;if(online_dpo_told.insert(online_dpo_missing).second)std::cout<<"ONLINE_CHALLENGE score bar: no native "<<online_dpo_missing<<'\n';}
+                            }
+                            // Hall of Meat's bail score (hud2/homscoring, Party Play's host): up from the start of the local skater's bail while the
+                            // round has the HoM visuals on, the score each tick, down when the skater recovers. PROVISIONAL as Party Play's:
+                            // the score alone (here the round's own held HoM score, what its script reads), no metric or bonus rows.
+                            if(auto* online_hom=menu->hud_homscoring_screen()){const bool online_bailing=online_idle_tick.wipeout_state;
+                                if(online_bailing&&!online_hom->showing()&&online_host->hom_visuals_enabled()&&!online_hom_bail){online_hom->set({});online_hom->show(true);std::cout<<"ONLINE_CHALLENGE HoM score shown\n";}
+                                if(online_bailing)online_hom_bail=true;
+                                else if(online_hom_bail){online_hom_bail=false;if(online_hom->showing()){online_hom->show(false);std::cout<<"ONLINE_CHALLENGE HoM score hidden ("<<online_host->hom_wipeout_score()<<")\n";}}
+                                if(online_hom->showing()){assets::HudHomScoringScreen::Data online_hom_data;online_hom_data.score=static_cast<int>(online_host->hom_wipeout_score());online_hom->set(online_hom_data);}
+                            }
                             // HUD2.StartCountdown: the 3-2-1-GO (hud2/hudcountdown) follows the countdown timer's whole seconds
                             if(auto* cd=menu->hud_countdown_screen()){
                                 std::optional<double> left;

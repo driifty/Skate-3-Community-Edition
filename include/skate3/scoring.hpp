@@ -238,6 +238,10 @@ struct ScoreEvent {
     bool tap = false;
     std::string name;     // collection name of the trick (trick events)
     bool switched = false; // trick_begun: the scorable's started-switched flag (Scorable +0xBF, cMsgTrickBegun source +0xB3)
+    // air_rewarded: ScoreHolder +0x1C56 as RewaredAirSequence 82DA6468 copies it to the output (+0x2686), which
+    // GenerateScoringMessages 82DF0878 sends as cMsgAirCompleted's Wipedout = (it == 0): false when a wipeout / runout / off-board
+    // took the reward during its delay
+    bool landed_ok = false;
 };
 
 enum class MetricKind : std::uint8_t { air, manual, grind, powerslide, sequence, handplant };

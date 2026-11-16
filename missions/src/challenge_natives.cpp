@@ -306,9 +306,12 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         return {};
     });
     add("HUD2", "StartTimer", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82850540: "timer" follows a timer id
-        if (!c.hud.groups.contains(gets(a, 0))) return {};
+        const auto group = c.hud.groups.find(gets(a, 0));
+        if (group == c.hud.groups.end()) return {};
         c.hud.timer.timer_id = geti(a, 1);
         c.hud.timer.on = true;
+        c.hud.timer.group = group->first;
+        group->second.shown[0] = true; // the timer instance's visible byte (+8 = 1)
         hud_changed();
         return {};
     });
@@ -337,7 +340,8 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         lb.menu_type = geti(a, 1); // +556
         lb.count = std::clamp(geti(a, 2), 0, static_cast<int>(lb.rows.size())); // +412
         lb.teams = getb(a, 3, false); // +562
-        const int local = g.input_player(); // Simulation::GetLocalPlayerID
+        // Simulation::GetLocalPlayerID. ==== online ==== a network game: this game's own player, whoever the view is on
+        const int local = g.online() ? g.local_player() : g.input_player();
         for (int i = 0; i < lb.count; ++i) {
             auto& r = lb.rows[static_cast<std::size_t>(i)];
             r.name = "#" + g.player_name(i); // "#%s" of the PlayersBackEnd name
@@ -423,7 +427,8 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("HUD2", "DPOSetTitle", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.title = gets(a, 1); hud_changed(); return {}; });
     add("HUD2", "DPOSetFormatType", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.format = geti(a, 1); hud_changed(); return {}; });
     add("HUD2", "DPOSetIcon", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.icon = geti(a, 1); hud_changed(); return {}; });
-    add("HUD2", "DPOSetParams", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { c.hud.dpo.a = getf(a, 1); c.hud.dpo.b = getf(a, 2); hud_changed(); return {}; });
+    add("HUD2", "DPOSetParams", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82852D20: a missing number is 0
+        c.hud.dpo.a = getf(a, 1); c.hud.dpo.b = getf(a, 2); ++c.hud.dpo.params_serial; hud_changed(); return {}; });
     add("HUD2", "DPOSetTeamColour", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { const int t = geti(a, 1, -1); c.hud.dpo.colour = t == 0 ? 0 : t == 1 ? 1 : 2; hud_changed(); return {}; });
 
     // ---------------------------------------------------------------- FrontEnd (results screen, dialogs)
@@ -607,7 +612,8 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         if (g.skate2_graph() && !a.empty()) g.reset_trigger_volume(a[0]);
         return {};
     });
-    add("HOM", "EnableHOMVisuals", [&g](ChallengeRuntime&, Args a) -> Out { // 0x82856BE8: Hall of Meat's bone-break presentation
+    add("HOM", "EnableHOMVisuals", [&c, &g](ChallengeRuntime&, Args a) -> Out { // 0x82856BE8 -> +0x2C: Hall of Meat's bone-break presentation
+        c.hom_visuals = getb(a, 0, false);
         if (g.skate2_graph()) g.hom_visuals(getb(a, 0, true)); // ==== online ==== Skate 2 hom.rs: the local skater's HoM effect
         return {};
     });

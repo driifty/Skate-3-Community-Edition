@@ -1,3 +1,19 @@
+ONLINE AFTER THE USER'S EVENING PLAY (2026-11-16, Claude online session; the user's retail capture of a Session Spot Spot
+Battle and five points: multiplier in Spot Battle, no timer anywhere, other players "framy", no points display, S.K.A.T.E. fine
+but for the timer). Branch `online`. Doc: research/ONLINE.md, the paragraph after "The round's own screens".
+- THE TIMER: the career's mission host hid the shared timer movie every frame (main.cpp, the follow-the-leader timer), so no online
+  round ever showed one; it now only touches the movie while its own timer is up.
+- PARTY PLAY MERGED A THIRD TIME (358fef1): its letters / DPO bar / Hall of Meat score hosts (`assets/hud_party.hpp`) are used by
+  the online round block; this branch's own letters class is gone (`assets/hud_skate.hpp` = the vote only).
+- THE MULTIPLIER: Spot Battle and 1-Up score without it (`Host::multiplier_active` -> `ScoreFeed::multiplier_active` -> the
+  ScoreModule's input); it changed scores, not only the display.
+- OTHER PLAYERS' MOVEMENT: `online_play.hpp Playout` = the Rust port's playout (adaptive delay from the arrivals) instead of a
+  fixed 7 tick delay; this game's own long frames are not counted as lateness. Test aids SKATE3_ONLINE_TEST_BURST, --online-trace.
+- A separate session (skater-trace) is tracing how to draw other players as their real skaters with Skate 2's data linked in
+  (the user's Skate 2 ISO folder): its spec will be side-session `online-skater-trace.md`.
+- RUN: two hidden clients on the local server through a Session Spot (timer, score bar, no multiplier, "Spot Owned!") and
+  S.K.A.T.E. (timer), with 150 ms bursts on one client; ctest in the commit message. NOT run: on a real link, against the Rust game.
+
 ONLINE ROUNDS: THE GAME'S OWN SCREENS (2026-11-16, Claude online session; the user: "get on that shi" = the list saved the
 evening before: round intro, the watched player's trick names, S.K.A.T.E.'s set / copy / list HUD and big letters, Kick / Make
 Host through the server, then the older open items). Branch `online` (never merged into main). Doc: research/ONLINE.md "The
@@ -294,6 +310,27 @@ rebuilt.
   use |COM v|. Details and addresses: research/AUDIO_CORE_PORT.md "Falling wind". Diagnostic: SKATE3_SOS_TRACE=1.
 - Not heard on speakers by Claude; the user merged without testing. If a wind-like sound still plays while rolling, the rocket
   jet layer above 35 km/h (still on the old decoded-WAV renderer, in-repo builds only) is the next suspect.
+PARTY PLAY S.K.A.T.E. TIMER BETWEEN TURNS, LANDED-THEN-BAILED SETS (2026-11-16, branch `party-play`; the entries below stay as written):
+- User clip M:\videos\Videos\2026-11-16 19-17-52.mp4: the countdown ran on into the next player's turn; a 360 Flip landed and
+  bailed straight after was set.
+- Timer (R): HUD2.StartTimer 0x82850540 makes the group's timer instance visible; skate's attempt states hide it on exit
+  (HUD2.Show(group, TimerHUD, false)) while the ChallengeTimer runs on. ChallengeHud::Timer::group + shown[0]; main.cpp draws it only
+  while shown.
+- Wipedout (R): GenerateScoringMessages 0x82DF0878 cMsgAirCompleted Wipedout = output +0x2686 == 0 = ScoreHolder +0x1C56 (landed_ok,
+  copied by RewaredAirSequence 0x82DA6468); new ScoreEvent::landed_ok, party_play_host sends Wipedout = !landed_ok (was always 0).
+  scoring_retail_vault test added. Checked hidden skate_timer1, 0 validation; ctest 198/198. research/PARTY_PLAY.md section 16.
+
+PARTY PLAY HUD MOVIES: LETTERS, DPO BAR, HALL OF MEAT BAIL SCORE (2026-11-16, branch `party-play`; the entries below stay as written):
+- Research agent (own IDA copy sk83_tu3-pp-hudmore.i64; side notes party-play-hud-more.md) traced ThrowDownMessageHUD 19
+  (hud2/hudthrowmes), DPOHUD 15 (hud2/dpo), HOMScoringHUD 13 (hud2/homscoring) and HOM.EnableHOMVisuals.
+- New assets/src/hud_party.cpp (HudThrowMesScreen / HudDpoScreen / HudHomScoringScreen, RetailScreen hosts of the original movies),
+  hosted in PauseMenuHost, fed in main.cpp: ShowSkateMessage -> SetState n (S.K.A.T.E.) / n + 5 (1-Up) + the native sound; DPO texts
+  built as 0x8266AF68 (plain strings: the movie joins them), LeaderboardHUD_Height from the leaderboard movie's _global (TU3 shares
+  it; HudLeaderboardScreen::player); homscoring shown at a bail start while ChallengeContext::hom_visuals (on for types 31 / 33, then
+  HOM.EnableHOMVisuals), the bone score each tick (PROVISIONAL: no bonus terms), hidden at the recovery.
+- Checked hidden (0 validation): 1-Up "Player 1 115 / 0 pts", Hall of Meat "1,450", S.K.A.T.E. letter S; ctest 198/198.
+  research/PARTY_PLAY.md section 15. Not done: broken-bone slow motion, free skate's Hall of Meat mode option.
+
 PARTY PLAY POPUPS OVER THE CROSSBAR AND THE END OPTIONS (2026-11-16, branch `party-play`; the entries below stay as written):
 - Over the crossbar: TU3's OpenPopup puts the popup on the FE popup list over the current state (the crossbar stays up). New
   PauseFrontEnd::push_crossbar_popup (crossbar drawn and current under it, the popup gets the input, Start ignored); before, the

@@ -417,8 +417,48 @@ components in TU3 (the component numbers, the trick display switch and the lette
   the limit shortened to 1.5 s a requested wipeout is ended by it at 1.52 s and the reset follows at 2.05 s; under the
   real 5 s a plain fall recovers by itself at 5.1 s (its own recovery was pending before the limit), so the limit only
   acts on a bail that is kept going. NOT seen: such a kept-going bail.
-- Not done: the 1-Up "score to beat" bar (DPOHUD) and Hall of Meat's scoring HUD (traced in `party-play-hud-more.md`),
-  the trick record's context list, a name for a Skate 2 trick this game has no collection for (shown as "Trick <index>").
+- Not done: the trick record's context list, a name for a Skate 2 trick this game has no collection for (shown as
+  "Trick <index>"), the metric and bonus rows of Hall of Meat's score.
+
+**After the user's play of that build (2026-11-16 evening; with a retail capture of a Session Spot Spot Battle at The
+Ditch, `Downloads\vlc-record-2025-03-04-...Replay 2024-01-13 20-09-45.mp4`: "ive got multiplier in spot battle thats not
+meant to happen", "im missing the current time in all gamemodes", "player interpolation needs to be added so the other
+players arnt framy", "points display doesnt exists", "skate gamemode is pretty much perfect par there being no timer").**
+What the capture shows of retail Spot Battle: the turn timer at the bottom centre (white, red for the last five seconds),
+the bar "Score  14,425 / 39,970" on the right above the board (the turn's score over the best total), the board "The
+Ditch / Session Spot" with the scores and a coloured rank square a row, the trick display with its score and context list
+and NO multiplier, "Spot Owned!" as the lead changes.
+- **The timer was hidden by the career.** The follow-the-leader timer of the career's mission host set the shared timer
+  movie to "none" every frame, before the online block showed it: the movie restarted its intro each frame and never
+  drew. Party Play has no mission host, so it never showed there. The mission block now touches the timer only while its
+  own timer is up (and once to take it down). The online block shows the timer while its group's TimerHUD is visible, as
+  Party Play's block (S.K.A.T.E. hides it between turns).
+- **party-play merged again (358fef1)**: its hosts of the letters, the DPO bar and Hall of Meat's score (`assets/hud_party.hpp`)
+  replace this branch's letters class; `assets/hud_skate.hpp` keeps only the vote. The online round block feeds them as the
+  Party Play block does: the letters with their cue, the DPO bar (the "points display": a Session Spot's score, 1-Up's
+  score to beat), the Hall of Meat score while the local skater bails with the round's HoM visuals on (PROVISIONAL as
+  Party Play's: the score alone).
+- **The multiplier.** `Physics::IsScoringMultiplierActive`: a Skate 2 graph scores OwnTheSpot without the sequence
+  multiplier (the Rust port's challenge/system.rs: types 6, 8, 9, 26, 35, 36); TU3 reads the challenge's own setting (key
+  0xCB837EEF50958FBB), false in the 1-Ups'. `Host::multiplier_active` (off for Spot Battle and 1-Up, on for the rest; HOST:
+  the setting itself is not read) goes into the ScoreModule's input each tick (`ScoreFeed::multiplier_active`), and the
+  trick display and the HUD record show 1 while it is off. This is scoring, not only display: before, a Spot Battle line
+  on this port scored with a multiplier the other players did not get.
+- **Other players' movement** (`online_play.hpp Playout`): the Rust port's playout, constant for constant (its
+  remote_skater.rs): the moment shown follows the line through the recent arrivals at the sender's pace, as far behind it
+  as the late arrivals have been (95th percentile, or the median and a slowly forgetting reserve) plus 3 ticks and the
+  sender's run spacing. The port had a fixed 7 ticks behind the newest frame, which stops whenever a run comes later than
+  that and then hurries: the steps the user saw. Arrivals during this game's own long frame (a load, a travel: over 0.1
+  s) are not counted, as the Rust port's `paced`; counted, one round load left every remote 40 ticks late for minutes.
+  HOST: stepped once a drawn frame on the session's clock, not once a tick. Test aids: env
+  `SKATE3_ONLINE_TEST_BURST=<ms>` delivers the remote frames in bursts that far apart; `--online-trace` prints, every two
+  seconds a remote, the frames it stood still while moving and how far behind its newest frame it is shown. Seen: with
+  150 ms bursts no stalled frame while the other skater rides; shown 14 to 27 ticks behind in hidden test clients that
+  draw about ten frames a second (their own frame time is most of that). NOT seen on a real link.
+- The round's board is an online game's (`Data::online`, not Party Play's): the highlighted row is this game's own
+  player, the arrow the turn. The DPO's second number is grouped as its first ("1,558 / 1,558"), as the capture has it.
+- Seen (two hidden clients, `ots_univ_10_ol`, a Session Spot): the timer from 65, "Score 0 / 29" then "1,558 / 1,558",
+  "Megapark / Session Spot" with the scores, a 1,435 point sequence at x1.00 with no multiplier or line, "Spot Owned!".
 
 **The Player List, Quit Session, the tabs (2026-11-15; the user: "player list has a UI use it", "i cant leave a game it
 doesnt do anything", "the carreer section is still there with nothing to press in online normally its just not there

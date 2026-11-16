@@ -45,6 +45,7 @@ public:
     AptValue get(const AptValue&, std::string_view) override;
     AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
     static std::string format_number(long long); // EA::Localizer FormatNumber with grouping (INFERRED "8,950")
+    AptPlayer* player() const { return player_.get(); } // the movie's _global.LeaderboardHUD_Height for the DPO bar (TU3 shares _global)
 private:
     void state(int);
     const Row& by_rank(int rank) const;

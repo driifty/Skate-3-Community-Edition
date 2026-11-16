@@ -2763,7 +2763,8 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   script does. 1-Up and S.K.A.T.E. end on
   TU3's versus results screen. Player List is TU3's screen (the host: Kick, Make Host); Quit Session leaves at once.
   Test aids: env `SKATE3_ONLINE_SHOTS=<dir>` + `SKATE3_ONLINE_SHOT_EVERY=<frames>` takes PNGs through a round, env
-  `SKATE3_ONLINE_VOTE=<0..3>` votes that on every run, env `SKATE3_ONLINE_TEST_BAIL=<round tick>[:<limit seconds>]` requests
+  `SKATE3_ONLINE_VOTE=<0..3>` votes that on every run, env `SKATE3_ONLINE_TEST_BURST=<ms>` delivers the other players' frames in
+  bursts that far apart (a jittery link; `--online-trace` then prints how evenly they move), env `SKATE3_ONLINE_TEST_BAIL=<round tick>[:<limit seconds>]` requests
   a wipeout at that tick of a round (a wipeout in an online S.K.A.T.E. / Spot Battle turn ends after 5 s / 4 s, the Skate
   2 port's rule). config.ini
   `skate_barrier_break = on` is Skate 2's S.K.A.T.E. rule (getting off the board does not fail the attempt; a

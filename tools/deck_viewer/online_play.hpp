@@ -25,9 +25,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -481,14 +483,190 @@ inline constexpr std::array<District, 3> districts{{
 
 // ---- a remote player ----
 
+// ==== online ==== When a remote player's received frames are shown: the Skate 2 Rust port's Playout (its
+// session/online/remote_skater.rs), constant for constant. The line through the recent arrivals (local arrival time against
+// the frame's tick) gives the sender's pace; each moment shows the remote tick that arrives as late behind that line as the
+// late arrivals did (their 95th percentile, or the median and a remembered reserve), plus a margin and the sender's run
+// spacing, and the moment shown moves on at the sender's pace, closing on that target gently. A fixed delay behind the newest
+// frame (what this port had: 7 ticks) stops whenever a run comes later than the delay and then hurries after it, which is
+// what the user saw as other players moving in steps.
+// HOST: the Rust port steps it once a local tick; here local time is this game's clock in ticks as a real number, one step
+// a drawn frame, so the moment shown is not quantized to the simulation's ticks.
+struct Playout {
+    static constexpr std::size_t ARRIVALS = 180;   // arrivals followed: three seconds of a sender's frames
+    static constexpr double DELAY_MARGIN = 3.0;    // ticks added to the late arrivals' delay
+    static constexpr double MAX_DELAY = 45.0;      // the most the late arrivals delay the moment shown
+    static constexpr double SNAP_TICKS = 30.0;     // a target further than this is reached at once
+    static constexpr double MIN_PACE = 0.75, MAX_PACE = 1.25; // the sender's pace bounds, its ticks a local tick
+    static constexpr double RECENCY_TICKS = 90.0;  // an arrival's weight in the line falls by e over this many local ticks
+    static constexpr double OUTLIER_TICKS = 2.0;   // arrivals further from the line weigh less, by their distance
+    static constexpr int REFITS = 3;
+    static constexpr double NEAR_GAIN = 0.03, NEAR_RATE = 0.01, FAR_TICKS = 3.0, FAR_GAIN = 0.1, FAR_RATE = 0.1;
+    static constexpr double HEADROOM_TICKS = 1.0;  // this close to the newest frame the moment shown slows down
+    static constexpr std::size_t SHIFT_FRAMES = 12;
+    static constexpr double SHIFT_TICKS = 10.0;
+    static constexpr double RESERVE_DECAY = 8.0 / 3600.0;
+
+    std::deque<std::pair<double, std::uint32_t>> arrivals; // (local ticks, remote tick), oldest first
+    std::optional<std::uint32_t> newest;                   // the newest remote tick arrived
+    std::optional<std::pair<double, double>> shown;        // the remote moment shown last and the local time it was shown at
+    double pace = 1.0;                                     // the sender's ticks a local tick
+    double reserve = 0.0;                                  // how far the late arrivals lay behind the median lately, decaying
+    std::optional<double> reserve_at;
+    bool forget = false;                                   // frames came while this game's time was held
+    std::uint32_t allowance = 0;                           // the sender's run spacing, added to the delay
+    double delay = 0.0;                                    // how far behind the newest frame the last moment shown aimed
+
+    using Points = std::vector<std::pair<double, double>>; // (remote, local), counted from the oldest arrival's
+    static bool tick_before(std::uint32_t a, std::uint32_t b) { return static_cast<std::int32_t>(b - a) > 0; }
+    static double ticks_from(std::uint32_t tick, std::uint32_t base) { return static_cast<double>(static_cast<std::int32_t>(tick - base)); }
+    Points relative() const {
+        Points points;
+        if (arrivals.empty()) return points;
+        const auto [base_local, base_remote] = arrivals.front();
+        points.reserve(arrivals.size());
+        for (const auto& [local, remote] : arrivals) points.emplace_back(ticks_from(remote, base_remote), local - base_local);
+        return points;
+    }
+    // The arrival line local = remote * slope + intercept by least squares, each point weighted by how recent it is (with
+    // `recency`) and, fitted again, by how close it lies to the line before; its slope within the pace bounds.
+    static std::optional<std::pair<double, double>> arrival_line(std::span<const std::pair<double, double>> points, bool recency) {
+        double latest = std::numeric_limits<double>::lowest();
+        for (const auto& point : points) latest = std::max(latest, point.second);
+        std::optional<std::pair<double, double>> line;
+        std::vector<double> weights(points.size());
+        for (int fit = 0; fit <= REFITS; ++fit) {
+            double total = 0.0;
+            for (std::size_t k = 0; k < points.size(); ++k) {
+                const auto [remote, local] = points[k];
+                const double recent = recency ? std::exp((local - latest) / RECENCY_TICKS) : 1.0;
+                const double close_by = line ? OUTLIER_TICKS / std::max(std::fabs(local - (remote * line->first + line->second)), OUTLIER_TICKS) : 1.0;
+                weights[k] = recent * close_by;
+                total += weights[k];
+            }
+            if (total <= 0.0) break;
+            double mean_remote = 0.0, mean_local = 0.0;
+            for (std::size_t k = 0; k < points.size(); ++k) { mean_remote += weights[k] * points[k].first; mean_local += weights[k] * points[k].second; }
+            mean_remote /= total;
+            mean_local /= total;
+            double spread = 0.0, covariance = 0.0;
+            for (std::size_t k = 0; k < points.size(); ++k) {
+                const double along = weights[k] * (points[k].first - mean_remote);
+                spread += along * (points[k].first - mean_remote);
+                covariance += along * (points[k].second - mean_local);
+            }
+            if (spread <= 0.0) break;
+            const double slope = std::clamp(covariance / spread, 1.0 / MAX_PACE, 1.0 / MIN_PACE);
+            line = std::pair<double, double>{slope, mean_local - slope * mean_remote};
+        }
+        return line;
+    }
+    // How far each point lies behind the line, in local ticks, ascending.
+    static std::vector<double> lateness(std::span<const std::pair<double, double>> points, std::pair<double, double> line) {
+        std::vector<double> late;
+        late.reserve(points.size());
+        for (const auto& [remote, local] : points) late.push_back(local - (remote * line.first + line.second));
+        std::sort(late.begin(), late.end());
+        return late;
+    }
+    static double percentile(const std::vector<double>& sorted, std::size_t percent) { return sorted[std::min(sorted.size() * percent / 100, sorted.size() - 1)]; }
+
+    void newer(std::uint32_t remote) { if (!newest || tick_before(*newest, remote)) newest = remote; }
+    // A frame of tick `remote` arrived at local time `local` (ticks).
+    void arrived(double local, std::uint32_t remote) {
+        if (std::exchange(forget, false)) arrivals.clear();
+        if (arrivals.size() == ARRIVALS) arrivals.pop_front();
+        arrivals.emplace_back(local, remote);
+        newer(remote);
+        rebase();
+    }
+    // A frame that came while this game's time was held: the arrivals before no longer say when frames come.
+    void held(std::uint32_t remote) { forget = true; newer(remote); }
+    // The arrivals' line: fitted once there are enough of them, else at the pace of real time through their mean.
+    static std::optional<std::pair<double, double>> line_of(const Points& points) {
+        if (points.size() >= SHIFT_FRAMES * 2) return arrival_line(points, true);
+        if (points.empty()) return std::nullopt;
+        double sum = 0.0;
+        for (const auto& [remote, local] : points) sum += local - remote;
+        return std::pair<double, double>{1.0, sum / static_cast<double>(points.size())};
+    }
+    void measure_reserve(double local, const Points& points, std::pair<double, double> line) {
+        if (reserve_at && *reserve_at == local) return;
+        const double elapsed = reserve_at ? local - *reserve_at : 0.0;
+        reserve_at = local;
+        const std::size_t settled = points.size() > SHIFT_FRAMES ? points.size() - SHIFT_FRAMES : 0;
+        double measured = 0.0;
+        if (settled >= SHIFT_FRAMES * 2) {
+            const auto older = lateness(std::span(points).first(settled), line);
+            measured = percentile(older, 95) - percentile(older, 50);
+        }
+        reserve = std::max(std::max(reserve - elapsed * RESERVE_DECAY, measured), 0.0);
+    }
+    // Keeps only the newest frames when they all arrived later, or all earlier, than the older arrivals' line lets them: the
+    // two games' clocks moved apart (a travel, a load), which jitter does not do.
+    void rebase() {
+        if (arrivals.size() < SHIFT_FRAMES * 3) return;
+        const Points points = relative();
+        const std::size_t split = points.size() - SHIFT_FRAMES;
+        const auto line = arrival_line(std::span(points).first(split), false);
+        if (!line) return;
+        const auto older = lateness(std::span(points).first(split), *line);
+        const auto late = lateness(std::span(points).subspan(split), *line);
+        if (late.front() > percentile(older, 95) + SHIFT_TICKS || late.back() < older.front() - SHIFT_TICKS)
+            arrivals.erase(arrivals.begin(), arrivals.begin() + static_cast<std::ptrdiff_t>(split));
+    }
+    // The remote moment to show at local time `local`: never earlier than the last one nor past the newest frame.
+    std::optional<double> next(double local) {
+        if (!newest || arrivals.empty()) return std::nullopt;
+        const double latest = static_cast<double>(*newest);
+        const auto [base_local, base_remote] = arrivals.front();
+        const Points points = relative();
+        const auto line = line_of(points);
+        if (!line) return std::nullopt;
+        const auto [slope, intercept] = *line;
+        pace = 1.0 / slope;
+        measure_reserve(local, points, *line);
+        const auto spread = lateness(points, *line);
+        const double run = static_cast<double>(allowance);
+        const double late = std::min(std::max(percentile(spread, 95), percentile(spread, 50) + reserve), spread.front() + MAX_DELAY - DELAY_MARGIN - run);
+        const double target = static_cast<double>(base_remote) + ((local - base_local) - intercept - late - DELAY_MARGIN) / slope - run;
+        delay = latest - target;
+        double moment = 0.0;
+        if (!shown) {
+            moment = std::min(target, latest);
+        } else if (shown->second == local) {
+            moment = shown->first;
+        } else {
+            const double previous = shown->first, ticks = local - shown->second;
+            const double expected = previous + ticks * pace;
+            const double distance = target - expected;
+            if (std::fabs(distance) > SNAP_TICKS) {
+                moment = target;
+            } else {
+                const bool settling = arrivals.size() < ARRIVALS;
+                const bool far_off = settling || std::fabs(distance) > FAR_TICKS;
+                const double most = (far_off ? FAR_RATE : NEAR_RATE) * pace;
+                double change = std::clamp(distance * (far_off ? FAR_GAIN : NEAR_GAIN), -most, most);
+                const double headroom = latest - expected - run;
+                if (headroom < HEADROOM_TICKS) change = std::min(change, -std::min(FAR_GAIN * (HEADROOM_TICKS - headroom), FAR_RATE) * pace);
+                moment = expected + change * ticks;
+            }
+            // Past the newest frame there is nothing to show: a stream that stops resumes where it stopped.
+            moment = std::min(std::max(moment, previous), std::max(latest, previous));
+        }
+        shown = std::pair<double, double>{moment, local};
+        return moment;
+    }
+};
+
 struct Remote {
     std::uint64_t user_id = 0;
     std::uint8_t slot = 0;
     std::string name;
     std::map<std::uint32_t, net::NetFrame> frames; // by tick (ticks of one stream never wrap in a session's lifetime here)
     std::optional<std::uint32_t> newest;
-    double shown = 0.0;        // the remote tick on show
-    bool showing = false;      // `shown` is set
+    Playout playout;           // when its frames are shown
+    std::optional<std::uint32_t> last_run_end; // the last tick of its newest run (the spacing of two is the playout's allowance)
     double last_arrival = 0.0; // local seconds
     int puppet = -1;           // which reserved slot draws it
     // The trick HUD records passed so far (online_hud_record.hpp): the tick they are followed to and the last valid one.
@@ -500,6 +678,7 @@ struct Remote {
 // What the game draws for one remote this frame.
 struct RemoteView {
     int puppet = -1;
+    double playout_delay = 0.0; // how far behind its newest frame this remote is shown, in ticks (Playout::delay; for the trace)
     std::string name;
     std::uint8_t slot = 0;
     Mat4 root = identity();
@@ -890,6 +1069,10 @@ public:
     // Once a displayed frame: what the server said, the lobby choice, keep-alives.
     void update() {
         const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - epoch_).count();
+        // This game's own frame took long (a load, a travel, a hitch): the frames that queued up meanwhile all arrive "now" and
+        // say nothing of when frames come. The Rust port does not count arrivals while its ticks are held (`paced`); counted,
+        // one load left every remote shown two thirds of a second late for minutes (the playout's reserve remembers it).
+        held_update_ = now_ > 0.0 && now - now_ > 0.1;
         now_ = now;
         if (!settings_.enabled) return;
         if (loading_ && client_) {
@@ -900,6 +1083,7 @@ public:
             if (now >= retry_at_) start();
             return;
         }
+        release_test_burst();
         for (net::ClientEvent& event : client_->poll()) {
             if (!client_) return; // a disconnect earlier in the batch ended the connection
             handle(event);
@@ -993,7 +1177,7 @@ public:
     }
 
     // The remote skaters at this moment: each one's frames around the tick on show, blended.
-    std::vector<RemoteView> remote_views(double frame_seconds) {
+    std::vector<RemoteView> remote_views(double /*frame_seconds: the playout runs on this session's clock*/) {
         std::vector<RemoteView> views;
         for (auto& [user_id, remote] : remotes_) {
             RemoteView view;
@@ -1003,8 +1187,8 @@ public:
             if (round_running_)
                 for (std::size_t k = 0; k < round_users_.size(); ++k)
                     if (round_users_[k] == user_id) view.round_index = static_cast<int>(k);
-            if (remote.puppet >= 0 && remote.newest && now_ - remote.last_arrival <= 3.0) sample(remote, frame_seconds, view);
-            else remote.showing = remote.hud_following = false; // frames stopped for three seconds: gone until they come again
+            if (remote.puppet >= 0 && remote.newest && now_ - remote.last_arrival <= 3.0) sample(remote, view);
+            else remote.hud_following = false; // frames stopped for three seconds: gone until they come again
             views.push_back(std::move(view));
         }
         return views;
@@ -1316,6 +1500,26 @@ private:
         return found == remotes_.end() ? std::string("A skater") : found->second.name;
     }
 
+    // Test aid (HOST): env SKATE3_ONLINE_TEST_BURST=<milliseconds> hands the remote players' frames over in bursts that far
+    // apart, as a link with that much jitter delivers them, so the playout can be watched under late runs on a local server.
+    static double test_burst_seconds() {
+        static const double seconds = [] {
+            char* text = nullptr;
+            std::size_t size = 0;
+            double value = 0.0;
+            if (_dupenv_s(&text, &size, "SKATE3_ONLINE_TEST_BURST") == 0 && text && *text) value = std::max(0.0, std::atof(text)) / 1000.0;
+            std::free(text);
+            return value;
+        }();
+        return seconds;
+    }
+    void release_test_burst() {
+        if (test_held_.empty() || now_ < test_release_) return;
+        test_release_ = now_ + test_burst_seconds();
+        test_releasing_ = true;
+        for (auto& held : std::exchange(test_held_, {})) handle(held);
+        test_releasing_ = false;
+    }
     void handle(net::ClientEvent& event) {
         using Kind = net::ClientEvent::Kind;
         switch (event.kind) {
@@ -1368,15 +1572,29 @@ private:
             break;
         }
         case Kind::Frame:
+            if (test_burst_seconds() > 0.0 && !test_releasing_) { // test aid: the frame waits for the next burst
+                test_held_.push_back(std::move(event));
+                break;
+            }
             if (Remote* from = remote(event.user_id)) {
                 from->last_arrival = now_;
                 const std::uint32_t tick = event.frame.tick;
                 if (from->newest && tick + 600 < *from->newest) { // its count began again
                     from->frames.clear();
                     from->newest.reset();
-                    from->showing = false;
+                    from->playout = {};
+                    from->last_run_end.reset();
+                    from->hud_following = false;
                 }
                 if (!from->newest || *from->newest < tick) from->newest = tick;
+                if (held_update_ || loading_) from->playout.held(tick);
+                else from->playout.arrived(now_ * 60.0, tick);
+                if (event.run_end && (!from->last_run_end || Playout::tick_before(*from->last_run_end, tick))) {
+                    // The spacing of the sender's runs (2 or 3 ticks); a wider one is a loss, a tick's a teleport's.
+                    if (from->last_run_end)
+                        if (const std::uint32_t spacing = tick - *from->last_run_end; spacing >= 2 && spacing <= 3) from->playout.allowance = spacing;
+                    from->last_run_end = tick;
+                }
                 from->frames[tick] = std::move(event.frame);
                 while (from->frames.size() > 600) from->frames.erase(from->frames.begin());
             }
@@ -1705,20 +1923,13 @@ private:
         }
     }
 
-    // The frames around the tick on show, blended into `view`. The tick on show trails the newest frame by a delay that
-    // rides out late runs, moves on at the simulation's pace and is steered gently toward its target.
-    void sample(Remote& remote, double frame_seconds, RemoteView& view) {
-        const double newest = static_cast<double>(*remote.newest);
-        const double target = newest - playout_delay;
-        if (!remote.showing || std::fabs(remote.shown - target) > 30.0) {
-            remote.shown = target;
-            remote.showing = true;
-        } else {
-            remote.shown += frame_seconds * 60.0;
-            remote.shown += (target - remote.shown) * (1.0 - std::exp(-3.0 * frame_seconds));
-            remote.shown = std::min(remote.shown, newest);
-        }
-        const double shown = remote.shown;
+    // The frames around the moment on show, blended into `view`. The moment on show is the playout's (Playout: it trails the
+    // arrivals by as much as they have been late, and moves at the sender's pace).
+    void sample(Remote& remote, RemoteView& view) {
+        const auto moment = remote.playout.next(now_ * 60.0);
+        if (!moment) return;
+        const double shown = *moment;
+        view.playout_delay = remote.playout.delay;
         const auto key = static_cast<std::uint32_t>(std::max(0.0, std::floor(shown)));
         // The trick HUD records up to the tick on show, in order (the Rust port's HudFollower::pass): a malformed or
         // missing one is a lost tick; the events are what moved between two valid records. Following starts at the
@@ -1829,7 +2040,6 @@ private:
         view.camera_fov = c[7];
     }
 
-    static constexpr double playout_delay = 7.0; // ticks behind the newest frame: a run's three and a late run's worth
 
     std::chrono::steady_clock::time_point epoch_ = std::chrono::steady_clock::now();
     Settings settings_;
@@ -1840,6 +2050,10 @@ private:
     std::optional<std::pair<std::string, std::uint8_t>> arrival_;
     std::unique_ptr<net::Client> client_;
     std::string nickname_, server_;
+    std::vector<net::ClientEvent> test_held_; // SKATE3_ONLINE_TEST_BURST: frames waiting for their burst
+    double test_release_ = 0.0;
+    bool test_releasing_ = false;
+    bool held_update_ = false; // this update came after a long frame of this game's own (update)
     double now_ = 0.0, retry_at_ = 0.0, alive_sent_ = 0.0, list_at_ = 0.0, join_at_ = 0.0, matchmake_at_ = 0.0;
     bool signed_in_ = false, in_game_ = false, list_requested_ = false, joined_requested_ = false, loading_ = false;
     std::optional<std::vector<net::LobbyInfo>> lobbies_;
