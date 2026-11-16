@@ -672,3 +672,22 @@ Traced by a research agent on its own IDA copy (side notes party-play-hud-more.m
   Meat (hom_univ_01) "THRASHER Hall of Meat 1,450" at the bottom left through each bail, hidden at the recovery (the score through
   FELanguage.GetLocalizedFormatNumberString, the movie adds the '#'); S.K.A.T.E. (skate_indu_02) the big SKATE with the S lit after the
   follower missed the Heelflip.
+
+## 16. S.K.A.T.E.: the timer between turns, a landed-then-bailed set (the user's clip, 2026-11-16)
+
+- **The user** (`M:\videos\Videos\2026-11-16 19-17-52.mp4`, Piers of SKATE): the countdown ran on (red 10, 09, 08 ...) through the
+  ready screen into the next player's turn; a 360 Flip landed on the board and bailed straight after showed "Trick set!".
+- **The timer (R).** HUD2.StartTimer 0x82850540 points the group's "timer" data at the timer id and makes the timer instance visible
+  (+8 = 1); skate's `wait_for_scoring/stateexit` and `wait_for_copy/stateexit` call `HUD2.Show(self.Name, TimerHUD, false)` while the
+  ChallengeTimer keeps running until it expires. The port showed any running timer: `ChallengeHud::Timer::group` + StartTimer's
+  `shown[0] = true`, and the host draws the timer only while that group's TimerHUD is visible.
+- **aircompleted's Wipedout (R).** PhysOutModule_MissionSystem::GenerateScoringMessages 0x82DF0878 sends cMsgAirCompleted (kind
+  0x33B34DCC: +16 PlayerID, +20 Wipedout, +24 UsedSessionMarker, +28 FirstScorableId, +32 WasSketchy; cMsgAirCompleted_BuildMessageTable
+  0x8239CB58) when the score output's byte +0x3932 is set, which ScoreHolder::RewaredAirSequence 0x82DA6468 does when it pays the air
+  (copying AirPeriodData, holder +0x12B0, to the output +0x1CE0). Wipedout = (output +0x2686 == 0) = ScoreHolder +0x1C56 (`landed_ok`),
+  cleared when a wipeout, runout or off-board takes the reward inside its 2-frame delay (CheckSequence 82DA3840). skate's
+  `wait_for_scoring/aircompleted` ignores a Wipedout air, and its `wipeout` handler fails the leader. The port sent every reward as
+  landed: `ScoreEvent::landed_ok` now carries +0x1C56 and party_play_host sends Wipedout = !landed_ok. Test: scoring_retail_vault
+  (clean landing 1, wipeout in the reward delay 0).
+- **Checked** (hidden, `--validation`, 0 messages; scratch runs_timer2 skate_timer1): the timer goes off at leader_success /
+  follower_not_copy and starts again at 15 with the next attempt; a follower's bailed air logged as "bailed out of", not landed.

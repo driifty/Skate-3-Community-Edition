@@ -10093,7 +10093,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // the challenge timer (HUD2.StartTimer follows a ChallengeTimer; TimerHUD component 0)
                     if(auto* timer=menu->hud_timer_screen()){
                         std::optional<float> left;
-                        if(ctx.hud.timer.on)if(const auto s=party->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
+                        // shown while its group's TimerHUD is visible (StartTimer shows it; S.K.A.T.E. hides it as each attempt state exits,
+                        // the ChallengeTimer still running: without this the last turn's countdown ran on into the next player's)
+                        bool timer_shown=false;
+                        if(const auto g=ctx.hud.groups.find(ctx.hud.timer.group);g!=ctx.hud.groups.end())if(const auto it=g->second.shown.find(0);it!=g->second.shown.end())timer_shown=it->second;
+                        if(ctx.hud.timer.on&&timer_shown)if(const auto s=party->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
                         static int timer_state=-1;const int now_state=ctx.hud.timer.on?(left?2:1):0;
                         if(now_state!=timer_state){timer_state=now_state;std::cout<<"PARTY_PLAY timer HUD "<<(now_state==2?"counting":now_state==1?"on, no timer":"off")
                             <<" (timer "<<ctx.hud.timer.timer_id<<(left?", "+std::to_string(*left)+" s left":std::string())<<")\n";}

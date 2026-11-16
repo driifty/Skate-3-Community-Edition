@@ -39,7 +39,10 @@ struct ChallengeHud {
     } central;
     bool modified_visible = false;      // ShowModifiedCentralMessage until ClearModifiedCentralMessage
     struct Countdown { int value = 0; bool on = false; int serial = 0; } countdown; // HUD2.StartCountdown -> "countdown"
-    struct Timer { int timer_id = -1; bool on = false; } timer;                   // HUD2.StartTimer -> "timer"
+    // HUD2.StartTimer 0x82850540 (R): the group's "timer" data follows the timer id and the instance becomes visible (+8 = 1);
+    // HUD2.Show(group, TimerHUD (0), false) hides it again (S.K.A.T.E.'s wait_for_copy / wait_for_scoring stateexit) while the
+    // ChallengeTimer itself keeps running.
+    struct Timer { int timer_id = -1; bool on = false; std::string group; } timer;
     // LeaderboardHUDData (RECOVERED: Reset 0x8266A5D0, the HUD2 Leaderboard* natives 0x82851018.. and the readers 0x8265DBC8 /
     // 0x8265DFD8 / 0x8265E510): six 60-byte rows at +12, [row+0] rank, +4 int, +8 team, +12 player index, +16 / +20 floats,
     // +24 "#name" (32), +56 local / highlight, +57 ignored, +58 turn, +59 flag; +412 count, +424 variant, +556 layout, +560 dirty,

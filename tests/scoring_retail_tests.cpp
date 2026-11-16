@@ -150,6 +150,20 @@ int main(int argc, char** argv) {
         CHECK(b.size() == 2 && b[1] == 0.f);
         CHECK(r.m.state().multiplier == 1.f && r.m.state().session_score == 110.f && r.m.state().line_score == 0.f);
     }
+    { // cMsgAirCompleted's Wipedout (GenerateScoringMessages 82DF0878: output +0x2686 == 0, RewaredAirSequence 82DA6468 copying
+      // ScoreHolder +0x1C56): a clean landing rewards the air with landed_ok; a wipeout inside the 2-frame reward delay after the
+      // landing takes the reward with landed_ok clear (S.K.A.T.E. then ignores the air: the user's landed-and-bailed set, 2026-11-16)
+        Run a(rs); flip(a, "kickflip", 0);
+        int clean_rewards = 0; bool clean_ok = false;
+        for (const auto& e : a.log) if (e.type == EventType::air_rewarded) { ++clean_rewards; clean_ok = e.landed_ok; }
+        CHECK(clean_rewards == 1 && clean_ok);
+        Run b(rs); b.ticks(5, ground()); b.ticks(40, air("kickflip")); b.ticks(1, landing(0));
+        FrameInput w; w.filtered = FilteredState::wipeout; w.physical_state = 300; b.ticks(10, w);
+        int bailed_rewards = 0; bool bailed_ok = false;
+        for (const auto& e : b.log) if (e.type == EventType::air_rewarded) { ++bailed_rewards; bailed_ok = bailed_ok || e.landed_ok; }
+        CHECK(bailed_rewards == 1 && !bailed_ok);
+        std::printf("air reward landed_ok: clean landing %d, wipeout in the reward delay %d\n", clean_ok ? 1 : 0, bailed_ok ? 1 : 0);
+    }
     { // manual at 1 m/s (below ManualMinSpeed 2, which TU3 never reads): it scores, tracker only (82DAA8E0 / 82DB0588):
       // per eligible tick dist += step along the board velocity (> 0.005), time += 1/60,
       // score = fma(fma(ManualTimeScore(time), dt, max(dDist score, 0)), rate, score); rate = PointRate(base)

@@ -256,9 +256,12 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         return {};
     });
     add("HUD2", "StartTimer", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82850540: "timer" follows a timer id
-        if (!c.hud.groups.contains(gets(a, 0))) return {};
+        const auto group = c.hud.groups.find(gets(a, 0));
+        if (group == c.hud.groups.end()) return {};
         c.hud.timer.timer_id = geti(a, 1);
         c.hud.timer.on = true;
+        c.hud.timer.group = group->first;
+        group->second.shown[0] = true; // the timer instance's visible byte (+8 = 1)
         hud_changed();
         return {};
     });

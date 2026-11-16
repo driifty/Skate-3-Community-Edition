@@ -1,3 +1,13 @@
+PARTY PLAY S.K.A.T.E. TIMER BETWEEN TURNS, LANDED-THEN-BAILED SETS (2026-11-16, branch `party-play`; the entries below stay as written):
+- User clip M:\videos\Videos\2026-11-16 19-17-52.mp4: the countdown ran on into the next player's turn; a 360 Flip landed and
+  bailed straight after was set.
+- Timer (R): HUD2.StartTimer 0x82850540 makes the group's timer instance visible; skate's attempt states hide it on exit
+  (HUD2.Show(group, TimerHUD, false)) while the ChallengeTimer runs on. ChallengeHud::Timer::group + shown[0]; main.cpp draws it only
+  while shown.
+- Wipedout (R): GenerateScoringMessages 0x82DF0878 cMsgAirCompleted Wipedout = output +0x2686 == 0 = ScoreHolder +0x1C56 (landed_ok,
+  copied by RewaredAirSequence 0x82DA6468); new ScoreEvent::landed_ok, party_play_host sends Wipedout = !landed_ok (was always 0).
+  scoring_retail_vault test added. Checked hidden skate_timer1, 0 validation; ctest 198/198. research/PARTY_PLAY.md section 16.
+
 PARTY PLAY HUD MOVIES: LETTERS, DPO BAR, HALL OF MEAT BAIL SCORE (2026-11-16, branch `party-play`; the entries below stay as written):
 - Research agent (own IDA copy sk83_tu3-pp-hudmore.i64; side notes party-play-hud-more.md) traced ThrowDownMessageHUD 19
   (hud2/hudthrowmes), DPOHUD 15 (hud2/dpo), HOMScoringHUD 13 (hud2/homscoring) and HOM.EnableHOMVisuals.
