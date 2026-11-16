@@ -11683,7 +11683,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== missions ==== --mission-follow-diag: HOST stand-in for a human following the leader (scripted pad input
                 // cannot steer the route): every 2 s the T-reset teleport puts the skater on the leader's trail.
                 if(mission_follow_diag&&lw_system&&leader_lines&&leader_trail.size()>2&&viewer.presented_frames()>=leader_follow_next){
-                    leader_follow_next=viewer.presented_frames()+120; // the 90 frames after it ignore the bail reset (see the ResetAILinesOnBail edge)
+                    leader_follow_next=viewer.presented_frames()+(*mission_follow_diag<1.f?40:120); // the 90 frames after it ignore the bail reset (see the ResetAILinesOnBail edge); under 1 s behind: every 40 frames (a close stand-in for leader close-ups)
                     const std::size_t lag=static_cast<std::size_t>(std::max(1.f,*mission_follow_diag*60.f));
                     const std::size_t at=leader_trail.size()>lag?leader_trail.size()-1-lag:0;
                     const auto p=leader_trail[at],q=leader_trail[std::min<std::size_t>(at+30,leader_trail.size()-1)];

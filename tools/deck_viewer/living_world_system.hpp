@@ -37,6 +37,7 @@
 #include "living_world_nav.hpp"
 #include "living_world_locomotion.hpp"
 #include "npc_graph_skater.hpp"
+#include "npc_feet.hpp"
 #include "npc_intents.hpp"
 #include "presentation_helpers.hpp"
 #include "skate3/assets/cheat_codes.hpp" // ==== cheat codes ==== zombie mode
@@ -50,6 +51,7 @@
 #include <map>
 #include <random>
 #include <sstream>
+#include <tuple>
 #include <type_traits>
 
 namespace skate3::viewer::living_world {
@@ -117,6 +119,9 @@ struct Diagnostics {
     bool leader_graph = true; // leader_graph=off: no stock-graph pose for the leader's ground riding (the clip bridge only)
     bool leader_switch_clip = false; // leader_switch=clip: ride the retail switch-riding leaf R_SWITCH_RIDE_N_0_N on flag-0x01 ground nodes instead of the graph
     bool leader_frame_board = true; // retail 82453AD0; leader_frame=skater restores the recorded skater frame
+    bool leader_root_anim = true; // leader_root=board: the leader's body rooted in the recorded board frame at the line point (before 2026-11-16)
+    bool leader_feet = true; // leader_feet=off: the leader's feet stay on the pose's own deck (no planting on the drawn deck)
+    bool board_gap = false; // board_gap=1: print how far the leader's drawn board is turned from his pose's own deck, per graph tree
     bool ai_graph = true; // ai_graph=off: the ambient AI skaters keep the clip state machine (no stock-graph pose), to compare snaps=1
     float ahead = 0.f, side = 0.f, face = 0.f, stand_in = 0.f, stand_in_heading = 0.f, toward = 0.f;
     bool drive = false, events = false, no_give_way = false, no_avoid = false, zombie = false, snaps = false;
@@ -144,6 +149,9 @@ struct Diagnostics {
             else if (key == "leader_graph") d.leader_graph = value != "off";
             else if (key == "leader_switch") d.leader_switch_clip = value == "clip";
             else if (key == "leader_frame") d.leader_frame_board = value != "skater";
+            else if (key == "board_gap") d.board_gap = value == "1";
+            else if (key == "leader_feet") d.leader_feet = value != "off";
+            else if (key == "leader_root") d.leader_root_anim = value != "board";
             else if (key == "ai_graph") d.ai_graph = value != "off";
             else if (key == "ped_ahead") d.ahead = std::stof(value);
             else if (key == "ped_side") d.side = std::stof(value);
@@ -969,14 +977,69 @@ public:
             }
         };
         for (const auto& a : ais_) {
-            auto [body, board] = !a.active ? std::pair<std::vector<Mat4>, std::vector<Mat4>>{}
-                               : mini_ && ai_mini_bones_ ? a.actor.palettes(*skater_bank_, mini_pass) : a.actor.palettes(*skater_bank_);
+            std::vector<Mat4> body, board;
+            // ==== career story ==== the follow leader: his deck is drawn at the line's recorded orientation, so his feet are
+            // put on THAT deck (npc_feet.hpp: retail's AI is a physical skater whose foot IK does this). leader_feet=off
+            // leaves the feet on the pose's own deck (the earlier look).
+            const bool planted = a.active && a.leader && a.actor.clip && diag_.leader_board_recorded && diag_.leader_feet && a.actor.attachment
+                                 && a.actor.attachment->bone >= 0 && leader_feet_rig();
+            if (planted) {
+                auto pose = a.actor.locals(*skater_bank_);
+                if (mini_ && ai_mini_bones_) mini_pass(pose);
+                auto globals = skater_bank_->globals(pose);
+                board = a.actor.attachment_palette(globals);
+                if (!board.empty()) {
+                    const Mat4 clip_board = board[0];
+                    const Mat4 model = render::multiply(a.actor.world, a.actor.binding.alignment);
+                    // (the riding pose's deck on the RECORDED board frame: the offset must not carry the body's own turn)
+                    Mat4 rest_board = render::multiply(a.air_board_q ? render::multiply(rotation_only(pose_matrix(*a.air_board_q, {0.f, 0.f, 0.f})), a.actor.binding.alignment) : model, leader_rest_deck_);
+                    { // the riding clip's deck can point the other way round than the graph pose's (the stance the clip was
+                      // authored in): a deck turned half round about its up axis is the same deck, so take the turn nearer the live one
+                        const auto lc = static_cast<std::size_t>(leader_feet_rig_->axis[0]), wc = static_cast<std::size_t>(leader_feet_rig_->axis[1]);
+                        float along = 0.f;
+                        for (std::size_t r = 0; r < 3; ++r) along += rest_board[lc * 4 + r] * clip_board[lc * 4 + r];
+                        if (along < 0.f) for (std::size_t r = 0; r < 3; ++r) { rest_board[lc * 4 + r] = -rest_board[lc * 4 + r]; rest_board[wc * 4 + r] = -rest_board[wc * 4 + r]; }
+                    }
+                    leader_board(a, board, &rest_board);
+                    note_board_gap(a, clip_board, board[0]);
+                    if (a.air_board_q && a.board_rest) {
+                        // off in the air (the feet leave the deck through a flip; the recorded deck spins): eased out over the
+                        // first 0.08 s of an air and in over the first 0.12 s on the ground (HOST times)
+                        const float amount = a.airborne ? std::clamp(1.f - a.air_time / 0.08f, 0.f, 1.f) : std::clamp(a.ground_time / 0.12f, 0.f, 1.f);
+                        const npc_feet::M3 drawn = npc_feet::mul(npc_feet::transposed(npc_feet::rotation(model)), npc_feet::rotation(board[0]));
+                        const auto result = npc_feet::plant(pose, globals, skater_bank_->parents(), *leader_feet_rig_, drawn, amount);
+                        if (result.feet > 0) globals = skater_bank_->globals(pose);
+                        if (diag_.board_gap && ++leader_feet_samples_ % 300 == 0) {
+                            const auto& g = leader_feet_rig_;
+                            const npc_feet::M3 deck = npc_feet::rotation(globals[static_cast<std::size_t>(g->deck)]);
+                            const auto coords = [&](int foot) {
+                                const auto d = npc_feet::sub(npc_feet::position(globals[static_cast<std::size_t>(foot)]), npc_feet::position(globals[static_cast<std::size_t>(g->deck)]));
+                                std::array<float, 3> out{};
+                                for (std::size_t k = 0; k < 3; ++k) {
+                                    const auto c = static_cast<std::size_t>(g->axis[k]);
+                                    out[k] = g->sign[k] * (deck[c] * d[0] + deck[3 + c] * d[1] + deck[6 + c] * d[2]);
+                                }
+                                return out;
+                            };
+                            const auto l = coords(g->left.foot), r = coords(g->right.foot);
+                            std::cout << "MISSION_LEADER feet: " << (a.graph && graph_ready(a) ? a.graph->tree_name() : std::string("(clip)")) << " amount " << amount << " planted "
+                                      << result.feet << " moved " << result.moved << " m; ankles from the deck joint (long, wide, up) L " << l[0] << ' ' << l[1] << ' ' << l[2]
+                                      << " R " << r[0] << ' ' << r[1] << ' ' << r[2] << std::endl;
+                        }
+                    }
+                }
+                body = a.actor.binding.palette(a.actor.world, globals);
+            } else if (a.active) std::tie(body, board) = mini_ && ai_mini_bones_ ? a.actor.palettes(*skater_bank_, mini_pass) : a.actor.palettes(*skater_bank_);
             if (diag_.snaps && a.active && a.actor.clip && a.fade > 0.05f) note_snap(1, a.model.stem().string(), a.snap, a.actor, *skater_bank_, skater_bank_->globals(a.actor.locals(*skater_bank_)), static_cast<int>(a.move));
             else a.snap.valid = false;
             if (a.active && a.leader && a.rider == 0) apply_leader_helpers(a, body);
             if (a.active && a.leader && a.rider == 0) apply_leader_fingers(a, body);
             if (a.active && a.leader && a.rider == 0) apply_leader_face(a, body);
-            if (a.active && a.leader && !board.empty() && diag_.leader_board_recorded) leader_board(a, board);
+            if (!planted && a.active && a.leader && !board.empty() && diag_.leader_board_recorded) {
+                const Mat4 clip_board = board[0];
+                leader_board(a, board, nullptr);
+                note_board_gap(a, clip_board, board[0]);
+            }
             if (hover_ && a.active) { // mcfly: the trucks (and the wheels under them) at zero scale, the deck kept
                 for (const auto s : a.truck_slots)
                     if (s < board.size()) for (unsigned c = 0; c < 3; ++c) for (unsigned r = 0; r < 3; ++r) board[s][c * 4 + r] = 0.f;
@@ -1408,6 +1471,12 @@ private:
         std::size_t node = 0;
         std::optional<std::array<float, 4>> air_board_q; // leader: the line's recorded board orientation while airborne
         mutable std::optional<Mat4> board_rest;
+        // The leader's root (the tick's placement): the animation deck's yaw against the body and its offset from the root,
+        // of the last ground tick, and the board's place when the body was anchored on it.
+        float root_heading = 0.f;
+        std::array<float, 3> root_anchor{};
+        bool root_anchor_valid = false;
+        std::optional<std::array<float, 3>> board_pos;
         std::string gesture;       // leader graph trick: the gesture name while a graph-driven pop is pending / running
         float trick_height = 0.5f;
         bool trick_pulse = false, trick_active = false, trick_seen_air = false;
@@ -2766,15 +2835,59 @@ private:
         t[12] = t[13] = t[14] = 0.f; t[3] = t[7] = t[11] = 0.f; t[15] = 1.f;
         return t;
     }
-    static void leader_board(const AiSlot& a, std::vector<Mat4>& board) {
-        if (!a.board_rest && a.move == Move::ride && a.regular_stance && a.air_board_q) {
-            // The clip board's rotation in the recorded board frame, taken once while riding regular (INFERRED rest).
+    // board_gap=1: how far the drawn board is turned from the pose's own deck, by graph tree.
+    void note_board_gap(const AiSlot& a, const Mat4& clip_board, const Mat4& drawn) const {
+        if (!diag_.board_gap || !a.board_rest) return;
+        float trace = 0.f;
+        for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) trace += clip_board[c * 4 + r] * drawn[c * 4 + r];
+        const float degrees = std::acos(std::clamp((trace - 1.f) * 0.5f, -1.f, 1.f)) * 57.29578f;
+        auto& gap = leader_board_gap_[a.graph && graph_ready(a) ? a.graph->tree_name() : std::string("(clip)")];
+        gap[0] += 1.f; gap[1] += degrees; gap[2] = std::max(gap[2], degrees);
+        if (++leader_board_gap_samples_ % 900 == 0) {
+            std::cout << "MISSION_LEADER board gap (degrees between the drawn board and the pose's deck; tree: samples mean max):";
+            for (const auto& [tree, g] : leader_board_gap_) std::cout << ' ' << tree << ": " << static_cast<int>(g[0]) << ' ' << g[1] / g[0] << ' ' << g[2] << ';';
+            std::cout << std::endl;
+        }
+    }
+    // The leader's leg and deck joints and the deck joint's axes, from the bank's riding pose (R_IDLE_RIDE_N_0_CYC, the
+    // first frame); false when the bank has no such joints.
+    bool leader_feet_rig() const {
+        if (leader_feet_rig_) return leader_feet_rig_->valid();
+        npc_feet::Rig rig;
+        if (skater_bank_ && skater_bank_->has_clip("R_IDLE_RIDE_N_0_CYC")) {
+            rig.deck = bone_index(*skater_bank_, "SKATEBOARD_ROOT");
+            rig.left = {bone_index(*skater_bank_, "LeftUpLeg"), bone_index(*skater_bank_, "LeftLeg"), bone_index(*skater_bank_, "LeftFoot")};
+            rig.right = {bone_index(*skater_bank_, "RightUpLeg"), bone_index(*skater_bank_, "RightLeg"), bone_index(*skater_bank_, "RightFoot")};
+            if (rig.deck >= 0) {
+                const auto riding = skater_bank_->globals(skater_bank_->sample(skater_bank_->clip("R_IDLE_RIDE_N_0_CYC"), 0.f, false, false));
+                leader_rest_deck_ = riding[static_cast<std::size_t>(rig.deck)];
+                npc_feet::deck_axes(rig, leader_rest_deck_);
+            }
+            const auto& parents = skater_bank_->parents();
+            const auto chain = [&](const npc_feet::Leg& leg) {
+                return leg.thigh >= 0 && leg.shin >= 0 && leg.foot >= 0 && parents[static_cast<std::size_t>(leg.shin)] == leg.thigh && parents[static_cast<std::size_t>(leg.foot)] == leg.shin;
+            };
+            if (!chain(rig.left) || !chain(rig.right)) rig.left.foot = rig.right.foot = -1; // not a thigh / shin / foot chain: no planting
+        }
+        std::cout << "MISSION_LEADER feet rig: deck joint " << rig.deck << ", legs " << rig.left.thigh << '/' << rig.left.shin << '/' << rig.left.foot << " and "
+                  << rig.right.thigh << '/' << rig.right.shin << '/' << rig.right.foot << ", deck axes long " << rig.axis[0] << " wide " << rig.axis[1] << " up " << rig.axis[2]
+                  << (rig.valid() ? "" : " (NOT usable: the feet stay on the pose's deck)") << std::endl;
+        leader_feet_rig_ = rig;
+        return rig.valid();
+    }
+    // `rest_board`: the deck of the bank's riding pose on the skater's root as it stands (null: the live pose's deck).
+    static void leader_board(const AiSlot& a, std::vector<Mat4>& board, const Mat4* rest_board) {
+        if (!a.board_rest && a.move == Move::ride && a.regular_stance && a.air_board_q && !a.airborne) {
+            // The deck's rotation in the recorded board frame, taken once while riding regular on the ground. From the bank's
+            // riding pose: the live pose's deck is leaning, pushing or blending at that tick, and the lean it had then stayed
+            // in the drawn deck for the whole challenge (5 degrees on Shingo's Turn, board_gap=1).
             const Mat4 board_frame = rotation_only(pose_matrix(*a.air_board_q, {0.f, 0.f, 0.f}));
-            a.board_rest = render::multiply(transposed_rotation(board_frame), rotation_only(board[0]));
+            a.board_rest = render::multiply(transposed_rotation(board_frame), rotation_only(rest_board ? *rest_board : board[0]));
         }
         if (!a.air_board_q || !a.board_rest) return;
         Mat4 pose = render::multiply(rotation_only(pose_matrix(*a.air_board_q, {0.f, 0.f, 0.f})), *a.board_rest);
         pose[12] = board[0][12]; pose[13] = board[0][13]; pose[14] = board[0][14];
+        if (a.board_pos) { pose[12] = (*a.board_pos)[0]; pose[13] = (*a.board_pos)[1]; pose[14] = (*a.board_pos)[2]; } // the board is where the line has it
         for (auto& m : board) m = pose;
     }
     // Retail SetTrickIntent / SetPerFrameAerialTrickIntents for class-4 scorables (research FTL_LEADER "Reda animation parity audit"): bsgrab
@@ -2900,6 +3013,8 @@ private:
         a.deck_turn = a.skel_valid = a.geo_fakie = a.switch_stance = a.root_backward = a.body_valid = false;
         a.air_board_q.reset();
         a.board_rest.reset();
+        a.root_anchor_valid = false;
+        a.board_pos.reset();
     }
     // Ground riding from the stock graphs. The line supplies what the retail PathController turns into intents (research 03 F-R02..R07):
     // push when the recorded speed 30 frames ahead is above the current one, brake when it is below, turn from the heading error to
@@ -3460,7 +3575,48 @@ private:
             // An ambient graph skater's deck is its own too: the skeleton root turned back while bit 31 is set. The controller rules
             // (the push direction, riding fakie: graph_locomotion) read it next tick instead of the recorded deck.
             if (ambient_root) { const float sign = a.root_backward ? -1.f : 1.f; a.raw_forward = {a.skel_forward[0] * sign, a.skel_forward[1] * sign}; }
-            const Mat4 placed = pose_matrix(q, p);
+            Mat4 placed = pose_matrix(q, p);
+            // ==== career story ==== the follow leader's body, placed as retail places a skater's animation space
+            // (Skeleton::UpdateRootTransforms 82BE0318, the player's port is skeleton_root.hpp):
+            //   animation -> world = T(board position) x reckoning x heading alignment x T(-animation board translation)
+            // - the animation's deck joint sits ON the board (here: the line's recorded position), so the body is where
+            //   the pose puts it relative to its own deck, not the root at the board with the pose's deck beside it;
+            // - the heading alignment turns the animation so its deck points along the real deck (a slide or grind pose
+            //   holds its deck turned against the body; before, that turn was added to the body's);
+            // - the attitude is the reckoning frame's, not the deck's. HOST stand-in for the reckoning (retail runs it on
+            //   the physics; the leader has none): the up of the line's recorded SKATER frame, the facing of the rule
+            //   above. The recorded deck's pitch and roll (a salad grind's nose up, a manual) no longer lean the body.
+            // The ground re-derives the heading every tick (82BDF550 sets initialize_heading); the air keeps the last one
+            // and the last deck offset (retail's animated air keeps the alignment; the flip clip's own deck moves).
+            // leader_root=board restores the earlier root (the body rooted in the recorded board frame at the line point).
+            a.board_pos.reset();
+            if (a.leader && a.rider == 0 && graph_pose && diag_.leader_root_anim && !(sample.flags & 8) && leader_feet_rig()) {
+                namespace nf = npc_feet;
+                const nf::M3 facing = nf::rotation(placed), skater = nf::rotation(pose_matrix(sample.skater, {0.f, 0.f, 0.f}));
+                nf::V3 up{skater[1], skater[4], skater[7]};
+                if (nf::dot(up, {facing[1], facing[4], facing[7]}) < 0.f) up = nf::mul(up, -1.f);
+                nf::V3 forward{facing[2], facing[5], facing[8]};
+                forward = nf::unit(nf::sub(forward, nf::mul(up, nf::dot(forward, up))));
+                const nf::V3 right = nf::cross(up, forward);
+                if (!(sample.flags & 4)) { // on the ground: this tick's pose
+                    const auto pose_globals = skater_bank_->globals(a.actor.locals(*skater_bank_));
+                    const Mat4 deck = render::multiply(a.actor.binding.alignment, pose_globals[static_cast<std::size_t>(leader_feet_rig_->deck)]);
+                    const auto lc = static_cast<std::size_t>(leader_feet_rig_->axis[0]);
+                    float x = deck[lc * 4], z = deck[lc * 4 + 2];
+                    if (z < 0.f) { x = -x; z = -z; } // a deck is the same turned half round: the nearer turn (the facing is the rule above's)
+                    a.root_heading = std::atan2(x, z);
+                    a.root_anchor = {deck[12], deck[13], deck[14]};
+                    a.root_anchor_valid = true;
+                }
+                if (a.root_anchor_valid && nf::length(forward) > 0.5f) {
+                    const nf::M3 frame{right[0], up[0], forward[0], right[1], up[1], forward[1], right[2], up[2], forward[2]};
+                    const nf::M3 turned = nf::mul(frame, nf::about({0.f, 1.f, 0.f}, -a.root_heading));
+                    const nf::V3 offset = nf::turned(turned, a.root_anchor);
+                    for (std::size_t c = 0; c < 3; ++c) for (std::size_t r = 0; r < 3; ++r) placed[c * 4 + r] = turned[r * 3 + c];
+                    for (std::size_t r = 0; r < 3; ++r) placed[12 + r] = p[r] - offset[r];
+                    a.board_pos = p;
+                }
+            } else a.root_anchor_valid = false;
             if (dt > 0.f) for (unsigned c = 0; c < 3; ++c) a.velocity[c] = (placed[12 + c] - a.actor.world[12 + c]) / dt;
             a.actor.world = placed;
             // Leader air board (INFERRED): the recorded board quaternion carries the real flip spin; the pop clip's
@@ -3800,6 +3956,10 @@ private:
     std::size_t updates_ = 0;
     mutable std::array<int, 3> ai_bones_{-2, -2, -2};      // the skater bank's HIPS, HEAD, SKATEBOARD_ROOT (ai_collision)
     std::array<int, 6> ai_body_bones_{-2, -2, -2, -2, -2, -2}; // hips, head, hands, feet (the ambient graph skaters' root test)
+    mutable std::map<std::string, std::array<float, 3>> leader_board_gap_; // board_gap=1: tree -> samples, sum of degrees, max
+    mutable std::uint64_t leader_board_gap_samples_ = 0, leader_feet_samples_ = 0;
+    mutable std::optional<npc_feet::Rig> leader_feet_rig_; // the leader's leg / deck joints (leader_feet_rig)
+    mutable Mat4 leader_rest_deck_{};                      // the deck joint of the bank's riding pose, model space
     std::size_t ai_root_turns_ = 0;                        // diagnostics: roots turned round with the pose
     bool mini_ = false, hover_ = false;                  // ==== cheat codes ==== miniskaters / mcfly on the AI skaters (Settings)
     mutable std::optional<std::vector<std::pair<std::size_t, float>>> ai_mini_bones_; // the skater bank's scaled bones (0x8278DEA0 by name)
