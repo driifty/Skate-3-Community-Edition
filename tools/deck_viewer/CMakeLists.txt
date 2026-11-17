@@ -175,6 +175,9 @@ add_test(NAME challenge_route_chains COMMAND skate3_challenge_route_tests "${SKA
 add_executable(skate3_npc_graph_smoke npc_graph_smoke.cpp)
 target_link_libraries(skate3_npc_graph_smoke PRIVATE skate3_anim_host)
 add_test(NAME npc_graph_smoke COMMAND skate3_npc_graph_smoke "${SKATE3_STOCK_ASSET_ROOT}" "${SKATE3_GAME_DATA_DIR}")
+# The AI nose manual: Manual + BoardAdjust held in the air land straight in B_NOSE_MANUAL (no HoldPattern: the retail AI sends it only for variants).
+add_test(NAME npc_graph_smoke_manual COMMAND skate3_npc_graph_smoke "${SKATE3_STOCK_ASSET_ROOT}" "${SKATE3_GAME_DATA_DIR}")
+set_tests_properties(npc_graph_smoke_manual PROPERTIES ENVIRONMENT "SMOKE_MANUAL=nose;SMOKE_NOHOLD=1" PASS_REGULAR_EXPRESSION "manual hold[\r\n]+  tick    0  RollingForwards +B_NOSE_MANUAL|npc graph smoke skipped")
 add_executable(skate3_npc_line_replay npc_line_replay.cpp)
 add_executable(skate3_mission_dmo_check mission_dmo_check.cpp)
 target_link_libraries(skate3_mission_dmo_check PRIVATE skate3_assets)

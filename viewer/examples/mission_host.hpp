@@ -197,6 +197,7 @@ private:
     std::optional<float> follow_remaining_;
     bool leader_end_volume_reached_{};
     bool endpoint_event_{}; // presentation event 66 ran (the finish indicator is shown)
+    bool result_in_{};      // ==== career story ==== the graph showed its result (won / lost): the challenge's indicators are gone
     std::uint64_t failures_{}, timer_ends_{};
     std::string last_failed_id_,failed_message_;
     static std::string format_objective(std::string value,std::optional<float> distance_meters){
@@ -380,6 +381,10 @@ public:
     std::optional<float> follow_remaining()const{return follow_remaining_;}
     bool leader_reached_end_volume()const{return leader_end_volume_reached_;}
     bool endpoint_shown()const{return endpoint_event_;} // presentation event 66 ran: the finish indicator is up
+    // ==== career story ==== (user 2026-11-17: "the ending arrow doesnt dissapear after the mission is over") the finish arrow is drawn from event 66
+    // or the leader's arrival until the challenge has its result (the graph's win / loss; INFERRED: retail's challenge asset group, which holds
+    // the indicator, goes with the challenge's end), and never after the challenge ended.
+    bool finish_arrow_shown()const{return runtime_&&!result_in_&&(leader_end_volume_reached_||endpoint_event_);}
     bool follow_active()const{return runtime_!=nullptr;}
     // An objective of the running challenge already latched complete (its spline indicator stops glowing).
     bool objective_latched(std::size_t index)const{if(!runtime_)return true;const auto& o=runtime_->mission().objectives;return index>=o.size()||latched_.contains(o[index].name);} // a challenge is running (its endpoint indicator is up)
@@ -430,7 +435,7 @@ public:
         runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);
         kill_it_replay_=career_completed(m->id)&&!m->killed_it_groups.empty();
         photographer_.reset();++photographer_version_;
-        ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;
+        ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;
         last_tick_=(std::numeric_limits<std::uint64_t>::max)();
         std::cout<<"MISSION_ENTRY anywhere "<<m->id<<" ("<<m->title<<"): place the photographer (LB + B)"<<std::endl;return true;}
     bool is_anywhere(std::string_view id)const{const auto* m=catalog_.find(id);return m&&anywhere(*m);}
@@ -680,7 +685,7 @@ public:
         entries_.leave();initial_=m;reset();
         runtime_=std::make_unique<missions::ObjectiveRuntime>(*m);
         kill_it_replay_=career_completed(m->id)&&!m->killed_it_groups.empty();
-        ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;
+        ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;
         last_tick_=(std::numeric_limits<std::uint64_t>::max)();
         std::cout<<"MISSION_ENTRY retry "<<m->id<<'\n';return true;}
     const std::string& last_completed_id()const{return last_completed_id_;}
@@ -691,7 +696,7 @@ public:
         if(!runtime_)return false;
         const auto& m=runtime_->mission();
         std::cout<<"MISSION_QUIT "<<m.id<<" (global/abandonchallenge; quit speech "<<(m.audio_player_quit.empty()?std::string("-"):m.audio_player_quit)<<" not played)"<<std::endl;
-        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;
         sequence_active_=false;callout_.reset();presentations_.clear();return true;}
     // ==== missions ==== SignUp.SetAutoSignUp (completion scripts, RECOVERED): the challenge whose sign-up opens after the
     // end screen's Continue. Kept pending until the viewer can route to its sign-up and open the poster (user retail
@@ -715,7 +720,7 @@ public:
         const auto& mission=*chosen;
         runtime_=std::make_unique<missions::ObjectiveRuntime>(mission);
         kill_it_replay_=career_completed(mission.id)&&!mission.killed_it_groups.empty();
-        entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;sequence_active_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();
+        entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;sequence_active_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();
         std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)"<<std::endl;return true;}
     void map_signup(std::string_view id){if(freeplay_||!entries_.open(id))throw std::runtime_error("Map challenge has no source-backed signup in this mode");std::cout<<"MISSION_ENTRY map confirmation "<<id<<'\n';}
     bool modal()const{return entries_.state()==missions::EntryController::State::confirmation;}
@@ -725,7 +730,7 @@ public:
     // mChallengeInfo, mState_UpdateObjectives, ID_COMMON_BACK). The game stays paused while it is open.
     bool objectives_view_open()const{return objectives_view_;}
     void open_objectives_view(){if(runtime_){objectives_view_=true;std::cout<<"MISSION_PAUSE Challenge Objectives "<<runtime_->mission().id<<std::endl;}}
-    void reset(){endpoint_event_=false;if(runtime_)runtime_->reset();owned_pending_tick_.reset();callout_.reset();presentations_.clear();requests_.clear();testers_.clear();tester_guids_.clear();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();completed_groups_.clear();latched_.clear();completed_names_.clear();acc_={};follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;sequence_active_=false;}
+    void reset(){endpoint_event_=false;result_in_=false;if(runtime_)runtime_->reset();owned_pending_tick_.reset();callout_.reset();presentations_.clear();requests_.clear();testers_.clear();tester_guids_.clear();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();completed_groups_.clear();latched_.clear();completed_names_.clear();acc_={};follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;sequence_active_=false;}
     bool input(WORD buttons,bool key_accept,bool key_decline,bool paused,std::string_view scripted={},bool suppress_actions=false){
         if(freeplay_)return false;
         const auto pressed=[&](WORD bit){return (buttons&bit)&&!(previous_buttons_&bit);};
@@ -942,7 +947,7 @@ public:
         if(!runtime_)return;
         const auto& m=runtime_->mission();last_failed_id_=m.id;failed_message_=message.empty()?m.central_failed:message;failed_audio_hook_=m.audio_player_failed;++failures_;
         std::cout<<"MISSION_FAILED "<<m.id<<" ("<<reason<<")"<<std::endl;
-        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();sequence_active_=false;callout_.reset();presentations_.clear();}
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;sequence_active_=false;callout_.reset();presentations_.clear();}
     // A running challenge that authors retail FailureObjectives (the FTL distance handlers: PCU Tour >= 100 m, Shingo >= 50 m).
     bool has_failure_objectives()const{
         if(!runtime_)return false;const auto& m=runtime_->mission();
@@ -951,7 +956,7 @@ public:
         if(!runtime_)return;
         const auto& m=runtime_->mission();last_failed_id_=m.id;failed_message_=m.central_failed;failed_audio_hook_=m.audio_player_failed;++failures_;
         std::cout<<"MISSION_FAILED "<<m.id<<" ("<<reason<<")"<<'\n';
-        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();sequence_active_=false;callout_.reset();presentations_.clear();}
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;sequence_active_=false;callout_.reset();presentations_.clear();}
     // ==== career chain ==== the objectives' presentation events (activation events, hint callbacks): 20 ShowTutorialCalloutHUD shows the
     // HAL text (arg2) in hud2/hudtutorial, 21 HideTutorialCalloutHUD hides it, 3 SpeechNoWait names a speaker / line (playback not
     // ported). Other event types (Wait 4, values above the recovered enum's Count 38) are logged and otherwise not run.
@@ -1043,7 +1048,7 @@ public:
     void graph_failed(const std::string& message){
         if(!runtime_)return;
         const auto& m=runtime_->mission();last_failed_id_=m.id;failed_message_=message.empty()?m.central_failed:message;failed_audio_hook_=m.audio_player_failed;++failures_;
-        callout_.reset();presentations_.clear();
+        callout_.reset();presentations_.clear();result_in_=true;
         std::cout<<"MISSION_FAILED "<<m.id<<" [retail state graph]"<<std::endl;
     }
     // The graph won (HUD2.Show OwnedItHUD / KilledItHUD): the result presentation starts; the challenge stays running until
@@ -1051,7 +1056,7 @@ public:
     void graph_won(bool killed_it){
         if(!runtime_)return;
         const auto& m=runtime_->mission();
-        callout_.reset();presentations_.clear();
+        callout_.reset();presentations_.clear();result_in_=true;
         completed_central_message_=m.central_complete;completed_audio_hook_=m.audio_player_succeed;
         last_completed_killed_it_=killed_it;last_completed_id_=m.id;++presented_wins_;
         std::cout<<"MISSION_RESULT "<<m.id<<(killed_it?" Killed It":" Owned It")<<" [retail state graph]"<<std::endl;
@@ -1078,14 +1083,15 @@ public:
         last_completed_killed_it_=killed_it;
         for(const auto& reward:career_.take_rewards())std::cout<<"CAREER_REWARD "<<reward<<" (Unlock.UnlockProgressionReward; the reward unlock is not ported)"<<std::endl;
         std::cout<<"MISSION_COMPLETE "<<id<<(killed_it?" Killed It":" Owned It")<<(advanced?" (career progression applied)":" (no career change: already completed or not admissible)")<<" [retail state graph]"<<std::endl;
-        completed_title_=title;last_completed_id_=id;++completions_;follow_remaining_.reset();runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();sequence_active_=false;
+        // The finish arrow (event 66 / the leader in FTLEndVolume) goes with the challenge (user, 2026-11-17: it stayed up after the end).
+        completed_title_=title;last_completed_id_=id;++completions_;follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();sequence_active_=false;
     }
     // Challenge.CompleteChallenge(self, Abandoned) / a terminated challenge: it ends without a pass (a loss answered with
     // Quit, the pause menu's Quit Challenge).
     void graph_abandoned(){
         if(!runtime_)return;
         std::cout<<"MISSION_ABANDONED "<<runtime_->mission().id<<" [retail state graph]"<<std::endl;
-        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;
+        runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;
         sequence_active_=false;callout_.reset();presentations_.clear();
     }
 private:
@@ -1131,7 +1137,7 @@ public:
         last_completed_killed_it_=killed_it;
         for(const auto& reward:career_.take_rewards())std::cout<<"CAREER_REWARD "<<reward<<" (Unlock.UnlockProgressionReward; the reward unlock is not ported)"<<std::endl;
         std::cout<<"MISSION_COMPLETE "<<id<<(killed_it?" Killed It":" Owned It")<<(advanced?" (career progression applied)":" (no career change: already completed or not admissible)")<<'\n';
-        completed_title_=title;last_completed_id_=id;++completions_;++presented_wins_;follow_remaining_.reset();runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();sequence_active_=false;
+        completed_title_=title;last_completed_id_=id;++completions_;++presented_wins_;follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;runtime_.reset();entries_.leave();results_.clear();completed_groups_.clear();latched_.clear();sequence_active_=false;
     }
     std::string status()const{
         if(freeplay_)return "Free Play";

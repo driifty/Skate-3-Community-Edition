@@ -377,6 +377,16 @@ public:
             a->join_p = {(*authored_spawn)[12], (*authored_spawn)[13], (*authored_spawn)[14]};
             a->join_q = helpers::rotation_of(*authored_spawn);
             a->join_time = 0.f;
+            { // ==== career story ==== (user 2026-11-17: "the start is still off, Reda bugs out then starts skating") Shingo's Turn's slot 1 lies
+              // 6.7 m from the line's first node, straight ahead of him; the 0.5 s blend slid him over it at 13 m/s while the push clip started
+              // (telemetry base1). Retail's leader is a physical skater: AttemptToJoinPath / BlendToPath (ai_skater 84FD5F39B69B48D8 0.5,
+              // 996C5D6672352742 1.0) steer him onto the line as he pushes off from rest, the line followed in space, not in time. HOST: the
+              // join takes the gap at 2.5 m/s on top of the line's own motion, eased in and out (he starts and arrives without a jump).
+                const auto head = sample_path(*a->line, 0.f).position;
+                const float dx = head[0] - a->join_p[0], dz = head[2] - a->join_p[2];
+                a->join_seconds = (std::max)(policy_.ai_join_blend, std::hypot(dx, dz) / 2.5f);
+                a->join_smooth = true;
+            }
             { // ==== career story ==== the locator floats over the ground (Shingo's Turn: 0.13 m over the line's deck height, events=1
               // "off the ground"); retail's AI is a physical skater and stands on the ground through the countdown: the line's height
                 const float deck_height = sample_path(*a->line, 0.f).position[1];
@@ -1493,6 +1503,8 @@ private:
         std::vector<std::pair<std::string, float>> grab_intents; // leader graph grab / slide / revert: held Action-graph intents until the line's end event
         std::vector<std::pair<std::string, float>> pulse_intents; // one-tick intents (slide start)
         std::string grind_name;    // leader graph grind: upper-cased scorable name while the line's grind event runs
+        float since_air = 1.f;     // ==== career story ==== seconds since the line was last airborne (the manual's early Manual)
+        float manual = 0.f;        // ==== career story ==== graph manual (class 8, state 8): the held Manual intent (> 0 nose manual, < 0 tail manual), 0 = none
         float held_timer = -1.f;   // > 0: the held intents expire after this many seconds (revert)
         bool slide_pending = false; // slide / revert intents wait for the first grounded update (the recorded event node can lie in the landing's air tail)
         float slide_hold = 0.f;     // seconds to hold once grounded
@@ -1544,6 +1556,7 @@ private:
         std::array<float, 3> join_p{};
         float join_time = -1.f;      // < 0: not blending
         float join_seconds = 0.f;    // ==== career story ==== this join's own length (0: policy ai_join_blend): a rider far from his path's head rides over to it
+        bool join_smooth = false;    // ==== career story ==== the join eases in and out (smoothstep): the leader's start from his slot, at rest at both ends
         std::vector<std::size_t> truck_slots; // the board actor's joints under Truck_Front / Truck_Back (mcfly draws them at zero scale)
         mutable SnapTrack snap;      // diagnostics snaps=1
         std::array<float, 3> tele_prev{}; // telemetry only: the previous update's position
@@ -2331,7 +2344,8 @@ private:
     }
     // Reactions to the skater: TU3 SkaterAvoidanceNavModifier (RecommendTarget 82E2E538, Condition_ShouldAvoidSkater
     // 82E2E738, HandleBurdened_SkaterAvoid 82E2E890) and contact -> PedestrianColliding (8269DA00).
-    void react(PedSlot& p, const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
+    // `ai_skater`: the skater is an AI skater (not in the port's physics solve, so the contact is the radius test).
+    void react(PedSlot& p, const std::array<float, 3>& player, const std::array<float, 3>& velocity, bool ai_skater = false) {
         using Packet = Locomotion::Packet;
         if (p.loco.packet() == Packet::fall || p.loco.packet() == Packet::down || p.loco.packet() == Packet::getup) return;
         if (p.chase != PedSlot::Chase::none) return; // ChaseChasee: the nav modifier SkaterAvoidance is switched off
@@ -2341,8 +2355,12 @@ private:
         if (d2 > policy_.avoid_consider * policy_.avoid_consider || speed2 < policy_.avoid_min_speed * policy_.avoid_min_speed) return;
         const auto f = facing(p.actor.world);
         // the capsule contacts hit it when it has capsules in the solve (an S3CENSUS3 collision line), else the radius
-        const bool capsules = physics_contacts_ && p.look.model && p.look.model->collision_main[0] > 0.f && p.look.model->collision_arm[0] > 0.f;
-        if (!capsules && d2 < policy_.contact_radius * policy_.contact_radius) { hit(p, dx, dz, std::sqrt(speed2)); return; }
+        const bool capsules = !ai_skater && physics_contacts_ && p.look.model && p.look.model->collision_main[0] > 0.f && p.look.model->collision_arm[0] > 0.f;
+        if (!capsules && d2 < policy_.contact_radius * policy_.contact_radius) {
+            if (ai_skater) { ++ai_ped_hits_; std::cout << "LIVING_WORLD AI skater hit pedestrian " << p.recipe << " at " << std::sqrt(speed2) << " m/s\n"; }
+            hit(p, dx, dz, std::sqrt(speed2));
+            return;
+        }
         if (p.loco.in_packet() || diag_.no_avoid) return;
         // The closest point on the skater's velocity ray: 0 < t < prediction time and inside the outer radius.
         const float t = (dx * velocity[0] + dz * velocity[2]) / speed2;
@@ -2463,6 +2481,13 @@ private:
     void update_pedestrian(PedSlot& p, float dt, const GroundProbe& ground, const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
         using Packet = Locomotion::Packet;
         react(p, player, velocity);
+        // ==== career story ==== (user 2026-11-17: "Reda is not colliding with peds") TU3's AI skaters are physical skaters: the
+        // pedestrians' SkaterAvoidance and PedestrianColliding (8269DA00) answer them as they answer the player. HOST: AI skaters
+        // are not in the port's physics solve, so the contact is the radius test, the closing speed the skater's own.
+        for (const auto& a : ais_) {
+            if (!a.active || a.spare_leader) continue;
+            react(p, {a.actor.world[12], a.actor.world[13], a.actor.world[14]}, a.velocity, true);
+        }
         if (zombie_ && p.remove_in < 0.f) zombie_chase(p, dt, player, velocity);
         const Mat4 previous = p.actor.world;
         Locomotion::Drive drive;
@@ -2720,6 +2745,7 @@ private:
         const bool nollie = (n.trick_variant & 0x80) != 0;
         // A new StartTrick ends a held grind / grab / slide whose own EndTrick the recording does not carry (a node holds one event:
         // 921 of the 1835 held tricks of University's ambient lines have no EndTrick before the next StartTrick or the line's end).
+        a.manual = 0.f; // a new StartTrick replaces the manual state (+832)
         if (!a.leader && graph_ready(a)) {
             a.grind_name.clear();
             if (!a.slide_pending) { a.grab_intents.clear(); a.pulse_intents.clear(); a.held_timer = -1.f; }
@@ -2808,6 +2834,13 @@ private:
                 a.trick_out = clips[2];
                 a.move = Move::trick_into;
             }
+        } else if (n.trick_class == 8 && graph_ready(a)) {
+            // ==== career story ==== (user 2026-11-17: "Reda's nose manual near the end is still really broken") the manual: state 8 holds
+            // Manual = +836 every update until the line's EndTrick (GeneratePerFrameTrickIntents 824696B8, doc 26 sec. 3); the value is
+            // AI::CalculateManualIntentValue 82469338 (ai_skater default 742E1EE3337D654E = 0.5). The stock graph reads Manual > 0 as the
+            // nose manual and < 0 as the tail manual (MotionGraphIncludes/ground.xml Turning.Manual). INFERRED: the sign from the name.
+            a.manual = manual_value(n);
+            if (a.leader) std::cout << "MISSION_LEADER graph manual " << (a.manual > 0.f ? "nose" : "tail") << " (Manual " << a.manual << ") at frame " << frame_ << '\n';
         } else if (n.trick_class == 5 && graph_ready(a) && graph_grind_start(a, n)) {
             if (a.leader) std::cout << "MISSION_LEADER graph grind " << a.grind_name << " at frame " << frame_ << '\n';
         } else if (a.leader && n.trick_class == 5) {
@@ -2985,7 +3018,14 @@ private:
         } else return false;
         return true;
     }
+    // AI::CalculateManualIntentValue 82469338: 0.5 (ai_skater default), nose manual positive (the graph's NoseManual needs Manual > 0).
+    float manual_value(const AiPathNode& n) const {
+        const auto nm = leader_trick_names_.find(n.trick);
+        const bool nose = nm != leader_trick_names_.end() && nm->second.find("nose") != std::string::npos;
+        return nose ? 0.5f : -0.5f;
+    }
     void ai_end_trick(AiSlot& a, std::size_t) {
+        if (a.manual != 0.f) { a.manual = 0.f; return; }
         if (!a.grind_name.empty()) { a.grind_name.clear(); return; }
         if (!a.grab_intents.empty() && !a.slide_pending) { a.grab_intents.clear(); a.pulse_intents.clear(); a.held_timer = -1.f; return; }
         if (a.move == Move::trick_into || a.move == Move::trick_cycle) {
@@ -3034,6 +3074,7 @@ private:
         a.grab_intents.clear();
         a.pulse_intents.clear();
         a.grind_name.clear();
+        a.manual = 0.f;
         a.held_timer = -1.f;
         a.slide_pending = a.slide_pulse = a.slide_trick_pulse = false;
         a.sig.clear();
@@ -3163,6 +3204,22 @@ private:
         }
         if (a.held_timer > 0.f) { a.held_timer -= ai_dt_; if (a.held_timer <= 0.f) { a.grab_intents.clear(); a.held_timer = -1.f; } }
         s.held = a.slide_pending ? std::vector<std::pair<std::string, float>>{} : a.grab_intents;
+        // ==== career story ==== Manual (GeneratePerFrameTrickIntents 824696B8, doc 26 sec. 3): in the manual itself (state 8) the held value every
+        // update; while a manual node is impending (the next event within 60 frames) and the skater is in the air or landed under 5 frames ago, the
+        // value already goes out, so a landing goes straight into the manual (the graph's ManualEngageTime > 0.2 s, ground.xml Turning.Manual), and
+        // in the air the board is tipped for it: BoardAdjustAngle 0.257 rad (tail) / -2.677 (nose), BoardAdjustMag |Manual| (GenerateTurnIntentsAir
+        // 8246B358 -> SetBoardAdjust; the Skate 2 Rust port's path_controller.rs generate_turn_intents, same engine: INFERRED equal in TU3).
+        // No push / brake on the wheelie (the recording rolls).
+        a.since_air = air ? 0.f : a.since_air + ai_dt_;
+        float manual = a.manual;
+        if (manual == 0.f && next_event < nodes.size() && nodes[next_event].trick_class == 8 && a.since_air < 5.f / 60.f) {
+            manual = manual_value(nodes[next_event]);
+            if (air) { s.held.push_back({"BoardAdjustAngle", manual > 0.f ? -2.677f : 0.257f}); s.held.push_back({"BoardAdjustMag", std::fabs(manual)}); }
+        }
+        if (manual != 0.f) {
+            s.held.push_back({"Manual", manual});
+            s.push = s.new_push = false; s.brake = 0.f; a.graph_pushing = false; s.antic_mag = 0.f; s.crouch = false;
+        }
         s.pulses = a.pulse_intents;
         a.pulse_intents.clear();
         if (a.trick_active) {
@@ -3176,7 +3233,7 @@ private:
             s.air = true;
             s.time_to_land = std::max(0.f, a.line->time[j] - a.seconds);
         }
-        a.sig = std::string(s.push ? "P" : "") + (s.brake ? "B" : "") + (s.antic_mag > 0.f ? "A" : "") + (s.trick_start ? "T" : "") + (s.air ? "^" : "") + (s.hold_pattern ? "H" : "") + (s.held.empty() ? "" : "G");
+        a.sig = std::string(s.push ? "P" : "") + (s.brake ? "B" : "") + (s.antic_mag > 0.f ? "A" : "") + (s.trick_start ? "T" : "") + (s.air ? "^" : "") + (s.hold_pattern ? "H" : "") + (s.held.empty() ? "" : "G") + (a.manual != 0.f ? "M" : "");
         a.graph_accum += ai_dt_;
         try {
             while (a.graph_accum >= 1.f / 60.f) { a.graph->tick(1.f / 60.f, s); s.trick_start = false; s.pulses.clear(); a.graph_accum -= 1.f / 60.f; }
@@ -3197,6 +3254,8 @@ private:
         const auto& n = nodes[i];
         npc_graph::Signals s;
         s.speed = 60.f * std::hypot(n.velocity[0], n.velocity[2]) * rate_of(a);
+        // ==== career story ==== while he rides over from his start slot the graph gets the speed he is shown moving at (pushes and rolling match).
+        if (a.join_smooth && a.join_time >= 0.f) s.speed = std::hypot(a.velocity[0], a.velocity[2]);
         s.fakie = a.geo_fakie;
         s.air = air;
         if (air) {
@@ -3346,6 +3405,7 @@ private:
             const Mat4 m0 = pose_matrix(last.board, {0.f, 0.f, 0.f}), m1 = pose_matrix(first.board, {0.f, 0.f, 0.f});
             a.deck_turn = m0[8] * m1[8] + m0[10] * m1[10] < 0.f;
             a.grind_name.clear(); // the held tricks of the recording it left
+            a.manual = 0.f;
             a.grab_intents.clear();
             a.pulse_intents.clear();
             a.held_timer = -1.f;
@@ -3378,7 +3438,7 @@ private:
         a.foot_flip = diag_.leader_goofy;
         a.skel_valid = false;
         a.deck_turn = false;
-        a.join_time = -1.f;
+        a.join_time = -1.f; a.join_smooth = false; a.join_seconds = 0.f;
         if (!a.active) a.fade = 0.f; // a new Actor (SkaterManager::SpawnAi 82598600)
         // ==== career story ==== (user play 2026-11-16, Shingo's Turn against retail: "the start is really buggy ... in retail he
         // just starts like on his board") a challenge's skater is THERE when the challenge starts: retail shows him standing on
@@ -3591,8 +3651,9 @@ private:
             }
             auto p = sample.position;
             if (a.join_time >= 0.f) { // easing from the previous line's last pose
-                const float w = std::clamp(a.join_time / (a.join_seconds > 0.f ? a.join_seconds : policy_.ai_join_blend), 0.f, 1.f);
-                if (w >= 1.f) { a.join_time = -1.f; a.join_seconds = 0.f; }
+                float w = std::clamp(a.join_time / (a.join_seconds > 0.f ? a.join_seconds : policy_.ai_join_blend), 0.f, 1.f);
+                if (w >= 1.f) { a.join_time = -1.f; a.join_seconds = 0.f; a.join_smooth = false; }
+                if (a.join_smooth) w = w * w * (3.f - 2.f * w);
                 const float sign = a.join_q[0] * q[0] + a.join_q[1] * q[1] + a.join_q[2] * q[2] + a.join_q[3] * q[3] < 0.f ? -1.f : 1.f;
                 float len = 0.f;
                 for (unsigned c = 0; c < 4; ++c) { q[c] = a.join_q[c] + (sign * q[c] - a.join_q[c]) * w; len += q[c] * q[c]; }
@@ -4074,6 +4135,7 @@ private:
     std::unique_ptr<skate3::io::ofstream> telemetry_; // Diagnostics::telemetry
     double telemetry_clock_ = 0.0;             // simulated seconds since the first AI update (sum of dt)
     bool filled_ = false;
+    std::size_t ai_ped_hits_ = 0; // AI skaters running into pedestrians (react, ai_skater)
     std::size_t avoids_ = 0, knockdowns_ = 0, skater_stops_ = 0, ai_pushes_ = 0, ai_pops_ = 0, ai_joins_ = 0;
     std::size_t road_changes_ = 0; // diagnostics events=1: vehicles moving onto another road or passage
     std::mt19937 rng_{0x5EED5u}; // fixed seed: runs repeat (the TU3 living-world random stream is not recovered)

@@ -11618,7 +11618,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         return axis==0?-component(2):axis==2?component(0):component(1);};
                     // User's retail-reference correction: the endpoint arrow appears when the leader reaches its endpoint.
                     const auto& mission_definition=mission_host->definition();
-                    if ((mission_host->leader_reached_end_volume() || mission_host->endpoint_shown()) && mission_definition.endpoint_indicator && options.game_big_dir) {
+                    if (mission_host->finish_arrow_shown() && mission_definition.endpoint_indicator && options.game_big_dir) {
                         const auto& endpoint=*mission_definition.endpoint_indicator;
                         if (endpoint_guid!=endpoint.spline_guid) {
                             endpoint_guid=endpoint.spline_guid;

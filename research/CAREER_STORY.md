@@ -1412,3 +1412,46 @@ volume type 1 (Race); the player standing -> controller 69 (mix A) after the hol
 ending (the 3rd start) was not reached in a run. Contest street_univ_01 (run music6): countdown -> `MUSIC challenge 1`
 (music off), run_round -> `MUSIC challenge 2`, a challenge_playlist song, volume type 2 (Contest). ctest 195 / 196 (the
 unrelated anim_stock_collections).
+
+## 43. Shingo's Turn report 6: the nose manual, the start, pedestrians, the finish arrow (2026-11-17, after 01d9335)
+
+User (2026-11-17): "redas nose manual near the end is still really broken his animations are still off on alot of tricks",
+"the start is still off reda like bugs tf out then starts skating", "red is not colliding with peds", "the ending arrow doesnt
+dissapear after the mission is over". Checked in hidden runs of ftl_univ_03 (base1 before, fix1 / fix2 after; leader cam,
+`--mission-follow-diag 0.5`).
+
+* **Manuals (trick class 8).** The route has one: scorable `nosemanual`, about 34 s in (run base1 frame 2343), 30 frames
+  after an ollie. The port did nothing with class 8, so Reda rolled on in the riding pose while the line held the wheelie.
+  RECOVERED (doc 26 sec. 3, ai_skater default): state 8 writes `Manual = +836` every update until EndTrick; the value is
+  `AI::CalculateManualIntentValue 82469338` = 0.5 (`742E1EE3337D654E`). The stock motion graph reads `Manual > 0` as the nose
+  manual and `< 0` as the tail manual and engages only after `ManualEngageTime > 0.2` (MotionGraphIncludes/ground.xml
+  Turning.Manual; the graph derives it from the held intent). Now: `Manual = +-0.5` (sign from the name: INFERRED) from the
+  manual node to event 2 / the next StartTrick; while the manual is impending and the skater is airborne or landed under 5
+  frames ago the value already goes out, and in the air `BoardAdjustAngle` 0.257 (tail) / -2.677 (nose) with `BoardAdjustMag`
+  0.5 tips the board for it (GenerateTurnIntentsAir 8246B358 -> SetBoardAdjust; values from the Skate 2 Rust port's
+  path_controller.rs, same engine: INFERRED equal in TU3). No push / brake / anticipation / crouch while it is held.
+  The board adjust matters: the graph lands straight in a manual only from InAir.BoardAdjusts (air.xml, priority med
+  beside Land); without it Reda took the normal landing and reached the manual 20 frames later (run fix1), with it he
+  tips the nose in the air (BLEND_ADJUST_NOSE) and lands in B_NOSE_MANUAL / RollingForwards until the line drops off the
+  ledge (run fix2). Smoke: `SMOKE_MANUAL=nose|tail|ground` in npc_graph_smoke (ctest npc_graph_smoke_manual; HoldPattern
+  in the air blocks the board adjust, and the leader never sends it). Log `MISSION_LEADER graph manual nose`,
+  telemetry sig `M`.
+* **Start.** Telemetry base1: slot 1 (118.15, -231.35) is 6.7 m from the line's first node, straight ahead of Reda; the
+  generic 0.5 s join slid him over it at 13 m/s while B_PUSH_INTO started ("bugs out then starts skating"). Retail's leader
+  is a physical skater that AttemptToJoinPath / BlendToPath steer onto the line as he pushes off (the line is followed in
+  space). HOST: the leader's start join takes the gap at 2.5 m/s on top of the line's motion, smoothstep (at rest at both
+  ends), and the graph gets the speed he is shown moving at during it. Run fix1: 0 -> 9 m/s over 2 s, pushing, no jump.
+* **Pedestrians.** Pedestrians only reacted to the player. TU3's AI skaters are physical skaters, so SkaterAvoidance and
+  PedestrianColliding (8269DA00) answer them too (the Rust port: pedestrian_collision_contacts.rs, the same contact path).
+  Now every active AI skater (leader, riders, ambient) gets the pedestrians' avoid step / jump and, inside the contact radius,
+  the stumble / knockdown (HOST: radius test, the AI is not in the port's physics solve; the AI skater does not bail).
+  Log `LIVING_WORLD AI skater hit pedestrian` (run fix2: Reda into male_ambassadors_big at 5.2 m/s).
+* **Finish arrow.** The completion and fail paths of MissionHost did not clear `leader_end_volume_reached_` /
+  `endpoint_event_` (event 66), so the endpoint arrow stayed drawn after the challenge (through the OWNED crest, the end
+  screen and free skate afterwards). Now `MissionHost::finish_arrow_shown()`: drawn from event 66 / the leader's arrival
+  until the graph shows its result (graph_won / graph_failed set `result_in_`), and never without a running challenge
+  (INFERRED: retail's indicator lives in the challenge's asset group and goes with the challenge's end).
+* Rust comparison (session notes rust-npc-animation-report.md, Sonnet): the Rust port runs AI skaters as full physical
+  skaters (PathController port + a capped physics nudge), catches grinds with physics, toggles off-board with
+  ToggleOffBoardState pulses and recovers a lost AI by a teleport to a safe node + settle frames. The port's leader stays a
+  kinematic replay with a graph-driven pose (R6 not done): the remaining "tricks look off" gap is there.
