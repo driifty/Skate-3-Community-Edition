@@ -19,7 +19,8 @@ Skater in a session". Notes: side-session online-skaters.md (state, test rig), o
   204 / 204. NOT done: cloth and own boards on puppets, the Skate 2 .iso read in place, this port's skater in a Skate 2 game
   (its default shows). NOT run: a real link / the live servers, a controller through the new menu row, a Skate 2 player in
   Skate 3 clothing; the Skate 2 body shape is not checked against a picture of the Rust game. Costs: a swap freezes the game
-  for 0.3 to 0.5 s; +150 MB; the others see a player vanish while it is in Edit Skater.
+  for 0.3 to 0.5 s; +150 MB. A player in Edit Skater stays standing where it was on the others' screens (its last sample is
+  sent again from the set).
 - TEST RIG WARNING: an Edit Skater test run from a worktree (junctioned `private`) writes the user's own
   private/cas/custom.s3skater; use run roots with their own private\cas (notes, make-runroot.ps1).
 

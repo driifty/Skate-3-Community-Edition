@@ -1167,6 +1167,30 @@ public:
             client_->send(net::client_message::recipe(local_look_));
             std::cout << "ONLINE sent this game's changed look (" << local_look_.size() << " bytes)" << std::endl;
         }
+        // In the character-creator set (Edit Skater, the Free Play picker) the skater has no frames of its own. The others
+        // keep seeing it where it stood, as the Rust port's skater idles in the lobby under its editor: the last sample
+        // again, standing still, a run of three ticks every twentieth of a second. HOST: the pose is the last one sent,
+        // not an idle animation.
+        if (in_game_ && in_scene_ && still_frame_ && recipe_once_ && now - still_sent_ >= 0.05) {
+            still_sent_ = now;
+            for (std::uint32_t k = 0; k < net::INTERVAL; ++k) {
+                net::NetFrame frame = *still_frame_;
+                frame.tick = ++wire_tick_;
+                run_tick_ = wire_tick_;
+                frame.header[net::SPEED_WORD] = float_bits(0.f);
+                frame.header[48] = 0xC000u; // local, collidable, not teleported
+                const bool ends = wire_tick_ % net::INTERVAL == 0 || run_.size() + 1 >= net::MAX_RUN;
+                if (!ends) {
+                    frame.pose.reset();
+                    frame.camera.clear();
+                }
+                run_.push_back(std::move(frame));
+                if (ends) {
+                    client_->send_tick({}, std::exchange(run_, {}));
+                    alive_sent_ = now;
+                }
+            }
+        }
         if (in_game_ && now - alive_sent_ >= 0.25) { // no frame went out (paused, a menu up): still here
             client_->send(net::client_message::busy());
             alive_sent_ = now;
@@ -1240,6 +1264,7 @@ public:
                 frame.camera.assign(camera.begin(), camera.end());
             }
         }
+        if (ends) still_frame_ = frame; // the last sample: what the others keep seeing while this game is in the set (update)
         run_.push_back(std::move(frame));
         if (!ends) return;
         std::vector<net::Bytes> messages;
@@ -1332,6 +1357,7 @@ private:
         last_pose_.clear();
         last_root_.reset();
         recipe_sent_ = recipe_once_ = false;
+        still_frame_.reset();
         local_started_ = false;
         last_teleport_ = false;
     }
@@ -2243,6 +2269,8 @@ private:
     double recipe_sent_at_ = -10.0;
     bool recipe_once_ = false;    // this game has had a recipe from here (a changed one may go without a frame)
     bool in_scene_ = false;       // the last configure() was for the character-creator set
+    std::optional<net::NetFrame> still_frame_; // the last sample sent: repeated from the set
+    double still_sent_ = 0.0;
     std::vector<std::string> messages_;
     std::vector<Event> events_;
     bool chat_enabled_ = false;

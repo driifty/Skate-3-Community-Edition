@@ -769,8 +769,11 @@ is up (the session says Busy from there: the server kicks a member silent for 2 
 the online pause menu has an Edit Skaters row (HOST, as the Rust port's online Edit Skater: the Career mode's own
 `MyCareerTeam` row above Leave Challenge / Quit Session, not during a round), the crossbar takes the session's mode before it
 opens on arrival, the lobby panel is not drawn over the set, and back from the set the skater is put at the session's
-location again. HOST difference from the Rust port: its editor is an overlay and its skater stays in the lobby; here the
-set is its own scene, so the others see that player's puppet vanish (no frames for 3 s) until it is back.
+location again. The Rust port's editor is an overlay and its skater idles in the lobby under it; here the set is its own
+scene, so the session sends the last sample it sent again from the set (`Session::update`: standing still, a run of three
+ticks every twentieth of a second) and the others keep seeing the player where it stood. HOST: the last pose, not an idle
+animation; during the two loads (into the set and back) only Busy goes out, so the puppet can blink out for the load.
+RUN: the watcher's PNG while the other client was in Edit Skater shows it standing in the lobby (st_W d2300.png).
 
 **RUN** (hidden clients on a local Rust server, PNGs looked at): Edit Skater signed in and inside a joined game; two port
 clients, a pro and a created skater, each drawn on the other's screen; a jacket changed in Edit Skater mid-session shown on
