@@ -1,3 +1,15 @@
+PARTY PLAY HALL OF MEAT BAIL BONUS AND BROKEN-BONE SLOW-MOTION CAMERA (2026-11-17, branch `party-play`; the entries below stay as written):
+- HoM score was the bone score only. TU3 bonus sum 82DADA30 / run-up 82DAD528 decompiled (research/private/tu3/symbols/pp-hom/h1,
+  fresh IDA copy sk83_tu3-pp-hom.i64) and checked against the Skate 2 port's Skate 3 mode (scoring/wipeout_skate3.rs), which the new
+  tools/deck_viewer/hom_bail.hpp (hom::BailBonus) follows: run-up window, bail speed, drops, rotation trackers with banking, moving
+  duration, response strength; curves scoring_wipeouts/default +2100..+2980. Party HoM score = bone + bonus; homscoring gets the
+  metric pairs. PROVISIONAL 0: body tweaks, entity hits, heavy landing.
+- Broken-bone slow motion: 82DAF1D8's 30-tick hold (+2036 -> output +200) with the input word's bit 4 (8275F430) feeds the camera's
+  WipeOut.SlowMo branch (s.broken_bone_slowmo was always false) and the first frame's shake impulse x 20 (camera_rig.cpp,
+  slowmo_frames). Not done: game-time slow motion (PlayerPhysics +0xDC).
+- score_feed exposes last_input(); new test hom_bail_bonus (9094 = 2150 + 1178 + 766 + 5000; 30-tick hold); ctest 199/199; hidden
+  hom_bonus1/2 0 validation. research/PARTY_PLAY.md section 17.
+
 PARTY PLAY S.K.A.T.E. TIMER BETWEEN TURNS, LANDED-THEN-BAILED SETS (2026-11-16, branch `party-play`; the entries below stay as written):
 - User clip M:\videos\Videos\2026-11-16 19-17-52.mp4: the countdown ran on into the next player's turn; a 360 Flip landed and
   bailed straight after was set.

@@ -189,7 +189,7 @@ Earlier runs (development):
   DPO bar and Hall of Meat's bail score.
 - The LeaderboardHUD component's own update (which SetState it sends when) was not found; the host's order is INFERRED from the
   movie script (section 6).
-- Hall of Meat bonus points (82DADA30) and the homscoring HUD; bone score only (PROVISIONAL). The `scoring_wipeouts` bonus
+- Hall of Meat bonus points (82DADA30): ported in section 17, without the body tweaks, entity hits and heavy landing (PROVISIONAL 0). The `scoring_wipeouts` bonus
   graphs are in research/SCORING_RETAIL_DATA_S3.md 2.3 but their layout offsets (749 / 757 / 549 / 557) are not mapped to
   field hashes.
 - Party Play needs the "play" DLC pack (the screens); the 1-Up end after `Online.LeaveGame` offers the party options (INFERRED).
@@ -691,3 +691,31 @@ Traced by a research agent on its own IDA copy (side notes party-play-hud-more.m
   (clean landing 1, wipeout in the reward delay 0).
 - **Checked** (hidden, `--validation`, 0 messages; scratch runs_timer2 skate_timer1): the timer goes off at leader_success /
   follower_not_copy and starts again at 15 with the next attempt; a follower's bailed air logged as "bailed out of", not landed.
+
+## 17. Hall of Meat's bail bonus and the broken-bone slow-motion camera (2026-11-17)
+
+- **Before:** the Hall of Meat score (Trick.GetHOMScore = BailScoringOutData word 299) was the bone score alone (section 5, P).
+- **The bonus (R).** HoM::WipeoutScorer::Update 82DAE4F0; the bonus sum 82DADA30 (decompiled, scratch
+  research/private/tu3/symbols/pp-hom/h1) = the run-up score 82DAD528 + six stored scores (+2052 / +2044 / +2188 / +2184 / +2220 / +2216:
+  max rotation, bail speed, current and accumulated drop height / time) + curve(+2180, response strength sum +2092) + curve(+2980,
+  moving wipeout frames +2020 / 60) + the pedestrian / vehicle / DMO scorers (+16 / +20 / +24 ->+124). 82DAD528 = curve(+2340, tweak
+  entity hits) + curve(+2100, tweak 1 time) + curve(+2740 / +2660, whole spins floor((rotation + 90) / 360) of tweaks 3 / 0) + the
+  body tweak score. Both match the Skate 2 port's Skate 3 mode (`skate 2 rust rewrite`, scoring/wipeout_skate3.rs), whose window,
+  in-wipeout and air drop code (82DAEDC8, 82DAF1D8, 82DAECB8, EndAir 82DAEBC0, rotation 82DAD640, RotationTracker banking 82DF0CF8)
+  the port follows.
+- **The curves (R, scoring_wipeouts/default, PointNegGraphData8 from layout +2100, 80 bytes apart):** bail speed (+2820) from 10 m/s
+  (750) to 50 m/s (10000); drop height (+2580) from 7 m; airtime (+2500) from 1.5 s; rotation in the window (+2260) from 180 deg, in
+  the wipeout (+2900) from 720 deg; moving bail duration (+2980) from 5 s; response strength sum (+2180) 100 at 1 .. 10000 at 10.
+- **Port:** `tools/deck_viewer/hom_bail.hpp` (`hom::BailBonus`), stepped once per game tick after the score module (its FrameInput:
+  filtered state, air lock, damped centre of mass), with the hips frame (pose part 23) and the wipeout fill's Skeleton +599 / +580,
+  State +68 / +69 and bone contacts (airborne = no bone on the world with normal.y > 0.33). The party's HoM score = bone + bonus; the
+  homscoring HUD gets the five metric pairs. PROVISIONAL: body tweaks (the wipeout gesture), entity hits and the heavy landing have no
+  port source (0); INFERRED: the hips columns' order, the damped COM velocity for the bail speed, which output words the HUD's five
+  metric pairs are. Test: `hom_bail_bonus` (12 m/s run-up, 10 m / 1.5 s fall, 6 s bail: 2150 + 1178 + 766 + 5000 = 9094).
+- **Broken-bone slow motion (R / I).** 82DAF1D8's end: a bone reaching damage level 4 holds +2036 at 30 ticks, the output's +200 is
+  1.0 while it runs (+208 = bones broken this tick). The camera's IsBrokenBoneSlowMo (Subject+688) = output +200 > 0 and the external
+  input word's bit 4 (8275F430: 0xFFFFFFF7 with a main challenge whose ChallengeHOMManager +0x2C is set, 0xFFFFF7F7 out of challenges
+  with Game Settings' Hall of Meat mode; Skate 2 port publication.rs). The port feeds the camera's WipeOut.SlowMo branch (wipeout_slowmo)
+  and, as the Skate 2 port's camera manager does, the first slow-motion frame kicks the one-shot shake x 20. Not done: the game-time
+  slow motion itself (PlayerPhysics +0xDC, the port runs at time scale 1). Checked: the hold in `hom_bail_bonus` (30 ticks); the
+  scripted Hall of Meat bails (hom_bonus1 / 2) break no bone and stay under every curve's start (7.9 / 8.9 m/s, 1.1 / 2.2 s, 231 / 275 deg).

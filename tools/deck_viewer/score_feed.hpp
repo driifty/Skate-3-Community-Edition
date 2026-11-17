@@ -110,6 +110,7 @@ public:
     const std::string& last_log() const { return log_; }
     const std::string& current_identifier() const { return current_identifier_; }
     const MissionTelemetry& telemetry() const { return telemetry_; }
+    const scoring::FrameInput& last_input() const { return last_input_; } // the latest tick's ScoreModule input
     const viewer::TrickGroups& trick_groups() const { return retail_->trick_groups; }
 
     // The scoring module input of one tick (public for tests and the replay tools).
@@ -184,6 +185,7 @@ public:
         events = {};
         log_.clear();
         const auto in = this->input(out, f);
+        last_input_ = in; // ==== Party Play ==== the Hall of Meat bail bonus reads the same tick's filtered state / centre of mass
         const bool teleport = f.physical_state == 702u;
         module_->step(in);
         const auto& s = module_->state();
@@ -498,6 +500,7 @@ private:
     int num_big_ = 0, num_context_ = 0, context_counter_ = 0, units_ = 0;
     bool dirty_ = false;
     bool clean_ = false, sketchy_ = false, was_teleporting_ = false;
+    scoring::FrameInput last_input_{};
     std::unique_ptr<skate3::io::ofstream> trace_;
 };
 

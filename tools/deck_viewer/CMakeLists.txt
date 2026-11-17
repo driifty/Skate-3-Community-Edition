@@ -525,3 +525,9 @@ set(SKATE3_SCORING_TU3_IMAGE "${CMAKE_SOURCE_DIR}/private/menu/tu3-mapped.bin" C
 if(EXISTS "${SKATE3_SCORING_DB}" AND EXISTS "${SKATE3_SCORING_TU3_IMAGE}")
   add_test(NAME scoring_retail_vault COMMAND skate3_scoring_retail_tests "${SKATE3_SCORING_DB}" "${SKATE3_SCORING_TU3_IMAGE}")
 endif()
+# ==== Party Play ==== Hall of Meat's bail bonus (hom_bail.hpp) on the retail scoring_wipeouts curves
+add_executable(skate3_hom_bail_tests hom_bail_tests.cpp)
+target_link_libraries(skate3_hom_bail_tests PRIVATE skate3_core skate3_assets)
+if(EXISTS "${SKATE3_SCORING_DB}")
+  add_test(NAME hom_bail_bonus COMMAND skate3_hom_bail_tests "${SKATE3_SCORING_DB}")
+endif()

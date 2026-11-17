@@ -1594,6 +1594,10 @@ struct CameraRig::Impl {
         if (reset) {
             make_instant(); rig.velocity = {0, 0, 0}; rig.acceleration = {0, 0, 0}; state.slowmo_frames = 0; shake[0] = ShakeEffect{}; shake[1] = ShakeEffect{};
             heading_multiplier = state.heading_mirror.position; orientation.framing_mirror = state.framing_mirror.position;
+        } else { // ==== Party Play ==== the broken-bone slow motion's first frame kicks the one-shot shake x 20 (Skate 2 port's Skate 3
+                 // camera manager.rs, TU3 Subject+688; research/PARTY_PLAY.md section 17)
+            state.slowmo_frames = host.broken_bone_slowmo ? state.slowmo_frames + 1u : 0u;
+            if (state.slowmo_frames == 1u) { const float impulse = S.shake_impulse_magnitude * 20.f; if (impulse > shake[0].impulse) shake[0].impulse = impulse; }
         }
         shots_update(dt, env(s));
         bind_anchor(s, reset);
@@ -1613,7 +1617,7 @@ struct CameraRig::Impl {
         orientation_update(dt, s);
         frame.basis = orientation.basis; frame.position = rig.positioner.position; frame.fov_degrees = state.field_of_view;
         if (!shake_samples[0].empty()) { // finish_frame: shake rotates the frame and publishes its translation as next tick's rig offset
-            const bool enabled = !s.wiping_out || (rig.positioner.flags & 0x80);
+            const bool enabled = !s.wiping_out || (rig.positioner.flags & 0x80) || host.broken_bone_slowmo; // manager_output.rs: also in the slow motion
             const float speed = length(V{rig.velocity[0], 0.f, rig.velocity[2]});
             const float distance = length(sub(rig.anchor, rig.positioner.position));
             frame.basis = shake[0].update(dt, speed, distance, orientation.basis, enabled, shake_samples[0], S);

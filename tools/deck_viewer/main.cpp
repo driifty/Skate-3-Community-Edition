@@ -28,6 +28,7 @@
 #include "trick_feed.hpp"
 #include "score_feed.hpp"
 #include "stats_feed.hpp"
+#include "hom_bail.hpp"
 #ifdef SKATE3_RUNTIME_TU3
 #include "retail_tu3.hpp"
 #endif
@@ -3645,6 +3646,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             try { stats_feed.load_bail_damage(*options.game_big_dir / "db.big"); }
             catch (const std::exception& error) { std::cerr << "HoM statistics unavailable: " << error.what() << '\n'; }
         }
+        // ==== Party Play ==== Hall of Meat's bail bonus (hom_bail.hpp, research/PARTY_PLAY.md section 17), stepped after the score tick;
+        // hom_wipe holds the wipeout fill (82D3EEE8) of the latest wipeout tick for it
+        std::optional<viewer::hom::BailBonus> hom_bonus;
+        if (options.game_big_dir) {
+            try { hom_bonus = viewer::hom::BailBonus::load(*options.game_big_dir / "db.big"); }
+            catch (const std::exception& error) { std::cerr << "HoM bail bonus unavailable: " << error.what() << '\n'; }
+        }
+        struct HomWipe { std::uint64_t tick = ~0ull; bool over = false, countdown = false, teleport = false; float response = 0.f; std::optional<bool> airborne; } hom_wipe;
+        bool hom_camera_slowmo=false; // the camera subject's IsBrokenBoneSlowMo (Skate 2 port publication.rs: output +200 > 0 and bit 4)
         gs::ScoreFeed score_feed; // TU3 ScoreModule port (research/SCORING_1TO1.md); replaces trick_feed's provisional scoring
         if(options.game_big_dir&&skate3::io::exists(*options.game_big_dir/"db.big")){
             const std::span<const std::uint8_t> image=session.retail_executable?std::span<const std::uint8_t>(*session.retail_executable):std::span<const std::uint8_t>{};
@@ -3789,6 +3799,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // only when its value changes; the data ctor's -1), and this tick's bail (wiping out, its bone score)
         const void* party_hud_ctx=nullptr;int party_skate_serial=0;double party_dpo_a=-1,party_dpo_b=-1;std::string party_dpo_text_a,party_dpo_text_b;
         bool party_bail_on=false;int party_bail_score=0;bool party_hom_bail=false; // party_hom_bail: the HUD side has seen this bail start
+        viewer::hom::Metrics party_hom_metrics{}; // this bail's metric / bonus pairs for hud2/homscoring
         int party_central_serial=0;std::uint64_t party_central_hide=0;int party_countdown_shown=-1;std::uint64_t party_countdown_hide=0;
         int party_nis_overlay=0; // the NIS overlay id last seen (2 = SpotFound_BottomLeft: challenge/spotfound)
         std::int32_t party_last_score_tick=-1;
@@ -7330,6 +7341,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     score_feed.set_units(menu->game_settings().units); // ProfileBackEnd +0xA8 for "{0:distance.N}" (ProcessDistance 824FE848)
                     assets::TrickDisplayEvents events{};
                     if(score_feed.tick(out,frame,hud_input,events))menu->trick_display_screen()->publish(hud_input,events);
+                    if(hom_bonus){ // ==== Party Play ==== Hall of Meat's bail bonus, once per game tick (WipeoutScorer::Update 82DAE4F0)
+                        const auto& in=score_feed.last_input();
+                        viewer::hom::Frame hf;hf.filtered=in.filtered;hf.air_locked=in.air_locked;
+                        hf.com_velocity={in.damped_com_velocity.x,in.damped_com_velocity.y,in.damped_com_velocity.z};
+                        hf.damped_com={in.damped_com.x,in.damped_com.y,in.damped_com.z};
+                        if(const auto* actor=lab.skater()){const auto& hp=actor->record.pose[23];
+                            hf.hips={viewer::hom::V3{f(hp[0]),f(hp[1]),f(hp[2])},viewer::hom::V3{f(hp[4]),f(hp[5]),f(hp[6])},viewer::hom::V3{f(hp[8]),f(hp[9]),f(hp[10])}};}
+                        if(hom_wipe.tick!=~0ull&&hom_wipe.tick+1>=lab.ticks()){ // the wipeout fill runs later in the tick: the latest one
+                            hf.skeleton_over=hom_wipe.over;hf.response_strength=hom_wipe.response;hf.countdown=hom_wipe.countdown;hf.teleport_requested=hom_wipe.teleport;
+                            hf.bones_airborne=hom_wipe.airborne;}
+                        hom_bonus->update(hf);
+                        if(hom_bonus->wiping())if(const auto bail=stats_feed.bail_result())hom_bonus->bones(bail->levels);
+                        // the external-input word's bit 4 (8275F430): 0 in the front end; 0xFFFFFFF7 with a main challenge whose
+                        // ChallengeHOMManager +0x2C is set (Party Play's Hall of Meat); else the Game Settings "Hall of Meat mode"
+                        // (profile +0xB8): 0xFFFFF7F7 out of challenges (INFERRED here: no career challenge running), 0x1C0 otherwise
+                        bool bit4=false;
+                        if(!menu->active()){
+#if defined(SKATE3_HAS_MISSIONS)
+                            if(party&&party->running())bit4=party->context().hom_visuals;else
+#endif
+                            bit4=menu->game_settings().hom_mode==1;}
+                        const bool slowmo=bit4&&hom_bonus->broken_bone_slowmo();
+                        if(slowmo&&!hom_camera_slowmo)std::cout<<"HOM broken-bone slow motion (camera WipeOut.SlowMo, shake) at tick "<<lab.ticks()<<'\n';
+                        hom_camera_slowmo=slowmo;
+                    }
                     { // TU3's trick display update 82666BC0: when the sequence multiplier changes it posts UpdateMultiplier to the
                       // movie and, on reaching exactly x2 or x3, plays fe multiplyer_2 (1A67C3E0'088AC43D) / multiplyer_3
                       // (E7F82666'1375333F) with AudioSystem::PlayMenuSound. Nothing plays for x1.5 or on the way back to x1.
@@ -7809,7 +7845,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         pt.events=&score_feed.module().events();pt.went_off_board=t.went_off_board;
                         pt.sequence_completed=t.sequence_completed;pt.sequence_points=t.sequence_points;pt.air_spin_180=score_feed.module().state().finished.air_spin_180;}}
                 if(pt.wiping_out)if(const auto bail=stats_feed.bail_result()){ // Hall of Meat: this bail's bone score and broken bones
-                    pt.hom_bone_score=bail->score;for(const auto level:bail->levels)if(level>=assets::BailDamageLevel::break_part)++pt.bones_broken;}
+                    pt.hom_bone_score=bail->score;for(const auto level:bail->levels)if(level>=assets::BailDamageLevel::break_part)++pt.bones_broken;
+                    // BailScoringOutData word 299 = the bone score + the bonus sum 82DADA30 (OutputBailData 82DADC48; hom_bail.hpp)
+                    if(hom_bonus){pt.hom_bone_score=*pt.hom_bone_score+hom_bonus->bonus();party_hom_metrics=hom_bonus->metrics();}}
                 if(pt.wiping_out&&!party_bail_on)party_bail_score=0; // StartWipeout 0x82774E88: the homscoring data's score starts at 0
                 party_bail_on=pt.wiping_out;if(pt.hom_bone_score)party_bail_score=static_cast<int>(*pt.hom_bone_score);
                 party->tick(pt);for(const auto& l:std::exchange(party->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
@@ -8240,6 +8278,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 if(state==PS::WipeoutGround){ // Fill 82D3EEE8 (state 300)
                     const auto w=wpo::fill(o,actor);
+                    { // ==== Party Play ==== for the HoM bail bonus (82DAF1D8): Skeleton +599 / +580, State +68 / +69, and airborne = no bone on
+                      // the world with normal.y > 0.33 (S2 bone order: bones 0..22 = parts 1..23, 23 = part 1's and 24 = part 23's specific
+                      // contact; INFERRED: a contact this tick = a force above 0)
+                        hom_wipe.tick=lab.ticks();hom_wipe.over=w.over_599;hom_wipe.response=w.response_strength_580;
+                        hom_wipe.countdown=w.teleport_countdown_68;hom_wipe.teleport=w.request_teleport_69;
+                        bool airborne=true;
+                        for(std::size_t i=0;i<25;++i){const std::size_t part=i==23?1u:i==24?23u:i+1u;const auto& c=o.feedback.bones[part];const bool sub=i>=23;
+                            if((sub?c.specific_force:c.force)>0.f&&(sub?c.specific_normal:c.normal)[1]>std::bit_cast<float>(0x3EA8F5C3u))airborne=false;}
+                        hom_wipe.airborne=airborne;}
                     publication.wipeout_over_599=w.over_599;publication.wipeout_collision_time_144=w.collision_time_144;
                     publication.wipeout_no_support_time_548=w.no_support_time_548;publication.wipeout_profile_148=w.profile_148;
                     publication.wipeout_below_surface_82=w.below_surface_82;publication.wipeout_hips_right_angle_496=w.hips_right_angle_496;
@@ -9363,7 +9410,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(ref_subject&&!host_wipeout_camera){ // ==== bails ==== the Low graph's WipeOut states, every category (research/BAILS.md "Camera")
                     const auto c3=[](const rf::V4& v){return CamVec{v[0],v[1],v[2]};};
                     s.wipeout_branch=true;
-                    s.broken_bone_slowmo=false; // HOST: no Hall of Meat bone scorer (Subject+688 needs 82DAF1D8 and the 8275F558 gate)
+                    // Subject+688: the HoM scorer's broken-bone hold (82DAF1D8: output +200 for 30 ticks after a break) with the input
+                    // word's bit 4 (8275F430); hom_bail.hpp. The game-time slow motion itself is not in the port (PlayerPhysics +0xDC).
+                    s.broken_bone_slowmo=hom_camera_slowmo;
                     // Animation148: only the Wipeout300 Fill writes it (82D3EF98) and no per-tick reset clears it, so it holds the last bail's value
                     if(state==PS::WipeoutGround)camera_wipeout_tweak=publication.wipeout_profile_148;
                     s.wipeout_body_tweak=camera_wipeout_tweak;
@@ -10168,8 +10217,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(auto* hom=menu->hud_homscoring_screen()){
                         if(party_bail_on&&!hom->showing()&&ctx.hom_visuals&&!party_hom_bail){hom->set({});hom->show(true);party_shot("homscoring",45);std::cout<<"PARTY_PLAY HoM score shown\n";}
                         if(party_bail_on)party_hom_bail=true;
-                        else if(party_hom_bail){party_hom_bail=false;if(hom->showing()){hom->show(false);std::cout<<"PARTY_PLAY HoM score hidden ("<<party_bail_score<<")\n";}}
-                        if(hom->showing()){assets::HudHomScoringScreen::Data d;d.score=party_bail_score;hom->set(d);}
+                        else if(party_hom_bail){party_hom_bail=false;if(hom->showing()){hom->show(false);const auto& m=party_hom_metrics;
+                            std::cout<<"PARTY_PLAY HoM score hidden ("<<party_bail_score<<"; speed "<<m.scores[0]<<" ("<<m.values[0]<<" m/s), drop "<<m.scores[1]<<" ("<<m.values[1]
+                                     <<" m), air "<<m.scores[2]<<" ("<<m.values[2]<<" s), duration "<<m.scores[3]<<" ("<<m.values[3]<<" s), rotation "<<m.scores[4]<<" ("<<m.values[4]<<" deg))\n";}}
+                        if(hom->showing()){assets::HudHomScoringScreen::Data d;d.score=party_bail_score;
+                            // HOM_GetBonusScores / HOM_GetBonusData: speed, drop, air time, bail duration, rotation (hom_bail.hpp Metrics)
+                            for(std::size_t i=0;i<5;++i){d.bonus_scores[i]=party_hom_metrics.scores[i];d.bonus_data[i]=party_hom_metrics.values[i];}
+                            hom->set(d);}
                         static std::set<std::string> hom_missing;for(const auto& m:hom->missing())if(hom_missing.insert(m).second)std::cout<<"PARTY_PLAY HoM score native not answered: "<<m<<'\n';}
                     // HUD2.StartCountdown: the 3-2-1-GO (hud2/hudcountdown) follows the countdown timer's whole seconds (INFERRED)
                     if(auto* cd=menu->hud_countdown_screen()){
