@@ -20,8 +20,11 @@ builds\bug-stuff\profile). Committed on the branch; not merged, not pushed. Sess
   --record + a script; --menu-input pad= presses do not reach the LB + B check). Fixed: the viewer's reference debug lines (50 m
   world axes, spawn arrow, map box) drawn over FE 55 (main.cpp gizmo visibility; only the HOST dropper without a sim keeps them).
   Found, NOT fixed: placed multi-hull-box props (barrier, kicker, bench) never fall asleep and creep (dmo_physics.hpp; Pylon
-  sleeps; messaged the dmo-frame-drops session, no answer yet); a ~45 ms main-thread hitch per place / delete (world copy sync,
-  dmo-frame-drops' area). No shared DMO collision code changed on this branch.
+  sleeps). dmo-frame-drops confirmed it is not theirs; analysed here: University's plaza rows sit 0..2 mm above the ground (seam
+  triangles), TU3's contact target applies restitution 0.4 on them, the barrier hops 0.065 m/s every step and never reaches
+  MinEnergy: the transcribed TU3 path (INFERRED TU3 does the same there), left unchanged pending a retail capture
+  (OBJECT_DROPPER.md). A ~45 ms main-thread hitch per place / delete (world copy sync, dmo-frame-drops' area). No shared DMO
+  collision code changed on this branch.
 - Checks: Release build of every target (`.TESTING BUILDS\builds\bug-stuff`, configured like build-main), ctest 195 / 195 (-j 4).
   Hidden muted runs (scratch profile / career save copies): Edit Skater > Accessories > Glasses before / after (lenses
   see-through; the depth-write pass changes 407 pixels, the arms over the hair); University ped_ahead=4 push run: knockdown at the

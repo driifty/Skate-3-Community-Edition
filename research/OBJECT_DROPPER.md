@@ -666,6 +666,16 @@ Found, not fixed here (DMO physics, viewer/examples/dmo_physics.hpp):
   ConstructionBarrier (3 boxes), KickerRampMedium (15) and BenchBarcelona keep |v| 0.01-0.07 m/s, |w| 0.02-0.07 rad/s and an
   energy of 1e-3..1e-2 (MinEnergy 1e-5) for 800+ ticks with 4-12 ground rows a tick; the barrier crept 0.33 m on flat ground in
   10 s. Every awake body is re-moved every frame (the dmo-frame-drops branch makes that cheap). The coplanar 4-row reduction
-  (world_contacts.cpp, 82779EB0) and the solve are TU3 transcriptions; the cause is not found.
+  (world_contacts.cpp, 82779EB0) and the solve are TU3 transcriptions.
+  Follow-up the same day (`SKATE3_DMO_RAW` / `SKATE3_DMO_ROWS` / `SKATE3_DMO_TRACE`): only the barrier's base box touches; its rows
+  come from several ground triangles of University's spawn plaza whose normals differ by ~2e-4, so the 4 kept rows (they span the
+  whole 3.6 x 0.74 m footprint) sit 0..2 mm above the ground. Where a row's predicted separation stays positive, the contact target
+  (publish_contact_candidate, contact_builder.cpp) applies the row's restitution (min(prop, world) = 0.4): the body hops by
+  0.4 x one step of gravity, |v| = 0.4 x 9.8 / 60 = 0.065 m/s, every step, and the sleep energy (sleep_tail, body_update.cpp:
+  |v|^2-type, not mass-weighted) never gets under MinEnergy 1e-5. The 1 kg pylon (restitution 0.35, a 0.3 m footprint) damps out
+  and sleeps. Every step of this is the transcribed TU3 path (as research/park_editor/entry_exit.md found for the KickerRampMedium:
+  without the reduction it slept), so TU3 is INFERRED to keep such a prop awake on this ground too. Not changed: a sleep clamp or a
+  restitution threshold would be a guessed rule in solver code the skater shares. Needs retail evidence (a capture of a barrier
+  dropped on the University spawn plaza) before any change.
 - Each place / delete costs ~45 ms on the main thread (world copy snapshot ~28-35 ms + swap ~17-20 ms): a hitch per change
   (the dmo-frame-drops branch's area, listed there as open).
