@@ -339,6 +339,12 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   end; the OWNED emblem; riders (contest / 1-Up) and ambient skaters do not have (1) and (2). THE USER HAD THE TEST
   BUILD OPEN: everything was checked in a separately linked skate3_deck_viewer_dev.exe (session scratchpad
   build_dev.ps1); builds\career-story's real exe must be rebuilt (and the full ctest run) once their game is closed.
+- Then (2026-11-17; section 40; ae8305b, ff234c8): challenge riders (contest / 1-Up / race) take the leader's root + feet,
+  and the drawn deck is the nearer of the recorded deck and its half turn (fakie riders); the OWNED crest
+  (screens/challenge/ownthespot, OwnedItHUD; Show = SetState 0 then 1, Hide = SetState 0) replaces "Challenge
+  Complete!" after a win; the follow leader rides out his line after the end volume instead of freezing. The restart
+  framing is the goofy test skater, not a bug. OPEN: in the air the drawn board follows the record while the body
+  plays the graph's clip (large gaps on vert airs and flips); the user has not yet looked at any of report 5's fixes.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial

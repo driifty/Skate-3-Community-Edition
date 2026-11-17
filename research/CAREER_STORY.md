@@ -1258,3 +1258,50 @@ Hidden runs of `ftl_univ_03` with `--mission-leader-cam --mission-follow-diag 0.
 on the leader's trail every 40 frames, so the challenge does not fail) and `--mission-shot-at`; presented frame = the
 log's "graph grind ... at frame N" + about 75. The user had the test build open, so the exe was linked beside it as
 `skate3_deck_viewer_dev.exe` (session scratchpad `build_dev.ps1`; `run_hidden.ps1` takes `SKATE3_TEST_EXE_NAME`).
+
+## 40. Riders, the OWNED crest, the leader's ride-out, the restart framing (2026-11-17, after 7a3f3d0)
+
+Follow-ups of user report 5 (section 39).
+
+### Challenge riders get the leader's rules (ae8305b)
+
+- Contest / 1-Up / race riders are leader slots, so they already had the feet step; now they also take the leader's
+  root (Skeleton::UpdateRootTransforms placement, section 39).
+- New for all of them: on the ground the drawn deck is the recorded deck or the same deck turned half round about its
+  up axis, whichever is nearer the pose's own deck; the choice is kept through the air. A rider rides any pro's
+  recorded line, often switch / fakie, and the recorded deck pointed against the pose's for about a third of the ride
+  (1-Up, Cardiel, `board_gap=1`: 180 degrees), so the feet step would have carried the feet to the other ends. Retail's
+  effective deck turns half round the same way on the fakie flag (82453A58). Ground riding 39 -> 8 degrees mean.
+- Air: the gap stays large (60 to 110 degrees during flips, 75 on the air cycle of the 1-Up's vert airs): the drawn
+  board spins with the recorded trick while the body plays the graph's own flip / air clip. Not addressed.
+- street_univ_02 with `snaps=1`: rider pose snaps unchanged (2 each, all at placements and repositions).
+
+### The OWNED crest (ff234c8)
+
+Retail (the user's clip) shows a large crest with "OWNED" over the skater when a challenge is won; the port showed the
+plain "Challenge Complete!" text. RECOVERED (session notes `owned-emblem-report.md`, Sonnet, one IDA run on a fresh
+copy): HUD2 component 24 OwnedItHUD = `screens/challenge/ownthespot` (screen 26), component 25 KilledItHUD =
+`screens/challenge/killedit` (screen 27); one native class (vtable 82305F38): Show 8266A520 sends `SetState(0)` then
+`SetState(1)` (the movie's "Start": visible, gotoAndPlay), Hide 8266A588 `SetState(0)`; the word is fixed in each movie
+(ID_COMMON_OWNED / ID_CELEBRATE_KILLED). The port now shows ownthespot for a win (3.1 s, OwnedItHUDDisplayTime) and
+drives killedit the same way (it used the constant `kIntro_TopLeft`, which is 1 by value: same effect).
+`screens/nis/owned` is a different thing (a left-side banner with the spot owner's name).
+
+### The follow leader rides out his line (ff234c8)
+
+Retail: after entering the end volume Reda keeps rolling, finishes the bench grind and stops a few metres on. The port
+pinned him on entry, which froze him in that tick's pose (arms out, mid-landing) for the whole countdown. He now
+rides the rest of his line (path serial 11 ends 10 m past the end volume) and the route end stands him still.
+
+### The restart framing: not a port bug
+
+After a restart the player camera framed the player left of centre and the player's body hid Reda; retail frames the
+player right of centre. The test profile's skater is goofy (log: `CAS_RECORD ... stance goofy`); the user's retail
+character rides regular. The camera's side follows the stance, so the framing mirrors. Not changed.
+
+### "The tricks are wrong"
+
+The leader's tricks are the recorded line's (resolved through the TU3 scorable table). Comparing the user's two clips
+trick by trick is not reliable (different player paths, rubber band, a bail in the retail one). What was visibly wrong
+in the tricks was the feet and body against the board (section 39). Still different: in the air the board follows the
+record while the body plays the graph's clip (see Riders above).
