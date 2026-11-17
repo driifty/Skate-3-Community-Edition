@@ -120,6 +120,7 @@ struct Diagnostics {
     bool leader_switch_clip = false; // leader_switch=clip: ride the retail switch-riding leaf R_SWITCH_RIDE_N_0_N on flag-0x01 ground nodes instead of the graph
     bool leader_frame_board = true; // retail 82453AD0; leader_frame=skater restores the recorded skater frame
     bool leader_root_anim = true; // leader_root=board: the leader's body rooted in the recorded board frame at the line point (before 2026-11-16)
+    bool leader_air_board_pose = true; // leader_air_board=record: the leader's board in the air follows the recorded line (before 2026-11-17)
     bool leader_feet = true; // leader_feet=off: the leader's feet stay on the pose's own deck (no planting on the drawn deck)
     bool board_gap = false; // board_gap=1: print how far the leader's drawn board is turned from his pose's own deck, per graph tree
     bool ai_graph = true; // ai_graph=off: the ambient AI skaters keep the clip state machine (no stock-graph pose), to compare snaps=1
@@ -152,6 +153,7 @@ struct Diagnostics {
             else if (key == "board_gap") d.board_gap = value == "1";
             else if (key == "leader_feet") d.leader_feet = value != "off";
             else if (key == "leader_root") d.leader_root_anim = value != "board";
+            else if (key == "leader_air_board") d.leader_air_board_pose = value != "record";
             else if (key == "ai_graph") d.ai_graph = value != "off";
             else if (key == "ped_ahead") d.ahead = std::stof(value);
             else if (key == "ped_side") d.side = std::stof(value);
@@ -1005,7 +1007,7 @@ public:
                         for (std::size_t r = 0; r < 3; ++r) along += rest_board[lc * 4 + r] * clip_board[lc * 4 + r];
                         if (along < 0.f) for (std::size_t r = 0; r < 3; ++r) { rest_board[lc * 4 + r] = -rest_board[lc * 4 + r]; rest_board[wc * 4 + r] = -rest_board[wc * 4 + r]; }
                     }
-                    leader_board(a, board, &rest_board, static_cast<std::size_t>(leader_feet_rig_->axis[0]));
+                    leader_board(a, board, &rest_board, static_cast<std::size_t>(leader_feet_rig_->axis[0]), diag_.leader_air_board_pose);
                     note_board_gap(a, clip_board, board[0]);
                     if (a.air_board_q && a.board_rest) {
                         // off in the air (the feet leave the deck through a flip; the recorded deck spins): eased out over the
@@ -2882,7 +2884,7 @@ private:
         return rig.valid();
     }
     // `rest_board`: the deck of the bank's riding pose on the skater's root as it stands (null: the live pose's deck).
-    static void leader_board(const AiSlot& a, std::vector<Mat4>& board, const Mat4* rest_board, std::size_t long_axis = 2) {
+    static void leader_board(const AiSlot& a, std::vector<Mat4>& board, const Mat4* rest_board, std::size_t long_axis = 2, bool air_board_from_pose = false) {
         if (!a.board_rest && a.move == Move::ride && a.regular_stance && a.air_board_q && !a.airborne) {
             // The deck's rotation in the recorded board frame, taken once while riding regular on the ground. From the bank's
             // riding pose: the live pose's deck is leaning, pushing or blending at that tick, and the lean it had then stayed
@@ -2891,6 +2893,13 @@ private:
             a.board_rest = render::multiply(transposed_rotation(board_frame), rotation_only(rest_board ? *rest_board : board[0]));
         }
         if (!a.air_board_q || !a.board_rest) return;
+        // ==== career story ==== in the air the board is the animation's: retail places an airborne skater's board on the
+        // animation's board part (the hook target, SkeletonRootFrames::animated_board_target 82BDDA5C; the player's port does
+        // the same), so a flip spins the board the way the body's flip clip does. Drawn from the record the board spun its own
+        // way under a body doing another (Shingo's Turn and the 1-Up: 60 to 110 degrees apart through the flips, 75 on vert
+        // airs, board_gap=1). The graph's flip trees run INTO / OUT now, so the catch completes (the 2026-11-03 "dark catch"
+        // was the clip bridge's time-fitted pop clips). leader_air_board=record restores the recorded spin.
+        if (a.airborne && air_board_from_pose) return;
         Mat4 pose = render::multiply(rotation_only(pose_matrix(*a.air_board_q, {0.f, 0.f, 0.f})), *a.board_rest);
         pose[12] = board[0][12]; pose[13] = board[0][13]; pose[14] = board[0][14];
         if (a.board_pos) { pose[12] = (*a.board_pos)[0]; pose[13] = (*a.board_pos)[1]; pose[14] = (*a.board_pos)[2]; } // the board is where the line has it

@@ -1305,3 +1305,15 @@ The leader's tricks are the recorded line's (resolved through the TU3 scorable t
 trick by trick is not reliable (different player paths, rubber band, a bail in the retail one). What was visibly wrong
 in the tricks was the feet and body against the board (section 39). Still different: in the air the board follows the
 record while the body plays the graph's clip (see Riders above).
+
+### The board in the air is the animation's (2026-11-17 later)
+
+In the air the leader's and riders' board is now the pose's own deck (the flip clip's board), not the recorded board
+quaternion: retail places an airborne skater's board on the animation's board part (the hook target,
+SkeletonRootFrames::animated_board_target 82BDDA5C; the player's port does the same). Drawn from the record the board
+spun its own way while the body did the graph's flip (runs `flipR` / `flipP`, Shingo's Turn kickflip and varial
+kickflip: before, the board stood on end a foot away from the feet; now it flips under them and is caught). The
+2026-11-03 "dark catch" that made the record the choice came from the clip bridge's time-fitted pop clips; the graph's
+flip trees run INTO / OUT and the catch completes. `SKATE3_LW_DIAG=leader_air_board=record` restores the old board.
+Not changed: on the 1-Up's vert airs Cardiel goes nearly upside down over the coping (the root follows the recorded
+skater frame); not compared with retail.
