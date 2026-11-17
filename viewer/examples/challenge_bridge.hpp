@@ -162,6 +162,13 @@ public:
     bool path_started(int player) const { return started_.contains(player); }    // AI.StartPath
     bool simulation_paused() const { return running_ && sim_paused_; }           // Pause.PauseSimulation
     bool pause_menu_enabled() const { return !running_ || pause_menu_; }         // Pause.Enable / DisablePauseMenuAndBackpack
+    // ==== career story ==== SessionMarker.Disable / EnableSetSessionMarker and Disable / EnableUseSessionMarker (0x82D4E4E0 / 488,
+    // 0x82D4E590 / 538, RECOVERED: the challenge teleport manager's per-activity overrides: while one is on the player can not set /
+    // use a marker); SetSessionMarker (0x82D4E3D8: a marker at the player as he stands) and ClearSessionMarker (0x82D4E400).
+    bool marker_set_allowed() const { return !running_ || !marker_set_blocked_; }
+    bool marker_use_allowed() const { return !running_ || !marker_use_blocked_; }
+    bool take_marker_set() { return std::exchange(marker_set_request_, false); }
+    bool take_marker_clear() { return std::exchange(marker_clear_request_, false); }
     bool component_visible(int component) const { // HUD2.Show (HUD2.eHUDComponent)
         const auto it = components_.find(component);
         return it != components_.end() && it->second;
@@ -404,6 +411,12 @@ public:
             }
             return;
         }
+        if (n == "SessionMarker.DisableSetSessionMarker") { marker_set_blocked_ = true; return; }
+        if (n == "SessionMarker.EnableSetSessionMarker") { marker_set_blocked_ = false; return; }
+        if (n == "SessionMarker.DisableUseSessionMarker") { marker_use_blocked_ = true; return; }
+        if (n == "SessionMarker.EnableUseSessionMarker") { marker_use_blocked_ = false; return; }
+        if (n == "SessionMarker.SetSessionMarker") { marker_set_request_ = true; return; }
+        if (n == "SessionMarker.ClearSessionMarker") { marker_clear_request_ = true; return; }
         if (n == "HUD2.StartTimer") { hud_timer_ = integer(r, 1); components_[kTimerHud] = true; return; }
         if (n == "HUD2.StartCountdown") { hud_countdown_ = integer(r, 1); components_[kCountdownHud] = true; return; }
         if (n == "HUD2.ShowCentralMessage" || n == "HUD2.ShowCustomCentralMessage") {
@@ -804,6 +817,7 @@ private:
     struct TeamRow { float value = 0.f; int rank = 1; bool highlight = false; };
     std::array<TeamRow, 2> team_rows_;
     std::array<std::string, 2> team_names_;                   // Teams.SetName, without the '#'
+    bool marker_set_blocked_ = false, marker_use_blocked_ = false, marker_set_request_ = false, marker_clear_request_ = false; // SessionMarker.*
     bool board_teams_ = false;
     std::vector<std::string> shown_rows_;
     std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path
@@ -1351,6 +1365,7 @@ private:
     }
 
     void start(const std::string& id) {
+        marker_set_blocked_ = marker_use_blocked_ = marker_set_request_ = marker_clear_request_ = false; // (the overrides are the activity's)
         // The graph families the game can answer so far (set_driven_graphs): the others stop where they wait for a message
         // nothing sends yet (a photo's NIS, a race's gates, contest rounds ...), so the host's own flow keeps running them.
         if (const auto* candidate = runtime_.activity(id); candidate && !driven_.empty() && !driven_.contains(candidate->graph.name)) {

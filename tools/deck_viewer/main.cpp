@@ -10104,6 +10104,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // = 500 -> Player1332 = 3 -> State77 PhysicsRequestsDismount -> 500. That is the respawn reply's route. RECOVERED
         // (research/SESSION_MARKER.md). Second: true when it ran the HOST return (no respawn owner: the T reset at the mark).
         const auto marker_step=[&](bool set,bool use)->std::pair<viewer::marker::SessionMarker::Result,bool>{
+#if defined(SKATE3_HAS_CHALLENGE)
+            if(challenge_bridge){ // ==== career story ==== the running challenge's marker overrides and requests (ChallengeBridge)
+                if(set&&!challenge_bridge->marker_set_allowed()){set=false;static std::uint64_t told=0;if(told!=lab.ticks()/600){told=lab.ticks()/600;std::cout<<"MARKER set refused: the challenge disables it (DisableSetSessionMarker)"<<std::endl;}}
+                if(use&&!challenge_bridge->marker_use_allowed())use=false;
+                if(challenge_bridge->take_marker_clear()){session_marker.clear();std::cout<<"MARKER cleared by the challenge (ClearSessionMarker)"<<std::endl;}
+                if(challenge_bridge->take_marker_set()){set=true;std::cout<<"MARKER set by the challenge (SetSessionMarker)"<<std::endl;}
+            }
+#endif
             const bool off_board=rf::state_category(state)==500u;
             const auto& tu3=off_board||publication.state_59?marker_offboard_82591E30:marker_riding_82591E30;
             viewer::marker::Mark here{};
