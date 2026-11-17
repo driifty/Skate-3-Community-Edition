@@ -1,3 +1,8 @@
+DMO-FRAME-DROPS CLEANED UP (2026-11-17 evening; user: "Yes, clean up"). This supersedes the "Left as they were" line below. The
+worktree's four junctions (private, work, research\private, src\generated) were removed as links first; main's folders are intact.
+The worktree was moved out to the session scratchpad and pruned. Branch `dmo-frame-drops` was deleted (it was e7a6ba0, merged).
+`.TESTING BUILDS\builds\dmo-frame-drops` and `dmo-frame-drops.bat` were deleted.
+
 DMO-FRAME-DROPS MERGED (2026-11-17 evening, the dmo-frame-drops side session; user: "eh just merge it"). The branch was rebased
 onto main b9eaf43 and built + ctest in its worktree (181/181, including board_world_split_query_runs), then merged with --no-ff as
 a6afff4. Not pushed. Corrections to the two entries below:
