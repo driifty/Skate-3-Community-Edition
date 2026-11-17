@@ -154,7 +154,10 @@ public:
     void set_rider(int player, missions::Point position, float seconds_to_finish) {
         if (player > 0) riders_[player] = {position, seconds_to_finish};
     }
-    void clear_riders() { riders_.clear(); }
+    void clear_riders() { riders_.clear(); player_eta_.reset(); }
+    // ==== career story ==== the player's estimated time to finish (Race.GetEstimatedTimeToFinish(0)): the race graph ranks every
+    // racer by it every 1.5 s (RacePassTimerUpdate; the position HUD). Unset it answered 1 s, so the player was always first.
+    void set_player_eta(std::optional<float> seconds) { player_eta_ = seconds; }
 
     // ---- what the game reads --------------------------------------------------------------------------------------------
     bool pinned(int player) const { return pinned_.contains(player); }           // AI.PinAI / UnpinAI (0 = the player)
@@ -595,7 +598,9 @@ public:
         // Race.GetEstimatedTimeToFinish(id): seconds the racer still needs; strictly positive for an unfinished racer (the race
         // graph sorts unfinished AIs behind the player by countup + this).
         if (r.name == "Race.GetEstimatedTimeToFinish") {
-            const auto it = riders_.find(integer(r, 0));
+            const int racer = integer(r, 0);
+            if (racer == 0 && player_eta_) return challenge::Value{std::max(0.1f, *player_eta_)};
+            const auto it = riders_.find(racer);
             return challenge::Value{it == riders_.end() ? 1.f : std::max(0.1f, it->second.second)};
         }
         // Progression.GetChallengeCompletionType(self): the stored completion of the running challenge (Challenge.EActivityCompletionType:
@@ -817,6 +822,7 @@ private:
     struct TeamRow { float value = 0.f; int rank = 1; bool highlight = false; };
     std::array<TeamRow, 2> team_rows_;
     std::array<std::string, 2> team_names_;                   // Teams.SetName, without the '#'
+    std::optional<float> player_eta_;                         // set_player_eta
     bool marker_set_blocked_ = false, marker_use_blocked_ = false, marker_set_request_ = false, marker_clear_request_ = false; // SessionMarker.*
     bool board_teams_ = false;
     std::vector<std::string> shown_rows_;
@@ -973,6 +979,15 @@ public:
         model.status = dpo_status_;
         model.first = dpo_a_.value_or(-1.f);
         model.second = dpo_b_.value_or(-1.f);
+        // ==== career story ==== the race's position DPO: the graph sets it once (DPOSetParams(1, NumCompetitors)) and the native
+        // race manager keeps the place current from the racers' estimated times to finish (it sorts on them:
+        // SortPlayerInfoOnEstimatedTimeToFinish; INFERRED that the DPO shows that rank). The player's place = 1 + the racers who
+        // need less time (finished racers need none).
+        if (dpo_title_ == "ID_DPO_POSITION" && player_eta_ && !riders_.empty()) {
+            int ahead = 0;
+            for (const auto& [id, rider] : riders_) ahead += rider.second < *player_eta_ ? 1 : 0;
+            model.first = static_cast<float>(1 + ahead);
+        }
         return model;
     }
     bool leaderboard_movie = false;
