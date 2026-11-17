@@ -1,0 +1,45 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "game",
+      "displayName": "Game",
+      "description": "The game (deck viewer), viewer, missions and every test. Needs your Skate 3 files set up by SETUP.cmd (research/DEV_SETUP.md).",
+      "binaryDir": "${sourceDir}/build/game",
+      "cacheVariables": {
+        "SKATE3_BUILD_VIEWER": "ON",
+        "SKATE3_BUILD_DECK_VIEWER": "ON",
+        "SKATE3_BUILD_FEATURE_VIEWER": "ON",
+        "SKATE3_BUILD_MISSIONS": "ON",
+        "SKATE3_REQUIRE_GAME_FILES": "ON"
+      }
+    },
+    {
+      "name": "lab",
+      "displayName": "Physics lab only",
+      "description": "The physics core and its tests; builds without game files or the Vulkan SDK.",
+      "binaryDir": "${sourceDir}/build/lab"
+    }
+  ],
+  "buildPresets": [
+    { "name": "game", "configurePreset": "game", "configuration": "Release" },
+    { "name": "lab", "configurePreset": "lab", "configuration": "Release" }
+  ],
+  "testPresets": [
+    {
+      "name": "game",
+      "configurePreset": "game",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true },
+      "execution": { "jobs": 8 }
+    },
+    {
+      "name": "lab",
+      "configurePreset": "lab",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true },
+      "execution": { "jobs": 8 }
+    }
+  ]
+}

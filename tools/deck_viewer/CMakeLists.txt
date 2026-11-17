@@ -21,7 +21,12 @@ endif()
 # The game's Windows icon (Explorer, the title bar, the taskbar; the playtest ships this exe as _internal\skate3.exe).
 # Icon resource 1, which viewer/src/win32_window.cpp loads for the window class. The .ico is the user's artwork, kept in the
 # ignored private/ folder: without it the exe builds as before, with Windows' default icon.
-set(SKATE3_APP_ICON "${CMAKE_SOURCE_DIR}/private/branding/skate3.ico" CACHE FILEPATH "Icon embedded in the deck viewer (skipped when missing)")
+# The icon is the user's own art made from the game's: it stays out of git, in local/branding (or an older private/branding).
+set(_skate3_icon "${CMAKE_SOURCE_DIR}/local/branding/skate3.ico")
+if(NOT EXISTS "${_skate3_icon}")
+  set(_skate3_icon "${CMAKE_SOURCE_DIR}/private/branding/skate3.ico")
+endif()
+set(SKATE3_APP_ICON "${_skate3_icon}" CACHE FILEPATH "Icon embedded in the deck viewer (skipped when missing)")
 if(WIN32 AND EXISTS "${SKATE3_APP_ICON}")
   file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/skate3_app_icon.rc" CONTENT "1 ICON \"${SKATE3_APP_ICON}\"\n")
   target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/skate3_app_icon.rc")
@@ -31,11 +36,13 @@ if(SKATE3_DECK_VIEWER_OUTPUT_NAME)
   set_target_properties(skate3_deck_viewer PROPERTIES OUTPUT_NAME "${SKATE3_DECK_VIEWER_OUTPUT_NAME}")
 endif()
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_pad_input Xinput9_1_0 winmm)
+# ==== dev setup ==== the stock tree and profiles the game builds from the retail db.big / miscload.big (research/DEV_SETUP.md)
+target_link_libraries(skate3_deck_viewer PRIVATE skate3_retail_cache)
 target_compile_definitions(skate3_deck_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 
 # The runtime reader uses the same XEX mapper as tools/xex_dump.cpp. Legacy
 # builds without the SDK can still accept their existing explicit --exe-image.
-find_package(rexglue CONFIG QUIET PATHS "${CMAKE_SOURCE_DIR}/private/tools/rexglue-sdk/win-amd64")
+find_package(rexglue CONFIG QUIET PATHS "${SKATE3_DEPS_DIR}/rexglue-sdk-0.10.0/win-amd64" "${CMAKE_SOURCE_DIR}/private/tools/rexglue-sdk/win-amd64")
 if(TARGET rex::system AND TARGET rex::kernel)
   add_library(skate3_retail_tu3 STATIC retail_tu3.cpp)
   target_compile_features(skate3_retail_tu3 PRIVATE cxx_std_23)
@@ -133,9 +140,6 @@ endif()
 add_executable(skate3_cas_bank_tests cas_bank_tests.cpp)
 target_link_libraries(skate3_cas_bank_tests PRIVATE skate3_anim_host skate3_assets)
 set(_cas_bank_data "${SKATE3_GAME_DATA_DIR}")
-if(NOT _cas_bank_data AND EXISTS "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/anim/cac_edit_male.abin")
-  get_filename_component(_cas_bank_data "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data" ABSOLUTE)
-endif()
 if(_cas_bank_data)
   add_test(NAME cas_bank_tests COMMAND skate3_cas_bank_tests "${_cas_bank_data}" "${CMAKE_SOURCE_DIR}")
 endif()
@@ -181,14 +185,14 @@ add_test(NAME manual_cam_step COMMAND skate3_manual_cam_tests)
 get_filename_component(_deck_viewer_private "${CMAKE_CURRENT_SOURCE_DIR}/../../private" ABSOLUTE)
 # Evaluated graph pose -> 24 physical parts, word-exact against the S3POSE03
 # export that fed the drives before (owned stock data; data-gated).
-if(EXISTS "${SKATE3_PART_SET_TRANSFORM_INC}" AND EXISTS "${SKATE3_JOINT_BUILD_INC}") # physics_bone_frame transcription
+if(SKATE3_HAS_TU3_CODE) # physics_bone_frame transcription
   add_executable(skate3_anim_parts_tests anim_parts_tests.cpp)
   target_link_libraries(skate3_anim_parts_tests PRIVATE skate3_anim_host skate3_core)
 endif()
-if(TARGET skate3_anim_parts_tests AND EXISTS "${SKATE3_STOCK_ASSET_ROOT}/private/stock/data/anim/OnBoard.abin"
-   AND EXISTS "${_deck_viewer_private}/skater-drives.s3skel" AND EXISTS "${_deck_viewer_private}/ollie.s3pose")
+if(TARGET skate3_anim_parts_tests AND SKATE3_HAS_STOCK
+   AND SKATE3_HAS_P_skater_drives_s3skel AND SKATE3_HAS_P_ollie_s3pose)
   add_test(NAME anim_parts_s3pose03 COMMAND skate3_anim_parts_tests "${SKATE3_STOCK_ASSET_ROOT}"
-           "${_deck_viewer_private}/skater-drives.s3skel" "${_deck_viewer_private}/ollie.s3pose")
+           "${SKATE3_P_skater_drives_s3skel}" "${SKATE3_P_ollie_s3pose}")
 endif()
 # Air reckoning port (air_reckoning.hpp: Reckoning::UpdateAirStates 82D8DBD8,
 # BodySpin, BodyFlip) bit-exact against the private Rust reference trace
@@ -197,11 +201,7 @@ endif()
 add_executable(skate3_air_reckoning_tests air_reckoning_tests.cpp)
 target_link_libraries(skate3_air_reckoning_tests PRIVATE skate3_anim_host skate3_core)
 get_filename_component(_air_reckoning_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/air-reckoning-ref-stage/trace.txt" ABSOLUTE)
-if(SKATE3_GAME_DATA_DIR)
-  set(_air_reckoning_db "${SKATE3_GAME_DATA_DIR}/big/db.big")
-else() # the viewer's default owned data folder (main.cpp)
-  get_filename_component(_air_reckoning_db "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/big/db.big" ABSOLUTE)
-endif()
+set(_air_reckoning_db "${SKATE3_GAME_DATA_DIR}/big/db.big") # skate 3 files/prepared (cmake/Skate3GameFiles.cmake)
 add_test(NAME air_reckoning_vs_rust COMMAND skate3_air_reckoning_tests "${_air_reckoning_trace}" "${_air_reckoning_db}")
 # Air trajectory selector port (air_trajectory.*: TrajectorySelector 82D67848 /
 # 82D68800, world trajectory query 82E099A0, PhysicsAir launch scheduling and
@@ -274,11 +274,7 @@ add_test(NAME state_selector_rust_tests COMMAND skate3_state_selector_tests)
 get_filename_component(_state_selector_trace
   "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/state-selector-ref-stage/selector-trace.txt" ABSOLUTE)
 add_test(NAME state_selector_vs_rust COMMAND skate3_state_selector_tests --vs-rust "${_state_selector_trace}")
-if(SKATE3_GAME_DATA_DIR)
-  set(_state_selector_db "${SKATE3_GAME_DATA_DIR}/big/db.big")
-else() # the viewer's default owned data folder (main.cpp)
-  get_filename_component(_state_selector_db "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/big/db.big" ABSOLUTE)
-endif()
+set(_state_selector_db "${SKATE3_GAME_DATA_DIR}/big/db.big") # skate 3 files/prepared (cmake/Skate3GameFiles.cmake)
 get_filename_component(_state_selector_listing
   "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/anim-collections/collections.tsv" ABSOLUTE)
 if(EXISTS "${_state_selector_db}" AND EXISTS "${_state_selector_listing}")
@@ -314,7 +310,7 @@ add_executable(skate3_living_world_tests living_world_tests.cpp)
 target_link_libraries(skate3_living_world_tests PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_assets)
 target_compile_definitions(skate3_living_world_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_test(NAME living_world_navmesh COMMAND skate3_living_world_tests)
-if(EXISTS "${SKATE3_STOCK_ASSET_ROOT}/private/stock/data/anim/PedestrianSkeletonPres.abin" AND EXISTS "${_air_reckoning_db}")
+if(SKATE3_HAS_STOCK AND EXISTS "${_air_reckoning_db}")
   add_test(NAME living_world_locomotion_stock COMMAND skate3_living_world_tests --stock "${SKATE3_STOCK_ASSET_ROOT}" "${_air_reckoning_db}")
 endif()
 # Board physics-to-animation blend port (board_animation.hpp: capture 82C04368,
@@ -347,8 +343,11 @@ if(TARGET skate3_missions)
   if(MSVC)
     target_compile_options(skate3_career_save_tests PRIVATE /W4 /WX /permissive-)
   endif()
-  get_filename_component(_career_avcid "${CMAKE_SOURCE_DIR}/../../xbox modding/black box/saves/character saves/avcid/SKATER.P" ABSOLUTE)
-  add_test(NAME career_save_tests COMMAND skate3_career_save_tests "${CMAKE_SOURCE_DIR}/private/mission-data" "${_career_avcid}")
+  set(_career_avcid "${CMAKE_SOURCE_DIR}/local/saves/avcid/SKATER.P") # optional: one of your own Xbox character saves
+  # The challenge / action names come from the converted mission export (private/mission-data, research/DEV_SETUP.md Tier 3).
+  if(EXISTS "${CMAKE_SOURCE_DIR}/private/mission-data/missions.csv")
+    add_test(NAME career_save_tests COMMAND skate3_career_save_tests "${CMAKE_SOURCE_DIR}/private/mission-data" "${_career_avcid}")
+  endif()
 endif()
 # PhysicsGround ordinary riding port (ground_riding.hpp: manual controller 82C047F0, heading,
 # speed wobble, ground force, speed model, slide friction, pumping, straighten, anti flip,
@@ -379,12 +378,12 @@ add_test(NAME speed_wobble_tu3 COMMAND skate3_ground_riding_tests --tu3-wobble "
 add_executable(skate3_wipeout_tests wipeout_tests.cpp wipeout_vs_rust.cpp grind_core.cpp air_trajectory.cpp)
 target_link_libraries(skate3_wipeout_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
 add_test(NAME wipeout_rust_tests COMMAND skate3_wipeout_tests)
-if(EXISTS "${_air_reckoning_db}" AND EXISTS "${_deck_viewer_private}/skater-drives.s3skel")
-  add_test(NAME wipeout_stock_settings COMMAND skate3_wipeout_tests --stock "${_air_reckoning_db}" "${_deck_viewer_private}/skater-drives.s3skel")
+if(EXISTS "${_air_reckoning_db}" AND SKATE3_HAS_P_skater_drives_s3skel)
+  add_test(NAME wipeout_stock_settings COMMAND skate3_wipeout_tests --stock "${_air_reckoning_db}" "${SKATE3_P_skater_drives_s3skel}")
 endif()
 get_filename_component(_wipeout_trace "${CMAKE_CURRENT_SOURCE_DIR}/../../research/private/wipeout-ref-stage/trace.txt" ABSOLUTE)
 add_test(NAME wipeout_vs_rust COMMAND skate3_wipeout_tests --vs-rust "${_wipeout_trace}" "${_air_reckoning_db}"
-         "${_deck_viewer_private}/skater-drives.s3skel")
+         "${SKATE3_P_skater_drives_s3skel}")
 
 # ==== wallride ====
 # Wall ride feed (wallride.hpp: the wall probe 82C01F10 and its sixth StartBoard query,
@@ -520,8 +519,21 @@ target_link_libraries(skate3_scoring_tests PRIVATE skate3_core)
 add_test(NAME scoring_rules COMMAND skate3_scoring_tests)
 add_executable(skate3_scoring_retail_tests ../../tests/scoring_retail_tests.cpp)
 target_link_libraries(skate3_scoring_retail_tests PRIVATE skate3_core skate3_assets)
-set(SKATE3_SCORING_DB "${CMAKE_SOURCE_DIR}/../skate 3 data/game/data/big/db.big" CACHE FILEPATH "Retail db.big for the scoring vault tests")
-set(SKATE3_SCORING_TU3_IMAGE "${CMAKE_SOURCE_DIR}/private/menu/tu3-mapped.bin" CACHE FILEPATH "TU3 image (tools/prepare_tu3.py) for the scoring tests")
-if(EXISTS "${SKATE3_SCORING_DB}" AND EXISTS "${SKATE3_SCORING_TU3_IMAGE}")
+# The scoring vault tests: the prepared db.big and the build's own TU3 image (cmake/Skate3GameFiles.cmake); -D values win.
+set(SKATE3_SCORING_DB "" CACHE FILEPATH "Retail db.big for the scoring vault tests")
+set(SKATE3_SCORING_TU3_IMAGE "" CACHE FILEPATH "TU3 image for the scoring tests")
+if(NOT SKATE3_SCORING_DB AND SKATE3_GAME_DATA_DIR)
+  set(SKATE3_SCORING_DB "${SKATE3_GAME_DATA_DIR}/big/db.big")
+endif()
+set(_scoring_image_built OFF)
+if(NOT SKATE3_SCORING_TU3_IMAGE)
+  if(SKATE3_TU3_CODE_FROM_GAME)
+    set(SKATE3_SCORING_TU3_IMAGE "${SKATE3_TU3_CODE_DIR}/tu3-mapped.bin")
+    set(_scoring_image_built ON)
+  else()
+    set(SKATE3_SCORING_TU3_IMAGE "${CMAKE_SOURCE_DIR}/private/menu/tu3-mapped.bin")
+  endif()
+endif()
+if(EXISTS "${SKATE3_SCORING_DB}" AND (_scoring_image_built OR EXISTS "${SKATE3_SCORING_TU3_IMAGE}"))
   add_test(NAME scoring_retail_vault COMMAND skate3_scoring_retail_tests "${SKATE3_SCORING_DB}" "${SKATE3_SCORING_TU3_IMAGE}")
 endif()

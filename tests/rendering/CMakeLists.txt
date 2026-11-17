@@ -18,7 +18,7 @@ target_compile_definitions(skate3_asset_tests PRIVATE
   SKATE3_GAME_DATA_DIR="${SKATE3_GAME_DATA_DIR}"
   # Optional pause-menu inputs: the ignored extracted front end and the user's TU3 memory image.
   SKATE3_RETAIL_UI_DIR="${SKATE3_REPO_ROOT}/work/retail-ui"
-  SKATE3_TU3_IMAGE="${SKATE3_REPO_ROOT}/../skate 3 recomp/.local/tu3-reference/tu3-mapped.bin")
+  SKATE3_TU3_IMAGE="${SKATE3_TU3_CODE_DIR}/tu3-mapped.bin")
 if(MSVC)
   target_compile_options(skate3_asset_tests PRIVATE /W4 /WX /permissive-)
 endif()

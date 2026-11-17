@@ -2887,7 +2887,7 @@ struct VulkanRenderer::Impl {
         VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
         // The enabled device features are part of the driver's pipeline key: a BC-enabled device (world textures) misses every entry a
         // device without it saved, and the driver did not add the new pipelines to the shared blob (2 s per load, 2026-11-10).
-        return std::filesystem::path("private")/("vulkan-map-"+std::to_string(hash_words(map_vert_spv))+"-"+std::to_string(variants)+"-"+std::to_string(props.vendorID)+"-"+std::to_string(props.deviceID)+"-"+std::to_string(props.driverVersion)+(bc_supported?"-bc":"")
+        return std::filesystem::path("local/cache")/("vulkan-map-"+std::to_string(hash_words(map_vert_spv))+"-"+std::to_string(variants)+"-"+std::to_string(props.vendorID)+"-"+std::to_string(props.deviceID)+"-"+std::to_string(props.driverVersion)+(bc_supported?"-bc":"")
                                                      +(map_fixed_slots?"-L"+std::to_string(map_fixed_slots)+"x"+std::to_string(map_fixed_cubes):std::string())+".cache");
     }
     void load_map_pipeline_cache() {
@@ -2927,7 +2927,7 @@ struct VulkanRenderer::Impl {
             if(vkGetPipelineCacheData(device,map_pipeline_cache,&size,data.data())!=VK_SUCCESS)return;
             data.resize(size);
             const std::array<std::uint64_t,3> envelope{0x3148434143333353ull,size,cache_hash(data)};
-            if(!skate3::io::is_directory("private"))return;
+            {std::error_code dir_error;skate3::io::create_directories("local/cache",dir_error);if(dir_error)return;} // ==== dev setup ==== your machine's caches: local/cache
             const auto destination=map_cache_path();
             auto temp=destination;temp+="."+std::to_string(GetCurrentProcessId())+".tmp";
             {skate3::io::ofstream file(temp,std::ios::binary|std::ios::trunc);file.write(reinterpret_cast<const char*>(envelope.data()),24);file.write(data.data(),static_cast<std::streamsize>(size));file.close();if(!file)return;}

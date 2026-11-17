@@ -12,5 +12,6 @@ struct RetailWorldLighting {std::array<float,4> direction{},response{};float vie
   // g_fAnimationTime.y: db.big rendering / tree field 0xA5EBB314832D0BBB (WorldPresentation +0x1D4, 0x82791628; research/TREE_ANIMATION.md).
   float animation_time_y=0.f;};
 // `native_sky`: the world sky read from the game data (assets::load_world_sky); else private/retail-sky/<map>.s3skater when present.
-RetailWorldLighting load_retail_world_materials(assets::SkateMap&,const std::filesystem::path&,std::string_view,const assets::WorldSky* native_sky=nullptr);
+RetailWorldLighting load_retail_world_materials(assets::SkateMap&,const std::filesystem::path&,std::string_view,const assets::WorldSky* native_sky=nullptr,
+                                                const std::filesystem::path& water_tables={});
 }
