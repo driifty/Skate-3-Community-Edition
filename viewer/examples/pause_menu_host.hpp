@@ -202,6 +202,7 @@ public:
     assets::TrickDisplayScreen* trick_display_screen()const{return trick_display.get();}
     assets::HudCentralScreen* hud_central_screen()const{return hud_central.get();}
     assets::KilledItScreen* killed_it_screen()const{return killed_it_.get();} // ==== career chain ==== KilledItHUD (screens/challenge/killedit)
+    assets::KilledItScreen* owned_it_screen()const{return owned_it_.get();}   // ==== career story ==== OwnedItHUD (screens/challenge/ownthespot)
     assets::HudTutorialScreen* hud_tutorial_screen()const{return hud_tutorial_.get();} // ==== career chain ==== tutorial callouts
     // ==== missions ==== the end-of-challenge screen (hudComponents/endchallenge_small).
     // A loss opens hudComponents/challengefailed_small instead (FrontEndState_EndChallengeOptions screens 42 / 45; same
@@ -1011,6 +1012,7 @@ public:
         if(hud_central){for(const auto& cue:hud_central->sounds)dispatch_sound(cue);hud_central->sounds.clear();}
         if(chyron){for(const auto& cue:chyron->sounds)dispatch_sound(cue);chyron->sounds.clear();}
         if(hud_objective){for(const auto& cue:hud_objective->sounds)dispatch_sound(cue);hud_objective->sounds.clear();}
+        if(owned_it_){for(const auto& cue:owned_it_->sounds)dispatch_sound(cue);owned_it_->sounds.clear();owned_it_->requests.clear();}
         if(killed_it_){for(const auto& cue:killed_it_->sounds)dispatch_sound(cue);killed_it_->sounds.clear();
             for(const auto& r:killed_it_->requests)std::cout<<"KILLED_IT movie request "<<r<<" (render effect / camera shake not ported)\n";killed_it_->requests.clear();}
         for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get(),end_photo_.get(),end_teams_.get(),end_magazine_.get()})if(screen){for(const auto& cue:screen->sounds)dispatch_sound(cue);screen->sounds.clear();}
@@ -1023,6 +1025,7 @@ public:
         if(trick_display&&hud&&!pause_fe->active()&&!loading_outro){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(hud_central&&!pause_fe->active()&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
         if(killed_it_&&!pause_fe->active()&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
+        if(owned_it_&&!pause_fe->active()&&!loading_outro){owned_it_->update(dt);owned_it_->render(pause_vertices,pause_batches);} // ==== career story ==== OWNED crest
         if(hud_objective&&!pause_fe->active()&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
         if(hud_distance&&!pause_fe->active()&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!pause_fe->active()&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
@@ -1417,6 +1420,7 @@ private:
         if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
         if(const auto movie=load_movie("source/screens/main/chyron"))try{chyron=std::make_unique<assets::ChyronScreen>(movie);}catch(const std::exception& e){std::cout<<"CHYRON unavailable: "<<e.what()<<"\n";}
         if(const auto killed=load_movie("source/screens/challenge/killedit"))try{killed_it_=std::make_unique<assets::KilledItScreen>(killed);}catch(const std::exception& e){std::cout<<"KILLED_IT unavailable: "<<e.what()<<"\n";}
+        if(const auto owned=load_movie("source/screens/challenge/ownthespot"))try{owned_it_=std::make_unique<assets::KilledItScreen>(owned,"ownthespot");}catch(const std::exception& e){std::cout<<"OWNED_IT unavailable: "<<e.what()<<"\n";}
         if(const auto central=load_movie("source/screens/hud2/hudcentral"))try{hud_central=std::make_unique<assets::HudCentralScreen>(central);}catch(const std::exception& e){std::cout<<"HUD_CENTRAL unavailable: "<<e.what()<<"\n";}
         if(const auto tutorial=load_movie("source/screens/hud2/hudtutorial"))try{hud_tutorial_=std::make_unique<assets::HudTutorialScreen>(tutorial);hud_tutorial_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}catch(const std::exception& e){std::cout<<"HUD_TUTORIAL unavailable: "<<e.what()<<"\n";}
         if(const auto objective=load_movie("source/screens/hud2/hudobjective2")){
@@ -2064,6 +2068,7 @@ private:
     std::unique_ptr<assets::HudCentralScreen> hud_central;
     std::unique_ptr<assets::ChyronScreen> chyron; // ==== music ==== main/chyron: the now-playing popup
     std::unique_ptr<assets::KilledItScreen> killed_it_;
+    std::unique_ptr<assets::KilledItScreen> owned_it_; // ==== career story ==== OwnedItHUD (screens/challenge/ownthespot)
     std::unique_ptr<assets::HudTutorialScreen> hud_tutorial_;
     std::unique_ptr<assets::HudObjectiveScreen> hud_objective;
     std::unique_ptr<assets::HudDistanceScreen> hud_distance;

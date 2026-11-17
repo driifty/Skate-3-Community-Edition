@@ -8535,8 +8535,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const std::array<float,3> me=player_at;
                     const auto lp=lw_system->leader_position();
                     if(active&&lp&&!mission_host->leader_reached_end_volume()&&mission_host->leader_inside_end_volume(*lp)){
-                        mission_host->leader_arrived();lw_system->pin_leader();
-                        std::cout<<"MISSION_ENDPOINT leader entered authored FTLEndVolume GUID "<<*active->follow_end_volume_id<<" at "<<(*lp)[0]<<','<<(*lp)[1]<<','<<(*lp)[2]<<"; leader pinned and endpoint indicator enabled"<<'\n';}
+                        // ==== career story ==== (the user's retail clip of Shingo's Turn, 2026-11-16) the leader rides on: he rolls out the rest of
+                        // his line past the end volume and stops on his board at its end (the route end stands him still). Pinned here he
+                        // froze in the pose of that tick (arms out, mid-landing) for the whole countdown.
+                        mission_host->leader_arrived();
+                        std::cout<<"MISSION_ENDPOINT leader entered authored FTLEndVolume GUID "<<*active->follow_end_volume_id<<" at "<<(*lp)[0]<<','<<(*lp)[1]<<','<<(*lp)[2]<<"; endpoint indicator enabled, the leader rides out his line"<<'\n';}
                     std::optional<float> to_leader;if(lp){const float dx=(*lp)[0]-me[0],dy=(*lp)[1]-me[1],dz=(*lp)[2]-me[2];to_leader=std::sqrt(dx*dx+dy*dy+dz*dz);}
                     // ==== career chain ==== a follow challenge's AI is its leader (AI.EnterAiBasedChallenge; ambient AI skaters are not part
                     // of it: INFERRED), and its objectives evaluate only once the leader is out and CountdownDelay has expired
@@ -11437,7 +11440,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(mission_host->presented_wins()!=central_completions){central_completions=mission_host->presented_wins();
                         const auto message=mission_host->central_complete_message();
                         const auto audio=mission_host->central_complete_audio_hook();
-                        const bool stamp=mission_host->last_completed_killed_it()&&menu->killed_it_screen(); // the KILLED IT stamp replaces the central text (INFERRED)
+                        // the celebration crest replaces the central text: KilledItHUD for a kill, OwnedItHUD (screens/challenge/ownthespot,
+                        // "OWNED") for a win (the graph shows the HUD; the user's retail clip of Shingo's Turn shows the OWNED crest and no text)
+                        const bool stamp=mission_host->last_completed_killed_it()?menu->killed_it_screen()!=nullptr:menu->owned_it_screen()!=nullptr;
                         if(!stamp)central->show({message.empty()?"ID_CHALLENGE_CENTRAL_MESSAGE_OBJECTIVE_CHALLENGECOMPLETE":message,0,audio.empty()?"kAUDIOHOOK_SUCCESS":audio},false);
                         // ==== career chain ==== allobjectivecomplete (7c2a044f) starts the Killed-It effect and shows KilledItHUD; the result options
                         // follow after the authored display time (RECOVERED challenge_local_data: KilledItHUDDisplayTime 3.3 s, OwnedItHUDDisplayTime 3.1 s
@@ -11445,9 +11450,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const bool killed=mission_host->last_completed_killed_it();
                         central_hide_frame=viewer.presented_frames()+(killed?198:186);
                         if(killed){killed_it_effect_frames=0;std::cout<<"KILLED_IT effect on (tKilledItEffect saturation 0.2, add -0.4, contrast 1.5 over 15 frames)"<<'\n';}
-                        if(killed&&menu->killed_it_screen()){menu->killed_it_screen()->show();std::cout<<"KILLED_IT shown (screens/challenge/killedit kIntro_TopLeft, 3.3 s)"<<'\n';}
+                        if(killed&&menu->killed_it_screen()){menu->killed_it_screen()->show();std::cout<<"KILLED_IT shown (screens/challenge/killedit SetState 0, 1; 3.3 s)"<<'\n';}
+                        if(!killed&&menu->owned_it_screen()){menu->owned_it_screen()->show();std::cout<<"OWNED_IT shown (screens/challenge/ownthespot SetState 0, 1; 3.1 s)"<<'\n';}
                         std::cout<<"HUD_CENTRAL challenge complete shown (SetState 4, kAUDIOHOOK_SUCCESS)"<<'\n';}
-                    if(mission_complete_shot&&(central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing()))&&viewer.presented_frames()==central_hide_frame-120){viewer.request_screenshot(*mission_complete_shot);std::cout<<"HUD_CENTRAL screenshot "<<mission_complete_shot->string()<<'\n';}
+                    if(mission_complete_shot&&(central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing())||(menu->owned_it_screen()&&menu->owned_it_screen()->showing()))&&viewer.presented_frames()==central_hide_frame-120){viewer.request_screenshot(*mission_complete_shot);std::cout<<"HUD_CENTRAL screenshot "<<mission_complete_shot->string()<<'\n';}
                     if(mission_host->failures()!=central_failures){central_failures=mission_host->failures(); // ==== missions ==== eChallengeFlow.Lose
                         const auto& message=mission_host->failed_message();
                         const auto audio=mission_host->central_failed_audio_hook();
@@ -11458,7 +11464,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         end_screen_opened=true;
                         if(menu->open_end_challenge({assets::EndMissionOption::ContinueRetry,assets::EndMissionOption::RetryQuit,assets::EndMissionOption::ChangeDifficulty},false,false))
                             std::cout<<"MISSION_END_SCREEN challengefailed_small opened (A Retry, B Quit, X Change Difficulty)"<<'\n';}
-                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing()))&&viewer.presented_frames()>=central_hide_frame&&central_completions&&!end_screen_opened&&!end_screen_lost&&!graph_running&&!graph_completed_challenge){
+                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing())||(menu->owned_it_screen()&&menu->owned_it_screen()->showing()))&&viewer.presented_frames()>=central_hide_frame&&central_completions&&!end_screen_opened&&!end_screen_lost&&!graph_running&&!graph_completed_challenge){
                         // ==== missions ==== objectives_shared: OpenContinueRetryDialog after the challenge result. Slots as
                         // SetEndChallengeOption stored them: Continue_Retry, Retry_Quit, then Unknown for a Win / Kill (else
                         // ChangeDifficulty).
@@ -11466,9 +11472,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const bool killed_it=mission_host->last_completed_killed_it();
                         if(menu->open_end_challenge({assets::EndMissionOption::ContinueRetry,assets::EndMissionOption::RetryQuit,assets::EndMissionOption::Unknown},true,killed_it))
                             std::cout<<"MISSION_END_SCREEN endchallenge_small opened ("<<(killed_it?"Killed It":"Owned It")<<", A Continue, B Retry)"<<'\n';}
-                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing()))&&viewer.presented_frames()>=central_hide_frame){central->hide();std::cout<<"HUD_CENTRAL hidden"<<'\n';
+                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing())||(menu->owned_it_screen()&&menu->owned_it_screen()->showing()))&&viewer.presented_frames()>=central_hide_frame){central->hide();std::cout<<"HUD_CENTRAL hidden"<<'\n';
                         if(killed_it_effect_frames){killed_it_effect_frames.reset();viewer.set_killed_it_effect({},0.f);std::cout<<"KILLED_IT effect off (StopKilledItEffect)"<<'\n';}
-                        if(menu->killed_it_screen()&&menu->killed_it_screen()->showing()){menu->killed_it_screen()->hide();std::cout<<"KILLED_IT hidden (kOutro)"<<'\n';}}
+                        if(menu->killed_it_screen()&&menu->killed_it_screen()->showing()){menu->killed_it_screen()->hide();std::cout<<"KILLED_IT hidden (SetState 0)"<<'\n';}
+                        if(menu->owned_it_screen()&&menu->owned_it_screen()->showing()){menu->owned_it_screen()->hide();std::cout<<"OWNED_IT hidden (SetState 0)"<<'\n';}}
                     if(menu->killed_it_screen())for(const auto& m:menu->killed_it_screen()->missing())if(central_missing.insert(m).second)std::cout<<"KILLED_IT native not answered: "<<m<<'\n';
                     for(const auto& m:central->missing())if(central_missing.insert(m).second)std::cout<<"HUD_CENTRAL native not answered: "<<m<<'\n';}
                 for(const auto& [frame,path]:mission_shots)if(viewer.presented_frames()==frame){viewer.request_screenshot(path);std::cout<<"MISSION_SHOT frame "<<frame<<" trail points "<<ftl_trail.size()<<" -> "<<path.string()<<'\n';}

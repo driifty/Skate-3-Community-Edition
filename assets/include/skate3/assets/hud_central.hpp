@@ -173,7 +173,11 @@ private:
 // Render.SetEffect / EnableRenderEffect for the screen effect), SetState(kOutro) leaves. The state values are read from the movie's class.
 class KilledItScreen final : public AptHost {
 public:
-    explicit KilledItScreen(std::shared_ptr<const AptMovieContext>);
+    // The challenge celebration crest: screens/challenge/killedit (HUD2 component 25 KilledItHUD, "KILLED") or
+    // screens/challenge/ownthespot (component 24 OwnedItHUD, "OWNED"). Both movies run under one native class (vtable
+    // 82305F38): Show 8266A520 sends SetState(0) then SetState(1) (the movie's "Start": visible, gotoAndPlay), Hide 8266A588
+    // SetState(0). RECOVERED: session notes owned-emblem-report.md. `name`: the movie, for messages.
+    explicit KilledItScreen(std::shared_ptr<const AptMovieContext>, std::string name = "killedit");
     ~KilledItScreen() override;
     void show();
     void hide();
@@ -186,7 +190,8 @@ public:
     AptValue global(std::string_view) override;
     AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
 private:
-    void state(std::string_view constant);
+    void state(int value);
+    std::string name_;
     std::shared_ptr<const AptMovieContext> movie_;
     std::unique_ptr<AptPlayer> player_;
     AptValue screen_;

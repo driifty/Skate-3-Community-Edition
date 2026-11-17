@@ -370,25 +370,23 @@ AptValue HudTutorialScreen::invoke(const AptValue& object, std::string_view meth
     missing_.insert(object.text + "." + std::string(method));
     return {};
 }
-KilledItScreen::KilledItScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {
-    if (!movie_) throw std::runtime_error("Original killedit movie missing");
+KilledItScreen::KilledItScreen(std::shared_ptr<const AptMovieContext> movie, std::string name) : name_(std::move(name)), movie_(std::move(movie)) {
+    if (!movie_) throw std::runtime_error("Original " + name_ + " movie missing");
     player_ = std::make_unique<AptPlayer>(movie_, this);
     player_->flush_actions();
     if (screen_.is_undefined()) screen_ = player_->variable(player_->root(), "screen");
-    if (screen_.is_undefined()) throw std::runtime_error("Original killedit controller missing");
+    if (screen_.is_undefined()) throw std::runtime_error("Original " + name_ + " controller missing");
 }
 KilledItScreen::~KilledItScreen() = default;
-void KilledItScreen::state(std::string_view constant) {
-    const auto cls = player_->global_member("killedit");
-    AptValue value;
-    if (cls.object) if (const auto i = cls.object->props.find(std::string(constant)); i != cls.object->props.end()) value = i->second;
-    if (value.is_undefined()) { missing_.insert("killedit." + std::string(constant)); return; }
-    const AptValue args[] = {value};
+void KilledItScreen::state(int value) {
+    const AptValue args[] = {AptValue::of(value)};
     player_->call_method(screen_, "SetState", args);
     player_->flush_actions();
 }
-void KilledItScreen::show() { state("kIntro_TopLeft"); showing_ = true; } // INFERRED corner: the native choice of intro is not traced
-void KilledItScreen::hide() { if (!showing_) return; state("kOutro"); showing_ = false; }
+// Show 8266A520: SetState(0), SetState(1) (1 = the movie's "Start"; the kIntro_* / kOutro constants are only numbers the movie
+// compares with 1: any other value hides it). Hide 8266A588: SetState(0).
+void KilledItScreen::show() { state(0); state(1); showing_ = true; }
+void KilledItScreen::hide() { if (!showing_) return; state(0); showing_ = false; }
 void KilledItScreen::update(double seconds) {
     const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
     clock_ += std::max(0., seconds);
