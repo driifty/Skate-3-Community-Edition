@@ -12066,6 +12066,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         using C=viewer::audio::MusicSystem::Challenge;
                         static bool was_active=false,song_challenge=false;static std::uint64_t seen_complete=0,seen_failed=0;static float exit_in=-1.f;
                         const bool active=mission_host&&mission_host->follow_active();
+#if defined(SKATE3_HAS_CHALLENGE)
+                        // ==== career story ==== a retail challenge graph drives its own music: ChallengeMusic.PlayMusic (only contest_shared
+                        // and race_shared call it; every other challenge keeps the world music, as in TU3). TriggerMissionMusic's map
+                        // (8248B258): Countdown -> COUNTDOWN, Start -> START, Abort -> ABORT, AlmostOver -> ENDROUND, Over -> OVER, Win -> WIN,
+                        // Lose -> LOSE (HalfWay / ThreeQuarters / StraightAway / JumpShort: the race's lap stages, not used by the career).
+                        // EXIT (back to the default music) is the host's once the challenge has stopped (after the 3 s end fade).
+                        if(challenge_bridge){
+                            static bool graph_music=false;
+                            if(challenge_bridge->running()){
+                                using R=viewer::audio::MusicSystem::Race;
+                                for(const auto& m:challenge_bridge->take_music_triggers()){
+                                    graph_music=true;exit_in=-1.f;
+                                    if(m.race)switch(m.trigger){case 0:music_system->race_trigger(R::countdown);break;case 1:music_system->race_trigger(R::start);break;
+                                        case 5:music_system->race_trigger(R::abort);break;case 6:music_system->race_trigger(R::end_round);break;case 7:music_system->race_trigger(R::over);break;
+                                        case 8:music_system->race_trigger(R::win);break;case 9:music_system->race_trigger(R::lose);break;default:break;}
+                                    else switch(m.trigger){case 0:music_system->challenge_trigger(C::countdown);break;case 1:music_system->challenge_trigger(C::start);break;
+                                        case 5:music_system->challenge_trigger(C::abort);break;case 6:music_system->challenge_trigger(C::end_round);break;case 7:music_system->challenge_trigger(C::over);break;default:break;}
+                                }
+                            }
+                            if(graph_music&&!challenge_bridge->running()&&!active){graph_music=false;exit_in=3.f;} // the challenge is over: EXIT after the end fade
+                            if(exit_in>0.f&&(exit_in-=static_cast<float>(frame_seconds))<=0.f){if(music_system->in_challenge())music_system->challenge_trigger(C::exit);exit_in=-1.f;}
+                        }else
+#endif
+                        {
                         if(active&&!was_active){
                             std::string family=mission_host->definition().family;for(auto& c:family)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                             song_challenge=family.find("race")==std::string::npos;
@@ -12076,6 +12100,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             music_system->challenge_trigger(completed?C::end_round:C::over);exit_in=completed?3.f:1.f;
                         }
                         if(exit_in>0.f&&(exit_in-=static_cast<float>(frame_seconds))<=0.f){music_system->challenge_trigger(C::exit);exit_in=-1.f;}
+                        }
                         static std::uint64_t seen_timer_end=0;
                         if(mission_host&&mission_host->timer_ends()!=seen_timer_end){seen_timer_end=mission_host->timer_ends();menu->queue_fe_sound(0xA2855FF0u);} // fe timer_end
                         if(mission_host){seen_complete=mission_host->completions();seen_failed=mission_host->failures();}

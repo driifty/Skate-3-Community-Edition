@@ -425,6 +425,10 @@ public:
             }
             return;
         }
+        if (n == "ChallengeMusic.PlayMusic") {
+            music_triggers_.push_back({integer(r, 0), r.activity && r.activity->graph.name == "race_shared"});
+            return;
+        }
         if (n.starts_with("VisualIndicators.")) {
             const auto pointer = [&](std::size_t i) -> const void* {
                 if (i < r.args.size()) if (const auto* p = std::get_if<challenge::LightPointer>(&r.args[i])) return p->pointer;
@@ -833,6 +837,13 @@ public:
         for (const auto& [group, added] : indicator_groups_) if (added) return true;
         return false;
     }
+    // ==== career story ==== ChallengeMusic.PlayMusic(self, trigger) (0x82845670 -> AudioInterface vtbl[13]: Lua TriggerMissionMusic
+    // 8248B198): eSk8MissionMusicTrigger 0 Countdown, 1 Start, 2 HalfWay, 3 ThreeQuarters, 4 StraightAway, 5 Abort, 6 AlmostOver,
+    // 7 Over, 8 Win, 9 Lose, 10 JumpShort. Only contest_shared and race_shared call it (graph-natives.tsv): the other challenges
+    // leave the world music playing. `race`: the calling graph is race_shared (RaceTrigger on the game project), else the
+    // challenge song (ChallengeTrigger on the ipod project).
+    struct MusicTrigger { int trigger{}; bool race{}; };
+    std::vector<MusicTrigger> take_music_triggers() { return std::exchange(music_triggers_, {}); }
     struct TriggerIndicator { const void* group{}; int mode{}; };
     // A race gate's ribbon (Sk8::Challenge::tSplineBankObject: a ribbon_indicator RefSpec, key +8, and a ribbon_spline_colour
     // RefSpec, key +0x20; AddTriggerIndicator copies exactly those two words, RECOVERED 82D4F390): the gate record's
@@ -901,6 +912,7 @@ private:
     std::optional<float> player_eta_;                         // set_player_eta
     bool marker_set_blocked_ = false, marker_use_blocked_ = false, marker_set_request_ = false, marker_clear_request_ = false; // SessionMarker.*
     std::map<const void*, bool> indicator_groups_;            // VisualIndicators groups the graph added an indicator to
+    std::vector<MusicTrigger> music_triggers_;                // ChallengeMusic.PlayMusic
     std::map<std::uint64_t, TriggerIndicator> trigger_indicators_; // AddTriggerIndicator, by volume id
     bool board_teams_ = false;
     std::vector<std::string> shown_rows_;
