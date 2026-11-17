@@ -160,3 +160,53 @@ function(skate3_use_tu3_code target)
     add_dependencies(${target} skate3_tu3_code)
   endif()
 endfunction()
+
+# ---- the retail cache (tools/retail_cache): the stock animation tree and the skater / board / camera profiles the game builds
+# itself from db.big + miscload.big. The build makes the same set into ${CMAKE_BINARY_DIR}/retail-cache for the tests, so a
+# test that needs, say, skater-drives.s3skel uses that copy. Without game files a test falls back to a hand-made copy in the
+# ignored private/ folder when one exists (older checkouts), else it is left out.
+#   SKATE3_P_<name> = the file's path, SKATE3_HAS_P_<name> = ON when it is there (or the build makes it); <name> with '.'/'-' as '_'.
+set(SKATE3_RETAIL_CACHE_DIR "")
+if(SKATE3_HAVE_GAME_FILES AND SKATE3_BUILD_VIEWER AND (SKATE3_BUILD_DECK_VIEWER OR SKATE3_BUILD_ANIMATION))
+  set(SKATE3_RETAIL_CACHE_DIR "${CMAKE_BINARY_DIR}/retail-cache")
+endif()
+set(SKATE3_RETAIL_CACHE_FILES skater-drives.s3skel skater-rig.s3rig skater-parents.s3parents deck.s3deck board-v4.s3deck camera.s3cam
+    phys_tpose.txt ollie.s3clips ollie.s3pose) # the last two: test inputs only (tools/retail_cache/CMakeLists.txt)
+if(SKATE3_RETAIL_CACHE_DIR AND SKATE3_TU3_CODE_FROM_GAME)
+  list(APPEND SKATE3_RETAIL_CACHE_FILES retail-water.s3water)
+endif()
+foreach(_file IN ITEMS skater-drives.s3skel skater-rig.s3rig skater-parents.s3parents deck.s3deck board-v4.s3deck camera.s3cam
+                       phys_tpose.txt retail-water.s3water board-jump.s3deck board.s3deck ollie.s3clips ollie.s3pose skater.s3skel
+                       skater-joints.s3skel)
+  string(REGEX REPLACE "[.-]" "_" _var "${_file}")
+  if(SKATE3_RETAIL_CACHE_DIR AND _file IN_LIST SKATE3_RETAIL_CACHE_FILES)
+    set(SKATE3_P_${_var} "${SKATE3_RETAIL_CACHE_DIR}/${_file}")
+    set(SKATE3_HAS_P_${_var} ON)
+  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/private/${_file}")
+    set(SKATE3_P_${_var} "${CMAKE_CURRENT_SOURCE_DIR}/private/${_file}")
+    set(SKATE3_HAS_P_${_var} ON)
+  else()
+    set(SKATE3_P_${_var} "${CMAKE_CURRENT_SOURCE_DIR}/private/${_file}")
+    set(SKATE3_HAS_P_${_var} OFF)
+  endif()
+endforeach()
+# The stock animation tree the animation tests read: the build's retail cache, else an explicit -DSKATE3_STOCK_ASSET_ROOT.
+if(SKATE3_RETAIL_CACHE_DIR)
+  set(SKATE3_STOCK_ASSET_ROOT "${SKATE3_RETAIL_CACHE_DIR}/stock")
+  set(SKATE3_JOYSTICK_DIR "${SKATE3_RETAIL_CACHE_DIR}/stock/private/stock/data/joystick")
+  set(SKATE3_STOCK_FROM_CACHE ON)
+else()
+  set(SKATE3_STOCK_FROM_CACHE OFF)
+endif()
+# The retail data folder for tests and tools: an explicit -DSKATE3_GAME_DATA_DIR wins, else the prepared one.
+if(NOT SKATE3_GAME_DATA_DIR AND SKATE3_HAVE_GAME_FILES)
+  set(SKATE3_GAME_DATA_DIR "${SKATE3_RETAIL_DATA_DIR}")
+endif()
+if(NOT SKATE3_DLC_DIR AND SKATE3_HAVE_GAME_FILES AND EXISTS "${SKATE3_RETAIL_DLC_DIR}")
+  set(SKATE3_DLC_DIR "${SKATE3_RETAIL_DLC_DIR}")
+endif()
+# The stock tree is there (or the build makes it): gates the stock-data tests.
+set(SKATE3_HAS_STOCK ${SKATE3_STOCK_FROM_CACHE})
+if(NOT SKATE3_HAS_STOCK AND SKATE3_STOCK_ASSET_ROOT AND EXISTS "${SKATE3_STOCK_ASSET_ROOT}/private/stock/data/anim/OnBoard.abin")
+  set(SKATE3_HAS_STOCK ON) # an explicit -DSKATE3_STOCK_ASSET_ROOT=<tree>
+endif()

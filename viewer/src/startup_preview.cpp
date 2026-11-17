@@ -329,9 +329,8 @@ struct Host:assets::AptHost {
 int main(int argc,char** argv){try{
     viewer::audio::hidden_runs_discard_audio(argc,argv); // a --hidden run never reaches the speakers (audio_device.hpp)
     std::cout<<std::unitbuf;
-    std::array<wchar_t,32768> user_profile{};
-    const auto user_profile_length=GetEnvironmentVariableW(L"USERPROFILE",user_profile.data(),static_cast<DWORD>(user_profile.size()));
-    const auto private_root=user_profile_length>0&&user_profile_length<user_profile.size()?std::filesystem::path(std::wstring(user_profile.data(),user_profile_length))/L"Documents"/L"Codex"/L"private":std::filesystem::current_path()/"private";
+    // ==== dev setup ==== this tool's own saves and decoded sounds: local/ (git-ignored, research/DEV_SETUP.md)
+    const auto private_root=std::filesystem::current_path()/"local";
     std::filesystem::path root="work/retail-ui",screenshot,data="../data",fe_audio=private_root/"startup-audio"/"sk8_menu",fe_wav,profile_save=private_root/"startup-profile-data.chunk",settings_save=private_root/"startup-profile-settings.chunk",team_save=private_root/"startup-team-identity.chunk",career_save=private_root/"startup-career-progress.s3host";
     std::string preview;unsigned frames=0,ticks=0;double limit_seconds=0;int state=1,test_start_ms=-1,test_movie_skip_ms=-1;bool validation=false,freeze=false,edge=false,mute=false,fixed=false,hidden=false,test_coach_input=false,test_coach_yes=false,test_coach_no=false,test_coach_intro_movie=false,test_skate101_continue=false,test_skip_all_movies=false,test_setup_to_editor=false,test_reload_setup=false,test_welcome_camera_preview=false,test_team_logo_preview=false,test_team_logo_direct=false,test_profile_name_direct=false;float master_volume=0.02f;
     for(int i=1;i<argc;++i){const std::string arg=argv[i];auto next=[&](){if(++i>=argc)throw std::runtime_error("Missing argument for "+arg);return std::string(argv[i]);};
@@ -605,10 +604,12 @@ int main(int argc,char** argv){try{
         if(route==viewer::StartupEditorRoute::play_skate_3){
             const auto root=std::filesystem::current_path();
             const auto executable=root/"build-vulkan-debug"/"tools"/"deck_viewer"/"Release"/"skate3_deck_viewer_careerhost.exe";
-            const auto board=root/"private"/"board-v4.s3deck";
+            // ==== dev setup ==== "retail": the board profile the game builds from your db.big (tools/retail_cache)
+            const auto board_file=root/"private"/"board-v4.s3deck";
+            const std::filesystem::path board=std::filesystem::is_regular_file(board_file)?board_file:std::filesystem::path("retail");
             const auto map=root/"private"/"University.skate";
-            if(!std::filesystem::is_regular_file(executable)||!std::filesystem::is_regular_file(board)||!viewer::map_available(map))
-                throw std::runtime_error("Play Skate 3 playtest launch needs the built Deck/Skater viewer, private/board-v4.s3deck and University's world stream (or private/University.skate)");
+            if(!std::filesystem::is_regular_file(executable)||!viewer::map_available(map))
+                throw std::runtime_error("Play Skate 3 playtest launch needs the built Deck/Skater viewer and University's world stream (or private/University.skate)");
             std::wstring command=L"\""+executable.native()+L"\" \""+board.native()+L"\" \""+map.native()+L"\" --physical-skater --no-vsync --career-progress-save \""+career_save.native()+L"\"";
             command+=L" --embed-parent-window "+std::to_wstring(reinterpret_cast<std::uintptr_t>(window.native().hwnd));
             if(hidden)command+=L" --hidden --frames 2";

@@ -1012,7 +1012,6 @@ private:
         auto audio_big=o.game_big_dir?o.game_big_dir->parent_path()/"audio/audiofiles.big":resolve_demo_asset("../data/audio/audiofiles.big");
         // tools/prepare_audio.py (step "startup") writes the decoded sk8_menu bank to private/startup-audio/sk8_menu.
         if(o.decoded_fe_audio.empty()){const auto prepared=resolve_demo_asset("private/startup-audio/sk8_menu");if(skate3::io::is_directory(prepared))o.decoded_fe_audio=prepared;}
-        if(o.decoded_fe_audio.empty()){std::array<wchar_t,32768> profile{};const DWORD n=GetEnvironmentVariableW(L"USERPROFILE",profile.data(),static_cast<DWORD>(profile.size()));if(n&&n<profile.size())o.decoded_fe_audio=std::filesystem::path(std::wstring(profile.data(),n))/L"Documents/Codex/private/startup-audio/sk8_menu";}
         // FE sounds play on the audio engine (rwac/fe_hud.hpp, TU3 UpdateFEHudSplices 824958F0) straight from the retail
         // sk8_menu bank (SpliceManager slot 5); the decoded WAV folder is no longer needed.
         if(sound_db&&!mute_audio&&skate3::io::is_regular_file(audio_big)){auto& engine=viewer::audio::rwac::AudioEngine::get();
@@ -1157,8 +1156,9 @@ private:
         };
         // The crossbar rows come from the executable's tables (TU3 memory image, see docs/rendering/PAUSE_MENU.md).
         if(!o.retail_executable&&o.exe_image.empty()){
-            const auto local=resolve_demo_asset("private/menu/tu3-mapped.bin");
-            o.exe_image=skate3::io::is_regular_file(local)?local:resolve_demo_asset("../skate 3 recomp/.local/tu3-reference/tu3-mapped.bin");
+            // ==== dev setup ==== builds without the ReXGlue SDK: an older checkout's TU3 image (SETUP.cmd fetches the SDK, so the
+            // game maps your own default.xex + TU3 itself; research/DEV_SETUP.md).
+            o.exe_image=resolve_demo_asset("private/menu/tu3-mapped.bin");
         }
         if(!o.retail_executable&&!skate3::io::exists(o.exe_image))
             throw std::runtime_error("Crossbar needs the retail executable and TU3 (--retail-xex / --title-update), or --exe-image");

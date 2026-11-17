@@ -30,6 +30,20 @@ Update this file when an item is fixed. Mark it done with the commit, or delete 
   XEX and TU3 at runtime when built with the existing SDK. The legacy image
   override and FTL AI reader remain. See `research/RETAIL_STATS.md`.
 
+## Done on branch dev-setup (2026-11-17, research/DEV_SETUP.md)
+
+The game builds these itself at startup from the retail `db.big` / `miscload.big` into `local/cache/retail`
+(`tools/retail_cache`, byte-identical to the old offline tools' output; a cache the game builds itself is allowed):
+the stock animation tree (`private/stock/data/{anim,state,joystick,camera}`: miscload.big's members, byte for byte; the
+in-memory BigArchive source the "Medium" row below asks for is still the cleaner end state), `skater-drives.s3skel` +
+`phys_tpose.txt`, `skater-rig.s3rig`, `skater-parents.s3parents`, `board-v4.s3deck` (deck viewer PROFILE `retail`) and
+`camera.s3cam`; `retail-water.s3water` comes from the TU3 image the game maps from your `default.xex` + TU3.
+`deck.s3deck` (the S3DECK01 seed) is no longer unknown: it is the Rust constructor `DeckGeometry::new` over 14 db.big
+values plus 7 TU3 constants (skate 3 recomp/.local/board-lab/profile-export); it is embedded as a PROVISIONAL table
+(`tools/retail_cache/deck_seed.inc`) until that constructor is ported. `src/generated` (TU3 transcriptions, native world /
+shadow shaders) is made by the build from your own files. The remaining reads are listed in
+`tools/setup/private_reads_allowlist.txt` (ctest `no_new_private_reads`).
+
 ## In progress elsewhere
 
 - **CAS leftovers** (session cas-retail-direct): `private/menu/cas/attrib.txt` + `collections.jsonl`,

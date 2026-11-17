@@ -3,6 +3,7 @@
 // (cas_sources.hpp has the TU3 evidence; side-session notes cas-dlc.md the data survey).
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/io/long_path.hpp"
+#include "skate3/game_files.hpp"
 #include "skate3/assets/native_unlock_save.hpp"
 #include <algorithm>
 #include <array>
@@ -132,6 +133,8 @@ std::filesystem::path dlc_root() {
     if (const char* env = std::getenv("SKATE3_DLC_DIR"); env && *env) from_env = env;
 #endif
     if (!from_env.empty()) return from_env;
+    // ==== dev setup ==== the DLC packs SETUP took out of the player's packages: skate 3 files/prepared/dlc/<package>/<name>.big
+    if (const auto prepared = skate3::game_files::dlc_dir(); !prepared.empty() && !dlc_bigs_in(prepared).empty()) return prepared;
     // the player's own packs (game_data/dlc), the playtest bundle's copy (private/game-data/dlc, next to its db.big), a Xenia content folder
     for (const char* candidate : {"game_data/dlc", "private/game-data/dlc", "Skate_3_DLC_(Xenia)", "xbox modding/Skate_3_DLC_(Xenia)"}) {
         const auto found = up(candidate);
@@ -246,6 +249,8 @@ std::filesystem::path find_createacharacter_big(const std::filesystem::path& gam
         candidates.push_back(game_data / "content/createacharacter.big");
         candidates.push_back(game_data.parent_path() / "content/createacharacter.big"); // game_data = the big/ folder
     }
+    if (const auto prepared = skate3::game_files::data_dir(); !prepared.empty()) // ==== dev setup ==== skate 3 files/prepared
+        candidates.push_back(prepared / "content/createacharacter.big");
     for (const char* c : {"../game_data/content/createacharacter.big", "../game_data/createacharacter.big", "private/game-data/content/createacharacter.big"})
         candidates.emplace_back(c);
     candidates.push_back(up("skate 3 data/game/data/content/createacharacter.big"));
@@ -270,6 +275,7 @@ std::filesystem::path find_cas_game_file(std::string_view relative, const std::f
     if (!big_dir.empty()) roots.push_back(big_dir.parent_path());
     if (!given.empty()) roots.push_back(given.parent_path());
     if (!cac.empty()) roots.push_back(cac.parent_path().parent_path()); // <data>/content/createacharacter.big
+    if (const auto prepared = skate3::game_files::data_dir(); !prepared.empty()) roots.push_back(prepared); // ==== dev setup ====
     for (const char* r : {"private/game-data", "../game_data", "../game_data/data", "../data"}) roots.emplace_back(r);
     if (const auto raw = up("skate 3 data/game/data"); !raw.empty()) roots.push_back(raw);
     std::error_code ec;

@@ -109,7 +109,8 @@ assets::SkateTexture load_retail_colour_lut(const std::filesystem::path& big,std
     }
     std::cout<<"RETAIL_COLOUR_LUT "<<selected<<" [original tiled RGB; flattening bridge]\n";return out;
 }
-RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location,const assets::WorldSky* native_sky){
+RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location,const assets::WorldSky* native_sky,
+                                                const std::filesystem::path& water_tables){
     const auto frames=std::filesystem::path("private")/(map.name+".s3frames");
     if(map.frames_applied)std::cout<<"NATIVE_WORLD_FRAMES from the world stream (RX2 frames read with the geometry; no .s3frames sidecar)\n";
     else if(skate3::io::is_regular_file(frames)){
@@ -135,7 +136,8 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     if(!env||!loc)throw std::runtime_error("world: missing environment/location collection");
     RetailWorldLighting lighting;
     // Private data extracted from the verified TU3 mapped image; no guessed PCA coefficients.
-    skate3::io::ifstream water_file("private/retail-water.s3water",std::ios::binary);
+    // ==== dev setup ==== the retail cache's copy (tools/retail_cache write_water), else the older private sidecar.
+    skate3::io::ifstream water_file(water_tables.empty()?std::filesystem::path("private/retail-water.s3water"):water_tables,std::ios::binary);
     if(water_file){
         std::array<char,8> magic{};water_file.read(magic.data(),8);
         if(std::string_view(magic.data(),8)!="S3WATER1")throw std::runtime_error("water: invalid table header");

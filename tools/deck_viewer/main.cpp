@@ -11,6 +11,8 @@
 // DebugViewer's public API.
 #include "skate3/deck_lab.hpp"
 #include "skate3/io/long_path.hpp"
+#include "skate3/game_files.hpp" // ==== dev setup ==== the player's own game files (research/DEV_SETUP.md)
+#include "skate3/retail_cache.hpp" // ==== dev setup ==== the stock tree and profiles the game builds from them
 #include "skate3/viewer/debug_viewer.hpp"
 #include "skate3/viewer/scene_sun.hpp"
 #include <windows.h>
@@ -997,6 +999,23 @@ inline std::uint64_t dmo_key(const std::string& name){
 }
 
 // A file `relative` to the working folder or any folder above it (the raw game data beside the checkout); empty when none has it.
+// ==== dev setup ==== the retail data folder's big/ when no --game-data is given: the player's prepared "skate 3 files"
+// (skate3/game_files.hpp, research/DEV_SETUP.md), else the older layouts (a "skate 3 data" folder beside the repository, the
+// playtest's ../data). Empty when there is none.
+static std::optional<std::filesystem::path> default_game_big_dir(){
+    if(const auto big=skate3::game_files::big_dir();!big.empty())return big;
+    if(skate3::io::exists("../skate 3 data/game/data/big/db.big"))return std::filesystem::path("../skate 3 data/game/data/big");
+    if(skate3::io::exists("../data/big/db.big"))return std::filesystem::path("../data/big");
+    return std::nullopt;
+}
+// ==== dev setup ==== your own machine's files (saves, profile, career progress) live in local/ (git-ignored, research/DEV_SETUP.md);
+// an older checkout's private/ copy is used while it is the only one (tools/setup/migrate_private.py copies it over).
+static std::filesystem::path local_or_private(const std::filesystem::path& relative){
+    std::error_code ec;
+    if(!skate3::io::exists(std::filesystem::path("local")/relative,ec)&&skate3::io::exists(std::filesystem::path("private")/relative,ec))
+        return std::filesystem::path("private")/relative;
+    return std::filesystem::path("local")/relative;
+}
 static std::filesystem::path find_upward(const std::filesystem::path& relative){
     std::error_code ec;
     for(auto dir=std::filesystem::absolute(".",ec);;dir=dir.parent_path()){
@@ -1010,7 +1029,9 @@ static std::filesystem::path cas_bank_data(const std::optional<std::filesystem::
     std::error_code ec;
     std::filesystem::path data=game_big_dir?game_big_dir->parent_path():std::filesystem::path{};
     if(data.empty()||!skate3::io::exists(data/"big/db.big",ec)||!skate3::io::exists(data/"big/shaders_final.big",ec)){
-        const auto raw=find_upward("skate 3 data/game/data/big/shaders_final.big");data=raw.empty()?std::filesystem::path{}:raw.parent_path().parent_path();}
+        const auto prepared=skate3::game_files::data_dir();
+        const auto raw=prepared.empty()?find_upward("skate 3 data/game/data/big/shaders_final.big"):prepared/"big/shaders_final.big";
+        data=raw.empty()?std::filesystem::path{}:raw.parent_path().parent_path();}
     return data;
 }
 static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_dir){
@@ -1034,6 +1055,7 @@ static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_d
 static std::filesystem::path marquee_big_path(const std::optional<std::filesystem::path>& game_big_dir){
     std::error_code ec;
     if(game_big_dir)if(const auto m=game_big_dir->parent_path()/"content/marquee.big";skate3::io::exists(m,ec))return m;
+    if(const auto data=skate3::game_files::data_dir();!data.empty()&&skate3::io::exists(data/"content/marquee.big",ec))return data/"content/marquee.big";
     return find_upward("skate 3 data/game/data/content/marquee.big");
 }
 // ==== Free Play characters ==== the bank inputs of a marquee build on the picker's worker thread: one context of its own, opened by
@@ -1402,7 +1424,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                          "       [--host-wallride] [--wallride-trace]\n";
             return 2;
         }
-        const auto profile = read_deck_profile(argv[1]);
+        // ==== dev setup ==== the player's own game files ("skate 3 files", skate3/game_files.hpp) and the cache the game builds
+        // itself from their db.big / miscload.big (tools/retail_cache: the stock animation tree and the skater / board / camera
+        // profiles; research/DEV_SETUP.md). PROFILE "retail" = the board profile from that cache. --retail-cache DIR moves the
+        // cache (default local/cache/retail); --skate3-files DIR names the game files folder.
+        std::optional<skate3::retail_cache::Paths> retail_cache;
+        std::optional<std::filesystem::path> located_big_dir;
+        {
+            std::filesystem::path cache_dir="local/cache/retail";
+            std::optional<std::filesystem::path> explicit_big;
+            for(int i=3;i+1<argc;++i){
+                const std::string_view a=argv[i];
+                if(a=="--skate3-files")skate3::game_files::set_root(argv[i+1]);
+                else if(a=="--game-data")explicit_big=argv[i+1];
+                else if(a=="--retail-cache")cache_dir=argv[i+1];
+            }
+            located_big_dir=explicit_big?explicit_big:default_game_big_dir();
+            if(located_big_dir&&skate3::io::exists(*located_big_dir/"miscload.big"))
+                try{retail_cache=skate3::retail_cache::ensure(*located_big_dir,cache_dir,std::cout);}
+                catch(const std::exception& e){std::cout<<"RETAIL_CACHE unavailable: "<<e.what()<<'\n';}
+        }
+        const std::string_view profile_arg=argv[1];
+        if(profile_arg=="retail"&&!retail_cache)
+            throw std::runtime_error("PROFILE 'retail' is built from your Skate 3 files: put them in 'skate 3 files' and run SETUP.cmd (research/DEV_SETUP.md)");
+        const auto profile = read_deck_profile(profile_arg=="retail"?retail_cache->board_profile:std::filesystem::path(argv[1]));
         viewer::DebugViewerOptions options;
         options.vsync = false; // uncapped frame rate (IMMEDIATE, else MAILBOX); --vsync caps it at the display refresh (FIFO)
         options.msaa_samples = 4; // light scene anti-aliasing; --no-aa or --msaa 1 turns it off
@@ -1479,7 +1524,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool interpolate_poses=true;
         bool native_character=true;
         bool physical_skater=false;
-        std::filesystem::path skater_profile="private/skater-drives.s3skel",skater_rig="private/skater-rig.s3rig",skater_parents="private/skater-parents.s3parents";
+        std::filesystem::path skater_profile=retail_cache?retail_cache->skater_profile:std::filesystem::path("private/skater-drives.s3skel"),
+                              skater_rig=retail_cache?retail_cache->skater_rig:std::filesystem::path("private/skater-rig.s3rig"),
+                              skater_parents=retail_cache?retail_cache->skater_parents:std::filesystem::path("private/skater-parents.s3parents");
         std::filesystem::path character_model="private/skater-skinned.s3skater";bool draw_character=true;
         unsigned actor_test_copies=0; // --actor-test N: diagnostic copies of the posed character (living world actor pool render check)
         std::size_t lw_policy_peds=40,lw_policy_ai=3; // --lw-peds N / --lw-ai N: pedestrian pool cap / ambient AI skaters (TU3 40 / 3)
@@ -1508,9 +1555,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::string virtual_pad_input; // --virtual-pad-input
         bool load_retail_board = true, wire_volumes = false, explicit_board_model = false;
         std::filesystem::path board_model = "private/retail-board/board.s3skater";
-        // Graph skater inputs: the owned stock install (private/stock/data/{anim,state,joystick})
-        // and db.big (default: the game data folder the renderer uses).
-        std::filesystem::path anim_assets = "../recomp build/data/installations/eca3010fa39e4723a617c970ef0e0190/assets";
+        // Graph skater inputs: the stock tree (private/stock/data/{anim,state,joystick} under this root; by default the retail cache
+        // the game made from miscload.big, research/DEV_SETUP.md) and db.big (default: the game data folder the renderer uses).
+        std::filesystem::path anim_assets = retail_cache?retail_cache->stock_root:std::filesystem::path(".");
         // AnimationProfile physics_mode (Processed2528): the player's difficulty, 0 easy (default), 1 normal, 2 hardcore.
         std::size_t physics_mode=0;
         std::optional<std::filesystem::path> anim_db;
@@ -1612,7 +1659,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool frame_timing=false; // --frame-timing: a FRAME_SLOW line for each presented frame over 20 ms, with the host's rebuilds in it (HOST diagnostic)
         std::filesystem::path score_trace; // ==== scoring ==== --score-trace FILE
         bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset; // ==== trick analyzer ====
-        std::filesystem::path camera_profile_path="private/camera.s3cam";bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
+        std::filesystem::path camera_profile_path=retail_cache?retail_cache->camera_profile:std::filesystem::path("private/camera.s3cam");bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         std::filesystem::path retail_xex, retail_update;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
@@ -1621,7 +1668,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // advanced modifier) read; names a b x y lb rb lt rt up down left right back start lclick rclick, "pad=none" releases
         struct{WORD buttons=0;BYTE lt=0,rt=0;int frames=0;} menu_test_pad;
         std::filesystem::path mission_leader_model="private/npcs/leaders/giovanni_reda.s3skater";std::vector<std::pair<std::uint64_t,std::filesystem::path>> mission_shots;std::optional<std::filesystem::path> mission_complete_shot;std::optional<float> mission_follow_diag; // --mission-follow-diag LAG: every 2 s put the player LAG seconds behind the FTL leader on its line (HOST test stand-in for a human follower)
-        std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir="private/profile",career_progress_path="private/career-progress.s3host";
+        std::string mission_inspect,mission_entry_inputs;std::filesystem::path mission_bundle="private/missions/University.s3mission",native_profile_dir=local_or_private("profile"),career_progress_path=local_or_private("career-progress.s3host");
         bool audio_out_chosen=false; // --audio-out given: a --hidden run then keeps its sound objects (into that output, never the speakers by default)
         bool hidden_audio=false; // --hidden-audio: a --hidden run keeps its sound (audio work only); see after the loop
         bool hidden_controller=false; // --hidden-controller: a --hidden run still reads the real gamepads (input work only)
@@ -1875,6 +1922,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--hidden-audio") { hidden_audio = true; continue; }
             if (arg == "--hidden-controller") { hidden_controller = true; continue; }
             if (i + 1 >= argc) throw std::invalid_argument(arg + " needs a value");
+            if(arg=="--skate3-files"||arg=="--retail-cache"){++i;continue;} // ==== dev setup ==== read before the profile, above
             if(arg=="--skater-profile")skater_profile=argv[++i];
             else if(arg=="--skater-rig")skater_rig=argv[++i];
             else if(arg=="--skater-parents")skater_parents=argv[++i];
@@ -1981,10 +2029,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // Presentation-only upgrade: retain original appearance but restore source finger weights.
         if(scene_picker&&character_model==std::filesystem::path("private/skater-skinned.s3skater")&&skate3::io::exists("private/skater-fingers.s3skater"))
             character_model="private/skater-fingers.s3skater";
-        // Retail shadow inputs (db.big, miscboot.big): the sibling owned data folder by default.
-        if (!options.game_big_dir && skate3::io::exists("../skate 3 data/game/data/big/db.big"))
-            options.game_big_dir = "../skate 3 data/game/data/big";
-        if (!options.game_big_dir && skate3::io::exists("../data/big/db.big"))options.game_big_dir="../data/big";
+        // The retail data folder (db.big, miscboot.big, ...): your prepared Skate 3 files by default (default_game_big_dir).
+        if (!options.game_big_dir) options.game_big_dir = located_big_dir;
         // ==== worlds ==== every world and its converted map (viewer/examples/world_directory.hpp, private/missions/worlds.tsv from
         // tools/mission_data/prepare_district.py): the base maps next to this one (the installed maps folder), every map folder this run
         // loaded from before (FreePlaySession::map_dirs), the DLC maps in private/maps.
@@ -2099,7 +2145,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (retail_xex.empty()) retail_xex = viewer::host::resolve_demo_asset("../default.xex");
             if (retail_update.empty()) {
                 const auto sidecar = retail_xex.parent_path() / "default.xexp";
-                retail_update = skate3::io::is_regular_file(sidecar) ? sidecar :
+                const auto prepared = skate3::game_files::default_xexp(); // ==== dev setup ==== skate 3 files/prepared/tu3
+                retail_update = skate3::io::is_regular_file(sidecar) ? sidecar : !prepared.empty() ? prepared :
                     viewer::host::resolve_demo_asset("../TU_12K2276_000000C000000.00000000000O3");
             }
             if (explicit_input || (skate3::io::is_regular_file(retail_xex) && skate3::io::is_regular_file(retail_update))) {
@@ -2108,6 +2155,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 viewer::host::PauseMenuHost::profile_save().configure_statistics(std::move(definitions));
                 session.retail_executable = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
                 std::cout << "TU3 original executable mapped for frontend and scoring\n";
+                // ==== dev setup ==== the water colour tables, from the same image into the retail cache (tools/retail_cache)
+                if (retail_cache) {
+                    const auto water = retail_cache->root / "retail-water.s3water";
+                    if (skate3::io::exists(water) || skate3::retail_cache::write_water(*session.retail_executable, water)) options.retail_water = water;
+                }
             }
 #else
             if (explicit_input) throw std::runtime_error("This build needs the ReXGlue SDK to load the original XEX and TU3");
@@ -9013,7 +9065,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!hit)return std::nullopt;
                 return CameraHit{hit->fraction,{hit->position.x,hit->position.y,hit->position.z},{hit->normal.x,hit->normal.y,hit->normal.z}};});
             if(camera_shake){ // stock .shk samples (extract with skate3_big_extract miscload.big 1.shk private/stock/data/camera/1.shk, same for 2.shk)
-                const auto shake_dir=camera_profile_path.parent_path()/"stock/data/camera";
+                auto shake_dir=anim_assets/"private/stock/data/camera"; // the stock tree (retail cache: miscload.big data/camera)
+                if(!skate3::io::exists(shake_dir/"1.shk"))shake_dir=camera_profile_path.parent_path()/"stock/data/camera";
                 const bool shaken=camera_rig->load_shake_file(0,shake_dir/"1.shk")&&camera_rig->load_shake_file(1,shake_dir/"2.shk");
                 std::cout<<(shaken?"Camera shake: stock .shk samples loaded\n":"Camera shake: .shk files missing, camera does not shake\n");
             }
@@ -12262,7 +12315,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 // else the skater is built now. main passes it on as --character. Nothing changes without a saved skater, with --character /
 // --default-skater given, or in a --hidden (scripted) run unless it also passes --saved-skater.
 static std::optional<std::filesystem::path> launch_player_skater(const std::vector<std::string>& arguments){
-    std::filesystem::path profile_dir="private/profile";std::optional<std::filesystem::path> game_big_dir;bool hidden=false,saved=false;
+    std::filesystem::path profile_dir=local_or_private("profile");std::optional<std::filesystem::path> game_big_dir;bool hidden=false,saved=false;
     for(std::size_t i=1;i<arguments.size();++i){
         if(arguments[i]=="--character"||arguments[i]=="--default-skater")return std::nullopt;
         hidden=hidden||arguments[i]=="--hidden";saved=saved||arguments[i]=="--saved-skater";
@@ -12273,8 +12326,7 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
     if(game_big_dir)assets::set_cas_createacharacter(assets::find_createacharacter_big(*game_big_dir)); // ==== DLC ==== the part data's base big
     if(game_big_dir)assets::set_cas_game_data(*game_big_dir); // ==== Create-A-Skater ==== db.big (the Attrib collections), anim/ (the CAS banks)
     if(hidden&&!saved)return std::nullopt; // scripted diagnostics keep the default skater
-    if(!game_big_dir&&skate3::io::exists("../skate 3 data/game/data/big/db.big"))game_big_dir="../skate 3 data/game/data/big";
-    if(!game_big_dir&&skate3::io::exists("../data/big/db.big"))game_big_dir="../data/big";
+    if(!game_big_dir)game_big_dir=default_game_big_dir(); // ==== dev setup ==== your prepared Skate 3 files first
     auto& profile=viewer::host::PauseMenuHost::profile_save();
     if(profile.path().empty())profile.open(viewer::host::resolve_demo_asset(profile_dir));
     auto& cas=viewer::host::PauseMenuHost::cas_session();
