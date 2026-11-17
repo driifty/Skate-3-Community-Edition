@@ -955,6 +955,13 @@ struct DebugViewer::Impl {
     // Create-A-Skater (options.live_character): the set and the board as loaded, for replace_character.
     std::optional<assets::SkateMap> live_map;
     std::optional<assets::SkaterModel> live_board;
+    // ==== online ==== (options.live_actor_looks) the player's character as attached, before merge_character took its
+    // textures and shifted its material ids, and the maps it was attached with: replace_extra_actors rebuilds the upload
+    // with the same character.
+    std::optional<assets::SkaterModel> live_character_source;
+    std::vector<assets::MaterialMap> live_character_maps;
+    bool keeps_live() const { return options.live_character || options.live_actor_looks; }
+    bool keeps_actor_sources() const { return (options.live_character && options.swap_with_extra_actors) || options.live_actor_looks; }
     // ==== cloth / hair ==== TU3 ROPA over the posed character (research/CLOTH_HAIR.md): after the skinning, before the upload.
     void apply_character_cloth(std::vector<assets::SkateVertex>& posed) {
         if (character_cloth_dirty) {
@@ -1044,6 +1051,15 @@ struct DebugViewer::Impl {
         if (!maps.empty()) assets::attach_material_maps(next, maps);
         const bool new_board = board.has_value();
         if (new_board) live_board = std::move(*board); // the new maps go on it below, as the load attaches its maps to the board
+        if (options.live_actor_looks) { live_character_source = next; live_character_maps = maps; } // ==== online ====
+        return rebuild_live_upload(std::move(next), maps, new_board);
+    }
+
+    // The scene's upload built again from what the load kept: the board (live_board), `next` as the player's character (its
+    // joint table already the live one, its maps attached), then every extra actor bundle and instance. The second half of
+    // replace_character, shared with replace_extra_actors.
+    bool rebuild_live_upload(assets::SkaterModel next, const std::vector<assets::MaterialMap>& maps, bool new_board) {
+        const auto posed_joints = character->skin->joint_names.size();
         auto merged = *live_board;
         // The build's Retail_SkateBoard / Truck / Wheel banks (the deck, trucks and wheels picked, CorrectSkateboard's editor
         // twin) go on the board too: attaching them to the skater alone kept the board as loaded.
@@ -1122,7 +1138,7 @@ struct DebugViewer::Impl {
             rigid_board = std::move(next_rigid);
         }
         // Joints the new parts add ride on their nearest ancestor in the posed table until the host poses them.
-        if (character_poses.size() == names.size()) {
+        if (character_poses.size() == posed_joints) {
             const auto posed = character_poses.size();
             for (std::size_t j = posed; j < next.skin->joint_names.size(); ++j)
                 character_poses.push_back(ride_on_posed_ancestor(next.skin->joint_parents, j, character_poses, posed));
@@ -1130,6 +1146,43 @@ struct DebugViewer::Impl {
         character = std::move(next);
         character_cloth_dirty = true;
         return true;
+    }
+
+    // ==== online ==== Other skaters on extra actor instances (DebugViewer::replace_extra_actors): each swap's model becomes a
+    // bundle of its own (its materials and textures as given, no look slot), the instance points at it with its poses cleared,
+    // bundles no instance shows any more are dropped, and the upload is rebuilt once with the player's character as it is.
+    bool replace_extra_actors(std::vector<DebugViewer::ActorSwap> swaps) {
+        if (swaps.empty()) return true;
+        if (!live_map || !live_board || !character || !live_character_source || extra_bundle_sources.empty() || !renderer) return false;
+        for (const auto& swap : swaps) {
+            if (swap.instance >= extra_actors.size() || !swap.model.skin || swap.model.vertices.empty()) return false;
+            if (!extra_actors[swap.instance].model->skin) return false; // a board instance stays a board
+            for (const auto& m : swap.model.materials)
+                if (m.name.starts_with("Retail_Skate")) return false;
+        }
+        const auto map_materials = static_cast<std::uint32_t>(live_map->materials.size());
+        for (auto& swap : swaps) {
+            if (!swap.maps.empty()) assets::attach_material_maps(swap.model, swap.maps);
+            ExtraBundleSource source;
+            source.materials = swap.model.materials;
+            source.textures = std::move(swap.model.textures);
+            swap.model.textures.clear();
+            source.material_first = 0;
+            source.gpu = ActorBundleMaterials{0, 0, std::vector<bool>(source.materials.size(), false)};
+            // GPU ids as the kept bundles hold them (the map's count + the bundle's first): the rebuild moves them to the new first
+            for (auto& v : swap.model.vertices) v.material += map_materials;
+            source.model = std::make_shared<assets::SkaterModel>(std::move(swap.model));
+            auto& actor = extra_actors[swap.instance];
+            actor.model = source.model;
+            actor.poses.clear();
+            actor.hidden.clear();
+            actor.dirty = true;
+            actor.slot = 0;
+            extra_bundle_sources.push_back(std::move(source));
+        }
+        std::erase_if(extra_bundle_sources, [&](const ExtraBundleSource& source) {
+            return std::none_of(extra_actors.begin(), extra_actors.end(), [&](const ExtraActor& actor) { return actor.model == source.model; }); });
+        return rebuild_live_upload(*live_character_source, live_character_maps, false);
     }
 
     // Runs a pure-CPU load step. With a loading_tick the step runs on a worker thread while this thread keeps the host's loading screen alive.
@@ -1603,7 +1656,8 @@ struct DebugViewer::Impl {
                 for (const auto& m : character->materials)
                     if (m.name.starts_with("Retail_Skate")) throw std::invalid_argument("Skinned character contains board geometry");
                 board_vertex_count = skater->vertices.size();
-                if (options.live_character) live_board = *skater; // the board alone, with its textures (replace_character)
+                if (keeps_live()) live_board = *skater; // the board alone, with its textures (replace_character)
+                if (options.live_actor_looks) { live_character_source = *character; live_character_maps = maps; } // ==== online ====
                 merge_character(*skater, *character);
                 std::cout << "SKINNED_CHARACTER vertices=" << character->vertices.size() << " triangles=" << character->indices.size() / 3
                           << " joints=" << character->skin->joint_names.size() << '\n';
@@ -1697,7 +1751,7 @@ struct DebugViewer::Impl {
                         // vehicle body (vehicle_chassis -> vehicle) carry the colourise mask (tools/livingworld material names:
                         // '<slot>:<type>' for pedestrians, '<type>' for vehicles).
                         ExtraBundleSource source; // swap_with_extra_actors: as read, before the merge below renumbers it
-                        if (options.live_character && options.swap_with_extra_actors) { source.materials = model.materials; source.textures = model.textures; }
+                        if (keeps_actor_sources()) { source.materials = model.materials; source.textures = model.textures; }
                         ActorBundleMaterials bundle{material_base, 0, {}};
                         if (actor_looks.size() < render::max_actor_looks) {
                             actor_looks.push_back({1.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 0.f});
@@ -1717,7 +1771,7 @@ struct DebugViewer::Impl {
                         for (auto& v : model.vertices) v.material += material_base;
                         shared = std::make_shared<assets::SkaterModel>(std::move(model));
                         slots[shared.get()] = bundle.slot;
-                        if (options.live_character && options.swap_with_extra_actors) {
+                        if (keeps_actor_sources()) {
                             source.model = shared;
                             source.material_first = material_base;
                             source.gpu = bundle;
@@ -1912,7 +1966,7 @@ struct DebugViewer::Impl {
             // Ownership transfers to the upload; copying a district's decoded
             // pixels here otherwise blocks presentation while duplicating >1 GB.
             std::vector<assets::SkateTexture> textures;
-            if(options.live_character&&live_board&&skate)live_map=*skate; // the set as loaded (replace_character rebuilds this upload)
+            if(keeps_live()&&live_board&&skate)live_map=*skate; // the set as loaded (replace_character rebuilds this upload)
             world_texture_ids.clear();
             if (skate && world_textures) // map texture ids are one-based in upload order: the map's own textures come first
                 for (std::size_t i = 0; i < skate->textures.size(); ++i)
@@ -3073,6 +3127,7 @@ void DebugViewer::set_cas_graphics(const std::array<render::FrameParams::CasGrap
 bool DebugViewer::replace_character(assets::SkaterModel character, std::vector<assets::MaterialMap> maps, std::optional<assets::SkaterModel> board) {
     return impl_->replace_character(std::move(character), std::move(maps), std::move(board));
 }
+bool DebugViewer::replace_extra_actors(std::vector<ActorSwap> swaps) { return impl_->replace_extra_actors(std::move(swaps)); }
 DebugViewer::CharacterSwap DebugViewer::load_character_swap(const std::filesystem::path& character, const std::optional<std::filesystem::path>& board,
                                                             const std::optional<std::filesystem::path>& material_maps,
                                                             const std::optional<std::filesystem::path>& native_maps) const {

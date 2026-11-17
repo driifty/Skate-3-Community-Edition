@@ -66,6 +66,8 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "world_dmos.hpp"
 #include "discord_presence.hpp" // ==== discord ==== the Discord status
 #include "online_play.hpp" // ==== online ==== online play on the Skate 2 Rust port's servers
+#include "online_looks.hpp" // ==== online ==== which skater each other player's puppet shows
+#include "skate2_skater.hpp" // ==== online ==== a Skate 2 player's skater from Skate 2's own data
 #include <deque>
 #include "challenge_ai_lines.hpp" // ==== missions ==== follow-the-leader lines
 #include "indicator_spline.hpp"
@@ -1147,6 +1149,39 @@ static std::pair<std::optional<std::filesystem::path>,std::optional<std::filesys
     if(native&&skate3::io::exists(base+".native.s3matx"))native=base+".native.s3matx";
     return {material,native};
 }
+// ==== online ==== this game's own look for the Recipe message (online/remote_look.hpp), from the character the scene loads: a
+// pro (private/npcs/pros_f/<recipe>, or his marquee.big build private/cas/marquee/<recipe>) by his recipe name, the created skater
+// (private/cas/custom.s3skater) by the profile text it was built from (private/cas/custom.profile.txt, as launch_player_skater
+// and Edit Skater's Finish write it), anything else as the stock skater.
+static online_play::net::Skate3Look online_local_look(const std::filesystem::path& character){
+    using Look=online_play::net::Skate3Look;
+    const auto folder=character.parent_path().filename();const auto stem=character.stem().string();
+    if((folder=="pros_f"||folder=="pros"||folder=="marquee")&&online_play::net::valid_look_name(stem))return Look{Look::Kind::Marquee,stem};
+    if(folder=="cas"&&character.filename()=="custom.s3skater"){
+        std::ostringstream text;{skate3::io::ifstream in("private/cas/custom.profile.txt");text<<in.rdbuf();}
+        auto checked=online_play::net::checked_profile_text(text.str());
+        if(!checked.empty())return Look{Look::Kind::Created,std::move(checked)};
+    }
+    return Look{};
+}
+// ==== online ==== Skate 2's character archives (a Skate 2 Rust port player's look names their files; assets/skate2_data.hpp):
+// in the Skate 2 data folder the session's shared games already read (online_facts::Skate2Tricks::find_db_big: SKATE2_DATA, else
+// a "skate 2 data" folder beside the game's or up the tree). Opened once, read in place; nullptr (logged) without them.
+// Main thread.
+static std::shared_ptr<const assets::Skate2Characters> online_skate2_characters(){
+    static bool tried=false;static std::shared_ptr<const assets::Skate2Characters> data;
+    if(!tried){
+        tried=true;
+        try{
+            if(const auto db=online_facts::Skate2Tricks::find_db_big()){
+                const auto folder=db->parent_path().parent_path();
+                data=assets::Skate2Characters::open(folder);
+                std::cout<<"ONLINE Skate 2 characters: "<<(data?data->describe()+" in "+(folder/"content").string():"no createacharacter.big / marquee.big in "+(folder/"content").string())<<'\n';
+            }else std::cout<<"ONLINE Skate 2 characters: no Skate 2 data (SKATE2_DATA or a \"skate 2 data\" folder): Skate 2 players show as the stock skater\n";
+        }catch(const std::exception& e){std::cout<<"ONLINE Skate 2 characters unreadable: "<<e.what()<<'\n';}
+    }
+    return data;
+}
 // ==== Create-A-Skater ==== the game's big/ folder the character-creator set (miscload.big, assets/cas_set.hpp) and the gesture banks
 // come from: --game-data, else the game data assets::find_cas_game_file finds.
 static std::filesystem::path cas_big_dir(const std::optional<std::filesystem::path>& game_big_dir){
@@ -1992,7 +2027,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== HOST: the connection is the process's (map travel runs this again and keeps it). A --hidden (scripted)
         // run stays offline unless --online asks for it: tests must not show up on the server.
         if(online_arg)online_settings.enabled=true;else if(options.hidden)online_settings.enabled=false;
-        online_play::Session::instance().configure(online_settings,options.map.stem().string(),&assets::attrib_hash64);
+        // The character-creator set (Edit Skater, the Free Play picker, the Trick Guide's stage) is not a place of the game:
+        // the session keeps the game it is in while the set is up (it says Busy from there), as the Skate 2 Rust port
+        // keeps a player in the lobby under its Edit Skater.
+        online_play::Session::instance().configure(online_settings,options.map.stem().string(),&assets::attrib_hash64,scene_picker);
         struct OnlineLoadGuard{~OnlineLoadGuard(){online_play::Session::instance().loading();}} online_load_guard; // an early way out of this function (the frame loop's end says so itself)
         if (options.screenshot && !options.frames) options.frames = 240;
         std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount, F5 toggles)":"off (TU3, F5 toggles)")<<'\n'; // ==== v10 bounce pop ====
@@ -2247,14 +2285,37 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(options.skinned_character_model)for(unsigned k=0;k<actor_test_copies;++k)options.extra_actor_models.push_back(*options.skinned_character_model);
         // ==== online ==== the other players' puppets. The viewer's actor list is fixed at creation, so the slots are reserved here
         // (a skater and a board each) and drawn only while a remote skater is on them. They are copies of the player's own
-        // character bundle: no remote look is built yet (user 2026-11-15: "just load the default skater for other players").
+        // character bundle until a player's own look is built (online_looks.hpp: the Recipe each player sends).
+        // Not in the character-creator set: nobody else is there, and the puppets' actors stopped Edit Skater and the Free
+        // Play picker from swapping the skater in place (DebugViewer::replace_character had no sources for them).
         const std::size_t online_first=options.extra_actor_models.size();std::size_t online_puppets=0;
-        if(online_settings.enabled&&options.skinned_character_model&&skate3::io::exists("private/retail-board/board.s3skater"))
+        if(online_settings.enabled&&!scene_picker&&options.skinned_character_model&&skate3::io::exists("private/retail-board/board.s3skater"))
             for(;online_puppets<online_play::max_remotes;++online_puppets){options.extra_actor_models.push_back(*options.skinned_character_model);options.extra_actor_models.push_back("private/retail-board/board.s3skater");}
         if(online_settings.enabled&&!park_editor::label_font_scale&&options.game_big_dir)try{ // the name tags' font scale (fe_fonts futuraheavy), as the park editor's labels read it
             park_editor::load_label_font(assets::load_attrib_database(*options.game_big_dir/"db.big"));
         }catch(const std::exception& e){std::cout<<"ONLINE name tags unavailable: "<<e.what()<<'\n';}
-        if(online_settings.enabled)std::cout<<"ONLINE "<<online_puppets<<" puppet slots from actor "<<online_first<<(online_puppets?"":" (no skinned character or retail board: other players are not drawn)")<<'\n';
+        if(online_settings.enabled)std::cout<<"ONLINE "<<online_puppets<<" puppet slots from actor "<<online_first<<(online_puppets?"":scene_picker?" (the character-creator set: no other players here)":" (no skinned character or retail board: other players are not drawn)")<<'\n';
+        // ==== online ==== this game's own look (the character this scene loads) for the Recipe message, and its key: every
+        // puppet starts as a copy of that character. Not from the character-creator set (the district's look stays the one sent).
+        std::string online_local_key="default";
+        if(online_settings.enabled&&!scene_picker){
+            auto online_own_bytes=online_play::net::encode_skate3_look(online_local_look(character_model));
+            online_local_key=online_looks::key_of(online_play::net::decode_look(online_own_bytes),online_own_bytes);
+            { // test aid (HOST): SKATE3_ONLINE_TEST_LOOK=<file> sends that file's bytes as this game's Recipe (a Skate 2 game's
+              // character, a hostile blob), so another game's handling of it can be watched without the Rust game
+                char* e=nullptr;std::size_t n=0;
+                if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_LOOK")==0&&e&&*e){
+                    skate3::io::ifstream in(e,std::ios::binary);
+                    std::vector<std::uint8_t> online_test((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+                    if(!online_test.empty()&&online_test.size()<=online_play::net::MAX_RECIPE){std::cout<<"ONLINE test aid: this game sends "<<e<<" ("<<online_test.size()<<" bytes) as its look\n";online_own_bytes=std::move(online_test);}
+                    else std::cout<<"ONLINE test aid: "<<e<<" is empty or larger than a recipe\n";
+                }
+                std::free(e);
+            }
+            online_play::Session::instance().set_local_look(online_own_bytes);
+            std::cout<<"ONLINE this game's look: "<<online_local_key.substr(0,online_local_key.find(':'))<<" ("<<online_own_bytes.size()<<" bytes)\n";
+            if(online_puppets)open_cas_live(options.game_big_dir); // another player's created skater is built from the same part data
+        }
         // ==== living world ==== the pedestrian presentation bank (hierarchy, T-poses, clips); actors join the viewer as extra actors.
         // ==== missions ==== the follow-the-leader host character. PROVISIONAL: only Reda (ftl_univ_* HostCharacter 104,
         // giovanni_reda; private/npcs/reda-source.json) has a converted model; other leaders are not spawned yet.
@@ -2716,7 +2777,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!menu) std::cout<<"Pause menu disabled: original frontend unavailable\n";
             // ==== trick guide ==== a reused host may already show the crossbar; ==== Call Skater ==== a screen still playing its outro (Call
             // Skater leaving the set) leaves the front end closed: the crossbar opens
-            else if(open_menu&&menu_enabled&&menu->front_end_closed()) menu->toggle();
+            else{
+                // ==== online ==== arriving with a session up (back from Edit Skater's set, another district of the game): the
+                // crossbar is the session's before it opens here (set_online_mode only changes a closed stack)
+                if(auto& online_at_load=online_play::Session::instance();online_at_load.enabled()&&online_at_load.in_game()&&menu->front_end_closed())
+                    menu->set_online_mode(online_at_load.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE",online_at_load.is_host(),online_at_load.round_busy(),online_at_load.game_private());
+                if(open_menu&&menu_enabled&&menu->front_end_closed()) menu->toggle();
+            }
             if(menu)menu->set_trick_analyzer_trace(trick_analyzer_trace); // ==== trick analyzer ====
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
 #if defined(SKATE3_HAS_MISSIONS)
@@ -2979,6 +3046,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }catch(const std::exception& e){std::cout<<"DROPPER unavailable: "<<e.what()<<'\n';}
         }
         options.swap_with_extra_actors=!party_play_arg.empty(); // ==== Party Play ==== the waiting players' ghosts stay up through the swaps
+        options.live_actor_looks=online_puppets>0; // ==== online ==== the other players' own skaters (DebugViewer::replace_extra_actors)
         options.live_character=cas_scene||scene_picker||!party_play_arg.empty(); // ==== Party Play ==== each turn swaps the skater to that player's pro // ==== Create-A-Skater ==== / ==== Free Play characters ==== the skater is swapped in place (DebugViewer::replace_character)
         // ==== world streaming ==== the first frame's blocking texture load at the host's start point (TU3 sub_828A3708)
         if(fixed_camera_at)options.stream_focus=std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z};
@@ -3934,6 +4002,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== the presentation skeleton as the wire's rig, the player's skin and each puppet's against it, the
         // central messages waiting to show (online_play.hpp)
         online_play::Rig online_rig;online_play::SkinBinding online_skin;std::vector<online_play::SkinBinding> online_puppet_skins;std::size_t online_board_slots=0;
+        online_looks::Board online_look_board;online_look_board.reset(online_puppets,online_local_key); // ==== online ==== which skater each puppet shows (declared after the viewer: a build in flight ends before it)
         bool online_vote_asked=false;int online_vote_last=1; // ==== online ==== the local player's vote on the run being rated (OK until a press)
         bool online_lobby_board=false; // ==== online ==== the lobby panel is up (the leaderboard HUD outside a round)
         bool online_indicators_drawn=false; // ==== online ==== a round's VisualIndicators are up (the spot's arrows)
@@ -11128,6 +11197,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             menu->input(in->second);}
                         else if(action=="pause")menu->toggle();
                         else if(action=="quit")replay_test_quit=true; // ==== replay editor ==== end a hidden automated run
+                        else if(action.starts_with("shot=")){ // test aid (HOST): a PNG of this frame, <SKATE3_ONLINE_SHOTS>/<name>.png (the online looks' tests)
+                            char* e=nullptr;std::size_t n=0;
+                            if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e&&*e)viewer.request_screenshot(std::filesystem::path(e)/(action.substr(5)+".png"));
+                            else std::cout<<"MENU_INPUT shot: SKATE3_ONLINE_SHOTS names no folder\n";
+                            std::free(e);}
                         else if(action=="replay"){if(!menu->active())menu->toggle();menu->open_screen("ReplayEditor");} // ==== replay editor ==== Create > Replay Editor (StartHub option 0)
                         else if(action.starts_with("screen=")){if(!menu->active())menu->toggle();if(!menu->open_screen(action.substr(7)))std::cout<<"MENU_INPUT no screen "<<action.substr(7)<<'\n';} // a crossbar row's screen (e.g. Extras)
                         else if(action=="spawn_picker"){if(!menu->active())menu->toggle();menu->open_spawn_picker();} // Career > Free Play's skater picker (SoloFreeskate): A enters Free Play
@@ -12677,7 +12751,109 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const int online_view_player=online_host&&online_host->running()?online_host->view_player():-1;
                     const bool online_watching=online_view_player>=0&&online_view_player!=online_host->local();
                     online_spectate_previous=online_watching?online_spectate_camera:std::nullopt;online_spectate_camera.reset();
-                    if(online_puppets&&online_rig.usable())for(const auto& view:online.remote_views(frame_seconds)){
+                    const auto online_views=online_puppets&&online_rig.usable()?online.remote_views(frame_seconds):std::vector<online_play::RemoteView>{};
+                    // ==== online ==== The other players' own skaters (online_looks.hpp). Each player's Recipe names its look
+                    // (online/remote_look.hpp): a pro's marquee.big recipe, a created skater's profile text, or a Skate 2 game's
+                    // character. One look is built at a time on a worker (as Party Play reads its pros), the finished ones go to
+                    // the viewer together (a swap rebuilds the scene's upload, so players who arrive together cost one rebuild),
+                    // and a puppet stays hidden while its player's look is on its way. A look this game cannot build (a Skate 2
+                    // player's without the Skate 2 data reader, a refused blob, a part set that does not read) is the stock skater.
+                    if(online_look_board.size()){
+                        const double online_look_now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                        bool online_look_waiting=false; // a recipe not taken up yet (the worker is busy)
+                        for(const auto& view:online_views){
+                            if(view.puppet<0||static_cast<std::size_t>(view.puppet)>=online_look_board.size())continue;
+                            auto& online_slot=online_look_board.slot(static_cast<std::size_t>(view.puppet));
+                            if(online_slot.user!=view.user_id){online_slot.user=view.user_id;online_slot.serial=0;online_slot.settled=true;online_slot.since=online_look_now;} // another player took the slot
+                            if(view.look_serial==0||online_slot.serial==view.look_serial)continue;
+                            if(online_look_board.busy()){online_look_waiting=true;continue;}
+                            const auto* online_bytes=online.look(view.user_id);
+                            if(!online_bytes)continue;
+                            auto online_look=online_play::net::decode_look(*online_bytes);
+                            const std::string online_key=online_looks::key_of(online_look,*online_bytes);
+                            using OnlineFormat=online_play::net::DecodedLook::Format;using OnlineKind=online_play::net::Skate3Look::Kind;
+                            std::cout<<"ONLINE look of "<<view.name<<": "<<(online_look.format==OnlineFormat::Skate3?online_look.skate3.kind==OnlineKind::Marquee?"pro "+online_look.skate3.text:online_look.skate3.kind==OnlineKind::Created?std::string("created skater"):std::string("stock skater")
+                                :online_look.format==OnlineFormat::Skate2?"Skate 2 "+online_look.skate2.category+" "+online_look.skate2.schema+" ("+std::to_string(online_look.skate2.components.size())+" parts)":online_look.format==OnlineFormat::Empty?std::string("none sent"):"refused: "+online_look.error)<<'\n';
+                            online_slot.serial=view.look_serial;online_slot.since=online_look_now;
+                            if(online_key==online_slot.shown){online_slot.settled=true;std::cout<<"ONLINE look of "<<view.name<<": its puppet already shows it\n";continue;}
+                            online_slot.settled=false;
+                            std::filesystem::path online_pro; // a pro: his picker path, once marquee.big is known to hold the recipe (this thread)
+                            if(online_look.format==OnlineFormat::Skate3&&online_look.skate3.kind==OnlineKind::Marquee){
+                                online_pro=std::filesystem::path("private/npcs/pros_f")/(online_look.skate3.text+".s3skater");
+                                if(!freeplay_model_available(online_pro,options.game_big_dir)){std::cout<<"ONLINE look of "<<view.name<<": no recipe "<<online_look.skate3.text<<" in this game's marquee.big\n";online_pro.clear();}
+                            }
+                            const bool online_created=online_look.format==OnlineFormat::Skate3&&online_look.skate3.kind==OnlineKind::Created;
+                            if(online_created&&!cas_live_skater().ready())std::cout<<"ONLINE look of "<<view.name<<": no Create-A-Skater data to build it from\n";
+                            const assets::CasBankContext* online_banks=cas_live_skater().ready()?cas_live_skater().banks():nullptr;
+                            // a Skate 2 player's character: its parts come out of Skate 2's own archives (skate2_skater.hpp)
+                            const auto online_s2=online_look.format==OnlineFormat::Skate2?online_skate2_characters():nullptr;
+                            std::optional<online_play::net::Skate2Look> online_s2_look;
+                            if(online_s2)online_s2_look=std::move(online_look.skate2);
+                            online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=online_created&&cas_live_skater().ready()?online_look.skate3.text:std::string(),
+                                    online_pro,online_s2,online_s2_look=std::move(online_s2_look),big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
+                                online_looks::Built out;out.puppet=online_puppet;out.user=online_user;out.serial=online_serial;out.key=online_key;
+                                const auto began=std::chrono::steady_clock::now();
+                                const auto from_file=[&](const std::filesystem::path& model){ // a bundle with its maps, as the scene's load reads one
+                                    const auto maps=skater_material_maps(model,material,native);
+                                    auto loaded=v->load_character_swap(model,std::nullopt,maps.first,maps.second);
+                                    out.model=std::move(loaded.character);out.maps=std::move(loaded.maps);};
+                                try{
+                                    if(!online_text.empty()){auto built=cas_live_skater().build_for_puppet(viewer::host::CasLiveSkater::parse(online_text));
+                                        out.model=std::move(built.model);out.maps=std::move(built.maps);out.shown=online_key;out.what="created skater";}
+                                    else if(online_s2_look){
+                                        const auto* banks=online_banks?online_banks:marquee_worker_banks(big);
+                                        if(!banks)throw std::runtime_error("no bank inputs (the game's db.big + shaders_final.big)");
+                                        auto built=viewer::host::build_skate2_skater(*online_s2_look,*online_s2,*banks);
+                                        out.what="Skate 2 "+online_s2_look->category+" "+online_s2_look->schema+": "+std::to_string(built.parts)+" parts, "+std::to_string(built.banks)+" native banks, "+std::to_string(built.shaped)+" shaped";
+                                        for(std::size_t k=0;k<built.notes.size()&&k<6;++k)out.what+=(k?"; ":" [")+built.notes[k]+(k+1==built.notes.size()||k==5?"]":"");
+                                        out.model=std::move(built.model);out.maps=std::move(built.maps);out.shown=online_key;}
+                                    else if(!online_pro.empty()){const auto model=marquee_character(online_pro,big,[&]{return online_banks?online_banks:marquee_worker_banks(big);});
+                                        if(model==online_pro||!skate3::io::exists(model))throw std::runtime_error("no build of "+online_pro.stem().string());
+                                        from_file(model);out.shown=online_key;out.what="pro "+online_pro.stem().string();}
+                                }catch(const std::exception& e){out.error=e.what();out.model.reset();out.maps.clear();}
+                                if(!out.model)try{ // the stock skater: the look is the stock one, was refused, or did not build
+                                    from_file(freeplay_row_model("player",{}));out.shown="default";out.what=out.what.empty()&&out.error.empty()&&online_key=="default"?"stock skater":"stock skater (in place of its look)";
+                                }catch(const std::exception& e){out.error+=(out.error.empty()?"":"; ")+std::string("stock skater: ")+e.what();out.model.reset();}
+                                if(out.model){
+                                    out.model->cloth.clear(); // extra actors are skinned rigidly
+                                    if(auto& skin=out.model->skin;skin&&skin->joint_parents.size()==skin->joint_names.size()){
+                                        const auto& pres=presentation_skeleton(anim);
+                                        skin->joint_parents=helpers::presentation_skin_parents(skin->joint_names,skin->joint_parents,pres.names,pres.parents,nullptr);}
+                                }
+                                out.ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();return out;}));
+                        }
+                        if(auto online_built=online_look_board.take()){
+                            const bool online_current=online_built->puppet>=0&&static_cast<std::size_t>(online_built->puppet)<online_look_board.size()
+                                &&online_look_board.slot(static_cast<std::size_t>(online_built->puppet)).user==online_built->user&&online_look_board.slot(static_cast<std::size_t>(online_built->puppet)).serial==online_built->serial;
+                            if(!online_built->error.empty())std::cout<<"ONLINE look for puppet "<<online_built->puppet<<": "<<online_built->error<<'\n';
+                            if(!online_current)std::cout<<"ONLINE look for puppet "<<online_built->puppet<<" dropped: its player or recipe changed while it was built\n";
+                            else if(!online_built->model){online_look_board.slot(static_cast<std::size_t>(online_built->puppet)).settled=true;} // nothing to show: the slot keeps its bundle
+                            else{std::cout<<"ONLINE look for puppet "<<online_built->puppet<<" built: "<<online_built->what<<" ("<<online_built->model->vertices.size()<<" vertices, "<<online_built->model->textures.size()<<" textures, "<<online_built->ms<<" ms)\n";
+                                online_look_board.ready().push_back(std::move(*online_built));}
+                        }
+                        // all the finished looks in one rebuild, once nothing more is being built or waits to be
+                        if(!online_look_board.ready().empty()&&!online_look_board.busy()&&!online_look_waiting){
+                            std::vector<viewer::DebugViewer::ActorSwap> online_swaps;std::vector<std::pair<int,std::string>> online_swapped;
+                            for(auto& online_ready:online_look_board.ready()){
+                                auto& online_slot=online_look_board.slot(static_cast<std::size_t>(online_ready.puppet));
+                                if(online_slot.user!=online_ready.user||online_slot.serial!=online_ready.serial)continue; // overtaken while it waited
+                                online_swaps.push_back({online_first+2*static_cast<std::size_t>(online_ready.puppet),std::move(*online_ready.model),std::move(online_ready.maps)});
+                                online_swapped.emplace_back(online_ready.puppet,online_ready.shown);
+                            }
+                            online_look_board.ready().clear();
+                            if(!online_swaps.empty()){
+                                const auto online_began=std::chrono::steady_clock::now();
+                                const bool online_ok=viewer.replace_extra_actors(std::move(online_swaps));
+                                for(const auto& [online_p,online_shown]:online_swapped){
+                                    auto& online_slot=online_look_board.slot(static_cast<std::size_t>(online_p));online_slot.settled=true;
+                                    if(online_ok){online_slot.shown=online_shown;if(static_cast<std::size_t>(online_p)<online_puppet_skins.size())online_puppet_skins[static_cast<std::size_t>(online_p)]={};}
+                                }
+                                std::cout<<"ONLINE looks: "<<online_swapped.size()<<" puppet(s) "<<(online_ok?"swapped":"NOT swapped (the scene keeps no sources)")<<" in "
+                                         <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-online_began).count()<<" ms\n";
+                            }
+                        }
+                    }
+                    for(const auto& view:online_views){
                         if(online_watching&&view.round_index==online_view_player&&view.hud_latest&&menu&&menu->trick_display_screen()&&score_feed.loaded()){
                             // the watched player's trick display: each tick where something happened, then the newest state
                             if(!std::exchange(online_hud_watching,true)){score_feed.watched_reset();online_watched_input={};}
@@ -12696,6 +12872,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(online_spectating!=online_view_player){online_spectating=online_view_player;online_spectate_previous.reset();std::cout<<"ONLINE_CHALLENGE view on player "<<online_view_player+1<<" ("<<view.name<<"): spectating\n";}
                         }
                         if(view.puppet<0||static_cast<std::size_t>(view.puppet)>=online_puppets||view.pose.empty())continue;
+                        if(online_look_board.size()&&!online_look_board.visible(static_cast<std::size_t>(view.puppet),std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()))continue; // its look is on its way
                         const std::size_t instance=online_first+2*static_cast<std::size_t>(view.puppet);
                         if(instance+1>=viewer.extra_actor_count())continue;
                         if(online_puppet_skins.size()<online_puppets){online_puppet_skins.resize(online_puppets);online_board_slots=viewer.extra_actor_joint_names(instance+1).size();}
@@ -12980,7 +13157,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // challenge's template Title, in a free skate the location's own Title. The round's block below drives the
                     // same movie while a round runs.
                     if(menu)if(auto* online_board=menu->hud_leaderboard_screen()){
-                        const bool online_lobby=online.in_game()&&!online_host&&!online.round_busy();
+                        const bool online_lobby=online.in_game()&&!online_host&&!online.round_busy()&&!scene_picker; // not over Edit Skater's set
                         // The Coach Frank hint as the lobby is (re)entered (TU3 826E7120's tail: the host's 8270D398, a guest's
                         // 8270D258). HOST: TU3's attribute tests are not decoded, and its commonest hint (invite through the
                         // contacts menu) points at something the Skate 2 port's servers do not have, so the hints kept are the
@@ -13041,7 +13218,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(wipeout&&wipeout->turn_bail_limit){wipeout->turn_bail_limit.reset();std::cout<<"ONLINE_CHALLENGE wipeout limit off\n";}
                         if(std::exchange(online_indicators_drawn,false))draw_indicators({},"ONLINE_CHALLENGE",{});
                         std::cout<<"ONLINE_CHALLENGE round over\n";};
-                    if(const auto online_load=online.take_round_load()){ // the server's loading phase: the challenge's data (seconds, so the game says Busy)
+                    if(scene_picker){if(online.take_round_load()){std::cout<<"ONLINE a round is loading while the character-creator set is up: this game sits it out\n";online.round_loaded(false);}} // Edit Skater: not in the district
+                    else if(const auto online_load=online.take_round_load()){ // the server's loading phase: the challenge's data (seconds, so the game says Busy)
                         if(online_host)online_round_over();
                         online_results_until={}; // the next round: the last one's results screen goes
                         online.loading();

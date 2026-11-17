@@ -537,6 +537,19 @@
           "status": "provisional",
           "producer": "typed in: Skate 2's RIG_TPOSE locals of the 21 bones Skate 3's skeleton lacks (HEADEND and the hair bones), which this game has to send; and the freeskate_<district>_<area> challenge collection names, not yet enumerated from db.big challengebanks",
           "used_by": "the pose this game sends; the lobby it joins"
+        },
+        {
+          "path": "<Skate 2 data>/data/content/createacharacter.big, marquee.big (optional, user-supplied Skate 2 game data, read in place)",
+          "status": "retail-direct",
+          "producer": "the user's own Skate 2 game data, extracted (the folder the shared online games' data/db/db.big is found in: SKATE2_DATA, or a 'skate 2 data' folder beside the game's or up the tree). Never converted, copied or shipped. PROVISIONAL: the disc image (.iso, XDVDFS) is not read in place yet.",
+          "used_by": "online: a Skate 2 Rust port player's own skater (assets/skate2_data.hpp Skate2Big / Skate2Characters, tools/deck_viewer/skate2_skater.hpp build_skate2_skater); without it such a player shows as the stock skater",
+          "check": "the deck viewer log 'ONLINE Skate 2 characters: createacharacter.big (3722 entries), marquee.big (1977 entries) in ...' when the first Skate 2 player's look arrives"
+        },
+        {
+          "path": "data/content/marquee.big, data/content/createacharacter.big + DLC packs, data/big/db.big, data/big/shaders_final.big (another Skate 3 player's skater)",
+          "status": "retail-direct",
+          "used_by": "online: every other Skate 3 player's look, built at run time from this game's own data by the name / part ids its Recipe carries (tools/deck_viewer/online_looks.hpp, marquee_skater.hpp, cas_live_skater.hpp build_for_puppet)",
+          "check": "the deck viewer log 'ONLINE look for puppet N built: ...' and 'ONLINE looks: N puppet(s) swapped in ... ms'"
         }
       ]
     }

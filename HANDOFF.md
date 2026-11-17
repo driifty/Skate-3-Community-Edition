@@ -12,6 +12,31 @@ Race"; research notes side-session `online-deathrace-rust.md`, `online-deathrace
   graph (the Rust binding's rule): S.K.A.T.E. and Spot Battle were re-run against the Rust game after it (see the commit message).
 - LAB: scratchpad dr-lab.ps1 = `skate3_challenge_lab <db.big> race_univ_01 --skate2 <Skate 2 db.big> --party 2 --online --game-mode 5
   --auto` (the whole graph headless). Interop: scratchpad interop-run.ps1 -Online "create:6:race_univ_01" -Start 4200 + cmp_states.py.
+ONLINE: OTHER PLAYERS' OWN SKATERS + EDIT SKATER (2026-11-17, Claude session "skater-trace"; the user: "skaters doesnt share
+or sync and i cant edit skater now"). Branch `online-skaters` (worktree skate3-online-skaters, cut from `online`; merged into
+`online` by the online session on the user's word, never into main). Doc: research/ONLINE.md "Other players' skaters and Edit
+Skater in a session". Notes: side-session online-skaters.md (state, test rig), online-skater-trace.md (the spec).
+- EDIT SKATER: the puppet slots were loaded in the character-creator set, so the in-place swap was refused ("CAS could not swap
+  the skater in place"); the set gets none. In a session: `Session::configure(..., scene)` keeps the game through the set, the
+  online pause menu has an Edit Skaters row (HOST, above Leave Challenge / Quit Session, not in a round), back at the session's
+  spot afterwards.
+- LOOKS: every game sends its skater in the Recipe message (`online/remote_look.hpp`: this port's 'S' '3' format = a pro's
+  recipe name or the created skater's checked profile text; a Skate 2 game's version 1 catalog is decoded too) and draws each
+  other player's: `tools/deck_viewer/online_looks.hpp` + the block "The other players' own skaters" in main.cpp (one build at
+  a time on a worker, all finished ones in one `DebugViewer::replace_extra_actors`, 0.3 to 0.5 s a rebuild).
+- SKATE 2 PLAYERS: their parts come out of Skate 2's own createacharacter.big / marquee.big, read in place from the Skate 2
+  data folder (`assets/skate2_data.hpp` BIGF / BIG4 + RefPack; `tools/deck_viewer/skate2_skater.hpp`), through this port's
+  part reader and bank builder. PROVISIONAL: Skate 3's effect per variant, a flat specular where Skate 2's skin has none.
+- RUN on a local Rust server with PNGs: port <-> port (pro / created skater), an edit made in a session, the real Rust game
+  with its default and with a created skater (colours and body shape from its recipe), three clients (two arriving together =
+  one swap), hostile blobs through the wire (refused, stock skater), Party Play's turn swap after the viewer refactor; ctest
+  204 / 204. NOT done: cloth and own boards on puppets, the Skate 2 .iso read in place, this port's skater in a Skate 2 game
+  (its default shows). NOT run: a real link / the live servers, a controller through the new menu row, a Skate 2 player in
+  Skate 3 clothing; the Skate 2 body shape is not checked against a picture of the Rust game. Costs: a swap freezes the game
+  for 0.3 to 0.5 s; +150 MB. A player in Edit Skater stays standing where it was on the others' screens (its last sample is
+  sent again from the set).
+- TEST RIG WARNING: an Edit Skater test run from a worktree (junctioned `private`) writes the user's own
+  private/cas/custom.s3skater; use run roots with their own private\cas (notes, make-runroot.ps1).
 
 ONLINE: SPAWN STANCE + LEAVE CHALLENGE (2026-11-16 night, Claude online session). Branch `online`. Doc: research/ONLINE.md, the
 last two paragraphs of the chat section's neighbourhood ("Spawning in switch", "Leave Challenge").

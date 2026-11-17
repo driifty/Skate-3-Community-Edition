@@ -15,6 +15,7 @@
 // has to outlive it. Off unless config.ini says `online = on` (or --online); never in a --hidden run without --online.
 #include "skate3/online/client.hpp"
 #include "skate3/online/release.hpp"
+#include "skate3/io/long_path.hpp"
 #include "online_hud_record.hpp"
 #include "skate3/render/camera.hpp"
 #include "presentation_helpers.hpp"
@@ -339,6 +340,23 @@ struct Rig {
             else slots[k] = static_cast<std::size_t>(b);
         }
         if (complete) rig.slots = slots;
+        // Skate 2's own bones (the head's end and the hair chains, wire 127..147), after the presentation skeleton's: a
+        // Skate 2 player sends them posed and its skater's hair is skinned to them, so a puppet with such joints follows
+        // the wire. This game's skins have no joint on them (HEADEND aside) and send their rest pose (to_wire).
+        if (rig.problem.empty())
+            for (std::size_t k = 0; k < wire_extras.size(); ++k) {
+                const WireExtra& extra = wire_extras[k];
+                const int parent = extra.parent < static_cast<int>(wire_shared) ? rig.bone[static_cast<std::size_t>(extra.parent)]
+                                                                                 : static_cast<int>(bone_names.size()) + (extra.parent - static_cast<int>(wire_shared));
+                skate3::anim::Sqt sqt{};
+                sqt.scale = {1.f, 1.f, 1.f, 1.f};
+                sqt.rotation = {extra.rotation[0], extra.rotation[1], extra.rotation[2], extra.rotation[3]};
+                sqt.translation = {extra.translation[0], extra.translation[1], extra.translation[2], 1.f};
+                rig.names.emplace_back(extra.name);
+                rig.parents.push_back(parent);
+                rig.bind.push_back(sqt);
+                rig.wire.push_back(static_cast<int>(wire_shared + k));
+            }
         return rig;
     }
 };
@@ -678,6 +696,8 @@ struct Remote {
 // What the game draws for one remote this frame.
 struct RemoteView {
     int puppet = -1;
+    std::uint64_t user_id = 0;
+    std::uint64_t look_serial = 0; // which Recipe of this player is current (0: none yet); Session::look has its bytes
     double playout_delay = 0.0; // how far behind its newest frame this remote is shown, in ticks (Playout::delay; for the trace)
     std::string name;
     std::uint8_t slot = 0;
@@ -780,19 +800,27 @@ public:
 
     // Each run_viewer: the settings in force and the map being loaded. Starts (or restarts) the connection when the
     // settings changed, and picks the district's free skate; a map with none leaves the game it was in.
-    void configure(const Settings& settings, std::string_view map_stem, Hash64 hash) {
+    // `scene`: the character-creator set (Edit Skater, the Free Play picker, the Trick Guide's stage), which is not a
+    // place of the game. The map, its locations and the game the session is in stay as they are: nothing is sent from
+    // the set (update() says Busy), and the district the player comes back to is the one the game is on.
+    void configure(const Settings& settings, std::string_view map_stem, Hash64 hash, bool scene = false) {
         hash_ = hash;
         std::string stem(map_stem);
         for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        location_keys_.clear();
-        location_names_.clear();
-        for (const District& district : districts)
-            if (district.map_stem == stem)
-                for (const std::string_view name : district.locations)
-                    if (!name.empty()) {
-                        location_keys_.push_back(hash(name));
-                        location_names_.emplace_back(name);
-                    }
+        const bool back_from_scene = in_scene_ && !scene;
+        in_scene_ = scene;
+        if (scene) stem = map_;
+        else {
+            location_keys_.clear();
+            location_names_.clear();
+            for (const District& district : districts)
+                if (district.map_stem == stem)
+                    for (const std::string_view name : district.locations)
+                        if (!name.empty()) {
+                            location_keys_.push_back(hash(name));
+                            location_names_.emplace_back(name);
+                        }
+        }
         if (settings != settings_ || (settings.enabled && !client_)) {
             const bool fresh = settings != settings_;
             settings_ = settings;
@@ -822,9 +850,11 @@ public:
                 }
             }
             list_requested_ = joined_requested_ = false;
+        } else if (back_from_scene && in_game_ && !moving_ && place_known(game_type_, location_)) {
+            arrive(); // back from the character-creator set: at the game's place again, as on joining it
         }
-        travel_.reset();
-        if (pending_join_ && pending_join_->map != stem) pending_join_.reset(); // the player went somewhere else instead
+        if (!scene) travel_.reset();
+        if (!scene && pending_join_ && pending_join_->map != stem) pending_join_.reset(); // the player went somewhere else instead
         // The frame loop that ran a round is gone: this game is out of it (the others go on).
         if (in_game_ && (round_running_ || round_loading_)) leave_challenge();
         round_loading_ = false;
@@ -1129,6 +1159,38 @@ public:
         // No wish: signed in and offline (the player picks a game in the Online Challenge Map).
         if (signed_in_ && !in_game_ && (wish_.kind != Wish::Kind::None || pending_join_)) matchmake();
         host_start();
+        // A changed look (back from Edit Skater with the pause menu still up, so no frame carries it): on its own. The
+        // first one of a game goes with the first frames (send_local).
+        if (in_game_ && recipe_once_ && !recipe_sent_ && now - recipe_sent_at_ >= 2.0) {
+            recipe_sent_ = true;
+            recipe_sent_at_ = now;
+            client_->send(net::client_message::recipe(local_look_));
+            std::cout << "ONLINE sent this game's changed look (" << local_look_.size() << " bytes)" << std::endl;
+        }
+        // In the character-creator set (Edit Skater, the Free Play picker) the skater has no frames of its own. The others
+        // keep seeing it where it stood, as the Rust port's skater idles in the lobby under its editor: the last sample
+        // again, standing still, a run of three ticks every twentieth of a second. HOST: the pose is the last one sent,
+        // not an idle animation.
+        if (in_game_ && in_scene_ && still_frame_ && recipe_once_ && now - still_sent_ >= 0.05) {
+            still_sent_ = now;
+            for (std::uint32_t k = 0; k < net::INTERVAL; ++k) {
+                net::NetFrame frame = *still_frame_;
+                frame.tick = ++wire_tick_;
+                run_tick_ = wire_tick_;
+                frame.header[net::SPEED_WORD] = float_bits(0.f);
+                frame.header[48] = 0xC000u; // local, collidable, not teleported
+                const bool ends = wire_tick_ % net::INTERVAL == 0 || run_.size() + 1 >= net::MAX_RUN;
+                if (!ends) {
+                    frame.pose.reset();
+                    frame.camera.clear();
+                }
+                run_.push_back(std::move(frame));
+                if (ends) {
+                    client_->send_tick({}, std::exchange(run_, {}));
+                    alive_sent_ = now;
+                }
+            }
+        }
         if (in_game_ && now - alive_sent_ >= 0.25) { // no frame went out (paused, a menu up): still here
             client_->send(net::client_message::busy());
             alive_sent_ = now;
@@ -1202,15 +1264,33 @@ public:
                 frame.camera.assign(camera.begin(), camera.end());
             }
         }
+        if (ends) still_frame_ = frame; // the last sample: what the others keep seeing while this game is in the set (update)
         run_.push_back(std::move(frame));
         if (!ends) return;
         std::vector<net::Bytes> messages;
-        if (!recipe_sent_) { // the look: none of ours is one a Skate 2 game can build, so it shows its default skater
-            recipe_sent_ = true;
-            messages.push_back(net::client_message::recipe({}));
+        // This game's look (remote_look.hpp: the port's own format, which a Skate 2 game answers with its default skater).
+        // Once a game, and again when it changed (Edit Skater, another character); the server drops a recipe that comes
+        // less than two seconds after the last, so a changed one waits that long.
+        if (!recipe_sent_ && now_ - recipe_sent_at_ >= 2.0) {
+            recipe_sent_ = recipe_once_ = true;
+            recipe_sent_at_ = now_;
+            messages.push_back(net::client_message::recipe(local_look_));
+            std::cout << "ONLINE sent this game's look (" << local_look_.size() << " bytes)" << std::endl;
         }
         client_->send_tick(std::move(messages), std::exchange(run_, {}));
         alive_sent_ = now_;
+    }
+
+    // This game's own look, as the Recipe message carries it (net::encode_skate3_look). A changed one goes out again.
+    void set_local_look(net::Bytes bytes) {
+        if (bytes == local_look_) return;
+        local_look_ = std::move(bytes);
+        recipe_sent_ = false;
+    }
+    // The Recipe another player sent last (nullptr: none yet). RemoteView::look_serial changes with it.
+    const net::Bytes* look(std::uint64_t user_id) const {
+        const auto found = looks_.find(user_id);
+        return found == looks_.end() ? nullptr : &found->second.bytes;
     }
 
     // The remote skaters at this moment: each one's frames around the tick on show, blended.
@@ -1219,6 +1299,8 @@ public:
         for (auto& [user_id, remote] : remotes_) {
             RemoteView view;
             view.puppet = remote.puppet;
+            view.user_id = user_id;
+            if (const auto look = looks_.find(user_id); look != looks_.end()) view.look_serial = look->second.serial;
             view.name = remote.name;
             view.slot = remote.slot;
             if (round_running_)
@@ -1264,6 +1346,7 @@ private:
         client_.reset(); // tells the server and joins the thread
         signed_in_ = in_game_ = false;
         remotes_.clear();
+        looks_.clear();
         reset_local();
         round_loading_ = false;
         end_round();
@@ -1273,7 +1356,8 @@ private:
         run_.clear();
         last_pose_.clear();
         last_root_.reset();
-        recipe_sent_ = false;
+        recipe_sent_ = recipe_once_ = false;
+        still_frame_.reset();
         local_started_ = false;
         last_teleport_ = false;
     }
@@ -1282,6 +1366,7 @@ private:
         if (client_) client_->send(net::client_message::leave_game());
         in_game_ = false;
         remotes_.clear();
+        looks_.clear();
         reset_local();
         list_requested_ = joined_requested_ = false;
         round_loading_ = false;
@@ -1714,6 +1799,7 @@ private:
             game_type_ = m.attributes.challenge_type;
             attributes_ = m.attributes;
             remotes_.clear();
+            looks_.clear();
             reset_local();
             round_loading_ = false;
             end_round();
@@ -1756,6 +1842,7 @@ private:
                 else if (m.code == net::leave::QUIT) events_.push_back({"ID_ONLINE_EVENT_LEAVE", who, who + " left."}); // "{0:s} left."
                 else events_.push_back({"", who, who + (m.code == net::leave::KICKED_BY_HOST ? " was kicked." : " lost connection.")});
                 remotes_.erase(m.user_id);
+                looks_.erase(m.user_id);
             }
             break;
         }
@@ -1763,6 +1850,7 @@ private:
             say("You were kicked from the game");
             in_game_ = false;
             remotes_.clear();
+            looks_.clear();
             reset_local();
             round_loading_ = false;
             end_round();
@@ -1850,6 +1938,22 @@ private:
             if (m.code == net::proposal::BROADCAST && m.user_id != user_id_) {
                 client_->send(net::client_message::game_proposal(net::proposal::ACCEPT, m.activity));
                 say(name_of(m.user_id) + " proposed an activity");
+            }
+            break;
+        case Kind::Recipe: // another player's look; it can come before that player's join line, so it is kept by user id
+            if (m.user_id != user_id_) {
+                looks_[m.user_id] = Look{m.data, ++look_serial_};
+                std::cout << "ONLINE look of " << name_of(m.user_id) << ": " << m.data.size() << " bytes" << std::endl;
+                // test aid (HOST): SKATE3_ONLINE_RECIPE_DUMP=<folder> keeps every received Recipe as <serial>-<name>.bin (a
+                // Skate 2 game's real character for the decoder's and the builder's tests)
+#pragma warning(suppress : 4996)
+                if (const char* dump = std::getenv("SKATE3_ONLINE_RECIPE_DUMP"); dump && *dump) {
+                    std::string who = name_of(m.user_id);
+                    for (char& c : who)
+                        if (!std::isalnum(static_cast<unsigned char>(c))) c = '_';
+                    skate3::io::ofstream out(std::filesystem::path(dump) / (std::to_string(look_serial_) + "-" + who + ".bin"), std::ios::binary);
+                    out.write(reinterpret_cast<const char*>(m.data.data()), static_cast<std::streamsize>(m.data.size()));
+                }
             }
             break;
         case Kind::GameReset: game_reset(m); break;
@@ -2155,6 +2259,18 @@ private:
     std::uint32_t game_ = 0;
     std::uint8_t slot_ = 0;
     std::map<std::uint64_t, Remote> remotes_;
+    struct Look {
+        net::Bytes bytes;
+        std::uint64_t serial = 0;
+    };
+    std::map<std::uint64_t, Look> looks_; // the Recipe each other player of the game sent last
+    std::uint64_t look_serial_ = 0;
+    net::Bytes local_look_;       // this game's own Recipe (empty until the game sets it)
+    double recipe_sent_at_ = -10.0;
+    bool recipe_once_ = false;    // this game has had a recipe from here (a changed one may go without a frame)
+    bool in_scene_ = false;       // the last configure() was for the character-creator set
+    std::optional<net::NetFrame> still_frame_; // the last sample sent: repeated from the set
+    double still_sent_ = 0.0;
     std::vector<std::string> messages_;
     std::vector<Event> events_;
     bool chat_enabled_ = false;

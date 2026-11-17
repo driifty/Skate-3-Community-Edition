@@ -72,10 +72,11 @@ int main(int argc, char** argv) {
         check(rig.usable(), "the presentation skeleton gives the wire's order: " + rig.problem);
         check(rig.slots.has_value(), "the twenty helper slots are in the skeleton");
         if (!rig.usable() || !rig.slots) return 1;
-        const std::size_t bones = rig.names.size();
+        // The presentation skeleton's bones (what a Skate 3 skin has joints on), then Skate 2's 21 own bones.
+        const std::size_t bones = pres.bone_names.size();
         std::size_t on_wire = 0;
         for (const int wire : rig.wire) on_wire += wire >= 0 ? 1 : 0;
-        check(bones == 131 && on_wire == op::wire_shared, "131 bones, 127 of them on the wire");
+        check(bones == 131 && rig.names.size() == bones + op::wire_extras.size() && on_wire == op::wire_bones, "131 bones and Skate 2's 21 own: every wire bone has one");
 
         // A skin of every bone: its inverse binds are the bind pose's globals inverted.
         std::vector<op::Mat4> bind_world(bones);
@@ -121,6 +122,34 @@ int main(int argc, char** argv) {
         const float direct_error = worst_difference(direct.palette, palette, &where);
         check(direct_error < 2e-3f, "the palette survives the wire (worst " + std::to_string(direct_error) + " at " + rig.names[where] + ")");
         check(std::fabs(direct.board[12] - board[12]) < 1e-3f && std::fabs(direct.board[13] - board[13]) < 1e-3f, "the board comes back where it was");
+
+        // A Skate 2 skater's skin has joints on Skate 2's own bones (its hair): they follow the wire, as a Skate 2 player sends them.
+        {
+            const std::size_t all = rig.names.size();
+            std::vector<op::Mat4> s2_world(all), s2_inverse;
+            for (std::size_t b = 0; b < all; ++b) {
+                const auto parent = rig.parents[b];
+                const op::Mat4 bone = op::local_matrix(rig.bind[b]);
+                s2_world[b] = parent >= 0 ? op::mul(s2_world[static_cast<std::size_t>(parent)], bone) : bone;
+            }
+            for (const op::Mat4& m : s2_world) s2_inverse.push_back(op::inverse_affine(m));
+            const op::SkinBinding s2_skin = op::SkinBinding::make(rig, rig.names, rig.parents, s2_inverse);
+            check(s2_skin.matched == all, "a Skate 2 skin's hair joints find Skate 2's bones");
+            const int hair = rig.find("BACKHAIR1"), tip = rig.find("BACKHAIR4"), head = rig.find("HEAD");
+            check(hair >= 0 && tip >= 0 && head >= 0 && rig.wire[static_cast<std::size_t>(hair)] == 144 && rig.parents[static_cast<std::size_t>(hair)] == rig.find("HEADEND"), "the hair chain hangs off the head's end at its wire index");
+            if (hair >= 0 && tip >= 0 && head >= 0) {
+                std::vector<online::Bone> swung = wire;
+                const op::Quat q = op::normalized(multiply({swung[144][4], swung[144][5], swung[144][6], swung[144][7]}, op::normalized({0.3f, 0.f, 0.f, 1.f})));
+                swung[144][4] = q.x; swung[144][5] = q.y; swung[144][6] = q.z; swung[144][7] = q.w;
+                const op::PuppetPose rest = op::to_puppet(rig, s2_skin, root, wire), posed = op::to_puppet(rig, s2_skin, root, swung);
+                const auto differs = [&](int bone) {
+                    float worst = 0.f;
+                    for (std::size_t k = 0; k < 16; ++k) worst = std::max(worst, std::fabs(rest.palette[static_cast<std::size_t>(bone)][k] - posed.palette[static_cast<std::size_t>(bone)][k]));
+                    return worst;
+                };
+                check(rest.palette.size() == all && differs(tip) > 1e-3f && differs(hair) > 1e-3f && differs(head) < 1e-6f, "a hair bone posed on the wire swings its chain and nothing else");
+            }
+        }
 
         // Through the codec: the quantized frame a server relays (rotations in 1/1024, positions in millimetres).
         online::NetFrame frame;

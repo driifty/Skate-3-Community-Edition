@@ -384,6 +384,22 @@ SkateTexture decode_cas_texture(std::span<const std::uint8_t> rx2, std::string n
     return t;
 }
 
+// ==== online ==== (skate2_skater.hpp) which of the maps the part's program samples `in` does not bind: a Skate 2 material
+// under the effect Skate 3's vault gives its variant can lack one (Skate 2's skin has no specular map).
+std::vector<std::string> cas_part_missing_channels(const CasPartMaterialInput& in, const CasBankContext& ctx) {
+    std::vector<std::string> out;
+    const auto variant = ctx.variants.find(attrib_hash64(in.shader_variant));
+    if (variant == ctx.variants.end() || variant->second.effect.empty()) return out;
+    const auto program = ctx.programs.find(variant->second.effect + "_defaultPS");
+    if (program == ctx.programs.end()) return out;
+    static constexpr const char* channels[6] = {"diffuse", "normal", "specular", "alpha", "decal", "decal2"};
+    for (const int role : program->second.roles) {
+        if (role < 1 || role > 3) continue; // the builder needs normal / specular / alpha when the program samples them
+        if (std::none_of(in.textures.begin(), in.textures.end(), [&](const auto& t) { return t.first == channels[role]; })) out.emplace_back(channels[role]);
+    }
+    return out;
+}
+
 CasPartMaterial build_cas_part_material(const CasPartMaterialInput& in, const CasBankContext& ctx) {
     // part_profiles: the RX2's character.<variant> -> VLT effect, m_params; the effect's translated program.
     const auto variant = ctx.variants.find(attrib_hash64(in.shader_variant));

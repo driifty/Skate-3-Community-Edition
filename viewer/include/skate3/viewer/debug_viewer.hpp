@@ -189,6 +189,10 @@ struct DebugViewerOptions {
     // With live_character: keep each extra actor bundle's materials and textures so replace_character can swap the skater while
     // extra actors are up (Party Play: the waiting players' ghosts). Off elsewhere (the living world's many bundles stay unkept).
     bool swap_with_extra_actors = false;
+    // ==== online ==== keep the map, the board, the character and every extra actor bundle as read, so replace_extra_actors
+    // can give an instance another skater while the scene runs (the other players' own looks). Unlike live_character it
+    // leaves the scene's behaviour alone (the cloth keeps the sim clock's step).
+    bool live_actor_looks = false;
     bool pick_test = false; // deterministic 3x3 click grid through the normal inspection handler
 };
 
@@ -296,6 +300,13 @@ public:
     CharacterSwap load_character_swap(const std::filesystem::path& character, const std::optional<std::filesystem::path>& board,
                                       const std::optional<std::filesystem::path>& material_maps,
                                       const std::optional<std::filesystem::path>& native_maps) const;
+    // ==== online ==== (DebugViewerOptions::live_actor_looks) extra actor instances given other skaters in the running scene:
+    // each `instance` takes `model` (a skinned skater, no board parts; `maps` its own material maps) in place of the bundle it
+    // showed, its poses cleared (hidden until posed again; its joint table is the new model's). Every swap of one call
+    // shares ONE rebuild of the scene's upload (the cost of replace_character), so pass all that are ready together.
+    // False (and nothing changed) when the scene keeps no sources or a swap is not a skinned skater.
+    struct ActorSwap { std::size_t instance = 0; assets::SkaterModel model; std::vector<assets::MaterialMap> maps; };
+    bool replace_extra_actors(std::vector<ActorSwap> swaps);
     // The same character with new bind-space positions (morph weights changed): one per vertex, in the loaded order.
     bool set_character_positions(std::span<const std::array<float, 3>> positions);
     // Create-A-Skater: the dynamic shadows take the active cac_camera's rendering collection (csm_cas_*, csm_freeskate);
