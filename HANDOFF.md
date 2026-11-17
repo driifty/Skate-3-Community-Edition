@@ -359,6 +359,39 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   leader start from the graph; (4) research/CAREER_CHAIN.md full list from the sweep; (5) converted inputs still read:
   private\mission-data\world-mapinfo.tsv, missions.csv, character-unlocks.tsv, challenge-rewards.json, retail-board.
 
+PLAYTEST BUILD 269237 (2026-11-14, Claude coordinator; user: "add discord rpc saying like skate 3 and while were doing playtesting
+show a link to click to join the discord to test the playtest / include the game icon i gave you for the app / and show the build
+number", "change drifty to driifty", "make it stop scrolling when it gets to the bottom of our text", "build the playtest for me rq
+i want people to have discord rpc now"). build-dist\Skate3Native-playtest refreshed in place, NOT zipped (pak.bat). Built from main
+5cb8377 plus the changes below, committed right after as bbfa638 (the exe is that commit's code); not pushed.
+- Discord status (HOST): tools/deck_viewer/discord_presence.hpp, Discord's local RPC over \\.\pipe\discord-ipc-N, no library.
+  "Playing Skate 3" (the user's Discord app, Application ID 1571188180726579341, art asset "icon"), elapsed time; with launch.bat's
+  BUILD_ID env var (or --build-id N) also "Playtest build N" and a "Join the playtest Discord" button (https://discord.gg/CKrTgvYRrY).
+  config.ini discord_status = on / off (unset = on); --no-discord; --hidden runs never set it unless --discord. ctest
+  discord_presence (a stand-in Discord on a private pipe); long_paths_check exempts the pipe file. Art for the Discord app:
+  private/branding/skate3-discord-1024.png / -512.png (from skate3.ico). Docs: tools/deck_viewer/README.md "Discord status".
+- Credits: Drifty -> Driifty; CreditsScreen::update holds the credits.swf lines (root.credit<i>) once the text block is centred on
+  the 720-line stage, so the roll stops instead of scrolling on into empty space.
+- Refresh (scratchpad playtest_refresh_269237.py, backups in scratchpad playtest-before-269237): _internal\skate3.exe (md5
+  d04f63f677f6...), launch.bat BUILD_ID 296086 -> 269237 (the only edit), README "NEW in 269237" block, config.ini gained the
+  discord_status block above the controllers (the user's values kept). Shaders: no generator changed since 1b48c49.
+- Checked: ctest 195 / 195 (long_paths fixed after the first run); hidden runs with --discord: DISCORD status set (real Discord,
+  the user's app), credits stop at the same place at 700 and 1200 frames (screenshot); M:\S3T\slim (outside the repo) through
+  run.bat: "playtest build 269237" from launch.bat, DISCORD status set, SHUTDOWN clean; make_playtest_zip --list: the default
+  config.ini carries discord_status = on. Test runs from the repo root need --career-progress-save <scratch> (else they rewrite
+  private/career-progress.s3host; today's runs wrote back the same state).
+
+FALLING WIND FOLLOWS THE BODY (2026-11-14, Claude sounds session; user: "when im skating i can hear what seems to be the falling
+noise even tho im not falling", then "Just merge it"). Branch `sos-speed` (commit 9bc6c63 off c57eb08) MERGED into main 032b451
+(main had not moved; ctest 194 / 194); branch, worktree, test build and launcher removed. build-main / build-dist / playtest NOT
+rebuilt.
+- TU3 SFXCTL_PlayerPhysics mLastPlayerSpeed (+0xD4) is the skater's |COM velocity| (SkaterData +0x6C), not last frame's deck
+  speed. SFXObj_SenseOfSpeed runs the wind tone on it, and PlayerPhysics MixMap input 14 (wind dry, rocket level) takes it. The
+  port used the deck's along-the-ground speed, so the falling wind tracked the board. Now both (and the music zone gate's speed)
+  use |COM v|. Details and addresses: research/AUDIO_CORE_PORT.md "Falling wind". Diagnostic: SKATE3_SOS_TRACE=1.
+- Not heard on speakers by Claude; the user merged without testing. If a wind-like sound still plays while rolling, the rocket
+  jet layer above 35 km/h (still on the old decoded-WAV renderer, in-repo builds only) is the next suspect.
+
 PLAYTEST BUILD 296086 (2026-11-14, Claude coordinator; user 2026-11-13: "rebuild playtest now with the icon and new exe name
 make sure you use all the new shi weve added", chose "Turn sound on"; paused overnight, then "right do it now"):
 build-dist\Skate3Native-playtest refreshed in place, NOT zipped. Main 720500e, not pushed.

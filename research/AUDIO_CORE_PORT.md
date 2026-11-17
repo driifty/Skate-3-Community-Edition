@@ -240,6 +240,21 @@ samples were pre-decoded to WAV by vgmstream (against "never convert game files"
   old-renderer only. Still decoded / converted (silent in a playtest): world ambience (beds + region pack), music, the
   emitters' sounds, the reverb region layer (reverb01 everywhere without it), the sense-of-speed rocket grains, the startup
   bed. Verified from a playtest-shaped copy outside the dev tree (HANDOFF.md "SOUND FROM THE RETAIL FILES ALONE").
+- Falling wind (2026-11-14, user: "when im skating i can hear what seems to be the falling noise even tho im not
+  falling"). SFXCTL_PlayerPhysics has two speeds (UpdateParams 824B0DA8 @824B0F2C / F34 copies them from the player record):
+  mPlayerSpeed +0xD0 = SkaterData +0x68 = PhysOut_SkateboardMotion +0xA4 = |deck velocity minus its ground-normal part|
+  (Skateboard::FillPhysOut 82C02A80 @82C030E4..8222C), and mLastPlayerSpeed +0xD4 = SkaterData +0x6C = |SystemReckoning
+  mCentreOfMassVelocity| (FillSkaterData 827A1B78 @827A1D88..DE0), the body's 3D speed. The port read "mLastPlayerSpeed"
+  as the previous frame's deck speed. SFXObj_SenseOfSpeed::UpdateParams 824E7980 runs the rattle and the rocket on
+  mPlayerSpeed but the WIND TONE on mLastPlayerSpeed, and UpdateNicotine 824B19C8 writes PlayerPhysics input 14 =
+  mLastPlayerSpeed x 1685.16 (inputs 0 / 1 / 7 / 8 = mPlayerSpeed); input 14 drives the SenseOfSpeed object's outputs 4
+  (wind dry) and 5 (rocket level). So in the port the falling wind followed the board: in a 10 m drop the deck's
+  along-the-ground speed stays ~0 and the wind never came (TU3: it swells with the fall), while on the ground (deck ~ body)
+  it played as usual. Fixed: the tone and input 14 take |COM velocity| (also the music zone gate's speed, P+0x6C).
+  Checked: drop test (wind word up to 793 / 1000, dry 350, rocket level 494 by the landing; before: ~0); replay of the
+  user's TU3 line (on-board deck and body speeds agree, 3 of 830 frames differ by > 10 km/h). TU3's own deck speed spikes
+  to 407-431 km/h during mounts, as the port's does (same ticks), so rattle / rocket starts there are retail.
+  Diagnostic: SKATE3_SOS_TRACE=1 (speeds, wind / rocket levels every frame).
 - NEXT: Collision CreateCollisionVoice (body / deck / rail-land messages), the other Contacts helpers (824BB8D8,
   824BBA00, 824C01E8, 824C07D8, 824C0DA8), Rail voices (824C3FC8, 824C4138), SkateBoard CreateSkateBoardVoice
   (grain bed, GrainPlayer AudBoard), Wheels CreateWheelsSubmix, footstep splices (classes A/B/C), ambience, emitters,

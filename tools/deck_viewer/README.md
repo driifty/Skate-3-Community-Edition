@@ -2723,6 +2723,15 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   no brightness row (Video Calibration is three static pages), so there is no pause-menu slider: a row there would be an
   invented label in a retail screen. `--exposure-key-test FRAME,STEPS` (hidden tests) makes STEPS Up (+) / Down (-) presses
   from that presented frame, one a frame, through the same path. ctest `playtest_config_exposure` covers the read / write.
+- **Discord status (HOST, 2026-11-14, `discord_presence.hpp`; config.ini `discord_status = on / off`, unset = on):** while the
+  game runs, the player's Discord profile shows "Playing Skate 3" with the game icon and the time played; a playtest build
+  (launch.bat's `BUILD_ID` environment variable, or `--build-id N`) adds "Playtest build N" and a "Join the playtest Discord"
+  button (`playtest_invite_url`). No library: Discord's local RPC over `\\.\pipe\discord-ipc-0..9` (handshake, SET_ACTIVITY,
+  ping / pong), on a background thread that retries every 15 s while Discord is closed; the status clears when the game
+  exits. The name, icon and the `icon` art asset belong to the Discord application whose Application ID is
+  `discord_presence::application_id` (empty = no status; the art is `private/branding/skate3-discord-1024.png`, made from
+  skate3.ico). `--no-discord` turns it off; a `--hidden` run never sets it unless `--discord`. One `DISCORD` line in the
+  log says what happened. ctest `discord_presence` runs the client against a stand-in Discord on a private pipe.
 - **Debug camera (`[dev] debug_camera = on`):** F2 freezes the game and flies TU3's own Manual Cam (`manual_cam.hpp`,
   CameraPresentation::UpdateManualCam 827A0490, a retail leftover: research/RETAIL_DEBUG_LEFTOVERS.md) with its Vault tuning
   (debugmanager D7EDBD362D7D2152): left stick flies (RT faster), right stick looks, D-pad up / down rises / sinks, D-pad left /

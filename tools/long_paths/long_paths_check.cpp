@@ -41,8 +41,8 @@ constexpr std::array skipped_files{
     "src/main.cpp", "viewer/src/main.cpp", "viewer/src/startup_preview.cpp", "viewer/src/startup_movie.hpp",
     "viewer/examples/physics_debug_demo.cpp",
 };
-// Win32 calls on device paths (HID interfaces), not files.
-constexpr std::array win32_exempt_files{"src/input/hid_win32.cpp"};
+// Win32 calls on device paths (HID interfaces) and named pipes (Discord's \\.\pipe\discord-ipc-N), not files.
+constexpr std::array win32_exempt_files{"src/input/hid_win32.cpp", "tools/deck_viewer/discord_presence.hpp"};
 
 constexpr std::array stream_types{"ifstream", "ofstream", "fstream"};
 constexpr std::array disk_ops{
