@@ -1368,3 +1368,47 @@ has him riding (BTREE_RIDING, flags 0 / 2) the whole time.
 Still not acted on in a race (no visible effect yet, or a larger task): `ChallengeMusic.PlayMusic` (race music),
 `Map.AddRaceGate` / `AddRaceCheckPoint` (minimap), `HUD2.DPO*` icon / colour, `HUD2.LeaderboardHUDSetShowPlayers`,
 `NIS.PreloadNIS` / player indexes, `ChallengeReplay.ResetReplayBuffer`, `AI.FilterPaths` / `StartLapPaths`.
+
+## 42. Challenge music from the graphs; race music on game.mpf (2026-11-17, 80275ee)
+
+`ChallengeMusic.PlayMusic(self, trigger)` (0x82845670 -> AudioInterface vtbl[13], Lua TriggerMissionMusic 8248B198) was
+not acted on; the port started a challenge song itself for every non-race challenge. RECOVERED (side-session notes
+sounds-music-tu3.md 1.1 / 1.3, sounds-music-modes-tu3.md 1.2, sounds-pathfinder-events.md):
+
+* Only two retail graphs call it (graph-natives.tsv): **contest_shared** (Countdown, Start, AlmostOver, Over, Abort)
+  and **race_shared** (Start in run_heat, Win or Lose in end_heat). Every other challenge (follow, photo, film, 1-Up,
+  OTS ...) keeps the world music. The port now does the same: the bridge queues the calls
+  (`take_music_triggers()`, `race` = the calling graph is race_shared) and main.cpp maps them through
+  TriggerMissionMusic's table (8248B258): Countdown -> COUNTDOWN, Start -> START, Abort -> ABORT, AlmostOver ->
+  ENDROUND, Over -> OVER, Win -> WIN, Lose -> LOSE. EXIT (back to the default music) is the host's, 3 s after the
+  challenge stops. The old host rule stays only for runs without the challenge bridge.
+* Contests: ChallengeTrigger 8249E1E8 (state 8, ipod project): unchanged port code (`challenge_playlist`). HOST:
+  which playlist the state-8 handler picks per contest type (best_trick / jam / contest_playlists exist) is not
+  recovered.
+* **Races**: RaceTrigger 8249E498, state 6 on the game project (track 0x12000001), volume type Race (1):
+  - COUNTDOWN, or START with no node playing: the initial controller 75 (aud_race layout +4), event 0x23BE42D = one
+    of the 8 race songs (section 5 + RANDOMSHORT % 8), its 1st start marker (the intro). The intro's end marker
+    leads to the 2nd start (the body). The body is two parallel chains (the controller <= 70 mix A, > 70 mix B);
+    its last node is index **0xFFFC** (a sample-less hop the reader did not accept: game.mpf failed to load with
+    "node sample out of range") into a section-63 0xFFFE node that jumps back to one of six points of the body at
+    random, so a race song loops for as long as the race runs.
+  - WIN -> event 0x2C17631 = the 3rd start (win ending), LOSE / ABORT -> 0x288B48E = the 4th (lose ending); soft
+    (after the queued samples); the ending's end marker stops the track. ENDROUND / OVER = PATH_stop.
+  - The controller every update (CalculateRaceIntensity 8249E9B8, speed mode, aud_race `default`): held 5 s at 75,
+    then 127 x the 8-point graph of clamp(speed km/h / 77, 0, 1), slew-limited 1.0 up / 1.7 down per update (order
+    UNCONFIRMED), 0 while bailed.
+  - End markers with branches on game.mpf follow them; a marker with repeat R decides by a counter loaded with R
+    (INFERRED: once per stay on that marker). The ipod / world projects keep stopping at end markers.
+  HOST: the overlay samples (`raceoverlay`, overlays.big) are not played; the aud_race values are the recovered
+  defaults written in the code, not read from db.big.
+
+* The music stream is kept 3.5 s ahead by time (TU3: the next sample once less than the 3 s track latency is left,
+  PATHI_seeknextnode 829582A0; stream buffer 3.5 s), not two pieces: race samples are 1.2-1.6 s and the two-piece
+  queue ran dry on frame hitches (a whole race: 1.39M underrun frames, ~8 %; now 0).
+
+Checked (hidden runs, `--audio-out null`, race_univ_02): START -> `MUSIC race song: game.mpf section 6 controller 75`,
+volume type 1 (Race); the player standing -> controller 69 (mix A) after the hold; the race lost on time ->
+`MUSIC race 7` / `lose ending`; a whole race with 0 underruns (run music5). Not heard by a person yet; the win
+ending (the 3rd start) was not reached in a run. Contest street_univ_01 (run music6): countdown -> `MUSIC challenge 1`
+(music off), run_round -> `MUSIC challenge 2`, a challenge_playlist song, volume type 2 (Contest). ctest 195 / 196 (the
+unrelated anim_stock_collections).

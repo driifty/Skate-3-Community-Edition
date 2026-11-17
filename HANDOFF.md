@@ -348,7 +348,10 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
 - Then (2026-11-17; section 41; de2172c..7980e72): the board in the air is the animation's (leader + riders); challenge
   natives now acted on: team central messages, SessionMarker overrides, the race position (player ETA), PlaySkaterSpeech
   (the pros' own lines), race gates (AddTriggerIndicator: the racegate shape filling each gate volume, finish red) and
-  the race's own chevrons. Race music, minimap race icons and DPO icons are still not acted on.
+  the race's own chevrons. Minimap race icons and DPO icons are still not acted on.
+- Then (2026-11-17; section 42; 80275ee): challenge music from the graphs (ChallengeMusic.PlayMusic: only contests and
+  races change the music, as in TU3); race music on game.mpf (8 race songs, speed intensity controller, win / lose
+  endings; path_mpf reads game.mpf's 0xFFFC hop nodes); the music stream queues 3.5 s ahead by time (no race underruns).
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
