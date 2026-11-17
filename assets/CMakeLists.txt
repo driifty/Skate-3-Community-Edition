@@ -38,6 +38,7 @@ add_library(skate3_assets STATIC
   src/cas_originals.cpp
   src/memcard_save.cpp
   src/stfs_package.cpp
+  src/game_volume.cpp
   src/profile_save.cpp
   src/save_components.cpp
   src/save_cac.cpp
@@ -266,6 +267,23 @@ endif()
 if(_save_sample_args)
   add_test(NAME memcard_save_tests COMMAND skate3_memcard_save_tests ${_save_sample_args})
 endif()
+
+# ==== iso playtest ==== disc images and STFS packages read in place through skate3::io (game_volume.hpp): synthetic images
+# always; with your own files (SETUP.cmd) the ISO and DLC packages are checked against SETUP's extraction of them.
+add_executable(skate3_game_volume_tests tests/game_volume_tests.cpp)
+target_link_libraries(skate3_game_volume_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_game_volume_tests PRIVATE /W4 /WX /permissive-)
+endif()
+set(_game_volume_args)
+if(SKATE3_HAVE_GAME_FILES)
+  file(GLOB _game_volume_iso LIST_DIRECTORIES false "${SKATE3_FILES}/ISO/*.iso")
+  list(LENGTH _game_volume_iso _game_volume_iso_count)
+  if(_game_volume_iso_count EQUAL 1)
+    set(_game_volume_args "${_game_volume_iso}" "${SKATE3_PREPARED}/game" "${SKATE3_FILES}/DLC" "${SKATE3_PREPARED}/dlc")
+  endif()
+endif()
+add_test(NAME game_volume COMMAND skate3_game_volume_tests ${_game_volume_args})
 
 # ==== cheat codes ==== the TU3 cheat table 0x83025F00 / compare 0x82656080 / handler 0x82656198 (cheat_codes.hpp); no data needed.
 add_executable(skate3_cheat_codes_tests tests/cheat_codes_tests.cpp)
