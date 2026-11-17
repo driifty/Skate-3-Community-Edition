@@ -1,3 +1,14 @@
+DMOs FLASH FOUND AND FIXED (2026-11-17 evening, the same dmo-frame-drops side session; the user ran the old-upload A / B launcher:
+"ye old build it does it you can see it in the clip at the end"). It supersedes the "Not done: DMOs flash not reproduced" line in the
+entry below. After a kickout or runout, TU3 hides a board left more than 30 m behind: it puts it 1000 m straight above the skater
+(DistanceToHideSkateboard, offboard_possession.hpp state 3). The DMO census centred on the board's body, and `local_skater` (the
+living world, the stream focus) took the board while it was within 1.5 m in X / Z. So every world DMO and pedestrian was culled (3-D),
+the DMOs were spawned again (X / Z), and they flashed every 4th tick until the skater got back on. Fix on branch `dmo-frame-drops`:
+`local_skater` measures "away" in 3-D from the feet, and the DMO census uses it. Main's stream-focus commit 16f54aa was cherry-picked
+onto the branch for that (identical content, so a merge into main sees it twice). Repro `kickout_run.txt` (side-session notes): 184
+census uploads -> 4, pedestrians 0 -> 15. The upload-path change (move_in_place) was NOT the cause. Details:
+research/DMO_FRAME_DROPS.md section 6. Not merged, not pushed.
+
 DMO FRAME DROPS (2026-11-17, Claude side session; user: "walking on park objects causes frame drops", then "also weird bug dmos
 flash too"). Branch `dmo-frame-drops` off main e8ed345, worktree `..\skate3-dmo-frame-drops`, test build `.TESTING BUILDS\builds\
 dmo-frame-drops`, launcher `.TESTING BUILDS\dmo-frame-drops.bat` (--mute-audio). Not merged, not pushed. Write-up with the TU3

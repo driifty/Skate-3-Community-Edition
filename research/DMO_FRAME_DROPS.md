@@ -118,3 +118,31 @@ placed prop's body waking, and the merged query meshes of the placed props and, 
   benches while the container's body was awake out of view, so the old path re-uploaded every prop each frame): a static frame
   changes by ~28 px, no frame where the DMOs change and change back, old and fixed alike. Separately, the bug-stuff session found that
   placed multi-hull-box DMOs (barrier, kicker, bench) never fall asleep on flat ground and creep (dmo_physics; theirs to follow up).
+
+## 6. "DMOs flash": found and fixed (2026-11-17, later)
+
+The user's clip (`M:\videos\Videos\Replay 2026-11-17 18-13-39.mp4`, the test build with `SKATE3_DMO_INPLACE=0`, `--living-world`)
+and its `last_run.log` showed it. The census-hypothesis above was right; the upload path has nothing to do with it (the user's first
+test-build session just never ran long enough after a kickout).
+
+- Trigger: a mid-air dismount (`BR_KICKOUT_INTO_NB_AIR`, Y in the air) or any runout, then running on without the board. Once the board
+  is more than `MaxDistance` (30 m) from the skater, TU3's SkateboardController hides it: state 3 places the board
+  `DistanceToHideSkateboard` (1000 m) along `hide_direction` from the player frame (`offboard_possession.hpp` update case 3, 82D755E0).
+  That is straight above the skater, at his own X / Z.
+- The DMO census centred on `lab.body()` (the board's body). The living world and the stream focus used `local_skater()`, which
+  switched to the skater's body only when he was more than 1.5 m from the board in X / Z, so a board hidden overhead still counted as
+  "beside him".
+- Result, at 74 + 1000 m: the cull (3-D, >= 100 m) removed every world DMO, the next census turn spawned them all again (X / Z within
+  90 m), and so on every 4th tick until the skater got back on the board. The pedestrians were culled too (the living world census:
+  15 -> 0). This matches what the user saw: "all disappear for a sec then continue to flash for as long as im playing", "happens more
+  with peds on".
+- User log: kickout at tick 3254, landed 3297, all 19 culled at 3482, then +19 / -19 alternating every 4 ticks to the end (134 census
+  uploads in 75 s). Repro `kickout_run.txt` (launch, Ollie, Y at tick 130, run 15 s; session notes): centre `290.3,1074,-403.4`, 184
+  census uploads, 0 pedestrians by tick 600.
+- Fix (HOST): `local_skater` measures "away" in 3-D from the feet (COM - 0.9 m) to the board, and the DMO census uses `local_skater`
+  like the living world does (the stream-focus commit 16f54aa was cherry-picked onto this branch for it). INFERRED: TU3 centres
+  both censuses on the local actor (826BE7D0), never a hidden board. The same repro with the fix, still on the old upload path: centre
+  `294.1,74.07,-427.8`, 4 census lines (normal spawns while running), 15 pedestrians throughout. Gameplay lines up to the kickout are
+  identical. Five on-board flip tricks (`tricks_on_board.txt`) gave no STREAM_FOCUS switch, so the 3-D rule doesn't flip-flop while he rides.
+- Still INFERRED: the cull's 3-D distance (garbled decompile). With the skater as the centre, it only matters for objects more
+  than ~44 m above or below him.

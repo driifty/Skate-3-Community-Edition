@@ -271,15 +271,20 @@ void target_static_skater(DeckLab& lab) {
 // GetSimulationCenterPosition 826BE7D0) and streams the world around the local player's presentation entity
 // (Pres_LocalPlayerStreamerController::UpdateStreamer 8272AA88), not around the board. The board stands in while the skater is on it
 // or beside it. Once the skater is away from it (a bail's ragdoll thrown clear, a runout, a board that rolled off), it's the
-// skater's own body. HOST: "away" means more than 1.5 m, and the feet are taken as 0.9 m below the body's centre of mass.
+// skater's own body. HOST: "away" means the feet are more than 1.5 m from the board in 3-D, and the feet are taken as 0.9 m below the
+// body's centre of mass. It has to be 3-D: a board left more than MaxDistance (30 m) behind is hidden DistanceToHideSkateboard
+// (1000 m) along hide_direction from the skater (SkateboardController state 3, offboard_possession.hpp; 82D755E0), i.e. straight
+// above him at his own X / Z. Measured in X / Z only, that hidden board counted as "beside him": the DMO census (cull radius 100 m in
+// 3-D) and the living world culled every DMO and pedestrian, the DMO census spawned them again by X / Z, and they flashed every 4th
+// tick until he got back on (the user's "DMOs flash", dmo-frame-drops 2026-11-17).
 struct LocalSkater{std::array<float,3> position,velocity;};
 LocalSkater local_skater(DeckLab& lab){
     const auto& d=lab.body();
     LocalSkater s{{f(d[4]),f(d[5]),f(d[6])},{f(d[8]),f(d[9]),f(d[10])}};
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-    if(const auto* sk=lab.skater()){const std::array<float,3> com{f(sk->com.centre_of_mass[0]),f(sk->com.centre_of_mass[1]),f(sk->com.centre_of_mass[2])};
-        if(std::isfinite(com[0])&&std::isfinite(com[2])&&std::hypot(com[0]-s.position[0],com[2]-s.position[2])>1.5f)
-            s={{com[0],com[1]-.9f,com[2]},{f(sk->com.velocity[0]),f(sk->com.velocity[1]),f(sk->com.velocity[2])}};}
+    if(const auto* sk=lab.skater()){const std::array<float,3> feet{f(sk->com.centre_of_mass[0]),f(sk->com.centre_of_mass[1])-.9f,f(sk->com.centre_of_mass[2])};
+        if(std::isfinite(feet[0])&&std::isfinite(feet[1])&&std::isfinite(feet[2])&&std::hypot(feet[0]-s.position[0],feet[1]-s.position[1],feet[2]-s.position[2])>1.5f)
+            s={feet,{f(sk->com.velocity[0]),f(sk->com.velocity[1]),f(sk->com.velocity[2])}};}
 #endif
     return s;
 }
@@ -9438,7 +9443,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             }catch(const std::exception& e){std::cout<<"DROPPER grab registry not rebuilt: "<<e.what()<<"\n";}
                                 };
         // ==== world DMOs ==== CensusMan's dynamic-object turn (world_dmos.hpp): every 4th lab tick (EvaluateCensus 826B71F0's round robin), the
-        // cull then the spawn around the skater (lab body position / velocity, as the living world's census); a map's first evaluation is the
+        // cull then the spawn around the skater (local_skater's position / velocity, as the living world's census); a map's first evaluation is the
         // initial fill (budget 100). The live props with a world locator's id are its objects.
         const auto world_dmo_census=[&]{
             const auto stem=options.map.stem().string();
@@ -9460,9 +9465,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(l.live&&!has&&!l.deleted){l.deleted=true; // 828839A0 (the dropper's delete) sets flag 4: never respawned in this session
                     std::cout<<"WORLD_DMOS "<<l.name<<" locator "<<std::hex<<l.id<<std::dec<<" deleted (flag 4): not respawned this session\n";}
                 l.live=has;}
-            const auto& d=lab.body();
-            const auto word=[&d](std::size_t k){return std::bit_cast<float>(static_cast<std::uint32_t>(d[k]));}; // the body's float words
-            const std::array<float,3> pos{word(4),word(5),word(6)},vel{word(8),word(9),word(10)};
+            // the skater (local_skater), as the living world: before 2026-11-17 the board's body, which a kickout or runout leaves
+            // hidden 1000 m above him once it is 30 m behind: every object was culled (3-D) and spawned again (X / Z) each turn
+            const auto local=local_skater(lab);
+            const std::array<float,3> pos=local.position,vel=local.velocity;
             const float kmh=std::sqrt(vel[0]*vel[0]+vel[1]*vel[1]+vel[2]*vel[2])*3.6f; // 3.6 = flt_822F8628
             const auto circle=world_dmos::at_speed(world_dmos::ranges,kmh);
             const auto centre=world_dmos::centre_of(pos,vel,circle.shift);
@@ -11281,7 +11287,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto skater_focus=[&]()->std::optional<std::array<float,3>>{
                         if(park_editor::hand&&park_editor::hand->active())return std::nullopt;
                         const auto at=local_skater(lab).position;const auto& d=lab.body();
-                        const float away=std::hypot(at[0]-f(d[4]),at[2]-f(d[6]));
+                        const float away=std::hypot(at[0]-f(d[4]),at[1]-f(d[5]),at[2]-f(d[6])); // 3-D: a hidden board is above him (local_skater)
                         if((away>0.f)!=stream_focus_on_body){stream_focus_on_body=away>0.f;
                             std::cout<<"STREAM_FOCUS tick "<<lab.ticks()<<": "<<(stream_focus_on_body?"the skater's body, away from the board (":"the board (")<<away
                                      <<" m), focus "<<at[0]<<','<<at[2]<<'\n';}
