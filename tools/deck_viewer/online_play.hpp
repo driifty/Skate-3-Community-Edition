@@ -789,6 +789,8 @@ public:
         hash_ = hash;
         std::string stem(map_stem);
         for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool back_from_scene = in_scene_ && !scene;
+        in_scene_ = scene;
         if (scene) stem = map_;
         else {
             location_keys_.clear();
@@ -830,6 +832,8 @@ public:
                 }
             }
             list_requested_ = joined_requested_ = false;
+        } else if (back_from_scene && in_game_ && !moving_ && place_known(game_type_, location_)) {
+            arrive(); // back from the character-creator set: at the game's place again, as on joining it
         }
         if (!scene) travel_.reset();
         if (!scene && pending_join_ && pending_join_->map != stem) pending_join_.reset(); // the player went somewhere else instead
@@ -1137,6 +1141,14 @@ public:
         // No wish: signed in and offline (the player picks a game in the Online Challenge Map).
         if (signed_in_ && !in_game_ && (wish_.kind != Wish::Kind::None || pending_join_)) matchmake();
         host_start();
+        // A changed look (back from Edit Skater with the pause menu still up, so no frame carries it): on its own. The
+        // first one of a game goes with the first frames (send_local).
+        if (in_game_ && recipe_once_ && !recipe_sent_ && now - recipe_sent_at_ >= 2.0) {
+            recipe_sent_ = true;
+            recipe_sent_at_ = now;
+            client_->send(net::client_message::recipe(local_look_));
+            std::cout << "ONLINE sent this game's changed look (" << local_look_.size() << " bytes)" << std::endl;
+        }
         if (in_game_ && now - alive_sent_ >= 0.25) { // no frame went out (paused, a menu up): still here
             client_->send(net::client_message::busy());
             alive_sent_ = now;
@@ -1217,7 +1229,7 @@ public:
         // Once a game, and again when it changed (Edit Skater, another character); the server drops a recipe that comes
         // less than two seconds after the last, so a changed one waits that long.
         if (!recipe_sent_ && now_ - recipe_sent_at_ >= 2.0) {
-            recipe_sent_ = true;
+            recipe_sent_ = recipe_once_ = true;
             recipe_sent_at_ = now_;
             messages.push_back(net::client_message::recipe(local_look_));
             std::cout << "ONLINE sent this game's look (" << local_look_.size() << " bytes)" << std::endl;
@@ -1301,7 +1313,7 @@ private:
         run_.clear();
         last_pose_.clear();
         last_root_.reset();
-        recipe_sent_ = false;
+        recipe_sent_ = recipe_once_ = false;
         local_started_ = false;
         last_teleport_ = false;
     }
@@ -2188,6 +2200,8 @@ private:
     std::uint64_t look_serial_ = 0;
     net::Bytes local_look_;       // this game's own Recipe (empty until the game sets it)
     double recipe_sent_at_ = -10.0;
+    bool recipe_once_ = false;    // this game has had a recipe from here (a changed one may go without a frame)
+    bool in_scene_ = false;       // the last configure() was for the character-creator set
     std::vector<std::string> messages_;
     std::vector<Event> events_;
     bool chat_enabled_ = false;
