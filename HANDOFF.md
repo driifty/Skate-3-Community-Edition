@@ -14,8 +14,12 @@ Skater in a session". Notes: side-session online-skaters.md (state, test rig), o
   data folder (`assets/skate2_data.hpp` BIGF / BIG4 + RefPack; `tools/deck_viewer/skate2_skater.hpp`), through this port's
   part reader and bank builder. PROVISIONAL: Skate 3's effect per variant, a flat specular where Skate 2's skin has none.
 - RUN on a local Rust server with PNGs: port <-> port (pro / created skater), an edit made in a session, the real Rust game
-  with its default and with a created skater. NOT run / NOT done: 3+ players at once, the body shape of a Skate 2 skater,
-  cloth and own boards on puppets, the Skate 2 .iso read in place, this port's skater in a Skate 2 game (its default shows).
+  with its default and with a created skater (colours and body shape from its recipe), three clients (two arriving together =
+  one swap), hostile blobs through the wire (refused, stock skater), Party Play's turn swap after the viewer refactor; ctest
+  204 / 204. NOT done: cloth and own boards on puppets, the Skate 2 .iso read in place, this port's skater in a Skate 2 game
+  (its default shows). NOT run: a real link / the live servers, a controller through the new menu row, a Skate 2 player in
+  Skate 3 clothing; the Skate 2 body shape is not checked against a picture of the Rust game. Costs: a swap freezes the game
+  for 0.3 to 0.5 s; +150 MB; the others see a player vanish while it is in Edit Skater.
 - TEST RIG WARNING: an Edit Skater test run from a worktree (junctioned `private`) writes the user's own
   private/cas/custom.s3skater; use run roots with their own private\cas (notes, make-runroot.ps1).
 

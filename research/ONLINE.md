@@ -779,9 +779,15 @@ the user's Skate 2 save), each drawn from Skate 2's data; the Rust game's trace 
 cover both formats (synthetic vectors, limits, truncations, hostile names and texts, the two captured blobs when present).
 Test aids: `--menu-input F:shot=NAME` (PNG into `SKATE3_ONLINE_SHOTS`), `SKATE3_ONLINE_TEST_LOOK=<file>` (send a file as this
 game's Recipe), `SKATE3_ONLINE_RECIPE_DUMP=<folder>` (keep received Recipes).
-**NOT RUN:** three or more players arriving together, a real link, the live servers, a real controller through the new menu
-row, a Skate 2 player wearing Skate 3 clothing (the Rust port's linked Skate 3 data: its recipe then names files this
-reader does not look for).
+Also RUN: three clients, the second and third arriving together (one swap of two puppets, 0.46 s); hostile Recipes through the
+wire (noise under version 1, a real character with a component count of 0xFFFFFFF0, a "../.." recipe name, 128 KiB of
+0xFF: each refused with its reason, the puppet shows the stock skater, nothing written); Party Play's turn swap after the
+`replace_character` refactor. MEASURED (one client, University, one sample each): private bytes peak 2,308 MB without and
+2,459 MB with `live_actor_looks`; load "ready" 8.0 s and 10.1 s (the kept copies and the part data opened at load).
+**NOT RUN:** a real link, the live servers, a real controller through the new menu row, a Skate 2 player wearing Skate 3
+clothing (the Rust port's linked Skate 3 data: its recipe then names files this reader does not look for).
+**KNOWN COSTS:** a swap freezes the game for the rebuild (0.3 to 0.5 s) whenever a player arrives or changes skater; a
+created skater's part this game lacks (a DLC pack not installed) is left out, not replaced by the slot's default part.
 
 ## Not done / open
 
