@@ -1,3 +1,18 @@
+WORLD STREAMING FOLLOWS THE SKATER (2026-11-17, Claude coordinator; user, with a clip from a career race in a ditch: "theres a bug
+with lod loading causing this sometimes", then "Merge it"). Branch `stream-focus` (commit 16f54aa off e8ed345) MERGED into main
+4d5f638 (main had not moved). The branch, worktree, test build and launcher are removed. build-main is rebuilt (ctest 195 / 195);
+build-dist / the playtest are NOT.
+- Cause: the deck viewer's stream focus fell back to `skater_body_id`, which is the board's body. After a bail or a runout the
+  board rolled away, and the full-detail Pres cells and the Tex stream's high-resolution cells followed it. The skater stood in the
+  proxy world (white unlit ground, coarse walls, blurred textures) until he got back on. TU3 streams around the local player's
+  presentation entity (8272AA88).
+- Fix: tools/deck_viewer/main.cpp `local_skater(lab)`, now shared with the living world. It gives the board while the skater is
+  within 1.5 m of it, otherwise his COM minus 0.9 m. The host sets the focus to it every frame; the park editor keeps the viewer's
+  default. `STREAM_FOCUS` lines log each switch. Notes: research/WORLD_STREAMING_TEXTURES.md section 4.
+- Checked: a hidden chord bail moves the focus to the body 80 ticks after the bail (1.5 m from the board) and back at the
+  respawn. Not played by the user; the far-rolling board from the clip was not reproduced.
+- career-story has the races and still needs main brought in; its session has been told.
+
 PLAYTEST BUILD 269237 (2026-11-14, Claude coordinator; user: "add discord rpc saying like skate 3 and while were doing playtesting
 show a link to click to join the discord to test the playtest / include the game icon i gave you for the app / and show the build
 number", "change drifty to driifty", "make it stop scrolling when it gets to the bottom of our text", "build the playtest for me rq
