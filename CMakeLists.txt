@@ -3,6 +3,11 @@ project(skate3_cpp LANGUAGES CXX)
 # Your own Skate 3 files, the pinned downloads and the game-derived code the build makes (research/DEV_SETUP.md).
 include(cmake/Skate3GameFiles.cmake)
 option(SKATE3_BUILD_PHYSICS_ATTRIB_TOOLS "Build offline retail physics attribute/profile tools" OFF)
+# ==== iso playtest ==== the playtest's skate 3.exe (preset "playtest", tools/make_playtest.py, research/ISO_PLAYTEST.md): one exe
+# with the C++ runtime linked in (CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded, set by the preset), no rexruntime.dll (the TU3
+# tables come from the build's own tu3-mapped.bin, packed), vulkan-1.dll delay-loaded (a clear message without a driver)
+# and no console window (the log goes to gamedata\last_run.log).
+option(SKATE3_PLAYTEST_BUILD "Build the deck viewer as the playtest's single skate 3.exe" OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
