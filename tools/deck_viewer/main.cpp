@@ -265,6 +265,22 @@ void target_static_skater(DeckLab& lab) {
     actor.set_targets({pose[23],carrier,com,com}); // explicit diagnostic lift=0
 }
 #endif
+// The local skater's position and velocity. TU3 centres the living world on the local actor (LivingWorld::Manager
+// GetSimulationCenterPosition 826BE7D0) and streams the world around the local player's presentation entity
+// (Pres_LocalPlayerStreamerController::UpdateStreamer 8272AA88), not around the board. The board stands in while the skater is on it
+// or beside it. Once the skater is away from it (a bail's ragdoll thrown clear, a runout, a board that rolled off), it's the
+// skater's own body. HOST: "away" means more than 1.5 m, and the feet are taken as 0.9 m below the body's centre of mass.
+struct LocalSkater{std::array<float,3> position,velocity;};
+LocalSkater local_skater(DeckLab& lab){
+    const auto& d=lab.body();
+    LocalSkater s{{f(d[4]),f(d[5]),f(d[6])},{f(d[8]),f(d[9]),f(d[10])}};
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+    if(const auto* sk=lab.skater()){const std::array<float,3> com{f(sk->com.centre_of_mass[0]),f(sk->com.centre_of_mass[1]),f(sk->com.centre_of_mass[2])};
+        if(std::isfinite(com[0])&&std::isfinite(com[2])&&std::hypot(com[0]-s.position[0],com[2]-s.position[2])>1.5f)
+            s={{com[0],com[1]-.9f,com[2]},{f(sk->com.velocity[0]),f(sk->com.velocity[1]),f(sk->com.velocity[2])}};}
+#endif
+    return s;
+}
 } // namespace
 
 // Host session survives renderer/map reloads; native mode tables and original settings UI consume it.
@@ -1542,6 +1558,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool arrival_teleport_on_board=false; // ==== teleport-respawn ==== the arrival's isOnBoard (map Locations 0, Lua walk-in teleports 1)
         bool spawn_teleport=false; // ==== teleport-respawn ==== --spawn-teleport: a walk-in teleport's arrival (--spawn / --spawn-yaw = the exit locator)
         std::optional<std::array<float,3>> arrival_focus; unsigned arrival_focus_frames=0; // ==== world streaming ==== its texture stream focus until the body is there
+        bool stream_focus_on_body=false; // ==== world streaming ==== the focus is the skater's own body (away from the board): logged when it changes
         std::string world_override; // ==== worlds ==== --world NAME: the world (park variant) this map is entered as, e.g. dist_megapark_full
         bool host_park_collision=false; // ==== skate.Park ==== --host-park-collision: placed pieces use their visible triangles (old HOST path)
         bool spawn_ground=false; // ==== worlds ==== --spawn-ground: put --spawn on the ground below it (a walk-in teleport's exit locator)
@@ -11107,13 +11124,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 else if(debug_cam)viewer.set_stream_focus(std::array<float,3>{debug_cam->camera.position.x,debug_cam->camera.position.y,debug_cam->camera.position.z});
                 else if(fixed_camera_at)viewer.set_stream_focus(std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z});
-                else if(arrival_focus){ // ==== world streaming ==== a Challenge Map arrival: the destination until the teleport has moved the body there
-                    const auto& d=lab.body();
-                    const float dx=f(d[4])-(*arrival_focus)[0],dz=f(d[6])-(*arrival_focus)[2];
-                    if(dx*dx+dz*dz<50.f*50.f||++arrival_focus_frames>120){arrival_focus.reset();viewer.set_stream_focus(std::nullopt);}
-                    else viewer.set_stream_focus(arrival_focus);
+                else{
+                    // The skater (local_skater): the board while he's on it, his own body once he's away from it. With the board's
+                    // body (the viewer's default) as the focus, a board that rolled off after a runout or a bail took the full-detail
+                    // cells and the high-resolution textures with it. The skater was then left standing in the proxy world (the
+                    // white, low-detail ground) until he got back on. The park editor (skater unspawned) keeps the viewer's default.
+                    const auto skater_focus=[&]()->std::optional<std::array<float,3>>{
+                        if(park_editor::hand&&park_editor::hand->active())return std::nullopt;
+                        const auto at=local_skater(lab).position;const auto& d=lab.body();
+                        const float away=std::hypot(at[0]-f(d[4]),at[2]-f(d[6]));
+                        if((away>0.f)!=stream_focus_on_body){stream_focus_on_body=away>0.f;
+                            std::cout<<"STREAM_FOCUS tick "<<lab.ticks()<<": "<<(stream_focus_on_body?"the skater's body, away from the board (":"the board (")<<away
+                                     <<" m), focus "<<at[0]<<','<<at[2]<<'\n';}
+                        return at;};
+                    if(arrival_focus){ // ==== world streaming ==== a Challenge Map arrival: the destination until the teleport has moved the body there
+                        const auto& d=lab.body();
+                        const float dx=f(d[4])-(*arrival_focus)[0],dz=f(d[6])-(*arrival_focus)[2];
+                        if(dx*dx+dz*dz<50.f*50.f||++arrival_focus_frames>120){arrival_focus.reset();viewer.set_stream_focus(skater_focus());}
+                        else viewer.set_stream_focus(arrival_focus);
+                    }
+                    else viewer.set_stream_focus(skater_focus());
                 }
-                else viewer.set_stream_focus(std::nullopt);
                 if(camera_trace_every==1)std::cout<<"FRAME alpha "<<alpha<<" steps "<<steps<<" cam "<<cam.position.x<<' '<<cam.position.y<<' '<<cam.position.z<<" yaw "<<cam.yaw<<" pitch "<<cam.pitch<<'\n';
             }
             if(scene_picker&&cas_scene){ // ==== Create-A-Skater ==== the state's cac_camera (CasCamera::SetTargetState 0x82531868): position and look-at
@@ -11390,16 +11421,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(menu){auto& m=menu->freeskate_options_model(); // normalized densities -> the sliders' ten bars (825AD680 / 825AD6F8)
                             settings.traffic=assets::FreeSkateOptionsScreen::displayed_bars(m.traffic);settings.pedestrians=assets::FreeSkateOptionsScreen::displayed_bars(m.pedestrians);settings.ai_skaters=m.ai_skaters;}
                         const auto& d=lab.body();
-                        // The skater the population reacts to (TU3: the local actor, LivingWorld::Manager GetSimulationCenterPosition
-                        // 826BE7D0): the board while the skater is on or beside it; the skater's own body once it is away from the
-                        // board (a bail's ragdoll thrown clear, a dropped board). HOST: "away" is 1.5 m; the body's feet are taken 0.9 m
-                        // under its centre of mass. Before 2026-11-12 this was always the board: a ragdoll or walker away from it
-                        // touched nobody (the capsules were placed round the board, the contact speed was the board's).
-                        std::array<float,3> lw_at{f(d[4]),f(d[5]),f(d[6])},lw_velocity{f(d[8]),f(d[9]),f(d[10])};
+                        // The skater the population reacts to is local_skater: the board while the skater is on it or beside it,
+                        // the skater's own body once he's away from it. Before 2026-11-12 this was always the board, so a ragdoll or a
+                        // walker away from it touched nobody: the capsules were placed round the board, and the contact speed was the board's.
+                        const auto local=local_skater(lab);
+                        const std::array<float,3> lw_at=local.position,lw_velocity=local.velocity;
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-                        if(const auto* sk=lab.skater()){const std::array<float,3> com{rf::bits(sk->com.centre_of_mass[0]),rf::bits(sk->com.centre_of_mass[1]),rf::bits(sk->com.centre_of_mass[2])};
-                            if(std::isfinite(com[0])&&std::isfinite(com[2])&&std::hypot(com[0]-lw_at[0],com[2]-lw_at[2])>1.5f){lw_at={com[0],com[1]-.9f,com[2]};
-                                lw_velocity={rf::bits(sk->com.velocity[0]),rf::bits(sk->com.velocity[1]),rf::bits(sk->com.velocity[2])};}}
                         // ==== skater contact ==== the shapes the board or the skater touched in the ticks since they were placed:
                         // a pedestrian's capsules (Pedestrian::OnEntityCollision), an AI skater's, a vehicle's box (Vehicle::OnEntityCollision)
                         lw_system->set_physics_contacts(lab.skater()!=nullptr);
