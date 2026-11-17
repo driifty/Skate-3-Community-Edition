@@ -1005,7 +1005,7 @@ public:
                         for (std::size_t r = 0; r < 3; ++r) along += rest_board[lc * 4 + r] * clip_board[lc * 4 + r];
                         if (along < 0.f) for (std::size_t r = 0; r < 3; ++r) { rest_board[lc * 4 + r] = -rest_board[lc * 4 + r]; rest_board[wc * 4 + r] = -rest_board[wc * 4 + r]; }
                     }
-                    leader_board(a, board, &rest_board);
+                    leader_board(a, board, &rest_board, static_cast<std::size_t>(leader_feet_rig_->axis[0]));
                     note_board_gap(a, clip_board, board[0]);
                     if (a.air_board_q && a.board_rest) {
                         // off in the air (the feet leave the deck through a flip; the recorded deck spins): eased out over the
@@ -1476,6 +1476,7 @@ private:
         std::size_t node = 0;
         std::optional<std::array<float, 4>> air_board_q; // leader: the line's recorded board orientation while airborne
         mutable std::optional<Mat4> board_rest;
+        mutable bool board_half = false; // the drawn deck turned half round (leader_board: the nearer turn, chosen on the ground)
         // The leader's root (the tick's placement): the animation deck's yaw against the body and its offset from the root,
         // of the last ground tick, and the board's place when the body was anchored on it.
         float root_heading = 0.f;
@@ -2881,7 +2882,7 @@ private:
         return rig.valid();
     }
     // `rest_board`: the deck of the bank's riding pose on the skater's root as it stands (null: the live pose's deck).
-    static void leader_board(const AiSlot& a, std::vector<Mat4>& board, const Mat4* rest_board) {
+    static void leader_board(const AiSlot& a, std::vector<Mat4>& board, const Mat4* rest_board, std::size_t long_axis = 2) {
         if (!a.board_rest && a.move == Move::ride && a.regular_stance && a.air_board_q && !a.airborne) {
             // The deck's rotation in the recorded board frame, taken once while riding regular on the ground. From the bank's
             // riding pose: the live pose's deck is leaning, pushing or blending at that tick, and the lean it had then stayed
@@ -2893,6 +2894,21 @@ private:
         Mat4 pose = render::multiply(rotation_only(pose_matrix(*a.air_board_q, {0.f, 0.f, 0.f})), *a.board_rest);
         pose[12] = board[0][12]; pose[13] = board[0][13]; pose[14] = board[0][14];
         if (a.board_pos) { pose[12] = (*a.board_pos)[0]; pose[13] = (*a.board_pos)[1]; pose[14] = (*a.board_pos)[2]; } // the board is where the line has it
+        // On the ground, of the drawn deck and the same deck turned half round about its up axis, the one nearer the pose's
+        // own deck: a rider who rides switch / fakie (B_SWITCH, mongo pushes) has the recorded deck pointing against the
+        // pose's (1-Up, board_gap=1: 180 degrees for a third of the ride), and the feet would be carried round to the other
+        // ends. Retail's effective deck is the deck turned half round the same way (82453A58: X / Z negated on flag 0x01).
+        // In the air the choice of the last ground tick is kept: the recorded spin is the trick, and the flip clip's own deck
+        // spins with it from the same start.
+        if (!a.airborne) {
+            float along = 0.f;
+            for (std::size_t r = 0; r < 3; ++r) along += pose[long_axis * 4 + r] * board[0][long_axis * 4 + r];
+            a.board_half = along < 0.f;
+        }
+        if (a.board_half) {
+            const std::size_t wide = long_axis == 2 ? 0 : long_axis == 0 ? 2 : 0;
+            for (std::size_t r = 0; r < 3; ++r) { pose[long_axis * 4 + r] = -pose[long_axis * 4 + r]; pose[wide * 4 + r] = -pose[wide * 4 + r]; }
+        }
         for (auto& m : board) m = pose;
     }
     // Retail SetTrickIntent / SetPerFrameAerialTrickIntents for class-4 scorables (research FTL_LEADER "Reda animation parity audit"): bsgrab
@@ -3600,7 +3616,7 @@ private:
             // and the last deck offset (retail's animated air keeps the alignment; the flip clip's own deck moves).
             // leader_root=board restores the earlier root (the body rooted in the recorded board frame at the line point).
             a.board_pos.reset();
-            if (a.leader && a.rider == 0 && graph_pose && diag_.leader_root_anim && !(sample.flags & 8) && leader_feet_rig()) {
+            if (a.leader && graph_pose && diag_.leader_root_anim && !(sample.flags & 8) && leader_feet_rig()) { // (the follow leader and the challenge riders: contest, 1-Up, race opponents)
                 namespace nf = npc_feet;
                 const nf::M3 facing = nf::rotation(placed), skater = nf::rotation(pose_matrix(sample.skater, {0.f, 0.f, 0.f}));
                 nf::V3 up{skater[1], skater[4], skater[7]};
