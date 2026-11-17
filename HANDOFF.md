@@ -1,3 +1,11 @@
+DEV SETUP FROM YOUR OWN GAME FILES: PLAN (2026-11-17, Claude side session; user: "look for a better system for development where
+we dont have private files ... folder just called skate 3 files ... folder for the base ISO and folder called DLC ... the build
+process sets up everything you need ... atm driftys doing work i cant access and vise versa"). Branch `dev-setup` (worktree
+..\skate3-dev-setup, off main e8ed345). PLAN ONLY, waiting for the user's OK: research/DEV_SETUP.md (inventory, layout
+`skate 3 files\{ISO,Title Update,DLC,prepared}` + `local\` + `.deps\`, SETUP.cmd flow, build-time generated code, tiers, migration,
+proof, decisions D1-D6). Audit tables: side-session notes dev-setup-{build,runtime,private,tools}.md. Nothing implemented; main,
+build-main, build-dist untouched.
+
 WORLD STREAMING FOLLOWS THE SKATER (2026-11-17, Claude coordinator; user, with a clip from a career race in a ditch: "theres a bug
 with lod loading causing this sometimes", then "Merge it"). Branch `stream-focus` (commit 16f54aa off e8ed345) MERGED into main
 4d5f638 (main had not moved). The branch, worktree, test build and launcher are removed. build-main is rebuilt (ctest 195 / 195);
