@@ -480,9 +480,7 @@ public:
     // mask 0 / 1 against the localized ALL_VALID_ALPHANUMERIC_CHARACTERS (0x82639590; a miss opens popup 0x107 and the keyboard
     // again): an owner that sets that string here gets the same texts through, checked per key (HOST) instead of after accept.
     std::string valid_characters;
-    // ==== online chat ==== A prompt that is not a name: title_id may be a literal ("#Lobby Chat": the text after '#', not
-    // localized), and under the line the characters typed over max_length ("12/200").
-    bool show_count = false;
+    // ==== online chat ==== title_id may be a literal ("#Lobby Chat": the text after '#', not localized).
     void cancel() { done_ = true; } // the owner takes the prompt down: no more keys, nothing accepted
     bool entering() const { return RetailScreen::is_open() && !done_; } // false once A / B has been taken (the outro)
     void type(char c) { key(TextKey{TextKey::Kind::character, c}); }

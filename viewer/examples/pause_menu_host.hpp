@@ -1097,38 +1097,13 @@ public:
             if(td_trace)std::cerr<<"THROWDOWN done"<<std::endl;}
         if(throwdown_results_){for(const auto& cue:throwdown_results_->sounds)dispatch_sound(cue);throwdown_results_->sounds.clear();}
         if(end_popup_&&end_popup_->is_open()){end_popup_->update(dt);if(!pause_fe->active()&&!loading_outro)end_popup_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 0xD5 / 0xD9
-        if(chat_entry_&&chat_entry_->is_open()){ // ==== online chat ==== the prompt over the running game; a pause state takes it down
+        // ==== online chat ==== the prompt over the running game, drawn as every text entry is (the cheat code's popup, its own
+        // dimmer included: the user, 2026-11-17, on a version that thinned the dimmer and put a dark band behind the rows: "its
+        // got like the weird box overlay just use the normal text input thing were using for the cheat codes"). A pause state
+        // takes it down.
+        if(chat_entry_&&chat_entry_->is_open()){
             if(pause_fe->active())close_chat();
-            chat_entry_->update(dt);
-            if(!pause_fe->active()&&!loading_outro){
-                // HOST: the popup movie dims the whole stage (an untextured full-stage shape, made for a paused game). The game
-                // runs on under this prompt and the player still skates, so that shape is drawn at a third of its opacity and
-                // the prompt's own rows (everything the movie draws over it) get a dark band behind them to stay readable.
-                const std::size_t first_batch=pause_batches.size();
-                chat_entry_->render(pause_vertices,pause_batches);
-                std::optional<std::size_t> dimmer;
-                for(std::size_t b=first_batch;b<pause_batches.size();++b){
-                    const auto& batch=pause_batches[b];float x0=1.f,x1=-1.f,y0=1.f,y1=-1.f;bool flat=batch.vertex_count>0;
-                    for(std::uint32_t v=batch.first_vertex;v<batch.first_vertex+batch.vertex_count;++v){const auto& q=pause_vertices[v];
-                        flat=flat&&q.texture==0xffffffffu;x0=std::min(x0,q.position[0]);x1=std::max(x1,q.position[0]);y0=std::min(y0,q.position[1]);y1=std::max(y1,q.position[1]);}
-                    if(flat&&x0<=-0.99f&&x1>=0.99f&&y0<=-0.99f&&y1>=0.99f){
-                        dimmer=b;
-                        for(std::uint32_t v=batch.first_vertex;v<batch.first_vertex+batch.vertex_count;++v)pause_vertices[v].colour[3]*=0.33f;}
-                }
-                if(dimmer&&*dimmer+1<pause_batches.size()){
-                    float x0=1.f,x1=-1.f,y0=1.f,y1=-1.f,shown=0.f;
-                    for(std::size_t b=*dimmer+1;b<pause_batches.size();++b)for(std::uint32_t v=pause_batches[b].first_vertex;v<pause_batches[b].first_vertex+pause_batches[b].vertex_count;++v){
-                        const auto& q=pause_vertices[v];x0=std::min(x0,q.position[0]);x1=std::max(x1,q.position[0]);y0=std::min(y0,q.position[1]);y1=std::max(y1,q.position[1]);shown=std::max(shown,q.colour[3]);}
-                    if(x1>x0&&y1>y0){ // drawn straight after the dimmer: its vertices are the newest, its batch goes in between
-                        const render::UiBatch band{static_cast<std::uint32_t>(pause_vertices.size()),6,false};
-                        const float bx0=x0-0.02f,bx1=x1+0.02f,by0=y0-0.03f,by1=y1+0.03f;
-                        for(const auto xy:std::array<std::array<float,2>,6>{{{bx0,by0},{bx1,by0},{bx1,by1},{bx0,by0},{bx1,by1},{bx0,by1}}}){
-                            render::UiVertex q;q.position[0]=xy[0];q.position[1]=xy[1];q.colour[0]=q.colour[1]=q.colour[2]=0.f;q.colour[3]=0.55f*shown;q.texture=0xffffffffu;pause_vertices.push_back(q);}
-                        pause_batches.insert(pause_batches.begin()+static_cast<std::ptrdiff_t>(*dimmer)+1,band);
-                    }
-                }
-            }
-        }
+            chat_entry_->update(dt);if(!pause_fe->active()&&!loading_outro)chat_entry_->render(pause_vertices,pause_batches);}
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         // On Screen Help (HUDManager2::Update 0x82C0F870: visible &= IsEnabled, OnShow / OnHide on change).
         for(auto* overlay:std::initializer_list<assets::RetailScreen*>{manual_meter_.get(),trick_analyzer_.get()}){
@@ -1760,7 +1735,7 @@ private:
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (name entry) unavailable: "<<e.what()<<'\n';}
             try{ // ==== online chat ==== T in an online game: the server's limits (1 to 200 printable ASCII characters)
                 chat_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*chat_entry_);
-                chat_entry_->title_id="#Lobby Chat";chat_entry_->show_count=true; // the Rust port's heading
+                chat_entry_->title_id="#Lobby Chat"; // the Rust port's heading; otherwise the cheat code entry's prompt as it is
                 chat_entry_->max_length=200;for(char c=0x20;c<0x7f;++c)chat_entry_->valid_characters+=c;
                 chat_entry_->accepted=[this](const std::string& line){if(chat_accepted)chat_accepted(line);};
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (chat) unavailable: "<<e.what()<<'\n';}

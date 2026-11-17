@@ -478,14 +478,15 @@ exisiting like popup message thing like skate 2 does").**
   public: not routed yet). The log is cleared when the game is left. It keeps timing out under a pause and is not drawn there.
 - **The prompt**: T on the keyboard, once the server said ChatEnabled (the Rust port's key and rule: the server relays a
   player's lines once it holds its recipe and a frame; `Session::chat_enabled`). `PauseMenuHost::open_chat`: the keyboard
-  stand-in every typed entry uses (TextEntryPopup on popup/sk8popup, "Lobby Chat: <line>|" and "12/200" under it), but over the
+  stand-in every typed entry uses (TextEntryPopup on popup/sk8popup, "Lobby Chat: <line>|", as the cheat code's), but over the
   RUNNING game: not a pause state (`active()` stays false, the HUD stays up, the skater keeps its pad). Enter sends the line
   trimmed (an empty one sends nothing), Esc cancels, a pause state opening takes it down, leaving the game too. While it types:
   a keyboard-driven pad (RPCS3 keyboard config) holds nothing, and the game's own keys (exposure arrows, the vote's 1..4, the
   results' Enter) are not read. The server's limits are the prompt's: 1 to 200 printable ASCII characters; the server DROPS a
   connection that sends any other line, so only a trimmed line that `net::valid_chat` passes is sent.
-  HOST: the popup movie dims the whole stage (made for a paused game); under this prompt that shape is drawn at a third of
-  its opacity and the prompt's rows get a dark band, so the player still sees where the skater rolls.
+  The popup is drawn exactly as the cheat code's, its own dimmer included. (A first version drew the dimmer at a third and
+  put a dark band behind the rows, with a character count under the line; the user, 2026-11-17: "its got like the weird box
+  overlay just use the normal text input thing were using for the cheat codes".)
 - Test aids: env `SKATE3_ONLINE_TEST_CHAT=<line>` opens the prompt `SKATE3_ONLINE_TEST_CHAT_WAIT` (default 3) seconds after
   the chat is enabled, types the line through the prompt and sends it; with `SKATE3_ONLINE_SHOTS=<dir>` PNGs of the prompt
   (chat_prompt.png), of the log after the send (chat_view.png) and, on any client, a moment after its first chat line

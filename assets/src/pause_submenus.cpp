@@ -1447,7 +1447,6 @@ std::optional<AptValue> TextEntryPopup::native(std::string_view object, std::str
         std::string text = "#";
         if (!title_id.empty()) text += (title_id.front() == '#' ? title_id.substr(1) : localize ? utf8(localize(title_id)) : title_id) + ": ";
         text += edit_.display(); // the caret / the selection marked (TextEdit::display)
-        if (show_count) text += "\n\n" + std::to_string(edit_.text().size()) + "/" + std::to_string(max_length);
         return AptValue::of(text);
     }
     if (method == "GetNumOptions") return AptValue::of(1); // one option: the A button reads Continue
