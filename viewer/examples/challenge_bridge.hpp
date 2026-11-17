@@ -423,7 +423,26 @@ public:
             return;
         }
         // HUD2.ShowTeamCentralMessage(key, colour, team, ...): the team contests' round banner (the team colour is not shown).
-        if (n == "HUD2.ShowTeamCentralMessage") { centrals_.push_back(Central{text(r, 0), integer(r, 1), 0, false, {}}); return; }
+        // RECOVERED (0x82850AF0): (key, colour, teamType, s1..s4, audioHook): FormatString(key, s1..s4). The team contests pass
+        // the local team's name as s1 ("You are on {0:s}"); it is nil when the graph's Teams table has no name yet, then the
+        // name the host knows for that team stands in (arg 2 = local team - 1: 0 the player's team, 1 the other; INFERRED).
+        if (n == "HUD2.ShowTeamCentralMessage") {
+            Central message{text(r, 0), integer(r, 1), 0, false, {}};
+            for (std::size_t i = 3; i < 7 && i < r.args.size(); ++i) {
+                auto arg = shown(r, i);
+                if (!arg.empty() && arg.front() == '#') arg.erase(0, 1); // (a '#' literal name)
+                message.args.push_back(std::move(arg));
+            }
+            while (!message.args.empty() && message.args.back().empty()) message.args.pop_back();
+            const int team = integer(r, 1);
+            if (message.args.empty() && team >= 0 && team <= 1) {
+                const std::string fallback = !team_names_[static_cast<std::size_t>(team)].empty() ? team_names_[static_cast<std::size_t>(team)] : team == 0 ? team_name : std::string();
+                if (!fallback.empty()) message.args.push_back(fallback);
+            }
+            if (message.args.empty()) message.args.push_back(" "); // (never the raw {0:s})
+            centrals_.push_back(std::move(message));
+            return;
+        }
         if (n == "HUD2.ShowModifiedCentralMessage") {
             Central message{text(r, 0), integer(r, 1), 0, true, {}};
             for (std::size_t i = 2; i < 6 && i < r.args.size(); ++i) message.args.push_back(shown(r, i));
