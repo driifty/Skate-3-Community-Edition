@@ -425,6 +425,28 @@ public:
             }
             return;
         }
+        if (n.starts_with("VisualIndicators.")) {
+            const auto pointer = [&](std::size_t i) -> const void* {
+                if (i < r.args.size()) if (const auto* p = std::get_if<challenge::LightPointer>(&r.args[i])) return p->pointer;
+                return nullptr; };
+            const auto volume = [&](std::size_t i) -> std::uint64_t {
+                if (i < r.args.size()) if (const auto* v = std::get_if<challenge::U64>(&r.args[i])) return v->value;
+                return 0; };
+            const void* group = pointer(0);
+            if (n == "VisualIndicators.AddIndicator") { indicator_groups_[group] = true; return; }
+            if (n == "VisualIndicators.AddTriggerIndicator") { if (const auto id = volume(1)) trigger_indicators_[id] = {group, integer(r, 2)}; return; }
+            if (n == "VisualIndicators.RemoveTriggerIndicator") { trigger_indicators_.erase(volume(1)); return; }
+            if (n == "VisualIndicators.RemoveByType") {
+                const int type = integer(r, 1);
+                if (type != 0) std::erase_if(trigger_indicators_, [&](const auto& t) { return t.second.group == group && t.second.mode == type; });
+                return;
+            }
+            if (n == "VisualIndicators.DeleteGroup" || n == "VisualIndicators.ClearAllIndicators") {
+                indicator_groups_.erase(group);
+                std::erase_if(trigger_indicators_, [&](const auto& t) { return t.second.group == group; });
+                return;
+            }
+        }
         if (n == "SessionMarker.DisableSetSessionMarker") { marker_set_blocked_ = true; return; }
         if (n == "SessionMarker.EnableSetSessionMarker") { marker_set_blocked_ = false; return; }
         if (n == "SessionMarker.DisableUseSessionMarker") { marker_use_blocked_ = true; return; }
@@ -802,6 +824,49 @@ public:
     std::vector<AiTeleport> take_ai_teleports() { return std::exchange(ai_teleports_, {}); }
     // The contest round whose indicators are up (1-based; 0 none): the graph adds them in setup_round and removes them when
     // the round is cleaned up, so the coming round counts from its set-up and the results screen shows none.
+    // ==== career story ==== VisualIndicators the graph keeps in its groups (RECOVERED natives: AddIndicator 0x82D500A8 group,
+    // tVisualIndicator; AddTriggerIndicator 0x82D50418 group, volume id, mode (eChallengeIndicators: a race gate 2, the finish 4),
+    // ribbon record; RemoveTriggerIndicator 0x82D504E0; RemoveByType 0x82D50678 (every member of that type); DeleteGroup).
+    // The challenge's own indicators are shown while a group holds one (HOST: which record a pointer names is not resolved: the
+    // catalogue's list of the challenge's own field is shown whole).
+    bool challenge_indicators_shown() const {
+        for (const auto& [group, added] : indicator_groups_) if (added) return true;
+        return false;
+    }
+    struct TriggerIndicator { const void* group{}; int mode{}; };
+    // A race gate's ribbon (Sk8::Challenge::tSplineBankObject: a ribbon_indicator RefSpec, key +8, and a ribbon_spline_colour
+    // RefSpec, key +0x20; AddTriggerIndicator copies exactly those two words, RECOVERED 82D4F390): the gate record's
+    // RibbonInstance (local data RaceHeats[] -> Legs[] -> Gates[]: GateVolume, IndicatorType, RibbonInstance); the finish
+    // (mode 4) the local data's RaceFinalGateRibbon, as race_shared's setup_heat passes them.
+    struct GateStyle { std::uint64_t ribbon{}, colour{}; };
+    std::optional<GateStyle> gate_style(std::uint64_t volume, int mode) const {
+        if (!activity_ || !activity_->records.local_data) return std::nullopt;
+        const auto& local = activity_->records.local_data;
+        const auto be64 = [](std::span<const std::uint8_t> raw, std::size_t at) { std::uint64_t v = 0; for (std::size_t i = 0; i < 8 && at + i < raw.size(); ++i) v = v << 8 | raw[at + i]; return v; };
+        const auto bank = [&](const auto* v) -> std::optional<GateStyle> {
+            if (!v || v->array || v->raw.size() < 0x28) return std::nullopt;
+            return GateStyle{be64(v->raw, 8), be64(v->raw, 0x20)};
+        };
+        if (mode == 4) return bank(db_.field(local, "RaceFinalGateRibbon"));
+        const auto* heats = db_.field(local, "RaceHeats");
+        if (!heats || !heats->array) return std::nullopt;
+        for (const auto& heat : db_.follow_all(local, *heats)) {
+            const auto* legs = heat ? db_.field(heat, "Legs") : nullptr;
+            if (!legs || !legs->array) continue;
+            for (const auto& leg : db_.follow_all(heat, *legs)) {
+                const auto* gates = leg ? db_.field(leg, "Gates") : nullptr;
+                if (!gates || !gates->array) continue;
+                for (const auto& gate : db_.follow_all(leg, *gates)) {
+                    const auto* v = gate ? db_.field(gate, "GateVolume") : nullptr;
+                    if (!v || v->array) continue;
+                    const std::uint64_t id = v->raw.size() >= 16 ? be64(v->raw, 8) : be64(v->raw, 0); // (a tTriggerID: the id at +8)
+                    if (id == volume) return bank(db_.field(gate, "RibbonInstance"));
+                }
+            }
+        }
+        return std::nullopt;
+    }
+    const std::map<std::uint64_t, TriggerIndicator>& trigger_indicators() const { return trigger_indicators_; }
     int contest_round() const {
         if (contest_state_ == "run_round") return contest_round_;
         if (contest_state_ == "setup_round" || contest_state_ == "countdown") return contest_round_ + 1;
@@ -835,6 +900,8 @@ private:
     std::array<std::string, 2> team_names_;                   // Teams.SetName, without the '#'
     std::optional<float> player_eta_;                         // set_player_eta
     bool marker_set_blocked_ = false, marker_use_blocked_ = false, marker_set_request_ = false, marker_clear_request_ = false; // SessionMarker.*
+    std::map<const void*, bool> indicator_groups_;            // VisualIndicators groups the graph added an indicator to
+    std::map<std::uint64_t, TriggerIndicator> trigger_indicators_; // AddTriggerIndicator, by volume id
     bool board_teams_ = false;
     std::vector<std::string> shown_rows_;
     std::map<int, std::pair<missions::Point, float>> riders_; // challenge AI skaters: position, seconds to the end of the path
@@ -1392,6 +1459,8 @@ private:
 
     void start(const std::string& id) {
         marker_set_blocked_ = marker_use_blocked_ = marker_set_request_ = marker_clear_request_ = false; // (the overrides are the activity's)
+        indicator_groups_.clear();
+        trigger_indicators_.clear();
         // The graph families the game can answer so far (set_driven_graphs): the others stop where they wait for a message
         // nothing sends yet (a photo's NIS, a race's gates, contest rounds ...), so the host's own flow keeps running them.
         if (const auto* candidate = runtime_.activity(id); candidate && !driven_.empty() && !driven_.contains(candidate->graph.name)) {

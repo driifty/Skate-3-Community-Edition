@@ -83,10 +83,14 @@ struct Mission {
     // S3MIS016: every objective's spline VisualIndicators (ribbon_indicator / ribbon_spline, e.g. the glowing grind
     // spline of film_univ_05). `objective` indexes `objectives`.
     struct SplineIndicator { std::uint32_t objective{}; std::uint32_t source{}; /* 0: visual_indicators_sk82 shape at a locator; 1: world-space spline in the challenge arena (grind highlight) */ std::uint64_t spline_guid{}; std::array<float,16> transform{};
-        std::vector<std::array<std::array<float,4>,4>> segments; /* source 1: the arena cubic (a,b,c,d), world space */ };
+        std::vector<std::array<std::array<float,4>,4>> segments; /* source 1: the arena cubic (a,b,c,d), world space */
+        std::uint64_t ribbon_indicator{}; /* ==== career story ==== source 0: the ribbon_indicator collection key (its style and shape) */ };
     std::vector<SplineIndicator> spline_indicators;
     // ==== career story ==== `objective` of a contest round's indicator: kRoundIndicator + the round's number (1-based)
     static constexpr std::uint32_t kRoundIndicator = 0x10000u;
+    // ==== career story ==== `objective` of the challenge's own VisualIndicators (its local / global data field; race_shared adds
+    // them in setup_heat: VisualIndicators.AddIndicator(group, self.VisualIndicators[i])), shown while the graph has them up
+    static constexpr std::uint32_t kChallengeIndicator = 0x20000u;
     // S3MIS013: challenge global data SignupCameraLocation / SignupCameraDirection / SignupCameraFOV (degrees), present
     // when SignupCameraEnabled (field names RECOVERED by attrib hash: B4F74CB7A94FC13B, D94A3802549310F3, 9BAF23F097645AB2,
     // A972EAEFC6C106B6).

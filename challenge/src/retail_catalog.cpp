@@ -1456,6 +1456,7 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
         std::uint32_t kind{};
         std::uint64_t guid{};
         std::string locator;
+        std::uint64_t ribbon{}; // ==== career story ==== the ribbon_indicator key (kind 0)
         bool valid = false;
     };
     const auto indicators_in = [&](const AttribValue* value) { // a VisualIndicators field (an objective's, a contest round's)
@@ -1474,6 +1475,7 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
                 ind.valid = true;
             } else if (ind.kind == 0 && be64(raw, 32) == k.c_ribbon_indicator) {
                 ind.locator = heap_string(f.value->heap, be32(raw, 24)); // TU3 AddVisualIndicator 82D4F7C4: +0x18 is the location record
+                ind.ribbon = be64(raw, 40);
                 if (!ind.locator.empty()) {
                     // ribbon_indicator -> its ribbon_spline reference -> the spline's GUID (base records, own fields)
                     if (const auto ri = ribbon_indicators.find(be64(raw, 40)); ri != ribbon_indicators.end())
@@ -1557,6 +1559,13 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
             indicator_lists.push_back({indicators_in(model.cdb->field(record, k.visual_indicators)), missions::Mission::kRoundIndicator + number});
         }
     }
+    // ==== career story ==== the challenge's own VisualIndicators (a race's chevrons along its line: race_shared setup_heat adds
+    // self.VisualIndicators[i] to its group, the graph's `self` field being the local data's, else the global data's)
+    {
+        auto own = local_field(k.visual_indicators);
+        if (!own || !own.value->array) own = model.field(g, k.visual_indicators, scope);
+        if (own && own.value->array) indicator_lists.push_back({indicators_in(own.value), missions::Mission::kChallengeIndicator});
+    }
     for (const auto& [indicator_list, indicator_tag] : indicator_lists)
         for (const auto& ind : indicator_list) {
             if (!ind.valid) continue;
@@ -1564,6 +1573,7 @@ std::optional<missions::Mission> Builder::build(const MissionRow& info) {
             out.objective = indicator_tag;
             out.source = ind.kind;
             out.spline_guid = ind.guid;
+            out.ribbon_indicator = ind.ribbon;
             if (ind.kind == 1) {
                 auto it = spatial.mission_splines_by_key.find({own_group, ind.guid});
                 if (it == spatial.mission_splines_by_key.end()) it = spatial.mission_splines_by_key.find({asset_group, ind.guid}); // (the asset group, above)
