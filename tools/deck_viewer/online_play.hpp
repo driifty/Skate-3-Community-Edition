@@ -1059,7 +1059,7 @@ public:
     // FE::OnlineEventLog): a retail event (key = its string id, name = its {0:s}) or a line shown as it is (a chat line,
     // "[name]: line", this player's own too: the server sends a line back to its sender). text is the line without the
     // game's strings.
-    struct Event { std::string key, name, text; };
+    struct Event { std::string key, name, text; bool chat = false; };
     std::vector<Event> take_events() { return std::exchange(events_, {}); }
     double seconds_in_game() const { return in_game_ ? now_ - joined_at_ : 0.0; }
     // The Player List's host actions (the server's KICK_PLAYER / MAKE_HOST requests, by user id).
@@ -1800,20 +1800,26 @@ private:
             if (!m.players.empty()) {
                 add_remote(m.players[0]);
                 std::cout << "ONLINE " << m.players[0].name << " has joined\n";
-                events_.push_back({"ID_ONLINE_EVENT_JOIN_SKATER", m.players[0].name, m.players[0].name + " joined."}); // "{0:s} joined."
+                // The Rust port's log: one who joins during the local player's round waits in the pre-game lobby (its own line).
+                if (round_running_) events_.push_back({"", m.players[0].name, m.players[0].name + " has joined pre-game lobby."});
+                else events_.push_back({"ID_ONLINE_EVENT_JOIN_SKATER", m.players[0].name, m.players[0].name + " joined."}); // "{0:s} joined."
             }
             break;
-        case Kind::PlayerLeave:
+        case Kind::PlayerLeave: {
+            // The Rust port's log: a round's players never hear of a member who waited in the pre-game lobby.
+            const bool apart = round_running_ && std::find(round_users_.begin(), round_users_.end(), m.user_id) == round_users_.end();
             player_left_round(m.user_id);
             if (remote(m.user_id)) {
                 const std::string who = name_of(m.user_id);
                 std::cout << "ONLINE " << who << (m.code == net::leave::QUIT ? " has left" : m.code == net::leave::KICKED_BY_HOST ? " was kicked" : " lost connection") << '\n';
-                if (m.code == net::leave::QUIT) events_.push_back({"ID_ONLINE_EVENT_LEAVE", who, who + " left."}); // "{0:s} left."
+                if (apart) {}
+                else if (m.code == net::leave::QUIT) events_.push_back({"ID_ONLINE_EVENT_LEAVE", who, who + " left."}); // "{0:s} left."
                 else events_.push_back({"", who, who + (m.code == net::leave::KICKED_BY_HOST ? " was kicked." : " lost connection.")});
                 remotes_.erase(m.user_id);
                 looks_.erase(m.user_id);
             }
             break;
+        }
         case Kind::Kicked:
             say("You were kicked from the game");
             in_game_ = false;
@@ -1829,11 +1835,13 @@ private:
         case Kind::Chat: // into the event log (take_events), as the Rust port's: a line the game's prompt cannot make is not shown
             if (net::valid_chat(m.text)) {
                 std::cout << "ONLINE chat [" << name_of(m.user_id) << "]: " << m.text << '\n';
-                events_.push_back({"", name_of(m.user_id), "[" + name_of(m.user_id) + "]: " + m.text});
+                events_.push_back({"", name_of(m.user_id), "[" + name_of(m.user_id) + "]: " + m.text, true});
             }
             break;
         case Kind::HostChanged:
             if (m.user_id == user_id_ && host_ != user_id_) hints_.push_back("ID_ONLINE_CHALLENGE_YOU_ARE_HOST");
+            // The log names a new host (the Rust port's ID_ONLINE_EVENT_HOST_CHANGE; TU3's string: "{0:s} is now the host").
+            if (in_game_ && host_ != m.user_id) events_.push_back({"ID_ONLINE_EVENT_ADMIN_TRANSFER", name_of(m.user_id), name_of(m.user_id) + " is now the host"});
             host_ = m.user_id;
             break;
         case Kind::GameChange: {
@@ -1892,8 +1900,10 @@ private:
             attributes_.is_private = m.is_private;
             // TU3's lines here are ID_ONLINE_HELPER_MESSAGE_SESSION_PUBLIC / _PRIVATE in the Coach Frank box. The private one
             // tells the player to invite through the contacts menu, which this port's servers do not have: a plain line.
-            if (m.is_private) say("The session is private");
-            else hints_.push_back("ID_ONLINE_HELPER_MESSAGE_SESSION_PUBLIC");
+            // The log, as the Rust port's: "{0:s} has made the session private." / "... public." with the host's name.
+            if (in_game_) events_.push_back({m.is_private ? "ID_ONLINE_EVENT_PRIVATE_SESSION" : "ID_ONLINE_EVENT_PUBLIC_SESSION", name_of(host_),
+                                             name_of(host_) + (m.is_private ? " has made the session private." : " has made the session public.")});
+            if (!m.is_private) hints_.push_back("ID_ONLINE_HELPER_MESSAGE_SESSION_PUBLIC");
             std::cout << "ONLINE the session is " << (m.is_private ? "private" : "public") << '\n';
             break;
         case Kind::GameProposal:
@@ -1963,12 +1973,15 @@ private:
             break;
         case Kind::ChallengeLeave:
             if (m.user_id == user_id_) {
-                if (round_running_ || round_loading_) say("You were removed from the challenge");
+                if (round_running_ || round_loading_) { // the server took this game out of the round (the Rust port's line)
+                    std::cout << "ONLINE removed from the challenge\n";
+                    events_.push_back({"", nickname_, "You were removed from the challenge (out of sync)."});
+                }
                 round_loading_ = false;
                 end_round();
             } else if (round_running_ && std::find(round_users_.begin(), round_users_.end(), m.user_id) != round_users_.end()) {
                 std::cout << "ONLINE " << name_of(m.user_id) << " has left the challenge\n";
-                events_.push_back({"", name_of(m.user_id), name_of(m.user_id) + " left the challenge."}); // the event log names them, as the Rust port's
+                events_.push_back({"", name_of(m.user_id), name_of(m.user_id) + " has left the challenge."}); // the event log names them, in the Rust port's words
                 player_left_round(m.user_id);
             }
             break;
