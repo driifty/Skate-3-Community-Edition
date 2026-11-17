@@ -153,7 +153,32 @@ private:
         }
         const auto model = db_->models.find(p.asset);
         if (model == db_->models.end()) throw std::runtime_error("cas_db has no model " + std::to_string(p.asset));
-        auto g = std::make_shared<assets::CasPartGeometry>(assets::read_cas_part_geometry(read(assets::cas_model_path(model->second)), p.slot));
+        const auto bytes = read(assets::cas_model_path(model->second));
+        auto g = std::make_shared<assets::CasPartGeometry>(assets::read_cas_part_geometry(bytes, p.slot));
+        static const bool trace = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_CAS_TRACE") == 0 && e; std::free(e); return on; }();
+        if (trace) { // diagnostic (SKATE3_CAS_TRACE=1): what a part's model and material hold
+            std::ostringstream o;
+            o << "CAS_TRACE " << p.slot << " model " << std::hex << p.asset << " material " << p.material << std::dec << " variant "
+              << g->shader_variant << " matinst " << model->second.material_loops.size() << " character strings:";
+            const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            for (auto at = text.find("character."); at != std::string_view::npos; at = text.find("character.", at + 1)) {
+                auto end = at + 10;
+                while (end < text.size() && ((text[end] >= 'a' && text[end] <= 'z') || (text[end] >= '0' && text[end] <= '9') || text[end] == '_')) ++end;
+                o << ' ' << text.substr(at + 10, end - at - 10) << '@' << at;
+            }
+            for (std::size_t k = 0; k < model->second.material_loops.size(); ++k) {
+                o << " | matinst " << k << ':';
+                for (const auto id : model->second.material_loops[k]) {
+                    o << ' ' << std::hex << id << std::dec;
+                    if (const auto m = db_->materials.find(id); m != db_->materials.end()) {
+                        o << '(' << m->second.shader;
+                        for (const auto& [channel, tid] : m->second.textures) o << ' ' << channel;
+                        o << ')';
+                    }
+                }
+            }
+            std::cout << o.str() << '\n';
+        }
         std::lock_guard lock(cache_mutex_);
         return geometry_.emplace(p.asset, std::move(g)).first->second;
     }

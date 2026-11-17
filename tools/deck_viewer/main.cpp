@@ -10957,7 +10957,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer.set_gizmos_visible(menu_overlays_hidden?false:options.show_reference_gizmos);
                 }
                 // ==== skate.Park editor ==== the held object's preview is debug lines: gizmos on while it is open
-                if(menu_overlays_hidden)viewer.set_gizmos_visible(menu->object_dropper_open()&&!(menu->park_edit().sim&&!menu->park_edit().world_spawner)); // the TU3 park editor draws no host gizmos
+                // The TU3 GodHand (the park editor, FE 53, and the open world's spawner, FE 55) draws no host gizmos: only the old HOST
+                // dropper without a GodHand sim keeps them. The open world's spawner showed the viewer's reference lines (the 50 m world
+                // axes, the spawn arrow, the map's bounding box) all over the screen while it was open (bug-stuff, 2026-11-17).
+                if(menu_overlays_hidden)viewer.set_gizmos_visible(menu->object_dropper_open()&&!menu->park_edit().sim);
             }
             // The graphs see every connected slot; Start belongs to the menu and an
             // open menu leaves the skater's pad neutral (connected, nothing held).

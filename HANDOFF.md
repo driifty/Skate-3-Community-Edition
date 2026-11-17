@@ -1,3 +1,32 @@
+BUG-STUFF (2026-11-17, Claude side session for the coordinator; user: "glasses rendering is completly off", "object dropper is very
+buggy", "cant hit peds"). Branch `bug-stuff` off main e8ed345, worktree `..\skate3-bug-stuff`, test build
+`.TESTING BUILDS\builds\bug-stuff`, launcher `.TESTING BUILDS\bug-stuff.bat` (University, --living-world, --mute-audio, a save copy in
+builds\bug-stuff\profile). Committed on the branch; not merged, not pushed. Session notes: side-session notes folder `bug-stuff.md`
+(+ bug-stuff-glasses-before-after.jpg, bug-stuff-dropper-before-after.jpg).
+- Glasses (research/CHARACTER_BLEND.md): every Glasses part is one cac_alpha material (diffuse, normal and an alpha map: frame
+  255, lenses ~0.6). TU3 draws cac_alpha with its own blend state 8307DE98 (SrcAlpha / InvSrcAlpha) and depth write 8307DDAC
+  (Sk8ProgramStateFactory 82CF5A10, decoded). The port alpha-tested it at 0.5 (the old glb_to_skater rule): solid white lenses.
+  Fix: skater_model.cpp attach_material_maps (bank program cac_alpha_defaultPS = 3829058586) -> alpha_mode 2 + blend_depth_write;
+  visual_map puts those triangles first in the actor blend range (actor_blend_depth_count), vk_renderer draws them with the new
+  char_blend_depth_pipeline (blend + depth write; before it the hair painted over the glasses' arms). SkaterMaterial is
+  brace-initialised positionally (cas_part_geometry.cpp): new fields go LAST. Diagnostic SKATE3_CAS_TRACE=1 (each CAS part's
+  model / material / RX2 variant / material list). ctest rendering_tests gained test_glasses_blend_depth_routing.
+- Pedestrians (research/LIVING_WORLD.md "Skater avoidance values"): the capsule collision worked; the SkaterAvoidance values were
+  HOST guesses (2 s look-ahead, 2 m, 1 m, 8 m/s, 45 deg), so pedestrians dodged ~12 m early. RECOVERED from
+  Pedestrian::EvaluateNavModifiers 82E37518: prediction 0.75 s, outer 3 m, inner 1 m, big-avoid speed 5 m/s, forward 30 deg;
+  the Full collision's sectors are 35 deg (OnEntityCollision 82E38FB8). living_world_system.hpp Policy. Still HOST: the escape
+  point's navmesh test, the arm touch (no LightHit flinch), the part-speed gates.
+- Object dropper (research/OBJECT_DROPPER.md "Update (2026-11-17)"): the open-world flow played end to end (real LB + B via
+  --record + a script; --menu-input pad= presses do not reach the LB + B check). Fixed: the viewer's reference debug lines (50 m
+  world axes, spawn arrow, map box) drawn over FE 55 (main.cpp gizmo visibility; only the HOST dropper without a sim keeps them).
+  Found, NOT fixed: placed multi-hull-box props (barrier, kicker, bench) never fall asleep and creep (dmo_physics.hpp; Pylon
+  sleeps; messaged the dmo-frame-drops session, no answer yet); a ~45 ms main-thread hitch per place / delete (world copy sync,
+  dmo-frame-drops' area). No shared DMO collision code changed on this branch.
+- Checks: Release build of every target (`.TESTING BUILDS\builds\bug-stuff`, configured like build-main), ctest 195 / 195 (-j 4).
+  Hidden muted runs (scratch profile / career save copies): Edit Skater > Accessories > Glasses before / after (lenses
+  see-through; the depth-write pass changes 407 pixels, the arms over the hair); University ped_ahead=4 push run: knockdown at the
+  first body contact (was after ~17 ignored arm touches); dropper session screenshots without the lines. Nothing played by a person.
+
 XEX READER (2026-11-18, Claude side session; user asked on 2026-11-17 why the build has rexruntime.dll, then "get going").
 Branch `xex-reader` off main b64d7ae, worktree `..\skate3-xex-reader` (junctions private, work, research\private, .deps, local,
 src\generated), test build `.TESTING BUILDS\builds\xex-reader`, launcher `.TESTING BUILDS\xex-reader.bat` (sound on, shared config).

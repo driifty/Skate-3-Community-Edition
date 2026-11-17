@@ -641,3 +641,31 @@ here the skater pushed the side of an upright bin that slid.
 - Open: AddRimToRimCandidates (cylinder pairs); whether the retail drag keeps the bin leaning on the skater's chest longer (the skater
   body / DMO contact during 502 and the emergency exit); no rolling drag (a rolling bin rolls on until it meets something, as TU3's
   drag-free DMO bodies would).
+
+## Update (2026-11-17, branch bug-stuff): "object dropper is very buggy" play-through
+
+User report without details. The open-world dropper (FE state 55, LB + B outside a park) was played in hidden runs on
+University: `--dropper-open-at N`, and the real LB + B through `--record DIR --script-input` (`30 hold LB 15`, `35 hold B 3`;
+`--menu-input pad=` presses do not reach the LB + B check, which reads the real pad or the record script), the in-menu
+presses with `--menu-input "F:pad=x/2,..."`.
+
+Worked as TU3 describes (no change): flow 122 (PinPlayer, stop gate, start ring), catalogue (X), pick (A), move (LS), rotate
+(RT + LS), camera (RS), raise (D-pad), place (A), pick up a placed prop (A on hover), delete (Y), Reset All (Back -> the
+ID_DMO_RESET_CONFIRMATION popup -> A: the spawned props go, world objects stay), leave (B), enter again; skating into a placed
+construction barrier bumps the skater (`RidingIdle.Bumped`).
+
+Fixed:
+- **Debug lines over the open-world dropper.** main.cpp switched the viewer's reference gizmos ON whenever FE 55 was open (a
+  leftover from the HOST dropper, whose held preview was drawn as debug lines): the 50 m world axes at the origin, the spawn
+  arrow at the skater's start and the map's bounding box were drawn across the screen. The TU3 GodHand draws only its own axis
+  gizmo (park_editor_host.hpp `gizmo`); now only the HOST dropper without a GodHand sim shows the reference lines.
+
+Found, not fixed here (DMO physics, viewer/examples/dmo_physics.hpp):
+- **Placed multi-box props never fall asleep.** A GodHand placement holds the item ~0.7 m above the ground and the body drops
+  into place. `--dropper-live-test NAME,4,0,0.7` (a 0.7 m drop): the Pylon (1 hull box) freezes on landing; the
+  ConstructionBarrier (3 boxes), KickerRampMedium (15) and BenchBarcelona keep |v| 0.01-0.07 m/s, |w| 0.02-0.07 rad/s and an
+  energy of 1e-3..1e-2 (MinEnergy 1e-5) for 800+ ticks with 4-12 ground rows a tick; the barrier crept 0.33 m on flat ground in
+  10 s. Every awake body is re-moved every frame (the dmo-frame-drops branch makes that cheap). The coplanar 4-row reduction
+  (world_contacts.cpp, 82779EB0) and the solve are TU3 transcriptions; the cause is not found.
+- Each place / delete costs ~45 ms on the main thread (world copy snapshot ~28-35 ms + swap ~17-20 ms): a hitch per change
+  (the dmo-frame-drops branch's area, listed there as open).
