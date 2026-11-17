@@ -67,6 +67,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "discord_presence.hpp" // ==== discord ==== the Discord status
 #include "online_play.hpp" // ==== online ==== online play on the Skate 2 Rust port's servers
 #include "online_looks.hpp" // ==== online ==== which skater each other player's puppet shows
+#include "skate2_skater.hpp" // ==== online ==== a Skate 2 player's skater from Skate 2's own data
 #include <deque>
 #include "challenge_ai_lines.hpp" // ==== missions ==== follow-the-leader lines
 #include "indicator_spline.hpp"
@@ -1162,6 +1163,24 @@ static online_play::net::Skate3Look online_local_look(const std::filesystem::pat
         if(!checked.empty())return Look{Look::Kind::Created,std::move(checked)};
     }
     return Look{};
+}
+// ==== online ==== Skate 2's character archives (a Skate 2 Rust port player's look names their files; assets/skate2_data.hpp):
+// in the Skate 2 data folder the session's shared games already read (online_facts::Skate2Tricks::find_db_big: SKATE2_DATA, else
+// a "skate 2 data" folder beside the game's or up the tree). Opened once, read in place; nullptr (logged) without them.
+// Main thread.
+static std::shared_ptr<const assets::Skate2Characters> online_skate2_characters(){
+    static bool tried=false;static std::shared_ptr<const assets::Skate2Characters> data;
+    if(!tried){
+        tried=true;
+        try{
+            if(const auto db=online_facts::Skate2Tricks::find_db_big()){
+                const auto folder=db->parent_path().parent_path();
+                data=assets::Skate2Characters::open(folder);
+                std::cout<<"ONLINE Skate 2 characters: "<<(data?data->describe()+" in "+(folder/"content").string():"no createacharacter.big / marquee.big in "+(folder/"content").string())<<'\n';
+            }else std::cout<<"ONLINE Skate 2 characters: no Skate 2 data (SKATE2_DATA or a \"skate 2 data\" folder): Skate 2 players show as the stock skater\n";
+        }catch(const std::exception& e){std::cout<<"ONLINE Skate 2 characters unreadable: "<<e.what()<<'\n';}
+    }
+    return data;
 }
 // ==== Create-A-Skater ==== the game's big/ folder the character-creator set (miscload.big, assets/cas_set.hpp) and the gesture banks
 // come from: --game-data, else the game data assets::find_cas_game_file finds.
@@ -2278,8 +2297,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // puppet starts as a copy of that character. Not from the character-creator set (the district's look stays the one sent).
         std::string online_local_key="default";
         if(online_settings.enabled&&!scene_picker){
-            const auto online_own_bytes=online_play::net::encode_skate3_look(online_local_look(character_model));
+            auto online_own_bytes=online_play::net::encode_skate3_look(online_local_look(character_model));
             online_local_key=online_looks::key_of(online_play::net::decode_look(online_own_bytes),online_own_bytes);
+            { // test aid (HOST): SKATE3_ONLINE_TEST_LOOK=<file> sends that file's bytes as this game's Recipe (a Skate 2 game's
+              // character, a hostile blob), so another game's handling of it can be watched without the Rust game
+                char* e=nullptr;std::size_t n=0;
+                if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_LOOK")==0&&e&&*e){
+                    skate3::io::ifstream in(e,std::ios::binary);
+                    std::vector<std::uint8_t> online_test((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+                    if(!online_test.empty()&&online_test.size()<=online_play::net::MAX_RECIPE){std::cout<<"ONLINE test aid: this game sends "<<e<<" ("<<online_test.size()<<" bytes) as its look\n";online_own_bytes=std::move(online_test);}
+                    else std::cout<<"ONLINE test aid: "<<e<<" is empty or larger than a recipe\n";
+                }
+                std::free(e);
+            }
             online_play::Session::instance().set_local_look(online_own_bytes);
             std::cout<<"ONLINE this game's look: "<<online_local_key.substr(0,online_local_key.find(':'))<<" ("<<online_own_bytes.size()<<" bytes)\n";
             if(online_puppets)open_cas_live(options.game_big_dir); // another player's created skater is built from the same part data
@@ -12749,8 +12779,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const bool online_created=online_look.format==OnlineFormat::Skate3&&online_look.skate3.kind==OnlineKind::Created;
                             if(online_created&&!cas_live_skater().ready())std::cout<<"ONLINE look of "<<view.name<<": no Create-A-Skater data to build it from\n";
                             const assets::CasBankContext* online_banks=cas_live_skater().ready()?cas_live_skater().banks():nullptr;
+                            // a Skate 2 player's character: its parts come out of Skate 2's own archives (skate2_skater.hpp)
+                            const auto online_s2=online_look.format==OnlineFormat::Skate2?online_skate2_characters():nullptr;
+                            std::optional<online_play::net::Skate2Look> online_s2_look;
+                            if(online_s2)online_s2_look=std::move(online_look.skate2);
                             online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=online_created&&cas_live_skater().ready()?online_look.skate3.text:std::string(),
-                                    online_pro,big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
+                                    online_pro,online_s2,online_s2_look=std::move(online_s2_look),big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
                                 online_looks::Built out;out.puppet=online_puppet;out.user=online_user;out.serial=online_serial;out.key=online_key;
                                 const auto began=std::chrono::steady_clock::now();
                                 const auto from_file=[&](const std::filesystem::path& model){ // a bundle with its maps, as the scene's load reads one
@@ -12760,6 +12794,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 try{
                                     if(!online_text.empty()){auto built=cas_live_skater().build_for_puppet(viewer::host::CasLiveSkater::parse(online_text));
                                         out.model=std::move(built.model);out.maps=std::move(built.maps);out.shown=online_key;out.what="created skater";}
+                                    else if(online_s2_look){
+                                        const auto* banks=online_banks?online_banks:marquee_worker_banks(big);
+                                        if(!banks)throw std::runtime_error("no bank inputs (the game's db.big + shaders_final.big)");
+                                        auto built=viewer::host::build_skate2_skater(*online_s2_look,*online_s2,*banks);
+                                        out.what="Skate 2 "+online_s2_look->category+" "+online_s2_look->schema+": "+std::to_string(built.parts)+" parts, "+std::to_string(built.banks)+" native banks";
+                                        for(std::size_t k=0;k<built.notes.size()&&k<6;++k)out.what+=(k?"; ":" [")+built.notes[k]+(k+1==built.notes.size()||k==5?"]":"");
+                                        out.model=std::move(built.model);out.maps=std::move(built.maps);out.shown=online_key;}
                                     else if(!online_pro.empty()){const auto model=marquee_character(online_pro,big,[&]{return online_banks?online_banks:marquee_worker_banks(big);});
                                         if(model==online_pro||!skate3::io::exists(model))throw std::runtime_error("no build of "+online_pro.stem().string());
                                         from_file(model);out.shown=online_key;out.what="pro "+online_pro.stem().string();}

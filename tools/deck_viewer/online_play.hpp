@@ -339,6 +339,23 @@ struct Rig {
             else slots[k] = static_cast<std::size_t>(b);
         }
         if (complete) rig.slots = slots;
+        // Skate 2's own bones (the head's end and the hair chains, wire 127..147), after the presentation skeleton's: a
+        // Skate 2 player sends them posed and its skater's hair is skinned to them, so a puppet with such joints follows
+        // the wire. This game's skins have no joint on them (HEADEND aside) and send their rest pose (to_wire).
+        if (rig.problem.empty())
+            for (std::size_t k = 0; k < wire_extras.size(); ++k) {
+                const WireExtra& extra = wire_extras[k];
+                const int parent = extra.parent < static_cast<int>(wire_shared) ? rig.bone[static_cast<std::size_t>(extra.parent)]
+                                                                                 : static_cast<int>(bone_names.size()) + (extra.parent - static_cast<int>(wire_shared));
+                skate3::anim::Sqt sqt{};
+                sqt.scale = {1.f, 1.f, 1.f, 1.f};
+                sqt.rotation = {extra.rotation[0], extra.rotation[1], extra.rotation[2], extra.rotation[3]};
+                sqt.translation = {extra.translation[0], extra.translation[1], extra.translation[2], 1.f};
+                rig.names.emplace_back(extra.name);
+                rig.parents.push_back(parent);
+                rig.bind.push_back(sqt);
+                rig.wire.push_back(static_cast<int>(wire_shared + k));
+            }
         return rig;
     }
 };
@@ -1890,6 +1907,16 @@ private:
             if (m.user_id != user_id_) {
                 looks_[m.user_id] = Look{m.data, ++look_serial_};
                 std::cout << "ONLINE look of " << name_of(m.user_id) << ": " << m.data.size() << " bytes" << std::endl;
+                // test aid (HOST): SKATE3_ONLINE_RECIPE_DUMP=<folder> keeps every received Recipe as <serial>-<name>.bin (a
+                // Skate 2 game's real character for the decoder's and the builder's tests)
+#pragma warning(suppress : 4996)
+                if (const char* dump = std::getenv("SKATE3_ONLINE_RECIPE_DUMP"); dump && *dump) {
+                    std::string who = name_of(m.user_id);
+                    for (char& c : who)
+                        if (!std::isalnum(static_cast<unsigned char>(c))) c = '_';
+                    skate3::io::ofstream out(std::filesystem::path(dump) / (std::to_string(look_serial_) + "-" + who + ".bin"), std::ios::binary);
+                    out.write(reinterpret_cast<const char*>(m.data.data()), static_cast<std::streamsize>(m.data.size()));
+                }
             }
             break;
         case Kind::GameReset: game_reset(m); break;
