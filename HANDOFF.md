@@ -1,3 +1,35 @@
+DMO FRAME DROPS (2026-11-17, Claude side session; user: "walking on park objects causes frame drops", then "also weird bug dmos
+flash too"). Branch `dmo-frame-drops` off main e8ed345, worktree `..\skate3-dmo-frame-drops`, test build `.TESTING BUILDS\builds\
+dmo-frame-drops`, launcher `.TESTING BUILDS\dmo-frame-drops.bat` (--mute-audio). Not merged, not pushed. Write-up with the TU3
+evidence, A / B numbers and open items: research/DMO_FRAME_DROPS.md; session notes / scripts / logs: side-session notes
+`dmo-frame-drops.md`, `dmo-frame-drops\`, `dmo-frame-drops-tu3.md`.
+- Causes (HOST code, no retail rule changed): (1) while any DMO body is awake (the skater's rows thaw the prop under it nearly every
+  step, TU3's rule) `dropper_live::physics_tick` re-uploaded every prop each frame (two vkDeviceWaitIdle + new buffers, 3-16 ms);
+  (2) the off-board / respawn BoardWorld copy grouped the appended props', the fused skate.Park's and the passive world DMOs'
+  triangles into a few huge query meshes (model-local / mesh 0 cluster 0 ids), so each ground-geometry line batch near an edge walked
+  them all: 19.5-26 ms in University beside a container, 134-326 ms in Back Lot Park - Full (largest query mesh 147704 triangles).
+  TU3 (IDA copy sk83_tu3-dmofd.i64): every off-board line / box batch uses pool flags 7 (DMOs included) and the line batch culls each
+  DMO mesh entry by its own box (82770650) before its triangles.
+- Fix: `dropper_live::move_in_place` / `park_session::move_objects_in_place` (only the moved props' / park objects' vertices
+  rewritten via update_dynamic_prop_vertices; full upload as fallback; A / B SKATE3_DMO_INPLACE=0);
+  `board_world::split_query_runs` in the world-copy worker (compact runs <= 64 triangles / 8 m, order kept: identical results;
+  A / B SKATE3_DMO_SPLIT=0; ctest board_world_split_query_runs). Results (ms mean / p95 / max, old -> fixed, gameplay lines
+  identical): on board on a container 14.2-15.3 / 26-28 / 36-39 -> 7.3-8.3 / 7.8-9.7 / 15-18; walking on it 10.8-12.2 / 33-37 /
+  38-53 -> 6.1-7.2 / 6.7-8.0 / 11-13; grinding a DMO rail 10.2-10.9 / 12-14 / 22-32 -> 7.3-7.5 / 8.0-8.8 / 9.1-9.3; one geometry
+  line batch 134-326 ms (park) / 19.5-26 ms (University) -> 0.15-0.57 ms. Recorded frames old vs fixed pixel-identical (bar the HUD
+  save spinner).
+- Also fixed: Back Lot Park - Full (`--world dist_backlotpark_full`) exited at load with "Invalid RWCM collision triangle" (on main
+  too): the off-board world now leaves out the 4598 fused-park slivers TU3's 82AC75B8 rejects (`retail_collision_world(asset,
+  &invalid)`, logged). Open: park_fuse keeps slivers TU3's bake drops.
+- Diagnostics added: SKATE3_FRAME_PROFILE=frames (a line per frame), sections prop_upload / prop_place / world_copy,
+  SKATE3_QUERY_LINES_PROBE=1, query-mesh stats in the "DROPPER worlds synced" line.
+- Not done: the "DMOs flash" report is not reproduced (renders identical frame to frame; hypotheses in the write-up); census / fade
+  full re-uploads (3-10 ms every few seconds while moving) unchanged; the world copy still takes ~850 ms on its worker.
+- Shared code touched (merge watch, also for the bug-stuff session): tools/deck_viewer/main.cpp (dropper_live rebuild /
+  physics_tick / prop_draw / move_in_place, the world-copy block), viewer/examples/park_session.hpp (append_geometry ranges,
+  move_objects_in_place), tools/deck_viewer/offboard_contacts.{hpp,cpp}, offboard_owner.hpp, viewer/examples/frame_profile.hpp,
+  tools/deck_viewer/CMakeLists.txt (+ board_world_split_tests.cpp).
+
 DEV SETUP MERGED, MAIN CHECKOUT SET UP (2026-11-17, Claude side session; user: "Yes, merge it", then "after your done with
 that clean up private, only keep notes", and chose "Only unused files" once told what still reads private\). dev-setup rebased
 onto 735bfab (HANDOFF conflict only; deck_viewer main.cpp auto-merged with stream-focus), worktree ctest 172/172, MERGED into

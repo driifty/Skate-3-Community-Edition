@@ -480,7 +480,9 @@ inline std::unique_ptr<Owner> load(const anim::StockCollections& data, const ani
     owner->wheel_material = view.standard_wheel_material;
     owner->truck_material = owner->authored_truck_material = view.truck_material;
     owner->deck_material = owner->authored_deck_material = view.deck_material;
-    owner->world = std::make_unique<ob::board_world::BoardWorld>(ob::board_world::retail_collision_world(asset));
+    std::size_t invalid = 0; // HOST: the park / DMO soups in `asset` may hold triangles 82AC75B8 rejects (left out, not fatal)
+    owner->world = std::make_unique<ob::board_world::BoardWorld>(ob::board_world::retail_collision_world(asset, &invalid));
+    if (invalid) std::printf("OFFBOARD world: %zu invalid triangles left out (triangle_from_volume 82AC75B8 rejects them)\n", invalid);
     owner->grab_registry = ob::grab_scene_game::Registry::create({}, {}, {});
     owner->selector = ob::air_selector_game::AirSelector(ob::air_selector_game::Settings::load(data));
     owner->biped_air = ob::biped_air_game::BipedAir::load(data);

@@ -679,6 +679,12 @@ inline const skate3::assets::SkateMap* append_item_vertices(skate3::viewer::Debu
 inline std::uint32_t ghost_vertex_first = 0, ghost_vertex_end = 0;
 inline std::vector<sa::ParkPiece> ghosts_drawn;
 inline bool ghosts_uploaded = false; // the last dynamic props upload came from append_geometry
+// HOST (frame rate, dmo-frame-drops 2026-11-17): each placed object's vertex range in the last upload, the technique it was drawn with,
+// and the viewer it went to. A park object whose DMO body moves (rocking under the skater, pushed, falling) is redrawn by rewriting
+// only its vertices (move_objects_in_place) instead of a full upload of the park and every prop.
+struct ObjectDrawn { std::uint32_t first{}, end{}; ItemTechnique technique{}; };
+inline std::map<std::uint32_t, ObjectDrawn> objects_drawn;
+inline const void* objects_drawn_viewer = nullptr;
 inline std::size_t append_geometry(skate3::viewer::DebugViewer& viewer, std::vector<sa::SkateVertex>& vertices, std::vector<std::uint32_t>& indices,
                                    std::span<const sa::ParkPiece> ghosts = {}) {
     std::size_t drawn = 0;
@@ -696,7 +702,13 @@ inline std::size_t append_geometry(skate3::viewer::DebugViewer& viewer, std::vec
         return it == item_techniques.end() ? ItemTechnique::normal : it->second;
     };
     for (const auto& p : park.pieces) if (!(is_hidden && is_hidden(p.serial))) add(p.id, p.rows, p.tint, technique(p.serial));
-    for (const auto& o : park.objects) if (!(is_hidden && is_hidden(o.serial))) add(o.id, o.rows, {1.f, 1.f, 1.f}, technique(o.serial));
+    objects_drawn.clear();
+    objects_drawn_viewer = &viewer;
+    for (const auto& o : park.objects) if (!(is_hidden && is_hidden(o.serial))) {
+        const auto first = static_cast<std::uint32_t>(vertices.size());
+        add(o.id, o.rows, {1.f, 1.f, 1.f}, technique(o.serial));
+        if (vertices.size() > first) objects_drawn[o.serial] = {first, static_cast<std::uint32_t>(vertices.size()), technique(o.serial)};
+    }
     ghost_vertex_first = static_cast<std::uint32_t>(vertices.size());
     for (const auto& g : ghosts) add(g.id, g.rows, g.tint, ghost_technique);
     ghost_vertex_end = static_cast<std::uint32_t>(vertices.size());
@@ -727,6 +739,27 @@ inline bool update_ghost_vertices(skate3::viewer::DebugViewer& viewer, std::span
     return true;
 }
 
+// The placed objects of `serials` drawn at their current rows by rewriting their vertices in the last upload (same model, technique
+// and tint as drawn). False: a full upload is needed (not uploaded by append_geometry to this viewer, an object not drawn, another
+// technique or vertex count, or the renderer could not queue it).
+inline bool move_objects_in_place(skate3::viewer::DebugViewer& viewer, std::span<const std::uint32_t> serials) {
+    if (serials.empty()) return true;
+    if (!ghosts_uploaded || objects_drawn_viewer != &viewer) return false;
+    std::vector<sa::SkateVertex> vertices;
+    for (const auto serial : serials) {
+        const auto drawn = objects_drawn.find(serial);
+        const auto* o = park.object(serial);
+        if (drawn == objects_drawn.end() || !o) return false;
+        const auto t = item_techniques.find(serial);
+        const auto technique = t == item_techniques.end() ? ItemTechnique::normal : t->second;
+        if (technique != drawn->second.technique) return false;
+        vertices.clear();
+        if (!append_item_vertices(viewer, vertices, o->id, o->rows, {1.f, 1.f, 1.f}, technique)) return false;
+        if (vertices.size() != drawn->second.end - drawn->second.first) return false;
+        if (!viewer.update_dynamic_prop_vertices(drawn->second.first, vertices)) return false;
+    }
+    return true;
+}
 // The world attribute 0x3F13540A (u64, the empty shell world's id) that Save Park writes as the template id (0x825113D8);
 // the low 32 bits of the field hash are what the code passes. Falls back to the collection key itself.
 inline std::uint64_t world_park_id(const sa::AttribDatabase& db, const std::string& world) {
