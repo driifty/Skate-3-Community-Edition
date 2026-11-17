@@ -3358,6 +3358,10 @@ private:
     AiSlot* leader_slot() { for (auto& a : ais_) if (a.leader && a.rider == 0) return &a; return nullptr; }
     AiSlot* rider_slot(int rider) { for (auto& a : ais_) if (a.leader && a.rider == rider && rider > 0) return &a; return nullptr; }
     const AiSlot* rider_slot(int rider) const { for (const auto& a : ais_) if (a.leader && a.rider == rider && rider > 0) return &a; return nullptr; }
+public:
+    // ==== career story ==== the character a challenge rider is drawn as (his model's file stem: the marquee recipe name)
+    std::string rider_model_name(int rider) const { const AiSlot* a = rider_slot(rider); return a && a->active ? a->model.stem().string() : std::string(); }
+private:
     const std::vector<const AiPath*>& route_of(const AiSlot& a) const { return a.rider > 0 ? a.rider_route : leader_route_; }
     std::size_t& link_of(AiSlot& a) { return a.rider > 0 ? a.rider_link : leader_link_; }
     float rate_of(const AiSlot& a) const { return a.leader && a.rider == 0 ? leader_rate_ : 1.f; } // only the follow leader rubber-bands

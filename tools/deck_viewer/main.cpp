@@ -3145,6 +3145,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // game side is not complete yet stop where they wait (research/CAREER_CHAIN.md lists each): Quit Challenge ends them.
             // ChallengeStatus.GetHighScore: the personal bests of the save (ChallengeStatusData score map, challenge id -> float)
             career_story_load_high_scores(*challenge_bridge);
+            // ==== career story ==== a skater's speech character: characters_marquee.<recipe> field 117BF4CD5C49C4C5 (eSk8Characters, the
+            // record's +12; Cardiel 18, Busenitz 15), the recipe being the rider's model; Unknown 0x27 when none
+            challenge_bridge->skater_speech_character=[&lw_system,db=retail_challenges->db.get()](int index)->int{
+                const std::string recipe=lw_system?lw_system->rider_model_name(index):std::string();
+                if(recipe.empty()||!db)return 0x27;
+                if(const auto* vault=db->vault("data/db/skatercollections"))if(const auto* pro=vault->find_collection("characters_marquee",recipe))
+                    if(const auto field=vault->resolve_field(*pro,0x117BF4CD5C49C4C5ull);field&&field->value&&field->value->raw.size()>=4)return static_cast<int>(field->value->as_u32());
+                return 0x27;};
             if(retail_career)challenge_bridge->completion_type=[](std::string_view id){ // ChallengeStatus level 0 Owned / 1 Killed -> EActivityCompletionType 1 / 2
                 const int level=retail_career->progression().status(assets::attrib_hash64(id));return level==0?1:level==1?2:0;};
         }

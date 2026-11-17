@@ -73,6 +73,8 @@ public:
 
     // The career's stored completion of a challenge (0 none, 1 Owned, 2 Killed), for Progression.GetChallengeCompletionType.
     std::function<int(std::string_view)> completion_type;
+    // ==== career story ==== ChallengeSpeech.PlaySkaterSpeech: the speech character (eSk8Characters) of skater `index` (0 the player)
+    std::function<int(int)> skater_speech_character;
     // The state graphs (by name: "objectives_shared", "tutorials" ...) the bridge runs; empty = every graph.
     void set_driven_graphs(std::set<std::string> names) { driven_ = std::move(names); }
     bool running() const { return running_; }
@@ -253,6 +255,15 @@ public:
                 for (auto it = inside_.begin(); it != inside_.end();) it = it->first.second == volume ? inside_.erase(it) : std::next(it);
                 reset_volumes_.insert(volume);
             }
+            return;
+        }
+        // RECOVERED (0x82843C58 -> ChallengeAudioManager::PlaySkaterSpeech 82D54658): PlaySkaterSpeech(index, id): index 0 the
+        // player (eSk8Character_Player 0), else the skater's characters_marquee eSk8Characters (+12; Unknown 0x27 without one);
+        // then PlayMissionSpeech(character, id). E.g. the race's pass taunt (ChallengeSpeech.PlaySkaterSpeech(5, 908)).
+        if (n == "ChallengeSpeech.PlaySkaterSpeech") {
+            const int index = integer(r, 0);
+            const int character = index == 0 ? 0 : skater_speech_character ? skater_speech_character(index) : 0x27;
+            speech_requests_.push_back({character, integer(r, 1), -1, 104});
             return;
         }
         if (n == "ChallengeSpeech.PlayMissionSpeech") {
