@@ -55,6 +55,10 @@ Last reviewed: 2026-10-27.
   `private\` and `work\` from the working directory), point at that build's `skate3_deck_viewer.exe`, and use a
   copy of the save (never `build-dist\...\game_data\profile` itself). When the branch is merged or dropped, delete
   its build folder and its .bat with the branch and worktree. The folder is git-ignored.
+  Since 2026-11-17 (user: "make all test builds have sound" / "a global config file in the root of the testing build
+  cause i want the same settings for all"): launchers have SOUND (no `--mute-audio`; automated `--hidden` runs stay
+  silent) and all pass `--config "%~dp0config.ini"`, the shared `.TESTING BUILDS\config.ini` (the builds' own
+  `test-data\config.ini` files are no longer read).
 - **Cleanup 2026-11-09:** user: "if its been merged get rid of it and remove all the random builds". Merged
   branches + their worktrees and every stray `build-*` folder were deleted; kept: `build-main`, `build-vulkan-debug`,
   `build-dist`, and the unmerged branches' worktrees.
