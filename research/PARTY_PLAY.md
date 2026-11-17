@@ -786,3 +786,15 @@ Traced by a research agent on its own IDA copy (side notes party-play-hud-more.m
   150, right stick up held): 16,015 = speed 3,770 (15.0 m/s) + drop 1,245 (10.5 m) + air 4,500 (3.08 s) + body tweaks 500 + the
   bones; heavy1 (`launch 2 90 22`, landing on the board): "HOM heavy landing at 21.7 m/s: each foot 31.3 damage", bones broken at
   once (slow-motion camera the next tick), 27,409. 0 validation messages.
+
+## 20. The intro fly-through's dutch roll (2026-11-17)
+
+- **R.** ICECameraMover::UpdateTransformationMatrix 0x828F2C38 passes the take's DUTCH (a 16-bit turn) to CreateWorldCameraMatrix
+  0x828F3450: forward = look - eye, the side and up rows from the scene up, then ICE::SinCos(dutch) turns the side and up rows about
+  the forward one: the same rotation as the replay's ICELITE matrix, which replay_host.hpp turns into FreeFlyCamera roll = dutch x
+  2 pi (exact at any pitch: the unrolled up is the projected world up). Decompiles: research/private/tu3/symbols/trickguide/r5.
+- **Port.** main.cpp's NIS camera sets `roll = dutch x 2 pi` (it was 0). The Ninth Dimension intro (ots_dwtn_04_intro) rolls 4.9 deg.
+- **Checked against the retail capture** (party-play-fisheye-retail-vs-port.png, the banner shot at take 6.52 s): the orange bar's
+  top edge falls 19 px over 400 px in retail (325 -> 344 at x 200..600 of the 800-wide panel); the port's was flat (346 -> 347) and
+  now falls 19 px (338 -> 357). Hidden run dutch1: 0 validation messages.
+- Still not done: the take's audio (99_9133_ots_carve).

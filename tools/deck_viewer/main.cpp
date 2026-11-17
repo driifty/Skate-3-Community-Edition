@@ -11968,8 +11968,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer.set_gameplay_camera(sc);frame_camera=sc;}
                 // ==== Party Play ==== the intro NIS's ICE camera (party_play_host.hpp nis_camera: ICECameraMover, hard cuts between its
                 // intervals, held through the BLACK_FADE out), as the trick guide plays its takes; no motion blur across the cuts.
+                // The DUTCH channel rolls it (ICECameraMover::CreateWorldCameraMatrix 0x828F3450: SinCos of the 16-bit turn turns the side
+                // and up rows about the forward one, as the replay's ICELITE matrix does; replay_host.hpp's roll = dutch x 2 pi).
                 if(party&&party->running())if(const auto shot=party->nis_camera()){
-                    FreeFlyCamera nc=cam;nc.position={shot->eye[0],shot->eye[1],shot->eye[2]};nc.look_at({shot->look[0],shot->look[1],shot->look[2]});nc.roll=0.f;nc.fov_y=shot->fov_y_radians();
+                    FreeFlyCamera nc=cam;nc.position={shot->eye[0],shot->eye[1],shot->eye[2]};nc.look_at({shot->look[0],shot->look[1],shot->look[2]});nc.roll=shot->dutch*6.2831853f;nc.fov_y=shot->fov_y_radians();
+                    {static float logged=0.f;if(std::fabs(shot->dutch)>logged+.005f){logged=std::fabs(shot->dutch);std::cout<<"PARTY_PLAY NIS dutch "<<shot->dutch*360.f<<" deg at frame "<<viewer.presented_frames()<<'\n';}}
                     viewer.set_gameplay_camera(nc);viewer.set_gameplay_camera_previous(nc);frame_camera=nc;
                     // the take's grade (ICE contrast / saturate / tint: the spot intros' blue, grey "night vision" shots), its bloom (the
                     // flashes at the cuts) and, for the whole take, TU3's fisheye final pass (PostFX+3420 4414 while an NIS runs:

@@ -1,3 +1,9 @@
+PARTY PLAY INTRO DUTCH ROLL (2026-11-17, branch `party-play`; the entries below stay as written):
+- ICECameraMover::CreateWorldCameraMatrix 0x828F3450 rolls the NIS camera by the take's DUTCH (the same rotation as the replay's
+  ICELITE matrix): main.cpp's NIS camera now sets roll = dutch x 2 pi (was 0). The Ninth Dimension intro rolls 4.9 deg; the banner
+  shot's orange bar now slopes as in the retail capture (19 px over 400 px, was flat). ctest 200/200; hidden dutch1 0 validation.
+  research/PARTY_PLAY.md section 20. Still open: the intro's audio, the HoM entity hit scorers.
+
 HALL OF MEAT BODY TWEAKS, HEAVY LANDING, DROP HEIGHT FIX (2026-11-17, branch `party-play`; the entries below stay as written):
 - Body tweaks: UpdateBodyTweaks 82DAD728 + the run-up's tweak terms 82DAD528 ported into tools/deck_viewer/hom_bail.hpp from the
   Skate 2 port's wipeout_skate3.rs (the wipeout gesture Processed2916 / 2920 picks one of the four authored tweaks; held for its
