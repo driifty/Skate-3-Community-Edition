@@ -1,7 +1,23 @@
+DEV SETUP MERGED, MAIN CHECKOUT SET UP (2026-11-17, Claude side session; user: "Yes, merge it", then "after your done with
+that clean up private, only keep notes", and chose "Only unused files" once told what still reads private\). dev-setup rebased
+onto 735bfab (HANDOFF conflict only; deck_viewer main.cpp auto-merged with stream-focus), worktree ctest 172/172, MERGED into
+main 00c0492. 59ba6f0 fixes the animation_pose_candidate / animation_pose_stock race on one temp file (it stopped SETUP.cmd once
+under ctest -j). Not pushed.
+- Main checkout: `skate 3 files\{ISO,Title Update,DLC}` are hard links to xbox modding\skate 3 and skate 3 data\dlc. `local\`
+  holds copies of profile, career progress, audio-test-save, fps-test, branding and online (the private\ originals stay).
+  SETUP.cmd -> build\game: ctest 201/201. User environment variable SKATE3_FILES = that folder: new worktrees need no junction
+  for the core build (TU3 code, world/shadow shaders, stock tree, profiles); a `private` junction still brings the Tier 3 features.
+- private\: 82 unused items (1.37 GB: the culling / dropper-held / trick-cleans / wispp-anim shots, fps logs, mission audit
+  snapshots from before today, the rpcs3 images, the Vulkan caches) moved to Native build\private-archive; MOVED.txt lists each
+  path to undo. Everything main or the 10 branches still read stays (every worktree's `private` is a junction to main's); it can
+  go as each Tier 3 item gets a direct reader.
+- NOT rebuilt: build-main, build-dist / the playtest, the .TESTING BUILDS (old builds regenerate their Vulkan caches in private\
+  once). Kept: worktree ..\skate3-dev-setup + branch dev-setup, the clean clone ..\skate3-clean-clone (7.7 GB).
+
 DEV SETUP FROM YOUR OWN GAME FILES (2026-11-17, Claude side session; user: "look for a better system for development where
 we dont have private files ... folder just called skate 3 files ... folder for the base ISO and folder called DLC ... the build
 process sets up everything you need", then "just do whatever you think is best i just want the devs to be able to work without
-sharing files outside of github"). Branch `dev-setup` (worktree ..\skate3-dev-setup, off main e8ed345), NOT merged.
+sharing files outside of github"). Branch `dev-setup` (worktree ..\skate3-dev-setup, off main e8ed345), merged (entry above).
 research/DEV_SETUP.md section 0 is the summary; README "Developer setup"; docs/TEAM_SETUP.md; AGENTS.md data rule.
 - SETUP.cmd -> tools/setup/setup.py: your ISO / TU3 / DLC from `skate 3 files\{ISO,Title Update,DLC}`, hash-checked
   (known_files.json), extracted unchanged into `skate 3 files\prepared` (in-repo XDVDFS + STFS readers), pinned ReXGlue SDK +
