@@ -3,6 +3,7 @@
 #include "skate3/collision.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/hud_timer.hpp"
+#include "skate3/assets/hud_party.hpp"
 #include "skate3/render/animation_time.hpp"
 #include "skate3/render/camera.hpp"
 #include "skate3/render/collision_mesh.hpp"
@@ -479,6 +480,11 @@ void test_render_resolution() {
     require(assets::timer_hud_text(20.f) == "20" && assets::timer_hud_text(1.2f) == "02" && assets::timer_hud_text(9.f) == "09",
             "Timer seconds always print 2 digits");
     require(assets::timer_hud_text(80.f) == "1:20" && assets::timer_hud_text(0.f) == "00", "Timer minutes then 2-digit seconds");
+    // hud2/homscoring metric rows: GetLocalizedTime 825AAC08 -> BuildTimeFormatString 8290EB38 with hundredths.
+    require(assets::HudHomScoringScreen::time_text(5.75) == "05.75" && assets::HudHomScoringScreen::time_text(0.25) == "00.25",
+            "HoM times: 2-digit seconds and hundredths");
+    require(assets::HudHomScoringScreen::time_text(65.5) == "1:05.50" && assets::HudHomScoringScreen::time_text(0.0).empty() &&
+            assets::HudHomScoringScreen::time_text(-3.0).empty(), "HoM times: minutes, nothing at zero");
     assets::set_apt_screen(parity_extent);
     for (Extent out : {Extent{1920, 1080}, Extent{2560, 1440}, Extent{3840, 2160}, Extent{1280, 1024}}) {
         const Extent e = internal_extent(native, out);

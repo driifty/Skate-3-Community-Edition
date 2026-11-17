@@ -1,3 +1,19 @@
+GAME-TIME SLOW MOTION (TU3 BIG-AIR CAMERA STATE) AND HALL OF MEAT'S SCORE IN FREE SKATE (2026-11-17, branch `party-play`; the entries below stay as written):
+- Corrects the previous entry: the broken-bone slow motion is a camera shot only. TU3's one game-time slow motion is the Low camera
+  graph's Air.MegaParkAirBugFix (PredictedAirTime > 2 s, not after a grind): SlowMotionController 82BB1DD8 / 82BB1EE0 / 82BB20A8
+  posts cMsgSetSimRate from slowmotion_controller/default (db.big at run time: fps_at_scale_one 35, timescale curve peaking at
+  progress 0.2); Simulation::OnRequestSetSimRate 82857EC8 sets the timer Hz, SimUpdate2 8285A3C0 counts it back to 60. Ticks stay
+  1/60 s; the loop wakes at 35..60 Hz. Decompiles: research/private/tu3/symbols/pp-slowmo/s1..s6 (fresh IDA copies per batch).
+- Port: camera_rig (set_slow_motion / take_sim_rates), tools/deck_viewer/sim_rate.hpp, main.cpp (dispatch at the control tick,
+  countdown before the camera tick, accumulator x timer_hz / 60; online speed keeps 60 Hz). This changes all play, not only
+  parties: any on-board air predicted over 2 s. Test aids: script `launch SPEED HEADING UP`, SKATE3_SIM_RATE_LOG.
+- Free skate's Hall of Meat mode: StartWipeout 0x82774E88 shows hud2/homscoring from the input word's bit 0x200 (Game Settings'
+  Hall of Meat mode out of challenges); the port now scores and shows it outside parties. SKATE3_TEST_HOM_MODE turns the option on.
+- hud2/homscoring metric rows: FELanguage GetLocaleText / GetLocalizedTime / GetLocalizedFormatStringCustom answered (ProcessSpeed
+  0x824FE968 x3.6 km/h or x2.25 mph); the speed row read "undefined" before.
+- Checked: ctest 200/200 (new sim_rate; rendering time_text); hidden slow1 (2.87 s jump: 35 Hz at the peak, back to 60 before the
+  landing), homfree1 / homfree3 (score shown and hidden, "30 MPH 3,000"); 0 validation messages. research/PARTY_PLAY.md section 18.
+
 PARTY PLAY HALL OF MEAT BAIL BONUS AND BROKEN-BONE SLOW-MOTION CAMERA (2026-11-17, branch `party-play`; the entries below stay as written):
 - HoM score was the bone score only. TU3 bonus sum 82DADA30 / run-up 82DAD528 decompiled (research/private/tu3/symbols/pp-hom/h1,
   fresh IDA copy sk83_tu3-pp-hom.i64) and checked against the Skate 2 port's Skate 3 mode (scoring/wipeout_skate3.rs), which the new

@@ -29,6 +29,7 @@
 #include "score_feed.hpp"
 #include "stats_feed.hpp"
 #include "hom_bail.hpp"
+#include "sim_rate.hpp" // ==== camera ==== TU3's game clock rate (the Low graph's slow motion)
 #ifdef SKATE3_RUNTIME_TU3
 #include "retail_tu3.hpp"
 #endif
@@ -7361,7 +7362,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                             if(party&&party->running())bit4=party->context().hom_visuals;else
 #endif
-                            bit4=menu->game_settings().hom_mode==1;}
+                            bit4=menu->game_settings().hom_mode==1&&!(mission_host&&mission_host->active_mission());} // HOST: a career challenge = 0x1C0
                         const bool slowmo=bit4&&hom_bonus->broken_bone_slowmo();
                         if(slowmo&&!hom_camera_slowmo)std::cout<<"HOM broken-bone slow motion (camera WipeOut.SlowMo, shake) at tick "<<lab.ticks()<<'\n';
                         hom_camera_slowmo=slowmo;
@@ -7851,6 +7852,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(pt.wiping_out&&!party_bail_on)party_bail_score=0; // StartWipeout 0x82774E88: the homscoring data's score starts at 0
                 party_bail_on=pt.wiping_out;if(pt.hom_bone_score)party_bail_score=static_cast<int>(*pt.hom_bone_score);
                 party->tick(pt);for(const auto& l:std::exchange(party->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
+            } else if(score_feed.loaded()){ // ==== Party Play ==== free skate: the same bail score for hud2/homscoring (Game Settings' Hall of Meat mode)
+                const bool wiping=score_feed.telemetry().wiping_out;std::optional<long long> score;
+                if(wiping)if(const auto bail=stats_feed.bail_result()){
+                    score=static_cast<long long>(bail->score);
+                    if(hom_bonus){*score+=static_cast<long long>(hom_bonus->bonus());party_hom_metrics=hom_bonus->metrics();}}
+                if(wiping&&!party_bail_on)party_bail_score=0; // StartWipeout 0x82774E88
+                party_bail_on=wiping;if(score)party_bail_score=static_cast<int>(*score);
             }
             if(mission_host){const auto& b=lab.body();
                 viewer::host::GameplayTelemetry telemetry; // ==== scoring ==== objective inputs from the Score2 module
@@ -9223,7 +9231,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(pushing->grab_object){offboard->ground.counter_152=2u;offboard->ground.counter_156=0x10001u+static_cast<std::uint32_t>(push_live.drop);}
             if(!push_live.pool)dropper_live::rebuild(viewer,stem,nullptr,false); // the stand-in moved d.at (a pool body's prop: physics_tick)
         };
+        skate3::viewer::SimRate sim_rate; // ==== camera ==== Simulation +0x7C / +0x80 and the timer rate (sim_rate.hpp)
+        const bool sim_rate_log=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_SIM_RATE_LOG")==0&&e!=nullptr;std::free(e);return on;}();int sim_rate_logged_hz=60;
         const auto control_tick = [&](float push,float steer,bool brake=false) {const skate3::viewer::frame_profile::Scope profile_control(skate3::viewer::frame_profile::control_tick);
+            { // ==== camera ==== Update1's dispatch of the posted cMsgSetSimRate (OnRequestSetSimRate 82857EC8); online speed = the network game's 1/60
+                sim_rate.dispatch(online_speed);
+                if(sim_rate.timer_hz()!=sim_rate_logged_hz&&(sim_rate_log||sim_rate.timer_hz()==60||sim_rate_logged_hz==60))
+                    std::cout<<"SIM_RATE tick "<<lab.ticks()<<" timer "<<sim_rate.timer_hz()<<" Hz\n";
+                sim_rate_logged_hz=sim_rate.timer_hz();
+            }
 #if defined(SKATE3_HAS_MISSIONS)
             // ==== Party Play ==== AI.PinAI (message 2034883265): the skater on show stands; INFERRED: its pad is neutral (connected, nothing held).
             // The same while an NIS plays (TU3 NISManager::RunBasicNIS 0x8285E968 pushes PauseMan state 0xC: the game is paused; HOST: the
@@ -9268,6 +9284,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     camera_profile.settings.shake_amplitude_min*=speed_camera_shake;camera_profile.settings.shake_amplitude_max*=speed_camera_shake;
                     std::cout<<"Camera shake: speed shake x"<<speed_camera_shake<<" (config.ini [dev] speed_camera_shake, 1 = TU3)\n";}
                 camera_rig.emplace(std::move(camera_profile));}
+            // ==== camera ==== the Low graph's slow motion (SlowMotionController, sim_rate.hpp): slowmotion_controller/default from db.big
+            if(options.game_big_dir){
+                try{
+                    const auto db=skate3::assets::load_attrib_database(*options.game_big_dir/"db.big");
+                    const auto* row=db.find_collection("slowmotion_controller","default");
+                    if(!row)throw std::runtime_error("no slowmotion_controller/default");
+                    const auto curve=db.resolve_field(*row,0xACD9D371834D4577ull),fps=db.resolve_field(*row,0x340E0FAA2438D48Dull); // timescale, fps_at_scale_one
+                    if(!curve||!curve->value||curve->value->raw.size()<128||!fps||!fps->value||fps->value->raw.size()<4)throw std::runtime_error("slowmotion_controller fields");
+                    const auto word=[](const auto& raw,std::size_t o){return std::bit_cast<float>((std::uint32_t(raw[o])<<24)|(std::uint32_t(raw[o+1])<<16)|(std::uint32_t(raw[o+2])<<8)|raw[o+3]);};
+                    CameraSlowMotionSettings g;
+                    for(std::size_t k=0;k<16;++k){g.x[k]=word(curve->value->raw,4*k);g.y[k]=word(curve->value->raw,64+4*k);}
+                    g.fps_at_scale_one=word(fps->value->raw,0);
+                    camera_rig->set_slow_motion(g);
+                    std::cout<<"Camera slow motion: fps_at_scale_one "<<g.fps_at_scale_one<<" (slowmotion_controller/default)\n";
+                }catch(const std::exception& error){std::cerr<<"Camera slow motion unavailable: "<<error.what()<<'\n';}
+            }
             // ==== DMO physics ==== TU3's camera queries (entry_exit.md 5.16, R): GameCameraManager::CreateCameraManInstances 82DF6590 gives
             // the CameraCollisionQueryServer (vtable 0x823295E8: the positioner's fat lines, 82DF30C0 / 82DF31C0 / 82DF3290) the batch
             // Island::AcquireLineBatch(6, flags 7) (82DF6670), and the DropPredictor ctor 82DF81B0 its own (10, 7) (82DF8390): 1 the GroundPool
@@ -9299,6 +9331,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         rf::CentreOfMassFilter camera_com_filter; // ==== camera ==== 82DE56B0 on the completed tick's physical COM (PhysOutSystemReckoning80)
         unsigned camera_wipeout_tweak=0u; // ==== bails ==== PhysOut Animation148 as last written by a Wipeout300 Fill (IsWipeoutBodyTweak)
         const auto camera_tick=[&](float push,float steer){const skate3::viewer::frame_profile::Scope profile_camera(skate3::viewer::frame_profile::camera_tick);
+            sim_rate.count_down(); // ==== camera ==== SimUpdate2 8285A3C0's countdown (after the simulation update, before the camera posts)
             if(!camera_rig)return;
             update_player_frame();
             const auto& deck=lab.body();const auto v3=[&](unsigned i){return CamVec{f(deck[i]),f(deck[i+1]),f(deck[i+2])};};
@@ -9348,6 +9381,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const std::uint32_t category=rf::state_category(state);
             if(!host_offboard_camera&&lab.skater()&&graph&&game_owner){
                 s.graph_branches=true;
+                s.predicted_air_time=publication.air_184; // ==== camera ==== PhysOut Air +184 of the completed tick (SlowMotionController::Update)
                 // ==== camera ==== the look stick (82DF76DC..773C, every category): PhysOutSkeleton+552 / +556 of the completed tick, X negated
                 // by the invert X option (camera globals +24 = options byte 193) and Y by invert Y (+25 = byte 192; CameraManager 8252FF6C..FFB0).
                 s.look={camera_invert_x?-camera_look[0]:camera_look[0],camera_invert_y?-camera_look[1]:camera_look[1]};
@@ -9411,7 +9445,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto c3=[](const rf::V4& v){return CamVec{v[0],v[1],v[2]};};
                     s.wipeout_branch=true;
                     // Subject+688: the HoM scorer's broken-bone hold (82DAF1D8: output +200 for 30 ticks after a break) with the input
-                    // word's bit 4 (8275F430); hom_bail.hpp. The game-time slow motion itself is not in the port (PlayerPhysics +0xDC).
+                    // word's bit 4 (8275F430); hom_bail.hpp. A camera shot only: no sim rate (PARTY_PLAY.md 18).
                     s.broken_bone_slowmo=hom_camera_slowmo;
                     // Animation148: only the Wipeout300 Fill writes it (82D3EF98) and no per-tick reset clears it, so it holds the last bail's value
                     if(state==PS::WipeoutGround)camera_wipeout_tweak=publication.wipeout_profile_148;
@@ -9442,6 +9476,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             camera_was_air=host_trajectory;
             ++camera_ticks;
             camera_previous2=camera_previous;camera_previous=camera_current;camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
+            for(const auto& m:camera_rig->take_sim_rates())sim_rate.post(m); // ==== camera ==== the graph's cMsgSetSimRate, for the next tick
             if(graph)graph->set_camera_basis(camera_rig->basis()); // the completed presentation frame for PlayerUI's off-board stick remap 82898D20
             if(!camera_started){camera_previous=camera_current;camera_previous2=camera_current;camera_started=true;}
             // HOST presentation: a reset is a cut. Frames between ticks interpolate camera_previous -> camera_current, which across a
@@ -9690,9 +9725,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(h>0.1f){const float vx=fx/h*lv,vz=fz/h*lv;
                         const auto wx=std::bit_cast<std::uint32_t>(vx),wz=std::bit_cast<std::uint32_t>(vz);
                         // Word 43 = the body's rest cool-down (cleared as AddWorldForce does), so a resting board wakes.
-                        for(std::size_t i=0;i<lab.bodies().size();++i){auto& b=lab.board_body(i);b[8]=wx;b[10]=wz;b[43]=0;}
+                        const std::optional<std::uint32_t> wy=launch.up_speed?std::optional<std::uint32_t>(std::bit_cast<std::uint32_t>(*launch.up_speed)):std::nullopt; // HOST test: launch SPEED HEADING UP
+                        for(std::size_t i=0;i<lab.bodies().size();++i){auto& b=lab.board_body(i);b[8]=wx;b[10]=wz;b[43]=0;if(wy)b[9]=*wy;}
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-                        if(auto* actor=lab.skater())for(auto& part:actor->state.parts){part.body[8]=wx;part.body[10]=wz;part.body[43]=0;}
+                        if(auto* actor=lab.skater())for(auto& part:actor->state.parts){part.body[8]=wx;part.body[10]=wz;part.body[43]=0;if(wy)part.body[9]=*wy;}
 #endif
                         std::cout<<"SCRIPT launch tick "<<t<<": "<<lv<<" m/s along "<<fx/h<<','<<fz/h<<'\n';}}
                 tick_pads={};tick_pads[0]=gs::PadState{s.buttons,s.left_trigger,s.right_trigger,s.left_x,s.left_y,s.right_x,s.right_y,false};tick_device=0;
@@ -9878,7 +9914,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== playtest ==== online speed: TU3 online runs its game timer at 62 Hz (OnlineNetwork::UpdateInputRate 82746FC0 ->
             // SetTimerHz 82966910) while each tick steps 1/60 s; game time runs online_speed_percent faster than the clock
             // (default 62 / 60, playtest_config.hpp, research/ONLINE_SPEED.md).
-            accumulator += online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds;
+            // ==== camera ==== slow motion: the timer wakes the loop at sim_rate.timer_hz() (SetTimerHz), each tick still 1/60 s of game time
+            accumulator += online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds*sim_rate.speed();
             previous = now;
             XINPUT_STATE pad_state{};
             int found_slot=-1;
@@ -10034,6 +10071,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!action.empty())std::cout<<"FE_TEST "<<action<<" row="<<menu->selected_crossbar_item()<<'\n';
             }
 #if defined(SKATE3_HAS_MISSIONS)
+            if(menu){ // HOST test hook: SKATE3_TEST_HOM_MODE turns Game Settings' Hall of Meat mode on once (a hidden run's scratch profile has it off)
+                static bool hom_mode_test=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TEST_HOM_MODE")==0&&e!=nullptr;std::free(e);return on;}();
+                if(std::exchange(hom_mode_test,false)){menu->game_settings().hom_mode=1;std::cout<<"TEST Game Settings: Hall of Meat mode on\n";}
+            }
+            if(!(party&&party->running())&&menu)if(auto* hom=menu->hud_homscoring_screen()){
+                // ==== Party Play ==== free skate's Hall of Meat mode: StartWipeout 0x82774E88 shows hud2/homscoring when the external
+                // input word has bit 0x200, which 8275F430 sets out of challenges with Game Settings' Hall of Meat mode (0xFFFFF7F7);
+                // UpdateHoM 0x82774828 writes the score each tick of the bail, ReactivateScoring 0x82774648 hides it at the recovery.
+                // HOST: a career challenge running stands for 0x1C0 (the mission host keeps no Hall of Meat flag).
+                const bool word_200=!menu->active()&&menu->game_settings().hom_mode==1&&!(mission_host&&mission_host->active_mission());
+                if(party_bail_on&&!hom->showing()&&word_200&&!party_hom_bail){hom->set({});hom->show(true);std::cout<<"FREE_SKATE HoM score shown\n";}
+                if(party_bail_on)party_hom_bail=true;
+                else if(party_hom_bail){party_hom_bail=false;if(hom->showing()){hom->show(false);std::cout<<"FREE_SKATE HoM score hidden ("<<party_bail_score<<")\n";}}
+                if(hom->showing()){hom->units=menu->game_settings().units;assets::HudHomScoringScreen::Data d;d.score=party_bail_score;
+                    for(std::size_t i=0;i<5;++i){d.bonus_scores[i]=party_hom_metrics.scores[i];d.bonus_data[i]=party_hom_metrics.values[i];}
+                    hom->set(d);}
+            }
             if(menu&&!party_play_arg.empty()){ // ==== Party Play ==== (party_play_host.hpp)
                 if(!party&&viewer.presented_frames()>=30&&options.game_big_dir&&(!party_prepared.valid()||party_prepared.wait_for(std::chrono::seconds(0))==std::future_status::ready)){ // the scene has settled (the arrival's own teleport is done) and its data is read
                     party=std::make_unique<party_play::Host>();
@@ -10220,7 +10274,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(party_hom_bail){party_hom_bail=false;if(hom->showing()){hom->show(false);const auto& m=party_hom_metrics;
                             std::cout<<"PARTY_PLAY HoM score hidden ("<<party_bail_score<<"; speed "<<m.scores[0]<<" ("<<m.values[0]<<" m/s), drop "<<m.scores[1]<<" ("<<m.values[1]
                                      <<" m), air "<<m.scores[2]<<" ("<<m.values[2]<<" s), duration "<<m.scores[3]<<" ("<<m.values[3]<<" s), rotation "<<m.scores[4]<<" ("<<m.values[4]<<" deg))\n";}}
-                        if(hom->showing()){assets::HudHomScoringScreen::Data d;d.score=party_bail_score;
+                        if(hom->showing()){hom->units=menu->game_settings().units;assets::HudHomScoringScreen::Data d;d.score=party_bail_score;
                             // HOM_GetBonusScores / HOM_GetBonusData: speed, drop, air time, bail duration, rotation (hom_bail.hpp Metrics)
                             for(std::size_t i=0;i<5;++i){d.bonus_scores[i]=party_hom_metrics.scores[i];d.bonus_data[i]=party_hom_metrics.values[i];}
                             hom->set(d);}
@@ -11639,9 +11693,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const float h=std::hypot(fx,fz);
                         if(h>0.1f){const float vx=fx/h*lv,vz=fz/h*lv;
                             const auto wx=std::bit_cast<std::uint32_t>(vx),wz=std::bit_cast<std::uint32_t>(vz);
-                            for(std::size_t i=0;i<lab.bodies().size();++i){auto& b=lab.board_body(i);b[8]=wx;b[10]=wz;b[43]=0;}
+                            const std::optional<std::uint32_t> wy=launch.up_speed?std::optional<std::uint32_t>(std::bit_cast<std::uint32_t>(*launch.up_speed)):std::nullopt; // HOST test: launch SPEED HEADING UP
+                        for(std::size_t i=0;i<lab.bodies().size();++i){auto& b=lab.board_body(i);b[8]=wx;b[10]=wz;b[43]=0;if(wy)b[9]=*wy;}
 #if defined(SKATE3_HAS_SKATER_DRIVES)
-                            if(auto* actor=lab.skater())for(auto& part:actor->state.parts){part.body[8]=wx;part.body[10]=wz;part.body[43]=0;}
+                            if(auto* actor=lab.skater())for(auto& part:actor->state.parts){part.body[8]=wx;part.body[10]=wz;part.body[43]=0;if(wy)part.body[9]=*wy;}
 #endif
                             std::cout<<"SCRIPT launch tick "<<record_tick<<": "<<lv<<" m/s along "<<fx/h<<','<<fz/h<<'\n';}}
                     record_marker_buttons=rs.buttons;

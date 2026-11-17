@@ -716,6 +716,51 @@ Traced by a research agent on its own IDA copy (side notes party-play-hud-more.m
   1.0 while it runs (+208 = bones broken this tick). The camera's IsBrokenBoneSlowMo (Subject+688) = output +200 > 0 and the external
   input word's bit 4 (8275F430: 0xFFFFFFF7 with a main challenge whose ChallengeHOMManager +0x2C is set, 0xFFFFF7F7 out of challenges
   with Game Settings' Hall of Meat mode; Skate 2 port publication.rs). The port feeds the camera's WipeOut.SlowMo branch (wipeout_slowmo)
-  and, as the Skate 2 port's camera manager does, the first slow-motion frame kicks the one-shot shake x 20. Not done: the game-time
-  slow motion itself (PlayerPhysics +0xDC, the port runs at time scale 1). Checked: the hold in `hom_bail_bonus` (30 ticks); the
+  and, as the Skate 2 port's camera manager does, the first slow-motion frame kicks the one-shot shake x 20. (Corrected in section 18:
+  TU3 has no game-time slow motion here; its one is the big-air camera state's.) Checked: the hold in `hom_bail_bonus` (30 ticks); the
   scripted Hall of Meat bails (hom_bonus1 / 2) break no bone and stay under every curve's start (7.9 / 8.9 m/s, 1.1 / 2.2 s, 231 / 275 deg).
+
+## 18. Game-time slow motion; Hall of Meat's score in free skate (2026-11-17)
+
+- **Correction to section 17 (R).** The broken-bone slow motion is a camera shot only: cameragraph_low.xml's WipeOut.SlowMo has just
+  CameraChooseShot `wipeout_slowmo`; nothing posts a sim rate for it, and PlayerPhysics +0xDC is not its source. TU3's only senders of
+  `cMsgSetSimRate` are `Sk8::Behaviours::SlowMotionController` and the Lua message binding (no retail script posts it: every .big
+  searched, research/private/tu3/symbols/pp-slowmo/s1). The Hall of Meat tutorial's "Hold L Trigger to trigger slow motion bails"
+  (miscboot English table) has no code found behind it (no L-trigger read reaches the rate, the slow-motion names or the input word).
+- **The slow motion TU3 has (R).** The Low graph's one SlowMotionController is `Air.MegaParkAirBugFix` (PredictedAirTime > 2 s, not
+  after a grind): Begin 82BB1DD8 / Update 82BB1EE0 / End 82BB20A8 post `cMsgSetSimRate` (+0x10 fSimTime, +0x14 TicksOfSlowMotion).
+  Begin: progress 0; Update: time += the graph's dt; while PhysOut Air +184 (the entity's physical +1808, vtable +92, +8) is <= 0 (or
+  NaN) progress 0.1 and, before the latch, the pre-prediction time grows; the first positive value is latched; progress = time /
+  (pre-prediction time + latched air time); the rate = 1 / (timescale(progress) x (fps_at_scale_one - 60) + 60), 1 tick. End: 1/60,
+  0 ticks. Nothing is posted in an online game. slowmotion_controller/default (db.big, read at run time): fps_at_scale_one 35, the
+  timescale PointGraphData16 rises from 0 at 0.001 to 1.0 at 0.199 and falls back to 0 at 0.711.
+- **The clock (R).** Simulation::OnRequestSetSimRate 82857EC8: 1/60 in a network game; +0x7C = the rate; +0x80 = 0 for exactly 1/60,
+  else ticks + 1 (180 for ticks <= 0); ExecutionMan::SetTimerHz((int)(1 / rate + 0.5)). SimUpdate2 8285A3C0 (flags bit 0): +0x80 -= 1,
+  at 0 the rate is 1/60 and the timer 60 Hz. So each tick still steps 1/60 s and the game loop wakes at 35..60 Hz: the game slows to
+  35 / 60 at the curve's peak. The StateGraph controller runs the old state's End, the new state's Begin, then every Update in one
+  frame (the Skate 2 port's skate-core graph/controller.rs).
+- **Port.** camera_rig.cpp (`slow`, `slow_rate`, `take_sim_rates`; settings through `set_slow_motion`), tools/deck_viewer/sim_rate.hpp
+  (the handler and the countdown), main.cpp: the queue is dispatched at the start of each control tick, the countdown runs before the
+  camera tick, the real-time accumulator advances at `timer_hz / 60`. HOST: the port's online speed stands for the network game (no
+  slow motion), as the Skate 2 port does. INFERRED: the graph's dt is the tick's 1/60 (the camera graph runs once per tick); TU3's
+  queue reaches the handler at the next tick (Skate 2's SimController::Update1). `--script-live` and `--record` still step one tick
+  per frame (the slow motion shows in real-time play only); `SKATE3_SIM_RATE_LOG` logs every rate change.
+- **Checked.** Test `sim_rate` (the hold, the two-tick reset, End, 0 ticks = 180, the network game). Hidden run slow1 (DownTown,
+  `launch 6 90 14`: a 2.87 s KnownAir jump, Air184 2.848 s): the timer goes 59 Hz at tick 124 (Begin at 123, dispatched next tick),
+  35 Hz at ticks 154..161 (progress ~0.2), 59 Hz at 213, 60 Hz at 224 (progress 0.59), landing at 293; 0 validation messages.
+  The script command `launch SPEED HEADING UP` (UP = vertical m/s) is a HOST test aid.
+- **Free skate's Hall of Meat mode (R).** PhysOutModule_Hud::StartWipeout 0x82774E88 sets homscoring's visibility from the input
+  word's bit 0x200 (Scoring2's copy), which 8275F430 sets with a Hall of Meat challenge (0xFFFFFFF7) and, out of challenges, with
+  Game Settings' Hall of Meat mode (0xFFFFF7F7). The port now runs the bail score (bone score + bonus) and hud2/homscoring outside
+  parties with the option on (HOST: a running career challenge counts as 0x1C0). `SKATE3_TEST_HOM_MODE` turns the option on for a
+  hidden run. Checked: homfree1 (University pavilion, `launch 32`): "FREE_SKATE HoM score shown", broken-bone camera at tick 126,
+  hidden at the recovery with 12,850.
+- **The metric rows' text (R).** The movie writes statText with FELanguage natives: speed = GetLocalizedFormatStringCustom
+  ("ID_HOM_SPEED_VALUE", String(m/s)), drop = (..."ID_COMMON_METRIC_METERS", m), air time and bail duration = GetLocalizedTime(s) +
+  GetLocaleText("ID_COMMON_METRIC_TIME"), rotation = "#". LanguageCmdTranslator: GetLocaleText 0x825AA818 (the localized string),
+  GetLocalizedFormatStringCustom 0x825AAAA8 (the pattern with one string argument), GetLocalizedTime 0x825AAC08 (seconds clamped at
+  0 -> BuildTimeFormatString 0x8290EB38 with hours / minutes / seconds / hundredths). Field types: FEBackEnd::ProcessSpeed 0x824FE968
+  (imperial x 2.25 + ID_COMMON_MPH, metric x 3.6 + ID_COMMON_KMPH, "%s %s"), ProcessDistance 0x824FE848, ProcessTime 0x824FE900
+  (+ ID_COMMON_METRIC_TIME). Port: `HudHomScoringScreen` (`units`, `time_text`); the speed row was "undefined" before. INFERRED: the
+  time separators ':' / '.', the widths, a field's ".N" as its decimals. Checked: homfree3 frame 440 "30 MPH 3,000" (imperial
+  profile), rendering test for `time_text`.
