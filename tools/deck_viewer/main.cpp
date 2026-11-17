@@ -3342,6 +3342,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::BoardRollingAudio> board_audio;
         std::unique_ptr<viewer::audio::AemsRollingAudio> class_rolling_audio;
         std::unique_ptr<viewer::audio::CollisionAudioOutput> collision_audio;
+        // ==== online ==== TU3's second CSTATE_Player's Contacts (another skater's pops, landings, wheel hits, push plants) and
+        // the skater it plays this frame (set where the remote views are taken, read by the tick's audio block).
+        std::unique_ptr<viewer::audio::CollisionAudioOutput> remote_collision_audio;
+        std::optional<viewer::audio::RemoteBoardAudioFrame> online_heard_frame;
         std::unique_ptr<viewer::audio::AemsFlipAudio> trick_audio;
         std::unique_ptr<viewer::audio::AemsPlayerFootstepAudio> shoe_audio;
         std::unique_ptr<viewer::audio::AemsGrindAudio> grind_audio;
@@ -3417,9 +3421,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"COLLISION_AUDIO grind_material:";
                     for(std::uint32_t m=0;m<95;++m)std::cout<<' '<<tuning.grind_material(m);
                     std::cout<<" none="<<tuning.grind_material(143)<<'\n';
+                    if(audio_engine&&online_settings.enabled){ // ==== online ==== engine mode only (no old-renderer banks for it)
+                        remote_collision_audio=loading_work([&]{return std::make_unique<viewer::audio::CollisionAudioOutput>(db_path,audiofiles,std::filesystem::path());});
+                        remote_collision_audio->make_remote();
+                        std::cout<<"COLLISION_AUDIO another skater's contacts ready (Contacts obj(1,1,1))\n";}
                 }catch(const std::exception& e){
                     std::cerr<<"COLLISION_AUDIO unavailable: "<<e.what()<<'\n';
                     collision_audio.reset();
+                    remote_collision_audio.reset();
                 }
             }else std::cout<<"COLLISION_AUDIO unavailable: needs db.big, audiofiles.big, and private/game-audio/collision-banks\n";
             const auto mixmap_path=options.game_big_dir->parent_path()/"audio/MixMapSK8.mxb";
@@ -8844,6 +8853,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 online_ar.is_physically_pushing=audio_push_contact;online_ar.is_generally_pushing=graph_pushing&&!is_biped(state);
                 online_ar.is_left_foot_on_deck=online_ar.is_right_foot_on_deck=!is_biped(state);
                 online_ar.turn=audio_steering_turn;online_ar.wheel_hardness=wheel_hardness_2764;
+                online_ar.is_starting_to_jump=audio_trick_active; // the take-off's trick (the receivers' pop)
                 online_audio_session.set_local_audio(online_ar);
             }
             if((board_audio||collision_audio||trick_audio||ambience_audio)&&!scene_picker){const skate3::viewer::frame_profile::Scope profile_audio(skate3::viewer::frame_profile::audio);
@@ -9176,6 +9186,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const bool airborne=air==Air::air||air==Air::grind_trick;
                     collision_audio->update_landing(wheel_contact,audio_surfaces,airborne,air==Air::grind,audio_trick_active,audio_push_contact,audio_scorable_name,
                                                     audio_launch_velocity,wheel_hardness_2764<0.5f,lab.timestep(),impact_position,spatial,*board_audio);
+                    // ==== online ==== the other skater the second state plays (online_heard_frame): its take-offs, landings and
+                    // wheel hits on the second Contacts, at its board, from its audio record. The listener and the local skater
+                    // of the frame stay; the skater's own values are the other's. Off the board or bailing is not airborne (no
+                    // landing when it steps back on). Its wheels are the NPC wheel type (the opposite of the local skater's).
+                    static std::uint64_t online_contacts_id=0;
+                    if(remote_collision_audio&&(online_heard_frame?online_heard_frame->id:0)!=online_contacts_id){
+                        remote_collision_audio->reset();online_contacts_id=online_heard_frame?online_heard_frame->id:0;}
+                    if(remote_collision_audio&&online_heard_frame){
+                        const auto& r=*online_heard_frame;
+                        viewer::audio::BoardAudioSpatialFrame rs=spatial;
+                        rs.com_position=r.com_position;rs.com_velocity=r.com_velocity;rs.board_position=r.board_position;rs.board_velocity=r.board_velocity;
+                        rs.board_up=r.board_up;rs.board_forward=r.board_forward;rs.manual_balance=r.manual;rs.on_foot=r.on_foot;
+                        rs.pushing=r.pushing;rs.push_contact=r.push_contact;rs.trick_active=r.trick_active;rs.braking=r.braking;
+                        const bool online_airborne=!r.on_foot&&!r.bail&&!r.grinding&&std::none_of(r.wheel_contact.begin(),r.wheel_contact.end(),[](bool w){return w;});
+                        remote_collision_audio->update_landing(r.wheel_contact,r.audio_surfaces,online_airborne,r.grinding,r.trick_active,r.push_contact,{},
+                                                               0.f,!(wheel_hardness_2764<0.5f),lab.timestep(),r.board_position,rs,*board_audio);
+                    }
 #if defined(SKATE3_HAS_SKATER_DRIVES)
                     if(const auto* actor=lab.skater()){
                         const std::array<float,2> toe_speed_y{
@@ -12830,8 +12857,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             r.speed=a.skateboard_surface_speed;r.turn=a.turn;
                             r.grinding=a.is_grinding;r.braking=a.is_foot_braking;r.manual=a.is_manual;
                             r.pushing=a.is_generally_pushing;r.push_contact=a.is_physically_pushing;
-                            r.trick_active=a.raw_scorable_id!=-1;r.on_foot=a.physics_state>=500&&a.physics_state<600;r.bail=a.is_wiping_out;
+                            // a trick under way: a scorable (a Skate 2 game sends its own), or this port's jump start
+                            r.trick_active=a.raw_scorable_id!=-1||a.is_starting_to_jump;r.on_foot=a.physics_state>=500&&a.physics_state<600;r.bail=a.is_wiping_out;
                             online_rb=r;}
+                        online_heard_frame=online_rb;
                         if((online_heard_pick?online_heard_pick->user_id:0)!=online_heard)
                             std::cout<<"ONLINE sound: "<<(online_heard_pick?"hearing "+online_heard_pick->name+"'s board":std::string("no other skater in range"))<<'\n';
                         online_heard=online_heard_pick?online_heard_pick->user_id:0;

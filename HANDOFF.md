@@ -2,7 +2,8 @@ ONLINE: OTHER PLAYERS' SOUND, SCORE BAR, DROPPER, NO AUTO START (2026-11-17 nigh
 Doc: research/ONLINE.md "Other players' sound, the score bar, the object dropper"; session notes online.md checkpoint 51.
 - SOUND: every frame carries the audio record (online/audio_record.hpp, the Rust port's layout); the nearest other skater
   within 30 m plays its board's rolling on TU3's second CSTATE_Player (BoardRollingAudio set_remote_board, MixMap group 1,
-  rwac::SkateBoard local=false). Pops / landings / grinds / bails of other players: NOT yet. Not run against the Rust game.
+  rwac::SkateBoard local=false); its pops / landings / wheel hits on a second CollisionAudioOutput (make_remote, Contacts
+  obj(1,1,1)). Grinds, flips, clothing, footsteps of other players: NOT yet. Not run against the Rust game.
 - SCORE BAR: fe_format's {0:points} / {0:d} = atoi + grouping (the "15,902 / 15" bug); B held during a run (user rule).
   The movie's box never widens (TU3's own); a host widening was tried and dropped (the visible box is not the shape scaled).
 - AUTO START off by default (Start Challenge, as TU3 / Rust); --online-start N keeps the test countdown, announced once.

@@ -880,13 +880,21 @@ update ... after a run and it should also expand to fit more score", "it keeps f
   local skater capped and slewed by GeneralAttributes RelativeSpeed; the positions ctl(1, 1, 1) / ctl(1, 2, 1); the board's
   SetDMixInput writes go to obj(1, 0, 1), and its UpdateParams / ProcessUpdate run in TU3's group A / B order beside the
   local board's. main.cpp picks the skater: within 30 m of the camera (the listener), the one playing while it stays in
-  range, else the nearest (HOST: TU3 takes the first in range in the frame's order). Only the board's rolling plays for it:
-  that state's contacts (pops, landings), rail, tricks, clothing and footsteps are not run yet.
+  range, else the nearest (HOST: TU3 takes the first in range in the frame's order). Its pops, landings, wheel hits and push
+  plants: a second `CollisionAudioOutput` made `make_remote()` (TU3's second state's SFXObj_Contacts on the MixMap's
+  Contacts obj(1, 1, 1); not the local player's effects (`skate3_effect` local false), spread 0, no ollie / land L4
+  sweeteners), driven each tick by `update_landing` with the other skater's wheel contacts and surfaces, its board's
+  position and its velocities (the listener and the local skater of the frame stay). Off the board or bailing is not
+  airborne (no landing when it steps back on). The take-off's pop needs a trick under way: a Skate 2 game's scorable id, or
+  this port's `is_starting_to_jump` (sent = the local audio's trick flag at the take-off). The rail, trick (flip), clothing
+  and footstep objects are not run for it yet.
   RUN (online-sound.ps1, two hidden clients, the listener's sound to a WAV): the rider attached ("BOARD_ROLLING remote board
   attached"), its rolling level 3818 / grain volume 0.117 at 4.9 m/s 7 m away, 371 / 0.011 at 0.46 m/s 21 m away, 0 at rest.
   A second run with the rider arriving 35 s later: attached on its arrival, detached when it left ("no other skater in
   range"); the listener's level rose 1 to 1.5 dB over the flat -28 dBFS ambience while the rider rolled at 5 to 9 m/s 5 to
-  12 m away; the WAV's peak (-3.1 dBFS, the spawn) the same as the listener alone.
+  12 m away; the WAV's peak (-3.1 dBFS, the spawn) the same as the listener alone. A third with the rider ollieing: its
+  take-offs on the second Contacts (ollie cues 1097 at level 0 and 1099 at level 2 with the scrape, no L4), its wheel hits
+  (cues 1073 / 1076 / 1079, wet send 0.07 to 0.11), the WAV's peak -2.2 dBFS.
   NOT RUN: against the real Rust game (does it hear this port's record; does this port hear its), by ear.
 - **The score bar** (hud2/dpo): "15,902 / 15" came from main.cpp passing the grouped number into ID_DPO_STR_POINTS's
   `{0:points}`, which `fe_format` read with stod (15). The retail rule (the Rust port's localizer, ProcessPoints 0x8255a468 /
@@ -908,7 +916,7 @@ update ... after a run and it should also expand to fit more score", "it keeps f
 - No protocol field says which physics a player uses (the Rust port's `skate3_physics` flag is local only), so
   nothing is reported.
 - Remote looks: done 2026-11-17 ("Other players' skaters" above; its own open items are listed there). Remote
-  sound: the board's rolling only (above); its pops, landings, grinds and bails are not played. Chat entry, freeskate activities (Skate 3's `freeskate_ol_*` type 42 graphs), Death Race
+  sound: the board's rolling, pops and landings (above); its grinds, flips, clothing and footsteps are not played. Chat entry, freeskate activities (Skate 3's `freeskate_ol_*` type 42 graphs), Death Race
   (`race_shared`), 1-Up's score-to-beat bar and Hall of Meat's scoring HUD, the results screen of Spot Battle and Hall
   of Meat (the rows show as central messages). Done since this list was first written: the trick HUD record, spectating
   cameras, the online menus and the session browser, the voting HUD, the versus results screen (sections above).

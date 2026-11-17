@@ -1242,9 +1242,9 @@ public:
 
     // SFXObj_Contacts DMix inputs, written without a tick: the next frame's update() tick consumes them, as TU3's
     // writers (CheckForJumpsAndLands 824B90D8 / TakeOffGround / LandGround) run before its MixMap tick.
-    void contacts_set_input(std::size_t id, std::int32_t value) {
+    void contacts_set_input(std::size_t id, std::int32_t value, std::uint32_t group = 0) {
         std::lock_guard lock(mutex_);
-        if (mixmap_) mixmap_->set_input(mixmap_keys::obj(1, 1, 0), id, value);
+        if (mixmap_) mixmap_->set_input(mixmap_keys::obj(1, 1, group), id, value);
     }
     // SFXObj_Music (MixMap 0x40000010 = state 0, object 1; CSTATEMGR_Base::CreateSFX 828DEA00 key rule) inputs from
     // SFXObj_Music::UpdateParams 824D1208: in5 = 0x7FFF while music really plays; in3 / in4 / in8 / in9 stay 0 in
@@ -1293,16 +1293,16 @@ public:
         return mixmap_ ? mixmap_->explain(key, output, depth) : std::string();
     }
     // CheckForJumpsAndLands clears the take-off (0), landing (1) and landing-material (6) triggers every frame.
-    void contacts_clear_triggers() {
+    void contacts_clear_triggers(std::uint32_t group = 0) {
         std::lock_guard lock(mutex_);
         if (!mixmap_) return;
-        for (const std::size_t id : {0u, 1u, 6u}) mixmap_->set_input(mixmap_keys::obj(1, 1, 0), id, 0);
+        for (const std::size_t id : {0u, 1u, 6u}) mixmap_->set_input(mixmap_keys::obj(1, 1, group), id, 0);
     }
-    CollisionMixOutput contacts_current_mix_output(std::size_t level_output) {
+    CollisionMixOutput contacts_current_mix_output(std::size_t level_output, std::uint32_t group = 0) {
         std::lock_guard lock(mutex_);
         CollisionMixOutput out{0, 4096, 0.f};
         if (!mixmap_) return out;
-        constexpr auto key = mixmap_keys::obj(1, 1, 0);
+        const auto key = mixmap_keys::obj(1, 1, group);
         out.level = mixmap_->level(key, level_output);
         out.pitch = mixmap_->pitch_4096(key, 1);
         out.pan_degrees = static_cast<float>(mixmap_->raw(key, 0)) * (360.f / 65535.f);

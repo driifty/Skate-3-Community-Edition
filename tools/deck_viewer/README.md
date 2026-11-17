@@ -2740,7 +2740,7 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   (Solo Freeskate Here, the districts' locations), Versus (Quick Match, Spot Battle, Hall Of Meat Battle, S.K.A.T.E., 1-Up
   and their spots) and Sessions (the games on the server); a spot's details offer Join Public Game / Create Private Game,
   and Move to Challenge to the host of a session (everyone follows, across districts too). The other players show as their
-  own skaters under their names; the nearest one within 30 m is heard (its board's rolling, from the audio record its frames
+  own skaters under their names; the nearest one within 30 m is heard (its board's rolling, pops and landings, from the audio record its frames
   carry, on TU3's second skater sound state: research/ONLINE.md). No object dropper in an online game. **F6** lists the other games in the game's popup (Join this game / Next
   game / Stay here); a game on another district is joined by loading that district. Test aid `--online-join`: straight
   into the district's public free skate. With `online_challenge = <name>` (a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district: `1up_univ_02`,
