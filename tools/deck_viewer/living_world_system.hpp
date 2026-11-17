@@ -280,6 +280,33 @@ inline float slider_scale(int slider) {
     return v < 0.09f ? 0.f : v;
 }
 
+// ==== career story ==== (user 2026-11-17: "Physical Reda now") the follow leader as a PHYSICAL skater: retail's AI skater is an
+// ordinary skater actor (its own board physics and Action / Motion graphs) whose PathController writes the intents a pad would and
+// nudges the board toward its recorded line (research/CAREER_STORY.md section 44). The implementation lives with the viewer's
+// physics (physical_leader.hpp, built by main.cpp); the system only hands it the route and takes the pose, the root and the board.
+struct PhysicalLeaderIo {
+    struct Output {
+        Mat4 root{};                    // actor space -> world (the skeleton root, retail Skeleton::UpdateRootTransforms 82BE0318)
+        Mat4 deck{};                    // the simulated deck (board model space -> world)
+        std::vector<anim::Sqt> pose;    // the graph's animation locals (the skater bank's hierarchy)
+        std::array<float, 3> velocity{};
+        bool airborne = false, valid = false;
+        std::size_t link = 0;           // the route link being ridden
+        float line_seconds = 0.f;       // where on that link (the spatial projection, as seconds of the recording)
+        float off_path = 0.f;           // metres from the line
+        std::string tree;               // the Motion graph's current tree (telemetry)
+        std::string sig;                // this tick's intents, short (telemetry)
+    };
+    struct Band { float min = 5.f, max = 15.f, wipeout = -1.f, scale = 0.125f; }; // CalculateRubberBandingForFollow (ai_skater db.big)
+    virtual ~PhysicalLeaderIo() = default;
+    // A new run of the route from `spawn` (the challenge's start slot) or, without one, the route's first node.
+    virtual void start(const std::vector<const AiPath*>& route, const std::optional<std::array<float, 16>>& spawn,
+                       const std::unordered_map<int, std::string>& trick_names, bool regular) = 0;
+    // dt seconds of game time; pinned: the countdown (physics runs, no intents); follower: the player for the rubber band.
+    virtual void update(float dt, bool pinned, const std::optional<std::array<float, 3>>& follower, bool follower_wiping, const Band& band) = 0;
+    virtual const Output& output() const = 0;
+};
+
 class System {
 public:
     System(Policy policy, const Census* census, const Roads* roads, const std::filesystem::path& pedestrian_dir,
@@ -395,6 +422,7 @@ public:
             const auto& m = *authored_spawn;
             const auto s0 = sample_path(*a->line, 0.f);
             const Mat4 sk = pose_matrix(s0.skater, s0.position), bd = pose_matrix(s0.board, s0.position);
+            if (physical_leader_) { physical_leader_->start(leader_route_, authored_spawn, leader_trick_names_, leader_is_regular()); physical_base_link_ = 0; }
             std::cout << "MISSION_LEADER spawn axes: slot X " << m[0] << ',' << m[2] << " Z " << m[8] << ',' << m[10]
                       << " | route skater Z " << sk[8] << ',' << sk[10] << " board Z " << bd[8] << ',' << bd[10]
                       << " flags " << int(a->line->nodes.front().flags) << std::endl;
@@ -403,7 +431,19 @@ public:
     }
     // ResetAILinesOnBail / ResetAILinesOnPlayerUseSessionMarker (challenge_local_data): the leader goes back to the start
     // of the line it is on (PROVISIONAL: which point TU3 resets the line to is not recovered).
-    void reset_leader() { if (AiSlot* a = leader_slot(); a && a->active) place_leader(*a, leader_link_); }
+    void reset_leader() {
+        AiSlot* a = leader_slot();
+        if (!a || !a->active) return;
+        place_leader(*a, leader_link_);
+        if (physical_leader_) { // ==== career story ==== the physical leader starts the link again from its first node
+            const std::vector<const AiPath*> rest(leader_route_.begin() + static_cast<std::ptrdiff_t>(std::min(leader_link_, leader_route_.size())), leader_route_.end());
+            physical_leader_->start(rest, std::nullopt, leader_trick_names_, leader_is_regular());
+            physical_base_link_ = leader_link_;
+        }
+    }
+    // ==== career story ==== the follow leader as a physical skater (physical_leader.hpp); nullptr: the recorded-line replay.
+    void set_physical_leader(std::shared_ptr<PhysicalLeaderIo> leader) { physical_leader_ = std::move(leader); }
+    bool physical_leader() const { return physical_leader_ != nullptr; }
     // Follow rubber banding (PathController UpdateRubberBanding 0x824bfa00 / CalculateRubberBandingForFollow 0x824bf6f8 /
     // AdjustDesiredSpeed 0x824bfb80; the Skate 2 rewrite's path_controller.rs, INFERRED for Skate 3): s = 0 inside `min`,
     // (d - min) / (max - min) up to 1 at `max`, negative when the follower is behind the leader's push direction, and the
@@ -1019,7 +1059,7 @@ public:
                     }
                     leader_board(a, board, &rest_board, static_cast<std::size_t>(leader_feet_rig_->axis[0]), diag_.leader_air_board_pose);
                     note_board_gap(a, clip_board, board[0]);
-                    if (a.air_board_q && a.board_rest) {
+                    if ((a.air_board_q && a.board_rest) || a.physical_deck) {
                         // off in the air (the feet leave the deck through a flip; the recorded deck spins): eased out over the
                         // first 0.08 s of an air and in over the first 0.12 s on the ground (HOST times)
                         const float amount = a.airborne ? std::clamp(1.f - a.air_time / 0.08f, 0.f, 1.f) : std::clamp(a.ground_time / 0.12f, 0.f, 1.f);
@@ -1504,6 +1544,7 @@ private:
         std::vector<std::pair<std::string, float>> pulse_intents; // one-tick intents (slide start)
         std::string grind_name;    // leader graph grind: upper-cased scorable name while the line's grind event runs
         float since_air = 1.f;     // ==== career story ==== seconds since the line was last airborne (the manual's early Manual)
+        std::optional<Mat4> physical_deck; // ==== career story ==== the physical leader's simulated deck (drawn instead of the recorded one)
         float manual = 0.f;        // ==== career story ==== graph manual (class 8, state 8): the held Manual intent (> 0 nose manual, < 0 tail manual), 0 = none
         float held_timer = -1.f;   // > 0: the held intents expire after this many seconds (revert)
         bool slide_pending = false; // slide / revert intents wait for the first grounded update (the recorded event node can lie in the landing's air tail)
@@ -2918,6 +2959,12 @@ private:
     }
     // `rest_board`: the deck of the bank's riding pose on the skater's root as it stands (null: the live pose's deck).
     static void leader_board(const AiSlot& a, std::vector<Mat4>& board, const Mat4* rest_board, std::size_t long_axis = 2, bool air_board_from_pose = false) {
+        if (a.physical_deck && !board.empty()) { // ==== career story ==== the physical leader: the simulated deck, the trucks and wheels with it
+            const Mat4 inv0 = [&] { Mat4 t = transposed_rotation(board[0]); for (int r = 0; r < 3; ++r) t[12 + r] = -(t[r] * board[0][12] + t[4 + r] * board[0][13] + t[8 + r] * board[0][14]); return t; }();
+            const Mat4 delta = render::multiply(*a.physical_deck, inv0);
+            for (auto& m : board) m = render::multiply(delta, m);
+            return;
+        }
         if (!a.board_rest && a.move == Move::ride && a.regular_stance && a.air_board_q && !a.airborne) {
             // The deck's rotation in the recorded board frame, taken once while riding regular on the ground. From the bank's
             // riding pose: the live pose's deck is leaning, pushing or blending at that tick, and the lean it had then stayed
@@ -3492,6 +3539,35 @@ private:
                     << (a.leader ? leader_rate_ : 1.f) << ',' << names[static_cast<int>(a.move)] << ',' << (a.actor.external && a.graph ? "graph:" + a.graph->tree_name() + "/" + a.graph->state_name() : a.actor.clip ? a.actor.clip->name : std::string("-")) << ','
                     << a.actor.time << ',' << a.actor.rate << ',' << a.actor.blend << ',' << (a.airborne ? 1 : 0) << ',' << int(flags) << ',' << a.join_time << ',' << dt << ',' << a.sig << '\n';
     }
+    // ==== career story ==== the physical follow leader's tick: its own physics and graphs (physical_leader.hpp); the slot shows its pose on
+    // its skeleton root and its simulated deck, and keeps the route position the mission code reads.
+    void physical_update(AiSlot& a, float dt) {
+        PhysicalLeaderIo::Band band{leader_band_.min, leader_band_.max, leader_band_.wipeout, leader_band_.scale};
+        physical_leader_->update(dt, a.pinned, leader_follower_, leader_follower_wiping_, band);
+        const auto& o = physical_leader_->output();
+        if (!o.valid) return;
+        if (skater_bank_ && o.pose.size() == skater_bank_->bone_names().size()) a.actor.set_external(*skater_bank_, o.pose, 0.f);
+        // actor -> world: the skeleton root with the actor's binding alignment taken off (the palette multiplies it back on)
+        const Mat4& al = a.actor.binding.alignment;
+        Mat4 inverse = transposed_rotation(al);
+        for (int r = 0; r < 3; ++r) inverse[12 + r] = -(inverse[r] * al[12] + inverse[4 + r] * al[13] + inverse[8 + r] * al[14]);
+        a.actor.world = render::multiply(o.root, inverse);
+        a.velocity = o.velocity;
+        a.air_time = o.airborne ? a.air_time + dt : 0.f;
+        a.ground_time = o.airborne ? 0.f : a.ground_time + dt;
+        a.airborne = o.airborne;
+        a.physical_deck = o.deck;
+        a.board_pos = std::array<float, 3>{o.deck[12], o.deck[13], o.deck[14]};
+        a.air_board_q.reset();
+        leader_link_ = std::min(physical_base_link_ + o.link, leader_route_.empty() ? std::size_t{0} : leader_route_.size() - 1);
+        if (!leader_route_.empty()) { a.line = leader_route_[leader_link_]; a.seconds = o.line_seconds; a.node = node_at(*a.line, a.seconds); }
+        a.sig = o.sig;
+        if (!diag_.telemetry.empty()) write_telemetry(a, 0, dt, a.line ? a.line->nodes[a.node].flags : 0);
+        if (++physical_log_ % 120 == 0)
+            std::cout << "PHYSICAL_LEADER at " << o.deck[12] << ',' << o.deck[13] << ',' << o.deck[14] << " speed " << std::hypot(o.velocity[0], o.velocity[2])
+                      << " link " << leader_link_ << " t " << o.line_seconds << " off " << o.off_path << " tree " << o.tree << " sig " << o.sig << std::endl;
+    }
+    std::uint64_t physical_log_ = 0;
     void update_ai(float dt, const std::array<float, 3>& origin, const std::array<float, 3>& player, const Settings& settings) {
         telemetry_clock_ += dt;
         ai_dt_ = dt;
@@ -3510,6 +3586,7 @@ private:
                 continue;
             }
             a.fade = std::min(1.f, a.fade + dt);
+            if (a.leader && a.rider == 0 && physical_leader_) { physical_update(a, dt); continue; }
             if (a.leader && a.pinned) continue; // objectives_shared pins path motion, but presentation opacity still advances
             if (a.leader && a.rider > 0) a.seconds += dt; // a challenge rider plays its line at the recorded rate
             else if (a.leader) {
@@ -4110,6 +4187,8 @@ private:
     bool leader_regular_data_ = true; // PROVISIONAL default for a model without a roster row
     RubberBand leader_band_{};
     std::optional<std::array<float, 3>> leader_follower_;
+    std::shared_ptr<PhysicalLeaderIo> physical_leader_; // ==== career story ==== the physical follow leader (set_physical_leader)
+    std::size_t physical_base_link_ = 0;                // the route link its run started on (reset_leader starts it again from there)
     bool leader_follower_wiping_ = false;
     float leader_rate_ = 1.f;
     std::vector<std::string> flips_, nollie_flips_;

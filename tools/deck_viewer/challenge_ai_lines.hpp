@@ -84,7 +84,7 @@ inline std::optional<ChallengeLines> load_challenge_lines(const std::filesystem:
             n.skater = quat(arena, nb + 28);
             const std::uint32_t ext = be32(arena, nb + 32);
             n.frames = arena.at(nb + 36);
-            n.width = arena.at(nb + 37);
+            n.width = static_cast<std::uint16_t>(arena.at(nb + 37) | (arena.at(nb + 38) << 8)); // width_left | width_right << 8 (1/50 m each)
             n.event = arena.at(nb + 39);
             n.flags = arena.at(nb + 40);
             if (ext) n.trick = static_cast<std::int16_t>((arena.at(nb + ext + 36) << 8) | arena.at(nb + ext + 37));

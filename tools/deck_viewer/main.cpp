@@ -61,6 +61,7 @@
 #include "presentation_helpers.hpp" // ==== helpers ====
 #include "living_world.hpp" // ==== living world ====
 #include "living_world_system.hpp"
+#include "physical_leader.hpp" // ==== career story ==== the physical follow leader
 #include "world_dmos.hpp"
 #include "discord_presence.hpp" // ==== discord ==== the Discord status
 #include <deque>
@@ -4353,6 +4354,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                " (the SkaterAnimation defaults verified against TU3's deferred pipeline); physics_mode "
                              <<gs::physics_mode_key(physics_mode)<<" (--physics-mode easy|normal|hardcore; default easy)\n";
             else std::cout<<"GRAPH_SKATER unavailable ("<<why<<"): "<<(attached?"static bind pose":"board only")<<". Pass --anim-assets / --anim-db.\n";
+            // ==== career story ==== (user 2026-11-17: "Physical Reda now") the follow leader as a physical skater: his own board physics
+            // and graphs fed by the AI controller (physical_leader.hpp). On by default; SKATE3_PHYSICAL_LEADER=0 keeps the recorded-line
+            // replay leader (HOST switch while the physical one is built up).
+            if(graph&&part_profile&&lw_system&&!scene_picker){
+                char* pl=nullptr;std::size_t pl_len=0;
+                const bool pl_on=!(_dupenv_s(&pl,&pl_len,"SKATE3_PHYSICAL_LEADER")==0&&pl&&std::string(pl)=="0");std::free(pl);
+                if(pl_on){
+                    std::string pl_why;
+                    const auto began=std::chrono::steady_clock::now();
+                    auto leader=skate3::viewer::physical_leader::Leader::create(profile,{anim_assets,db,physics_mode},*part_profile,world,pl_why);
+                    if(leader){lw_system->set_physical_leader(leader);
+                        std::cout<<"PHYSICAL_LEADER ready ("<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms): the follow leader rides his own board physics and graphs\n";}
+                    else std::cout<<"PHYSICAL_LEADER unavailable: "<<pl_why<<'\n';
+                }
+            }
         } else std::cout<<"GRAPH_SKATER disabled (--static-skater): static bind pose\n";
         // ==== Create-A-Skater ==== the player's record at spawn, as Character::PlayerLoaderImpl::ApplyPlayerAttributes 0x827D8450 reads
         // it (game start, after Create-A-Skater exits, a difficulty change): truck tightness (+8196) and wheel hardness (+8200) go

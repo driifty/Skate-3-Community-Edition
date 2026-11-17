@@ -1455,3 +1455,53 @@ dissapear after the mission is over". Checked in hidden runs of ftl_univ_03 (bas
   skaters (PathController port + a capped physics nudge), catches grinds with physics, toggles off-board with
   ToggleOffBoardState pulses and recovers a lost AI by a teleport to a safe node + settle frames. The port's leader stays a
   kinematic replay with a graph-driven pose (R6 not done): the remaining "tricks look off" gap is there.
+
+## 44. The follow leader as a physical skater (2026-11-17, after 70fca09)
+
+User (after report 6): "Physical Reda now". Retail's AI skater is an ordinary skater actor: its own board physics and Action /
+Motion graphs, fed the intents a pad would write by AI::PathController (Actor::GenerateActionGraphIntents 82594310 ->
+PathController::Update 8246FA30), plus a small per-tick pull of the board toward the recorded line. The port's leader was a
+replay of the recorded line with a graph-driven pose; that is the cause of most "his tricks look off" reports.
+
+Sources (session notes): rust-ai-controller-spec.md (the Skate 2 Rust port's PathController, read as a porting spec),
+tu3-ai-path-physics.md (TU3: UpdateAIPathFollowing 82C05EC0, BlendToPath 8246DB50 / GeneratePhysicsInput 8246DE38 /
+AddTrajectory 8246DA18, AIPathIsUseable 82D67B50 / LaunchAIPath 82D67A00, the physics_ai and ai_skater default records of
+db.big), physical-skater-survey.md (what the port's player skater is made of), rust-challenge-reading-report.md.
+
+* `tools/deck_viewer/physical_leader.hpp` (`Leader`, built by main.cpp after the player's graph; on by default,
+  `SKATE3_PHYSICAL_LEADER=0` keeps the replay leader): a second DeckLab (board only: no SkaterAssembly, no DMO pool) on the
+  shared collision world, a second GraphSkater whose pad intents are replaced by the controller's
+  (`GraphSkater::set_intent_override`, `pose_sqt`), SkeletonRootFrames (82BE0318) for the body on the simulated board, the
+  board animation blend for the air. The living world talks to it through `lw::PhysicalLeaderIo` (`System::set_physical_leader`,
+  `physical_update`): the slot shows its pose on its root and its simulated deck (`AiSlot::physical_deck`; the feet are planted
+  on it as before) and keeps the route link / seconds the mission code reads.
+* Controller (RECOVERED structure, Rust spec sections 1-4; TU3 values): the spatial projection of the deck onto the line (the
+  approximated point), the predicted point one frame ahead at the rubber-banded speed, look-aheads 2 / 30 / 45 frames; join
+  inside the width or 0.5 m, leave outside the width and over 1.0 m; deviation = the mean of the angle to the line's heading and
+  to the 45-frame point (the latter alone over 1.0 m, hard-coded in TU3); Turn = BodySpin = KickTurn = -sign(dev) min(1, |dev| /
+  18 deg); push (Right / LeftPush + NewPush + Pushing) below 0.95 of the desired speed (0.3 near a trick, x 0.3 downhill), brake
+  above 3.3x, both inside 40 deg; OffPathMinimumSpeed 4 m/s past 2 m; AnticMag / AnticAngle the whole impending window of a pop;
+  Crouch from node flag 2; the pop as one tick of Trick + gesture + GestureSpeed + TrickHeight + DontMirrorTrick; grabs and slides
+  held to EndTrick; reverts as one tick; Manual +-0.5 held, early in the air with BoardAdjust; 30 settle ticks at the start
+  (no intents, no pull).
+* The line pull (UpdateAIPathFollowing 82C05EC0, RECOVERED values): velocity every grounded joined tick (blend 0.5, cap
+  0.2 m/s) unless off the path (not comfortable and over 0.4 m); position (blend 1.0, cap 0.02 m) and heading (blend 0.5, cap
+  2 deg) only outside 0.6 of the width; none in the air. HOST: applied before the tick's solve (retail: after the ground solve),
+  horizontal only, the heading turned about world up.
+* HOST stand-ins (marked in the code): the pop is the viewer's --host-air-owner path (PrepareJump opens the takeoff, `jump`
+  launches through 82D93618, landing on wheel contact), the launch velocity then set to the line's recorded one and the pop
+  started 13 ticks before the recording's first airborne node (TU3's selector takes the recorded trajectory: AIPathIsUseable
+  within |error|^2 < 5.04, speed ratio 1/3..3); the ground uses the graph's truck targets and push velocity (not yet the game's
+  ground riding owner, so the board does not tip in a manual); grinds publish state 400 with the grind's name and a rail-heading
+  reckoning call to the graph while the board is carried along the recorded rail (not retail's grind physics); no wipeouts,
+  no off-board walking yet.
+
+Checked (hidden runs, ftl_univ_03, leader cam): phys2: the whole route, 13 pops all landed, the challenge Owned It; phys3:
+BS_SALAD, BS_NOSESLIDE, FS_50_50 grinds (upright 50-50 on the grass ledge by the Cove), the nose manual started; phys4:
+the whole route with every grind (incl. the BS 5-0 / 50-50 / 5-0 at the end), Owned It; phys6: the nose manual held from the
+landing (BLEND_ADJUST_NOSE in the air -> B_NOSE_MANUAL RollingForwards), the early Manual now held to the manual node. The
+path width is width_left byte 37 | width_right byte 38 (challenge_ai_lines.hpp read only the left byte), the side the deck is
+on and the narrowest of the next four nodes decide the comfortable zone (path_controller.rs calculate_path_width_ratio).
+OPEN: the game's ground riding owner (manual pitch, propulsion, carving), retail grind physics, wipeouts and their respawn
+(FindSafeNodeIndex(current + 2), 8 settle ticks, 0.5 x node velocity), off-board stretches, the riders and ambient skaters
+(still replays).

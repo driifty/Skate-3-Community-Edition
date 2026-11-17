@@ -358,6 +358,11 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   line: a 2.5 m/s smoothstep join instead of a 0.5 s slide at 13 m/s), pedestrians react to and are knocked down by AI
   skaters (radius contact), and the finish arrow is cleared when the challenge completes or fails. Rust-port comparison
   in the session notes (rust-npc-animation-report.md): the leader is still kinematic; that is the remaining trick gap.
+- Then (2026-11-17 night; research/CAREER_STORY.md section 44): the follow leader is a PHYSICAL skater (user: "Physical Reda
+  now"): tools/deck_viewer/physical_leader.hpp, its own board physics (second DeckLab) and graphs (second GraphSkater,
+  set_intent_override) driven by a port of the AI PathController (Rust Skate 2 port spec + TU3 BlendToPath / UpdateAIPathFollowing
+  values from db.big); HOST pops (recorded launch), HOST grinds (state 400 publication, board on the recorded rail). Default on;
+  SKATE3_PHYSICAL_LEADER=0 = the old replay. Open: game ground riding, real grinds, wipeouts, off-board, riders / ambient.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
