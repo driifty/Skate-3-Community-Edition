@@ -1,10 +1,24 @@
-DEV SETUP FROM YOUR OWN GAME FILES: PLAN (2026-11-17, Claude side session; user: "look for a better system for development where
+DEV SETUP FROM YOUR OWN GAME FILES (2026-11-17, Claude side session; user: "look for a better system for development where
 we dont have private files ... folder just called skate 3 files ... folder for the base ISO and folder called DLC ... the build
-process sets up everything you need ... atm driftys doing work i cant access and vise versa"). Branch `dev-setup` (worktree
-..\skate3-dev-setup, off main e8ed345). PLAN ONLY, waiting for the user's OK: research/DEV_SETUP.md (inventory, layout
-`skate 3 files\{ISO,Title Update,DLC,prepared}` + `local\` + `.deps\`, SETUP.cmd flow, build-time generated code, tiers, migration,
-proof, decisions D1-D6). Audit tables: side-session notes dev-setup-{build,runtime,private,tools}.md. Nothing implemented; main,
-build-main, build-dist untouched.
+process sets up everything you need", then "just do whatever you think is best i just want the devs to be able to work without
+sharing files outside of github"). Branch `dev-setup` (worktree ..\skate3-dev-setup, off main e8ed345), NOT merged.
+research/DEV_SETUP.md section 0 is the summary; README "Developer setup"; docs/TEAM_SETUP.md; AGENTS.md data rule.
+- SETUP.cmd -> tools/setup/setup.py: your ISO / TU3 / DLC from `skate 3 files\{ISO,Title Update,DLC}`, hash-checked
+  (known_files.json), extracted unchanged into `skate 3 files\prepared` (in-repo XDVDFS + STFS readers), pinned ReXGlue SDK +
+  disasm source into .deps, then cmake --preset game / build / ctest. Lua 5.1.5 in third_party.
+- The build makes the TU3 transcriptions + native world/shadow shaders (build\<preset>\generated, byte-identical); the game
+  builds the stock tree + skater/board/camera profiles + water at startup (tools/retail_cache, local/cache/retail,
+  byte-identical); deck viewer PROFILE `retail`. Locator platform/include/skate3/game_files.hpp (env SKATE3_FILES for
+  worktrees). Personal files -> local/ (migrate_private.py). ctests setup_readers, no_new_private_reads (180-entry allowlist
+  = Tier 3). Sibling / recomp / Codex paths removed from CMake and scripts; MAKE_PACK.cmd removed.
+- Proof: fresh clone + only the ISO/TU/DLC: SETUP.cmd 29 min, ctest 172/172 (build-main 195: 28 need research/private,
+  no-generator profiles or Tier 3 data; listed in DEV_SETUP.md), smoke run clean. The clone is left at
+  Native build\skate3-clean-clone (7.7 GB) for the user to inspect or delete.
+- Finding: the second ISO (skate 2 pc\Skate_3\Skate_3.iso, media 5C087C2C = the public TU3 reference's ID) gives the same TU3
+  image body as 1488D4E4; both editions accepted. deck.s3deck = Rust DeckGeometry::new over db.big (embedded PROVISIONAL).
+- Not done (Tier 3, follow-ups): default skater/board/character shading, missions/career data, living world, menu lists,
+  HUD names, music/ambience, work/retail-ui; playtest packaging still ships its own data; online branch key dir default
+  (private/online -> local/online) when it merges main.
 
 WORLD STREAMING FOLLOWS THE SKATER (2026-11-17, Claude coordinator; user, with a clip from a career race in a ditch: "theres a bug
 with lod loading causing this sometimes", then "Merge it"). Branch `stream-focus` (commit 16f54aa off e8ed345) MERGED into main

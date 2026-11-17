@@ -1,7 +1,99 @@
-# Developer setup from your own game files (plan)
+# Developer setup from your own game files
 
-Status: **PLAN, waiting for the user's OK** (2026-11-17, branch `dev-setup`, worktree `..\skate3-dev-setup`).
-Nothing in this file is implemented yet.
+Status: **IMPLEMENTED on branch `dev-setup`** (2026-11-17, worktree `..\skate3-dev-setup`; the user: "just do whatever you
+think is best i just want the devs to be able to work without sharing files outside of github"). Sections 1-10 are the
+plan as written before the go-ahead; section 0 is what was built and how it was proved. Not merged into main.
+
+## 0. What was built (phase 2)
+
+**Setup (`SETUP.cmd` -> `tools/setup/setup.py`, Python 3.10+, no packages).** Checks VS 2022 C++, CMake 3.25+ (VS's own
+copy is found with vswhere), the Vulkan SDK tools and Python; finds your files in `skate 3 files\{ISO,Title Update,DLC}`;
+identifies them by SHA-256 (`tools/setup/known_files.json`: both known disc editions, TU3, the 9 DLC packs, every disc
+file; hashes only); extracts them unchanged into `skate 3 files\prepared\{game,tu3,dlc}` with the in-repo readers
+`tools/setup/xdvdfs.py` (disc images, game-only or full-disc) and `tools/setup/stfs.py` (TU and DLC packages, hash-chain
+walk, the CON duplicate-table quirk of "Time is Money"); downloads the pinned ReXGlue SDK 0.10.0 win-amd64 zip (SHA-256)
+and ReXGlue's `thirdparty/disasm` source from the v0.10.0 tag (content hash) into `.deps\`; writes
+`prepared\setup.json`; then `cmake --preset game`, build, `ctest --preset game`. A re-run only rehashes changed files.
+
+**Findings on the way.**
+- Both Skate 3 ISOs on this PC are game-only images with identical game data. `xbox modding\skate 3\skate 3.iso` is the
+  known base (media ID 1488D4E4, default.xex `c4872d72...`). `skate 2 pc\Skate_3\Skate_3.iso` is media ID **5C087C2C**,
+  the ID the public TU3 reference names (research/PARITY_STATUS.md warning): with TU3 it maps to the **same TU3 image
+  body** (`2a7153dd...`). Both editions are accepted.
+- All 9 DLC packages extract byte-identical to the Xenia-extracted `.big` files.
+- The deck seed `deck.s3deck` is the Rust constructor `DeckGeometry::new` over 14 db.big values plus 7 TU3 constants
+  (`skate 3 recomp\.local\board-lab\profile-export`). It is embedded as a PROVISIONAL table
+  (`tools/retail_cache/deck_seed.inc`) until that constructor is ported.
+
+**The build makes the game-derived code** (`cmake/Skate3GameFiles.cmake`, into `build\<preset>\generated`, rebuilt
+when a generator changes): the TU3 image (`skate3_xex_dump`), the 9 physics transcriptions (`skate3_ppc_listing` +
+`prepare_generated_code.py`) and the native world / shadow shaders (`skate3_xenos_translate` + `shader_math.py` +
+generators). All 13 files are **byte-identical** to the hand-made `src/generated` set. `src/generated` is only a warned
+fallback for checkouts without game files (and still the source of `character_native.glsl`, Tier 3).
+
+**The game builds the rest itself at startup** (`tools/retail_cache`, into `local/cache/retail`, keyed by db.big and
+miscload.big, about 5 s once): the stock animation tree (568 miscload.big members, byte for byte), `skater-drives.s3skel`,
+`skater-rig.s3rig`, `skater-parents.s3parents`, `deck.s3deck`, `board-v4.s3deck` (deck viewer PROFILE `retail`),
+`camera.s3cam` and, from the TU3 image it maps from your own default.xex + TU3, `retail-water.s3water`. All are
+**byte-identical** to the old `private/` files. The build makes the same set (plus the test-only `ollie.s3clips` /
+`ollie.s3pose`, also identical) into `build\<preset>\retail-cache` for the tests.
+
+**Run-time lookups.** `platform/include/skate3/game_files.hpp` finds `skate 3 files` (`--skate3-files`, env
+`SKATE3_FILES`, a walk up from the working folder or the exe); `--game-data`, the DLC root, CAS / world searches and the
+TU3 reader use it. Your own files default to `local\` (`local/profile`, `local/career-progress.s3host`; an old `private/`
+copy is used while it is the only one; `tools/setup/migrate_private.py` copies them). The Vulkan map cache is in
+`local/cache`. Removed: every `../recomp build`, `../skate 3 recomp/.local`, `Documents\Codex`, Topaz-ffmpeg and
+sibling-folder default in CMake and scripts; in the game only `default_game_big_dir()` keeps the old `../skate 3 data`
+layout as a last fallback.
+
+**Guards.** ctest `setup_readers` (the readers on synthetic images) and `no_new_private_reads` (fails on any new path into
+`private/`, sibling folders or user folders in the game's code; `tools/setup/private_reads_allowlist.txt` lists the 180
+remaining ones = Tier 3).
+
+**Decisions taken.** D1 names as proposed. D2 deck seed: found its source, embedded as PROVISIONAL. D3 **no interim pack**
+(the user does not want files shared outside GitHub). D4 the icon stays out of git (`local/branding`, old
+`private/branding` still found). D5 Lua 5.1.5 committed under `third_party/`. D6 ReXGlue SDK + disasm source pinned
+downloads. `MAKE_PACK.cmd` removed.
+
+**Tests that need research data or converted files** (not in a clean clone; 28 of build-main's 195):
+- research aids under `research/private` (Rust / IDA references): anim_action_rust_parity, anim_data_rust_parity,
+  anim_graph_stock_rust_parity, anim_graph_tu3_expressions, anim_input_rust_parity, anim_playback_rust_parity_decoded,
+  anim_playback_rust_parity_vbr, anim_stock_collections, state_selector_stock_settings, vbr_decode_tu3_vs_rust;
+- hand-made profiles with no generator (`board-jump.s3deck`, `board.s3deck`, `skater.s3skel`, `skater-joints.s3skel`):
+  animation_pose_stock, board_flick_ollie, board_ollie_smoke, seven_body_board_flat_smoke, skater_body_stock,
+  skater_profile_stock, skater_spawn_stock, skater_joint_stock;
+- Tier 3 converted data: career_save_tests, cas_animation_owned_edit_idle, challenge_map_panel,
+  freeskate_options_authored_ui, marquee_skater_tests, mission_entry_authored_ui, mission_map_catalog, park_models_tests,
+  trick_display_authored_ui, welcome_setup_authored_ui.
+New in a clean clone: setup_readers, no_new_private_reads, cas_scene_lighting_owned, mixmap_sk8_graph_build,
+mixmap_sk8_retail_format.
+
+**Proof (2026-11-17).** `git clone -b dev-setup` into `Native build\skate3-clean-clone` (no `private/`, `work/`,
+`src/generated`, `research/private`, no junctions, no `SKATE3_FILES`), with only the ISO (`xbox modding\skate 3\skate 3.iso`),
+the TU3 package and the 9 DLC packages hard-linked into its `skate 3 files`. `SETUP.cmd`: tools found, files identified
+(1488D4E4, TU3 verified, 9/9 DLC), 6.0 GB extracted and both downloads checked in 128 s, then configure + full build +
+ctest in 27 min: **172 / 172 passed**. All 13 generated files and the 9 retail-cache files byte-identical to the
+hand-made `src/generated` / `private` copies. Hidden smoke run (`skate3_deck_viewer retail University.skate
+--physical-skater --hidden --mute-audio --frames 600`, scratch saves): retail cache built in 1.8 s, TU3 mapped from the
+user's own default.xex + TU3, University from the retail world stream, water tables, the stock graphs drive the physical
+skater (air and landing at tick 24), `SHUTDOWN clean ... validation_messages=0`. `git status --ignored` in the clone:
+only `.deps/`, `build/`, `local/` and the `skate 3 files` inputs + `prepared/`. Sizes there: prepared 6.9 GB, build
+0.55 GB, .deps 0.2 GB. (The same run in the worktree, which has no `private/` either: 172 / 172.)
+
+**Migration for you (the user), when you merge this:**
+1. In `skate 3 cpp\skate 3 files\`: put `skate 3.iso` (or its hard link) in `ISO\`, the TU package in `Title Update\`,
+   the 9 files of `..\skate 3 data\dlc` in `DLC\`.
+2. `python -B tools/setup/migrate_private.py` (copies profile, career progress, branding, online key into `local\`).
+3. `SETUP.cmd`, then rebuild build-main from the `game` preset when convenient (its old cached paths: start from a fresh
+   CMakeCache).
+4. Set the user environment variable `SKATE3_FILES` to `...\skate 3 cpp\skate 3 files` so every worktree uses it (the
+   `private`, `work`, `src\generated` junctions are no longer needed; `research\private` only for research tools).
+5. `.TESTING BUILDS\*.bat` launchers: PROFILE `retail` and map `University.skate` work without `--anim-assets`,
+   `--game-data` or the recomp installation.
+6. The playtest packaging (`tools/make_playtest_zip.py`, `build-dist`) is unchanged: it still ships its own data.
+
+**For Drifty:** pull, put his ISO / TU3 / DLC in `skate 3 files`, run `SETUP.cmd`. If his disc is a third edition, setup
+stops and prints its default.xex hash: add it to `known_files.json` once its TU3 image body matches.
 
 The user's request: "look for a better system for development where we dont have private files, i want person that
 picks up the codebase from github to have everything they need bar the game files to build it, maybe have some kind
