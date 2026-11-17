@@ -9482,7 +9482,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             dropper_live::census_rebuild=true;dropper_live::rebuild_reason="census";dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::rebuild_reason="other";dropper_live::census_rebuild=false;
             std::size_t live_world=0;for(const auto& l:world_dmos::locators)live_world+=l.live;
             std::cout<<"WORLD_DMOS census tick "<<ticks<<(initial?" (initial fill)":"")<<": +"<<e.spawn.size()<<" spawned, -"<<e.cull.size()<<" culled, "<<live_world<<" world objects live of "
-                     <<world_dmos::locators.size()<<" locators, "<<live.size()<<" live props, centre "<<centre[0]<<','<<centre[2]<<" (outer "<<circle.outer<<" m, cull "<<circle.cull<<" m), rebuild "
+                     <<world_dmos::locators.size()<<" locators, "<<live.size()<<" live props, centre "<<centre[0]<<','<<centre[1]<<','<<centre[2]<<" (outer "<<circle.outer<<" m, cull "<<circle.cull<<" m), rebuild "
                      <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms\n";
         };
         const auto dropper_live_test_place=[&]{ // --dropper-live-test NAME[,DIST[,YAW]] (frame 60, or before a --script-input run)
