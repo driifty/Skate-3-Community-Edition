@@ -449,6 +449,11 @@ add_executable(skate3_offboard_contacts_tests offboard_contacts_vs_rust.cpp offb
 target_link_libraries(skate3_offboard_contacts_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
 add_test(NAME offboard_contacts_vs_rust COMMAND skate3_offboard_contacts_tests "${_offboard_stage}/contacts/trace.txt"
          "${_air_reckoning_db}" "${_air_trajectory_university}")
+# board_world::split_query_runs (HOST, frame rate): compact query meshes for the appended DMO / park triangles return the same
+# line candidates and ground-geometry line hits as the merged ones. Data-free.
+add_executable(skate3_board_world_split_tests board_world_split_tests.cpp offboard_contacts.cpp air_trajectory.cpp)
+target_link_libraries(skate3_board_world_split_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+add_test(NAME board_world_split_query_runs COMMAND skate3_board_world_split_tests)
 # SkateboardController board possession (HoldSkateboard 82D75370, LetGoOfSkateboard 82D75440,
 # UpdateState 82D75F00, Fill 82D76D20, the hand drives 82D74FD8), toggle-board retrieval and
 # the grab-scene registry.
