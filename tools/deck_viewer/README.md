@@ -2763,7 +2763,9 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   script does. 1-Up and S.K.A.T.E. end on
   TU3's versus results screen. Player List is TU3's screen (the host: Kick, Make Host); Quit Session leaves at once.
   Test aids: env `SKATE3_ONLINE_SHOTS=<dir>` + `SKATE3_ONLINE_SHOT_EVERY=<frames>` takes PNGs through a round, env
-  `SKATE3_ONLINE_VOTE=<0..3>` votes that on every run, env `SKATE3_ONLINE_TEST_LEAVE=<round tick>` leaves the round through the
+  `SKATE3_ONLINE_VOTE=<0..3>` votes that on every run, env `SKATE3_ONLINE_TEST_PRIVATE=<seconds>` / `SKATE3_ONLINE_TEST_MOVE=<seconds>:<challenge>`
+  make the host turn the session private / move it, `--online-skate2 skate,spot,hom,race` also offers the Death Races (work in
+  progress: "all" leaves them out), env `SKATE3_ONLINE_TEST_LEAVE=<round tick>` leaves the round through the
   pause menu's Leave Challenge row from that tick, env `SKATE3_ONLINE_TEST_CHAT=<line>` types that line through the chat
   prompt (T in the game) and sends it (`SKATE3_ONLINE_TEST_CHAT_WAIT` seconds after the chat is enabled, default 3; PNGs
   chat_prompt / chat_view / chat_heard in `SKATE3_ONLINE_SHOTS`), env `SKATE3_ONLINE_TEST_BURST=<ms>` delivers the other players' frames in

@@ -104,6 +104,7 @@ int main(int argc, char** argv) {
                 std::cout << "SKATE2 " << name << " type=" << c->skate3.type << " net=" << c->net_type << " template=" << c->template_name << " graph=" << c->graph.name
                           << ": " << c->graph.states.size() << " states, " << handlers << " handlers, " << c->fields.size() << " fields, " << c->wrappers.size() << " wrapper sources\n";
                 for (const auto& w : c->warnings) std::cout << "  WARNING " << w << '\n';
+                for (const auto& r : c->records) std::cout << "  RECORD " << r << '\n';
                 if (verbose) {
                     for (const auto& s : c->graph.states) {
                         std::cout << "  STATE " << s.name << ':';
@@ -154,6 +155,8 @@ int main(int argc, char** argv) {
                     for (const auto& l : rt.take_log())
                         if (trace || l.starts_with("STATE") || l.starts_with("ERROR") || l.starts_with("MISSING") || l.starts_with("print")) std::cout << "[" << f << "] " << l << '\n';
                     for (const auto& l : game.take_log()) std::cout << "[" << f << "] GAME " << l << '\n';
+                    for (const auto& l : std::exchange(ctx.trace, {}))
+                        if (trace || l.starts_with("Race.")) std::cout << "[" << f << "] NATIVE " << l << '\n';
                     if (game.finished()) { std::cout << "FINISHED at frame " << f << '\n'; finished = true; }
                 }
                 std::cout << "VARS " << show(rt.vars_snapshot(2)) << '\n';

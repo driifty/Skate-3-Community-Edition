@@ -70,6 +70,14 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
 #undef X
         // Effects.eChallengeEffect 0x82D5B600 (registered with the Effects table at 0x823277AC)
         tables[{"Effects", "eChallengeEffect"}] = {{"OOB", 0}, {"FadeIn", 1}, {"FadeOut", 2}, {"FadeOutFadeIn", 3}};
+        // ==== Death Race ==== Skate 2's tables the race graph reads (the Rust port's binding_table.rs): TU3 has none of these.
+        tables[{"Race", "eRaceType"}] = {{"StandAlone", 0}, {"TrickForTime", 1}, {"FollowMe", 2}, {"Getaway", 3}, {"RandomLegs", 4}, {"GrindRace", 5}};
+        tables[{"Race", "eRaceGateAudio"}] = {{"Standard", 0}, {"Shortcut", 1}, {"FinishLap", 2}, {"Finish", 3}};
+        tables[{"Race", "eRaceMusicProgress"}] = {{"HALFWAY", 0}, {"THREEQUARTERS", 1}, {"STRAIGHTAWAY", 2}, {"BIGMOMENT", 3}};
+        tables[{"VisualIndicators", "eChallengeIndicators"}] = {{"None", 0}, {"Obstacle", 1}, {"RaceNextGate", 2}, {"RaceGates", 3}, {"RaceFinish", 4},
+            {"SpotNextGates", 5}, {"SpotGates", 6}, {"SpotFinish", 7}, {"ChallengeBoundary", 8}, {"FollowMeTarget", 9}, {"Teleporter", 10}, {"PinchPoint", 11}};
+        tables[{"ChallengeMusic", "eSk8MissionMusicTrigger"}] = {{"Countdown", 0}, {"Start", 1}, {"HalfWay", 2}, {"ThreeQuarters", 3}, {"StraightAway", 4},
+            {"Abort", 5}, {"AlmostOver", 6}, {"Over", 7}, {"Win", 8}, {"Lose", 9}, {"JumpShort", 10}};
         for (const auto& [k, v] : tables) rt.add_enum(k.first, k.second, v);
     }
     const auto add = [&](const char* m, const char* n, ChallengeNative f) { rt.add_native(m, n, std::move(f)); };
@@ -104,7 +112,6 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         return {};
     });
     add("ChallengeManager", "SwitchCamera", [&g](ChallengeRuntime&, Args a) -> Out { g.set_input_player(geti(a, 0)); return {}; }); // 0x82844960
-    add("ChallengeManager", "SwitchChallengeCamera", none); // 0x828449A8: static camera at a locator (UseStaticCameras is false here)
     add("ChallengeManager", "SetManualsAreConnectors", [&g](ChallengeRuntime&, Args a) -> Out { // 0x828443F8: players[+116] (scoring connector rule)
         // ==== online ==== Skate 2 graph: the Rust port's players.rs (on, player): the local row's scoring only
         if (g.skate2_graph()) g.manuals_are_connectors(geti(a, 1, g.local_player()), getb(a, 0, true));
@@ -668,6 +675,151 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         return {};
     });
     add("VisualIndicators", "SetObjectiveVisualIndicator", none);
+    // ---------------------------------------------------------------- ==== Death Race ==== (the Skate 2 race graph r_2_2_dr_ur_02_ol)
+    // The natives only that graph calls, as the Skate 2 Rust port has them (challenge/race.rs, natives.rs, indicators.rs,
+    // timers.rs; side-session notes online-deathrace-rust.md section 2.3). The race manager is ChallengeContext::race.
+    add("Race", "ResetRaceStats", [&c](ChallengeRuntime&, Args) -> Out { c.race.reset(); return {}; });                       // 0x82894268
+    add("Race", "AddPlayerToRace", [&c](ChallengeRuntime&, Args a) -> Out { c.race.add_player(geti(a, 0)); return {}; });       // 0x82893F40
+    add("Race", "FinishPlayer", [&c](ChallengeRuntime&, Args a) -> Out {                                                         // 0x82893FD8
+        if (auto* p = c.race.player_at(geti(a, 0))) { p->finished = true; p->finished_time = static_cast<float>(getf(a, 1)); }
+        return {};
+    });
+    add("Race", "PlayerDisconnected", [&c](ChallengeRuntime&, Args a) -> Out { if (auto* p = c.race.player_at(geti(a, 0))) p->disconnected = true; return {}; }); // 0x82894090
+    add("Race", "RegisterPlayerTimer", [&c](ChallengeRuntime&, Args a) -> Out { if (auto* p = c.race.player_at(geti(a, 0))) p->race_timer_id = geti(a, 1); return {}; }); // 0x82894128
+    add("Race", "SetPlayerProgress", [&c](ChallengeRuntime&, Args a) -> Out {                                                    // 0x828941C0
+        if (auto* p = c.race.player_at(geti(a, 0))) { p->current_leg = static_cast<std::uint32_t>(geti(a, 1)); p->current_gate = static_cast<std::uint32_t>(geti(a, 2)); }
+        return {};
+    });
+    // Race.StartRaceStats(tLocationID, heat) 0x828942E8: a race from a location the game knows, over the heat's legs: each leg's
+    // SplitTimeTriggers' volume centres ((0,0,0) for a volume that is not loaded, as there).
+    add("Race", "StartRaceStats", [&c, &g, trace](ChallengeRuntime&, Args a) -> Out {
+        const auto start = g.location_position(locator_of(a, 0));
+        if (!start || a.size() < 2) { trace("Race.StartRaceStats: no start location " + locator_of(a, 0)); return {}; }
+        std::vector<std::vector<RaceManager::V3>> legs;
+        if (const auto* list = a[1].get("Legs"))
+            for (const auto& leg : list->items) {
+                std::vector<RaceManager::V3> gates;
+                if (const auto* triggers = leg.get("SplitTimeTriggers"))
+                    for (const auto& volume : triggers->items) gates.push_back(g.trigger_volume_centre(volume.s).value_or(RaceManager::V3{}));
+                legs.push_back(std::move(gates));
+            }
+        c.race.start_race(*start, legs);
+        std::size_t gates = 0;
+        for (const auto& leg : legs) gates += leg.size();
+        trace("Race.StartRaceStats " + std::to_string(legs.size()) + " leg(s), " + std::to_string(gates) + " gate(s)");
+        return {};
+    });
+    add("Race", "StopRaceStats", [&c](ChallengeRuntime&, Args) -> Out { c.race.tracking = false; return {}; });                 // 0x82894440
+    add("Race", "GetEstimatedTimeToFinish", [&c](ChallengeRuntime&, Args a) -> Out { return {num(c.race.estimated_time_to_finish(geti(a, 0)))}; }); // 0x828944C0
+    add("Race", "GetRank", [&c](ChallengeRuntime&, Args a) -> Out { return {num(c.race.rank(geti(a, 0)))}; });                 // 0x82894548
+    add("Race", "GetRacerDistance", [&g](ChallengeRuntime&, Args a) -> Out {                                                    // 0x8288EA60
+        const auto centre = g.trigger_volume_centre(gets(a, 1));
+        const auto base = g.tester_base(geti(a, 0));
+        return {num(centre && base ? RaceManager::length(*base, *centre) : 0.0)};
+    });
+    // The race manager's update (cChallengeRaceManager::Update 0x825C2500), once a challenge tick after the timers: the ranks,
+    // and the rows of the leaderboard HUD it writes (rank, time; -1 in the int of a racer who left).
+    rt.after_timers = [&rt, &c, &g] {
+        const auto rows = c.race.update([&g](int id) { return g.tester_base(id); },
+                                        [&rt](int id) { const auto f = rt.timer_frames(id); return f ? static_cast<float>(*f) * 0.016666668f : -1.0f; });
+        if (rows.empty()) return;
+        for (const auto& row : rows) {
+            if (row.player < 0 || static_cast<std::size_t>(row.player) >= c.hud.leaderboard.rows.size()) continue;
+            auto& r = c.hud.leaderboard.rows[static_cast<std::size_t>(row.player)];
+            if (row.rank) r.rank = *row.rank;
+            if (row.time) r.fvalue2 = *row.time; // the row's time (+20), which the RankNameTime layout shows
+            if (row.disconnected) r.value = -1;
+        }
+        ++c.hud.leaderboard.serial;
+        g.hud_changed();
+    };
+    // Map icons (MapBackEndManager::AddChallengeObjectIcon at the volume's centre): the port's map has no challenge icons.
+    for (const char* n : {"AddRaceGate", "AddRaceCheckPoint", "AddRaceFinish"})
+        add("Map", n, [&c](ChallengeRuntime&, Args) -> Out { return {handle("map", c.next_handle++)}; });
+    add("Map", "RemoveRaceObject", none);
+    // The gates' ribbons: AddTriggerIndicator(group, volume, indicatorType, ribbon) / RemoveTriggerIndicator(group, volume) /
+    // RemoveByType(group, type). Kept for the host to draw (ChallengeContext::trigger_indicators); no effect on the facts.
+    add("VisualIndicators", "AddTriggerIndicator", [&c, &g](ChallengeRuntime&, Args a) -> Out {
+        c.trigger_indicators[handle_id(a, 0)][gets(a, 1)] = geti(a, 2);
+        ++c.trigger_indicator_serial;
+        g.hud_changed();
+        return {};
+    });
+    add("VisualIndicators", "RemoveTriggerIndicator", [&c, &g](ChallengeRuntime&, Args a) -> Out {
+        if (const auto group = c.trigger_indicators.find(handle_id(a, 0)); group != c.trigger_indicators.end()) group->second.erase(gets(a, 1));
+        ++c.trigger_indicator_serial;
+        g.hud_changed();
+        return {};
+    });
+    add("VisualIndicators", "RemoveByType", [&c, &g](ChallengeRuntime&, Args a) -> Out {
+        if (const auto group = c.trigger_indicators.find(handle_id(a, 0)); group != c.trigger_indicators.end())
+            std::erase_if(group->second, [&](const auto& entry) { return entry.second == geti(a, 1); });
+        ++c.trigger_indicator_serial;
+        g.hud_changed();
+        return {};
+    });
+    add("VisualIndicators", "AddFollowIndicator", none);    // FollowMe races only
+    add("VisualIndicators", "RemoveFollowIndicator", none);
+    // Count-up timers and the timers' time: seconds = ticks * 0.016666668 as a float, -1 for an unknown id (timers.rs time()).
+    add("ChallengeTimer", "AddCountupTimer", [](ChallengeRuntime& r, Args) -> Out { return {num(r.add_countup_timer())}; }); // 0x82DB3CC8
+    const auto timer_time = [](ChallengeRuntime& r, Args a) -> Out {
+        const auto frames = r.timer_frames(geti(a, 0));
+        return {num(frames ? static_cast<double>(static_cast<float>(*frames) * 0.016666668f) : -1.0)};
+    };
+    add("ChallengeTimer", "GetCountupTime", timer_time);   // 0x82DA8580
+    add("ChallengeTimer", "GetCountdownTime", timer_time);
+    add("ChallengeTimer", "PauseTimer", [](ChallengeRuntime& r, Args a) -> Out { r.pause_timer(geti(a, 0), true); return {V{}}; });    // 0x82DA5700
+    add("ChallengeTimer", "UnpauseTimer", [](ChallengeRuntime& r, Args a) -> Out { r.pause_timer(geti(a, 0), false); return {V{}}; }); // 0x82DA5768
+    add("ChallengeTimer", "RemoveCountupTimer", [](ChallengeRuntime& r, Args a) -> Out { r.remove_timer(geti(a, 0)); return {}; });
+    // The finish's fixed camera: SwitchChallengeCamera(active, tLocationID) (an unknown location changes nothing there).
+    add("ChallengeManager", "SwitchChallengeCamera", [&c, &g](ChallengeRuntime&, Args a) -> Out {
+        c.challenge_camera.active = getb(a, 0, false);
+        c.challenge_camera.locator = locator_of(a, 1);
+        ++c.challenge_camera.serial;
+        g.hud_changed();
+        return {};
+    });
+    // The frame facts of a racer (skate.rs: finished_grind_length, in_a_current_trick, skateboard_airborne).
+    add("Trick", "GetCompletedGrindDistance", [&g](ChallengeRuntime&, Args a) -> Out { return {num(g.completed_grind_distance(geti(a, 0)))}; });
+    add("Trick", "IsDoingTrick", [&g](ChallengeRuntime&, Args a) -> Out { return {boolean(g.doing_trick(geti(a, 0)))}; });
+    add("Trick", "IsSkaterInAir", [&g](ChallengeRuntime&, Args a) -> Out { return {boolean(g.skater_in_air(geti(a, 0)))}; });
+    add("Time", "GetVisualGameTick", [&g](ChallengeRuntime&, Args) -> Out { return {num(g.visual_game_tick())}; });            // 0x82887138
+    // NIS.EnterOnlineNISUsingDefinition(definition, fallback, scene = nil, transition, holdCamera, enableSkip) 0x828958B0: the
+    // first definition, or the second when the first names no scene, with its scene replaced by a given one; the game's own
+    // enter_nis then plays it or reports the notification (the rule for a Skate 2 scene at a Skate 3 spot is the host's).
+    add("NIS", "EnterOnlineNISUsingDefinition", [&g](ChallengeRuntime& r, Args a) -> Out {
+        if (a.size() < 2) return {};
+        const auto scene_of = [](const V& d) { const auto* s = d.get("SceneName"); return s ? s->s : std::string(); };
+        V definition = scene_of(a[0]).empty() ? a[1] : a[0];
+        if (a.size() > 2 && a[2].kind == V::Kind::String) definition.set("SceneName", V::string(a[2].s));
+        g.enter_nis(r, definition);
+        return {};
+    });
+    add("NIS", "PreloadNIS", none);
+    add("NIS", "ClearPreloadedNIS", none);
+    // Sound, speech, replay, save and the AI racers: nothing behind them in an online race.
+    for (const char* n : {"PlayMusic", "UpdateLapRaceMusic"}) add("ChallengeMusic", n, none);
+    add("ChallengeSpeech", "PlayFollowMeWarningSpeech", none);
+    add("ChallengeReplay", "ResetReplayBuffer", none);
+    add("ChallengeSave", "GetSaveData", [](ChallengeRuntime&, Args) -> Out { return {num(0)}; }); // the challenge's saved best: none online
+    add("ChallengeSave", "SetSaveData", none);
+    add("AI", "LoadRaceHeatPaths", none);
+    add("AI", "StartLapPaths", none);
+    add("AI", "GetPathCount", [](ChallengeRuntime&, Args) -> Out { return {num(0)}; });
+    for (const char* n : {"SetupObjectiveHUDData", "SetupDistanceHUDData", "ShowChallengeCompleteMessage", "ShowChallengeFailedMessage"}) add("HUD2", n, none);
+    for (const char* n : {"FailAllObjectiveStatus", "ForceObjectiveComplete"}) add("Objectives", n, none);
+    add("FrontEnd", "Results_SetPlayerStatus", none);
+    // Results_SetPlayerTime(row, time): the race's results column (eResultsLBType DeathRace: place, name, time).
+    add("FrontEnd", "Results_SetPlayerTime", [&c, &g](ChallengeRuntime&, Args a) -> Out {
+        const int row = geti(a, 0);
+        if (row >= 0 && row < 8) {
+            if (c.results.rows.size() <= static_cast<std::size_t>(row)) c.results.rows.resize(static_cast<std::size_t>(row) + 1);
+            c.results.rows[static_cast<std::size_t>(row)].values = {num(getf(a, 1))};
+        }
+        g.hud_changed();
+        return {};
+    });
+
     // Objectives: 1-Up's score objective (MakeObjectives 0x82C609B8). INFERRED for now: an objective group handle per call.
     add("Objectives", "MakeObjectives", [&c](ChallengeRuntime&, Args a) -> Out { // 0x82C609B8: the challenge's objectives for a player
         const int id = c.next_handle++;

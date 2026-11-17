@@ -2073,8 +2073,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!online_s2_big)std::cout<<"ONLINE no Skate 2 data found (config.ini skate2_data = the folder holding data/db/db.big, or a \"skate 2 data\" folder beside the game's): S.K.A.T.E., Spot Battle and Hall of Meat are games of this port's own, not shared with Skate 2 port players"<<(online_skate2_asked?" (--online-skate2 needs it)":"")<<"\n";
                 else{
                     if(!online_skate2_db)online_skate2_db=std::make_shared<skate3::missions::Skate2Database>(*online_s2_big);
-                    const auto online_type_on=[&](int online_game_type){const char* online_word=online_game_type==4?"skate":online_game_type==53?"spot":online_game_type==31?"hom":"";
-                        return online_skate2_types=="all"||(*online_word&&online_skate2_types.find(online_word)!=std::string::npos);};
+                    // Death Race (type 19) is WORK IN PROGRESS: it is offered only when asked for by name (--online-skate2 ...race),
+                    // not by "all", until a race has run tick for tick against the Rust game.
+                    const auto online_type_on=[&](int online_game_type){const char* online_word=online_game_type==4?"skate":online_game_type==53?"spot":online_game_type==31?"hom":online_game_type==19?"race":"";
+                        return (online_skate2_types=="all"&&online_game_type!=19)||(*online_word&&online_skate2_types.find(online_word)!=std::string::npos);};
                     std::vector<std::string> online_s2_warnings;std::size_t online_s2_count=0;
                     for(const auto& g:skate3::missions::skate2_online_games(online_db,*options.game_big_dir/"db.big",options.game_big_dir->parent_path(),&online_s2_warnings)){
                         if(!g.buildable||!online_type_on(g.game_type))continue;
@@ -10301,11 +10303,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto* db=park_session::database(options.game_big_dir);
                     for(const auto& [d2,n]:visible){
                         auto st=styles.find(n.ribbon_indicator);
-                        if(st==styles.end())st=styles.emplace(n.ribbon_indicator,db?location_ribbon::style_of(*db,n.ribbon_indicator):location_ribbon::Style{}).first;
+                        if(st==styles.end()){st=styles.emplace(n.ribbon_indicator,db?location_ribbon::style_of(*db,n.ribbon_indicator):location_ribbon::Style{}).first;
+                            std::cout<<indicator_tag<<" location indicator style "<<std::hex<<n.ribbon_indicator<<std::dec<<": "<<(st->second.valid?"valid":st->second.ribbon.valid?"no spline":st->second.spline?"no ribbon settings":"no ribbon settings, no spline")<<"\n";}
                         if(!st->second.valid)continue;
                         auto sp=splines.find(st->second.spline);
                         if(sp==splines.end()){std::optional<viewer::IndicatorSplineTu3> sh;
-                            try{if(!vi_rx2.empty())sh=viewer::find_indicator_spline_tu3(vi_rx2,st->second.spline);}catch(const std::exception&){}
+                            // A race's chevrons and gates (right_chevron, racegate ...) are splines flagged 2 in that file (no bit 0: not
+                            // billboarded; the park markers' kind), which the reader only gives when asked for world-space splines too.
+                            try{if(!vi_rx2.empty()){sh=viewer::find_indicator_spline_tu3(vi_rx2,st->second.spline);if(!sh)sh=viewer::find_indicator_spline_tu3(vi_rx2,st->second.spline,true);}}catch(const std::exception&){}
+                            std::cout<<indicator_tag<<" location indicator spline "<<std::hex<<st->second.spline<<std::dec<<": "<<(sh?std::to_string(sh->control_points.size())+" control points, flags "+std::to_string(sh->flags):std::string("not in visual_indicators_sk82.rx2"))<<"\n";
                             sp=splines.emplace(st->second.spline,std::move(sh)).first;}
                         if(!sp->second||sp->second->control_points.empty())continue;
                         const std::array<float,3> at{n.at[12]+st->second.offset[0],n.at[13]+st->second.offset[1],n.at[14]+st->second.offset[2]};
@@ -12985,7 +12991,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const std::size_t online_count=online_browser->games.size(),online_at=online_browser->index%online_count;
                             const auto& online_game=online_browser->games[online_at];
                             const char* online_kind=online_game.net_type==online_play::net::challenge::ONE_UP?"1-Up":online_game.net_type==online_play::net::challenge::SKATE?"S.K.A.T.E."
-                                :online_game.net_type==online_play::net::challenge::OWN_THE_SPOT?"Spot Battle":online_game.net_type==online_play::net::challenge::HALL_OF_MEAT?"Hall of Meat":"Free Skate";
+                                :online_game.net_type==online_play::net::challenge::OWN_THE_SPOT?"Spot Battle":online_game.net_type==online_play::net::challenge::HALL_OF_MEAT?"Hall of Meat":online_game.net_type==online_play::net::challenge::DEATH_RACE?"Death Race":"Free Skate";
                             std::string online_place=online_game.title_id.empty()?std::string():menu->localize_utf8(online_game.title_id);
                             if(online_place.empty()||online_place==online_game.title_id){ // a free skate location: freeskate_<district>_<area>
                                 online_place=online_game.name;if(const auto cut=online_place.rfind('_');cut!=std::string::npos&&online_place.starts_with("freeskate_"))online_place=online_place.substr(cut+1);
@@ -13118,7 +13124,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::string online_line=menu->localize_utf8("ID_ONLINE_MOVING_LOCATION");
                             if(!online_move->title_id.empty()){ // "Moving to {0:s}: {1:s}"
                                 const char* online_type_id=online_move->net_type==online_play::net::challenge::OWN_THE_SPOT?"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE":online_move->net_type==online_play::net::challenge::HALL_OF_MEAT?"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE"
-                                    :online_move->net_type==online_play::net::challenge::SKATE?"ID_MAP_FILTER_CHALLENGETYPES_SKATE":"ID_MAP_FILTER_CHALLENGETYPES_1UP";
+                                    :online_move->net_type==online_play::net::challenge::SKATE?"ID_MAP_FILTER_CHALLENGETYPES_SKATE":online_move->net_type==online_play::net::challenge::DEATH_RACE?"ID_MAP_FILTER_CHALLENGETYPES_DEATHRACE":"ID_MAP_FILTER_CHALLENGETYPES_1UP";
                                 std::string online_format=menu->localize_utf8("ID_ONLINE_EVENT_LOCATION_CHANGE");
                                 const auto online_put=[&](std::string_view online_mark,const std::string& online_value){if(const auto online_p=online_format.find(online_mark);online_p!=std::string::npos)online_format.replace(online_p,online_mark.size(),online_value);};
                                 online_put("{0:s}",menu->localize_utf8(online_type_id));online_put("{1:s}",menu->localize_utf8(online_move->title_id));
@@ -13173,7 +13179,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto* online_info=online.challenge_info(online_place);
                             online_d.title=online_info?"ID_FREESKATE_CHALLENGE_LOBBY":"ID_FREESKATE_LOBBY";
                             if(online_info)online_d.variant=menu->localize_utf8(online_info->net_type==online_play::net::challenge::OWN_THE_SPOT?"ID_MISSION_TEMPLATE_OWN_THE_SPOT_TITLE":online_info->net_type==online_play::net::challenge::HALL_OF_MEAT?"ID_MISSION_TEMPLATE_HALLOFMEAT_TITLE"
-                                :online_info->net_type==online_play::net::challenge::SKATE?"ID_MISSION_TEMPLATE_SKATE_TITLE":"ID_MISSION_TEMPLATE_1UP_TITLE");
+                                :online_info->net_type==online_play::net::challenge::SKATE?"ID_MISSION_TEMPLATE_SKATE_TITLE":online_info->net_type==online_play::net::challenge::DEATH_RACE?"ID_MISSION_TEMPLATE_DEATH_RACE_TITLE":"ID_MISSION_TEMPLATE_1UP_TITLE");
                             else if(mission_host&&!online_place.empty())online_d.variant=menu->localize_utf8(mission_host->challenge_title(online_place));
                             for(const auto& online_p:online.lobby_players()){
                                 assets::HudLeaderboardScreen::Row online_row;online_row.name="#"+online_p.name;online_row.rank=static_cast<int>(online_d.rows.size())+1;online_row.value=1;

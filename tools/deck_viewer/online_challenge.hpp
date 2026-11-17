@@ -284,6 +284,22 @@ public:
                     for (const auto& i : v->items)
                         if (i.kind == V::Kind::String && i.s != "0000000000000000") volumes_.insert(i.s);
                 }
+            // ==== Death Race ==== the heats' volumes (a leg's SplitTimeTriggers, its gates' GateVolume, the heat's
+            // RaceTerminateVolumes ...): every trigger volume id anywhere in the joined heat records.
+            if (const auto heats = self_->field("RaceHeats")) {
+                const std::function<void(const V&, int)> gather = [&](const V& v, int depth) {
+                    if (v.kind == V::Kind::String) {
+                        if (v.s.size() == 16 && v.s != "0000000000000000" && v.s.find_first_not_of("0123456789abcdef") == std::string::npos &&
+                            index_.volumes.contains(std::stoull(v.s, nullptr, 16)))
+                            volumes_.insert(v.s);
+                        return;
+                    }
+                    if (depth <= 0) return;
+                    for (const auto& item : v.items) gather(item, depth - 1);
+                    for (const auto& [name, field] : v.fields) gather(field, depth - 1);
+                };
+                gather(*heats, 8);
+            }
             if (skate2_graph_)
                 for (const auto& vid : volumes_) { // the volumes the Rust trigger tester runs against, for comparing with that port
                     const auto it = index_.volumes.find(std::stoull(vid, nullptr, 16));
@@ -547,6 +563,27 @@ public:
         std::vector<Indicator> out;
         for (const auto& [group, nodes] : indicator_groups_)
             for (const auto& [key, n] : nodes) out.push_back(n);
+        // ==== Death Race ==== the gates the race graph marks (VisualIndicators.AddTriggerIndicator: a trigger volume and an
+        // eChallengeIndicators type): a ribbon at the gate volume's box, on its axes. HOST: Skate 3's own gate ribbons
+        // (ribbon_indicator racegate C9393D61F46E77BD, racegate_finish 587E2680894E82F4 for RaceFinish = 4); the Rust port
+        // draws Skate 2's ribbon of the gate record there.
+        if (context_)
+            for (const auto& [group, marked] : context_->trigger_indicators)
+                for (const auto& [volume, type] : marked) {
+                    if (volume.size() != 16) continue;
+                    const auto it = index_.volumes.find(std::stoull(volume, nullptr, 16));
+                    if (it == index_.volumes.end()) continue;
+                    Indicator n;
+                    n.type = 0;
+                    n.locator = volume;
+                    n.ribbon_indicator = type == 4 ? 0x587E2680894E82F4ull : 0xC9393D61F46E77BDull;
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 3; ++c) n.at[static_cast<std::size_t>(4 * r + c)] = it->second.rows[r][c];
+                    for (int c = 0; c < 3; ++c) n.at[static_cast<std::size_t>(12 + c)] = it->second.rows[3][c];
+                    n.at[15] = 1.f;
+                    n.placed = true;
+                    out.push_back(n);
+                }
         return out;
     }
     void indicator_add(int group, const V& item) override {
@@ -643,6 +680,28 @@ public:
     // ==== online ==== the Skate 2 natives (challenge_natives.hpp ChallengeGame): the frames of the tick being run
     bool skate2_graph() const override { return skate2_graph_; }
     bool has_frame(int id) const override { return seat(id) && seat(id)->now.has_value(); }
+    // ==== Death Race ==== what the Race natives and the race manager read (challenge_natives.hpp): the tick's frame of the
+    // player, the mission index's trigger volumes (a volume's centre is its box's translation) and locations.
+    std::optional<std::array<float, 3>> tester_base(int id) const override {
+        const Seat* s = seat(id);
+        if (!s || !s->now) return std::nullopt;
+        return s->now->tester_base;
+    }
+    std::optional<std::array<float, 3>> trigger_volume_centre(const std::string& volume) const override {
+        if (volume.size() != 16) return std::nullopt;
+        const auto it = index_.volumes.find(std::stoull(volume, nullptr, 16));
+        if (it == index_.volumes.end()) return std::nullopt;
+        return std::array<float, 3>{it->second.rows[3][0], it->second.rows[3][1], it->second.rows[3][2]};
+    }
+    std::optional<std::array<float, 3>> location_position(const std::string& locator) const override {
+        const auto it = index_.locations.find(locator);
+        if (it == index_.locations.end()) return std::nullopt;
+        return std::array<float, 3>{it->second.rows[3][0], it->second.rows[3][1], it->second.rows[3][2]};
+    }
+    double completed_grind_distance(int id) const override { const Seat* s = seat(id); return s && s->now ? s->now->finished_grind_length : 0.0; }
+    bool doing_trick(int id) const override { const Seat* s = seat(id); return s && s->now && s->now->in_a_current_trick; }
+    bool skater_in_air(int id) const override { const Seat* s = seat(id); return s && s->now && s->now->skateboard_airborne; }
+    double visual_game_tick() const override { return static_cast<double>(processed_); }
     std::optional<std::pair<int, bool>> finished_air(int id) const override {
         const Seat* s = seat(id);
         if (!s || !s->now || !s->now->finished_air) return std::nullopt;
@@ -924,6 +983,9 @@ private:
     }
     void drain() { // the script's lines, stamped with the round's tick (to compare two games' runs)
         for (auto& l : runtime_->take_log()) log.push_back("ONLINE_CHALLENGE @" + std::to_string(processed_) + " " + l);
+        if (context_) // the natives' own notes (the race manager's start, the teleports ...)
+            for (auto& l : std::exchange(context_->trace, {}))
+                if (l.starts_with("Race.")) log.push_back("ONLINE_CHALLENGE @" + std::to_string(processed_) + " native " + l);
     }
     void post_now(const char* message, std::vector<std::pair<std::string, V>> fields) {
         V m = V::table();
@@ -1027,6 +1089,7 @@ private:
         if (skate2_graph_) // voting::update (system.update: after the timers and objectives, before the effects)
             for (const auto& f : frames)
                 if (f.vote) context_->voting.update(f.player, *f.vote, f.player == local_);
+        if (skate2_graph_ && runtime_->after_timers) runtime_->after_timers(); // race::update (after voting::update, before the effects)
         fades_.update(poster());
         if (!skate2_graph_ && runtime_->state() != volume_state_) { // as Party Play: a state change resets the players' volume state
             volume_state_ = runtime_->state();

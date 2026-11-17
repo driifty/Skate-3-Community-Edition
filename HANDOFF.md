@@ -1,3 +1,17 @@
+ONLINE DEATH RACE, WORK IN PROGRESS (2026-11-17 morning, Claude online session). Branch `online`. Doc: research/ONLINE.md "Death
+Race"; research notes side-session `online-deathrace-rust.md`, `online-deathrace-s3.md`, session log `online.md` checkpoints 45+.
+- WHAT RUNS: Skate 2's race graph on a Skate 3 race (graft + record join in missions/src/skate2_challenge.cpp, race manager
+  missions/.../challenge_race.hpp, natives "==== Death Race ====" in challenge_natives.cpp, the host's side in
+  tools/deck_viewer/online_challenge.hpp). Against the real Rust game: 14 of 14 state changes on the same tick and the same ranks.
+- OFFERED ONLY with `--online-skate2 skate,spot,hom,race` ("all" leaves races out) until a race has been FINISHED and looked at:
+  nobody reached a finish volume in any run (FinishPlayer, the finish camera, the results screen DeathRace are unrun / undrawn),
+  and there is no map tab / label for net type 6. The course's chevrons and gate ribbons DO draw (flag-2 splines of
+  visual_indicators_sk82.rx2, draw_indicators).
+- ALSO THAT MORNING: the rest of the event log (bb33ea1), runs against the Rust game of chat, Leave Challenge, S.K.A.T.E. with
+  tricks (42/42), Spot Battle with scored lines (28/28). An array field without a value now reads {Count=0} in every Skate 2
+  graph (the Rust binding's rule): S.K.A.T.E. and Spot Battle were re-run against the Rust game after it (see the commit message).
+- LAB: scratchpad dr-lab.ps1 = `skate3_challenge_lab <db.big> race_univ_01 --skate2 <Skate 2 db.big> --party 2 --online --game-mode 5
+  --auto` (the whole graph headless). Interop: scratchpad interop-run.ps1 -Online "create:6:race_univ_01" -Start 4200 + cmp_states.py.
 ONLINE: OTHER PLAYERS' OWN SKATERS + EDIT SKATER (2026-11-17, Claude session "skater-trace"; the user: "skaters doesnt share
 or sync and i cant edit skater now"). Branch `online-skaters` (worktree skate3-online-skaters, cut from `online`; merged into
 `online` by the online session on the user's word, never into main). Doc: research/ONLINE.md "Other players' skaters and Edit

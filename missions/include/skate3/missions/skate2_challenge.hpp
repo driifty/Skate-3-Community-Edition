@@ -75,6 +75,7 @@ struct Skate2OnlineChallenge {
     std::shared_ptr<const ChallengeDataProvider> data; // `self`
     std::vector<Skate2FieldReport> fields;              // every field with a value of the three records (diagnostics)
     std::vector<std::string> warnings;                  // a Skate 3 value of another type than Skate 2's definition ...
+    std::vector<std::string> records;  // Death Race: the heat / leg / gate records joined from Skate 3 (class:key on template)
     // The Rust port's wrapper source this game runs (script_fixes.rs SKATE3_SOURCE / FIXES_SOURCE) and the handler keys
     // that run through it (h_skate3_<KEY> / h_fix_<KEY> in place of h_<KEY>); empty when none.
     struct Wrapper { std::string source, chunk_name, prefix; std::vector<std::uint64_t> handlers; };

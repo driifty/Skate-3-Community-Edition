@@ -10,6 +10,7 @@
 // messages the graphs wait for.
 #pragma once
 #include "skate3/missions/challenge_runtime.hpp"
+#include "skate3/missions/challenge_race.hpp"
 #include <array>
 #include <cstdint>
 #include <map>
@@ -149,6 +150,13 @@ struct ChallengeContext {
     ChallengeResults results;
     SkateTrackers skate;
     ChallengeVoting voting;             // ==== online ==== a Skate 2 graph's votes
+    // ==== Death Race ==== (the Skate 2 race graph) the race manager, the gates' indicators the script asked for
+    // (VisualIndicators.AddTriggerIndicator: group handle -> volume id -> VisualIndicators.eChallengeIndicators) and the fixed
+    // camera of ChallengeManager.SwitchChallengeCamera (the finish). The host draws the last two.
+    RaceManager race;
+    std::map<int, std::map<std::string, int>> trigger_indicators;
+    int trigger_indicator_serial = 0;
+    struct ChallengeCamera { bool active = false; std::string locator; int serial = 0; } challenge_camera;
     bool pause_disabled = false;        // Pause.DisablePauseMenuAndBackpack
     // ChallengeHOMManager +0x2C (HOM.EnableHOMVisuals 0x82856BE8 -> 0x82569450): the Hall of Meat bail presentation (the homscoring HUD
     // on each bail, broken-bone slow motion). The activity's start (0x82568EE0, I: the name) turns it on for types 31 / 33 (Hall of Meat)
@@ -268,6 +276,18 @@ public:
     virtual void reset_trigger_volume(const ChallengeValue&) {}
     // This game's own index in the challenge (Simulation network local player: StartVoting's local_player).
     virtual int network_local_player() const { return local_player(); }
+    // ==== Death Race ==== what the Race natives and the race manager read (the Rust port's challenge/race.rs):
+    // the player's trigger tester base this tick (cTriggerTester::GetBasePosition; none without a skater),
+    virtual std::optional<std::array<float, 3>> tester_base(int /*id*/) const { return std::nullopt; }
+    // a trigger volume's centre by its id (the bounding volume's translation through the instance transform),
+    virtual std::optional<std::array<float, 3>> trigger_volume_centre(const std::string& /*volume*/) const { return std::nullopt; }
+    // a location's position (cLocationManager::GetLocationPosition),
+    virtual std::optional<std::array<float, 3>> location_position(const std::string& /*locator*/) const { return std::nullopt; }
+    // and the frame facts Trick.GetCompletedGrindDistance / IsDoingTrick / IsSkaterInAir read.
+    virtual double completed_grind_distance(int /*id*/) const { return 0.0; }
+    virtual bool doing_trick(int /*id*/) const { return false; }
+    virtual bool skater_in_air(int /*id*/) const { return false; }
+    virtual double visual_game_tick() const { return 0.0; } // Time.GetVisualGameTick: Simulation::mTick
 };
 
 void register_challenge_natives(ChallengeRuntime&, ChallengeGame&, ChallengeContext&);
