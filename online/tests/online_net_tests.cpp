@@ -8,6 +8,7 @@
 #include "skate3/online/frames.hpp"
 #include "skate3/online/protocol.hpp"
 #include "skate3/online/range.hpp"
+#include "skate3/online/remote_look.hpp"
 #include "skate3/online/transport.hpp"
 
 #include <cmath>
@@ -687,9 +688,169 @@ void facts_scopes() {
           "a standing frame keeps the state and drops the events");
 }
 
+// ---- a player's look in the Recipe message (remote_look.hpp) ----
+struct BigWriter { // the Rust replay archive's codec and the game's recipe stream: big-endian
+    Bytes b;
+    void u8(std::uint8_t v) { b.push_back(v); }
+    void u32(std::uint32_t v) { for (int s = 24; s >= 0; s -= 8) b.push_back(std::uint8_t(v >> s)); }
+    void u64(std::uint64_t v) { u32(std::uint32_t(v >> 32)); u32(std::uint32_t(v)); }
+    void f32(float v) { std::uint32_t bits; std::memcpy(&bits, &v, 4); u32(bits); }
+    void str32(std::string_view s) { u32(std::uint32_t(s.size())); b.insert(b.end(), s.begin(), s.end()); }
+    void str64(std::string_view s) { u64(s.size()); b.insert(b.end(), s.begin(), s.end()); }
+};
+
+// A small recipe as a Skate 2 game packs one (CharacterEntity::Pack v7): `components` parts of one model with LODs 0 and 2.
+Bytes skate2_recipe(std::uint32_t components = 1, bool customized = true) {
+    BigWriter w;
+    w.u32(7); w.str32("cas_db"); w.u32(3); w.u32(15); w.u32(3);
+    w.u32(components);
+    for (std::uint32_t c = 0; c < components; ++c) {
+        w.str32("Hair");
+        w.u32(1);
+        w.u64(0x1111); w.u32(2);
+        for (const std::uint8_t level : {std::uint8_t(0), std::uint8_t(2)}) {
+            w.u8(level); w.u64(0x2222u + level); w.u64(0xABCDEF0123456789ull + level);
+            w.u32(1); w.u32(1); w.u64(0x3333); w.u32(2);
+            w.str32("diffuse"); w.u64(0x4444);
+            w.str32("normal"); w.u64(0x5555);
+        }
+    }
+    w.u8(customized ? 1 : 0);
+    if (customized) {
+        w.u32(2); w.u8(1);
+        w.u32(13); w.u32(1); // one colour: a value over the cap and one that is not a number
+        w.u32(5); w.f32(.5f); w.f32(20.f); w.f32(std::nanf("")); w.f32(.1f); w.f32(.2f); w.f32(.3f); w.u64(0x1111); w.u64(0x3333);
+        w.u32(5); w.u32(1); w.str32("some/path"); w.u64(1); w.u64(2); w.u64(3); w.u8(0); w.u8(2);
+        w.u32(5); w.u32(1); w.u8(1); w.u8(2);
+        w.u32(2); w.f32(9.f); w.f32(-.25f);
+    }
+    while (w.b.size() % 4) w.u8(0);
+    w.u32(std::uint32_t(w.b.size()));
+    return w.b;
+}
+
+// The whole version 1 blob around a recipe (Rust remote_skater.rs encode_character): `bones` hierarchy bones, one skinning
+// part whose second remap entry is `remap`.
+Bytes skate2_blob(const Bytes& recipe, std::string_view category = "createacharacter", std::uint64_t bones = 3, std::uint64_t remap = 1) {
+    BigWriter w;
+    w.u8(1);
+    w.u64(1); w.str64(category); w.u64(recipe.size()); w.b.insert(w.b.end(), recipe.begin(), recipe.end());
+    w.u64(1); w.u64(0); w.u8(0);
+    w.u64(bones); for (std::uint64_t k = 0; k < bones * 16; ++k) w.f32(0.f);
+    w.u64(1);
+    w.u64(0); w.u64(0); w.u64(0); w.u64(2); w.u64(0); w.u64(remap); w.u64(0); w.u64(2);
+    w.u64(1);
+    w.u64(bones); for (std::uint64_t k = 0; k < bones; ++k) w.u32(0xffffffffu);
+    w.u8(1); w.u64(0);
+    w.u64(1); w.str64("body"); w.u64(0); w.u64(bones);
+    w.u64(bones); for (std::uint64_t k = 0; k < bones * 12; ++k) w.f32(0.f);
+    w.u64(bones); for (std::uint64_t k = 0; k < bones * 16; ++k) w.f32(0.f);
+    w.u64(0); w.u64(1); for (int k = 0; k < 14; ++k) w.u64(0);
+    for (int k = 0; k < 6; ++k) w.f32(0.f);
+    return w.b;
+}
+
+void remote_looks() {
+    using Format = DecodedLook::Format;
+    using Kind = Skate3Look::Kind;
+    check(decode_look({}).format == Format::Empty, "no bytes: no look");
+    {
+        const Bytes stock = encode_skate3_look({});
+        check(stock == Bytes({'S', '3', 1, 0}), "the stock look's bytes");
+        const auto look = decode_look(stock);
+        check(look.format == Format::Skate3 && look.skate3.kind == Kind::Default, "the stock look decodes");
+    }
+    {
+        const Bytes pro = encode_skate3_look({Kind::Marquee, "danny_way"});
+        check(pro.size() == 5 + 9 && pro[0] != 1, "a pro's look is its recipe name; a Skate 2 game does not read it as its version 1");
+        const auto look = decode_look(pro);
+        check(look.format == Format::Skate3 && look.skate3 == Skate3Look{Kind::Marquee, "danny_way"}, "a pro's look round trip");
+        check(decode_look(ByteSpan(pro).first(pro.size() - 1)).format == Format::Unknown, "a cut name is refused");
+        Bytes extended = pro;
+        extended.push_back(7);
+        check(decode_look(extended).skate3.text == "danny_way", "bytes after the look are ignored");
+        check(encode_skate3_look({Kind::Marquee, "../danny"}) == Bytes({'S', '3', 1, 0}), "a name that could be a path is not sent");
+        Bytes hostile{'S', '3', 1, 1, 8, '.', '.', '/', '.', '.', '/', 'x', 'y'};
+        const auto refused = decode_look(hostile);
+        check(refused.format == Format::Unknown && !refused.error.empty(), "a received name that could be a path is refused");
+        check(!valid_look_name("") && !valid_look_name("Danny") && !valid_look_name(std::string(49, 'a')) && valid_look_name("ai_skater_03"), "recipe names");
+        hostile = {'S', '3', 2, 0};
+        check(decode_look(hostile).format == Format::Unknown, "another format byte is refused");
+    }
+    {
+        const std::string text = "select\tArm\tc1bfb2aab883833c\t2c7f3817001721df\r\n"
+                                 "select\tSkateBoard\ta841a65d5c4dd593\t000044e603e38817\n"
+                                 "scalar\tmorphs.local_nose_width\t0.25\nscalar\tmorphs.fat\t0\nscalar\ttruck\t0.3\nposture\t2\n"
+                                 "colour\t1\tmedium_brown_hair\ntint\tHair\t0.02,0.01,0.01\t0.05,0.03,0.01\n"
+                                 "stamp\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\nmale\t1\ncorrected\n";
+        const std::string kept = checked_profile_text(text);
+        check(kept == "select\tArm\tc1bfb2aab883833c\t2c7f3817001721df\nselect\tSkateBoard\ta841a65d5c4dd593\t000044e603e38817\n"
+                      "scalar\tmorphs.local_nose_width\t0.25\nscalar\tmorphs.fat\t0\ntint\tHair\t0.02,0.01,0.01\t0.05,0.03,0.01\n"
+                      "stamp\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\nmale\t1\n",
+              "the profile text keeps the lines a builder reads");
+        check(checked_profile_text(kept) == kept, "a checked text checks to itself");
+        const Bytes created = encode_skate3_look({Kind::Created, text});
+        const auto look = decode_look(created);
+        check(look.format == Format::Skate3 && look.skate3.kind == Kind::Created && look.skate3.text == kept, "a created skater's look round trip");
+        check(decode_look(ByteSpan(created).first(created.size() - 3)).format == Format::Unknown, "a cut text is refused");
+        for (const char* bad : {"select\tArm\tzz\t12\n", "select\tArm/..\t12\t12\n", "select\tArm\t12\n", "scalar\tmorphs.fat\tnan\n", "scalar\tmorphs.fat\t1e99\n",
+                                "tint\tHair\t1,2\t1,2,3\n", "stamp\tHat\t12\t0\t1\t-1\t-1\t12\n", "male\t2\n", "run\tsomething\n", "male\t1\n"})
+            check(checked_profile_text(bad).empty(), std::string("a profile text is refused whole: ") + bad);
+        check(encode_skate3_look({Kind::Created, "run\tsomething\n"}) == Bytes({'S', '3', 1, 0}), "a text that does not check is not sent");
+        check(checked_profile_text(std::string(SKATE3_LOOK_TEXT + 1, 'a')).empty(), "a text over the limit is refused");
+        std::string many;
+        for (std::size_t k = 0; k <= SKATE3_LOOK_LINES; ++k) many += "male\t1\n";
+        check(checked_profile_text("select\tArm\t1\t2\n" + many).empty(), "too many lines are refused");
+    }
+    {
+        const Bytes blob = skate2_blob(skate2_recipe());
+        const auto look = decode_look(blob);
+        check(look.format == Format::Skate2, "a Skate 2 game's character decodes" + (look.error.empty() ? std::string() : ": " + look.error));
+        const auto& s = look.skate2;
+        check(s.category == "createacharacter" && s.schema == "cas_db" && s.components.size() == 1 && s.components[0].name == "Hair", "its recipe's names");
+        check(s.components[0].models.size() == 1 && s.components[0].models[0].lods.size() == 2 && s.components[0].models[0].lods[1].level == 2 &&
+                  s.components[0].models[0].lods[0].arena == 0xABCDEF0123456789ull,
+              "its LODs name their mesh files");
+        const auto& material = s.components[0].models[0].lods[0].instances.at(0).at(0);
+        check(material.asset == 0x3333 && material.parameters.size() == 2 && material.parameters[1].channel == "normal" && material.parameters[1].texture == 0x5555,
+              "its materials name their textures");
+        check(s.customized && s.male && s.colours.size() == 1 && s.colours[0].key == 5 && s.colours[0].base[1] == 8.f && s.colours[0].base[2] == 1.f &&
+                  s.colours[0].model == 0x1111 && s.colours[0].material == 0x3333,
+              "its colours, held to the sender's range");
+        check(s.morphs.size() == 2 && s.morphs[0] == 4.f && s.morphs[1] == -.25f && s.bones == 3 && s.lod_level == 0, "its body weights and hierarchy size");
+        check(decode_look(skate2_blob(skate2_recipe(1, false), "marquee")).format == Format::Skate2, "a pro's character (no customizations)");
+
+        Bytes trailing = blob;
+        trailing.push_back(0);
+        check(decode_look(trailing).format == Format::Unknown, "bytes after the character are refused");
+        check(decode_look(skate2_blob(skate2_recipe(), "createacharacter", 3, 3)).format == Format::Unknown, "a bone remap outside the hierarchy is refused");
+        check(decode_look(skate2_blob(skate2_recipe(), "vehicle")).format == Format::Unknown, "a category no player has is refused");
+        check(decode_look(skate2_blob(skate2_recipe(33))).format == Format::Unknown, "more parts than any look has are refused");
+        check(decode_look(skate2_blob(skate2_recipe(32))).format == Format::Skate2, "32 parts are a look");
+        Bytes footer = skate2_recipe();
+        footer.back() ^= 1;
+        check(decode_look(skate2_blob(footer)).format == Format::Unknown, "a recipe whose size footer is wrong is refused");
+        bool all_refused = true;
+        for (std::size_t cut = 1; cut < blob.size(); ++cut) all_refused = all_refused && decode_look(ByteSpan(blob).first(cut)).format == Format::Unknown;
+        check(all_refused, "a character cut anywhere is refused");
+        // counts far over the bytes sent: refused before anything is allocated
+        for (std::size_t at = 1; at + 8 <= blob.size(); at += 8) {
+            Bytes huge = blob;
+            for (std::size_t k = 0; k < 8; ++k) huge[at + k] = 0xff;
+            (void)decode_look(huge);
+        }
+        Bytes noise(4096, 0xA5);
+        noise[0] = 1;
+        check(decode_look(noise).format == Format::Unknown, "noise under the version byte is refused");
+        check(decode_look(Bytes(128 * 1024 + 1, 1)).format == Format::Unknown, "more than a recipe holds is refused");
+        check(decode_look(Bytes{2, 0, 0}).error == "character format 2", "a version this game does not know says so");
+    }
+}
+
 } // namespace
 
 int main() {
+    remote_looks();
     crypto_vectors();
     sessions();
     codecs();

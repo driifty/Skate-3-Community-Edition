@@ -120,6 +120,14 @@ public:
         for (std::size_t i = 0; i < out.size(); ++i) out[i] = {shown_->vertices[i].position[0], shown_->vertices[i].position[1], shown_->vertices[i].position[2]};
         return out;
     }
+    // ==== online ==== another player's created skater (their profile text off the wire, tools/deck_viewer/online_looks.hpp):
+    // the same build on the caller's thread, kept in memory. A part this game cannot read (a DLC pack that is not installed,
+    // an id of another build) is left out instead of failing the skater, nothing is remembered for morphed(), and no cloth
+    // is set up (extra actors are skinned rigidly). Throws when no part at all could be built.
+    Built build_for_puppet(const Request& r) {
+        if (!ready()) throw std::runtime_error("no Create-A-Skater data");
+        return build(r, nullptr, true);
+    }
     // The finished skater for outside the set (Finish): the request built synchronously and written as <out> + .native.s3matx
     // (an empty .materials.s3matx beside it, so the shared default-part maps never land on other parts).
     bool save(const Request& r, const std::filesystem::path& out) {
@@ -195,7 +203,7 @@ private:
         return materials_.emplace(key.str(), std::move(built)).first->second;
     }
     // remember: the shown skater for morphed() (only for the set's builds)
-    Built build(const Request& r, const Request* remember) {
+    Built build(const Request& r, const Request* remember, bool puppet = false) {
         const auto began = std::chrono::steady_clock::now();
         std::vector<Geometry> parts;
         std::vector<const assets::CasPartGeometry*> raw;
@@ -208,6 +216,7 @@ private:
         for (const auto& p : order) {
             if (board_slot(p.slot)) { // not part of the skinned skater (glb_to_skater skips Retail_Skate*), but the board draws with
                 // these banks outside the set (the saved .native.s3matx carries them, as part_profiles did)
+                if (puppet) continue; // ==== online ==== a puppet rides the shared board
                 try { const auto g = geometry(p); const auto m = material(r, p, *g); maps.insert(maps.end(), m->maps.begin(), m->maps.end()); }
                 catch (const std::exception& e) { std::cout << "CAS material " << p.slot << ": " << e.what() << '\n'; }
                 continue;
@@ -215,7 +224,13 @@ private:
             if (const auto m = db_->materials.find(p.material); m != db_->materials.end())
                 for (const auto& [channel, id] : m->second.textures)
                     if (channel == "alpha") { masked.push_back("Retail_" + p.slot); break; }
-            auto g = geometry(p);
+            Geometry g;
+            try { g = geometry(p); }
+            catch (const std::exception& e) {
+                if (!puppet) throw;
+                std::cout << "CAS part " << p.slot << " left out of a puppet: " << e.what() << '\n';
+                continue;
+            }
             try {
                 const auto m = material(r, p, *g);
                 maps.insert(maps.end(), m->maps.begin(), m->maps.end());
@@ -226,6 +241,8 @@ private:
             raw.push_back(g.get());
             parts.push_back(std::move(g));
         }
+        if (puppet && raw.empty()) throw std::runtime_error("none of its parts could be read");
+        if (puppet) std::fill(ropa.begin(), ropa.end(), std::uint8_t{0});
         Built out{assets::compose_cas_skater(raw, r.morphs, {}, ropa), std::move(maps), r.key, r.revision};
         for (auto& m : out.model.materials)
             if (std::find(masked.begin(), masked.end(), m.name) != masked.end()) { m.alpha_mode = 1; m.alpha_cutoff = .5f; }

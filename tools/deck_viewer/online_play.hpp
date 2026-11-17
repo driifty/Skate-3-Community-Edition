@@ -678,6 +678,8 @@ struct Remote {
 // What the game draws for one remote this frame.
 struct RemoteView {
     int puppet = -1;
+    std::uint64_t user_id = 0;
+    std::uint64_t look_serial = 0; // which Recipe of this player is current (0: none yet); Session::look has its bytes
     double playout_delay = 0.0; // how far behind its newest frame this remote is shown, in ticks (Playout::delay; for the trace)
     std::string name;
     std::uint8_t slot = 0;
@@ -1211,12 +1213,29 @@ public:
         run_.push_back(std::move(frame));
         if (!ends) return;
         std::vector<net::Bytes> messages;
-        if (!recipe_sent_) { // the look: none of ours is one a Skate 2 game can build, so it shows its default skater
+        // This game's look (remote_look.hpp: the port's own format, which a Skate 2 game answers with its default skater).
+        // Once a game, and again when it changed (Edit Skater, another character); the server drops a recipe that comes
+        // less than two seconds after the last, so a changed one waits that long.
+        if (!recipe_sent_ && now_ - recipe_sent_at_ >= 2.0) {
             recipe_sent_ = true;
-            messages.push_back(net::client_message::recipe({}));
+            recipe_sent_at_ = now_;
+            messages.push_back(net::client_message::recipe(local_look_));
+            std::cout << "ONLINE sent this game's look (" << local_look_.size() << " bytes)" << std::endl;
         }
         client_->send_tick(std::move(messages), std::exchange(run_, {}));
         alive_sent_ = now_;
+    }
+
+    // This game's own look, as the Recipe message carries it (net::encode_skate3_look). A changed one goes out again.
+    void set_local_look(net::Bytes bytes) {
+        if (bytes == local_look_) return;
+        local_look_ = std::move(bytes);
+        recipe_sent_ = false;
+    }
+    // The Recipe another player sent last (nullptr: none yet). RemoteView::look_serial changes with it.
+    const net::Bytes* look(std::uint64_t user_id) const {
+        const auto found = looks_.find(user_id);
+        return found == looks_.end() ? nullptr : &found->second.bytes;
     }
 
     // The remote skaters at this moment: each one's frames around the tick on show, blended.
@@ -1225,6 +1244,8 @@ public:
         for (auto& [user_id, remote] : remotes_) {
             RemoteView view;
             view.puppet = remote.puppet;
+            view.user_id = user_id;
+            if (const auto look = looks_.find(user_id); look != looks_.end()) view.look_serial = look->second.serial;
             view.name = remote.name;
             view.slot = remote.slot;
             if (round_running_)
@@ -1270,6 +1291,7 @@ private:
         client_.reset(); // tells the server and joins the thread
         signed_in_ = in_game_ = false;
         remotes_.clear();
+        looks_.clear();
         reset_local();
         round_loading_ = false;
         end_round();
@@ -1288,6 +1310,7 @@ private:
         if (client_) client_->send(net::client_message::leave_game());
         in_game_ = false;
         remotes_.clear();
+        looks_.clear();
         reset_local();
         list_requested_ = joined_requested_ = false;
         round_loading_ = false;
@@ -1720,6 +1743,7 @@ private:
             game_type_ = m.attributes.challenge_type;
             attributes_ = m.attributes;
             remotes_.clear();
+            looks_.clear();
             reset_local();
             round_loading_ = false;
             end_round();
@@ -1757,12 +1781,14 @@ private:
                 if (m.code == net::leave::QUIT) events_.push_back({"ID_ONLINE_EVENT_LEAVE", who, who + " left."}); // "{0:s} left."
                 else events_.push_back({"", who, who + (m.code == net::leave::KICKED_BY_HOST ? " was kicked." : " lost connection.")});
                 remotes_.erase(m.user_id);
+                looks_.erase(m.user_id);
             }
             break;
         case Kind::Kicked:
             say("You were kicked from the game");
             in_game_ = false;
             remotes_.clear();
+            looks_.clear();
             reset_local();
             round_loading_ = false;
             end_round();
@@ -1846,6 +1872,12 @@ private:
             if (m.code == net::proposal::BROADCAST && m.user_id != user_id_) {
                 client_->send(net::client_message::game_proposal(net::proposal::ACCEPT, m.activity));
                 say(name_of(m.user_id) + " proposed an activity");
+            }
+            break;
+        case Kind::Recipe: // another player's look; it can come before that player's join line, so it is kept by user id
+            if (m.user_id != user_id_) {
+                looks_[m.user_id] = Look{m.data, ++look_serial_};
+                std::cout << "ONLINE look of " << name_of(m.user_id) << ": " << m.data.size() << " bytes" << std::endl;
             }
             break;
         case Kind::GameReset: game_reset(m); break;
@@ -2148,6 +2180,14 @@ private:
     std::uint32_t game_ = 0;
     std::uint8_t slot_ = 0;
     std::map<std::uint64_t, Remote> remotes_;
+    struct Look {
+        net::Bytes bytes;
+        std::uint64_t serial = 0;
+    };
+    std::map<std::uint64_t, Look> looks_; // the Recipe each other player of the game sent last
+    std::uint64_t look_serial_ = 0;
+    net::Bytes local_look_;       // this game's own Recipe (empty until the game sets it)
+    double recipe_sent_at_ = -10.0;
     std::vector<std::string> messages_;
     std::vector<Event> events_;
     bool chat_enabled_ = false;
