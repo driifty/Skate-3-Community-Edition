@@ -7,6 +7,7 @@ extern "C" {
 #include "lualib.h"
 }
 
+#include <limits>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -135,7 +136,7 @@ int lua_native(lua_State* L) {
     const int n = lua_gettop(L);
     std::vector<ChallengeValue> args;
     args.reserve(static_cast<std::size_t>(n));
-    for (int i = 1; i <= n; ++i) args.push_back(ChallengeRuntime::read(L, i, 3));
+    for (int i = 1; i <= n; ++i) args.push_back(ChallengeRuntime::read(L, i, 5)); // 5: Race.StartRaceStats reads heat.Legs[i].SplitTimeTriggers[j]
     if (rt->trace_calls) {
         std::string line = std::string("CALL ") + lua_tostring(L, lua_upvalueindex(3));
         for (const auto& a : args) {
@@ -495,6 +496,7 @@ void ChallengeRuntime::change_state(const std::string& state) {
 
 void ChallengeRuntime::tick() {
     advance_timers();
+    if (after_timers) after_timers();
     pump();
 }
 
@@ -502,10 +504,15 @@ void ChallengeRuntime::advance_timers() {
     std::vector<int> expired;
     for (auto it = timers_.begin(); it != timers_.end();) {
         if (it->second.removed) { it = timers_.erase(it); continue; }
+        if (it->second.count_up) { // ChallengeTimer::UpdateTicks of a count-up timer: one up a tick unless paused; no expiry
+            if (!it->second.paused && it->second.frames != std::numeric_limits<int>::max()) ++it->second.frames;
+            ++it;
+            continue;
+        }
         if (skate2_rules) { // the Rust port's timers.rs update: flagged last update -> removed; at <= 0 -> flagged + expiry
             if (it->second.expired) { it = timers_.erase(it); continue; }
             if (it->second.frames <= 0) { expired.push_back(it->first); it->second.expired = true; ++it; continue; }
-            --it->second.frames;
+            if (!it->second.paused) --it->second.frames;
             ++it;
             continue;
         }
@@ -608,6 +615,24 @@ int ChallengeRuntime::add_timer(double seconds, bool hud) {
     const int id = ++timer_counter_;
     timers_[id] = Timer{static_cast<int>(static_cast<float>(seconds) * 60.0f), false, hud};
     return id;
+}
+
+int ChallengeRuntime::add_countup_timer() {
+    const int id = ++timer_counter_;
+    Timer t;
+    t.count_up = true;
+    timers_[id] = t;
+    return id;
+}
+
+void ChallengeRuntime::pause_timer(int id, bool paused) {
+    if (auto it = timers_.find(id); it != timers_.end() && !it->second.removed) it->second.paused = paused;
+}
+
+std::optional<int> ChallengeRuntime::timer_frames(int id) const {
+    const auto it = timers_.find(id);
+    if (it == timers_.end() || it->second.removed) return std::nullopt;
+    return it->second.frames;
 }
 
 void ChallengeRuntime::remove_timer(int id) {

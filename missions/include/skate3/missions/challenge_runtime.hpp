@@ -125,6 +125,14 @@ public:
     void remove_timer(int id);
     bool reset_timer(int id, double seconds);
     std::optional<double> timer_seconds_left(int id) const;
+    // ==== Death Race ==== cChallengeTimerManager's count-up timers and pause (the Rust port's timers.rs): a count-up
+    // timer steps up a frame a tick and never expires; a paused timer does not step. timer_frames = its tick count.
+    int add_countup_timer();
+    void pause_timer(int id, bool paused);
+    std::optional<int> timer_frames(int id) const;
+    // Run by tick() between the timers and the flush: the managers the game updates after its timers (the race manager).
+    // A host that calls advance_timers() and pump() itself calls it where its own order has them.
+    std::function<void()> after_timers;
     struct TimerView { int id; int frames_left; bool hud; };
     std::vector<TimerView> timers() const;
 
@@ -154,7 +162,7 @@ public:
     static ChallengeValue read(lua_State*, int index, int depth = 4);
 
 private:
-    struct Timer { int frames = 0; bool removed = false; bool hud = false; bool expired = false; };
+    struct Timer { int frames = 0; bool removed = false; bool hud = false; bool expired = false; bool count_up = false; bool paused = false; };
     struct Item { bool change = false; std::string name; ChallengeValue fields; };
     void deliver(const std::string& message, const ChallengeValue& fields);
     void run_handlers(const std::string& state, const std::string& message, int message_ref);

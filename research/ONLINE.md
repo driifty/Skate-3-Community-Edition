@@ -538,6 +538,61 @@ Skate 2 Rust port (its pause menu's row above Quit Game, `ClientMessage::LeaveCh
   through the prompt is relayed by the server; Leave Challenge taken in this port: the Rust game logs "Test ic left the
   challenge" and "back to lobby skate", and the next round loads with both. NOT seen: the Rust game's own screen (its capture
   mode ends when the game leaves the front end).
+- MORE RUNS AGAINST THE RUST GAME that morning (cmp_states.py, every script state change compared by tick): S.K.A.T.E. with a
+  kickflip on every turn of both games 42 of 42 on the same tick ("Trick set!", "Repeated Trick!", a letter), Spot Battle with
+  scored lines 28 of 28 through complete. Port to port: 1-Up with a scored line (the score bar "110 / 0 pts", "Score Set:
+  110", the letter, the round's winner).
+
+**Death Race (2026-11-17; WORK IN PROGRESS: offered only with `--online-skate2 ...race`, not by "all").** The Rust port plays
+online Death Races (net type 6, challenge type 19) by running Skate 2's race graph `r_2_2_dr_ur_02_ol` on a Skate 3 race's
+data. This port now does the same. Research: side-session notes `online-deathrace-rust.md` (the Rust side, by file and line)
+and `online-deathrace-s3.md` (this port's side).
+- **The graft** (`missions/src/skate2_challenge.cpp`, the Rust port's skate3.rs ONLINE_GRAFTS): template `r_2_2_dr_ur_02_ol`
+  with RaceType, VisualIndicators, RaceLocation (Skate 3's OnlineEndCameraLocation), StartLocation and RaceHeats from the
+  race's local data. New here: the **record join** (skate3.rs graft_records). A value of a record type (heat, leg, branch,
+  gate) names a record by class and key; the record is resolved when the challenge is built into the value itself (its
+  class's fields by name, on the first leaf record of its class in Skate 2's data with that record's own fields dropped; a
+  gate takes every field its Skate 3 parents give it; a leg's Skate 3 `Gates` is Skate 2's `RandomGates`). HOST: the Rust
+  binding resolves lazily through its database; the field names here are the identifiers in the graph's own chunks. Also:
+  a Skate 3 value of an enum type the Skate 2 binding gives as an int (a race's RaceType) is a number; an array field
+  without a value is its array object with Count 0, as attrib_lua.rs push_field gives it (this is for every Skate 2 graph).
+- **The race manager** (`missions/include/skate3/missions/challenge_race.hpp`): the Rust port's race.rs
+  (cChallengeRaceManager): legs of gate centres (a leg's SplitTimeTriggers: in Skate 3's races the finish volume alone),
+  each racer's estimated time to finish = distance along the legs / 9, ranks by its sort (finished, racing, left), the
+  leaderboard rows every 30 updates. Updated once a tick after the timers (`ChallengeRuntime::after_timers`; the online host
+  calls it after voting::update, before the effects, as system.rs orders them). HOST: plain float lengths where the Rust
+  port uses its VMX stand-ins.
+- **Natives** (`challenge_natives.cpp`, "==== Death Race ===="): Race.* (11), Map.AddRaceGate / CheckPoint / Finish /
+  RemoveRaceObject (handles only), VisualIndicators.AddTriggerIndicator / RemoveTriggerIndicator / RemoveByType (kept in
+  `ChallengeContext::trigger_indicators` for the host), ChallengeTimer count-up timers, pause and GetCountupTime /
+  GetCountdownTime (float ticks * 0.016666668), ChallengeManager.SwitchChallengeCamera (kept in
+  `ChallengeContext::challenge_camera`; nothing draws it yet), Trick.GetCompletedGrindDistance / IsDoingTrick /
+  IsSkaterInAir, Time.GetVisualGameTick, NIS.EnterOnlineNISUsingDefinition (through the game's enter_nis), and stubs for
+  sound, speech, replay, save and the AI racers. Skate 2's enum tables Race.eRaceType / eRaceGateAudio /
+  eRaceMusicProgress, VisualIndicators.eChallengeIndicators, ChallengeMusic.eSk8MissionMusicTrigger. Native arguments are
+  read five tables deep (was three: heat.Legs[i].SplitTimeTriggers[j]).
+- **The online host** (`online_challenge.hpp`): the frames' tester base, the mission index's trigger volume centres and
+  locations for the race manager; every trigger volume id in the joined heat records goes into the volumes the trigger
+  pass tests; the gates the script marks are drawn as indicators at the gate volume's box (HOST: Skate 3's ribbon
+  indicators racegate / racegate_finish).
+- **Run.** Lab (`tools/challenge_lab ... race_univ_01 --skate2 <Skate 2 db.big> --party 2 --online --game-mode 5 --auto`):
+  the whole graph from initial to complete, no missing native. Two hidden clients on the local server: start grid, 3-2-1,
+  run_heat, the first gate crossed on both games at the same tick, the board (RankNameTime) with the leader's time, the
+  180 s limit. AGAINST THE RUST GAME (it hosts `create:6:race_univ_01`, this port joins and pushes through the first gate):
+  14 of 14 state changes on the same tick through complete, and the same final ranks (this port 1, the Rust game 2).
+- **The course's markers** draw: the route's chevrons (the race's VisualIndicators) and a ribbon at every gate the script
+  marks. Their splines (right_chevron 0x1AE2503E38707, racegate 0x1AE2703E38707) are in visual_indicators_sk82.rx2 flagged 2
+  (not billboarded, the park markers' kind), which `find_indicator_spline_tu3` only gives when asked for world-space splines
+  too: `draw_indicators` now asks again that way (notes `online-deathrace-splines.md`). Seen: the next gate's ribbon across
+  the way ahead of the start grid, the board with the leader's time and the second racer's split. HOST: one gate style
+  (racegate; racegate_finish for RaceFinish); whether the next gate differs from the others in retail is unchecked.
+- **NOT done** (why the type is not offered by default yet): no race was FINISHED in any
+  run (nobody reached the finish volume: FinishPlayer, the finish camera, a finisher's time and results are unrun). The
+  results screen (eResultsLBType DeathRace: place, name, time) and the finish camera are not drawn. The heat's online scene
+  ("Online_RaceStarts_0N") goes through enter_nis: its length against the Rust game is unchecked beyond the runs above. The
+  Rust tester posts events for every trigger of the world (it entered 0x2c701706003d071c, not one of the heat's); here only
+  the heat's volumes post. FollowMe / TrickForTime race types (RaceType 1, 2, 4) are untested. No Online Challenge Map tab or
+  lobby label for net type 6 yet.
 
 **The Player List, Quit Session, the tabs (2026-11-15; the user: "player list has a UI use it", "i cant leave a game it
 doesnt do anything", "the carreer section is still there with nothing to press in online normally its just not there
