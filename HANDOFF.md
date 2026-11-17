@@ -1,3 +1,14 @@
+ONLINE: SPAWN STANCE + LEAVE CHALLENGE (2026-11-16 night, Claude online session). Branch `online`. Doc: research/ONLINE.md, the
+last two paragraphs of the chat section's neighbourhood ("Spawning in switch", "Leave Challenge").
+- SPAWN STANCE (7146c85): the online arrival teleport and online_host->teleport pass graph->natural_checkpoint_stance(), as Party
+  Play's turn teleports; without it a player riding switch / fakie spawned switch.
+- LEAVE CHALLENGE: the Rust port's pause row, not in TU3: a HOST row above Quit Session with its icon while the local player plays
+  a round (CrossbarMenuModel::leave_challenge_item_, facts.online_leave), No / Yes over the crossbar, Session::leave_challenge.
+- RELEASE VERSION 0.3.5 (bb67ce6): online/CMakeLists.txt default; builds\online-user is on it, the test folders online-dev /
+  online-natives and the local Rust checkout + scratch server are still 0.3.4.
+- A SECOND SESSION (skater-trace) is implementing the players' real skaters and the Edit Skater regression on branch
+  online-skaters (worktree skate3-online-skaters); merge it into online only on the user's word.
+
 ONLINE TEXT CHAT + THE EVENT LOG (2026-11-16 night, Claude online session; the user: T opens a text prompt, a chat view; then "top
 left and use the already existing popup message thing like skate 2 does"). Branch `online`. Doc: research/ONLINE.md "Text chat and
 the online event log".

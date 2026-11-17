@@ -913,7 +913,7 @@ public:
     std::string online_host_action_; // Host Actions' sub-option ("HostPrivacy")
     // The Challenge Map screen is about to open (true: by the Online Challenge Map row): the host fills its listings.
     void set_map_opening(std::function<void(bool online)> opening){pause_fe->map_opening=std::move(opening);}
-    void set_online_mode(std::string_view mode,bool host,bool round,bool is_private=false){
+    void set_online_mode(std::string_view mode,bool host,bool round,bool is_private=false,bool can_leave=false){ // can_leave: the Leave Challenge row
         if(pause_fe->active()&&!pause_fe->closed())return;
         crossbar_model->facts.online_private=is_private;
         const bool online_now=!crossbar_model->mode().variants.empty();
@@ -927,8 +927,8 @@ public:
             crossbar_model->set_mode(mode);
             std::cout<<"FE crossbar mode "<<crossbar_model->mode().key<<" (online)\n";
         }
-        if(crossbar_model->facts.online_host!=host||crossbar_model->facts.online_round!=round){
-            crossbar_model->facts.online_host=host;crossbar_model->facts.online_round=round;
+        if(crossbar_model->facts.online_host!=host||crossbar_model->facts.online_round!=round||crossbar_model->facts.online_leave!=can_leave){
+            crossbar_model->facts.online_host=host;crossbar_model->facts.online_round=round;crossbar_model->facts.online_leave=can_leave;
             crossbar_model->set_mode(mode); // the rows changed: back to the first row
         }
     }

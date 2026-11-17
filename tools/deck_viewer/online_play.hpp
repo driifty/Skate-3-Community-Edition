@@ -879,7 +879,11 @@ public:
     void send_vote(int score) {
         if (client_ && round_running_) client_->send(net::client_message::vote(score));
     }
-    // This game cannot play the round (the challenge did not load): the others go on without it.
+    // Leave Challenge is offered (the Rust port's can_leave_challenge): the local player plays the round and its script has
+    // not finished.
+    bool can_leave_challenge() const { return in_game_ && round_running_ && !round_complete_sent_; }
+    // This game leaves the round (the pause menu's Leave Challenge, or the challenge did not load): the server takes it out
+    // of the round, which goes on for the others as without a player who left the game; this game is back in the lobby.
     void leave_challenge() {
         if (client_ && (round_running_ || round_loading_)) client_->send(net::client_message::leave_challenge());
         round_loading_ = false;
@@ -1891,7 +1895,8 @@ private:
                 round_loading_ = false;
                 end_round();
             } else if (round_running_ && std::find(round_users_.begin(), round_users_.end(), m.user_id) != round_users_.end()) {
-                say(name_of(m.user_id) + " has left the challenge");
+                std::cout << "ONLINE " << name_of(m.user_id) << " has left the challenge\n";
+                events_.push_back({"", name_of(m.user_id), name_of(m.user_id) + " left the challenge."}); // the event log names them, as the Rust port's
                 player_left_round(m.user_id);
             }
             break;

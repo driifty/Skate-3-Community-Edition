@@ -495,6 +495,33 @@ exisiting like popup message thing like skate 2 does").**
   running game with the log readable beside it. NOT seen: a real keyboard (hidden runs cannot press keys; T, Enter and Esc are
   read as the other prompts' keys are), the live server, a line from the Rust game.
 
+**Spawning in switch (2026-11-16 night; the user: "when i spawn in sometimes im in switch, it was a bug in the party play
+build too so look how it fixed that").** Party Play's fix (main.cpp, the comment at `party->teleport`): TU3's teleport spawns
+the skater in PlayerUI's spawn stance (PlayerTeleportData.footForward -> Actor::SpawnFootForwardStance -> ResetToGivenStance),
+never in the stance being ridden, so its turn teleports pass `graph->natural_checkpoint_stance()` to `location_teleport`. The
+two online teleports did not (the arrival at a joined game's location, a round's teleports through `online_host->teleport`):
+without a foot `location_teleport` keeps `checkpoint_stance()`, the stance of that moment, which is the other foot while the
+skater rides switch or rolls fakie. Both now pass the natural stance. Seen: a two-client S.K.A.T.E. round on the local server,
+every arrival and round teleport logged with the natural stance. NOT reproduced: the switch spawn itself (the hidden test
+skaters stand still, so the old and the new foot are the same there).
+
+**Leave Challenge (2026-11-16 night; the user: "can you add a leave challenge button like we can do on skate 2, its in the
+rust port", "its not in skate 3 so just add it above the quit section and just reuse the icon for it").** A PC addition of the
+Skate 2 Rust port (its pause menu's row above Quit Game, `ClientMessage::LeaveChallenge`, tag 21); TU3 has no such row.
+- HOST row: `CrossbarMenuModel::leave_challenge_item_` = Quit Session's row (its icon) named LeaveChallenge, "Leave Challenge",
+  listed above Quit Session in the online modes' Multiplayer tab while `facts.online_leave` (`Session::can_leave_challenge`:
+  the local player plays the round and its script has not finished, the Rust port's rule).
+- The row asks first, as the Party Play rows (the crossbar stays up, `confirm_crossbar_row`): "Leave the challenge? You will
+  wait in the lobby until the others finish." No / Yes (the Rust port's wording, "pre-game lobby" there). Yes:
+  `Session::leave_challenge` sends the message and ends the round here (the Ended event takes the round's host and HUD down);
+  the server takes the player out of the round, which goes on for the others as without a player who left the game, and tells
+  everyone (`ChallengeLeave`): their event log reads "<name> left the challenge.".
+- Test aid: env `SKATE3_ONLINE_TEST_LEAVE=<round tick>` opens the pause menu from that tick of a round, walks to the row,
+  takes it and answers Yes (PNGs leave_row / leave_popup / leave_after in `SKATE3_ONLINE_SHOTS`).
+- Seen (two hidden clients, S.K.A.T.E., local server): the row above Quit Session with its icon, the popup, the leaver back in
+  the lobby with the round's host gone, the other game told and its round ended with its results; the next round started with
+  both again. NOT seen: with three or more players (the round going on for the others), the Rust game, a real pad.
+
 **The Player List, Quit Session, the tabs (2026-11-15; the user: "player list has a UI use it", "i cant leave a game it
 doesnt do anything", "the carreer section is still there with nothing to press in online normally its just not there
 at all").**
