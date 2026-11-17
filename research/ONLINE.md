@@ -522,6 +522,23 @@ Skate 2 Rust port (its pause menu's row above Quit Game, `ClientMessage::LeaveCh
   the lobby with the round's host gone, the other game told and its round ended with its results; the next round started with
   both again. NOT seen: with three or more players (the round going on for the others), the Rust game, a real pad.
 
+**The rest of the event log, and the first runs against the real Rust game (2026-11-17 morning).**
+- The lines the Skate 2 Rust port logs now go to the event log here too, in TU3's wording (`Session::take_events`, main.cpp
+  `online_log_line`): a new host ("{0:s} is now the host", ID_ONLINE_EVENT_ADMIN_TRANSFER; the Rust port's key is Skate 2's
+  ID_ONLINE_EVENT_HOST_CHANGE), the session made private / public by its host (ID_ONLINE_EVENT_PRIVATE_SESSION / _PUBLIC_SESSION),
+  the session moving (ID_ONLINE_EVENT_CHANGED_SETTINGS, then "Moving to {0:s}: {1:s}"; both were central messages), a player
+  who joins during the local player's round ("<name> has joined pre-game lobby.", the Rust port's own line), "<name> has left
+  the challenge.", "You were removed from the challenge (out of sync)." when the server takes this game out of a round. A member
+  who was not in the local player's round leaves unlogged, as there. Every line is also printed ("ONLINE log: ...").
+- Test aids: env `SKATE3_ONLINE_TEST_PRIVATE=<seconds>`, `SKATE3_ONLINE_TEST_MOVE=<seconds>:<challenge>`.
+- Seen port to port (lg_A / lg_B): "Test lg_A has made the session private.", "The Host has changed the game settings.",
+  "Moving to Spot Battle: The Kink", "Test lg_A left.", "Test lg_B is now the host".
+- AGAINST THE RUST GAME (scratchpad interop-run.ps1 -HostOurs, the 0.3.4 test build as the second player of a S.K.A.T.E. game):
+  its chat line (SKATE2_DIAGNOSTIC_ONLINE_CHAT) shows in this port's event log under "RustA joined."; this port's line typed
+  through the prompt is relayed by the server; Leave Challenge taken in this port: the Rust game logs "Test ic left the
+  challenge" and "back to lobby skate", and the next round loads with both. NOT seen: the Rust game's own screen (its capture
+  mode ends when the game leaves the front end).
+
 **The Player List, Quit Session, the tabs (2026-11-15; the user: "player list has a UI use it", "i cant leave a game it
 doesnt do anything", "the carreer section is still there with nothing to press in online normally its just not there
 at all").**

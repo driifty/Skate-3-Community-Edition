@@ -12730,20 +12730,33 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // ID_ONLINE_EVENT_ lines there and the Skate 2 Rust port its chat: five lines, twenty seconds each, a chat line
                     // "[name]: line" broken into rows of 50 characters. Without the movie (no game data) they are central messages.
                     static bool online_chat_heard=false;
+                    const auto online_log_line=[&](std::string online_text){ // one line into the event log (in rows), else a central message
+                        std::cout<<"ONLINE log: "<<online_text<<'\n';
+                        if(auto* online_log=menu?menu->hud_eventlog_screen():nullptr)for(auto& online_row:online_play::Session::event_rows(online_text))online_log->add("#"+online_row);
+                        else online_notices.push_back(std::move(online_text));};
                     for(auto& online_event:online.take_events()){
                         std::string online_line=online_event.text;
-                        if(online_event.key.empty())online_chat_heard=true;
+                        if(online_event.chat)online_chat_heard=true;
                         if(menu&&!online_event.key.empty()){ // the game's own wording: "{0:s} joined."
                             std::string online_format=menu->localize_utf8(online_event.key);
                             if(const auto online_at=online_format.find("{0:s}");online_at!=std::string::npos){online_format.replace(online_at,5,online_event.name);online_line=std::move(online_format);}}
-                        if(auto* online_log=menu?menu->hud_eventlog_screen():nullptr)for(auto& online_row:online_play::Session::event_rows(online_line))online_log->add("#"+online_row);
-                        else online_notices.push_back(std::move(online_line));}
+                        online_log_line(std::move(online_line));}
                     if(menu&&menu->hud_eventlog_screen()){
                         if(!online.in_game())menu->hud_eventlog_screen()->clear(); // FE::OnlineEventLog::Clear: the game left, the connection lost
                         static const std::string online_view_shots=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e)v=e;std::free(e);return v;}();
                         static std::uint64_t online_view_shot_frame=0; // test aid (HOST): a PNG a moment after the first chat line came (a client that only listens)
                         if(!online_view_shots.empty()&&online_chat_heard&&online_view_shot_frame==0)online_view_shot_frame=viewer.presented_frames()+20;
                         if(online_view_shot_frame&&viewer.presented_frames()==online_view_shot_frame){viewer.request_screenshot(std::filesystem::path(online_view_shots)/"chat_heard.png");std::cout<<"ONLINE event log: "<<menu->hud_eventlog_screen()->lines()<<" line(s)\n";}
+                    }
+                    { // test aids (HOST): env SKATE3_ONLINE_TEST_PRIVATE=<seconds> turns the session private that long into a game (the host's
+                      // Host Actions row), env SKATE3_ONLINE_TEST_MOVE=<seconds>:<challenge> moves the session there (Move to Challenge).
+                        static const std::string online_private_test=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_PRIVATE")==0&&e)v=e;std::free(e);return v;}();
+                        static const std::string online_move_test=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_MOVE")==0&&e)v=e;std::free(e);return v;}();
+                        static bool online_private_done=false,online_move_done=false;
+                        if(!online_private_test.empty()&&!online_private_done&&online.in_game()&&online.seconds_in_game()>std::atof(online_private_test.c_str())){
+                            online_private_done=true;std::cout<<"ONLINE test: session private "<<(online.set_private(!online.game_private())?"asked":"refused")<<'\n';}
+                        if(const auto online_colon=online_move_test.find(':');online_colon!=std::string::npos&&!online_move_done&&online.in_game()&&online.seconds_in_game()>std::atof(online_move_test.c_str())){
+                            online_move_done=true;std::cout<<"ONLINE test: move to "<<online_move_test.substr(online_colon+1)<<' '<<(online.move_game(online_move_test.substr(online_colon+1))?"asked":"refused")<<'\n';}
                     }
                     if(!online_say.empty()&&online.in_game()&&online.seconds_in_game()>5.0){ // --online-say
                         std::cout<<(online.send_chat(online_say)?"ONLINE said in the chat: ":"ONLINE could not send the chat line (1 to 200 printable ASCII characters): ")<<online_say<<'\n';online_say.clear();}
@@ -12923,7 +12936,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                         // The session's own travel: the host moved the game to another district, or the game joined is in one.
                         if(const auto online_move=online.take_move()){
-                            online_notices.push_back(menu->localize_utf8("ID_ONLINE_EVENT_CHANGED_SETTINGS"));
+                            // Both lines in the event log, as OnlineEventLog::AddLocationChangeMessage puts them (the Rust port's online_game_change).
+                            online_log_line(menu->localize_utf8("ID_ONLINE_EVENT_CHANGED_SETTINGS"));
                             std::string online_line=menu->localize_utf8("ID_ONLINE_MOVING_LOCATION");
                             if(!online_move->title_id.empty()){ // "Moving to {0:s}: {1:s}"
                                 const char* online_type_id=online_move->net_type==online_play::net::challenge::OWN_THE_SPOT?"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE":online_move->net_type==online_play::net::challenge::HALL_OF_MEAT?"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE"
@@ -12933,7 +12947,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 online_put("{0:s}",menu->localize_utf8(online_type_id));online_put("{1:s}",menu->localize_utf8(online_move->title_id));
                                 if(online_format.find('{')==std::string::npos&&!online_format.starts_with("ID_"))online_line=online_format;
                             }
-                            online_notices.push_back(online_line);
+                            online_log_line(online_line);
                         }
                         if(const auto online_to=online.take_travel())online_travel_stem=*online_to;
                         if(!online_travel_stem.empty()&&online_travel_stem!=online.map()){ // another district: its map next to this one (as Party Play's travel), else the worlds' / the Challenge Map's
