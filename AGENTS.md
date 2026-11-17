@@ -68,8 +68,14 @@ and `HANDOFF.md` before substantive work. Claude reads the same files through
   them. `--hidden` viewer runs mute all audio by default (pass `--hidden-audio`
   only for work on the audio itself; on the `sounds` branch prefer
   `--audio-out null` or `wav:<path>`, which run the audio but play nothing).
-  `.TESTING BUILDS\<name>.bat` launchers pass `--mute-audio` unless the build
-  is for listening to audio. Playtest builds pass `--mute-audio` too.
+  That is for automated runs only. Builds the USER launches have sound (user
+  rule, 2026-11-17: "make all test builds have sound please and put it in the
+  rules"): a `.TESTING BUILDS\<name>.bat` launcher never passes `--mute-audio`.
+- Every `.TESTING BUILDS\<name>.bat` launcher passes `--config "%~dp0config.ini"`:
+  the one shared `.TESTING BUILDS\config.ini`, so all test builds play with the
+  same settings (user, 2026-11-17: "a global config file in the root of the
+  testing build cause i want the same settings for all"). No launcher makes or
+  reads a config of its own build; a build that lacks a setting only warns.
 - Test runs must not read the user's controllers either: `--hidden` turns real gamepads off (`--hidden-controller`
   only for input work), so a test skater never moves or accepts anything from the user's pad.
 - Typed text goes through the one text-entry framework (user rule, 2026-11-12):
