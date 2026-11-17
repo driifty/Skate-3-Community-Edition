@@ -13,6 +13,7 @@
 //
 // The session is one per process (Session::instance()): run_viewer is entered again for every map load and the connection
 // has to outlive it. Off unless config.ini says `online = on` (or --online); never in a --hidden run without --online.
+#include "skate3/online/audio_record.hpp"
 #include "skate3/online/client.hpp"
 #include "skate3/online/release.hpp"
 #include "skate3/io/long_path.hpp"
@@ -56,9 +57,11 @@ struct Settings {
     // e.g. 1up_univ_02), `auto_join` = join (or make) the district's public online free skate.
     std::string challenge;
     bool auto_join = false;
-    // HOST (no lobby screen yet): the game's host starts the challenge this many seconds after enough skaters are in
-    // (0 = never), and again after every round.
-    double start_seconds = 15.0;
+    // Test aid (--online-start): the game's host starts the challenge this many seconds after enough skaters are in, and
+    // again after every round. 0 (the default) = never: the host starts it with Start Challenge, as in TU3 and the Skate 2
+    // Rust port (GoToStartChallenge's GameRequest(1); neither game starts a round by itself). The user, 2026-11-17: "weirdly
+    // challeneges are starting and it keeps flashing challenge starts in 15 seconds".
+    double start_seconds = 0.0;
     bool start_alone = false; // test aid: start with one player where the challenge's type allows it
     bool operator==(const Settings&) const = default;
 };
@@ -691,6 +694,9 @@ struct Remote {
     bool hud_following = false;
     std::uint32_t hud_tick = 0;
     std::optional<online_hud::Record> hud_last;
+    // The audio records passed so far (Session::sample): the tick they are followed to.
+    bool audio_following = false;
+    std::uint32_t audio_tick = 0;
 };
 
 // What the game draws for one remote this frame.
@@ -713,6 +719,9 @@ struct RemoteView {
     // and the newest one: what a watching game's trick display shows.
     std::vector<online_hud::Step> hud_steps;
     std::optional<online_hud::Record> hud_latest;
+    // The player's audio record at the moment on show (world positions), with the wheels that landed on the ticks passed
+    // since the last frame drawn; none before one arrived or from a game that sends none. The game's remote board plays it.
+    std::optional<net::SkaterAudioRecord> audio;
 };
 
 class Session {
@@ -1206,6 +1215,9 @@ public:
     // game is itself watching.
     // This game's own trick HUD record of the tick (online_hud_record.hpp encode): every frame carries the latest one.
     void set_local_hud(std::vector<std::uint32_t> words) { local_hud_ = std::move(words); }
+    // This game's audio record of the tick (online/audio_record.hpp): every frame carries the latest one, and the other
+    // games play this skater's board from it.
+    void set_local_audio(const net::SkaterAudioRecord& record) { local_audio_ = record; }
     void set_local_camera(const Mat4& camera, float fov_degrees) {
         const Quat q = quat_of(camera);
         local_camera_ = {camera[12], camera[13], camera[14], q.x, q.y, q.z, q.w, fov_degrees};
@@ -1239,6 +1251,11 @@ public:
         frame.header[net::ROOT_WORD + 6] = float_bits(root[14]);
         frame.header[net::SPEED_WORD] = float_bits(speed);
         frame.hud = local_hud_;                                         // the trick HUD record (empty before the first scoring tick)
+        if (local_audio_) { // the tick's audio record, its positions about the root (the Rust port's relative_to_root)
+            auto [floats, words] = net::flatten(net::relative_to_root(*local_audio_, {root[12], root[13], root[14]}));
+            frame.audio_floats = std::move(floats);
+            frame.audio_words = std::move(words);
+        }
         frame.header[47] = 0x0000FF00u;                                // player 0, opaque
         frame.header[48] = 0xC000u | (teleported ? 0x1000u : 0u);      // local, collidable, teleported
         // A run ends in a sample (the tick that carries the pose): every third tick, and a teleport and the tick after.
@@ -1437,10 +1454,9 @@ private:
         std::size_t ready = local_started_ ? 1 : 0;
         for (const auto& [id, remote] : remotes_) ready += remote.newest ? 1 : 0;
         const std::size_t needed = settings_.start_alone ? challenge_min_players(game_type_) : std::max<std::size_t>(2, challenge_min_players(game_type_));
-        if (ready < needed || ready != remotes_.size() + 1) {
-            start_at_ = 0.0;
-            return;
-        }
+        // A countdown once announced runs on while someone's frames lapse (a skater loading, a moment's loss): it used to
+        // start over and announce itself again each time, which flashed "The challenge starts in 15 seconds" over and over.
+        if (ready < needed || ready != remotes_.size() + 1) return;
         if (start_at_ == 0.0) {
             start_at_ = now_ + settings_.start_seconds;
             say("The challenge starts in " + std::to_string(static_cast<int>(settings_.start_seconds + 0.5)) + " seconds");
@@ -1707,6 +1723,7 @@ private:
                     from->playout = {};
                     from->last_run_end.reset();
                     from->hud_following = false;
+                    from->audio_following = false;
                 }
                 if (!from->newest || *from->newest < tick) from->newest = tick;
                 if (held_update_ || loading_) from->playout.held(tick);
@@ -2144,6 +2161,21 @@ private:
             for (int k = 0; k < 3; ++k) p[static_cast<std::size_t>(k)] += (p2[static_cast<std::size_t>(k)] - p[static_cast<std::size_t>(k)]) * t;
         }
         view.root = rigid(q, p[0], p[1], p[2]);
+        // The audio record of the frame on show, its positions about the root shown (the Rust port's remote_skater.rs:
+        // `before`'s record, at_root); none from a game that sends none. Wheels that touched down on the ticks passed since
+        // the last frame drawn are gathered, so a landing between two drawn frames is not lost.
+        if (auto record = net::unflatten(before->second.audio_floats, before->second.audio_words)) {
+            for (auto it = remote.frames.upper_bound(remote.audio_tick); it != after && remote.audio_following; ++it)
+                if (auto passed = net::unflatten(it->second.audio_floats, it->second.audio_words))
+                    for (std::size_t w = 0; w < 4; ++w)
+                        if (passed->wheel_landed[w] && !record->wheel_landed[w]) {
+                            record->wheel_landed[w] = true;
+                            record->wheel_impact_strength[w] = passed->wheel_impact_strength[w];
+                        }
+            view.audio = net::at_root(*record, p);
+        }
+        remote.audio_following = true;
+        remote.audio_tick = key;
         // Pose: the samples at and after the tick on show.
         const net::NetFrame* pose_before = nullptr;
         const net::NetFrame* pose_after = nullptr;
@@ -2280,6 +2312,7 @@ private:
     std::optional<Quat> last_root_;
     std::optional<std::array<float, 8>> local_camera_, last_camera_; // set_local_camera; the one last sent
     std::vector<std::uint32_t> local_hud_;                           // set_local_hud
+    std::optional<net::SkaterAudioRecord> local_audio_;              // set_local_audio
     std::uint32_t wire_tick_ = 0, run_tick_ = 0;
     std::uint64_t local_ticks_ = 0;
     bool local_started_ = false, last_teleport_ = false, recipe_sent_ = false;

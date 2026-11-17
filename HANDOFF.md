@@ -1,3 +1,15 @@
+ONLINE: OTHER PLAYERS' SOUND, SCORE BAR, DROPPER, NO AUTO START (2026-11-17 night, Claude online session). Branch `online`.
+Doc: research/ONLINE.md "Other players' sound, the score bar, the object dropper"; session notes online.md checkpoint 51.
+- SOUND: every frame carries the audio record (online/audio_record.hpp, the Rust port's layout); the nearest other skater
+  within 30 m plays its board's rolling on TU3's second CSTATE_Player (BoardRollingAudio set_remote_board, MixMap group 1,
+  rwac::SkateBoard local=false). Pops / landings / grinds / bails of other players: NOT yet. Not run against the Rust game.
+- SCORE BAR: fe_format's {0:points} / {0:d} = atoi + grouping (the "15,902 / 15" bug); B held during a run (user rule).
+  The movie's box never widens (TU3's own); a host widening was tried and dropped (the visible box is not the shape scaled).
+- AUTO START off by default (Start Challenge, as TU3 / Rust); --online-start N keeps the test countdown, announced once.
+- DROPPER off in an online game (quick-menu row hidden, LB + B refused, an open spawner closed).
+- A SECOND SESSION (local_42ad6eb8, branch skate2-world, worktree ..\skate3-skate2-world) built San Vanelona + a Skate 2 tab;
+  merge into online only on the user's word.
+
 ONLINE DEATH RACE, WORK IN PROGRESS (2026-11-17 morning, Claude online session). Branch `online`. Doc: research/ONLINE.md "Death
 Race"; research notes side-session `online-deathrace-rust.md`, `online-deathrace-s3.md`, session log `online.md` checkpoints 45+.
 - WHAT RUNS: Skate 2's race graph on a Skate 3 race (graft + record join in missions/src/skate2_challenge.cpp, race manager

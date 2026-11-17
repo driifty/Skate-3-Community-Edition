@@ -1,6 +1,7 @@
 // Online play's wire layer (online/): the primitives against their RFCs' test vectors, the codecs' round trips, the
 // replay-frame coder under loss, and two transport endpoints over a lossy link. The interoperability check against
 // the Rust server itself is skate3_online_probe (research/ONLINE.md).
+#include "skate3/online/audio_record.hpp"
 #include "skate3/online/client.hpp"
 #include "skate3/online/codec.hpp"
 #include "skate3/online/crypto.hpp"
@@ -882,9 +883,34 @@ void captured_looks(const std::filesystem::path& folder) {
     std::cout << "online_net_tests: " << seen << " captured character(s) checked\n";
 }
 
+// The audio record (audio_record.hpp): the Rust port's layout (123 floats; 35 integers then 2 words of 43 flags), a round
+// trip, a short list refused, and the positions about the root (the Rust test `records_round_trip`).
+void audio_records() {
+    SkaterAudioRecord record;
+    const auto [empty_floats, empty_words] = flatten(record);
+    check(empty_floats.size() == 123 && empty_words.size() == 37, "audio record layout: 123 floats, 37 words");
+    record.centre_of_mass = {1.f, 2.f, 3.f, 0.f};
+    record.wheel_pos[3] = {-4.f, 5.5f, 6.f, 1.f};
+    record.is_manual = true;
+    record.wheel_landed = {true, false, true, false};
+    record.averaged_skeleton_collision_info.is_face_contact = true;
+    record.raw_scorable_id = -7;
+    record.hom_score = 1234;
+    record.hom_effect_enabled = true;
+    const auto [floats, words] = flatten(record);
+    check(unflatten(floats, words) == record, "audio record round trip");
+    check(!unflatten(std::vector<float>(floats.begin(), floats.begin() + 10), words), "a short audio record is refused");
+    check(!unflatten(floats, std::vector<std::uint32_t>(words.begin(), words.begin() + 3)), "an audio record without its words is refused");
+    const std::array<float, 3> root{100.f, -40.f, 900.f};
+    const auto relative = relative_to_root(record, root);
+    check(relative.wheel_pos[3] == Lanes{-104.f, 45.5f, -894.f, 1.f}, "audio record positions about the root");
+    check(at_root(relative, root) == record, "audio record positions back at the root");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    audio_records();
     remote_looks();
     if (argc > 1) captured_looks(argv[1]);
     crypto_vectors();

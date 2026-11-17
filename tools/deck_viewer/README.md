@@ -2739,13 +2739,15 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   Multiplayer, **Online Challenge Map**, which opens the Challenge Map screen with TU3's online listings: tabs Freeskate
   (Solo Freeskate Here, the districts' locations), Versus (Quick Match, Spot Battle, Hall Of Meat Battle, S.K.A.T.E., 1-Up
   and their spots) and Sessions (the games on the server); a spot's details offer Join Public Game / Create Private Game,
-  and Move to Challenge to the host of a session (everyone follows, across districts too). The other players show as copies
-  of the player's own skater under their names. **F6** lists the other games in the game's popup (Join this game / Next
+  and Move to Challenge to the host of a session (everyone follows, across districts too). The other players show as their
+  own skaters under their names; the nearest one within 30 m is heard (its board's rolling, from the audio record its frames
+  carry, on TU3's second skater sound state: research/ONLINE.md). No object dropper in an online game. **F6** lists the other games in the game's popup (Join this game / Next
   game / Stay here); a game on another district is joined by loading that district. Test aid `--online-join`: straight
   into the district's public free skate. With `online_challenge = <name>` (a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district: `1up_univ_02`,
   `skate_univ_01`, `ots_univ_01_ol`, `hom_univ_01` ...; those the bank marks AvailableOnline) it joins or makes that
   challenge's game and plays its rounds (the challenge runs on every game from each player's own facts; whoever made the
-  game starts it 15 s after a second skater arrives: `--online-start SECONDS`). 1-Up games are shared with the Skate 2 PC
+  game's host starts it with Multiplayer > Start Challenge; test aid `--online-start SECONDS` starts it that long after a
+  second skater arrives). 1-Up games are shared with the Skate 2 PC
   port's players (run against that game: every state change on the same tick). S.K.A.T.E., Spot Battle and Hall of Meat
   are shared too when the user's Skate 2 data is found (config.ini `skate2_data`, or a `skate 2 data` folder beside the
   game's): that port runs SKATE 2's scripts for them, and so does this one then (`missions/skate2_challenge.*`,

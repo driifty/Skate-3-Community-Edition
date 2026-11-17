@@ -116,9 +116,12 @@ the same tick order, so turns, scores and results come out of the shared run.
   round is over. A player who leaves is disconnected at the first tick its facts are missing (`playerdisconnected`).
 - HUD: the Party Play screens the same graphs drive (hudcentral, the timer, the leaderboard, the 3-2-1), the
   challenge effect fade. The local skater is pinned / teleported by the script; the others move on their own games.
-- HOST (labelled in the code): no lobby screen yet, so the game's host starts the challenge 15 s after a second
-  skater is in the world (`--online-start SECONDS`, 0 = never; `--online-start-alone` test aid) and again after each
-  round; voting is off (`GameMode.GetMinPlayersForVoting` answers 99 online: the voting HUD is not ported, retail
+- The host starts the challenge with Multiplayer > Start Challenge (TU3's ONLINE_CHALLENGE host list; the Rust
+  port's GoToStartChallenge sends the same GameRequest(1)); neither game starts a round by itself. Test aid
+  `--online-start SECONDS`: the host starts it that long after enough skaters are in and again after each round (until
+  2026-11-17 this was on by default at 15 s and restarted its countdown, announcing it again, whenever someone's
+  frames lapsed: the user saw "The challenge starts in 15 seconds" flash and rounds start unasked); `--online-start-alone`
+  lets one player start the types the server allows it. Voting is off (`GameMode.GetMinPlayersForVoting` answers 99 online: the voting HUD is not ported, retail
   needs 3 players for it); presentations, scenes and highlight reels are not played and complete on the next tick;
   while the simulation does not step (pause menu) the skater stands and its facts still go out; a game that fell
   behind sends up to three standing ticks more per tick to catch up.
@@ -848,6 +851,55 @@ clothing (the Rust port's linked Skate 3 data: its recipe then names files this 
 **KNOWN COSTS:** a swap freezes the game for the rebuild (0.3 to 0.5 s) whenever a player arrives or changes skater; a
 created skater's part this game lacks (a DLC pack not installed) is left out, not replaced by the slot's default part.
 
+## Other players' sound, the score bar, the object dropper (2026-11-17 night)
+
+The user, after playing with another player: "sounds betweek clients just dont work idk how wispp does it", "object dropper
+should be disabled in online", "the score display is like updating based in the best score while im in a run it should
+update ... after a run and it should also expand to fit more score", "it keeps flashing challenge starts in 15 seconds".
+
+- **The audio record** (`online/include/skate3/online/audio_record.hpp`): what the Rust port sends in every frame (its
+  `online/audio_record.rs`): Skate 2's `SkaterAudioPhysOut`, the PhysOut values `AudioPresentation::FillSkaterData`
+  (0x827f4c48) reads, flattened in that port's `visit` order: 123 floats, 35 integers, then 43 flags packed into 2 words;
+  the centre of mass, deck and wheel positions as offsets from the frame's root. This port sent none, so a Rust game heard
+  nothing from a Skate 3 player, and this port played nothing of anyone. Now main.cpp fills one each simulation tick (before
+  the tick's audio block, whether or not the game has sound) from the values the local skater's own sound reads: the COM and
+  its velocity, the deck's position / velocity / nose / up, the solved wheel contacts and points, the wheels' surface tags
+  and seam patterns, the ground speed, grind / bail / manual / brake / push, the state number (500s = off the board, as both
+  games number them). PROVISIONAL: the hips' Y axis is the deck's nose; a wheel's landing strength is its speed into the
+  ground at touchdown; no scorable id (Skate 2's numbering differs) and no grind type. `Session::sample` decodes the record
+  of the frame on show at the root shown (`RemoteView::audio`), with the wheel landings of the ticks passed since the last
+  frame drawn OR-ed in. Test: `online_net_tests` (the layout's counts, a round trip, a short list refused, the root offsets).
+- **Playing it: TU3's second CSTATE_Player.** `CSTATEMGR_Player::EnterGamePlay` makes two states with every player object;
+  `UpdateParams` attaches the local skater and another skater within 30 m of microphone 0 (the Rust port's
+  `PlayerManager`, `player/mod.rs`). The second state's objects are the MixMap's second instances (`RETAIL_INSTANCES`: slot
+  1 has two). `BoardRollingAudio` (viewer/src/grain_audio_output.hpp) now holds that state's board: a second
+  `rwac::SkateBoard` with `local` false (TU3's non-local branches: one rolling slot, no distortion / modulation / pattern
+  ducking), its own four grain timers, InitSFX on attach and Destroy on detach. Each tick it writes PlayerPhysics
+  ctl(1, 0, 1) as `UpdateNicotine` (0x8253dc30) does for a non-local skater: input 9 = not the local player, 11 = the bail,
+  12 = the NPC wheel type (the opposite of the local skater's, `GetNPCWheelType` 0x8254fee0), 13 = the speed relative to the
+  local skater capped and slewed by GeneralAttributes RelativeSpeed; the positions ctl(1, 1, 1) / ctl(1, 2, 1); the board's
+  SetDMixInput writes go to obj(1, 0, 1), and its UpdateParams / ProcessUpdate run in TU3's group A / B order beside the
+  local board's. main.cpp picks the skater: within 30 m of the camera (the listener), the one playing while it stays in
+  range, else the nearest (HOST: TU3 takes the first in range in the frame's order). Only the board's rolling plays for it:
+  that state's contacts (pops, landings), rail, tricks, clothing and footsteps are not run yet.
+  RUN (online-sound.ps1, two hidden clients, the listener's sound to a WAV): the rider attached ("BOARD_ROLLING remote board
+  attached"), its rolling level 3818 / grain volume 0.117 at 4.9 m/s 7 m away, 371 / 0.011 at 0.46 m/s 21 m away, 0 at rest.
+  A second run with the rider arriving 35 s later: attached on its arrival, detached when it left ("no other skater in
+  range"); the listener's level rose 1 to 1.5 dB over the flat -28 dBFS ambience while the rider rolled at 5 to 9 m/s 5 to
+  12 m away; the WAV's peak (-3.1 dBFS, the spawn) the same as the listener alone.
+  NOT RUN: against the real Rust game (does it hear this port's record; does this port hear its), by ear.
+- **The score bar** (hud2/dpo): "15,902 / 15" came from main.cpp passing the grouped number into ID_DPO_STR_POINTS's
+  `{0:points}`, which `fe_format` read with stod (15). The retail rule (the Rust port's localizer, ProcessPoints 0x8255a468 /
+  the integer token): `points` and `d` read the argument as atoi and print it grouped. `fe_format` does that now and the
+  callers pass the plain number ("98,765 pts"). HOST (the user's rule): the round's best (B) is held while the bar is up for
+  a run and catches up when it hides; the run's score (A) counts on. The bar's width: TU3's movie never resizes its box (the
+  clip tree, test aid `SKATE3_ONLINE_TEST_DPO=<a>:<b>`: mDPO.mPrimary's shape keeps x-scale 100; AlignText only slides the
+  numerator and the separator left of the denominator). "123,456 / 98,765 pts" fits inside it; ten-digit scores run past its
+  left end, as they would in TU3. A host widening was tried (x-scaling that shape) and dropped: the visible box did not move,
+  so it is drawn by something else. What the user saw ("15,902 / 15", a best that looked cut off) was the formatting bug.
+- **Auto start**: off by default (above, "Challenges"). **The object dropper**: no quick-menu row, LB + B refused and an open
+  world spawner closed while in an online game (props are this game's own; nobody else would see them).
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes
@@ -856,7 +908,7 @@ created skater's part this game lacks (a DLC pack not installed) is left out, no
 - No protocol field says which physics a player uses (the Rust port's `skate3_physics` flag is local only), so
   nothing is reported.
 - Remote looks: done 2026-11-17 ("Other players' skaters" above; its own open items are listed there). Remote
-  sound (the audio record), chat entry, freeskate activities (Skate 3's `freeskate_ol_*` type 42 graphs), Death Race
+  sound: the board's rolling only (above); its pops, landings, grinds and bails are not played. Chat entry, freeskate activities (Skate 3's `freeskate_ol_*` type 42 graphs), Death Race
   (`race_shared`), 1-Up's score-to-beat bar and Hall of Meat's scoring HUD, the results screen of Spot Battle and Hall
   of Meat (the rows show as central messages). Done since this list was first written: the trick HUD record, spectating
   cameras, the online menus and the session browser, the voting HUD, the versus results screen (sections above).
