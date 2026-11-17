@@ -1,3 +1,15 @@
+DMO-FRAME-DROPS MERGED (2026-11-17 evening, the dmo-frame-drops side session; user: "eh just merge it"). The branch was rebased
+onto main b9eaf43 and built + ctest in its worktree (181/181, including board_world_split_query_runs), then merged with --no-ff as
+a6afff4. Not pushed. Corrections to the two entries below:
+- The cherry-picked stream-focus commit dropped out in the rebase (main already had 16f54aa), so main has it once.
+- "1000 m straight above" is the flat-ground case. The hide direction is the board's last wheel / ground normal
+  (`op.hide_direction_464=out.wheel_normal`), so on a slope the hidden board is also displaced sideways (about 500 m at 30 deg). That
+  is probably what caused the stream-focus "white low-detail world" (INFERRED, not run). local_skater's 3-D test covers both cases.
+- The `.TESTING BUILDS\dmo-frame-drops-old-upload.bat` launcher named in the side-session notes was deleted.
+Left as they were (the user didn't ask to delete them): worktree `..\skate3-dmo-frame-drops`, branch `dmo-frame-drops`, test
+build `.TESTING BUILDS\builds\dmo-frame-drops` + `dmo-frame-drops.bat`, IDA copy sk83_tu3-dmofd.i64. build-main and the playtest
+were not rebuilt; the playtest (269237) still has both bugs.
+
 DMOs FLASH FOUND AND FIXED (2026-11-17 evening, the same dmo-frame-drops side session; the user ran the old-upload A / B launcher:
 "ye old build it does it you can see it in the clip at the end"). It supersedes the "Not done: DMOs flash not reproduced" line in the
 entry below. After a kickout or runout, TU3 hides a board left more than 30 m behind: it puts it 1000 m straight above the skater
