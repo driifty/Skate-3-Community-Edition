@@ -105,6 +105,7 @@ const uint FLAG_DECAL_CLAMP = 1u, FLAG_TWO_SIDED = 4u, FLAG_DYNAMIC_LIT = 8u;
 const uint FLAG_HAIR_PASSES = 16u;
 const uint FLAG_COLORIZE = 512u; // visual_material_flags::colorize; bits 16..23 the actor look slot
 const uint FLAG_CULL_BACK = 1024u; // visual_material_flags::culls_back (TU3 effect rasterizer state, research/CULLING.md)
+const uint FLAG_SKATE2_LIGHTMAP = 8192u; // ==== skate 2 world ==== visual_material_flags::skate2_lightmap (m3.z = chroma id | channel << 30)
 
 uint hash(uint x) {
     x ^= x >> 16; x *= 0x7feb352du;
@@ -239,6 +240,18 @@ void main() {
     // generated/anisotropic mips: the existing recomp's scene.hlsl records this
     // fetch as clamped, bilinear, mip 0 (canopy/awning brightness mismatch).
     vec3 lightmap = textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb;
+    // ==== skate 2 world ==== (research/SKATE2_WORLD.md) a Skate 2 environment material: four grey lightmaps in one texture's channels,
+    // the material's LightMapDot selector picking one (R, G, B, or 0.33 / 0.34 / 0.33), coloured by the chromaticity texture at the same
+    // uv: light = selected^2 x chroma x 4.5 (Rust building_material.wgsl / simple_materials.wgsl, Skate 2's (4.5, 4.5, 4.5, 1.5)
+    // lightmap constant). Kept in this shader's gamma-space lightmap (its square is the light). PROVISIONAL: Skate 2's normal-map,
+    // specular and shadow terms of its programs are not ported; the rest of this path is the diagnostic stand-in.
+    if ((m2.w & FLAG_SKATE2_LIGHTMAP) != 0u && (m2.w & FLAG_DYNAMIC_LIT) == 0u) {
+        const vec4 lm4 = textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0);
+        const uint channel = m3.z >> 30;
+        const float selected = channel == 0u ? lm4.r : channel == 1u ? lm4.g : channel == 2u ? lm4.b : dot(lm4.rgb, vec3(0.33, 0.34, 0.33));
+        const vec3 chroma = textureLod(sampler2D(textures[nonuniformEXT(m3.z & 0x3FFFFFFFu)], samplers[1]), lightmap_uv, 0.0).rgb;
+        lightmap = selected * sqrt(chroma * 4.5);
+    }
     vec2 duv = (m2.w & FLAG_DECAL_CLAMP) != 0u ? clamp(decal_uv, 0.0, 1.0) : decal_uv;
     vec4 decal = texture(sampler2D(textures[nonuniformEXT(m2.x)], samplers[0]), duv);
     vec3 masks = texture(sampler2D(textures[nonuniformEXT(m2.z)], samplers[0]), uv).rgb;

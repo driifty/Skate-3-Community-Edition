@@ -112,6 +112,23 @@ struct Skate2OnlineGame {
 std::vector<Skate2OnlineGame> skate2_online_games(const ChallengeDatabase& skate3, const std::filesystem::path& skate3_db_big,
                                                   const std::filesystem::path& skate3_data_dir, std::vector<std::string>* warnings = nullptr);
 
+// ==== skate 2 world ==== One of Skate 2's OWN online challenges at a San Vanelona spot (no Skate 3 game behind it):
+// skate2_own_online_games lists them as the Rust port's online menus do (research/SKATE2_WORLD.md).
+struct Skate2OwnGame {
+    std::string name;          // challenges.Name
+    std::uint64_t key{};       // the wire key: the challenges collection key (Attrib::StringHash64(name))
+    int game_type = -1;        // Skate 2 eChallengeTypes (9 OTS, 4 S.K.A.T.E., 31 Hall of Meat, 19 Death Race, 22 free skate ...)
+    int net_type = -1;         // wire challenge_type 0..8
+    std::string location;      // global data Location: a name in BAM_Sim.loc (or a global locator)
+    std::string title_id;      // global data Title
+    std::vector<std::string> hulls; // RequiredChallengeHull names (missions.big data/content/missions/<hull>)
+};
+std::vector<Skate2OwnGame> skate2_own_online_games(const Skate2Database&, std::vector<std::string>* warnings = nullptr);
+// The challenge the Rust port runs for one of them: its own records and States (no graft), the check_players script fixes
+// (runtime.rs fixed_handler; the Skate 3 spot wrappers do not apply). `skate3` holds its name, key, Skate 2 type and graph name;
+// `hulls` the missions.big hulls it names (else its own name). nullopt and `error` when a record is missing.
+std::optional<Skate2OnlineChallenge> build_skate2_own_challenge(std::shared_ptr<const Skate2Database> skate2, std::string_view name, std::string* error = nullptr);
+
 // ADAPTER for the unchanged ChallengeRuntime (see the notes file for the runtime change that makes it unnecessary):
 //  - the wrappers: one extra state "online_script_fixes" (never entered) at the end whose one handler (message
 //    "online_script_fixes", never posted) is a chunk compiled here from the wrapper source verbatim, run with the shipped

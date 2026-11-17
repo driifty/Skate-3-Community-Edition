@@ -308,6 +308,15 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
             auto it = std::find_if(g.begin(), g.end(), [&](const RetailParameter& q) { return q.name == p.name; });
             if (it == g.end()) { g.push_back({p.name, {}}); it = g.end() - 1; }
             it->values.push_back(std::move(value));
+            // ==== skate 2 world ==== Skate 2's lightmap selector: AddPegasusMaterialToScope 0x82e17bb0 `LightMapDot` binds the LAST
+            // channel whose name starts with "li" to entry `image_channel & 3` (R, G, B, or the 0.33 / 0.34 / 0.33 grey) of the
+            // four-lightmap texture (Rust render_inspection.rs LIGHTMAP_DOT). image_channel = the record's low half-word (+6); Skate 3's
+            // texture references store 0xFFFF there, so the parameter only appears for Skate 2's raster channels.
+            if (p.name.starts_with("li") && (p.type_word & 0xFFFFu) != 0xFFFFu && p.type_word != kRx2ParamFloat) {
+                auto ch = std::find_if(g.begin(), g.end(), [](const RetailParameter& q) { return q.name == kSkate2LightmapChannel; });
+                if (ch == g.end()) { g.push_back({std::string(kSkate2LightmapChannel), {}}); ch = g.end() - 1; }
+                ch->values = {std::to_string(p.type_word & 3u)};
+            }
         }
     }
     for (std::size_t mi = 0; mi < arena.meshes.size(); ++mi) {
@@ -1219,8 +1228,14 @@ std::optional<WorldSky> load_world_sky(const AttribDatabase& db, const std::file
         if (const auto* e = misc.find(path)) return misc.read(*e);
         fail("sky: " + path + " is in neither the packs nor miscload.big");
     };
-    const auto model_bytes = fetch(sky.model);
-    const auto texture_bytes = fetch(sky.texture_set);
+    return build_world_sky(sky.model, fetch(sky.model), sky.texture_set, fetch(sky.texture_set));
+}
+
+WorldSky build_world_sky(const std::string& model_name, const std::vector<std::uint8_t>& model_bytes, const std::string& texture_set_name,
+                         const std::vector<std::uint8_t>& texture_bytes) {
+    WorldSky sky;
+    sky.model = model_name;
+    sky.texture_set = texture_set_name;
     const Rx2Arena model = parse_rx2(model_bytes);
     if (model.materials.empty()) fail("sky: " + sky.model + " has no material");
     // the dome: the mesh drawn with a sky.* material (the only mesh of the base skies; DLC_DW_MegaCompund's model adds five
@@ -1316,8 +1331,14 @@ std::optional<WorldWater> load_world_water(const AttribDatabase& db, const std::
         if (const auto* e = misc.find(path)) return misc.read(*e);
         fail("water: " + path + " is in neither the packs nor miscload.big");
     };
-    const auto model_bytes = fetch(water.model);
-    const auto texture_bytes = fetch(water.texture_set);
+    return build_world_water(water.model, fetch(water.model), water.texture_set, fetch(water.texture_set));
+}
+
+WorldWater build_world_water(const std::string& model_name, const std::vector<std::uint8_t>& model_bytes, const std::string& texture_set_name,
+                             const std::vector<std::uint8_t>& texture_bytes) {
+    WorldWater water;
+    water.model = model_name;
+    water.texture_set = texture_set_name;
     const ModelOut mesh = process_model(model_bytes, 0);
     water.map = world_model_map(mesh, texture_bytes, water.model, std::nullopt, &water.unresolved);
     water.notes = mesh.notes;

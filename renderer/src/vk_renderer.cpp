@@ -3637,7 +3637,8 @@ struct VulkanRenderer::Impl {
             throw std::runtime_error("Vulkan: too many map textures for one descriptor array on this device");
         for (const VisualMaterial& m : data.materials)
             if (m.albedo >= actual_slots || m.lightmap >= actual_slots || m.decal >= actual_slots || m.normal >= actual_slots || m.specular >= actual_slots ||
-                m.environment >= cube_slots || m.reserved[0]>=actual_slots || m.reserved[1]>=actual_slots)
+                m.environment >= cube_slots || ((m.flags & visual_material_flags::skate2_lightmap) ? (m.reserved[0] & 0x3FFFFFFFu) : m.reserved[0])>=actual_slots || // ==== skate 2 world ==== chroma id | channel << 30
+                m.reserved[1]>=actual_slots)
                 throw std::runtime_error("Vulkan: material references a missing texture");
         for (const std::uint32_t id : data.environment_textures) {
             if (!id || id >= actual_slots || !source[id - 1].width || source[id - 1].height != source[id - 1].width * 6)

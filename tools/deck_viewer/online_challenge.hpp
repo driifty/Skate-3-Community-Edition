@@ -25,6 +25,7 @@
 // not played.
 #pragma once
 #if defined(SKATE3_HAS_MISSIONS)
+#include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== skate2_world_location
 #include "party_play_host.hpp"
 #include "online_facts_frame.hpp"
 #include "online_trigger_overlap.hpp"
@@ -179,11 +180,11 @@ public:
     // contest) reads the challenge's own setting (key 0xCB837EEF50958FBB): false in the 1-Ups' data (the Rust port's reading
     // of it), and the user's retail capture of a Session Spot Spot Battle shows no multiplier through an 11 trick sequence.
     // HOST: the setting itself is not read; Spot Battle (53) and 1-Up (32) are off, every other type on.
-    bool multiplier_active() const { return challenge_.type != 53 && challenge_.type != 32; }
+    bool multiplier_active() const { return challenge_.type != 53 && challenge_.type != 9 && challenge_.type != 32; } // ==== skate 2 world ==== 9: Skate 2's own Own the Spot
     std::optional<float> bail_limit_seconds() const {
         if (!skate2_graph_) return std::nullopt;
         if (challenge_.type == 4) return 5.0f;
-        if (challenge_.type == 53) return 4.0f;
+        if (challenge_.type == 53 || challenge_.type == 9) return 4.0f; // ==== skate 2 world ==== 9: Skate 2's own Own the Spot
         return std::nullopt;
     }
 
@@ -229,6 +230,54 @@ public:
             for (const auto& w : skate2_challenge_->warnings) log.push_back("ONLINE_CHALLENGE Skate 2 graft: " + w);
             log.push_back("ONLINE_CHALLENGE " + challenge_.name + " runs Skate 2's script (template " + skate2_challenge_->template_name + ", " +
                           std::to_string(skate2_challenge_->wrappers.size()) + " script fix group(s))");
+            return true;
+        } catch (const std::exception& e) {
+            error = e.what();
+            return false;
+        }
+    }
+    // ==== skate 2 world ==== One of Skate 2's OWN online challenges at a San Vanelona spot (online_play ChallengeInfo::skate2_own,
+    // research/SKATE2_WORLD.md "Online"), in place of load(): its own graph and records (missions/skate2_challenge.hpp
+    // build_skate2_own_challenge, no graft), the trigger volumes and locators of Skate 2's missions.big hulls
+    // (assets::load_mission_spatial_index over <Skate 2 data>/content, BIG4 read in place), then the world's locators: the global
+    // locators of data/big/globallocators.big and the world stream's BAM_Sim.loc (the Rust port's world_location order: global
+    // locators first). False (and `error`) when it cannot run here.
+    bool load_skate2_own(std::shared_ptr<const sm::Skate2Database> skate2, const std::filesystem::path& skate2_data, const std::string& challenge) {
+        try {
+            std::string why;
+            auto built = sm::build_skate2_own_challenge(std::move(skate2), challenge, &why);
+            if (!built) {
+                error = "no Skate 2 challenge " + challenge + ": " + why;
+                return false;
+            }
+            skate2_challenge_ = std::make_shared<sm::Skate2OnlineChallenge>(std::move(*built));
+            challenge_ = skate2_challenge_->skate3;
+            index_ = sa::load_mission_spatial_index(skate2_data / "content", {});
+            std::size_t global_locators = 0, world_locators = 0;
+            try {
+                const sa::BigArchive globals(skate2_data / "big" / "globallocators.big");
+                for (const auto& e : globals.entries()) {
+                    std::string l = e.path;
+                    for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (!l.starts_with("data/content/global_locators/") || !l.ends_with(".rx2")) continue;
+                    try { for (auto& loc : sa::parse_arena_locations(globals.read(e))) global_locators += index_.locations.try_emplace(loc.name, std::move(loc)).second; }
+                    catch (const std::exception& x) { log.push_back("ONLINE_CHALLENGE Skate 2 locator " + e.path + ": " + x.what()); }
+                }
+            } catch (const std::exception& x) { log.push_back(std::string("ONLINE_CHALLENGE Skate 2 global locators: ") + x.what()); }
+            try {
+                sa::WorldArchive world(sa::skate2_world_location(skate2_data));
+                const auto xml = world.read_stream_file(world.district() + "_Sim.loc");
+                for (auto& loc : sa::parse_location_table_xml(std::string_view(reinterpret_cast<const char*>(xml.data()), xml.size())))
+                    world_locators += index_.locations.try_emplace(loc.name, std::move(loc)).second;
+            } catch (const std::exception& x) { log.push_back(std::string("ONLINE_CHALLENGE Skate 2 world locations: ") + x.what()); }
+            use_skate2_challenge(sm::skate2_port_graph(*skate2_challenge_, false), skate2_challenge_->data);
+            loaded_ = true;
+            for (const auto& w : skate2_challenge_->warnings) log.push_back("ONLINE_CHALLENGE Skate 2 challenge: " + w);
+            for (const auto& w : index_.warnings) log.push_back("ONLINE_CHALLENGE Skate 2 missions: " + w);
+            log.push_back("ONLINE_CHALLENGE " + challenge_.name + " runs Skate 2's own script (graph " + challenge_.graph + ", type " + std::to_string(challenge_.type) +
+                          ", parent " + skate2_challenge_->template_name + "); Skate 2 missions.big: " + std::to_string(index_.groups) + " hull groups, " +
+                          std::to_string(index_.volumes.size()) + " trigger volumes; locators " + std::to_string(index_.locations.size()) + " (" +
+                          std::to_string(global_locators) + " global, " + std::to_string(world_locators) + " BAM_Sim.loc)");
             return true;
         } catch (const std::exception& e) {
             error = e.what();

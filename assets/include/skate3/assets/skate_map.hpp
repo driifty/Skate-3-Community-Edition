@@ -38,6 +38,9 @@ struct RetailParameter {
     std::string name;
     std::vector<std::string> values; // raw strings as authored
 };
+// ==== skate 2 world ==== The parameter the district reader adds to a Skate 2 material: its lightmap selector (0 R, 1 G, 2 B,
+// 3 grey) of the four-lightmap texture, which a `chromaticity` texture colours (render/visual_map skate2_lightmap).
+inline constexpr std::string_view kSkate2LightmapChannel = "__skate2_lightmap_channel";
 struct RetailMaterial {
     std::uint64_t guid{};
     std::uint32_t handle{};

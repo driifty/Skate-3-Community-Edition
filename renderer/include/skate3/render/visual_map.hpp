@@ -59,6 +59,10 @@ inline constexpr std::uint32_t uv_scroll = 1u << 11;
 // TU3 treeanimate_defaultVS's sway (research/TREE_ANIMATION.md): map.vert moves the vertex by the three sine terms of m_params[0..2] (world
 // bank words 0, 48, 52), g_fAnimationTime and the TEXCOORD1.zw weights the vertex carries in decal_uv; o2 (the noise uv) goes to map.frag.
 inline constexpr std::uint32_t tree_animate = 1u << 12;
+// ==== skate 2 world ==== A Skate 2 environment material (research/SKATE2_WORLD.md): its light = the selected lightmap channel
+// squared x the chromaticity texture x 4.5 (Rust simple_materials.wgsl / building_material.wgsl, Skate 2's environment programs'
+// (4.5, 4.5, 4.5, 1.5) constant); reserved[0] = the chromaticity texture id | channel << 30. Drawn on map.frag's own path.
+inline constexpr std::uint32_t skate2_lightmap = 1u << 13;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

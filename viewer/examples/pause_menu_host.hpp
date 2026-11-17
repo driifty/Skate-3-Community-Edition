@@ -31,6 +31,7 @@
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== find_skate2_data
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_hooks.hpp"
 #include "skate3/assets/save_components.hpp" // ==== Call Skater ==== TeamData
@@ -1266,6 +1267,16 @@ private:
             }
             if(category&&histogram)dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(pack.read(*category),pack.read(*histogram))));
         }catch(const std::exception& e){std::cerr<<"DLC strings of "<<big.string()<<" unavailable: "<<e.what()<<'\n';}
+        // ==== skate 2 world ==== Skate 2's English strings, searched last (research/SKATE2_WORLD.md): the Skate 2 tab of the Online Challenge
+        // Map titles Skate 2's own online games with them (ID_ONLINE_LOCATION_..., OL_SKATE_...). From the user's Skate 2 data
+        // (miscboot.big data\fe\languages\english\LANGUAGE_English_{Global,HISTOGRAM}_skate2ng.BIN), read in place.
+        if(pause_localization)if(const auto skate2_data=assets::find_skate2_data())try{
+            const assets::BigArchive misc(*skate2_data/"big"/"miscboot.big");
+            const auto* global=misc.find("data/fe/languages/english/LANGUAGE_English_Global_skate2ng.BIN");
+            const auto* histogram=misc.find("data/fe/languages/english/LANGUAGE_English_HISTOGRAM_skate2ng.BIN");
+            if(global&&histogram){dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(misc.read(*global),misc.read(*histogram))));
+                std::cout<<"SKATE2_WORLD English strings from "<<misc.path().string()<<" (last fallback)\n";}
+        }catch(const std::exception& e){std::cerr<<"Skate 2 strings unavailable: "<<e.what()<<'\n';}
         for(std::size_t k=dlc_strings.size();k-->1;)dlc_strings[k-1]->set_fallback(dlc_strings[k]);
         if(pause_localization&&!dlc_strings.empty())pause_localization->set_fallback(dlc_strings.front());
         // data/fe/fonts/*.bmpFont, bound by their Family field.

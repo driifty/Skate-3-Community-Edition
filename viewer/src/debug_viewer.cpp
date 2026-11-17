@@ -1,6 +1,7 @@
 #include "skate3/viewer/debug_viewer.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/world_cull.hpp"
+#include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ====
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
@@ -167,6 +168,19 @@ std::optional<DistrictStream> find_district_stream(const std::filesystem::path& 
     roots.push_back("private/game-data");
     roots.push_back("../skate 3 data/game/data");
     roots.push_back("../data"); // the playtest layout's game data (the deck viewer's ../data/big default)
+    if (assets::is_skate2_world(stem)) { // ==== skate 2 world ==== San Vanelona: the stream BAM of Skate 2's content/worldbam.big
+        if (const auto s2 = assets::find_skate2_data()) {
+            try {
+                const auto location = assets::skate2_world_location(*s2);
+                found = DistrictStream{{}, location.archive, location.directory, *s2};
+                for (const auto& root : roots) // Skate 3's db.big (render locations, materials) stays this game's
+                    if (std::error_code ec; skate3::io::is_regular_file(root / "big" / "db.big", ec)) { found->data_dir = root; break; }
+            } catch (const std::exception& e) { std::cout << "SKATE2_WORLD unavailable: " << e.what() << '\n'; }
+        }
+        std::lock_guard lock(mutex);
+        cache[key] = found;
+        return found;
+    }
     for (const auto& root : roots) {
         std::error_code ec;
         if (skate3::io::is_regular_file(root / "content" / ("worldDIST_" + stem + ".big"), ec)) { found = DistrictStream{root, {}, {}}; break; }
@@ -396,7 +410,30 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
         const auto xsm = archive->read_stream_file(archive->district() + "_Pres.xsm");
         if (!xss.empty() && !xsm.empty()) out->pres_collections = assets::parse_stream_collections(xss, xsm);
     } catch (const std::exception& e) { std::cout << "PROXY_WORLD Pres .xss unreadable (cells from their names): " << e.what() << '\n'; }
-    if (!s.data_dir.empty()) {
+    if (!s.skate2.empty()) { // ==== skate 2 world ==== start, sky, water and proxy from Skate 2's own data (assets/skate2_world.hpp)
+        try {
+            const auto locations = assets::read_skate2_locations(*archive);
+            out->start = assets::skate2_world_start(locations);
+            std::cout << "SKATE2_WORLD " << locations.size() << " locations in " << archive->district() << "_Sim.loc\n";
+        } catch (const std::exception& e) { std::cout << "SKATE2_WORLD locations unreadable: " << e.what() << '\n'; }
+        try { out->sky = assets::load_skate2_sky(s.skate2); } catch (const std::exception& e) { out->sky_error = e.what(); }
+        try { out->water = assets::load_skate2_water(s.skate2); } catch (const std::exception& e) { out->water_error = e.what(); }
+        const auto proxy_began = std::chrono::steady_clock::now();
+        try {
+            out->proxy_row = "Skate 2 content/worldproxy.big:PROXY";
+            assets::WorldCullCollector proxy_cull;
+            assets::AtocTable proxy_pres;
+            if (auto proxy = assets::load_skate2_proxy(s.skate2, &out->district, 4,
+                                                       [&](std::string_view stream, const assets::AtocRecord& record, std::span<const std::uint8_t> bytes) {
+                                                           proxy_cull.add(stream, record, bytes);
+                                                       }, &proxy_pres)) {
+                out->proxy = std::make_shared<const assets::District>(std::move(*proxy));
+                try { out->proxy_cull = std::make_shared<assets::WorldCullData>(proxy_cull.finish(proxy_pres, "PROXY")); }
+                catch (const std::exception& e) { std::cout << "PROXY_WORLD cull data unreadable (HOST blocks): " << e.what() << '\n'; }
+            } else out->proxy_error = "no content/worldproxy.big in the Skate 2 data";
+        } catch (const std::exception& e) { out->proxy_error = e.what(); }
+        out->proxy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - proxy_began).count();
+    } else if (!s.data_dir.empty()) {
         try {
             // a DLC world: its `world` / fe_locations rows are in the packs' vaults, its locators and sky in its pack
             const auto db = s.pack.empty() ? assets::load_attrib_database(s.data_dir / "big" / "db.big")

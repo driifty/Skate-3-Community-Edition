@@ -558,6 +558,12 @@ public:
         std::vector<Location> free_skate;
         struct Session{std::string id,text,description,place;}; // id "join:<game>"; place: the collection its map icon comes from
         std::vector<Session> sessions;
+        // ==== skate 2 world ==== the Skate 2 tab (research/SKATE2_WORLD.md "Online"): San Vanelona's free skate locations (net type 8)
+        // and Skate 2's own challenges this build plays online, each with its English title (Skate 2's string tables) and its area
+        // (the BAM_Sim.loc location's Category: Waterfront, Downtown ...). Rows "online:free:<name>" / "online:<name>" as the other tabs'.
+        bool skate2_available=false;
+        struct Skate2Place{std::string name,title,area;int net_type=-1;};
+        std::vector<Skate2Place> skate2;
     };
     void populate_online_map(assets::ChallengeMapModel& model,const OnlineMap& online)const{
         const auto text=[](const std::string& value){
@@ -661,6 +667,33 @@ public:
                 if(online.sessions.empty()){Item row;row.text=u"No sessions right now: start one from the Freeskate or Versus tab";row.selectable=false;row.can_travel=false;listing.items.push_back(std::move(row));}
                 first_row(listing);
                 model.super_categories.push_back(u"Sessions");model.listings.push_back(std::move(listing));
+            }
+            if(online.skate2_available&&!online.skate2.empty()){ // ---- Skate 2: San Vanelona's own online games (shared with Skate 2 PC port players) ----
+                assets::ChallengeMapModel::Listing listing;
+                listing.items.push_back(header("San Vanelona (Skate 2)"));
+                // HOST layout: the Skate 2 port's own menus split free skate and versus (FreeskateMatch / CustomMatch); here one tab, free
+                // skate first, then a category a type in the Versus tab's order, rows grouped by area (sorted), each a place to open a game at.
+                static constexpr std::array<std::pair<int,std::string_view>,5> types{{{8,"ID_FREESKATEOPTION_START"},{0,"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE"},
+                    {7,"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE"},{5,"ID_MAP_FILTER_CHALLENGETYPES_SKATE"},{6,"ID_MAP_FILTER_CHALLENGETYPES_DEATHRACE"}}};
+                for(const auto& [net_type,label]:types){
+                    std::vector<const OnlineMap::Skate2Place*> places;
+                    for(const auto& p:online.skate2)if(p.net_type==net_type)places.push_back(&p);
+                    if(places.empty())continue;
+                    std::stable_sort(places.begin(),places.end(),[](const auto* a,const auto* b){return a->area!=b->area?a->area<b->area:a->title<b->title;});
+                    Item category;category.text=text(std::string(label));category.helper=text("Skate 2's own online games in San Vanelona");category.listed=0;
+                    std::string area;
+                    for(const auto* p:places){
+                        if(p->area!=area){area=p->area;category.children.push_back(header(area));}
+                        Item row;row.mission_id=net_type==8?"online:free:"+p->name:"online:"+p->name;row.text=text(p->title);
+                        row.description=text(area+", San Vanelona (Skate 2). "+(net_type==8?std::string("An online free skate with Skate 2 PC port players."):
+                            std::string("Skate 2's own challenge at this spot, shared with Skate 2 PC port players.")));
+                        row.map_icon=net_type==8?"teleport":"";place(row);
+                        category.children.push_back(std::move(row));++category.listed;
+                    }
+                    listing.items.push_back(std::move(category));
+                }
+                first_row(listing);
+                model.super_categories.push_back(u"Skate 2");model.listings.push_back(std::move(listing));
             }
         }
         model.items=model.listings[0].items;model.selected=model.listings[0].selected;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.option_request=0;model.stuff_title.clear();

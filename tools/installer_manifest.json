@@ -541,9 +541,9 @@
         {
           "path": "<Skate 2 data>/data/content/createacharacter.big, marquee.big (optional, user-supplied Skate 2 game data, read in place)",
           "status": "retail-direct",
-          "producer": "the user's own Skate 2 game data, extracted (the folder the shared online games' data/db/db.big is found in: SKATE2_DATA, or a 'skate 2 data' folder beside the game's or up the tree). Never converted, copied or shipped. PROVISIONAL: the disc image (.iso, XDVDFS) is not read in place yet.",
-          "used_by": "online: a Skate 2 Rust port player's own skater (assets/skate2_data.hpp Skate2Big / Skate2Characters, tools/deck_viewer/skate2_skater.hpp build_skate2_skater); without it such a player shows as the stock skater",
-          "check": "the deck viewer log 'ONLINE Skate 2 characters: createacharacter.big (3722 entries), marquee.big (1977 entries) in ...' when the first Skate 2 player's look arrives"
+          "producer": "the user's own Skate 2 game data, extracted (the folder the shared online games' data/db/db.big is found in: SKATE2_DATA, or a 'skate 2 data/data' folder up the tree). Never converted, copied or shipped. PROVISIONAL: the disc image (.iso, XDVDFS) is not read in place yet.",
+          "used_by": "==== skate 2 world ==== San Vanelona (map stem SanVanelona: world stream BAM, BAM_Sim.loc, sky / water, proxy world; assets/skate2_world.hpp, viewer/src/debug_viewer.cpp) and Skate 2's own online games there (Skate 2's challenge bank, missions.big hulls, global locators, English strings; tools/deck_viewer/skate2_online_places.hpp, online_challenge.hpp load_skate2_own; research/SKATE2_WORLD.md). Without it the world and the Skate 2 tab are absent.",
+          "check": "skate3_district_check x x x --stream '<Skate 2 data>/content/worldbam.big' BAM prints '285 Pres cells, 284 Sim cells, 1862 models, 42719 meshes ... 792 collision meshes, 36058 rails'; the deck viewer on <maps>/SanVanelona.skate logs 'WORLD_DISTRICT SanVanelona from ...worldbam.big:BAM' and 'WORLD_DISTRICT start F_WF_Waterfront (Skate 2 BAM_Sim.loc)'"
         },
         {
           "path": "data/content/marquee.big, data/content/createacharacter.big + DLC packs, data/big/db.big, data/big/shaders_final.big (another Skate 3 player's skater)",

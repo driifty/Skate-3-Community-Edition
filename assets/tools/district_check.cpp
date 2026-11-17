@@ -182,7 +182,39 @@ int main(int argc, char** argv) try {
         else if (std::string(argv[i]) == "--native") native = true;
     }
     for (int i = 4; i < argc; ++i)
-        if (std::string(argv[i]) == "--proxy") { // the district's proxy stream (content/proxy<D>_100_Proxy.big) read like the district
+        if (std::string(argv[i]) == "--stream" && i + 2 < argc) { // ==== skate 2 world ==== any archive's world stream (Skate 2's worldbam.big BAM)
+            WorldArchive world(WorldStreamLocation{argv[i + 1], argv[i + 2]});
+            DistrictLoadOptions o;
+            for (int k = i + 3; k < argc; ++k) {
+                if (std::string(argv[k]) == "--no-textures") o.textures = false;
+                if (std::string(argv[k]) == "--no-collision") o.collision = false;
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            const District d = load_district(world, o);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            std::printf("stream %s (%s): %zu Pres cells, %zu Sim cells, %zu models, %zu meshes, %zu vertices, %zu triangles, %zu textures, "
+                        "%zu collision meshes, %zu rails, %.1f MB read, %.0f ms (read %.0f decode %.0f assemble %.0f), notes %zu\n",
+                        world.district().c_str(), d.map.name.c_str(), d.stats.pres_cells, d.stats.sim_cells, d.stats.models, d.stats.meshes,
+                        d.map.geometry.vertices.size(), d.map.geometry.indices.size() / 3, d.map.textures.size(), d.stats.collision_meshes,
+                        d.stats.rails, d.stats.bytes_read / 1048576.0, ms, d.stats.read_ms, d.stats.decode_ms, d.stats.assemble_ms, d.notes.size());
+            std::map<std::string, std::size_t> note_kinds;
+            for (const auto& n : d.notes) ++note_kinds[n.substr(0, std::min<std::size_t>(n.size(), 90))];
+            std::size_t shown = 0;
+            for (const auto& [n, c] : note_kinds) if (shown++ < 40) std::printf("  note x%zu %s\n", c, n.c_str());
+            std::map<std::string, std::size_t> shaders;
+            for (const auto& m : d.map.materials) ++shaders[m.retail ? m.retail->shader : std::string("-")];
+            for (const auto& [s, n] : shaders) std::printf("  shader %s: %zu materials\n", s.c_str(), n);
+            float lo[3]{1e9f, 1e9f, 1e9f}, hi[3]{-1e9f, -1e9f, -1e9f};
+            for (const auto& p : d.map.geometry.vertices)
+                for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], p.position[k]); hi[k] = std::max(hi[k], p.position[k]); }
+            std::printf("  bounds %.1f %.1f %.1f .. %.1f %.1f %.1f\n", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+            std::uint64_t texture_bytes = 0;
+            for (const auto& [name, t] : d.textures) if (t) texture_bytes += t->data.size();
+            std::printf("  texture originals %zu, %.1f MB; extensions:", d.textures.size(), texture_bytes / 1048576.0);
+            for (const auto& ext : d.map.extensions) std::printf(" %.4s(%zu B)", ext.tag.data(), ext.payload.size());
+            std::printf("\n");
+            return 0;
+        } else if (std::string(argv[i]) == "--proxy") { // the district's proxy stream (content/proxy<D>_100_Proxy.big) read like the district
             const std::string name = argv[2];
             WorldArchive full_world(argv[1], name);
             DistrictLoadOptions textures_only;

@@ -139,6 +139,13 @@ struct WorldWater {
 std::optional<WorldWater> load_world_water(const AttribDatabase&, const std::filesystem::path& big_dir, std::string_view stream,
                                            const std::vector<std::filesystem::path>& packs = {});
 
+// ==== skate 2 world ==== The sky / water builders behind load_world_sky / load_world_water, from the model and texture-set RX2
+// bytes already read (Skate 2's DIST_skybox / DIST_Water in its miscboot.big, research/SKATE2_WORLD.md). Throw like the loaders.
+WorldSky build_world_sky(const std::string& model_name, const std::vector<std::uint8_t>& model_bytes, const std::string& texture_set_name,
+                         const std::vector<std::uint8_t>& texture_bytes);
+WorldWater build_world_water(const std::string& model_name, const std::vector<std::uint8_t>& model_bytes, const std::string& texture_set_name,
+                             const std::vector<std::uint8_t>& texture_bytes);
+
 // A world model (RX2 model + its texture set RX2) read whole as a small map in world space, as the water model is: every mesh with
 // triangles, the district's per-mesh rules (process_model: vertices, retail material block, frames) and the textures of the set
 // (originals, rows flipped) by name, else by the material's texture reference GUID. retail_frames false: face-averaged normals and

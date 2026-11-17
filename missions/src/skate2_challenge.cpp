@@ -788,6 +788,208 @@ const Skate2OnlineTemplate* skate2_online_template(int skate3_game_type) {
 }
 
 // ------------------------------------------------------------------------------------------------ build
+// Steps 3-5 of a Skate 2 challenge (shared by the Skate 3 graft and ==== skate 2 world ==== Skate 2's own challenges): the state graph
+// of `graph_key`'s States as `challenge` resolves them, the joined records (from Skate 3's database `s3p` when a Skate 3 game is
+// grafted, else Skate 2's own), `self` and the script wrappers (the SKATE3 group only for a Skate 3 spot, runtime.rs skate3_handler;
+// the check_players fixes for every graph, fixed_handler). An error text, or nullopt.
+using S3Entry = std::function<Entry(const sa::AttribValue&, std::uint64_t, std::uint64_t, std::string)>;
+std::optional<std::string> finish_skate2_challenge(const Db& db, const sa::AttribDatabase* s3p, const S3Entry& s3_entry, const Record& challenge,
+                                                   const Record& global, const Record& local, std::uint64_t graph_key, bool skate3_spot,
+                                                   Skate2OnlineChallenge& out) {
+    // 3. the state graph (runtime.rs StateGraph::gather).
+    out.graph.name = record_name(db, kChallenges, graph_key);
+    std::vector<std::uint64_t> state_keys;
+    const Def* states_def = db.def(kChallenges, kStates);
+    if (const auto states = resolve(db, challenge, kStates); states && states_def) {
+        for (const auto& item : states->value.items)
+            if (item.raw.size() >= 16) state_keys.push_back(be64(item.raw, 8));
+    }
+    if (state_keys.empty()) return std::string("the template has no States");
+    std::vector<std::uint64_t> gathered;
+    for (const auto skey : state_keys) {
+        const Record st = plain_record(db, kStatesClass, skey);
+        if (!db.collection(kStatesClass, skey)) return "state " + hex16(skey) + " missing";
+        ChallengeStateCode state;
+        if (const auto n = resolve(db, st, kName); n && n->value.kind == ChallengeValue::Kind::String) state.name = n->value.s;
+        if (const auto hs = resolve(db, st, kStateHandlers)) {
+            for (const auto& item : hs->value.items) {
+                if (item.raw.size() < 16) continue;
+                const auto hkey = be64(item.raw, 8);
+                const auto* hc = db.collection(kHandlersClass, hkey);
+                if (!hc) return "handler " + hex16(hkey) + " missing";
+                const Record hr = plain_record(db, kHandlersClass, hkey);
+                ChallengeHandlerCode h;
+                h.key = hkey;
+                if (const auto n = resolve(db, hr, kName); n && n->value.kind == ChallengeValue::Kind::String) h.message = n->value.s;
+                // Attrib::Blob {u32 size, char* data}: the node through the record's parents, else the class layout node.
+                if (const Def* bd = db.def(kHandlersClass, kHandlerBlob)) {
+                    std::optional<Node> node;
+                    std::optional<Loc> layout = hc->layout;
+                    for (const auto* c = hc; c && !node; c = c->parent ? db.collection(kHandlersClass, c->parent) : nullptr)
+                        if (const auto it = c->nodes.find(kHandlerBlob); it != c->nodes.end()) { node = it->second; layout = c->layout; }
+                    if (!node && (bd->flags & 2) && !(bd->flags & 8) && hc->layout) { node = Node{0x90, bd->offset, std::nullopt}; layout = hc->layout; }
+                    const auto at = !node ? std::nullopt : (node->flags & 0x40) ? node->slot : node_base(db, kHandlersClass, *node, layout);
+                    if (at)
+                        if (const auto size = db.bytes(*at, 4))
+                            if (const auto data = db.pointer_at(at->at(4)))
+                                if (const auto bytes = db.bytes(*data, be32(*size, 0))) h.bytecode.assign(bytes->begin(), bytes->end());
+                }
+                if (h.bytecode.empty()) out.warnings.push_back("handler " + hex16(hkey) + " (" + h.message + ") has no chunk");
+                correct_chunk(hkey, h.bytecode);
+                state.handlers.push_back(std::move(h));
+            }
+        }
+        const auto seen = std::find(gathered.begin(), gathered.end(), skey);
+        if (seen != gathered.end()) out.graph.states[static_cast<std::size_t>(seen - gathered.begin())].handlers = std::move(state.handlers);
+        else { gathered.push_back(skey); out.graph.states.push_back(std::move(state)); }
+    }
+
+    // ---- joined records (skate3.rs graft_records) ----
+    // A value of a record type (a race's heat, leg, branch, gate) names a record by class and collection key. The Rust port
+    // joins the records a Skate 3 value names onto Skate 2's database, each on the first leaf record of its class there with
+    // that record's own fields dropped (so the class's defaults stay under Skate 3's own fields; a gate takes every field its
+    // Skate 3 parents give it; a leg's Skate 3 `Gates` is Skate 2's `RandomGates`), and its Lua binding hands the script the
+    // record with the attribute accessors. HOST: here the record is resolved when the challenge is built, into the value
+    // itself: its class's fields by name, the reference kept (__raw: class, key) for the natives. The names are the
+    // identifiers in the graph's own chunks (a script can only ask for a field it names) plus record_names below.
+    std::unordered_map<std::uint64_t, std::string> record_names;
+    for (const char* n : {"Legs", "SplitTimeTriggers", "RandomGates", "Gates", "Branches", "GateVolume", "TimeLimit", "Include321", "CountdownTime",
+                          "WipeOutLimit", "NoPushing", "KnockoutPerLeg", "MusicPace", "Name"})
+        record_names[sa::attrib_hash64(n)] = n;
+    for (const auto& s : out.graph.states)
+        for (const auto& h : s.handlers) {
+            const auto& b = h.bytecode;
+            for (std::size_t i = 0; i < b.size();) {
+                const auto word = [](std::uint8_t ch) { return std::isalnum(ch) || ch == '_'; };
+                if (!word(b[i])) { ++i; continue; }
+                std::size_t j = i;
+                while (j < b.size() && word(b[j])) ++j;
+                if (j - i >= 2 && j - i <= 64) {
+                    std::string word_text(reinterpret_cast<const char*>(b.data() + i), j - i);
+                    record_names.emplace(sa::attrib_hash64(word_text), std::move(word_text));
+                }
+                i = j;
+            }
+        }
+    const auto record_type = [](const std::string& type) {
+        const std::string s = short_type(type);
+        return s == "tRaceHeatDefinition" || s == "tRaceLegDefinition" || s == "tRaceBranchDefinition" || s == "tRaceGateDefinition";
+    };
+    std::unordered_map<std::uint64_t, std::optional<std::uint64_t>> first_leaf; // AttribDb::leaf_collections(class).first(): the lowest key
+    const auto leaf_of = [&](std::uint64_t cls) -> std::optional<std::uint64_t> {
+        if (const auto it = first_leaf.find(cls); it != first_leaf.end()) return it->second;
+        std::set<std::uint64_t> keys, parents;
+        for (const auto& [id, c] : db.collections)
+            if (id.first == cls) { keys.insert(id.second); if (c.parent) parents.insert(c.parent); }
+        std::optional<std::uint64_t> found;
+        for (const auto k : keys) if (!parents.contains(k)) { found = k; break; }
+        first_leaf[cls] = found;
+        return found;
+    };
+    std::set<std::pair<std::uint64_t, std::uint64_t>> joined;
+    const auto join_record = [&](std::uint64_t cls, std::uint64_t key, bool inherited) -> std::optional<Record> {
+        if (db.collection(cls, key)) return plain_record(db, cls, key); // Skate 2's own record
+        if (!s3p) { out.warnings.push_back("record " + hex16(cls) + ":" + hex16(key) + " is not in Skate 2's database"); return std::nullopt; }
+        const auto& s3 = *s3p;
+        const auto* source = s3.find_collection(cls, key);
+        const auto templ = leaf_of(cls);
+        if (!source || !templ) {
+            out.warnings.push_back("record " + hex16(cls) + ":" + hex16(key) + (source ? " has no Skate 2 record of its class to join on" : " is in neither game"));
+            return std::nullopt;
+        }
+        Record r = plain_record(db, cls, *templ);
+        r.key = key;
+        r.own.clear(); // graft(.., drop = the template's own keys)
+        std::set<std::uint64_t> fields;
+        std::unordered_set<std::uint64_t> seen;
+        for (const auto* c = source; c && seen.insert(c->key).second; c = inherited && c->parent ? s3.find_collection(cls, c->parent) : nullptr)
+            for (const auto& v : c->values)
+                if (v.source != sa::AttribValueSource::Layout) fields.insert(v.field);
+        for (const auto inner : fields) {
+            const auto* node = s3_node(s3, cls, key, inner, nullptr);
+            if (!node) { out.warnings.push_back("record " + hex16(key) + " field " + hex16(inner) + " is kept in its layout: not joined"); continue; }
+            const std::uint64_t named = cls == kRaceLegsClass && inner == kLegGates ? kLegRandomGates : inner;
+            r.own[named] = s3_entry(*node, cls, named, "S3 record " + hex16(key));
+        }
+        if (joined.insert({cls, key}).second) out.records.push_back(hex16(cls) + ":" + hex16(key) + " on " + hex16(*templ) + " (" + std::to_string(fields.size()) + " fields)");
+        return r;
+    };
+    std::function<void(ChallengeValue&, int)> expand_records = [&](ChallengeValue& v, int depth) {
+        if (v.kind == ChallengeValue::Kind::Table) { for (auto& item : v.items) expand_records(item, depth); return; }
+        if (v.kind != ChallengeValue::Kind::Opaque || !record_type(v.s) || v.raw.size() < 16) return;
+        const std::uint64_t cls = be64(v.raw, 0), key = be64(v.raw, 8);
+        if (depth <= 0) { out.warnings.push_back("record " + hex16(key) + " is deeper than the join goes"); return; }
+        const auto r = join_record(cls, key, short_type(v.s) == "tRaceGateDefinition");
+        const auto c = db.classes.find(cls);
+        if (!r || c == db.classes.end()) return;
+        v.key = key;
+        for (const auto field : c->second.order) {
+            const auto field_text = record_names.find(field);
+            if (field_text == record_names.end()) continue;
+            auto value = resolve(db, *r, field);
+            if (!value) {
+                if (c->second.defs.at(field).flags & 1) { // an array field without a value: its array object, Count 0
+                    ChallengeValue empty = ChallengeValue::table();
+                    empty.set("Count", ChallengeValue::number(0));
+                    v.set(field_text->second, std::move(empty));
+                }
+                continue;
+            }
+            expand_records(value->value, depth - 1);
+            v.set(field_text->second, std::move(value->value));
+        }
+    };
+
+    // 4. `self` and the listing (after the graph: a joined record's fields are named by the graph's own strings).
+    auto provider = std::make_shared<Skate2Provider>();
+    const std::pair<const char*, const Record*> records[] = {{"challenges", &challenge}, {"global", &global}, {"local", local.cls ? &local : nullptr}};
+    for (const auto& [label, r] : records) {
+        if (!r) continue;
+        Skate2Provider::Provider p;
+        const auto c = db.classes.find(r->cls);
+        if (c == db.classes.end()) continue;
+        for (const auto key : c->second.order) {
+            p.defines.insert(key);
+            auto v = resolve(db, *r, key);
+            if (!v) {
+                // attrib_lua.rs push_field: an array field always gives the script its array object, Count 0 without a value
+                // (the race graph reads self.IntroPresentationEvents.Count, which a race does not hold).
+                if (const auto& d = c->second.defs.at(key); d.flags & 1) {
+                    ChallengeValue empty = ChallengeValue::table();
+                    empty.set("Count", ChallengeValue::number(0));
+                    p.values[key] = std::move(empty);
+                }
+                continue;
+            }
+            expand_records(v->value, kRecordDepth);
+            p.values[key] = v->value;
+            const auto& d = c->second.defs.at(key);
+            out.fields.push_back({label, key, field_name(key), db.type_name(d.type) + ((d.flags & 1) ? "[]" : ""), v->source, v->value});
+        }
+        provider->providers.push_back(std::move(p));
+    }
+    out.data = provider;
+
+    // 5. wrappers (runtime.rs skate3_handler / fixed_handler): Spot Battle (net type 0) runs SKATE3_SOURCE; FIXES_SOURCE wraps
+    // every graph's check_players.
+    const auto has_handler = [&](std::uint64_t key) {
+        for (const auto& s : out.graph.states) for (const auto& h : s.handlers) if (h.key == key) return true;
+        return false;
+    };
+    if (skate3_spot && (out.net_type == 0 || out.net_type == 6)) { // Death Race: its run_heat trigger-enter handler (a split trigger past the next counts)
+        Skate2OnlineChallenge::Wrapper w{kSkate3Source, "skate3_handlers", "h_skate3_", {}};
+        for (const auto k : {kSpotBattleTimerExpired, kSpotBattleSequenceComplete, kSpotBattleCountdownEnter, kDeathRaceTriggerEnter})
+            if (has_handler(k)) w.handlers.push_back(k);
+        if (!w.handlers.empty()) out.wrappers.push_back(std::move(w));
+    }
+    {
+        Skate2OnlineChallenge::Wrapper w{kFixesSource, "script_fixes", "h_fix_", {}};
+        for (const auto k : {kSkateCheckPlayers, kOneUpCheckPlayers}) if (has_handler(k)) w.handlers.push_back(k);
+        if (!w.handlers.empty()) out.wrappers.push_back(std::move(w));
+    }
+    return std::nullopt;
+}
+
 std::optional<Skate2OnlineChallenge> build_skate2_online_challenge(std::shared_ptr<const Skate2Database> skate2, const ChallengeDatabase& skate3,
                                                                    const std::filesystem::path& skate3_db_big, std::string_view name,
                                                                    std::string* error, const std::function<bool(std::string_view)>& has_english_title) {
@@ -915,195 +1117,45 @@ std::optional<Skate2OnlineChallenge> build_skate2_online_challenge(std::shared_p
     out.global_key = global.key;
     out.local_key = local.key;
 
-    // 3. the state graph (runtime.rs StateGraph::gather).
-    out.graph.name = record_name(db, kChallenges, tkey);
-    std::vector<std::uint64_t> state_keys;
-    const Def* states_def = db.def(kChallenges, kStates);
-    if (const auto states = resolve(db, challenge, kStates); states && states_def) {
-        for (const auto& item : states->value.items)
-            if (item.raw.size() >= 16) state_keys.push_back(be64(item.raw, 8));
-    }
-    if (state_keys.empty()) return fail("the template has no States");
-    std::vector<std::uint64_t> gathered;
-    for (const auto skey : state_keys) {
-        const Record st = plain_record(db, kStatesClass, skey);
-        if (!db.collection(kStatesClass, skey)) return fail("state " + hex16(skey) + " missing");
-        ChallengeStateCode state;
-        if (const auto n = resolve(db, st, kName); n && n->value.kind == ChallengeValue::Kind::String) state.name = n->value.s;
-        if (const auto hs = resolve(db, st, kStateHandlers)) {
-            for (const auto& item : hs->value.items) {
-                if (item.raw.size() < 16) continue;
-                const auto hkey = be64(item.raw, 8);
-                const auto* hc = db.collection(kHandlersClass, hkey);
-                if (!hc) return fail("handler " + hex16(hkey) + " missing");
-                const Record hr = plain_record(db, kHandlersClass, hkey);
-                ChallengeHandlerCode h;
-                h.key = hkey;
-                if (const auto n = resolve(db, hr, kName); n && n->value.kind == ChallengeValue::Kind::String) h.message = n->value.s;
-                // Attrib::Blob {u32 size, char* data}: the node through the record's parents, else the class layout node.
-                if (const Def* bd = db.def(kHandlersClass, kHandlerBlob)) {
-                    std::optional<Node> node;
-                    std::optional<Loc> layout = hc->layout;
-                    for (const auto* c = hc; c && !node; c = c->parent ? db.collection(kHandlersClass, c->parent) : nullptr)
-                        if (const auto it = c->nodes.find(kHandlerBlob); it != c->nodes.end()) { node = it->second; layout = c->layout; }
-                    if (!node && (bd->flags & 2) && !(bd->flags & 8) && hc->layout) { node = Node{0x90, bd->offset, std::nullopt}; layout = hc->layout; }
-                    const auto at = !node ? std::nullopt : (node->flags & 0x40) ? node->slot : node_base(db, kHandlersClass, *node, layout);
-                    if (at)
-                        if (const auto size = db.bytes(*at, 4))
-                            if (const auto data = db.pointer_at(at->at(4)))
-                                if (const auto bytes = db.bytes(*data, be32(*size, 0))) h.bytecode.assign(bytes->begin(), bytes->end());
-                }
-                if (h.bytecode.empty()) out.warnings.push_back("handler " + hex16(hkey) + " (" + h.message + ") has no chunk");
-                correct_chunk(hkey, h.bytecode);
-                state.handlers.push_back(std::move(h));
-            }
-        }
-        const auto seen = std::find(gathered.begin(), gathered.end(), skey);
-        if (seen != gathered.end()) out.graph.states[static_cast<std::size_t>(seen - gathered.begin())].handlers = std::move(state.handlers);
-        else { gathered.push_back(skey); out.graph.states.push_back(std::move(state)); }
-    }
+    if (auto why = finish_skate2_challenge(db, &s3, s3_entry, challenge, global, local, tkey, true, out)) return fail(std::move(*why));
+    return out;
+}
 
-    // ---- joined records (skate3.rs graft_records) ----
-    // A value of a record type (a race's heat, leg, branch, gate) names a record by class and collection key. The Rust port
-    // joins the records a Skate 3 value names onto Skate 2's database, each on the first leaf record of its class there with
-    // that record's own fields dropped (so the class's defaults stay under Skate 3's own fields; a gate takes every field its
-    // Skate 3 parents give it; a leg's Skate 3 `Gates` is Skate 2's `RandomGates`), and its Lua binding hands the script the
-    // record with the attribute accessors. HOST: here the record is resolved when the challenge is built, into the value
-    // itself: its class's fields by name, the reference kept (__raw: class, key) for the natives. The names are the
-    // identifiers in the graph's own chunks (a script can only ask for a field it names) plus record_names below.
-    std::unordered_map<std::uint64_t, std::string> record_names;
-    for (const char* n : {"Legs", "SplitTimeTriggers", "RandomGates", "Gates", "Branches", "GateVolume", "TimeLimit", "Include321", "CountdownTime",
-                          "WipeOutLimit", "NoPushing", "KnockoutPerLeg", "MusicPace", "Name"})
-        record_names[sa::attrib_hash64(n)] = n;
-    for (const auto& s : out.graph.states)
-        for (const auto& h : s.handlers) {
-            const auto& b = h.bytecode;
-            for (std::size_t i = 0; i < b.size();) {
-                const auto word = [](std::uint8_t ch) { return std::isalnum(ch) || ch == '_'; };
-                if (!word(b[i])) { ++i; continue; }
-                std::size_t j = i;
-                while (j < b.size() && word(b[j])) ++j;
-                if (j - i >= 2 && j - i <= 64) {
-                    std::string word_text(reinterpret_cast<const char*>(b.data() + i), j - i);
-                    record_names.emplace(sa::attrib_hash64(word_text), std::move(word_text));
-                }
-                i = j;
-            }
-        }
-    const auto record_type = [](const std::string& type) {
-        const std::string s = short_type(type);
-        return s == "tRaceHeatDefinition" || s == "tRaceLegDefinition" || s == "tRaceBranchDefinition" || s == "tRaceGateDefinition";
+// ==== skate 2 world ==== One of Skate 2's own online challenges (skate2_own_online_games), run as the Rust port runs it in San
+// Vanelona: the challenge's own challenges / global / local records and its own States, no graft; the check_players script fixes.
+std::optional<Skate2OnlineChallenge> build_skate2_own_challenge(std::shared_ptr<const Skate2Database> skate2, std::string_view name, std::string* error) {
+    const auto fail = [&](std::string why) -> std::optional<Skate2OnlineChallenge> {
+        if (error) *error = std::string(name) + ": " + std::move(why);
+        return std::nullopt;
     };
-    std::unordered_map<std::uint64_t, std::optional<std::uint64_t>> first_leaf; // AttribDb::leaf_collections(class).first(): the lowest key
-    const auto leaf_of = [&](std::uint64_t cls) -> std::optional<std::uint64_t> {
-        if (const auto it = first_leaf.find(cls); it != first_leaf.end()) return it->second;
-        std::set<std::uint64_t> keys, parents;
-        for (const auto& [id, c] : db.collections)
-            if (id.first == cls) { keys.insert(id.second); if (c.parent) parents.insert(c.parent); }
-        std::optional<std::uint64_t> found;
-        for (const auto k : keys) if (!parents.contains(k)) { found = k; break; }
-        first_leaf[cls] = found;
-        return found;
-    };
-    std::set<std::pair<std::uint64_t, std::uint64_t>> joined;
-    const auto join_record = [&](std::uint64_t cls, std::uint64_t key, bool inherited) -> std::optional<Record> {
-        if (db.collection(cls, key)) return plain_record(db, cls, key); // Skate 2's own record
-        const auto* source = s3.find_collection(cls, key);
-        const auto templ = leaf_of(cls);
-        if (!source || !templ) {
-            out.warnings.push_back("record " + hex16(cls) + ":" + hex16(key) + (source ? " has no Skate 2 record of its class to join on" : " is in neither game"));
-            return std::nullopt;
-        }
-        Record r = plain_record(db, cls, *templ);
-        r.key = key;
-        r.own.clear(); // graft(.., drop = the template's own keys)
-        std::set<std::uint64_t> fields;
-        std::unordered_set<std::uint64_t> seen;
-        for (const auto* c = source; c && seen.insert(c->key).second; c = inherited && c->parent ? s3.find_collection(cls, c->parent) : nullptr)
-            for (const auto& v : c->values)
-                if (v.source != sa::AttribValueSource::Layout) fields.insert(v.field);
-        for (const auto inner : fields) {
-            const auto* node = s3_node(s3, cls, key, inner, nullptr);
-            if (!node) { out.warnings.push_back("record " + hex16(key) + " field " + hex16(inner) + " is kept in its layout: not joined"); continue; }
-            const std::uint64_t named = cls == kRaceLegsClass && inner == kLegGates ? kLegRandomGates : inner;
-            r.own[named] = s3_entry(*node, cls, named, "S3 record " + hex16(key));
-        }
-        if (joined.insert({cls, key}).second) out.records.push_back(hex16(cls) + ":" + hex16(key) + " on " + hex16(*templ) + " (" + std::to_string(fields.size()) + " fields)");
-        return r;
-    };
-    std::function<void(ChallengeValue&, int)> expand_records = [&](ChallengeValue& v, int depth) {
-        if (v.kind == ChallengeValue::Kind::Table) { for (auto& item : v.items) expand_records(item, depth); return; }
-        if (v.kind != ChallengeValue::Kind::Opaque || !record_type(v.s) || v.raw.size() < 16) return;
-        const std::uint64_t cls = be64(v.raw, 0), key = be64(v.raw, 8);
-        if (depth <= 0) { out.warnings.push_back("record " + hex16(key) + " is deeper than the join goes"); return; }
-        const auto r = join_record(cls, key, short_type(v.s) == "tRaceGateDefinition");
-        const auto c = db.classes.find(cls);
-        if (!r || c == db.classes.end()) return;
-        v.key = key;
-        for (const auto field : c->second.order) {
-            const auto field_text = record_names.find(field);
-            if (field_text == record_names.end()) continue;
-            auto value = resolve(db, *r, field);
-            if (!value) {
-                if (c->second.defs.at(field).flags & 1) { // an array field without a value: its array object, Count 0
-                    ChallengeValue empty = ChallengeValue::table();
-                    empty.set("Count", ChallengeValue::number(0));
-                    v.set(field_text->second, std::move(empty));
-                }
-                continue;
-            }
-            expand_records(value->value, depth - 1);
-            v.set(field_text->second, std::move(value->value));
-        }
-    };
-
-    // 4. `self` and the listing (after the graph: a joined record's fields are named by the graph's own strings).
-    auto provider = std::make_shared<Skate2Provider>();
-    const std::pair<const char*, const Record*> records[] = {{"challenges", &challenge}, {"global", &global}, {"local", local.cls ? &local : nullptr}};
-    for (const auto& [label, r] : records) {
-        if (!r) continue;
-        Skate2Provider::Provider p;
-        const auto c = db.classes.find(r->cls);
-        if (c == db.classes.end()) continue;
-        for (const auto key : c->second.order) {
-            p.defines.insert(key);
-            auto v = resolve(db, *r, key);
-            if (!v) {
-                // attrib_lua.rs push_field: an array field always gives the script its array object, Count 0 without a value
-                // (the race graph reads self.IntroPresentationEvents.Count, which a race does not hold).
-                if (const auto& d = c->second.defs.at(key); d.flags & 1) {
-                    ChallengeValue empty = ChallengeValue::table();
-                    empty.set("Count", ChallengeValue::number(0));
-                    p.values[key] = std::move(empty);
-                }
-                continue;
-            }
-            expand_records(v->value, kRecordDepth);
-            p.values[key] = v->value;
-            const auto& d = c->second.defs.at(key);
-            out.fields.push_back({label, key, field_name(key), db.type_name(d.type) + ((d.flags & 1) ? "[]" : ""), v->source, v->value});
-        }
-        provider->providers.push_back(std::move(p));
+    if (!skate2) return fail("no Skate 2 database");
+    const Db& db = skate2->impl();
+    const std::uint64_t key = sa::attrib_hash64(name);
+    if (!db.collection(kChallenges, key)) return fail("no such Skate 2 challenge");
+    Skate2OnlineChallenge out;
+    out.skate3.name = std::string(name);
+    out.skate3.key = key;
+    const Record challenge = plain_record(db, kChallenges, key);
+    const auto global_ref = resolve_ref(db, challenge, kGlobalData);
+    if (!global_ref || !db.collection(global_ref->first, global_ref->second)) return fail("no global data");
+    const Record global = plain_record(db, global_ref->first, global_ref->second);
+    Record local;
+    if (const auto local_ref = resolve_ref(db, challenge, kLocalData); local_ref && db.collection(local_ref->first, local_ref->second))
+        local = plain_record(db, local_ref->first, local_ref->second);
+    if (const auto type = resolve(db, global, 0x02B828CCDB4785E4ull); type && type->value.kind == ChallengeValue::Kind::Number) {
+        out.skate3.type = static_cast<int>(type->value.n);
+        switch (out.skate3.type) { case 9: out.net_type = 0; break; case 4: out.net_type = 5; break; case 19: out.net_type = 6; break; case 31: out.net_type = 7; break;
+        case 32: out.net_type = 4; break; case 8: out.net_type = 2; break; case 15: out.net_type = 3; break; default: break; }
     }
-    out.data = provider;
-
-    // 5. wrappers (runtime.rs skate3_handler / fixed_handler): Spot Battle (net type 0) runs SKATE3_SOURCE; FIXES_SOURCE wraps
-    // every graph's check_players.
-    const auto has_handler = [&](std::uint64_t key) {
-        for (const auto& s : out.graph.states) for (const auto& h : s.handlers) if (h.key == key) return true;
-        return false;
-    };
-    if (out.net_type == 0 || out.net_type == 6) { // Death Race: its run_heat trigger-enter handler (a split trigger past the next counts)
-        Skate2OnlineChallenge::Wrapper w{kSkate3Source, "skate3_handlers", "h_skate3_", {}};
-        for (const auto k : {kSpotBattleTimerExpired, kSpotBattleSequenceComplete, kSpotBattleCountdownEnter, kDeathRaceTriggerEnter})
-            if (has_handler(k)) w.handlers.push_back(k);
-        if (!w.handlers.empty()) out.wrappers.push_back(std::move(w));
-    }
-    {
-        Skate2OnlineChallenge::Wrapper w{kFixesSource, "script_fixes", "h_fix_", {}};
-        for (const auto k : {kSkateCheckPlayers, kOneUpCheckPlayers}) if (has_handler(k)) w.handlers.push_back(k);
-        if (!w.handlers.empty()) out.wrappers.push_back(std::move(w));
-    }
+    if (const auto hulls = resolve(db, global, kRequiredHull); hulls && hulls->value.kind == ChallengeValue::Kind::Table)
+        for (const auto& h : hulls->value.items)
+            if (const auto* n = h.get("Name"); n && n->kind == ChallengeValue::Kind::String && !n->s.empty()) out.hulls.push_back(n->s);
+    if (out.hulls.empty()) out.hulls.push_back(std::string(name)); // R assets.rs: no hull named = the challenge's own
+    out.template_name = record_name(db, kChallenges, challenge.parent);
+    out.global_key = global.key;
+    out.local_key = local.key;
+    if (auto why = finish_skate2_challenge(db, nullptr, {}, challenge, global, local, key, false, out)) return fail(std::move(*why));
+    out.skate3.graph = out.graph.name;
     return out;
 }
 
@@ -1347,4 +1399,63 @@ ChallengeGraphCode skate2_port_graph(const Skate2OnlineChallenge& c, bool skate2
     return g;
 }
 
+// ==== skate 2 world ==== Skate 2's own online challenges (research/SKATE2_WORLD.md): the Rust port's
+// online::catalog::online_challenges (catalog.rs:96-130, Skate 2 GetOnlineChallengesByType 0x825bf228): every LEAF `challenges`
+// collection whose GlobalData resolves to a global record with Online true, a ChallengeType of an online net type and a Location;
+// sorted by name here (the Rust port sorts by English title). The caller checks the Location against the world's locations.
+std::vector<Skate2OwnGame> skate2_own_online_games(const Skate2Database& skate2, std::vector<std::string>* warnings) {
+    const Db& db = skate2.impl();
+    std::unordered_set<std::uint64_t> parents;
+    for (const auto& [ck, c] : db.collections) if (ck.first == kChallenges && c.parent) parents.insert(c.parent);
+    std::vector<Skate2OwnGame> out;
+    for (const auto& [ck, c] : db.collections) {
+        if (ck.first != kChallenges || parents.contains(ck.second)) continue;
+        const Record challenge = plain_record(db, kChallenges, ck.second);
+        const auto global = resolve_ref(db, challenge, kGlobalData);
+        if (!global || !db.collection(global->first, global->second)) continue;
+        const Record g = plain_record(db, global->first, global->second);
+        const auto online = resolve(db, g, 0xF9A9A1DDED84A643ull);
+        if (!online || !online->value.truthy()) continue;
+        const auto type = resolve(db, g, 0x02B828CCDB4785E4ull);
+        if (!type || type->value.kind != ChallengeValue::Kind::Number) continue;
+        Skate2OwnGame game;
+        game.game_type = static_cast<int>(type->value.n);
+        switch (game.game_type) { // catalog.rs:23-45
+        case 9: game.net_type = 0; break;   // Own the Spot
+        case 12: game.net_type = 1; break;  // SLAP
+        case 8: game.net_type = 2; break;   // Best Trick
+        case 15: game.net_type = 3; break;  // Jam
+        case 32: game.net_type = 4; break;  // 1-Up
+        case 4: game.net_type = 5; break;   // S.K.A.T.E.
+        case 19: game.net_type = 6; break;  // Death Race
+        case 31: game.net_type = 7; break;  // Hall of Meat
+        case 22: game.net_type = 8; break;  // online free skate
+        default: continue;
+        }
+        if (const auto loc = resolve(db, g, kLocation)) {
+            if (loc->value.kind == ChallengeValue::Kind::String) game.location = loc->value.s;
+            else if (const auto* l = loc->value.get("Locator"); l && l->kind == ChallengeValue::Kind::String) game.location = l->s;
+        }
+        if (game.location.empty()) continue;
+        const auto name = resolve(db, challenge, kName);
+        if (!name || name->value.kind != ChallengeValue::Kind::String || name->value.s.empty()) {
+            if (warnings) warnings->push_back("challenges " + hex16(ck.second) + ": no Name");
+            continue;
+        }
+        game.name = name->value.s;
+        game.key = ck.second;
+        // Title is the CHALLENGE record's (Rust catalog.rs online_challenges: db.attribute(CHALLENGES, key, TITLE)), else the global's
+        if (const auto title = resolve(db, challenge, kTitle); title && title->value.kind == ChallengeValue::Kind::String) game.title_id = title->value.s;
+        if (game.title_id.empty())
+            if (const auto title = resolve(db, g, kTitle); title && title->value.kind == ChallengeValue::Kind::String) game.title_id = title->value.s;
+        if (const auto hulls = resolve(db, g, kRequiredHull); hulls && hulls->value.kind == ChallengeValue::Kind::Table)
+            for (const auto& h : hulls->value.items)
+                if (const auto* n = h.get("Name"); n && n->kind == ChallengeValue::Kind::String && !n->s.empty()) game.hulls.push_back(n->s);
+        out.push_back(std::move(game));
+    }
+    std::sort(out.begin(), out.end(), [](const Skate2OwnGame& a, const Skate2OwnGame& b) { return a.name < b.name; });
+    return out;
+}
+
 } // namespace skate3::missions
+

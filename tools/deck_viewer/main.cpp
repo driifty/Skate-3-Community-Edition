@@ -66,6 +66,9 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "world_dmos.hpp"
 #include "discord_presence.hpp" // ==== discord ==== the Discord status
 #include "online_play.hpp" // ==== online ==== online play on the Skate 2 Rust port's servers
+#if defined(SKATE3_HAS_MISSIONS)
+#include "skate2_online_places.hpp" // ==== skate 2 world ==== Skate 2's own online places in San Vanelona
+#endif
 #include "online_looks.hpp" // ==== online ==== which skater each other player's puppet shows
 #include "skate2_skater.hpp" // ==== online ==== a Skate 2 player's skater from Skate 2's own data
 #include <deque>
@@ -2090,6 +2093,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_list.push_back(std::move(online_shared));++online_s2_count;}
                     for(const auto& online_w:online_s2_warnings)std::cout<<"ONLINE Skate 2 games: "<<online_w<<'\n';
                     std::cout<<"ONLINE "<<online_s2_count<<" games shared with the Skate 2 port over its scripts ("<<online_skate2_types<<"; Skate 2 data "<<online_s2_big->string()<<")\n";
+                    // ==== skate 2 world ==== Skate 2's OWN online challenges at San Vanelona's spots (skate2_online_places.hpp: its challenge
+                    // bank's Online challenges whose Location is in the world's BAM_Sim.loc), with the user's Skate 2 world: the retail key and
+                    // map "sanvanelona" (research/SKATE2_WORLD.md "Online"). The types as above (--online-skate2; Death Race only by name).
+                    if(skate3::assets::skate2_world_available()){
+                        std::size_t online_own=0;
+                        for(const auto& online_p:skate2_places::catalog(online_skate2_db).places){
+                            const int online_s3_type=online_p.net_type==5?4:online_p.net_type==0?53:online_p.net_type==7?31:online_p.net_type==6?19:-1; // the switch's words
+                            if(online_s3_type<0||!online_type_on(online_s3_type))continue;
+                            online_play::ChallengeInfo online_c{online_p.name,online_p.key,static_cast<std::uint8_t>(online_p.net_type),"sanvanelona",online_p.title_id};
+                            online_c.skate2_own=true;online_c.game_type=online_p.game_type;online_list.push_back(std::move(online_c));++online_own;}
+                        std::cout<<"ONLINE "<<online_own<<" of Skate 2's own online challenges at San Vanelona's spots\n";
+                    }
                 }
             }catch(const std::exception& online_e){std::cout<<"ONLINE no Skate 2 script games: "<<online_e.what()<<'\n';}
             std::cout<<"ONLINE "<<online_list.size()<<" challenges playable online (from the game's challenge bank)\n";
@@ -12416,8 +12431,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             {"skate","ID_MAP_FILTER_CHALLENGETYPES_SKATE","ID_MAP_HELPER_OL_COMP_SKATE",{}},{"1up","ID_MAP_FILTER_CHALLENGETYPES_1UP","ID_MAP_HELPER_OL_COMP_1UP",{}}};
                         const auto online_type_of=[](std::uint8_t online_net)->int{return online_net==online_play::net::challenge::OWN_THE_SPOT?0:online_net==online_play::net::challenge::HALL_OF_MEAT?1:online_net==online_play::net::challenge::SKATE?2:online_net==online_play::net::challenge::ONE_UP?3:-1;};
                         for(const auto& online_c:online_s.challenges())if(const int online_t=online_type_of(online_c.net_type);online_t>=0)online_data.types[static_cast<std::size_t>(online_t)].challenges.push_back(online_c.name);
-                        const auto online_world_of=[](std::string_view online_stem){return online_stem=="university"?std::string("DIST_University"):online_stem=="downtown"?std::string("DIST_DownTown"):std::string("DIST_Industrial");};
-                        for(const auto& online_d:online_play::districts)for(const auto online_l:online_d.locations)if(!online_l.empty())online_data.free_skate.push_back({std::string(online_l),online_world_of(online_d.map_stem)});
+                        const auto online_world_of=[](std::string_view online_stem){return online_stem=="university"?std::string("DIST_University"):online_stem=="downtown"?std::string("DIST_DownTown"):online_stem=="sanvanelona"?std::string(assets::kSkate2WorldStem):std::string("DIST_Industrial");};
+                        for(const auto& online_d:online_play::districts)if(online_play::district_available(online_d))for(const auto online_l:online_d.locations)if(!online_l.empty())online_data.free_skate.push_back({std::string(online_l),online_world_of(online_d.map_stem)});
+                        // ==== skate 2 world ==== the Skate 2 tab: San Vanelona's free skate locations and Skate 2's own challenges this build
+                        // plays online (skate2_online_places.hpp; titles from Skate 2's own string tables, the localizer's last fallback)
+                        if(skate3::assets::skate2_world_available()){
+                            online_data.skate2_available=true;
+                            for(const auto& online_p:skate2_places::catalog(online_skate2_db).places){
+                                const bool online_free=online_p.net_type==online_play::net::challenge::ONLINE_FREE_SKATE;
+                                if(online_free?std::none_of(online_data.free_skate.begin(),online_data.free_skate.end(),[&](const auto& online_f){return online_f.name==online_p.name;}):!online_s.challenge_info(online_p.name))continue;
+                                std::string online_title=online_p.title_id.empty()?std::string():menu->localize_utf8(online_p.title_id);
+                                if(online_title.empty()||online_title==online_p.title_id)online_title=online_p.name;
+                                online_data.skate2.push_back({online_p.name,online_title,online_p.area.empty()?std::string("San Vanelona"):online_p.area,online_p.net_type});}
+                        }
                         for(const auto& online_g:online_s.sessions()){
                             const int online_t=online_type_of(online_g.net_type);
                             std::string online_place=online_g.title_id.empty()?std::string():menu->localize_utf8(online_g.title_id);
@@ -12425,7 +12451,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 online_place=online_g.name;if(const auto online_cut=online_place.rfind('_');online_cut!=std::string::npos&&online_place.starts_with("freeskate_"))online_place=online_place.substr(online_cut+1);
                                 if(!online_place.empty())online_place[0]=static_cast<char>(std::toupper(static_cast<unsigned char>(online_place[0])));}
                             const std::string online_kind=online_t>=0?menu->localize_utf8(online_data.types[static_cast<std::size_t>(online_t)].label):menu->localize_utf8("ID_FREESKATEOPTION_START");
-                            const std::string online_district=menu->localize_utf8(online_g.map=="university"?"ID_DISTRICT_UNIVERSITY":online_g.map=="downtown"?"ID_DISTRICT_DOWNTOWN":"ID_DISTRICT_INDUSTRY");
+                            const std::string online_district=online_g.map=="sanvanelona"?std::string("San Vanelona (Skate 2)"):menu->localize_utf8(online_g.map=="university"?"ID_DISTRICT_UNIVERSITY":online_g.map=="downtown"?"ID_DISTRICT_DOWNTOWN":"ID_DISTRICT_INDUSTRY");
                             online_data.sessions.push_back({"join:"+std::to_string(online_g.game),online_kind+": "+online_place+" ("+std::to_string(online_g.players)+"/"+std::to_string(online_g.max_players)+")",
                                 online_district+". "+std::to_string(online_g.players)+" / "+std::to_string(online_g.max_players)+(online_g.in_progress?". A round is under way: you watch until the next one.":"."),online_g.name});
                         }
@@ -12731,6 +12757,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // own locator, 1.2 m further along its right axis per player slot, not the per-index spawn points.
                     if(const auto online_arrival=online.take_arrival()){
                         auto online_place=mission_host?mission_host->challenge_start(online_arrival->first):std::nullopt;
+                        // ==== skate 2 world ==== a Skate 2 place in San Vanelona: its BAM_Sim.loc location (skate2_online_places.hpp)
+                        if(!online_place&&assets::is_skate2_world(options.map.stem().string()))
+                            if(const auto* online_s2p=skate2_places::catalog(online_skate2_db).find(online_arrival->first))online_place=online_s2p->transform;
                         if(online_place){const float side=1.2f*static_cast<float>(online_arrival->second);for(std::size_t axis=0;axis<3;++axis)(*online_place)[12+axis]+=(*online_place)[axis]*side;}
                         // In the skater's natural stance, as Party Play's turn teleports (the block at party->teleport: TU3's teleport
                         // spawns in PlayerUI's spawn stance through SpawnFootForwardStance, never in the stance being ridden). Without
@@ -13134,9 +13163,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                         if(const auto online_to=online.take_travel())online_travel_stem=*online_to;
                         if(!online_travel_stem.empty()&&online_travel_stem!=online.map()){ // another district: its map next to this one (as Party Play's travel), else the worlds' / the Challenge Map's
-                            const std::string online_world=online_travel_stem=="university"?"DIST_University":online_travel_stem=="downtown"?"DIST_DownTown":"DIST_Industrial";
+                            const std::string online_world=online_travel_stem=="university"?"DIST_University":online_travel_stem=="downtown"?"DIST_DownTown":online_travel_stem=="sanvanelona"?std::string(assets::kSkate2WorldStem):"DIST_Industrial";
                             std::filesystem::path online_map=worlds.map(online_world);
-                            if(online_map.empty())online_map=options.map.parent_path()/(online_world.substr(5)+".skate");
+                            if(online_map.empty())online_map=options.map.parent_path()/((online_world.starts_with("DIST_")?online_world.substr(5):online_world)+".skate"); // ==== skate 2 world ==== SanVanelona.skate
 #if defined(SKATE3_HAS_MISSIONS)
                             if(!viewer::map_available(online_map,options.game_big_dir)&&mission_host)online_map=mission_host->district_map(online_world);
 #endif
@@ -13263,7 +13292,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                         std::vector<std::filesystem::path> online_packs;try{online_packs=assets::find_dlc_bigs();}catch(const std::exception&){}
                         bool online_loaded=false;
-                        if(options.game_big_dir){const auto online_big=*options.game_big_dir;
+                        if(const auto* online_own_info=online.challenge_info(*online_load);online_own_info&&online_own_info->skate2_own){
+                            // ==== skate 2 world ==== one of Skate 2's own challenges in San Vanelona: its own script and records, the volumes
+                            // and locators of Skate 2's missions.big / globallocators.big / BAM_Sim.loc (online_challenge.hpp load_skate2_own)
+                            const auto online_s2_data=assets::find_skate2_data();
+                            if(!online_skate2_db||!online_s2_data)online_host->error="the Skate 2 data is not loaded";
+                            else online_loaded=online_host->load_skate2_own(online_skate2_db,*online_s2_data,*online_load);
+                            for(const auto& online_line:std::exchange(online_host->log,{}))std::cout<<online_line<<'\n';
+                        }else if(options.game_big_dir){const auto online_big=*options.game_big_dir;
                             online_loaded=online_host->load(online_big/"db.big",online_packs,online_big.parent_path()/"content",*online_load);}
                         if(online_loaded)if(const auto* online_info=online.challenge_info(*online_load);online_info&&online_info->skate2){ // ==== online ==== a game shared with the Skate 2 port: its script
                             online_loaded=online_skate2_db&&online_host->load_skate2(online_skate2_db,*options.game_big_dir/"db.big");

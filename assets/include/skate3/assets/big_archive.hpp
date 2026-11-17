@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 #include <optional>
 #include <span>
 #include <string>
@@ -40,6 +41,8 @@ private:
     std::filesystem::path path_;
     std::uint64_t file_size_{};
     std::vector<BigEntry> entries_;
+    // ==== skate 2 world ==== Skate 2's BIGF / BIG4 named table (the constructor takes either container).
+    void read_named_table(std::istream&);
 };
 
 // Decodes an EA RefPack stream (optional 0x10FB / 0x90FB header). expected: required output size if

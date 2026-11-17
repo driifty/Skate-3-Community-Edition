@@ -1,3 +1,27 @@
+SKATE 2 WORLD + THE ONLINE CHALLENGE MAP'S SKATE 2 TAB (2026-11-17 evening, Claude session started by the online session; the user:
+"a tab for skate 2 challenges we already have the files so why not let me load the skate 2 map files too so i can play it all").
+Branch `skate2-world` (worktree ..\skate3-skate2-world, cut from online ecc7b42; never main, never pushed). Doc:
+research/SKATE2_WORLD.md. Notes: side-session s2world*.md (local_e700df1e folder). Test build .TESTING BUILDS\builds\skate2-world,
+launcher .TESTING BUILDS\skate2-world.bat (starts in San Vanelona; `skate2-world.bat skate3` = University; online like online.bat).
+- WORLD: San Vanelona = Skate 2's one world stream BAM in <Skate 2 data>\content\worldbam.big (BIG4), read at run time by the Skate 3
+  district reader (BigArchive now reads BIGF / BIG4). Map stem `SanVanelona` (assets/skate2_world.hpp); start F_WF_Waterfront from
+  BAM_Sim.loc; Skate 2's sky / water (miscboot.big) and proxy world (worldproxy.big PROXY); collision, rails, islands, residency, Tex
+  streaming as a Skate 3 district. WorldDirectory row skate2_sanvanelona. 8.2 M triangles, 792 collision meshes, 36,058 rails, load
+  2.5 s, ~5 GB working set.
+- LIGHT: Skate 2's four-channel lightmap x chromaticity (selector = last "li*" channel's image channel) decoded in map.frag
+  (visual_material_flags::skate2_lightmap); those materials are off the translated Skate 3 programs (PROVISIONAL look: no normal /
+  specular terms; University's sun / grade / exposure).
+- ONLINE: online_play districts += sanvanelona (17 Skate 2 free skates), gated by the Skate 2 world (district_available); Skate 2's own
+  S.K.A.T.E. / Own the Spot / Hall of Meat (+ Death Race by name) at San Vanelona spots join the online list (ChallengeInfo::skate2_own,
+  retail key); a "Skate 2" tab (last) on the Online Challenge Map; Skate 2's English strings as the last localizer fallback; travel and
+  arrival at Skate 2 places (skate2_online_places.hpp); rounds run Skate 2's own graph (build_skate2_own_challenge, no graft) with the
+  volumes / locators of Skate 2's missions.big + globallocators.big + BAM_Sim.loc (Host::load_skate2_own).
+- RUN (hidden, local Rust server 127.0.0.1:32190, two port clients; PNGs looked at): free skate at freeskate_waterfront (both see each
+  other); Skate 2's own S.K.A.T.E. ol_skate_01_ot_plazastairs (turns, "Set the trick" / "Did not Trick over Stairs", 18 attempts each);
+  Skate 2's own Own the Spot f_1a_02_ots_wf01_artstructure_ol joined from University through the session list (travel to San Vanelona,
+  Round 1-3, "Spot Owned!", the score bar and session board); the Skate 2 tab and its S.K.A.T.E. list (menu inputs).
+- NOT DONE / NOT RUN: research/SKATE2_WORLD.md section 6 (nothing against the real Rust game yet; stand-in lighting; no living world).
+
 ONLINE DEATH RACE, WORK IN PROGRESS (2026-11-17 morning, Claude online session). Branch `online`. Doc: research/ONLINE.md "Death
 Race"; research notes side-session `online-deathrace-rust.md`, `online-deathrace-s3.md`, session log `online.md` checkpoints 45+.
 - WHAT RUNS: Skate 2's race graph on a Skate 3 race (graft + record join in missions/src/skate2_challenge.cpp, race manager
