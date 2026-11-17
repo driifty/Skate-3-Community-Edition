@@ -8,8 +8,13 @@ copy in builds\bug-stuff\profile). Committed on the branch; not merged, not push
   TU3's cMsgPinPlayer sets Actor+0x770 bit 0x04000000 and Actor::GenerateActionGraphIntents 82594310 then skips the pad and sets
   ForceBrake = 1; the port only zeroed the pad, so a rolling skater coasted past flow 122's 4 s stop gate and nothing opened.
   GraphSkater::set_pinned (main.cpp from world_spawner::pinned()) + flow 122's clock in game ticks (Frame::game_dt). The "lag" was
-  that frozen wait (no slow frame at the open). Grabbing: not reproduced (RB rail grab aligned with hands on the rail; dropper
-  pick-up keeps the rows exactly); asked the user which grab / prop. Diagnostics SKATE3_PUSH_TRACE=N (from tick N) + GRAB_SPLINE.
+  that frozen wait (no slow frame at the open). Diagnostics SKATE3_PUSH_TRACE=N (from tick N) + GRAB_SPLINE.
+- Round 3 (user: "RB grab on foot"; OBJECT_DROPPER.md "RB grab: the qualified tGrab and Pushing's own post-physics"): FIXED two
+  port-side causes. (1) TU3 gives every tGrab its own grab-spline id and Pushing::Enter copies the resolved qualified record; the
+  port gave all of a prop's splines one descriptor and Enter took the spline with the midpoint nearest the hips (barrier: the bottom
+  edge under the ground instead of the qualified top edge). Now descriptor id = (object id << 8) | (index + 1), Enter uses it.
+  (2) Pushing's post-physics is 82D46F68 (collision check 82D90148 + request 25 on FeetIK byte 305), not BipedGround's 82D32AA0,
+  whose request 32 bailed pushes of the newspaper box. The dropper's A pick-up (FE 55) was checked too: exact, unchanged.
 - Glasses (research/CHARACTER_BLEND.md): every Glasses part is one cac_alpha material (diffuse, normal and an alpha map: frame
   255, lenses ~0.6). TU3 draws cac_alpha with its own blend state 8307DE98 (SrcAlpha / InvSrcAlpha) and depth write 8307DDAC
   (Sk8ProgramStateFactory 82CF5A10, decoded). The port alpha-tested it at 0.5 (the old glb_to_skater rule): solid white lenses.

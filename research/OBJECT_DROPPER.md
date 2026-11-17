@@ -704,7 +704,8 @@ broken ... the orentation when grabbing is off and the grab point".
 **The open lag.** No frame over 20 ms at the open (`--frame-timing`, `SKATE3_HIDDEN_UNCAPPED=1`, first open of the session). The lag
 was the pinned wait above. TU3 also turns on a loading tag for the wait (phase 0 `EnableLoadingTag(FE, true)`; not ported).
 
-**Grabbing (not reproduced, no change).** Neither the dmo-frame-drops nor the dropper-held work touched the grab facing or grip.
+**Grabbing (first pass: not reproduced; the user then named the RB grab and the causes were found, next subsection).** Neither the
+dmo-frame-drops nor the dropper-held work touched the grab facing or grip.
 - RB grab (state 502) of RailLongFlatLow: qualifies ~1.7 m from the grip, CalculateSkeletonPosition pulls the skater in over 0.5 s,
   the alignment ends at 0 degrees, both hands on the rail (top-view stills).
 - The bin's tGrab: 8 arcs on the rim at 1.24 m, each 12 points stored per segment as P0, P0, P1, P1 (so 4 distinct points, 3
@@ -716,3 +717,26 @@ was the pinned wait above. TU3 also turns on a loading tag for the wait (phase 0
   and it is placed back unchanged. The prop's live record follows its body every tick (`physics_tick` -> `follow`).
 - Diagnostics: `SKATE3_PUSH_TRACE=N` traces the Ground grab chain from tick N; with it, `GRAB_SPLINE` lines print each live prop's
   tGrab in world space (first four props).
+
+### RB grab: the qualified tGrab and Pushing's own post-physics (2026-11-17, later; user: "RB grab on foot")
+
+Two port-side causes of "the orientation when grabbing is off and the grab point", both fixed:
+
+- **The wrong tGrab.** RECOVERED (Sonnet subagent, dumps research/private/tu3/symbols/bugstuff/gid1..3): every tGrab is its own
+  grab spline with its own id. `Sk8::DynamicObject::InitSplines` 82C535C0 gives each record `LivingWorldEntity::mNextGrabSplineID++`
+  (`LWGrabbableObject::AddGrabSpline` 82E10160); the DMO body provider 82589130 uses `(part id << 8) + index`. A query record is one
+  spline; the Ground decision 82D324B0 stores the qualified record's descriptor {2, spline id} at +152 / +156; the data request
+  resolves exactly that spline (`LWDynamicObjectMan::GetGrabSpline` 82C4B960 -> `LWGrabbableObject::GetGrabSpline` 82E10370, an
+  exact map lookup); `PhysState_OffBoard_Pushing::Enter` 82D442D0 copies the resolved record and does not re-select. The port gave
+  every spline of a prop the descriptor {2, object id}, so Enter picked the spline whose midpoint was nearest the hips (HOST): on
+  the ConstructionBarrier that is #5, the bottom edge (approach -Y, 6 cm under the ground), while the skater had qualified #1, the
+  top edge on his side. The hands went down to the ground and the skater turned to that edge. Now each spline's descriptor id is
+  `(object id << 8) | (index + 1)` (= its geometry id) and Enter uses the qualified index; the Ground's retained descriptor in 502
+  is the same id. Checked hidden: barrier grab 5 -> 1 (grip 0.20 m below the hands' midpoint, was 0.57 m), rail grab 0 (qualified
+  0), newspaper box grab 0.
+- **BipedGround's bail checks during a push.** RECOVERED: the Pushing vtable 82327364 +40 (post-physics) is 82D46F68: the shared
+  collision check 82D90148 (`ground_lifecycle::check_collision`), then wipeout request 25 when the FeetIK's byte 305 is set (both
+  feet lost for > 20 ticks or history > 40, 82D775D8: `ManagerState::flags_304_to_307[1]`). The port ran BipedGround's post
+  82D32AA0 in 502 as well, whose skeleton-displacement request 32 bailed the skater 20 ticks into pushing the newspaper box (the
+  15 kg box tips onto its side against his body). Now 502 runs 82D46F68's checks. The box is pushed 9.4 m lying on its side, released
+  with RB, no bail (stills: side-session notes bug-stuff-rb-grab-after.jpg).

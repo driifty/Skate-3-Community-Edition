@@ -8107,7 +8107,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     break;
                 case PS::HandPlant: // ==== plants ==== vtable 823273CC slot 40 -> 82D4C530 -> CheckForAirWipeout 82D90358(false)
                     wpo::wo::check_air(o.requests,o.s.requests,mode,frame,false);break;
-                case PS::BipedGround: case PS::OffBoardPushing: // ==== offboard ==== offboard post_physics.rs slot 40 (82DB6DCC): biped_ground::post 82D32AA0
+                case PS::OffBoardPushing: // ==== bug-stuff ==== Pushing's own vtable 82327364 +40 = 82D46F68 (RECOVERED): the shared collision check
+                    // 82D90148, then request 25 when the FeetIK's byte 305 (both feet lost for > 20 ticks / history > 40, 82D775D8) is set.
+                    // It ran BipedGround's post 82D32AA0 before, whose skeleton-displacement requests 31 / 32 bailed the skater out of a push
+                    // as soon as the pushed prop pressed on his body.
+                    if(offboard){
+                        const obo::ob::ground_lifecycle::CollisionInput collision{frame,offboard->root_velocity,o.feedback.flags.group_8,o.feedback.maximum_group_8_force};
+                        obo::ob::ground_lifecycle::check_collision(o.requests,offboard->collision_settings,collision);
+                        if(offboard->feet.flags_304_to_307[1])o.requests.request(25,0.f);
+                    }
+                    break;
+                case PS::BipedGround: // ==== offboard ==== offboard post_physics.rs slot 40 (82DB6DCC): biped_ground::post 82D32AA0
                     if(offboard){
                         const obo::ob::ground_lifecycle::CollisionInput collision{frame,offboard->root_velocity,o.feedback.flags.group_8,o.feedback.maximum_group_8_force};
                         obo::ob::ground_lifecycle::PostInput pi{collision,wipeout_p.flags_2484,wipeout_p.com_velocity_608,o.collision_extra_errors[0],
@@ -8934,15 +8944,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 return op::V{f[3][0],f[3][1],f[3][2],0.f};};
             op::M effective{};for(std::size_t c=0;c<4;++c)for(std::size_t k=0;k<4;++k)effective[c][k]=offboard_p.effective_192[c][k];
             const op::V hips=raw_world(23); // PART_HIPS: the reach base
-            if(!push_live.active){ // Enter 82D442D0: the qualified descriptor -> the prop and its nearest tGrab
-                const std::uint32_t id=pushing_qualified_desc[1];
-                if(pushing_qualified_desc[0]!=2u||id<0x10001u||id-0x10001u>=live.size()){
-                    static std::uint64_t warned=0;if(warned++<3)std::cout<<"PUSHING enter: descriptor "<<pushing_qualified_desc[0]<<'/'<<id<<" is not a live prop\n";return;}
-                const std::size_t k=id-0x10001u;const auto it=dropper_live::objects.find(live[k].name);
-                if(it==dropper_live::objects.end()||it->second->grabs.empty())return;
-                const auto& o=*it->second;std::size_t best=0;float best_d=1e30f;
-                for(std::size_t g=0;g<o.grabs.size();++g){if(o.grabs[g].points.empty())continue;const auto s=spline_of(live[k],o,g);
-                    const op::V mid=op::scale(op::add(s.p1,s.p2),.5f);const op::V dd=op::sub(mid,hips);const float d2=dd[0]*dd[0]+dd[2]*dd[2];if(d2<best_d){best_d=d2;best=g;}}
+            if(!push_live.active){ // Enter 82D442D0: the qualified descriptor -> the prop and the tGrab that qualified
+                // ==== bug-stuff ==== each tGrab has its own descriptor (rebuild_grab_registry: (object id << 8) | (index + 1)), so Enter
+                // takes the spline the Ground qualification chose. It used the spline whose midpoint was nearest the hips (HOST), which on
+                // a barrier is the bottom edge (approach -Y, under the ground): the hands went to the ground and the skater turned to it.
+                const std::uint32_t id=pushing_qualified_desc[1],object_id=id>>8u,spline_index=(id&0xFFu)-1u;
+                if(pushing_qualified_desc[0]!=2u||object_id<0x10001u||object_id-0x10001u>=live.size()||(id&0xFFu)==0u){
+                    static std::uint64_t warned=0;if(warned++<3)std::cout<<"PUSHING enter: descriptor "<<pushing_qualified_desc[0]<<'/'<<id<<" is not a live prop's tGrab\n";return;}
+                const std::size_t k=object_id-0x10001u;const auto it=dropper_live::objects.find(live[k].name);
+                if(it==dropper_live::objects.end()||spline_index>=it->second->grabs.size()||it->second->grabs[spline_index].points.empty())return;
+                const auto& o=*it->second;const std::size_t best=spline_index;
                 push_live={};push_live.drop=k;push_live.grab=best;push_live.active=true;push_live.start=live[k].at;push_live.start_yaw=live[k].yaw;
                 if (dropper_live::physics_db) {
                     const auto& db = *dropper_live::physics_db;
@@ -9095,7 +9106,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
              static std::string last_tree;if(graph_tree_name!=last_tree){last_tree=graph_tree_name; // the MVOBJ selection (IsMovingObject arcs)
                  std::cout<<"PUSHING tree tick "<<lab.ticks()<<": "<<graph_tree_name<<" | record mov z "<<r[0]<<" x "<<r[1]<<" force z "<<r[2]<<" x "<<r[3]
                           <<" heading "<<std::atan2(-r[1],r[0])*57.29578f<<" deg crouch "<<r[4]<<'\n';}}
-            if(pushing->grab_object){offboard->ground.counter_152=2u;offboard->ground.counter_156=0x10001u+static_cast<std::uint32_t>(push_live.drop);}
+            if(pushing->grab_object){offboard->ground.counter_152=2u;offboard->ground.counter_156=((0x10001u+static_cast<std::uint32_t>(push_live.drop))<<8u)|static_cast<std::uint32_t>(push_live.grab+1u);}
             if(!push_live.pool)dropper_live::rebuild(viewer,stem,nullptr,false); // the stand-in moved d.at (a pool body's prop: physics_tick)
         };
         const auto control_tick = [&](float push,float steer,bool brake=false) {const skate3::viewer::frame_profile::Scope profile_control(skate3::viewer::frame_profile::control_tick);
@@ -9452,7 +9463,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         if(grab_dump&&k<4u){std::cout<<"GRAB_SPLINE "<<d.name<<" #"<<g<<" word60 "<<src.word_60<<" points";
                                             for(const auto& v:src.points){const auto w=obo::ob::grab_scene::math::point(object.frame,v);std::cout<<' '<<w[0]<<','<<w[1]<<','<<w[2];}
                                             std::cout<<" approach";for(const auto& v:src.approach)std::cout<<' '<<v[0]<<','<<v[1]<<','<<v[2];std::cout<<'\n';}
-                                        object.splines.push_back(gs_::Spline{gs_::Descriptor{2u,object.id},geometry,0u});} // kind 2: the only kind query 82760508 mode 4 returns
+                                        // kind 2: the only kind query 82760508 mode 4 returns. The id names this tGrab (== the geometry id), so the
+                                        // qualified descriptor, the data request (82585DD8 / 827602E0 -> resolve) and Pushing Enter agree on the spline.
+                                        object.splines.push_back(gs_::Spline{gs_::Descriptor{2u,geometry->id},geometry,0u});}
                                     grab_splines+=object.splines.size();
                                     if(!object.splines.empty())objects.push_back(std::move(object));
                                 }
