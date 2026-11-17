@@ -181,7 +181,7 @@ add_test(NAME manual_cam_step COMMAND skate3_manual_cam_tests)
 get_filename_component(_deck_viewer_private "${CMAKE_CURRENT_SOURCE_DIR}/../../private" ABSOLUTE)
 # Evaluated graph pose -> 24 physical parts, word-exact against the S3POSE03
 # export that fed the drives before (owned stock data; data-gated).
-if(EXISTS "${SKATE3_PART_SET_TRANSFORM_INC}" AND EXISTS "${SKATE3_JOINT_BUILD_INC}") # physics_bone_frame transcription
+if(SKATE3_HAS_TU3_CODE) # physics_bone_frame transcription
   add_executable(skate3_anim_parts_tests anim_parts_tests.cpp)
   target_link_libraries(skate3_anim_parts_tests PRIVATE skate3_anim_host skate3_core)
 endif()

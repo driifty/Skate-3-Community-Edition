@@ -16,7 +16,7 @@ using PartBlock = std::array<std::uint32_t, 24>; // Part bytes 0..95
 void run_82BD4318(listing::Machine& m, PartBlock& part, const PoseWords& requested, const PoseWords& local, BodyWords& body,
                   const InertiaWords& inertia) {
     auto& v = m.v; auto& r = m.r; (void)m.f; // no FPU use
-#include "generated/part_set_transform_82BD4318.inc"
+#include "part_set_transform_82BD4318.inc"
 }
 listing::Machine machine(const SkaterSpawnOps& ops) {
     const auto& o = ops.vector.feature;
