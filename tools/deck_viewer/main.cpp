@@ -3655,6 +3655,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             catch (const std::exception& error) { std::cerr << "HoM bail bonus unavailable: " << error.what() << '\n'; }
         }
         struct HomWipe { std::uint64_t tick = ~0ull; bool over = false, countdown = false, teleport = false; float response = 0.f; std::optional<bool> airborne; } hom_wipe;
+        std::array<float,2> hom_gesture{}; // PhysOut Trick wipeout gesture X / Y of the latest tick (Processed2916 / 2920), the body tweaks' input
         bool hom_camera_slowmo=false; // the camera subject's IsBrokenBoneSlowMo (Skate 2 port publication.rs: output +200 > 0 and bit 4)
         gs::ScoreFeed score_feed; // TU3 ScoreModule port (research/SCORING_1TO1.md); replaces trick_feed's provisional scoring
         if(options.game_big_dir&&skate3::io::exists(*options.game_big_dir/"db.big")){
@@ -5582,6 +5583,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             case PS::WipeoutGround: // ==== wipeout ==== Enter 82D3B5E8 (wipeout_owner.hpp)
                 stats_feed.begin_bail();
+                if(hom_bonus&&wipeout&&wipeout->requests.reasons[6]){ // ==== Party Play ==== a heavy landing (request 6, its value the speed into the ground):
+                    // the Fill's special wipeout info (82DD..; the Skate 2 port's try_fill_wipeout) and 82DADB48's feet damage. INFERRED: both
+                    // feet (kind 0): the port publishes no PhysOut Air foot-planting flags (kind 1 / 2: one foot)
+                    const float speed=wipeout->requests.values[6],d=hom_bonus->heavy_landing_damage(speed)*stats_feed.bail_damage_scale();
+                    stats_feed.heavy_landing(d,d,hom_bonus->toe_scale());
+                    std::cout<<"HOM heavy landing at "<<speed<<" m/s: each foot "<<d<<" damage (toes x"<<hom_bonus->toe_scale()<<")\n";
+                }
                 if(wipeout&&lab.skater()){
                     std::string reasons;for(std::size_t r=0;r<wipeout->requests.reasons.size();++r)if(wipeout->requests.reasons[r])reasons+=(reasons.empty()?"":",")+std::to_string(r);
                     wpo::EnterContext ec{&lab,lab.skater(),foot_ik?&*foot_ik:nullptr,wipeout_p};
@@ -6351,7 +6359,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 wp.deck_velocity_400=deck_v4(8);wp.speed_2652=rf::length(wp.deck_velocity_400);wp.ground_normal_464=out.wheel_normal;
                 wp.up_544={out.reckoning_up[0],out.reckoning_up[1],out.reckoning_up[2],0.f};
                 const auto com=skater_com(out);wp.com_position_592=com[0];wp.com_velocity_608=com[1];
-                wp.wipeout_control_2824=out.wipeout_control_2824;wp.wipeout_gesture_2916=out.wipeout_gesture_2916;
+                wp.wipeout_control_2824=out.wipeout_control_2824;wp.wipeout_gesture_2916=out.wipeout_gesture_2916;hom_gesture=out.wipeout_gesture_2916;
                 wp.jump_fix_frames=static_cast<std::int32_t>(post.jump_fix_frames_1308);
                 auto& wv=wipeout_view;wv.valid=true;
                 wv.reckoning_up=wp.up_544;wv.ground_normal_1216={out.reckoning_ground_normal[0],out.reckoning_ground_normal[1],out.reckoning_ground_normal[2],0.f};
@@ -7346,9 +7354,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto& in=score_feed.last_input();
                         viewer::hom::Frame hf;hf.filtered=in.filtered;hf.air_locked=in.air_locked;
                         hf.com_velocity={in.damped_com_velocity.x,in.damped_com_velocity.y,in.damped_com_velocity.z};
-                        hf.damped_com={in.damped_com.x,in.damped_com.y,in.damped_com.z};
+                        hf.damped_com={in.damped_com.x,in.damped_com.y,in.damped_com.z};hf.gesture=hom_gesture;
                         if(const auto* actor=lab.skater()){const auto& hp=actor->record.pose[23];
-                            hf.hips={viewer::hom::V3{f(hp[0]),f(hp[1]),f(hp[2])},viewer::hom::V3{f(hp[4]),f(hp[5]),f(hp[6])},viewer::hom::V3{f(hp[8]),f(hp[9]),f(hp[10])}};}
+                            hf.hips={viewer::hom::V3{f(hp[0]),f(hp[1]),f(hp[2])},viewer::hom::V3{f(hp[4]),f(hp[5]),f(hp[6])},viewer::hom::V3{f(hp[8]),f(hp[9]),f(hp[10])}};
+                            // the drops' height: SystemReckoning +64 (the score feed leaves it unset: every drop read 0 m before 2026-11-17);
+                            // INFERRED the skater's physical COM, as the camera subject's Reckoning64 (PARTY_PLAY.md section 19)
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                            const auto c=wpo::vec_of(actor->com.centre_of_mass);hf.damped_com={c[0],c[1],c[2]};
+#endif
+                        }
                         if(hom_wipe.tick!=~0ull&&hom_wipe.tick+1>=lab.ticks()){ // the wipeout fill runs later in the tick: the latest one
                             hf.skeleton_over=hom_wipe.over;hf.response_strength=hom_wipe.response;hf.countdown=hom_wipe.countdown;hf.teleport_requested=hom_wipe.teleport;
                             hf.bones_airborne=hom_wipe.airborne;}
@@ -10083,7 +10097,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const bool word_200=!menu->active()&&menu->game_settings().hom_mode==1&&!(mission_host&&mission_host->active_mission());
                 if(party_bail_on&&!hom->showing()&&word_200&&!party_hom_bail){hom->set({});hom->show(true);std::cout<<"FREE_SKATE HoM score shown\n";}
                 if(party_bail_on)party_hom_bail=true;
-                else if(party_hom_bail){party_hom_bail=false;if(hom->showing()){hom->show(false);std::cout<<"FREE_SKATE HoM score hidden ("<<party_bail_score<<")\n";}}
+                else if(party_hom_bail){party_hom_bail=false;if(hom->showing()){hom->show(false);const auto& m=party_hom_metrics;
+                    std::cout<<"FREE_SKATE HoM score hidden ("<<party_bail_score<<"; speed "<<m.scores[0]<<" ("<<m.values[0]<<" m/s), drop "<<m.scores[1]<<" ("<<m.values[1]
+                             <<" m), air "<<m.scores[2]<<" ("<<m.values[2]<<" s), duration "<<m.scores[3]<<" ("<<m.values[3]<<" s), rotation "<<m.scores[4]<<" ("<<m.values[4]
+                             <<" deg), body tweaks "<<(hom_bonus?hom_bonus->body_tweak_score():0u)<<")\n";}}
                 if(hom->showing()){hom->units=menu->game_settings().units;assets::HudHomScoringScreen::Data d;d.score=party_bail_score;
                     for(std::size_t i=0;i<5;++i){d.bonus_scores[i]=party_hom_metrics.scores[i];d.bonus_data[i]=party_hom_metrics.values[i];}
                     hom->set(d);}

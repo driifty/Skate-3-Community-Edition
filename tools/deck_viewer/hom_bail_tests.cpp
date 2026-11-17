@@ -5,6 +5,7 @@
 // 2 s -> 766 at 91 frames; moving duration (+2980) 5000 at 6 s.
 #include "hom_bail.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -54,6 +55,29 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 40; ++i) { bonus.update(f); bonus.bones(levels); held += bonus.broken_bone_slowmo() ? 1 : 0; }
     std::printf("hom bail: broken-bone slow motion held %d ticks\n", held);
     check(held == 30, "the broken-bone hold lasts 30 ticks");
+    // UpdateBodyTweaks 82DAD728: the four authored tweaks; holding the gesture along one through an airborne bail scores its points once
+    check(bonus.tweak_count() == 4, "four body tweaks");
+    if (bonus.tweak_count() == 4) {
+        auto tweaks = viewer::hom::BailBonus::load(argv[1]);
+        viewer::hom::Frame t;
+        t.hips = f.hips;
+        t.filtered = scoring::FilteredState::air;
+        t.damped_com = {0, 10.f, 0};
+        for (int i = 0; i < 5; ++i) tweaks.update(t);
+        t.filtered = scoring::FilteredState::wipeout;
+        t.bones_airborne = true;
+        const auto d = tweaks.tweak_direction(0);
+        const float l = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+        t.gesture = {d[0] / l, d[1] / l};
+        const auto frames = tweaks.tweak_frames(0);
+        for (std::uint32_t i = 0; i < frames + 10; ++i) { t.damped_com[1] -= 0.05f; tweaks.update(t); }
+        std::printf("hom bail: tweak 0 (%u frames, %u points): body tweak score %u, current %d\n", frames, tweaks.tweak_points(0),
+                    tweaks.body_tweak_score(), tweaks.current_tweak());
+        check(tweaks.body_tweak_score() == tweaks.tweak_points(0), "a held tweak scores its points once");
+        check(tweaks.current_tweak() >= 0, "the held tweak is current");
+        check(tweaks.bonus() >= tweaks.tweak_points(0), "the bonus holds the tweak's points");
+    }
+    check(bonus.heavy_landing_damage(0.f) >= 0.f && bonus.toe_scale() > 0.f, "heavy landing curve and toe scale");
     if (failures == 0) std::puts("hom bail: all passed");
     return failures == 0 ? 0 : 1;
 }

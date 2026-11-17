@@ -764,3 +764,25 @@ Traced by a research agent on its own IDA copy (side notes party-play-hud-more.m
   (+ ID_COMMON_METRIC_TIME). Port: `HudHomScoringScreen` (`units`, `time_text`); the speed row was "undefined" before. INFERRED: the
   time separators ':' / '.', the widths, a field's ".N" as its decimals. Checked: homfree3 frame 440 "30 MPH 3,000" (imperial
   profile), rendering test for `time_text`.
+
+## 19. Hall of Meat: body tweaks, the heavy landing, the drop height (2026-11-17)
+
+- **Body tweaks (R).** UpdateBodyTweaks 82DAD728 (in the air drop 82DAECB8, so only while airborne, before or in the wipeout): the
+  PhysOut Trick wipeout gesture (Processed2916 / 2920, WipeoutGestureStickX / Y) past the threshold (scoring_wipeouts
+  0x9C494E9614FA5ED6) picks the authored tweak (0x5717CFCCCA59BD47, BodyTweakAttribData 0x18: ID, direction, hold frames,
+  points; four in the retail data, tweak 0 = 15 frames / 500 points) within pi / 4 of it; holding the same one counts frames, its
+  slot's time and rotation (the combined rotation since +2100), and reaching its hold frames adds its points once. The run-up
+  82DAD528 = curve(+2340, tweak-2 entity hits) + curve(+2100, tweak 1's time) + curve(+2740 / +2660, whole spins of tweaks 3 / 0)
+  + the points. Ported from the Skate 2 port's wipeout_skate3.rs into hom_bail.hpp; test `hom_bail_bonus` holds tweak 0 for its 15
+  frames (500). PROVISIONAL 0: the entity hits (no wipeout entity scorers in the port).
+- **Heavy landing (R).** Wipeout request 6 (the bad landing, its value the speed into the ground; the Fill's special wipeout info:
+  kind 1 / 2 when the left / right foot was planting, else 0 both feet) -> 82DAEDC8 keeps the feet's speeds 3 ticks -> 82DADB48 on
+  entering the wipeout: bone 15 (left foot) curve(+2420, speed) x the damage scale (+3068), bone 14 (left toe) that x the toe scale
+  (+3064, 0.4), 19 / 18 the right foot's, through DamageBone 82DAE6F0. Port: main.cpp at Enter WipeoutGround (`BailDamage::hit`,
+  `StatsFeed::heavy_landing`). INFERRED: kind 0 (the port publishes no PhysOut Air foot-planting flags).
+- **Drop height (fix).** The score feed never set the input's damped COM, so every drop read 0 m (sections 15 / 17's runs). The
+  Hall of Meat frame now takes the skater's physical COM (INFERRED: SystemReckoning +64 as the camera subject's Reckoning64).
+- **Checked (hidden, free skate with SKATE3_TEST_HOM_MODE, DownTown).** tweak2 (`launch 6 90 14`, manual bail LT+RT+LS+RS at tick
+  150, right stick up held): 16,015 = speed 3,770 (15.0 m/s) + drop 1,245 (10.5 m) + air 4,500 (3.08 s) + body tweaks 500 + the
+  bones; heavy1 (`launch 2 90 22`, landing on the board): "HOM heavy landing at 21.7 m/s: each foot 31.3 damage", bones broken at
+  once (slow-motion camera the next tick), 27,409. 0 validation messages.

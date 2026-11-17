@@ -1,3 +1,13 @@
+HALL OF MEAT BODY TWEAKS, HEAVY LANDING, DROP HEIGHT FIX (2026-11-17, branch `party-play`; the entries below stay as written):
+- Body tweaks: UpdateBodyTweaks 82DAD728 + the run-up's tweak terms 82DAD528 ported into tools/deck_viewer/hom_bail.hpp from the
+  Skate 2 port's wipeout_skate3.rs (the wipeout gesture Processed2916 / 2920 picks one of the four authored tweaks; held for its
+  frames it scores its points once). Heavy landing: wipeout request 6's speed -> 82DADB48's feet damage at Enter WipeoutGround
+  (BailDamage::hit, StatsFeed::heavy_landing; INFERRED both feet). Drop height: the score feed never set the damped COM, so drops
+  read 0 m; the HoM frame now uses the skater's physical COM. Still 0 (PROVISIONAL): the car / pedestrian / DMO hit scores.
+- Checked: ctest 200/200 (hom_bail_bonus holds tweak 0: 500); hidden free-skate runs tweak2 (manual bail in the air, right stick
+  up: 16,015 with body tweaks 500, drop 10.5 m) and heavy1 (21.7 m/s landing: feet 31.3 damage, bones broken, 27,409);
+  0 validation messages. research/PARTY_PLAY.md section 19.
+
 GAME-TIME SLOW MOTION (TU3 BIG-AIR CAMERA STATE) AND HALL OF MEAT'S SCORE IN FREE SKATE (2026-11-17, branch `party-play`; the entries below stay as written):
 - Corrects the previous entry: the broken-bone slow motion is a camera shot only. TU3's one game-time slow motion is the Low camera
   graph's Air.MegaParkAirBugFix (PredictedAirTime > 2 s, not after a grind): SlowMotionController 82BB1DD8 / 82BB1EE0 / 82BB20A8
