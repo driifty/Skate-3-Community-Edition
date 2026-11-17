@@ -443,6 +443,17 @@ public:
             centrals_.push_back(std::move(message));
             return;
         }
+        // RECOVERED (0x82850C58): HUD2.ShowCustomTeamCentralMessage(key, colour, teamType, params, audioHook): as the team message
+        // with the comma-separated params string of ShowCustomCentralMessage (1 retail graph). Not handled before: never shown.
+        if (n == "HUD2.ShowCustomTeamCentralMessage") {
+            Central message{text(r, 0), integer(r, 1), integer(r, 4), false, {}};
+            std::string list = shown(r, 3), item;
+            for (const char c : list) { if (c == ',') { message.args.push_back(item); item.clear(); } else item.push_back(c); }
+            if (!list.empty()) message.args.push_back(item);
+            if (message.args.empty()) message.args.push_back(" ");
+            centrals_.push_back(std::move(message));
+            return;
+        }
         if (n == "HUD2.ShowModifiedCentralMessage") {
             Central message{text(r, 0), integer(r, 1), 0, true, {}};
             for (std::size_t i = 2; i < 6 && i < r.args.size(); ++i) message.args.push_back(shown(r, i));
