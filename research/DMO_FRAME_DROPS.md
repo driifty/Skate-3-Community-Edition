@@ -111,4 +111,10 @@ placed prop's body waking, and the merged query meshes of the placed props and, 
   frame. Ruled out: stale prop ranges (each upload resets them), the held-preview drop, fade toggling in these runs. Hypotheses left: a
   census spawn / cull oscillation where the 2-D spawn test (< 90 m in X / Z) and the 3-D cull test (>= 100 m, INFERRED from a garbled
   decompile) disagree on steep height differences; a body rocking by millimetres on coplanar ground (z-fighting). Needs the user's
-  description (which objects, when).
+  description (which objects, when). The user's answer: "all of at once" (every DMO together). Checked after that: the default prop
+  range draws with map_opaque_pipeline bound (no stale pipeline), the fade eye is the rendering camera, DMO shadows are drawn every
+  frame (no cache), the character scene lighting is set once at load; real-time captures (`--script-realtime`, 60 fps, every frame
+  saved through the new `SKATE3_SHOT_EVERY=N` / `SKATE3_SHOT_DIR=DIR` diagnostic, a fixed camera on University's vending machines and
+  benches while the container's body was awake out of view, so the old path re-uploaded every prop each frame): a static frame
+  changes by ~28 px, no frame where the DMOs change and change back, old and fixed alike. Separately, the bug-stuff session found that
+  placed multi-hull-box DMOs (barrier, kicker, bench) never fall asleep on flat ground and creep (dmo_physics; theirs to follow up).

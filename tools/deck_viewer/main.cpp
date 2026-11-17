@@ -12197,6 +12197,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             dropper_live::physics_tick(viewer,options.map.stem().string(),options.screenshot?1.0/60.0:frame_seconds); // ==== DMO physics ====
             world_dmo_census(); // ==== world DMOs ==== (the first frame: the initial fill)
             dropper_live::fade_tick(viewer,options.map.stem().string(),viewer.camera().position); // ==== DMO ghost ==== (0x827C1188)
+            { // HOST diagnostic: SKATE3_SHOT_EVERY=N with SKATE3_SHOT_DIR=DIR saves every Nth presented frame (real-time runs; flicker hunts)
+                static const auto every=[]{char* e=nullptr;std::size_t len=0;long v=0;if(_dupenv_s(&e,&len,"SKATE3_SHOT_EVERY")==0&&e!=nullptr)v=std::atol(e);std::free(e);return v;}();
+                static const auto dir=[]{char* e=nullptr;std::size_t len=0;std::string v;if(_dupenv_s(&e,&len,"SKATE3_SHOT_DIR")==0&&e!=nullptr)v=e;std::free(e);return v;}();
+                if(every>0&&!dir.empty()&&viewer.presented_frames()%static_cast<std::uint64_t>(every)==0){
+                    char name[64];std::snprintf(name,sizeof name,"shot_%06llu_t%06llu.png",static_cast<unsigned long long>(viewer.presented_frames()),static_cast<unsigned long long>(lab.ticks()));
+                    viewer.request_screenshot(std::filesystem::path(dir)/name);}
+            }
             if(frame_timing&&!park_edit_timing){ // --frame-timing: this frame's wall time (since the last one) and the host's rebuilds in it
                 static std::optional<std::chrono::steady_clock::time_point> last_frame;const auto frame_now=std::chrono::steady_clock::now();
                 const double frame_ms=last_frame?std::chrono::duration<double,std::milli>(frame_now-*last_frame).count():0.0;last_frame=frame_now;
