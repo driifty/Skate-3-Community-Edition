@@ -1,3 +1,24 @@
+ONLINE: OTHER PLAYERS' OWN SKATERS + EDIT SKATER (2026-11-17, Claude session "skater-trace"; the user: "skaters doesnt share
+or sync and i cant edit skater now"). Branch `online-skaters` (worktree skate3-online-skaters, cut from `online`; merged into
+`online` by the online session on the user's word, never into main). Doc: research/ONLINE.md "Other players' skaters and Edit
+Skater in a session". Notes: side-session online-skaters.md (state, test rig), online-skater-trace.md (the spec).
+- EDIT SKATER: the puppet slots were loaded in the character-creator set, so the in-place swap was refused ("CAS could not swap
+  the skater in place"); the set gets none. In a session: `Session::configure(..., scene)` keeps the game through the set, the
+  online pause menu has an Edit Skaters row (HOST, above Leave Challenge / Quit Session, not in a round), back at the session's
+  spot afterwards.
+- LOOKS: every game sends its skater in the Recipe message (`online/remote_look.hpp`: this port's 'S' '3' format = a pro's
+  recipe name or the created skater's checked profile text; a Skate 2 game's version 1 catalog is decoded too) and draws each
+  other player's: `tools/deck_viewer/online_looks.hpp` + the block "The other players' own skaters" in main.cpp (one build at
+  a time on a worker, all finished ones in one `DebugViewer::replace_extra_actors`, 0.3 to 0.5 s a rebuild).
+- SKATE 2 PLAYERS: their parts come out of Skate 2's own createacharacter.big / marquee.big, read in place from the Skate 2
+  data folder (`assets/skate2_data.hpp` BIGF / BIG4 + RefPack; `tools/deck_viewer/skate2_skater.hpp`), through this port's
+  part reader and bank builder. PROVISIONAL: Skate 3's effect per variant, a flat specular where Skate 2's skin has none.
+- RUN on a local Rust server with PNGs: port <-> port (pro / created skater), an edit made in a session, the real Rust game
+  with its default and with a created skater. NOT run / NOT done: 3+ players at once, the body shape of a Skate 2 skater,
+  cloth and own boards on puppets, the Skate 2 .iso read in place, this port's skater in a Skate 2 game (its default shows).
+- TEST RIG WARNING: an Edit Skater test run from a worktree (junctioned `private`) writes the user's own
+  private/cas/custom.s3skater; use run roots with their own private\cas (notes, make-runroot.ps1).
+
 ONLINE: SPAWN STANCE + LEAVE CHALLENGE (2026-11-16 night, Claude online session). Branch `online`. Doc: research/ONLINE.md, the
 last two paragraphs of the chat section's neighbourhood ("Spawning in switch", "Leave Challenge").
 - SPAWN STANCE (7146c85): the online arrival teleport and online_host->teleport pass graph->natural_checkpoint_stance(), as Party

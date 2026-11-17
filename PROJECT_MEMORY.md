@@ -558,6 +558,19 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   secret (`SKATE3_ONLINE_RELEASE_VERSION`).
 - The wire's pose rig is Skate 3's own presentation skeleton without its four HLP bones, plus 21 Skate 2-only bones at the end;
   the 127 shared bones have identical bind poses in both games.
+- Other players' skaters (2026-11-17, branch `online-skaters`; research/ONLINE.md "Other players' skaters"): a player's look is
+  the Recipe message. This port sends 'S' '3' + a pro's recipe name or the created skater's checked profile text and builds every
+  other player's (`online/remote_look.hpp`, `tools/deck_viewer/online_looks.hpp`, `DebugViewer::replace_extra_actors`); a Skate 2
+  game's version 1 character is built from Skate 2's own createacharacter.big / marquee.big, read in place
+  (`assets/skate2_data.hpp`, `tools/deck_viewer/skate2_skater.hpp`). Facts worth keeping: the part meshes and textures of the two
+  games are one format (every Skate 2 skater part reads through `read_cas_part_geometry` / `build_cas_part_material`); Skate 2's
+  skin materials have no specular map; everything in a recipe comes from strangers (check counts before allocating, never put a
+  received name in a path before it is checked against this game's own archive); a swap of puppets rebuilds the scene's whole
+  upload (0.3 to 0.5 s), so swaps are batched; the puppet slots must not exist in the character-creator set (they broke Edit
+  Skater's in-place swap); the server kicks a member that sends neither frames nor Busy for 2 s, so a scene the session lives
+  through (the set) keeps `Session::update` running.
+- Edit Skater tests write `private/cas/custom.s3skater` + `custom.profile.txt`: from a worktree whose `private` is a junction
+  that is the USER'S own saved skater. Run them from a run root with its own `private\cas` (side-session notes online-skaters.md).
 - Tests must not make public games on the live server. Loopback: the Rust `skate2-server` built with the release key
   (`SKATE2_RELEASE_SECRET`, `CARGO_TARGET_DIR` outside its repo) on 127.0.0.1, hidden viewers with `--online --online-server`.
 Online challenges (2026-11-15): the Rust port's challenges are a lockstep of facts, not of simulations. `online/facts.*` (the

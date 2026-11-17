@@ -15,6 +15,7 @@
 // has to outlive it. Off unless config.ini says `online = on` (or --online); never in a --hidden run without --online.
 #include "skate3/online/client.hpp"
 #include "skate3/online/release.hpp"
+#include "skate3/io/long_path.hpp"
 #include "online_hud_record.hpp"
 #include "skate3/render/camera.hpp"
 #include "presentation_helpers.hpp"

@@ -66,11 +66,11 @@ The build prints the build id (`online: release 0.3.4, build 6342bfb2`); the ser
   free skates (`freeskate_park_*`, `freeskate_sksc_hub`, `freeskate_dlc_*`) are not joined: the Rust port offers
   district worlds only.
 - Sends the local skater once a simulation tick (runs of three, 20 samples a second); `Busy` every 250 ms while no
-  tick runs (pause, menus); the recipe (look) is sent empty: a Skate 2 game shows its default skater for one it cannot
-  build.
-- Shows up to seven other players on puppet slots reserved at viewer creation (copies of the player's own character
-  bundle and the retail board: no remote look is built), each under its name in its player colour; hidden after three
-  seconds without frames.
+  tick runs (pause, menus); the recipe (look) names this game's own skater in the port's format, which a Skate 2 game
+  answers with its default skater ("Other players' skaters" below).
+- Shows up to seven other players on puppet slots reserved at viewer creation (a skater and the retail board each),
+  each as the skater its player sent ("Other players' skaters" below) under its name in its player colour; hidden after
+  three seconds without frames.
 - Joins, leaves, chat lines and connection notices show as hudcentral messages.
 - Freeskate activities are not played. A proposed activity is accepted and left as it loads (`LeaveChallenge`),
   because a proposal waits for every skater in the game's world: the other players can still play it and this game
@@ -665,6 +665,100 @@ LEFTUPLEGTWIST 77). PROVISIONAL: the rest pose of the 21 bones Skate 3 lacks is 
   newest frame, advancing at 60 ticks a second and steered to that target; root and pose blended between the frames
   around the moment on show, never across a teleport flag.
 
+## Other players' skaters and Edit Skater in a session (2026-11-17, branch online-skaters)
+
+The user (2026-11-16, after playing the online build): "skaters doesnt share or sync and i cant edit skater now". Spec and
+trace: side-session notes `online-skater-trace.md`; state and test rig: `online-skaters.md`.
+
+**The Recipe message (`online/remote_look.hpp`).** The server never reads a recipe: it stores each member's last one,
+relays it, sends the stored ones to a joiner, drops one that comes less than 2 s after the member's last, and takes the
+first as "this player is in the world" (RECOVERED, Rust `crates/skate2-net/src/server.rs`). Two formats cross it:
+- A Skate 2 Rust port game: byte 0 = 1, then its replay archive's character catalog, big-endian: one recipe in the game's
+  own `CharacterEntity::Pack` v7 stream with Customizations v2 (components -> model -> LODs -> material -> {channel,
+  texture id}; colours bound to a model and material id; 21 body weights), the sender's skinning tables and its rig
+  (RECOVERED byte for byte from Rust `session/online/remote_skater.rs`, `replay_editor_archive/{codec,characters,records}.rs`,
+  `skate2-formats/src/recipe.rs`; CHECKED on two blobs real Rust games sent: 31,641 bytes for the default skater
+  `marquee` / `tutorial_male`, 32,414 bytes for a created skater `createacharacter` / `cas_db`). `decode_look` checks every
+  count against the bytes left before allocating, holds the recipe to the Rust receiver's limits (32 components, 4 models a
+  component, 4 LODs a model, 64 LODs, 512 texture parameters), validates and skips the skinning tables and the rig (this
+  port binds by bone name from the part files) and refuses trailing bytes.
+- This port: 'S' '3', a format byte (1), a kind byte: 0 the stock skater, 1 a pro (u8 length + his marquee.big recipe name,
+  `[a-z0-9_]{1,48}`), 2 a created skater (u16 length + the profile text Edit Skater's builder takes, cut down to its
+  select / scalar morphs.* / tint / stamp / male lines, every field checked: `checked_profile_text`). DESIGN, this port's
+  own. Byte 0 is not 1, so a Skate 2 game answers it as it answered the empty recipe this port sent before: RUN, the Rust
+  game's trace says "character failed: character format 83" and "shows as the default skater".
+A look that is empty, of another format or fails a check is the stock skater here (as the Rust port shows its default).
+
+**Sending.** `online_local_look(character_model)` (main.cpp): the scene's character is a pro when its folder is
+`pros_f` / `pros` / `cas/marquee` (name = the file's stem), the created skater when it is `private/cas/custom.s3skater`
+(text = `private/cas/custom.profile.txt`, the text it was built from), else the stock skater. `Session::set_local_look`
+keeps the bytes; the first recipe of a game goes with the first frames, a changed one (back from Edit Skater, another
+character) goes on its own from `update()`, never within 2 s of the last.
+
+**Receiving and drawing (`tools/deck_viewer/online_looks.hpp`, main.cpp "The other players' own skaters").** The puppets
+start as copies of this game's character; each slot keeps the key of the look its bundle shows. A player's new recipe is
+taken up when the worker is free: a pro = `marquee_character` (his marquee.big build) + `load_character_swap`; a created
+skater = `CasLiveSkater::build_for_puppet` in memory from this game's own part data (a part it lacks, e.g. a DLC pack that
+is not installed, is left out; no cloth); a Skate 2 character = `build_skate2_skater` (below); the stock skater otherwise or
+when the build fails. One build at a time (`std::async`), the finished ones handed to `DebugViewer::replace_extra_actors`
+together once nothing more is being built: each call rebuilds the scene's whole upload once (0.3 to 0.5 s in University,
+measured), so players who arrive together cost one rebuild. A puppet is not drawn while its player's look is awaited
+(3 s from arrival) or in work (8 s at most). HOST: the batching, the hide and its limits are this port's.
+
+**The viewer (`DebugViewerOptions::live_actor_looks`, `DebugViewer::replace_extra_actors`).** With the option the load keeps
+the map, the board, the player's character (before `merge_character` took its textures) and every extra actor bundle's
+materials and textures as read; unlike `live_character` it leaves the cloth clock alone. `replace_character`'s second half is
+`rebuild_live_upload`, shared by both swaps. A swapped instance gets a bundle of its own (no look slot); bundles no instance
+shows any more are dropped. NOT MEASURED: the memory of the kept copies in a district (Party Play keeps the same).
+
+**Skate 2 players (`assets/skate2_data.hpp`, `tools/deck_viewer/skate2_skater.hpp`).** The recipe names files of Skate 2's
+`data/content/createacharacter.big` / `marquee.big`: mesh `data\content\<category>\model\<schema>\<component>\0x<arena
+id>.rx2`, texture `data\content\<category>\texture\0x<id>.rx2` (RECOVERED, Rust `recipe.rs asset_requests`). They are
+read at run time from the user's Skate 2 data folder, the one the shared games' db.big is already found in (`SKATE2_DATA`,
+else a `skate 2 data` folder beside the game's or up the tree): `Skate2Big` reads Skate 2's BIGF / BIG4 archives (named
+table, RefPack payloads; RECOVERED Rust `big.rs`, `mount.rs`). Nothing is converted or copied.
+- RECOVERED by reading every part file of both games (notes 2.7): the part meshes and textures are one RW4 format (same
+  vertex and texture formats), and every shader variant a Skate 2 skater part names exists in Skate 3's
+  `material_character` class. So the parts go through this port's own `read_cas_part_geometry`, `decode_cas_texture` and
+  `build_cas_part_material`, as a pro's. RUN: both captured characters and Skate 2's big_black build with a native bank for
+  every part.
+- PROVISIONAL: a Skate 2 material is shaded by the effect SKATE 3's vault gives its variant. Where that effect samples a
+  map the Skate 2 material lacks (Skate 2's skin has no specular map) a flat 1 x 1 stand-in is bound
+  (`cas_part_missing_channels`: specular 0.15 grey, flat normal, opaque alpha) so the part keeps its native bank.
+- The colour a player gave a part is the customization colour whose model and material ids are the part's (Rust
+  `edit_skater_colour_filter.rs bound_to`): the bank's modulate colours. CHECKED on the created skater's blob (a red skin on
+  the face and bare torso, black hair).
+- The rig (`online_play::Rig::make`) has Skate 2's 21 own bones after the presentation skeleton's (the head's end, the five
+  hair chains; binds = `wire_extras`), posed from the wire, so hair skinned to them follows a Skate 2 player's pose.
+- NOT DONE: the body shape (the 21 weights are decoded, not applied: Skate 2's zone table is in its `skater.vlt`), cloth
+  (extra actors are skinned rigidly), the player's own board and deck graphic (a puppet rides the shared retail board),
+  reading the Skate 2 disc image in place (the extracted folder is read; the Rust port also reads the `.iso` through
+  XDVDFS), this port's skater in a Skate 2 game (it shows its default; a Rust player with Skate 3 data linked could build
+  Skate 3 parts from a version 1 catalog, which this port does not make).
+
+**Edit Skater.** The regression (RECOVERED by reproduction on bb67ce6): the seven puppet slots were loaded in the
+character-creator set too, and `replace_character` refuses to swap the skater while extra actors without sources are up, so
+every part pick logged "CAS could not swap the skater in place" (the Free Play picker's swap the same). The set gets no
+puppets. In a session there was no way in (TU3's ONLINE_FREESKATE / ONLINE_CHALLENGE modes have no such row, and
+`Session::configure` left the game when the next map was the set). Now: `configure(..., scene)` keeps the game while the set
+is up (the session says Busy from there: the server kicks a member silent for 2 s), a round that loads meanwhile is declined,
+the online pause menu has an Edit Skaters row (HOST, as the Rust port's online Edit Skater: the Career mode's own
+`MyCareerTeam` row above Leave Challenge / Quit Session, not during a round), the crossbar takes the session's mode before it
+opens on arrival, the lobby panel is not drawn over the set, and back from the set the skater is put at the session's
+location again. HOST difference from the Rust port: its editor is an overlay and its skater stays in the lobby; here the
+set is its own scene, so the others see that player's puppet vanish (no frames for 3 s) until it is back.
+
+**RUN** (hidden clients on a local Rust server, PNGs looked at): Edit Skater signed in and inside a joined game; two port
+clients, a pro and a created skater, each drawn on the other's screen; a jacket changed in Edit Skater mid-session shown on
+the other client; the real Rust game joining this game's lobby with its default skater and with a created skater (a copy of
+the user's Skate 2 save), each drawn from Skate 2's data; the Rust game's trace for this game's player. `online_net` tests
+cover both formats (synthetic vectors, limits, truncations, hostile names and texts, the two captured blobs when present).
+Test aids: `--menu-input F:shot=NAME` (PNG into `SKATE3_ONLINE_SHOTS`), `SKATE3_ONLINE_TEST_LOOK=<file>` (send a file as this
+game's Recipe), `SKATE3_ONLINE_RECIPE_DUMP=<folder>` (keep received Recipes).
+**NOT RUN:** three or more players arriving together, a real link, the live servers, a real controller through the new menu
+row, a Skate 2 player wearing Skate 3 clothing (the Rust port's linked Skate 3 data: its recipe then names files this
+reader does not look for).
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes
@@ -672,14 +766,11 @@ LEFTUPLEGTWIST 77). PROVISIONAL: the rest pose of the 21 bones Skate 3 lacks is 
   bind are INFERRED from the identical bind poses.
 - No protocol field says which physics a player uses (the Rust port's `skate3_physics` flag is local only), so
   nothing is reported.
-- Remote looks (recipes: other players are copies of the player's own skater, the user's choice of 2026-11-15; what
-  the protocol offers and what the viewer would need is in the side-session notes `online-remote-looks.md`), remote
+- Remote looks: done 2026-11-17 ("Other players' skaters" above; its own open items are listed there). Remote
   sound (the audio record), chat entry, freeskate activities (Skate 3's `freeskate_ol_*` type 42 graphs), Death Race
   (`race_shared`), 1-Up's score-to-beat bar and Hall of Meat's scoring HUD, the results screen of Spot Battle and Hall
   of Meat (the rows show as central messages). Done since this list was first written: the trick HUD record, spectating
   cameras, the online menus and the session browser, the voting HUD, the versus results screen (sections above).
 - Against a Rust-port game: 1-Up with three or more players and a Rust player leaving mid-round were not run; the
   round screens of 2026-11-16 (the trick record, the vote, the spectating camera) were only run port to port.
-- The puppets are copies of the player's own bundle; with puppets reserved the viewer cannot swap the player's
-  character in place (`replace_character` refuses while extra actors exist).
 - The puppet board is the rigid retail board on the SKATEBOARD_ROOT bone (trucks and wheels do not turn).

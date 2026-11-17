@@ -13,6 +13,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -847,10 +849,44 @@ void remote_looks() {
     }
 }
 
+// Characters real Skate 2 Rust port games sent (kept by SKATE3_ONLINE_RECIPE_DUMP into the ignored
+// research/private/online-looks: rust-default-tutorial_male.bin = the game's default skater, rust-created-cas_db.bin = a
+// created skater). Skipped when the folder is not there.
+void captured_looks(const std::filesystem::path& folder) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(folder, ec)) {
+        std::cout << "online_net_tests: no captured characters in " << folder.string() << " (skipped)\n";
+        return;
+    }
+    std::size_t seen = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
+        if (entry.path().extension() != ".bin") continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        const Bytes blob((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto look = decode_look(blob);
+        const std::string name = entry.path().filename().string();
+        ++seen;
+        check(look.format == DecodedLook::Format::Skate2, name + " decodes as a Skate 2 character" + (look.error.empty() ? std::string() : ": " + look.error));
+        if (look.format != DecodedLook::Format::Skate2) continue;
+        const auto& s = look.skate2;
+        std::size_t lods = 0;
+        for (const auto& component : s.components)
+            for (const auto& model : component.models) lods += model.lods.size();
+        check(s.bones == 148 && !s.components.empty() && lods >= s.components.size(), name + ": the Skate 2 hierarchy and a LOD for every part");
+        if (name == "rust-default-tutorial_male.bin") check(s.category == "marquee" && s.schema == "tutorial_male" && s.components.size() == 10 && !s.customized, name + ": the default skater's recipe");
+        if (name == "rust-created-cas_db.bin") check(s.category == "createacharacter" && s.schema == "cas_db" && s.customized && s.morphs.size() == 21 && !s.colours.empty(), name + ": a created skater's recipe, colours and body weights");
+        bool cut_refused = true; // cut at a few places: refused, never read past the end
+        for (const std::size_t cut : {blob.size() - 1, blob.size() / 2, std::size_t{100}, std::size_t{9}}) cut_refused = cut_refused && decode_look(ByteSpan(blob).first(cut)).format == DecodedLook::Format::Unknown;
+        check(cut_refused, name + ": refused when cut");
+    }
+    std::cout << "online_net_tests: " << seen << " captured character(s) checked\n";
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     remote_looks();
+    if (argc > 1) captured_looks(argv[1]);
     crypto_vectors();
     sessions();
     codecs();

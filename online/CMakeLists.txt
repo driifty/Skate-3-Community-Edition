@@ -56,5 +56,6 @@ if(BUILD_TESTING)
   if(MSVC)
     target_compile_options(skate3_online_net_tests PRIVATE /W4 /WX /permissive-)
   endif()
-  add_test(NAME online_net COMMAND skate3_online_net_tests)
+  # The folder: characters real Skate 2 games sent (ignored research/private/online-looks); the test skips it when absent.
+  add_test(NAME online_net COMMAND skate3_online_net_tests "${CMAKE_SOURCE_DIR}/research/private/online-looks")
 endif()
