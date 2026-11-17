@@ -7,6 +7,7 @@
 // two bytes say so, else stored (Rust crates/skate2-formats/src/big.rs, mount.rs is_refpack). The hashed .bh sidecar
 // beside some archives lists the same entries and is not needed.
 // Nothing is converted or copied: an entry is read from the user's Skate 2 data when a look asks for it.
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -47,9 +48,16 @@ public:
     std::optional<std::vector<std::uint8_t>> read(std::string_view category, std::string_view path) const;
     bool has(std::string_view category) const;
     std::string describe() const;
+    // Skate 2's Create-A-Skater body zones: per zone the keyword the names of its mesh morph targets start with (empty: no
+    // such zone, or the table could not be read). From data/db/db.big's skater vault, the class the game's CASMorph reads
+    // (0x7F47CA62F4100F41: the layout's int at +4 is the zone, its text at +0 the keyword; Rust
+    // crates/skate2-core/src/rendering/character_morph.rs CharacterMorph::load).
+    const std::array<std::string, 21>& morph_zones() const { return zones_; }
 
 private:
     std::unique_ptr<Skate2Big> cas_, marquee_;
+    std::array<std::string, 21> zones_;
+    std::string zones_note_;
 };
 
 } // namespace skate3::assets

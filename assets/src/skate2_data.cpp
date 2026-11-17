@@ -1,5 +1,6 @@
 #include "skate3/assets/skate2_data.hpp"
 
+#include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/io/long_path.hpp"
 
@@ -79,6 +80,25 @@ std::shared_ptr<const Skate2Characters> Skate2Characters::open(const std::filesy
     out->cas_ = take("createacharacter.big");
     out->marquee_ = take("marquee.big");
     if (!out->cas_ && !out->marquee_) return nullptr;
+    try { // the body zones' keywords (a created skater's shape): optional, a look without them keeps the neutral body
+        const Skate2Big db(data / "db" / "db.big");
+        const auto vlt = db.read("data/db/skater.vlt"), bin = db.read("data/db/skater.bin");
+        if (!vlt || !bin) throw std::runtime_error("no data/db/skater.vlt + .bin in db.big");
+        const auto vault = AttribDatabase::load(*vlt, *bin, *vlt, *bin);
+        std::size_t found = 0;
+        for (const auto& c : vault.collections()) {
+            if (c.class_key != 0x7F47CA62F4100F41ull) continue;
+            std::optional<std::int32_t> zone;
+            std::string keyword;
+            for (const auto& v : c.values) {
+                if (!v.def || v.source != AttribValueSource::Layout) continue;
+                if (v.def->offset == 4 && v.raw.size() >= 4) zone = v.as_int32();
+                if (v.def->offset == 0 && v.is_text()) keyword = v.text();
+            }
+            if (zone && *zone >= 0 && *zone < 21 && !keyword.empty()) { out->zones_[static_cast<std::size_t>(*zone)] = keyword; ++found; }
+        }
+        out->zones_note_ = std::to_string(found) + " body zones";
+    } catch (const std::exception& e) { out->zones_note_ = std::string("no body zones (") + e.what() + ")"; }
     return out;
 }
 
@@ -95,6 +115,7 @@ std::string Skate2Characters::describe() const {
     std::string out;
     for (const auto* big : {cas_.get(), marquee_.get()})
         if (big) out += (out.empty() ? "" : ", ") + big->path().filename().string() + " (" + std::to_string(big->size()) + " entries)";
+    out += ", " + zones_note_;
     return out;
 }
 

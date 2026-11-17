@@ -12798,7 +12798,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         const auto* banks=online_banks?online_banks:marquee_worker_banks(big);
                                         if(!banks)throw std::runtime_error("no bank inputs (the game's db.big + shaders_final.big)");
                                         auto built=viewer::host::build_skate2_skater(*online_s2_look,*online_s2,*banks);
-                                        out.what="Skate 2 "+online_s2_look->category+" "+online_s2_look->schema+": "+std::to_string(built.parts)+" parts, "+std::to_string(built.banks)+" native banks";
+                                        out.what="Skate 2 "+online_s2_look->category+" "+online_s2_look->schema+": "+std::to_string(built.parts)+" parts, "+std::to_string(built.banks)+" native banks, "+std::to_string(built.shaped)+" shaped";
                                         for(std::size_t k=0;k<built.notes.size()&&k<6;++k)out.what+=(k?"; ":" [")+built.notes[k]+(k+1==built.notes.size()||k==5?"]":"");
                                         out.model=std::move(built.model);out.maps=std::move(built.maps);out.shown=online_key;}
                                     else if(!online_pro.empty()){const auto model=marquee_character(online_pro,big,[&]{return online_banks?online_banks:marquee_worker_banks(big);});

@@ -9,8 +9,13 @@
 // notes online-skater-trace.md 2.7): Skate 2's part meshes and textures are the same RW4 format as Skate 3's, and every shader
 // variant a Skate 2 skater part names exists in Skate 3's material_character class. So the parts go through this port's own
 // part reader, texture decoder and native bank builder (assets/cas_parts.hpp), as a pro's do (marquee_skater.hpp).
-// PROVISIONAL: a Skate 2 material is shaded by the effect SKATE 3's vault gives its variant; the body shape (Skate 2's 21 morph
-// zones) is left neutral; no cloth; the board parts are skipped (a puppet rides the shared board).
+// PROVISIONAL: a Skate 2 material is shaded by the effect SKATE 3's vault gives its variant; no cloth; the board parts are
+// skipped (a puppet rides the shared board).
+// The body shape of a created skater (RECOVERED from the Rust port's reconstruction of CACPresEntity's blend job,
+// crates/skate2-core/src/rendering/character_morph.rs; not checked against a picture of the Rust game): the recipe carries 21
+// weights; a mesh's morph targets are put in the order of the body zone their name starts with (Skate2Characters::morph_zones;
+// "global_fat..." counts as "fat"; a target of no zone is left out), and the k-th target in that order takes the k-th weight
+// (the game hands its sorted targets the weights in sequence, not by zone), added to the positions when above 0.001.
 #include "cas_live_skater.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/skate2_data.hpp"
@@ -27,7 +32,7 @@ namespace skate3::viewer::host {
 struct Skate2Skater {
     assets::SkaterModel model;
     std::vector<assets::MaterialMap> maps;
-    std::size_t parts = 0, banks = 0;
+    std::size_t parts = 0, banks = 0, shaped = 0; // shaped: parts whose body morph targets were applied
     std::vector<std::string> notes; // a part or texture that was left out or fell back
 };
 
@@ -63,6 +68,31 @@ inline Skate2Skater build_skate2_skater(const skate3::online::Skate2Look& look, 
             if (!bytes) throw std::runtime_error("not in the Skate 2 data (" + mesh + ")");
             g = assets::read_cas_part_geometry(*bytes, slot, false);
         } catch (const std::exception& e) { out.notes.push_back(slot + ": " + e.what()); continue; }
+        if (look.morphs.size() == 21 && !g.morphs.empty()) {
+            const auto& zones = data.morph_zones();
+            std::vector<std::pair<std::size_t, const assets::CasMorphTarget*>> ordered; // (zone, target)
+            for (const auto& target : g.morphs) {
+                const std::string_view name = target.name.starts_with("global_fat") ? std::string_view("fat") : std::string_view(target.name);
+                for (std::size_t zone = 0; zone < zones.size(); ++zone)
+                    if (!zones[zone].empty() && name.starts_with(zones[zone])) { ordered.emplace_back(zone, &target); break; }
+            }
+            std::stable_sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            bool twice = false;
+            for (std::size_t k = 1; k < ordered.size(); ++k) twice = twice || ordered[k].first == ordered[k - 1].first;
+            if (twice) out.notes.push_back(slot + ": two morph targets of one body zone (shape left neutral)");
+            else {
+                std::size_t applied = 0;
+                for (std::size_t k = 0; k < ordered.size(); ++k) {
+                    const float weight = look.morphs[k];
+                    const auto& delta = ordered[k].second->position;
+                    if (!(weight > 0.001f) || delta.size() != g.model.vertices.size()) continue;
+                    for (std::size_t i = 0; i < delta.size(); ++i)
+                        for (unsigned axis = 0; axis < 3; ++axis) g.model.vertices[i].position[axis] += delta[i][axis] * weight;
+                    ++applied;
+                }
+                if (applied) ++out.shaped;
+            }
+        }
         g.morphs.clear();
         const skate3::online::Skate2Look::Material* material = !lod->instances.empty() && !lod->instances.front().empty() ? &lod->instances.front().front() : nullptr;
         if (material) {

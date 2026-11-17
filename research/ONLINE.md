@@ -747,8 +747,15 @@ table, RefPack payloads; RECOVERED Rust `big.rs`, `mount.rs`). Nothing is conver
   the face and bare torso, black hair).
 - The rig (`online_play::Rig::make`) has Skate 2's 21 own bones after the presentation skeleton's (the head's end, the five
   hair chains; binds = `wire_extras`), posed from the wire, so hair skinned to them follows a Skate 2 player's pose.
-- NOT DONE: the body shape (the 21 weights are decoded, not applied: Skate 2's zone table is in its `skater.vlt`), cloth
-  (extra actors are skinned rigidly), the player's own board and deck graphic (a puppet rides the shared retail board),
+- The body shape of a created skater: the recipe's 21 weights go onto the parts' morph targets by the Rust port's
+  reconstruction of the game's blend job (`rendering/character_morph.rs`): the body zones' keywords are read from Skate 2's
+  `data/db/db.big` skater vault (class 0x7F47CA62F4100F41: the layout's int at +4 = zone, its text at +0 = keyword;
+  `Skate2Characters::morph_zones`, 21 found), a mesh's targets are ordered by the zone their name starts with
+  (`global_fat...` counts as `fat`), and the k-th target in that order takes the k-th weight (the game hands its sorted
+  targets the weights in sequence, not by zone), added to the positions when above 0.001. RECOVERED from the Rust code;
+  RUN on the captured created skater (3 of its 6 parts shaped, PNG looked at: a whole, plausible body); NOT checked against
+  a picture of the same skater in the Rust game. Normals are not morphed (the port's own created skaters' are not either).
+- NOT DONE: cloth (extra actors are skinned rigidly), the player's own board and deck graphic (a puppet rides the shared retail board),
   reading the Skate 2 disc image in place (the extracted folder is read; the Rust port also reads the `.iso` through
   XDVDFS), this port's skater in a Skate 2 game (it shows its default; a Rust player with Skate 3 data linked could build
   Skate 3 parts from a version 1 catalog, which this port does not make).
