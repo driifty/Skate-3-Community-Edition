@@ -605,6 +605,14 @@ inline PropDraw prop_draw(skate3::viewer::DebugViewer& viewer,const skate3::asse
 inline std::vector<std::pair<std::uint32_t,std::uint32_t>> prop_vertex_ranges;
 inline const void* uploaded_viewer=nullptr;
 inline std::uint64_t moves_in_place=0,moves_rebuilt=0; // --world-dmo-trace / FRAME_PROFILE diagnostics
+// HOST diagnostic (SKATE3_DMO_DRAW_TRACE=1; the dmo-frame-drops test launcher sets it): a DMO_DRAW line for every prop upload (why,
+// how many props are opaque / fading / invisible, the vertex and index counts) and for every fade pass that changes how many props can
+// be seen, with the presented frame and the seconds since start, to find the user's "every DMO vanishes, then flashes" moments.
+inline bool draw_trace(){static const bool on=[]{char* e=nullptr;std::size_t len=0;bool v=false;
+    if(_dupenv_s(&e,&len,"SKATE3_DMO_DRAW_TRACE")==0&&e!=nullptr&&std::string_view(e)!="0")v=true;std::free(e);return v;}();return on;}
+inline const char* rebuild_reason="other"; // set around the rebuild calls the trace tells apart
+inline std::uint64_t trace_frame=0;        // the presented frame (the frame loop sets it)
+inline double trace_seconds(){static const auto t0=std::chrono::steady_clock::now();return std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();}
 inline bool in_place_off(){static const bool off=[]{char* e=nullptr;std::size_t len=0;bool v=false; // HOST A / B: SKATE3_DMO_INPLACE=0 = the old full upload
     if(_dupenv_s(&e,&len,"SKATE3_DMO_INPLACE")==0&&e!=nullptr&&std::string_view(e)=="0")v=true;std::free(e);return v;}();return off;}
 // The props of `moved` (indices into this map's live list) drawn where they are now by rewriting their vertices' positions and normals
@@ -732,6 +740,10 @@ inline std::size_t rebuild(skate3::viewer::DebugViewer& viewer,const std::string
     uploaded=vertices;uploaded_viewer=&viewer; // fade_tick's opacity rewrites (open worlds) and move_in_place
     if(fade_gate&&!park_session::live)ghost_ranges=std::move(ghost_at);else ghost_ranges.clear();
     ++park_session::frame_cost.renders;park_session::frame_cost.render_ms+=park_session::elapsed_ms(began);
+    if(draw_trace()){std::size_t opaque=0,fading=0,invisible=0;for(const auto b:fades)(b==0x100?opaque:b==0?invisible:fading)++;
+        std::printf("DMO_DRAW upload frame %llu t %.2f s (%s%s): %zu props, %zu drawn: %zu opaque, %zu fading, %zu invisible (opacity 0); %zu vertices, %zu indices%s%s\n",
+            static_cast<unsigned long long>(trace_frame),trace_seconds(),rebuild_reason,collision?", collision":"",fades.size(),drawn,opaque,fading,invisible,vertices.size(),indices.size(),
+            preview?", held preview":"",park_session::live?", live park":"");}
     if(collision)std::cout<<"DROPPER props upload: "<<drawn<<" objects, "<<vertices.size()<<" vertices"<<(vertices.empty()?"":", first material ")<<(vertices.empty()?0u:vertices.front().material)
              <<" at "<<(vertices.empty()?0.f:vertices.front().position[0])<<','<<(vertices.empty()?0.f:vertices.front().position[1])<<','<<(vertices.empty()?0.f:vertices.front().position[2])
              <<(collision?", collision "+std::to_string(tris.size())+" dynamic triangles":"")<<std::endl;
@@ -758,6 +770,9 @@ inline void fade_tick(skate3::viewer::DebugViewer& viewer,const std::string& map
     if(const auto it=drops.find(map);it!=drops.end())for(const auto& d:it->second)now.push_back(fade_byte(d));
     now.push_back(last_preview?fade_byte(*last_preview):std::uint16_t{0x100});
     if(now==fade_drawn)return;
+    if(draw_trace()){const auto seen=[](const std::vector<std::uint16_t>& v){std::size_t n=0;for(std::size_t k=0;k+1<v.size();++k)n+=v[k]!=0;return n;};
+        if(seen(now)!=seen(fade_drawn))std::printf("DMO_DRAW fade frame %llu t %.2f s: props that can be seen %zu -> %zu of %zu (camera %.1f,%.1f,%.1f)\n",
+            static_cast<unsigned long long>(trace_frame),trace_seconds(),seen(fade_drawn),seen(now),now.empty()?0u:now.size()-1,eye.x,eye.y,eye.z);}
     // the same props fading as drawn: only their opacity byte changed (the vertex's lightmap_uv.y = byte + 256 x 5, map.frag)
     bool in_place=!uploaded.empty()&&now.size()==fade_drawn.size()&&ghost_ranges.size()==now.size();
     for(std::size_t k=0;in_place&&k<now.size();++k)in_place=(now[k]==0x100)==(fade_drawn[k]==0x100)&&(now[k]==0x100||ghost_ranges[k].second>ghost_ranges[k].first);
@@ -771,7 +786,7 @@ inline void fade_tick(skate3::viewer::DebugViewer& viewer,const std::string& map
         }
         if(in_place){fade_drawn=now;++fade_moves;return;}
     }
-    {const skate3::viewer::frame_profile::Scope profile_rebuild(skate3::viewer::frame_profile::prop_rebuild);const auto preview=last_preview;rebuild(viewer,map,preview?&*preview:nullptr,false);}++fade_rebuilds;
+    {const skate3::viewer::frame_profile::Scope profile_rebuild(skate3::viewer::frame_profile::prop_rebuild);const auto preview=last_preview;rebuild_reason="fade";rebuild(viewer,map,preview?&*preview:nullptr,false);rebuild_reason="other";}++fade_rebuilds;
 }
 // --host-park-grinds (diagnostic, the old behaviour): the live props' grind rails in world space (named "object:live<k>:<name>/<rail>"),
 // merged into the static provider.
@@ -998,7 +1013,7 @@ inline void physics_tick(skate3::viewer::DebugViewer& viewer,const std::string& 
     // the last upload cannot take that (it then drops the spawner's held preview: drawn again on its next tick)
     std::sort(moved_props.begin(),moved_props.end());moved_props.erase(std::unique(moved_props.begin(),moved_props.end()),moved_props.end());
     if(!in_place_off()&&move_in_place(viewer,map,moved_props)&&park_session::move_objects_in_place(viewer,moved_objects))++moves_in_place;
-    else{rebuild(viewer,map,nullptr,false);world_spawner::shown_preview.reset();++moves_rebuilt;}
+    else{rebuild_reason="physics";rebuild(viewer,map,nullptr,false);rebuild_reason="other";world_spawner::shown_preview.reset();++moves_rebuilt;}
     if(sync)dirty=true;                // the world copies (off-board / respawn / grind rails / grab splines) where they froze
     if(layout)save(map);               // the HOST layout copy
 }
@@ -9464,7 +9479,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             for(const auto k:e.spawn){auto& l=world_dmos::locators[k];const auto p=world_spawner::prop_of(l.name,l.rows);live.push_back({p.name,p.at,p.yaw,p.rot,0,l.id});l.live=true;
                 if(world_dmos::trace)std::cout<<"WORLD_DMOS spawn "<<l.name<<" locator "<<std::hex<<l.id<<std::dec<<" at "<<l.rows[3][0]<<','<<l.rows[3][1]<<','<<l.rows[3][2]<<(l.record?" (its record)":"")<<'\n';}
             const auto began=std::chrono::steady_clock::now();
-            dropper_live::census_rebuild=true;dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::census_rebuild=false;
+            dropper_live::census_rebuild=true;dropper_live::rebuild_reason="census";dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::rebuild_reason="other";dropper_live::census_rebuild=false;
             std::size_t live_world=0;for(const auto& l:world_dmos::locators)live_world+=l.live;
             std::cout<<"WORLD_DMOS census tick "<<ticks<<(initial?" (initial fill)":"")<<": +"<<e.spawn.size()<<" spawned, -"<<e.cull.size()<<" culled, "<<live_world<<" world objects live of "
                      <<world_dmos::locators.size()<<" locators, "<<live.size()<<" live props, centre "<<centre[0]<<','<<centre[2]<<" (outer "<<circle.outer<<" m, cull "<<circle.cull<<" m), rebuild "
@@ -12194,6 +12209,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }
             if(park_editor::screenshot_view)viewer.set_gameplay_camera(*park_editor::screenshot_view); // ==== skate.Park ==== Save Park's shot (0x82516598)
+            dropper_live::trace_frame=viewer.presented_frames(); // DMO_DRAW lines
             dropper_live::physics_tick(viewer,options.map.stem().string(),options.screenshot?1.0/60.0:frame_seconds); // ==== DMO physics ====
             world_dmo_census(); // ==== world DMOs ==== (the first frame: the initial fill)
             dropper_live::fade_tick(viewer,options.map.stem().string(),viewer.camera().position); // ==== DMO ghost ==== (0x827C1188)

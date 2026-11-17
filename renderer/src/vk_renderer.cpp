@@ -4872,6 +4872,17 @@ struct VulkanRenderer::Impl {
                     }
                 }
                 const DynamicPropRanges pr = prop_ranges; // clamped to the uploaded count
+                { // HOST diagnostic (SKATE3_DMO_DRAW_TRACE=1): the props' draw counts whenever they differ from the frame before
+                    static const bool trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_DMO_DRAW_TRACE") == 0 && v && *v != '0'; std::free(v); return on; }();
+                    static std::array<std::uint32_t, 7> last{~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
+                    const std::array<std::uint32_t, 7> now{prop_vertices.buffer ? prop_vertices.count : 0u, prop_indices.buffer ? prop_indices.count : 0u, pr.ghost_first,
+                                                           pr.highlight_first, pr.outline_first, pr.foreground_first, pr.foreground_stencil_first};
+                    if (trace && now != last) {
+                        std::printf("PROP_DRAW renderer frame %llu: %u vertices, %u indices; default [0, %u), ghost [%u, %u), highlight / outline / foreground / stencil from %u / %u / %u / %u\n",
+                                    static_cast<unsigned long long>(checkpoint_frame), now[0], now[1], now[2], now[2], now[3], now[3], now[4], now[5], now[6]);
+                        last = now;
+                    }
+                }
                 checkpoint(6);
                 if (prop_indices.count && prop_vertices.count) { // object dropper props, then the map buffers again
                     vkCmdBindVertexBuffers(cb, 0, 1, &prop_vertices.buffer, &zero);
