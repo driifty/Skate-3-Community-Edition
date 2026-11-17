@@ -1317,3 +1317,54 @@ kickflip: before, the board stood on end a foot away from the feet; now it flips
 flip trees run INTO / OUT and the catch completes. `SKATE3_LW_DIAG=leader_air_board=record` restores the old board.
 Not changed: on the 1-Up's vert airs Cardiel goes nearly upside down over the coping (the root follows the recorded
 skater frame); not compared with retail.
+
+## 41. Challenge natives the game now acts on (2026-11-17, after de2172c)
+
+The user's "keep going, test it yourself": run logs of the career challenges listed `CHALLENGE_HOST not acted on: ...`
+for natives whose effect the player would see. These are now acted on (each checked in a hidden run):
+
+* **`--mission-leader-cam` on races** (8fd1411): with no follow leader the camera takes challenge rider 1.
+* **`HUD2.ShowTeamCentralMessage`** (0403850): the args are s1..s4 (the team names, `#` stripped; the fallback is the
+  team's own name), so the banner no longer shows a raw `{0:s}`. **`HUD2.ShowCustomTeamCentralMessage`** (d28d20b) too.
+* **SessionMarker overrides** (02c467e): `Disable/EnableSetSessionMarker` and `Disable/EnableUseSessionMarker`
+  (0x82D4E4E0 / 488, 0x82D4E590 / 538: the challenge teleport manager's per-activity overrides) block the player's own
+  marker set / use while on; `SetSessionMarker` (0x82D4E3D8) sets one at the player; `ClearSessionMarker` (0x82D4E400)
+  clears it. Reset at each challenge start. Checked on photo_anyw_11 (log `MARKER set refused`).
+* **Race position** (479676a): `Race.GetEstimatedTimeToFinish(0)` answered 1 s, so the player was always first. Now
+  the player's ETA = the recorded seconds left on the longest AI chain from the node nearest the player (the riders'
+  `rider_seconds_left` is the same measure on their own chains; HOST: retail estimates it from the racer's gate
+  progress, not traced). The DPO position = 1 + the riders with a smaller ETA. Standing at the start: 6 / 6.
+* **`ChallengeSpeech.PlaySkaterSpeech(index, id)`** (b73bc50, RECOVERED 0x82843C58 -> ChallengeAudioManager::
+  PlaySkaterSpeech 82D54658): index 0 is the player (character 0), else the rider's characters_marquee record field
+  117BF4CD5C49C4C5 (eSk8Characters; vault data/db/skatercollections; Cardiel 18, Busenitz 15), Unknown 0x27 without
+  one, then PlayMissionSpeech(character, id). The race's pass taunt plays (`908_18_Card_AiPssPc started`).
+* **Race gates and the race's chevrons** (7980e72). The race graph adds its gates with
+  `VisualIndicators.AddTriggerIndicator(group, GateVolume, IndicatorType, RibbonInstance)` (mode 2 a gate, 4 the
+  finish with `self.RaceFinalGateRibbon`) and its own `self.VisualIndicators` (8 chevrons on race_univ_02) with
+  `AddIndicator`. RECOVERED (session notes race-gate-indicators-report.md, Sonnet IDA pass):
+  - tTriggerIndicator: +0 the trigger instance, +4 mode, +8 ribbon_indicator key (extra +8), +0x10 ribbon_spline_colour
+    key (extra +0x20), +0x18 enabled. The extra record is a tSplineBankObject (two RefSpecs).
+  - Drawing: AddIndicatorsFromGroup 0x82D4FB48 -> GetVisibleIndicators<tTriggerIndicator> 0x82D5D858 ->
+    VDWriter::AddRaceGate 0x827A9F48 (32 slots; modes 1 / 2 / 4) -> VIPresentation::UpdateGateSplines 0x827AF4E0. The
+    shape is the ribbon_indicator's ribbon_spline (racegate 0x0001AE2703E38707 in miscload.big
+    visual_indicators_sk82.rx2, flags 2), placed at the volume's centre in the volume's orientation, each axis scaled
+    by 2 x the volume extent / the spline's bounding-box size (GetTransformMatrix 0x827AF330): the gate fills the box.
+    Not billboarded, no range limit or sort (unlike location ribbons: 400 m, nearest 22). The colour key picks the
+    ribbon_spline_colour front / back textures.
+  - RemoveTriggerIndicator / RemoveByType / DeleteGroup take gates away; nothing hides a gate on pass by itself.
+  Port: the bridge keeps the trigger nodes by volume (`trigger_indicators()`), each gate's style from the gate record's
+  RibbonInstance (local data RaceHeats[] -> Legs[] -> Gates[]; the finish RaceFinalGateRibbon); main.cpp draws them
+  with the sign-up emblems' SplineBlock path at the mission volume's box. The challenge's own VisualIndicators are a
+  new catalogue list (`kChallengeIndicator`, with the ribbon_indicator key) shown while a group holds an AddIndicator.
+  Every ribbon_spline_colour texture pair is read from miscboot.big vitextures.rx2 (8 load; the finish is red).
+  race_univ_02: 10 gates + the finish drawn (blue gate frames across the ditch, the red finish), 8 chevrons.
+  HOST / not ported: SplineIndicator::Update's own distance cull; what flag bits 29 / 30 (gate / finish) change in
+  the renderer; the minimap race icons (`Map.AddRaceGate` / `AddRaceCheckPoint`).
+
+Checked and not a bug: in leader-cam runs a racer 700 m from the player seems to crouch with no board. The world
+there is drawn at the far LOD (streaming centres on the player) whose ground lies above the real surface; telemetry
+has him riding (BTREE_RIDING, flags 0 / 2) the whole time.
+
+Still not acted on in a race (no visible effect yet, or a larger task): `ChallengeMusic.PlayMusic` (race music),
+`Map.AddRaceGate` / `AddRaceCheckPoint` (minimap), `HUD2.DPO*` icon / colour, `HUD2.LeaderboardHUDSetShowPlayers`,
+`NIS.PreloadNIS` / player indexes, `ChallengeReplay.ResetReplayBuffer`, `AI.FilterPaths` / `StartLapPaths`.

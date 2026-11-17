@@ -345,6 +345,10 @@ survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the c
   Complete!" after a win; the follow leader rides out his line after the end volume instead of freezing. The restart
   framing is the goofy test skater, not a bug. OPEN: in the air the drawn board follows the record while the body
   plays the graph's clip (large gaps on vert airs and flips); the user has not yet looked at any of report 5's fixes.
+- Then (2026-11-17; section 41; de2172c..7980e72): the board in the air is the animation's (leader + riders); challenge
+  natives now acted on: team central messages, SessionMarker overrides, the race position (player ETA), PlaySkaterSpeech
+  (the pros' own lines), race gates (AddTriggerIndicator: the racegate shape filling each gate volume, finish red) and
+  the race's own chevrons. Race music, minimap race icons and DPO icons are still not acted on.
 - Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
   career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
   summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
