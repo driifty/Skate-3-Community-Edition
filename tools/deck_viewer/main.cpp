@@ -9052,7 +9052,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
             const auto& hip=offboard->ground.frame_80[3];const op::V hips{hip[0],hip[1],hip[2],0.f}; // the Biped frame (the Ground qualification's skater)
             static const bool push_trace=GetEnvironmentVariableA("SKATE3_PUSH_TRACE",nullptr,0)>0; // HOST diagnostic: the Ground grab qualification chain
-            if(push_trace&&state==PS::BipedGround&&lab.ticks()%5u==0u&&lab.ticks()>=200u){
+            static const std::uint64_t push_trace_from=[]{char v[32]{};const auto n=GetEnvironmentVariableA("SKATE3_PUSH_TRACE",v,sizeof v);const auto t=n>0&&n<sizeof v?std::strtoull(v,nullptr,10):0ull;return t>1u?t:200ull;}(); // =N: from tick N (1: 200)
+            if(push_trace&&state==PS::BipedGround&&lab.ticks()%5u==0u&&lab.ticks()>=push_trace_from){
                 const auto& g=offboard->grab;std::cout<<"PUSH_TRACE tick "<<lab.ticks()<<" 2476 "<<std::hex<<flags_2476<<" 2480 "<<flags_2480<<" 2484 "<<flags_2484<<std::dec
                     <<" | validated "<<g.validated.size()<<" pending "<<g.pending.size()<<" flags12836 "<<unsigned(g.flags_12836)<<" qualified "<<offboard->ground.flags_144_to_150[0]
                     <<" desc "<<offboard->ground.counter_152<<'/'<<offboard->ground.counter_156<<" | skater "<<hip[0]<<','<<hip[1]<<','<<hip[2];
@@ -9447,6 +9448,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         for(const auto& v:src.points)geometry->points.push_back(v);for(const auto& v:src.approach)geometry->approach_vectors.push_back(v);
                                         geometry->word_60=src.word_60;
                                         if(geometry->points.empty())continue;
+                                        static const bool grab_dump=GetEnvironmentVariableA("SKATE3_PUSH_TRACE",nullptr,0)>0; // HOST diagnostic: each tGrab in world space
+                                        if(grab_dump&&k<4u){std::cout<<"GRAB_SPLINE "<<d.name<<" #"<<g<<" word60 "<<src.word_60<<" points";
+                                            for(const auto& v:src.points){const auto w=obo::ob::grab_scene::math::point(object.frame,v);std::cout<<' '<<w[0]<<','<<w[1]<<','<<w[2];}
+                                            std::cout<<" approach";for(const auto& v:src.approach)std::cout<<' '<<v[0]<<','<<v[1]<<','<<v[2];std::cout<<'\n';}
                                         object.splines.push_back(gs_::Spline{gs_::Descriptor{2u,object.id},geometry,0u});} // kind 2: the only kind query 82760508 mode 4 returns
                                     grab_splines+=object.splines.size();
                                     if(!object.splines.empty())objects.push_back(std::move(object));
@@ -10950,6 +10955,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu_open=menu_open||mission_consumed||(mission_host&&(mission_host->modal()||mission_host->objectives_view_open()));
 #endif
                 if(menu_open||world_spawner::pinned())raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input
+                // ==== bug-stuff ==== and the pinned actor's ForceBrake intent (82594310): a rolling skater brakes to the stop flow 122
+                // waits for (before, he rolled on, and after 4 s nothing opened: "sometimes it just doesn't work")
+                if(graph)graph->set_pinned(world_spawner::pinned());
                 // Hide debug overlays under the menu; restore the viewer's own defaults when it closes.
                 if(menu->active()!=menu_overlays_hidden) {
                     menu_overlays_hidden=menu->active();
@@ -12269,7 +12277,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     spawner_pad.bRightTrigger=std::max(spawner_pad.bRightTrigger,menu_test_pad.rt);}
                 world_spawner::trace=!menu_inputs.empty(); // the controls tests' evidence (park_editor::trace_controls)
                 world_spawner::tick(viewer,*menu,{{f(d[4]),f(d[5]),f(d[6])},{f(d[24]),f(d[25]),f(d[26])},{f(d[8]),f(d[9]),f(d[10])},spawner_pad,
-                                                  options.screenshot?1.0/60.0:frame_seconds});
+                                                  options.screenshot?1.0/60.0:frame_seconds,steps/60.0});
             }
             if(menu)menu->replay_trace_=replay_trace; // also the BACK_REPLAY refusals while the editor is closed
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation

@@ -521,6 +521,10 @@ public:
     // off-board left-stick remap 82898D20 (skate-game physics/controls.rs). nullopt: no camera rig
     // (HOST: the raw stick reaches the off-board intents).
     void set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis);
+    // The player is pinned (TU3 Actor+0x770 bit 0x04000000, cMsgPinPlayer 0x7949DAC1 -> PlayerUI::ReceivePinMsg 82899C90 ->
+    // SkaterManager::OnCommand 82597A70 case 7): Actor::GenerateActionGraphIntents 82594310 then skips the pad Fill and sets
+    // ForceBrake = 1 (the open-world dropper's flow 122 waits for the skater to stop under it).
+    void set_pinned(bool pinned);
     // Scripted flick: the stock pattern's coordinates (controller Y, i.e. the
     // authored Y negated) from the loaded PAT file, nullopt when absent.
     std::optional<std::vector<std::array<float, 2>>> pattern(const std::string& file, const std::string& name) const;

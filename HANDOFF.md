@@ -1,8 +1,15 @@
 BUG-STUFF (2026-11-17, Claude side session for the coordinator; user: "glasses rendering is completly off", "object dropper is very
-buggy", "cant hit peds"). Branch `bug-stuff` off main e8ed345, worktree `..\skate3-bug-stuff`, test build
-`.TESTING BUILDS\builds\bug-stuff`, launcher `.TESTING BUILDS\bug-stuff.bat` (University, --living-world, --mute-audio, a save copy in
-builds\bug-stuff\profile). Committed on the branch; not merged, not pushed. Session notes: side-session notes folder `bug-stuff.md`
-(+ bug-stuff-glasses-before-after.jpg, bug-stuff-dropper-before-after.jpg).
+buggy", "cant hit peds"). Branch `bug-stuff` (rebased onto main b64d7ae the same evening), worktree `..\skate3-bug-stuff`, test build
+`.TESTING BUILDS\builds\bug-stuff`, launcher `.TESTING BUILDS\bug-stuff.bat` (University, --living-world, the shared config, a save
+copy in builds\bug-stuff\profile). Committed on the branch; not merged, not pushed. Session notes: side-session notes folder
+`bug-stuff.md` (+ bug-stuff-glasses-before-after.jpg, bug-stuff-dropper-before-after.jpg).
+- Round 2 (user: "when i enter it sometimes just doesnt work and even when i do it lags for a little when opening", "prop grabbing
+  ... the orentation when grabbing is off and the grab point"; OBJECT_DROPPER.md "Update (2026-11-17 evening)"): FIXED the entry.
+  TU3's cMsgPinPlayer sets Actor+0x770 bit 0x04000000 and Actor::GenerateActionGraphIntents 82594310 then skips the pad and sets
+  ForceBrake = 1; the port only zeroed the pad, so a rolling skater coasted past flow 122's 4 s stop gate and nothing opened.
+  GraphSkater::set_pinned (main.cpp from world_spawner::pinned()) + flow 122's clock in game ticks (Frame::game_dt). The "lag" was
+  that frozen wait (no slow frame at the open). Grabbing: not reproduced (RB rail grab aligned with hands on the rail; dropper
+  pick-up keeps the rows exactly); asked the user which grab / prop. Diagnostics SKATE3_PUSH_TRACE=N (from tick N) + GRAB_SPLINE.
 - Glasses (research/CHARACTER_BLEND.md): every Glasses part is one cac_alpha material (diffuse, normal and an alpha map: frame
   255, lenses ~0.6). TU3 draws cac_alpha with its own blend state 8307DE98 (SrcAlpha / InvSrcAlpha) and depth write 8307DDAC
   (Sk8ProgramStateFactory 82CF5A10, decoded). The port alpha-tested it at 0.5 (the old glb_to_skater rule): solid white lenses.

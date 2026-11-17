@@ -679,3 +679,40 @@ Found, not fixed here (DMO physics, viewer/examples/dmo_physics.hpp):
   dropped on the University spawn plaza) before any change.
 - Each place / delete costs ~45 ms on the main thread (world copy snapshot ~28-35 ms + swap ~17-20 ms): a hitch per change
   (the dmo-frame-drops branch's area, listed there as open).
+
+## Update (2026-11-17 evening, branch bug-stuff): entering "sometimes just doesn't work", the open lag, grabbing
+
+User: "when i enter it sometimes just doesnt work and even when i do it lags for a little when opening" and "prop grabbing is still so
+broken ... the orentation when grabbing is off and the grab point".
+
+**Entry (fixed).** Flow 122 (8270A5F0) opens state 55 only when the skater's speed squared is <= 0.0025 within 4 s
+(research/park_editor/entry_exit.md). RECOVERED (Sonnet subagent, dumps research/private/tu3/symbols/bugstuff/pin1):
+- cMsgPinPlayer 0x7949DAC1 -> `PlayerUI::ReceivePinMsg` 82899C90 -> `Command(PlayerPinData)` type 7 -> `SkaterManager::OnCommand`
+  82597A70 case 7: the local Actor's +0x770 |= 0x04000000 (unpin clears it).
+- `Actor::GenerateActionGraphIntents` 82594310: the intents are cleared; the pad Fill runs only when that bit is clear (or the PhysOut
+  byte +0x4B is 0: not identified); a pinned actor gets `Skater::ForceBrakeIntent` (830BE1C8) = 1. ActionGraph_OnBoard's ForceBrake
+  state makes the MG intents Brake and ForceBrake = 1, so the skater brakes to a stop (the MotionGraph's Brake.Moving ->
+  Brake.Stationary -> ForceBrake).
+- D in phase 1 is SkaterManager+0x148 (the local Actor); vt+0x18 = `Actor::GetVelocity` 82592940 (the PhysicalPlayer output
+  velocity), compared as dot3. A wiped-out player exits at once. A timeout or a failed ring shows nothing (no popup, no sound).
+- The port only zeroed the player's pad: a rolling skater coasted (4.5 m/s after 4 s on flat ground), and nothing opened, after the
+  controls had been frozen for 4 s. Now `GraphSkater::set_pinned` (main.cpp, from `world_spawner::pinned()`) skips the listener and
+  publishes ForceBrake = 1, and flow 122's 4 s clock counts game ticks (`Frame::game_dt` = steps / 60; it counted frame time, which
+  in hidden scripted runs is 33 ms per tick). Hidden runs: LB + B at 8.5 m/s brakes (B_BRAKE_CYC -> B_STAND_TRANS) and opens 130 ticks
+  later; standing, standing off the board and walking open at once.
+
+**The open lag.** No frame over 20 ms at the open (`--frame-timing`, `SKATE3_HIDDEN_UNCAPPED=1`, first open of the session). The lag
+was the pinned wait above. TU3 also turns on a loading tag for the wait (phase 0 `EnableLoadingTag(FE, true)`; not ported).
+
+**Grabbing (not reproduced, no change).** Neither the dmo-frame-drops nor the dropper-held work touched the grab facing or grip.
+- RB grab (state 502) of RailLongFlatLow: qualifies ~1.7 m from the grip, CalculateSkeletonPosition pulls the skater in over 0.5 s,
+  the alignment ends at 0 degrees, both hands on the rail (top-view stills).
+- The bin's tGrab: 8 arcs on the rim at 1.24 m, each 12 points stored per segment as P0, P0, P1, P1 (so 4 distinct points, 3
+  segments), one outward diagonal approach vector each. Walking past a bin never qualified (CanGrabSpline's |forward . chord| < 0.8
+  and side tests). `polyline::nearest_distance` resets its running length on a zero-length segment (transcribed as TU3's post-add
+  zero select), so with these duplicated points the qualify grip lands at the last segment's start: worth checking against TU3
+  82D2CFE8 if the bin grip looks wrong.
+- Dropper pick-up (A on hover, FE 55): a barrier at yaw 30 is held at exactly its rows, the cursor jumps to its centre (0x82889B40),
+  and it is placed back unchanged. The prop's live record follows its body every tick (`physics_tick` -> `follow`).
+- Diagnostics: `SKATE3_PUSH_TRACE=N` traces the Ground grab chain from tick N; with it, `GRAB_SPLINE` lines print each live prop's
+  tGrab in world space (first four props).
