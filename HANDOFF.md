@@ -12,7 +12,8 @@ under ctest -j). Not pushed.
   path to undo. Everything main or the 10 branches still read stays (every worktree's `private` is a junction to main's); it can
   go as each Tier 3 item gets a direct reader.
 - NOT rebuilt: build-main, build-dist / the playtest, the .TESTING BUILDS (old builds regenerate their Vulkan caches in private\
-  once). Kept: worktree ..\skate3-dev-setup + branch dev-setup, the clean clone ..\skate3-clean-clone (7.7 GB).
+  once). Removed afterwards (user: "Yes, remove them"): worktree ..\skate3-dev-setup, branch dev-setup, the clean clone
+  ..\skate3-clean-clone (only builds, downloads, extracted copies and hard links; nothing unique).
 
 DEV SETUP FROM YOUR OWN GAME FILES (2026-11-17, Claude side session; user: "look for a better system for development where
 we dont have private files ... folder just called skate 3 files ... folder for the base ISO and folder called DLC ... the build
