@@ -24,6 +24,20 @@ gamedata\
 ```
 
 In the user's own copy (build-dist) make_playtest.py also writes `pak.bat`, which zips the folder; it is never in the zip.
+`controller config.bat` (in the zip) runs `skate 3.exe -controller`: the controller settings window (F8 in the game) without
+the game: the exe unpacks its packed files (the window's exe is one) and opens it on gamedata\input_configs, nothing else.
+
+**Asking for the game files** (user 2026-11-18: "if the game is opened with no iso have it ask you for the skate 3 iso and then
+after it gets the iso make it ask for the dlc files", "we also need it to ask for the TU3 update"). The playtest build alone in a
+folder makes `gamedata\` (and `DLC\`) itself. Then:
+1. No disc image in gamedata\ and none remembered -> a file window for the ISO. A wrong file says so and asks again; Cancel = a
+   message and exit. The chosen path goes in `gamedata\iso.txt` (the image is read where it is, never copied); delete it to choose
+   again. A remembered ISO that has moved is asked for again.
+2. No title update in gamedata\ or DLC\ -> a file window for TU3 (the package or a default.xexp), asked on every start until
+   there is one; hard-linked (same drive) or copied into gamedata\.
+3. Right after an ISO was chosen -> a file window for the DLC (several at once; Cancel = none), hard-linked or copied into
+   gamedata\DLC\ (the game's DLC finder lists that folder).
+Hidden runs never show a window; tests answer them with SKATE3_TEST_PICK_ISO / _TU / _DLC (paths joined by `|`).
 
 Replaces the old `game_data\`, `run.bat`, `run_with_living_world.bat`, `controller_config.bat`, `pak.bat` and the hidden
 `_internal\` (skate3.exe, the C++ runtime DLLs, launch.bat, the controller config exe, private\, work\, recomp-mod\).

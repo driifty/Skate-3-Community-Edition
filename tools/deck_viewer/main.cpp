@@ -45,7 +45,7 @@
 #include "grind_air_adjust.hpp"
 #include "playtest_config.hpp" // ==== playtest ==== config.ini (max_fps, online_speed, [dev] online_speed_percent / debug_camera)
 #include "playtest_layout.hpp" // ==== iso playtest ==== skate 3.exe + gamedata (the ISO, the DLC packages), the packed files
-static void open_controller_settings(const std::filesystem::path& input_configs); // ==== iso playtest ==== F8 (end of file)
+static bool open_controller_settings(const std::filesystem::path& input_configs,bool dry_run=false); // ==== iso playtest ==== F8 / -controller (end of file)
 #include "manual_cam.hpp" // ==== debug camera ==== TU3's Manual Cam (CameraPresentation::UpdateManualCam 827A0490), the F2 debug camera
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
 #include "board_offset_owners.hpp" // UpdateOffboardAdjust / UpdateLandingOnSkateboardAdjust / UpdateLandingAdjust
@@ -13789,7 +13789,8 @@ static int deck_viewer_main(int argc,char** argv){
 // ==== iso playtest ==== F8 in the game: the controller settings window (tools/controller_config, RPCS3's Gamepad Settings) on
 // the game's input_configs folder; the game picks a saved change up within two seconds. The playtest packs the window's exe
 // into skate 3.exe (it lands in the working folder, gamedata\cache\files); a dev build finds it next to its own exe.
-static void open_controller_settings(const std::filesystem::path& input_configs){
+// dry_run (`-controller --hidden`, tests): only says which window it would open.
+static bool open_controller_settings(const std::filesystem::path& input_configs,bool dry_run){
     std::vector<std::filesystem::path> where{std::filesystem::current_path()/"skate3_controller_config.exe",
                                              playtest_layout::executable_path().parent_path()/"skate3_controller_config.exe",
                                              playtest_layout::executable_path().parent_path().parent_path()/"Release"/"skate3_controller_config.exe"};
@@ -13798,30 +13799,57 @@ static void open_controller_settings(const std::filesystem::path& input_configs)
         if(!skate3::io::is_regular_file(exe,ec))continue;
         std::wstring command=L"\""+exe.wstring()+L"\"";
         if(!input_configs.empty())command+=L" --input-configs \""+std::filesystem::absolute(input_configs).wstring()+L"\"";
+        if(dry_run){std::cout<<"CONTROLLER_SETTINGS would open "<<exe.string()<<" --input-configs "<<input_configs.string()<<" (dry run)\n"<<std::flush;return true;}
         STARTUPINFOW si{};si.cb=sizeof si;PROCESS_INFORMATION pi{};
         if(CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)){
             CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
             std::cout<<"CONTROLLER_SETTINGS opened "<<exe.string()<<" (F8)\n";
-        }else std::cout<<"CONTROLLER_SETTINGS could not start "<<exe.string()<<" (error "<<GetLastError()<<")\n";
-        return;
+            return true;
+        }
+        std::cout<<"CONTROLLER_SETTINGS could not start "<<exe.string()<<" (error "<<GetLastError()<<")\n";
+        return false;
     }
     std::cout<<"CONTROLLER_SETTINGS no skate3_controller_config.exe found (F8)\n";
+    return false;
 }
 
 // ==== iso playtest ==== The playtest's skate 3.exe started on its own (playtest_layout.hpp): the player's ISO and DLC from
 // gamedata\, the packed files, gamedata\last_run.log and a message box when it cannot start or closes with an error. Any other
 // start (a dev build, a run with a map argument) is deck_viewer_main as before.
 int main(int argc,char** argv){
-    auto layout=playtest_layout::detect(argc,argv);
-    if(!layout)return deck_viewer_main(argc,argv);
+    // ==== controller config ==== `skate 3.exe -controller` (the playtest's "controller config.bat"; user 2026-11-18: "make it so
+    // theres a command argument for the skate3.exe thats -controller and a bat file in the same folder called controller
+    // config"): only the controller settings window, as F8 in the game. Taken out of the arguments the game gets.
+    bool controller_only=false;
+    std::vector<char*> kept(argv,argv+argc);
+    kept.erase(std::remove_if(kept.begin()+1,kept.end(),[&](char* a){const std::string_view s=a;
+        const bool c=s=="-controller"||s=="--controller";controller_only=controller_only||c;return c;}),kept.end());
+    argc=static_cast<int>(kept.size());kept.push_back(nullptr);argv=kept.data();
+#ifdef SKATE3_PLAYTEST_BUILD
+    constexpr bool playtest_build=true; // ==== game files prompt ==== alone in a folder, it makes gamedata\ and asks for the files
+#else
+    constexpr bool playtest_build=false;
+#endif
     bool hidden=false;
     for(int i=1;i<argc;++i)hidden=hidden||std::string_view(argv[i])=="--hidden";
+    auto layout=playtest_layout::detect(argc,argv,playtest_build);
+    if(!layout){
+        if(controller_only)return open_controller_settings({},hidden)?0:1;
+        return deck_viewer_main(argc,argv);
+    }
+    if(controller_only){ // gamedata\last_run.log keeps the last game's output; --hidden: only says which window it would open
+        try{playtest_layout::prepare_files(*layout);}
+        catch(const std::exception& e){if(!hidden)playtest_layout::message_box(e.what(),true);return 1;}
+        if(open_controller_settings(layout->input_configs,hidden))return 0;
+        if(!hidden)playtest_layout::message_box("The controller settings window (skate3_controller_config.exe) is not in this build.",true);
+        return 1;
+    }
     playtest_layout::redirect_output(*layout);
     std::vector<std::string> args;
     try{
         if(!playtest_layout::vulkan_available())
             throw std::runtime_error("Vulkan was not found (vulkan-1.dll).\n\nUpdate your graphics driver (NVIDIA / AMD / Intel) and try again.");
-        playtest_layout::prepare(*layout);
+        playtest_layout::prepare(*layout,hidden);
         args=playtest_layout::arguments(*layout,argc,argv);
     }catch(const std::exception& e){
         std::cout<<"PLAYTEST cannot start: "<<e.what()<<'\n'<<std::flush;

@@ -23,6 +23,19 @@ build 296086"). Main 81ea6d0, not pushed; NOT zipped (the user makes the zip).
   scripted DS4 press with --input-delay-ms 250 reached the game 268 ms after its poll; fixed-camera stadium screenshot: ticker
   and lights draw (no magenta).
 - Discord post: `build-dist\playtest-872852-discord.md` (everything since 296086; the last zip the user made was 269237).
+- Then (user: "theres no way to do controller configs make it so theres a command argument for the skate3.exe thats -controller
+  and a bat file in the same folder called controller config", "if the game is opened with no iso have it ask you for the skate 3
+  iso and then after it gets the iso make it ask for the dlc files", "we also need it to ask for the TU3 update"): main.cpp `main`
+  takes `-controller` / `--controller` out of the arguments and only unpacks the pack + opens the controller window
+  (open_controller_settings; `--hidden` = dry run); make_playtest.py writes `controller config.bat` (`start "" "%~dp0skate 3.exe"
+  -controller`, shipped in the zip). playtest_layout.hpp: the playtest build alone in a folder makes gamedata\ + DLC\; no ISO ->
+  a file window (path remembered in gamedata\iso.txt, read in place), no TU3 -> a file window (every start until there is one),
+  right after an ISO pick -> a multi-select DLC window; TU3 / DLC hard-linked or copied into gamedata\ / DLC\. Hidden runs show no
+  window (SKATE3_TEST_PICK_ISO / _TU / _DLC answer it). Checked on M:\S3T\prompt-test (deleted after; originals intact): exe
+  alone -> gamedata made + "needs your ISO" exit 1; a wrong ISO -> "not an Xbox 360 disc image" exit 1 (no loop); ISO + TU3 +
+  9 DLC answered -> iso.txt, TU3 + 9 DLC linked, SHUTDOWN clean, validation 0; second start asks nothing; `-controller --hidden`
+  finds gamedata\cache\files\skate3_controller_config.exe. ctest 212 / 212. The real file windows were not seen on screen.
+  build-dist\Skate3-playtest refreshed (same build id 872852; not zipped).
 
 PARTY-PLAY MERGED AND CLEANED UP (2026-11-18, the party-play side session; user: "merge it all into main and clean up workspace").
 main 3bab7d8 merged into the branch first in its worktree (20acbbf; conflicts: HANDOFF.md, both sides kept, and main.cpp's include

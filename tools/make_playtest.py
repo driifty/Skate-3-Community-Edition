@@ -12,6 +12,7 @@ root folder just have skate 3.exe", "have a gamedata folder ... with the iso in 
                              ISO's default.xex + TU3 itself (research/XEX_READER.md)
     OUT\\gamedata\\DLC\\<pkg>   your DLC packages, as they came off the console
     OUT\\pak.bat              double-click to zip this folder for testers (runs this script with --zip-only; not in the zip)
+    OUT\\controller config.bat  the controller settings window without the game (skate 3.exe -controller; in the zip)
 
 Usage:
     python tools/make_playtest.py OUT [--exe PATH] [--build-id N] [--iso PATH] [--title-update PATH] [--dlc DIR]
@@ -233,6 +234,15 @@ pause
 """
 
 
+# OUT\controller config.bat (shipped in the zip): the controller settings window without starting the game, the same window
+# as F8 in play (user, 2026-11-18: "a command argument for the skate3.exe thats -controller and a bat file in the same folder
+# called controller config").
+CONTROLLER_BAT = r"""@echo off
+rem Opens the controller settings (the same window as F8 in the game) without starting the game.
+start "" "%~dp0skate 3.exe" -controller
+"""
+
+
 def read_build_id(exe: Path) -> str | None:
     """The build id in the pack index on the end of skate 3.exe (write_exe's trailer), or None."""
     try:
@@ -317,6 +327,8 @@ def main() -> int:
         say("  config.ini: kept")
     (out / "pak.bat").write_bytes(PAK_BAT.replace("\n", "\r\n").encode("ascii"))
     say("  pak.bat: zips this folder (--zip-only)")
+    (out / "controller config.bat").write_bytes(CONTROLLER_BAT.replace("\n", "\r\n").encode("ascii"))
+    say("  controller config.bat: skate 3.exe -controller")
 
     gamedata = out / "gamedata"
     (gamedata / "DLC").mkdir(parents=True, exist_ok=True)

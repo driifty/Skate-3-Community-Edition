@@ -21,6 +21,17 @@
 // and starts the game with the playtest's arguments (University, the physical skater, the player's own files) plus any it was
 // given. Anything else (a dev build in build\..., a test run with a map argument) runs exactly as before.
 //
+// ==== game files prompt ==== (user, 2026-11-18: "if the game is opened with no iso have it ask you for the skate 3 iso and
+// then after it gets the iso make it ask for the dlc files", "we also need it to ask for the TU3 update"). The playtest build
+// alone in a folder makes gamedata\ itself. With no disc image in gamedata\ (and none remembered in gamedata\iso.txt) it asks
+// for the ISO in a file window and remembers its path there (the 6.4 GB image is read where it is); with no title update it
+// asks for TU3; right after an ISO is chosen it asks for the DLC (any number, Cancel = none). The TU3 and DLC files are
+// hard-linked (same drive) or copied into gamedata\ / gamedata\DLC\, where the game's DLC finder lists them. Hidden runs never
+// show a window; SKATE3_TEST_PICK_ISO / _TU / _DLC (files joined by '|', empty = Cancel) answer it in tests.
+//
+// `skate 3.exe -controller` (the playtest's "controller config.bat") only unpacks the packed files and opens the controller
+// settings window, the same as F8 in the game (main.cpp).
+//
 // The pack (written by tools/make_playtest.py, appended after the PE image, which Windows does not load):
 //   [exe][file bytes ...][index text][trailer: "S3PLYPK1" + u64 index offset + u64 index size + u64 0]
 //   index text: "S3PACK 1 <build id> <pack id>\n" then one "<offset> <size> <hash> <path>\n" per file ('/' separators,
@@ -35,6 +46,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -52,8 +64,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <commdlg.h>
 #include <fcntl.h>
 #include <io.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "comdlg32.lib")
+#endif
 #endif
 
 namespace playtest_layout {
@@ -194,8 +210,10 @@ inline std::size_t sync_pack(const Layout& layout) {
 }
 
 // The playtest layout when the exe should start as the playtest: a gamedata folder beside it and no map argument (the first
-// argument is not a file / profile name: nothing, or only --flags). nullopt = run as before.
-inline std::optional<Layout> detect(int argc, char** argv) {
+// argument is not a file / profile name: nothing, or only --flags). nullopt = run as before. make_gamedata (the playtest
+// build): a missing gamedata\ (and its DLC\) is made instead, so the exe alone in a folder starts as the playtest and asks
+// for the game files.
+inline std::optional<Layout> detect(int argc, char** argv, bool make_gamedata = false) {
     if (argc > 1 && argv[1][0] != '-') return std::nullopt;
     Layout l;
     l.exe = executable_path();
@@ -203,7 +221,11 @@ inline std::optional<Layout> detect(int argc, char** argv) {
     l.root = l.exe.parent_path();
     l.gamedata = l.root / "gamedata";
     std::error_code ec;
-    if (!skate3::io::is_directory(l.gamedata, ec)) return std::nullopt;
+    if (!skate3::io::is_directory(l.gamedata, ec)) {
+        if (!make_gamedata) return std::nullopt;
+        skate3::io::create_directories(l.gamedata / "DLC", ec);
+        if (!skate3::io::is_directory(l.gamedata, ec)) return std::nullopt;
+    }
     l.dlc = l.gamedata / "DLC";
     l.config = l.root / "config.ini";
     l.profile = l.gamedata / "profile";
@@ -252,20 +274,197 @@ inline fs::path title_update_xexp(const fs::path& p, std::vector<std::string>& n
     }
 }
 
-// Mounts the game files and unpacks the pack; throws with a message for the player.
-inline void prepare(Layout& l) {
-    l.iso = find_iso(l.gamedata);
-    if (l.iso.empty())
-        throw std::runtime_error("No Skate 3 disc image in the gamedata folder.\n\nPut your Skate 3 (Xbox 360) ISO in\n" +
-                                 l.gamedata.string() + "\nand start the game again.");
-    const auto disc = skate3::assets::mount_container(l.iso);
-    l.notes.push_back("disc image " + l.iso.filename().string() + " (" + std::to_string(disc.files) + " files)");
+inline void message_box(const std::string& text, bool error);
+
+// ==== game files prompt ==== What the player is asked for when a game file is missing.
+enum class Ask { iso, title_update, dlc };
+
+// A file window for `what` (the DLC one takes several files). Empty = Cancel. Hidden runs never show it; the
+// SKATE3_TEST_PICK_ISO / _TU / _DLC environment variables answer it instead (paths joined by '|', empty = Cancel).
+inline std::vector<fs::path> ask_for_files(Ask what, bool hidden) {
+    std::vector<fs::path> out;
+#ifdef _WIN32
+    const wchar_t* variable = what == Ask::iso ? L"SKATE3_TEST_PICK_ISO" : what == Ask::title_update ? L"SKATE3_TEST_PICK_TU" : L"SKATE3_TEST_PICK_DLC";
+    std::wstring answer(32768, L'\0');
+    SetLastError(ERROR_SUCCESS);
+    const DWORD n = GetEnvironmentVariableW(variable, answer.data(), static_cast<DWORD>(answer.size()));
+    if ((n > 0 && n < answer.size()) || (n == 0 && GetLastError() != ERROR_ENVVAR_NOT_FOUND)) {
+        answer.resize(n);
+        for (std::size_t start = 0; start < answer.size();) {
+            const std::size_t bar = std::min(answer.find(L'|', start), answer.size());
+            if (bar > start) out.emplace_back(answer.substr(start, bar - start));
+            start = bar + 1;
+        }
+        return out;
+    }
+    if (hidden) return out;
+    std::wstring buffer(1 << 16, L'\0');
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof ofn;
+    ofn.lpstrFile = buffer.data();
+    ofn.nMaxFile = static_cast<DWORD>(buffer.size());
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT | OFN_HIDEREADONLY |
+                (what == Ask::dlc ? OFN_ALLOWMULTISELECT : 0);
+    if (what == Ask::iso) {
+        ofn.lpstrFilter = L"Xbox 360 disc image (*.iso)\0*.iso\0All files (*.*)\0*.*\0";
+        ofn.lpstrTitle = L"Skate 3: choose your Skate 3 (Xbox 360) disc image (ISO)";
+    } else if (what == Ask::title_update) {
+        ofn.lpstrFilter = L"All files (*.*)\0*.*\0";
+        ofn.lpstrTitle = L"Skate 3: choose your Title Update 3 (TU_12K2276_000000C000000.00000000000O3 or default.xexp)";
+    } else {
+        ofn.lpstrFilter = L"All files (*.*)\0*.*\0";
+        ofn.lpstrTitle = L"Skate 3: choose your Skate 3 DLC files (select them all; Cancel if you have none)";
+    }
+    if (!GetOpenFileNameW(&ofn)) return out;
+    // One file: its full path. Several: the folder, then each name, '\0' between, "\0\0" at the end.
+    const wchar_t* p = buffer.c_str();
+    const std::wstring first = p;
+    p += first.size() + 1;
+    if (*p == L'\0') out.emplace_back(first);
+    for (; *p; p += std::wcslen(p) + 1) out.push_back(fs::path(first) / p);
+#else
+    (void)what;
+    (void)hidden;
+#endif
+    return out;
+}
+
+// gamedata\iso.txt: the path of the disc image the player chose (read where it is, not copied).
+inline fs::path iso_note(const Layout& l) { return l.gamedata / "iso.txt"; }
+
+inline fs::path remembered_iso(const Layout& l) {
+    skate3::io::ifstream in(iso_note(l), std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line.front() == '#') continue;
+        const fs::path p = from_u8(line);
+        return skate3::assets::identify_container(p) == skate3::assets::ContainerKind::disc_image ? skate3::io::plain_path(p) : fs::path{};
+    }
+    return {};
+}
+
+inline void remember_iso(const Layout& l, const fs::path& iso) {
+    skate3::io::ofstream out(iso_note(l), std::ios::binary | std::ios::trunc);
+    out << "# Your Skate 3 disc image, chosen when the game asked for it (the game reads it where it is).\r\n"
+           "# Delete this file to choose another one, or put the ISO itself in this folder.\r\n";
+    const auto s = iso.u8string();
+    out.write(reinterpret_cast<const char*>(s.data()), static_cast<std::streamsize>(s.size()));
+    out << "\r\n";
+}
+
+// `source` into `folder` under its own name: a hard link on the same drive, else a copy. Returns how, or throws.
+inline std::string bring_in(const fs::path& source, const fs::path& folder) {
     std::error_code ec;
-    if (!skate3::io::is_regular_file(l.iso / "data" / "big" / "db.big", ec))
-        throw std::runtime_error(l.iso.filename().string() + " is an Xbox 360 disc image, but not Skate 3 (it has no data\\big\\db.big).");
-    // ==== xex reader ==== the title update next to the ISO (where make_playtest.py puts it); one in DLC\ is taken below.
+    skate3::io::create_directories(folder, ec);
+    const fs::path dest = folder / source.filename();
+    if (skate3::io::exists(dest, ec) && skate3::io::equivalent(dest, source, ec)) return "already there";
+    skate3::io::remove(dest, ec);
+#ifdef _WIN32
+    if (CreateHardLinkW(skate3::io::long_path(dest).c_str(), skate3::io::long_path(source).c_str(), nullptr)) return "linked";
+#endif
+    ec.clear();
+    if (skate3::io::copy_file(source, dest, fs::copy_options::overwrite_existing, ec) && !ec) return "copied";
+    throw std::runtime_error("Could not copy " + source.string() + " into " + folder.string() + " (" + ec.message() + "). Is the disk full?");
+}
+
+// ==== xex reader ==== the title update next to the ISO (where make_playtest.py puts it); one in DLC\ is taken in prepare.
+inline void find_title_update(Layout& l) {
+    std::error_code ec;
     for (skate3::io::directory_iterator it(l.gamedata, ec), end; !ec && it != end && l.title_update.empty(); it.increment(ec))
         if (it->is_regular_file()) l.title_update = title_update_xexp(skate3::io::plain_path(it->path()), l.notes);
+}
+
+// The working files: gamedata's own folders and the pack unpacked into gamedata\cache\files, which becomes the working folder
+// (the packed files' private\..., work\... and the game's own local\... resolve there). Also all `-controller` needs.
+inline void prepare_files(Layout& l) {
+    std::error_code ec;
+    skate3::io::create_directories(l.profile, ec);
+    skate3::io::create_directories(l.input_configs, ec);
+    skate3::io::create_directories(l.files, ec);
+    l.pack = read_pack(l.exe);
+    if (l.pack) {
+        const std::size_t written = sync_pack(l);
+        l.notes.push_back("packed files: " + std::to_string(l.pack->files.size()) + " (" + std::to_string(written) + " unpacked now)");
+    } else {
+        l.notes.push_back("no packed files on this exe (a dev build): the working folder has only what the game makes");
+    }
+    fs::current_path(l.files);
+}
+
+// Mounts the game files and unpacks the pack; throws with a message for the player. `hidden`: never show a window.
+inline void prepare(Layout& l, bool hidden = true) {
+    // ==== game files prompt ==== the disc image: in gamedata\, else the one remembered in gamedata\iso.txt, else asked for.
+    l.iso = find_iso(l.gamedata);
+    if (l.iso.empty()) {
+        l.iso = remembered_iso(l);
+        if (!l.iso.empty()) l.notes.push_back("disc image from gamedata\\iso.txt: " + l.iso.string());
+    }
+    bool chose_iso = false;
+    std::error_code ec;
+    for (;;) {
+        if (l.iso.empty()) {
+            const auto picked = ask_for_files(Ask::iso, hidden);
+            if (picked.empty())
+                throw std::runtime_error("Skate 3 needs your Skate 3 (Xbox 360) disc image (ISO).\n\nStart the game again and choose it, "
+                                         "or put it in\n" + l.gamedata.string());
+            l.iso = skate3::io::plain_path(picked.front());
+            chose_iso = true;
+        }
+        std::string wrong;
+        if (skate3::assets::identify_container(l.iso) != skate3::assets::ContainerKind::disc_image) {
+            wrong = l.iso.filename().string() + " is not an Xbox 360 disc image.";
+        } else {
+            const auto disc = skate3::assets::mount_container(l.iso);
+            if (!skate3::io::is_regular_file(l.iso / "data" / "big" / "db.big", ec))
+                wrong = l.iso.filename().string() + " is an Xbox 360 disc image, but not Skate 3 (it has no data\\big\\db.big).";
+            else
+                l.notes.push_back("disc image " + l.iso.filename().string() + " (" + std::to_string(disc.files) + " files)");
+        }
+        if (wrong.empty()) break;
+        if (!chose_iso || hidden) throw std::runtime_error(wrong); // hidden: a test's answer would come back the same
+        message_box(wrong + "\n\nChoose your Skate 3 (Xbox 360) disc image.", true);
+        l.iso.clear();
+    }
+    if (chose_iso) {
+        remember_iso(l, l.iso);
+        l.notes.push_back("disc image chosen: " + l.iso.string() + " (remembered in gamedata\\iso.txt)");
+    }
+    find_title_update(l);
+    // ==== game files prompt ==== no title update next to the ISO or in DLC\: asked for (on every start until there is one).
+    const auto title_update_in_dlc = [&] {
+        std::error_code e;
+        if (skate3::io::is_directory(l.dlc, e))
+            for (skate3::io::directory_iterator it(l.dlc, e), end; !e && it != end; it.increment(e))
+                if (it->is_regular_file() && skate3::assets::identify_container(skate3::io::plain_path(it->path())) == skate3::assets::ContainerKind::package)
+                    try {
+                        if (skate3::assets::mount_container(skate3::io::plain_path(it->path())).content_type == 0xB0000) return true;
+                    } catch (const std::exception&) {}
+        return false;
+    };
+    while (l.title_update.empty() && !title_update_in_dlc()) {
+        const auto picked = ask_for_files(Ask::title_update, hidden);
+        if (picked.empty()) break; // the message below
+        std::vector<std::string> notes;
+        if (title_update_xexp(skate3::io::plain_path(picked.front()), notes).empty()) {
+            l.notes.push_back("chosen title update " + picked.front().string() + " is not the Skate 3 title update");
+            if (hidden) break; // a test's answer would come back the same
+            message_box(picked.front().filename().string() + " is not the Skate 3 title update.\n\nChoose your Title Update 3 "
+                        "(TU_12K2276_000000C000000.00000000000O3, or a default.xexp).", true);
+            continue;
+        }
+        l.notes.push_back("title update chosen: " + picked.front().string() + " (" + bring_in(picked.front(), l.gamedata) + " into gamedata)");
+        find_title_update(l);
+    }
+    // ==== game files prompt ==== right after the ISO was chosen: the DLC (any number; Cancel = none).
+    if (chose_iso)
+        for (const fs::path& p : ask_for_files(Ask::dlc, hidden)) {
+            if (skate3::assets::identify_container(p) != skate3::assets::ContainerKind::package) {
+                l.notes.push_back("chosen DLC " + p.filename().string() + " skipped: not an Xbox 360 package");
+                continue;
+            }
+            l.notes.push_back("DLC chosen: " + p.string() + " (" + bring_in(p, l.dlc) + " into gamedata\\DLC)");
+        }
     ec.clear();
     std::size_t packs = 0;
     if (skate3::io::is_directory(l.dlc, ec))
@@ -288,21 +487,11 @@ inline void prepare(Layout& l) {
         }
     l.notes.push_back(std::to_string(packs) + " DLC package(s) in " + l.dlc.string());
     if (l.title_update.empty())
-        throw std::runtime_error("No Skate 3 title update in the gamedata folder.\n\nPut your Title Update 3 package "
-                                 "(TU_12K2276_000000C000000.00000000000O3) or its default.xexp in\n" + l.gamedata.string() +
-                                 "\nnext to the ISO and start the game again.");
+        throw std::runtime_error("Skate 3 needs its Title Update 3 (the menus, scoring and music come from it).\n\nStart the game "
+                                 "again and choose it (TU_12K2276_000000C000000.00000000000O3, or a default.xexp), or put it in\n" +
+                                 l.gamedata.string());
     skate3::game_files::set_disc(l.iso, l.dlc, l.title_update);
-    skate3::io::create_directories(l.profile, ec);
-    skate3::io::create_directories(l.input_configs, ec);
-    skate3::io::create_directories(l.files, ec);
-    l.pack = read_pack(l.exe);
-    if (l.pack) {
-        const std::size_t written = sync_pack(l);
-        l.notes.push_back("packed files: " + std::to_string(l.pack->files.size()) + " (" + std::to_string(written) + " unpacked now)");
-    } else {
-        l.notes.push_back("no packed files on this exe (a dev build): the working folder has only what the game makes");
-    }
-    fs::current_path(l.files); // the packed files' private\..., work\... and the game's own local\... resolve here
+    prepare_files(l);
 }
 
 // The game's own arguments for the playtest (what launch.bat passed), then the ones the exe was given.
