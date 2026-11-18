@@ -39,11 +39,17 @@ target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core
 # ==== dev setup ==== the stock tree and profiles the game builds from the retail db.big / miscload.big (research/DEV_SETUP.md)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_retail_cache)
 target_compile_definitions(skate3_deck_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(SKATE3_PLAYTEST_BUILD AND MSVC) # ==== iso playtest ==== no console window; Vulkan checked before it is needed (playtest_layout.hpp)
+  target_link_options(skate3_deck_viewer PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /DELAYLOAD:vulkan-1.dll)
+  target_link_libraries(skate3_deck_viewer PRIVATE delayimp)
+  target_compile_definitions(skate3_deck_viewer PRIVATE SKATE3_PLAYTEST_BUILD=1)
+endif()
 
 # The runtime reader uses the same XEX mapper as tools/xex_dump.cpp. Legacy
 # builds without the SDK can still accept their existing explicit --exe-image.
 find_package(rexglue CONFIG QUIET PATHS "${SKATE3_DEPS_DIR}/rexglue-sdk-0.10.0/win-amd64" "${CMAKE_SOURCE_DIR}/private/tools/rexglue-sdk/win-amd64")
-if(TARGET rex::system AND TARGET rex::kernel)
+# ==== iso playtest ==== not in the playtest exe: rexruntime.dll needs the DLL C++ runtime (SKATE3_PLAYTEST_BUILD).
+if(TARGET rex::system AND TARGET rex::kernel AND NOT SKATE3_PLAYTEST_BUILD)
   add_library(skate3_retail_tu3 STATIC retail_tu3.cpp)
   target_compile_features(skate3_retail_tu3 PRIVATE cxx_std_23)
   target_compile_definitions(skate3_retail_tu3 INTERFACE SKATE3_RUNTIME_TU3)
@@ -93,6 +99,11 @@ add_test(NAME console_filter COMMAND skate3_console_filter_tests)
 add_executable(skate3_discord_presence_tests discord_presence_tests.cpp)
 target_compile_definitions(skate3_discord_presence_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_test(NAME discord_presence COMMAND skate3_discord_presence_tests)
+# ==== iso playtest ==== the pack on the end of skate 3.exe and its unpacking (playtest_layout.hpp); --where diagnoses a start.
+add_executable(skate3_playtest_layout_tests playtest_layout_tests.cpp)
+target_link_libraries(skate3_playtest_layout_tests PRIVATE skate3_assets)
+target_compile_definitions(skate3_playtest_layout_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME playtest_layout COMMAND skate3_playtest_layout_tests)
 add_executable(skate3_grind_audio_probe grind_audio_probe.cpp)
 target_link_libraries(skate3_grind_audio_probe PRIVATE skate3_assets winmm)
 target_compile_definitions(skate3_grind_audio_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

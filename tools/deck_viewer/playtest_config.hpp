@@ -15,6 +15,9 @@
 //   exposure_ev = 0      HOST picture brightness in EV stops (2^EV on the game's frame exposure; render::FrameParams::user_exposure),
 //                        -3..+3, 0 = the retail image. Up / Down arrow in play step it by 0.25 and write it back here
 //                        (save_exposure_ev: only that line changes; a file without the key gets it above its first [section]).
+//   living_world = off   ==== iso playtest ==== on: pedestrians, traffic and AI skaters in the open-world maps (the same
+//                        switch as --living-world; a later --living-world still turns it on). User, 2026-11-17: "the living
+//                        world thing be a toggle in the config" (it was run_with_living_world.bat).
 //   discord_status = on  ==== discord ==== off: no Discord status (discord_presence.hpp: "Playing Skate 3", the icon, and in a
 //                        playtest the build number and the playtest Discord button). Unset = on.
 //   [dev] (do not touch: testing settings, they can change between builds)
@@ -73,6 +76,7 @@ struct Config {
     std::optional<float> speed_wobble_start;       // [dev] m/s, -20..50
     std::optional<float> speed_camera_shake;       // [dev] 0..5
     std::optional<bool> discord_status;            // ==== discord ==== unset = on
+    std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
 };
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
@@ -96,6 +100,10 @@ inline const char* default_text =
     "# maps. off = the maps without them (objects you place yourself still work).\n"
     "world_dmos = on\n"
     "\n"
+    "# Living world (on / off): pedestrians, traffic and AI skaters in the open-world maps (work in progress). How many\n"
+    "# of each follows Start > Free Play > X Settings (traffic / pedestrians / AI skaters).\n"
+    "living_world = off\n"
+    "\n"
     "# Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture, 1 = twice as bright, -1 = half as bright.\n"
     "# The Up and Down arrow keys change it while you play (a quarter stop a press) and save it here.\n"
     "exposure_ev = 0\n"
@@ -106,12 +114,12 @@ inline const char* default_text =
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
-    "# config\\input_configs folder into _internal\\input_configs, or set them up with controller_config.bat (the game picks\n"
+    "# config\\input_configs folder into gamedata\\input_configs, or press F8 in the game to set them up (the game picks\n"
     "# up a saved change within two seconds, even while it runs).\n"
     "[controls]\n"
-    "# Which profile in _internal\\input_configs\\global to use. Empty = the one RPCS3 marks active (or Default).\n"
+    "# Which profile in gamedata\\input_configs\\global to use. Empty = the one RPCS3 marks active (or Default).\n"
     "controller_profile =\n"
-    "# Pad test (on / off): writes every button and stick change to _internal\\last_run.log.\n"
+    "# Pad test (on / off): writes every button and stick change to gamedata\\last_run.log.\n"
     "pad_trace = off\n"
     "\n"
     "# ------------------------------------------------------------------------------------------------\n"
@@ -200,6 +208,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "v10_bounce_pop") {
             config.v10_bounce_pop = parse_bool(value);
             if (!config.v10_bounce_pop) std::cout << "CONFIG line " << number << ": v10_bounce_pop needs on or off, got \"" << value << "\"\n";
+        } else if (key == "living_world") { // ==== iso playtest ====
+            config.living_world = parse_bool(value);
+            if (!config.living_world) std::cout << "CONFIG line " << number << ": living_world needs on or off, got \"" << value << "\"\n";
         } else if (key == "discord_status") { // ==== discord ====
             config.discord_status = parse_bool(value);
             if (!config.discord_status) std::cout << "CONFIG line " << number << ": discord_status needs on or off, got \"" << value << "\"\n";
@@ -243,6 +254,7 @@ inline Config load(const std::filesystem::path& path) {
               << ", speed_wobble_strength " << (config.speed_wobble_strength ? std::to_string(*config.speed_wobble_strength) : "(unset)")
               << ", speed_wobble_start " << (config.speed_wobble_start ? std::to_string(*config.speed_wobble_start) : "(unset)")
               << ", speed_camera_shake " << (config.speed_camera_shake ? std::to_string(*config.speed_camera_shake) : "(unset)")
+              << ", living_world " << (config.living_world ? (*config.living_world ? "on" : "off") : "(unset: off)")
               << ", discord_status " << (config.discord_status ? (*config.discord_status ? "on" : "off") : "(unset: on)") << '\n';
     return config;
 }
