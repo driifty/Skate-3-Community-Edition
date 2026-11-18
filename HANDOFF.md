@@ -1,3 +1,12 @@
+BUG-STUFF MERGED AND CLEANED UP (2026-11-18, the bug-stuff side session; user: "merge all this into main and clean up your
+workspace"). Rebased onto main 5368bec (HANDOFF conflicts only, both entries kept), built + ctest in the worktree (206 / 206), a
+hidden barrier-grab smoke run, then merged with --no-ff as c5023de. Not pushed. This supersedes the "not merged" lines below.
+Removed: the worktree's four junctions (private, work, research\private, src\generated) as links first (main's folders intact),
+the worktree `..\skate3-bug-stuff`, branch `bug-stuff` (was 4276467), `.TESTING BUILDS\builds\bug-stuff` and `bug-stuff.bat`, the
+IDA working copies sk83_tu3-bugstuff / -pin / -gid.i64. Kept: the TU3 dumps research\private\tu3\symbols\bugstuff\ (cited by
+research/OBJECT_DROPPER.md and CHARACTER_BLEND.md) with bugstuff_dump.py / bugstuff_run.ps1. build-main and the playtest were
+not rebuilt.
+
 BUG-STUFF (2026-11-17, Claude side session for the coordinator; user: "glasses rendering is completly off", "object dropper is very
 buggy", "cant hit peds"). Branch `bug-stuff` (rebased onto main b64d7ae the same evening), worktree `..\skate3-bug-stuff`, test build
 `.TESTING BUILDS\builds\bug-stuff`, launcher `.TESTING BUILDS\bug-stuff.bat` (University, --living-world, the shared config, a save
