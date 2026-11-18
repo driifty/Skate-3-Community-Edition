@@ -34,6 +34,11 @@
 //   input_delay_ms = 0   ==== input delay ==== HOST test setting: the game reads each controller poll this many ms late
 //                        (main.cpp's delay line after the pad manager's poll; every slot, menus included), 0 = none; 0..500.
 //                        User, 2026-11-18: "add a dev option it add ms of input delay"
+//   pad_poll_hz = 60     ==== pad poll rate ==== how often the game reads the controllers (main.cpp, before the input delay
+//                        line): 60 = once per game tick, as TU3 (60 a second; 62 with online_speed, fewer in slow motion) and
+//                        60 a second while the game is held (menus, pause, the picker); 0 = every presented frame (before
+//                        2026-11-18: up to max_fps); any other value = that many reads a second on a plain clock; 0..1000.
+//                        User, 2026-11-18: "add 60hz polling to the controller instead of the unlimited were doing"
 //   [controls] (==== controllers ====, skate3/input/pad_config.hpp)
 //   controller_profile =  a global profile name in _internal\input_configs\global (RPCS3's --input-config); empty = RPCS3's own
 //                        pick (per-game config, the active configuration, Default.yml), or automatic when there is no file
@@ -81,12 +86,15 @@ struct Config {
     std::optional<bool> discord_status;            // ==== discord ==== unset = on
     std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
+    std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
 };
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
 // ==== input delay ==== the [dev] input_delay_ms range (HOST).
 inline constexpr float input_delay_ms_max = 500.f;
+// ==== pad poll rate ==== the [dev] pad_poll_hz range and default: 60 = one read per game tick (TU3), 0 = every frame (HOST).
+inline constexpr int default_pad_poll_hz = 60, pad_poll_hz_max = 1000;
 
 inline const char* default_text =
     "# Skate 3 Native playtest settings. Save this file and restart the game to apply them.\n"
@@ -149,7 +157,10 @@ inline const char* default_text =
     "speed_camera_shake = 1\n"
     "# Input delay: the game sees your controller this many milliseconds late (0 = none, up to 500), for trying\n"
     "# out how it plays with the lag of a console and TV.\n"
-    "input_delay_ms = 0\n";
+    "input_delay_ms = 0\n"
+    "# Controller reads per second: 60 = once per game tick, like the real game (and 60 a second in the menus),\n"
+    "# 0 = every frame the game draws (how it was before), other numbers = that many reads a second (0 to 1000).\n"
+    "pad_poll_hz = 60\n";
 
 inline std::string trim(std::string s) {
     const auto not_space = [](unsigned char c) { return !std::isspace(c); };
@@ -257,6 +268,16 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": input_delay_ms needs a number of milliseconds from 0 to 500, got \"" << value << "\"\n";
             }
+        } else if (key == "pad_poll_hz") { // ==== pad poll rate ==== [dev]
+            try {
+                std::size_t used = 0;
+                const float hz = std::stof(value, &used);
+                if (used != value.size() || !std::isfinite(hz)) throw std::invalid_argument(value);
+                config.pad_poll_hz = static_cast<int>(std::lround(std::clamp(hz, 0.f, static_cast<float>(pad_poll_hz_max))));
+                if (static_cast<float>(*config.pad_poll_hz) != hz) std::cout << "CONFIG line " << number << ": pad_poll_hz " << hz << " is not a whole number from 0 to 1000, using " << *config.pad_poll_hz << '\n';
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": pad_poll_hz needs a number of reads a second from 0 to 1000 (60 = once per game tick, 0 = every frame), got \"" << value << "\"\n";
+            }
         } else {
             std::cout << "CONFIG line " << number << ": unknown setting \"" << key << "\"\n";
         }
@@ -275,7 +296,8 @@ inline Config load(const std::filesystem::path& path) {
               << ", speed_camera_shake " << (config.speed_camera_shake ? std::to_string(*config.speed_camera_shake) : "(unset)")
               << ", living_world " << (config.living_world ? (*config.living_world ? "on" : "off") : "(unset: off)")
               << ", discord_status " << (config.discord_status ? (*config.discord_status ? "on" : "off") : "(unset: on)")
-              << ", input_delay_ms " << (config.input_delay_ms ? std::to_string(*config.input_delay_ms) : "(unset: 0)") << '\n';
+              << ", input_delay_ms " << (config.input_delay_ms ? std::to_string(*config.input_delay_ms) : "(unset: 0)")
+              << ", pad_poll_hz " << (config.pad_poll_hz ? std::to_string(*config.pad_poll_hz) : "(unset: 60)") << '\n';
     return config;
 }
 
