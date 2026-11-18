@@ -143,7 +143,6 @@ private/menu/progression.txt
 private/menu/skater-roster.txt
 private/menu/teamlogos.txt
 private/menu/trickguide.txt
-private/menu/tu3-mapped.bin
 private/mission-data/challenge-rewards.json
 private/mission-data/character-unlocks.tsv
 private/mission-data/missions.csv

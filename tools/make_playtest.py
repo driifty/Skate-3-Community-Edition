@@ -8,14 +8,17 @@ root folder just have skate 3.exe", "have a gamedata folder ... with the iso in 
                              controller settings window packed onto its end (tools/deck_viewer/playtest_layout.hpp)
     OUT\\config.ini           the game's default settings (kept when OUT already has one)
     OUT\\gamedata\\<iso>       your Skate 3 ISO (hard link when it is on the same drive, else a copy; --no-game-files: left out)
+    OUT\\gamedata\\<TU3>       ==== xex reader ==== your Title Update 3 package (or its bare default.xexp): the game maps the
+                             ISO's default.xex + TU3 itself (research/XEX_READER.md)
     OUT\\gamedata\\DLC\\<pkg>   your DLC packages, as they came off the console
 
 Usage:
-    python tools/make_playtest.py OUT [--exe PATH] [--build-id N] [--iso PATH] [--dlc DIR] [--no-game-files] [--copy] [--zip]
+    python tools/make_playtest.py OUT [--exe PATH] [--build-id N] [--iso PATH] [--title-update PATH] [--dlc DIR]
+                                      [--no-game-files] [--copy] [--zip]
 
-Defaults: the exe from build/playtest, the ISO and DLC from "skate 3 files" (SKATE3_FILES or the checkout's), a random 6-digit
+Defaults: the exe from build/playtest, the ISO, title update and DLC from "skate 3 files" (SKATE3_FILES or the checkout's), a random 6-digit
 build id. --zip also writes OUT.zip (the folder as it is, minus this PC's saves, log and caches). Nothing is converted: the game
-reads the ISO and the DLC packages in place.
+reads the ISO, the title update and the DLC packages in place.
 """
 from __future__ import annotations
 
@@ -214,9 +217,10 @@ def main() -> int:
     ap.add_argument("--list", type=Path, default=REPO / "tools/playtest_files.txt")
     ap.add_argument("--build-id", default=None)
     ap.add_argument("--iso", type=Path, default=None)
+    ap.add_argument("--title-update", type=Path, default=None, help="the TU3 package or default.xexp (default: skate 3 files/Title Update)")
     ap.add_argument("--dlc", type=Path, default=None)
-    ap.add_argument("--no-game-files", action="store_true", help="leave the ISO and DLC out (the tester adds their own)")
-    ap.add_argument("--copy", action="store_true", help="copy the ISO and DLC instead of hard-linking them")
+    ap.add_argument("--no-game-files", action="store_true", help="leave the ISO, title update and DLC out (the tester adds their own)")
+    ap.add_argument("--copy", action="store_true", help="copy the ISO, title update and DLC instead of hard-linking them")
     ap.add_argument("--zip", action="store_true")
     a = ap.parse_args()
 
@@ -253,6 +257,19 @@ def main() -> int:
                 raise SystemExit(f"want exactly one .iso in {files_root / 'ISO'} (or --iso PATH / --no-game-files), found {len(isos)}")
             iso = isos[0]
         say(f"  gamedata\\{iso.name}: {link_or_copy(iso, gamedata / iso.name, a.copy)}")
+        # ==== xex reader ==== the title update next to the ISO (playtest_layout.hpp finds a TU package or default.xexp there)
+        tu = a.title_update
+        if tu is None:
+            folder = files_root / "Title Update"
+            found = [p for p in sorted(folder.iterdir()) if p.is_file() and (p.name.lower() == "default.xexp" or looks_like_package(p))] \
+                if folder.is_dir() else []
+            if len(found) != 1:
+                raise SystemExit(f"want exactly one title update package or default.xexp in {folder} (or --title-update PATH), found {len(found)}")
+            tu = found[0]
+        for old in gamedata.iterdir():  # a title update from an earlier run under another name
+            if old.is_file() and old.name != tu.name and (old.name.lower() == "default.xexp" or old.name.upper().startswith("TU_")):
+                old.unlink()
+        say(f"  gamedata\\{tu.name}: {link_or_copy(tu, gamedata / tu.name, a.copy)}")
         dlc = a.dlc or files_root / "DLC"
         packs = [p for p in sorted(dlc.iterdir()) if p.is_file() and looks_like_package(p)] if dlc.is_dir() else []
         for p in packs:

@@ -52,6 +52,14 @@ int main(int argc, char** argv) {
         const auto layout = pl::detect(1, argv);
         std::cout << "detect: " << (layout ? "playtest, gamedata " + layout->gamedata.string() : std::string("not a playtest start")) << "\n";
         if (layout) std::cout << "iso: " << pl::find_iso(layout->gamedata).string() << "\n";
+        if (layout) { // ==== xex reader ==== the title update the start would take from gamedata\ (DLC\ is checked by the start)
+            std::vector<std::string> notes;
+            std::error_code ec;
+            fs::path tu;
+            for (skate3::io::directory_iterator it(layout->gamedata, ec), end; !ec && it != end && tu.empty(); it.increment(ec))
+                if (it->is_regular_file()) tu = pl::title_update_xexp(skate3::io::plain_path(it->path()), notes);
+            std::cout << "title update: " << (tu.empty() ? std::string("none in gamedata\\") : tu.string()) << "\n";
+        }
         const auto pack = pl::read_pack(pl::executable_path());
         std::cout << "pack: " << (pack ? std::to_string(pack->files.size()) + " files, build " + pack->build_id : std::string("none")) << "\n";
         return 0;
@@ -87,6 +95,15 @@ int main(int argc, char** argv) {
         bool refused = false;
         try { pl::read_pack(tmp / "evil.exe"); } catch (const std::exception&) { refused = true; }
         check(refused, "a pack path that leaves the folder is refused");
+
+        // ==== xex reader ==== the title update next to the ISO: a bare default.xexp (any case) is taken, other files are not.
+        std::vector<std::string> notes;
+        write(tmp / "tu" / "Default.XEXP", "XEX? a patch");
+        write(tmp / "tu" / "readme.txt", "not a title update");
+        check(pl::title_update_xexp(tmp / "tu" / "Default.XEXP", notes) == tmp / "tu" / "Default.XEXP" && notes.size() == 1,
+              "a bare default.xexp is the title update");
+        check(pl::title_update_xexp(tmp / "tu" / "readme.txt", notes).empty() && notes.size() == 1, "another file is not");
+        check(pl::title_update_xexp(tmp / "none" / "default.xexp", notes).empty() && notes.size() == 1, "a missing default.xexp is not");
     } catch (const std::exception& e) {
         check(false, std::string("exception: ") + e.what());
     }

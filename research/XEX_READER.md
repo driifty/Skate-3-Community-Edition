@@ -61,8 +61,9 @@ definitions, crossbar and frontend files from the mapped image).
   definitions, crossbar tables (pause_menu_host), ScoreModule scorable table, the living-world / mission-leader scorable names
   (`challenge_ai_lines.hpp load_scorables`), the iPod / DJ song tables (`music_system.hpp`), the water colours
   (`retail_cache::write_water`). It finds `default.xex` beside the game data (`<game>\default.xex` for `<game>\data\big`;
-  in the playtest layout `_internal\private\default.xex` for `--game-data private\game-data\big`), then setup's prepared
-  copy, and the update as a `default.xexp` beside it, the prepared copy, or the TU3 STFS package. `--exe-image` still
+  in the ISO playtest `<iso>\default.xex` inside the mounted disc), then setup's prepared copy, and the update as a
+  `default.xexp` beside it, `game_files::default_xexp()` (the playtest's title update, else setup's prepared copy), or the
+  TU3 STFS package. `--exe-image` still
   takes an image file for research builds. Nothing reads `private/menu/tu3-mapped.bin` any more.
 - The build's TU3 code generation (`skate3_xex_dump` -> `tools/setup/generate_tu3_code.py`): the image is a build-folder
   input for the listings only.
@@ -71,10 +72,13 @@ definitions, crossbar and frontend files from the mapped image).
 
 ## Playtest
 
-The exe needs `default.xex` + `default.xexp` (6.6 MB + 1.7 MB of the user's own files) where it looks for them instead of
-`_internal\private\menu\tu3-mapped.bin` (18 MB): copy `skate 3 files\prepared\game\default.xex` and
-`prepared\tu3\default.xexp` to `_internal\private\` when the playtest is refreshed, and drop the old image.
-No `rexruntime.dll` goes next to the exe.
+The ISO playtest (research/ISO_PLAYTEST.md, merged into this branch from main 8ff56b3) reads `default.xex` straight from the
+mounted ISO. The title update sits next to it: `gamedata\TU_12K2276_000000C000000.00000000000O3` (the package as it comes off
+the console, 1.7 MB) or a bare `gamedata\default.xexp`; a title-update package in `gamedata\DLC\` is found too
+(playtest_layout.hpp `title_update_xexp`, content type 0xB0000). `tools/make_playtest.py` links it from
+`skate 3 files\Title Update` (`--title-update PATH` to pick another). `private/menu/tu3-mapped.bin` (18 MB) left
+tools/playtest_files.txt. No title update = a message box at start. The playtest exe links skate3_retail_tu3 (the static C++
+runtime is fine: no DLL).
 
 ## Not done here
 

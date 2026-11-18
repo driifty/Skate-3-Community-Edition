@@ -14,7 +14,8 @@
 // Explicit options such as --game-data still win over all of this where a caller has them.
 //
 // ==== iso playtest ==== set_disc() (the playtest exe, tools/deck_viewer/playtest_layout.hpp) points everything at a mounted
-// disc image instead: data_dir() = <iso>/data, default_xex() = <iso>/default.xex, dlc_dir() = the folder of DLC packages.
+// disc image instead: data_dir() = <iso>/data, default_xex() = <iso>/default.xex, dlc_dir() = the folder of DLC packages,
+// default_xexp() = the title update's default.xexp it found in gamedata (==== xex reader ====, research/XEX_READER.md).
 #pragma once
 #include "skate3/io/long_path.hpp"
 
@@ -29,7 +30,7 @@ namespace detail {
 inline std::mutex& mutex() { static std::mutex m; return m; }
 inline std::optional<std::filesystem::path>& root_override() { static std::optional<std::filesystem::path> r; return r; }
 inline std::optional<std::optional<std::filesystem::path>>& cached() { static std::optional<std::optional<std::filesystem::path>> c; return c; }
-struct Disc { std::filesystem::path image, dlc; };
+struct Disc { std::filesystem::path image, dlc, xexp; };
 inline std::optional<Disc>& disc() { static std::optional<Disc> d; return d; }
 inline bool is_prepared(const std::filesystem::path& files) {
     std::error_code ec;
@@ -84,10 +85,11 @@ inline void set_root(std::filesystem::path files) {
     detail::cached().reset();
 }
 
-// ==== iso playtest ==== a mounted disc image (assets::mount_container) and the folder its DLC packages are mounted in.
-inline void set_disc(std::filesystem::path image, std::filesystem::path dlc) {
+// ==== iso playtest ==== a mounted disc image (assets::mount_container), the folder its DLC packages are mounted in and the
+// title update's default.xexp (a bare file or one inside a mounted TU package; "" = none: SETUP's copy is NOT used then).
+inline void set_disc(std::filesystem::path image, std::filesystem::path dlc, std::filesystem::path xexp = {}) {
     std::lock_guard lock(detail::mutex());
-    detail::disc() = detail::Disc{std::move(image), std::move(dlc)};
+    detail::disc() = detail::Disc{std::move(image), std::move(dlc), std::move(xexp)};
 }
 inline std::optional<std::filesystem::path> disc_image() {
     std::lock_guard lock(detail::mutex());
@@ -125,7 +127,13 @@ inline std::filesystem::path default_xex() {
     if (const auto image = disc_image()) return *image / "default.xex";
     return prepared_file("game/default.xex");
 }
-inline std::filesystem::path default_xexp() { return prepared_file("tu3/default.xexp"); }
+inline std::filesystem::path default_xexp() {
+    {
+        std::lock_guard lock(detail::mutex());
+        if (detail::disc()) return detail::disc()->xexp;
+    }
+    return prepared_file("tu3/default.xexp");
+}
 // The DLC packs' .big files, one folder per package (assets::dlc_bigs_in reads this layout).
 inline std::filesystem::path dlc_dir() {
     {
