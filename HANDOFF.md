@@ -28,6 +28,11 @@ playtest exe switched over (user: "Yes, do it here", 2026-11-18). Not merged int
   too; playtest_layout.hpp `title_update_xexp`, content type 0xB0000); none = a message box at start. `game_files::set_disc`
   carries its xexp (default_xexp() never falls back to SETUP's copy in a playtest). `tools/make_playtest.py` links it from
   `skate 3 files\Title Update` (`--title-update PATH`); `private/menu/tu3-mapped.bin` left tools/playtest_files.txt.
+  Checked after the merge (8e2bc93 + 05c766b): ctest 206/206; the playtest exe (build\playtest in the worktree) imports only
+  Windows DLLs + vulkan-1; a fresh playtest at M:\S3T\xex-reader-playtest run hidden without SKATE3_FILES: "title update Skate 3
+  Title Update #3", "TU3 original executable mapped", crossbar Career 49 items, scoring from the ISO + TU3 image, clean
+  shutdown, no dev-folder paths. Test builds: `.TESTING BUILDS\xex-reader.bat` (dev layout) and `xex-reader-playtest.bat`
+  (builds\xex-reader-playtest, the ISO playtest layout with the TU3 next to the ISO).
 - Left: private/menu/freeplay-roster.txt is still made offline from the image (export_freeplay_roster.py); tools/
   private_build_bundle.py still packs an --exe-image; research tools that read an image file are unchanged.
 
