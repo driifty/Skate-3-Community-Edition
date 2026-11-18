@@ -77,6 +77,7 @@ using PS = skate3::viewer::reference::PhysicalStateId;
 // here, not read from db.big at run time yet).
 struct Tuning {
     float full_turn_deg = 18.f;        // RECOVERED FED24A60BD8606F7 (TurnOnGround)
+    float air_dead_deg = 2.f, air_full_deg = 10.f; // RECOVERED DD8843F793462295 / 281F55D7BB965ADC (TurnInAir 82471188)
     float push_gate_deg = 40.f;        // RECOVERED 86923C104D12B528
     float brake_gate_deg = 40.f;       // RECOVERED 8AC7C8337D661E2E
     float full_brake = 0.1f;           // RECOVERED 7E7024BDA5C28868
@@ -460,6 +461,36 @@ private:
             float turn = std::min(1.f, std::fabs(deviation) / full);
             if (deviation > 0.f) turn = -turn;
             if (turn != 0.f) { intents.insert("Turn", turn); intents.insert("BodySpin", turn); intents.insert("KickTurn", turn); }
+        }
+        // Air turning (TurnInAir 82471188, generate_turn_intents_air): the skeleton root's Z against the RECORDED skater orientation two
+        // frames ahead about the root's up; nothing inside AirTurnDeadZone (2 deg), full at AirFullTurn (10 deg). HOST: the recorded
+        // orientation is taken relative to the take-off (the root yaw then + the recording's turn since), which also covers the
+        // player_is_flipped negation and the actor binding's constant offset.
+        if (!air_ || takeoff_ || grinding_) { // skateboard_airborne: from the launch on (not the pop's wind-up on the ground)
+            if (air_ref_ && !takeoff_) { // diagnostic: the recording's turn over this air against the root's
+                const auto& rz = roots_.animation_to_world[2];
+                const auto m = lw::pose_matrix(sample_ahead(t_, 0.f).skater, {0.f, 0.f, 0.f});
+                std::cout << "PHYSICAL_LEADER air turn: recorded " << wrap(std::atan2(m[8], m[10]) - (*air_ref_)[1]) * 57.29578f << " deg, root "
+                          << wrap(std::atan2(rz[0], rz[2]) - (*air_ref_)[0]) * 57.29578f << " deg at tick " << lab_.ticks() << (grinding_ ? " (onto a rail)" : "") << std::endl;
+            }
+            air_ref_.reset();
+        } else {
+            const auto& rz = roots_.animation_to_world[2];
+            const float root_yaw = std::atan2(rz[0], rz[2]);
+            const auto skater_yaw = [&](const lw::AiPathSample& smp) { const auto m = lw::pose_matrix(smp.skater, {0.f, 0.f, 0.f}); return std::atan2(m[8], m[10]); };
+            if (!air_ref_) air_ref_ = std::array<float, 2>{root_yaw, skater_yaw(sample_ahead(t_, 0.f))};
+            if (active) {
+                const float desired = (*air_ref_)[0] + wrap(skater_yaw(soon) - (*air_ref_)[1]);
+                const float angle = wrap(desired - root_yaw);
+                const float dead = tuning_.air_dead_deg * 0.017453293f, excess = std::fabs(angle) - dead;
+                if (excess > 0.f) {
+                    const float range = tuning_.air_full_deg * 0.017453293f - dead;
+                    float turn = excess >= range ? 1.f : excess / range;
+                    if (angle > 0.f) turn = -turn;
+                    intents.insert("Turn", turn); intents.insert("BodySpin", turn); intents.insert("KickTurn", turn);
+                    sig += 's';
+                }
+            }
         }
 
         // Tricks (CheckForImpendingTrick 824691A0, GenerateTrickIntents 8246A2E0, GeneratePerFrameTrickIntents 824696B8).
@@ -1889,6 +1920,7 @@ private:
     std::optional<Aim> aim_;
     struct Flight { V3 p0{}, v0{}; std::uint64_t tick = 0; float seconds = 0.f; };
     std::optional<Flight> flight_;
+    std::optional<std::array<float, 2>> air_ref_; // root yaw / recorded skater yaw at the take-off (TurnInAir)
     // wipeouts / respawn
     bool wiping_ = false;
     std::optional<std::string> wipe_request_;

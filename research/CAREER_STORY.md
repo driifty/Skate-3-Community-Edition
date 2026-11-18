@@ -1566,3 +1566,10 @@ OPEN: the game's ground riding owner (manual pitch, propulsion, carving), retail
   render pose now always comes from the physical parts (the player's render pose 82DB95E8; the npc_feet planting is off for him).
   Runs fik1 (route Owned It, 3 grind spots, no bail requests, 3 line leaves), cam3 (fixed camera at the Cove ledge: the pop onto
   the ledge with the board under the feet, the 50-50, rolling away).
+* 2026-11-18: air turning on the leader (TurnInAir 82471188: the root's Z against the recorded skater orientation two frames ahead,
+  AirTurnDeadZone 2 deg, AirFullTurn 10 deg, Turn = BodySpin = KickTurn; HOST: relative to the take-off, from the launch on). Runs
+  spin1..3: the root follows the recorded turn within a few degrees on most airs; three airs (the first kickflip, the ollie out of the
+  salad, the ollie at tick ~3240) still end 70..90 deg off the recording (cause open: not the air turn, which starts after the launch);
+  the noseslide spot now gives a 50-tick FS willy grind (still no slide); closing ledge FS instead of BS. Owned It.
+  --mission-leader-chase (HOST capture camera, main.cpp): a trailing camera on the follow leader; with --record and a neutral
+  --script-input it records his run (scratchpad run_video.ps1 / encode_video.py; video1: the whole challenge, Owned It).

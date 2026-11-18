@@ -1779,6 +1779,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<Vec3> fixed_camera_at,fixed_camera_look;
         std::vector<std::array<float,2>> stream_path; float stream_speed=15.f,stream_height=25.f; // ==== world streaming ==== --stream-path test
         bool mission_leader_cam=false; // --mission-leader-cam: HOST diagnostic, the inspection camera frames the FTL leader
+        bool mission_leader_chase=false; // --mission-leader-chase: HOST capture, a trailing camera on the FTL leader (recording his run)
         bool lw_camera_car=false; // --lw-camera-car: the inspection camera follows the first active vehicle (capture framing)
         bool lw_camera_ai=false; // --lw-camera-ai: the inspection camera follows the first AI skater (capture framing)
         bool lw_list_clips=false; // --lw-list-clips: print the pedestrian and skater bank clip names (living world clip choice check)
@@ -1960,6 +1961,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--lw-list-clips"){lw_list_clips=true;lw_enabled=true;continue;}
             if(arg=="--marker-test"&&i+1<argc){const std::string v=argv[++i];const auto comma=v.find(',');marker_test=std::pair{std::stoull(v.substr(0,comma)),std::stoull(v.substr(comma+1))};continue;}
             if(arg=="--mission-leader-cam"){mission_leader_cam=true;continue;}
+            if(arg=="--mission-leader-chase"){mission_leader_chase=true;continue;}
             if(arg=="--fixed-camera"&&i+2<argc){fixed_camera_at=vec3_arg(argv[++i]);fixed_camera_look=vec3_arg(argv[++i]);continue;} // HOST capture: --fixed-camera x,y,z lx,ly,lz
             // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md) the converted package's RGBA textures as before / no Tex stream
             if(arg=="--no-world-textures"){options.world_textures=false;continue;}
@@ -13009,6 +13011,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         FreeFlyCamera cc=cam;cc.position=chase_eye;cc.look_at(at);cc.roll=0.f;viewer.set_gameplay_camera(cc);frame_camera=cc;}
                 }
 #endif
+                // ==== career story ==== --mission-leader-chase (HOST capture camera): a trailing camera on the follow leader (4.5 m back
+                // along the line from him to the camera, 1.5 m up, eased), for recording his run.
+                if(mission_leader_chase&&lw_system)if(const auto lp=lw_system->leader_position()){
+                    static Vec3 eye{};static bool placed=false;static std::optional<FreeFlyCamera> chase_previous;
+                    const Vec3 at{(*lp)[0],(*lp)[1]+.9f,(*lp)[2]};
+                    float dx=eye.x-at.x,dz=eye.z-at.z;const float reach=std::sqrt(dx*dx+dz*dz);
+                    if(!placed||reach>20.f){eye=at+Vec3{0.f,1.5f,4.5f};placed=true;chase_previous.reset();
+                        std::cout<<"MISSION_LEADER_CHASE camera on the leader at "<<at.x<<','<<at.y<<','<<at.z<<std::endl;}
+                    else if(reach>1e-3f){const Vec3 want{at.x+dx/reach*4.5f,at.y+1.5f,at.z+dz/reach*4.5f};
+                        eye.x+=(want.x-eye.x)*.25f;eye.z+=(want.z-eye.z)*.25f;eye.y+=(want.y-eye.y)*.15f;}
+                    FreeFlyCamera cc=cam;cc.position=eye;cc.look_at(at);cc.roll=0.f;viewer.set_gameplay_camera(cc);
+                    viewer.set_gameplay_camera_previous(chase_previous.value_or(cc));chase_previous=cc;frame_camera=cc;}
                 if(debug_cam){viewer.set_gameplay_camera(debug_cam->camera);viewer.set_gameplay_camera_previous(debug_cam->previous);} // ==== playtest ==== F2 debug camera (not recorded)
 #if defined(SKATE3_HAS_CHALLENGE)
                 // ==== cutscenes ==== the cutscene's camera: the ICE take at the scene time (ICECameraMover; the story scenes' cameras are
