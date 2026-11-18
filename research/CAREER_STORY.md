@@ -1539,3 +1539,23 @@ OPEN: the game's ground riding owner (manual pitch, propulsion, carving), retail
   (TELEPORT tree -> riding; without it the graph stayed in the flail tree and he never rode off). HOST until the ragdoll (next): no
   physical body, the body stays at the bail point while the board goes free; no physics bail rules (wo::check_*) yet.
   Runs wipe1..3: forced bail at 1500 -> respawn 2 nodes ahead after 3.7 s, rides on, Owned It; unforced run unchanged.
+* 2026-11-18: the leader's PHYSICAL BODY and RAGDOLL bails (physical_leader.hpp attach_body / place_skater / wiping_tick /
+  wipeout_post_physics / ragdoll_pose; main.cpp calls attach_body under --physical-skater with the player's skater-rig /
+  skater-parents files; the session notes' ragdoll-wiring-map.md maps the player's wiring):
+  - his own SkaterAssembly on his board lab (main.cpp lab.attach_skater: normal self-collision table), driven toward his graph's
+    pose every riding tick (place_skater / target_clip_skater: carrier, animation world pose, fractional-weight COM, targets);
+    the teleport / start places it with the deck (drop_at) and snaps it onto that tick's animation (reset_skater_to_animation);
+  - the player's wipeout owner (wipeout_owner.hpp: StockSettings, verify_normal_limits) with its Processed filled from his tick,
+    the post-physics BoardGround / SkeletonCollision feedback (observe_contacts), observations and the state's checks (Ground
+    82D8F9E0, GroundAnimation 82D8F918, PhysicsAir 82D90358, grind Post 82D43098), the IsWipeout / IsRunout publication to his
+    graph, the Wipeout attribute -> Processed2468 bit 18 -> WipeoutGround (Enter 82D3B5E8, Update 82D3B9C8 = wpo::advance, the
+    ragdoll; Fill 82D3EEE8; the recovery's State69 ends the AI wipeout early); the teleport restores the normal body
+    (restore_normal, requests reset / teleport);
+  - drawing: while ragdolling his pose's 24 mapped bones come from the physical parts in animation space (the player's render pose
+    82DB95E8: part x inverse physics frame, mapped locals against the nearest physical ancestor), foot planting off.
+  HOST: no foot IK (mapped parts drive directly, as --host-foot-ik), no board offset owner, Processed496 = the deck position, no
+  KnownAir checks (he has no KnownAir), no random AI landing bails (profile odds not recovered).
+  Runs body1, rag1..4, cam2: with the body the route still rides (3 grind spots, Owned It, 3 line leaves); the bail rules raise
+  nothing on the whole route once the body starts on the animation (rag1 found the start bail: pose error 240 before that snap);
+  a forced bail ragdolls (group 6, B_WIPEOUT_FLAIL -> BRACE, head from 65.6 to 63.9 m below the hips, lying still), respawns
+  after 3.6 s and the route ends Owned It; cam2 (fixed camera) shows the ragdoll falling with the arms up.

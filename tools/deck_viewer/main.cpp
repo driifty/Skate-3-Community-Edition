@@ -4366,6 +4366,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto began=std::chrono::steady_clock::now();
                     auto leader=skate3::viewer::physical_leader::Leader::create(profile,{anim_assets,db,physics_mode},*part_profile,world,pl_why);
                     if(leader){lw_system->set_physical_leader(leader);physical_leader=leader;
+                        if(physical_skater&&skate3::io::exists(skater_rig)&&skate3::io::exists(skater_parents))leader->attach_body(skater_rig,skater_parents); // ==== career story ==== his physical body
                         std::cout<<"PHYSICAL_LEADER ready ("<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms): the follow leader rides his own board physics and graphs\n";}
                     else std::cout<<"PHYSICAL_LEADER unavailable: "<<pl_why<<'\n';
                 }

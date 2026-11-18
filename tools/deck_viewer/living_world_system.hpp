@@ -296,6 +296,7 @@ struct PhysicalLeaderIo {
         float off_path = 0.f;           // metres from the line
         std::string tree;               // the Motion graph's current tree (telemetry)
         std::string sig;                // this tick's intents, short (telemetry)
+        bool ragdoll = false;           // the pose's mapped bones come from his physical parts (a wipeout): no foot planting
     };
     struct Band { float min = 5.f, max = 15.f, wipeout = -1.f, scale = 0.125f; }; // CalculateRubberBandingForFollow (ai_skater db.big)
     virtual ~PhysicalLeaderIo() = default;
@@ -1059,7 +1060,7 @@ public:
                     }
                     leader_board(a, board, &rest_board, static_cast<std::size_t>(leader_feet_rig_->axis[0]), diag_.leader_air_board_pose);
                     note_board_gap(a, clip_board, board[0]);
-                    if ((a.air_board_q && a.board_rest) || a.physical_deck) {
+                    if (!a.ragdoll && ((a.air_board_q && a.board_rest) || a.physical_deck)) {
                         // off in the air (the feet leave the deck through a flip; the recorded deck spins): eased out over the
                         // first 0.08 s of an air and in over the first 0.12 s on the ground (HOST times)
                         const float amount = a.airborne ? std::clamp(1.f - a.air_time / 0.08f, 0.f, 1.f) : std::clamp(a.ground_time / 0.12f, 0.f, 1.f);
@@ -1545,6 +1546,7 @@ private:
         std::string grind_name;    // leader graph grind: upper-cased scorable name while the line's grind event runs
         float since_air = 1.f;     // ==== career story ==== seconds since the line was last airborne (the manual's early Manual)
         std::optional<Mat4> physical_deck; // ==== career story ==== the physical leader's simulated deck (drawn instead of the recorded one)
+        bool ragdoll = false;              // ==== career story ==== the physical leader is ragdolling (his pose from his physical parts)
         float manual = 0.f;        // ==== career story ==== graph manual (class 8, state 8): the held Manual intent (> 0 nose manual, < 0 tail manual), 0 = none
         float held_timer = -1.f;   // > 0: the held intents expire after this many seconds (revert)
         bool slide_pending = false; // slide / revert intents wait for the first grounded update (the recorded event node can lie in the landing's air tail)
@@ -3557,6 +3559,7 @@ private:
         a.ground_time = o.airborne ? 0.f : a.ground_time + dt;
         a.airborne = o.airborne;
         a.physical_deck = o.deck;
+        a.ragdoll = o.ragdoll;
         a.board_pos = std::array<float, 3>{o.deck[12], o.deck[13], o.deck[14]};
         a.air_board_q.reset();
         leader_link_ = std::min(physical_base_link_ + o.link, leader_route_.empty() ? std::size_t{0} : leader_route_.size() - 1);
