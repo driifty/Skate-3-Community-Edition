@@ -128,6 +128,23 @@ int main() {
         config = pc::load(wobble);
         require(!config.speed_wobble_strength && !config.speed_camera_shake && !config.speed_wobble_start, "bad / missing speed wobble values stay unset");
 
+        // ==== input delay ==== [dev] input_delay_ms: the default file has 0; a value reads, clamps to 0..500, a bad one is ignored.
+        config = pc::load(fresh);
+        require(config.input_delay_ms && *config.input_delay_ms == 0.f, "default file has no input delay");
+        const auto delay = dir / "delay.ini";
+        write_bytes(delay, "[dev]\ninput_delay_ms = 33.5  # a TV\n");
+        config = pc::load(delay);
+        require(config.input_delay_ms && *config.input_delay_ms == 33.5f, "input delay read");
+        write_bytes(delay, "input_delay_ms = 9000\n");
+        config = pc::load(delay);
+        require(config.input_delay_ms && *config.input_delay_ms == pc::input_delay_ms_max, "input delay clamps to 500");
+        write_bytes(delay, "input_delay_ms = -5\n");
+        config = pc::load(delay);
+        require(config.input_delay_ms && *config.input_delay_ms == 0.f, "input delay clamps to 0");
+        write_bytes(delay, "input_delay_ms = slow\n");
+        config = pc::load(delay);
+        require(!config.input_delay_ms, "a bad input delay is ignored");
+
         std::filesystem::remove_all(dir);
         std::cout << "playtest_config_tests: " << checks << " checks passed\n";
         return 0;

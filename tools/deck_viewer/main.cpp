@@ -1588,6 +1588,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // strength and start-speed offset (GraphSkater::set_speed_wobble_tuning) and the camera's speed shake (AmplitudeMin / Max).
         // 1 / 0 / 1 = TU3 (research/SPEED_WOBBLE.md).
         float speed_wobble_strength=1.f,speed_wobble_start=0.f,speed_camera_shake=1.f;
+        // ==== input delay ==== HOST test setting, config.ini [dev] input_delay_ms / --input-delay-ms MS (later flags win): the game
+        // reads each controller poll this many ms late (the delay line after g_pads->poll below), 0 = none.
+        float input_delay_ms=0.f;
         // ==== v10 bounce pop ==== config.ini v10_bounce_pop / --v10-bounce-pop (--no-v10-bounce-pop) / F5 in play: KnownAir
         // selection as the 1.0 base default.xex has it (no late-dismount wipeouts; research/V10_BOUNCE_POP.md). Off = TU3.
         bool v10_bounce_pop=false;
@@ -1956,7 +1959,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.speed_camera_shake)speed_camera_shake=*config.speed_camera_shake;
                 if(config.discord_status)discord_config=*config.discord_status; // ==== discord ====
                 if(config.living_world)lw_enabled=*config.living_world; // ==== iso playtest ==== living_world = on / off (a later --living-world still turns it on)
+                if(config.input_delay_ms)input_delay_ms=*config.input_delay_ms; // ==== input delay ==== [dev]
                 continue;}
+            if(arg=="--input-delay-ms"&&i+1<argc){input_delay_ms=std::clamp(std::stof(argv[++i]),0.f,playtest_config::input_delay_ms_max);continue;} // ==== input delay ====
             if(arg=="--speed-wobble-strength"&&i+1<argc){speed_wobble_strength=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_wobble_strength_max);continue;} // ==== speed wobble ====
             if(arg=="--speed-wobble-start"&&i+1<argc){speed_wobble_start=std::clamp(std::stof(argv[++i]),playtest_config::speed_wobble_start_min,playtest_config::speed_wobble_start_max);continue;}
             if(arg=="--speed-camera-shake"&&i+1<argc){speed_camera_shake=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_camera_shake_max);continue;}
@@ -10033,6 +10038,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::cout<<"POSE_PRESENTATION "<<(interpolate_poses?"interpolated (physics unchanged)":"raw fixed ticks")<<'\n';
         viewer::host::RawPad previous_pad{};
         int controller_slot=-1;
+        // ==== input delay ==== config.ini [dev] input_delay_ms: this scene's controller polls, each with its time; every frame the
+        // game gets the newest poll that is at least input_delay_ms old (until the first one is that old, the oldest one).
+        struct DelayedPoll{std::chrono::steady_clock::time_point at;std::array<std::optional<skate3::input::pad::SlotState>,skate3::input::pad::game_slots> slots;};
+        std::deque<DelayedPoll> delayed_polls;
+        std::optional<std::uint32_t> delayed_trace_word; // with pad_trace: the first pad's buttons as the game last got them
+        if(input_delay_ms>0.f)std::cout<<"INPUT_DELAY "<<input_delay_ms<<" ms on every controller (config.ini [dev] input_delay_ms)\n";
         // ==== controllers ==== the pad manager polls XInput as this loop did (XInputGetState on an empty slot costs ~0.2 ms of
         // CPU each, measured 2026-11-03: an empty slot is polled again a second later, so a new controller still connects within
         // a second) and adds the PlayStation pads / RPCS3 configs (skate3/input/pad_manager.hpp).
@@ -10130,6 +10141,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(g_pads){ // ==== controllers ==== the four slots' pad words (XInput pads unchanged; PS pads / RPCS3 configs mapped)
                 std::array<std::optional<skate3::input::pad::SlotState>,skate3::input::pad::game_slots> slots;
                 g_pads->poll(slots,raw_frame_seconds);
+                if(input_delay_ms>0.f){ // ==== input delay ====
+                    const auto due=now-std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double,std::milli>(input_delay_ms));
+                    delayed_polls.push_back({now,slots});
+                    while(delayed_polls.size()>1&&delayed_polls[1].at<=due)delayed_polls.pop_front();
+                    slots=delayed_polls.front().slots;
+                    if(pad_trace){ // the PAD_STATE lines are the polls; this is when the game gets them
+                        std::uint32_t word=0;for(const auto& s:slots)if(s){word=s->pad.buttons;break;}
+                        if(delayed_trace_word!=word){delayed_trace_word=word;
+                            std::cout<<"INPUT_DELAY buttons 0x"<<std::hex<<word<<std::dec<<" reach the game "
+                                     <<std::chrono::duration<double,std::milli>(now-delayed_polls.front().at).count()<<" ms after their poll\n";}
+                    }
+                }
                 for(DWORD slot=0;slot<XUSER_MAX_COUNT;++slot){
                     if(!slots[slot])continue;
                     const auto& g=slots[slot]->pad;
