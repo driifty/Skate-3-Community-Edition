@@ -1573,3 +1573,18 @@ OPEN: the game's ground riding owner (manual pitch, propulsion, carving), retail
   the noseslide spot now gives a 50-tick FS willy grind (still no slide); closing ledge FS instead of BS. Owned It.
   --mission-leader-chase (HOST capture camera, main.cpp): a trailing camera on the follow leader; with --record and a neutral
   --script-input it records his run (scratchpad run_video.ps1 / encode_video.py; video1: the whole challenge, Owned It).
+* 2026-11-18: the leader's AIR ROTATIONS (user: "look into why your rotations are off"). SKATE3_LEADER_AIR_TRACE=1 (per-tick root /
+  deck / recorded skater and board yaw, Turn / BodySpin, Processed2640, the air spin speed; and the airborne nodes at the start).
+  Findings: (1) the recording itself spins: the first kickflip's nodes 10..18 turn the recorded skater 360 deg upright (34 -> 132 ->
+  -166 -> -48 -> 12 deg), the ollie out of the salad -107 deg, the ollie at ~3240 -53 deg (the recorded player's spins, not the AI's);
+  (2) TurnInAir chased that turn, but in PhysicsAir the BodySpin attribute becomes the auto-spin target clamped to +-2 rad/s
+  (air_reckoning.hpp body_spin update_air), so he turned 70..90 deg and landed that far off; (3) retail's AI flies its pop in KnownAir
+  on the AI path's trajectory (LaunchAIPath), where calculate_body_spin_speed ignores the BodySpin input unless Processed2472 bit 28
+  (never set) and otherwise auto-spins the heading to the trajectory's landing travel direction. Fix: the aimed flights now give the
+  graph KnownAir's Reckoning call (enter_known_air / known_air_reckoning: contact time = the flight time, landing normal up (HOST),
+  landing heading = the flight's horizontal velocity at contact, ka::calculate_body_spin_speed, alignment 1 / max(frames - 5, 2)), and
+  TurnOnGround now also runs through the pop's wind-up (the board is still on the ground). Runs rot1..6: the root holds within ~5 deg of
+  its take-off heading through every air (was 70..90 deg off on three), Owned It. OPEN: the noseslide ledge now ends in an air body
+  contact bail (request 0) because the board is not turned across the ledge: retail's KnownAir grind lock (TRAJECTORY_ENTERS_GRIND) starts
+  GrindAirAdjust 82D34FE8, which needs the trajectory selector's LaunchAIPath (not ported) and its grind acquisition; the Cove ledge comes
+  out BS 50-50 and the closing ledge FS (recording: FS / BS).
