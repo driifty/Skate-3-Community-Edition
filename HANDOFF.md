@@ -1,3 +1,24 @@
+PLAYTEST 872852, THE FIRST ISO-LAYOUT PLAYTEST, AND INPUT DELAY (2026-11-18, Claude coordinator; user: "add a dev option it add
+ms of input delay and add that to the build options / once youve done that rebuild the playtest and give me a discord.md file from
+build 296086"). Main 81ea6d0, not pushed; NOT zipped (the user makes the zip).
+- input_delay_ms (81ea6d0): config.ini [dev] `input_delay_ms` (0..500, default 0) / `--input-delay-ms MS`. main.cpp keeps the
+  scene's pad-manager polls with their times and gives the game the newest one at least that old (every slot, menus too; scripted
+  input not delayed). `INPUT_DELAY` log lines, and with --pad-trace when each button change reaches the game. Docs: deck_viewer
+  README "Input delay", playtest_config.hpp. The shared `.TESTING BUILDS\config.ini` has `input_delay_ms = 0`. A Sonnet side
+  session estimated RPCS3's extra lag over the port at ~55 ms (35-85; reasoned, no published measurement).
+- The playtest is now `build-dist\Skate3-playtest` (the ISO layout of research/ISO_PLAYTEST.md): `cmake --build --preset game`
+  + ctest 212 / 212, `cmake --preset playtest` + build, `python tools/make_playtest.py build-dist\Skate3-playtest --build-id
+  872852` (ISO, TU3 package and 9 DLC hard-linked from skate 3 files). The user's save (old game_data\profile: SKATER.P,
+  SPARK_SKATER) and old _internal\input_configs were copied into its gamedata\ (the zip leaves both out). config.ini = defaults.
+  The OLD `build-dist\Skate3Native-playtest` (269237, _internal layout) is kept untouched: make_playtest.py still takes the
+  default skater's `private\cas\profile.before-cas.txt` from its _internal. Zip (the user's call):
+  `python tools/make_playtest.py build-dist\Skate3-playtest --build-id 872852 --zip` (keeps the build id; writes Skate3-playtest.zip).
+- Checked on a copy outside the dev tree (M:\S3T\playtest-872852, deleted after; ISO intact): hidden runs exit 0, SHUTDOWN clean,
+  validation 0, "title update Skate 3 Title Update #3", "TU3 original executable mapped", no dev-folder paths in the log; a
+  scripted DS4 press with --input-delay-ms 250 reached the game 268 ms after its poll; fixed-camera stadium screenshot: ticker
+  and lights draw (no magenta).
+- Discord post: `build-dist\playtest-872852-discord.md` (everything since 296086; the last zip the user made was 269237).
+
 PARTY-PLAY MERGED AND CLEANED UP (2026-11-18, the party-play side session; user: "merge it all into main and clean up workspace").
 main 3bab7d8 merged into the branch first in its worktree (20acbbf; conflicts: HANDOFF.md, both sides kept, and main.cpp's include
 block, where main had dropped the SKATE3_RUNTIME_TU3 guard), then the branch merged into main with --no-ff as 60a45ee (same tree).
