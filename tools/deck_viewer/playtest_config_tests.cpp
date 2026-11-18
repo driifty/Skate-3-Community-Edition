@@ -145,6 +145,30 @@ int main() {
         config = pc::load(delay);
         require(!config.input_delay_ms, "a bad input delay is ignored");
 
+        // ==== pad poll rate ==== [dev] pad_poll_hz: the default file has 60 (one read per game tick); 0 = every frame reads;
+        // a value reads, rounds to a whole number, clamps to 0..1000; a bad one is ignored (unset = 60 in main.cpp).
+        config = pc::load(fresh);
+        require(config.pad_poll_hz && *config.pad_poll_hz == 60 && pc::default_pad_poll_hz == 60, "default file reads the pad 60 times a second");
+        const auto poll = dir / "poll.ini";
+        write_bytes(poll, "[dev]\npad_poll_hz = 0  # every frame\n");
+        config = pc::load(poll);
+        require(config.pad_poll_hz && *config.pad_poll_hz == 0, "pad poll every frame read");
+        write_bytes(poll, "pad_poll_hz = 120\n");
+        config = pc::load(poll);
+        require(config.pad_poll_hz && *config.pad_poll_hz == 120, "pad poll rate read");
+        write_bytes(poll, "pad_poll_hz = 59.6\n");
+        config = pc::load(poll);
+        require(config.pad_poll_hz && *config.pad_poll_hz == 60, "pad poll rate rounds");
+        write_bytes(poll, "pad_poll_hz = 5000\n");
+        config = pc::load(poll);
+        require(config.pad_poll_hz && *config.pad_poll_hz == pc::pad_poll_hz_max, "pad poll rate clamps to 1000");
+        write_bytes(poll, "pad_poll_hz = -3\n");
+        config = pc::load(poll);
+        require(config.pad_poll_hz && *config.pad_poll_hz == 0, "pad poll rate clamps to 0");
+        write_bytes(poll, "pad_poll_hz = fast\n");
+        config = pc::load(poll);
+        require(!config.pad_poll_hz, "a bad pad poll rate is ignored");
+
         std::filesystem::remove_all(dir);
         std::cout << "playtest_config_tests: " << checks << " checks passed\n";
         return 0;

@@ -1,3 +1,26 @@
+PAD READS AT 60 HZ (2026-11-18, Claude side session for the coordinator; user: "add 60hz polling to the controller instead of the
+unlimited were doing"). Branch `pad-60hz` off main c92cdb1, worktree `..\skate3-pad-60hz` (junctions private, work,
+research\private, src\generated, .deps, local), test build `.TESTING BUILDS\builds\pad-60hz` (game preset, -DSKATE3_DEPS_DIR =
+main's .deps), launcher `.TESTING BUILDS\pad-60hz.bat` (sound on, shared config, save copy in builds\pad-60hz\test-data, living
+world). Committed on the branch only; not merged, not pushed. Write-up: research/PAD_POLL_RATE.md.
+- TU3 (RECOVERED on a database copy, deleted after; scripts research/private/tu3/symbols/pad60_*): XamInputGetState's only caller
+  chain ends in Sk8AppMan::TimerCallback 826D6098 on XBox2ExecutionMan::timerThread 82966930: one pad read per timer tick (60 Hz,
+  62 online, slow motion's rate) before that tick's update; render reads the newest sample per drawn frame.
+- main.cpp ("==== pad poll rate ===="): config.ini [dev] `pad_poll_hz` (default 60) / `--pad-poll-hz N`. 60 = a frame that will run a
+  game tick reads the pad manager first (accumulator >= step, sim not held last frame); while held (menus, pause, picker, debug
+  camera) a clock at the timer rate reads; frames in between keep the last read. 0 = every frame (old). Other N = plain N Hz
+  clock. poll() gets the time since the last read; the input delay line holds reads; virtual-pad scripts / PAD_STATE count reads.
+  With --pad-trace: `PAD_POLL` (reads / frames / ticks per second, once a second) and `PAD_MENU` (each press the menus get, with
+  the crossbar row). PS pads: the HID worker still reads every report; a read takes the newest. playtest_config.hpp default_text,
+  parse (0..1000, rounded), summary, test case; README "Pad poll rate". Shared `.TESTING BUILDS\config.ini` got `pad_poll_hz = 60`
+  (other builds log it as unknown and keep reading every frame).
+- Checks: Release build of every target, ctest 211 / 211 (build/game has 212: vbr_decode_tu3_vs_rust needs a private stock bank
+  found at configure time, not in this worktree's configure). Hidden muted runs (University, virtual DS4, --pad-trace, scratch
+  profile; SKATE3_HIDDEN_UNCAPPED=1, --max-frame-rate 300, 320x180): 60 Hz mode ~60 reads/s at ~290 frames/s, reads = game
+  ticks; --pad-poll-hz 0 reads = frames (~290/s); scripted Start / Down / Down / Up / B in the pause crossbar: each one press,
+  one row each, crossbar opened and closed once, held reads 60/s with 0 ticks; --input-delay-ms 250: changes reach the game
+  250-255 ms after their read; --online-speed: 62 reads/s = 62 ticks/s (menus too). 0 validation messages. Not played by a person.
+
 PLAYTEST 872852, THE FIRST ISO-LAYOUT PLAYTEST, AND INPUT DELAY (2026-11-18, Claude coordinator; user: "add a dev option it add
 ms of input delay and add that to the build options / once youve done that rebuild the playtest and give me a discord.md file from
 build 296086"). Main 81ea6d0, not pushed; NOT zipped (the user makes the zip).

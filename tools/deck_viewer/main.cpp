@@ -1591,6 +1591,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== input delay ==== HOST test setting, config.ini [dev] input_delay_ms / --input-delay-ms MS (later flags win): the game
         // reads each controller poll this many ms late (the delay line after g_pads->poll below), 0 = none.
         float input_delay_ms=0.f;
+        // ==== pad poll rate ==== config.ini [dev] pad_poll_hz / --pad-poll-hz N (later flags win): how often the scene loop reads the
+        // pad manager. 60 (default) = once per game tick, as TU3 reads the pad once per timer tick; 0 = every presented frame (the
+        // old behaviour); other values = a plain N Hz clock. See the read below g_pads.
+        int pad_poll_hz=playtest_config::default_pad_poll_hz;
         // ==== v10 bounce pop ==== config.ini v10_bounce_pop / --v10-bounce-pop (--no-v10-bounce-pop) / F5 in play: KnownAir
         // selection as the 1.0 base default.xex has it (no late-dismount wipeouts; research/V10_BOUNCE_POP.md). Off = TU3.
         bool v10_bounce_pop=false;
@@ -1960,8 +1964,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.discord_status)discord_config=*config.discord_status; // ==== discord ====
                 if(config.living_world)lw_enabled=*config.living_world; // ==== iso playtest ==== living_world = on / off (a later --living-world still turns it on)
                 if(config.input_delay_ms)input_delay_ms=*config.input_delay_ms; // ==== input delay ==== [dev]
+                if(config.pad_poll_hz)pad_poll_hz=*config.pad_poll_hz; // ==== pad poll rate ==== [dev]
                 continue;}
             if(arg=="--input-delay-ms"&&i+1<argc){input_delay_ms=std::clamp(std::stof(argv[++i]),0.f,playtest_config::input_delay_ms_max);continue;} // ==== input delay ====
+            if(arg=="--pad-poll-hz"&&i+1<argc){pad_poll_hz=std::clamp(std::stoi(argv[++i]),0,playtest_config::pad_poll_hz_max);continue;} // ==== pad poll rate ====
             if(arg=="--speed-wobble-strength"&&i+1<argc){speed_wobble_strength=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_wobble_strength_max);continue;} // ==== speed wobble ====
             if(arg=="--speed-wobble-start"&&i+1<argc){speed_wobble_start=std::clamp(std::stof(argv[++i]),playtest_config::speed_wobble_start_min,playtest_config::speed_wobble_start_max);continue;}
             if(arg=="--speed-camera-shake"&&i+1<argc){speed_camera_shake=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_camera_shake_max);continue;}
@@ -10044,6 +10050,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::deque<DelayedPoll> delayed_polls;
         std::optional<std::uint32_t> delayed_trace_word; // with pad_trace: the first pad's buttons as the game last got them
         if(input_delay_ms>0.f)std::cout<<"INPUT_DELAY "<<input_delay_ms<<" ms on every controller (config.ini [dev] input_delay_ms)\n";
+        // ==== pad poll rate ==== config.ini [dev] pad_poll_hz (research/PAD_POLL_RATE.md): the scene reads the pad manager at the
+        // game's timer rate, not every presented frame. RECOVERED (TU3 database copy, 2026-11-18): XamInputGetState 82F9CB14 has one
+        // caller chain, cXenonPadDevice::SampleButtons 8296D3D0 <- cInputDeviceMgr::PollHardwareForInput 8296D288 <-
+        // InputManager::PollHardwareForInput 82698FA8 <- Sk8AppMan::TimerCallback 826D6098 on XBox2ExecutionMan::timerThread 82966930:
+        // one read per timer tick (TimerHz: 60, 62 online, slow motion's rate) before that tick's update; AppMan::MainLoop's PreUpdate
+        // (InputManager::LastInput 82699230) takes the newest sample and runs the update only when one arrived, and Render reads the
+        // same newest sample every drawn frame (cPadCache's PRES ring).
+        // pad_poll_hz 60: a frame that will run a game tick reads first (that tick's read); while the game is held (menus, pause, the
+        // picker, the debug camera: no ticks) a clock at the timer rate reads instead. Frames in between keep the last read, so the
+        // per-frame readers (menus, marker, the edge detectors) see each read once: no press doubled; one shorter than a read period
+        // can be missed, as on the 360. 0 = every frame (before 2026-11-18); other values = a plain clock of that rate.
+        std::array<std::optional<skate3::input::pad::SlotState>,skate3::input::pad::game_slots> pad_read{}; // the last read
+        std::optional<std::chrono::steady_clock::time_point> pad_read_at;
+        double pad_clock=0.;   // the held / plain clock: seconds since its last read
+        bool pad_sim_held=true; // the last frame ran no game ticks by design (held: menus, pause, picker, debug camera)
+        struct PadReadCount{std::chrono::steady_clock::time_point since{};std::uint64_t reads=0,frames=0,ticks=0;} pad_read_count; // --pad-trace
+        std::uint64_t pad_reads=0;WORD pad_trace_menu_buttons=0; // --pad-trace: this scene's reads; the menus' buttons last frame (PAD_MENU)
+        const bool pad_reads_per_tick=pad_poll_hz==playtest_config::default_pad_poll_hz;
         // ==== controllers ==== the pad manager polls XInput as this loop did (XInputGetState on an empty slot costs ~0.2 ms of
         // CPU each, measured 2026-11-03: an empty slot is polled again a second later, so a new controller still connects within
         // a second) and adds the PlayStation pads / RPCS3 configs (skate3/input/pad_manager.hpp).
@@ -10062,6 +10086,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             pad_options.virtual_input=virtual_pad_input;
             pad_options.trace=pad_trace;
             g_pads=std::make_unique<skate3::input::pad::Manager>(pad_options);
+        }
+        if(g_pads){ // ==== pad poll rate ====
+            if(pad_poll_hz<=0)std::cout<<"PAD_POLL every presented frame (config.ini [dev] pad_poll_hz 0)\n";
+            else if(pad_reads_per_tick)std::cout<<"PAD_POLL once per game tick, as TU3 (the game timer's rate: 60 a second, 62 with online_speed, fewer in slow motion; the same clock while the game is held) (config.ini [dev] pad_poll_hz 60)\n";
+            else std::cout<<"PAD_POLL "<<pad_poll_hz<<" reads a second on a plain clock (config.ini [dev] pad_poll_hz)\n";
         }
         double accumulator = session.active?lab.timestep():0.0; // publish a gameplay pose before revealing a newly entered Free Play session
         // ==== g_fAnimationTime ==== the presentation clock handed to the viewer each frame: completed 60 Hz ticks (wrapping like TU3's
@@ -10139,11 +10168,41 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             int found_slot=-1;
             gs::Pads frame_pads{};
             if(g_pads){ // ==== controllers ==== the four slots' pad words (XInput pads unchanged; PS pads / RPCS3 configs mapped)
-                std::array<std::optional<skate3::input::pad::SlotState>,skate3::input::pad::game_slots> slots;
-                g_pads->poll(slots,raw_frame_seconds);
-                if(input_delay_ms>0.f){ // ==== input delay ====
+                // ==== pad poll rate ==== read now? (pad_poll_hz; the accumulator already holds this frame's time)
+                bool read=pad_poll_hz<=0||!pad_read_at,clock_read=false;
+                pad_clock+=raw_frame_seconds;
+                if(!read){
+                    // the game timer's rate (sim_rate / online speed, as the accumulator above): TU3's TimerHz
+                    const double timer_hz=60.*(online_speed?1.+online_speed_percent/100.:sim_rate.speed());
+                    const double period=pad_reads_per_tick?1./std::max(timer_hz,1.):1./pad_poll_hz;
+                    if(pad_reads_per_tick&&!pad_sim_held){
+                        read=accumulator>=step; // this frame runs a tick: its read
+                        if(!read&&pad_clock>=.25)read=true; // HOST: ticks stalled without a hold, keep the pad alive
+                    }else if(pad_clock>=period){
+                        read=clock_read=true;pad_clock-=period;
+                        if(pad_clock>=period)pad_clock=0.; // a late frame drops the backlog
+                    }
+                }
+                if(read){
+                    const double since=pad_read_at?std::chrono::duration<double>(now-*pad_read_at).count():raw_frame_seconds;
+                    g_pads->poll(pad_read,since); // the mappers' smoothing and the config file check run in read time
+                    if(!clock_read)pad_clock=0.; // a tick's (or every frame's) read: the held clock counts from here
+                    pad_read_at=now;++pad_reads;
+                }
+                if(pad_trace){ // a PAD_POLL line a second: reads, presented frames and game ticks per second
+                    auto& c=pad_read_count;
+                    if(c.since==std::chrono::steady_clock::time_point{})c={now,0,0,static_cast<std::uint64_t>(lab.ticks())};
+                    ++c.frames;c.reads+=read?1u:0u;
+                    if(const double s=std::chrono::duration<double>(now-c.since).count();s>=1.){
+                        const auto t=static_cast<std::uint64_t>(lab.ticks());
+                        std::cout<<"PAD_POLL "<<c.reads/s<<" reads/s, "<<c.frames/s<<" frames/s, "<<static_cast<double>(t-c.ticks)/s<<" game ticks/s (pad_poll_hz "<<pad_poll_hz<<(pad_sim_held?", held":"")<<")\n";
+                        c={now,0,0,t};
+                    }
+                }
+                auto slots=pad_read;
+                if(input_delay_ms>0.f){ // ==== input delay ==== the reads (pad_poll_hz), each with its time
                     const auto due=now-std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double,std::milli>(input_delay_ms));
-                    delayed_polls.push_back({now,slots});
+                    if(read)delayed_polls.push_back({now,pad_read});
                     while(delayed_polls.size()>1&&delayed_polls[1].at<=due)delayed_polls.pop_front();
                     slots=delayed_polls.front().slots;
                     if(pad_trace){ // the PAD_STATE lines are the polls; this is when the game gets them
@@ -11308,6 +11367,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu->park_edit().trace_keys=!menu_inputs.empty(); // the editors' key-code trace for the controls tests
                 menu->set_challenge_active(mission_host&&mission_host->follow_active());
                 menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);
+                if(pad_trace){ // ==== pad poll rate ==== each button press the menus got (their `pressed`: down now, up last frame)
+                    if(const WORD pressed=static_cast<WORD>(menu_buttons&~pad_trace_menu_buttons))
+                        std::cout<<"PAD_MENU frame "<<viewer.presented_frames()<<" read "<<pad_reads<<" pressed 0x"<<std::hex<<pressed<<std::dec
+                                 <<" (menu "<<(menu->active()?"open":"closed")<<", crossbar row "<<menu->selected_crossbar_item()<<")\n";
+                    pad_trace_menu_buttons=menu_buttons;
+                }
                 // Sound Settings can be adjusted while the pause menu has stopped
                 // physics. Apply the live SFX slider every UI frame to every active
                 // gameplay output, as well as to FE one-shots in PauseMenuHost.
@@ -11906,6 +11971,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // solver does not position that preview and can cause expensive
             // catch-up ticks after a model load.
             const bool held = paused || menu_open || scene_picker || debug_cam.has_value(); // the debug camera freezes the game
+            pad_sim_held=held; // ==== pad poll rate ==== the next frame reads on the tick (not held) or on the timer clock (held)
             if (held) {
                 accumulator = 0.0;
             } else if (record_script && !record_dir && script_realtime) {
