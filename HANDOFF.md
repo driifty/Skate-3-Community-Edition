@@ -1,7 +1,7 @@
 XEX READER (2026-11-18, Claude side session; user asked on 2026-11-17 why the build has rexruntime.dll, then "get going").
 Branch `xex-reader` off main b64d7ae, worktree `..\skate3-xex-reader` (junctions private, work, research\private, .deps, local,
 src\generated), test build `.TESTING BUILDS\builds\xex-reader`, launcher `.TESTING BUILDS\xex-reader.bat` (sound on, shared config).
-UNCOMMITTED in the worktree (the user has not asked for a commit), not merged, not pushed. Write-up: research/XEX_READER.md.
+Committed on the branch as 1c0ad0e (user: "ye commit it"), not merged, not pushed. Write-up: research/XEX_READER.md.
 - The ReXGlue SDK is gone from the runtime and setup. New library `xex/` (`skate3_xex`, in-repo, no third-party code: XEX2
   headers, AES-128 / SHA-1, LZX, the xexp delta patch) maps your own default.xex + TU3 default.xexp. Its image is byte-identical
   to ReXGlue 0.10.0's: SHA-256 f4aa113e..., body 2a7153dd..., 0x11B0000 bytes at 0x82000000, ~230 ms. The second disc edition
