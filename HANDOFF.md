@@ -3,6 +3,7 @@ SKATE 2 WORLD + THE ONLINE CHALLENGE MAP'S SKATE 2 TAB (2026-11-17 evening, Clau
 Branch `skate2-world` (worktree ..\skate3-skate2-world, cut from online ecc7b42; never main, never pushed). Doc:
 research/SKATE2_WORLD.md. Notes: side-session s2world*.md (local_e700df1e folder). Test build .TESTING BUILDS\builds\skate2-world,
 launcher .TESTING BUILDS\skate2-world.bat (starts in San Vanelona; `skate2-world.bat skate3` = University; online like online.bat).
+- MERGED into online on 2026-11-18 (the user: "works perfect merge it into online").
 - WORLD: San Vanelona = Skate 2's one world stream BAM in <Skate 2 data>\content\worldbam.big (BIG4), read at run time by the Skate 3
   district reader (BigArchive now reads BIGF / BIG4). Map stem `SanVanelona` (assets/skate2_world.hpp); start F_WF_Waterfront from
   BAM_Sim.loc; Skate 2's sky / water (miscboot.big) and proxy world (worldproxy.big PROXY); collision, rails, islands, residency, Tex
@@ -22,6 +23,16 @@ launcher .TESTING BUILDS\skate2-world.bat (starts in San Vanelona; `skate2-world
   Round 1-3, "Spot Owned!", the score bar and session board); the Skate 2 tab and its S.K.A.T.E. list (menu inputs).
 - 2026-11-18 (the user's playtest list): Skate 2's dynamic hulls (GVR fills the hole by the Waterfront start, the new training facility; DistrictLoadOptions::extra_streams), Skate 2's own sky formula + clouds, exposure 1 (was University's 2.5), decal.default blended with a depth pull, 37 Skate 2 teleports in the Challenge Map's Locations tab (fe_location_group), streamed texture uploads 2 MB a frame (was 8), release 0.3.5. research/SKATE2_WORLD.md section 3b.
 - NOT DONE / NOT RUN: research/SKATE2_WORLD.md section 6 (nothing against the real Rust game yet; stand-in lighting; no living world).
+ONLINE: OTHER PLAYERS' SOUND, SCORE BAR, DROPPER, NO AUTO START (2026-11-17 night, Claude online session). Branch `online`.
+Doc: research/ONLINE.md "Other players' sound, the score bar, the object dropper"; session notes online.md checkpoint 51.
+- SOUND: every frame carries the audio record (online/audio_record.hpp, the Rust port's layout); the nearest other skater
+  within 30 m plays its board's rolling on TU3's second CSTATE_Player (BoardRollingAudio set_remote_board, MixMap group 1,
+  rwac::SkateBoard local=false); its pops / landings / wheel hits on a second CollisionAudioOutput (make_remote, Contacts
+  obj(1,1,1)). Grinds, flips, clothing, footsteps of other players: NOT yet. Not run against the Rust game.
+- SCORE BAR: fe_format's {0:points} / {0:d} = atoi + grouping (the "15,902 / 15" bug); B held during a run (user rule).
+  The movie's box never widens (TU3's own); a host widening was tried and dropped (the visible box is not the shape scaled).
+- AUTO START off by default (Start Challenge, as TU3 / Rust); --online-start N keeps the test countdown, announced once.
+- DROPPER off in an online game (quick-menu row hidden, LB + B refused, an open spawner closed).
 
 ONLINE DEATH RACE, WORK IN PROGRESS (2026-11-17 morning, Claude online session). Branch `online`. Doc: research/ONLINE.md "Death
 Race"; research notes side-session `online-deathrace-rust.md`, `online-deathrace-s3.md`, session log `online.md` checkpoints 45+.

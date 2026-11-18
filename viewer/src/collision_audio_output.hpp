@@ -83,7 +83,7 @@ class CollisionAudioOutput {
 
     void start_owned(std::uint32_t id, std::size_t level_output, float factor, const char* label, BoardRollingAudio& mixmap) {
         if (!banks_[0]) return;
-        const auto out = mixmap.contacts_current_mix_output(level_output);
+        const auto out = mixmap.contacts_current_mix_output(level_output, contacts_group_);
         std::lock_guard lock(foot_tap_mutex_);
         auto voice = banks_[0]->start_playback(id, {0.f, static_cast<float>(out.pitch) * kInv4096, out.pan_degrees, 0.f});
         // sub_82488DD0: the pop plays through an owner one-shot bus whose env send is Contacts level(14) as of the post.
@@ -95,7 +95,7 @@ class CollisionAudioOutput {
     void update_owned_voices(float dt, BoardRollingAudio& mixmap) {
         std::lock_guard lock(foot_tap_mutex_);
         for (auto it = owned_voices_.begin(); it != owned_voices_.end();) {
-            const auto out = mixmap.contacts_current_mix_output(it->level_output);
+            const auto out = mixmap.contacts_current_mix_output(it->level_output, contacts_group_);
             static const bool explain = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_MIXMAP_EXPLAIN") == 0 && v; std::free(v); return on; }(); // diagnostics: the output's MixMap tree
             if (explain && it->updates < 3)
                 std::cout << "MIXMAP_EXPLAIN " << it->label << " frame " << it->updates << " Contacts output " << it->level_output << ":\n"
@@ -138,7 +138,13 @@ class CollisionAudioOutput {
     static constexpr rwac::Collection kCatchColl{0x923CCB46EF5BF5BAull, 0xF1647BFB782BE97Full};     // +0x6C (foot catches)
     static constexpr rwac::Collection kGrabColl{0x923CCB46EF5BF5BAull, 0xE0C3B44AB44F7B90ull};      // +0x70 (hand grabs)
     static constexpr rwac::Collection kEffectsColl{0x42AFE160E647167Cull, 0xD7EDBD362D7D2152ull};   // +0x8C (effect indices)
-    static constexpr std::uint32_t kContactsObj = mixmap_keys::obj(1, 1, 0);
+    // ==== online ==== this state's Contacts object: the local skater's obj(1, 1, 0), or obj(1, 1, 1) of TU3's second
+    // CSTATE_Player for another skater (make_remote); `local_` is CSTATE_Player +0x48 (the effects' local player, the
+    // spread of the local player's sounds, the local player's L4 sweeteners).
+    std::uint32_t contacts_obj_ = mixmap_keys::obj(1, 1, 0);
+    std::uint32_t contacts_group_ = 0;
+    bool local_ = true;
+    float spread() const { return local_ ? 1.f : 0.f; }
     bool engine_{};
     std::array<std::optional<rwac::Skate3Splice>, 3> e_catch_{}; // +0x64: TU3 feet right, left, both (= the port's tap modes)
     std::optional<rwac::Skate3Splice> e_dark_land_;              // +0x1F0
@@ -161,8 +167,8 @@ class CollisionAudioOutput {
 
     static rwac::AudioEngine& engine() { return rwac::AudioEngine::get(); }
     // sub_82491108 for the local player: the sub mix the effects collection names for `key`. Engine lock held.
-    static rwac::PluginRef effect(rwac::AudioEngine& e, std::uint64_t key) {
-        return e.global_effects.skate3_effect(e.core, e.vault.i32(kEffectsColl, key), true, e.vault, e.rng);
+    rwac::PluginRef effect(rwac::AudioEngine& e, std::uint64_t key) const {
+        return e.global_effects.skate3_effect(e.core, e.vault.i32(kEffectsColl, key), local_, e.vault, e.rng);
     }
     // GetVolForWheelHit 0x824BEA80: Contacts output 3 x the land type's factor at element 3 x wheels + level.
     static std::int32_t vol_for_wheel_hit(const rwac::Vault& v, std::int32_t out3, std::uint32_t wheels, std::uint32_t level,
@@ -184,7 +190,7 @@ class CollisionAudioOutput {
     // with the level-three sweetener in its own slot when free (unless `check` and it already played since the last
     // four-wheel landing); each in a "Splicer Wet SubMix" voice at Contacts output 15 into effect 9326AEAC6E053997.
     void engine_wheel_hit(std::uint32_t wheels, std::uint32_t level, bool check, bool l3_triggered, BoardRollingAudio& mixmap) {
-        const float wet = static_cast<float>(mixmap.mix_level(kContactsObj, 15)) * kInv32767;
+        const float wet = static_cast<float>(mixmap.mix_level(contacts_obj_, 15)) * kInv32767;
         auto& e = engine();
         auto guard = e.lock();
         const auto slot = std::find_if(e_land_.begin(), e_land_.end(), [](const EngineHit& h) { return !h.sound; });
@@ -215,25 +221,25 @@ class CollisionAudioOutput {
     // L4s 12 / 13, the darkcatch landing 3 with its env send at 15; pitch output 1, azimuth output 0; spread 1 for the
     // local player's ollie, wheel hits and L4s.
     void engine_update_jumps_and_lands(float dt, BoardRollingAudio& m) {
-        const auto out = [&](std::size_t n) { return m.mix_level(kContactsObj, n); };
-        const std::int32_t pitch = m.mix_pitch(kContactsObj, 1), az = m.mix_raw(kContactsObj, 0);
+        const auto out = [&](std::size_t n) { return m.mix_level(contacts_obj_, n); };
+        const std::int32_t pitch = m.mix_pitch(contacts_obj_, 1), az = m.mix_raw(contacts_obj_, 0);
         const std::int32_t o2 = out(2), o3 = out(3), o6 = out(6), o7 = out(7), o12 = out(12), o13 = out(13), o15 = out(15);
         auto& e = engine();
         auto guard = e.lock();
         if (e_ollie_) {
             const float factor = e.vault.f32_at(kContactsColl, e_ollie_wood_ ? 0x212B6F75D11AA39Bull : 0x8BF3668CF7994CD4ull, e_ollie_level_);
-            if (!rwac::follow(e, e_ollie_, rwac::fctiwz(static_cast<float>(o2) * factor), pitch, az, dt, 1.f)) {
+            if (!rwac::follow(e, e_ollie_, rwac::fctiwz(static_cast<float>(o2) * factor), pitch, az, dt, spread())) {
                 e_ollie_level_ = 0;
                 e_ollie_wood_ = false;
             }
         }
         rwac::follow(e, e_takeoff_scrape_, o7, pitch, az, dt);
         for (auto& hit : e_land_)
-            if (hit.sound) rwac::follow(e, hit.sound, vol_for_wheel_hit(e.vault, o3, hit.wheels, hit.level, hit.land_type), pitch, az, dt, 1.f);
+            if (hit.sound) rwac::follow(e, hit.sound, vol_for_wheel_hit(e.vault, o3, hit.wheels, hit.level, hit.land_type), pitch, az, dt, spread());
         if (e_sweetener_.sound)
-            rwac::follow(e, e_sweetener_.sound, vol_for_wheel_hit(e.vault, o3, e_sweetener_.wheels, 2, e_sweetener_.land_type), pitch, az, dt, 1.f);
-        rwac::follow(e, e_ollie_l4_, o12, pitch, az, dt, 1.f);
-        rwac::follow(e, e_land_l4_, o13, pitch, az, dt, 1.f);
+            rwac::follow(e, e_sweetener_.sound, vol_for_wheel_hit(e.vault, o3, e_sweetener_.wheels, 2, e_sweetener_.land_type), pitch, az, dt, spread());
+        rwac::follow(e, e_ollie_l4_, o12, pitch, az, dt, spread());
+        rwac::follow(e, e_land_l4_, o13, pitch, az, dt, spread());
         rwac::follow(e, e_dark_land_, o3, pitch, az, o15, dt);
         if (e_manual_.sound)
             rwac::follow(e, e_manual_.sound, vol_for_wheel_hit(e.vault, o3, 4, 0, e_manual_.land_type), pitch, az, dt);
@@ -791,7 +797,7 @@ private:
             // and the local player's ollie L4 (C3C25A37D00712A8), both into the mastering mix. HOST: the level comes from
             // the port's launch speed split (TU3: the deck's local angular speed y against F2A1E273ABB8E9AB /
             // D7758385CDB8DC26) and the scraping trick from the port's audio trick table (TU3: PlayerPhysics trick flag).
-            const float wet = static_cast<float>(mixmap.mix_level(kContactsObj, 14)) * kInv32767;
+            const float wet = static_cast<float>(mixmap.mix_level(contacts_obj_, 14)) * kInv32767;
             std::int32_t ollie_cue = -1, scrape_cue = -1, l4_cue = -1;
             {
                 auto& e = engine();
@@ -802,7 +808,7 @@ private:
                 ollie_cue = e.vault.i32_at(kContactsColl, hollow ? 0x84DFABF76D821DECull : 0x3C1E3B965A93594Aull, selector);
                 e_ollie_ = rwac::WetSplice::create(e, 0, ollie_cue, wet, effect(e, 0xE34B48082B5BF185ull));
             }
-            mixmap.contacts_set_input(0, 32767);
+            mixmap.contacts_set_input(0, 32767, contacts_group_);
             {
                 auto& e = engine();
                 auto guard = e.lock();
@@ -820,8 +826,10 @@ private:
                     if (scrape_cue >= 0) e_takeoff_scrape_ = rwac::play_splice(e, 0, scrape_cue, e.master_sub_mix);
                 }
                 rwac::release(e, e_ollie_l4_);
-                l4_cue = e.vault.i32(kContactsColl, 0xC3C25A37D00712A8ull);
-                e_ollie_l4_ = rwac::play_splice(e, 0, l4_cue, e.master_sub_mix);
+                if (local_) { // the local player's ollie L4
+                    l4_cue = e.vault.i32(kContactsColl, 0xC3C25A37D00712A8ull);
+                    e_ollie_l4_ = rwac::play_splice(e, 0, l4_cue, e.master_sub_mix);
+                }
             }
             ++takeoff_posts_;
             ++ollie_posts_;
@@ -836,7 +844,7 @@ private:
         const auto pop_id = (hollow ? kPopIdsHollow : kPopIds)[selector];
         start_owned(pop_id, 2, pop_tuning, "pop", mixmap);
         ++takeoff_posts_;
-        mixmap.contacts_set_input(0, 32767);
+        mixmap.contacts_set_input(0, 32767, contacts_group_);
         // The retail takeoff roll is a separate layer, not a substitute for pop. PROVISIONAL selection (the port's
         // audio-trick gate); TU3 picks mpScrape by player speed thresholds and the trick type (aud_contacts_default).
         if(audio_trick_id!=-1)start_owned(1111, 7, 1.f, "takeoff_roll", mixmap);
@@ -874,7 +882,7 @@ private:
         }
         if (!foley_bank_) return;
         const auto kind = static_cast<std::size_t>(std::clamp(mixmap.contact_material_kind(wheel_surface_tag), 0, 4));
-        const auto output = mixmap.contacts_current_mix_output(6);
+        const auto output = mixmap.contacts_current_mix_output(6, contacts_group_);
         const float owner_gain = static_cast<float>(output.level) * kInv32767;
         const float gain = owner_gain * mixmap.master_gain();
         const float pitch = static_cast<float>(output.pitch) * kInv4096;
@@ -990,7 +998,7 @@ private:
                     // CheckForManual 824BB330: the out-of-manual landing (a tick, level one) replaces the last, in a
                     // "Splicer Wet SubMix" voice at Contacts output 15 into effect 9326AEAC6E053997.
                     hit_land_type_ = (soft_wheels ? 1u : 0u) + (mixmap.hollow_surface(last_ground_surface_tag_) ? 2u : 0u);
-                    const float wet = static_cast<float>(mixmap.mix_level(kContactsObj, 15)) * kInv32767;
+                    const float wet = static_cast<float>(mixmap.mix_level(contacts_obj_, 15)) * kInv32767;
                     auto& e = engine();
                     auto guard = e.lock();
                     rwac::release(e, e_manual_.sound);
@@ -1172,16 +1180,16 @@ private:
         // 0 and follows Contacts output 13 (OwnedVoice). Before 2026-11-10 the port rendered it once at the output's
         // first-tick value, which is always 0 (no envelope yet), so the impact never sounded.
         (void)position; (void)spatial; (void)dt;
-        mixmap.contacts_set_input(1, 32767);
-        if (material && material->landing) mixmap.contacts_set_input(6, 32767);
-        mixmap.contacts_set_input(2, bucket_class);
+        mixmap.contacts_set_input(1, 32767, contacts_group_);
+        if (material && material->landing) mixmap.contacts_set_input(6, 32767, contacts_group_);
+        mixmap.contacts_set_input(2, bucket_class, contacts_group_);
         if (engine_) {
             // LandGround 824BA630: the local player's land L4 (633FA94E39C1AE8F) replaces the last, into the mastering mix.
             auto& e = engine();
             auto guard = e.lock();
             rwac::release(e, e_land_l4_);
             const auto cue = e.vault.i32(kContactsColl, 0x633FA94E39C1AE8Full);
-            e_land_l4_ = rwac::play_splice(e, 0, cue, e.master_sub_mix);
+            if (local_) e_land_l4_ = rwac::play_splice(e, 0, cue, e.master_sub_mix); // the local player's land L4
             ++landing_impacts_;
             ++voices_started_;
             std::cout << "CONTACTS_ENGINE land_l4 cue=" << cue << " bucket=" << bucket << '\n';
@@ -1253,6 +1261,15 @@ public:
         }
     }
     ~CollisionAudioOutput() { engine_release_all(); }
+
+    // ==== online ==== this object as TU3's second CSTATE_Player's Contacts: another skater's pops, landings and wheel
+    // hits on the MixMap's second Contacts instance (its positions are the remote board's, BoardRollingAudio
+    // set_remote_board); not the local player's effects, spread or L4 sweeteners.
+    void make_remote() {
+        contacts_obj_ = mixmap_keys::obj(1, 1, 1);
+        contacts_group_ = 1;
+        local_ = false;
+    }
 
     void reset() {
         was_air_ = false;
@@ -1339,10 +1356,10 @@ public:
             was_on_foot_ = on_foot_ground || offboard_air;
             was_offboard_air_ = offboard_air;
             const float dt = 1.f / 60.f; // HOST: the state's delta (the caller passes none); the splices only use it for fades
-            for (auto& s : e_cloth_) rwac::follow(e, s, o3, pitch, az, dt, 1.f);
-            for (auto& s : e_rattle_) rwac::follow(e, s, o12, pitch, az, dt, 1.f);
-            rwac::follow(e, e_jump_up_, o9, pitch, az, dt, 1.f);
-            rwac::follow(e, e_jump_down_, o10, pitch, az, dt, 1.f);
+            for (auto& s : e_cloth_) rwac::follow(e, s, o3, pitch, az, dt, spread());
+            for (auto& s : e_rattle_) rwac::follow(e, s, o12, pitch, az, dt, spread());
+            rwac::follow(e, e_jump_up_, o9, pitch, az, dt, spread());
+            rwac::follow(e, e_jump_down_, o10, pitch, az, dt, spread());
             return;
         }
         if (!foley_bank_) return;
@@ -1533,7 +1550,7 @@ public:
         // CheckForJumpsAndLands 824B90D8 clears Contacts inputs 0 / 1 / 6 every frame (the previous frame's triggers were
         // consumed by this frame's MixMap tick), then the take-off / landing posters set them again; UpdateJumpsAndLands
         // then drives the Splices from the outputs.
-        mixmap.contacts_clear_triggers();
+        mixmap.contacts_clear_triggers(contacts_group_);
         update_owned_voices(frame_dt, mixmap);
         const bool entering_air = !was_air_ && airborne;
         const bool landed = was_air_ && !airborne;
@@ -1605,7 +1622,7 @@ public:
             } else if (dark_ && banks_[0]) {
                 const auto id = landing_air_seconds < tuning_.dark_land_air ? tuning_.dark_land_id : tuning_.dark_land_long_id;
                 if (id >= 0) {
-                    const auto output = mixmap.contacts_current_mix_output(3);
+                    const auto output = mixmap.contacts_current_mix_output(3, contacts_group_);
                     render_contacts_voice(static_cast<std::uint32_t>(id), output,
                                           static_cast<float>(output.level) * kInv32767 * mixmap.master_gain(), "dark_land", true);
                     ++dark_land_posts_;
@@ -1633,7 +1650,7 @@ public:
                           bool on_foot, float dt, BoardRollingAudio& mixmap) {
         const auto now = on_foot ? std::array<bool, 2>{false, false} : feet_in_deck_box;
         const float frame_dt = std::isfinite(dt) && dt > 0.f ? dt : 1.f / 60.f;
-        const auto output = mixmap.contacts_current_mix_output(8);
+        const auto output = mixmap.contacts_current_mix_output(8, contacts_group_);
         const skate3::viewer::FrontendSound::SpliceParams owner_params{
             static_cast<float>(output.level) * kInv32767 * mixmap.master_gain() * user_gain_,
             static_cast<float>(output.pitch) * kInv4096,
@@ -1715,8 +1732,8 @@ public:
         if (engine_) {
             // 0x824BEBD8 (first in ProcessUpdate): each catch follows Contacts output 8, pitch output 1, azimuth output 0,
             // its env send at output 21.
-            const std::int32_t vol = mixmap.mix_level(kContactsObj, 8), pitch = mixmap.mix_pitch(kContactsObj, 1),
-                               az = mixmap.mix_raw(kContactsObj, 0), wet = mixmap.mix_level(kContactsObj, 21);
+            const std::int32_t vol = mixmap.mix_level(contacts_obj_, 8), pitch = mixmap.mix_pitch(contacts_obj_, 1),
+                               az = mixmap.mix_raw(contacts_obj_, 0), wet = mixmap.mix_level(contacts_obj_, 21);
             auto& e = engine();
             auto guard = e.lock();
             for (auto& sound : e_catch_) rwac::follow(e, sound, vol, pitch, az, wet, frame_dt);
@@ -1770,8 +1787,8 @@ public:
             // CheckForFootScrapes 824B9948 (the port's planted-foot trigger; its foot i is TU3 foot 1 - i) and its tail:
             // while dark the latch is set; the frame it clears, TU3 foot 0 scrapes the board back over (inverted cue)
             // unless its scrape still sounds. UpdateFootCatches 824BF4A8 then drives them: output 9, pitch output 1.
-            const std::int32_t vol = mixmap.mix_level(kContactsObj, 9), pitch = mixmap.mix_pitch(kContactsObj, 1),
-                               az = mixmap.mix_raw(kContactsObj, 0);
+            const std::int32_t vol = mixmap.mix_level(contacts_obj_, 9), pitch = mixmap.mix_pitch(contacts_obj_, 1),
+                               az = mixmap.mix_raw(contacts_obj_, 0);
             auto& e = engine();
             auto guard = e.lock();
             for (std::size_t i = 0; i < 2; ++i) {
@@ -1792,7 +1809,7 @@ public:
             scuff_remaining_[i] = std::max(0.f, scuff_remaining_[i] - frame_dt);
             if (on_foot || wheel_count <= 1 || !feet_in_deck_box[i] ||
                 foot_speed_xz[i] <= 0.35f || scuff_remaining_[i] > 0.f || !foley_bank_) continue;
-            const auto output = mixmap.contacts_current_mix_output(9);
+            const auto output = mixmap.contacts_current_mix_output(9, contacts_group_);
             const float gain = static_cast<float>(output.level) * kInv32767 * mixmap.master_gain() * user_gain_;
             const std::uint32_t id = dark_latch_
                 ? static_cast<std::uint32_t>(tuning_.scuff_ids_soft[i == 0 ? 1 : 0]) : i == 0 ? 94u : 95u;
@@ -1812,7 +1829,7 @@ public:
             dark_latch_ = true;
         } else if (dark_latch_) {
             if (!(scuff_remaining_[1] > 0.f) && foley_bank_) {
-                const auto output = mixmap.contacts_current_mix_output(9);
+                const auto output = mixmap.contacts_current_mix_output(9, contacts_group_);
                 const float gain = static_cast<float>(output.level) * kInv32767 * mixmap.master_gain() * user_gain_;
                 const auto id = static_cast<std::uint32_t>(tuning_.scuff_ids_soft[0]);
                 scuff_remaining_[1] = static_cast<float>(foley_bank_->render(
