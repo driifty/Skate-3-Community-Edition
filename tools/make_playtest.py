@@ -26,12 +26,32 @@ import random
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-OLD_PLAYTEST = REPO / "build-dist" / "Skate3Native-playtest" / "_internal"
+
+
+def source_roots() -> list[Path]:
+    """Where playtest_files.txt paths are looked up, in order: this checkout, the main checkout when this is a git worktree
+    (its private/ and work/ are the real ones), then the old playtest folder (build-dist/Skate3Native-playtest/_internal)
+    of each, which still holds the default skater's profile (private/cas/profile.before-cas.txt)."""
+    roots = [REPO]
+    try:
+        common = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--git-common-dir"], capture_output=True, text=True,
+                                check=True).stdout.strip()
+        main = (REPO / common).resolve().parent
+        if main != REPO and main.is_dir():
+            roots.append(main)
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    for root in list(roots):
+        old = root / "build-dist" / "Skate3Native-playtest" / "_internal"
+        if old.is_dir():
+            roots.append(old)
+    return roots
 TRAILER_MAGIC = b"S3PLYPK1"
 
 
@@ -46,7 +66,7 @@ def skate3_files() -> Path:
 
 def list_entries(list_file: Path) -> list[tuple[str, Path]]:
     """(path in the pack, source file) for every line of playtest_files.txt."""
-    roots = [REPO] + ([OLD_PLAYTEST] if OLD_PLAYTEST.is_dir() else [])
+    roots = source_roots()
     out: list[tuple[str, Path]] = []
     missing: list[str] = []
 
