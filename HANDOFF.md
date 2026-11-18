@@ -2,7 +2,14 @@ PAD READS AT 60 HZ (2026-11-18, Claude side session for the coordinator; user: "
 unlimited were doing"). Branch `pad-60hz` off main c92cdb1, worktree `..\skate3-pad-60hz` (junctions private, work,
 research\private, src\generated, .deps, local), test build `.TESTING BUILDS\builds\pad-60hz` (game preset, -DSKATE3_DEPS_DIR =
 main's .deps), launcher `.TESTING BUILDS\pad-60hz.bat` (sound on, shared config, save copy in builds\pad-60hz\test-data, living
-world). Committed on the branch only; not merged, not pushed. Write-up: research/PAD_POLL_RATE.md.
+world). Write-up: research/PAD_POLL_RATE.md.
+- MERGED into main as 2a4cafc (--no-ff; main was still c92cdb1, so no rebase), not pushed (user: "merge and rebuild the skate 3
+  exe as fast as possible please"). `cmake --build --preset playtest` (82 s), then `python tools/make_playtest.py
+  build-dist\Skate3-playtest --build-id 872852` (same build id, no zip; user: "no need to pack" = no zip, then "Yes, refresh
+  it"): 1456 files, config.ini kept (got `pad_poll_hz = 60` under [dev]; input_delay_ms = 30 untouched). The old
+  build-dist\Skate3Native-playtest is gone, so playtest_files.txt's `private/cas/profile.before-cas.txt` was missing:
+  extracted from the 872852 exe's pack (private/cas/profile.txt, 545 bytes, blake2b f13d9466e5d00c78 matched) into
+  private\cas\profile.before-cas.txt, where make_playtest.py now finds it first. The worktree, branch and test build are kept.
 - TU3 (RECOVERED on a database copy, deleted after; scripts research/private/tu3/symbols/pad60_*): XamInputGetState's only caller
   chain ends in Sk8AppMan::TimerCallback 826D6098 on XBox2ExecutionMan::timerThread 82966930: one pad read per timer tick (60 Hz,
   62 online, slow motion's rate) before that tick's update; render reads the newest sample per drawn frame.
