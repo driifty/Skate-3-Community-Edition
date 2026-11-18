@@ -14,6 +14,8 @@ skate 3.exe              the game; the files it cannot read from the ISO yet are
 config.ini               the testers' settings (written with the defaults when missing); living_world = on / off is new
 gamedata\
   <anything>.iso         the player's Skate 3 Xbox 360 disc image (game-only or full-disc rip), read in place
+  <TU3 package>          the Title Update 3 package as it comes off the console (TU_12K2276_000000C000000.00000000000O3) or a
+                         bare default.xexp (a package may also sit in DLC\); the game maps default.xex + TU3 itself
   DLC\<package>          the DLC packages as they come off the console (optional; any number)
   profile\               made by the game: SKATER.P and career-progress.s3host
   input_configs\         RPCS3-style controller settings (F8 in the game opens the controller settings window)
@@ -49,7 +51,10 @@ startup viewer.
 1. `gamedata\` -> the first disc image (an `.iso` first; identified by content, any name), mounted; it must have `data\big\db.big`.
 2. every STFS package in `gamedata\DLC\` mounted (the game's DLC finder reads `<DLC>\<package>\*.big`, the same layout SETUP's
    `prepared\dlc` had).
-3. `game_files::set_disc(iso, DLC)`: data_dir / default_xex / dlc_dir point at the mounted disc.
+3. the title update: a `default.xexp` or a Skate 3 title-update package (content type 0xB0000, mounted) in `gamedata\`, else a
+   title-update package in `gamedata\DLC\`; none = a message for the player (the menus, scoring and music need it).
+   `game_files::set_disc(iso, DLC, xexp)`: data_dir / default_xex / dlc_dir / default_xexp point at the mounted disc and that
+   title update (SETUP's prepared copy is never used then).
 4. the pack on the end of the exe unpacked into `gamedata\cache\files` where it changed (a manifest of content hashes; files a
    new build no longer packs are removed, files the game wrote itself are kept), and that folder becomes the working folder
    (the converted files' `private\...`, `work\...` and the game's own `local\cache\retail` resolve there).
@@ -69,9 +74,9 @@ the Tier 3 converted files of research/RETAIL_DIRECT.md. Each one that gets a di
 empty list and a ~15 MB exe.
 
 **The exe** (CMake preset `playtest`, build\playtest): `SKATE3_PLAYTEST_BUILD=ON`, `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`
-(the C++ runtime linked in: no msvcp140 / vcruntime140 DLLs; the old playtest never shipped MSVCP140_2.dll), no
-`skate3_retail_tu3` (rexruntime.dll uses the DLL runtime; the TU3 tables come from the packed `private\menu\tu3-mapped.bin` as in
-the old playtest), `/DELAYLOAD:vulkan-1.dll` (checked first: a message instead of Windows' missing-DLL box), `/SUBSYSTEM:WINDOWS`
+(the C++ runtime linked in: no msvcp140 / vcruntime140 DLLs; the old playtest never shipped MSVCP140_2.dll), the TU3 image
+mapped at start from the ISO's `default.xex` + the title update by the in-repo XEX2 reader (research/XEX_READER.md; before it,
+rexruntime.dll needed the DLL runtime and the pack carried `private\menu\tu3-mapped.bin`), `/DELAYLOAD:vulkan-1.dll` (checked first: a message instead of Windows' missing-DLL box), `/SUBSYSTEM:WINDOWS`
 (no console window; the log has the output), output name `skate 3`. The only DLLs it loads are Windows' own and the graphics
 driver's vulkan-1.dll.
 
@@ -83,7 +88,7 @@ cmake --build --preset playtest
 python tools/make_playtest.py OUT [--build-id N] [--no-game-files] [--copy] [--zip]
 ```
 make_playtest.py writes `OUT\skate 3.exe` (exe + pack, ~7 s), `OUT\config.ini` (the defaults, kept when present) and
-`OUT\gamedata\<iso>` + `gamedata\DLC\*` from "skate 3 files" (hard links on the same drive, `--copy` to copy, `--no-game-files`
+`OUT\gamedata\<iso>` + `gamedata\<title update>` (`--title-update PATH`) + `gamedata\DLC\*` from "skate 3 files" (hard links on the same drive, `--copy` to copy, `--no-game-files`
 to leave them out). Files missing from the checkout are looked for in the main checkout (a worktree) and the old
 build-dist playtest (the default skater's profile, `private\cas\profile.before-cas.txt`, lives only there). `--zip` writes
 `OUT.zip` without this PC's saves, log and caches (the user makes the zip; never unasked).
@@ -100,6 +105,7 @@ build-dist playtest (the default skater's profile, `private\cas\profile.before-c
 
 ## Open
 
-- A native XEX2 + xexp reader (the TU3 image without rexruntime.dll), then drop `tu3-mapped.bin` from the pack.
+- DONE (branch xex-reader): a native XEX2 + xexp reader maps the TU3 image from the ISO + title update; `tu3-mapped.bin` left
+  the pack and make_playtest.py links the title update into `gamedata\`.
 - Each Tier 3 item to a direct reader (RETAIL_DIRECT.md), shrinking tools/playtest_files.txt.
 - The dev launchers / SETUP could mount `skate 3 files\ISO` directly too (prepared\ would then only feed the build-time tools).

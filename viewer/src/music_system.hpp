@@ -49,6 +49,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -70,7 +71,7 @@ public:
     using Localize = std::function<std::optional<std::u16string>(std::string_view)>;
 
     MusicSystem(const std::filesystem::path& decoded_root, const std::filesystem::path& music_dir,
-                const std::filesystem::path& db_big, const std::filesystem::path& tu3_image, Localize localize)
+                const std::filesystem::path& db_big, std::span<const std::uint8_t> tu3_image, Localize localize)
         : library_(decoded_root), localize_(std::move(localize)), rng_(static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count())) {
         ipod_ = MpfProject::parse(read(music_dir / "ipod.mpf"));
         if (skate3::io::is_regular_file(music_dir / "world.mpf") && library_.has_set("world")) {
@@ -343,8 +344,8 @@ private:
         if (!f) throw std::runtime_error("missing " + p.string());
         return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(f)), {});
     }
-    void load_static_lists(const std::filesystem::path& image_path) {
-        const auto image = read(image_path);
+    // The iPod / DJ song id and name tables in the TU3 image (the game maps default.xex + TU3 at run time).
+    void load_static_lists(std::span<const std::uint8_t> image) {
         constexpr std::uint32_t base = 0x82000000u;
         const auto u32 = [&](std::uint32_t va) {
             const auto o = static_cast<std::size_t>(va - base);

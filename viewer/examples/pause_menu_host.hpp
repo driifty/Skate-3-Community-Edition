@@ -4,6 +4,10 @@
 // playtest and the deck viewer; presentation and FE state only, never simulation.
 #include "skate3/viewer/debug_viewer.hpp"
 #include "skate3/io/long_path.hpp"
+#include "skate3/game_files.hpp"
+#ifdef SKATE3_HAS_XEX_READER
+#include "skate3/xex/xex_image.hpp"
+#endif
 #include "skate3/assets/apt.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/apt_renderer.hpp"
@@ -1155,14 +1159,19 @@ private:
             return context;
         };
         // The crossbar rows come from the executable's tables (TU3 memory image, see docs/rendering/PAUSE_MENU.md).
-        if(!o.retail_executable&&o.exe_image.empty()){
-            // ==== dev setup ==== builds without the ReXGlue SDK: an older checkout's TU3 image (SETUP.cmd fetches the SDK, so the
-            // game maps your own default.xex + TU3 itself; research/DEV_SETUP.md).
-            o.exe_image=resolve_demo_asset("private/menu/tu3-mapped.bin");
+        // ==== xex reader ==== The game hands over the image it maps from your own default.xex + TU3 (retail_tu3.cpp). A host
+        // that hands over none (tests, tools) gets SETUP.cmd's prepared default.xex + default.xexp mapped here; --exe-image is
+        // for research viewers that hold an image file.
+        std::vector<std::uint8_t> fallback;
+        if(!o.retail_executable){
+            if(!o.exe_image.empty()&&skate3::io::exists(o.exe_image))fallback=read(o.exe_image);
+#ifdef SKATE3_HAS_XEX_READER
+            else if(const auto xex=skate3::game_files::default_xex(),xexp=skate3::game_files::default_xexp();
+                    !xex.empty()&&!xexp.empty()&&skate3::io::is_regular_file(xex)&&skate3::io::is_regular_file(xexp))
+                fallback=skate3::xex::map_xex(read(xex),read(xexp)).bytes;
+#endif
+            else throw std::runtime_error("Crossbar needs your default.xex + TU3 (--retail-xex / --title-update, or SETUP.cmd's prepared files), or --exe-image");
         }
-        if(!o.retail_executable&&!skate3::io::exists(o.exe_image))
-            throw std::runtime_error("Crossbar needs the retail executable and TU3 (--retail-xex / --title-update), or --exe-image");
-        const auto fallback=o.retail_executable?std::vector<std::uint8_t>{}:read(o.exe_image);
         const std::span<const std::uint8_t> executable_bytes=o.retail_executable?*o.retail_executable:fallback;
         crossbar_tables=std::make_unique<assets::CrossbarTables>(assets::CrossbarTables::extract(executable_bytes,0x82000000u));
         if(!profile_save().statistics().configured())profile_save().configure_statistics(assets::StatsDefinitions::from_tu3(executable_bytes));

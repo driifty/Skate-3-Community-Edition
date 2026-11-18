@@ -55,10 +55,10 @@
   "default.xexp": "eb9ef9109dfa6d940df2e156e7eaeda4603d2b2319ca6451f324b1c27f2b1f4c"
  },
  "tu3_image": {
-  "sha256": "740f1780533a9513fc0645a9d31dd960df7633a294b4ce759cd6d725b133ec40",
+  "sha256": "f4aa113eb541bfba03dbc108cf5ab43f58c965b20fa3b82f9c40938a0ad841c4",
   "body_from": 4096,
   "body_sha256": "2a7153ddae54d06b9b79fca45364c2607e48a1a6b240562fdbdbeec6d544eb84",
-  "note": "post-loader memory image dumped by skate3_xex_dump; the first page holds loader header fields that differ between ReXGlue builds, so the body hash is the check"
+  "note": "the raw image the in-repo XEX2 reader maps (xex/, research/XEX_READER.md), byte-identical to ReXGlue 0.10.0's; older ReXGlue dumps wrote loader values into the kernel variable-import slots of the first page (740f1780...), so the body hash is the check that holds for both"
  },
  "game_data": {
   "data/anim/cac_edit_female.abin": [

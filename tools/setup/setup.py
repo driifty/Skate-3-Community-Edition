@@ -15,7 +15,7 @@ Setup then
   2. identifies your files by SHA-256 (tools/setup/known_files.json),
   3. takes the game files out of the ISO / TU / DLC containers UNCHANGED into "skate 3 files/prepared"
      (game/, tu3/default.xexp, dlc/<package>/<name>.big); nothing is converted,
-  4. downloads the pinned ReXGlue SDK and disassembler source into .deps (tools/setup/deps.json),
+  4. downloads the pinned ReXGlue disassembler source into .deps (tools/setup/deps.json),
   5. writes "skate 3 files/prepared/setup.json" (the receipt CMake checks),
   6. configures, builds and tests the CMake preset (default "game") unless --no-build.
 Re-running is cheap: unchanged files are not copied or hashed again.

@@ -11,8 +11,9 @@ copy is found with vswhere), the Vulkan SDK tools and Python; finds your files i
 identifies them by SHA-256 (`tools/setup/known_files.json`: both known disc editions, TU3, the 9 DLC packs, every disc
 file; hashes only); extracts them unchanged into `skate 3 files\prepared\{game,tu3,dlc}` with the in-repo readers
 `tools/setup/xdvdfs.py` (disc images, game-only or full-disc) and `tools/setup/stfs.py` (TU and DLC packages, hash-chain
-walk, the CON duplicate-table quirk of "Time is Money"); downloads the pinned ReXGlue SDK 0.10.0 win-amd64 zip (SHA-256)
-and ReXGlue's `thirdparty/disasm` source from the v0.10.0 tag (content hash) into `.deps\`; writes
+walk, the CON duplicate-table quirk of "Time is Money"); downloads ReXGlue's `thirdparty/disasm` source from the v0.10.0
+tag (content hash) into `.deps\` (the SDK zip it fetched before is gone since branch `xex-reader`: the TU3 image comes from
+the in-repo XEX2 reader, `research/XEX_READER.md`); writes
 `prepared\setup.json`; then `cmake --preset game`, build, `ctest --preset game`. A re-run only rehashes changed files.
 
 **Findings on the way.**
@@ -26,7 +27,7 @@ and ReXGlue's `thirdparty/disasm` source from the v0.10.0 tag (content hash) int
   (`tools/retail_cache/deck_seed.inc`) until that constructor is ported.
 
 **The build makes the game-derived code** (`cmake/Skate3GameFiles.cmake`, into `build\<preset>\generated`, rebuilt
-when a generator changes): the TU3 image (`skate3_xex_dump`), the 9 physics transcriptions (`skate3_ppc_listing` +
+when a generator changes): the TU3 image (`skate3_xex_dump`, the in-repo XEX2 reader), the 9 physics transcriptions (`skate3_ppc_listing` +
 `prepare_generated_code.py`) and the native world / shadow shaders (`skate3_xenos_translate` + `shader_math.py` +
 generators). All 13 files are **byte-identical** to the hand-made `src/generated` set. `src/generated` is only a warned
 fallback for checkouts without game files (and still the source of `character_native.glsl`, Tier 3).
@@ -138,7 +139,7 @@ skate 3 cpp\                         the git repo
       dlc\<package>\<name>.big       taken out of each DLC package, unchanged
       setup.json                     receipt: what was found, the hashes, tool versions, what's missing
   local\                             ignored: your own machine's files (saves, profile, config.ini, online key, caches)
-  .deps\                             ignored: pinned third-party downloads (ReXGlue SDK, its disassembler source)
+  .deps\                             ignored: pinned third-party downloads (ReXGlue's disassembler source)
   build\<preset>\                    ignored: build output, including all generated code and shaders
 ```
 
@@ -154,9 +155,9 @@ Rules this gives:
   `src/generated` is old" bug (the magenta ticker in playtest 296086).
 - **`local\` replaces the personal part of `private\`.** The build reads nothing from `local\` except the optional
   online release key on the online branch.
-- **Where TU3 fits:** it's its own input folder. It isn't on the disc, and its hash is checked on its own. With the
-  ReXGlue SDK, which setup downloads, the game also maps `default.xex` + TU3 at run time (`retail_tu3.cpp`), so
-  `tu3-mapped.bin` is only a build input for code generation.
+- **Where TU3 fits:** it's its own input folder. It isn't on the disc, and its hash is checked on its own. The game
+  maps `default.xex` + TU3 at run time with the in-repo XEX2 reader (`retail_tu3.cpp`, `xex/`, research/XEX_READER.md),
+  so `tu3-mapped.bin` is only a build input for code generation.
 - **Worktrees and side sessions:** set the user environment variable `SKATE3_FILES` to the main checkout's
   `skate 3 files` once. Every worktree and build then finds the game files, so the `private` / `work` /
   `src\generated` junctions are no longer needed. Only `research\private` stays a junction, for research tools.
@@ -213,7 +214,7 @@ so a merge that changes a generator rebuilds its output):
 
 | Output | Made from | Tools |
 |---|---|---|
-| TU3 image `tu3-mapped.bin` | `prepared\game\default.xex` + `prepared\tu3\default.xexp` | `skate3_xex_dump` (ReXGlue SDK from `.deps`), hash-checked (`740f1780...` / body `2a7153dd...`) |
+| TU3 image `tu3-mapped.bin` | `prepared\game\default.xex` + `prepared\tu3\default.xexp` | `skate3_xex_dump` (the in-repo XEX2 reader, `xex/`; the ReXGlue SDK until branch `xex-reader`), hash-checked (`f4aa113e...` / body `2a7153dd...`; the `740f1780...` recorded before was an older ReXGlue dump, research/XEX_READER.md) |
 | 9 physics transcriptions `*.inc` | TU3 image | `skate3_ppc_listing` (disasm source from `.deps`), `prepare_generated_code.py`, `listing_transcriber` |
 | `world_native.glsl/.json`, `shadow_native.glsl/.json` | `prepared\game\data\big\shaders_final.big` | in-repo `skate3_xenos_translate`, `shader_math.py`, Vulkan SDK spirv tools. Pillow is no longer needed after a small import fix in the generators. |
 | `online_release.inc` (online branch, already built this way) | `local\online\release-*.txt` | `skate3_online_release_gen` |

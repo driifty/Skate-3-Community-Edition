@@ -1,3 +1,41 @@
+XEX READER (2026-11-18, Claude side session; user asked on 2026-11-17 why the build has rexruntime.dll, then "get going").
+Branch `xex-reader` off main b64d7ae, worktree `..\skate3-xex-reader` (junctions private, work, research\private, .deps, local,
+src\generated), test build `.TESTING BUILDS\builds\xex-reader`, launcher `.TESTING BUILDS\xex-reader.bat` (sound on, shared config).
+Committed on the branch as 1c0ad0e (user: "ye commit it"); main (with the ISO playtest 8ff56b3) merged INTO the branch and the
+playtest exe switched over (user: "Yes, do it here", 2026-11-18). Not merged into main, not pushed. Write-up: research/XEX_READER.md.
+- The ReXGlue SDK is gone from the runtime and setup. New library `xex/` (`skate3_xex`, in-repo, no third-party code: XEX2
+  headers, AES-128 / SHA-1, LZX, the xexp delta patch) maps your own default.xex + TU3 default.xexp. Its image is byte-identical
+  to ReXGlue 0.10.0's: SHA-256 f4aa113e..., body 2a7153dd..., 0x11B0000 bytes at 0x82000000, ~230 ms. The second disc edition
+  (media 5C087C2C) gives the same image. known_files.json `sha256` was 740f1780 = an OLDER ReXGlue dump that wrote loader values
+  into 34 bytes of kernel variable-import slots in page 0; it now records the raw image (body hash unchanged).
+- Game: retail_tu3.cpp uses the reader (STFS package or xexp); no SKATE3_RUNTIME_TU3 / find_package(rexglue) / DLL copy.
+  main.cpp maps once into `session.retail_executable` (`--exe-image` now loads into it too) and every consumer takes that image:
+  crossbar (pause_menu_host, which maps SETUP's prepared xex + xexp itself when a host passes none), stats, ScoreModule,
+  living-world and FTL leader scorable names (load_scorables(span)), music song tables (MusicSystem takes a span), water.
+  Nothing in the game reads private/menu/tu3-mapped.bin any more (allowlist -5 entries).
+- Build / setup: add_subdirectory(xex) after include(CTest); skate3_xex_dump (same CLI) is the reader; Skate3GameFiles needs no
+  SDK; root option SKATE3_BUILD_REX_DUMP removed; tools/setup/deps.json no longer downloads the SDK zip (disasm source stays);
+  generate_tu3_code.py checks the full and body hash; prepare_tu3.py is research-only. The 9 generated .inc files and the
+  image are identical to main's build\game.
+- Checks (Release, `.TESTING BUILDS\builds\xex-reader`, VS 2022, game-preset variables): ctest 204/204 (main's 201 + new
+  xex_reader_tu3_image, retail_stats_tu3, and board_world_split_query_runs that main's build\game predates); retail_stats_tests
+  with the TU3 STFS package passes; hidden smoke run (launcher args + --hidden --mute-audio --no-controller --frames 900):
+  "TU3 original executable mapped for frontend and scoring", crossbar Career 49 items, scoring "from the TU3 image", water
+  tables, no rexruntime.dll / no DLL beside the exe.
+- ISO playtest (main 8ff56b3, merged into this branch): the playtest exe now links skate3_retail_tu3 too (static runtime, no
+  DLL) and maps the ISO's `default.xex` + the title update itself. The title update sits next to the ISO:
+  `gamedata\TU_12K2276_000000C000000.00000000000O3` or a bare `gamedata\default.xexp` (a TU package in `gamedata\DLC\` is found
+  too; playtest_layout.hpp `title_update_xexp`, content type 0xB0000); none = a message box at start. `game_files::set_disc`
+  carries its xexp (default_xexp() never falls back to SETUP's copy in a playtest). `tools/make_playtest.py` links it from
+  `skate 3 files\Title Update` (`--title-update PATH`); `private/menu/tu3-mapped.bin` left tools/playtest_files.txt.
+  Checked after the merge (8e2bc93 + 05c766b): ctest 206/206; the playtest exe (build\playtest in the worktree) imports only
+  Windows DLLs + vulkan-1; a fresh playtest at M:\S3T\xex-reader-playtest run hidden without SKATE3_FILES: "title update Skate 3
+  Title Update #3", "TU3 original executable mapped", crossbar Career 49 items, scoring from the ISO + TU3 image, clean
+  shutdown, no dev-folder paths. Test builds: `.TESTING BUILDS\xex-reader.bat` (dev layout) and `xex-reader-playtest.bat`
+  (builds\xex-reader-playtest, the ISO playtest layout with the TU3 next to the ISO).
+- Left: private/menu/freeplay-roster.txt is still made offline from the image (export_freeplay_roster.py); tools/
+  private_build_bundle.py still packs an --exe-image; research tools that read an image file are unchanged.
+
 ISO PLAYTEST (2026-11-17 / 18, Claude side session; user: "the playtest should literally be just the iso file and pack all the
 dlls and shi into the exe have the root folder just have skate 3.exe and the living world thing be a toggle in the config shi",
 "i dont want a _internal file basically", "have a gamedata folder ... with the iso in and then in that folder also have a /DLC

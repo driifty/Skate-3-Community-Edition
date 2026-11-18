@@ -33,6 +33,12 @@ endif()
 target_include_directories(skate3_debug_viewer PUBLIC include PRIVATE src)
 target_link_libraries(skate3_debug_viewer PUBLIC skate3_renderer)
 target_compile_definitions(skate3_debug_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+# ==== xex reader ==== pause_menu_host.hpp maps your own default.xex + TU3 itself when its host hands it no image (xex/,
+# research/XEX_READER.md). A standalone viewer build without the root project has no reader and needs --exe-image.
+if(TARGET skate3_xex)
+  target_link_libraries(skate3_debug_viewer PUBLIC skate3_xex)
+  target_compile_definitions(skate3_debug_viewer PUBLIC SKATE3_HAS_XEX_READER=1)
+endif()
 
 # Console subsystem on purpose: load/pick diagnostics are printed to stdout.
 add_executable(skate3_viewer src/main.cpp)

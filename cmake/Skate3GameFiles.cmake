@@ -1,8 +1,8 @@
 # Your own Skate 3 files and what the build makes from them (research/DEV_SETUP.md).
 #
 # SETUP.cmd (tools/setup/setup.py) takes the game's files out of your ISO, title update and DLC packages,
-# unchanged, into "<SKATE3_FILES>/prepared" and downloads the pinned ReXGlue SDK and disassembler source into
-# .deps/. This file finds them and, at BUILD time, makes the game-derived code into ${CMAKE_BINARY_DIR}/generated:
+# unchanged, into "<SKATE3_FILES>/prepared" and downloads the pinned ReXGlue disassembler source into .deps/. This file
+# finds them and, at BUILD time, makes the game-derived code into ${CMAKE_BINARY_DIR}/generated:
 #   generated/tu3/*.inc      the 9 TU3 physics transcriptions (tools/setup/generate_tu3_code.py)
 #   generated/*_native.glsl  the native world / shadow shader equations (renderer/CMakeLists.txt)
 # Each is rebuilt when its inputs or generator scripts change, so nothing goes stale after a merge.
@@ -14,7 +14,6 @@
 #   SKATE3_RETAIL_XEX / _XEXP              prepared/game/default.xex, prepared/tu3/default.xexp
 #   SKATE3_GENERATED_DIR                   ${CMAKE_BINARY_DIR}/generated
 #   SKATE3_TU3_CODE_DIR, SKATE3_HAS_TU3_CODE, SKATE3_TU3_CODE_OUTPUTS   where the .inc files are / come from
-#   SKATE3_REXGLUE_FOUND                   the ReXGlue SDK (find_package(rexglue)) is available
 #   SKATE3_PYTHON                          Python 3.10+ for the build steps
 
 # ---- the folders
@@ -63,12 +62,8 @@ set(SKATE3_PYTHON "")
 if(Python3_Interpreter_FOUND)
   set(SKATE3_PYTHON "${Python3_EXECUTABLE}")
 endif()
-# ReXGlue SDK: the TU3 image dumper and the game's run-time TU3 reader (tools/deck_viewer/retail_tu3.cpp).
-find_package(rexglue CONFIG QUIET PATHS "${SKATE3_DEPS_DIR}/rexglue-sdk-0.10.0/win-amd64" NO_DEFAULT_PATH)
-if(NOT rexglue_FOUND)
-  find_package(rexglue CONFIG QUIET PATHS "${CMAKE_CURRENT_SOURCE_DIR}/private/tools/rexglue-sdk/win-amd64")
-endif()
-set(SKATE3_REXGLUE_FOUND ${rexglue_FOUND})
+# The TU3 image comes from the in-repo XEX2 reader (xex/, skate3_xex_dump); only the listing tool needs ReXGlue's
+# disassembler source.
 set(SKATE3_DISASM_DIR "${SKATE3_DEPS_DIR}/rexglue-disasm-0.10.0")
 
 # ---- the TU3 physics transcriptions
@@ -77,7 +72,7 @@ set(SKATE3_TU3_CODE_NAMES joint_build_82AE3BC8 ground_jump_82D93618 hook_angular
     hook_angular_only_82C05658 hook_frame_82C00940 hook_frame_82C00AF0 drive_build_82AE1AE8 part_set_transform_82BD4318)
 set(SKATE3_HAS_TU3_CODE OFF)
 set(SKATE3_TU3_CODE_OUTPUTS "")
-if(SKATE3_HAVE_GAME_FILES AND SKATE3_REXGLUE_FOUND AND SKATE3_PYTHON AND EXISTS "${SKATE3_DISASM_DIR}/dis-asm.h")
+if(SKATE3_HAVE_GAME_FILES AND SKATE3_PYTHON AND EXISTS "${SKATE3_DISASM_DIR}/dis-asm.h")
   set(SKATE3_TU3_CODE_DIR "${SKATE3_GENERATED_DIR}/tu3")
   set(SKATE3_HAS_TU3_CODE ON)
   set(SKATE3_TU3_CODE_FROM_GAME ON)
@@ -101,9 +96,6 @@ else()
                     "Run SETUP.cmd so the build makes them from your own game files.")
   elseif(SKATE3_HAVE_GAME_FILES)
     set(_skate3_missing "")
-    if(NOT SKATE3_REXGLUE_FOUND)
-      list(APPEND _skate3_missing "the ReXGlue SDK (${SKATE3_DEPS_DIR}/rexglue-sdk-0.10.0)")
-    endif()
     if(NOT EXISTS "${SKATE3_DISASM_DIR}/dis-asm.h")
       list(APPEND _skate3_missing "the ReXGlue disassembler source (${SKATE3_DISASM_DIR})")
     endif()
@@ -118,23 +110,11 @@ else()
 endif()
 
 if(SKATE3_TU3_CODE_FROM_GAME)
-  # The two helper tools, built here so a clean checkout needs nothing else.
+  # The listing tool, built here so a clean checkout needs nothing else (skate3_xex_dump, the image dumper, is xex/).
   enable_language(C)
   add_subdirectory("${SKATE3_DISASM_DIR}" "${CMAKE_BINARY_DIR}/rexglue-disasm" EXCLUDE_FROM_ALL)
   add_executable(skate3_ppc_listing EXCLUDE_FROM_ALL tools/ppc_listing/ppc_listing.c)
   target_link_libraries(skate3_ppc_listing PRIVATE disasm)
-  if(NOT TARGET skate3_xex_dump)
-    add_executable(skate3_xex_dump EXCLUDE_FROM_ALL tools/xex_dump.cpp)
-    target_compile_features(skate3_xex_dump PRIVATE cxx_std_23)
-    if(MSVC)
-      target_compile_options(skate3_xex_dump PRIVATE /utf-8)
-      set_property(TARGET skate3_xex_dump PROPERTY MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
-    endif()
-    target_link_libraries(skate3_xex_dump PRIVATE rex::system rex::kernel)
-    add_custom_command(TARGET skate3_xex_dump POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:skate3_xex_dump> $<TARGET_FILE_DIR:skate3_xex_dump>
-      COMMAND_EXPAND_LISTS)
-  endif()
   file(GLOB _skate3_transcriber_configs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/listing_transcriber/*.json")
   add_custom_command(
     OUTPUT ${SKATE3_TU3_CODE_OUTPUTS} "${SKATE3_TU3_CODE_DIR}/tu3-mapped.bin"

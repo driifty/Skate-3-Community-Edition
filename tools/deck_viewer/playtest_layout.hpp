@@ -7,6 +7,9 @@
 //   skate 3.exe            this program; the files the game cannot read from the ISO yet are packed onto its end (below)
 //   config.ini             the testers' settings (playtest_config.hpp; written with the defaults when missing)
 //   gamedata\<any>.iso     the player's Skate 3 disc image, read in place (assets::mount_container, nothing extracted)
+//   gamedata\<TU package>  ==== xex reader ==== the Title Update 3 package as it comes off the console
+//                          (TU_12K2276_000000C000000.00000000000O3) or a bare default.xexp (a package also in DLC\). The
+//                          game maps the ISO's default.xex + this default.xexp itself (research/XEX_READER.md).
 //   gamedata\DLC\<pkg>     the DLC packages as they come off the console (optional; each one found is mounted)
 //   gamedata\profile\      made by the game: the save (SKATER.P) and the career progress
 //   gamedata\input_configs RPCS3-style controller settings (F8 in the game opens the controller settings window)
@@ -67,7 +70,7 @@ struct Pack {
 };
 
 struct Layout {
-    fs::path exe, root, gamedata, iso, dlc, config, profile, input_configs, cache, files, log;
+    fs::path exe, root, gamedata, iso, dlc, title_update, config, profile, input_configs, cache, files, log;
     std::optional<Pack> pack;
     std::vector<std::string> notes; // what was found, for the log
 };
@@ -226,6 +229,29 @@ inline fs::path find_iso(const fs::path& gamedata) {
     return {};
 }
 
+// ==== xex reader ==== `p` as the Skate 3 title update: a bare default.xexp -> p; a Skate 3 title-update package (mounted
+// here) -> <p>\default.xexp. "" for anything else.
+inline fs::path title_update_xexp(const fs::path& p, std::vector<std::string>& notes) {
+    auto name = p.filename().string();
+    for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    std::error_code ec;
+    if (name == "default.xexp") {
+        if (!skate3::io::is_regular_file(p, ec)) return {};
+        notes.push_back("title update " + p.filename().string());
+        return p;
+    }
+    if (skate3::assets::identify_container(p) != skate3::assets::ContainerKind::package) return {};
+    try {
+        const auto m = skate3::assets::mount_container(p);
+        if (m.content_type != 0xB0000 || m.title_id != 0x454108E6 || !skate3::io::is_regular_file(p / "default.xexp", ec)) return {};
+        notes.push_back("title update " + m.display_name + " (" + p.filename().string() + ")");
+        return p / "default.xexp";
+    } catch (const std::exception& e) {
+        notes.push_back("package " + p.filename().string() + " skipped: " + e.what());
+        return {};
+    }
+}
+
 // Mounts the game files and unpacks the pack; throws with a message for the player.
 inline void prepare(Layout& l) {
     l.iso = find_iso(l.gamedata);
@@ -237,6 +263,10 @@ inline void prepare(Layout& l) {
     std::error_code ec;
     if (!skate3::io::is_regular_file(l.iso / "data" / "big" / "db.big", ec))
         throw std::runtime_error(l.iso.filename().string() + " is an Xbox 360 disc image, but not Skate 3 (it has no data\\big\\db.big).");
+    // ==== xex reader ==== the title update next to the ISO (where make_playtest.py puts it); one in DLC\ is taken below.
+    for (skate3::io::directory_iterator it(l.gamedata, ec), end; !ec && it != end && l.title_update.empty(); it.increment(ec))
+        if (it->is_regular_file()) l.title_update = title_update_xexp(skate3::io::plain_path(it->path()), l.notes);
+    ec.clear();
     std::size_t packs = 0;
     if (skate3::io::is_directory(l.dlc, ec))
         for (skate3::io::directory_iterator it(l.dlc, ec), end; !ec && it != end; it.increment(ec)) {
@@ -245,6 +275,10 @@ inline void prepare(Layout& l) {
             if (skate3::assets::identify_container(p) != skate3::assets::ContainerKind::package) continue;
             try {
                 const auto m = skate3::assets::mount_container(p);
+                if (m.content_type == 0xB0000) { // ==== xex reader ==== a title update, not DLC
+                    if (l.title_update.empty()) l.title_update = title_update_xexp(p, l.notes);
+                    continue;
+                }
                 ++packs;
                 l.notes.push_back("DLC " + m.display_name + " (" + p.filename().string() + ")" +
                                   (m.title_id != 0x454108E6 ? " - not a Skate 3 package, ignored by the game" : ""));
@@ -253,7 +287,11 @@ inline void prepare(Layout& l) {
             }
         }
     l.notes.push_back(std::to_string(packs) + " DLC package(s) in " + l.dlc.string());
-    skate3::game_files::set_disc(l.iso, l.dlc);
+    if (l.title_update.empty())
+        throw std::runtime_error("No Skate 3 title update in the gamedata folder.\n\nPut your Title Update 3 package "
+                                 "(TU_12K2276_000000C000000.00000000000O3) or its default.xexp in\n" + l.gamedata.string() +
+                                 "\nnext to the ISO and start the game again.");
+    skate3::game_files::set_disc(l.iso, l.dlc, l.title_update);
     skate3::io::create_directories(l.profile, ec);
     skate3::io::create_directories(l.input_configs, ec);
     skate3::io::create_directories(l.files, ec);
