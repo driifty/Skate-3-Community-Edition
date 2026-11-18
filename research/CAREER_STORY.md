@@ -1529,3 +1529,13 @@ OPEN: the game's ground riding owner (manual pitch, propulsion, carving), retail
   50 ticks then the kickflip out (recording: 50), the closing BS 5-0 / 50-50 / 5-0 run by the grind owner itself; Owned It,
   3 line leaves. Missed: BS_NOSESLIDE (the board comes in straight: a slide needs the air spin across the ledge that retail's
   KnownAir grind targeting / the trick's intent tuples give; the manager then offers a nosegrind for 3 ticks).
+* 2026-11-18: wipeouts and respawn on the leader (PathController, RECOVERED in the session notes tu3-ai-path-physics.md 5):
+  WipeoutBegin 8246EE30 (the follow challenge's 3.0 s + the frames to the respawn node, clamped [1.5, 7.9]), UpdateWipingOut
+  8246EA90, FindRespawnNode 8246ED68 (current node + 2 -> Path::FindSafeNodeIndex, ported from the Skate 2 port's path.rs),
+  TeleportToNode 8246E558 (+ FullReset, settle 8, the node velocity x 0.5 at settle 1 when within 5 cm), the stuck counters
+  (update_approximated_node: < 2.5 % of the expected advance; > 300 requests a wipeout, > 360 respawns; 150 before the path start;
+  none at the route's end). Triggers: stuck, the grind owner's wipeout requests, SKATE3_LEADER_BAIL_AT=<tick> (test). The graph
+  runs its wipeout phase with PhysOut state 300 (B_WIPEOUT_FLAIL_GESTURES) and gets one Teleporting 702 tick after the teleport
+  (TELEPORT tree -> riding; without it the graph stayed in the flail tree and he never rode off). HOST until the ragdoll (next): no
+  physical body, the body stays at the bail point while the board goes free; no physics bail rules (wo::check_*) yet.
+  Runs wipe1..3: forced bail at 1500 -> respawn 2 nodes ahead after 3.7 s, rides on, Owned It; unforced run unchanged.

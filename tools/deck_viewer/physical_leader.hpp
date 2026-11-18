@@ -40,6 +40,7 @@
 #include "skate3/joint_builder.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <bit>
 #include <cmath>
 #include <iostream>
@@ -150,6 +151,18 @@ public:
         }
         deck[3][1] = lw::sample_path(line, 0.f).position[1] + 0.02f;
         deck[3][3] = 0.f;
+        wiping_ = false;
+        wipe_request_.reset();
+        stuck_ = not_stuck_ = stuck_before_start_ = 0;
+        best_start_distance_ = 1e30f;
+        place_board(deck);
+        graph_->set_natural_stance(regular);
+        started_ = true;
+        std::cout << "PHYSICAL_LEADER start on " << route_.size() << " link(s) at " << deck[3][0] << ',' << deck[3][1] << ',' << deck[3][2]
+                  << " (board physics + own graphs, AI intents; settles " << settle_ << " ticks)" << std::endl;
+    }
+    // The deck placed and every owner reset (Actor teleport: start slot, TeleportToNode 8246E558).
+    void place_board(const bp::M& deck) {
         lab_.reset({deck[3][0], deck[3][1], deck[3][2]});
         bp::set_board_transform(lab_, deck);
         lab_.enter_ground();
@@ -163,7 +176,6 @@ public:
         time_on_ground_1352_ = signed_ground_time_1356_ = previous_spin_1360_ = time_since_input_1348_ = 0.f;
         spin_frames_1324_ = 0u;
         ground_enter(100u);
-        graph_->set_natural_stance(regular);
         graph_->reset_host_trackers();
         graph_->reset_reckoning({deck[2][0], deck[2][1], deck[2][2], 0.f});
         roots_ = rf::SkeletonRootFrames{};
@@ -171,9 +183,6 @@ public:
         board_animation_ = rf::BoardAnimation{};
         prepared_jump_ = {};
         last_ = gs::TickOutput{};
-        started_ = true;
-        std::cout << "PHYSICAL_LEADER start on " << route_.size() << " link(s) at " << deck[3][0] << ',' << deck[3][1] << ',' << deck[3][2]
-                  << " (board physics + own graphs, AI intents; settles " << settle_ << " ticks)" << std::endl;
     }
 
     void update(float dt, bool pinned, const std::optional<std::array<float, 3>>& follower, bool follower_wiping, const Band& band) override {
@@ -202,6 +211,11 @@ private:
     Leader(const research::DeckProfile& deck, std::unique_ptr<gs::GraphSkater> graph, const CollisionWorld& world, std::size_t mode)
         : lab_(deck), graph_(std::move(graph)), world_(world), physics_mode_(mode) {
         board_animation_settings_ = rf::BoardAnimationSettings::load(graph_->collections());
+        { // diagnostic: SKATE3_LEADER_BAIL_AT=<tick> forces a wipeout request on that board tick (tests the respawn)
+            char* v = nullptr; std::size_t n = 0;
+            if (_dupenv_s(&v, &n, "SKATE3_LEADER_BAIL_AT") == 0 && v) { bail_at_ = std::strtoull(v, nullptr, 10); }
+            std::free(v);
+        }
         // The game's ground owner (the player's settings: physics_ground of the mode, the smooth surface; DeckForceYOffset).
         try {
             ground_settings_ = gr::Settings::load(graph_->collections(), gs::physics_mode_key(physics_mode_), "smooth");
@@ -321,6 +335,7 @@ private:
         const float frames = line_speed > 1e-3f ? adjusted(line_speed) / line_speed : 1.f;
         const float last_predicted = predicted_;
         predicted_ = t_ + frames * kTick;
+        last_frames_ = frames;
 
         // Look-aheads: 2 frames (heading), 30 (speed), 45 (steering target).
         const auto soon = sample_ahead(t_, 2.f * kTick);
@@ -340,10 +355,32 @@ private:
         const float toward = dot(to_far, to_far) > 1e-5f ? wrap(yaw(to_far) - yaw(push)) : along;
         const float deviation = off >= tuning_.deviation_blend_distance ? toward : (along + toward) * 0.5f;
 
+        // HandleWipeouts / UpdateWipingOut 8246EA90 / UpdateSettling, the stuck counters (update_approximated_node) and the wipeout
+        // requests (stuck, the grind owner's requests); while wiping or settling Update() is not run (no intents).
+        if (!wiping_ && settle_ <= 0 && !pinned) count_stuck(last_t_, last_frames_, off);
+        last_t_ = t_;
+        if (bail_at_ && lab_.ticks() == *bail_at_ && !wiping_) { wipe_request_ = "SKATE3_LEADER_BAIL_AT (test)"; bail_at_.reset(); }
+        if (!wiping_ && wipe_request_) begin_wipeout(*wipe_request_);
+        wipe_request_.reset();
+        if (wiping_ && update_wiping_out()) return; // teleported: this tick ends at the respawn node
         anim::input::IntentMap intents;
         std::string sig;
-        const bool active = !pinned && settle_ <= 0;
-        if (settle_ > 0 && (!air_)) --settle_;
+        const bool active = !pinned && settle_ <= 0 && !wiping_;
+        if (settle_ > 0 && !air_ && !wiping_) {
+            --settle_;
+            // the counter reaching 1: the respawn node's recorded velocity x 0.5 (RESPAWN_ON_PATH_VELOCITY_SCALAR) when the deck is on
+            // the node (within 5 cm, 1 cm at node 0)
+            if (settle_ == 1) {
+                const std::size_t i = lw::node_at(line(), t_);
+                const auto& n = line().nodes[i];
+                const float r = i == 0 ? 0.01f : 0.05f;
+                const V3 e = sub(position, n.position);
+                if (!(n.flags & 8) && dot(e, e) < r * r) {
+                    lab_.set_linear_velocity({n.velocity[0] * 30.f, n.velocity[1] * 30.f, n.velocity[2] * 30.f});
+                    std::cout << "PHYSICAL_LEADER settled: node velocity x 0.5 at tick " << lab_.ticks() << std::endl;
+                }
+            }
+        }
         if (active && !air_ && !grinding_) {
             // Turn (TurnOnGround 82471070): Turn = BodySpin = KickTurn = -sign(dev) min(1, |dev| / full).
             const float full = tuning_.full_turn_deg * 0.017453293f;
@@ -448,7 +485,9 @@ private:
 
         // ---- the graphs
         graph_->set_intent_override(intents);
-        auto phase = air_ ? (takeoff_ ? gs::PhysicalPhase::takeoff : gs::PhysicalPhase::air) : gs::PhysicalPhase::ground;
+        const bool teleport_tick = teleported_;
+        teleported_ = false;
+        auto phase = wiping_ || teleport_tick ? gs::PhysicalPhase::wipeout : air_ ? (takeoff_ ? gs::PhysicalPhase::takeoff : gs::PhysicalPhase::air) : gs::PhysicalPhase::ground;
         // A grind: the grind state's PhysOut (state 400, the grind's animation name: MotionGraph OnBoard.Grinding.<NAME>) and its
         // reckoning call (the rail's heading, world up). HOST: retail's grind owner selects the family / approach / balance.
         std::optional<gs::PhysicalPublication> publication;
@@ -479,7 +518,11 @@ private:
                               << " family " << grind_->output().words_136_140[0] << " at tick " << lab_.ticks() << std::endl;
                 }
             }
-        } else if (grinding_) {
+        }
+        if (wiping_ || teleport_tick) { // WipeoutGround 300, then Teleporting 702 (its graph resets to the given stance) on the tick
+            publication.emplace();          // after the teleport (HOST: no wipeout owner's PhysOut beyond the state)
+            publication->state_16 = teleport_tick ? 702u : 300u;
+        } else if (grinding_ && !grind_) {
             phase = gs::PhysicalPhase::grind;
             publication.emplace();
             publication->state_16 = 400u;
@@ -505,6 +548,8 @@ private:
         }
         // Ground: the graph's own truck targets (the ported steering) and its push (82D948B8 speed change, HOST velocity).
         if (!air_) lab_.set_truck_targets({std::bit_cast<std::uint32_t>(out.truck_targets[0]), std::bit_cast<std::uint32_t>(out.truck_targets[1])});
+        if (wiping_) { wiping_tick(out); return; }
+        if (teleport_tick) std::cout << "PHYSICAL_LEADER teleport tick: graph " << out.tree << std::endl;
         process_input(out);
         if (grind_) select_state(out);
         if (!ground_settings_ && out.push_velocity) { const auto& v = *out.push_velocity; lab_.add_velocity({v[0], v[1], v[2]}); }
@@ -939,6 +984,135 @@ private:
         bp::set_board_transform(lab_, deck);
     }
 
+    // ---- wipeouts and respawn (PathController: WipeoutBegin 8246EE30, UpdateWipingOut 8246EA90, FindRespawnNode 8246ED68,
+    // TeleportToNode 8246E558; Path::FindSafeNodeIndex as the Skate 2 port's path.rs find_safe_node_index)
+    // The stuck counters (update_approximated_node, PC:1607): stuck when the approximated point advanced under 2.5 % of the frames the
+    // last predicted point expected while rolling; 25 unstuck ticks clear it; > 300 requests a wipeout, > 360 respawns; before the
+    // path start (node 0) 150 ticks without getting closer request one.
+    void count_stuck(float last_t, float expected_frames, float off) {
+        if (air_ || route_.empty()) return;
+        // the route's end: he has arrived and stops (the follow challenge's finish), not stuck
+        if (done_ || (link_ + 1 >= route_.size() && t_ >= line().seconds() - 1.f)) { stuck_ = stuck_before_start_ = 0; return; }
+        const bool before_start = lw::node_at(line(), t_) == 0 && link_ == 0;
+        if (before_start) {
+            if (off < best_start_distance_ - 0.01f) { best_start_distance_ = off; stuck_before_start_ = 0; }
+            else ++stuck_before_start_;
+        } else stuck_before_start_ = 0;
+        const float advanced = (t_ - last_t) * 60.f;
+        const bool stuck_now = expected_frames > 0.f && advanced < 0.025f * expected_frames;
+        if (stuck_now) { ++stuck_; not_stuck_ = 0; }
+        else if (++not_stuck_ > 25) stuck_ = 0;
+        if (stuck_ > 360 || stuck_before_start_ > 360) { std::cout << "PHYSICAL_LEADER stuck " << stuck_ << " ticks: respawn" << std::endl; teleport_to_node(find_respawn_node()); return; }
+        if (stuck_ > 300 || stuck_before_start_ > 150) wipe_request_ = stuck_ > 300 ? "stuck" : "stuck before the start";
+    }
+    // Path::FindSafeNodeIndex: from `index`, the first of three consecutive gentle ground nodes (slope^2 < 1) more than 45 frames
+    // after a trajectory and 15 after the air, outside air / flip / grind tricks. HOST: a trajectory is the first airborne node of a
+    // flight (the line has no extended node data).
+    std::size_t find_safe_node_index(std::size_t index) const {
+        const auto& nodes = line().nodes;
+        const std::size_t count = nodes.size();
+        int since_trajectory = 7200, since_air = 7200;
+        std::uint8_t current = 0;
+        bool was_air = false;
+        const auto step = [&](const lw::AiPathNode& n) {
+            const int frames = n.frames;
+            const bool air = (n.flags & 4) != 0;
+            const bool on_ground_trick = n.event == 1 && (n.trick_class == 5 || n.trick_class == 8 || n.trick_class == 9);
+            if (air && !was_air) since_trajectory = 0;
+            else if (on_ground_trick) since_trajectory = 7200;
+            else since_trajectory += frames;
+            since_air = air ? 0 : since_air + frames;
+            was_air = air;
+            if (n.event == 1) current = n.trick_class;
+            else if (n.event == 2) current = 0;
+        };
+        for (std::size_t at = 0; at < index && at < count; ++at) step(nodes[at]);
+        int run = 0;
+        std::size_t first = index;
+        for (std::size_t at = index; at < count; ++at) {
+            const auto& n = nodes[at];
+            step(n);
+            const float h = n.velocity[0] * n.velocity[0] + n.velocity[2] * n.velocity[2];
+            const float slope = h <= 0.001f * 1.f / 3600.f ? 0.f : n.velocity[1] * n.velocity[1] / h;
+            const bool ground_trick = current == 0 || current == 4 || current == 8 || current == 9;
+            if (since_trajectory > 45 && since_air > 15 && slope < 1.f && ground_trick) {
+                if (run == 0) first = at;
+                if (++run > 2) return first;
+            } else run = 0;
+        }
+        return count - 1;
+    }
+    std::size_t find_respawn_node() const { // current node + 2, clamped
+        const std::size_t count = line().nodes.size();
+        return find_safe_node_index(std::min(lw::node_at(line(), t_) + 2, count - 1));
+    }
+    void begin_wipeout(const std::string& why) {
+        if (grinding_ && grind_) grind_->exit(board_);
+        grinding_ = false;
+        grind_shown_.clear();
+        air_ = takeoff_ = false;
+        flight_.reset();
+        wiping_ = true;
+        wipe_ticks_ = 0;
+        respawn_node_ = find_respawn_node();
+        // GetMaxWipeoutDurationInSeconds: the follow challenge's 3.0 s, plus the frames to the respawn node, in [1.5, 7.9]
+        const float frames_ahead = std::max(0.f, line().time[respawn_node_] - t_) * 60.f;
+        max_wipeout_ = std::clamp(3.f + frames_ahead / 60.f, 1.5f, 7.9f);
+        lab_.enter_ground(); // the hook off: the board goes free
+        lab_.restore_linear_drag();
+        wipe_root_ = roots_.animation_to_world;
+        std::cout << "PHYSICAL_LEADER wipeout (" << why << ") at tick " << lab_.ticks() << ": respawn at node " << respawn_node_ << " of link " << link_
+                  << " in " << max_wipeout_ << " s" << std::endl;
+    }
+    // Returns true when this tick teleported him.
+    bool update_wiping_out() {
+        ++wipe_ticks_;
+        if (static_cast<float>(wipe_ticks_) / 60.f <= max_wipeout_) return false;
+        teleport_to_node(respawn_node_);
+        settle_ = 8;
+        return true;
+    }
+    void teleport_to_node(std::size_t index) {
+        const auto& line_ref = line();
+        index = std::min(index, line_ref.nodes.size() - 1);
+        const auto& n = line_ref.nodes[index];
+        const auto m = lw::pose_matrix(n.board, n.position);
+        bp::M deck = rf::kIdentity;
+        for (int c = 0; c < 4; ++c) deck[c] = {m[c * 4], m[c * 4 + 1], m[c * 4 + 2], 0.f};
+        if (n.flags & 1) for (int c : {0, 2}) for (int k = 0; k < 3; ++k) deck[c][k] = -deck[c][k];
+        deck[3][1] += 0.02f;
+        deck[3][3] = 0.f;
+        if (grinding_ && grind_) grind_->exit(board_);
+        grinding_ = air_ = takeoff_ = false;
+        wiping_ = false;
+        flight_.reset();
+        aim_.reset();
+        recorded_launch_.reset();
+        deferred_pop_ = static_cast<std::size_t>(-1);
+        current_class_ = 0;
+        manual_ = 0.f;
+        held_.clear();
+        pulses_.clear();
+        joined_ = false; // FullReset 82468C10
+        settle_ = tuning_.settle_ticks;
+        stuck_ = not_stuck_ = stuck_before_start_ = 0;
+        t_ = predicted_ = last_t_ = line_ref.time[index];
+        for (std::size_t j = 0; j <= index; ++j) fired_.insert(link_ * 100000 + j); // the tricks behind the respawn stay done
+        selector_ = rf::StateSelector{};
+        selector_.reset_systems();
+        post_ = rf::PostInputPlayer{};
+        place_board(deck);
+        teleported_ = true;
+        std::cout << "PHYSICAL_LEADER respawn at node " << index << " of link " << link_ << " (t " << t_ << ") at tick " << lab_.ticks() << std::endl;
+    }
+    // A WipeoutGround tick (HOST until the ragdoll: the body stays where he fell, the graph in its wipeout phase, the board free).
+    void wiping_tick(gs::TickOutput& out) {
+        roots_.animation_to_world = wipe_root_;
+        graph_->set_skeleton_root(wipe_root_);
+        last_ = out;
+        lab_.tick(world_);
+    }
+
     // ---- the game's grind owner (main.cpp game_owner_tick)
     // The leader's PhysicalStateId: a grind state, else his own ground / takeoff (GroundAnimation) / air.
     PS mapped() const { return grinding_ ? grind_state_ : air_ ? (takeoff_ ? PS::GroundAnimation : PS::PhysicsAir) : PS::PhysicsGround; }
@@ -956,7 +1130,8 @@ private:
         board_.set_wheel_angular_drag = [this](std::size_t w, float drag) { lab_.set_angular_drag(w, drag); };
         board_.set_feet_collision_disabled = [](bool) {}; // HOST: a board-only leader has no foot volumes
         board_.request_wipeout = [this](std::size_t reason) {
-            std::cout << "PHYSICAL_LEADER grind wipeout request " << reason << " at tick " << lab_.ticks() << " (HOST: no wipeout owner yet)" << std::endl;
+            std::cout << "PHYSICAL_LEADER grind wipeout request " << reason << " at tick " << lab_.ticks() << std::endl;
+            if (!wipe_request_) wipe_request_ = "grind request " + std::to_string(reason);
         };
     }
     void grind_materials(grd::MaterialMode mode) { // 82D89DC0 / 82C090C0 (main.cpp grind_materials)
@@ -998,7 +1173,10 @@ private:
         gc.grab_min_height_2808 = out.grind_grab_min_height_2808;
         grind_->pre_update(materials);
         for (const std::size_t reason : grind_->post_update(materials))
-            std::cout << "PHYSICAL_LEADER grind engagement wipeout request " << reason << " at tick " << lab_.ticks() << " (HOST: no wipeout owner yet)" << std::endl;
+        {
+            std::cout << "PHYSICAL_LEADER grind engagement wipeout request " << reason << " at tick " << lab_.ticks() << std::endl;
+            if (!wipe_request_) wipe_request_ = "grind engagement " + std::to_string(reason);
+        }
         flags_2476_ = gp.flags_2476;
         const auto com = rf::transform_point(roots_.animation_to_world, {f(out.com[0]), f(out.com[1]), f(out.com[2]), 0.f});
         grind_->update_context(gc.board[3], {com[0], com[1], com[2], 0.f}, lock_distance_);
@@ -1233,6 +1411,15 @@ private:
     std::optional<Aim> aim_;
     struct Flight { V3 p0{}, v0{}; std::uint64_t tick = 0; float seconds = 0.f; };
     std::optional<Flight> flight_;
+    // wipeouts / respawn
+    bool wiping_ = false;
+    std::optional<std::string> wipe_request_;
+    int wipe_ticks_ = 0, stuck_ = 0, not_stuck_ = 0, stuck_before_start_ = 0;
+    float max_wipeout_ = 3.f, last_t_ = 0.f, last_frames_ = 1.f, best_start_distance_ = 1e30f;
+    std::size_t respawn_node_ = 0;
+    rf::Frame wipe_root_{};
+    std::optional<std::uint64_t> bail_at_;
+    bool teleported_ = false;
     int grind_ticks_ = 0;
     std::uint64_t takeoff_tick_ = 0, launch_tick_ = 0;
     rf::V4 prepared_jump_{};
