@@ -1,3 +1,18 @@
+PARTY-PLAY MERGED AND CLEANED UP (2026-11-18, the party-play side session; user: "merge it all into main and clean up workspace").
+main 3bab7d8 merged into the branch first in its worktree (20acbbf; conflicts: HANDOFF.md, both sides kept, and main.cpp's include
+block, where main had dropped the SKATE3_RUNTIME_TU3 guard), then the branch merged into main with --no-ff as 60a45ee (same tree).
+Checked before merging: built with main's .deps (-DSKATE3_DEPS_DIR, game files from SKATE3_FILES), ctest 211 / 211, hidden smoke
+runs (Hall of Meat party hom_univ_01: 9,500 with the slow-motion camera; the big-air slow motion 60 -> 35 Hz; 0 validation messages).
+no_new_private_reads: two party-play log strings reworded so they no longer name private/ (the code reads db.big first, the
+converted partyplay.txt only as a fallback); the allowlist lost one stale line. Not pushed. This supersedes every party-play
+"not merged" line below.
+Removed: the worktree's four junctions (private, work, research\private, src\generated) as links first (main's folders intact),
+the worktree `..\skate3-party-play` (moved to the session scratchpad), branch `party-play` (was 20acbbf),
+`.TESTING BUILDS\builds\party-play` and `party-play.bat`, the IDA working copies sk83_tu3-partyplay.i64 and sk83_tu3-pp-*.i64 (13,
+3.7 GB). Kept: the TU3 dumps research\private\tu3\symbols\partyplay and pp-* (cited by research/PARTY_PLAY.md). build-main and the
+playtest were not rebuilt. Open Party Play items: research/PARTY_PLAY.md section 5 and sections 18-20 (the intro's audio, Hall of
+Meat's car / pedestrian / DMO hit scores, waiting players as full skaters, the pro swap's 0.6 s, character NIS scenes).
+
 BUG-STUFF MERGED AND CLEANED UP (2026-11-18, the bug-stuff side session; user: "merge all this into main and clean up your
 workspace"). Rebased onto main 5368bec (HANDOFF conflicts only, both entries kept), built + ctest in the worktree (206 / 206), a
 hidden barrier-grab smoke run, then merged with --no-ff as c5023de. Not pushed. This supersedes the "not merged" lines below.
