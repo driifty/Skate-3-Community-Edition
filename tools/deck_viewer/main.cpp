@@ -4312,6 +4312,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 else std::cout<<"SCORING unavailable: "<<score_feed.why()<<"\n";}
             catch(const std::exception& e){std::cout<<"SCORING unavailable: "<<e.what()<<"\n";}
         }
+        std::shared_ptr<skate3::viewer::physical_leader::Leader> physical_leader; // ==== career story ==== (attach_grinds below)
         if(graph_enabled){
             std::string why;
             const bool attached=
@@ -4364,7 +4365,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::string pl_why;
                     const auto began=std::chrono::steady_clock::now();
                     auto leader=skate3::viewer::physical_leader::Leader::create(profile,{anim_assets,db,physics_mode},*part_profile,world,pl_why);
-                    if(leader){lw_system->set_physical_leader(leader);
+                    if(leader){lw_system->set_physical_leader(leader);physical_leader=leader;
                         std::cout<<"PHYSICAL_LEADER ready ("<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms): the follow leader rides his own board physics and graphs\n";}
                     else std::cout<<"PHYSICAL_LEADER unavailable: "<<pl_why<<'\n';
                 }
@@ -4970,6 +4971,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"GRINDS static provider: "<<viewer.map_rails().size()<<" rails, "<<grind->provider().primitives().size()
                      <<" primitives, "<<grind->provider().asset_count()<<" source sections (grind_world.hpp); grind manager, states 400..405 / 701\n";
             if(!host_park_grinds)grind->set_placed(dropper_live::placed_objects(viewer,options.map.stem().string()),dropper_live::placed_pieces(viewer)); // ==== park grinds ====
+            if(physical_leader)physical_leader->attach_grinds(viewer.map_rails(),viewer.map_grind_extensions()); // ==== career story ==== the leader's own grind owner
             if(grind_edges_radius>0.f)for(const auto& e:grind->provider().primitives()){ // --grind-edges
                 const float mx=(e.start[0]+e.end[0])*.5f-spawn.x,mz=(e.start[2]+e.end[2])*.5f-spawn.z;
                 if(mx*mx+mz*mz>grind_edges_radius*grind_edges_radius)continue;

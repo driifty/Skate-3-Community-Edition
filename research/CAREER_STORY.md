@@ -1512,3 +1512,20 @@ OPEN: the game's ground riding owner (manual pitch, propulsion, carving), retail
   response, hang-ups or wipeout requests. Runs ground1..3: the route Owned It, 4 line leaves (was 7), the nose manual tips the
   board (manual target -13..-14 deg, measured -15 deg against the reckoning ground; -32 deg world pitch down the plaza bank) and
   holds 5.2..6.2 m/s like the recording.
+* 2026-11-18: the GAME's grind owner on the leader (physical_leader.hpp select_state / grind_update; main.cpp attach_grinds
+  after the player's ViewerGrind): his own ViewerGrind on the map's static rails and his own TrajectoryWorld, GrindManager
+  PreUpdate 82D8A828 / PostUpdate 82D8AB08, PostInput 82DB5588 (run_post_input: the jump edge filter and latches),
+  CalcSuggestedState 82D8ADE8 (state_selector.hpp) choosing grind states 400..405 / Nonspecific 701 from the manager's
+  investigation, the grind Enter / Exit / Update (common 82D3F4E8, Nonspecific 82D42DF0) with the lab adapters, Fill 82D40EA0,
+  the chromosome 82DEE508 / contact conditioner 82DF0640 and the Grinds PhysOut to his graph, Grinds 318 / 322 -> 2468 bits 9 / 8.
+  Grind nodes no longer force a grind (Rust PC: "grind entry is physics"); the recorded grind name only shows in the log.
+  HOST: (1) no trajectory selector / KnownAir for the leader: a pop is aimed (LaunchAIPath / AIPathIsUseable stand-in, take-off
+  within 2.245 m of the recorded one) at the recorded flight's end (first non-airborne node or grind start) in the recorded
+  flight time and the deck is kept on that ballistic path until then (the animated board's hook otherwise lifted it ~0.6 m
+  over the first ledge); the same for a grind pop once the state leaves for the air; (2) a pop crossed while airborne waits
+  until 8 ticks on a rail / 3 on the ground (dropped after 0.6 s); (3) ground <-> air changes stay the leader's own (only the
+  grind / 701 results of the selector are taken); (4) no wipeout owner (requests logged), no foot volumes, no placed park rails.
+  Runs grind1..5 (ftl_univ_03): BS_SALAD -> FS 5-0 15 ticks then the ollie out (recording: 15), FS_50_50 on the Cove ledge
+  50 ticks then the kickflip out (recording: 50), the closing BS 5-0 / 50-50 / 5-0 run by the grind owner itself; Owned It,
+  3 line leaves. Missed: BS_NOSESLIDE (the board comes in straight: a slide needs the air spin across the ledge that retail's
+  KnownAir grind targeting / the trick's intent tuples give; the manager then offers a nosegrind for 3 ticks).

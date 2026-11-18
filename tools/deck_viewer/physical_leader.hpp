@@ -17,8 +17,17 @@
 //   - on the ground the game's ground riding owner (PhysicsGround Update 82D37C88: ground_riding.hpp update_after_steering, the
 //     player's main.cpp ground_update) on the ProcessInput subset it reads, with the graph's truck targets,
 //   - SkeletonRootFrames (82BE0318) for the body's placement on the simulated board.
-// Not yet: grinds (ViewerGrind), wipeouts, off-board walking (stage 3).
+//   - the game's grind owner (2026-11-18): the player's ViewerGrind (GrindManager PreUpdate / PostUpdate, grind states 400..405
+//     and Nonspecific 701, Fill / chromosome / publication) on this board, with PostInput 82DB5588 and CalcSuggestedState
+//     82D8ADE8 (state_selector.hpp) choosing the grind states from the manager's investigation. Grinds are not forced by the
+//     line (Rust PC: "grind entry is physics"); the pop onto the rail is still the HOST recorded launch (no trajectory selector,
+//     so no KnownAir grind lock).
+// Not yet: wipeouts, off-board walking (stage 3).
 #include "graph_skater.hpp"
+#include "grind_owner.hpp"
+#include "state_selector.hpp"
+#include "physical_player.hpp"
+#include "air_trajectory.hpp"
 #include "skeleton_root.hpp"
 #include "board_animation.hpp"
 #include "ground_riding.hpp"
@@ -47,6 +56,10 @@ namespace rf = skate3::viewer::reference;
 namespace lw = skate3::viewer::living_world;
 namespace bp = skate3::viewer::offboard_owner::board_pose;
 namespace gr = skate3::viewer::reference::ground;
+namespace gro = skate3::viewer::grind_owner;
+namespace grd = skate3::viewer::reference::grind;
+namespace tr = skate3::viewer::reference::trajectory;
+using PS = skate3::viewer::reference::PhysicalStateId;
 
 // ai_skater / physics_ai default values of the retail db.big (session notes tu3-ai-path-physics.md section 4: RECOVERED; HOST: written
 // here, not read from db.big at run time yet).
@@ -76,6 +89,24 @@ public:
         return leader;
     }
 
+    // The map's grind rails (main.cpp builds the player's ViewerGrind from the same lists): this leader's own grind owner on his own
+    // TrajectoryWorld over the shared collision world. HOST: the static rails only (no placed park objects / props).
+    void attach_grinds(const std::vector<assets::SkateRail>& rails, const std::vector<assets::SkateExtension>& extensions) {
+        try {
+            const auto& c = graph_->collections();
+            trajectory_world_ = std::make_unique<tr::TrajectoryWorld>(world_);
+            grind_ = std::make_unique<gro::ViewerGrind>(c, rails, extensions, *trajectory_world_);
+            lock_distance_ = tr::grind_lock_distance(c, gs::physics_mode_key(physics_mode_));
+            selector_settings_ = rf::StateSelectorSettings::load(c);
+            bind_grind_board();
+            std::cout << "PHYSICAL_LEADER grinds: the game's grind owner on " << grind_->provider().primitives().size()
+                      << " rail primitives, lock distance " << lock_distance_ << " m" << std::endl;
+        } catch (const std::exception& e) {
+            std::cout << "PHYSICAL_LEADER grinds unavailable (" << e.what() << "): the recorded rail instead" << std::endl;
+            grind_.reset();
+        }
+    }
+
     void start(const std::vector<const lw::AiPath*>& route, const std::optional<std::array<float, 16>>& spawn,
                const std::unordered_map<int, std::string>& names, bool regular) override {
         route_ = route;
@@ -91,7 +122,16 @@ public:
         manual_ = 0.f;
         held_.clear();
         fired_.clear();
+        if (grinding_ && grind_) grind_->exit(board_);
         grinding_ = false;
+        grind_state_ = last_state_ = PS::PhysicsGround;
+        selector_ = rf::StateSelector{};
+        selector_.reset_systems();
+        post_ = rf::PostInputPlayer{};
+        state_timer_ = time_without_wheels_ = 0.f;
+        grind_shown_.clear();
+        deferred_pop_ = static_cast<std::size_t>(-1);
+        probe_lines_ = 40;
         recorded_launch_.reset();
         accumulator_ = 0.f;
         out_ = {};
@@ -236,7 +276,7 @@ private:
             ++link_;
             approx = project(position, 0.f, off);
             predicted_ = -1.f; // the crossing window starts at the new link's beginning
-            if (grinding_) end_grind("link end");
+            if (grinding_ && !grind_) end_grind("link end");
         }
         if (link_ + 1 >= route_.size() && approx >= line().seconds() - 2.f * kTick) done_ = true;
         t_ = approx;
@@ -304,7 +344,7 @@ private:
         std::string sig;
         const bool active = !pinned && settle_ <= 0;
         if (settle_ > 0 && (!air_)) --settle_;
-        if (active && !air_) {
+        if (active && !air_ && !grinding_) {
             // Turn (TurnOnGround 82471070): Turn = BodySpin = KickTurn = -sign(dev) min(1, |dev| / full).
             const float full = tuning_.full_turn_deg * 0.017453293f;
             float turn = std::min(1.f, std::fabs(deviation) / full);
@@ -330,13 +370,28 @@ private:
                 if (nodes[j].event == 1 && (nodes[j].trick_class == 1 || nodes[j].trick_class == 2))
                     for (std::size_t k = j; k < nodes.size() && line().time[k] - line().time[j] < 1.f; ++k)
                         if (nodes[k].flags & 4) { when = std::max(line().time[j] - 0.5f, line().time[k] - kPopLatency); break; }
-                if (air_ && nodes[j].event == 1 && (nodes[j].trick_class == 1 || nodes[j].trick_class == 2)) continue;
+                if (air_ && nodes[j].event == 1 && (nodes[j].trick_class == 1 || nodes[j].trick_class == 2)) {
+                    // HOST: a pop crossed in the air (this leader reached the rail later than the recording: no KnownAir lock) waits for
+                    // the board to be on something (ground or rail) instead of being lost; retail's AI is on the rail by then.
+                    if (when > last_predicted && when <= predicted_ && !fired_.count(link_ * 100000 + j)) deferred_pop_ = link_ * 100000 + j;
+                    continue;
+                }
                 if (when > last_predicted && when <= predicted_ && fired_.insert(link_ * 100000 + j).second) crossed = j;
+            }
+            const bool settled = grinding_ ? grind_ticks_ >= 8 : since_air_ >= 3;
+            if (!crossed && !air_ && settled && deferred_pop_ / 100000 == link_ && deferred_pop_ % 100000 < nodes.size()) {
+                const std::size_t j = deferred_pop_ % 100000;
+                if (t_ - line().time[j] > 0.6f) std::cout << "PHYSICAL_LEADER deferred pop dropped (" << (t_ - line().time[j]) << " s late)" << std::endl;
+                else if (fired_.insert(deferred_pop_).second) {
+                    crossed = j;
+                    std::cout << "PHYSICAL_LEADER deferred pop (crossed in the air) fired " << (t_ - line().time[j]) << " s after its node" << std::endl;
+                }
+                deferred_pop_ = static_cast<std::size_t>(-1);
             }
             if (crossed) start_trick(*crossed, intents, deviation, sig);
         }
         if (active && current_class_ == 4 /* grab or slide: held until EndTrick */) for (const auto& [k, v] : held_) intents.insert(k, v);
-        if (active && !air_) {
+        if (active && !air_ && !grinding_) {
             // Speed (GenerateSpeedIntents 8246BAA8): the recorded speed 30 frames ahead, rubber-banded.
             float desired = length(speed_velocity);
             if (off > tuning_.off_path_distance) desired = std::max(desired, tuning_.off_path_min_speed);
@@ -398,7 +453,33 @@ private:
         // reckoning call (the rail's heading, world up). HOST: retail's grind owner selects the family / approach / balance.
         std::optional<gs::PhysicalPublication> publication;
         std::optional<gs::GrindReckoningCall> grind_call;
-        if (grinding_) {
+        if (grind_) {
+            // The completed solve's grind publication (main.cpp graph_tick): chromosome 82DEE508 + contact conditioner 82DF0640 with
+            // the deck part and effective forward, then the Grinds PhysOut fields and the state's reckoning call for this graph tick.
+            gro::ViewerGrind::CompletedPose pose;
+            pose.deck_right = deck_v4(16);
+            pose.deck_forward = deck_v4(24);
+            pose.deck_position = pose.deck_com = deck_v4(4);
+            const float sign = last_.board_flipped ? -1.f : 1.f;
+            pose.effective_forward = {f(d[24]) * sign, f(d[25]) * sign, f(d[26]) * sign, 0.f};
+            pose.riding_fakie = last_.riding_fakie; // HOST: no physical feet (parts 19 / 15) on a board-only leader
+            pose.prepare_jump_439 = (flags_2468_ & 0x0020'0000u) != 0u;
+            grind_->condition(rf::state_value(mapped()), pose);
+            auto call = grind_->take_call();
+            if (grinding_) {
+                phase = gs::PhysicalPhase::grind;
+                publication.emplace();
+                publication->state_16 = rf::state_value(grind_state_);
+                grind_->publish(*publication, false, false);
+                grind_call = call;
+                const auto name = grind_->name();
+                if (name != grind_shown_) {
+                    grind_shown_ = name;
+                    std::cout << "PHYSICAL_LEADER grinding " << (name.empty() ? std::string("(none)") : name) << " state " << rf::state_value(grind_state_)
+                              << " family " << grind_->output().words_136_140[0] << " at tick " << lab_.ticks() << std::endl;
+                }
+            }
+        } else if (grinding_) {
             phase = gs::PhysicalPhase::grind;
             publication.emplace();
             publication->state_16 = 400u;
@@ -425,6 +506,7 @@ private:
         // Ground: the graph's own truck targets (the ported steering) and its push (82D948B8 speed change, HOST velocity).
         if (!air_) lab_.set_truck_targets({std::bit_cast<std::uint32_t>(out.truck_targets[0]), std::bit_cast<std::uint32_t>(out.truck_targets[1])});
         process_input(out);
+        if (grind_) select_state(out);
         if (!ground_settings_ && out.push_velocity) { const auto& v = *out.push_velocity; lab_.add_velocity({v[0], v[1], v[2]}); }
         if (ground_settings_ && !air_ && !grinding_) ground_update(out);
         prepare_jump(out);
@@ -435,16 +517,20 @@ private:
             air_ = takeoff_ = true;
             takeoff_tick_ = lab_.ticks();
         }
-        update_roots(out, !air_);
-        if (!air_) capture_board_error();
+        if (grind_ && grinding_) grind_update(out);
         else {
-            hook_from_animation(out, takeoff_);
-            if (takeoff_ && out.jump.jump) launch(out);
-            if (takeoff_ && !out.doing_trick && lab_.ticks() > takeoff_tick_) land("no pop");
+            update_roots(out, !air_);
+            if (!air_) capture_board_error();
+            else {
+                hook_from_animation(out, takeoff_);
+                if (takeoff_ && out.jump.jump) launch(out);
+                if (takeoff_ && !out.doing_trick && lab_.ticks() > takeoff_tick_) land("no pop");
+            }
         }
+        if (grind_) (void)grind_->fill(rf::state_value(mapped())); // Grinds PhysOut: reset 82DE3518 + grind Fill 82D40EA0
         // The line pull (AIPhysicsInput, Skateboard::UpdateAIPathFollowing): on the ground once joined, the deck velocity toward the
         // predicted point's recorded velocity (rubber-banded) every tick; outside 0.6 of the width also toward the line itself.
-        if (active && joined_ && !air_) assist(position, velocity, off, width, frames);
+        if (active && joined_ && !air_ && !grinding_) assist(position, velocity, off, width, frames);
         if ((current_class_ == 8 || intents.contains("Manual")) && out.tree != last_.tree) // a manual's states (diagnostic)
             std::cout << "PHYSICAL_LEADER manual tick " << lab_.ticks() << " tree " << out.tree << " state " << out.state << " Manual "
                       << intents.get("Manual").value_or(0.f) << " air " << air_ << " speed " << speed << " off " << off << " joined " << joined_
@@ -453,10 +539,23 @@ private:
                       << " measured " << manual_state_.measured_angle * 57.29578f << " correction " << manual_state_.angular_correction << std::endl;
         last_ = out;
         sig_ = sig;
+        // HOST stand-in for KnownAir (201) on the AI path's trajectory: the deck kept on the launched ballistic path to the recorded
+        // flight's end (the animated board's hook otherwise lifts it ~0.6 m over a ledge), until then or the first contact / grind.
+        if (flight_ && air_ && !takeoff_ && !grinding_) {
+            const float t = static_cast<float>(lab_.ticks() - flight_->tick + 1) * kTick;
+            if (t > flight_->seconds + 0.1f) flight_.reset();
+            else {
+                const auto& b = lab_.body();
+                const V3 p{flight_->p0[0] + flight_->v0[0] * t, flight_->p0[1] + flight_->v0[1] * t - 4.9f * t * t, flight_->p0[2] + flight_->v0[2] * t};
+                lab_.set_linear_velocity({(p[0] - f(b[4])) / kTick, (p[1] - f(b[5])) / kTick, (p[2] - f(b[6])) / kTick});
+            }
+        } else if (!air_ || grinding_) flight_.reset();
         lab_.tick(world_);
-        if (grinding_) run_grind(frames);
+        state_timer_ += lab_.timestep();
+        if (grinding_ && !grind_) run_grind(frames);
         if (air_) { since_air_ = 0; }
         else ++since_air_;
+        grind_ticks_ = grinding_ ? grind_ticks_ + 1 : 0;
         if (air_ && !takeoff_ && lab_.ticks() > launch_tick_ + 10) {
             bool wheels = false;
             for (const auto& c : lab_.last_contacts()) wheels = wheels || (c.body_a < 4 && c.normal.y > 0.5f);
@@ -466,8 +565,8 @@ private:
 
     void start_trick(std::size_t k, anim::input::IntentMap& intents, float deviation, std::string& sig) {
         const auto& n = line().nodes[k];
-        if (n.event == 2) { current_class_ = 0; manual_ = 0.f; held_.clear(); if (grinding_) end_grind("EndTrick"); return; }
-        if (grinding_) end_grind("next trick");
+        if (n.event == 2) { current_class_ = 0; manual_ = 0.f; held_.clear(); if (grinding_ && !grind_) end_grind("EndTrick"); return; }
+        if (grinding_ && !grind_) end_grind("next trick");
         current_class_ = n.trick_class;
         manual_ = 0.f;
         held_.clear();
@@ -481,7 +580,23 @@ private:
             // trajectory selector's AI path launch).
             recorded_launch_.reset();
             for (std::size_t j = k; j < line().nodes.size() && line().time[j] - line().time[k] < 1.f; ++j)
-                if (line().nodes[j].flags & 4) { const auto& v = line().nodes[j].velocity; recorded_launch_ = V3{v[0] * 60.f, v[1] * 60.f, v[2] * 60.f}; break; }
+                if (line().nodes[j].flags & 4) {
+                    const auto& v = line().nodes[j].velocity;
+                    recorded_launch_ = V3{v[0] * 60.f, v[1] * 60.f, v[2] * 60.f};
+                    // HOST stand-in for LaunchAIPath 82D67A00 (the selector takes the node's recorded trajectory, AIPathIsUseable
+                    // 82D67B50): the recorded flight's end, the first node back on something (not airborne) or a grind start, and its
+                    // flight time from this first airborne node; launch() aims the board there.
+                    aim_.reset();
+                    const auto& path = line();
+                    for (std::size_t e = j + 1; e < path.nodes.size() && path.time[e] - path.time[j] < 3.f; ++e) {
+                        const auto& m = path.nodes[e];
+                        if ((m.event == 1 && m.trick_class == 5) || !(m.flags & 4)) {
+                            aim_ = Aim{path.nodes[j].position, m.position, path.time[e] - path.time[j], m.event == 1 && m.trick_class == 5};
+                            break;
+                        }
+                    }
+                    break;
+                }
             sig += 'T';
             std::cout << "PHYSICAL_LEADER trick " << gesture << " (" << name << ") at tick " << lab_.ticks() << std::endl;
             break;
@@ -503,7 +618,15 @@ private:
             pulses_ = {{"Trick", 1.f}, {name == "bsrevert" ? "SlideBs180" : "SlideFs180", 1.f}};
             current_class_ = 0;
             break;
-        case 5: { // a grind: HOST stand-in for the grind owner (ViewerGrind, grind states 400..405), see run_grind
+        case 5: { // a grind
+            if (grind_) { // the grind owner: entry is physics (the manager's investigation, CalcSuggestedState); the node only records it
+                grind_scorable_ = n.trick;
+                probe_lines_ = 0;
+                grind_node_position_ = n.position;
+                std::cout << "PHYSICAL_LEADER grind node " << name << " at tick " << lab_.ticks() << (grinding_ ? " (grinding)" : " (not on a rail)") << std::endl;
+                break;
+            }
+            // HOST stand-in without the grind owner: the board carried along the recorded rail (run_grind)
             std::string up;
             for (char c : name) up.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
             grind_name_ = up;
@@ -551,9 +674,13 @@ private:
         for (const auto& c : lab_.last_contacts()) { if (c.body_a < 4) wheel[c.body_a] = true; else if (c.body_a < 6) truck_contact = true; else if (c.body_a == 6) deck_contact = true; }
         wheel_count_ = 0;
         for (const bool w : wheel) wheel_count_ += w ? 1 : 0;
+        time_without_wheels_ = wheel_count_ > 0 ? 0.f : time_without_wheels_ + lab_.timestep();
+        wheels_ = wheel;
         flags_2468_ = 0x2000u | (out.jump.jump ? 0x0040'0000u : 0u) | (out.jump.prepare_jump ? 0x0020'0000u : 0u) | out.attribute_flags_2468
                     | (out.board_flipped ? 0x0010'0000u : 0u) | (deck_contact ? 0x0001'0000u : 0u) | (truck_contact ? 0x0002'0000u : 0u)
-                    | (wheel_count_ > 0 || truck_contact || deck_contact ? 0x4000u : 0u) | out.ground.flags_2468;
+                    | (wheel_count_ > 0 || truck_contact || deck_contact ? 0x4000u : 0u) | out.ground.flags_2468
+                    // the completed tick's Grinds PhysOut 318 -> bit 9, 322 -> bit 8 (main.cpp; select_grind's air variant)
+                    | (grind_ && grind_->output().flag_318 ? 0x200u : 0u) | (grind_ && grind_->output().flag_322 ? 0x100u : 0u);
         flags_2472_ = out.attribute_flags_2472 | out.ground.flags_2472 | rf::wheel_contact_bits_2472(wheel, out.board_flipped);
         flags_2476_ = (out.body_flipping ? 0x0400'0000u : 0u) | (out.ground.mirrored_2476_bit2 ? 4u : 0u) | out.ground.flags_2476;
         flags_2488_ = (flags_2488_ & 0x001F'FFFFu) | out.attribute_flags_2488 | (1u << 22);
@@ -737,6 +864,26 @@ private:
         takeoff_ = false;
         launch_tick_ = lab_.ticks();
         // HOST: the line's recorded launch (retail's trajectory selector follows the AI path's recorded trajectory).
+        if (recorded_launch_ && aim_ && aim_->seconds > 0.1f) {
+            // The ballistic launch from this deck to the recorded flight's end in the recorded flight time (g 9.8, 0xC11CCCCD), while the
+            // launch is within AIPathIsUseable's 2.245 m (|err|^2 < 5.04) of the recorded take-off.
+            const V3 p0{f(deck[4]), f(deck[5]), f(deck[6])};
+            const V3 e = sub(p0, aim_->from);
+            if (dot(e, e) < 5.04f) {
+                const float t = aim_->seconds;
+                const V3 v{(aim_->to[0] - p0[0]) / t, (aim_->to[1] - p0[1]) / t + 0.5f * 9.8f * t, (aim_->to[2] - p0[2]) / t};
+                lab_.set_linear_velocity({v[0], v[1], v[2]});
+                flight_ = Flight{p0, v, lab_.ticks(), t};
+                std::cout << "PHYSICAL_LEADER pop at tick " << lab_.ticks() << ": aimed at the recorded " << (aim_->grind ? "grind start " : "landing ")
+                          << aim_->to[0] << ',' << aim_->to[1] << ',' << aim_->to[2] << " in " << t << " s: " << v[0] << ',' << v[1] << ',' << v[2]
+                          << " (recorded launch " << (*recorded_launch_)[0] << ',' << (*recorded_launch_)[1] << ',' << (*recorded_launch_)[2]
+                          << ", take-off " << std::sqrt(dot(e, e)) << " m off)" << std::endl;
+                recorded_launch_.reset();
+                aim_.reset();
+                return;
+            }
+        }
+        aim_.reset();
         if (recorded_launch_) {
             lab_.set_linear_velocity({(*recorded_launch_)[0], (*recorded_launch_)[1], (*recorded_launch_)[2]});
             std::cout << "PHYSICAL_LEADER pop at tick " << lab_.ticks() << ": graph velocity y " << f(jump[1]) << " m/s, recorded launch "
@@ -744,10 +891,10 @@ private:
         } else std::cout << "PHYSICAL_LEADER pop at tick " << lab_.ticks() << ": velocity y " << f(jump[1]) << " m/s (no recorded launch)" << std::endl;
         recorded_launch_.reset();
     }
-    void land(const char* why) {
+    void land(const char* why, std::uint32_t previous_category = 200u) {
         lab_.enter_ground();
         lab_.restore_linear_drag();
-        ground_enter(200u);
+        ground_enter(previous_category);
         if (air_ && !takeoff_) std::cout << "PHYSICAL_LEADER " << why << " at tick " << lab_.ticks() << " (" << (lab_.ticks() - launch_tick_) << " ticks of air)" << std::endl;
         air_ = takeoff_ = false;
         if (current_class_ == 1 || current_class_ == 2 || current_class_ == 4) { current_class_ = 0; held_.clear(); }
@@ -790,6 +937,193 @@ private:
             }
         }
         bp::set_board_transform(lab_, deck);
+    }
+
+    // ---- the game's grind owner (main.cpp game_owner_tick)
+    // The leader's PhysicalStateId: a grind state, else his own ground / takeoff (GroundAnimation) / air.
+    PS mapped() const { return grinding_ ? grind_state_ : air_ ? (takeoff_ ? PS::GroundAnimation : PS::PhysicsAir) : PS::PhysicsGround; }
+    void bind_grind_board() { // main.cpp grind_board: the lab adapters of the native board calls
+        board_.apply_world_force = [this](const rf::V4& force, const rf::V4& point) { lab_.add_deck_world_force({force[0], force[1], force[2]}, {point[0], point[1], point[2]}); };
+        board_.set_hook_transform = [this](const grd::Frame4& frame) {
+            research::AnimationPoseFrame pose;
+            for (unsigned c = 0; c < 4; ++c) for (unsigned k = 0; k < 4; ++k) pose.board[c][k] = std::bit_cast<std::uint32_t>(frame[c][k]);
+            lab_.set_hook_target(research::animation_board_quaternion(pose.board, research::reference_joint_build_candidate()), pose.board);
+        };
+        board_.enable_angular_only = [this] { lab_.enter_air(); };
+        board_.disable_animation = [this] { lab_.enter_ground(); };
+        board_.set_velocity_all = [this](const rf::V4& v) { lab_.set_linear_velocity({v[0], v[1], v[2]}); };
+        board_.set_deck_angular_drag = [this](float drag) { lab_.set_angular_drag(6, drag); };
+        board_.set_wheel_angular_drag = [this](std::size_t w, float drag) { lab_.set_angular_drag(w, drag); };
+        board_.set_feet_collision_disabled = [](bool) {}; // HOST: a board-only leader has no foot volumes
+        board_.request_wipeout = [this](std::size_t reason) {
+            std::cout << "PHYSICAL_LEADER grind wipeout request " << reason << " at tick " << lab_.ticks() << " (HOST: no wipeout owner yet)" << std::endl;
+        };
+    }
+    void grind_materials(grd::MaterialMode mode) { // 82D89DC0 / 82C090C0 (main.cpp grind_materials)
+        if (mode == grd::MaterialMode::Unchanged) return;
+        lab_.set_board_material_override(std::nullopt);
+        if (mode == grd::MaterialMode::Standard) lab_.set_wheel_material(lab_.standard_wheel_material());
+        lab_.set_grind_materials(mode == grd::MaterialMode::Grind);
+        lab_.set_collision_group(4);
+    }
+    // ProcessInput's grind part (GrindManager PreUpdate 82D8A828), PostInput 82DB5588 (GrindManager PostUpdate 82D8AB08 first, the
+    // jump edge filter and latches; no trajectory selector: bit 10 clear), CalcSuggestedState 82D8ADE8, then the leader's state change.
+    void select_state(const gs::TickOutput& out) {
+        const PS current = mapped();
+        if (current != last_state_) { state_timer_ = 0.f; last_state_ = current; }
+        const float dt = lab_.timestep();
+        const auto materials = [this](grd::MaterialMode mode) { grind_materials(mode); };
+        auto& gp = grind_->processed;
+        gp.state_2504 = gp.state_2508 = rf::state_value(current);
+        gp.category_2512 = rf::state_category(current);
+        gp.flags_2468 = flags_2468_; gp.flags_2472 = flags_2472_; gp.flags_2476 = flags_2476_; gp.flags_2484 = 0u; gp.flags_2488 = flags_2488_;
+        gp.velocity_400 = deck_v4(8);
+        gp.speed_2652 = rf::length(gp.velocity_400);
+        gp.wheel_count_2556 = wheel_count_;
+        gp.grind_words_2532_2536 = grind_->output().words_136_140;
+        gp.timestep_2604 = dt;
+        gp.state_timer_2664 = state_timer_;
+        gp.ground_normal_464 = {out.wheel_normal[0], out.wheel_normal[1], out.wheel_normal[2], out.wheel_normal[3]};
+        gp.up_544 = {out.reckoning_up[0], out.reckoning_up[1], out.reckoning_up[2], 0.f};
+        gp.com_velocity_608 = deck_v4(8); // board only: the deck velocity (main.cpp skater_com without a skater)
+        auto& gc = grind_->context;
+        gc.board = deck_frame();
+        gc.air_counter = selector_.post_grind_jump_counter;
+        gc.tip_state = gp.state_2504;
+        gc.air_targeting_grind_9653 = false; // HOST: no trajectory selector grind lock
+        gc.balance_2720 = out.balance_2720;
+        gc.translation_2796 = out.grind_translation_2796;
+        gc.stability_nudge_2800 = out.grind_stability_nudge_2800;
+        gc.up_down_2804 = out.grind_up_down_2804;
+        gc.grab_min_height_2808 = out.grind_grab_min_height_2808;
+        grind_->pre_update(materials);
+        for (const std::size_t reason : grind_->post_update(materials))
+            std::cout << "PHYSICAL_LEADER grind engagement wipeout request " << reason << " at tick " << lab_.ticks() << " (HOST: no wipeout owner yet)" << std::endl;
+        flags_2476_ = gp.flags_2476;
+        const auto com = rf::transform_point(roots_.animation_to_world, {f(out.com[0]), f(out.com[1]), f(out.com[2]), 0.f});
+        grind_->update_context(gc.board[3], {com[0], com[1], com[2], 0.f}, lock_distance_);
+        rf::PostInputFrame pin;
+        pin.flags_2468 = flags_2468_; pin.flags_2472 = flags_2472_;
+        pin.current_state_2508 = rf::state_value(current);
+        rf::run_post_input(post_, pin, [] { return false; });
+        flags_2468_ = pin.flags_2468; flags_2472_ = pin.flags_2472;
+        flags_2468_ |= gp.flags_2468 & 0x0004'0000u; // engagement wipeout bit 18 (post_input.rs)
+        rf::StateSelectionInput si;
+        auto& p = si.processed;
+        p.flags_2468 = flags_2468_; p.flags_2472 = flags_2472_; p.flags_2476 = flags_2476_; p.flags_2488 = flags_2488_;
+        p.category_2512 = rf::state_category(current);
+        p.wheel_contact_count_2556 = wheel_count_;
+        p.field_2572 = pin.state_frames_2572;
+        p.state_timer_2664 = state_timer_;
+        p.grind_type_1248 = grind_->investigation().family_1248;
+        p.grind_candidate_1488 = grind_->investigation().valid_1488;
+        p.grind_investigation_flags_1516 = grind_->investigation().flags_1516;
+        si.skateboard_contact_count_869 = static_cast<std::uint8_t>(wheel_count_);
+        si.board_body = {wheel_count_ > 0 ? 0.f : rf::bits(0x3E4CCCCDu), time_without_wheels_}; // HOST: no wheel lines
+        si.skeleton = {0u, 1.f, selector_settings_.animated_board_threshold};                  // HOST: never an animated board
+        si.normal_off_ground = selector_settings_.normal_off_ground;
+        si.skitching_off_ground = selector_settings_.skitching_off_ground;
+        const PS next = selector_.calculate(current, si);
+        if (current_class_ == 5 && !grinding_ && probe_lines_ < 40) { // diagnostic: a grind node without a grind state
+            ++probe_lines_;
+            const auto& g = grind_->investigation();
+            const auto& d = lab_.body();
+            std::cout << "PHYSICAL_LEADER grind probe tick " << lab_.ticks() << " state " << rf::state_value(current) << " -> " << rf::state_value(next)
+                      << " valid " << g.valid_1488 << " family " << g.family_1248 << " entry " << g.entry_kind_1252 << " flags1516 " << std::hex << g.flags_1516 << std::dec
+                      << " point " << g.point_1120[0] << ',' << g.point_1120[1] << ',' << g.point_1120[2] << " dir " << g.direction_1136[0] << ',' << g.direction_1136[2]
+                      << " deck " << f(d[4]) << ',' << f(d[5]) << ',' << f(d[6]) << " v " << f(d[8]) << ',' << f(d[9]) << ',' << f(d[10])
+                      << " Z " << f(d[24]) << ',' << f(d[26]) << " wheels " << wheel_count_ << " recorded " << grind_node_position_[0] << ','
+                      << grind_node_position_[1] << ',' << grind_node_position_[2] << std::endl;
+        }
+        const auto grindish = [](PS s) { return gro::ViewerGrind::is_grind_state(rf::state_value(s)); };
+        if (grindish(next)) {
+            if (grinding_ && next == grind_state_) return;
+            if (grinding_) grind_->exit(board_);
+            else { if (!air_) ground_exit(); air_ = takeoff_ = false; }
+            grind_->enter(rf::state_value(next), deck_frame(), board_);
+            grinding_ = true;
+            grind_state_ = next;
+            const auto& g = grind_->investigation();
+            std::cout << "PHYSICAL_LEADER grind enter " << rf::state_value(next) << " from " << rf::state_value(current) << " at tick " << lab_.ticks()
+                      << " | rail point " << g.point_1120[0] << ',' << g.point_1120[1] << ',' << g.point_1120[2] << " deck " << f(lab_.body()[4]) << ','
+                      << f(lab_.body()[5]) << ',' << f(lab_.body()[6]) << " speed " << rf::length(deck_v4(8)) << std::endl;
+            return;
+        }
+        if (!grinding_) return; // the ground / air changes stay the leader's own (HOST)
+        grind_->exit(board_);
+        grinding_ = false;
+        grind_shown_.clear();
+        recorded_launch_.reset();
+        if (rf::state_category(next) == 200u) {
+            lab_.enter_air();
+            air_ = true;
+            takeoff_ = false;
+            launch_tick_ = lab_.ticks();
+            if (aim_ && aim_->seconds > 0.1f) { // a pop off the rail: the same HOST AI-path launch as a ground pop (launch())
+                const V3 p0{f(lab_.body()[4]), f(lab_.body()[5]), f(lab_.body()[6])};
+                const V3 e = sub(p0, aim_->from);
+                if (dot(e, e) < 5.04f) {
+                    const float t = aim_->seconds;
+                    const V3 v{(aim_->to[0] - p0[0]) / t, (aim_->to[1] - p0[1]) / t + 0.5f * 9.8f * t, (aim_->to[2] - p0[2]) / t};
+                    lab_.set_linear_velocity({v[0], v[1], v[2]});
+                    flight_ = Flight{p0, v, lab_.ticks(), t};
+                    std::cout << "PHYSICAL_LEADER grind pop aimed at the recorded " << (aim_->grind ? "grind start " : "landing ") << aim_->to[0] << ','
+                              << aim_->to[1] << ',' << aim_->to[2] << " in " << t << " s (take-off " << std::sqrt(dot(e, e)) << " m off)" << std::endl;
+                }
+            }
+            aim_.reset();
+            std::cout << "PHYSICAL_LEADER grind exit " << rf::state_value(current) << " -> air " << rf::state_value(next) << " at tick " << lab_.ticks()
+                      << " velocity " << f(lab_.body()[8]) << ',' << f(lab_.body()[9]) << ',' << f(lab_.body()[10]) << std::endl;
+        } else {
+            std::cout << "PHYSICAL_LEADER grind exit " << rf::state_value(current) << " -> " << rf::state_value(next) << " (ground) at tick " << lab_.ticks() << std::endl;
+            air_ = takeoff_ = false;
+            land("off the rail", 400u);
+        }
+    }
+    // The grind state's Update (common 82D3F4E8 / Nonspecific 82D42DF0) and the skeleton update it asks for (main.cpp 7236..7300).
+    void grind_update(gs::TickOutput& out) {
+        const auto& d = lab_.body();
+        grd::GrindTickInput gi;
+        gi.deck = deck_frame();
+        const bool flipped = (flags_2468_ & 0x0010'0000u) != 0u;
+        gi.effective_forward = flipped ? rf::V4{-f(d[24]), -f(d[25]), -f(d[26]), 0.f} : rf::V4{f(d[24]), f(d[25]), f(d[26]), 0.f};
+        gi.total_mass_2660 = lab_.total_body_mass();
+        gi.update_frequency = lab_.update_frequency();
+        auto& gp = grind_->processed;
+        gp.flags_2468 = flags_2468_; gp.flags_2472 = flags_2472_; gp.flags_2476 = flags_2476_; gp.flags_2484 = 0u; gp.flags_2488 = flags_2488_;
+        gi.processed = &gp;
+        gi.state_variant_2528 = static_cast<std::uint32_t>(physics_mode_);
+        gi.jump_strength = out.jump.jump_strength;
+        gi.stability_nudge_2800 = out.grind_stability_nudge_2800;
+        gi.wheel_contacts = wheels_;
+        board_.apply_anti_flip = [&] {
+            if (!ground_settings_) return;
+            const auto t = toolkit(flipped);
+            const rf::V4 up{out.reckoning_up[0], out.reckoning_up[1], out.reckoning_up[2], 0.f};
+            const auto v = gr::anti_flip(ground_settings_->anti_flip_, {flags_2468_, out.ground.balance_2720, t.deck_z, t.deck_x, up});
+            lab_.apply_angular_displacement({v[0], v[1], v[2]});
+        };
+        board_.apply_reckoning = [&](const grd::GrindReckoning& r) { // G6: UpdateGrindStates inside the Update
+            const auto fr = graph_->apply_grind_reckoning({r.normal, r.heading, r.smoothing, r.reverse_stance, false, true});
+            out.reckoning_system = fr.system; out.reckoning_ground = fr.ground; out.reckoning_up = fr.up; out.reckoning_ground_normal = fr.ground_normal;
+        };
+        const auto result = grind_->update(gi, flags_2476_, board_);
+        board_.apply_anti_flip = nullptr;
+        board_.apply_reckoning = nullptr;
+        const float dt = lab_.timestep();
+        if (result.prediction_velocity) { // 82D40CFC: predicted board position = position + v dt
+            const auto& v = *result.prediction_velocity;
+            roots_.supplied_prediction = rf::V4{std::fma(v[0], dt, f(d[4])), std::fma(v[1], dt, f(d[5])), std::fma(v[2], dt, f(d[6])), 0.f};
+        }
+        if (result.jumped_now) {
+            std::cout << "PHYSICAL_LEADER grind pop from " << rf::state_value(grind_state_) << " at tick " << lab_.ticks() << " velocity "
+                      << f(d[8]) << ',' << f(d[9]) << ',' << f(d[10]) << std::endl;
+            hook_from_animation(out, false);
+        } else if (result.ground_skeleton) { // HOST: the ground skeleton update also for Nonspecific's animated target (never animated here)
+            update_roots(out, true);
+            capture_board_error();
+        }
+        if (result.launched_velocity) lab_.set_linear_velocity({(*result.launched_velocity)[0], (*result.launched_velocity)[1], (*result.launched_velocity)[2]});
     }
 
     // HOST grind: the board carried along the recorded rail (the line's board pose and velocity at the predicted point) instead of
@@ -877,10 +1211,29 @@ private:
     std::int32_t wheel_count_ = 0;
     rf::V4 effective_anim_z_224_{};
     bool grinding_ = false;
+    // the grind owner (attach_grinds)
+    std::unique_ptr<tr::TrajectoryWorld> trajectory_world_;
+    std::unique_ptr<gro::ViewerGrind> grind_;
+    grd::GrindBoard board_;
+    float lock_distance_ = 0.f, state_timer_ = 0.f, time_without_wheels_ = 0.f;
+    rf::StateSelectorSettings selector_settings_{};
+    rf::StateSelector selector_;
+    rf::PostInputPlayer post_;
+    PS grind_state_ = PS::PhysicsGround, last_state_ = PS::PhysicsGround;
+    std::array<bool, 4> wheels_{};
+    std::string grind_shown_;
+    int probe_lines_ = 40;
+    std::array<float, 3> grind_node_position_{};
+    std::size_t deferred_pop_ = static_cast<std::size_t>(-1);
     std::size_t manual_pending_ = static_cast<std::size_t>(-1); // the manual node whose Manual began early (link x 100000 + node)
     std::string grind_name_;
     std::int32_t grind_scorable_ = -1; // the event nodes already started this run (link x 100000 + node)
     std::optional<V3> recorded_launch_;
+    struct Aim { V3 from{}, to{}; float seconds = 0.f; bool grind = false; };
+    std::optional<Aim> aim_;
+    struct Flight { V3 p0{}, v0{}; std::uint64_t tick = 0; float seconds = 0.f; };
+    std::optional<Flight> flight_;
+    int grind_ticks_ = 0;
     std::uint64_t takeoff_tick_ = 0, launch_tick_ = 0;
     rf::V4 prepared_jump_{};
     research::PoseWords part0_{};
