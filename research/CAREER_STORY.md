@@ -1559,3 +1559,10 @@ OPEN: the game's ground riding owner (manual pitch, propulsion, carving), retail
   nothing on the whole route once the body starts on the animation (rag1 found the start bail: pose error 240 before that snap);
   a forced bail ragdolls (group 6, B_WIPEOUT_FLAIL -> BRACE, head from 65.6 to 63.9 m below the hips, lying still), respawns
   after 3.6 s and the route ends Owned It; cam2 (fixed camera) shows the ragdoll falling with the arms up.
+* 2026-11-18: the player's FOOT IK on the leader's body (main.cpp foot_ik_drive_words / foot_ik_post_physics / the skeleton line
+  tests: fik::FootIk on his graph's skeleton, the drive frames from FootIk::update with Skeleton12496 = the deck on the ground /
+  the hooked board target in the air, the two foot line tests started from the physical toes and ended before the solve
+  (fat_line_query), PostWipeoutCheck's IK passes writing the parts / record, the next graph tick's FootIkObservation), and his
+  render pose now always comes from the physical parts (the player's render pose 82DB95E8; the npc_feet planting is off for him).
+  Runs fik1 (route Owned It, 3 grind spots, no bail requests, 3 line leaves), cam3 (fixed camera at the Cove ledge: the pop onto
+  the ledge with the board under the feet, the 50-50, rolling away).

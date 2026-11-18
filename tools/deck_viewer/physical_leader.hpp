@@ -35,6 +35,8 @@
 #include "offboard_owner.hpp"
 #include "living_world_system.hpp"
 #include "wipeout_owner.hpp"
+#include "foot_ik.hpp"
+#include "skate3/camera_sweep.hpp"
 #include "skate3/animation_pose.hpp"
 #include "skate3/deck_lab.hpp"
 #include "skate3/ground_jump.hpp"
@@ -68,6 +70,7 @@ namespace gro = skate3::viewer::grind_owner;
 namespace grd = skate3::viewer::reference::grind;
 namespace tr = skate3::viewer::reference::trajectory;
 namespace wpo = skate3::viewer::wipeout_owner;
+namespace fik = skate3::viewer::reference::foot_ik;
 using PS = skate3::viewer::reference::PhysicalStateId;
 
 // ai_skater / physics_ai default values of the retail db.big (session notes tu3-ai-path-physics.md section 4: RECOVERED; HOST: written
@@ -141,6 +144,16 @@ public:
             wpo::verify_normal_limits(*wipeout_, *lab_.skater());
             if (!trajectory_world_) trajectory_world_ = std::make_unique<tr::TrajectoryWorld>(world_);
             std::cout << "PHYSICAL_LEADER bails: the game's wipeout owner (ragdoll, bail rules, recovery)" << std::endl;
+            try { // main.cpp 4733: the skeleton IK 82BDCA38 + PostWipeoutCheck's passes on his skeleton
+                const auto frames = graph_->part_physics_frames();
+                std::array<fik::Frame, 24> part_frames{};
+                for (unsigned i = 0; i < 24; ++i) part_frames[i] = wpo::frame_of(frames[i]);
+                foot_ik_.emplace(fik::FootIk::load(graph_->collections(), graph_->bone_names(), graph_->bone_parents(), graph_->part_bones(), part_frames));
+                std::cout << "PHYSICAL_LEADER foot IK: the player's skeleton IK on his body" << std::endl;
+            } catch (const std::exception& e) {
+                foot_ik_.reset();
+                std::cout << "PHYSICAL_LEADER foot IK unavailable (" << e.what() << "): mapped parts drive" << std::endl;
+            }
             return true;
         } catch (const std::exception& e) {
             std::cout << "PHYSICAL_LEADER body unavailable (" << e.what() << "): board only" << std::endl;
@@ -333,6 +346,7 @@ private:
     // ---- one 60 Hz tick
     void tick(bool pinned, const std::optional<std::array<float, 3>>& follower, bool follower_wiping, const Band& band) {
         lab_.clear_forces(); // GeneralUpdate 82C02360: the board force queue is cleared once per frame
+        if (foot_ik_ && lab_.skater()) { foot_lines_processed_ = foot_lines_player_; foot_lines_pending_ = fik::foot_queries(physical_parts()); }
         const auto& d = lab_.body();
         const V3 position{f(d[4]), f(d[5]), f(d[6])}, velocity{f(d[8]), f(d[9]), f(d[10])};
         const float flip = last_.board_flipped ? -1.f : 1.f;
@@ -663,6 +677,7 @@ private:
             }
         }
         if (grind_) (void)grind_->fill(rf::state_value(mapped())); // Grinds PhysOut: reset 82DE3518 + grind Fill 82D40EA0
+        end_line_tests();
         place_skater(out);
         // The line pull (AIPhysicsInput, Skateboard::UpdateAIPathFollowing): on the ground once joined, the deck velocity toward the
         // predicted point's recorded velocity (rubber-banded) every tick; outside 0.6 of the width also toward the line itself.
@@ -689,6 +704,7 @@ private:
         capture_com_before();
         lab_.tick(world_);
         wipeout_post_physics(out);
+        foot_ik_post_physics();
         state_timer_ += lab_.timestep();
         if (grinding_ && !grind_) run_grind(frames);
         if (air_) { since_air_ = 0; }
@@ -965,6 +981,7 @@ private:
         const auto& d = lab_.body();
         if (ground) roots_.initialize_heading = true;
         roots_.update(deck_frame(), {f(d[8]), f(d[9]), f(d[10]), 0.f}, lab_.timestep(), frame_of(out.parts[0]), out.reckoning_system);
+        ik_physical_board_ = deck_frame(); // prepare_ground 82BDF55C: Skeleton12496 = the actual board
         graph_->set_skeleton_root(roots_.animation_to_world);
         part0_ = out.parts[0];
     }
@@ -972,6 +989,7 @@ private:
     research::AnimationPoseFrame hook_from_animation(const gs::TickOutput& out, bool fast) {
         const auto raw = roots_.animated_board_target(frame_of(out.parts[0]));
         const auto target = board_animation_.apply(raw, fast, board_animation_settings_);
+        ik_physical_board_ = target; // skeleton_air.rs update_animated: Skeleton12496
         research::AnimationPoseFrame pose;
         for (unsigned c = 0; c < 4; ++c) for (unsigned k = 0; k < 4; ++k) pose.board[c][k] = std::bit_cast<std::uint32_t>(target[c][k]);
         const auto com = rf::transform_point(roots_.animation_to_world, {f(out.com[0]), f(out.com[1]), f(out.com[2]), 0.f});
@@ -1093,11 +1111,93 @@ private:
             for (unsigned i = 0; i < 24; ++i) sum += f(actor->weights.fractional[i]) * f(pose[i][12 + k]);
             com[12 + k] = std::bit_cast<std::uint32_t>(sum);
         }
-        actor->update_animation(out.parts, false, 0x3f800000u);
+        const auto drives = foot_ik_drive_words(out);
+        actor->update_animation(drives ? *drives : out.parts, false, 0x3f800000u);
         actor->set_targets({pose[23], carrier, com, com});
-        for (unsigned i = 0; i < 24; ++i) drive_frames_[i] = wpo::frame_of(out.parts[i]);
+        for (unsigned i = 0; i < 24; ++i) drive_frames_[i] = wpo::frame_of(drives ? (*drives)[i] : out.parts[i]);
 #else
         (void)out;
+#endif
+    }
+
+    // ---- the foot IK (main.cpp foot_ik_drive_words / foot_ik_post_physics / the line tests)
+    std::array<fik::Frame, 24> physical_parts() const {
+        std::array<fik::Frame, 24> r{};
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        const auto& actor = *lab_.skater();
+        const auto ops = research::reference_skater_spawn_candidate();
+        for (unsigned i = 0; i < 24; ++i) r[i] = wpo::frame_of(research::skater_part_transform(actor.state.parts[i].local_mass_frame, actor.state.parts[i].body, ops));
+#endif
+        return r;
+    }
+    std::array<fik::Frame, 24> physical_record() const {
+        std::array<fik::Frame, 24> r{};
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        for (unsigned i = 0; i < 24; ++i) r[i] = wpo::frame_of(lab_.skater()->record.pose[i]);
+#endif
+        return r;
+    }
+    void end_line_tests() { // EndSkeletonLineTests 82DB6580 before the solve
+        if (!foot_ik_ || !lab_.skater()) return;
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto& q = foot_lines_pending_[i];
+            const auto hit = research::fat_line_query(world_, skate3::Vec3{q.start[0], q.start[1], q.start[2]}, skate3::Vec3{q.end[0], q.end[1], q.end[2]}, q.radius);
+            foot_lines_player_[i] = hit ? std::optional<fik::V4>(fik::V4{hit->position.x, hit->position.y, hit->position.z, 0.f}) : std::nullopt;
+        }
+    }
+    std::optional<std::array<research::PoseWords, 24>> foot_ik_drive_words(const gs::TickOutput& out) {
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        if (!foot_ik_ || !lab_.skater() || out.pose_globals.empty()) return std::nullopt;
+        std::array<fik::Frame, 24> parts{};
+        for (unsigned i = 0; i < 24; ++i) parts[i] = wpo::frame_of(out.parts[i]); // Skeleton12624 (HOST: drive part 0 without a board offset)
+        const auto ops = research::reference_skater_spawn_candidate();
+        fik::FootIk::PhysicalInput in;
+        in.state_id = rf::state_value(mapped());
+        in.flags_2468 = flags_2468_; in.flags_2472 = flags_2472_; in.flags_2480 = 0u;
+        in.contact_bone = out.contact_bone_2560;
+        in.physical_board = ik_physical_board_;
+        const auto hips = research::skater_part_transform(lab_.skater()->state.parts[23].local_mass_frame, lab_.skater()->state.parts[23].body, ops);
+        in.hips_world_position = {f(hips[12]), f(hips[13]), f(hips[14]), f(hips[15])};
+        if (wipeout_) toe_contact_normal_ = wipeout_->feedback.foot_normal;
+        in.toe_contact_normal = toe_contact_normal_;
+        in.current_contacts = foot_lines_processed_;
+        const auto targets = foot_ik_->animation_targets(out.pose_globals);
+        const auto drives = foot_ik_->update(parts, out.pose_globals, targets, roots_, in);
+        std::array<research::PoseWords, 24> w{};
+        for (unsigned i = 0; i < 24; ++i) w[i] = wpo::words_of(drives[i]);
+        return w;
+#else
+        (void)out;
+        return std::nullopt;
+#endif
+    }
+    void foot_ik_post_physics() { // PostWipeoutCheck's IK passes after the solve; then the next graph tick's observations
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        if (!foot_ik_ || !lab_.skater()) return;
+        auto& actor = *lab_.skater();
+        const auto ops = research::reference_skater_spawn_candidate();
+        fik::PhysicalPose body;
+        body.pose = physical_record();
+        fik::PostPhysicsInput in;
+        in.state_id = rf::state_value(mapped());
+        in.category_id = in.state_id / 100u * 100u;
+        for (const auto& c : lab_.last_contacts()) in.board_body_flag_868 = in.board_body_flag_868 || c.body_a < (lab_.full_board() ? 7u : 1u);
+        in.flags_2468 = flags_2468_; in.flags_2484 = flags_2484_; in.value_2664 = processed_2664_; in.state_2520 = 0u;
+        in.wipeout = wants_wipeout_;
+        in.world_to_animation = roots_.world_to_animation;
+        in.board = wpo::frame_of(research::skater_part_transform(research::PoseWords{0x3f800000u, 0, 0, 0, 0, 0x3f800000u, 0, 0, 0, 0, 0x3f800000u, 0, 0, 0, 0, 0}, lab_.body(), ops));
+        (void)foot_ik_->post_physics(body, in);
+        for (unsigned i = 0; i < 24; ++i) {
+            if (!body.written[i]) continue;
+            const auto w = wpo::words_of(body.pose[i]);
+            research::set_part_transform(actor.state.parts[i], w, ops);
+            actor.record.pose[i] = w;
+        }
+        gs::FootIkObservation o;
+        o.support_failed_this_update = foot_ik_->state.contacts.support_failed_this_update;
+        const auto toes = foot_ik_->physical_toe_positions(physical_record());
+        o.toes = {toes[0], toes[1]};
+        graph_->set_foot_ik(o);
 #endif
     }
 
@@ -1220,6 +1320,7 @@ private:
             wipeout_->requests.teleport();
             teleport_pending_ = wants_wipeout_ = false;
             reset_body_pending_ = true;
+            if (foot_ik_) foot_ik_->state = fik::FootIkState{}; // SkeletonIK::Reset 82BED780
         }
 #endif
         grinding_ = air_ = takeoff_ = false;
@@ -1260,9 +1361,11 @@ private:
             wpo::advance(*wipeout_, ac);
             drive_frames_ = ac.drive_frames;
             graph_->set_skeleton_root(roots_.animation_to_world);
+            end_line_tests();
             capture_com_before();
             lab_.tick(world_);
             wipeout_post_physics(out);
+            foot_ik_post_physics();
             wipe_state_timer_ += lab_.timestep();
             return;
         }
@@ -1629,6 +1732,7 @@ private:
         out_.root = root;
         out_.pose = graph_->pose_sqt();
         out_.ragdoll = false;
+        if (wipeout_ && !wiping_) out_.ragdoll = ragdoll_pose(out_.pose); // riding: the same render pose (feet from the IK'd parts)
         if (wiping_ && wipeout_) {
             out_.ragdoll = ragdoll_pose(out_.pose);
             if (lab_.ticks() >= ragdoll_log_tick_) { // diagnostic: the ragdoll pose and where the body is
@@ -1810,6 +1914,12 @@ private:
     std::array<rf::Frame, 24> render_inverse_physics_{};
     std::array<int, 24> render_parent_part_{};
     std::uint64_t ragdoll_log_tick_ = 0;
+    // foot IK
+    std::optional<fik::FootIk> foot_ik_;
+    std::array<std::optional<fik::V4>, 2> foot_lines_player_{}, foot_lines_processed_{};
+    std::array<fik::FootQuery, 2> foot_lines_pending_{};
+    fik::Frame ik_physical_board_ = fik::kIdentity;
+    std::array<float, 4> toe_contact_normal_{0.f, 1.f, 0.f, 0.f};
     bool teleported_ = false;
     int grind_ticks_ = 0;
     std::uint64_t takeoff_tick_ = 0, launch_tick_ = 0;
