@@ -2,7 +2,9 @@ ISO PLAYTEST (2026-11-17 / 18, Claude side session; user: "the playtest should l
 dlls and shi into the exe have the root folder just have skate 3.exe and the living world thing be a toggle in the config shi",
 "i dont want a _internal file basically", "have a gamedata folder ... with the iso in and then in that folder also have a /DLC
 folder"). Branch `iso-playtest` off main b64d7ae, worktree `..\skate3-iso-playtest` (junctions private, .deps, src\generated).
-Not merged, not pushed; build-dist / build-main untouched. Write-up: research/ISO_PLAYTEST.md.
+MERGED into main 8ff56b3 (2026-11-18, user: "Merge it"); main's build\game rebuilt + ctest after the merge. Not pushed;
+build-dist (the old _internal playtest) / build-main untouched; the user makes the next playtest with make_playtest.py.
+Worktree and branch kept. Write-up: research/ISO_PLAYTEST.md.
 - New playtest layout: `skate 3.exe` + `config.ini` + `gamedata\<iso>` + `gamedata\DLC\<packages>`; the game makes
   gamedata\profile (saves), input_configs, cache, last_run.log. No _internal, no .bat files, no DLLs.
 - The game reads the ISO and DLC packages in place: skate3::io sees inside a mounted XDVDFS image / STFS package
