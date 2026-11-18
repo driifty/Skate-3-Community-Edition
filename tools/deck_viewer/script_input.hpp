@@ -136,8 +136,13 @@ public:
                 if (!(row >> l.speed) || !std::isfinite(l.speed)) fail(path, number, "launch SPEED [HEADING_DEG]");
                 float heading{};
                 if (row >> heading) {
-                    if (!std::isfinite(heading)) fail(path, number, "launch SPEED [HEADING_DEG]");
+                    if (!std::isfinite(heading)) fail(path, number, "launch SPEED [HEADING_DEG [UP_SPEED]]");
                     l.heading_degrees = heading;
+                    float up{};
+                    if (row >> up) {
+                        if (!std::isfinite(up)) fail(path, number, "launch SPEED [HEADING_DEG [UP_SPEED]]");
+                        l.up_speed = up;
+                    }
                 }
                 script.launches_.emplace_back(tick, l);
             } else fail(path, number, "unknown command " + command);
@@ -153,6 +158,7 @@ public:
     struct Launch {
         float speed{};
         std::optional<float> heading_degrees; // atan2(vx, vz); none: the deck's horizontal forward
+        std::optional<float> up_speed;        // HOST test: the vertical speed (m/s) as well; none: the bodies keep theirs
     };
     const std::vector<std::pair<std::uint64_t, Launch>>& launches() const { return launches_; }
     // The spawn line alone, before the patterns are available (the viewer places the deck first).

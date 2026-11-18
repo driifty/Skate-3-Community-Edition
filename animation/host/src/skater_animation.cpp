@@ -229,6 +229,10 @@ std::uint32_t SkaterAnimation::checkpoint_stance() const {
     return static_cast<std::uint32_t>(same != state.fakie());
 }
 
+std::uint32_t SkaterAnimation::natural_checkpoint_stance() const {
+    return state.publication.natural_stance == 0 ? 1u : 0u; // checkpoint_stance with relative_stance 0 and no fakie
+}
+
 void SkaterAnimation::request_checkpoint_stance(std::uint32_t foot) {
     const std::int32_t natural = state.publication.natural_stance;
     motion.animation.requested_stance = static_cast<std::uint32_t>(foot == 0 ? natural != 1 : natural == 1);

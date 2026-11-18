@@ -370,6 +370,7 @@ private:
     std::unique_ptr<AptInstance> root_;
     struct Pending { AptInstance* instance; std::uint32_t offset; };
     std::vector<Pending> pending_;
+    Pending running_{nullptr, 0}; // the frame action being run (a goto to its own frame does not queue it again)
     std::vector<std::string> warnings_;
     std::uint64_t tick_ = 1;
     bool destroying_ = false;

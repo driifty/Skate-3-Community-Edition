@@ -482,6 +482,10 @@ public:
     // ==== hands ==== the retail hand banks (SkaterLeftHand / SkaterRightHand.abin) were found and loaded;
     // side 0 left, 1 right: hand hierarchy bone names (LEFTHANDTHUMB1, ...) and parents (-1: the body hand bone).
     bool has_hands() const;
+    // ==== Party Play ==== the ActionGraph intent ForceBrake for the next ticks (ActionGraphIncludes/onboardgeneral.xml ForceBrake:
+    // MG intents Brake + ForceBrake -> Brake.Stationary B_STAND_* -> MotionGraphIncludes/forcebrake.xml R_STAND_IDLE2_N_0_CYC, the
+    // stand with a foot down). TU3 raises it for a pinned player (cMsgPinPlayer: AI.PinAI, ForceLocalPlayerStop; INFERRED link).
+    void set_force_brake(bool on);
     const std::vector<std::string>& hand_bone_names(std::size_t side) const;
     const std::vector<std::int32_t>& hand_bone_parents(std::size_t side) const;
     std::vector<std::array<std::array<float, 4>, 4>> hand_rest_locals(std::size_t side) const; // the hand bank RIG_TPOSE
@@ -564,6 +568,7 @@ public:
     void set_speed_wobble_tuning(float strength, float start_offset);
     void set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right); // the record's D-pad gestures (+8220..+8232)
     std::uint32_t checkpoint_stance() const;
+    std::uint32_t natural_checkpoint_stance() const; // ==== Party Play ==== the natural stance's leading foot (1 regular, 0 goofy)
     void request_checkpoint_stance(std::uint32_t foot);
     // ==== end respawn ====
 

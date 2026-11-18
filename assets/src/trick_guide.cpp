@@ -45,9 +45,9 @@ constexpr Element kElements[148] = {
 // The elements read here (RegisterElements: tag, default, min, max).
 enum : int { EYE_X = 0, LOOK_X = 3, DUTCH = 6, TANGENT_EYE = 7, TANGENT_LOOK = 8, LENS_LENGTH = 9, TIME_SCALE = 25, CUBIC_EYE = 87,
              CUBIC_LOOK = 88, SPACE_EYE = 89, SPACE_LOOK = 90, AVATAR_EYE = 91, AVATAR_LOOK = 92, AVATAR_ORBIT = 93, AVOID_STATIC = 95,
-             FREEZE_CMD = 143 };
+             OVERLAY_ID = 109, FREEZE_CMD = 143 };
 constexpr int kChannels = 37, kHeader = 20 + 4 * kChannels; // ICETakeData: Next, Prev, Group, f32 Length, Allocated, 37 x {u16, u16}
-constexpr int kTimeChannel = 5, kFreezeChannel = 34;
+constexpr int kTimeChannel = 5, kOverlayChannel = 7, kFreezeChannel = 34;
 constexpr unsigned kTrickGuideLoop = 9; // FREEZE_CMD token 9 (0x83025C20 + 36 -> "TrickGuideLoop")
 
 // ICEElementDesc::Init 0x82C8E860 (float32 maths) / GetValue 0x82C8EA70 for a data type 3 element.
@@ -217,6 +217,37 @@ SkateMap load_set(const std::filesystem::path& big_dir, bool rgba, std::size_t* 
 
 std::string anim_entry(std::string_view anim) { return "data/scene/trickguide/" + std::string(anim) + "1.abin"; }
 
+std::pair<std::vector<std::uint32_t>, std::vector<float>> CameraTrack::PostChannel::at(double param) const {
+    if (ends.empty() || keys.empty()) return {};
+    std::size_t i = 0;
+    while (i + 1 < ends.size() && param >= ends[i]) ++i;
+    const double start = i == 0 ? 0.0 : ends[i - 1], span = ends[i] - start;
+    const float u = span > 0.0 ? static_cast<float>(std::clamp((param - start) / span, 0.0, 1.0)) : 0.f;
+    const auto k0 = static_cast<std::size_t>(std::clamp(key0[i], 0, static_cast<int>(keys.size()) - 1));
+    const auto k1 = std::min(k0 + 1, keys.size() - 1);
+    std::vector<float> v(keys[k0].size());
+    for (std::size_t e = 0; e < v.size(); ++e) v[e] = keys[k0][e] + (keys[k1][e] - keys[k0][e]) * u;
+    return {flags[i], v};
+}
+std::array<float, 3> ice_tint_rgb(float x, float y, float z) {
+    constexpr double kTurn = 6.283185307179586;
+    double turn = std::atan2(static_cast<double>(y), static_cast<double>(x)) / kTurn; // ICE::ATan: a 16-bit angle (wraps)
+    if (turn < 0.0) turn += 1.0;
+    const float h = static_cast<float>(static_cast<std::uint16_t>(turn * 65536.0)) * 0.000015258789f;
+    const float s = std::min(std::sqrt(x * x + y * y), 1.f), v = z;
+    const float h6 = h * 6.f;
+    const int sector = static_cast<int>(h6);
+    const float f = h6 - static_cast<float>(sector);
+    const float p = (1.f - s) * v, q = (1.f - f * s) * v, t = (1.f - (1.f - f) * s) * v;
+    switch (sector) {
+    case 1: return {q, v, p};
+    case 2: return {p, v, t};
+    case 3: return {p, q, v};
+    case 4: return {t, p, v};
+    case 5: return {v, p, q};
+    default: return {v, t, p};
+    }
+}
 std::vector<CameraTrack> load_camera_tracks(const std::filesystem::path& scene_big, std::uint32_t scene, std::vector<std::string>* notes) {
     std::vector<CameraTrack> tracks;
     std::vector<std::uint8_t> d;
@@ -280,6 +311,37 @@ std::vector<CameraTrack> load_camera_tracks(const std::filesystem::path& scene_b
                             r.intervals(kTimeChannel, time);
                             track.time = std::move(time);
                         }
+                        { // the grade channels (ICE::RegisterElements quantisation: default, min, max, bits)
+                            const Quantised contrast(1.f, 0.f, 50.f, 16), midpoint(.5f, 0.f, 1.f, 8), saturate(0.f, -1.f, 10.f, 8),
+                                tint_xy(0.f, -1.f, 1.f, 8), tint_z(1.f, 0.f, 1.f, 8);
+                            const auto post = [&](int c, std::initializer_list<std::pair<int, const Quantised*>> elements,
+                                                  std::initializer_list<int> flag_elements) -> std::optional<CameraTrack::PostChannel> {
+                                const auto C = static_cast<std::size_t>(c);
+                                if (r.ni[C] == 0 || r.nk[C] == 0) return std::nullopt;
+                                CameraTrack::PostChannel p;
+                                for (unsigned i = 0; i < r.ni[C]; ++i) {
+                                    p.ends.push_back(i + 1 < r.ni[C] ? r.params[C][i] / 65535.0 : 1.0);
+                                    p.key0.push_back(static_cast<int>(r.key_of(c, i)));
+                                    std::vector<std::uint32_t> f;
+                                    for (const int e : flag_elements) f.push_back(r.raw(e, i));
+                                    p.flags.push_back(std::move(f));
+                                }
+                                for (unsigned k = 0; k < r.nk[C]; ++k) {
+                                    std::vector<float> v;
+                                    for (const auto& [e, q] : elements) v.push_back((*q)(r.raw(e, k)));
+                                    p.keys.push_back(std::move(v));
+                                }
+                                return p;
+                            };
+                            track.contrast = post(18, {{53, &contrast}, {54, &midpoint}, {55, &contrast}, {56, &midpoint}}, {120});
+                            track.saturate = post(19, {{57, &saturate}, {58, &saturate}}, {121});
+                            track.tint = post(20, {{59, &tint_xy}, {60, &tint_xy}, {61, &tint_z}, {62, &tint_xy}, {63, &tint_xy}, {64, &tint_z}}, {122, 123, 124});
+                            const Quantised bloom_intensity(1.f, 0.f, 1.f, 8), bloom_threshold(1.4f, -2.f, 2.f, 8), fisheye(1.f, 0.f, 1.f, 8);
+                            track.bloom = post(13, {{36, &bloom_intensity}, {37, &bloom_threshold}}, {114});
+                            track.fisheye = post(15, {{46, &fisheye}, {47, &fisheye}, {48, &fisheye}}, {117});
+                        }
+                        for (unsigned i = 0; i < r.ni[kOverlayChannel]; ++i) // ICEUserChannelOverlays: the id of interval i from its start
+                            track.overlays.push_back({i == 0 ? 0.0 : r.params[kOverlayChannel][i - 1] / 65535.0, static_cast<int>(r.raw(OVERLAY_ID, i))});
                         for (unsigned i = 0; i < r.ni[kFreezeChannel]; ++i) // ICEUserChannelFreeze: the command fires entering interval i
                             if (r.raw(FREEZE_CMD, i) == kTrickGuideLoop) { track.loop_param = i == 0 ? 0.0 : r.params[kFreezeChannel][i - 1] / 65535.0; break; }
                         if (!track.cubic && notes) notes->push_back("camera track " + std::to_string(tracks.size()) + ": a linear interval or a tangent other than 1 (evaluated as cubic, tangent 1)");

@@ -323,6 +323,13 @@ public:
     struct Location { std::string challenge, title, world, start; }; // start: "x,y,z" of its start locator
     // A on a location: TU3 0x8260F838 sets GM_PartyPlay and starts that challenge in its world (the rounds are challenges).
     std::function<void(const Location&, int players)> start;
+    // The lists, read from the game data at run time by the host (db.big characters_marquee, the challenges and missions.big
+    // locators). Unset or empty: the old converted private/menu/partyplay.txt (only when the game data is missing).
+    struct Skater { std::string recipe, name_id; };
+    std::function<std::vector<Skater>()> load_skaters;
+    std::function<std::array<std::vector<Location>, 4>()> load_locations;
+    // The players' skaters (marquee recipe names, e.g. "mike_carroll"), in player order: what vt[4] 0x8260ED48 loads.
+    std::vector<std::string> player_recipes() const;
 protected:
     void on_prepare() override;
     void on_open() override;
@@ -331,11 +338,31 @@ protected:
 private:
     const std::vector<Location>& locations() const { return locations_[static_cast<std::size_t>(event_)]; }
     std::vector<std::string> skaters_;          // name ids, the marquee list 0x830C1220 (usable entries)
+    std::vector<std::string> recipes_;          // the same rows' recipe names
     std::array<std::vector<Location>, 4> locations_;
     int page_ = 0, players_ = 2, player_ = 0;  // +96 page, +100 player count, +120 player being edited
     std::array<int, 4> skater_{};               // +64.. each player's marquee index
     int event_ = 0, location_ = 0;              // PartyPlayBackEnd +12 event, +20 location
     bool started_ = false;                      // +124: input ignored once the challenge is starting
+};
+
+// ==== Party Play ==== the "ready" screen between turns: partyplay/partyplay_start (DLC movie; FE state 32, screen 68 PartyPlayPress_Start).
+// RECOVERED: FrontEnd.OpenPressADialog 0x828545D0 stores (player, round) at state 32 +60 / +64 and pushes it unless it is up; the
+// movie's OnLoaded shows FEPartyPlay.GetRoundText 0x825BACB0 (ID_PARTY_PLAY_ROUND with the round) and GetPlayerReadyText 0x825BAD18
+// (ID_PARTY_PLAY_PLAYER_READY with the player). INFERRED (the graphs wait for it in round_setup / prepare_follower / countdown):
+// A closes it and the challenge gets hudcomplete.
+class PartyPlayStartScreen final : public RetailScreen {
+public:
+    explicit PartyPlayStartScreen(std::shared_ptr<const AptMovieContext>);
+    void setup(int player, int round) { player_ = player; round_ = round; accepted_ = false; }
+    bool take_accepted() { return std::exchange(accepted_, false); }
+    std::function<std::string(std::string_view key, int value)> format; // the host's localizer (FormatString with one value)
+protected:
+    bool on_input(FeInput) override;
+    std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
+private:
+    int player_ = 1, round_ = 1;
+    bool accepted_ = false;
 };
 
 // The local browsers on browser/browser (CommonBrowser, screen 1; FE state 59, vtable 0x82304260; natives 825B75C0), one row of
@@ -385,8 +412,10 @@ struct PopupWait {
     std::function<void()> elapsed;
 };
 // A TU3 option popup over popup/sk8popup (FE popup templates: a title, a description and 0..n option ids, e.g.
-// ID_SKATEPARK_ALREADY_EXISTS with [ID_COMMON_YES, ID_COMMON_NO]). The movie's menu picker moves the highlight; the host keeps
-// the same index (up / down, clamped: INFERRED) and reports A as chosen(index), B (when cancelable) as cancelled(). A popup
+// ID_SKATEPARK_ALREADY_EXISTS with [ID_COMMON_YES, ID_COMMON_NO]). The movie's menu picker moves the highlight (sk8popup's
+// UpdateInput hands every key but a cancelling B to mcPanel.mMenuPicker.UpdateInput, R) and reports the row with
+// Game.OnMenuHilight(menu, row); the host keeps that index (stepped and clamped first, INFERRED, for a picker that reports
+// nothing) and reports A as chosen(index), B (when cancelable) as cancelled(). A popup
 // without options (0x26 ID_ONLINE_SIGNING_IN) has nothing for A to choose (INFERRED: the movie offers no button).
 class ChoicePopup final : public RetailScreen {
 public:

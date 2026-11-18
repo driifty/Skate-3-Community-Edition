@@ -517,6 +517,10 @@ add_test(NAME respawn_camera_vs_rust COMMAND skate3_respawn_camera_tests "${_res
 
 if(MSVC)
   target_compile_options(skate3_deck_viewer PRIVATE /bigobj)
+  # main.cpp's run_viewer keeps about 620 KB of locals in one frame, and the owners it calls add 200 KB more, which left the default
+  # 1 MB main-thread stack a few KB short (Party Play 2026-11-15: a stack overflow, or an access violation past the guard page, while
+  # loading a free-play scene). 16 MB is reserved, and committed only as it is used.
+  target_link_options(skate3_deck_viewer PRIVATE /STACK:16777216)
 endif()
 
 # TU3 ScoreModule port (research/SCORING_1TO1.md): rule tests on synthetic data, and TU3-derived scenarios on the user's own
@@ -544,3 +548,13 @@ endif()
 if(EXISTS "${SKATE3_SCORING_DB}" AND (_scoring_image_built OR EXISTS "${SKATE3_SCORING_TU3_IMAGE}"))
   add_test(NAME scoring_retail_vault COMMAND skate3_scoring_retail_tests "${SKATE3_SCORING_DB}" "${SKATE3_SCORING_TU3_IMAGE}")
 endif()
+# ==== Party Play ==== Hall of Meat's bail bonus (hom_bail.hpp) on the retail scoring_wipeouts curves
+add_executable(skate3_hom_bail_tests hom_bail_tests.cpp)
+target_link_libraries(skate3_hom_bail_tests PRIVATE skate3_core skate3_assets)
+if(EXISTS "${SKATE3_SCORING_DB}")
+  add_test(NAME hom_bail_bonus COMMAND skate3_hom_bail_tests "${SKATE3_SCORING_DB}")
+endif()
+# ==== camera ==== TU3's game clock rate: the Low graph's slow motion (sim_rate.hpp)
+add_executable(skate3_sim_rate_tests sim_rate_tests.cpp)
+target_link_libraries(skate3_sim_rate_tests PRIVATE skate3_core)
+add_test(NAME sim_rate COMMAND skate3_sim_rate_tests)

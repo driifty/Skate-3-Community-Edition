@@ -769,8 +769,12 @@ void AptPlayer::rebuild_to(AptInstance& inst, std::uint32_t target) {
 void AptPlayer::queue_actions(AptInstance& inst, std::uint32_t frame) {
     const auto* frames = timeline(inst.character());
     if (!frames || frame >= frames->size()) return;
+    // Flash: a frame action that sends its own clip to the frame it is running on does not run again (challenge/
+    // throwdownresults' constructor, run by its root frame action, does mScreen.gotoAndPlay("intro") on that frame; queued
+    // again it would construct the screen forever). Other gotos to the current frame still rerun its actions (core_menu).
     for (const auto& control : (*frames)[frame].controls)
-        if (control.kind == AptControl::Kind::action) pending_.push_back({&inst, control.action_offset});
+        if (control.kind == AptControl::Kind::action && !(running_.instance == &inst && running_.offset == control.action_offset))
+            pending_.push_back({&inst, control.action_offset});
 }
 
 void AptPlayer::advance() {
@@ -811,7 +815,12 @@ void AptPlayer::flush_actions() {
 
 // ------------------------------------------------------------------ frame scripts
 
-void AptPlayer::run_action(AptInstance& self, std::uint32_t offset) { script_->run_frame_action(self, offset); }
+void AptPlayer::run_action(AptInstance& self, std::uint32_t offset) {
+    const auto outer = running_;
+    running_ = {&self, offset};
+    try { script_->run_frame_action(self, offset); } catch (...) { running_ = outer; throw; }
+    running_ = outer;
+}
 
 // ------------------------------------------------------------------ rendering
 

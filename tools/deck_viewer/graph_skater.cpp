@@ -207,6 +207,7 @@ struct Profile {
 } // namespace
 
 struct GraphSkater::Impl {
+    bool force_brake = false; // ==== Party Play ==== set_force_brake
     std::shared_ptr<const StockCollections> collections;
     std::shared_ptr<const StockAnimation> source;
     StockGraphs graphs;
@@ -533,12 +534,14 @@ void GraphSkater::set_speed_wobble_tuning(float strength, float start_offset) { 
 }
 void GraphSkater::set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right) { impl_->gesture_selections = up_down_left_right; }
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater ? impl_->skater->checkpoint_stance() : 0u; } // a stopped graph has no skater
+std::uint32_t GraphSkater::natural_checkpoint_stance() const { return impl_->skater ? impl_->skater->natural_checkpoint_stance() : 1u; }
 void GraphSkater::request_checkpoint_stance(std::uint32_t foot) { if (impl_->skater) impl_->skater->request_checkpoint_stance(foot); }
 // ==== end respawn ====
 
 const StockCollections& GraphSkater::collections() const { return *impl_->collections; }
 // ==== hands ====
 bool GraphSkater::has_hands() const { return impl_->hands.has_value(); }
+void GraphSkater::set_force_brake(bool on) { impl_->force_brake = on; }
 const std::vector<std::string>& GraphSkater::hand_bone_names(std::size_t side) const {
     return (side == 0 ? impl_->hands->left() : impl_->hands->right()).bone_names;
 }
@@ -1357,7 +1360,11 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // skate-game animation_phase_packet.rs: the reset's requested physics mode is the profile's
     // physics_mode (the selected difficulty), published as packet state variant 10928.
     reset.requested_physics_mode = static_cast<std::uint32_t>(I.physics_mode);
-    skater.advance(I.graphs, dt, intents.action_intents, physical, reset);
+    if (I.force_brake) { // ==== Party Play ==== the pinned player's ForceBrake action intent (set_force_brake)
+        auto action_intents = intents.action_intents;
+        action_intents.insert("ForceBrake", 1.0f);
+        skater.advance(I.graphs, dt, action_intents, physical, reset);
+    } else skater.advance(I.graphs, dt, intents.action_intents, physical, reset);
 
     // ------------------------------------------------ outputs
     TickOutput out;

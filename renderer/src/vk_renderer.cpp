@@ -125,6 +125,9 @@ const std::uint32_t park_edge_frag_spv[] =
 const std::uint32_t blur_masked_frag_spv[] =
 #include "blur_masked.frag.spv.inc"
     ;
+const std::uint32_t fisheye_frag_spv[] =
+#include "fisheye.frag.spv.inc"
+    ;
 const std::uint32_t park_postfx_frag_spv[] =
 #include "park_postfx.frag.spv.inc"
     ;
@@ -306,6 +309,14 @@ struct VulkanRenderer::Impl {
     VkDescriptorSet masked_blur_set = VK_NULL_HANDLE;
     VkPipelineLayout masked_blur_layout = VK_NULL_HANDLE;
     VkPipeline masked_blur_pipeline = VK_NULL_HANDLE;
+    // TU3's fisheye final pass (fisheye.frag, FrameParams::lens): binding 0 the scene copy blur_images[0], binding 1 the vignette
+    // gradient (set_vignette_texture); the pass is skipped until both are written.
+    VkDescriptorSetLayout fisheye_set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool fisheye_pool = VK_NULL_HANDLE;
+    VkDescriptorSet fisheye_set = VK_NULL_HANDLE;
+    VkPipelineLayout fisheye_layout = VK_NULL_HANDLE;
+    VkPipeline fisheye_pipeline = VK_NULL_HANDLE;
+    bool fisheye_scene_written = false; // binding 0 written for the current render targets (vignette_textures: binding 1)
     // Bicubic presentation upscale (Options::upscale): colour_image sampled into the swapchain
     // image through blur_set_layout / blur_layout. The pipeline follows the swapchain format.
     std::vector<VkImageView> image_views; // swapchain colour-attachment views, when supported
@@ -445,6 +456,7 @@ struct VulkanRenderer::Impl {
     std::vector<Texture> ui_textures; // [0] = white, then the original frontend RX2 textures
     std::vector<Texture> colour_lut_textures;
     std::vector<Texture> board_occlusion_textures; // [0] = white, [1] = board_occlusion once set
+    std::vector<Texture> vignette_textures;        // the fisheye pass's f_vignette_texture (empty: no fisheye pass)
     std::array<VkSampler, 2> ui_samplers{};
     // 0 base repeat/aniso, 1 lightmap clamp bilinear mip 0, 2 environment cube (see map.frag)
     std::array<VkSampler, 4> samplers{};
@@ -1007,6 +1019,7 @@ struct VulkanRenderer::Impl {
             write.pImageInfo = &image;
             vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
         }
+        write_fisheye_descriptors(); // the fisheye pass reads the scene copy blur_images[0]
         for(std::size_t i=0;i<4;++i){const std::uint32_t divisor=i<2?4u:16u;bloom_sizes[i]={std::max(1u,want.width/divisor),std::max(1u,want.height/divisor)};
             make_image(bloom_sizes[i],render_format,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,VK_IMAGE_ASPECT_COLOR_BIT,bloom_images[i],bloom_memory[i],bloom_views[i]);}
         ensure_park_post_targets(want);
@@ -1846,6 +1859,32 @@ struct VulkanRenderer::Impl {
         for (Texture& t : board_occlusion_textures) destroy_image(t.image, t.memory, t.view);
         upload_textures(std::span(&texture, 1), false, false, &board_occlusion_textures);
         if (map_set) write_map_shadow_descriptors();
+    }
+    // The fisheye pass's f_vignette_texture (FrameParams::lens; research/PARTY_PLAY.md section 13).
+    void set_vignette(const assets::SkateTexture& texture) {
+        if (!texture.width || !texture.height || texture.rgba.size() != std::size_t{texture.width} * texture.height * 4)
+            throw std::invalid_argument("Vulkan: vignette texture has no decoded pixels");
+        vkDeviceWaitIdle(device);
+        for (Texture& t : vignette_textures) destroy_image(t.image, t.memory, t.view);
+        vignette_textures.clear();
+        upload_textures(std::span(&texture, 1), false, false, &vignette_textures);
+        write_fisheye_descriptors();
+    }
+    void write_fisheye_descriptors() {
+        if (!fisheye_set) return;
+        if (blur_views[0]) {
+            const VkDescriptorImageInfo scene{blur_sampler, blur_views[0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, fisheye_set, 0, 0, 1,
+                                             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &scene, nullptr, nullptr};
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            fisheye_scene_written = true;
+        }
+        if (!vignette_textures.empty()) {
+            const VkDescriptorImageInfo vignette{blur_sampler, vignette_textures.back().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, fisheye_set, 1, 0, 1,
+                                             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &vignette, nullptr, nullptr};
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        }
     }
 
     // map.frag bindings 4..12: shadow atlas, blurred atlas, samplers, board sprite, frame block, static world-shadow map, the park
@@ -2723,6 +2762,32 @@ struct VulkanRenderer::Impl {
         masked_layout_info.pPushConstantRanges = &range;
         check(vkCreatePipelineLayout(device, &masked_layout_info, nullptr, &masked_blur_layout), "vkCreatePipelineLayout(masked FE blur)");
         masked_blur_pipeline = make_fullscreen_pipeline(blur_masked_frag_spv, render_format, "masked FE blur", false, masked_blur_layout);
+        // The fisheye final pass (fisheye.frag): the scene copy and the vignette gradient, f_VignetteUVOffset / f_Fisheye_Warp / f_bTint.
+        const VkDescriptorSetLayoutBinding fisheye[2] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+                                                         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+        VkDescriptorSetLayoutCreateInfo fisheye_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        fisheye_info.bindingCount = 2;
+        fisheye_info.pBindings = fisheye;
+        check(vkCreateDescriptorSetLayout(device, &fisheye_info, nullptr, &fisheye_set_layout), "vkCreateDescriptorSetLayout(fisheye)");
+        const VkDescriptorPoolSize fisheye_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
+        VkDescriptorPoolCreateInfo fisheye_pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        fisheye_pool_info.maxSets = 1;
+        fisheye_pool_info.poolSizeCount = 1;
+        fisheye_pool_info.pPoolSizes = &fisheye_size;
+        check(vkCreateDescriptorPool(device, &fisheye_pool_info, nullptr, &fisheye_pool), "vkCreateDescriptorPool(fisheye)");
+        VkDescriptorSetAllocateInfo fisheye_allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        fisheye_allocate.descriptorPool = fisheye_pool;
+        fisheye_allocate.descriptorSetCount = 1;
+        fisheye_allocate.pSetLayouts = &fisheye_set_layout;
+        check(vkAllocateDescriptorSets(device, &fisheye_allocate, &fisheye_set), "vkAllocateDescriptorSets(fisheye)");
+        const VkPushConstantRange fisheye_range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(float) * 12};
+        VkPipelineLayoutCreateInfo fisheye_layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        fisheye_layout_info.setLayoutCount = 1;
+        fisheye_layout_info.pSetLayouts = &fisheye_set_layout;
+        fisheye_layout_info.pushConstantRangeCount = 1;
+        fisheye_layout_info.pPushConstantRanges = &fisheye_range;
+        check(vkCreatePipelineLayout(device, &fisheye_layout_info, nullptr, &fisheye_layout), "vkCreatePipelineLayout(fisheye)");
+        fisheye_pipeline = make_fullscreen_pipeline(fisheye_frag_spv, render_format, "fisheye", false, fisheye_layout);
     }
 
     // Full-screen triangle (blur.vert) running `fs` into one `format` attachment with
@@ -5359,6 +5424,51 @@ struct VulkanRenderer::Impl {
             record_bloom(cb, p, false);
             record_park_postfx(cb, p, edge_pass);
         } else if((p.bloom.enabled||p.bloom.native_output)&&p.map_view==MapView::lit)record_bloom(cb,p);
+        if (p.lens.enabled && fisheye_pipeline && fisheye_scene_written && !vignette_textures.empty()) {
+            // TU3's fisheye final pass (PostFX sub_827EE180, postfx_basictex_fisheyePS): the scene is copied and drawn back warped
+            // with the lens vignette, after the post effects and before the FE blur / UI (research/PARTY_PLAY.md section 13).
+            image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            image_barrier(cb, blur_images[0], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT|VK_ACCESS_2_MEMORY_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageCopy lens_copy{};
+            lens_copy.srcSubresource = lens_copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            lens_copy.extent = {internal.width, internal.height, 1};
+            vkCmdCopyImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, blur_images[0], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &lens_copy);
+            image_barrier(cb, blur_images[0], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            VkRenderingAttachmentInfo lens_attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            lens_attachment.imageView = colour_view;
+            lens_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            lens_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            lens_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo lens_rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            lens_rendering.renderArea = {{0, 0}, internal};
+            lens_rendering.layerCount = 1;
+            lens_rendering.colorAttachmentCount = 1;
+            lens_rendering.pColorAttachments = &lens_attachment;
+            vkCmdBeginRendering(cb, &lens_rendering);
+            const VkViewport lens_viewport{0.f, 0.f, static_cast<float>(internal.width), static_cast<float>(internal.height), 0.f, 1.f};
+            const VkRect2D lens_scissor{{0, 0}, internal};
+            vkCmdSetViewport(cb, 0, 1, &lens_viewport);
+            vkCmdSetScissor(cb, 0, 1, &lens_scissor);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, fisheye_pipeline);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, fisheye_layout, 0, 1, &fisheye_set, 0, nullptr);
+            float lens_push[12];
+            for (int i = 0; i < 4; ++i) { lens_push[i] = p.lens.vignette_uv_offset[i]; lens_push[4 + i] = p.lens.warp[i]; lens_push[8 + i] = p.lens.tint[i]; }
+            vkCmdPushConstants(cb, fisheye_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof lens_push, lens_push);
+            vkCmdDraw(cb, 3, 1, 0, 0);
+            vkCmdEndRendering(cb);
+        }
         if (fe_blur_on) {
             // Retail sub_827D3740: copy the scene, hBlur into [1], vBlur back into the scene target,
             // both passes multiplying by the tint. The UI then draws on top. Masked (PostFX 0x827F7270, +0xCDE): `hBlurMasked` from
@@ -5654,6 +5764,11 @@ struct VulkanRenderer::Impl {
             if (blur_pipeline) vkDestroyPipeline(device, blur_pipeline, nullptr);
             if (park_edge_pipeline) vkDestroyPipeline(device, park_edge_pipeline, nullptr);
             destroy_park_postfx();
+            if (fisheye_pipeline) vkDestroyPipeline(device, fisheye_pipeline, nullptr);
+            if (fisheye_layout) vkDestroyPipelineLayout(device, fisheye_layout, nullptr);
+            if (fisheye_pool) vkDestroyDescriptorPool(device, fisheye_pool, nullptr);
+            if (fisheye_set_layout) vkDestroyDescriptorSetLayout(device, fisheye_set_layout, nullptr);
+            for (Texture& t : vignette_textures) destroy_image(t.image, t.memory, t.view);
             if (masked_blur_pipeline) vkDestroyPipeline(device, masked_blur_pipeline, nullptr);
             if (masked_blur_layout) vkDestroyPipelineLayout(device, masked_blur_layout, nullptr);
             if (masked_blur_pool) vkDestroyDescriptorPool(device, masked_blur_pool, nullptr);
@@ -5800,6 +5915,7 @@ VisualMapStats VulkanRenderer::upload_visual_map(const VisualMapData& data, std:
 }
 void VulkanRenderer::set_colour_lut_texture(const assets::SkateTexture& t){impl_->set_colour_lut(t);}
 void VulkanRenderer::set_board_occlusion_texture(const assets::SkateTexture& t) { impl_->set_board_occlusion(t); }
+void VulkanRenderer::set_vignette_texture(const assets::SkateTexture& t) { impl_->set_vignette(t); }
 void VulkanRenderer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->upload_ui_textures(textures); }
 void VulkanRenderer::update_ui_texture(std::uint32_t slot,const assets::SkateTexture& texture) { impl_->update_ui_texture(slot,texture); }
 bool VulkanRenderer::has_visual_map() const { return impl_->map_set != VK_NULL_HANDLE; }

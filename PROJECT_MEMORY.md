@@ -538,3 +538,17 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   (sound objects live, nothing reaches the speakers). `--script-live` = one scripted tick a frame; `--script-realtime` =
   scripted ticks at game speed (use this one for anything about sound).
 - The game spells its multiplier FE sounds "multiplyer" (`multiplyer_2`, `multiplyer_3`): search the data for both spellings.
+
+## Party Play / TU3 challenge stategraphs (2026-11-14, branch `party-play`, not merged)
+- TU3 challenges (Party Play's four events, and every career challenge) are Lua 5.1 stategraphs in db.big; the port runs them
+  as TU3 does: `missions/challenge_runtime` (cStateGraph order, timers), `challenge_data` (self / local / global data from
+  db.big + DLC), `challenge_natives` (~230 natives, R / I / P labelled). `skate3_challenge_lab <db.big> <challenge> --party N
+  --auto` plays one headless (ctest `party_play_*`). Write-up: `research/PARTY_PLAY.md`.
+- Locators / trigger volumes of a challenge: missions.big mission groups (`assets::load_mission_spatial_index`, ~1 s); a
+  challenge's start (`Location`) is in `content/global_locators/**/<stream>/*.rx2`. Lua sees trigger ids as 16 lowercase hex
+  digits.
+- Hidden test runs can scope `--menu-input` tokens to the party screens: `ready/F:select`, `end/F:back`.
+- Party Play screen fades are TU3's (`missions::ChallengeFades`: effects manager, faded teleports, FE loading fader) and the
+  setup lists are base-by-key then DLC; both checked against the user's retail capture (research/PARTY_PLAY.md section 7).
+- Party Play's intro NIS (ICE take from scene.big + spotfound banner), spot arrows (location_ribbon.hpp) and waiting-player
+  ghosts (extra actors; DebugViewerOptions::swap_with_extra_actors) are ported: research/PARTY_PLAY.md section 8.

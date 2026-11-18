@@ -158,12 +158,18 @@ public:
     // popup list). The same overlay pushed again while it is current only reopens it (a popup replaced by the next one). False
     // when no screen is current (the caller opens it the usual way).
     bool push_overlay(std::string_view row);
+    // ==== Party Play ==== A popup over the crossbar (StateManagerFrontEndBase::OpenPopup from a StartHub row, e.g. 0x8261C5AC Exit
+    // Party Play): TU3 keeps the crossbar state (56) under its popup list, so the crossbar stays drawn while the popup takes the input,
+    // and is the current state again when it closes. Start is ignored meanwhile (the popup list, as over the editor). False when the
+    // crossbar is not the current state.
+    bool push_crossbar_popup(std::string_view row);
+    bool crossbar_popup_open() const { return crossbar_popup_ != nullptr; }
     // The screen at the bottom of the overlay pile (the one the overlays were pushed over); nullptr without an overlay.
     const FeScreen* overlay_base() const { return state_ == State::screen && !under_.empty() ? under_.front() : nullptr; }
     // The current screen's next close leaves the front end with no crossbar: a screen that was pushed over the game itself and
     // pops back to it (TU3: FE state 53's B, 825CB440 -> Flow message 119). Asked while the screen handles the input that closes it.
     void pop_to_world() { pop_to_world_ = true; }
-    const FeScreen* current_screen() const { return state_ == State::screen ? current_ : nullptr; }
+    const FeScreen* current_screen() const { return state_ == State::screen ? current_ : crossbar_popup_; }
     // The Free Play skater picker (cas/spawnskater.apt, eScreenMode_Freeskate) shown between the Free Play row and the options screen.
     // INFERRED order: the user reports the picker sits between the pause menu and the traffic / pedestrian screen.
     void set_spawn_skater(SpawnSkaterScreen* screen) { picker_ = screen; }
@@ -190,7 +196,8 @@ public:
     bool closed() const { return state_ == State::closed; } // no FE state pushed (a screen may still be playing its outro)
     bool in_challenge_map() const { return state_ == State::challenge_map; }
     const FeBlur& blur() const { return crossbar_.blur(); }
-    void hold_pause_blur() { crossbar_.hold_blur(); } // ==== trick guide ==== the crossbar a Trick Guide return keeps, blurred again
+    void hold_pause_blur(bool dark = false) { crossbar_.hold_blur(dark); } // ==== trick guide ==== the crossbar a Trick Guide return keeps, blurred again
+    void release_pause_blur() { crossbar_.release_blur(); } // ==== Party Play ==== the ready screen's dark blur ends
     bool take_resume_career_request(){const bool value=resume_career_;resume_career_=false;return value;}
     // ==== career chain ==== a Career Challenge crossbar row the player chose (RestartChallenge / QuitChallenge / ChallengeObjectives).
     std::string take_challenge_action(){return std::exchange(challenge_action_,{});}
@@ -212,6 +219,7 @@ private:
     std::string challenge_action_;
     bool screen_over_set_ = false; // current_ was opened by open_screen_over_set
     std::vector<FeScreen*> under_; // push_overlay: the screens under current_, bottom first (they stay open)
+    FeScreen* crossbar_popup_ = nullptr; // push_crossbar_popup: the popup over the crossbar state
     bool pop_to_world_ = false;    // pop_to_world: current_'s close ends in State::closed
     State state_ = State::closed;
 };
