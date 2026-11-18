@@ -75,6 +75,14 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         // TU3's UV scroll (scrollincandescent_defaultVS), whichever pixel path draws the material: the same world bank, speeds in words
         // 28 / 29. Without native_world map.frag keeps its diagnostic shading (the flag gates only map.vert's scroll).
         if(m.uv_scroll_params){v.reserved[1]=m.uv_scroll_params;v.flags|=visual_material_flags::uv_scroll;}
+        // ==== skate 2 world ==== Skate 2's sky (retail_world.cpp marks it): its own formula in map.frag, the detail texture in the decal slot
+        for (const auto& p : m.retail->parameters)
+            if (p.name == "__skate2_sky") {
+                v.flags |= visual_material_flags::skate2_sky;
+                v.flags &= ~visual_material_flags::native_world;
+                v.decal = texture("detail");
+                v.albedo = texture("diffuse"); // the sky_gradient (the material's own slot is empty: only bindings carry the sky's textures)
+            }
         // ==== skate 2 world ==== the chromaticity-coloured four-lightmap texture of a Skate 2 material
         if (const auto* chroma = m.retail->binding("chromaticity"); chroma && chroma->texture && v.lightmap && chroma->texture < (1u << 30)) {
             for (const auto& p : m.retail->parameters)
@@ -82,6 +90,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
                     v.reserved[0] = chroma->texture | std::uint32_t(p.values.front()[0] - '0') << 30;
                     v.flags |= visual_material_flags::skate2_lightmap;
                     v.flags &= ~visual_material_flags::native_world;
+                    if (m.retail->shader == "decal.default") v.flags |= visual_material_flags::skate2_decal;
                 }
         }
         if(m.tree_animation&&m.native_world_params)v.flags|=visual_material_flags::tree_animate; // the bank is the material's native one

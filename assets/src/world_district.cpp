@@ -532,6 +532,10 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
         else if (!first_value(params, "transparent").empty() || s.find("alphatest") != std::string::npos || s == "animated.tree" || s == "tree.default") alpha = 1;
         // (map_writer reads "transparent" as present when the parameter exists at all)
         if (alpha == 0) for (const auto& p : params) if (p.name == "transparent") { alpha = 1; break; }
+        // ==== skate 2 world ==== Skate 2's decal.default runs decalzbias (Rust environment_shading.rs; decalzbias.xml): SRCALPHA /
+        // INVSRCALPHA blended over the drawn ground with alpha = diffuse.a, alpha test >= 16, depth bias; Skate 3's materials keep their rule.
+        if (s == "decal.default" && std::any_of(params.begin(), params.end(), [](const RetailParameter& p) { return p.name == kSkate2LightmapChannel; }))
+            alpha = 2;
         const bool light = lm && roles.contains("lightmap") && !shader.starts_with("water.") && !shader.starts_with("ocean.");
         std::string normal = roles.contains("normal") ? roles["normal"] : std::string();
         for (const char* x : kExcludedNormals) if (normal == x) normal.clear();
@@ -724,7 +728,7 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     double read_ms = 0;
     {
         Pool pool(options.workers);
-        const auto pass = [&](const char* stream) -> std::size_t {
+        const auto pass = [&](WorldArchive& world, const char* stream) -> std::size_t { // ==== skate 2 world ==== any of the streams
             const AtocTable& table = world.table(stream);
             std::unordered_map<std::uint64_t, const AtocRecord*> records;
             for (const auto& r : table.records) records.emplace(r.asset_id, &r);
@@ -786,8 +790,12 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
             }
             return cells.size();
         };
-        district.stats.pres_cells = pass("Pres");
-        if (options.collision) district.stats.sim_cells = pass("Sim");
+        district.stats.pres_cells = pass(world, "Pres");
+        if (options.collision) district.stats.sim_cells = pass(world, "Sim");
+        for (WorldArchive* extra : options.extra_streams) { // ==== skate 2 world ==== the dynamic hulls
+            pass(*extra, "Pres");
+            if (options.collision) pass(*extra, "Sim");
+        }
         pool.finish();
     }
     district.stats.read_ms = read_ms;
@@ -795,9 +803,19 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     if (!errors.empty()) fail(std::to_string(errors.size()) + " assets failed, first: " + errors.front());
 
     const auto assemble_began = Clock::now();
+    // ==== skate 2 world ==== the records of a stream across the main stream and the extra streams, in that order
+    const auto records_of = [&](const char* stream) {
+        std::vector<const AtocRecord*> out;
+        for (const auto& r : world.table(stream).records) out.push_back(&r);
+        for (WorldArchive* extra : options.extra_streams)
+            for (const auto& r : extra->table(stream).records) out.push_back(&r);
+        return out;
+    };
+    const auto pres_records = records_of("Pres");
     // textures: every name (the larger copy of a duplicated name), sorted; one-based ids
     std::map<std::string, std::pair<std::shared_ptr<const GpuTexture>, std::array<std::uint32_t, 3>>> named;
-    for (const auto& r : world.table("Pres").records) {
+    for (const auto* rp : pres_records) {
+        const auto& r = *rp;
         const auto it = textures.find(r.asset_id);
         if (it == textures.end()) continue;
         for (std::size_t k = 0; k < it->second.textures.size(); ++k) {
@@ -809,8 +827,8 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     }
     std::unordered_map<std::string, std::uint32_t> texture_id;
     std::unordered_map<std::uint64_t, std::string> guid_name; // a texture's reference GUID -> its name (the first)
-    for (const auto& r : world.table("Pres").records)
-        if (const auto it = textures.find(r.asset_id); it != textures.end())
+    for (const auto* rp : pres_records)
+        if (const auto it = textures.find(rp->asset_id); it != textures.end())
             for (std::size_t k = 0; k < it->second.guids.size(); ++k)
                 if (it->second.guids[k]) guid_name.try_emplace(it->second.guids[k], it->second.textures[k].first);
     for (auto& [name, entry] : named) {
@@ -851,7 +869,8 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     for (const char* p : {"DIST_", "Dist_"}) if (label.starts_with(p)) { label = label.substr(5); break; }
     map.name = label;
     map.environment.assign(std::begin(kEnvironment), std::end(kEnvironment));
-    for (const auto& r : world.table("Pres").records) {
+    for (const auto* rp : pres_records) {
+        const auto& r = *rp;
         if (r.asset_type != kAtocModel) continue;
         auto it = models.find(r.asset_id);
         if (it == models.end()) continue;
@@ -912,7 +931,8 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     {
         std::string json = "{\"grind_coordinate_policy\":{\"mode\":\"world_space\"},\"grind_splines\":[";
         bool firstrec = true;
-        for (const auto& r : world.table("Sim").records) {
+        for (const auto* rp : records_of("Sim")) {
+            const auto& r = *rp;
             auto it = sims.find(r.asset_id);
             if (it == sims.end()) continue;
             for (auto& ro : it->second.rails) {
@@ -1289,6 +1309,19 @@ WorldSky build_world_sky(const std::string& model_name, const std::vector<std::u
         out.original = std::move(g);
     }
     if (sky.textures[1].height != 16) fail("sky: unexpected sun gradient height " + std::to_string(sky.textures[1].height));
+    // ==== skate 2 world ==== Skate 2's sky (effect `sky`, channels sky_gradient / sky_detail / sun_gradient = diffuse / detail / specular,
+    // Rust environment_shading.rs SKY_PS) adds a detail (cloud) texture; Skate 3's binds none.
+    if (material.texture_refs.contains("detail")) {
+        const Rx2Texture& tx = texture_of("detail");
+        auto g = std::make_shared<GpuTexture>(extract_xenos_texture(texture_bytes, tx));
+        flip_texture_rows(*g);
+        SkateTexture out;
+        out.name = "__sky_" + lower(sky.texture_set) + ".detail";
+        out.width = tx.width;
+        out.height = tx.height;
+        out.original = std::move(g);
+        sky.detail = std::move(out);
+    }
     // The model's other meshes (DLC_DW_MegaCompund: background trees, mist, mountains with world materials) as a small map in world
     // space, its textures from the sky's texture set by name, else by the material's texture reference GUID.
     if (mesh.meshes.size() > 1) {

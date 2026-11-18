@@ -271,6 +271,9 @@ public:
     }
     static bool iequals(std::string_view a,std::string_view b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[](char x,char y){return std::tolower(static_cast<unsigned char>(x))==std::tolower(static_cast<unsigned char>(y));});}
     void set_worlds(const WorldDirectory* worlds){worlds_=worlds;}
+    // ==== skate 2 world ==== another world's Locations (San Vanelona's teleports, main.cpp): rows of the Locations tab whose world is
+    // `d.world`; a row there teleports in place, from another district it travels first (destination_district / district_map).
+    void add_map_district(missions::MapDistrict d){catalog_.map_districts.push_back(std::move(d));}
     // The converted map of a world / stream: the world directory's (the installed maps, private/maps for DLC), else the old
     // private/University.skate and private/missions/city-maps packages.
     std::filesystem::path district_map(std::string_view district)const{

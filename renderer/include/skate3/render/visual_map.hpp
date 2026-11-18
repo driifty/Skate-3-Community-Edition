@@ -63,6 +63,11 @@ inline constexpr std::uint32_t tree_animate = 1u << 12;
 // squared x the chromaticity texture x 4.5 (Rust simple_materials.wgsl / building_material.wgsl, Skate 2's environment programs'
 // (4.5, 4.5, 4.5, 1.5) constant); reserved[0] = the chromaticity texture id | channel << 30. Drawn on map.frag's own path.
 inline constexpr std::uint32_t skate2_lightmap = 1u << 13;
+// ==== skate 2 world ==== Skate 2's sky dome (effect `sky`): map.vert centres it on the eye (SkyPresEntity::Update 0x827d4480 re-centres on
+// g_vViewPos), map.frag draws Skate 2's sky formula; decal = the detail (clouds) texture; reserved[1] stays the bank (sun direction).
+inline constexpr std::uint32_t skate2_sky = 1u << 14;
+// ==== skate 2 world ==== Skate 2's decal.default (decalzbias): blended, alpha test 16 / 255, pulled toward the camera (DEPTHBIAS -0.0001).
+inline constexpr std::uint32_t skate2_decal = 1u << 15;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

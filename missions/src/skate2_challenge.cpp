@@ -1159,6 +1159,38 @@ std::optional<Skate2OnlineChallenge> build_skate2_own_challenge(std::shared_ptr<
     return out;
 }
 
+std::vector<Skate2TeleportGroup> skate2_teleport_groups(const Skate2Database& skate2) {
+    const Db& db = skate2.impl();
+    constexpr std::uint64_t kGroupClass = 0xD897E7DB651E58DCull, kFeLocations = 0xDDCD6BC23255E508ull;
+    static constexpr std::pair<std::uint64_t, const char*> groups[] = {
+        {0x0229D7022A15E01Eull, "ID_STUFFMENU_CATEGORY_LANDMARKS"}, {0x10B16DC9C4FE004Full, "ID_STUFFMENU_CATEGORY_LANDMARK_PLAZAS"},
+        {0x17577AB7DEC354E2ull, "ID_STUFFMENU_CATEGORY_LANDMARK_PARKS"}, {0xB632AFAE7D120E40ull, "ID_STUFFMENU_CATEGORY_SPAWNPOINTS"}};
+    // attrib_db.rs layout_text: the collection's layout block, a char* every 4 bytes
+    const auto layout_text = [&](std::uint64_t cls, std::uint64_t key, std::uint32_t index) -> std::string {
+        const auto* c = db.collection(cls, key);
+        if (!c || !c->layout) return {};
+        return db.text_at(c->layout->at(index * 4)).value_or("");
+    };
+    std::vector<Skate2TeleportGroup> out;
+    for (const auto& [gkey, title] : groups) {
+        if (!db.collection(kGroupClass, gkey)) continue;
+        Skate2TeleportGroup g;
+        g.title_id = title;
+        if (const auto refs = resolve(db, plain_record(db, kGroupClass, gkey), kLocation); refs && refs->value.kind == ChallengeValue::Kind::Table)
+            for (const auto& item : refs->value.items) {
+                if (item.kind != ChallengeValue::Kind::Opaque || item.raw.size() < 16) continue;
+                const std::uint64_t key = be64(item.raw, 8);
+                // the collections carry no Name: layout word 0 (the unlock name: soho, corex, gvr ...) names them, as in the Rust catalog
+                std::string name = layout_text(kFeLocations, key, 0);
+                if (name.empty()) name = record_name(db, kFeLocations, key);
+                Skate2TeleportGroup::Place p{std::move(name), layout_text(kFeLocations, key, 1), layout_text(kFeLocations, key, 2)};
+                if (!p.locator.empty()) g.places.push_back(std::move(p));
+            }
+        if (!g.places.empty()) out.push_back(std::move(g));
+    }
+    return out;
+}
+
 // ------------------------------------------------------------------------------------------------ the offered games
 std::vector<Skate2OnlineGame> skate2_online_games(const ChallengeDatabase& skate3, const std::filesystem::path& skate3_db_big,
                                                   const std::filesystem::path& skate3_data_dir, std::vector<std::string>* warnings) {

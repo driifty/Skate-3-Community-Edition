@@ -40,6 +40,10 @@ struct DistrictLoadOptions {
     // Texture names this stream's materials use but does not hold, resolved from another stream (the proxy world's trees and
     // alpha-tested models use the full district's textures: pass that District::textures). Appended to the map, shared.
     const std::unordered_map<std::string, std::shared_ptr<const GpuTexture>>* shared_textures = nullptr;
+    // ==== skate 2 world ==== more stream directories read into the same district (Skate 2's dynamic hulls: mission streams of
+    // missions.big that complete the world, skate2_world.hpp skate2_free_roam_hulls): their Pres / Sim assets after the main stream's,
+    // each stream in its own ATOC order; geometry, collision and rails assemble with the district's. Hull arenas are in world space.
+    std::vector<WorldArchive*> extra_streams;
 };
 
 struct DistrictReadStats {
@@ -115,6 +119,8 @@ struct WorldSky {
     std::vector<SkateVertex> vertices;   // material 0, normal / lightmap / decal / frame zero
     std::vector<std::uint32_t> indices;
     std::array<SkateTexture, 2> textures; // diffuse, sun gradient (originals, rgba empty)
+    // ==== skate 2 world ==== Skate 2's sky.default also binds `detail` (the sky_detail clouds; Skate 3's sky has none)
+    std::optional<SkateTexture> detail;
     std::string model, texture_set, shader;
     std::size_t other_meshes = 0;          // meshes of the sky model besides the dome (background scenery)
     // Those meshes as world geometry (world space, world materials with their retail blocks, textures from the texture set by name

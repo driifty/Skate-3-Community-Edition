@@ -402,6 +402,16 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     load_options.on_asset = [&](std::string_view stream, const assets::AtocRecord& record, std::span<const std::uint8_t> bytes) {
         cull.add(stream, record, bytes);
     };
+    // ==== skate 2 world ==== the dynamic hulls a free roam keeps (assets/skate2_world.hpp): read into the district with the city
+    std::vector<std::unique_ptr<assets::WorldArchive>> hulls;
+    if (!s.skate2.empty())
+        for (const auto& hull : assets::skate2_free_roam_hulls()) {
+            try {
+                hulls.push_back(std::make_unique<assets::WorldArchive>(assets::skate2_hull_location(s.skate2, hull)));
+                load_options.extra_streams.push_back(hulls.back().get());
+                std::cout << "SKATE2_WORLD dynamic hull " << hull << " (missions.big)\n";
+            } catch (const std::exception& e) { std::cout << "SKATE2_WORLD dynamic hull " << hull << " unreadable: " << e.what() << '\n'; }
+        }
     out->district = assets::load_district(*archive, load_options);
     try { out->cull = std::make_shared<assets::WorldCullData>(cull.finish(archive->table("Pres"), archive->district())); }
     catch (const std::exception& e) { std::cout << "MAP_ISLANDS cull data unreadable: " << e.what() << '\n'; }
@@ -805,6 +815,7 @@ struct DebugViewer::Impl {
     std::unique_ptr<assets::WorldTextureStream> world_textures;
     std::unordered_map<std::string, std::uint32_t> world_texture_ids; // streamed key -> one-based map texture id
     std::optional<assets::WorldSky> native_sky; // the world row's sky read from the game data (native districts)
+    bool skate2_world = false; // ==== skate 2 world ==== the district is Skate 2's San Vanelona (DistrictStream::skate2)
     std::string district_cache_identity; // the loaded district's source (stream archive / package: path, size, time) for the load caches
     std::optional<std::array<float, 3>> stream_focus_override;
     std::optional<std::array<float, 2>> stream_last_focus;
@@ -1297,6 +1308,7 @@ struct DebugViewer::Impl {
                               << skate->spawn[1] << ',' << skate->spawn[2] << " heading " << skate->heading << '\n';
                 } else native_start_unresolved = true; // the converter's geometric rule on the collision, below
                 district_cache_identity = district_identity(*stream, stem);
+                skate2_world = !stream->skate2.empty();
                 native_sky = std::move(native.sky);
                 if (native_sky && native_sky->scenery) { // the sky model's background meshes (DLC_DW_MegaCompund): world geometry, drawn, not solid
                     assets::merge_skate_object(*skate, *native_sky->scenery, {0.f, 0.f, 0.f}, 0.f, "sky scenery");
@@ -2138,6 +2150,10 @@ struct DebugViewer::Impl {
                 std::cout<<"LENS fisheye warp ("<<(*lens_warp)[0]<<", "<<(*lens_warp)[1]<<", "<<(*lens_warp)[2]<<") from postfx/main\n";
             }catch(const std::exception& e){std::cout<<"LENS no fisheye warp: "<<e.what()<<'\n';}
             try{if(options.colour_grade){renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
+            // ==== skate 2 world ==== Skate 2 lights its world at g_envattributes[2].x = 1 (its Vault default; the Rust port's
+            // envattributes2.x) with no auto exposure: Skate 2's lightmap / sky programs are authored for it, where University's
+            // authored maximum (2.5) washed San Vanelona out. PROVISIONAL: Skate 2's WorldPainter exposure layer (eExposure 17) is not read.
+            if(skate2_world){params.world_exposure=1.f;auto_exposure.enabled=false;std::cout<<"WORLD_EXPOSURE Skate 2 world: 1 (its default)\n";}
             std::cout<<"WORLD_EXPOSURE "<<params.world_exposure<<" [fixed authored maximum; reference baseline, not adaptive Xbox verification]\n";
         }
         params.glass_response = options.glass_response;

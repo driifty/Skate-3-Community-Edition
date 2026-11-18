@@ -20,6 +20,7 @@ launcher .TESTING BUILDS\skate2-world.bat (starts in San Vanelona; `skate2-world
   other); Skate 2's own S.K.A.T.E. ol_skate_01_ot_plazastairs (turns, "Set the trick" / "Did not Trick over Stairs", 18 attempts each);
   Skate 2's own Own the Spot f_1a_02_ots_wf01_artstructure_ol joined from University through the session list (travel to San Vanelona,
   Round 1-3, "Spot Owned!", the score bar and session board); the Skate 2 tab and its S.K.A.T.E. list (menu inputs).
+- 2026-11-18 (the user's playtest list): Skate 2's dynamic hulls (GVR fills the hole by the Waterfront start, the new training facility; DistrictLoadOptions::extra_streams), Skate 2's own sky formula + clouds, exposure 1 (was University's 2.5), decal.default blended with a depth pull, 37 Skate 2 teleports in the Challenge Map's Locations tab (fe_location_group), streamed texture uploads 2 MB a frame (was 8), release 0.3.5. research/SKATE2_WORLD.md section 3b.
 - NOT DONE / NOT RUN: research/SKATE2_WORLD.md section 6 (nothing against the real Rust game yet; stand-in lighting; no living world).
 
 ONLINE DEATH RACE, WORK IN PROGRESS (2026-11-17 morning, Claude online session). Branch `online`. Doc: research/ONLINE.md "Death

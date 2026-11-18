@@ -129,6 +129,17 @@ std::vector<Skate2OwnGame> skate2_own_online_games(const Skate2Database&, std::v
 // `hulls` the missions.big hulls it names (else its own name). nullopt and `error` when a record is missing.
 std::optional<Skate2OnlineChallenge> build_skate2_own_challenge(std::shared_ptr<const Skate2Database> skate2, std::string_view name, std::string* error = nullptr);
 
+// ==== skate 2 world ==== Skate 2's free-roam teleports (research/SKATE2_WORLD.md "Teleports"): the pause Map's Locations groups
+// (fe_location_group class 0xD897E7DB651E58DC: Landmarks 0x0229D7022A15E01E, Plazas 0x10B16DC9C4FE004F, Skate Parks 0x17577AB7DEC354E2,
+// Spawn Points 0xB632AFAE7D120E40; Rust ui/map_menu.rs MapCategory, selected_map_catalog.rs), each its `Location` RefSpecs into
+// fe_locations (class 0xDDCD6BC23255E508), whose layout text words are 0 unlock, 1 start locator, 2 title id, 3 image.
+struct Skate2TeleportGroup {
+    std::string title_id; // ID_STUFFMENU_CATEGORY_LANDMARKS ...
+    struct Place { std::string name, locator, title_id; };
+    std::vector<Place> places;
+};
+std::vector<Skate2TeleportGroup> skate2_teleport_groups(const Skate2Database&);
+
 // ADAPTER for the unchanged ChallengeRuntime (see the notes file for the runtime change that makes it unnecessary):
 //  - the wrappers: one extra state "online_script_fixes" (never entered) at the end whose one handler (message
 //    "online_script_fixes", never posted) is a chunk compiled here from the wrapper source verbatim, run with the shipped

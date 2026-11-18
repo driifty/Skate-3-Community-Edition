@@ -147,6 +147,13 @@ std::optional<DistrictStart> skate2_world_start(const std::vector<Skate2Location
     return std::nullopt;
 }
 
+std::vector<std::string> skate2_free_roam_hulls() { return {"GVR", "TrainingFacilityExteriorNew_10"}; }
+
+WorldStreamLocation skate2_hull_location(const std::filesystem::path& data, std::string_view hull) {
+    std::string name(hull.substr(0, 30));
+    return WorldStreamLocation{data / "content" / "missions.big", "data/content/missions/" + name};
+}
+
 std::optional<WorldSky> load_skate2_sky(const std::filesystem::path& data) {
     auto model = read_misc(data, "DIST_skybox");
     auto textures = read_misc(data, "DIST_skybox_Textures");

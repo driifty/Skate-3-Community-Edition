@@ -55,6 +55,19 @@ DistrictStart skate2_location_start(const Skate2Location&, std::string source);
 // The free-skate start (kSkate2StartLocators, the first present). nullopt when none is.
 std::optional<DistrictStart> skate2_world_start(const std::vector<Skate2Location>& locations);
 
+// The dynamic hulls a free roam of San Vanelona keeps: Skate 2 loads parts of the city as mission streams of content/missions.big
+// (cChallengeDynamicHullManager, research/SKATE2_WORLD.md "Dynamic hulls"; Rust crates/skate2-core/src/challenge/dynamic_hull.rs):
+// per free-skate activity of its challenge bank (challenge_global_data, load mask bit 2) the hull of the activity's state, loaded
+// while the skater is within the activity's box. Here every activity in its UNLOCKED state, all resident (they are small):
+// gvr_unlock AddedGvR -> GVR (the Waterfront plaza by the start; without it the plaza is a hole), training_facility_exterior
+// Unlocked -> TrainingFacilityExteriorNew_10; dyrdek_skatepark (clubhouse), dannys_megapark_extension, sanvan_tunnel and
+// slappys_endgame_unlock have no hull once unlocked. PROVISIONAL: the list is typed in from the vault decode (data/db/db.big
+// ChallengeCore: mapping 0x0F2FE38E547C5960, load mask 0xB9E5F5414F748C65), no distance loading, no locked states.
+std::vector<std::string> skate2_free_roam_hulls();
+// The stream directory of a hull in <data>/content/missions.big (data/content/missions/<hull>; Skate 2 clamps the name to 30
+// characters, assets.rs clamp_file_name).
+WorldStreamLocation skate2_hull_location(const std::filesystem::path& data, std::string_view hull);
+
 // The sky dome and the water model of San Vanelona (miscboot.big). nullopt when the archive does not hold them; throws when they
 // do not read.
 std::optional<WorldSky> load_skate2_sky(const std::filesystem::path& data);

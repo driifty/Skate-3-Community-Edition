@@ -3532,7 +3532,10 @@ struct VulkanRenderer::Impl {
         stream_uploaded_last = 0;
         if (!map_set) return;
         if (!stream_queue.empty()) {
-            constexpr VkDeviceSize budget = 8ull << 20; // HOST: bytes copied per frame (TU3 activates one collection per update)
+            // HOST: bytes copied per frame (TU3 activates one collection per update). ==== skate 2 world ==== 2 MB (was 8): San Vanelona's
+            // 150 m Tex cells bring 3-8 MB each, and 8 MB in one frame measured up to ~10 ms against a 2.5 ms median (research/
+            // SKATE2_WORLD.md "Streaming"); 2 MB a frame still takes a cell in a few frames (at least one texture per frame).
+            constexpr VkDeviceSize budget = 2ull << 20;
             stream_uploaded_last = stream_uploads(cb, stream_staging[frame], stream_staging_mapped[frame], budget, true);
             stream_uploaded_total += stream_uploaded_last;
         }

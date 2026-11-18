@@ -59,6 +59,43 @@ read the lightmap's rgb as the colour (average of four taps, squared), so the ci
   Sun / fog / grade / exposure are Skate 3 University's `render_locations` (the world row's "university"); Skate 2's WorldPainter
   fog / sky / colour cubes and its `sun_bam` sun table are not read.
 
+## 3b. After the user's first playtest (2026-11-18; notes s2world-hulls-teleports.md, s2world-sky-decals.md)
+
+The user: "world streaming is really laggy i get frame drops", "no skate 2 teleports", "online version number is currently 3.5",
+"decals rendering weirdly", "your missing this section if the map, its a issue it gets loaded by a challenge look how the rust port
+does it", "no skate 2 skybox".
+- **Dynamic hulls (the missing section)** (RECOVERED rule): Skate 2 completes parts of the city with mission streams of
+  content/missions.big, loaded by cChallengeDynamicHullManager (Rust crates/skate2-core/src/challenge/dynamic_hull.rs) per activity of
+  challenge_global_data (mapping 0x0F2FE38E547C5960 state -> hull, Location box, radius 0x2C5FB57A89E8CDE2, load mask
+  0xB9E5F5414F748C65: bit 2 free skate). The hole by the Waterfront start is gvr_unlock: NoGvR -> OPEN (a bare 49-triangle plaza),
+  AddedGvR -> GVR (15,629 triangles, 105 rails), both x 293..683, z 1012..1173. `DistrictLoadOptions::extra_streams` reads hull streams
+  into the district (same assembly: geometry, RWCM collision, rails); `skate2_free_roam_hulls` = the unlocked states, resident: GVR and
+  TrainingFacilityExteriorNew_10 (dyrdek_skatepark, dannys_megapark_extension, sanvan_tunnel, slappys_endgame_unlock have no hull once
+  unlocked). PROVISIONAL: the list typed in from the vault decode, no locked states, no distance loading.
+- **Sky** (RECOVERED formula, Rust environment_shading.rs SKY_PS): `(mix(grey, gradient, P1.w) * P1.xyz + detail - 0.5)^2` + the sun
+  table's first row at sin(angle to the sun) / P0.x (squared rgb / clamp(a + 0.01)), `sqrt(tonemap(x * P0.y * exposure))`; the dome
+  centred on the eye (SkyPresEntity::Update). Skate 3's sky_defaultPS has no detail (clouds) texture and no tint, and the sky came out a
+  flat gradient. Now: build_world_sky keeps `detail`; retail_world marks the sky `__skate2_sky`; visual_material_flags::skate2_sky
+  (albedo = sky_gradient, decal slot = sky_detail, specular = sun_gradient); map.vert anchors the dome at the eye; map.frag draws the
+  formula. P0 (0.75, 1.6) / P1 (1, 1, 1, 1) = Skate 2's material_sky/default m_params (read with the Rust port's vault_dump from
+  skater.vlt): PROVISIONAL typed in; WorldPainter's per-area material_sky blend (layer eSky) is not ported.
+- **Exposure**: Skate 2 lights at g_envattributes[2].x = 1 with no auto exposure; San Vanelona was drawn at University's 2.5. Now 1
+  (DebugViewer skate2_world). PROVISIONAL: Skate 2's WorldPainter exposure layer is not read.
+- **Decals**: Skate 2's decal.default runs decalzbias (SRCALPHA / INVSRCALPHA over the drawn ground, alpha = diffuse.a, ALPHATEST >= 16,
+  DEPTHBIAS -0.0001, slope 1); it was drawn opaque (whole quads). Now alpha_mode 2, discard < 16/255, and map.vert pulls it toward the
+  camera by 2e-4 of its depth (visual_material_flags::skate2_decal; HOST stand-in for the rasterizer bias). environment.decal
+  (decalenvironment) is opaque with the decal lerped in, as map.frag already does.
+- **Teleports**: Skate 2's pause Map groups (fe_location_group Landmarks 0x0229D7022A15E01E, Plazas 0x10B16DC9C4FE004F, Skate Parks
+  0x17577AB7DEC354E2, Spawn Points 0xB632AFAE7D120E40 -> fe_locations layout words 0 name / 1 start locator / 2 title) =
+  `missions::skate2_teleport_groups`; main.cpp adds them to the Challenge Map's Locations tab as four "San Vanelona: ..." groups (37
+  places, ids fe:skate2_<name>, MissionHost::add_map_district): a row teleports in San Vanelona (off the board, as Skate 2) and
+  travels there from a Skate 3 district. HOST: the four group labels.
+- **Streaming**: hidden runs are paced at 30 fps (SKATE3_HIDDEN_UNCAPPED=1 lifts it). Uncapped: a 30 m/s fly-through median 2.5 ms
+  (RENDER_STATS: ~0.6 ms recording, 140-270k triangles drawn); a 150 m Tex cell's 3-8 MB of textures were uploaded in one frame (up to
+  ~10 ms): the renderer's streamed-upload budget is now 2 MB a frame (was 8; at least one texture a frame). Skating: median 3.6 ms,
+  worst 28.6 ms. The user's frame drops were not reproduced beyond that.
+- **Online release**: the test build is configured for release 0.3.5 (signs in to a 0.3.5 server).
+
 ## 4. Online (RECOVERED rules; see notes s2world-challenges.md)
 
 - Skate 2's online list = its challenge bank (Skate 2 db.big ChallengeCore): every LEAF `challenges` collection whose GlobalData
@@ -99,11 +136,14 @@ read the lightmap's rgb as the colour (average of four taps, squared), so the ci
 
 - Against the real Skate 2 Rust GAME: nothing yet (only port <-> port on the local server). Tick parity of Skate 2's own rounds with the
   Rust port is not compared (interop-run.ps1 / cmp_states.py of the online session are the way).
-- Look: Skate 2 materials draw on map.frag's stand-in (no normal maps, specular, detail, reflections; some materials look washed
-  out in strong sun); Skate 2's WorldPainter fog / sky / colour cubes / exposure and its sun table (sun_bam) are not read
-  (University's render location is used); the Challenge Map's background map image is a Skate 3 district's, and its rows have no
-  map icons / offsets for San Vanelona; no living world (pedestrians, cars, DMOs of BAM: no dmo_banks list for this world);
-  Skate 2's ambience / music for the world are not played.
+- Look: Skate 2 materials draw on map.frag's stand-in (no normal maps, specular, detail, reflections); Skate 2's WorldPainter fog /
+  per-area sky / colour cubes / exposure and its sun table (sun_bam) are not read (University's sun and colour grade are used, sky
+  and exposure are Skate 2's defaults); the Challenge Map's background map image is a Skate 3 district's, and its rows have no map
+  icons / offsets for San Vanelona; no living world (pedestrians, cars, DMOs of BAM: no dmo_banks list for this world); Skate 2's
+  ambience / music for the world are not played.
+- Dynamic hulls: only the unlocked free-roam set, always resident (no locked states, no career hulls such as pool water or skate
+  stoppers, no distance loading). Teleports do not fade or wait for the destination's streaming beyond the texture stream's own
+  blocking load.
 - Rounds not run: Hall of Meat and Death Race at Skate 2 spots, a scored S.K.A.T.E. letter (the scripted tricks never went over the
   stairs), three or more players, a round's end screens. Best Trick, Jam and Skate 2's own 1-Up graph are not offered (the port's
   runner does not cover contest_* or 1up_online).

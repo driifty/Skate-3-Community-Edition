@@ -106,6 +106,8 @@ const uint FLAG_HAIR_PASSES = 16u;
 const uint FLAG_COLORIZE = 512u; // visual_material_flags::colorize; bits 16..23 the actor look slot
 const uint FLAG_CULL_BACK = 1024u; // visual_material_flags::culls_back (TU3 effect rasterizer state, research/CULLING.md)
 const uint FLAG_SKATE2_LIGHTMAP = 8192u; // ==== skate 2 world ==== visual_material_flags::skate2_lightmap (m3.z = chroma id | channel << 30)
+const uint FLAG_SKATE2_SKY = 16384u;    // ==== skate 2 world ==== visual_material_flags::skate2_sky (m2.x = the sky_detail clouds)
+const uint FLAG_SKATE2_DECAL = 32768u;  // ==== skate 2 world ==== visual_material_flags::skate2_decal (decalzbias: alpha test 16 / 255)
 
 uint hash(uint x) {
     x ^= x >> 16; x *= 0x7feb352du;
@@ -465,6 +467,7 @@ void main() {
         lit = (base * (ambient + sun * ndl) + sun * spec) * exposure * s3_frame.host_exposure.y; // gamma-space output: sqrt of the HOST scale
     }
     if (!native_character && m.z == 1u && (native_world ? native_alpha : albedo.a) < uintBitsToFloat(m.w)) discard;
+    if ((m2.w & FLAG_SKATE2_DECAL) != 0u && albedo.a < 16.0 / 255.0) discard; // ==== skate 2 world ==== decalzbias ALPHATEST GREATEREQUAL 16
     if (look_slot != 0u) {
         // The instance opacity (i_params.x, cLivingWorldPresEntity::Update's distance fade). HOST: a 4x4 ordered dither in
         // the opaque pass instead of the game's transparent technique (no sorting).
@@ -509,6 +512,32 @@ void main() {
         // chain in squared space. The exact per-family world constants are not ported,
         // so the input scale is approximate; characters already feed it directly.
         colour = (character || glass || (m2.w & FLAG_DYNAMIC_LIT) != 0u) ? lit : tone_out(lit * lit * uintBitsToFloat(pc.extra.z));
+    }
+    // ==== skate 2 world ==== Skate 2's sky (effect `sky`, RECOVERED: Rust environment_shading.rs SKY_PS from sky_defaultPS.updb):
+    // gradient desaturated by P1.w and tinted by P1.xyz, plus the clouds - 0.5, squared; the sun glow from the sun table's first row at
+    // sin(angle to the sun) / P0.x; sqrt(tonemap(x P0.y x exposure)). P0 / P1 = Skate 2's material_sky/default m_params (0.75, 1.6, 0, 0) /
+    // (1, 1, 1, 1), read 2026-11-18 from its skater.vlt (f483c92d9c0b4131). PROVISIONAL: typed in here, and WorldPainter's per-area
+    // material_sky blend (layer eSky) is not ported; the sun is the bank's g_vLightDir (University's render location).
+    if ((m2.w & FLAG_SKATE2_SKY) != 0u && pc.mode.x == VIEW_LIT) {
+        const vec4 P0 = vec4(0.75, 1.6, 0.0, 0.0), P1 = vec4(1.0, 1.0, 1.0, 1.0);
+        const vec2 suv = vec2(uv.x, clamp(uv.y, 0.0, 1.0)); // sky.xml: WRAP-U, CLAMP-V
+        const vec3 gradient = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), suv).rgb;
+        const vec3 detail = m2.x != 0u ? texture(sampler2D(textures[nonuniformEXT(m2.x)], samplers[0]), suv).rgb : vec3(0.5);
+        const float grey = dot(vec3(0.3, 0.59, 0.11), gradient);
+        vec3 sky = mix(vec3(grey), gradient, P1.w) * P1.xyz + detail - 0.5;
+        sky *= sky;
+        vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+#ifdef SKATE3_NATIVE_WORLD
+        if (m3.w != 0u) sun_dir = normalize(s3_world_four(m3.w, material, 8).xyz);
+#endif
+        const float dotpl = clamp(dot(normalize(world_position), sun_dir), 0.0, 1.0);
+        const float sin_a = sqrt(max(1.0 - dotpl * dotpl, 0.0));
+        // the sun table's first row (v = 0; the rows are stored flipped: 1 here), clamped
+        vec4 sun = m2.z != 0u ? textureLod(sampler2D(textures[nonuniformEXT(m2.z)], samplers[1]), vec2(sin_a / P0.x, 1.0), 0.0) : vec4(0.0);
+        sun.rgb *= sun.rgb;
+        const vec3 x = (sky + sun.rgb / clamp(sun.a + 0.01, 0.0, 1.0)) * P0.y * uintBitsToFloat(pc.extra.z);
+        const vec3 c1 = clamp(1.0 - x, 0.0, 1.0);
+        colour = sqrt(max((max(0.25 * x + 0.75, vec3(1.0)) - c1 * c1) * 0.5, vec3(0.0)));
     }
     // skate.Park item state 1 (`highlight` 0xBD398D6F, environmentpark*_highlightPS): the default program's output plus
     // i_params[1] (`add oC0, r0, c20` after the sqrt), RECOVERED; the w lane (+528.w, never written by 0x82869008) is not added.

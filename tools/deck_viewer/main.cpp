@@ -2859,6 +2859,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::host::MissionHost> mission_host;
         if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active);
         if(mission_host)mission_host->set_worlds(&worlds); // ==== worlds ====
+        // ==== skate 2 world ==== San Vanelona's teleports in the Locations tab: Skate 2's own pause Map groups (Landmarks, Plazas, Skate
+        // Parks, Spawn Points: missions/skate2_challenge.hpp skate2_teleport_groups), each place at its start locator in BAM_Sim.loc. A row
+        // teleports in San Vanelona and travels there from a Skate 3 district (MissionHost::add_map_district). HOST: the four category
+        // labels; Skate 2 places the player standing (off the board), this port's location teleport as for Skate 3's rows.
+        if(mission_host&&skate3::assets::skate2_world_available())try{
+            static std::vector<skate3::missions::MapDistrict> skate2_districts;
+            if(skate2_districts.empty())if(const auto skate2_data=skate3::assets::find_skate2_data()){
+                if(!online_skate2_db)online_skate2_db=std::make_shared<skate3::missions::Skate2Database>(*skate2_data/"db"/"db.big");
+                skate3::assets::WorldArchive skate2_world(skate3::assets::skate2_world_location(*skate2_data));
+                const auto skate2_locations=skate3::assets::read_skate2_locations(skate2_world);
+                std::size_t skate2_count=0;
+                for(const auto& group:skate3::missions::skate2_teleport_groups(*online_skate2_db)){
+                    skate3::missions::MapDistrict d;d.world=std::string(assets::kSkate2WorldStem);
+                    d.title=group.title_id=="ID_STUFFMENU_CATEGORY_LANDMARKS"?"San Vanelona: Landmarks":group.title_id=="ID_STUFFMENU_CATEGORY_LANDMARK_PLAZAS"?"San Vanelona: Plazas"
+                        :group.title_id=="ID_STUFFMENU_CATEGORY_LANDMARK_PARKS"?"San Vanelona: Skate Parks":"San Vanelona: Spawn Points";
+                    for(const auto& place:group.places)if(const auto* l=skate3::assets::find_skate2_location(skate2_locations,place.locator)){
+                        skate3::missions::MapLocation ml;ml.id="fe:skate2_"+place.name;ml.title=place.title_id.empty()?place.name:place.title_id;ml.locator=place.locator;ml.transform=l->transform;
+                        d.locations.push_back(std::move(ml));++skate2_count;}
+                    if(!d.locations.empty())skate2_districts.push_back(std::move(d));
+                }
+                std::cout<<"SKATE2_WORLD "<<skate2_count<<" teleports in "<<skate2_districts.size()<<" Locations groups (Skate 2 fe_location_group)\n";
+            }
+            for(const auto& d:skate2_districts)mission_host->add_map_district(d);
+        }catch(const std::exception& e){std::cout<<"SKATE2_WORLD teleports unavailable: "<<e.what()<<'\n';}
         if(mission_host&&park_session::live){ // ==== skate.Park ==== the loaded park's teleporters (block E, 8286D410 -> 8286D6E8)
             std::vector<viewer::host::MissionHost::ParkTeleport> t;
             for(const auto& s:park_session::teleport_slots())if(s.start_set&&s.end_set)t.push_back({s.start,s.end});

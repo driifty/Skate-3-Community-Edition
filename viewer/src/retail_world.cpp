@@ -163,10 +163,14 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         const auto texture_base=static_cast<std::uint32_t>(map.textures.size());
         assets::SkateMaterial m;m.name="__retail_sky";auto& r=m.retail.emplace();r.shader="sky.default";r.family=40;
         r.bindings={{"diffuse",texture_base+1,0,false,false},{"specular",texture_base+2,0,true,true}};
+        // ==== skate 2 world ==== Skate 2's sky: its detail (clouds) texture after the two, and the marker visual_map turns into
+        // visual_material_flags::skate2_sky (map.frag draws Skate 2's own sky formula; research/SKATE2_WORLD.md "Sky")
+        if(native_sky&&native_sky->detail){r.bindings.push_back({"detail",texture_base+3,0,false,true});r.parameters.push_back({"__skate2_sky",{"1"}});}
         const auto a=db.resolve_field(*loc,0x2E9AAECD1C29F81Full);
         if(!a||!a->value)throw std::runtime_error("sky: missing authored anchor");
         r.parameters.push_back({"skyAnchor",{std::to_string(a->value->as_float())}});
         map.materials.push_back(std::move(m));map.textures.insert(map.textures.end(),sky.textures.begin(),sky.textures.end());
+        if(native_sky&&native_sky->detail)map.textures.push_back(*native_sky->detail);
         for(auto v:sky.vertices){v.material=material_id;map.geometry.vertices.push_back(v);}
         for(auto i:sky.indices)map.geometry.indices.push_back(vertex_base+i);
         std::cout<<"RETAIL_SKY vertices="<<sky.vertices.size()<<" triangles="<<sky.indices.size()/3<<(native_sky?" from the game data ("+native_sky->model+")":" from "+sky_path.string())<<'\n';
