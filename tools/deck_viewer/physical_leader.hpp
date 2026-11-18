@@ -14,13 +14,15 @@
 //     launches through Toolkit_CalcGroundJump 82D93618, landing on wheel contact), the launch velocity then set to the line's
 //     recorded one (HOST stand-in for retail's trajectory selector taking the AI path's recorded trajectory, AIPathIsUseable /
 //     LaunchAIPath),
-//   - the graph's own truck targets and push velocity on the ground (HOST: the game's ground riding owner, ground_riding.hpp,
-//     is stage 1b),
+//   - on the ground the game's ground riding owner (PhysicsGround Update 82D37C88: ground_riding.hpp update_after_steering, the
+//     player's main.cpp ground_update) on the ProcessInput subset it reads, with the graph's truck targets,
 //   - SkeletonRootFrames (82BE0318) for the body's placement on the simulated board.
 // Not yet: grinds (ViewerGrind), wipeouts, off-board walking (stage 3).
 #include "graph_skater.hpp"
 #include "skeleton_root.hpp"
 #include "board_animation.hpp"
+#include "ground_riding.hpp"
+#include "steering.hpp"
 #include "offboard_owner.hpp"
 #include "living_world_system.hpp"
 #include "skate3/animation_pose.hpp"
@@ -44,6 +46,7 @@ namespace gs = skate3::viewer::graph_skater;
 namespace rf = skate3::viewer::reference;
 namespace lw = skate3::viewer::living_world;
 namespace bp = skate3::viewer::offboard_owner::board_pose;
+namespace gr = skate3::viewer::reference::ground;
 
 // ai_skater / physics_ai default values of the retail db.big (session notes tu3-ai-path-physics.md section 4: RECOVERED; HOST: written
 // here, not read from db.big at run time yet).
@@ -111,6 +114,15 @@ public:
         bp::set_board_transform(lab_, deck);
         lab_.enter_ground();
         lab_.restore_linear_drag();
+        ground_state_ = gr::PhysicsGroundState{};
+        ground_state_.human_player_2724 = false;
+        manual_state_ = gr::manual::State{};
+        speed_state_ = gr::SpeedModelState{};
+        heading_previous_ = 0.f;
+        flags_2468_ = flags_2472_ = flags_2476_ = flags_2488_ = 0u;
+        time_on_ground_1352_ = signed_ground_time_1356_ = previous_spin_1360_ = time_since_input_1348_ = 0.f;
+        spin_frames_1324_ = 0u;
+        ground_enter(100u);
         graph_->set_natural_stance(regular);
         graph_->reset_host_trackers();
         graph_->reset_reckoning({deck[2][0], deck[2][1], deck[2][2], 0.f});
@@ -150,6 +162,16 @@ private:
     Leader(const research::DeckProfile& deck, std::unique_ptr<gs::GraphSkater> graph, const CollisionWorld& world, std::size_t mode)
         : lab_(deck), graph_(std::move(graph)), world_(world), physics_mode_(mode) {
         board_animation_settings_ = rf::BoardAnimationSettings::load(graph_->collections());
+        // The game's ground owner (the player's settings: physics_ground of the mode, the smooth surface; DeckForceYOffset).
+        try {
+            ground_settings_ = gr::Settings::load(graph_->collections(), gs::physics_mode_key(physics_mode_), "smooth");
+            lab_.set_force_point_y_offset(ground_settings_->force_point_y_offset);
+            wheel_material_ = {ground_settings_->wheel_material[0], ground_settings_->wheel_material[1], ground_settings_->wheel_material[2]};
+            ground_state_.human_player_2724 = false; // ctor 82D37358: an AI actor
+        } catch (const std::exception& e) {
+            std::cout << "PHYSICAL_LEADER ground owner unavailable (" << e.what() << "): the graph's push velocity instead" << std::endl;
+            ground_settings_.reset();
+        }
     }
 
     // ---- the line: route links, positions and velocities by recorded seconds
@@ -197,6 +219,7 @@ private:
 
     // ---- one 60 Hz tick
     void tick(bool pinned, const std::optional<std::array<float, 3>>& follower, bool follower_wiping, const Band& band) {
+        lab_.clear_forces(); // GeneralUpdate 82C02360: the board force queue is cleared once per frame
         const auto& d = lab_.body();
         const V3 position{f(d[4]), f(d[5]), f(d[6])}, velocity{f(d[8]), f(d[9]), f(d[10])};
         const float flip = last_.board_flipped ? -1.f : 1.f;
@@ -401,10 +424,13 @@ private:
         }
         // Ground: the graph's own truck targets (the ported steering) and its push (82D948B8 speed change, HOST velocity).
         if (!air_) lab_.set_truck_targets({std::bit_cast<std::uint32_t>(out.truck_targets[0]), std::bit_cast<std::uint32_t>(out.truck_targets[1])});
-        if (out.push_velocity) { const auto& v = *out.push_velocity; lab_.add_velocity({v[0], v[1], v[2]}); }
+        process_input(out);
+        if (!ground_settings_ && out.push_velocity) { const auto& v = *out.push_velocity; lab_.add_velocity({v[0], v[1], v[2]}); }
+        if (ground_settings_ && !air_ && !grinding_) ground_update(out);
         prepare_jump(out);
         // The HOST owner's pop (main.cpp --host-air-owner): PrepareJump opens the takeoff, `jump` launches.
         if (!air_ && !grinding_ && (out.jump.prepare_jump || out.jump.jump)) {
+            ground_exit();
             lab_.enter_air();
             air_ = takeoff_ = true;
             takeoff_tick_ = lab_.ticks();
@@ -419,10 +445,12 @@ private:
         // The line pull (AIPhysicsInput, Skateboard::UpdateAIPathFollowing): on the ground once joined, the deck velocity toward the
         // predicted point's recorded velocity (rubber-banded) every tick; outside 0.6 of the width also toward the line itself.
         if (active && joined_ && !air_) assist(position, velocity, off, width, frames);
-        if ((current_class_ == 8 || intents.contains("Manual")) && (out.tree != last_.tree || lab_.ticks() % 10 == 0)) // a manual's states (diagnostic)
+        if ((current_class_ == 8 || intents.contains("Manual")) && out.tree != last_.tree) // a manual's states (diagnostic)
             std::cout << "PHYSICAL_LEADER manual tick " << lab_.ticks() << " tree " << out.tree << " state " << out.state << " Manual "
                       << intents.get("Manual").value_or(0.f) << " air " << air_ << " speed " << speed << " off " << off << " joined " << joined_
-                      << " line speed " << line_speed << std::endl;
+                      << " line speed " << line_speed << " pitch " << std::asin(std::clamp(f(lab_.body()[25]), -1.f, 1.f)) * 57.29578f
+                      << " balance " << out.ground.balance_2720 << " wheels " << wheel_count_ << " target " << manual_state_.target_angle * 57.29578f
+                      << " measured " << manual_state_.measured_angle * 57.29578f << " correction " << manual_state_.angular_correction << std::endl;
         last_ = out;
         sig_ = sig;
         lab_.tick(world_);
@@ -489,6 +517,161 @@ private:
         }
         default: break;
         }
+    }
+
+    // ---- the game's ground owner (main.cpp: ProcessInput subset, ground_enter / ground_exit / ground_update)
+    rf::V4 deck_v4(std::size_t word) const { const auto& d = lab_.body(); return {f(d[word]), f(d[word + 1]), f(d[word + 2]), 0.f}; }
+    struct Toolkit { rf::V4 deck_x{}, deck_y{}, deck_z{}, position{}, forward{}, horizontal_forward{}, transverse_up{}, forward_velocity{}; float control_sign{}, speed_2612{}, absolute_2616{}, mass{}; };
+    Toolkit toolkit(bool flipped) const { // Skateboard::PrepareBoardToolkit 82C013F0
+        Toolkit t;
+        t.deck_x = deck_v4(16); t.deck_y = deck_v4(20); t.deck_z = deck_v4(24); t.position = deck_v4(4);
+        t.control_sign = flipped ? -1.f : 1.f;
+        for (unsigned i = 0; i < 4; ++i) t.forward[i] = t.deck_z[i] * t.control_sign;
+        t.speed_2612 = rf::dot3(deck_v4(8), t.forward);
+        rf::V4 h = t.forward; h[1] = 0.f;
+        const float hs = rf::dot3(h, h);
+        if (hs > rf::bits(0x3727C5ACu)) { const float inverse = rf::inverse_length_squared(hs, 2); for (float& lane : h) lane *= inverse; }
+        t.horizontal_forward = h;
+        const float parallel = rf::dot3(t.deck_y, h);
+        rf::V4 rejected{};
+        for (unsigned i = 0; i < 4; ++i) rejected[i] = t.deck_y[i] - h[i] * parallel;
+        const float inverse = rf::inverse_length_squared(rf::dot3(rejected, rejected), 2);
+        for (unsigned i = 0; i < 4; ++i) t.transverse_up[i] = rejected[i] * inverse;
+        const float travel = t.speed_2612 > 0.f ? 1.f : -1.f;
+        for (unsigned i = 0; i < 4; ++i) t.forward_velocity[i] = t.forward[i] * t.speed_2612;
+        t.absolute_2616 = t.speed_2612 * travel;
+        t.mass = lab_.total_mass();
+        return t;
+    }
+    // ProcessInput 82DB4048's subset the ground owner reads (main.cpp 6478..6610): the board contacts of the completed solve, this
+    // tick's attribute flags, the wheel-contact bits, the ground timers and the effective animation Z.
+    void process_input(const gs::TickOutput& out) {
+        std::array<bool, 4> wheel{};
+        bool deck_contact = false, truck_contact = false;
+        for (const auto& c : lab_.last_contacts()) { if (c.body_a < 4) wheel[c.body_a] = true; else if (c.body_a < 6) truck_contact = true; else if (c.body_a == 6) deck_contact = true; }
+        wheel_count_ = 0;
+        for (const bool w : wheel) wheel_count_ += w ? 1 : 0;
+        flags_2468_ = 0x2000u | (out.jump.jump ? 0x0040'0000u : 0u) | (out.jump.prepare_jump ? 0x0020'0000u : 0u) | out.attribute_flags_2468
+                    | (out.board_flipped ? 0x0010'0000u : 0u) | (deck_contact ? 0x0001'0000u : 0u) | (truck_contact ? 0x0002'0000u : 0u)
+                    | (wheel_count_ > 0 || truck_contact || deck_contact ? 0x4000u : 0u) | out.ground.flags_2468;
+        flags_2472_ = out.attribute_flags_2472 | out.ground.flags_2472 | rf::wheel_contact_bits_2472(wheel, out.board_flipped);
+        flags_2476_ = (out.body_flipping ? 0x0400'0000u : 0u) | (out.ground.mirrored_2476_bit2 ? 4u : 0u) | out.ground.flags_2476;
+        flags_2488_ = (flags_2488_ & 0x001F'FFFFu) | out.attribute_flags_2488 | (1u << 22);
+        const float dt = lab_.timestep(), step = rf::bits(0x3C888889u), previous = signed_ground_time_1356_;
+        signed_ground_time_1356_ = ground_state_.flag_2731 ? rf::fsel(previous, previous, 0.f) + step : rf::fsel(previous, 0.f, previous) - step;
+        if (!air_) { flags_2472_ |= 1u << 13; time_on_ground_1352_ += dt; } else time_on_ground_1352_ = 0.f;
+        time_since_input_1348_ = (flags_2472_ & 0x0080'0000u) != 0u ? time_since_input_1348_ + dt : 0.f;
+        spin_frames_1324_ = out.ground.spin_2672 * previous_spin_1360_ <= 0.f ? 0u : spin_frames_1324_ + 1u;
+        previous_spin_1360_ = out.ground.spin_2672;
+        const auto& z = roots_.animation_to_world[2];
+        const float sign = out.ground.mirrored_2476_bit2 ? -1.f : 1.f;
+        effective_anim_z_224_ = {z[0] * sign, z[1] * sign, z[2] * sign, z[3] * sign};
+        processed_2664_ += dt;
+    }
+    // Ground Enter 82D37538 (main.cpp ground_enter, without the off-board / landing-on-deck parts).
+    void ground_enter(std::uint32_t previous_category) {
+        if (!ground_settings_) return;
+        lab_.set_deck_angular_drag(ground_settings_->deck_angular_drag);
+        ground_state_.begin_entry();
+        lab_.enter_ground();
+        const auto angular = gr::entry_angular_velocity(rf::kUp, deck_v4(12));
+        lab_.set_deck_angular_velocity({angular[0], angular[1], angular[2]});
+        speed_state_.target_speed = gr::entry_target_speed(deck_v4(8), rf::kUp, toolkit((flags_2468_ & 0x0010'0000u) != 0u).forward);
+        if (manual_state_.enter_ground(previous_category, ground_settings_->powerslide_exit)) {
+            struct Bodies { research::DeckLab& lab;
+                rf::V4 linear_velocity(std::size_t part) const { const auto v = lab.part_linear_velocity(part); return {v.x, v.y, v.z, 0.f}; }
+                void set_linear_velocity(std::size_t part, const rf::V4& v) { lab.set_part_linear_velocity(part, {v[0], v[1], v[2]}); } } bodies{lab_};
+            gr::manual::remove_velocity_into_ground(last_.ground.balance_2720, rf::kUp, flags_2468_, flags_2472_, bodies);
+        }
+        ground_state_.finish_entry(previous_category == 200u ? 200u : 100u);
+        processed_2664_ = 0.f;
+    }
+    void ground_exit() { // Ground Exit 82D37B20
+        if (!ground_settings_) return;
+        lab_.set_linear_drag_coefficient(0.f);
+        lab_.set_wheel_material(lab_.standard_wheel_material());
+    }
+    // UpdateSkateboard services on the lab (main.cpp GroundServices; no wall-ride record, collision response, hang-ups or wipeouts: HOST).
+    struct Services {
+        research::DeckLab& lab; const research::ContactMaterialWords& wheel; float dt; rf::V4 position, deck_y, deck_z;
+        void set_contact_wheel_materials() { lab.set_wheel_material(wheel); }
+        gr::GroundContactResponse contact_response(const gr::GroundContactFrame&, const rf::V4& previous) { gr::GroundContactResponse r{}; r.vector_2688 = previous; return r; }
+        void update_body_accumulator() { lab.apply_ground_body_torque(); }
+        void animated(const rf::V4&) {}
+        std::optional<gr::CollisionForceResponse> collision_force(const rf::V4&) { return std::nullopt; }
+        void apply_vector_82c07000(const rf::V4& v) { lab.apply_angular_target({v[0], v[1], v[2]}); }
+        void apply_angular_displacement_82c075b8(const rf::V4& v) { lab.apply_angular_displacement({v[0], v[1], v[2]}); }
+        float angle_between(const rf::V4& a, const rf::V4& b, const rf::V4& axis) { return rf::signed_angle(a, b, axis); }
+        void set_linear_drag(float drag) { lab.set_linear_drag(drag); }
+        rf::V4 build_hang_force() { return {}; }
+        void apply_hang_force(const rf::V4&) {}
+        bool detect_hung_up_geometry() { return false; }
+        void request_wipeout() {}
+        rf::V4 wheel_catch_displacement() { return gr::wheel_catch_displacement(deck_y, deck_z); }
+        void apply_wheel_catch_displacement(const rf::V4& v) { lab.apply_angular_displacement({v[0], v[1], v[2]}); }
+        void pin_to_captured_position(float x, float z) { const auto v = gr::pinning_velocity(position, x, z, dt); lab.set_linear_velocity({v[0], v[1], v[2]}); }
+    };
+    // PhysicsGround Update 82D37C88 after the graph's steering prefix (main.cpp ground_update).
+    void ground_update(const gs::TickOutput& out) {
+        const auto& s = *ground_settings_;
+        const float dt = lab_.timestep();
+        const auto t = toolkit((flags_2468_ & 0x0010'0000u) != 0u);
+        const auto& g = out.ground;
+        ground_state_.push_suppressed_2730 = false;
+        (void)ground_state_.begin_update_at(wheel_count_, t.position);
+        const rf::V4 normal = out.wheel_normal, velocity = deck_v4(8), angular = deck_v4(12);
+        const rf::V4 ground_normal{out.reckoning_ground_normal[0], out.reckoning_ground_normal[1], out.reckoning_ground_normal[2], 0.f};
+        const rf::V4 up{out.reckoning_up[0], out.reckoning_up[1], out.reckoning_up[2], 0.f};
+        const float along = rf::dot3(velocity, ground_normal);
+        rf::V4 velocity_416{};
+        for (unsigned i = 0; i < 3; ++i) velocity_416[i] = velocity[i] - ground_normal[i] * along;
+        const float speed_2652 = rf::length(velocity), speed_2656 = rf::length(velocity_416);
+        gr::BoardInput in{};
+        in.contact = gr::GroundContactFrame{{}, {}, {}, 0u, false, time_on_ground_1352_, signed_ground_time_1356_};
+        in.ground_vector_1216 = ground_normal;
+        in.propulsion = {flags_2468_, flags_2472_, g.push_target_2608, t.speed_2612, t.absolute_2616, t.mass, dt, g.brake_2728,
+                         {t.forward[0], t.forward[1], t.forward[2]}, {t.horizontal_forward[0], t.horizontal_forward[1], t.horizontal_forward[2]},
+                         s.surface_braking_factor};
+        in.ground_force_ = {time_on_ground_1352_, 0.f, 0.f, g.pumping_absorption_56, s.foot_force_offset, s.absorption_front, s.absorption_rear,
+                            s.foot_force_offset, g.balance_2720, speed_2656, t.transverse_up, velocity, up};
+        in.speed_model_ = {flags_2468_, flags_2476_, wheel_count_, static_cast<std::int32_t>(spin_frames_1324_), dt, t.speed_2612, speed_2652, speed_2656,
+                           g.spin_2672, g.balance_2720, time_since_input_1348_, 0.f, t.forward, t.forward, velocity_416, normal, t.forward, t.mass};
+        in.slide_friction_ = {0.f, normal, velocity, t.deck_x, speed_2656, kWheelHardness};
+        in.pump_force_ = {flags_2476_, s.unintentional_pump_scalar, g.pump_acceleration, t.mass, dt, t.forward_velocity, gr::normal_threshold()};
+        in.straighten_ = {0.f, kWheelHardness, g.turn_2676, t.forward, velocity, normal};
+        in.heading = {g.balance_2720, g.spin_2672, flags_2472_, dt, t.speed_2612, speed_2652, g.raw_turn_2712, g.heading_adjust_2740,
+                      t.forward_velocity, normal, angular, out.reckoning_ground};
+        in.anti_flip_ = {flags_2468_, g.balance_2720, t.deck_z, t.deck_x, up};
+        auto& mi = in.manual_;
+        mi.balance = g.balance_2720; mi.flipped_controls = t.control_sign;
+        mi.procedural_noise_time = processed_2664_;
+        mi.absolute_speed = t.absolute_2616; mi.animation_noise = g.board_at_y_delta_2768; mi.timestep = dt;
+        mi.braking = (flags_2468_ & 0x2000'0000u) != 0u; mi.positive_balance_contact = (flags_2472_ & 0x0800'0000u) != 0u;
+        mi.negative_balance_contact = (flags_2472_ & 0x0400'0000u) != 0u; mi.reversed_point_selection = (flags_2468_ & 0x0010'0000u) != 0u;
+        mi.reference_x = out.reckoning_ground[0]; mi.reference_z = out.reckoning_ground[2]; mi.deck_z = t.deck_z;
+        mi.velocity_frame_z = effective_anim_z_224_; mi.angular_velocity_world = velocity_416;
+        if (lab_.full_board()) {
+            const auto trucks = lab_.truck_base_translations();
+            mi.correction_point_7888 = {trucks[0].x, trucks[0].y, trucks[0].z, 0.f};
+            mi.correction_point_7952 = {trucks[1].x, trucks[1].y, trucks[1].z, 0.f};
+        }
+        in.ground_drag = {flags_2468_, t.absolute_2616, g.balance_2720, 0.f, ground_normal[1]};
+        in.contact_time_2756 = signed_ground_time_1356_;
+        in.trajectory_state_1776_bits = 0u;
+        in.anti_flip_nudge = {speed_2652, t.deck_z};
+        in.hang_up = {0u, speed_2652, t.deck_y[1], false};
+        in.halfpipe_wheel_catch = {0u, speed_2652, t.deck_x[1], t.deck_y[1], rf::dot3(t.deck_y, t.position)};
+        in.pinning = {flags_2488_, 100, flags_2472_};
+        Services services{lab_, wheel_material_, dt, t.position, t.deck_y, t.deck_z};
+        gr::ForceQueue queue;
+        for (const auto& e : lab_.forces()) queue.append({e.tag, {e.force_world.x, e.force_world.y, e.force_world.z}, {e.point_body.x, e.point_body.y, e.point_body.z}});
+        lab_.clear_forces();
+        gr::update_after_steering(ground_state_, gr::Components{speed_state_, manual_state_, heading_previous_, queue}, s, in, services);
+        for (std::size_t n = 0; n < queue.count; ++n) {
+            const auto& e = queue.entries[n];
+            lab_.queue_force({e.tag, {e.force_world.x, e.force_world.y, e.force_world.z}, {e.point_body.x, e.point_body.y, e.point_body.z}});
+        }
+        ground_state_.finish_update(dt);
     }
 
     // ---- the HOST owner's physics around the graph (main.cpp graph_tick, --host-air-owner)
@@ -564,6 +747,7 @@ private:
     void land(const char* why) {
         lab_.enter_ground();
         lab_.restore_linear_drag();
+        ground_enter(200u);
         if (air_ && !takeoff_) std::cout << "PHYSICAL_LEADER " << why << " at tick " << lab_.ticks() << " (" << (lab_.ticks() - launch_tick_) << " ticks of air)" << std::endl;
         air_ = takeoff_ = false;
         if (current_class_ == 1 || current_class_ == 2 || current_class_ == 4) { current_class_ = 0; held_.clear(); }
@@ -679,6 +863,19 @@ private:
     std::uint8_t current_class_ = 0;
     std::vector<std::pair<std::string, float>> held_, pulses_;
     std::set<std::size_t> fired_;
+    // the ground owner (main.cpp ground_state / manual_state / speed_state and the ProcessInput words it reads)
+    static constexpr float kWheelHardness = 0.7f; // Processed2764 without a CAS record (0x3F333333)
+    std::optional<gr::Settings> ground_settings_;
+    research::ContactMaterialWords wheel_material_{};
+    gr::PhysicsGroundState ground_state_;
+    gr::manual::State manual_state_;
+    gr::SpeedModelState speed_state_;
+    float heading_previous_ = 0.f;
+    std::uint32_t flags_2468_ = 0, flags_2472_ = 0, flags_2476_ = 0, flags_2488_ = 0;
+    float time_on_ground_1352_ = 0.f, signed_ground_time_1356_ = 0.f, previous_spin_1360_ = 0.f, time_since_input_1348_ = 0.f, processed_2664_ = 0.f;
+    std::uint32_t spin_frames_1324_ = 0;
+    std::int32_t wheel_count_ = 0;
+    rf::V4 effective_anim_z_224_{};
     bool grinding_ = false;
     std::size_t manual_pending_ = static_cast<std::size_t>(-1); // the manual node whose Manual began early (link x 100000 + node)
     std::string grind_name_;

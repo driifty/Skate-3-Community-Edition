@@ -1505,3 +1505,10 @@ on and the narrowest of the next four nodes decide the comfortable zone (path_co
 OPEN: the game's ground riding owner (manual pitch, propulsion, carving), retail grind physics, wipeouts and their respawn
 (FindSafeNodeIndex(current + 2), 8 settle ticks, 0.5 x node velocity), off-board stretches, the riders and ambient skaters
 (still replays).
+* 2026-11-18: the GAME's ground riding owner on the leader's board (PhysicsGround Update 82D37C88: ground_riding.hpp
+  update_after_steering with the player's settings, ground enter / exit, the ProcessInput subset it reads: flags 2468 / 2472 /
+  2476 / 2488, wheel-contact bits, the ground timers, the effective animation Z) instead of the graph's push velocity; the board
+  force queue is cleared every tick (GeneralUpdate 82C02360; it was never cleared). HOST: no wall-ride record, collision
+  response, hang-ups or wipeout requests. Runs ground1..3: the route Owned It, 4 line leaves (was 7), the nose manual tips the
+  board (manual target -13..-14 deg, measured -15 deg against the reckoning ground; -32 deg world pitch down the plaza bank) and
+  holds 5.2..6.2 m/s like the recording.
