@@ -485,7 +485,9 @@ Paths ensure(const fs::path& game_big_dir, const fs::path& root, std::ostream& l
     }
     // Swap in. Another process may have finished first: then its (identical) cache stays.
     std::error_code ec;
-    if (!current(root)) {
+    // A virus scanner looking at the new files can refuse the rename for a moment (seen once in a parallel build): retry ~3 s.
+    for (int attempt = 0; attempt < 30 && !current(root); ++attempt) {
+        if (attempt) std::this_thread::sleep_for(std::chrono::milliseconds(100));
         skate3::io::remove_all(root, ec);
         skate3::io::create_directories(root.parent_path(), ec);
         skate3::io::rename(work, root, ec);

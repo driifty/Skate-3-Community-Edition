@@ -42,6 +42,8 @@
 #include "known_air.hpp"
 #include "grind_air_adjust.hpp"
 #include "playtest_config.hpp" // ==== playtest ==== config.ini (max_fps, online_speed, [dev] online_speed_percent / debug_camera)
+#include "playtest_layout.hpp" // ==== iso playtest ==== skate 3.exe + gamedata (the ISO, the DLC packages), the packed files
+static void open_controller_settings(const std::filesystem::path& input_configs); // ==== iso playtest ==== F8 (end of file)
 #include "manual_cam.hpp" // ==== debug camera ==== TU3's Manual Cam (CameraPresentation::UpdateManualCam 827A0490), the F2 debug camera
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
 #include "board_offset_owners.hpp" // UpdateOffboardAdjust / UpdateLandingOnSkateboardAdjust / UpdateLandingAdjust
@@ -1947,6 +1949,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.speed_wobble_start)speed_wobble_start=*config.speed_wobble_start;
                 if(config.speed_camera_shake)speed_camera_shake=*config.speed_camera_shake;
                 if(config.discord_status)discord_config=*config.discord_status; // ==== discord ====
+                if(config.living_world)lw_enabled=*config.living_world; // ==== iso playtest ==== living_world = on / off (a later --living-world still turns it on)
                 continue;}
             if(arg=="--speed-wobble-strength"&&i+1<argc){speed_wobble_strength=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_wobble_strength_max);continue;} // ==== speed wobble ====
             if(arg=="--speed-wobble-start"&&i+1<argc){speed_wobble_start=std::clamp(std::stof(argv[++i]),playtest_config::speed_wobble_start_min,playtest_config::speed_wobble_start_max);continue;}
@@ -9775,6 +9778,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
               // + 0.15 m) and leaves the camera at once (HOST: TU3's message waits for the game to resume). F2 again goes back
               // without moving. While it flies, the rest of the frame (menus, marker, skater) sees a neutral pad.
                 const bool menu_up=menu&&(menu->active()||menu->freeskate_open());
+                if(viewer.key_pressed(VK_F8))open_controller_settings(input_configs_dir); // ==== iso playtest ==== F8: the controller settings window
                 if(viewer.key_pressed(VK_F5)){ // ==== v10 bounce pop ==== F5: the 1.0 KnownAir dismount on / off (research/V10_BOUNCE_POP.md)
                     v10_bounce_pop=!v10_bounce_pop;
                     std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount)":"off (TU3)")<<" (F5)\n";
@@ -12470,7 +12474,7 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
     return std::filesystem::absolute(custom);
 }
 
-int main(int argc,char** argv){
+static int deck_viewer_main(int argc,char** argv){
     {char* e=nullptr;std::size_t n=0; // HOST diagnostic: SKATE3_UNBUFFERED=1 flushes every line (a crash keeps the log up to it)
      if(_dupenv_s(&e,&n,"SKATE3_UNBUFFERED")==0&&e&&*e=='1'){std::setvbuf(stdout,nullptr,_IONBF,0);std::cout<<std::unitbuf;std::cerr<<std::unitbuf;}std::free(e);}
     skate3::viewer::console_filter::install(); // HOST: per-tick diagnostics stay out of an interactive console (SKATE3_VERBOSE=1 keeps them)
@@ -12800,4 +12804,63 @@ int main(int argc,char** argv){
         arguments.insert(arguments.end(),{"--mission-inspect",arrival->id,"--menu-open","0"});
         if(!arrival->world.empty())arguments.insert(arguments.end(),{"--world",arrival->world}); // ==== career chain ==== the challenge's world variant
     }
+}
+
+// ==== iso playtest ==== F8 in the game: the controller settings window (tools/controller_config, RPCS3's Gamepad Settings) on
+// the game's input_configs folder; the game picks a saved change up within two seconds. The playtest packs the window's exe
+// into skate 3.exe (it lands in the working folder, gamedata\cache\files); a dev build finds it next to its own exe.
+static void open_controller_settings(const std::filesystem::path& input_configs){
+    std::vector<std::filesystem::path> where{std::filesystem::current_path()/"skate3_controller_config.exe",
+                                             playtest_layout::executable_path().parent_path()/"skate3_controller_config.exe",
+                                             playtest_layout::executable_path().parent_path().parent_path()/"Release"/"skate3_controller_config.exe"};
+    for(const auto& exe:where){
+        std::error_code ec;
+        if(!skate3::io::is_regular_file(exe,ec))continue;
+        std::wstring command=L"\""+exe.wstring()+L"\"";
+        if(!input_configs.empty())command+=L" --input-configs \""+std::filesystem::absolute(input_configs).wstring()+L"\"";
+        STARTUPINFOW si{};si.cb=sizeof si;PROCESS_INFORMATION pi{};
+        if(CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)){
+            CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
+            std::cout<<"CONTROLLER_SETTINGS opened "<<exe.string()<<" (F8)\n";
+        }else std::cout<<"CONTROLLER_SETTINGS could not start "<<exe.string()<<" (error "<<GetLastError()<<")\n";
+        return;
+    }
+    std::cout<<"CONTROLLER_SETTINGS no skate3_controller_config.exe found (F8)\n";
+}
+
+// ==== iso playtest ==== The playtest's skate 3.exe started on its own (playtest_layout.hpp): the player's ISO and DLC from
+// gamedata\, the packed files, gamedata\last_run.log and a message box when it cannot start or closes with an error. Any other
+// start (a dev build, a run with a map argument) is deck_viewer_main as before.
+int main(int argc,char** argv){
+    auto layout=playtest_layout::detect(argc,argv);
+    if(!layout)return deck_viewer_main(argc,argv);
+    bool hidden=false;
+    for(int i=1;i<argc;++i)hidden=hidden||std::string_view(argv[i])=="--hidden";
+    playtest_layout::redirect_output(*layout);
+    std::vector<std::string> args;
+    try{
+        if(!playtest_layout::vulkan_available())
+            throw std::runtime_error("Vulkan was not found (vulkan-1.dll).\n\nUpdate your graphics driver (NVIDIA / AMD / Intel) and try again.");
+        playtest_layout::prepare(*layout);
+        args=playtest_layout::arguments(*layout,argc,argv);
+    }catch(const std::exception& e){
+        std::cout<<"PLAYTEST cannot start: "<<e.what()<<'\n'<<std::flush;
+        if(!hidden)playtest_layout::message_box(e.what(),true);
+        return 1;
+    }
+    const std::string build=layout->pack?layout->pack->build_id:std::string("dev");
+    std::cout<<"Skate 3 Native playtest build "<<build<<'\n';
+    for(const auto& note:layout->notes)std::cout<<"PLAYTEST "<<note<<'\n';
+    std::cout<<"PLAYTEST arguments:";
+    for(const auto& a:args)std::cout<<" \""<<a<<'"';
+    std::cout<<'\n'<<std::flush;
+    std::vector<char*> pointers;
+    for(auto& a:args)pointers.push_back(a.data());
+    pointers.push_back(nullptr);
+    const int code=deck_viewer_main(static_cast<int>(args.size()),pointers.data());
+    std::cout<<std::flush;
+    if(code!=0&&!hidden)
+        playtest_layout::message_box("The game closed with an error (code "+std::to_string(code)+").\n\nSend the build number ("+build+
+                                     ") and this file to whoever gave you this build:\n"+layout->log.string(),true);
+    return code;
 }

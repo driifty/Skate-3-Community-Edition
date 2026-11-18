@@ -28,6 +28,31 @@ Committed on the branch as 1c0ad0e (user: "ye commit it"), not merged, not pushe
 - Left: private/menu/freeplay-roster.txt is still made offline from the image (export_freeplay_roster.py); tools/
   private_build_bundle.py still packs an --exe-image; research tools that read an image file are unchanged.
 
+ISO PLAYTEST (2026-11-17 / 18, Claude side session; user: "the playtest should literally be just the iso file and pack all the
+dlls and shi into the exe have the root folder just have skate 3.exe and the living world thing be a toggle in the config shi",
+"i dont want a _internal file basically", "have a gamedata folder ... with the iso in and then in that folder also have a /DLC
+folder"). Branch `iso-playtest` off main b64d7ae, worktree `..\skate3-iso-playtest` (junctions private, .deps, src\generated).
+MERGED into main 8ff56b3 (2026-11-18, user: "Merge it"); main's build\game rebuilt + ctest after the merge. Not pushed;
+build-dist (the old _internal playtest) / build-main untouched; the user makes the next playtest with make_playtest.py.
+Worktree `..\skate3-iso-playtest` and branch iso-playtest removed at the user's request (folder moved to the session
+scratchpad); test build `.TESTING BUILDS\iso-playtest.bat` kept. Write-up: research/ISO_PLAYTEST.md.
+- New playtest layout: `skate 3.exe` + `config.ini` + `gamedata\<iso>` + `gamedata\DLC\<packages>`; the game makes
+  gamedata\profile (saves), input_configs, cache, last_run.log. No _internal, no .bat files, no DLLs.
+- The game reads the ISO and DLC packages in place: skate3::io sees inside a mounted XDVDFS image / STFS package
+  (virtual_files.hpp, assets/src/game_volume.cpp); ctest game_volume byte-matches all 102 disc files and the 9 DLC packs.
+- `skate 3.exe` with no map argument next to gamedata\ does what launch.bat did (playtest_layout.hpp): mounts, unpacks the packed
+  Tier 3 files (tools/playtest_files.txt, ~490 MB) into gamedata\cache\files, logs, message boxes. F8 = controller settings.
+- config.ini `living_world = on / off` (default off) replaces run_with_living_world.bat.
+- CMake preset `playtest`: static C++ runtime, no rexruntime.dll, vulkan-1 delay-loaded, no console window. tools/make_playtest.py
+  OUT packs it and links the ISO / DLC in (7 s).
+- Checked: playtest preset builds; imports only Windows DLLs + vulkan-1; hidden run from M:\S3T\iso-playtest (outside the repo):
+  disc + 9 DLC mounted, University from the ISO, DLC FE / park pictures / CAS from the packages, native character shading,
+  SHUTDOWN clean presented=600 validation_messages=0, no path into the dev folders.
+- Test build: `.TESTING BUILDS\builds\iso-playtest` (the layout itself, ISO / DLC hard links) + `iso-playtest.bat` (sound on, shared
+  config.ini, which gained living_world = off). M:\S3T\iso-playtest is the outside-repo test copy.
+- Open: native XEX2 + xexp reader (drop tu3-mapped.bin), each Tier 3 file to a direct reader; the old README.txt (controls, "NEW in")
+  has no place in the new layout yet; menu startup sounds still need decoded WAVs (as in the old playtest).
+
 DMO-FRAME-DROPS CLEANED UP (2026-11-17 evening; user: "Yes, clean up"). This supersedes the "Left as they were" line below. The
 worktree's four junctions (private, work, research\private, src\generated) were removed as links first; main's folders are intact.
 The worktree was moved out to the session scratchpad and pruned. Branch `dmo-frame-drops` was deleted (it was e7a6ba0, merged).

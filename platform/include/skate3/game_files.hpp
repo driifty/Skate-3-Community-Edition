@@ -12,6 +12,9 @@
 //   2. the environment variable SKATE3_FILES (one copy shared by several checkouts / worktrees)
 //   3. a "skate 3 files" folder holding prepared/setup.json, up from the working folder, then up from the executable's folder.
 // Explicit options such as --game-data still win over all of this where a caller has them.
+//
+// ==== iso playtest ==== set_disc() (the playtest exe, tools/deck_viewer/playtest_layout.hpp) points everything at a mounted
+// disc image instead: data_dir() = <iso>/data, default_xex() = <iso>/default.xex, dlc_dir() = the folder of DLC packages.
 #pragma once
 #include "skate3/io/long_path.hpp"
 
@@ -26,6 +29,8 @@ namespace detail {
 inline std::mutex& mutex() { static std::mutex m; return m; }
 inline std::optional<std::filesystem::path>& root_override() { static std::optional<std::filesystem::path> r; return r; }
 inline std::optional<std::optional<std::filesystem::path>>& cached() { static std::optional<std::optional<std::filesystem::path>> c; return c; }
+struct Disc { std::filesystem::path image, dlc; };
+inline std::optional<Disc>& disc() { static std::optional<Disc> d; return d; }
 inline bool is_prepared(const std::filesystem::path& files) {
     std::error_code ec;
     return !files.empty() && skate3::io::is_regular_file(files / "prepared" / "setup.json", ec);
@@ -79,6 +84,17 @@ inline void set_root(std::filesystem::path files) {
     detail::cached().reset();
 }
 
+// ==== iso playtest ==== a mounted disc image (assets::mount_container) and the folder its DLC packages are mounted in.
+inline void set_disc(std::filesystem::path image, std::filesystem::path dlc) {
+    std::lock_guard lock(detail::mutex());
+    detail::disc() = detail::Disc{std::move(image), std::move(dlc)};
+}
+inline std::optional<std::filesystem::path> disc_image() {
+    std::lock_guard lock(detail::mutex());
+    if (!detail::disc()) return std::nullopt;
+    return detail::disc()->image;
+}
+
 // The "skate 3 files" folder SETUP prepared, if there is one.
 inline std::optional<std::filesystem::path> root() {
     std::lock_guard lock(detail::mutex());
@@ -96,6 +112,7 @@ inline std::filesystem::path prepared_file(const std::filesystem::path& relative
 }
 // The disc's data folder (big/, content/, anim/, audio/, fe/, movies/).
 inline std::filesystem::path data_dir() {
+    if (const auto image = disc_image()) return *image / "data";
     const auto db = prepared_file("game/data/big/db.big");
     return db.empty() ? db : db.parent_path().parent_path();
 }
@@ -104,9 +121,18 @@ inline std::filesystem::path big_dir() {
     const auto data = data_dir();
     return data.empty() ? data : data / "big";
 }
-inline std::filesystem::path default_xex() { return prepared_file("game/default.xex"); }
+inline std::filesystem::path default_xex() {
+    if (const auto image = disc_image()) return *image / "default.xex";
+    return prepared_file("game/default.xex");
+}
 inline std::filesystem::path default_xexp() { return prepared_file("tu3/default.xexp"); }
 // The DLC packs' .big files, one folder per package (assets::dlc_bigs_in reads this layout).
-inline std::filesystem::path dlc_dir() { return prepared_file("dlc"); }
+inline std::filesystem::path dlc_dir() {
+    {
+        std::lock_guard lock(detail::mutex());
+        if (detail::disc()) return detail::disc()->dlc;
+    }
+    return prepared_file("dlc");
+}
 
 } // namespace skate3::game_files
