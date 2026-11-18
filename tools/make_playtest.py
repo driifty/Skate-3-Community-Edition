@@ -11,14 +11,17 @@ root folder just have skate 3.exe", "have a gamedata folder ... with the iso in 
     OUT\\gamedata\\<TU3>       ==== xex reader ==== your Title Update 3 package (or its bare default.xexp): the game maps the
                              ISO's default.xex + TU3 itself (research/XEX_READER.md)
     OUT\\gamedata\\DLC\\<pkg>   your DLC packages, as they came off the console
+    OUT\\pak.bat              double-click to zip this folder for testers (runs this script with --zip-only; not in the zip)
 
 Usage:
     python tools/make_playtest.py OUT [--exe PATH] [--build-id N] [--iso PATH] [--title-update PATH] [--dlc DIR]
                                       [--no-game-files] [--copy] [--zip]
+    python tools/make_playtest.py OUT --zip-only
 
 Defaults: the exe from build/playtest, the ISO, title update and DLC from "skate 3 files" (SKATE3_FILES or the checkout's), a random 6-digit
-build id. --zip also writes OUT.zip (the folder as it is, minus this PC's saves, log and caches). Nothing is converted: the game
-reads the ISO, the title update and the DLC packages in place.
+build id. --zip also writes OUT-<build id>.zip next to OUT: the folder as it is with the default config.ini, minus this PC's saves,
+controller settings, log, caches and pak.bat. --zip-only makes that zip of an existing OUT without touching it. Nothing is
+converted: the game reads the ISO, the title update and the DLC packages in place.
 """
 from __future__ import annotations
 
@@ -156,12 +159,14 @@ def write_exe(exe: Path, files: list[tuple[str, Path]], build_id: str, out: Path
 def default_config() -> bytes:
     """tools/deck_viewer/playtest_config.hpp's default_text, as the game writes it when config.ini is missing (CRLF)."""
     source = (REPO / "tools/deck_viewer/playtest_config.hpp").read_text(encoding="utf-8")
-    block = re.search(r"inline const char\* default_text =(.*?);", source, re.S)
+    # The string literals up to the statement's own ';' (a ';' inside the text, as in the debug camera's comment, cut it short
+    # before 2026-11-18: the config.ini written here lost debug_camera, the speed wobble keys and input_delay_ms).
+    block = re.search(r'inline const char\* default_text =((?:\s*"(?:[^"\\]|\\.)*")+)\s*;', source, re.S)
     if not block:
         raise SystemExit("default_text not found in tools/deck_viewer/playtest_config.hpp")
     escapes = {"n": "\n", "t": "\t", "\\": "\\", '"': '"'}
     text = "".join(re.sub(r"\\(.)", lambda m: escapes[m.group(1)], s) for s in re.findall(r'"((?:[^"\\]|\\.)*)"', block.group(1)))
-    if "living_world" not in text:
+    if "living_world" not in text or "[dev]" not in text or not text.endswith("\n"):
         raise SystemExit("default_text in playtest_config.hpp did not parse")
     return text.replace("\n", "\r\n").encode("utf-8")
 
@@ -191,16 +196,73 @@ def looks_like_package(p: Path) -> bool:
     return len(head) >= 0x380 and head[:4] in (b"LIVE", b"PIRS", b"CON ") and head[0x379] == 0x24
 
 
+# OUT\pak.bat: zips the playtest it sits in (user, 2026-11-18: "Yes, add pak.bat"; the old _internal playtest had one too).
+# It only works inside the repo (it runs this script) and is left out of the zip.
+PAK_BAT = r"""@echo off
+rem Makes a clean zip of this playtest to send to testers: the default config.ini, and none of this PC's own files (saves,
+rem controller settings, caches, last_run.log). The zip goes next to this folder: ..\<this folder>-<build id>.zip. The repo's
+rem tools\make_playtest.py --zip-only does the work; this file itself is not in the zip.
+setlocal
+set "HERE=%~dp0"
+set "HERE=%HERE:~0,-1%"
+set "SCRIPT=%HERE%\..\..\tools\make_playtest.py"
+if not exist "%SCRIPT%" (
+    echo Could not find tools\make_playtest.py: pak.bat only works in the playtest folder inside the repo.
+    pause
+    exit /b 1
+)
+set "PY="
+where python >nul 2>&1 && set "PY=python"
+if not defined PY where py >nul 2>&1 && set "PY=py -3"
+if not defined PY (
+    echo Python was not found.
+    pause
+    exit /b 1
+)
+echo Packing a clean zip of this playtest (no save, default settings). This takes a few minutes...
+%PY% -I "%SCRIPT%" "%HERE%" --zip-only
+if errorlevel 1 (
+    echo.
+    echo Packing failed: see the message above.
+    pause
+    exit /b 1
+)
+echo.
+echo Done: send the zip above.
+pause
+"""
+
+
+def read_build_id(exe: Path) -> str | None:
+    """The build id in the pack index on the end of skate 3.exe (write_exe's trailer), or None."""
+    try:
+        with exe.open("rb") as f:
+            f.seek(-32, os.SEEK_END)
+            trailer = f.read(32)
+            if trailer[:8] != TRAILER_MAGIC:
+                return None
+            index_offset, index_size, _ = struct.unpack("<QQQ", trailer[8:])
+            f.seek(index_offset)
+            head = f.read(min(index_size, 256)).split(b"\n", 1)[0].decode("utf-8", "replace").split()
+    except OSError:
+        return None
+    return head[2] if len(head) >= 3 and head[0] == "S3PACK" else None
+
+
 def make_zip(folder: Path) -> Path:
-    zip_path = folder.with_suffix(".zip") if folder.suffix else folder.parent / (folder.name + ".zip")
+    build_id = read_build_id(folder / "skate 3.exe")
+    zip_path = folder.parent / (folder.name + (f"-{build_id}" if build_id else "") + ".zip")
     partial = zip_path.with_name(zip_path.name + ".partial")
     top = Path(folder.name)
     skip_dirs = {("gamedata", "profile"), ("gamedata", "cache"), ("gamedata", "input_configs")}
     count = 0
     with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as z:
+        z.writestr(str(top / "config.ini"), default_config())  # the testers get the defaults, not this PC's settings
+        count += 1
         for p in sorted(folder.rglob("*")):
             rel = p.relative_to(folder)
-            if not p.is_file() or rel.parts[:2] in skip_dirs or rel.name in ("last_run.log",) or rel.suffix == ".partial":
+            if not p.is_file() or rel.parts[:2] in skip_dirs or rel.name in ("last_run.log",) or rel.suffix in (".partial", ".zip") \
+                    or rel.as_posix().lower() in ("config.ini", "pak.bat"):
                 continue
             z.write(p, top / rel)
             count += 1
@@ -222,8 +284,16 @@ def main() -> int:
     ap.add_argument("--no-game-files", action="store_true", help="leave the ISO, title update and DLC out (the tester adds their own)")
     ap.add_argument("--copy", action="store_true", help="copy the ISO, title update and DLC instead of hard-linking them")
     ap.add_argument("--zip", action="store_true")
+    ap.add_argument("--zip-only", action="store_true", help="only zip an existing OUT (what OUT\\pak.bat runs)")
     a = ap.parse_args()
 
+    if a.zip_only:
+        out = a.out.resolve()
+        if not (out / "skate 3.exe").is_file():
+            raise SystemExit(f"no playtest at {out} (no skate 3.exe)")
+        say(f"zipping {out} (build {read_build_id(out / 'skate 3.exe') or 'unknown'}) ...")
+        make_zip(out)
+        return 0
     if not a.exe.is_file():
         raise SystemExit(f"no playtest exe at {a.exe}: build it first (cmake --preset playtest, then cmake --build --preset playtest)")
     build_id = a.build_id or str(random.randint(100000, 999999))
@@ -245,6 +315,8 @@ def main() -> int:
         say("  config.ini: the defaults")
     else:
         say("  config.ini: kept")
+    (out / "pak.bat").write_bytes(PAK_BAT.replace("\n", "\r\n").encode("ascii"))
+    say("  pak.bat: zips this folder (--zip-only)")
 
     gamedata = out / "gamedata"
     (gamedata / "DLC").mkdir(parents=True, exist_ok=True)

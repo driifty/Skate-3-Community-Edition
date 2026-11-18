@@ -11,8 +11,13 @@ build 296086"). Main 81ea6d0, not pushed; NOT zipped (the user makes the zip).
   872852` (ISO, TU3 package and 9 DLC hard-linked from skate 3 files). The user's save (old game_data\profile: SKATER.P,
   SPARK_SKATER) and old _internal\input_configs were copied into its gamedata\ (the zip leaves both out). config.ini = defaults.
   The OLD `build-dist\Skate3Native-playtest` (269237, _internal layout) is kept untouched: make_playtest.py still takes the
-  default skater's `private\cas\profile.before-cas.txt` from its _internal. Zip (the user's call):
-  `python tools/make_playtest.py build-dist\Skate3-playtest --build-id 872852 --zip` (keeps the build id; writes Skate3-playtest.zip).
+  default skater's `private\cas\profile.before-cas.txt` from its _internal. Zip (the user's call): `pak.bat` in the folder (user:
+  "Yes, add pak.bat"): make_playtest.py now writes OUT\pak.bat, which runs `--zip-only` -> `build-dist\Skate3-playtest-872852.zip`
+  (default config.ini; no saves, input_configs, cache, log or pak.bat). Fixed with it: make_playtest.py and make_playtest_zip.py
+  cut default_text at the `;` in the debug camera comment, so the config.ini they wrote lacked debug_camera, the speed wobble keys
+  and input_delay_ms (the playtest's config.ini was rewritten; tested on a throwaway build-dist\pak-test, removed). Mistake made
+  and undone: importing make_playtest_zip.py (no __main__ guard) zipped the old playtest to Skate3Native-playtest-269237.zip;
+  deleted, the old folder and the user's 14-11-2026--10-56.zip untouched.
 - Checked on a copy outside the dev tree (M:\S3T\playtest-872852, deleted after; ISO intact): hidden runs exit 0, SHUTDOWN clean,
   validation 0, "title update Skate 3 Title Update #3", "TU3 original executable mapped", no dev-folder paths in the log; a
   scripted DS4 press with --input-delay-ms 250 reached the game 268 ms after its poll; fixed-camera stadium screenshot: ticker

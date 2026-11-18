@@ -23,6 +23,8 @@ gamedata\
   last_run.log           the last run's output, for bug reports
 ```
 
+In the user's own copy (build-dist) make_playtest.py also writes `pak.bat`, which zips the folder; it is never in the zip.
+
 Replaces the old `game_data\`, `run.bat`, `run_with_living_world.bat`, `controller_config.bat`, `pak.bat` and the hidden
 `_internal\` (skate3.exe, the C++ runtime DLLs, launch.bat, the controller config exe, private\, work\, recomp-mod\).
 
@@ -91,7 +93,14 @@ make_playtest.py writes `OUT\skate 3.exe` (exe + pack, ~7 s), `OUT\config.ini` (
 `OUT\gamedata\<iso>` + `gamedata\<title update>` (`--title-update PATH`) + `gamedata\DLC\*` from "skate 3 files" (hard links on the same drive, `--copy` to copy, `--no-game-files`
 to leave them out). Files missing from the checkout are looked for in the main checkout (a worktree) and the old
 build-dist playtest (the default skater's profile, `private\cas\profile.before-cas.txt`, lives only there). `--zip` writes
-`OUT.zip` without this PC's saves, log and caches (the user makes the zip; never unasked).
+`OUT-<build id>.zip` next to OUT: the default config.ini (not OUT's), without this PC's saves, controller settings, log, caches and
+pak.bat (the user makes the zip; never unasked).
+
+`OUT\pak.bat` (written on every run; user 2026-11-18: "Yes, add pak.bat"): double-click to zip that folder, as the old playtest's
+pak.bat did. It runs `make_playtest.py OUT --zip-only` (zip only, OUT untouched; the build id is read from the exe's pack), so it
+works only inside the repo (`build-dist\<folder>`). The current playtest is `build-dist\Skate3-playtest` (build 872852).
+Fixed the same day: make_playtest.py (and the old make_playtest_zip.py) cut playtest_config.hpp's default_text at the `;` inside
+the debug camera comment, so the config.ini they wrote had no debug_camera, speed wobble or input_delay_ms lines.
 
 ## Tests
 

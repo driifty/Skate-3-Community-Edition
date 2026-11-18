@@ -60,13 +60,15 @@ def wanted(rel: Path) -> bool:
 def default_config() -> bytes:
     """playtest_config.hpp's default_text, as the game writes it when config.ini is missing (text mode: CRLF)."""
     source = (repo / 'tools/deck_viewer/playtest_config.hpp').read_text(encoding='utf-8')
-    block = re.search(r'inline const char\* default_text =(.*?);', source, re.S)
+    # Up to the statement's own ';', not one inside the text (the debug camera's comment has one: before 2026-11-18 the zip's
+    # config.ini stopped there).
+    block = re.search(r'inline const char\* default_text =((?:\s*"(?:[^"\\]|\\.)*")+)\s*;', source, re.S)
     if not block:
         raise SystemExit('default_text not found in tools/deck_viewer/playtest_config.hpp')
     escapes = {'n': '\n', 't': '\t', '\\': '\\', '"': '"'}
     text = ''.join(re.sub(r'\\(.)', lambda m: escapes[m.group(1)], s)
                    for s in re.findall(r'"((?:[^"\\]|\\.)*)"', block.group(1)))
-    if 'max_fps' not in text:
+    if 'max_fps' not in text or '[dev]' not in text or not text.endswith('\n'):
         raise SystemExit('default_text in playtest_config.hpp did not parse')
     return text.replace('\n', '\r\n').encode('utf-8')
 
