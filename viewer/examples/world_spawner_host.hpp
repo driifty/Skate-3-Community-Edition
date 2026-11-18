@@ -646,6 +646,7 @@ struct Frame {
     std::array<float, 3> pos{}, facing{}, velocity{}; // the UI input device (the skater): vt+0x10 / +0x14 / +0x18
     XINPUT_GAMEPAD pad{};
     double dt = 1.0 / 60.0;
+    double game_dt = 1.0 / 60.0; // the game ticks run this frame (1/60 each): flow 122's clock (this+212 += 1/60 per update)
 };
 inline void request_entry() { // the phone's edit entry outside a skate.Park (826682B0 mask 64 -> message 122)
     if (pending || entered || !hand) return;
@@ -742,7 +743,7 @@ inline void tick(skate3::viewer::DebugViewer& viewer, PauseMenuHost& menu, const
     if (!hand || !m.sim || !m.world_spawner) return;
     view = &viewer;
     if (pending) { // phase 1: this+212 += 1/60 per update; > 4 s -> TransitionToExit (nothing opens)
-        pending_time += f.dt;
+        pending_time += f.game_dt; // per game update, as TU3 (was the frame time: hidden scripted runs pace 33 ms frames)
         const auto g = pending_time > 4.0 ? Gate::fail : gate(f);
         if (pending_time > 4.0) std::cout << "WORLD_SPAWNER flow 122: 4 s without stopping, nothing opens\n";
         if (g != Gate::wait) {

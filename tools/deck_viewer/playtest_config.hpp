@@ -15,6 +15,9 @@
 //   exposure_ev = 0      HOST picture brightness in EV stops (2^EV on the game's frame exposure; render::FrameParams::user_exposure),
 //                        -3..+3, 0 = the retail image. Up / Down arrow in play step it by 0.25 and write it back here
 //                        (save_exposure_ev: only that line changes; a file without the key gets it above its first [section]).
+//   living_world = off   ==== iso playtest ==== on: pedestrians, traffic and AI skaters in the open-world maps (the same
+//                        switch as --living-world; a later --living-world still turns it on). User, 2026-11-17: "the living
+//                        world thing be a toggle in the config" (it was run_with_living_world.bat).
 //   discord_status = on  ==== discord ==== off: no Discord status (discord_presence.hpp: "Playing Skate 3", the icon, and in a
 //                        playtest the build number and the playtest Discord button). Unset = on.
 //   [dev] (do not touch: testing settings, they can change between builds)
@@ -28,6 +31,9 @@
 //   speed_wobble_start = 0      m/s added to the speed the wobble starts at (the mode's activation term), 0 = TU3; -20..50
 //   speed_camera_shake = 1      x on the camera's speed shake (Iris::ShakeEffect 82E05800 AmplitudeMin / Max; the landing
 //                        impulse is not scaled), 0 = none, 1 = TU3; 0..5
+//   input_delay_ms = 0   ==== input delay ==== HOST test setting: the game reads each controller poll this many ms late
+//                        (main.cpp's delay line after the pad manager's poll; every slot, menus included), 0 = none; 0..500.
+//                        User, 2026-11-18: "add a dev option it add ms of input delay"
 //   [controls] (==== controllers ====, skate3/input/pad_config.hpp)
 //   controller_profile =  a global profile name in _internal\input_configs\global (RPCS3's --input-config); empty = RPCS3's own
 //                        pick (per-game config, the active configuration, Default.yml), or automatic when there is no file
@@ -79,10 +85,14 @@ struct Config {
     std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_02 ...); empty = online free skate
     std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
     std::optional<std::string> skate2_data;        // ==== online ==== the user's Skate 2 data folder (holds data/db/db.big); empty = look beside the game's folders
+    std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
+    std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
 };
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
+// ==== input delay ==== the [dev] input_delay_ms range (HOST).
+inline constexpr float input_delay_ms_max = 500.f;
 
 inline const char* default_text =
     "# Skate 3 Native playtest settings. Save this file and restart the game to apply them.\n"
@@ -102,6 +112,10 @@ inline const char* default_text =
     "# maps. off = the maps without them (objects you place yourself still work).\n"
     "world_dmos = on\n"
     "\n"
+    "# Living world (on / off): pedestrians, traffic and AI skaters in the open-world maps (work in progress). How many\n"
+    "# of each follows Start > Free Play > X Settings (traffic / pedestrians / AI skaters).\n"
+    "living_world = off\n"
+    "\n"
     "# Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture, 1 = twice as bright, -1 = half as bright.\n"
     "# The Up and Down arrow keys change it while you play (a quarter stop a press) and save it here.\n"
     "exposure_ev = 0\n"
@@ -114,8 +128,8 @@ inline const char* default_text =
     "# always. To go online: pause, the Multiplayer tab, Online Challenge Map. Its Freeskate and Versus tabs start or\n"
     "# join a session at a spot (Join Public Game / Create Private Game, Quick Match, Solo Freeskate Here); its Sessions\n"
     "# tab lists the sessions on the server. In a session the pause menu is the online one (Start Challenge, Online\n"
-    "# Challenge Map to move the session, Player List, Host Actions, Quit Session). Other players show as your own\n"
-    "# skater's look for now, under their names.\n"
+    "# Challenge Map to move the session, Player List, Host Actions, Quit Session). Other players show as their own\n"
+    "# skaters under their names; you hear the nearest one within 30 m.\n"
     "online = off\n"
     "# Your name online: 1 to 16 letters, digits, spaces, - _ or '.\n"
     "online_name =\n"
@@ -123,7 +137,7 @@ inline const char* default_text =
     "online_server =\n"
     "# Straight into an online challenge when the game starts, without the menu: the name of a 1-Up, S.K.A.T.E., Spot\n"
     "# Battle or Hall of Meat spot on the map you are on (1up_univ_02, skate_univ_01, ots_univ_01_ol, hom_univ_01_sp ...).\n"
-    "# You join a game of it or make one; whoever made the game starts it 15 seconds after a second skater arrives. 1-Up\n"
+    "# You join a game of it or make one; the game's host starts it with Start Challenge in the pause menu. 1-Up\n"
     "# games are shared with Skate 2 PC port players; S.K.A.T.E., Spot Battle and Hall of Meat are too when your Skate 2\n"
     "# data is found (below), else those three are between players of this game. Empty = start offline (the usual way).\n"
     "online_challenge =\n"
@@ -140,12 +154,12 @@ inline const char* default_text =
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
-    "# config\\input_configs folder into _internal\\input_configs, or set them up with controller_config.bat (the game picks\n"
+    "# config\\input_configs folder into gamedata\\input_configs, or press F8 in the game to set them up (the game picks\n"
     "# up a saved change within two seconds, even while it runs).\n"
     "[controls]\n"
-    "# Which profile in _internal\\input_configs\\global to use. Empty = the one RPCS3 marks active (or Default).\n"
+    "# Which profile in gamedata\\input_configs\\global to use. Empty = the one RPCS3 marks active (or Default).\n"
     "controller_profile =\n"
-    "# Pad test (on / off): writes every button and stick change to _internal\\last_run.log.\n"
+    "# Pad test (on / off): writes every button and stick change to gamedata\\last_run.log.\n"
     "pad_trace = off\n"
     "\n"
     "# ------------------------------------------------------------------------------------------------\n"
@@ -166,7 +180,10 @@ inline const char* default_text =
     "# (on Easy it starts between 22 and 30 m/s, depending on how tight your trucks are and how low you crouch). -20 to 50.\n"
     "speed_wobble_start = 0\n"
     "# Camera shake at speed: 1 = the real game, 0 = none, 0.5 = half (0 to 5). Landing shake stays as it is.\n"
-    "speed_camera_shake = 1\n";
+    "speed_camera_shake = 1\n"
+    "# Input delay: the game sees your controller this many milliseconds late (0 = none, up to 500), for trying\n"
+    "# out how it plays with the lag of a console and TV.\n"
+    "input_delay_ms = 0\n";
 
 inline std::string trim(std::string s) {
     const auto not_space = [](unsigned char c) { return !std::isspace(c); };
@@ -248,6 +265,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "skate_barrier_break") { // ==== barrier break ====
             config.skate_barrier_break = parse_bool(value);
             if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";
+        } else if (key == "living_world") { // ==== iso playtest ====
+            config.living_world = parse_bool(value);
+            if (!config.living_world) std::cout << "CONFIG line " << number << ": living_world needs on or off, got \"" << value << "\"\n";
         } else if (key == "discord_status") { // ==== discord ====
             config.discord_status = parse_bool(value);
             if (!config.discord_status) std::cout << "CONFIG line " << number << ": discord_status needs on or off, got \"" << value << "\"\n";
@@ -275,6 +295,16 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": " << key << " needs a number from " << low << " to " << high << ", got \"" << value << "\"\n";
             }
+        } else if (key == "input_delay_ms") { // ==== input delay ==== [dev]
+            try {
+                std::size_t used = 0;
+                const float ms = std::stof(value, &used);
+                if (used != value.size() || !std::isfinite(ms)) throw std::invalid_argument(value);
+                config.input_delay_ms = std::clamp(ms, 0.f, input_delay_ms_max);
+                if (*config.input_delay_ms != ms) std::cout << "CONFIG line " << number << ": input_delay_ms " << ms << " is outside 0..500, using " << *config.input_delay_ms << '\n';
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": input_delay_ms needs a number of milliseconds from 0 to 500, got \"" << value << "\"\n";
+            }
         } else {
             std::cout << "CONFIG line " << number << ": unknown setting \"" << key << "\"\n";
         }
@@ -291,7 +321,9 @@ inline Config load(const std::filesystem::path& path) {
               << ", speed_wobble_strength " << (config.speed_wobble_strength ? std::to_string(*config.speed_wobble_strength) : "(unset)")
               << ", speed_wobble_start " << (config.speed_wobble_start ? std::to_string(*config.speed_wobble_start) : "(unset)")
               << ", speed_camera_shake " << (config.speed_camera_shake ? std::to_string(*config.speed_camera_shake) : "(unset)")
+              << ", living_world " << (config.living_world ? (*config.living_world ? "on" : "off") : "(unset: off)")
               << ", discord_status " << (config.discord_status ? (*config.discord_status ? "on" : "off") : "(unset: on)")
+              << ", input_delay_ms " << (config.input_delay_ms ? std::to_string(*config.input_delay_ms) : "(unset: 0)")
               << ", online " << (config.online ? (*config.online ? "on" : "off") : "(unset: off)")
               << ", online_name " << (config.online_name && !config.online_name->empty() ? *config.online_name : "(unset)")
               << ", online_server " << (config.online_server && !config.online_server->empty() ? *config.online_server : "(unset: the build's)")

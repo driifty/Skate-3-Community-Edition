@@ -1209,9 +1209,8 @@ distance (8245D520) and a line whose node 0 is within 5 m of the player is not a
 **HOST (not recovered yet).** Pedestrian behaviour (2026-10-31: they now walk the navmesh with TU3's NoRoadWander targets,
 see "Pedestrian navmesh"; still HOST there: the steering, the idles, the U-turn rule; without a navmesh: wander
 walk `<A>_WNDR_WLK_N_0_CYC`, idle `<A>_WNDR_STND_IDLE1_0_CYC`, random turns, turn back at drops), the ground probe
-(debug_raycast instead of batched line tests), one slot per recipe (no duplicates of one entity at a time); the avoid
-attribute values (prediction time 2 s, outer radius 2 m, inner radius 1 m, big-avoid speed 8 m/s, forward angle 45°: the
-hashes are not mapped), the contact test without a skater assembly (planar, 0.6 m; with one, the capsule contacts
+(debug_raycast instead of batched line tests), one slot per recipe (no duplicates of one entity at a time); ~~the avoid
+attribute values~~ (RECOVERED 2026-11-17, see "Skater avoidance values"), the contact test without a skater assembly (planar, 0.6 m; with one, the capsule contacts
 above), the time on the ground (2 s; TU3
 WipeoutAttemptRecoveryTime), no light hits / observers / mood reactions; the lane offset sign for multi-lane roads (none in
 University), the vehicle ahead is only looked for on the same road, the vision quad width (1.3 m half width) and minimum
@@ -1732,3 +1731,48 @@ vehicles (research/RETAIL_DIRECT.md); `private/livingworld/aiskaters` is only re
   7 conflicted files): full Release build clean, ctest 183 / 183; a random cast (lucas_puig, dan_drehobl, brayden_szafranski,
   darren_navarette, attiba_jefferson) 0 AI skater snaps in 5123 poses over 1800 ticks; `--lw-skate-with chris_cole` beside the
   ambient jason_dill / seb: 2 snaps in 5153 poses.
+
+## Skater avoidance values and "can't hit peds" (2026-11-17, branch bug-stuff)
+
+User report: "cant hit peds". The skater <-> pedestrian collision itself worked (group 11 capsules in the solve, see "The skater
+hitting pedestrians"): with `ped_ahead=4;no_avoid=1` the pedestrian falls. With avoidance on, the pedestrians stepped or jumped
+aside long before the skater reached them, because the SkaterAvoidanceNavModifier's five values were HOST guesses
+(prediction 2 s, outer radius 2 m, inner radius 1 m, big-avoid speed 8 m/s, forward angle 45 deg). At 6 m/s a 2 s look-ahead
+starts the dodge ~12 m out (capped by the 10 m consider range), so the skater almost never met one.
+
+RECOVERED (IDA copy `research/private/tu3/symbols/sk83_tu3-bugstuff.i64`, dumps `bugstuff/ped1..ped8`; floats read from
+`private/menu/tu3-mapped.bin`, base 0x82000000):
+- `Pedestrian::EvaluateNavModifiers` 82E37518 writes the modifier's fields before each evaluation (82E37948..82E37958), from
+  literal-pool floats (COMDAT-folded, so the IDA names are meaningless):
+
+  | field | meaning | value | float at |
+  |---|---|---|---|
+  | +0x44 | mSkaterAvoidPredictionTime | 0.75 s | 821814A0 |
+  | +0x38 | mOuterAvoidRadius | 3.0 m | 82063B08 |
+  | +0x3C | mInnerAvoidRadius | 1.0 m | 8231A844 |
+  | +0x4C | mSkaterBigAvoidSpeed | 5.0 m/s | 821F1790 |
+  | +0x40 | mForwardAvoidanceAngle | 0.5236 rad (30 deg) | 82063B38 |
+
+- `SkaterAvoidanceNavModifier::RecommendTarget` 82E2E538: enabled bit (+92 & 0x80), a local-actor byte ([72]+304) and a nav-rig
+  byte must be clear; skater within 10 m (dist^2 - 100 <= 0) and at >= 1 m/s (speed^2 - 1 >= 0) -> Condition_ShouldAvoidSkater.
+- `Condition_ShouldAvoidSkater` 82E2E738: `geotest::ClosestPointToRay` of the skater's velocity ray; avoid when 0 < t <
+  prediction time and the squared miss < outer radius^2 (the port's rule; only the values were wrong).
+- `HandleBurdened_SkaterAvoid` 82E2E890: jump when the skater's speed^2 > big-avoid speed^2 and the squared miss < inner radius^2
+  (and the skater's state is not 6, and a byte at +14647 is clear), else step unless a nav-rig byte (+5888 -> +1880) is set; the
+  escape point (my position + the miss vector) must pass a navmesh test (sub_82C46460, tolerance 0.1) or nothing is played;
+  the sector: Forward within the forward angle of ahead, Back within it of behind, else Left / Right.
+- `Pedestrian::OnEntityCollision` 82E38FB8: a Full collision's sector is +-35 deg about ahead / behind (FromFront / Back / Left /
+  Right); an arm capsule (tag 1 / 2) is Light (a LightHit*Channel flinch, cosmetic) only when the animation set has the light
+  hit channels and a state byte is clear, else Full (`DetermineOverallCollisionType` 82E38400). A Full hit is gated on attribute
+  part-speed thresholds (hashes 1418106832 / -131563109; knockdown -1652438713 / -442149074, ped vs ped -2029594757 / -37356079;
+  not mapped).
+
+Port (tools/deck_viewer/living_world_system.hpp `Policy`): the five values above; `collision_forward_deg` 35 for System::hit's
+sector (it used the avoid angle). Still HOST: the navmesh test of the escape point and the two nav-rig gates (not ported: a
+pedestrian dodges even where the navmesh would stop it), the arm touch (ignored, no LightHit flinch), the Full hit's
+part-speed gate (closing speed > 0.3 m/s, knockdown > 3 m/s).
+
+Hidden check (University, `push4` script = four pushes, `--script-live`, `SKATE3_LW_DIAG="ped_ahead=4;events=1"`, avoidance ON):
+before, the pedestrian was knocked down only after ~17 ignored arm touches while it dodged; after, at the first body contact
+(5.5 m/s, `RidingIdle.Bumped`). 3000 frames of pushing at a pedestrian re-placed 6 m ahead: 20 avoids, 6 knockdowns (9 capsule
+contacts). Not played by a person.

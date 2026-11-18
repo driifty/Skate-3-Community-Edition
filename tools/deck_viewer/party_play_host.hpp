@@ -536,8 +536,8 @@ private:
     // data/scene/scene_000.bin, 104-byte records: +0 hash, +4 type, +0x20 length, +0x24 entity count, +0x28 name) says whether the
     // scene has characters. INFERRED: the load black and each half of the BLACK_FADE last 0.5 s (not traced; the retail capture
     // shows about 1 s of black before the fly-through and under 1 s from the banner to the game); scenes with characters (1-Up's
-    // 02_ProChallenge_Cardiel, the teams' dom_intro) are not played (they complete at once); the take's grade / bloom / audio and the
-    // camera's dutch roll are not applied.
+    // 02_ProChallenge_Cardiel, the teams' dom_intro) are not played (they complete at once); the take's audio is not played (its grade,
+    // bloom and the camera's dutch roll are applied in main.cpp: sections 13 and 20).
     struct Nis {
         int phase = 0; // 0 none, 1 load black, 2 the take, 3 fade out, 4 fade in
         std::vector<sa::trick_guide::CameraTrack> tracks;

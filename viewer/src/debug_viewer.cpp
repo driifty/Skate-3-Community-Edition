@@ -1,5 +1,6 @@
 #include "skate3/viewer/debug_viewer.hpp"
 #include "skate3/io/long_path.hpp"
+#include "skate3/game_files.hpp"
 #include "skate3/assets/world_cull.hpp"
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ====
 #include "skate3/assets/apt_renderer.hpp"
@@ -165,6 +166,7 @@ std::optional<DistrictStream> find_district_stream(const std::filesystem::path& 
     std::optional<DistrictStream> found;
     std::vector<std::filesystem::path> roots;
     if (big_dir) roots.push_back(big_dir->parent_path());
+    if (const auto prepared = skate3::game_files::data_dir(); !prepared.empty()) roots.push_back(prepared); // ==== dev setup ====
     roots.push_back("private/game-data");
     roots.push_back("../skate 3 data/game/data");
     roots.push_back("../data"); // the playtest layout's game data (the deck viewer's ../data/big default)
@@ -304,7 +306,9 @@ std::vector<const assets::BigArchive*> character_archives(const std::optional<st
     static std::vector<std::unique_ptr<assets::BigArchive>> opened;
     static std::filesystem::path from;
     std::lock_guard lock(mutex);
-    std::filesystem::path content = game_big_dir ? game_big_dir->parent_path() / "content" : std::filesystem::path("../skate 3 data/game/data/content");
+    std::filesystem::path content = game_big_dir ? game_big_dir->parent_path() / "content"
+                                  : !skate3::game_files::data_dir().empty() ? skate3::game_files::data_dir() / "content" // ==== dev setup ====
+                                                                           : std::filesystem::path("../skate 3 data/game/data/content");
     if (opened.empty() || from != content) {
         opened.clear();
         from = content;
@@ -1862,6 +1866,7 @@ struct DebugViewer::Impl {
         world->set_dynamic(std::move(load_dynamic_triangles)); // ==== object dropper ==== also clears a cached world's previous props
         const CollisionAsset& a = world->asset();
         CollisionMeshData mesh = offload([&] { return build_collision_mesh(a.triangles); });
+        if(!options.placeholder_world && !options.game_big_dir && !skate3::game_files::big_dir().empty())options.game_big_dir=skate3::game_files::big_dir(); // ==== dev setup ====
         if(!options.placeholder_world && !options.game_big_dir && skate3::io::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
         if(!options.placeholder_world && !options.game_big_dir && skate3::io::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
         if (skate && !options.park_palette.empty()) { // ==== skate.Park ==== the editor's models: materials + textures before the native step
@@ -1922,7 +1927,7 @@ struct DebugViewer::Impl {
         }
         #if SKATE3_HAS_NATIVE_WORLD
         if(skate && options.game_big_dir && options.native_world){
-            try{world_lighting=offload([&]{return load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location,native_sky?&*native_sky:nullptr);});}
+            try{world_lighting=offload([&]{return load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location,native_sky?&*native_sky:nullptr,options.retail_water);});}
             catch(const std::exception& e){std::cout<<"NATIVE_WORLD unavailable: "<<e.what()<<'\n';}
         }
         #endif

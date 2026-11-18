@@ -151,6 +151,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             material.reserved[1] = source.native_params ? texture_base + source.native_params : 0;
             if (source.dynamic_lit) material.flags |= visual_material_flags::dynamic_lit;
             if (source.native_frame) material.flags |= visual_material_flags::native_frame;
+            if (source.blend_depth_write) material.flags |= visual_material_flags::blend_depth_write;
             if (source.hair_passes) {
                 material.flags |= visual_material_flags::hair_passes;
                 material.alpha_mode = 2;
@@ -171,9 +172,9 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             out.vertices.push_back(vertex);
         }
         out.actor_opaque_first = static_cast<std::uint32_t>(out.opaque_indices.size());
-        std::vector<std::uint32_t> board_opaque, board_blend, hat_opaque, hat_blend;
+        std::vector<std::uint32_t> board_opaque, board_blend, hat_opaque, hat_blend, depth_blend;
         // Where each skater-model triangle goes (list, position in it), resolved to its index position in the uploaded buffer below.
-        enum : std::uint8_t { list_opaque, list_hat_opaque, list_board_opaque, list_blend, list_hat_blend, list_board_blend, list_hair };
+        enum : std::uint8_t { list_opaque, list_hat_opaque, list_board_opaque, list_blend, list_hat_blend, list_board_blend, list_hair, list_depth_blend };
         std::vector<std::pair<std::uint8_t, std::uint32_t>> placed;
         placed.reserve(skater->indices.size() / 3);
         for (std::size_t t = 0; t + 2 < skater->indices.size(); t += 3) {
@@ -184,14 +185,18 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
                 skater->materials[source_material - 1].name.starts_with("Retail_Skate");
             const bool is_hat = source_material > 0 && skater->materials[source_material - 1].name == "Retail_Hat";
             auto& target = (out.materials[material].flags & visual_material_flags::hair_passes) ? out.hair_indices : out.materials[material].alpha_mode == 2
-                ? (is_board ? board_blend : is_hat ? hat_blend : out.blend_indices)
+                ? (is_board ? board_blend : is_hat ? hat_blend
+                   : (out.materials[material].flags & visual_material_flags::blend_depth_write) ? depth_blend : out.blend_indices)
                 : (is_board ? board_opaque : is_hat ? hat_opaque : out.opaque_indices);
-            const std::uint8_t list = &target == &out.hair_indices ? list_hair : &target == &board_blend ? list_board_blend
+            const std::uint8_t list = &target == &out.hair_indices ? list_hair : &target == &depth_blend ? list_depth_blend : &target == &board_blend ? list_board_blend
                 : &target == &hat_blend ? list_hat_blend : &target == &out.blend_indices ? list_blend : &target == &board_opaque ? list_board_opaque
                 : &target == &hat_opaque ? list_hat_opaque : list_opaque;
             placed.emplace_back(list, static_cast<std::uint32_t>(target.size()));
             target.insert(target.end(), {vertex_base + i0, vertex_base + i1, vertex_base + i2});
         }
+        // The depth-writing blends (cac_alpha) lead the actor blend range, right after the map's blends.
+        out.blend_indices.insert(out.blend_indices.begin() + out.map_blend_count, depth_blend.begin(), depth_blend.end());
+        out.actor_blend_depth_count = static_cast<std::uint32_t>(depth_blend.size());
         const std::uint32_t opaque_before_hats = static_cast<std::uint32_t>(out.opaque_indices.size());
         const std::uint32_t blend_before_hats = static_cast<std::uint32_t>(out.blend_indices.size());
         out.actor_opaque_caster_count = static_cast<std::uint32_t>(out.opaque_indices.size()) - out.actor_opaque_first;
@@ -219,7 +224,8 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             case list_opaque: break;
             case list_hat_opaque: position += opaque_before_hats; break;
             case list_board_opaque: position += out.board_opaque_first; break;
-            case list_blend: position += opaque_size; break;
+            case list_blend: position += opaque_size + out.actor_blend_depth_count; break;
+            case list_depth_blend: position += opaque_size + out.map_blend_count; break;
             case list_hat_blend: position += opaque_size + blend_before_hats; break;
             case list_board_blend: position += out.board_blend_first; break;
             default: position += opaque_size + blend_size; break;

@@ -1193,7 +1193,7 @@ void PartyPlayScreen::on_prepare() {
     }
     if (!skaters_.empty() && have_locations) return;
     events.push_back("PartyPlay: the game data gave no " + std::string(skaters_.empty() ? "skaters" : "locations") +
-                     ": the converted private/menu/partyplay.txt");
+                     ": the converted menu data (partyplay.txt)");
     const bool want_skaters = skaters_.empty();
     for (const auto& r : read_records(data_dir / "partyplay.txt")) {
         if (r[0] == "skater" && r.size() >= 3 && want_skaters) { skaters_.push_back(r[2]); recipes_.push_back(r[1]); }
@@ -1202,7 +1202,7 @@ void PartyPlayScreen::on_prepare() {
             if (event >= 0 && event < 4) locations_[static_cast<std::size_t>(event)].push_back({r[2], r[3], r[4], r.size() > 5 ? r[5] : std::string()});
         }
     }
-    if (skaters_.empty()) events.push_back("PartyPlay: no skaters (no db.big and no private/menu/partyplay.txt)");
+    if (skaters_.empty()) events.push_back("PartyPlay: no skaters (no db.big and no converted partyplay.txt)");
 }
 void PartyPlayScreen::on_open() { // OnEnter 0x8260EAB8: 2 players, editing player 0, every skater index 0, event 0, location 0
     page_ = player_ = event_ = location_ = 0;

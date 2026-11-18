@@ -68,6 +68,9 @@ public:
     void show(bool on);
     bool showing() const { return shown_; }
     void set(Data d);                   // state 3 while shown when it changed
+    int units = 0;                      // Game Settings' units (ProfileBackEnd +0xA8): 0 metric, else imperial (the metric rows' text)
+    // FELanguage.GetLocalizedTime (LanguageCmdTranslator 0x825AAC08 -> BuildTimeFormatString 0x8290EB38), for the metric rows
+    static std::string time_text(double seconds);
 protected:
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:

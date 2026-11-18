@@ -91,10 +91,24 @@ Workspace parent: `M:\Skate 3 Modding and saves\Native build`.
 | `skate 2 rust rewrite` | Skate 2 Rust port, workspace version 0.2.8 when inspected; read only |
 | `skate 1 codebase` | Partial reconstructed Skate 1 source; structure/symbol clues |
 | `Skate3Recomp-Windows` | Existing ReXGlue Skate 3 build/reference |
-| `skate 3 data`, `recomp build` | Existing extracted/converted private data and playable package |
+| `skate 3 data`, `recomp build` | Existing extracted/converted private data and playable package (superseded by `skate 3 files`, research/DEV_SETUP.md) |
 
 The actual Skate 2 tree was copied into its named folder during the 2026-10-25
 review; an earlier observation of a stale C++ copy no longer applies.
+
+## Developer setup: game files and no private inputs (2026-11-17, research/DEV_SETUP.md)
+
+User rule: a GitHub clone plus your own game files must be everything a developer needs; nobody shares files outside
+GitHub. Your files go in the ignored `skate 3 files\` (ISO / extracted disc, Title Update, DLC); `SETUP.cmd` hashes them
+(`tools/setup/known_files.json`), extracts them unchanged into `skate 3 files\prepared`, fetches the pinned ReXGlue
+disassembler source into `.deps\`, and builds / tests the `game` preset (`build\game`). The game and the build map
+`default.xex` + TU3 with the in-repo XEX2 reader (`xex/`, research/XEX_READER.md): no ReXGlue SDK, no `rexruntime.dll`. The build makes the TU3
+transcriptions and native world / shadow shaders into `build\<preset>\generated` (no more stale `src/generated`); the game
+builds its stock tree and skater / board / camera profiles at startup into `local\cache
+etail` (deck viewer PROFILE
+`retail`); your own files (saves, profile, career progress, icon, online key) live in `local\`. Worktrees: set the env var
+`SKATE3_FILES` to one prepared `skate 3 files` instead of junctions. Never add a read of `private/`, a sibling folder or an
+absolute path (ctest `no_new_private_reads`). Both disc editions (media IDs 1488D4E4 and 5C087C2C) give the same TU3 image.
 
 ## Save files (2026-11-01)
 
@@ -338,8 +352,8 @@ registration and actual values before transferring behavior. Float literal
 names are a known trap (2026-11-07): 43 of the 254 `__real@XXXXXXXX` names do
 not hold the value they spell (0x82257308 `__real@40a14518` is 4.0, not 5.04;
 0x8206D108 `__real@4e6e6b28` is FLT_MAX, not 1e9; 0x820B4124 is 12.0, not 11.0),
-and Hex-Rays prints the name. Read every constant from `private/menu/tu3-mapped.bin`
-(base 0x82000000); the stale list is research/private/tu3/symbols/stale_real_names.txt (checker check_real_names.py). The old826004A8
+and Hex-Rays prints the name. Read every constant from the TU3 image (`build\<preset>\generated\tu3\tu3-mapped.bin`,
+base 0x82000000); the stale list is research/private/tu3/symbols/stale_real_names.txt (checker check_real_names.py). The old826004A8
 crossbar handler lead is withdrawn by new boundary/symbol evidence. The user's
 physics cleanup remains in force; symbol availability is not authorization to
 restore archived physics implementations. All original/derived payloads stay
@@ -359,7 +373,7 @@ ignored and local; no commits/uploads without explicit instruction.
 - 2026-11-05 (branch `skate3-scoring`): trick scoring must match TU3 1:1 (competition use). The engine is a port of TU3's
   ScoreModule (0x82DA14A0..0x82DB0E00); tunables are read from the vault layout images at TU3's own offsets, base scores
   per lower-cased scoring_trick collection name, and the scorable table (0x820862A8) from the user's TU3 image
-  (`private/menu/tu3-mapped.bin`). Keep TU3's float order (fused ops, fsel, truncation). Rules, evidence and open
+  (mapped from default.xex + TU3 at run time). Keep TU3's float order (fused ops, fsel, truncation). Rules, evidence and open
   inputs: `research/SCORING_1TO1.md`.
 - 2026-11-13: that older `skate-audio` build is NOT Wispp's Skate 2 Rust rewrite (`..\skate 2 rust rewrite\crates\skate2-audio`), which the user told us to follow for the sound engine ("Sound" section at the end of this file).
 - 2026-11-02: user said the Rust skate-audio build is "way off" and must not be used as an audio reference. Use the retail binary (IDA on a scratch copy of the TU3 i64), retail data files and retail captures instead.

@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <unordered_map>
 
 namespace skate3::viewer::living_world {
@@ -133,14 +134,11 @@ inline std::optional<ChallengeLines> load_challenge_lines(const std::filesystem:
 }
 
 // The TU3 scorable table (332 x 24 bytes at 0x820862A8: u32 id, +12 category, +16 class, +20 name pointer), RECOVERED
-// (tools/livingworld/aipath_data.py load_scorables), read from the user's TU3 image (private/menu/tu3-mapped.bin,
-// tools/prepare_tu3.py). Empty when the image is missing or does not hold the table.
+// (tools/livingworld/aipath_data.py load_scorables), read from the user's TU3 image (the game maps default.xex + TU3 at
+// run time, retail_tu3.cpp). Empty when the image does not hold the table.
 struct Scorable { std::uint32_t category = 0, cls = 0; std::string name; };
-inline std::unordered_map<int, Scorable> load_scorables(const std::filesystem::path& image) {
+inline std::unordered_map<int, Scorable> load_scorables(std::span<const std::uint8_t> d) {
     std::unordered_map<int, Scorable> out;
-    skate3::io::ifstream in(image, std::ios::binary);
-    if (!in) return out;
-    const std::vector<std::uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     constexpr std::uint32_t base = 0x82000000u, table = 0x820862A8u;
     const auto u32 = [&](std::uint32_t a) -> std::optional<std::uint32_t> {
         if (a < base || a - base + 4 > d.size()) return std::nullopt;
@@ -156,6 +154,13 @@ inline std::unordered_map<int, Scorable> load_scorables(const std::filesystem::p
         out[static_cast<int>(k)] = std::move(s);
     }
     return out;
+}
+// The same from an image file (research tools and tests). Empty when the file is missing.
+inline std::unordered_map<int, Scorable> load_scorables(const std::filesystem::path& image) {
+    skate3::io::ifstream in(image, std::ios::binary);
+    if (!in) return {};
+    const std::vector<std::uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return load_scorables(std::span<const std::uint8_t>(d));
 }
 // Each node's trick class / variant from its scorable (the rules of tools/livingworld/pack_aipaths.py trick_bytes).
 inline std::size_t apply_scorables(ChallengeLines& lines, const std::unordered_map<int, Scorable>& scorables) {

@@ -2701,6 +2701,10 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   the mode's activation term, so it moves the start and end speed) and `speed_camera_shake = 1` (0..5, also
   `--speed-camera-shake X`: x on camera_shake/default AmplitudeMin / Max, the Iris::ShakeEffect speed shake; the landing impulse
   keeps its size). A changed value logs a `SPEED_WOBBLE tuning` / `Camera shake: speed shake` line.
+- **Input delay (config.ini [dev] `input_delay_ms`, `--input-delay-ms MS`; HOST test setting, 2026-11-18):** the game reads each
+  controller poll that many milliseconds late (0..500, 0 = none): every frame takes the newest pad-manager poll that is at least
+  that old (until the scene's first poll is, the oldest one), for every slot and the menus. Scripted input is not delayed. A
+  non-zero value logs `INPUT_DELAY <ms> ms on every controller`.
 - **Exposure (config.ini `exposure_ev`, `--exposure-ev N`, Up / Down arrow in play; HOST, 2026-11-11):** picture brightness in EV
   stops, -3..3, default 0 = the retail image bit for bit. The scale 2^EV multiplies the frame exposure the game feeds its lit
   programs (`g_envattributes[2].x` = world exposure x basic exposure, push constant `extra.z` x `extra.y`): every native world

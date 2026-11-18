@@ -303,7 +303,8 @@ std::vector<std::size_t> BoardWorld::candidate_mesh_indices(const std::optional<
     return query_index(conservative_bounds(*bounds, maximum_fatness_ + maximum_triangle_margin_));
 }
 
-BoardWorld retail_collision_world(const CollisionAsset& asset) {
+BoardWorld retail_collision_world(const CollisionAsset& asset, std::size_t* invalid) {
+    if (invalid) *invalid = 0;
     std::vector<WorldTriangle> triangles;
     QueryMetadata metadata;
     triangles.reserve(asset.triangles.size());
@@ -321,11 +322,19 @@ BoardWorld retail_collision_world(const CollisionAsset& asset) {
                                                 Vector3{t.points[1].x, t.points[1].y, t.points[1].z},
                                                 Vector3{t.points[2].x, t.points[2].y, t.points[2].z}};
             const auto triangle = WorldTriangle::from_vertices(points, t.surface);
-            if (!triangle) throw std::runtime_error("Invalid RWCM collision triangle");
+            ++cursor;
+            if (!triangle) {
+                // The Rust reference errs (retail RWCM never holds one). The port's own triangle soups can: the fused skate.Park
+                // (park_fuse keeps slivers 82AC75B8 rejects) took the game down when "Back Lot Park - Full" loaded. With `invalid`
+                // such a triangle is left out and counted (HOST; INFERRED: TU3's query builds no volume for it, so it never hits).
+                if (!invalid) throw std::runtime_error("Invalid RWCM collision triangle");
+                ++*invalid;
+                continue;
+            }
             triangles.push_back(*triangle);
             metadata.packed_surfaces.push_back(t.surface);
-            ++cursor;
         }
+        if (triangles.size() == start) continue; // every triangle of the run left out
         std::vector<Vector3> vertices;
         vertices.reserve((triangles.size() - start) * 3);
         for (std::size_t i = start; i < triangles.size(); ++i)
@@ -343,6 +352,38 @@ BoardWorld retail_collision_world(const CollisionAsset& asset) {
     }
     metadata.island_flags = 0;
     return BoardWorld(std::move(triangles), std::move(metadata));
+}
+void split_query_runs(std::vector<Triangle>& triangles, std::size_t first, std::size_t max_triangles, float max_extent) {
+    if (first >= triangles.size()) return;
+    // New ids from a range no retail mesh index reaches, and never the id just before `first` (runs only compare neighbours).
+    std::uint32_t id = 0x40000000u;
+    if (first > 0 && triangles[first - 1].mesh >= id) id = triangles[first - 1].mesh + 1u;
+    std::size_t count = 0;
+    float lo[3]{}, hi[3]{};
+    std::uint32_t source_mesh{}, source_cluster{};
+    std::uint16_t source_group{};
+    for (std::size_t i = first; i < triangles.size(); ++i) {
+        Triangle& t = triangles[i];
+        float tlo[3], thi[3];
+        for (int a = 0; a < 3; ++a) {
+            const auto c = [&](const ::skate3::Vec3& p) { return a == 0 ? p.x : a == 1 ? p.y : p.z; };
+            tlo[a] = std::min({c(t.points[0]), c(t.points[1]), c(t.points[2])});
+            thi[a] = std::max({c(t.points[0]), c(t.points[1]), c(t.points[2])});
+        }
+        bool start = count == 0 || count >= max_triangles || t.mesh != source_mesh || t.cluster != source_cluster || t.group != source_group;
+        for (int a = 0; a < 3 && !start; ++a) start = std::max(hi[a], thi[a]) - std::min(lo[a], tlo[a]) > max_extent;
+        if (start) {
+            if (count) ++id;
+            count = 0;
+            source_mesh = t.mesh; source_cluster = t.cluster; source_group = t.group;
+            for (int a = 0; a < 3; ++a) { lo[a] = tlo[a]; hi[a] = thi[a]; }
+        } else {
+            for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], tlo[a]); hi[a] = std::max(hi[a], thi[a]); }
+        }
+        ++count;
+        t.mesh = id;
+        t.cluster = 0;
+    }
 }
 } // namespace board_world
 

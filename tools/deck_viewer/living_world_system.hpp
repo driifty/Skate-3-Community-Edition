@@ -194,9 +194,18 @@ struct Policy {
     // RECOVERED (PathController::AdvanceAndBranch 8246D3C0 -> FindNewPath 8246C7F8, ai_skater default ...0DA11691): at
     // the line's last node the skater joins a line with a node within 4 m.
     float ai_join_radius = 4.f;
+    // RECOVERED (Pedestrian::EvaluateNavModifiers 82E37518 writes them into the SkaterAvoidanceNavModifier before each
+    // evaluation, from literal-pool floats: +0x44 mSkaterAvoidPredictionTime 0.75 s @821814A0, +0x38 mOuterAvoidRadius 3.0 m
+    // @82063B08, +0x3C mInnerAvoidRadius 1.0 m @8231A844, +0x4C mSkaterBigAvoidSpeed 5.0 m/s @821F1790, +0x40
+    // mForwardAvoidanceAngle 0.5236 rad = 30 deg @82063B38; research/LIVING_WORLD.md "Skater avoidance values"). Until
+    // 2026-11-17 these were HOST guesses (2 s, 2 m, 1 m, 8 m/s, 45 deg): the 2 s look-ahead made a pedestrian step aside
+    // ~12 m before a 6 m/s skater reached it, so the skater could almost never hit one.
+    float avoid_prediction = .75f, avoid_outer = 3.f, avoid_inner = 1.f, avoid_big_speed = 5.f, avoid_forward_deg = 30.f;
+    // RECOVERED (Pedestrian::OnEntityCollision 82E38FB8): a Full collision's direction sectors are +-35 degrees about ahead
+    // and behind (the PedestrianColliding FromFront / Back / Left / Right choice).
+    float collision_forward_deg = 35.f;
     // HOST stand-ins:
     float walk_min = 4.f, walk_max = 12.f, idle_min = 2.f, idle_max = 6.f, ledge_drop = 0.8f;
-    float avoid_prediction = 2.f, avoid_outer = 2.f, avoid_inner = 1.f, avoid_big_speed = 8.f, avoid_forward_deg = 45.f;
     float contact_radius = 0.6f, recovery_time = 2.f;
     // RECOVERED: the wander walk is requested at 2.0 m/s (NoRoadWander), ZombieFollow asks for 3.0 within 15 m, which SetSpeed
     // sub_82E2D260 floors to 2.0; a Full collision knocks down above a part speed of 3.0 m/s (System::hit).
@@ -2054,10 +2063,11 @@ private:
     }
     // The sector of (tx, tz) seen from facing f, the angle wound about +Y (HandleBurdened_SkaterAvoid 82E2E890): 'F' within
     // the forward angle either side of ahead, 'B' within it of behind, 'L' / 'R' between.
-    char sector(const std::array<float, 2>& f, float tx, float tz) const {
+    char sector(const std::array<float, 2>& f, float tx, float tz) const { return sector(f, tx, tz, policy_.avoid_forward_deg); }
+    char sector(const std::array<float, 2>& f, float tx, float tz, float forward_deg) const {
         float a = std::atan2(f[1] * tx - f[0] * tz, f[0] * tx + f[1] * tz);
         if (a < 0.f) a += 6.2831853f;
-        const float forward = policy_.avoid_forward_deg * 0.017453293f;
+        const float forward = forward_deg * 0.017453293f;
         if (a < forward || a > 6.2831853f - forward) return 'F';
         if (a >= 3.1415927f - forward) return a >= 3.1415927f + forward ? 'R' : 'B';
         return 'L';
@@ -2096,7 +2106,7 @@ private:
     // it the standing stagger (Collision.Standing). HOST: the port does not integrate the push on the capsule, so the speed
     // is the skater's closing speed on the pedestrian.
     void hit(PedSlot& p, float dx, float dz, float closing) {
-        const char side = sector(facing(p.actor.world), dx, dz);
+        const char side = sector(facing(p.actor.world), dx, dz, policy_.collision_forward_deg);
         const bool strong = closing > policy_.knockdown_speed;
         if (strong && p.loco.knock_down(p.actor, *ped_bank_, *p.anim, rng_, side)) { p.path.clear(); ++knockdowns_; return; }
         if (p.loco.packet() == Locomotion::Packet::stumble || p.loco.packet() == Locomotion::Packet::getup) return; // already staggering

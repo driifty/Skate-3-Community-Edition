@@ -40,6 +40,13 @@ int main() {
         require(lf(read_bytes(fresh)).find("\nexposure_ev = 0\n") != std::string::npos, "default text has the key");
         require(config.discord_status && *config.discord_status, "default file has discord_status = on"); // ==== discord ====
         require(config.online && !*config.online && (!config.online_name || config.online_name->empty()), "default file has online = off and no name"); // ==== online ====
+        require(config.living_world && !*config.living_world, "default file has living_world = off"); // ==== iso playtest ====
+        {
+            const auto on = dir / "living.ini";
+            write_bytes(on, "living_world = on\n");
+            const auto lw = pc::load(on);
+            require(lw.living_world && *lw.living_world, "living_world = on reads");
+        }
 
         // Saving into the default file changes that one line only (and keeps its line endings).
         const std::string before = read_bytes(fresh);
@@ -121,6 +128,23 @@ int main() {
         write_bytes(wobble, "speed_wobble_strength = lots\nspeed_camera_shake = 1x\n");
         config = pc::load(wobble);
         require(!config.speed_wobble_strength && !config.speed_camera_shake && !config.speed_wobble_start, "bad / missing speed wobble values stay unset");
+
+        // ==== input delay ==== [dev] input_delay_ms: the default file has 0; a value reads, clamps to 0..500, a bad one is ignored.
+        config = pc::load(fresh);
+        require(config.input_delay_ms && *config.input_delay_ms == 0.f, "default file has no input delay");
+        const auto delay = dir / "delay.ini";
+        write_bytes(delay, "[dev]\ninput_delay_ms = 33.5  # a TV\n");
+        config = pc::load(delay);
+        require(config.input_delay_ms && *config.input_delay_ms == 33.5f, "input delay read");
+        write_bytes(delay, "input_delay_ms = 9000\n");
+        config = pc::load(delay);
+        require(config.input_delay_ms && *config.input_delay_ms == pc::input_delay_ms_max, "input delay clamps to 500");
+        write_bytes(delay, "input_delay_ms = -5\n");
+        config = pc::load(delay);
+        require(config.input_delay_ms && *config.input_delay_ms == 0.f, "input delay clamps to 0");
+        write_bytes(delay, "input_delay_ms = slow\n");
+        config = pc::load(delay);
+        require(!config.input_delay_ms, "a bad input delay is ignored");
 
         std::filesystem::remove_all(dir);
         std::cout << "playtest_config_tests: " << checks << " checks passed\n";

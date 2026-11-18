@@ -1969,7 +1969,7 @@ private:
             if (in_game_) events_.push_back({m.is_private ? "ID_ONLINE_EVENT_PRIVATE_SESSION" : "ID_ONLINE_EVENT_PUBLIC_SESSION", name_of(host_),
                                              name_of(host_) + (m.is_private ? " has made the session private." : " has made the session public.")});
             if (!m.is_private) hints_.push_back("ID_ONLINE_HELPER_MESSAGE_SESSION_PUBLIC");
-            std::cout << "ONLINE the session is " << (m.is_private ? "private" : "public") << '\n';
+            std::cout << "ONLINE the session is " << (m.is_private ? "private (nobody can join)" : "public") << '\n';
             break;
         case Kind::GameProposal:
             // A freeskate activity: this game cannot play one, and a proposal waits for every skater in the world, so it

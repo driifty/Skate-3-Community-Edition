@@ -89,16 +89,16 @@
         {
           "path": "default.xex + original TU3 STFS package (or retail default.xexp)",
           "status": "retail-direct",
-          "producer": "Owner's Xbox 360 disc and TU3 package; tools/deck_viewer/retail_tu3.cpp maps original bytes at runtime via ReXGlue SDK 0.10.0 and the native STFS reader",
-          "used_by": "Career profile stats and personal-best table, loading stats, crossbar, ScoreModule",
-          "verification": "Release skate3_retail_stats_tests with original default.xex, TU3 package and BIG directory passed; see research/RETAIL_STATS.md. Legacy explicit mapped image and other consumers remain."
+          "producer": "Owner's Xbox 360 disc and TU3 package; tools/deck_viewer/retail_tu3.cpp maps the original bytes at run time with the in-repo XEX2 reader (xex/, research/XEX_READER.md) and the native STFS reader",
+          "used_by": "Career profile stats and personal-best table, loading stats, crossbar, ScoreModule, the living-world / FTL leader scorable names, the iPod / DJ song tables, the water colours",
+          "verification": "ctest xex_reader_tu3_image (image SHA-256 f4aa113e / body 2a7153dd from tools/setup/known_files.json, byte-identical to ReXGlue 0.10.0) and retail_stats_tu3 (stats, crossbar, frontend files from the mapped image); research/XEX_READER.md"
         },
         {
           "path": "private/menu/tu3-mapped.bin",
           "status": "scripted",
-          "producer": "tools/prepare_tu3.py -> skate3_xex_dump (ReXGlue SDK v0.10.0 win-amd64, sha256 ad4485da853fbe932e9f5dbb643f9b5fe85dc73775ebbad4df6879fe6df0c11b, in private/tools/rexglue-sdk; build: cmake -S . -B work/rex-dump-build -DSKATE3_BUILD_REX_DUMP=ON -Drexglue_DIR=<sdk>/win-amd64/lib/cmake/rexglue, target skate3_xex_dump)",
-          "verification": "body SHA-256 from 0x82001000 matches the recorded image; the first page holds loader header fields that differ between ReXGlue builds (34 bytes)",
-          "used_by": "tools/deck_viewer/challenge_ai_lines.hpp load_scorables: the FTL leader's recorded trick class / name (scorable table 0x820862A8) at mission accept; tools/deck_viewer/scoring_retail.hpp load_scorable_catalog: the TU3 ScoreModule port's gScorableInfo (ids, convert links, categories, trick types, names; research/SCORING_1TO1.md); scoring is off when the image is missing"
+          "producer": "tools/prepare_tu3.py -> skate3_xex_dump (the in-repo XEX2 reader, every build makes it); the build's own copy is build/<preset>/generated/tu3/tu3-mapped.bin (cmake/Skate3GameFiles.cmake)",
+          "verification": "SHA-256 f4aa113e and body 2a7153dd (tools/setup/known_files.json); older ReXGlue dumps differ in 34 bytes of the first page (kernel variable-import slots), research/XEX_READER.md",
+          "used_by": "Nothing in the game since branch xex-reader (it maps default.xex + TU3 itself). Research tools that take an image file: tools/menus/export_menu_data.py, tools/cas/export_freeplay_roster.py, tools/livingworld/aipath_data.py, tools/listing_interpreter, the build's TU3 code generation and the scoring / grind tests (the build's copy)"
         },
         {
           "path": "src/generated/*.inc (9 transcribed TU3 functions)",

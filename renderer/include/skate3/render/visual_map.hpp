@@ -68,6 +68,11 @@ inline constexpr std::uint32_t skate2_lightmap = 1u << 13;
 inline constexpr std::uint32_t skate2_sky = 1u << 14;
 // ==== skate 2 world ==== Skate 2's decal.default (decalzbias): blended, alpha test 16 / 255, pulled toward the camera (DEPTHBIAS -0.0001).
 inline constexpr std::uint32_t skate2_decal = 1u << 15;
+// TU3 cac_alpha (the Create-A-Skater Glasses): its default pass blends SrcAlpha / InvSrcAlpha (8307DE98) with depth test and WRITE
+// (8307DDAC), unlike every other blend the actor range holds (hair, vehicle glass: 8307DDD8, no write). Those triangles lead the
+// actor blend range (actor_blend_depth_count) and draw with the char blend pipeline that writes depth (research/CHARACTER_BLEND.md).
+// Bit 24 since the online merge of 2026-11-18 (main had 13, which the Skate 2 world flags hold; a CPU-only flag).
+inline constexpr std::uint32_t blend_depth_write = 1u << 24;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 
@@ -82,6 +87,7 @@ struct VisualMapData {
     std::uint32_t map_opaque_count{}, map_blend_count{};
     std::uint32_t actor_opaque_first{}, actor_opaque_count{};
     std::uint32_t actor_blend_first{}, actor_blend_count{};
+    std::uint32_t actor_blend_depth_count{}; // the leading part of the actor blend range drawn with depth write (blend_depth_write)
     // The leading part of each actor range that casts dynamic shadows: the hat (Retail_Hat) is drawn last and casts none, as TU3
     // never submits the Create-A-Skater hat to its shadow passes (a casting brim paints a hard band across the face).
     std::uint32_t actor_opaque_caster_count{}, actor_blend_caster_count{};

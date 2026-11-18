@@ -3,6 +3,7 @@
 #include "skate3/collision.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/hud_timer.hpp"
+#include "skate3/assets/hud_party.hpp"
 #include "skate3/render/animation_time.hpp"
 #include "skate3/render/camera.hpp"
 #include "skate3/render/collision_mesh.hpp"
@@ -479,6 +480,11 @@ void test_render_resolution() {
     require(assets::timer_hud_text(20.f) == "20" && assets::timer_hud_text(1.2f) == "02" && assets::timer_hud_text(9.f) == "09",
             "Timer seconds always print 2 digits");
     require(assets::timer_hud_text(80.f) == "1:20" && assets::timer_hud_text(0.f) == "00", "Timer minutes then 2-digit seconds");
+    // hud2/homscoring metric rows: GetLocalizedTime 825AAC08 -> BuildTimeFormatString 8290EB38 with hundredths.
+    require(assets::HudHomScoringScreen::time_text(5.75) == "05.75" && assets::HudHomScoringScreen::time_text(0.25) == "00.25",
+            "HoM times: 2-digit seconds and hundredths");
+    require(assets::HudHomScoringScreen::time_text(65.5) == "1:05.50" && assets::HudHomScoringScreen::time_text(0.0).empty() &&
+            assets::HudHomScoringScreen::time_text(-3.0).empty(), "HoM times: minutes, nothing at zero");
     assets::set_apt_screen(parity_extent);
     for (Extent out : {Extent{1920, 1080}, Extent{2560, 1440}, Extent{3840, 2160}, Extent{1280, 1024}}) {
         const Extent e = internal_extent(native, out);
@@ -957,6 +963,28 @@ void test_hair_pass_routing() {
     require(prepared.actor_opaque_count==3&&prepared.board_opaque_count==3,"Hair route preserves actor/board opaque boundaries");
     require(prepared.materials[3].alpha_mode==2&&(prepared.materials[3].flags&visual_material_flags::hair_passes),"Native hair output keeps continuous alpha rather than fixed cutoff");
     require(prepared.hair_indices[0]-prepared.model_vertex_first==3,"Dynamic actor hair rebases into the shared model stream");
+}
+void test_glasses_blend_depth_routing() {
+    // research/CHARACTER_BLEND.md: TU3 cac_alpha (the Glasses) blends AND writes depth (8307DDAC); it leads the actor blend range.
+    assets::SkaterModel model;
+    model.materials.push_back({"Retail_OuterTorso",0,0,.5f});
+    model.materials.push_back({"Retail_Glasses",0,2,.5f});
+    model.materials.push_back({"Synthetic",0,2,.5f}); // an ordinary actor blend (vehicle glass: no depth write)
+    model.materials.push_back({"Retail_SkateBoard",0,0,.5f});
+    model.materials[1].blend_depth_write=true;
+    model.vertices.resize(12);model.indices={0,1,2,3,4,5,6,7,8,9,10,11};
+    const std::uint32_t triangle_material[4]={1,3,2,4}; // torso, ordinary blend, glasses, board
+    for(unsigned i=0;i<12;++i)model.vertices[i].material=triangle_material[i/3];
+    assets::SkateMap map;map.materials.resize(1);map.geometry.vertices.resize(3);
+    for(auto& v:map.geometry.vertices)v.material=1;
+    map.geometry.indices={0,1,2};
+    const auto prepared=build_visual_map(map,&model);
+    require(prepared.opaque_indices==std::vector<std::uint32_t>{0,1,2,3,4,5,12,13,14},"Glasses never enter the opaque ranges");
+    require(prepared.blend_indices==std::vector<std::uint32_t>{9,10,11,6,7,8},"The depth-writing glasses lead the actor blend range");
+    require(prepared.actor_blend_first==9&&prepared.actor_blend_count==6&&prepared.actor_blend_depth_count==3,"Actor blend range counts its depth-writing part");
+    require((prepared.materials[3].flags&visual_material_flags::blend_depth_write)&&!(prepared.materials[4].flags&visual_material_flags::blend_depth_write),
+            "Only the cac_alpha material carries the depth-write flag");
+    require(prepared.skater_triangle_position==std::vector<std::uint32_t>{3,12,9,6},"Triangle upload positions follow the reordered blend range");
 }
 void test_tu3_cull_state() {
     // research/CULLING.md: TU3 culls back faces per effect; foliage / traffic lights / park alpha test stay two-sided.
@@ -1579,6 +1607,7 @@ int main() {
         test_merged_freeplay_board_formats();
         test_authored_board_frame();
         test_hair_pass_routing();
+        test_glasses_blend_depth_routing();
         test_tu3_cull_state();
         test_board_pad_input();
         test_cascade_shadows();
