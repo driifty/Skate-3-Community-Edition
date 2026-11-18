@@ -64,6 +64,9 @@ if(MSVC)
   endif()
 endif()
 include(CTest)
+# The XEX2 reader (research/XEX_READER.md): the game and the build's TU3 code generation map your own default.xex + TU3
+# with it. In-repo code, no SDK.
+add_subdirectory(xex)
 if(BUILD_TESTING)
   # Long paths: the skate3::io wrappers on a > 300-character folder chain, and no plain opens left in the shipped code
   # (after merging a branch that adds some: skate3_long_paths_check <repo> --fix).
@@ -218,21 +221,6 @@ if(BUILD_TESTING)
     target_link_libraries(skate3_drive_build_tests PRIVATE skate3_core)
     add_test(NAME drive_build_candidate COMMAND skate3_drive_build_tests)
   endif()
-endif()
-option(SKATE3_BUILD_REX_DUMP "Build optional research-only XEX image dumper using a local ReXGlue SDK" OFF)
-if(SKATE3_BUILD_REX_DUMP AND NOT TARGET skate3_xex_dump)
-  find_package(rexglue CONFIG REQUIRED)
-  add_executable(skate3_xex_dump tools/xex_dump.cpp)
-  target_compile_features(skate3_xex_dump PRIVATE cxx_std_23)
-  if(MSVC)
-    target_compile_options(skate3_xex_dump PRIVATE /utf-8)
-    set_property(TARGET skate3_xex_dump PROPERTY MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
-  endif()
-  target_link_libraries(skate3_xex_dump PRIVATE rex::system rex::kernel)
-  # The SDK's runtime DLLs must sit beside the dumper (tools/prepare_tu3.py runs it directly).
-  add_custom_command(TARGET skate3_xex_dump POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:skate3_xex_dump> $<TARGET_FILE_DIR:skate3_xex_dump>
-    COMMAND_EXPAND_LISTS)
 endif()
 option(SKATE3_BUILD_VIEWER "Build the diagnostic Vulkan collision/map viewer (needs Vulkan SDK)" OFF)
 option(SKATE3_BUILD_MISSIONS "Build original-source mission objective runtime and lab (local Lua5.1 required)" OFF)

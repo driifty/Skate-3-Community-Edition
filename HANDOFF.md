@@ -1,3 +1,33 @@
+XEX READER (2026-11-18, Claude side session; user asked on 2026-11-17 why the build has rexruntime.dll, then "get going").
+Branch `xex-reader` off main b64d7ae, worktree `..\skate3-xex-reader` (junctions private, work, research\private, .deps, local,
+src\generated), test build `.TESTING BUILDS\builds\xex-reader`, launcher `.TESTING BUILDS\xex-reader.bat` (sound on, shared config).
+UNCOMMITTED in the worktree (the user has not asked for a commit), not merged, not pushed. Write-up: research/XEX_READER.md.
+- The ReXGlue SDK is gone from the runtime and setup. New library `xex/` (`skate3_xex`, in-repo, no third-party code: XEX2
+  headers, AES-128 / SHA-1, LZX, the xexp delta patch) maps your own default.xex + TU3 default.xexp. Its image is byte-identical
+  to ReXGlue 0.10.0's: SHA-256 f4aa113e..., body 2a7153dd..., 0x11B0000 bytes at 0x82000000, ~230 ms. The second disc edition
+  (media 5C087C2C) gives the same image. known_files.json `sha256` was 740f1780 = an OLDER ReXGlue dump that wrote loader values
+  into 34 bytes of kernel variable-import slots in page 0; it now records the raw image (body hash unchanged).
+- Game: retail_tu3.cpp uses the reader (STFS package or xexp); no SKATE3_RUNTIME_TU3 / find_package(rexglue) / DLL copy.
+  main.cpp maps once into `session.retail_executable` (`--exe-image` now loads into it too) and every consumer takes that image:
+  crossbar (pause_menu_host, which maps SETUP's prepared xex + xexp itself when a host passes none), stats, ScoreModule,
+  living-world and FTL leader scorable names (load_scorables(span)), music song tables (MusicSystem takes a span), water.
+  Nothing in the game reads private/menu/tu3-mapped.bin any more (allowlist -5 entries).
+- Build / setup: add_subdirectory(xex) after include(CTest); skate3_xex_dump (same CLI) is the reader; Skate3GameFiles needs no
+  SDK; root option SKATE3_BUILD_REX_DUMP removed; tools/setup/deps.json no longer downloads the SDK zip (disasm source stays);
+  generate_tu3_code.py checks the full and body hash; prepare_tu3.py is research-only. The 9 generated .inc files and the
+  image are identical to main's build\game.
+- Checks (Release, `.TESTING BUILDS\builds\xex-reader`, VS 2022, game-preset variables): ctest 204/204 (main's 201 + new
+  xex_reader_tu3_image, retail_stats_tu3, and board_world_split_query_runs that main's build\game predates); retail_stats_tests
+  with the TU3 STFS package passes; hidden smoke run (launcher args + --hidden --mute-audio --no-controller --frames 900):
+  "TU3 original executable mapped for frontend and scoring", crossbar Career 49 items, scoring "from the TU3 image", water
+  tables, no rexruntime.dll / no DLL beside the exe.
+- Playtest (not rebuilt; the user builds the zip): the next refresh must put `skate 3 files\prepared\game\default.xex` and
+  `prepared\tu3\default.xexp` in `_internal\private\` (the exe looks beside `--game-data private\game-data\big`'s grandparent)
+  and can drop `_internal\private\menu\tu3-mapped.bin` (18 MB -> 8.3 MB of your own files). The iso-playtest branch's layout
+  will need the same two files wherever its game folder is.
+- Left: private/menu/freeplay-roster.txt is still made offline from the image (export_freeplay_roster.py); tools/
+  private_build_bundle.py still packs an --exe-image; research tools that read an image file are unchanged.
+
 DMO-FRAME-DROPS CLEANED UP (2026-11-17 evening; user: "Yes, clean up"). This supersedes the "Left as they were" line below. The
 worktree's four junctions (private, work, research\private, src\generated) were removed as links first; main's folders are intact.
 The worktree was moved out to the session scratchpad and pruned. Branch `dmo-frame-drops` was deleted (it was e7a6ba0, merged).

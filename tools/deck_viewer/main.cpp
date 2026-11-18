@@ -30,9 +30,7 @@
 #include "trick_feed.hpp"
 #include "score_feed.hpp"
 #include "stats_feed.hpp"
-#ifdef SKATE3_RUNTIME_TU3
 #include "retail_tu3.hpp"
-#endif
 #include "skate3/anim/pose_math.hpp"
 #include "script_input.hpp"
 #include "skeleton_root.hpp"
@@ -2205,36 +2203,50 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
         if(here_world)std::cout<<"WORLD "<<here_world->world<<" stream="<<here_world->stream<<" render_location="<<options.shadow_location<<(here_world->package.empty()?"":" dlc="+here_world->package)<<'\n';
         menu_options.game_big_dir=options.game_big_dir;
-        if (menu_options.exe_image.empty() && !session.retail_executable_attempted) {
+        // ==== xex reader ==== The TU3 image every executable-only table comes from (stats definitions, crossbar, scoring and
+        // scorable tables, the music lists, the water colours): your own default.xex + TU3 mapped by the in-repo XEX2 reader
+        // (xex/, research/XEX_READER.md). --exe-image still takes an image file someone made, for research builds.
+        if (!session.retail_executable_attempted) {
             session.retail_executable_attempted = true;
-            const bool explicit_input = !retail_xex.empty() || !retail_update.empty();
-#ifdef SKATE3_RUNTIME_TU3
-            if (retail_xex.empty() && options.game_big_dir) {
-                const auto candidate = options.game_big_dir->parent_path().parent_path() / "default.xex";
-                if (skate3::io::is_regular_file(candidate)) retail_xex = candidate;
+            std::vector<std::uint8_t> bytes;
+            std::string source;
+            if (!menu_options.exe_image.empty()) {
+                skate3::io::ifstream in(menu_options.exe_image, std::ios::binary);
+                if (!in) throw std::runtime_error("--exe-image cannot be read: " + menu_options.exe_image.string());
+                bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                source = "image " + menu_options.exe_image.string();
+            } else {
+                const bool explicit_input = !retail_xex.empty() || !retail_update.empty();
+                if (retail_xex.empty() && options.game_big_dir) {
+                    const auto candidate = options.game_big_dir->parent_path().parent_path() / "default.xex";
+                    if (skate3::io::is_regular_file(candidate)) retail_xex = candidate;
+                }
+                if (retail_xex.empty() && skate3::io::is_regular_file(skate3::game_files::default_xex()))
+                    retail_xex = skate3::game_files::default_xex(); // ==== dev setup ==== skate 3 files/prepared/game
+                if (retail_xex.empty()) retail_xex = viewer::host::resolve_demo_asset("../default.xex");
+                if (retail_update.empty()) {
+                    const auto sidecar = retail_xex.parent_path() / "default.xexp";
+                    const auto prepared = skate3::game_files::default_xexp(); // ==== dev setup ==== skate 3 files/prepared/tu3
+                    retail_update = skate3::io::is_regular_file(sidecar) ? sidecar : !prepared.empty() ? prepared :
+                        viewer::host::resolve_demo_asset("../TU_12K2276_000000C000000.00000000000O3");
+                }
+                if (explicit_input || (skate3::io::is_regular_file(retail_xex) && skate3::io::is_regular_file(retail_update))) {
+                    bytes = viewer::load_tu3_image(retail_xex, retail_update);
+                    source = "original executable";
+                } else std::cout << "TU3 image unavailable: no default.xex + TU3 default.xexp found (looked for " << retail_xex.string()
+                                 << " and " << retail_update.string() << "); the menus, scoring and music need them\n";
             }
-            if (retail_xex.empty()) retail_xex = viewer::host::resolve_demo_asset("../default.xex");
-            if (retail_update.empty()) {
-                const auto sidecar = retail_xex.parent_path() / "default.xexp";
-                const auto prepared = skate3::game_files::default_xexp(); // ==== dev setup ==== skate 3 files/prepared/tu3
-                retail_update = skate3::io::is_regular_file(sidecar) ? sidecar : !prepared.empty() ? prepared :
-                    viewer::host::resolve_demo_asset("../TU_12K2276_000000C000000.00000000000O3");
-            }
-            if (explicit_input || (skate3::io::is_regular_file(retail_xex) && skate3::io::is_regular_file(retail_update))) {
-                auto bytes = viewer::load_tu3_image(retail_xex, retail_update);
+            if (!bytes.empty()) {
                 auto definitions = assets::StatsDefinitions::from_tu3(bytes);
                 viewer::host::PauseMenuHost::profile_save().configure_statistics(std::move(definitions));
                 session.retail_executable = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
-                std::cout << "TU3 original executable mapped for frontend and scoring\n";
+                std::cout << "TU3 " << source << " mapped for frontend and scoring\n";
                 // ==== dev setup ==== the water colour tables, from the same image into the retail cache (tools/retail_cache)
                 if (retail_cache) {
                     const auto water = retail_cache->root / "retail-water.s3water";
                     if (skate3::io::exists(water) || skate3::retail_cache::write_water(*session.retail_executable, water)) options.retail_water = water;
                 }
             }
-#else
-            if (explicit_input) throw std::runtime_error("This build needs the ReXGlue SDK to load the original XEX and TU3");
-#endif
         }
         menu_options.retail_executable = session.retail_executable;
         if(!std::isfinite(push_acceleration)||push_acceleration<0.f||!std::isfinite(steer_degrees)||steer_degrees<0.f||
@@ -2453,9 +2465,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(row.size()==6)stances[row[1]]=row[4]=="1";}}
                 for(const auto& [recipe,regular]:lw_cast_regular)stances[recipe]=regular; // the cast's own records (db.big)
                 lw_system->set_skater_stances(std::move(stances));
-                if(const auto scorables=lw::load_scorables("private/menu/tu3-mapped.bin");!scorables.empty()){
+                if(const auto scorables=session.retail_executable?lw::load_scorables(*session.retail_executable):std::unordered_map<int,lw::Scorable>{};!scorables.empty()){
                     std::unordered_map<int,std::string> names;for(const auto& [id,s]:scorables)names[id]=s.name;lw_system->set_leader_trick_names(std::move(names));}
-                else std::cout<<"LIVING_WORLD AI skater tricks: private/menu/tu3-mapped.bin missing (tools/prepare_tu3.py): recorded trick names unknown, pops are ollies / random flips"<<'\n';
+                else std::cout<<"LIVING_WORLD AI skater tricks: no TU3 image (your default.xex + TU3): recorded trick names unknown, pops are ollies / random flips"<<'\n';
                 if(options.game_big_dir)try{const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
                     if(const auto* c=db.find_collection("ai_skater","default")){
                         const auto f=[&](std::uint64_t key)->float{const auto* v=c->own(key);if(!v||v->raw.size()<4)throw std::runtime_error("ai_skater field missing");
@@ -3476,14 +3488,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 []{return music_system?music_system->current_song_id():0u;}};
             if(!music_system){
                 const auto music_decoded=viewer::host::resolve_demo_asset("private/game-audio/music");
-                const auto tu3_image=viewer::host::resolve_demo_asset("private/menu/tu3-mapped.bin");
                 const auto music_dir=options.game_big_dir->parent_path()/"audio/music";
-                if(skate3::io::is_directory(music_decoded/"ipod")&&skate3::io::is_regular_file(music_dir/"ipod.mpf")&&skate3::io::is_regular_file(tu3_image)){
+                if(skate3::io::is_directory(music_decoded/"ipod")&&skate3::io::is_regular_file(music_dir/"ipod.mpf")&&session.retail_executable){
                     try{
-                        music_system=loading_work([&]{return std::make_unique<viewer::audio::MusicSystem>(music_decoded,music_dir,db_path,tu3_image,
+                        music_system=loading_work([&]{return std::make_unique<viewer::audio::MusicSystem>(music_decoded,music_dir,db_path,*session.retail_executable,
                             [](std::string_view key){return music_menu?music_menu->localize(key):std::optional<std::u16string>{};});});
                     }catch(const std::exception& e){std::cerr<<"MUSIC unavailable: "<<e.what()<<'\n';}
-                }else std::cout<<"MUSIC unavailable: needs private/game-audio/music (tools/prepare_audio.py --only music), audio/music/ipod.mpf and private/menu/tu3-mapped.bin\n";
+                }else std::cout<<"MUSIC unavailable: needs "<<music_decoded.string()<<" (tools/prepare_audio.py --only music), audio/music/ipod.mpf and the TU3 image (your default.xex + TU3)\n";
             }
         }
         if(options.loading_tick)options.loading_tick();
@@ -3669,10 +3680,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         gs::ScoreFeed score_feed; // TU3 ScoreModule port (research/SCORING_1TO1.md); replaces trick_feed's provisional scoring
         if(options.game_big_dir&&skate3::io::exists(*options.game_big_dir/"db.big")){
             const std::span<const std::uint8_t> image=session.retail_executable?std::span<const std::uint8_t>(*session.retail_executable):std::span<const std::uint8_t>{};
-            const auto mapped_file=menu_options.exe_image.empty()?viewer::host::resolve_demo_asset("private/menu/tu3-mapped.bin"):menu_options.exe_image;
-            try{if(score_feed.load(*options.game_big_dir/"db.big",mapped_file,trick_feed.loaded()?&trick_feed:nullptr,image)){
+            try{if(score_feed.load(*options.game_big_dir/"db.big",{},trick_feed.loaded()?&trick_feed:nullptr,image)){
                     if(!score_trace.empty())score_feed.set_trace(score_trace);
-                    std::cout<<"SCORING TU3 ScoreModule port: tuning and tricks from "<<(*options.game_big_dir/"db.big").string()<<", scorable table from "<<(image.empty()?mapped_file.string():"original XEX + TU3")<<'\n';}
+                    std::cout<<"SCORING TU3 ScoreModule port: tuning and tricks from "<<(*options.game_big_dir/"db.big").string()<<", scorable table from the TU3 image\n";}
                 else std::cout<<"SCORING unavailable: "<<score_feed.why()<<"\n";}
             catch(const std::exception& e){std::cout<<"SCORING unavailable: "<<e.what()<<"\n";}
         }
@@ -7783,12 +7793,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(mission_host->accepts()!=leader_accepts){leader_accepts=mission_host->accepts();leader_lines.reset();leader_start_countdown=0.f;
                         if(active&&options.game_big_dir)try{leader_lines=lw::load_challenge_lines(*options.game_big_dir,active->id);}catch(const std::exception& e){std::cout<<"MISSION_LEADER lines unavailable: "<<e.what()<<'\n';}
                         if(leader_lines&&!leader_lines->route.empty()){
-                            // ==== missions ==== the line tricks' scorable class / name from the user's TU3 image (prepare_tu3.py)
-                            if(leader_scorables.empty())leader_scorables=lw::load_scorables("private/menu/tu3-mapped.bin");
+                            // ==== missions ==== the line tricks' scorable class / name from the user's TU3 image (default.xex + TU3)
+                            if(leader_scorables.empty()&&session.retail_executable)leader_scorables=lw::load_scorables(*session.retail_executable);
                             if(!leader_scorables.empty()){const auto resolved=lw::apply_scorables(*leader_lines,leader_scorables);
                                 std::unordered_map<int,std::string> names;for(const auto& [id,s]:leader_scorables)names[id]=s.name;lw_system->set_leader_trick_names(std::move(names));
                                 std::cout<<"MISSION_LEADER tricks: "<<resolved<<" line nodes resolved through the TU3 scorable table"<<'\n';}
-                            else std::cout<<"MISSION_LEADER tricks unavailable: private/menu/tu3-mapped.bin missing (tools/prepare_tu3.py)"<<'\n';
+                            else std::cout<<"MISSION_LEADER tricks unavailable: no TU3 image (your default.xex + TU3)"<<'\n';
                             std::vector<const lw::AiPath*> route;std::string serials;float seconds=0.f;
                             for(const auto i:leader_lines->route){route.push_back(&leader_lines->lines.paths[i]);serials+=(serials.empty()?"":",")+std::to_string(leader_lines->serials[i]);seconds+=leader_lines->lines.paths[i].seconds();}
                             if(!leader_band_loaded){leader_band_loaded=true; // ai_skater / default rubber-band fields from the user's db.big

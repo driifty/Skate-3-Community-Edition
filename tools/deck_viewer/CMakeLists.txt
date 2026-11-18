@@ -40,29 +40,20 @@ target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_retail_cache)
 target_compile_definitions(skate3_deck_viewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 
-# The runtime reader uses the same XEX mapper as tools/xex_dump.cpp. Legacy
-# builds without the SDK can still accept their existing explicit --exe-image.
-find_package(rexglue CONFIG QUIET PATHS "${SKATE3_DEPS_DIR}/rexglue-sdk-0.10.0/win-amd64" "${CMAKE_SOURCE_DIR}/private/tools/rexglue-sdk/win-amd64")
-if(TARGET rex::system AND TARGET rex::kernel)
-  add_library(skate3_retail_tu3 STATIC retail_tu3.cpp)
-  target_compile_features(skate3_retail_tu3 PRIVATE cxx_std_23)
-  target_compile_definitions(skate3_retail_tu3 INTERFACE SKATE3_RUNTIME_TU3)
-  target_link_libraries(skate3_retail_tu3 PRIVATE skate3_assets rex::system rex::kernel)
-  if(MSVC)
-    target_compile_options(skate3_retail_tu3 PRIVATE /utf-8)
-    set_property(TARGET skate3_retail_tu3 PROPERTY MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
-  endif()
-endif()
+# ==== xex reader ==== The game maps your own default.xex + TU3 itself with the in-repo XEX2 reader (xex/,
+# research/XEX_READER.md): no SDK, no DLL, no converted image.
+add_library(skate3_retail_tu3 STATIC retail_tu3.cpp)
+target_link_libraries(skate3_retail_tu3 PRIVATE skate3_assets skate3_xex)
 
 add_executable(skate3_retail_stats_tests retail_stats_tests.cpp)
 target_link_libraries(skate3_retail_stats_tests PRIVATE skate3_assets skate3_core)
-if(TARGET skate3_retail_tu3)
-  foreach(_stats_consumer IN ITEMS skate3_deck_viewer skate3_retail_stats_tests)
-    target_link_libraries(${_stats_consumer} PRIVATE skate3_retail_tu3)
-    add_custom_command(TARGET ${_stats_consumer} POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${_stats_consumer}> $<TARGET_FILE_DIR:${_stats_consumer}>
-      COMMAND_EXPAND_LISTS)
-  endforeach()
+foreach(_stats_consumer IN ITEMS skate3_deck_viewer skate3_retail_stats_tests)
+  target_link_libraries(${_stats_consumer} PRIVATE skate3_retail_tu3)
+endforeach()
+if(SKATE3_HAVE_GAME_FILES)
+  # The game's own path: stats definitions, crossbar and frontend files from the TU3 image it maps from your files.
+  add_test(NAME retail_stats_tu3 COMMAND skate3_retail_stats_tests "${SKATE3_RETAIL_DATA_DIR}/big" "${SKATE3_RETAIL_XEX}"
+           "${SKATE3_RETAIL_XEXP}")
 endif()
 add_executable(skate3_grain_player_tests grain_player_tests.cpp)
 add_test(NAME grain_player_runtime COMMAND skate3_grain_player_tests)
