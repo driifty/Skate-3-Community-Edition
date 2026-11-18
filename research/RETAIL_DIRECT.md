@@ -27,8 +27,22 @@ Update this file when an item is fixed. Mark it done with the commit, or delete 
   fonts, base language and glyphs from original `fedata.big`, `fedynamic.big` and
   `miscboot.big`, including `core_menu` discovery. `startup_preview.cpp` and legacy thumbnails still use copies.
 - **Career stats, crossbar and ScoreModule:** the deck viewer maps the owner's
-  XEX and TU3 at runtime when built with the existing SDK. The legacy image
-  override and FTL AI reader remain. See `research/RETAIL_STATS.md`.
+  XEX and TU3 at runtime with the in-repo XEX2 reader (branch `xex-reader`,
+  `research/XEX_READER.md`; no SDK). See `research/RETAIL_STATS.md`.
+
+## Done on branch dev-setup (2026-11-17, research/DEV_SETUP.md)
+
+The game builds these itself at startup from the retail `db.big` / `miscload.big` into `local/cache/retail`
+(`tools/retail_cache`, byte-identical to the old offline tools' output; a cache the game builds itself is allowed):
+the stock animation tree (`private/stock/data/{anim,state,joystick,camera}`: miscload.big's members, byte for byte; the
+in-memory BigArchive source the "Medium" row below asks for is still the cleaner end state), `skater-drives.s3skel` +
+`phys_tpose.txt`, `skater-rig.s3rig`, `skater-parents.s3parents`, `board-v4.s3deck` (deck viewer PROFILE `retail`) and
+`camera.s3cam`; `retail-water.s3water` comes from the TU3 image the game maps from your `default.xex` + TU3.
+`deck.s3deck` (the S3DECK01 seed) is no longer unknown: it is the Rust constructor `DeckGeometry::new` over 14 db.big
+values plus 7 TU3 constants (skate 3 recomp/.local/board-lab/profile-export); it is embedded as a PROVISIONAL table
+(`tools/retail_cache/deck_seed.inc`) until that constructor is ported. `src/generated` (TU3 transcriptions, native world /
+shadow shaders) is made by the build from your own files. The remaining reads are listed in
+`tools/setup/private_reads_allowlist.txt` (ctest `no_new_private_reads`).
 
 ## In progress elsewhere
 
@@ -73,7 +87,7 @@ Update this file when an item is fixed. Mark it done with the commit, or delete 
 | Frontend / HUD / menu UI: `work/retail-ui/authored/**` (apt, const, geo, rx2), `core_menu.*`, `buttons.rx2`, string tables, fonts | pause_menu_host.hpp ~799-988, startup_preview.cpp ~49-99 | `tools/prepare_pause_menu.py` copies from fedata.big / fedynamic.big / miscboot.big (`data/fe/...`; `provenance.json` lists each entry) | One archive-backed `read(path)` over the three FE bigs plus the DLC overlay, swapped into the ~15 `read(authored_root/..)` sites. Check the priority between duplicate entries. Party-play movies go through `find_dlc_bigs`. |
 | `private/menu/*.txt` (progression, party play, music, team logos, parks, analyzer; trick guide only as a fallback) | pause_submenus.cpp, pause_menu_host.hpp ~1065/1331 | `tools/menus/export_menu_data.py` from `mission-data.sqlite` (a db.big export) | Re-implement each query on the runtime db.big collections. Parks already have a db.big path. DONE for the trick guide (branch trick-guide: TrickGuideScreen::load_db reads db.big at run time; trickguide.txt is read only without db.big). |
 | `mission-data/missions.csv`, `progression.json`, `character-unlocks.tsv`, `challenge-rewards.json`, `world-mapinfo.tsv` | career_save.hpp ~34-41, main.cpp ~84/1685, mission_host.hpp ~94/156 | `tools/mission_data/export*.py` (db.big) | Enumerate the challenge / progression / map-info collections from db.big at runtime. |
-| `retail-water.s3water` (30-frame water colour table) | retail_world.cpp ~135-148 | `tools/prepare_retail_water.py` from the TU3 image (0x830118D8 / 0x83011A40) | It isn't in any `.big`: read it from the retail xex at runtime (see the TU3 image row). |
+| `retail-water.s3water` (30-frame water colour table) | retail_world.cpp ~135-148 | `tools/prepare_retail_water.py` from the TU3 image (0x830118D8 / 0x83011A40) | DONE (dev-setup + xex-reader): the game writes it into its retail cache from the TU3 image it maps itself. |
 | Startup / FE sounds `private/startup-audio/sk8_menu/*.wav`, `ambience/23_Press_start_screen.wav` | pause_menu_host.hpp ~788, startup_preview.cpp ~370/402, startup_fe_sound.hpp | `tools/prepare_startup_audio.py` (vgmstream) | The bank and records are already parsed from audiofiles.big. Only the sample decode is missing (see audio below). Also: the default path is hardcoded to `%USERPROFILE%\Documents\Codex\private\startup-audio`, so the playtest copy may never be found. |
 
 ## Large: a new decoder or reader
@@ -84,7 +98,7 @@ Update this file when an item is fixed. Mark it done with the commit, or delete 
 | **Living world** `private/livingworld/*.s3census`, `.s3rain`, `.s3navmesh`, `.s3aipath`, `.s3roads` | main.cpp ~1573/2422/2433/7283 | `tools/livingworld/*.py` from worldDIST Sim / Pres streams (records 0x00EB0013 / 0x00EB0014 / 0x00EB0027) + db.big | Port the population, navmesh, AI path and road decoders. The world archive reader already exists. |
 | **Character models** (the Free Play / pro skaters in the picker and in gameplay: DONE 2026-11-12, built from marquee.big at run time by tools/deck_viewer/marquee_skater.hpp with their own materials and boards, research/FREEPLAY_CHARACTERS.md; the living world's ambient AI skaters and Call Skater's pros: DONE 2026-11-12 on branch `living-world`, the same run-time build, the ambient pool read from db.big `characters_marquee`, research/LIVING_WORLD.md "Third request 2026-11-12c"; `private/livingworld/aiskaters` is only read by the `--lw-test-ai` test flag now; still converted below): pedestrians, vehicles (`private/livingworld/{peds,vehicles}`), mission leaders / sign-up characters / converted boards (`private/npcs/*`, 202 MB), the retail board (`retail-board/*.s3skater`), and the cheat-code skater **Isaac Clarke** (`pros_f/z_legend.s3skater`, converted on branch `cheat-codes` 11b90c6) | main.cpp ~947/1471-1590, living_world_system.hpp ~191, debug_viewer.cpp:1347, pause_menu_host.hpp:1399 | `tools/convert_pros.py`, `cas/convert_fingers.py`, `livingworld/convert_*.py`, `retail_board_export.py` (marquee.big, livingworld.big, createacharacter.big, miscload.big, via the old recomp tree) | One skinned RX2 model reader (skeleton, finger rig, LODs) plus a marquee.big recipe parser. Then reuse the `cas_part_*` code. Textures are already direct. Isaac must not merge as a converted file. |
 | **Game audio** `private/game-audio/*` (5.9 GB: grains, collision banks, footsteps, ...) and, on the `sounds` branch, music (3.8 GB), emitters, ambience | main.cpp ~2260-2359; sounds: music_stream.hpp, music_system.hpp, world_emitters.hpp | `tools/prepare_*audio.py` with vgmstream-cli | Native decoders: EA SNR/SNS (codec 3, probably EA-XAS) for the sound banks and XMA2 for music. The only native codec today is EA-XA (movie audio). The banks, MixMap and MPF layout are already read at runtime. |
-| **TU3 image tables** `tu3-mapped.bin` (18 MB: crossbar / scorable tables, `profile.txt`), `freeplay-roster.txt` | pause_menu_host.hpp ~903, main.cpp ~2515/6342, pause_submenus.cpp:286 | `tools/prepare_tu3.py` (`skate3_xex_dump`, ReXGlue SDK) from default.xex + default.xexp | A runtime XEX2 decompress plus xexp patch in C++, reading the player's own executable. The same reader feeds the water table. (Call Skater's list reads characters_marquee from db.big at run time since branch `call-skater`; it still takes the native new-profile seed flag from `freeplay-roster.txt`.) |
+| **TU3 image tables** `tu3-mapped.bin` (18 MB: crossbar / scorable tables, `profile.txt`), `freeplay-roster.txt` | pause_menu_host.hpp ~903, main.cpp ~2515/6342, pause_submenus.cpp:286 | `tools/prepare_tu3.py` (`skate3_xex_dump`, ReXGlue SDK) from default.xex + default.xexp | DONE for `tu3-mapped.bin` (branch `xex-reader`, `research/XEX_READER.md`): the in-repo XEX2 reader maps default.xex + default.xexp at run time (byte-identical to ReXGlue 0.10.0) and every game reader (crossbar, stats, scoring, scorable names, music lists, water) takes that image; no SDK, no DLL. Left: `freeplay-roster.txt` (the native new-profile seed flag; Call Skater's list reads characters_marquee from db.big since branch `call-skater`) is still made from the image offline. |
 | **Movie video** `data/movies/*.vp6` | startup_movie.hpp:117 | Not converted, but decoded by spawning `ffmpeg.exe` from PATH | A native VP6 decoder, or ship ffmpeg. |
 
 ## Fine as is

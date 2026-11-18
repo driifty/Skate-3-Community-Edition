@@ -470,6 +470,7 @@ struct VulkanRenderer::Impl {
     std::uint32_t map_total_opaque_indices = 0;
     std::uint32_t actor_opaque_first = 0, actor_opaque_indices = 0;
     std::uint32_t actor_blend_first = 0, actor_blend_indices = 0;
+    std::uint32_t actor_blend_depth_indices = 0; // the leading cac_alpha part of the actor blend range (VisualMapData::actor_blend_depth_count)
     std::uint32_t actor_opaque_casters = 0, actor_blend_casters = 0; // VisualMapData caster counts (no hat)
     std::uint32_t actor_hair_first = 0, actor_hair_indices = 0;
     std::uint32_t board_opaque_first = 0, board_opaque_indices = 0;
@@ -553,7 +554,7 @@ struct VulkanRenderer::Impl {
     static constexpr std::size_t map_fixed_slots_wanted=16384,map_fixed_cubes_wanted=64;
     std::size_t map_fixed_slots=0,map_fixed_cubes=0; // 0: no fixed layout (the device limits are too small)
     enum MapPipeline : std::size_t {mp_char_opaque,mp_char_blend,mp_hair_back,mp_hair_front,mp_world_opaque,mp_world_blend,mp_foreground,
-                                    mp_ghost_depth,mp_ghost_blend,mp_park_mask,mp_park_char_mark,mp_count};
+                                    mp_ghost_depth,mp_ghost_blend,mp_park_mask,mp_park_char_mark,mp_char_blend_depth,mp_count};
     struct PreparedMapPipelines {
         VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
         VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -564,12 +565,12 @@ struct VulkanRenderer::Impl {
         VkPipeline opaque{},blend{},hair_back{},hair_front{};
         VkPipelineLayout layout{};
         VkDescriptorSetLayout descriptors{};
-        VkPipeline char_opaque{},char_blend{}; // the character variant's (map shader variants)
+        VkPipeline char_opaque{},char_blend{},char_blend_depth{}; // the character variant's (map shader variants)
         VkPipeline park_foreground{},park_mask{},park_char_mark{},ghost_depth{},ghost_blend{}; // built on the same layout
     };
     std::map<std::pair<std::size_t,std::size_t>,RetainedMapPipelines> retained_map_pipelines;
     void destroy_retained_map_pipelines(RetainedMapPipelines& p){
-        for(auto pipeline:{p.opaque,p.blend,p.hair_back,p.hair_front,p.char_opaque,p.char_blend,p.park_foreground,p.park_mask,p.park_char_mark,p.ghost_depth,p.ghost_blend})
+        for(auto pipeline:{p.opaque,p.blend,p.hair_back,p.hair_front,p.char_opaque,p.char_blend,p.char_blend_depth,p.park_foreground,p.park_mask,p.park_char_mark,p.ghost_depth,p.ghost_blend})
             if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);
         forget_map_layout(p.layout);
         if(p.layout)vkDestroyPipelineLayout(device,p.layout,nullptr);
@@ -580,6 +581,7 @@ struct VulkanRenderer::Impl {
     // the map and prop buffers; char_opaque / char_blend and the hair passes from the character variant draw the actor and board ranges.
     VkPipeline map_opaque_pipeline = VK_NULL_HANDLE, map_blend_pipeline = VK_NULL_HANDLE;
     VkPipeline char_opaque_pipeline = VK_NULL_HANDLE, char_blend_pipeline = VK_NULL_HANDLE;
+    VkPipeline char_blend_depth_pipeline = VK_NULL_HANDLE; // TU3 cac_alpha: blend 8307DE98 + depth write 8307DDAC
     VkPipeline hair_back_faces = VK_NULL_HANDLE, hair_front_faces = VK_NULL_HANDLE;
     // skate.Park item states: `foreground` pass 0 (depth ALWAYS + write, back faces culled; pass 1 is map_opaque_pipeline) and
     // the 0x14D5E4F4 stencil mark (park_mask.frag, single-sampled into blur_images[1]); park_edge_pipeline is the edge pass.
@@ -2952,7 +2954,7 @@ struct VulkanRenderer::Impl {
         VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
         // The enabled device features are part of the driver's pipeline key: a BC-enabled device (world textures) misses every entry a
         // device without it saved, and the driver did not add the new pipelines to the shared blob (2 s per load, 2026-11-10).
-        return std::filesystem::path("private")/("vulkan-map-"+std::to_string(hash_words(map_vert_spv))+"-"+std::to_string(variants)+"-"+std::to_string(props.vendorID)+"-"+std::to_string(props.deviceID)+"-"+std::to_string(props.driverVersion)+(bc_supported?"-bc":"")
+        return std::filesystem::path("local/cache")/("vulkan-map-"+std::to_string(hash_words(map_vert_spv))+"-"+std::to_string(variants)+"-"+std::to_string(props.vendorID)+"-"+std::to_string(props.deviceID)+"-"+std::to_string(props.driverVersion)+(bc_supported?"-bc":"")
                                                      +(map_fixed_slots?"-L"+std::to_string(map_fixed_slots)+"x"+std::to_string(map_fixed_cubes):std::string())+".cache");
     }
     void load_map_pipeline_cache() {
@@ -2992,7 +2994,7 @@ struct VulkanRenderer::Impl {
             if(vkGetPipelineCacheData(device,map_pipeline_cache,&size,data.data())!=VK_SUCCESS)return;
             data.resize(size);
             const std::array<std::uint64_t,3> envelope{0x3148434143333353ull,size,cache_hash(data)};
-            if(!skate3::io::is_directory("private"))return;
+            {std::error_code dir_error;skate3::io::create_directories("local/cache",dir_error);if(dir_error)return;} // ==== dev setup ==== your machine's caches: local/cache
             const auto destination=map_cache_path();
             auto temp=destination;temp+="."+std::to_string(GetCurrentProcessId())+".tmp";
             {skate3::io::ofstream file(temp,std::ios::binary|std::ios::trunc);file.write(reinterpret_cast<const char*>(envelope.data()),24);file.write(data.data(),static_cast<std::streamsize>(size));file.close();if(!file)return;}
@@ -3007,7 +3009,8 @@ struct VulkanRenderer::Impl {
         if (map_blend_pipeline) vkDestroyPipeline(device, map_blend_pipeline, nullptr);
         if (char_opaque_pipeline) vkDestroyPipeline(device, char_opaque_pipeline, nullptr);
         if (char_blend_pipeline) vkDestroyPipeline(device, char_blend_pipeline, nullptr);
-        char_opaque_pipeline = char_blend_pipeline = VK_NULL_HANDLE;
+        if (char_blend_depth_pipeline) vkDestroyPipeline(device, char_blend_depth_pipeline, nullptr);
+        char_opaque_pipeline = char_blend_pipeline = char_blend_depth_pipeline = VK_NULL_HANDLE;
         if (hair_back_faces) vkDestroyPipeline(device, hair_back_faces, nullptr);
         if (hair_front_faces) vkDestroyPipeline(device, hair_front_faces, nullptr);
         if (park_foreground_pipeline) vkDestroyPipeline(device, park_foreground_pipeline, nullptr);
@@ -3074,7 +3077,7 @@ struct VulkanRenderer::Impl {
         destroy(map_indices);
         destroy(map_materials);
         map_opaque_indices = map_blend_indices = map_total_opaque_indices = 0;
-        actor_opaque_first = actor_opaque_indices = actor_blend_first = actor_blend_indices = 0;
+        actor_opaque_first = actor_opaque_indices = actor_blend_first = actor_blend_indices = actor_blend_depth_indices = 0;
         actor_opaque_casters = actor_blend_casters = 0;
         board_opaque_first = board_opaque_indices = board_blend_first = board_blend_indices = 0;
         map_opaque_runs.clear(); actor_opaque_runs.clear(); board_opaque_runs.clear();
@@ -3601,9 +3604,9 @@ struct VulkanRenderer::Impl {
             auto& saved=retained_map_pipelines[key];destroy_retained_map_pipelines(saved);
             // the park / ghost pipelines are built on this layout too: they go with it (bound with another map's set they would be
             // used with an incompatible descriptor set layout)
-            saved={map_opaque_pipeline,map_blend_pipeline,hair_back_faces,hair_front_faces,map_layout,map_set_layout,char_opaque_pipeline,char_blend_pipeline,
+            saved={map_opaque_pipeline,map_blend_pipeline,hair_back_faces,hair_front_faces,map_layout,map_set_layout,char_opaque_pipeline,char_blend_pipeline,char_blend_depth_pipeline,
                    park_foreground_pipeline,park_mask_pipeline,park_char_mark_pipeline,dmo_ghost_depth_pipeline,dmo_ghost_blend_pipeline};
-            map_opaque_pipeline=map_blend_pipeline=hair_back_faces=hair_front_faces=char_opaque_pipeline=char_blend_pipeline=VK_NULL_HANDLE;
+            map_opaque_pipeline=map_blend_pipeline=hair_back_faces=hair_front_faces=char_opaque_pipeline=char_blend_pipeline=char_blend_depth_pipeline=VK_NULL_HANDLE;
             park_foreground_pipeline=park_mask_pipeline=park_char_mark_pipeline=dmo_ghost_depth_pipeline=dmo_ghost_blend_pipeline=VK_NULL_HANDLE;
             map_layout=VK_NULL_HANDLE;map_set_layout=VK_NULL_HANDLE;
             map_texture_capacity=map_cube_capacity=0;
@@ -3613,7 +3616,7 @@ struct VulkanRenderer::Impl {
             if(cached!=retained_map_pipelines.end()){
                 const auto p=cached->second;
                 map_opaque_pipeline=p.opaque;map_blend_pipeline=p.blend;hair_back_faces=p.hair_back;hair_front_faces=p.hair_front;
-                char_opaque_pipeline=p.char_opaque;char_blend_pipeline=p.char_blend;
+                char_opaque_pipeline=p.char_opaque;char_blend_pipeline=p.char_blend;char_blend_depth_pipeline=p.char_blend_depth;
                 park_foreground_pipeline=p.park_foreground;park_mask_pipeline=p.park_mask;park_char_mark_pipeline=p.park_char_mark;
                 dmo_ghost_depth_pipeline=p.ghost_depth;dmo_ghost_blend_pipeline=p.ghost_blend;
                 map_layout=p.layout;map_set_layout=p.descriptors;map_texture_capacity=slots;map_cube_capacity=cube_slots;
@@ -3628,7 +3631,7 @@ struct VulkanRenderer::Impl {
             map_texture_capacity=slots;map_cube_capacity=cube_slots;
         }
         while(retained_map_pipelines.size()>8){auto first=retained_map_pipelines.begin();destroy_retained_map_pipelines(first->second);retained_map_pipelines.erase(first);}
-        const bool reuse_pipelines=map_layout&&map_opaque_pipeline&&map_blend_pipeline&&char_opaque_pipeline&&char_blend_pipeline&&hair_back_faces&&hair_front_faces&&
+        const bool reuse_pipelines=map_layout&&map_opaque_pipeline&&map_blend_pipeline&&char_opaque_pipeline&&char_blend_pipeline&&char_blend_depth_pipeline&&hair_back_faces&&hair_front_faces&&
                                    map_texture_capacity==slots&&map_cube_capacity==cube_slots;
         destroy_visual_map(progress,reuse_pipelines||adopt_prepared,true);
         stage("textures");
@@ -3680,6 +3683,7 @@ struct VulkanRenderer::Impl {
         board_opaque_indices = data.board_opaque_count;
         actor_blend_first = data.actor_blend_first;
         actor_blend_indices = data.actor_blend_count;
+        actor_blend_depth_indices = std::min(data.actor_blend_depth_count, data.actor_blend_count);
         actor_blend_casters = data.actor_blend_caster_count;
         actor_hair_first=data.actor_hair_first;
         actor_hair_indices=data.actor_hair_count;
@@ -3960,7 +3964,7 @@ struct VulkanRenderer::Impl {
     }
     void adopt_map_pipelines(const std::array<VkPipeline,mp_count>& ready) {
         map_opaque_pipeline=ready[mp_world_opaque];map_blend_pipeline=ready[mp_world_blend];
-        char_opaque_pipeline=ready[mp_char_opaque];char_blend_pipeline=ready[mp_char_blend];
+        char_opaque_pipeline=ready[mp_char_opaque];char_blend_pipeline=ready[mp_char_blend];char_blend_depth_pipeline=ready[mp_char_blend_depth];
         hair_back_faces=ready[mp_hair_back];hair_front_faces=ready[mp_hair_front];
         park_foreground_pipeline=ready[mp_foreground];park_mask_pipeline=ready[mp_park_mask];park_char_mark_pipeline=ready[mp_park_char_mark];
         dmo_ghost_depth_pipeline=ready[mp_ghost_depth];dmo_ghost_blend_pipeline=ready[mp_ghost_blend]; // ==== DMO ghost ====
@@ -4013,7 +4017,10 @@ struct VulkanRenderer::Impl {
                 // materials (its passes use the effect's rasterizer; 0x14D5E4F4 is unculled, 830782DC)
                 [&]{return make_pipeline(map_vert_spv,park_mask_frag_spv,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,false,false,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
                 // the characters' stencil-255 mark for the park post effects (set 286): depth-tested against the scene's depth
-                [&]{return make_park_char_mark_pipeline(mb,ma,pipeline_layout);}};
+                [&]{return make_park_char_mark_pipeline(mb,ma,pipeline_layout);},
+                // TU3 cac_alpha (Glasses): the char blend with depth WRITE (depth 8307DDAC, blend 8307DE98 SrcAlpha / InvSrcAlpha), unculled
+                // like the char blend (map.frag drops its back faces: culls_back)
+                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);}};
             std::array<VkPipeline,mp_count> result{};
             std::array<double,mp_count> took{};
             std::exception_ptr failure;
@@ -4937,6 +4944,17 @@ struct VulkanRenderer::Impl {
                     }
                 }
                 const DynamicPropRanges pr = prop_ranges; // clamped to the uploaded count
+                { // HOST diagnostic (SKATE3_DMO_DRAW_TRACE=1): the props' draw counts whenever they differ from the frame before
+                    static const bool trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_DMO_DRAW_TRACE") == 0 && v && *v != '0'; std::free(v); return on; }();
+                    static std::array<std::uint32_t, 7> last{~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
+                    const std::array<std::uint32_t, 7> now{prop_vertices.buffer ? prop_vertices.count : 0u, prop_indices.buffer ? prop_indices.count : 0u, pr.ghost_first,
+                                                           pr.highlight_first, pr.outline_first, pr.foreground_first, pr.foreground_stencil_first};
+                    if (trace && now != last) {
+                        std::printf("PROP_DRAW renderer frame %llu: %u vertices, %u indices; default [0, %u), ghost [%u, %u), highlight / outline / foreground / stencil from %u / %u / %u / %u\n",
+                                    static_cast<unsigned long long>(checkpoint_frame), now[0], now[1], now[2], now[2], now[3], now[3], now[4], now[5], now[6]);
+                        last = now;
+                    }
+                }
                 checkpoint(6);
                 if (prop_indices.count && prop_vertices.count) { // object dropper props, then the map buffers again
                     vkCmdBindVertexBuffers(cb, 0, 1, &prop_vertices.buffer, &zero);
@@ -5012,8 +5030,13 @@ struct VulkanRenderer::Impl {
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                 if (actor_opaque_indices) draw_opaque(actor_opaque_runs, 0);
                 if (actor_blend_indices) {
+                    const std::uint32_t depth_n = char_blend_depth_pipeline ? actor_blend_depth_indices : 0u; // cac_alpha first, with depth write
+                    if (depth_n) {
+                        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_depth_pipeline);
+                        vkCmdDrawIndexed(cb, depth_n, 1, actor_blend_first, 0, 0);
+                    }
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_pipeline);
-                    vkCmdDrawIndexed(cb, actor_blend_indices, 1, actor_blend_first, 0, 0);
+                    if (actor_blend_indices > depth_n) vkCmdDrawIndexed(cb, actor_blend_indices - depth_n, 1, actor_blend_first + depth_n, 0, 0);
                 }
                 if(actor_hair_indices) {
                     vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_back_faces);
@@ -5049,8 +5072,13 @@ struct VulkanRenderer::Impl {
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                     if (actor_opaque_indices) stream_runs(actor_opaque_runs);
                     if (actor_blend_indices) {
+                        const std::uint32_t depth_n = char_blend_depth_pipeline ? actor_blend_depth_indices : 0u; // cac_alpha first, with depth write
+                        if (depth_n) {
+                            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_depth_pipeline);
+                            stream(depth_n, actor_blend_first);
+                        }
                         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_pipeline);
-                        stream(actor_blend_indices, actor_blend_first);
+                        if (actor_blend_indices > depth_n) stream(actor_blend_indices - depth_n, actor_blend_first + depth_n);
                     }
                     if(actor_hair_indices) {
                         vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_back_faces);

@@ -964,6 +964,28 @@ void test_hair_pass_routing() {
     require(prepared.materials[3].alpha_mode==2&&(prepared.materials[3].flags&visual_material_flags::hair_passes),"Native hair output keeps continuous alpha rather than fixed cutoff");
     require(prepared.hair_indices[0]-prepared.model_vertex_first==3,"Dynamic actor hair rebases into the shared model stream");
 }
+void test_glasses_blend_depth_routing() {
+    // research/CHARACTER_BLEND.md: TU3 cac_alpha (the Glasses) blends AND writes depth (8307DDAC); it leads the actor blend range.
+    assets::SkaterModel model;
+    model.materials.push_back({"Retail_OuterTorso",0,0,.5f});
+    model.materials.push_back({"Retail_Glasses",0,2,.5f});
+    model.materials.push_back({"Synthetic",0,2,.5f}); // an ordinary actor blend (vehicle glass: no depth write)
+    model.materials.push_back({"Retail_SkateBoard",0,0,.5f});
+    model.materials[1].blend_depth_write=true;
+    model.vertices.resize(12);model.indices={0,1,2,3,4,5,6,7,8,9,10,11};
+    const std::uint32_t triangle_material[4]={1,3,2,4}; // torso, ordinary blend, glasses, board
+    for(unsigned i=0;i<12;++i)model.vertices[i].material=triangle_material[i/3];
+    assets::SkateMap map;map.materials.resize(1);map.geometry.vertices.resize(3);
+    for(auto& v:map.geometry.vertices)v.material=1;
+    map.geometry.indices={0,1,2};
+    const auto prepared=build_visual_map(map,&model);
+    require(prepared.opaque_indices==std::vector<std::uint32_t>{0,1,2,3,4,5,12,13,14},"Glasses never enter the opaque ranges");
+    require(prepared.blend_indices==std::vector<std::uint32_t>{9,10,11,6,7,8},"The depth-writing glasses lead the actor blend range");
+    require(prepared.actor_blend_first==9&&prepared.actor_blend_count==6&&prepared.actor_blend_depth_count==3,"Actor blend range counts its depth-writing part");
+    require((prepared.materials[3].flags&visual_material_flags::blend_depth_write)&&!(prepared.materials[4].flags&visual_material_flags::blend_depth_write),
+            "Only the cac_alpha material carries the depth-write flag");
+    require(prepared.skater_triangle_position==std::vector<std::uint32_t>{3,12,9,6},"Triangle upload positions follow the reordered blend range");
+}
 void test_tu3_cull_state() {
     // research/CULLING.md: TU3 culls back faces per effect; foliage / traffic lights / park alpha test stay two-sided.
     require(retail_material_culls_back("environment.default") && retail_material_culls_back("environmentsimple.alphatest") &&
@@ -1585,6 +1607,7 @@ int main() {
         test_merged_freeplay_board_formats();
         test_authored_board_frame();
         test_hair_pass_routing();
+        test_glasses_blend_depth_routing();
         test_tu3_cull_state();
         test_board_pad_input();
         test_cascade_shadows();

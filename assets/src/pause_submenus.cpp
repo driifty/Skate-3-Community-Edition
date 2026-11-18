@@ -410,18 +410,47 @@ std::optional<AptValue> ExtrasScreen::native(std::string_view object, std::strin
 CreditsScreen::CreditsScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Credits", {"FECredits"}) {}
 // The port's own credits, rolled by the retail credits.swf in place of data/credits/credits.txt (cCreditsManager::ExtractCreditEntry
 // 0x82D07C40). User, 2026-11-14: "change the credits so it just says S4M Drifty Wispp and claude with a special thanks to codex and
-// Sam Altman", "make sure EA isnt mentioned". The retail file's sizes: 30 = title / blank rows, 24 = section heading, 18 = a name;
-// "#" marks literal text (no localisation lookup).
+// Sam Altman", "make sure EA isnt mentioned"; later the same day: "change drifty to driifty i got it wrong". The retail file's
+// sizes: 30 = title / blank rows, 24 = section heading, 18 = a name; "#" marks literal text (no localisation lookup).
 void CreditsScreen::load() {
     lines_ = {
-        {"#", 30, 2.f},          {"#", 30, 2.f},       {"#Skate 3", 30, 2.f}, {"#", 30, 2.f},
-        {"#S4M", 18, 2.f},       {"#Drifty", 18, 2.f}, {"#Wispp", 18, 2.f},   {"#Claude", 18, 2.f},
+        {"#", 30, 2.f},          {"#", 30, 2.f},        {"#Skate 3", 30, 2.f}, {"#", 30, 2.f},
+        {"#S4M", 18, 2.f},       {"#Driifty", 18, 2.f}, {"#Wispp", 18, 2.f},   {"#Claude", 18, 2.f},
         {"#", 30, 2.f},          {"#Special Thanks", 24, 2.f},
         {"#Codex", 18, 2.f},     {"#Sam Altman", 18, 2.f},
         {"#", 30, 2.f},          {"#", 30, 2.f},
     };
 }
 void CreditsScreen::on_open() { queue_state(1); } // OnUpdate 0x82608CE8: SetScreenState(1) once loaded
+// HOST: the roll stops once the port's credits are on screen (user, 2026-11-14: "make it stop scrolling when it gets to the bottom
+// of our text at minute it keeps going after our text"). credits.swf (as the --menu-trace tree shows) puts line i in the text field
+// root.credit<i>, starts each line at stage y 750 (below the 720-line stage) and moves every started line up each tick; after
+// the last line it rolls on into empty space (the retail credits.txt is thousands of lines long). Here, after the movie's ticks,
+// the block from the first to the last line with text is held where it rests: centred on the stage, or with its bottom 60 units
+// above the stage's bottom if it is taller than 600. Putting the started lines back each frame stops the roll; B still leaves.
+void CreditsScreen::update(double seconds) {
+    RetailScreen::update(seconds);
+    if (!is_open() || !player()) return;
+    std::size_t first = lines_.size(), last = 0;
+    for (std::size_t i = 0; i < lines_.size(); ++i) {
+        if (lines_[i].text.size() <= 1) continue; // "#" alone: a blank row
+        if (first == lines_.size()) first = i;
+        last = i;
+    }
+    if (first == lines_.size()) return;
+    AptInstance& root = player()->root();
+    const AptInstance* top = root.child("credit" + std::to_string(first));
+    const AptInstance* bottom = root.child("credit" + std::to_string(last));
+    if (!top || !bottom) return;
+    constexpr float stage_height = 720.f, bottom_margin = 60.f;
+    // Until the last line starts it waits below the stage, so the block measured to it cannot reach its rest place early.
+    const float block = bottom->y() + bottom->height() - top->y();
+    const float rest_top = block <= stage_height - 2.f * bottom_margin ? (stage_height - block) / 2.f : stage_height - bottom_margin - block;
+    const float back = rest_top - top->y();
+    if (back <= 0.f) return;
+    for (std::size_t i = 0; i <= last; ++i)
+        if (AptInstance* line = root.child("credit" + std::to_string(i))) line->set_y(line->y() + back);
+}
 std::optional<AptValue> CreditsScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     if (object != "FECredits") return std::nullopt;
     const auto i = static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)));
@@ -1086,7 +1115,7 @@ void PartyPlayScreen::on_prepare() {
     }
     if (!skaters_.empty() && have_locations) return;
     events.push_back("PartyPlay: the game data gave no " + std::string(skaters_.empty() ? "skaters" : "locations") +
-                     ": the converted private/menu/partyplay.txt");
+                     ": the converted menu data (partyplay.txt)");
     const bool want_skaters = skaters_.empty();
     for (const auto& r : read_records(data_dir / "partyplay.txt")) {
         if (r[0] == "skater" && r.size() >= 3 && want_skaters) { skaters_.push_back(r[2]); recipes_.push_back(r[1]); }
@@ -1095,7 +1124,7 @@ void PartyPlayScreen::on_prepare() {
             if (event >= 0 && event < 4) locations_[static_cast<std::size_t>(event)].push_back({r[2], r[3], r[4], r.size() > 5 ? r[5] : std::string()});
         }
     }
-    if (skaters_.empty()) events.push_back("PartyPlay: no skaters (no db.big and no private/menu/partyplay.txt)");
+    if (skaters_.empty()) events.push_back("PartyPlay: no skaters (no db.big and no converted partyplay.txt)");
 }
 void PartyPlayScreen::on_open() { // OnEnter 0x8260EAB8: 2 players, editing player 0, every skater index 0, event 0, location 0
     page_ = player_ = event_ = location_ = 0;

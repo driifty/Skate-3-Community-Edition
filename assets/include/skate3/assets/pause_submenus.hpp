@@ -127,6 +127,7 @@ private:
 class CreditsScreen final : public RetailScreen {
 public:
     explicit CreditsScreen(std::shared_ptr<const AptMovieContext>);
+    void update(double seconds) override; // the roll stops with the port's credits centred (HOST)
 protected:
     void on_prepare() override { load(); }
     void on_open() override;

@@ -1,3 +1,266 @@
+BUG-STUFF MERGED AND CLEANED UP (2026-11-18, the bug-stuff side session; user: "merge all this into main and clean up your
+workspace"). Rebased onto main 5368bec (HANDOFF conflicts only, both entries kept), built + ctest in the worktree (206 / 206), a
+hidden barrier-grab smoke run, then merged with --no-ff as c5023de. Not pushed. This supersedes the "not merged" lines below.
+Removed: the worktree's four junctions (private, work, research\private, src\generated) as links first (main's folders intact),
+the worktree `..\skate3-bug-stuff`, branch `bug-stuff` (was 4276467), `.TESTING BUILDS\builds\bug-stuff` and `bug-stuff.bat`, the
+IDA working copies sk83_tu3-bugstuff / -pin / -gid.i64. Kept: the TU3 dumps research\private\tu3\symbols\bugstuff\ (cited by
+research/OBJECT_DROPPER.md and CHARACTER_BLEND.md) with bugstuff_dump.py / bugstuff_run.ps1. build-main and the playtest were
+not rebuilt.
+
+BUG-STUFF (2026-11-17, Claude side session for the coordinator; user: "glasses rendering is completly off", "object dropper is very
+buggy", "cant hit peds"). Branch `bug-stuff` (rebased onto main b64d7ae the same evening), worktree `..\skate3-bug-stuff`, test build
+`.TESTING BUILDS\builds\bug-stuff`, launcher `.TESTING BUILDS\bug-stuff.bat` (University, --living-world, the shared config, a save
+copy in builds\bug-stuff\profile). Committed on the branch; not merged, not pushed. Session notes: side-session notes folder
+`bug-stuff.md` (+ bug-stuff-glasses-before-after.jpg, bug-stuff-dropper-before-after.jpg).
+- Round 2 (user: "when i enter it sometimes just doesnt work and even when i do it lags for a little when opening", "prop grabbing
+  ... the orentation when grabbing is off and the grab point"; OBJECT_DROPPER.md "Update (2026-11-17 evening)"): FIXED the entry.
+  TU3's cMsgPinPlayer sets Actor+0x770 bit 0x04000000 and Actor::GenerateActionGraphIntents 82594310 then skips the pad and sets
+  ForceBrake = 1; the port only zeroed the pad, so a rolling skater coasted past flow 122's 4 s stop gate and nothing opened.
+  GraphSkater::set_pinned (main.cpp from world_spawner::pinned()) + flow 122's clock in game ticks (Frame::game_dt). The "lag" was
+  that frozen wait (no slow frame at the open). Diagnostics SKATE3_PUSH_TRACE=N (from tick N) + GRAB_SPLINE.
+- Round 3 (user: "RB grab on foot"; OBJECT_DROPPER.md "RB grab: the qualified tGrab and Pushing's own post-physics"): FIXED two
+  port-side causes. (1) TU3 gives every tGrab its own grab-spline id and Pushing::Enter copies the resolved qualified record; the
+  port gave all of a prop's splines one descriptor and Enter took the spline with the midpoint nearest the hips (barrier: the bottom
+  edge under the ground instead of the qualified top edge). Now descriptor id = (object id << 8) | (index + 1), Enter uses it.
+  (2) Pushing's post-physics is 82D46F68 (collision check 82D90148 + request 25 on FeetIK byte 305), not BipedGround's 82D32AA0,
+  whose request 32 bailed pushes of the newspaper box. The dropper's A pick-up (FE 55) was checked too: exact, unchanged.
+- Glasses (research/CHARACTER_BLEND.md): every Glasses part is one cac_alpha material (diffuse, normal and an alpha map: frame
+  255, lenses ~0.6). TU3 draws cac_alpha with its own blend state 8307DE98 (SrcAlpha / InvSrcAlpha) and depth write 8307DDAC
+  (Sk8ProgramStateFactory 82CF5A10, decoded). The port alpha-tested it at 0.5 (the old glb_to_skater rule): solid white lenses.
+  Fix: skater_model.cpp attach_material_maps (bank program cac_alpha_defaultPS = 3829058586) -> alpha_mode 2 + blend_depth_write;
+  visual_map puts those triangles first in the actor blend range (actor_blend_depth_count), vk_renderer draws them with the new
+  char_blend_depth_pipeline (blend + depth write; before it the hair painted over the glasses' arms). SkaterMaterial is
+  brace-initialised positionally (cas_part_geometry.cpp): new fields go LAST. Diagnostic SKATE3_CAS_TRACE=1 (each CAS part's
+  model / material / RX2 variant / material list). ctest rendering_tests gained test_glasses_blend_depth_routing.
+- Pedestrians (research/LIVING_WORLD.md "Skater avoidance values"): the capsule collision worked; the SkaterAvoidance values were
+  HOST guesses (2 s look-ahead, 2 m, 1 m, 8 m/s, 45 deg), so pedestrians dodged ~12 m early. RECOVERED from
+  Pedestrian::EvaluateNavModifiers 82E37518: prediction 0.75 s, outer 3 m, inner 1 m, big-avoid speed 5 m/s, forward 30 deg;
+  the Full collision's sectors are 35 deg (OnEntityCollision 82E38FB8). living_world_system.hpp Policy. Still HOST: the escape
+  point's navmesh test, the arm touch (no LightHit flinch), the part-speed gates.
+- Object dropper (research/OBJECT_DROPPER.md "Update (2026-11-17)"): the open-world flow played end to end (real LB + B via
+  --record + a script; --menu-input pad= presses do not reach the LB + B check). Fixed: the viewer's reference debug lines (50 m
+  world axes, spawn arrow, map box) drawn over FE 55 (main.cpp gizmo visibility; only the HOST dropper without a sim keeps them).
+  Found, NOT fixed: placed multi-hull-box props (barrier, kicker, bench) never fall asleep and creep (dmo_physics.hpp; Pylon
+  sleeps). dmo-frame-drops confirmed it is not theirs; analysed here: University's plaza rows sit 0..2 mm above the ground (seam
+  triangles), TU3's contact target applies restitution 0.4 on them, the barrier hops 0.065 m/s every step and never reaches
+  MinEnergy: the transcribed TU3 path (INFERRED TU3 does the same there), left unchanged pending a retail capture
+  (OBJECT_DROPPER.md). A ~45 ms main-thread hitch per place / delete (world copy sync, dmo-frame-drops' area). No shared DMO
+  collision code changed on this branch.
+- Checks: Release build of every target (`.TESTING BUILDS\builds\bug-stuff`, configured like build-main), ctest 195 / 195 (-j 4).
+  Hidden muted runs (scratch profile / career save copies): Edit Skater > Accessories > Glasses before / after (lenses
+  see-through; the depth-write pass changes 407 pixels, the arms over the hair); University ped_ahead=4 push run: knockdown at the
+  first body contact (was after ~17 ignored arm touches); dropper session screenshots without the lines. Nothing played by a person.
+
+XEX READER (2026-11-18, Claude side session; user asked on 2026-11-17 why the build has rexruntime.dll, then "get going").
+Branch `xex-reader` off main b64d7ae, worktree `..\skate3-xex-reader` (junctions private, work, research\private, .deps, local,
+src\generated), test build `.TESTING BUILDS\builds\xex-reader`, launcher `.TESTING BUILDS\xex-reader.bat` (sound on, shared config).
+Committed on the branch as 1c0ad0e (user: "ye commit it"); main (with the ISO playtest 8ff56b3) merged INTO the branch and the
+playtest exe switched over (user: "Yes, do it here", 2026-11-18). Not merged into main, not pushed. Write-up: research/XEX_READER.md.
+- The ReXGlue SDK is gone from the runtime and setup. New library `xex/` (`skate3_xex`, in-repo, no third-party code: XEX2
+  headers, AES-128 / SHA-1, LZX, the xexp delta patch) maps your own default.xex + TU3 default.xexp. Its image is byte-identical
+  to ReXGlue 0.10.0's: SHA-256 f4aa113e..., body 2a7153dd..., 0x11B0000 bytes at 0x82000000, ~230 ms. The second disc edition
+  (media 5C087C2C) gives the same image. known_files.json `sha256` was 740f1780 = an OLDER ReXGlue dump that wrote loader values
+  into 34 bytes of kernel variable-import slots in page 0; it now records the raw image (body hash unchanged).
+- Game: retail_tu3.cpp uses the reader (STFS package or xexp); no SKATE3_RUNTIME_TU3 / find_package(rexglue) / DLL copy.
+  main.cpp maps once into `session.retail_executable` (`--exe-image` now loads into it too) and every consumer takes that image:
+  crossbar (pause_menu_host, which maps SETUP's prepared xex + xexp itself when a host passes none), stats, ScoreModule,
+  living-world and FTL leader scorable names (load_scorables(span)), music song tables (MusicSystem takes a span), water.
+  Nothing in the game reads private/menu/tu3-mapped.bin any more (allowlist -5 entries).
+- Build / setup: add_subdirectory(xex) after include(CTest); skate3_xex_dump (same CLI) is the reader; Skate3GameFiles needs no
+  SDK; root option SKATE3_BUILD_REX_DUMP removed; tools/setup/deps.json no longer downloads the SDK zip (disasm source stays);
+  generate_tu3_code.py checks the full and body hash; prepare_tu3.py is research-only. The 9 generated .inc files and the
+  image are identical to main's build\game.
+- Checks (Release, `.TESTING BUILDS\builds\xex-reader`, VS 2022, game-preset variables): ctest 204/204 (main's 201 + new
+  xex_reader_tu3_image, retail_stats_tu3, and board_world_split_query_runs that main's build\game predates); retail_stats_tests
+  with the TU3 STFS package passes; hidden smoke run (launcher args + --hidden --mute-audio --no-controller --frames 900):
+  "TU3 original executable mapped for frontend and scoring", crossbar Career 49 items, scoring "from the TU3 image", water
+  tables, no rexruntime.dll / no DLL beside the exe.
+- ISO playtest (main 8ff56b3, merged into this branch): the playtest exe now links skate3_retail_tu3 too (static runtime, no
+  DLL) and maps the ISO's `default.xex` + the title update itself. The title update sits next to the ISO:
+  `gamedata\TU_12K2276_000000C000000.00000000000O3` or a bare `gamedata\default.xexp` (a TU package in `gamedata\DLC\` is found
+  too; playtest_layout.hpp `title_update_xexp`, content type 0xB0000); none = a message box at start. `game_files::set_disc`
+  carries its xexp (default_xexp() never falls back to SETUP's copy in a playtest). `tools/make_playtest.py` links it from
+  `skate 3 files\Title Update` (`--title-update PATH`); `private/menu/tu3-mapped.bin` left tools/playtest_files.txt.
+  Checked after the merge (8e2bc93 + 05c766b): ctest 206/206; the playtest exe (build\playtest in the worktree) imports only
+  Windows DLLs + vulkan-1; a fresh playtest at M:\S3T\xex-reader-playtest run hidden without SKATE3_FILES: "title update Skate 3
+  Title Update #3", "TU3 original executable mapped", crossbar Career 49 items, scoring from the ISO + TU3 image, clean
+  shutdown, no dev-folder paths. Test builds: `.TESTING BUILDS\xex-reader.bat` (dev layout) and `xex-reader-playtest.bat`
+  (builds\xex-reader-playtest, the ISO playtest layout with the TU3 next to the ISO).
+- Left: private/menu/freeplay-roster.txt is still made offline from the image (export_freeplay_roster.py); tools/
+  private_build_bundle.py still packs an --exe-image; research tools that read an image file are unchanged.
+
+ISO PLAYTEST (2026-11-17 / 18, Claude side session; user: "the playtest should literally be just the iso file and pack all the
+dlls and shi into the exe have the root folder just have skate 3.exe and the living world thing be a toggle in the config shi",
+"i dont want a _internal file basically", "have a gamedata folder ... with the iso in and then in that folder also have a /DLC
+folder"). Branch `iso-playtest` off main b64d7ae, worktree `..\skate3-iso-playtest` (junctions private, .deps, src\generated).
+MERGED into main 8ff56b3 (2026-11-18, user: "Merge it"); main's build\game rebuilt + ctest after the merge. Not pushed;
+build-dist (the old _internal playtest) / build-main untouched; the user makes the next playtest with make_playtest.py.
+Worktree `..\skate3-iso-playtest` and branch iso-playtest removed at the user's request (folder moved to the session
+scratchpad); test build `.TESTING BUILDS\iso-playtest.bat` + builds\iso-playtest and M:\S3T\iso-playtest deleted too.
+Write-up: research/ISO_PLAYTEST.md.
+- New playtest layout: `skate 3.exe` + `config.ini` + `gamedata\<iso>` + `gamedata\DLC\<packages>`; the game makes
+  gamedata\profile (saves), input_configs, cache, last_run.log. No _internal, no .bat files, no DLLs.
+- The game reads the ISO and DLC packages in place: skate3::io sees inside a mounted XDVDFS image / STFS package
+  (virtual_files.hpp, assets/src/game_volume.cpp); ctest game_volume byte-matches all 102 disc files and the 9 DLC packs.
+- `skate 3.exe` with no map argument next to gamedata\ does what launch.bat did (playtest_layout.hpp): mounts, unpacks the packed
+  Tier 3 files (tools/playtest_files.txt, ~490 MB) into gamedata\cache\files, logs, message boxes. F8 = controller settings.
+- config.ini `living_world = on / off` (default off) replaces run_with_living_world.bat.
+- CMake preset `playtest`: static C++ runtime, no rexruntime.dll, vulkan-1 delay-loaded, no console window. tools/make_playtest.py
+  OUT packs it and links the ISO / DLC in (7 s).
+- Checked: playtest preset builds; imports only Windows DLLs + vulkan-1; hidden run from M:\S3T\iso-playtest (outside the repo):
+  disc + 9 DLC mounted, University from the ISO, DLC FE / park pictures / CAS from the packages, native character shading,
+  SHUTDOWN clean presented=600 validation_messages=0, no path into the dev folders.
+- Test build: `.TESTING BUILDS\builds\iso-playtest` (the layout itself, ISO / DLC hard links) + `iso-playtest.bat` (sound on, shared
+  config.ini, which gained living_world = off). M:\S3T\iso-playtest is the outside-repo test copy.
+- Open: native XEX2 + xexp reader (drop tu3-mapped.bin), each Tier 3 file to a direct reader; the old README.txt (controls, "NEW in")
+  has no place in the new layout yet; menu startup sounds still need decoded WAVs (as in the old playtest).
+
+DMO-FRAME-DROPS CLEANED UP (2026-11-17 evening; user: "Yes, clean up"). This supersedes the "Left as they were" line below. The
+worktree's four junctions (private, work, research\private, src\generated) were removed as links first; main's folders are intact.
+The worktree was moved out to the session scratchpad and pruned. Branch `dmo-frame-drops` was deleted (it was e7a6ba0, merged).
+`.TESTING BUILDS\builds\dmo-frame-drops` and `dmo-frame-drops.bat` were deleted.
+
+DMO-FRAME-DROPS MERGED (2026-11-17 evening, the dmo-frame-drops side session; user: "eh just merge it"). The branch was rebased
+onto main b9eaf43 and built + ctest in its worktree (181/181, including board_world_split_query_runs), then merged with --no-ff as
+a6afff4. Not pushed. Corrections to the two entries below:
+- The cherry-picked stream-focus commit dropped out in the rebase (main already had 16f54aa), so main has it once.
+- "1000 m straight above" is the flat-ground case. The hide direction is the board's last wheel / ground normal
+  (`op.hide_direction_464=out.wheel_normal`), so on a slope the hidden board is also displaced sideways (about 500 m at 30 deg). That
+  is probably what caused the stream-focus "white low-detail world" (INFERRED, not run). local_skater's 3-D test covers both cases.
+- The `.TESTING BUILDS\dmo-frame-drops-old-upload.bat` launcher named in the side-session notes was deleted.
+Left as they were (the user didn't ask to delete them): worktree `..\skate3-dmo-frame-drops`, branch `dmo-frame-drops`, test
+build `.TESTING BUILDS\builds\dmo-frame-drops` + `dmo-frame-drops.bat`, IDA copy sk83_tu3-dmofd.i64. build-main and the playtest
+were not rebuilt; the playtest (269237) still has both bugs.
+
+DMOs FLASH FOUND AND FIXED (2026-11-17 evening, the same dmo-frame-drops side session; the user ran the old-upload A / B launcher:
+"ye old build it does it you can see it in the clip at the end"). It supersedes the "Not done: DMOs flash not reproduced" line in the
+entry below. After a kickout or runout, TU3 hides a board left more than 30 m behind: it puts it 1000 m straight above the skater
+(DistanceToHideSkateboard, offboard_possession.hpp state 3). The DMO census centred on the board's body, and `local_skater` (the
+living world, the stream focus) took the board while it was within 1.5 m in X / Z. So every world DMO and pedestrian was culled (3-D),
+the DMOs were spawned again (X / Z), and they flashed every 4th tick until the skater got back on. Fix on branch `dmo-frame-drops`:
+`local_skater` measures "away" in 3-D from the feet, and the DMO census uses it. Main's stream-focus commit 16f54aa was cherry-picked
+onto the branch for that (identical content, so a merge into main sees it twice). Repro `kickout_run.txt` (side-session notes): 184
+census uploads -> 4, pedestrians 0 -> 15. The upload-path change (move_in_place) was NOT the cause. Details:
+research/DMO_FRAME_DROPS.md section 6. Not merged, not pushed.
+
+DMO FRAME DROPS (2026-11-17, Claude side session; user: "walking on park objects causes frame drops", then "also weird bug dmos
+flash too"). Branch `dmo-frame-drops` off main e8ed345, worktree `..\skate3-dmo-frame-drops`, test build `.TESTING BUILDS\builds\
+dmo-frame-drops`, launcher `.TESTING BUILDS\dmo-frame-drops.bat` (--mute-audio). Not merged, not pushed. Write-up with the TU3
+evidence, A / B numbers and open items: research/DMO_FRAME_DROPS.md; session notes / scripts / logs: side-session notes
+`dmo-frame-drops.md`, `dmo-frame-drops\`, `dmo-frame-drops-tu3.md`.
+- Causes (HOST code, no retail rule changed): (1) while any DMO body is awake (the skater's rows thaw the prop under it nearly every
+  step, TU3's rule) `dropper_live::physics_tick` re-uploaded every prop each frame (two vkDeviceWaitIdle + new buffers, 3-16 ms);
+  (2) the off-board / respawn BoardWorld copy grouped the appended props', the fused skate.Park's and the passive world DMOs'
+  triangles into a few huge query meshes (model-local / mesh 0 cluster 0 ids), so each ground-geometry line batch near an edge walked
+  them all: 19.5-26 ms in University beside a container, 134-326 ms in Back Lot Park - Full (largest query mesh 147704 triangles).
+  TU3 (IDA copy sk83_tu3-dmofd.i64): every off-board line / box batch uses pool flags 7 (DMOs included) and the line batch culls each
+  DMO mesh entry by its own box (82770650) before its triangles.
+- Fix: `dropper_live::move_in_place` / `park_session::move_objects_in_place` (only the moved props' / park objects' vertices
+  rewritten via update_dynamic_prop_vertices; full upload as fallback; A / B SKATE3_DMO_INPLACE=0);
+  `board_world::split_query_runs` in the world-copy worker (compact runs <= 64 triangles / 8 m, order kept: identical results;
+  A / B SKATE3_DMO_SPLIT=0; ctest board_world_split_query_runs). Results (ms mean / p95 / max, old -> fixed, gameplay lines
+  identical): on board on a container 14.2-15.3 / 26-28 / 36-39 -> 7.3-8.3 / 7.8-9.7 / 15-18; walking on it 10.8-12.2 / 33-37 /
+  38-53 -> 6.1-7.2 / 6.7-8.0 / 11-13; grinding a DMO rail 10.2-10.9 / 12-14 / 22-32 -> 7.3-7.5 / 8.0-8.8 / 9.1-9.3; one geometry
+  line batch 134-326 ms (park) / 19.5-26 ms (University) -> 0.15-0.57 ms. Recorded frames old vs fixed pixel-identical (bar the HUD
+  save spinner).
+- Also fixed: Back Lot Park - Full (`--world dist_backlotpark_full`) exited at load with "Invalid RWCM collision triangle" (on main
+  too): the off-board world now leaves out the 4598 fused-park slivers TU3's 82AC75B8 rejects (`retail_collision_world(asset,
+  &invalid)`, logged). Open: park_fuse keeps slivers TU3's bake drops.
+- Diagnostics added: SKATE3_FRAME_PROFILE=frames (a line per frame), sections prop_upload / prop_place / world_copy,
+  SKATE3_QUERY_LINES_PROBE=1, query-mesh stats in the "DROPPER worlds synced" line.
+- Not done: the "DMOs flash" report is not reproduced (renders identical frame to frame; hypotheses in the write-up); census / fade
+  full re-uploads (3-10 ms every few seconds while moving) unchanged; the world copy still takes ~850 ms on its worker.
+- Shared code touched (merge watch, also for the bug-stuff session): tools/deck_viewer/main.cpp (dropper_live rebuild /
+  physics_tick / prop_draw / move_in_place, the world-copy block), viewer/examples/park_session.hpp (append_geometry ranges,
+  move_objects_in_place), tools/deck_viewer/offboard_contacts.{hpp,cpp}, offboard_owner.hpp, viewer/examples/frame_profile.hpp,
+  tools/deck_viewer/CMakeLists.txt (+ board_world_split_tests.cpp).
+
+DEV SETUP MERGED, MAIN CHECKOUT SET UP (2026-11-17, Claude side session; user: "Yes, merge it", then "after your done with
+that clean up private, only keep notes", and chose "Only unused files" once told what still reads private\). dev-setup rebased
+onto 735bfab (HANDOFF conflict only; deck_viewer main.cpp auto-merged with stream-focus), worktree ctest 172/172, MERGED into
+main 00c0492. 59ba6f0 fixes the animation_pose_candidate / animation_pose_stock race on one temp file (it stopped SETUP.cmd once
+under ctest -j). Not pushed.
+- Main checkout: `skate 3 files\{ISO,Title Update,DLC}` are hard links to xbox modding\skate 3 and skate 3 data\dlc. `local\`
+  holds copies of profile, career progress, audio-test-save, fps-test, branding and online (the private\ originals stay).
+  SETUP.cmd -> build\game: ctest 201/201. User environment variable SKATE3_FILES = that folder: new worktrees need no junction
+  for the core build (TU3 code, world/shadow shaders, stock tree, profiles); a `private` junction still brings the Tier 3 features.
+- private\: 82 unused items (1.37 GB: the culling / dropper-held / trick-cleans / wispp-anim shots, fps logs, mission audit
+  snapshots from before today, the rpcs3 images, the Vulkan caches) moved to Native build\private-archive; MOVED.txt lists each
+  path to undo. Everything main or the 10 branches still read stays (every worktree's `private` is a junction to main's); it can
+  go as each Tier 3 item gets a direct reader.
+- NOT rebuilt: build-main, build-dist / the playtest, the .TESTING BUILDS (old builds regenerate their Vulkan caches in private\
+  once). Removed afterwards (user: "Yes, remove them"): worktree ..\skate3-dev-setup, branch dev-setup, the clean clone
+  ..\skate3-clean-clone (only builds, downloads, extracted copies and hard links; nothing unique).
+
+DEV SETUP FROM YOUR OWN GAME FILES (2026-11-17, Claude side session; user: "look for a better system for development where
+we dont have private files ... folder just called skate 3 files ... folder for the base ISO and folder called DLC ... the build
+process sets up everything you need", then "just do whatever you think is best i just want the devs to be able to work without
+sharing files outside of github"). Branch `dev-setup` (worktree ..\skate3-dev-setup, off main e8ed345), merged (entry above).
+research/DEV_SETUP.md section 0 is the summary; README "Developer setup"; docs/TEAM_SETUP.md; AGENTS.md data rule.
+- SETUP.cmd -> tools/setup/setup.py: your ISO / TU3 / DLC from `skate 3 files\{ISO,Title Update,DLC}`, hash-checked
+  (known_files.json), extracted unchanged into `skate 3 files\prepared` (in-repo XDVDFS + STFS readers), pinned ReXGlue SDK +
+  disasm source into .deps, then cmake --preset game / build / ctest. Lua 5.1.5 in third_party.
+- The build makes the TU3 transcriptions + native world/shadow shaders (build\<preset>\generated, byte-identical); the game
+  builds the stock tree + skater/board/camera profiles + water at startup (tools/retail_cache, local/cache/retail,
+  byte-identical); deck viewer PROFILE `retail`. Locator platform/include/skate3/game_files.hpp (env SKATE3_FILES for
+  worktrees). Personal files -> local/ (migrate_private.py). ctests setup_readers, no_new_private_reads (180-entry allowlist
+  = Tier 3). Sibling / recomp / Codex paths removed from CMake and scripts; MAKE_PACK.cmd removed.
+- Proof: fresh clone + only the ISO/TU/DLC: SETUP.cmd 29 min, ctest 172/172 (build-main 195: 28 need research/private,
+  no-generator profiles or Tier 3 data; listed in DEV_SETUP.md), smoke run clean. The clone is left at
+  Native build\skate3-clean-clone (7.7 GB) for the user to inspect or delete.
+- Finding: the second ISO (skate 2 pc\Skate_3\Skate_3.iso, media 5C087C2C = the public TU3 reference's ID) gives the same TU3
+  image body as 1488D4E4; both editions accepted. deck.s3deck = Rust DeckGeometry::new over db.big (embedded PROVISIONAL).
+- Not done (Tier 3, follow-ups): default skater/board/character shading, missions/career data, living world, menu lists,
+  HUD names, music/ambience, work/retail-ui; playtest packaging still ships its own data; online branch key dir default
+  (private/online -> local/online) when it merges main.
+
+WORLD STREAMING FOLLOWS THE SKATER (2026-11-17, Claude coordinator; user, with a clip from a career race in a ditch: "theres a bug
+with lod loading causing this sometimes", then "Merge it"). Branch `stream-focus` (commit 16f54aa off e8ed345) MERGED into main
+4d5f638 (main had not moved). The branch, worktree, test build and launcher are removed. build-main is rebuilt (ctest 195 / 195);
+build-dist / the playtest are NOT.
+- Cause: the deck viewer's stream focus fell back to `skater_body_id`, which is the board's body. After a bail or a runout the
+  board rolled away, and the full-detail Pres cells and the Tex stream's high-resolution cells followed it. The skater stood in the
+  proxy world (white unlit ground, coarse walls, blurred textures) until he got back on. TU3 streams around the local player's
+  presentation entity (8272AA88).
+- Fix: tools/deck_viewer/main.cpp `local_skater(lab)`, now shared with the living world. It gives the board while the skater is
+  within 1.5 m of it, otherwise his COM minus 0.9 m. The host sets the focus to it every frame; the park editor keeps the viewer's
+  default. `STREAM_FOCUS` lines log each switch. Notes: research/WORLD_STREAMING_TEXTURES.md section 4.
+- Checked: a hidden chord bail moves the focus to the body 80 ticks after the bail (1.5 m from the board) and back at the
+  respawn. Not played by the user; the far-rolling board from the clip was not reproduced.
+- career-story has the races and still needs main brought in; its session has been told.
+
+PLAYTEST BUILD 269237 (2026-11-14, Claude coordinator; user: "add discord rpc saying like skate 3 and while were doing playtesting
+show a link to click to join the discord to test the playtest / include the game icon i gave you for the app / and show the build
+number", "change drifty to driifty", "make it stop scrolling when it gets to the bottom of our text", "build the playtest for me rq
+i want people to have discord rpc now"). build-dist\Skate3Native-playtest refreshed in place, NOT zipped (pak.bat). Built from main
+5cb8377 plus the changes below, committed right after as bbfa638 (the exe is that commit's code); not pushed.
+- Discord status (HOST): tools/deck_viewer/discord_presence.hpp, Discord's local RPC over \\.\pipe\discord-ipc-N, no library.
+  "Playing Skate 3" (the user's Discord app, Application ID 1571188180726579341, art asset "icon"), elapsed time; with launch.bat's
+  BUILD_ID env var (or --build-id N) also "Playtest build N" and a "Join the playtest Discord" button (https://discord.gg/CKrTgvYRrY).
+  config.ini discord_status = on / off (unset = on); --no-discord; --hidden runs never set it unless --discord. ctest
+  discord_presence (a stand-in Discord on a private pipe); long_paths_check exempts the pipe file. Art for the Discord app:
+  private/branding/skate3-discord-1024.png / -512.png (from skate3.ico). Docs: tools/deck_viewer/README.md "Discord status".
+- Credits: Drifty -> Driifty; CreditsScreen::update holds the credits.swf lines (root.credit<i>) once the text block is centred on
+  the 720-line stage, so the roll stops instead of scrolling on into empty space.
+- Refresh (scratchpad playtest_refresh_269237.py, backups in scratchpad playtest-before-269237): _internal\skate3.exe (md5
+  d04f63f677f6...), launch.bat BUILD_ID 296086 -> 269237 (the only edit), README "NEW in 269237" block, config.ini gained the
+  discord_status block above the controllers (the user's values kept). Shaders: no generator changed since 1b48c49.
+- Checked: ctest 195 / 195 (long_paths fixed after the first run); hidden runs with --discord: DISCORD status set (real Discord,
+  the user's app), credits stop at the same place at 700 and 1200 frames (screenshot); M:\S3T\slim (outside the repo) through
+  run.bat: "playtest build 269237" from launch.bat, DISCORD status set, SHUTDOWN clean; make_playtest_zip --list: the default
+  config.ini carries discord_status = on. Test runs from the repo root need --career-progress-save <scratch> (else they rewrite
+  private/career-progress.s3host; today's runs wrote back the same state).
+
+FALLING WIND FOLLOWS THE BODY (2026-11-14, Claude sounds session; user: "when im skating i can hear what seems to be the falling
+noise even tho im not falling", then "Just merge it"). Branch `sos-speed` (commit 9bc6c63 off c57eb08) MERGED into main 032b451
+(main had not moved; ctest 194 / 194); branch, worktree, test build and launcher removed. build-main / build-dist / playtest NOT
+rebuilt.
+- TU3 SFXCTL_PlayerPhysics mLastPlayerSpeed (+0xD4) is the skater's |COM velocity| (SkaterData +0x6C), not last frame's deck
+  speed. SFXObj_SenseOfSpeed runs the wind tone on it, and PlayerPhysics MixMap input 14 (wind dry, rocket level) takes it. The
+  port used the deck's along-the-ground speed, so the falling wind tracked the board. Now both (and the music zone gate's speed)
+  use |COM v|. Details and addresses: research/AUDIO_CORE_PORT.md "Falling wind". Diagnostic: SKATE3_SOS_TRACE=1.
+- Not heard on speakers by Claude; the user merged without testing. If a wind-like sound still plays while rolling, the rocket
+  jet layer above 35 km/h (still on the old decoded-WAV renderer, in-repo builds only) is the next suspect.
 PARTY PLAY INTRO DUTCH ROLL (2026-11-17, branch `party-play`; the entries below stay as written):
 - ICECameraMover::CreateWorldCameraMatrix 0x828F3450 rolls the NIS camera by the take's DUTCH (the same rotation as the replay's
   ICELITE matrix): main.cpp's NIS camera now sets roll = dutch x 2 pi (was 0). The Ninth Dimension intro rolls 4.9 deg; the banner

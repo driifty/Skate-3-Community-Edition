@@ -309,6 +309,7 @@ struct GraphSkater::Impl {
     std::optional<FootIkObservation> foot_ik; // set_foot_ik (foot IK owner of the completed tick)
     std::optional<BoardGroundObservation> board_ground; // ==== wallride ==== set_board_ground (BoardGround 82C07D20 of the completed tick)
     std::optional<std::array<std::array<float, 3>, 3>> camera_basis; // set_camera_basis: the completed presentation camera frame
+    bool pinned{}; // set_pinned: Actor+0x770 bit 0x04000000 (cMsgPinPlayer)
     // ==== plants: the HandPlant Update's plant reckoning call (set_plant_reckoning), consumed once ====
     std::optional<std::pair<V4, V4>> plant_reckoning;
     // ==== nocomply-speed ==== the reckoning before this tick's ground update (restored on a 601 / 602 entry)
@@ -578,6 +579,7 @@ void GraphSkater::set_pose_trace(bool on) { impl_->pose_trace = on; }
 void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
 void GraphSkater::set_host_reckoning_order(bool host) { impl_->host_reckoning_order = host; } // ==== nocomply-speed ====
 void GraphSkater::set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis) { impl_->camera_basis = basis; }
+void GraphSkater::set_pinned(bool pinned) { impl_->pinned = pinned; }
 
 std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std::string& file, const std::string& name) const {
     const auto it = impl_->patterns.find(file);
@@ -1164,7 +1166,14 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     if (remap && I.camera_basis)
         offboard_axes = input::offboard_camera_axes({actions.value(64), actions.value(65)}, *I.camera_basis);
     input::OffboardActionMap remapped(actions, offboard_axes);
-    const auto intents = I.listener.tick(remapped, context);
+    // Actor::GenerateActionGraphIntents 82594310 (RECOVERED): the intents are cleared, the pad is filled only when the actor is
+    // not pinned (Actor+0x770 bit 0x04000000; or when its PhysOut byte +0x4B is clear: not identified, PROVISIONAL treated as
+    // set), and a pinned actor gets Skater::ForceBrakeIntent (830BE1C8) = 1. The ActionGraph's ForceBrake state brakes the board.
+    auto intents = I.pinned ? input::TickIntents{} : I.listener.tick(remapped, context);
+    if (I.pinned) {
+        intents.action_intents.insert("ForceBrake", 1.f);
+        intents.published.push_back({"ForceBrake", 1.f});
+    }
 
     // ------------------------------------------------ animation_phase.rs observations
     m.score_packet = {};

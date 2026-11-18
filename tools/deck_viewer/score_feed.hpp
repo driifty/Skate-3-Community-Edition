@@ -73,7 +73,7 @@ public:
         names_ = names;
         retail_ = std::make_unique<viewer::RetailScoring>();
         viewer::load_retail_scoring(db_big, tu3_image, *retail_, image);
-        if (!retail_->ready()) { why_ = !retail_->catalog.loaded() ? "TU3 scorable table not found in " + tu3_image.string()
+        if (!retail_->ready()) { why_ = !retail_->catalog.loaded() ? (tu3_image.empty() && image.empty() ? std::string("no TU3 image (your default.xex + TU3)") : "TU3 scorable table not found in " + (image.empty() ? tu3_image.string() : std::string("the TU3 image")))
                                                                      : "scoring vault incomplete in " + db_big.string();
                                  module_.reset(); return false; }
         module_ = std::make_unique<scoring::ScoreModule>(retail_->catalog, retail_->tricks, retail_->tuning);

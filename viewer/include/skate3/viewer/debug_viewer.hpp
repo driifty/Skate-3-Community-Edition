@@ -109,6 +109,9 @@ struct DebugViewerOptions {
     bool board_shadow = true;
     bool dynamic_shadows = true;
     std::optional<std::filesystem::path> game_big_dir;
+    // ==== dev setup ==== the TU3 water colour tables (S3WATER1): the deck viewer writes them from the mapped TU3 image into its
+    // retail cache (tools/retail_cache); empty = the older private/retail-water.s3water.
+    std::filesystem::path retail_water;
     // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md) a district map (`map` = <District>.skate; the file need not
     // exist) is read from the game's own world stream (content/worldDIST_<map stem>.big under the game data, else a DLC pack):
     // geometry, materials, lightmaps, collision and rails (assets/world_district.hpp), and its textures in their stored BC / 565 /
