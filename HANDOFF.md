@@ -43,7 +43,8 @@ folder"). Branch `iso-playtest` off main b64d7ae, worktree `..\skate3-iso-playte
 MERGED into main 8ff56b3 (2026-11-18, user: "Merge it"); main's build\game rebuilt + ctest after the merge. Not pushed;
 build-dist (the old _internal playtest) / build-main untouched; the user makes the next playtest with make_playtest.py.
 Worktree `..\skate3-iso-playtest` and branch iso-playtest removed at the user's request (folder moved to the session
-scratchpad); test build `.TESTING BUILDS\iso-playtest.bat` kept. Write-up: research/ISO_PLAYTEST.md.
+scratchpad); test build `.TESTING BUILDS\iso-playtest.bat` + builds\iso-playtest and M:\S3T\iso-playtest deleted too.
+Write-up: research/ISO_PLAYTEST.md.
 - New playtest layout: `skate 3.exe` + `config.ini` + `gamedata\<iso>` + `gamedata\DLC\<packages>`; the game makes
   gamedata\profile (saves), input_configs, cache, last_run.log. No _internal, no .bat files, no DLLs.
 - The game reads the ISO and DLC packages in place: skate3::io sees inside a mounted XDVDFS image / STFS package
