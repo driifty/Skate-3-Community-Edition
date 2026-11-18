@@ -59,6 +59,10 @@ inline constexpr std::uint32_t uv_scroll = 1u << 11;
 // TU3 treeanimate_defaultVS's sway (research/TREE_ANIMATION.md): map.vert moves the vertex by the three sine terms of m_params[0..2] (world
 // bank words 0, 48, 52), g_fAnimationTime and the TEXCOORD1.zw weights the vertex carries in decal_uv; o2 (the noise uv) goes to map.frag.
 inline constexpr std::uint32_t tree_animate = 1u << 12;
+// TU3 cac_alpha (the Create-A-Skater Glasses): its default pass blends SrcAlpha / InvSrcAlpha (8307DE98) with depth test and WRITE
+// (8307DDAC), unlike every other blend the actor range holds (hair, vehicle glass: 8307DDD8, no write). Those triangles lead the
+// actor blend range (actor_blend_depth_count) and draw with the char blend pipeline that writes depth (research/CHARACTER_BLEND.md).
+inline constexpr std::uint32_t blend_depth_write = 1u << 13;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 
@@ -73,6 +77,7 @@ struct VisualMapData {
     std::uint32_t map_opaque_count{}, map_blend_count{};
     std::uint32_t actor_opaque_first{}, actor_opaque_count{};
     std::uint32_t actor_blend_first{}, actor_blend_count{};
+    std::uint32_t actor_blend_depth_count{}; // the leading part of the actor blend range drawn with depth write (blend_depth_write)
     // The leading part of each actor range that casts dynamic shadows: the hat (Retail_Hat) is drawn last and casts none, as TU3
     // never submits the Create-A-Skater hat to its shadow passes (a casting brim paints a hard band across the face).
     std::uint32_t actor_opaque_caster_count{}, actor_blend_caster_count{};

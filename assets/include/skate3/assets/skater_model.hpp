@@ -17,6 +17,8 @@ struct SkaterMaterial {
     bool dynamic_lit = false;
     bool hair_passes = false; // original hair coverage: back-facing then front-facing blend
     bool native_frame = false;
+    // Last on purpose: materials are brace-initialised positionally (cas_part_geometry.cpp); HOST presentation, not stored.
+    bool blend_depth_write = false; // TU3 cac_alpha: alpha blended AND depth written (depth state 8307DDAC), drawn before the other blends
 };
 
 // Local renderer bundle produced from owned assets/GLB. It preserves geometry,

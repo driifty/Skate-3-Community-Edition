@@ -8107,7 +8107,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     break;
                 case PS::HandPlant: // ==== plants ==== vtable 823273CC slot 40 -> 82D4C530 -> CheckForAirWipeout 82D90358(false)
                     wpo::wo::check_air(o.requests,o.s.requests,mode,frame,false);break;
-                case PS::BipedGround: case PS::OffBoardPushing: // ==== offboard ==== offboard post_physics.rs slot 40 (82DB6DCC): biped_ground::post 82D32AA0
+                case PS::OffBoardPushing: // ==== bug-stuff ==== Pushing's own vtable 82327364 +40 = 82D46F68 (RECOVERED): the shared collision check
+                    // 82D90148, then request 25 when the FeetIK's byte 305 (both feet lost for > 20 ticks / history > 40, 82D775D8) is set.
+                    // It ran BipedGround's post 82D32AA0 before, whose skeleton-displacement requests 31 / 32 bailed the skater out of a push
+                    // as soon as the pushed prop pressed on his body.
+                    if(offboard){
+                        const obo::ob::ground_lifecycle::CollisionInput collision{frame,offboard->root_velocity,o.feedback.flags.group_8,o.feedback.maximum_group_8_force};
+                        obo::ob::ground_lifecycle::check_collision(o.requests,offboard->collision_settings,collision);
+                        if(offboard->feet.flags_304_to_307[1])o.requests.request(25,0.f);
+                    }
+                    break;
+                case PS::BipedGround: // ==== offboard ==== offboard post_physics.rs slot 40 (82DB6DCC): biped_ground::post 82D32AA0
                     if(offboard){
                         const obo::ob::ground_lifecycle::CollisionInput collision{frame,offboard->root_velocity,o.feedback.flags.group_8,o.feedback.maximum_group_8_force};
                         obo::ob::ground_lifecycle::PostInput pi{collision,wipeout_p.flags_2484,wipeout_p.com_velocity_608,o.collision_extra_errors[0],
@@ -8934,15 +8944,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 return op::V{f[3][0],f[3][1],f[3][2],0.f};};
             op::M effective{};for(std::size_t c=0;c<4;++c)for(std::size_t k=0;k<4;++k)effective[c][k]=offboard_p.effective_192[c][k];
             const op::V hips=raw_world(23); // PART_HIPS: the reach base
-            if(!push_live.active){ // Enter 82D442D0: the qualified descriptor -> the prop and its nearest tGrab
-                const std::uint32_t id=pushing_qualified_desc[1];
-                if(pushing_qualified_desc[0]!=2u||id<0x10001u||id-0x10001u>=live.size()){
-                    static std::uint64_t warned=0;if(warned++<3)std::cout<<"PUSHING enter: descriptor "<<pushing_qualified_desc[0]<<'/'<<id<<" is not a live prop\n";return;}
-                const std::size_t k=id-0x10001u;const auto it=dropper_live::objects.find(live[k].name);
-                if(it==dropper_live::objects.end()||it->second->grabs.empty())return;
-                const auto& o=*it->second;std::size_t best=0;float best_d=1e30f;
-                for(std::size_t g=0;g<o.grabs.size();++g){if(o.grabs[g].points.empty())continue;const auto s=spline_of(live[k],o,g);
-                    const op::V mid=op::scale(op::add(s.p1,s.p2),.5f);const op::V dd=op::sub(mid,hips);const float d2=dd[0]*dd[0]+dd[2]*dd[2];if(d2<best_d){best_d=d2;best=g;}}
+            if(!push_live.active){ // Enter 82D442D0: the qualified descriptor -> the prop and the tGrab that qualified
+                // ==== bug-stuff ==== each tGrab has its own descriptor (rebuild_grab_registry: (object id << 8) | (index + 1)), so Enter
+                // takes the spline the Ground qualification chose. It used the spline whose midpoint was nearest the hips (HOST), which on
+                // a barrier is the bottom edge (approach -Y, under the ground): the hands went to the ground and the skater turned to it.
+                const std::uint32_t id=pushing_qualified_desc[1],object_id=id>>8u,spline_index=(id&0xFFu)-1u;
+                if(pushing_qualified_desc[0]!=2u||object_id<0x10001u||object_id-0x10001u>=live.size()||(id&0xFFu)==0u){
+                    static std::uint64_t warned=0;if(warned++<3)std::cout<<"PUSHING enter: descriptor "<<pushing_qualified_desc[0]<<'/'<<id<<" is not a live prop's tGrab\n";return;}
+                const std::size_t k=object_id-0x10001u;const auto it=dropper_live::objects.find(live[k].name);
+                if(it==dropper_live::objects.end()||spline_index>=it->second->grabs.size()||it->second->grabs[spline_index].points.empty())return;
+                const auto& o=*it->second;const std::size_t best=spline_index;
                 push_live={};push_live.drop=k;push_live.grab=best;push_live.active=true;push_live.start=live[k].at;push_live.start_yaw=live[k].yaw;
                 if (dropper_live::physics_db) {
                     const auto& db = *dropper_live::physics_db;
@@ -9052,7 +9063,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
             const auto& hip=offboard->ground.frame_80[3];const op::V hips{hip[0],hip[1],hip[2],0.f}; // the Biped frame (the Ground qualification's skater)
             static const bool push_trace=GetEnvironmentVariableA("SKATE3_PUSH_TRACE",nullptr,0)>0; // HOST diagnostic: the Ground grab qualification chain
-            if(push_trace&&state==PS::BipedGround&&lab.ticks()%5u==0u&&lab.ticks()>=200u){
+            static const std::uint64_t push_trace_from=[]{char v[32]{};const auto n=GetEnvironmentVariableA("SKATE3_PUSH_TRACE",v,sizeof v);const auto t=n>0&&n<sizeof v?std::strtoull(v,nullptr,10):0ull;return t>1u?t:200ull;}(); // =N: from tick N (1: 200)
+            if(push_trace&&state==PS::BipedGround&&lab.ticks()%5u==0u&&lab.ticks()>=push_trace_from){
                 const auto& g=offboard->grab;std::cout<<"PUSH_TRACE tick "<<lab.ticks()<<" 2476 "<<std::hex<<flags_2476<<" 2480 "<<flags_2480<<" 2484 "<<flags_2484<<std::dec
                     <<" | validated "<<g.validated.size()<<" pending "<<g.pending.size()<<" flags12836 "<<unsigned(g.flags_12836)<<" qualified "<<offboard->ground.flags_144_to_150[0]
                     <<" desc "<<offboard->ground.counter_152<<'/'<<offboard->ground.counter_156<<" | skater "<<hip[0]<<','<<hip[1]<<','<<hip[2];
@@ -9094,7 +9106,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
              static std::string last_tree;if(graph_tree_name!=last_tree){last_tree=graph_tree_name; // the MVOBJ selection (IsMovingObject arcs)
                  std::cout<<"PUSHING tree tick "<<lab.ticks()<<": "<<graph_tree_name<<" | record mov z "<<r[0]<<" x "<<r[1]<<" force z "<<r[2]<<" x "<<r[3]
                           <<" heading "<<std::atan2(-r[1],r[0])*57.29578f<<" deg crouch "<<r[4]<<'\n';}}
-            if(pushing->grab_object){offboard->ground.counter_152=2u;offboard->ground.counter_156=0x10001u+static_cast<std::uint32_t>(push_live.drop);}
+            if(pushing->grab_object){offboard->ground.counter_152=2u;offboard->ground.counter_156=((0x10001u+static_cast<std::uint32_t>(push_live.drop))<<8u)|static_cast<std::uint32_t>(push_live.grab+1u);}
             if(!push_live.pool)dropper_live::rebuild(viewer,stem,nullptr,false); // the stand-in moved d.at (a pool body's prop: physics_tick)
         };
         const auto control_tick = [&](float push,float steer,bool brake=false) {const skate3::viewer::frame_profile::Scope profile_control(skate3::viewer::frame_profile::control_tick);
@@ -9447,7 +9459,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         for(const auto& v:src.points)geometry->points.push_back(v);for(const auto& v:src.approach)geometry->approach_vectors.push_back(v);
                                         geometry->word_60=src.word_60;
                                         if(geometry->points.empty())continue;
-                                        object.splines.push_back(gs_::Spline{gs_::Descriptor{2u,object.id},geometry,0u});} // kind 2: the only kind query 82760508 mode 4 returns
+                                        static const bool grab_dump=GetEnvironmentVariableA("SKATE3_PUSH_TRACE",nullptr,0)>0; // HOST diagnostic: each tGrab in world space
+                                        if(grab_dump&&k<4u){std::cout<<"GRAB_SPLINE "<<d.name<<" #"<<g<<" word60 "<<src.word_60<<" points";
+                                            for(const auto& v:src.points){const auto w=obo::ob::grab_scene::math::point(object.frame,v);std::cout<<' '<<w[0]<<','<<w[1]<<','<<w[2];}
+                                            std::cout<<" approach";for(const auto& v:src.approach)std::cout<<' '<<v[0]<<','<<v[1]<<','<<v[2];std::cout<<'\n';}
+                                        // kind 2: the only kind query 82760508 mode 4 returns. The id names this tGrab (== the geometry id), so the
+                                        // qualified descriptor, the data request (82585DD8 / 827602E0 -> resolve) and Pushing Enter agree on the spline.
+                                        object.splines.push_back(gs_::Spline{gs_::Descriptor{2u,geometry->id},geometry,0u});}
                                     grab_splines+=object.splines.size();
                                     if(!object.splines.empty())objects.push_back(std::move(object));
                                 }
@@ -10950,6 +10968,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu_open=menu_open||mission_consumed||(mission_host&&(mission_host->modal()||mission_host->objectives_view_open()));
 #endif
                 if(menu_open||world_spawner::pinned())raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input
+                // ==== bug-stuff ==== and the pinned actor's ForceBrake intent (82594310): a rolling skater brakes to the stop flow 122
+                // waits for (before, he rolled on, and after 4 s nothing opened: "sometimes it just doesn't work")
+                if(graph)graph->set_pinned(world_spawner::pinned());
                 // Hide debug overlays under the menu; restore the viewer's own defaults when it closes.
                 if(menu->active()!=menu_overlays_hidden) {
                     menu_overlays_hidden=menu->active();
@@ -10957,7 +10978,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer.set_gizmos_visible(menu_overlays_hidden?false:options.show_reference_gizmos);
                 }
                 // ==== skate.Park editor ==== the held object's preview is debug lines: gizmos on while it is open
-                if(menu_overlays_hidden)viewer.set_gizmos_visible(menu->object_dropper_open()&&!(menu->park_edit().sim&&!menu->park_edit().world_spawner)); // the TU3 park editor draws no host gizmos
+                // The TU3 GodHand (the park editor, FE 53, and the open world's spawner, FE 55) draws no host gizmos: only the old HOST
+                // dropper without a GodHand sim keeps them. The open world's spawner showed the viewer's reference lines (the 50 m world
+                // axes, the spawn arrow, the map's bounding box) all over the screen while it was open (bug-stuff, 2026-11-17).
+                if(menu_overlays_hidden)viewer.set_gizmos_visible(menu->object_dropper_open()&&!menu->park_edit().sim);
             }
             // The graphs see every connected slot; Start belongs to the menu and an
             // open menu leaves the skater's pad neutral (connected, nothing held).
@@ -12266,7 +12290,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     spawner_pad.bRightTrigger=std::max(spawner_pad.bRightTrigger,menu_test_pad.rt);}
                 world_spawner::trace=!menu_inputs.empty(); // the controls tests' evidence (park_editor::trace_controls)
                 world_spawner::tick(viewer,*menu,{{f(d[4]),f(d[5]),f(d[6])},{f(d[24]),f(d[25]),f(d[26])},{f(d[8]),f(d[9]),f(d[10])},spawner_pad,
-                                                  options.screenshot?1.0/60.0:frame_seconds});
+                                                  options.screenshot?1.0/60.0:frame_seconds,steps/60.0});
             }
             if(menu)menu->replay_trace_=replay_trace; // also the BACK_REPLAY refusals while the editor is closed
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
