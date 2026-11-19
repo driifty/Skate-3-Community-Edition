@@ -116,11 +116,62 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
 - Checks: golden run identical after each; ctest 212 / 212 at 490c8ba (one earlier -j 8 run had `cas_animation_playback`
   fail once: it rewrites one temp file four times; passes alone, in 10 parallel repeats and on main: a pre-existing flake).
 
-## 5. Where the time is now (DownTown idle, 2560x1440, ~495 fps)
+### 4.5 Hitches: prop uploads without draining the GPU (renderer)
 
-- GPU ~1.45 ms (world opaque pass ~0.95): the limit. Making the world pass cheaper without changing a pixel is hard: it is one
-  uber-shader holding all 73k lines of translated TU3 world programs (docs/rendering/WORLD_MATERIALS.md "Map shader variants");
-  a depth pre-pass or front-to-back order would change which of two exactly equal depths wins (coplanar overlaps), and per-program
-  pipelines can change the driver's FMA contraction (last-bit colour changes). Not done.
-- Main thread ~2.0 ms: physics tick ~3.4 ms every 16.7 ms (~0.4 ms a frame at this rate, a 3.4 ms longer frame once a tick),
-  renderer draw ~0.4 (recording 0.38 incl. cull), skinning 0.22, living world / AI graphs ~0.2, HUD movies ~0.07.
+- A world DMO crossing a fade threshold (opaque <-> `ghost`) or a dropper change re-uploads every prop; the upload did
+  vkDeviceWaitIdle, freed and re-allocated GPU memory and waited on the queue twice (a 60 s DownTown ride had 17-45 ms spikes).
+  Now `upload_deferred`: the data is staged and the next draw copies it at the start of its command buffer behind a barrier on
+  the earlier frames' vertex / index reads; buffers keep their memory while the data fits (1.5x headroom); replaced / staging
+  buffers are freed after their frames' fences. The next frame draws the same bytes. `SKATE3_PROP_UPLOAD=sync` = old upload.
+- Ride (real time): prop rebuild 3.27 -> 1.13 ms mean, 6.25 -> 3.14 ms max. `--validation` ride: 0 messages.
+
+### 4.6 Render thread (viewer)
+
+- `DebugViewer::Impl::RenderWorker`: a normal frame's `renderer->draw_frame` (cull, record, submit, present) runs on a persistent
+  worker while the host computes the next frame. The draw reads `draw_params`, whose lists are copied at launch (UI, ribbons /
+  particles, splines, gizmo, labels, debug lines, the stream change list) or change only inside frame(); frame() and every
+  DebugViewer call that touches the renderer or those data join the in-flight draw first (process-wide: viewers can share a
+  renderer; a viewer that shared its renderer draws synchronously). Capture / screenshot / photo / present-dump / frame-time-log
+  frames and the last frame draw on the host thread as before; `presented` counts at launch and is taken back if the draw
+  reports no present. `SKATE3_RENDER_THREAD=0` = the old single-thread draw.
+- Golden run identical; `--validation` ride 1500 frames: 0 messages. Interleaved A/B: +6 to +15 %.
+
+### 4.7 Windows power throttling (EcoQoS)
+
+- Windows 11 runs a window that is not in front (alt-tabbed to OBS, covered, hidden) as efficiency work: E-cores, low clocks,
+  coarse timers. The hidden test runs were throttled this way, which is also what made the earlier numbers jump around. The game
+  now calls SetProcessInformation(ProcessPowerThrottling) at start-up with execution speed and timer resolution under control
+  and off (`SKATE3_POWER_THROTTLING=1` keeps the default). Hidden DownTown A/B: 350-400 -> ~622 fps; physics tick ~3.4 -> ~2.4 ms.
+- `optimize-unthrottle.ps1` (notes folder) switches it off from outside for exes without the opt-out (the baseline).
+
+### 4.8 GPU: the stand-in's unused inputs skipped for translated world programs (map.frag)
+
+- map.frag sampled six textures, built a derivative normal basis and looked up the CSM atlas for every pixel; a translated world
+  program (native_world, not glass, the lit view) reads none of them. They now run inside `if (subgroupAny(needed))`: a subgroup
+  with any pixel that needs them runs them exactly as before (derivatives stay in uniform control flow), others skip them. A
+  device without fragment-stage subgroup vote gets the `*plain` build of the same source (`SKATE3_SUBGROUP_VOTE=0` forces it).
+- Pixel proof: tick-paced fixed-camera screenshots (`--script-live` with an empty script: the presentation clock follows ticks,
+  so two runs of one exe differ by 0 px): plaza, street, high city view, skater: 0 px against the old shader; the plain build
+  0 px. `--validation`: 0 messages. World opaque pass 0.97 -> 0.89 ms; GPU 1.53 -> ~1.40 ms; 619 -> 662-678 fps.
+- MSAA (a look setting, untouched): 4x 632 fps, 2x 678, off 709 (GPU 1.50 / 1.36 / 1.27 ms): not the lever.
+
+## 5. Result (DownTown, 2560x1440, living world, idle; both exes with power throttling off, interleaved)
+
+| | unmodified (main 0da3dce) | optimize |
+|---|---|---|
+| fps | 326.9 / 326.5 | **668.7 / 670.0** |
+| frame (main thread) | 3.05 ms | 1.49 ms |
+| launch -> first frame (warm) | 7.2 s (10.1 s on a colder run) | **5.6-5.7 s** |
+
+With Windows' throttling on (another window in front, or the hidden test runs) the unmodified game ran ~150-165 fps there.
+A real ride (60 s, real time) on the optimize build: median frame 1.6 ms; the frames that run a physics tick ~2.4 ms longer.
+
+## 6. Where the time is now, and what is left
+
+- GPU ~1.35-1.4 ms (world opaque ~0.89): the limit. Cheaper further without changing a pixel is hard: the world pass is one
+  uber-shader holding all 73k lines of translated TU3 world programs; a depth pre-pass or front-to-back order would change which of
+  two exactly equal depths wins (coplanar overlaps), and per-program pipelines can change the driver's FMA contraction.
+- Physics tick ~2.4 ms every 16.7 ms (50 Gauss-Seidel iterations over every row, sequential): a longer frame once a tick. More
+  SIMD in the solver rows (register-resident vectors, one NaN check per row) is the next CPU item.
+- Load: district read 0.9 s, texture upload 0.65 s, geometry 0.2 s, world materials 0.3 s, start-up WAVs / clip bank before the
+  loading screen.

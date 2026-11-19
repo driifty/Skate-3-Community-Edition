@@ -1,20 +1,26 @@
 OPTIMIZE (2026-11-19, Claude side session for the coordinator; user: "optimize the fuck out the game i want it to use multithreading /
 throw anything at it to make it run better without effecting functionality", "aim for idle of around 1000fps ... 1440p at 1k fps",
-"do all your work in downtown as thats the hardest area to run"). Branch `optimize` off main 0da3dce, worktree `..\skate3-optimize`
-(junctions private, work, .deps, local, research\private, src\generated), test build `.TESTING BUILDS\builds\optimize` (game preset,
--DSKATE3_DEPS_DIR = main's .deps; its cache adds /Zi + /DEBUG /OPT:REF /OPT:ICF for profiler symbols, same code). Not merged, not
-pushed. Write-up: research/PERFORMANCE.md (method, numbers, every change and its proof). Session notes: side-session notes `optimize.md`.
+"do all your work in downtown as thats the hardest area to run", then "u done any multithreading ... wait time on gpu is kinda high
+like its waiting on cpu"). Branch `optimize` off main 0da3dce, worktree `..\skate3-optimize` (junctions private, work, .deps, local,
+research\private, src\generated), test build `.TESTING BUILDS\builds\optimize` (game preset, -DSKATE3_DEPS_DIR = main's .deps; its cache
+adds /Zi + /DEBUG /OPT:REF /OPT:ICF for profiler symbols, same code), launcher `.TESTING BUILDS\optimize.bat` (DownTown, living world,
+sound on, shared config.ini then --max-frame-rate 0: uncapped, F4 toggles the cap; save copy in builds\optimize\test-data). Not merged,
+not pushed. Write-up: research/PERFORMANCE.md (method, numbers, every change and its proof). Session notes: side-session notes
+`optimize.md` (+ the measuring scripts optimize-*.ps1 and optimize\*.py there).
 - Rule kept throughout: the 60 Hz sim bit-identical (golden DownTown live-script run: POS / PARTS / TRACE / TARGETS / OFFBOARD / ANIM
-  lines + SKATE3_SKIN_HASH hashes of every skinned vertex, compared kind by kind against the unmodified game), the uploaded GPU data
-  byte-identical (SKATE3_VERIFY_BOARD_UPLOAD=1), no FP policy change (/fp:strict on skate3_core untouched).
-- DownTown 2560x1440 idle (living world): ~150-165 fps -> ~495 fps (frame 6.0-6.4 -> ~2.0 ms). Now GPU-limited (~1.45 ms, world opaque
-  pass ~0.95 ms with 4x MSAA). Launch -> first frame (warm): 9.0 -> 6.7 s.
-- Commits: 0893e3b in-place SSE skinning + changed-range vertex upload + shadow top fold; 32b8284 solver passes inline SSE / FMA3
-  (SKATE3_SOLVER_FAST=0); df34ab7 parallel cull / player skinning, ReBAR vertex stream, SKATE3_GPU_PASSES; 6d74e37 parallel collision
-  tree (identical nodes); 3c38ecb BoardWorld / TrajectoryWorld on workers; 490c8ba shared db.big parse; dff0f7a AES-NI + 64 KB reads.
-- Tools: tools/perf_sampler (target skate3_perf_sampler, not built by default: suspends threads ~1 kHz, DbgHelp stacks, .txt / .folded
-  / .timeline). Measuring scripts in the notes folder (optimize-run / -profile / -loadprof / -golden .ps1, gcmp.py, psum.py, tline.py).
-- Checks: ctest 212 / 212 at 490c8ba (Release, the test build); golden run identical after every commit; nothing played by a person.
+  lines + SKATE3_SKIN_HASH hashes of every skinned vertex, compared kind by kind against the unmodified game), GPU data byte-identical
+  (SKATE3_VERIFY_BOARD_UPLOAD=1), shader output 0 px different (tick-paced fixed-camera screenshots, 4 views), no FP policy change.
+- Result, DownTown 2560x1440 idle, living world, both exes with Windows power throttling off, interleaved: 327 -> 669 fps (frame 3.05 ->
+  1.49 ms); launch -> first frame 7.2 -> 5.6 s. Now GPU-limited (~1.4 ms: world opaque pass ~0.89 ms with 4x MSAA).
+- Commits: 0893e3b skinning in place (SSE) + changed-range vertex upload; 32b8284 solver passes SSE / FMA3; df34ab7 parallel cull /
+  player skinning, ReBAR stream, SKATE3_GPU_PASSES; 6d74e37 parallel collision tree; 3c38ecb off-board worlds on workers; 490c8ba shared
+  db.big; dff0f7a AES-NI + 64 KB reads; 36bf4f6 queued prop uploads (17-45 ms fade hitches); 8c581ff render thread; b88e978 power
+  throttling opt-out; 825afab map.frag skips unused stand-in inputs (subgroup vote, plain fallback). A / B switches: SKATE3_RENDER_THREAD=0,
+  SKATE3_SOLVER_FAST=0, SKATE3_CULL_THREADS=1, SKATE3_DEVICE_MAPPED=0, SKATE3_PROP_UPLOAD=sync, SKATE3_POWER_THROTTLING=1,
+  SKATE3_SUBGROUP_VOTE=0, SKATE3_COLLISION_BUILD=serial.
+- Tools: tools/perf_sampler (target skate3_perf_sampler, not built by default: thread sampling profiler, .txt / .folded / .timeline).
+- Checks: ctest 212 / 212 at 490c8ba and again at 825afab (Release, the test build); golden run identical after every sim-side commit; --validation runs 0
+  messages; nothing played by a person. Left (research/PERFORMANCE.md section 6): solver rows in registers (tick 2.4 ms), load steps.
 
 PAD READS AT 60 HZ (2026-11-18, Claude side session for the coordinator; user: "add 60hz polling to the controller instead of the
 unlimited were doing"). Branch `pad-60hz` off main c92cdb1, worktree `..\skate3-pad-60hz` (junctions private, work,
