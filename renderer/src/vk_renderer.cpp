@@ -452,6 +452,20 @@ struct VulkanRenderer::Impl {
         std::vector<CullRun> runs;                       // the visible blocks' index ranges, merged where contiguous
     } world_shadow;
     std::uint32_t world_shadow_fits = 0; // the one-time WORLD_SHADOW log line describes the 120th fit since the map upload
+    // HOST performance (research/PERFORMANCE.md 4.15): the map is a pure function of what record_world_shadow_pass draws from (the
+    // caster transform, the draw ranges, the map geometry, the pipeline, the image), so a frame whose inputs equal the last recorded
+    // pass's bit for bit keeps the image instead of drawing the same depths again (an idle camera: the fit is texel-snapped).
+    // SKATE3_WORLD_SHADOW_REUSE=0 draws it every frame.
+    struct WorldShadowKept {
+        bool valid = false, draw = false;
+        Mat4 caster{};
+        std::vector<CullRun> runs;
+        std::uint64_t geometry = 0;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        VkImage image = VK_NULL_HANDLE;
+    } world_shadow_kept;
+    std::uint64_t map_geometry_generation = 0; // bumped by every map vertex / index upload or release
+    std::uint64_t world_shadow_reused = 0, world_shadow_recorded = 0;
     // Diagnostic (HOST): SKATE3_WORLD_SHADOW_DUMP=<png> writes the map once, at the SKATE3_WORLD_SHADOW_DUMP_FRAME-th drawn pass
     // (default 300), as grey = 1 - depth (white = highest caster, black = cleared).
     std::string world_shadow_dump_path;
@@ -1680,6 +1694,7 @@ struct VulkanRenderer::Impl {
         make_image(tile, shadow_ds_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, world_shadow_ds, world_shadow_ds_memory, world_shadow_ds_view);
         world_shadow_depth_view = make_view(world_shadow_ds, shadow_ds_format, VK_IMAGE_ASPECT_DEPTH_BIT);
+        world_shadow_kept.valid = false; // a new image: nothing drawn into it yet
         // 827F7F90 (created when S+0 turns 1, 827FFFB0): the shadow manager's +128, 1024 x 512 G16R16 (EDRAM G16R16_EDRAM, texture
         // G16R16), linear filter, no depth: shadowAtlasExponential. HOST: allocated once and cleared while the far set is off.
         make_image(Extent{2 * shadow_tile, shadow_tile}, shadow_blur_format, colour_use | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
@@ -1995,6 +2010,7 @@ struct VulkanRenderer::Impl {
             if (*view) { vkDestroyImageView(device, *view, nullptr); *view = VK_NULL_HANDLE; }
         destroy_image(shadow_ds, shadow_ds_memory, shadow_ds_view);
         destroy_image(world_shadow_ds, world_shadow_ds_memory, world_shadow_ds_view);
+        world_shadow_kept.valid = false;
         destroy(world_shadow_dump);
         destroy_image(shadow_raw, shadow_raw_memory, shadow_raw_view);
         destroy_image(shadow_tile_image, shadow_tile_memory, shadow_tile_view);
@@ -2414,6 +2430,33 @@ struct VulkanRenderer::Impl {
     // view and this matrix; WorldShadowView vt+16 827FD170 while drawing; Resolve(depth). Recorded every frame so the image keeps
     // a valid layout; with the pass off it stays cleared (every shadowWorld tap lit).
     void record_world_shadow_pass(VkCommandBuffer cb) {
+        static const bool reuse = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_WORLD_SHADOW_REUSE") == 0 && v && *v == '0'; std::free(v); return !off; }();
+        const auto same_runs = [this] {
+            const auto& a = world_shadow_kept.runs;
+            const auto& b = world_shadow.runs;
+            if (a.size() != b.size()) return false;
+            for (std::size_t i = 0; i < a.size(); ++i)
+                if (a[i].first != b[i].first || a[i].count != b[i].count || a[i].cull_back != b[i].cull_back) return false;
+            return true;
+        };
+        auto& kept = world_shadow_kept;
+        if (world_shadow_recorded + world_shadow_reused == 1999)
+            std::printf("WORLD_SHADOW reuse: %llu of the first 1999 passes kept the map (SKATE3_WORLD_SHADOW_REUSE=0 draws every one)\n",
+                        static_cast<unsigned long long>(world_shadow_reused));
+        if (reuse && world_shadow_dump_path.empty() && kept.valid && kept.draw == world_shadow.draw && kept.geometry == map_geometry_generation &&
+            kept.pipeline == world_shadow_caster_pipeline && kept.image == world_shadow_ds &&
+            (!world_shadow.draw || (std::memcmp(kept.caster.data(), world_shadow.caster.data(), sizeof(float) * 16) == 0 && same_runs()))) {
+            ++world_shadow_reused; // the image holds these depths, in DEPTH_STENCIL_READ_ONLY_OPTIMAL since that pass
+            return;
+        }
+        kept.valid = true;
+        kept.draw = world_shadow.draw;
+        kept.caster = world_shadow.caster;
+        kept.runs = world_shadow.runs;
+        kept.geometry = map_geometry_generation;
+        kept.pipeline = world_shadow_caster_pipeline;
+        kept.image = world_shadow_ds;
+        ++world_shadow_recorded;
         constexpr VkImageAspectFlags depth_aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
         const VkPipelineStageFlags2 ds_stages = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         const VkAccessFlags2 ds_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
@@ -3231,6 +3274,7 @@ struct VulkanRenderer::Impl {
         map_opaque_visible = {}; map_blend_visible = {};
         map_blend_drawn = 0; map_islands = false;
         destroy(map_vertices);
+        ++map_geometry_generation; world_shadow_kept.valid = false; // ==== performance ==== the world shadow map's geometry
         destroy(prop_vertices); destroy(prop_indices);
         release_pending_uploads();
         for (auto& b : board_vertices) destroy(b);
@@ -3829,10 +3873,12 @@ struct VulkanRenderer::Impl {
 
         upload(map_vertices, data.vertices.data(), data.vertices.size() * sizeof(assets::SkateVertex),
                static_cast<std::uint32_t>(data.vertices.size()),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,progress);
+        ++map_geometry_generation; world_shadow_kept.valid = false; // ==== performance ==== the world shadow map's geometry
         std::vector<std::uint32_t> indices(data.opaque_indices);
         indices.insert(indices.end(), data.blend_indices.begin(), data.blend_indices.end());
         indices.insert(indices.end(), data.hair_indices.begin(), data.hair_indices.end());
         upload(map_indices, indices.data(), indices.size() * 4, static_cast<std::uint32_t>(indices.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,progress);
+        ++map_geometry_generation; world_shadow_kept.valid = false;
         map_total_opaque_indices = static_cast<std::uint32_t>(data.opaque_indices.size());
         map_opaque_indices = data.map_opaque_count;
         map_blend_indices = data.map_blend_count;
