@@ -27,6 +27,7 @@ converted: the game reads the ISO, the title update and the DLC packages in plac
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import os
 import random
@@ -36,6 +37,7 @@ import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -128,28 +130,34 @@ def content_hash(path: Path) -> str:
     return h.hexdigest()
 
 
+def deflate_file(src: Path) -> tuple[bytes, int, str]:
+    """==== smaller exe ==== (stored bytes, file size, BLAKE2b-64 of the file): a zlib stream when it is strictly smaller."""
+    data = src.read_bytes()
+    packed = zlib.compress(data, 9)
+    return (packed if len(packed) < len(data) else data), len(data), hashlib.blake2b(data, digest_size=8).hexdigest()
+
+
 def write_exe(exe: Path, files: list[tuple[str, Path]], build_id: str, out: Path) -> tuple[int, int]:
-    """exe + packed files + index + trailer -> out (via a .partial file). Returns (files, bytes packed)."""
+    """exe + packed files + index + trailer -> out (via a .partial file). Returns (files, bytes stored).
+    ==== smaller exe ==== (user, 2026-11-19: "look into why my exe is so large"): S3PACK 2, each file deflated (zlib, level 9)
+    unless that is not smaller; playtest_layout.hpp inflates them on every core at the first start of a new build."""
     partial = out.with_name(out.name + ".partial")
-    total = 0
+    total = raw = 0
     with partial.open("wb") as o:
         with exe.open("rb") as i:
             shutil.copyfileobj(i, o, 8 << 20)
         index_lines = []
-        for n, (dest, src) in enumerate(files, 1):
-            offset = o.tell()
-            h = hashlib.blake2b(digest_size=8)
-            with src.open("rb") as i:
-                for chunk in iter(lambda: i.read(8 << 20), b""):
-                    h.update(chunk)
-                    o.write(chunk)
-            size = o.tell() - offset
-            total += size
-            index_lines.append(f"{offset} {size} {h.hexdigest()} {dest}")
-            if n % 200 == 0:
-                say(f"  packed {n} / {len(files)} files, {total / 1e6:.0f} MB")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:  # zlib releases the GIL
+            for n, ((dest, _), (stored, size, digest)) in enumerate(zip(files, pool.map(deflate_file, [src for _, src in files])), 1):
+                offset = o.tell()
+                o.write(stored)
+                total += len(stored)
+                raw += size
+                index_lines.append(f"{offset} {len(stored)} {size} {digest} {dest}")
+                if n % 200 == 0:
+                    say(f"  packed {n} / {len(files)} files, {raw / 1e6:.0f} MB -> {total / 1e6:.0f} MB")
         pack_id = hashlib.blake2b(("\n".join(index_lines) + build_id).encode("utf-8"), digest_size=8).hexdigest()
-        index = (f"S3PACK 1 {build_id} {pack_id}\n" + "\n".join(index_lines) + "\n").encode("utf-8")
+        index = (f"S3PACK 2 {build_id} {pack_id}\n" + "\n".join(index_lines) + "\n").encode("utf-8")
         index_offset = o.tell()
         o.write(index)
         o.write(TRAILER_MAGIC + struct.pack("<QQQ", index_offset, len(index), 0))

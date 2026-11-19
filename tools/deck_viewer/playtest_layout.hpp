@@ -36,24 +36,33 @@
 //   [exe][file bytes ...][index text][trailer: "S3PLYPK1" + u64 index offset + u64 index size + u64 0]
 //   index text: "S3PACK 1 <build id> <pack id>\n" then one "<offset> <size> <hash> <path>\n" per file ('/' separators,
 //   offsets from the start of the exe, hash = BLAKE2b-64 of the bytes in hex: only compared, to skip unchanged files).
+//   ==== smaller exe ==== (user, 2026-11-19: "look into why my exe is so large ... try and get it smaller") "S3PACK 2": each line
+//   is "<offset> <stored> <size> <hash> <path>": `stored` bytes in the exe, a zlib stream (RFC 1950) of the file when stored !=
+//   size (make_playtest.py keeps a file raw unless deflate is strictly smaller); the hash is of the file itself. The unpack
+//   inflates on every core (assets::zlib_decompress). 468 MB of packed files deflate to ~131 MB.
 #include "skate3/assets/game_volume.hpp"
+#include "skate3/assets/zlib_inflate.hpp"
 #include "skate3/game_files.hpp"
 #include "skate3/io/long_path.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -78,6 +87,7 @@ namespace fs = std::filesystem;
 
 struct PackEntry {
     std::uint64_t offset = 0, size = 0;
+    std::uint64_t stored = 0; // bytes in the exe: == size raw, else a zlib stream (S3PACK 2)
     std::string hash, path;
 };
 struct Pack {
@@ -124,18 +134,22 @@ inline std::optional<Pack> read_pack(const fs::path& exe) {
     std::istringstream lines(text);
     Pack pack;
     std::string header, version;
-    if (!(lines >> header >> version >> pack.build_id >> pack.pack_id) || header != "S3PACK" || version != "1")
+    if (!(lines >> header >> version >> pack.build_id >> pack.pack_id) || header != "S3PACK" || (version != "1" && version != "2"))
         throw std::runtime_error("the files packed into " + exe.filename().string() + " are damaged (bad header)");
+    const bool deflated = version == "2"; // ==== smaller exe ==== "<offset> <stored> <size> <hash> <path>"
     std::string line;
     std::getline(lines, line);
     while (std::getline(lines, line)) {
         if (line.empty()) continue;
         std::istringstream fields(line);
         PackEntry e;
-        if (!(fields >> e.offset >> e.size >> e.hash)) throw std::runtime_error("the packed file list is damaged");
+        if (!(fields >> e.offset)) throw std::runtime_error("the packed file list is damaged");
+        if (deflated && !(fields >> e.stored)) throw std::runtime_error("the packed file list is damaged");
+        if (!(fields >> e.size >> e.hash)) throw std::runtime_error("the packed file list is damaged");
+        if (!deflated) e.stored = e.size;
         std::getline(fields >> std::ws, e.path);
         if (e.path.empty() || e.path.find("..") != std::string::npos || e.path.front() == '/' || e.path.find(':') != std::string::npos ||
-            e.offset + e.size > index_offset)
+            e.offset + e.stored > index_offset)
             throw std::runtime_error("the packed file list is damaged (" + e.path + ")");
         pack.files.push_back(std::move(e));
     }
@@ -169,36 +183,82 @@ inline std::size_t sync_pack(const Layout& layout) {
     std::error_code ec;
     if (previous_id == pack.pack_id && skate3::io::is_directory(layout.files, ec)) return 0;
     skate3::io::create_directories(layout.files);
-    skate3::io::ifstream in(layout.exe, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot read " + layout.exe.string());
-    std::vector<char> buffer(4 << 20);
-    std::size_t written = 0;
     std::map<std::string, bool> now;
+    std::vector<const PackEntry*> todo;
     for (const PackEntry& e : pack.files) {
         now[e.path] = true;
         const fs::path dest = layout.files / from_u8(e.path);
         const auto old = previous.find(e.path);
         if (old != previous.end() && old->second == e.hash && skate3::io::exists(dest, ec) && skate3::io::file_size(dest, ec) == e.size) continue;
-        skate3::io::create_directories(dest.parent_path(), ec);
-        fs::path part = dest;
-        part += ".part";
-        {
-            skate3::io::ofstream out(part, std::ios::binary | std::ios::trunc);
-            if (!out) throw std::runtime_error("cannot write " + dest.string() + " (is the game folder read-only?)");
-            in.seekg(static_cast<std::streamoff>(e.offset));
-            for (std::uint64_t left = e.size; left;) {
-                const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(left, buffer.size()));
-                in.read(buffer.data(), static_cast<std::streamsize>(n));
-                if (!in) throw std::runtime_error("the files packed into " + layout.exe.filename().string() + " are damaged");
-                out.write(buffer.data(), static_cast<std::streamsize>(n));
-                left -= n;
-            }
-            if (!out) throw std::runtime_error("cannot write " + dest.string() + " (is the disk full?)");
-        }
-        skate3::io::remove(dest, ec);
-        skate3::io::rename(part, dest);
-        ++written;
+        todo.push_back(&e);
     }
+    // ==== smaller exe ==== the files to write, on every core (each worker its own read handle; a deflated file is inflated in
+    // memory: the largest packed file is tens of MB). The first failure stops the others and is thrown here.
+    std::atomic<std::size_t> next{0};
+    std::atomic<bool> failed{false};
+    std::exception_ptr failure;
+    std::mutex failure_mutex;
+    const auto work = [&] {
+        try {
+            skate3::io::ifstream in(layout.exe, std::ios::binary);
+            if (!in) throw std::runtime_error("cannot read " + layout.exe.string());
+            std::vector<char> buffer(4 << 20);
+            std::vector<std::uint8_t> stored;
+            for (std::size_t i; !failed && (i = next++) < todo.size();) {
+                const PackEntry& e = *todo[i];
+                const fs::path dest = layout.files / from_u8(e.path);
+                std::error_code dir_ec;
+                skate3::io::create_directories(dest.parent_path(), dir_ec);
+                fs::path part = dest;
+                part += ".part";
+                struct PartCleanup { // a .part left by a failure is removed
+                    const fs::path& part; bool done = false;
+                    ~PartCleanup() { if (!done) { std::error_code e; skate3::io::remove(part, e); } }
+                } cleanup{part};
+                {
+                    skate3::io::ofstream out(part, std::ios::binary | std::ios::trunc);
+                    if (!out) throw std::runtime_error("cannot write " + dest.string() + " (is the game folder read-only?)");
+                    in.seekg(static_cast<std::streamoff>(e.offset));
+                    if (e.stored != e.size) {
+                        stored.resize(static_cast<std::size_t>(e.stored));
+                        in.read(reinterpret_cast<char*>(stored.data()), static_cast<std::streamsize>(stored.size()));
+                        if (!in) throw std::runtime_error("the files packed into " + layout.exe.filename().string() + " are damaged");
+                        std::vector<std::uint8_t> bytes;
+                        try {
+                            bytes = skate3::assets::zlib_decompress(stored, static_cast<std::size_t>(e.size));
+                        } catch (const std::exception& z) {
+                            throw std::runtime_error("the files packed into " + layout.exe.filename().string() + " are damaged (" + e.path + ": " + z.what() + ")");
+                        }
+                        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                    } else {
+                        for (std::uint64_t left = e.size; left;) {
+                            const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(left, buffer.size()));
+                            in.read(buffer.data(), static_cast<std::streamsize>(n));
+                            if (!in) throw std::runtime_error("the files packed into " + layout.exe.filename().string() + " are damaged");
+                            out.write(buffer.data(), static_cast<std::streamsize>(n));
+                            left -= n;
+                        }
+                    }
+                    if (!out) throw std::runtime_error("cannot write " + dest.string() + " (is the disk full?)");
+                }
+                std::error_code remove_ec;
+                skate3::io::remove(dest, remove_ec);
+                skate3::io::rename(part, dest);
+                cleanup.done = true;
+            }
+        } catch (...) {
+            std::lock_guard lock(failure_mutex);
+            if (!failure) failure = std::current_exception();
+            failed = true;
+        }
+    };
+    const std::size_t workers = std::min<std::size_t>(todo.size(), std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+    std::vector<std::thread> threads;
+    for (std::size_t t = 1; t < workers; ++t) threads.emplace_back(work);
+    work();
+    for (auto& t : threads) t.join();
+    if (failure) std::rethrow_exception(failure);
+    const std::size_t written = todo.size();
     for (const auto& [path, hash] : previous)
         if (!now.count(path)) skate3::io::remove(layout.files / from_u8(path), ec);
     {

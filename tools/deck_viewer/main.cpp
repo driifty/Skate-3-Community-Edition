@@ -2529,6 +2529,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // the entity's name, else its livingworld_models name (drehobl -> dan_drehobl); finger-joint conversions (pros_f) before pros
                     for(const auto& name:{c[2],c.size()>24?c[24]:c[2]})for(const char* dir:{"private/npcs/leaders/","private/npcs/pros_f/","private/npcs/pros/"}){
                         const auto p=viewer::host::resolve_demo_asset(std::string(dir)+name+".s3skater");if(model.empty()&&skate3::io::exists(p))model=p;}
+                    // ==== smaller exe ==== no converted model (the playtest no longer packs private/npcs/pros_f): the pro built from
+                    // marquee.big, as the ambient AI skaters and the Free Play pros are
+                    if(model.empty())for(const auto& name:{c[2],c.size()>24?c[24]:c[2]})
+                        if(model.empty())if(const auto built=marquee_recipe_model(name,options.game_big_dir))model=*built;
                     if(model.empty()){++missing;absent.insert(c[2]);continue;}
                     Mat4 m{};for(int k=0;k<16;++k)m[k]=std::stof(c[8+k]);
                     lw_system->add_signup_character(c[0],c[2],c[4],std::stoi(c[3]),model,m,std::stoi(c[5]));++added;}
@@ -2536,6 +2540,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                   // PROVISIONAL model: Atiba Jefferson with the retail marquee_photographer idle (the AnywherePhotoManager's own entity is not traced).
                     std::filesystem::path model;
                     for(const char* dir:{"private/npcs/pros_f/","private/npcs/pros/","private/npcs/leaders/"}){const auto p=viewer::host::resolve_demo_asset(std::string(dir)+"attiba_jefferson.s3skater");if(model.empty()&&skate3::io::exists(p))model=p;}
+                    if(model.empty())if(const auto built=marquee_recipe_model("attiba_jefferson",options.game_big_dir))model=*built; // ==== smaller exe ==== from marquee.big
                     if(!model.empty()){Mat4 m{};m[0]=m[5]=m[10]=m[15]=1.f;m[13]=-10000.f;lw_system->add_signup_character("anywhere:photographer","attiba_jefferson","marquee_photographer",1,model,m,0,true);}
                 }
                 if(added||missing){std::cout<<"SIGNUP_CHARACTERS "<<district<<": "<<added<<" placed";if(missing){std::cout<<", "<<missing<<" without a converted model:";for(const auto& a:absent)std::cout<<' '<<a;}std::cout<<'\n';}

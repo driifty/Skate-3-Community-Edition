@@ -44,6 +44,26 @@ void make_exe(const fs::path& exe, const std::vector<std::pair<std::string, std:
     bytes.append(reinterpret_cast<const char*>(&zero), 8);
     write(exe, bytes);
 }
+// ==== smaller exe ==== an S3PACK 2 exe: each file {path, stored bytes, file size} (stored != size = a zlib stream).
+struct Stored { std::string path, stored; std::size_t size; };
+void make_exe_v2(const fs::path& exe, const std::vector<Stored>& files, const std::string& build, const std::string& id) {
+    std::string bytes = "MZ fake program";
+    std::string index = "S3PACK 2 " + build + " " + id + "\n";
+    for (const auto& f : files) {
+        index += std::to_string(bytes.size()) + " " + std::to_string(f.stored.size()) + " " + std::to_string(f.size) + " " +
+                 std::to_string(std::hash<std::string>{}(f.stored)) + " " + f.path + "\n";
+        bytes += f.stored;
+    }
+    const std::uint64_t index_offset = bytes.size(), index_size = index.size(), zero = 0;
+    bytes += index;
+    bytes += "S3PLYPK1";
+    bytes.append(reinterpret_cast<const char*>(&index_offset), 8);
+    bytes.append(reinterpret_cast<const char*>(&index_size), 8);
+    bytes.append(reinterpret_cast<const char*>(&zero), 8);
+    write(exe, bytes);
+}
+// zlib.compress(b"compressed " * 20, 9) (Python): 22 bytes for 220.
+const std::string deflated_sample("\x78\xda\x4b\xce\xcf\x2d\x28\x4a\x2d\x2e\x4e\x4d\x51\x48\x1e\x6e\x4c\x00\x87\xc1\x56\xa5", 22);
 } // namespace
 
 int main(int argc, char** argv) {
@@ -90,6 +110,35 @@ int main(int argc, char** argv) {
         check(read(l.files / "work/c.txt") == "gamma 2" && read(l.files / "private/d.txt") == "delta", "changed and new files");
         check(!fs::exists(l.files / "private/sub/b.bin"), "a file the new pack no longer has is removed");
         check(read(l.files / "private/cas/custom.s3skater") == "the player's skater", "a file the game wrote itself is kept");
+
+        // ==== smaller exe ==== S3PACK 2: a raw file and a deflated one unpack to their bytes; a damaged stream is refused.
+        {
+            std::string expected;
+            for (int i = 0; i < 20; ++i) expected += "compressed ";
+            pl::Layout v2 = l;
+            v2.exe = tmp / "v2" / "skate 3.exe";
+            v2.gamedata = tmp / "v2" / "gamedata";
+            v2.cache = v2.gamedata / "cache";
+            v2.files = v2.cache / "files";
+            std::vector<Stored> files{{"private/raw.txt", "raw bytes", 9}, {"work/deep/packed.txt", deflated_sample, expected.size()}};
+            for (int i = 0; i < 40; ++i) files.push_back({"private/many/" + std::to_string(i) + ".txt", deflated_sample, expected.size()});
+            make_exe_v2(v2.exe, files, "222222", "v2a");
+            v2.pack = pl::read_pack(v2.exe);
+            check(v2.pack && v2.pack->files.size() == 42 && v2.pack->files[1].stored == 22 && v2.pack->files[1].size == 220,
+                  "S3PACK 2: stored and file sizes read");
+            check(pl::sync_pack(v2) == 42, "S3PACK 2: every file unpacked (on several threads)");
+            bool same = read(v2.files / "private/raw.txt") == "raw bytes" && read(v2.files / "work/deep/packed.txt") == expected;
+            for (int i = 0; i < 40; ++i) same = same && read(v2.files / ("private/many/" + std::to_string(i) + ".txt")) == expected;
+            check(same, "S3PACK 2: a raw file as is, deflated files inflated");
+            check(pl::sync_pack(v2) == 0, "S3PACK 2: a second start writes nothing");
+            std::string damaged = deflated_sample;
+            damaged[10] = static_cast<char>(damaged[10] ^ 0x55);
+            make_exe_v2(v2.exe, {{"private/bad.txt", damaged, expected.size()}}, "333333", "v2b");
+            v2.pack = pl::read_pack(v2.exe);
+            bool refused_damaged = false;
+            try { pl::sync_pack(v2); } catch (const std::exception&) { refused_damaged = true; }
+            check(refused_damaged && !fs::exists(v2.files / "private/bad.txt"), "S3PACK 2: a damaged deflated file is refused, not written");
+        }
 
         make_exe(tmp / "evil.exe", {{"../escape.txt", "no"}}, "1", "x");
         bool refused = false;

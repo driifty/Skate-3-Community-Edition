@@ -28,6 +28,21 @@ world). Write-up: research/PAD_POLL_RATE.md.
   one row each, crossbar opened and closed once, held reads 60/s with 0 ticks; --input-delay-ms 250: changes reach the game
   250-255 ms after their read; --online-speed: 62 reads/s = 62 ticks/s (menus too). 0 validation messages. Not played by a person.
 
+SMALLER PLAYTEST EXE: 489 MB -> 88 MB (2026-11-19, Claude coordinator; user: "look into why my exe is so large, like its nearly
+half a GB, maybe the icon is too large or summit just try and get it smaller"). The program was 20 MB (the icon a few KB); 468 MB
+was the pack of converted files. research/ISO_PLAYTEST.md "Smaller exe". Not pushed; playtest 872852 refreshed (same id), not zipped.
+- Pack format `S3PACK 2` (`<offset> <stored> <size> <hash> <path>`): make_playtest.py deflates each file (zlib 9, threads; raw
+  unless strictly smaller); playtest_layout.hpp reads S3PACK 1 and 2 and inflates with assets::zlib_decompress on up to 8
+  threads (a failed file's .part is removed; the first error is rethrown). ctest playtest_layout: a v2 pack with a raw file,
+  41 deflated ones (multi-threaded) and a damaged stream (refused, not written).
+- The 35 `private/npcs/pros_f` bundles (211 MB) left tools/playtest_files.txt: the pros were already built from marquee.big;
+  fallbacks to marquee_recipe_model added for the Anywhere photographer and the challenge sign-up characters (main.cpp) and
+  the cheat-unlock roster row (pause_menu_host.hpp add_unlocked_skater). Dev checkouts with the converted files use them first.
+- Result: 20.5 MB program + 72 MB pack = 88.3 MB. Checked on M:\S3T\small-test (deleted after; ISO intact): first start unpacks
+  1421 files (295 MB) in about 1 s; hidden runs exit 0, SHUTDOWN clean, validation 0, no dev paths; --living-world builds
+  attiba_jefferson (the photographer) and the ambient pros from marquee.big. ctest 212 / 212. A first start of any new build is
+  ~35 s to the first frame because the game rebuilds its caches in gamedata\cache\files (unchanged by this; ~8 s after).
+
 PLAYTEST 872852, THE FIRST ISO-LAYOUT PLAYTEST, AND INPUT DELAY (2026-11-18, Claude coordinator; user: "add a dev option it add
 ms of input delay and add that to the build options / once youve done that rebuild the playtest and give me a discord.md file from
 build 296086"). Main 81ea6d0, not pushed; NOT zipped (the user makes the zip).

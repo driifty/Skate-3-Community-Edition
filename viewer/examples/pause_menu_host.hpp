@@ -872,6 +872,13 @@ public:
             assets::SpawnSkaterModel::Row row;row.recipe=fields[1];row.regular_stance=fields[4]=="1";
             row.name=pause_localization?pause_localization->find(fields[2]).value_or(fallback):fallback;
             row.enabled=skate3::io::exists(resolve_demo_asset(std::filesystem::path("private/npcs/pros_f")/(row.recipe+".s3skater")));
+            // ==== smaller exe ==== no converted bundle (the playtest no longer packs private/npcs/pros_f): his marquee.big recipe, as
+            // the load-time rows test it (the deck viewer builds him from it)
+            if(!row.enabled&&!call_skater_marquee_path_.empty()){
+                if(!call_skater_marquee_)try{call_skater_marquee_=std::make_unique<assets::BigArchive>(call_skater_marquee_path_);}
+                    catch(const std::exception& e){std::cout<<"FREEPLAY_ROSTER marquee.big unreadable: "<<e.what()<<'\n';}
+                row.enabled=call_skater_marquee_&&call_skater_marquee_->find("data/content/recipe/marquee/"+row.recipe+".xml");
+            }
             const std::u16string title=fields[0]=="pro"?u"Pro Skaters:":u"Other Skaters:";
             auto& rows=spawn_model.rows;
             auto header=std::find_if(rows.begin(),rows.end(),[&](const auto& r){return r.header&&r.name==title;});
