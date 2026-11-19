@@ -1,6 +1,7 @@
 // HOST mod tool: lists the retail colour of every drawn shape / text pass of the trick HUD and Game Settings, with the
 // clip path and font, so the HUD colour picker can target them. Run from the drop-in sandbox; no window.
 #include "../../viewer/examples/pause_menu_host.hpp"
+#include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/trick_display.hpp"
 #include <cstdio>
@@ -18,8 +19,8 @@ int main() {
     assets::set_apt_hud_palette({});
     viewer::host::PauseMenuOptions o;
     o.crossbar_mode = "FreePlay";
-    o.exe_image = "private/menu/tu3-mapped.bin";
-    o.game_big_dir = std::filesystem::path("private/game-data/big");
+    // the game files from SETUP.cmd\'s "skate 3 files" (your ISO + TU3): db.big and the crossbar image mapped from default.xex + TU3
+    o.game_big_dir = assets::find_cas_game_file("big/db.big").parent_path();
     o.mute_audio = true;
     auto host = viewer::host::PauseMenuHost::load(o);
     if (!host) { std::cerr << "no front end\n"; return 1; }

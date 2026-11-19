@@ -1,5 +1,6 @@
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/freeskate_options.hpp"
 #include "skate3/assets/spawn_skater.hpp"
 #include "skate3/assets/retail_screen.hpp"
@@ -29,7 +30,7 @@ std::string sound_hash(std::uint32_t hash) {
 
 // Native FE sound cues (sub_825C7300(hash)) the states play; names are not recovered.
 constexpr std::uint32_t sound_back = 1288222744u, sound_legend = 2098979331u, sound_tab = 952178913u;
-constexpr std::uint32_t sound_crossbar_leave = 0x83ADA44Bu /* -2085775541 */;
+constexpr std::uint32_t sound_crossbar_leave = 0x83AD974Bu /* -2085775541: fe crossbar_out (key EFF5C21D'83AD974B); was mistyped 0x83ADA44B */;
 constexpr std::uint32_t sound_crossbar_back = 0x4CC8B818u; // StartHub level 2 B (0x8261B560)
 
 // challengemap.apt SetState codes; names from the kChallengeMap_* table (disc 0x82FCA1C0).
@@ -44,6 +45,16 @@ enum MapState {
 AptValue array(std::vector<AptValue> items) { return AptValue::of(AptScript::make_array(std::move(items))); }
 
 } // namespace
+
+std::string challenge_map_location_image(const AttribDatabase& db, std::string_view record) {
+    // 82648108: the RefSpec's class must be fe_locations (DDCD6BC2 3255E508), then GetData(786A2D24 F475342B) through the
+    // collection (Attrib::Instance resolves the parents); the value is the string pointer the CIC copies (82640380).
+    constexpr std::uint64_t image_field = 0x786A2D24F475342Bull;
+    const auto* c = db.find_collection("fe_locations", record);
+    if (!c) return {};
+    const auto f = db.resolve_field(*c, image_field);
+    return f && f->value && f->value->is_text() ? f->value->text() : std::string{};
+}
 
 ChallengeMapScreen::ChallengeMapScreen(std::shared_ptr<const AptMovieContext> movie, ChallengeMapModel& model,
                                        const CrossbarTables* tables, TextureLookup textures)
@@ -279,11 +290,12 @@ AptValue ChallengeMapScreen::invoke(const AptValue& object, std::string_view met
         return {};
     }
     if (path == "_global.FEChallengeMap") return fe_challenge_map(method, args);
-    if (path == "_global.CIC") {
-        if(method=="RefreshData")return {};
-        if(method=="IsImageEnabled")return AptValue::of(false);
-        if(method=="IsDescriptionEnabled")return AptValue::of(true);
-        if(method=="GetDescription")return model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()?AptValue::of(utf8(model_.items[static_cast<std::size_t>(model_.selected)].description)):AptValue::of("");
+    if (path == "_global.CIC") { // ChallengeInfo component natives (registered by 82640290)
+        if(method=="RefreshData"){if(!args.empty()&&arg(0).to_boolean())refresh_cic();return {};} // 82640380: nothing unless param 0 is true
+        if(method=="IsImageEnabled")return AptValue::of(cic_image_);                       // 826404D8
+        if(method=="GetImage")return AptValue::of(cic_image_name_);                         // 826404E8
+        if(method=="IsDescriptionEnabled")return AptValue::of(cic_description_);           // 826404F8
+        if(method=="GetDescription")return AptValue::of(cic_description_text_);             // 82640508
     }
     if(path=="_global.Mission"){
         if(method=="IsObjectivesEnabled")return AptValue::of(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].objectives.empty());
@@ -298,6 +310,26 @@ AptValue ChallengeMapScreen::invoke(const AptValue& object, std::string_view met
         return AptValue::of(utf8(format_number(static_cast<std::int64_t>(arg(0).to_number()))));
     events_.push_back("unhandled call " + path + "." + std::string(method));
     return {};
+}
+
+// CIC.RefreshData(true), 82640380: the current listing node (the selected row once its details are shown) is asked for its
+// image (node vt+0xC 82D0D4D8 -> handler vt+0xC 82648108: fe_locations only) and its description (node vt+8 82D0D4A0 ->
+// handler 826480A0 -> 826448D8: a challenge's localized Description, an fe_locations Description id; false for other classes).
+// An image is enabled when the handler returns a name; the description flag is GetDescription's result.
+void ChallengeMapScreen::refresh_cic() {
+    cic_image_ = cic_description_ = false;
+    cic_image_name_.clear();
+    cic_description_text_.clear();
+    if (model_.selected < 0 || static_cast<std::size_t>(model_.selected) >= model_.items.size()) return;
+    const auto& item = model_.items[static_cast<std::size_t>(model_.selected)];
+    cic_image_name_ = !item.image.empty() ? item.image : location_image ? location_image(item.mission_id) : std::string{};
+    if (cic_image_name_.size() > 255) cic_image_name_.resize(255); // byte_830B88B1: 256 bytes
+    cic_image_ = !cic_image_name_.empty();
+    // byte_830B89B2 holds 400 bytes of the string id (fe_locations) or localized text (challenges); the port's rows carry the
+    // localized text, so it is not cut here.
+    cic_description_text_ = utf8(item.description);
+    cic_description_ = !cic_description_text_.empty();
+    if (cic_image_) events_.push_back("CIC image " + cic_image_name_);
 }
 
 AptValue ChallengeMapScreen::fe_challenge_map(std::string_view method, std::span<const AptValue> args) {
@@ -344,7 +376,10 @@ AptValue ChallengeMapScreen::fe_challenge_map(std::string_view method, std::span
         return array({AptValue::of(static_cast<double>(static_cast<int>(m.cursor[0]))), AptValue::of(static_cast<double>(static_cast<int>(m.cursor[1])))});
     if (method == "IsSelectAvailable") // sub_8262E778
         return AptValue::of(selected_item&&selected_item->selectable&&(!details_||selected_item->can_travel));
-    if (method == "GetMapHelperInfoString") { // sub_8262EC30
+    // 8264BB10: the current node's row (vt+0x2C) -> HasHelper (node vt+0x34 82D0D5A8 -> handler 826485A0: true only for map_filter
+    // / map_listing rows) -> GetHelper (82D0D5D8 -> 82648608: helper field 5FBB2C3F59FC6F1A), else "#". Challenge and location
+    // rows have no helper (Item::helper empty).
+    if (method == "GetMapHelperInfoString") {
         if (m.selected >= 0 && static_cast<std::size_t>(m.selected) < count && !m.items[static_cast<std::size_t>(m.selected)].helper.empty())
             return AptValue::of(utf8(m.items[static_cast<std::size_t>(m.selected)].helper));
         return AptValue::of("#");
@@ -405,6 +440,7 @@ bool PauseFrontEnd::active() const {
 void PauseFrontEnd::open_spawn_picker() {
     if (!picker_) return;
     picker_->open();
+    picker_in_set_ = true;
     state_ = State::spawn_skater;
     events.push_back("FE push spawn skater (scene)");
 }
@@ -415,6 +451,9 @@ bool PauseFrontEnd::open_screen(std::string_view row) {
     if (crossbar_.is_open()) crossbar_.leave(sound_hash(sound_crossbar_leave));
     current_ = found->second;
     current_->open();
+    screen_over_set_ = false;
+    under_.clear();
+    pop_to_world_ = false;
     state_ = State::screen;
     events.push_back("FE push " + std::string(row));
     return true;
@@ -425,8 +464,37 @@ bool PauseFrontEnd::open_screen_alone(std::string_view row) {
     if (found == screens_.end() || !found->second) return false;
     current_ = found->second;
     current_->open();
+    screen_over_set_ = false;
+    under_.clear();
+    pop_to_world_ = false;
     state_ = State::screen;
     events.push_back("FE push " + std::string(row) + " (no crossbar)");
+    return true;
+}
+
+bool PauseFrontEnd::push_overlay(std::string_view row) {
+    const auto found = screens_.find(row);
+    if (found == screens_.end() || !found->second || state_ != State::screen || !current_) return false;
+    if (current_ != found->second) under_.push_back(current_); // the same overlay again keeps what it was pushed over
+    current_ = found->second;
+    current_->open();
+    events.push_back("FE push " + std::string(row) + " (overlay)");
+    return true;
+}
+
+bool PauseFrontEnd::push_crossbar_popup(std::string_view row) {
+    const auto found = screens_.find(row);
+    if (found == screens_.end() || !found->second || state_ != State::crossbar) return false;
+    crossbar_popup_ = found->second;
+    crossbar_popup_->open();
+    events.push_back("FE popup " + std::string(row) + " (over the crossbar)");
+    return true;
+}
+
+bool PauseFrontEnd::open_screen_over_set(std::string_view row) {
+    if (!open_screen_alone(row)) return false;
+    screen_over_set_ = true;
+    events.back() += " over the set";
     return true;
 }
 
@@ -434,6 +502,10 @@ void PauseFrontEnd::toggle() {
     switch (state_) {
     case State::screen:
         if (current_) current_->close();
+        for (auto* screen : under_) if (screen) screen->close(); // the screens under an overlay leave with it
+        under_.clear();
+        pop_to_world_ = false;
+        screen_over_set_ = false;
         crossbar_.release_blur();
         state_ = State::closed;
         events.push_back("FE pop all");
@@ -446,12 +518,14 @@ void PauseFrontEnd::toggle() {
         break;
     case State::crossbar:
         if (crossbar_.closing()) return;
+        if (crossbar_popup_) { crossbar_popup_->close(); crossbar_popup_ = nullptr; } // a host-driven close takes the popup with it
         crossbar_.close();
         state_ = State::closed;
         events.push_back("FE pop crossbar");
         break;
     case State::spawn_skater:
         if (picker_) picker_->close();
+        picker_in_set_ = false;
         crossbar_.release_blur();
         state_ = State::closed;
         events.push_back("FE pop all");
@@ -473,6 +547,17 @@ void PauseFrontEnd::toggle() {
 }
 
 void PauseFrontEnd::input(FeInput input) {
+    if (crossbar_popup_) { // the popup list takes the input before the state under it (push_crossbar_popup)
+        if (state_ != State::crossbar) crossbar_popup_ = nullptr;
+        else {
+            if (crossbar_popup_->input(input)) {
+                crossbar_popup_->close();
+                crossbar_popup_ = nullptr;
+                events.push_back("FE popup closed (the crossbar is current again)");
+            }
+            return;
+        }
+    }
     if (state_ == State::crossbar && crossbar_.model().menu_level() == 2) { // StartHub ReceiveInput 0x8261B560, sub-option level
         switch (input) {
         case FeInput::up: crossbar_.navigate_sub_option(-1); return;
@@ -511,11 +596,16 @@ void PauseFrontEnd::input(FeInput input) {
                 events.push_back("FE push challenge map");
             } else if ((item->name == "SoloFreeskate" || item->name == "SoloFreeskateOptions") && (picker_ || options_)) { // Career Free Play: the skater picker (X = Settings, A = Go Skate!)
                 crossbar_.leave(sound_hash(sound_crossbar_leave));
-                if (picker_) { picker_->open(); state_ = State::spawn_skater; events.push_back("FE push spawn skater"); }
+                if (picker_) { picker_->open(); picker_in_set_ = false; state_ = State::spawn_skater; events.push_back("FE push spawn skater"); }
                 else { options_->open(); state_ = State::free_skate_options; events.push_back("FE push free skate options"); }
             } else if(item->name=="ResumeCareer"){
                 resume_career_=true;crossbar_.close();state_=State::closed;
                 events.push_back("FE resume career requested");
+            } else if(crossbar_.model().mode().key=="#Party Play"&&(item->name=="RestartChallenge"||item->name=="ExitPartyPlay")){
+                // ==== Party Play ==== the "#Party Play" rows ask first (0x8261C0E4 / 0x8261C5AC open a No / Yes popup over the crossbar,
+                // research/PARTY_PLAY.md section 13): the crossbar stays up and the host shows the popup (confirm_crossbar_row).
+                challenge_action_=item->name;
+                events.push_back("FE challenge action "+item->name+" (asks first)");
             } else if(item->name=="RestartChallenge"||item->name=="QuitChallenge"||item->name=="ChallengeObjectives"){
                 // ==== career chain ==== the Career Challenge rows: the menu closes (PopToState 0) and the host runs the challenge's
                 // global/restartchallenge or global/abandonchallenge handler (objectives_shared / tutorials stategraphs).
@@ -528,6 +618,7 @@ void PauseFrontEnd::input(FeInput input) {
                 crossbar_.leave(sound_hash(sound_crossbar_leave));
                 current_ = found->second;
                 current_->open();
+                screen_over_set_ = false;
                 state_ = State::screen;
                 events.push_back("FE push " + item->name);
             } else {
@@ -535,8 +626,8 @@ void PauseFrontEnd::input(FeInput input) {
             }
             return;
         }
-        case FeInput::back:
-            if (crossbar_.ready()) { crossbar_.close(); state_ = State::closed; events.push_back("FE pop crossbar"); }
+        case FeInput::back: // StartHub ReceiveInput 8261B560 case 3: fe core_b_button, then the crossbar closes
+            if (crossbar_.ready()) { crossbar_.play_native_sound(sound_hash(sound_crossbar_back)); crossbar_.close(); state_ = State::closed; events.push_back("FE pop crossbar"); }
             return;
         case FeInput::up: crossbar_.navigate_option(-1); return;
         case FeInput::down: crossbar_.navigate_option(1); return;
@@ -561,8 +652,17 @@ void PauseFrontEnd::input(FeInput input) {
                 // INFERRED from the row help ("Disable career mode and play using custom options"): Go Skate! from the Career
                 // Free Play row leaves career mode, so the crossbar becomes the FreePlay mode's (ResumeCareer goes back).
                 if (crossbar_.model().mode().key == "Career" && crossbar_.model().set_mode("FreePlay")) events.push_back("FE crossbar mode FreePlay");
+                picker_in_set_ = false;
             }
-            else { crossbar_.open(false); state_ = State::crossbar; events.push_back("FE pop spawn skater"); }
+            else { // B: 8264DF18 key 3 (any mode but 300) plays 0x4CC8B818, then 8264E3A8 sends Flow message 140 (827064D8 pops state 62)
+                crossbar_.play_native_sound(sound_hash(sound_crossbar_back));
+                if (picker_in_set_) { // the crossbar re-enters over the world, not over the set (see open_spawn_picker)
+                    picker_in_set_ = false;
+                    state_ = State::closed;
+                    events.push_back("FE pop spawn skater (set): leaving the set for the crossbar");
+                }
+                else { crossbar_.open(false); state_ = State::crossbar; events.push_back("FE pop spawn skater"); }
+            }
         }
         return;
     }
@@ -576,9 +676,31 @@ void PauseFrontEnd::input(FeInput input) {
     if (state_ == State::screen && current_) {
         if (current_->input(input)) {
             current_->close();
+            if (!under_.empty()) { // ==== skate.Park editor ==== an overlay: the screen under it stayed open and is current again
+                current_ = under_.back();
+                under_.pop_back();
+                pop_to_world_ = false;
+                events.push_back("FE pop overlay");
+                return;
+            }
+            if (std::exchange(pop_to_world_, false)) { // pushed over the game: back to it, no crossbar (TU3 state 53's B)
+                screen_over_set_ = false;
+                crossbar_.release_blur();
+                state_ = State::closed;
+                events.push_back("FE pop screen (to the world)");
+                return;
+            }
+            if (screen_over_set_) { // ==== Call Skater ==== the host leaves the set for the world, where the crossbar re-enters
+                screen_over_set_ = false;
+                state_ = State::closed;
+                events.push_back("FE pop screen (set): leaving the set for the crossbar");
+                return;
+            }
             crossbar_.open(false); // the pause blur stays up
             state_ = State::crossbar;
             events.push_back("FE pop screen");
+        } else {
+            pop_to_world_ = false; // asked for, but the screen stayed open: the request does not outlive that input
         }
         return;
     }

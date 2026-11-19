@@ -3,6 +3,7 @@
 // pushing (right then left strokes), coasting at 8 m/s, turning left/right, braking, fakie coasting - and require every tick to
 // complete (no graph diagnostics, finite pose). Prints the MotionGraph state and tree whenever they change.
 // Usage: skate3_npc_graph_smoke ASSET_ROOT GAME_DATA_DIR      (exit 0 + SKIP when the stock banks or db.big are absent)
+#include "skate3/io/long_path.hpp"
 #include "npc_graph_skater.hpp"
 #include "skate3/anim/abin.hpp"
 #include "skate3/anim/animation_banks.hpp"
@@ -21,7 +22,7 @@ using namespace skate3::viewer::npc_graph;
 int main(int argc, char** argv) {
     if (argc < 3) { std::printf("usage: %s ASSET_ROOT GAME_DATA_DIR\n", argv[0]); return 2; }
     const std::filesystem::path root = argv[1], data = argv[2];
-    if (!std::filesystem::exists(root / "private/stock/data/anim/OnBoard.abin") || !std::filesystem::exists(data / "big/db.big")) {
+    if (!skate3::io::exists(root / "private/stock/data/anim/OnBoard.abin") || !skate3::io::exists(data / "big/db.big")) {
         std::printf("npc graph smoke skipped: stock banks or db.big absent\n");
         return 0;
     }

@@ -181,7 +181,7 @@ static std::array<float, 3> tint(const assets::PreparedSky& s, float nx, float n
 
 int main() {
     // The sandbox's own skies (the Graphics Overhaul mod's data folder) are only read, for the printed reference numbers.
-    const fs::path skies = "private/mod-data/graphics-overhaul/skies";
+    const fs::path skies = "local/mod-data/graphics-overhaul/skies";
     const fs::path work = fs::temp_directory_path() / "skate3_host_sky_check";
     const auto cleanup = [&] { std::error_code ec; fs::remove_all(work, ec); assets::set_host_graphics({}); assets::host_graphics_tick(); };
     try {

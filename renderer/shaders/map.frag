@@ -1,5 +1,8 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
+#ifndef SKATE3_NO_SUBGROUP_VOTE
+#extension GL_KHR_shader_subgroup_vote : require
+#endif
 #if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
 #extension GL_EXT_spirv_intrinsics : require
 #extension GL_GOOGLE_include_directive : require
@@ -137,6 +140,7 @@ layout(location = 8) in vec3 native_n;
 layout(location = 9) in vec3 native_t;
 layout(location = 10) in vec3 native_b;
 layout(location = 11) in vec2 native_uv2;
+layout(location = 12) in vec2 tree_noise_uv; // treeanimate_defaultVS o2 (map.vert; visual_material_flags::tree_animate)
 layout(location = 0) out vec4 out_colour;
 
 const uint VIEW_LIT = 0u, VIEW_ALBEDO = 1u, VIEW_LIGHTMAP = 2u, VIEW_MATERIAL = 3u, VIEW_DECAL = 4u;
@@ -514,21 +518,36 @@ void main() {
     // the character variant (skater, board, actors) compiles.
     native_character=(m2.w & FLAG_DYNAMIC_LIT)!=0u&&m3.w!=0u;
 #endif
+    // HOST performance (research/PERFORMANCE.md): a translated world program (native_world, not glass, the lit view) reads none of the
+    // stand-in's inputs below (the six samples, the derivative normal basis, the CSM term of the lightmap): a subgroup none of whose
+    // pixels needs them skips them. Any pixel that needs them runs them with its whole subgroup, exactly as before (the implicit
+    // derivatives stay in uniform control flow: a quad never spans two subgroups).
+    const bool stand_in_inputs = !(native_world && !(pc.extra.w != 0u && (m3.x == 13u || m3.x == 16u)) && pc.mode.x == VIEW_LIT);
+    vec4 albedo = vec4(0.0), decal = vec4(0.0);
+    vec3 lightmap = vec3(0.0), masks = vec3(0.0), normal_texel = vec3(0.0), char_n = vec3(0.0), cube = vec3(0.0);
+    vec3 n = normalize(world_normal);
+    vec3 to_camera = normalize(pc.camera_position.xyz - world_position);
+    // HOST mod Live Reflections: decided here, before the stand-in inputs below (skipped for native world pixels), because the
+    // native world programs' cube lookups (s3_world_cube_grad) read it too.
+    s3_host_live_reflect = s3_frame.host_reflect.x != 0.0 && pc.camera_position.w == 0.0;
+#ifdef SKATE3_NO_SUBGROUP_VOTE
+    if (true) { // a device without fragment-stage subgroup vote (VkPhysicalDeviceSubgroupProperties): every pixel, as before
+#else
+    if (subgroupAny(stand_in_inputs)) {
+#endif
     // Sample before any discard so implicit derivatives stay in uniform control flow.
-    vec4 albedo = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv); // id 0 = white
+    albedo = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv); // id 0 = white
     // Lightmap atlas cells must not wrap or blend with neighbouring cells through
     // generated/anisotropic mips: the existing recomp's scene.hlsl records this
     // fetch as clamped, bilinear, mip 0 (canopy/awning brightness mismatch).
-    vec3 lightmap = textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb;
-    const vec3 host_baked_lightmap = lightmap; // HOST mod Dynamic Lighting: the baked value, for its occlusion only
+    lightmap = textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb;
     vec2 duv = (m2.w & FLAG_DECAL_CLAMP) != 0u ? clamp(decal_uv, 0.0, 1.0) : decal_uv;
-    vec4 decal = texture(sampler2D(textures[nonuniformEXT(m2.x)], samplers[0]), duv);
-    vec3 masks = texture(sampler2D(textures[nonuniformEXT(m2.z)], samplers[0]), uv).rgb;
+    decal = texture(sampler2D(textures[nonuniformEXT(m2.x)], samplers[0]), duv);
+    masks = texture(sampler2D(textures[nonuniformEXT(m2.z)], samplers[0]), uv).rgb;
     // Skater/board maps (dynamic path): slot 0 is white, so absence is handled by the ids.
-    vec3 normal_texel = texture(sampler2D(textures[nonuniformEXT(m2.y)], samplers[0]), uv).rgb;
+    normal_texel = texture(sampler2D(textures[nonuniformEXT(m2.y)], samplers[0]), uv).rgb;
     // Derivative normal basis of the existing retail character port
     // (retail_character_common.wgsl character_normal), evaluated in uniform flow.
-    vec3 char_n;
     {
         vec3 n0 = normalize(world_normal);
         vec3 rpos = world_position - pc.camera_position.xyz;
@@ -543,13 +562,11 @@ void main() {
     }
     // Reference cube lookup negates x and y of the reflection (retail_world.wgsl);
     // mip bias follows the reference's resolution-dependent log2(width / 640).
-    vec3 n = normalize(world_normal);
-    vec3 to_camera = normalize(pc.camera_position.xyz - world_position);
     vec3 reflected = reflect(to_camera, n);
-    s3_host_live_reflect = s3_frame.host_reflect.x != 0.0 && pc.camera_position.w == 0.0;
-    vec3 cube = s3_host_live_reflect ? texture(samplerCube(host_reflect_map, samplers[2]), -reflected, log2(float(pc.extra.x) / 640.0)).rgb
-                                     : texture(samplerCube(environment_maps[nonuniformEXT(m3.y)], samplers[2]),
-                                               vec3(-reflected.x, -reflected.y, reflected.z), log2(float(pc.extra.x) / 640.0)).rgb;
+    cube = s3_host_live_reflect ? texture(samplerCube(host_reflect_map, samplers[2]), -reflected, log2(float(pc.extra.x) / 640.0)).rgb
+                                : texture(samplerCube(environment_maps[nonuniformEXT(m3.y)], samplers[2]),
+                                          vec3(-reflected.x, -reflected.y, reflected.z), log2(float(pc.extra.x) / 640.0)).rgb;
+    }
     // Defer alpha rejection until native texture gradients have been evaluated.
     // Terminating lanes here makes subsequent native derivatives undefined.
     bool glass = pc.extra.w != 0u && (m3.x == 13u || m3.x == 16u);
@@ -578,6 +595,8 @@ void main() {
         vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
         if (!gl_FrontFacing) hn = -hn;
         // no baked value (the diagnostic slot is empty): open, fully sunlit
+        // the baked lightmap, read here (explicit mip: any control flow): the stand-in inputs above skip it for native world pixels
+        const vec3 host_baked_lightmap = m.y != 0u ? textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb : vec3(0.0);
         const float baked = m.y != 0u ? dot(host_baked_lightmap * host_baked_lightmap, vec3(0.2126, 0.7152, 0.0722)) : 0.45;
         const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
         vec3 light = host_dynamic_light(hn, world_position, baked);
@@ -596,7 +615,7 @@ void main() {
 #endif
     }
     // defaultenvironment_defaultPS ucode 62-64: lightmap^2 = min(lightmap^2, s + (0.05, 0.09, 0.13)).
-    if (world_receiver && m.y != 0u && s3_frame.flags.x != 0u && !host_dynamic)
+    if (stand_in_inputs && world_receiver && m.y != 0u && s3_frame.flags.x != 0u && !host_dynamic)
         lightmap = sqrt(min(lightmap * lightmap, vec3(s3_environment_csm(world_position)) + vec3(0.05, 0.09, 0.13)));
     bool has_decal = m2.x != 0u;
     // RECOVERED from the original decalenvironment_defaultPS (translated disassembly):
@@ -625,7 +644,9 @@ void main() {
         inputs[4]=vec4(world_position,uintBitsToFloat(s3_world_word(m3.w,material,23)));inputs[5]=vec4(0,0,0,1);inputs[6]=vec4(0,0,0,1);
         if((m2.w&2u)!=0u)inputs[5]=vec4(decal_uv.x,1.0-decal_uv.y,0,0);
         if((m2.w&128u)!=0u)inputs[1]=vec4(world_position,0);
-        if((m2.w&256u)!=0u){inputs[1]=vec4(0,0,0,1);inputs[2]=inputs[0];} // treeanimate o2 at explicit frozen animation time0
+        // Tree families: fog off; treeanimate o2 (the noise uv) from map.vert's sway when the material has its inputs (flag 4096,
+        // research/TREE_ANIMATION.md), else the frozen bridge (o2 = uv: the sway at time 0).
+        if((m2.w&256u)!=0u){inputs[1]=vec4(0,0,0,1);inputs[2]=(m2.w&4096u)!=0u?vec4(tree_noise_uv,inputs[0].zw):inputs[0];}
         if(s3_world_word(m3.w,material,25)==1u){inputs[1]=vec4(world_position,1);inputs[2]=vec4(0,0,0,1);} // simple/alphatest/water VS: o1=position, o2=fog
         const uint park_vs=s3_world_word(m3.w,material,25);
         // The proxy world (proxyworld_defaultVS, RECOVERED from its translated listing): o0.xy = uv, o1 = fog (fog factor x

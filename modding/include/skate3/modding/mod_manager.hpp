@@ -23,7 +23,7 @@ struct ModInfo {
     std::string id, name, version, author, description, main = "main.lua";
     int api = 1;
     std::filesystem::path folder;
-    bool enabled = true; // the player's choice (private/mods.txt lists the ones switched off)
+    bool enabled = true; // the player's choice (local/mods.txt lists the ones switched off)
     bool loaded = false; // running now
     std::string error;   // why it is not running (bad manifest, newer API, a script error)
 };
@@ -46,8 +46,9 @@ struct ModPad {
 
 class ModManager {
 public:
-    // mods_dir: the installed mods; private_dir: mods.txt, mod-data/<id>/, mods-backup/.
-    explicit ModManager(std::filesystem::path mods_dir = "mods", std::filesystem::path private_dir = "private");
+    // mods_dir: the installed mods; data_dir: the player's mod files (mods.txt, mod-data/<id>/, mods-backup/), local/ as the profile
+    // and caches. On first use an old private/ copy (builds before local/) is copied into it; the old copy is left in place.
+    explicit ModManager(std::filesystem::path mods_dir = "mods", std::filesystem::path data_dir = "local");
     ~ModManager();
     ModManager(const ModManager&) = delete;
     ModManager& operator=(const ModManager&) = delete;
@@ -63,7 +64,7 @@ public:
     // A file dropped on the window: a .zip is installed as a mod (and loaded); anything else goes to the mods' "file_drop" handlers.
     // False when nothing took it.
     bool file_drop(const std::filesystem::path&);
-    // Installs a mod .zip into mods/<id> (replacing an installed copy, which is moved to private/mods-backup/). Returns the id, or
+    // Installs a mod .zip into mods/<id> (replacing an installed copy, which is moved to local/mods-backup/). Returns the id, or
     // the reason it was refused.
     struct InstallResult { bool ok = false; std::string id, message; };
     InstallResult install_zip(const std::filesystem::path&);

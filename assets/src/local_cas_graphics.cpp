@@ -210,7 +210,7 @@ bool delete_local_cas_graphic(std::string_view reference) {
 #ifdef _WIN32
     const auto path = local_cas_graphic_path(reference);
     if (path.empty()) return false;
-    const std::filesystem::path trash = "private/deleted-custom-graphics";
+    const std::filesystem::path trash = "local/deleted-custom-graphics";
     std::error_code ec;
     std::filesystem::create_directories(trash, ec);
     if (ec) return false;

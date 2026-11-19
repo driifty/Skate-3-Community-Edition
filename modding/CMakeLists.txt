@@ -1,10 +1,10 @@
-# The mod system (docs/MODDING.md): Lua 5.1 mods with the `game` API, loaded from mods/. Uses the same local Lua 5.1.5 source as the
-# missions runtime (missions/README.md); the library is built here when missions are off.
+# The mod system (docs/MODDING.md): Lua 5.1 mods with the `game` API, loaded from mods/. Uses the same Lua 5.1.5 source as the missions
+# runtime (third_party/lua-5.1.5, in git); the library is built here when missions are off.
 if(NOT TARGET skate3_lua51)
   enable_language(C)
-  set(SKATE3_LUA51_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../private/third-party/lua-5.1.5/src" CACHE PATH "Owned local Lua5.1 source dependency")
+  set(SKATE3_LUA51_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../third_party/lua-5.1.5/src" CACHE PATH "Lua 5.1.5 source (third_party/lua-5.1.5, MIT, unmodified from lua.org lua-5.1.5.tar.gz)")
   if(NOT EXISTS "${SKATE3_LUA51_SOURCE}/lua.h")
-    message(FATAL_ERROR "The mod system needs the local Lua 5.1.5 source (SKATE3_LUA51_SOURCE); see missions/README.md")
+    message(FATAL_ERROR "Lua 5.1.5 source not found at ${SKATE3_LUA51_SOURCE} (third_party/lua-5.1.5 is in git)")
   endif()
   file(GLOB LUA51_SOURCES CONFIGURE_DEPENDS "${SKATE3_LUA51_SOURCE}/*.c")
   list(FILTER LUA51_SOURCES EXCLUDE REGEX "/(lua|luac|print)\\.c$")

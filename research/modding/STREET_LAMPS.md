@@ -153,3 +153,10 @@ RB + D-pad Up moved it while placing; aiming a spot "back toward the camera" was
 changes, so a reload of the same district (a new scene, Edit Skater, or the mod running a moment before the map finished) brought
 the detected lamps back. Now the engine keeps a mod's list across a load of the same district (`HostLamps::district`), and the mod
 checks about once a second that the active light count matches its list, sending it again if not.
+
+## Buttons moved off the D-pad (2026-11-19, upstream merge)
+
+The upstream merge replaced the port's own debug camera with TU3's Manual Cam (tools/deck_viewer/manual_cam.hpp): sticks, D-pad
+up / down height, D-pad left / right zoom, RT speed, B drop. Graphics Overhaul 1.9.2 moves the editor to the free buttons: A lamp,
+Y spotlight (unchanged), X remove / cancel, LB size, Back + X reset; its debug-camera toggle is both stick clicks (was D-pad Right
++ right stick click, which also zoomed).

@@ -82,16 +82,16 @@ this one.
 | Where | What |
 | --- | --- |
 | `mods/<id>/` | An installed mod: `mod.json`, Lua files, any assets. |
-| `private/mods.txt` | Which mods the player switched off (`off <id>` lines). Every other installed mod is on. |
-| `private/mod-data/<id>/` | Each mod's own writable folder: `storage.txt` (saved settings) and files the mod imports. |
-| `private/mods-backup/` | The previous copy of a mod, kept when a newer zip replaces it. |
+| `local/mods.txt` | Which mods the player switched off (`off <id>` lines). Every other installed mod is on. |
+| `local/mod-data/<id>/` | Each mod's own writable folder: `storage.txt` (saved settings) and files the mod imports. |
+| `local/mods-backup/` | The previous copy of a mod, kept when a newer zip replaces it. |
 
 Paths are relative to the game's working folder.
 
 **Installing.** A player either unzips a mod into `mods/` or drags the mod's `.zip` onto the game window. A dropped zip is
 checked (it needs a valid `mod.json`, every path must stay inside the mod, and it can unpack to at most 512 MiB), unpacked into
 `mods/<id>/` and started at once. Installing a newer zip of the same id replaces the old copy, which is moved to
-`private/mods-backup/`.
+`local/mods-backup/`.
 
 **Game Settings > Mods** lists every installed mod by name; a mod that isn't running shows its state after the name, e.g.
 "My Mod (Off)":
@@ -172,7 +172,7 @@ Every mod gets a global table `game`. Colours are `0xRRGGBB` numbers.
 | --- | --- |
 | `game.mod.id`, `.name`, `.version` | From your `mod.json`. |
 | `game.mod.path` | Your mod's folder. |
-| `game.mod.data_path` | Your writable data folder (`private/mod-data/<id>`). |
+| `game.mod.data_path` | Your writable data folder (`local/mod-data/<id>`). |
 | `game.api_version` | The API version of this game (1). |
 | `game.log(...)` | Writes a line to the game's log: `MOD <id>: ...`. Takes any values. |
 
@@ -183,7 +183,7 @@ Every mod gets a global table `game`. Colours are `0xRRGGBB` numbers.
 | `game.storage.get(key [, default])` | The saved value, or `default` (nil if not given). |
 | `game.storage.set(key, value)` | Saves at once. Values: string, number, boolean; `nil` deletes. Keys and strings cannot contain line breaks. |
 
-Stored in `private/mod-data/<id>/storage.txt`. See [section 7](#7-saving-settings).
+Stored in `local/mod-data/<id>/storage.txt`. See [section 7](#7-saving-settings).
 
 ### game.settings: menus
 
@@ -264,7 +264,7 @@ A mod can replace the detected lamps with an exact list (Graphics Overhaul's Lam
 | `game.renderer.set_lamps(list)` | This district's lamps become `list` (`{ {x, y, z}, ... }`, world metres, each a light just under a lamp's head); lights within 2.2 m of each other at one height count as one lamp, as for detected heads. An entry with six numbers `{x, y, z, dx, dy, dz}` is a **spotlight** shining along `(dx, dy, dz)` (normalized for you): a soft-edged 35 degree cone reaching about 70 m whose light carries (it fades as 1 / (1 + (d / 25 m)^2), not as a lamp's inverse square), for floodlights and stage lights. Either kind may end with a **size** (`{x, y, z, size}`, `{x, y, z, dx, dy, dz, size}`, 0.1 .. 4, default 1): its reach x size, its strength x size squared (Graphics Overhaul's Lamp Size: Small 0.5, Medium 1, Large 2). `nil` goes back to the detected lamps. The list stays across reloads of the same district; it is dropped when another district loads, and when your mod is switched off. |
 | `game.renderer.set_lamp_cursor(x, y, z [, size])` | Shows a small extra light there (an editor's cursor), at that size; no arguments hide it. |
 
-Graphics Overhaul keeps lists in `lamps/<District>.txt` (shipped with the mod) and `data:lamps/<District>.txt` (the player's edits, used first): one `x y z` per line (or `x y z dx dy dz` for a spotlight), optionally followed by a size, `#` comments, or just `auto` for the detected lamps. Its **Lamp Editor** row (Renderer Settings, off at every start) lights every lamp; while the debug camera flies, a cursor shows where the camera looks and: D-pad Up adds a lamp at the cursor; Y places a spotlight in two steps (aim at the light and press Y, then aim where the beam should land, which it follows live, and press Y again); D-pad Down removes the nearest light (within 3 m) or cancels a spotlight being placed; D-pad Left cycles the size of new lights (Small / Medium / Large, also the Lamp Size row); Back + D-pad Down goes back to the detected lamps. Each change is saved at once. To ship a district's list with the mod, copy the player's `private/mod-data/graphics-overhaul/lamps/<District>.txt` into the mod's `lamps/` folder.
+Graphics Overhaul keeps lists in `lamps/<District>.txt` (shipped with the mod) and `data:lamps/<District>.txt` (the player's edits, used first): one `x y z` per line (or `x y z dx dy dz` for a spotlight), optionally followed by a size, `#` comments, or just `auto` for the detected lamps. Its **Lamp Editor** row (Renderer Settings, off at every start) lights every lamp; while the debug camera flies (both stick clicks, or F2), a cursor shows where the camera looks and, on the buttons the Manual Cam leaves free: A adds a lamp at the cursor; Y places a spotlight in two steps (aim at the light and press Y, then aim where the beam should land, which it follows live, and press Y again); X removes the nearest light (within 3 m) or cancels a spotlight being placed; LB cycles the size of new lights (Small / Medium / Large, also the Lamp Size row); Back + X goes back to the detected lamps. Each change is saved at once. To ship a district's list with the mod, copy the player's `local/mod-data/graphics-overhaul/lamps/<District>.txt` into the mod's `lamps/` folder.
 
 Skies are decoded in the background, so `set_sky` returns at once. Supported files:
 - `.hdr` (Radiance RGBE), any size: one over 8192 × 4096 (a 16k or 32k panorama) is averaged down while it loads;
@@ -405,7 +405,7 @@ Before sharing:
 
 - Bump `version` in `mod.json`.
 - Test switching the mod off and on in Game Settings > Mods.
-- Test a fresh install: delete `private/mod-data/<id>/` and start the game.
+- Test a fresh install: delete `local/mod-data/<id>/` and start the game.
 - Don't include game files (textures, models, audio from the game). Ship only your own work.
 
 ## 10. Debugging

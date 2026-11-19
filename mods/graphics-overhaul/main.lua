@@ -5,7 +5,7 @@
 --      Night Lights  Street Lamps (Auto: lit when a custom sky is dark; On; Off), Lamp Brightness, Light Bloom
 --      Lamp Editor   Lamp Editor, Lamp Size
 --  * Street lamp lists per district (lamps/<District>.txt here, data:lamps/<District>.txt for the player's edits): see below.
---  * Control Settings > Debug Camera: when On, D-pad Right + right stick click (or F2) flies a free camera.
+--  * Control Settings > Debug Camera: when On, clicking both sticks together (or F2) flies the free camera (TU3's Manual Cam).
 --  * Drop an .hdr or .exr panorama on the game window: it is copied into this mod's data folder and shown at once.
 -- See docs/MODDING.md for the API.
 
@@ -164,11 +164,11 @@ game.events.on("file_drop", function(path)
   return true
 end)
 
--- D-pad Right + right stick click (pressed together) toggles the debug camera while it is enabled.
+-- Both stick clicks (pressed together) toggle the debug camera while it is enabled (the D-pad is the Manual Cam's height / zoom).
 game.events.on("frame", function()
   if not cfg.debug_camera then return end
-  local combo = game.input.pad_down("dpad_right") and game.input.pad_down("rs")
-  local fresh = game.input.pad_pressed("dpad_right") or game.input.pad_pressed("rs")
+  local combo = game.input.pad_down("ls") and game.input.pad_down("rs")
+  local fresh = game.input.pad_pressed("ls") or game.input.pad_pressed("rs")
   if combo and fresh then game.camera.toggle_debug() end
 end)
 
@@ -179,15 +179,15 @@ end)
 -- A list is one light per line: "x y z" a lamp (world metres, the light just under the lamp's head, shining all round), or
 -- "x y z dx dy dz" a spotlight shining along (dx, dy, dz) (a 35 degree cone, about 70 m; floodlights, stage lights); either may end
 -- with a size (0.5 Small, 1 Medium (the default), 2 Large: the reach x size, the strength x size^2); "#" starts a comment; a file whose only content is "auto" means "use the detected lamps" (so a player can go back from a shipped list).
--- Lamp Editor (Renderer Settings): lamps are lit and, while the debug camera flies (D-pad Right + right stick click), a small
--- glowing cursor shows where the camera looks. The editor's buttons work only then (they are free in the debug camera, which uses
--- A / X for speed, B to drop the skater, LB / RB for height):
---   D-pad Up            adds a lamp at the cursor
---   D-pad Down          removes the light nearest the cursor (within 3 m), or cancels a spotlight being placed
+-- Lamp Editor (Renderer Settings): lamps are lit and, while the debug camera flies (both stick clicks), a small glowing cursor
+-- shows where the camera looks. The editor's buttons work only then, on the buttons the Manual Cam leaves free (it uses the
+-- sticks, the D-pad for height / zoom, RT for speed and B to drop the skater):
+--   A                   adds a lamp at the cursor
+--   X                   removes the light nearest the cursor (within 3 m), or cancels a spotlight being placed
 --   Y                   a spotlight in two steps: aim at the light and press Y (it is fixed there), then aim where its beam
 --                       should land (the beam follows the cursor) and press Y again
---   D-pad Left          cycles Lamp Size (Small / Medium / Large) for the lights you add (also a row in Renderer Settings)
---   Back + D-pad Down   throws this district's list away (back to the detected lamps)
+--   LB                  cycles Lamp Size (Small / Medium / Large) for the lights you add (also a row in Renderer Settings)
+--   Back + X            throws this district's list away (back to the detected lamps)
 -- Every change is saved at once to data:lamps/<District>.txt.
 local district = nil  -- the map the lamps below belong to
 local lamps = nil     -- this district's list ({x, y, z} each), nil = the detected lamps
@@ -270,7 +270,7 @@ local function editor_frame()
     preview[#preview + 1] = spot_entry(spot_from, cursor, size)
     game.renderer.set_lamps(preview)
   end
-  if I.pad_down("back") and I.pad_pressed("dpad_down") then
+  if I.pad_down("back") and I.pad_pressed("x") then
     lamps, spot_from = nil, nil
     save_lamps()
     game.log("lamp list for " .. district .. " cleared: the detected lamps are back")
@@ -288,7 +288,7 @@ local function editor_frame()
         game.log(string.format("spotlight added (%d lights in %s)", #lamps, district))
       end
     end
-  elseif I.pad_pressed("dpad_down") then
+  elseif I.pad_pressed("x") then
     if spot_from then
       spot_from = nil
       game.renderer.set_lamps(lamps)
@@ -298,14 +298,14 @@ local function editor_frame()
       local i = nearest(lamps, cursor, 3)
       if i then table.remove(lamps, i); save_lamps(); game.log("light removed (" .. #lamps .. " left in " .. district .. ")") end
     end
-  elseif I.pad_pressed("dpad_up") and cursor then
+  elseif I.pad_pressed("a") and cursor then
     start()
     local lamp = {cursor[1], cursor[2], cursor[3]}
     if size ~= 1 then lamp[4] = size end
     lamps[#lamps + 1] = lamp
     save_lamps()
     game.log(string.format("lamp added at %.1f %.1f %.1f (%d in %s)", cursor[1], cursor[2], cursor[3], #lamps, district))
-  elseif I.pad_pressed("dpad_left") then
+  elseif I.pad_pressed("lb") then
     cfg.lamp_size = cfg.lamp_size % 3 + 1
     save()
     game.log("lamp size: " .. lamp_size_names[cfg.lamp_size])

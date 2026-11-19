@@ -1143,6 +1143,18 @@ void ModManager::Impl::register_mods_screen() {
 ModManager::ModManager(fs::path mods_dir, fs::path private_dir) : impl_(std::make_unique<Impl>()) {
     impl_->mods_dir = std::move(mods_dir);
     impl_->private_dir = std::move(private_dir);
+    // The player's mod files moved from private/ to local/ (the profile and caches' folder): copy an old copy over once.
+    if (impl_->private_dir == fs::path("local")) {
+        std::error_code ec;
+        const fs::path old = "private";
+        for (const char* name : {"mods.txt", "mod-data", "mods-backup"})
+            if (fs::exists(old / name, ec) && !fs::exists(impl_->private_dir / name, ec)) {
+                fs::create_directories(impl_->private_dir, ec);
+                fs::copy(old / name, impl_->private_dir / name, fs::copy_options::recursive, ec);
+                impl_->say(std::string("MODS copied ") + (old / name).generic_string() + " to " + (impl_->private_dir / name).generic_string() +
+                           (ec ? " (failed: " + ec.message() + ")" : ""));
+            }
+    }
 }
 ModManager::~ModManager() {
     while (!impl_->loaded.empty()) impl_->unload(impl_->loaded.back()->id, false);

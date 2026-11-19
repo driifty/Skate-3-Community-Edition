@@ -8,6 +8,7 @@
 //  - installing a mod .zip, and refusing an unsafe one.
 // Run with the working directory set to the drop-in sandbox (the front end's game data); it writes only to its temporary folder.
 #include "../../viewer/examples/pause_menu_host.hpp"
+#include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/host_settings.hpp"
@@ -76,7 +77,7 @@ int main(int argc, char** argv) {
     const fs::path root = fs::temp_directory_path() / "skate3_mods_check";
     std::error_code ec;
     fs::remove_all(root, ec);
-    const fs::path mods = root / "mods", priv = root / "private";
+    const fs::path mods = root / "mods", priv = root / "local";
     const auto cleanup = [&] {
         assets::set_apt_hud_palette({});
         assets::set_host_graphics({});
@@ -143,8 +144,8 @@ int main(int argc, char** argv) {
         // ---- the front end
         viewer::host::PauseMenuOptions o;
         o.crossbar_mode = "FreePlay";
-        o.exe_image = "private/menu/tu3-mapped.bin";
-        o.game_big_dir = fs::path("private/game-data/big");
+        // the game files from SETUP.cmd\'s "skate 3 files" (your ISO + TU3): db.big and the crossbar image mapped from default.xex + TU3
+        o.game_big_dir = assets::find_cas_game_file("big/db.big").parent_path();
         o.mute_audio = true;
         auto host = viewer::host::PauseMenuHost::load(o);
         check(bool(host), "front end loaded");
@@ -263,9 +264,9 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 12 && !assets::host_graphics().debug_camera; ++k) { press(assets::FeInput::right); if (!assets::host_graphics().debug_camera) { press(assets::FeInput::left); press(assets::FeInput::down); } }
         check(assets::host_graphics().debug_camera, "the Debug Camera row turns the camera tool on");
         assets::take_debug_camera_toggle();
-        mm.frame(1. / 60., {0x0008 | 0x0080, 0, 0}); // D-pad Right + right stick click
-        check(assets::take_debug_camera_toggle(), "D-pad Right + right stick click asks for the debug camera");
-        mm.frame(1. / 60., {0x0008 | 0x0080, 0, 0});
+        mm.frame(1. / 60., {0x0040 | 0x0080, 0, 0}); // both stick clicks
+        check(assets::take_debug_camera_toggle(), "both stick clicks ask for the debug camera");
+        mm.frame(1. / 60., {0x0040 | 0x0080, 0, 0});
         check(!assets::take_debug_camera_toggle(), "holding them does not toggle again");
 
         // ---- Enabled: switching a mod off in its submenu
@@ -279,7 +280,7 @@ int main(int argc, char** argv) {
         print_shown("in HUD Colours, switched off");
         check(assets::apt_hud_palette() == assets::AptHudPalette{}, "switching HUD Colours off puts the retail colours back");
         check(!has(u"HUD Text Colour") && has(u"Enabled"), "its settings leave the submenu (Enabled stays)");
-        check(read(priv / "mods.txt").find("off hud-colours") != std::string::npos, "the choice is saved in private/mods.txt");
+        check(read(priv / "mods.txt").find("off hud-colours") != std::string::npos, "the choice is saved in local/mods.txt");
         press(assets::FeInput::right);
         pump();
         tick(60);

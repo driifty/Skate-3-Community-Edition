@@ -8,6 +8,7 @@
 //   pops         recorded pop events whose trick reached a *_G clip
 // Usage: skate3_npc_line_replay ASSET_ROOT GAME_DATA_DIR TU3_IMAGE regular|goofy CHALLENGE...   (exit 0 + SKIP when the inputs are absent)
 #define _CRT_SECURE_NO_WARNINGS
+#include "skate3/io/long_path.hpp"
 #include "challenge_ai_lines.hpp"
 #include "npc_graph_skater.hpp"
 #include "npc_intents.hpp"
@@ -246,7 +247,7 @@ Report replay(const lw::ChallengeLines& lines, const std::unordered_map<int, lw:
 int main(int argc, char** argv) {
     if (argc < 6) { std::printf("usage: %s ASSET_ROOT GAME_DATA_DIR TU3_IMAGE regular|goofy CHALLENGE...\n", argv[0]); return 2; }
     const std::filesystem::path root = argv[1], data = argv[2], image = argv[3];
-    if (!std::filesystem::exists(root / "private/stock/data/anim/OnBoard.abin") || !std::filesystem::exists(data / "big/miscload.big") || !std::filesystem::exists(image)) {
+    if (!skate3::io::exists(root / "private/stock/data/anim/OnBoard.abin") || !skate3::io::exists(data / "big/miscload.big") || !skate3::io::exists(image)) {
         std::printf("line replay skipped: stock banks, miscload.big or the TU3 image absent\n");
         return 0;
     }

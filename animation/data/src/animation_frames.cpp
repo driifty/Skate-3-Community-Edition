@@ -344,6 +344,12 @@ const ClipFrames& AnimationFrames::clip(std::string_view name) const {
     return resolve(entry, [&] { return decode_clip(*banks_[entry.bank], entry.offset, coverage_); });
 }
 
+ClipFrames AnimationFrames::decode(std::string_view name) const {
+    const auto it = clips_.find(abin::to_ascii_upper(name));
+    if (it == clips_.end()) fail("Missing stock animation clip " + std::string(name));
+    return decode_clip(*banks_[it->second->bank], it->second->offset, coverage_);
+}
+
 const ReferencePose& AnimationFrames::reference_pose(std::uint64_t source_offset) const {
     return reference_pose_in(0, source_offset);
 }

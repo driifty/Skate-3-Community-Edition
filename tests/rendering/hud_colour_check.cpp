@@ -1,6 +1,7 @@
 // HOST check: the APT recolour behind the HUD Colours mod (game.hud.set_colours); its menu rows are skate3_mods_check.
-// Run with the working directory set to the drop-in sandbox (its private/ has the game data); needs no window or GPU.
+// Run with SETUP.cmd's "skate 3 files" set up (SKATE3_FILES or a parent folder); needs no window or GPU.
 #include "../../viewer/examples/pause_menu_host.hpp"
+#include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include <array>
 #include <cmath>
@@ -23,8 +24,8 @@ int main() {
         assets::set_apt_hud_palette({});
         viewer::host::PauseMenuOptions o;
         o.crossbar_mode = "FreePlay";
-        o.exe_image = "private/menu/tu3-mapped.bin";
-        o.game_big_dir = std::filesystem::path("private/game-data/big");
+        // the game files from SETUP.cmd\'s "skate 3 files" (your ISO + TU3): db.big and the crossbar image mapped from default.xex + TU3
+        o.game_big_dir = assets::find_cas_game_file("big/db.big").parent_path();
         o.mute_audio = true;
         auto host = viewer::host::PauseMenuHost::load(o);
         check(bool(host), "front end loaded");

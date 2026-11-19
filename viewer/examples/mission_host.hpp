@@ -1,5 +1,6 @@
 #pragma once
 #include "skate3/missions/entry.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/mission_entry.hpp"
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/hud_central.hpp"
@@ -136,7 +137,7 @@ private:
     // the attrib world collections (inherited fields resolved).
     std::map<std::string,std::array<float,8>> map_info_;
     void read_map_info(const std::filesystem::path& file){
-        std::ifstream in(file);std::string line;
+        skate3::io::ifstream in(file);std::string line;
         while(std::getline(in,line)){
             std::vector<std::string> f;std::size_t at=0;
             for(std::size_t tab;(tab=line.find('\t',at))!=std::string::npos;at=tab+1)f.push_back(line.substr(at,tab-at));
@@ -188,7 +189,7 @@ private:
     // by h_F391D911B79101B2 as eChallengeFlow.Lose -> CentralMessageHALIDChallengeFailed -> the end screen.
     std::optional<float> follow_remaining_;
     bool leader_end_volume_reached_{};
-    std::uint64_t failures_{};
+    std::uint64_t failures_{}, timer_ends_{};
     std::string last_failed_id_,failed_message_;
     static std::string format_objective(std::string value,std::optional<float> distance_meters){
         constexpr std::string_view token="{0:distance.1}";
@@ -256,6 +257,12 @@ public:
     }
     const std::string& active_district()const{return active_district_;}
     const missions::Mission* catalog_mission(std::string_view id)const{return catalog_.find(id);}
+    // ==== loading times ==== the Challenge Map's location rows as "id=world" (SKATE3_TEST_TELEPORT list)
+    std::vector<std::string> location_ids()const{
+        std::vector<std::string> out;
+        for(const auto& d:catalog_.map_districts)for(const auto& location:d.locations)out.push_back(location.id+"="+location_world(d,location));
+        return out;
+    }
     std::string destination_district(std::string_view id)const{
         for(const auto& location:catalog_.locations)if(location.id==id)return catalog_.district;
         for(const auto& d:catalog_.map_districts)for(const auto& location:d.locations)if(location.id==id)return location_world(d,location);
@@ -271,7 +278,7 @@ public:
         if(district=="DIST_University")return "private/University.skate";
         const auto name=std::string(district.starts_with("DIST_")?district.substr(5):district);
         const auto root=std::filesystem::path("private/missions/city-maps");
-        if(!std::filesystem::exists(root/(name+".json")))return {};
+        if(!skate3::io::exists(root/(name+".json")))return {};
         return root/"maps"/(name+".skate");
     }
     // The running challenge (after accept, until completion / leaving), and how many accepts there have been.
@@ -298,6 +305,7 @@ public:
         follow_remaining_=10.f; // AddHUDCountdownTimer(10.0) in h_7D651E5976F7947C
         std::cout<<"MISSION_FOLLOW leader in FTLEndVolume: distance meter hidden, 10 s remaining timer started"<<'\n';}
     std::uint64_t failures()const{return failures_;} // challenge failed count (the failed central message edge)
+    std::uint64_t timer_ends()const{return timer_ends_;} // challenge countdown timers that reached zero (fe timer_end)
     const std::string& last_failed_id()const{return last_failed_id_;}
     const std::string& failed_message()const{return failed_message_;}
     std::uint64_t completions()const{return completions_;} // MISSION_COMPLETE count (the central message edge)
@@ -498,7 +506,8 @@ public:
                 const auto match=missions::evaluate_map_filter(m,filter);
                 if(!match.error.empty())throw std::runtime_error("Original map filter "+filter.id+" failed: "+match.error);
                 if(!match.value.value_or(false))continue;
-                assets::ChallengeMapModel::Item row;row.mission_id=m.id;row.text=text(m.title);row.description=text(m.description);row.helper=category.helper;
+                // No helper text: TU3's HasHelper (826485A0) is true only for map_filter / map_listing rows (the category above).
+                assets::ChallengeMapModel::Item row;row.mission_id=m.id;row.text=text(m.title);row.description=text(m.description);
                 row.can_travel=anywhere(m)||m.district==active_district_||!district_map(m.district).empty();row.can_sign_up=row.can_travel&&(!m.owned_objectives.empty()||(m.family=="tutorial"&&!m.objectives.empty()));
                 for(auto index:m.owned_objectives)if(index<m.objectives.size()&&!m.objectives[index].label_hint.empty())row.objectives.push_back(text(m.objectives[index].label_hint));
                 if(m.start)row.map_offset=map_offset(m.district,(*m.start)[12],(*m.start)[14]); // the cursor; its ChallengeIcon is not ported
@@ -510,7 +519,9 @@ public:
         const auto lower=[](std::string v){for(auto& c:v)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return v;};
         for(const auto& d:catalog_.map_districts){ // retail listing order; destinations in another district need cross-district travel (not wired for locations yet)
             assets::ChallengeMapModel::Item district;district.text=text(d.title);district.helper=text(d.helper);
-            for(const auto& location:d.locations){assets::ChallengeMapModel::Item row;row.mission_id=location.id;row.text=text(location.title);row.description=text(location.description);row.helper=row.description;
+            // A location row has no helper text (HasHelper 826485A0: map_filter / map_listing only); its description and photo
+            // show in the details panel (CIC, ChallengeMapScreen::location_image).
+            for(const auto& location:d.locations){assets::ChallengeMapModel::Item row;row.mission_id=location.id;row.text=text(location.title);row.description=text(location.description);
                 const auto world=location_world(d,location);row.can_travel=!world.empty()&&(iequals(world,active_district_)||!district_map(world).empty());
                 // A skate.Park row draws no map icon: the icon block is suppressed for IsSkatePark worlds (their rows show a park screenshot).
                 if(!location.id.starts_with("park:"))row.map_offset=map_offset(d.world,location.transform[12],location.transform[14]);
@@ -538,7 +549,10 @@ public:
         return std::nullopt;
     }
     missions::Point teleport_to(std::string_view id){
-        for(const auto& location:catalog_.locations)if(location.id==id){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<'\n';return {s[12],s[13],s[14]};}
+        // ==== teleport-respawn ==== the district's own fe_locations rows teleport through the locator too (cTeleportManager::
+        // TeleportLocalToWorldLocation 82864628, onboard 0: the map's Location rows): without the matrix the viewer fell back to its
+        // HOST drop at the locator (+1 m, no Teleporting 702, no skeleton reset), which kicked a riding / airborne skater off the board.
+        for(const auto& location:catalog_.locations)if(location.id==id){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;teleport_matrix_=s;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<'\n';return {s[12],s[13],s[14]};}
         for(const auto& d:catalog_.map_districts)for(const auto& location:d.locations)if(location.id==id&&iequals(location_world(d,location),active_district_)){runtime_.reset();entries_.leave();reset();const auto& s=location.transform;teleport_matrix_=s;std::cout<<"MISSION_MAP location "<<location.id<<" locator="<<location.locator<<" district="<<location_world(d,location)<<'\n';return {s[12],s[13],s[14]};}
         const auto* m=catalog_.find(id);if(freeplay_||!m||!m->start||m->district!=active_district_||(!content_browser_&&!career_.available(id)))throw std::runtime_error("Invalid or locked map mission entry");
         runtime_.reset();entries_.leave();initial_=m;reset();const auto& s=*m->start;teleport_matrix_=s; // "Go there": the challenge's start (MapStartLocation / Location)
@@ -703,6 +717,7 @@ public:
             if(runtime_&&follow_remaining_){ // one 60 Hz objective tick of the remaining timer
                 *follow_remaining_-=1.f/60.f;
                 if(*follow_remaining_<=0.f){
+                    ++timer_ends_; // TimerHUD::UpdateTime 82663940: GlobalFEPlaySound fe timer_end (0xA2855FF0) when the countdown reaches zero
                     fail_follow("FollowTheLeaderRemainingTimer expired: eChallengeFlow.Lose");}
             }
             // Out of range (PROVISIONAL, user playtest 2026-11-03: retail fails a follower beyond FTLMaxFollowDistance).
