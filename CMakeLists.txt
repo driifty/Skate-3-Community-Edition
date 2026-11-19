@@ -72,6 +72,12 @@ include(CTest)
 # The XEX2 reader (research/XEX_READER.md): the game and the build's TU3 code generation map your own default.xex + TU3
 # with it. In-repo code, no SDK.
 add_subdirectory(xex)
+# HOST diagnostic: a sampling profiler for the running game (research/PERFORMANCE.md). Not built by default:
+# cmake --build <dir> --config Release --target skate3_perf_sampler
+if(WIN32)
+  add_executable(skate3_perf_sampler EXCLUDE_FROM_ALL tools/perf_sampler/perf_sampler.cpp)
+  target_compile_options(skate3_perf_sampler PRIVATE /W4 /WX /permissive-)
+endif()
 if(BUILD_TESTING)
   # Long paths: the skate3::io wrappers on a > 300-character folder chain, and no plain opens left in the shipped code
   # (after merging a branch that adds some: skate3_long_paths_check <repo> --fix).

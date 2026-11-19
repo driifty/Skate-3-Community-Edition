@@ -167,6 +167,12 @@ std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel&,
 // whose hand geometry has no finger joints. Zero preserves the authored mesh.
 std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterModel&, std::span<const Mat4> joints,
                                                          float hand_curl_radians = 0.f);
+// The same two skinnings written into `out` (out.size() == model.vertices.size()), no allocation; bit-identical to the vector
+// versions (the same IEEE operations in the same order per component; SSE lanes only run the four matrix rows side by side).
+// research/PERFORMANCE.md.
+void skin_rigid_vertices_into(const assets::SkaterModel&, std::span<const Mat4>, std::span<assets::SkateVertex> out);
+void skin_character_vertices_into(const assets::SkaterModel&, std::span<const Mat4> joints, std::span<assets::SkateVertex> out,
+                                  float hand_curl_radians = 0.f);
 // Board-only pose adapter based on TU3 worker 82DB993C..A55C. Uses the native
 // common -X axle reference with opposite front/rear wheel subtraction order.
 // Host float policy; full animated carrier/wobble controller remains separate.

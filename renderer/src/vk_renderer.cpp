@@ -360,6 +360,25 @@ struct VulkanRenderer::Impl {
     std::array<Buffer, frames_in_flight> debug_lines{};
     std::array<void*, frames_in_flight> debug_mapped{};
     std::array<Buffer, frames_in_flight> board_vertices{};
+    // FrameParams::board_vertex_changes per frame slot (research/PERFORMANCE.md): the ranges written by the host since the slot's buffer
+    // was last filled; `board_stale` = fill it whole. Every draw call notes its changes into every slot first, so a slot that is filled
+    // gets all changes made while it was in flight.
+    std::array<std::vector<std::pair<std::uint32_t, std::uint32_t>>, frames_in_flight> board_pending{};
+    std::array<bool, frames_in_flight> board_stale{true, true};
+    std::array<std::size_t, frames_in_flight> board_filled_count{};
+    void note_board_changes(const FrameParams& p) {
+        if (!p.board_vertex_changes_known) {
+            board_stale.fill(true);
+            for (auto& v : board_pending) v.clear();
+            return;
+        }
+        for (std::size_t k = 0; k < frames_in_flight; ++k) {
+            if (board_stale[k]) continue;
+            auto& v = board_pending[k];
+            v.insert(v.end(), p.board_vertex_changes.begin(), p.board_vertex_changes.end());
+            if (v.size() > 8192) { v.clear(); board_stale[k] = true; }
+        }
+    }
     // Dynamic shadows and deck occlusion (research/SHADOWS.md).
     VkFormat shadow_ds_format = VK_FORMAT_UNDEFINED;
     VkImage shadow_ds = VK_NULL_HANDLE;
@@ -3073,6 +3092,7 @@ struct VulkanRenderer::Impl {
         destroy(map_vertices);
         destroy(prop_vertices); destroy(prop_indices);
         for (auto& b : board_vertices) destroy(b);
+        board_stale.fill(true);
         model_vertex_first = model_vertex_count = 0;
         destroy(map_indices);
         destroy(map_materials);
@@ -4357,6 +4377,7 @@ struct VulkanRenderer::Impl {
     // `offscreen` (draw_offscreen): the frame is drawn into offscreen_targets at that size and read back into `capture`; the
     // swapchain is not acquired, written or presented, so the window keeps showing the last presented frame.
     bool draw(const FrameParams& p, Capture* capture, const Extent* offscreen = nullptr) {
+        note_board_changes(p); // first: the host counts these changes as taken by this call, whatever happens below
         if (offscreen) {
             if (!capture || !offscreen->width || !offscreen->height) return false;
         } else {
@@ -4544,11 +4565,32 @@ struct VulkanRenderer::Impl {
                 destroy(buffer);
                 buffer = make_buffer(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                board_stale[frame] = true;
             }
             void* mapped = nullptr;
             check(vkMapMemory(device, buffer.memory, 0, size, 0, &mapped), "vkMapMemory(board)");
-            std::memcpy(mapped, p.board_vertices.data(), static_cast<std::size_t>(size));
+            auto& pending = board_pending[frame];
+            if (board_stale[frame] || board_filled_count[frame] != p.board_vertices.size()) {
+                std::memcpy(mapped, p.board_vertices.data(), static_cast<std::size_t>(size));
+            } else { // only the ranges written since this slot was filled (merged, in order)
+                std::sort(pending.begin(), pending.end());
+                const std::size_t n = p.board_vertices.size();
+                std::size_t i = 0;
+                while (i < pending.size()) {
+                    std::size_t first = pending[i].first, end = std::size_t{pending[i].first} + pending[i].second;
+                    for (++i; i < pending.size() && pending[i].first <= end; ++i) end = std::max(end, std::size_t{pending[i].first} + pending[i].second);
+                    end = std::min(end, n);
+                    if (first < end)
+                        std::memcpy(static_cast<assets::SkateVertex*>(mapped) + first, p.board_vertices.data() + first, (end - first) * sizeof(assets::SkateVertex));
+                }
+            }
+            static const bool verify_upload = [] { char* v = nullptr; std::size_t l = 0; const bool on = _dupenv_s(&v, &l, "SKATE3_VERIFY_BOARD_UPLOAD") == 0 && v && *v == '1'; std::free(v); return on; }();
+            if (verify_upload && std::memcmp(mapped, p.board_vertices.data(), static_cast<std::size_t>(size)) != 0)
+                std::cout << "BOARD_UPLOAD_MISMATCH slot " << frame << " vertices " << p.board_vertices.size() << '\n';
             vkUnmapMemory(device, buffer.memory);
+            pending.clear();
+            board_stale[frame] = false;
+            board_filled_count[frame] = p.board_vertices.size();
             board_base = -static_cast<std::int32_t>(model_vertex_first);
         }
         fit_world_shadow_frame(p.world_shadow);
@@ -5751,6 +5793,7 @@ struct VulkanRenderer::Impl {
                 destroy(label_vertices[i]);
                 destroy(debug_lines[i]);
                 destroy(board_vertices[i]);
+                board_stale[i] = true;
             }
             destroy(collision);
             destroy(lines);

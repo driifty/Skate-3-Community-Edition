@@ -590,7 +590,8 @@ struct DebugViewer::Impl {
     // `slot`: the bundle's look slot (actor_looks[slot - 1]; 0 none), shared by the instances of one bundle.
     struct ExtraActor { std::shared_ptr<assets::SkaterModel> model; std::vector<Mat4> poses; std::vector<assets::SkateVertex> hidden; bool dirty = true; std::uint32_t slot = 0;
                         std::uint32_t vertex_first = 0; // its slice of the skater model's vertices
-                        Vec3 box_min{}, box_max{}; }; // the world box of its last skinned vertices (the renderer's per-instance cull)
+                        Vec3 box_min{}, box_max{}; // the world box of its last skinned vertices (the renderer's per-instance cull)
+                        float slice_top = -INFINITY; }; // the highest vertex y of its posed_board slice (-1e4 while hidden)
     std::vector<render::FrameParams::ActorView> actor_views; // FrameParams::actor_instances, rebuilt each frame
     std::vector<ExtraActor> extra_actors;
     // Per look slot: i_colorize_red, i_colorize_blue, opacity (FrameParams::actor_looks); each bundle's materials in
@@ -613,6 +614,11 @@ struct DebugViewer::Impl {
     };
     std::vector<ExtraBundleSource> extra_bundle_sources;
     std::size_t player_vertex_end = 0; // posed_board: [0, board_vertex_count) board, then the character up to here, then the extra actors
+    std::vector<std::size_t> actor_offsets; // each extra actor's first vertex in posed_board
+    // posed_board ranges [first, count) written since the renderer last took them (FrameParams::board_vertex_changes); all of it
+    // when board_changes_all. Cleared after the frame's draw calls (research/PERFORMANCE.md).
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> board_changes;
+    bool board_changes_all = true;
     double extra_actor_ms = 0.0; std::uint64_t extra_actor_frames = 0; // skinning time since the last fps print
     float character_hand_curl{};
     std::array<float,2> board_steering{};
@@ -818,8 +824,19 @@ struct DebugViewer::Impl {
                               settings.self_bias, settings.blur_bias, fit.weights_5, fit.weights_3};
             // 827FC4D0's far-set scan: the highest AABB top of every renderable shadow-view entity; the host's share is the posed
             // board / character / living-world actor stream (hidden actor slots sit at y = -1e4).
+            // The same maximum as one pass over the whole stream: the player's range, then each actor slice's own maximum in stream order
+            // (kept since its last skinning: slices only change when skinned).
             character_top = -INFINITY;
-            for (const auto& v : posed_board) character_top = std::max(character_top, v.position[1]);
+            const std::size_t player_end = std::min(player_vertex_end, posed_board.size());
+            for (std::size_t i = 0; i < player_end; ++i) character_top = std::max(character_top, posed_board[i].position[1]);
+            if (posed_board.size() > player_end)
+                for (const auto& actor : extra_actors) character_top = std::max(character_top, actor.slice_top);
+            static const bool verify_top = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_VERIFY_BOARD_UPLOAD") == 0 && v && *v == '1'; std::free(v); return on; }();
+            if (verify_top) { // HOST check: the old single pass over the whole stream
+                float scan = -INFINITY;
+                for (const auto& v : posed_board) scan = std::max(scan, v.position[1]);
+                if (std::bit_cast<std::uint32_t>(scan) != std::bit_cast<std::uint32_t>(character_top)) std::cout << "CHARACTER_TOP_MISMATCH " << scan << " vs " << character_top << '\n';
+            }
         }
         if (options.board_shadow) {
             // f_Deck_Matrix maps the game's camera space to board space (camWorld x
@@ -960,7 +977,7 @@ struct DebugViewer::Impl {
     std::optional<assets::SkateMap> live_map;
     std::optional<assets::SkaterModel> live_board;
     // ==== cloth / hair ==== TU3 ROPA over the posed character (research/CLOTH_HAIR.md): after the skinning, before the upload.
-    void apply_character_cloth(std::vector<assets::SkateVertex>& posed) {
+    void apply_character_cloth(std::span<assets::SkateVertex> posed) {
         if (character_cloth_dirty) {
             character_cloth.reset();
             if (character && !character->cloth.empty()) {
@@ -2530,6 +2547,8 @@ struct DebugViewer::Impl {
             else params.show_board = false;
         }
         params.board_vertices = {};
+        params.board_vertex_changes = {};
+        params.board_vertex_changes_known = false;
         params.actor_instances = {};
         params.board_stream_includes_actor = false;
         params.shadows.enabled = false;
@@ -2568,41 +2587,37 @@ struct DebugViewer::Impl {
                 if (board_trucks_hidden)
                     for (std::size_t i = 0; i < 6; ++i)
                         for (unsigned c = 0; c < 3; ++c) for (unsigned r = 0; r < 3; ++r) poses[i][c * 4 + r] = 0.f;
-                if (extra_actors.empty()) {
-                    posed_board = skin_rigid_vertices(*rigid_board, poses);
-                    if (character) {
-                        const bool posed = character_poses.size() == character->skin->joint_names.size();
-                        auto body_vertices = posed ? skin_character_vertices(*character, character_poses, character_hand_curl) : character->vertices;
-                        if (posed) apply_character_cloth(body_vertices);
-                        posed_board.insert(posed_board.end(), body_vertices.begin(), body_vertices.end());
-                        params.board_stream_includes_actor = posed;
-                        params.show_skater = false;
-                    }
-                    player_vertex_end = posed_board.size();
-                } else {
-                    // The board and the character are rewritten every frame at the front; the extra actors follow, in
-                    // instance order (the merged upload's order), and keep their slices until their poses change.
-                    const auto skin_start = std::chrono::steady_clock::now();
-                    const auto board_vertices = skin_rigid_vertices(*rigid_board, poses);
-                    std::vector<assets::SkateVertex> body_vertices;
-                    if (character) {
-                        const bool posed = character_poses.size() == character->skin->joint_names.size();
-                        body_vertices = posed ? skin_character_vertices(*character, character_poses, character_hand_curl) : character->vertices;
-                        if (posed) apply_character_cloth(body_vertices);
-                        params.board_stream_includes_actor = posed;
-                        params.show_skater = false;
-                    }
-                    const std::size_t head = board_vertices.size() + body_vertices.size();
-                    std::vector<std::size_t> offsets(extra_actors.size());
-                    std::size_t total = head;
-                    for (std::size_t a = 0; a < extra_actors.size(); ++a) { offsets[a] = total; total += extra_actors[a].model->vertices.size(); }
-                    if (posed_board.size() != total || player_vertex_end != head) {
-                        posed_board.resize(total);
-                        for (auto& actor : extra_actors) actor.dirty = true;
-                    }
-                    std::copy(board_vertices.begin(), board_vertices.end(), posed_board.begin());
-                    std::copy(body_vertices.begin(), body_vertices.end(), posed_board.begin() + static_cast<std::ptrdiff_t>(board_vertices.size()));
-                    player_vertex_end = head;
+                // posed_board: [board | character | extra actors in instance order]. The board and the character are skinned into it every
+                // frame; an extra actor keeps its slice until its poses change (`dirty`). Skinning writes in place (no per-frame vectors),
+                // and the renderer is told which ranges changed (board_changes) so it copies only those into its frame buffers
+                // (research/PERFORMANCE.md). The vertices are bit-identical to the old copy-out skinning.
+                const auto skin_start = std::chrono::steady_clock::now();
+                const std::size_t board_size = rigid_board->vertices.size();
+                const bool body_posed = character && character_poses.size() == character->skin->joint_names.size();
+                const std::size_t body_size = character ? character->vertices.size() : 0;
+                const std::size_t head = board_size + body_size;
+                actor_offsets.resize(extra_actors.size());
+                std::size_t total = head;
+                for (std::size_t a = 0; a < extra_actors.size(); ++a) { actor_offsets[a] = total; total += extra_actors[a].model->vertices.size(); }
+                bool all_changed = false;
+                if (posed_board.size() != total || player_vertex_end != head) {
+                    posed_board.resize(total);
+                    for (auto& actor : extra_actors) actor.dirty = true;
+                    all_changed = true;
+                }
+                skin_rigid_vertices_into(*rigid_board, poses, std::span(posed_board.data(), board_size));
+                if (character) {
+                    const std::span body(posed_board.data() + board_size, body_size);
+                    if (body_posed) {
+                        skin_character_vertices_into(*character, character_poses, body, character_hand_curl);
+                        apply_character_cloth(body);
+                    } else std::copy(character->vertices.begin(), character->vertices.end(), body.begin());
+                    params.board_stream_includes_actor = body_posed;
+                    params.show_skater = false;
+                }
+                player_vertex_end = head;
+                if (!all_changed) board_changes.push_back({0u, static_cast<std::uint32_t>(head)});
+                if (!extra_actors.empty()) {
                     std::vector<std::size_t> order;
                     for (std::size_t a = 0; a < extra_actors.size(); ++a) {
                         auto& actor = extra_actors[a];
@@ -2613,28 +2628,36 @@ struct DebugViewer::Impl {
                         }
                         order.push_back(a);
                         actor.dirty = false;
+                        if (!all_changed) board_changes.push_back({static_cast<std::uint32_t>(actor_offsets[a]), static_cast<std::uint32_t>(actor.model->vertices.size())});
                     }
                     // Each changed instance skins into its own slice, so they run in parallel.
                     std::for_each(std::execution::par, order.begin(), order.end(), [&](std::size_t a) {
                         auto& actor = extra_actors[a];
                         const std::size_t slots = actor.model->skin ? actor.model->skin->joint_names.size() : rigid_body_count(*actor.model);
-                        auto* out = posed_board.data() + offsets[a];
+                        const std::span out(posed_board.data() + actor_offsets[a], actor.model->vertices.size());
                         if (!actor.poses.empty() && actor.poses.size() == slots) {
-                            const auto skinned = actor.model->skin ? skin_character_vertices(*actor.model, actor.poses) : skin_rigid_vertices(*actor.model, actor.poses);
-                            std::copy(skinned.begin(), skinned.end(), out);
+                            if (actor.model->skin) skin_character_vertices_into(*actor.model, actor.poses, out);
+                            else skin_rigid_vertices_into(*actor.model, actor.poses, out);
                             Vec3 lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
-                            for (const auto& v : skinned) {
+                            for (const auto& v : out) {
                                 lo = {std::min(lo.x, v.position[0]), std::min(lo.y, v.position[1]), std::min(lo.z, v.position[2])};
                                 hi = {std::max(hi.x, v.position[0]), std::max(hi.y, v.position[1]), std::max(hi.z, v.position[2])};
                             }
                             actor.box_min = lo;
                             actor.box_max = hi;
-                        } else std::copy(actor.hidden.begin(), actor.hidden.end(), out);
+                            actor.slice_top = hi.y;
+                        } else {
+                            std::copy(actor.hidden.begin(), actor.hidden.end(), out.begin());
+                            actor.slice_top = actor.hidden.empty() ? -INFINITY : -1.0e4f;
+                        }
                     });
                     extra_actor_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - skin_start).count();
                     ++extra_actor_frames;
                 }
+                if (all_changed || board_changes.size() > 4096) { board_changes.clear(); board_changes_all = true; } // a long held presentation
                 params.board_vertices = posed_board;
+                params.board_vertex_changes_known = !board_changes_all;
+                params.board_vertex_changes = board_changes;
                 actor_views.resize(extra_actors.size());
                 for (std::size_t a = 0; a < extra_actors.size(); ++a) {
                     const auto& actor = extra_actors[a];
@@ -2648,6 +2671,18 @@ struct DebugViewer::Impl {
             }
         }
 
+        { // HOST diagnostic (SKATE3_SKIN_HASH=1, research/PERFORMANCE.md): a hash of the skinned board / character / actor vertices,
+          // logged when it changes, so optimisations of the skinning and the living world can be checked bit for bit between runs.
+            static const bool skin_hash = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_SKIN_HASH") == 0 && v && *v == '1'; std::free(v); return on; }();
+            if (skin_hash && !posed_board.empty()) {
+                std::uint64_t h = 1469598103934665603ull;
+                const auto* bytes = reinterpret_cast<const unsigned char*>(posed_board.data());
+                const std::size_t count = posed_board.size() * sizeof(assets::SkateVertex);
+                for (std::size_t i = 0; i + 8 <= count; i += 8) { std::uint64_t w; std::memcpy(&w, bytes + i, 8); h = (h ^ w) * 1099511628211ull; }
+                static std::uint64_t logged = 0;
+                if (h != logged) { logged = h; std::cout << "SKIN_HASH tick " << (snapshot ? snapshot->sim_tick : 0) << " vertices " << posed_board.size() << " player_end " << player_vertex_end << ' ' << std::hex << h << std::dec << '\n'; }
+            }
+        }
         if (auto_exposure.enabled) { // ==== auto exposure ==== ease toward the metered goal (damping as a time constant, INFERRED)
             params.world_exposure += (auto_exposure.goal - params.world_exposure) * (1.f - std::exp(-dt / std::max(auto_exposure.damping, .01f)));
             if (!pending_capture && presented >= auto_exposure.next_sample) {
@@ -2870,6 +2905,9 @@ struct DebugViewer::Impl {
             }
         }
         const bool dump_presented = !present_dump.folder.empty();
+        // The renderer takes this frame's posed_board changes in every draw call below; a held presentation draws nothing and keeps them.
+        const bool board_taken = (photo_frame && photo_params) || !presentation_held;
+        struct TakeBoardChanges { Impl* v; bool taken; ~TakeBoardChanges() { if (taken) { v->board_changes.clear(); v->board_changes_all = false; } } } take_board_changes{this, board_taken};
         if (photo_frame && photo_params) { // ==== skater photo ==== its own off-screen target (TU3 RenderMan +664); nothing presented
             // (photo_params without photo_frame is the Replay Editor's look for this frame: drawn and presented below)
             Capture photo;
