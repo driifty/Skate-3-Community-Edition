@@ -74,6 +74,14 @@ const std::uint32_t map_world_frag_spv[] =
 const std::uint32_t map_character_frag_spv[] =
 #include "map_character.frag.spv.inc"
     ;
+// The same two fragment shaders without the subgroup-vote skip (research/PERFORMANCE.md): for a device whose fragment stage has no
+// subgroup vote operations.
+const std::uint32_t map_worldplain_frag_spv[] =
+#include "map_worldplain.frag.spv.inc"
+    ;
+const std::uint32_t map_characterplain_frag_spv[] =
+#include "map_characterplain.frag.spv.inc"
+    ;
 const std::uint32_t ui_vert_spv[] =
 #include "ui.vert.spv.inc"
     ;
@@ -884,6 +892,26 @@ struct VulkanRenderer::Impl {
             if (!cmd_set_checkpoint || !get_checkpoint_data) cmd_set_checkpoint = nullptr, get_checkpoint_data = nullptr;
         }
         std::cout << "FULLSCREEN_EXCLUSIVE " << (full_screen_exclusive ? "disallowed" : "not controllable (no VK_EXT_full_screen_exclusive)") << '\n';
+    }
+
+    // The map fragment shaders: with the subgroup-vote skip when the fragment stage has subgroup vote operations (every current
+    // desktop driver), else the *plain build of the same source (research/PERFORMANCE.md).
+    bool fragment_subgroup_vote() const {
+        VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        properties.pNext = &subgroup;
+        vkGetPhysicalDeviceProperties2(physical, &properties);
+        char* v = nullptr; std::size_t n = 0; // SKATE3_SUBGROUP_VOTE=0: the plain shaders (A / B, tests)
+        const bool off = _dupenv_s(&v, &n, "SKATE3_SUBGROUP_VOTE") == 0 && v && *v == '0'; std::free(v);
+        return !off && (subgroup.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) && (subgroup.supportedOperations & VK_SUBGROUP_FEATURE_VOTE_BIT);
+    }
+    std::span<const std::uint32_t> map_world_frag() const {
+        static const bool vote = fragment_subgroup_vote();
+        return vote ? std::span<const std::uint32_t>(map_world_frag_spv) : std::span<const std::uint32_t>(map_worldplain_frag_spv);
+    }
+    std::span<const std::uint32_t> map_character_frag() const {
+        static const bool vote = fragment_subgroup_vote();
+        return vote ? std::span<const std::uint32_t>(map_character_frag_spv) : std::span<const std::uint32_t>(map_characterplain_frag_spv);
     }
 
     std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags wanted) const {
@@ -3082,8 +3110,7 @@ struct VulkanRenderer::Impl {
         const auto hash_words=[](std::span<const std::uint32_t> words){return cache_hash(std::span<const char>(reinterpret_cast<const char*>(words.data()),words.size()*sizeof(std::uint32_t)));};
         // Keyed by every map shader variant: the world vertex / fragment pair and the character fragment shader (map.vert is the first key).
         std::uint64_t variants=14695981039346656037ull;
-        for(const auto words:{std::span<const std::uint32_t>(map_world_vert_spv),std::span<const std::uint32_t>(map_world_frag_spv),
-                              std::span<const std::uint32_t>(map_character_frag_spv)}){variants^=hash_words(words);variants*=1099511628211ull;}
+        for(const auto words:{std::span<const std::uint32_t>(map_world_vert_spv),map_world_frag(),map_character_frag()}){variants^=hash_words(words);variants*=1099511628211ull;}
         VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
         // The enabled device features are part of the driver's pipeline key: a BC-enabled device (world textures) misses every entry a
         // device without it saved, and the driver did not add the new pipelines to the shared blob (2 s per load, 2026-11-10).
@@ -4126,7 +4153,7 @@ struct VulkanRenderer::Impl {
         // one (map_world.vert / .frag: the map and prop buffers) or the character one (map.vert + map_character.frag: the actor and board
         // ranges). HOST: the driver compiles them on parallel workers (the pipeline cache is internally synchronized and a compile
         // shares no state), the largest (character) shaders first; the pipelines and their states are unchanged.
-        const std::span<const std::uint32_t> wv=map_world_vert_spv,wf=map_world_frag_spv,cv=map_vert_spv,cf=map_character_frag_spv;
+        const std::span<const std::uint32_t> wv=map_world_vert_spv,wf=map_world_frag(),cv=map_vert_spv,cf=map_character_frag();
         {
             load_map_pipeline_cache();
             const std::array<std::function<VkPipeline()>,mp_count> jobs{
