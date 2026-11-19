@@ -60,7 +60,7 @@ struct Metrics {
 class BailBonus {
 public:
     static BailBonus load(const std::filesystem::path& db_big) {
-        const auto db = assets::load_attrib_database(db_big);
+        const auto db_shared = assets::shared_attrib_database(db_big); const auto& db = *db_shared;
         const auto* row = db.find_collection("scoring_wipeouts", "default");
         if (!row) throw std::runtime_error("Missing scoring_wipeouts/default");
         // layout +2100 + 80 i (skate3_hom.rs S3_CURVES, the Skate 3 skaterschema order)

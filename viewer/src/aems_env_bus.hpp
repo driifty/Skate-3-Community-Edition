@@ -439,7 +439,7 @@ public:
             0xE9E26ECCA2D28D11ull, 0x81504B05719020A0ull, 0x433B43350289C6CEull, 0xFC50736430148B30ull, 0x35B87D3598BAD8E5ull,
             0x58C65800CA17ACD9ull, 0x9BAA927DA7AA8970ull, 0x7492F9438252B839ull, 0x843273C75A0984F5ull, 0x7B2416B80E3BA149ull,
             0xD6812FA712AACD13ull, 0x796D8327E0995ECCull, 0xB388DAFB738410FCull, 0xEECADFA12642D9F3ull};
-        const auto db = assets::load_attrib_database(db_big);
+        const auto db_shared = assets::shared_attrib_database(db_big); const auto& db = *db_shared;
         constexpr std::uint64_t kClass = 0x204CAC1FD77088B8ull;
         for (const auto& c : db.collections()) {
             if (c.class_key != kClass) continue;

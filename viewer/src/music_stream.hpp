@@ -45,7 +45,7 @@ struct MusicPcm {
 inline std::shared_ptr<const MusicPcm> load_music_wav(const std::filesystem::path& path) {
     skate3::io::ifstream f(path, std::ios::binary);
     if (!f) return nullptr;
-    std::vector<std::uint8_t> b((std::istreambuf_iterator<char>(f)), {});
+    std::vector<std::uint8_t> b = skate3::io::read_rest(f);
     const auto le32 = [&](std::size_t o) { return o + 4 <= b.size() ? std::uint32_t(b[o]) | (std::uint32_t(b[o + 1]) << 8) | (std::uint32_t(b[o + 2]) << 16) | (std::uint32_t(b[o + 3]) << 24) : 0u; };
     const auto le16 = [&](std::size_t o) { return o + 2 <= b.size() ? std::uint32_t(b[o]) | (std::uint32_t(b[o + 1]) << 8) : 0u; };
     if (b.size() < 12 || std::memcmp(b.data(), "RIFF", 4) != 0 || std::memcmp(b.data() + 8, "WAVE", 4) != 0) return nullptr;

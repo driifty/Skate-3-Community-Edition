@@ -71,7 +71,7 @@ struct WheelsTuning {
 
 inline WheelsTuning load_wheels_tuning(const std::filesystem::path& db_big) {
     WheelsTuning t;
-    const auto db = assets::load_attrib_database(db_big);
+    const auto db_shared = assets::shared_attrib_database(db_big); const auto& db = *db_shared;
     const auto* c = db.find_collection("aud_general", "wheels");
     if (!c) throw std::runtime_error("db.big has no aud_general wheels");
     const auto field = [&](std::uint32_t low) -> const assets::AttribValue* {

@@ -9,9 +9,10 @@
 #include <string_view>
 
 namespace skate3::viewer::frame_profile {
-enum Section : unsigned { frame, ticks, control_tick, graph_tick, grind_query, graph_core, game_owner, go_pre, go_offboard_in, go_post_input, go_select, go_update, go_biped_update, go_biped_drives, go_biped_finish, fg_grab, fg_toolkit, fg_geometry, line_candidates, mesh_query, geo_edges, geo_lines, go_post, lab_tick, post_lab, pool_contacts, prop_tick, prop_fade, prop_rebuild, prop_upload, prop_place, world_copy, particles, audio, camera_tick, render, count };
+enum Section : unsigned { frame, ticks, control_tick, graph_tick, grind_query, graph_core, game_owner, go_pre, go_offboard_in, go_post_input, go_select, go_update, go_biped_update, go_biped_drives, go_biped_finish, fg_grab, fg_toolkit, fg_geometry, line_candidates, mesh_query, geo_edges, geo_lines, go_post, lab_tick, post_lab, pool_contacts, prop_tick, prop_fade, prop_rebuild, prop_upload, prop_place, world_copy, particles, audio, camera_tick, render, living_world, hud, spawner, census, count };
 inline constexpr std::array<const char*, count> kNames{"frame", "ticks", "control_tick", "graph_tick", "grind_query", "graph_core", "game_owner", "go_pre", "go_offboard_in", "go_post_input", "go_select", "go_update", "go_biped_update", "go_biped_drives", "go_biped_finish", "fg_grab", "fg_toolkit", "fg_geometry", "line_candidates", "mesh_query", "geo_edges", "geo_lines", "go_post", "lab_tick", "post_lab", "pool_contacts",
-                                                       "prop_tick", "prop_fade", "prop_rebuild", "prop_upload", "prop_place", "world_copy", "particles", "audio", "camera_tick", "render"};
+                                                       "prop_tick", "prop_fade", "prop_rebuild", "prop_upload", "prop_place", "world_copy", "particles", "audio", "camera_tick", "render",
+                                                       "living_world", "hud", "spawner", "census"};
 // 0 off, 1 once a second (SKATE3_FRAME_PROFILE=1), 2 every frame (SKATE3_FRAME_PROFILE=frames: a FRAME_PROFILE_FRAME line per frame
 // with the sections that ran, for finding single slow frames).
 inline int mode() {

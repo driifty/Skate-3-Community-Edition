@@ -363,7 +363,9 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
         auto shared_collections = std::make_shared<const StockCollections>(StockCollections::load(paths.db_big));
         step("collections");
         const StockCollections& collections = *shared_collections;
-        auto source = std::make_shared<const StockAnimation>(paths.asset_root);
+        // ==== performance ==== one set of banks per process (the AI skaters' GraphAssets share it), every clip prepared on a worker
+        auto source = StockAnimation::shared(paths.asset_root);
+        source->start_warming();
         step("animation");
         auto graphs = StockGraphs::load(paths.asset_root);
         step("graphs");

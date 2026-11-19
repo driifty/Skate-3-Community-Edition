@@ -10,7 +10,7 @@
 namespace skate3::viewer::audio {
 // Bed path only. Optional authored AEMS transition layer/shared buses are still open.
 class WorldAmbienceEngine {
-    skate3::assets::AttribDatabase db_;
+    std::shared_ptr<const skate3::assets::AttribDatabase> db_; // shared_attrib_database (research/PERFORMANCE.md)
     std::filesystem::path region_root_, decoded_;
     std::string map_;
     AudioRegions regions_;
@@ -27,13 +27,13 @@ class WorldAmbienceEngine {
     static MixMapRuntime load_mixmap(const std::filesystem::path& path) {
         skate3::io::ifstream f(path,std::ios::binary);
         if(!f) throw std::runtime_error("Missing ambience MixMap");
-        std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(f)),{});
+        std::vector<std::uint8_t> bytes=skate3::io::read_rest(f);
         return MixMapRuntime::from_bytes(bytes);
     }
 public:
     WorldAmbienceEngine(const std::filesystem::path& db,const std::filesystem::path& mixmap,
                         std::filesystem::path regions,std::filesystem::path decoded,float gain)
-        :db_(skate3::assets::load_attrib_database(db)),region_root_(std::move(regions)),
+        :db_(skate3::assets::shared_attrib_database(db)),region_root_(std::move(regions)),
          decoded_(std::move(decoded)),mixmap_(load_mixmap(mixmap)),base_gain_(std::clamp(std::isfinite(gain)?gain:0.f,0.f,1.f)) {
         for(std::size_t i=1;i<=4;++i) mixmap_.set_input(mixmap_keys::master,i,32767);
         for(const auto id:{1u,2u,5u}) mixmap_.set_input(mixmap_keys::obj(0,1,0),id,32767);
@@ -42,7 +42,7 @@ public:
     void update(const std::string& map,float x,float z,float dt) {
         if(map!=map_) {
             auto regions=AudioRegions::load(region_root_/(map+".s3argn"));
-            auto zones=load_world_ambience_zones(db_,regions);
+            auto zones=load_world_ambience_zones(*db_,regions);
             voice_.reset();state_={};regions_=std::move(regions);zones_=std::move(zones);map_=map;
         }
         const auto desired=regions_.key(x,z).value_or(0);

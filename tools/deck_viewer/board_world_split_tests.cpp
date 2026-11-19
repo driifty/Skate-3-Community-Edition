@@ -31,9 +31,44 @@ void add_box(std::vector<Triangle>& out, Vec3 o, float w, float h, float d, std:
     const int f[12][3]{{0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7}, {0, 1, 5}, {0, 5, 4}, {1, 2, 6}, {1, 6, 5}, {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7}};
     for (const auto& q : f) out.push_back(tri(p[q[0]], p[q[1]], p[q[2]], 0, 0, surface));
 }
+
+// HOST performance (research/PERFORMANCE.md): the parallel build (chunked per-triangle tables, the triangle hierarchy's top halves
+// on their own threads) must build exactly the serial build's world: every table, both hierarchies and their orders.
+void parallel_build_identical() {
+    skate3::CollisionAsset big;
+    big.name = "parallel";
+    std::mt19937 rng(77);
+    std::uniform_real_distribution<float> where(-900.f, 900.f), lift(-5.f, 40.f), size(0.05f, 6.f);
+    for (int k = 0; k < 300000; ++k) {
+        const Vec3 o{where(rng), lift(rng), where(rng)};
+        const Vec3 b{o.x + size(rng), o.y + size(rng) - 3.f, o.z + size(rng)}, c{o.x - size(rng), o.y + size(rng), o.z + size(rng)};
+        // runs of 1..40 triangles per (mesh, cluster); every 997th a degenerate one (left out and counted)
+        const auto cluster = static_cast<std::uint32_t>(k / (1 + k % 40));
+        if (k % 997 == 0) big.triangles.push_back(tri(o, o, o, 0, cluster, 3));
+        else big.triangles.push_back(tri(o, b, c, 0, cluster, static_cast<std::uint16_t>(1 + k % 7)));
+    }
+    std::size_t invalid_parallel = 0, invalid_serial = 0;
+    bw::BoardWorld::set_parallel_build(true);
+    const bw::BoardWorld parallel = bw::retail_collision_world(big, &invalid_parallel);
+    bw::BoardWorld::set_parallel_build(false);
+    const bw::BoardWorld serial = bw::retail_collision_world(big, &invalid_serial);
+    bw::BoardWorld::set_parallel_build(true);
+    check(invalid_parallel == invalid_serial && invalid_serial > 0, "parallel build: the same invalid triangles left out");
+    check(parallel.triangles().size() == serial.triangles().size(), "parallel build: the same triangle count");
+    check(parallel.structure_fingerprint() == serial.structure_fingerprint(), "parallel build: identical tables and hierarchies");
+    std::uniform_real_distribution<float> probe(-950.f, 950.f), len(-30.f, 30.f);
+    for (int q = 0; q < 2000; ++q) {
+        const skate3::viewer::reference::offboard::Vector3 a{probe(rng), probe(rng) * 0.05f, probe(rng)};
+        const skate3::viewer::reference::offboard::Vector3 e{a.x + len(rng), a.y + len(rng), a.z + len(rng)};
+        if (parallel.line_candidates(a, e, 0.3f) != serial.line_candidates(a, e, 0.3f)) { check(false, "parallel build: line candidates"); break; }
+    }
+    std::printf("parallel build: %zu triangles (%zu left out), fingerprint %016llx\n", parallel.triangles().size(), invalid_parallel,
+                static_cast<unsigned long long>(parallel.structure_fingerprint()));
+}
 } // namespace
 
 int main() {
+    parallel_build_identical();
     skate3::CollisionAsset asset;
     asset.name = "split";
     // the static part: a 400 x 400 m ground of 10 m cells, one retail-like cluster per 4 x 4 cells

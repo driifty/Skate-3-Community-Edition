@@ -59,7 +59,7 @@ void ProfileSave::open(const std::filesystem::path& dir) {
     if (!skate3::io::exists(source, ec)) { stats_.load(*this); return; }
     try {
         skate3::io::ifstream in(source, std::ios::binary);
-        std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        std::vector<std::uint8_t> bytes = skate3::io::read_rest(in);
         save_ = decode_memcard_save(unwrap_xbox_save(std::move(bytes)));
         save_.wrapped = true; // the port writes the Xbox layout whatever it read (a PS3 SKATER.P is the same payload)
         from_file_ = true;

@@ -139,6 +139,7 @@ static const skate3::viewer::host::CareerNames& career_names(){
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <atomic>
 #include <set>
 #include <unordered_set>
 #include <map>
@@ -381,7 +382,7 @@ static void start_cas_photo(CasPhotoJob& job,const std::filesystem::path& big_di
         auto path=assets::find_cas_game_file(relative,big_dir);
         if(path.empty())throw std::runtime_error("the game's "+relative+" was not found");
         return path;};
-    const auto db=assets::load_attrib_database(game_file("big/db.big"));
+    const auto db_shared = assets::shared_attrib_database(game_file("big/db.big")); const auto& db = *db_shared;
     job.spec=assets::load_skater_photo(db,"team_profile",0); // member 0: the player (the port's team has one active member)
     const auto bank=game_file(std::string("anim/")+(male?"cac_edit_male.abin":"cac_edit_female.abin"));
     auto pose=viewer::host::cas_photo_pose(bank,job.spec.pose_animation,male?"CAC_MALE":"CAC_FEMALE",bones);
@@ -1337,7 +1338,7 @@ static const viewer::host::CasBank* cas_edit_bank(bool female,const std::optiona
         if(path.empty()&&skate3::io::is_regular_file(c,ec))path=c;
     if(path.empty()){std::cout<<"CAS_ANIM no "<<file<<" (the game's data/anim folder)\n";return nullptr;}
     try{
-        skate3::io::ifstream in(path,std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in),{}};
+        skate3::io::ifstream in(path,std::ios::binary);std::vector<std::uint8_t> bytes=skate3::io::read_rest(in);
         slot=std::make_unique<viewer::host::CasBank>(viewer::host::CasBank::parse(std::move(bytes),file));
         std::cout<<"CAS_ANIM "<<path.string()<<": "<<slot->clip_names().size()<<" clips\n";
     }catch(const std::exception& e){std::cout<<"CAS_ANIM "<<path.string()<<" unreadable: "<<e.what()<<'\n';slot.reset();}
@@ -2174,7 +2175,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(recipe_id)park_session::park.add_piece(recipe_id,rows,o.tint.value_or(std::array<float,3>{1,1,1}));}
                     std::cout<<"PARK imported the old private/parks layout: "<<park_session::park.pieces.size()<<" pieces\n";}
                 park_session::park.record={};park_session::park.dirty=false;park_session::park_world=here_world->world;
-                if(options.game_big_dir)try{park_session::park.template_id=park_session::world_park_id(assets::load_attrib_database(*options.game_big_dir/"db.big"),here_world->world);}catch(const std::exception&){}
+                if(options.game_big_dir)try{park_session::park.template_id=park_session::world_park_id(*assets::shared_attrib_database(*options.game_big_dir/"db.big"),here_world->world);}catch(const std::exception&){}
             }
             // --park-test-piece NAME X Y Z (HOST test hook, repeatable): commit a recipe piece into the live park at load (identity rotation,
             // the recipe's default tint), then the provider's teleporter pass (0x8287B918) as a commit would run it.
@@ -2217,7 +2218,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // "default" (RECOVERED; its "freeskate" branch, a presentation flag, is not traced).
             std::string location=here_world->render_location;
             if(options.game_big_dir)try{
-                if(!assets::load_attrib_database(*options.game_big_dir/"db.big").find_collection("render_locations",location)){
+                if(!assets::shared_attrib_database(*options.game_big_dir/"db.big")->find_collection("render_locations",location)){
                     std::cout<<"WORLD render location "<<location<<" of "<<here_world->world<<" is defined in no database; using default\n";location="default";}
             }catch(const std::exception& e){std::cout<<"WORLD render location check failed: "<<e.what()<<'\n';}
             options.shadow_location=location;
@@ -2234,7 +2235,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (!menu_options.exe_image.empty()) {
                 skate3::io::ifstream in(menu_options.exe_image, std::ios::binary);
                 if (!in) throw std::runtime_error("--exe-image cannot be read: " + menu_options.exe_image.string());
-                bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                bytes = skate3::io::read_rest(in);
                 source = "image " + menu_options.exe_image.string();
             } else {
                 const bool explicit_input = !retail_xex.empty() || !retail_update.empty();
@@ -2447,7 +2448,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(policy.ambient_ai){
                 constexpr std::size_t kAmbientCast=5;
                 std::vector<AmbientCharacter> pool;
-                if(options.game_big_dir)try{pool=ambient_skater_pool(assets::load_attrib_database(*options.game_big_dir/"db.big"));}
+                if(options.game_big_dir)try{pool=ambient_skater_pool(*assets::shared_attrib_database(*options.game_big_dir/"db.big"));}
                     catch(const std::exception& e){std::cout<<"LIVING_WORLD AI skaters: db.big unreadable: "<<e.what()<<'\n';}
                 const std::size_t usable=pool.size();
                 std::erase_if(pool,[&](const AmbientCharacter& c){return c.recipe==character_model.stem().string()||std::find(lw_skate_with.begin(),lw_skate_with.end(),c.recipe)!=lw_skate_with.end();});
@@ -2501,7 +2502,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(const auto scorables=session.retail_executable?lw::load_scorables(*session.retail_executable):std::unordered_map<int,lw::Scorable>{};!scorables.empty()){
                     std::unordered_map<int,std::string> names;for(const auto& [id,s]:scorables)names[id]=s.name;lw_system->set_leader_trick_names(std::move(names));}
                 else std::cout<<"LIVING_WORLD AI skater tricks: no TU3 image (your default.xex + TU3): recorded trick names unknown, pops are ollies / random flips"<<'\n';
-                if(options.game_big_dir)try{const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                if(options.game_big_dir)try{const auto db_shared = assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                     if(const auto* c=db.find_collection("ai_skater","default")){
                         const auto f=[&](std::uint64_t key)->float{const auto* v=c->own(key);if(!v||v->raw.size()<4)throw std::runtime_error("ai_skater field missing");
                             const std::uint32_t u=(std::uint32_t(v->raw[0])<<24)|(std::uint32_t(v->raw[1])<<16)|(std::uint32_t(v->raw[2])<<8)|v->raw[3];return std::bit_cast<float>(u);};
@@ -2549,7 +2550,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // TU3 character LOD (research/RENDER_CULL_LOD.md 1.4): rendering/renderview 0xF412FC7B191F16C8, the distances
             // SceneRenderView::GetLODDistancesFromAttrib 827E1AD8 reads; without them every pedestrian stays LOD 0.
             if(options.game_big_dir)try{
-                const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                const auto db_shared = assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                 if(lw_peds)lw_system->load_animation_sets(db,*lw_peds); // the pedestrian locomotion's clips, branch windows and speed tables
                 const auto* view=db.find_collection("rendering","renderview");
                 const auto field=view?db.resolve_field(*view,0xF412FC7B191F16C8ull):std::nullopt;
@@ -2951,10 +2952,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 dropper_catalog_store=catalog;
                 std::cout<<"DROPPER catalog "<<catalog.size()<<" objects from "<<parkassets.string()<<'\n';
                 std::map<std::string,std::shared_ptr<skate3::assets::DropperObject>> loaded;
+                static const bool rgba=[]{char* v=nullptr;std::size_t n=0;const bool set=_dupenv_s(&v,&n,"SKATE3_MODEL_TEXTURES_RGBA")==0&&v&&*v&&*v!='0';std::free(v);return set;}(); // HOST A/B switch (debug_viewer.cpp)
+                // ==== performance ==== (research/PERFORMANCE.md) the catalogue's models decoded on workers up front, the first item of
+                // each name as the serial loads did; load() below takes them in the old order (notes, skips, failures unchanged) and loads
+                // any other item (another model under a name, the world DMOs) itself.
+                struct Prepared{std::uint64_t arena_id,diffuse_id;std::shared_ptr<skate3::assets::DropperObject> object;std::exception_ptr failed;};
+                std::map<std::string,Prepared> prepared;
+                {std::vector<const skate3::assets::DropperCatalogItem*> first;
+                 for(const auto& item:catalog)if(prepared.try_emplace(item.name,Prepared{item.arena_id,item.diffuse_id,nullptr,nullptr}).second)first.push_back(&item);
+                 std::vector<Prepared*> slots;for(const auto* item:first)slots.push_back(&prepared.at(item->name));
+                 std::atomic<std::size_t> next{0};
+                 const auto work=[&]{for(std::size_t k;(k=next.fetch_add(1))<first.size();){
+                     try{slots[k]->object=std::make_shared<skate3::assets::DropperObject>(skate3::assets::load_dropper_object(archive,*first[k],!rgba));}
+                     catch(...){slots[k]->failed=std::current_exception();}}};
+                 const unsigned threads=std::clamp(std::thread::hardware_concurrency(),1u,8u);
+                 std::vector<std::jthread> pool;for(unsigned t=1;t<threads;++t)pool.emplace_back(work);
+                 work();}
                 const auto load=[&](const skate3::assets::DropperCatalogItem& item){
                     auto& o=loaded[item.name];
-                    if(!o){static const bool rgba=[]{char* v=nullptr;std::size_t n=0;const bool set=_dupenv_s(&v,&n,"SKATE3_MODEL_TEXTURES_RGBA")==0&&v&&*v&&*v!='0';std::free(v);return set;}(); // HOST A/B switch (debug_viewer.cpp)
-                        o=std::make_shared<skate3::assets::DropperObject>(skate3::assets::load_dropper_object(archive,item,!rgba));
+                    if(!o){const auto p=prepared.find(item.name);
+                        if(p!=prepared.end()&&p->second.arena_id==item.arena_id&&p->second.diffuse_id==item.diffuse_id){
+                            if(p->second.failed)std::rethrow_exception(p->second.failed);
+                            o=p->second.object;}
+                        else o=std::make_shared<skate3::assets::DropperObject>(skate3::assets::load_dropper_object(archive,item,!rgba));
                         for(const auto& note:o->notes)std::cout<<"DROPPER note "<<item.name<<": "<<note<<'\n';}
                     return o;};
                 options.dropper_palette.clear();
@@ -3588,6 +3608,38 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(options.loading_tick)options.loading_tick();
         bool menu_overlays_hidden=false;
         const CollisionWorld& world = viewer.collision();
+        // ==== performance ==== (research/PERFORMANCE.md) The off-board BoardWorld and the TrajectoryWorld's margin pass read only the
+        // collision world: they build on workers from here while the setup below runs (they were ~1.3 s of main-thread work before the
+        // first frame). The viewer holds collision changes until both are done; their sites take them while world.generation() is
+        // unchanged, and build them there as before otherwise. The same objects from the same triangles either way.
+        struct Prebuilt {
+            std::uint64_t generation{};
+            std::future<std::unique_ptr<skate3::viewer::reference::trajectory::TrajectoryWorld>> trajectory;
+            std::future<std::pair<std::unique_ptr<skate3::viewer::reference::offboard::board_world::BoardWorld>, std::size_t>> board;
+        };
+        const auto prebuilt = std::make_shared<Prebuilt>();
+        prebuilt->generation = world.generation();
+        prebuilt->trajectory = std::async(std::launch::async, [&world] { return std::make_unique<skate3::viewer::reference::trajectory::TrajectoryWorld>(world); });
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        prebuilt->board = std::async(std::launch::async, [&world] {
+            const auto began = std::chrono::steady_clock::now();
+            std::size_t invalid = 0;
+            auto built = std::make_unique<skate3::viewer::reference::offboard::board_world::BoardWorld>(
+                skate3::viewer::reference::offboard::board_world::retail_collision_world(world.asset(), &invalid));
+            std::printf("LOADING board world built_ms=%.1f\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+            return std::pair{std::move(built), invalid};
+        });
+#endif
+        viewer.hold_collision_changes([prebuilt] { if (prebuilt->trajectory.valid()) prebuilt->trajectory.wait(); if (prebuilt->board.valid()) prebuilt->board.wait(); });
+        const auto prebuilt_current = [&] { return world.generation() == prebuilt->generation; };
+        const auto take_prebuilt_board = [&]() -> std::pair<std::unique_ptr<skate3::viewer::reference::offboard::board_world::BoardWorld>, std::size_t> {
+            if (!prebuilt->board.valid()) return {};
+            const auto waited = std::chrono::steady_clock::now();
+            auto built = prebuilt->board.get();
+            std::printf("LOADING board world wait_ms=%.1f\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waited).count());
+            if (!prebuilt_current()) return {};
+            return built;
+        };
         if(dump_tris){const auto& d=*dump_tris;const Vec3 lo{d[0]-d[3],d[1]-d[3],d[2]-d[3]},hi{d[0]+d[3],d[1]+d[3],d[2]+d[3]}; // ==== skate3-phys ==== --dump-tris
             for(const auto index:world.query_bounds(lo,hi)){const auto& t=world.asset().triangles[index];
                 const Vec3 a=t.points[0],b=t.points[1],c=t.points[2];const Vec3 u{b.x-a.x,b.y-a.y,b.z-a.z},v{c.x-a.x,c.y-a.y,c.z-a.z};
@@ -4515,7 +4567,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(game_owner){
             const auto& c=graph->collections();
             selector_settings=rf::StateSelectorSettings::load(c);
-            trajectory_world=std::make_unique<tr::TrajectoryWorld>(world);
+            if(prebuilt->trajectory.valid()){auto built=prebuilt->trajectory.get();if(prebuilt_current())trajectory_world=std::move(built);} // ==== performance ====
+            if(!trajectory_world)trajectory_world=std::make_unique<tr::TrajectoryWorld>(world);
             grind=std::make_unique<gro::ViewerGrind>(c,viewer.map_rails(),viewer.map_grind_extensions(),*trajectory_world);
             std::cout<<"GRINDS static provider: "<<viewer.map_rails().size()<<" rails, "<<grind->provider().primitives().size()
                      <<" primitives, "<<grind->provider().asset_count()<<" source sections (grind_world.hpp); grind manager, states 400..405 / 701\n";
@@ -4618,7 +4671,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<obo::Owner> offboard;
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(game_owner&&lab.skater()&&foot_ik&&!host_offboard){
-            offboard=obo::load(graph->collections(),graph->metadata(),lab,profile,world.asset());
+            auto [prebuilt_world,prebuilt_invalid]=take_prebuilt_board(); // ==== performance ====
+            offboard=obo::load(graph->collections(),graph->metadata(),lab,profile,world.asset(),std::move(prebuilt_world),prebuilt_invalid);
             offboard->host_ground_record_board=host_ground_record_board; // ==== mount-stance ====
             attach_grind_edges(*offboard->world);
             const auto& m=offboard->settings.metrics;
@@ -4746,7 +4800,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             spawn_deck[3]={f(d[4]),f(d[5]),f(d[6]),0.f};
             respawn.emplace(RespawnOwner{rsp::Settings::load(graph->collections()),{},nullptr,rsp::History(rsp::Candidate{spawn_deck,graph->checkpoint_stance(),false,0.f})});
             if(offboard)respawn->world=offboard->world.get();
-            else{std::size_t invalid=0;respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(world.asset(),&invalid));if(invalid)std::cout<<"RESPAWN world: "<<invalid<<" invalid triangles left out (82AC75B8)\n";
+            else{std::size_t invalid=0;if(auto [built,left_out]=take_prebuilt_board();built){respawn->own_world=std::move(built);invalid=left_out;} // ==== performance ====
+                else respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(world.asset(),&invalid));if(invalid)std::cout<<"RESPAWN world: "<<invalid<<" invalid triangles left out (82AC75B8)\n";
                 attach_grind_edges(*respawn->own_world);respawn->world=respawn->own_world.get();}
             const auto& s=respawn->settings;
             std::cout<<"RESPAWN checkpoint history (Hash_12B64C0E804B0853: height "<<s.height<<" m, radius "<<s.radius<<" m, drop "<<s.drop
@@ -4756,6 +4811,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         (void)host_respawn;
 #endif
         // ==== end respawn ====
+        if(prebuilt->trajectory.valid())(void)prebuilt->trajectory.get(); // ==== performance ==== an unused prebuilt world: freed now
+        if(prebuilt->board.valid())(void)prebuilt->board.get();
         wpo::Processed wipeout_p;                        // the Processed values of this tick (filled before selection)
         std::array<rf::Frame,24> wipeout_drive_frames{}; // Skeleton12624 consumed by this tick's drives
         rf::V4 wipeout_deck_forward_96{};                // BoardToolkit deck[2] (PrepareBoardToolkit, before the solve)
@@ -8128,7 +8185,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::vector<const lw::AiPath*> route;std::string serials;float seconds=0.f;
                             for(const auto i:leader_lines->route){route.push_back(&leader_lines->lines.paths[i]);serials+=(serials.empty()?"":",")+std::to_string(leader_lines->serials[i]);seconds+=leader_lines->lines.paths[i].seconds();}
                             if(!leader_band_loaded){leader_band_loaded=true; // ai_skater / default rubber-band fields from the user's db.big
-                                try{const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                                try{const auto db_shared = assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                                     if(const auto* c=db.find_collection("ai_skater","default")){
                                         const auto f=[&](std::uint64_t key)->float{const auto* v=c->own(key);if(!v||v->raw.size()<4)throw std::runtime_error("ai_skater field missing");
                                             const std::uint32_t u=(std::uint32_t(v->raw[0])<<24)|(std::uint32_t(v->raw[1])<<16)|(std::uint32_t(v->raw[2])<<8)|v->raw[3];return std::bit_cast<float>(u);};
@@ -9497,7 +9554,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== camera ==== the Low graph's slow motion (SlowMotionController, sim_rate.hpp): slowmotion_controller/default from db.big
             if(options.game_big_dir){
                 try{
-                    const auto db=skate3::assets::load_attrib_database(*options.game_big_dir/"db.big");
+                    const auto db_shared = skate3::assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                     const auto* row=db.find_collection("slowmotion_controller","default");
                     if(!row)throw std::runtime_error("no slowmotion_controller/default");
                     const auto curve=db.resolve_field(*row,0xACD9D371834D4577ull),fps=db.resolve_field(*row,0x340E0FAA2438D48Dull); // timescale, fps_at_scale_one
@@ -9846,7 +9903,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== world DMOs ==== CensusMan's dynamic-object turn (world_dmos.hpp): every 4th lab tick (EvaluateCensus 826B71F0's round robin), the
         // cull then the spawn around the skater (local_skater's position / velocity, as the living world's census); a map's first evaluation is the
         // initial fill (budget 100). The live props with a world locator's id are its objects.
-        const auto world_dmo_census=[&]{
+        const auto world_dmo_census=[&]{const skate3::viewer::frame_profile::Scope profile_census(skate3::viewer::frame_profile::census); // HOST diagnostic
             const auto stem=options.map.stem().string();
             if(world_dmos::locators.empty()||world_dmos::stem!=stem)return;
             if(dropper_live::dragging||push_live.active)return;                       // HOST: a prop index is held (RB carry / off-board pushing)
@@ -10285,7 +10342,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(debug_cam){debug_cam_fov=debug_cam->frame.fov_degrees;debug_cam.reset();std::cout<<"DEBUG_CAMERA off (F2), the skater stays\n";}
                     else{
                         if(!debug_cam_tuning&&options.game_big_dir)try{ // CameraPresentation::mDebugAttribs (ctor 8279FB38..50)
-                            const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                            const auto db_shared = assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                             if(const auto* row=db.find_collection(mc::vault_class,mc::vault_collection)){
                                 const auto value=[&](std::uint64_t key)->std::optional<float>{const auto v=db.resolve_field(*row,key);if(!v||!v->value)return std::nullopt;return v->value->as_float();};
                                 const auto v_boost=value(mc::field_boost),v_dead=value(mc::field_dead_zone),v_turn=value(mc::field_turn),v_base=value(mc::field_base);
@@ -11371,7 +11428,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     menu->pad_triggers={std::max(menu->pad_triggers[0],menu_test_pad.lt),std::max(menu->pad_triggers[1],menu_test_pad.rt)};}
                 menu->park_edit().trace_keys=!menu_inputs.empty(); // the editors' key-code trace for the controls tests
                 menu->set_challenge_active(mission_host&&mission_host->follow_active());
-                menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);
+                {const skate3::viewer::frame_profile::Scope profile_hud(skate3::viewer::frame_profile::hud);menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);} // HOST diagnostic scope
                 if(pad_trace){ // ==== pad poll rate ==== each button press the menus got (their `pressed`: down now, up last frame)
                     if(const WORD pressed=static_cast<WORD>(menu_buttons&~pad_trace_menu_buttons))
                         std::cout<<"PAD_MENU frame "<<viewer.presented_frames()<<" read "<<pad_reads<<" pressed 0x"<<std::hex<<pressed<<std::dec
@@ -12611,7 +12668,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const float hand_time=(static_cast<float>(lab.ticks())+alpha)*lab.timestep();
                     viewer.set_character_hand_curl(.72f+.10f*std::sin(hand_time*2.1f));
                 }
-                if(!lw_pedestrians.empty()||!lw_vehicles.empty()||!lw_ai_skaters.empty()||lw_system){ // ==== living world ==== advance by the physics ticks since the last frame, then pose
+                if(!lw_pedestrians.empty()||!lw_vehicles.empty()||!lw_ai_skaters.empty()||lw_system){const skate3::viewer::frame_profile::Scope profile_lw(skate3::viewer::frame_profile::living_world); // ==== living world ==== advance by the physics ticks since the last frame, then pose
                     const auto ticks=lab.ticks();const float dt=static_cast<float>(ticks-std::min(ticks,lw_last_tick))*lab.timestep();lw_last_tick=ticks;
                     if(lw_system){ // the population at the Free Play sliders' density (pause menu FreeSkateOption model)
                         lw::Settings settings;
@@ -13309,6 +13366,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(menu_test_pad.frames>0){spawner_pad.wButtons|=menu_test_pad.buttons;spawner_pad.bLeftTrigger=std::max(spawner_pad.bLeftTrigger,menu_test_pad.lt);
                     spawner_pad.bRightTrigger=std::max(spawner_pad.bRightTrigger,menu_test_pad.rt);}
                 world_spawner::trace=!menu_inputs.empty(); // the controls tests' evidence (park_editor::trace_controls)
+                const skate3::viewer::frame_profile::Scope profile_spawner(skate3::viewer::frame_profile::spawner); // HOST diagnostic
                 world_spawner::tick(viewer,*menu,{{f(d[4]),f(d[5]),f(d[6])},{f(d[24]),f(d[25]),f(d[26])},{f(d[8]),f(d[9]),f(d[10])},spawner_pad,
                                                   options.screenshot?1.0/60.0:frame_seconds,steps/60.0});
             }
@@ -13523,6 +13581,14 @@ static int deck_viewer_main(int argc,char** argv){
      if(_dupenv_s(&e,&n,"SKATE3_UNBUFFERED")==0&&e&&*e=='1'){std::setvbuf(stdout,nullptr,_IONBF,0);std::cout<<std::unitbuf;std::cerr<<std::unitbuf;}std::free(e);}
     skate3::viewer::console_filter::install(); // HOST: per-tick diagnostics stay out of an interactive console (SKATE3_VERBOSE=1 keeps them)
     viewer::audio::hidden_runs_discard_audio(argc,argv); // a --hidden run never reaches the speakers (audio_device.hpp)
+    { // ==== performance ==== (research/PERFORMANCE.md) Windows 11 may run a window that is not in front (alt-tabbed to OBS, covered,
+      // hidden) as efficiency work: E-cores, low clocks, coarse timers (EcoQoS). A game opts out: full speed whatever window has the
+      // focus. SKATE3_POWER_THROTTLING=1 leaves the default.
+        char* e=nullptr;std::size_t n=0;const bool keep=_dupenv_s(&e,&n,"SKATE3_POWER_THROTTLING")==0&&e&&*e=='1';std::free(e);
+        if(!keep){PROCESS_POWER_THROTTLING_STATE state{};state.Version=PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+            state.ControlMask=PROCESS_POWER_THROTTLING_EXECUTION_SPEED|PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;state.StateMask=0;
+            SetProcessInformation(GetCurrentProcess(),ProcessPowerThrottling,&state,sizeof state);}
+    }
     // --find-guid BIG_DIR GUID (research tool): every entry of the game's boot / load / park / missions archives and the DLC packs
     // whose bytes hold the 64-bit big-endian GUID, then exit (used to locate the skate.Park marker ribbon splines).
     // ==== cloth / hair ==== --build-skater PROFILE.txt OUT.s3skater [GAME_BIG_DIR] (test tool): builds a Create-A-Skater skater from a

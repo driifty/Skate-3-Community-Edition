@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -159,6 +160,11 @@ struct FrameParams {
     // pass. Already in world space, material ids already rebased. Copied into the
     // current frame's host-coherent buffer after its fence; no simulation writes.
     std::span<const assets::SkateVertex> board_vertices;
+    // Optional (research/PERFORMANCE.md): the ranges [first, count) of board_vertices written since the host's previous draw call
+    // that took them. With board_vertex_changes_known the renderer copies only those ranges (plus what changed while the frame
+    // slot's buffer was in flight) instead of all of board_vertices; the buffer contents are the same either way.
+    std::span<const std::pair<std::uint32_t, std::uint32_t>> board_vertex_changes;
+    bool board_vertex_changes_known = false;
     // Per extra actor instance of the stream (VisualMapData::actor_instances order): whether it is posed this frame (a hidden one's slice
     // holds collapsed vertices) and the world box of its posed vertices. The renderer leaves out hidden instances and those outside the
     // view (scene: the camera frustum + anti-frustums) or a cascade tile (x / y planes): TU3's per-entity scene / CSM culls

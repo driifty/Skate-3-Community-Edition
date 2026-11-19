@@ -461,8 +461,11 @@ struct Owner {
 };
 
 // skate-game GamePhysics / SkaterRuntime load of every off-board owner.
+// `prebuilt` (HOST performance, research/PERFORMANCE.md): the BoardWorld of this same asset, built earlier on a worker, with its count
+// of left-out triangles; null builds it here.
 inline std::unique_ptr<Owner> load(const anim::StockCollections& data, const anim::AnimationMetadata& metadata, const research::DeckLab& lab,
-                                   const research::DeckProfile& profile, const CollisionAsset& asset) {
+                                   const research::DeckProfile& profile, const CollisionAsset& asset,
+                                   std::unique_ptr<ob::board_world::BoardWorld> prebuilt = nullptr, std::size_t prebuilt_invalid = 0) {
     if (!lab.full_board() || !profile.board) throw std::runtime_error("The off-board owner needs the full seven-body board");
     ob::board_manager::runtime::PhysicsSettingsView view;
     // HOST material / volume construction values: the profile's authored part materials and enables
@@ -481,7 +484,8 @@ inline std::unique_ptr<Owner> load(const anim::StockCollections& data, const ani
     owner->truck_material = owner->authored_truck_material = view.truck_material;
     owner->deck_material = owner->authored_deck_material = view.deck_material;
     std::size_t invalid = 0; // HOST: the park / DMO soups in `asset` may hold triangles 82AC75B8 rejects (left out, not fatal)
-    owner->world = std::make_unique<ob::board_world::BoardWorld>(ob::board_world::retail_collision_world(asset, &invalid));
+    if (prebuilt) { owner->world = std::move(prebuilt); invalid = prebuilt_invalid; }
+    else owner->world = std::make_unique<ob::board_world::BoardWorld>(ob::board_world::retail_collision_world(asset, &invalid));
     if (invalid) std::printf("OFFBOARD world: %zu invalid triangles left out (triangle_from_volume 82AC75B8 rejects them)\n", invalid);
     owner->grab_registry = ob::grab_scene_game::Registry::create({}, {}, {});
     owner->selector = ob::air_selector_game::AirSelector(ob::air_selector_game::Settings::load(data));

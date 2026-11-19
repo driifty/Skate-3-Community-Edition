@@ -260,7 +260,7 @@ class BoardRollingAudio {
         const auto path = db_big.parent_path().parent_path() / "audio" / "MixMapSK8.mxb";
         skate3::io::ifstream stream(path, std::ios::binary);
         if (!stream) return {};
-        std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+        std::vector<std::uint8_t> bytes = skate3::io::read_rest(stream);
         return std::make_unique<MixMapRuntime>(MixMapRuntime::from_bytes(bytes));
     }
 

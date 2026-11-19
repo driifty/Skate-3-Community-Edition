@@ -1176,7 +1176,7 @@ private:
     static std::vector<std::uint8_t> read(const std::filesystem::path& path) {
         skate3::io::ifstream f(path, std::ios::binary);
         if (!f) throw std::runtime_error("cannot open menu asset: " + path.string());
-        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(f)), {});
+        return skate3::io::read_rest(f);
     }
 
     std::filesystem::path db_path_;
@@ -1186,7 +1186,7 @@ private:
         roster_unlocks_=o.unlocked_skater_recipes;roster_all_=o.all_skaters;
         audio_volume=std::clamp(o.audio_volume,0.f,1.f);mute_audio=o.mute_audio;
         const auto& db_path = db_path_;
-        if(skate3::io::is_regular_file(db_path)){try{sound_db=std::make_unique<assets::AttribDatabase>(assets::load_attrib_database(db_path));}catch(const std::exception& e){std::cerr<<"FE_AUDIO database unavailable: "<<e.what()<<'\n';}}
+        if(skate3::io::is_regular_file(db_path)){try{sound_db=assets::shared_attrib_database(db_path);}catch(const std::exception& e){std::cerr<<"FE_AUDIO database unavailable: "<<e.what()<<'\n';}}
         auto audio_big=o.game_big_dir?o.game_big_dir->parent_path()/"audio/audiofiles.big":resolve_demo_asset("../data/audio/audiofiles.big");
         // tools/prepare_audio.py (step "startup") writes the decoded sk8_menu bank to private/startup-audio/sk8_menu.
         if(o.decoded_fe_audio.empty()){const auto prepared=resolve_demo_asset("private/startup-audio/sk8_menu");if(skate3::io::is_directory(prepared))o.decoded_fe_audio=prepared;}
@@ -1249,7 +1249,7 @@ private:
         // alone do not describe the runtime font (notably FuturaOuterGlow).
         auto font_db=db_path;
         if(skate3::io::is_regular_file(font_db)){
-            const auto database=assets::load_attrib_database(font_db);
+            const auto database_shared = assets::shared_attrib_database(font_db); const auto& database = *database_shared;
             for(const char* file:{"futuraheavy","futurashadow","futuraoverprint","futuraglow","futuraouterglow"}){
                 const auto* row=database.find_collection("fe_fonts",file);if(!row)continue;
                 const auto value=[&](std::string_view field){auto f=database.resolve_field(*row,field);if(!f)throw std::runtime_error("Missing native font field "+std::string(field));return *f->value;};
@@ -2470,7 +2470,7 @@ private:
     bool loading_outro=false,compact_loading_=false;
     unsigned loading_frames=0;double loading_max_gap=0;
     WORD previous_buttons=0;
-    std::unique_ptr<assets::AttribDatabase> sound_db;
+    std::shared_ptr<const assets::AttribDatabase> sound_db; // shared_attrib_database (research/PERFORMANCE.md)
     std::unique_ptr<viewer::FrontendSound> frontend_sound;
     bool fe_engine=false;viewer::audio::rwac::FeHudSplices fe_hud; // FE sounds on the audio engine
     std::unique_ptr<viewer::audio::MixMapRuntime> mixmap_audio;

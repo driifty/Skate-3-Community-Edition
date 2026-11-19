@@ -45,6 +45,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -402,7 +403,19 @@ public:
     }
     // The stock Action/Motion graphs for the leader's ground riding (npc_graph_skater.hpp; research/follow_mission_animation/13 R1/R2).
     // `asset_root` holds private/stock/data/{anim,state}; `game_data` holds big/db.big. Loaded lazily by start_leader.
-    void set_leader_graph_assets(const std::filesystem::path& asset_root, const std::filesystem::path& game_data) { graph_assets_ = asset_root; graph_data_ = game_data; }
+    void set_leader_graph_assets(const std::filesystem::path& asset_root, const std::filesystem::path& game_data) {
+        graph_assets_ = asset_root; graph_data_ = game_data;
+        // HOST performance (research/PERFORMANCE.md): the shared graph assets load on a worker from here; the first ensure_graph takes
+        // them (they were ~9 ms of the frame the first AI skater appeared in). The same files, the same object.
+        if (!graph_shared_ && !graph_preload_.valid() && diag_.leader_graph && !graph_assets_.empty() && !graph_data_.empty()) {
+            graph_preload_ = std::async(std::launch::async, [root = graph_root(), data = graph_data_] {
+                std::string why;
+                auto assets = npc_graph::GraphAssets::load(root, data, why);
+                return std::pair{std::move(assets), why};
+            }).share();
+            for (const bool regular : {true, false}) start_prebuild(regular, false); // the ambient skaters' two stances
+        }
+    }
     // Challenge over. Retail ConvertToAmbientSkater keeps the skater riding as an ambient AI; with leader_ambient=1 the slot stops being the
     // leader and goes back to the ambient pool (the ambient spawner may place it on a living-world line later; the challenge line it was on is
     // never kept, its owner is destroyed with the mission). Default: it is simply removed (PROVISIONAL until play-tested).
@@ -2681,12 +2694,11 @@ private:
         if (a.graph || a.graph_failed || graph_failed_ || !diag_.leader_graph || (!a.leader && !diag_.ai_graph) || graph_assets_.empty() || graph_data_.empty()) return;
         std::string why;
         if (!graph_shared_) {
-            std::filesystem::path root = graph_assets_;
-            if (!skate3::io::exists(root / "private/stock/data/anim/OnBoard.abin") && skate3::io::exists("private/stock/data/anim/OnBoard.abin")) root = ".";
-            graph_shared_ = npc_graph::GraphAssets::load(root, graph_data_, why);
+            if (graph_preload_.valid()) { const auto& [assets, failed] = graph_preload_.get(); graph_shared_ = assets; why = failed; } // ==== performance ====
+            else graph_shared_ = npc_graph::GraphAssets::load(graph_root(), graph_data_, why);
             if (!graph_shared_) { graph_failed_ = true; std::cout << "LIVING_WORLD AI skater graph pose unavailable: " << why << '\n'; return; }
         }
-        a.graph = npc_graph::GraphDriver::create(graph_shared_, why, regular_for(a), a.leader);
+        a.graph = take_driver(regular_for(a), a.leader, why);
         if (!a.graph) { a.graph_failed = true; std::cout << (a.leader ? "MISSION_LEADER" : "LIVING_WORLD AI skater") << " graph pose unavailable: " << why << '\n'; }
         else if (a.leader) std::cout << "MISSION_LEADER graph pose: stock Action/Motion graphs drive ground riding (leader_graph=off disables)" << '\n';
         else if (!std::exchange(ai_graph_logged_, true))
@@ -3619,6 +3631,44 @@ private:
     float ai_clock_ = 1.f;
     npc_intents::AiSkaterAttributes attrs_;
     std::shared_ptr<const npc_graph::GraphAssets> graph_shared_; // the stock graphs every AI skater's driver runs on (AiSlot::graph)
+    std::shared_future<std::pair<std::shared_ptr<const npc_graph::GraphAssets>, std::string>> graph_preload_; // set_leader_graph_assets' worker
+    // HOST performance (research/PERFORMANCE.md): every AI spawn makes a fresh driver (a new actor: a new animation component); building
+    // one (SkaterAnimation's graph binding) took ~7-9 ms of the frame the skater appeared in. One fresh driver per (stance, leader) is
+    // built ahead on a worker and taken at the next spawn with that key, which starts the next one. A driver is a function of the shared
+    // assets and its key only (no state outside it), so the one taken equals one built in place.
+    struct Prebuilt { bool regular = true, leader = false; std::future<std::unique_ptr<npc_graph::GraphDriver>> driver; };
+    std::vector<Prebuilt> prebuilt_drivers_;
+    void start_prebuild(bool regular, bool leader) {
+        auto it = std::find_if(prebuilt_drivers_.begin(), prebuilt_drivers_.end(), [&](const Prebuilt& p) { return p.regular == regular && p.leader == leader; });
+        if (it == prebuilt_drivers_.end()) it = prebuilt_drivers_.insert(prebuilt_drivers_.end(), Prebuilt{regular, leader, {}});
+        auto assets = graph_shared_;
+        auto preload = graph_preload_;
+        it->driver = std::async(std::launch::async, [assets, preload, regular, leader]() -> std::unique_ptr<npc_graph::GraphDriver> {
+            auto shared = assets;
+            if (!shared && preload.valid()) shared = preload.get().first;
+            if (!shared) return nullptr;
+            std::string why;
+            return npc_graph::GraphDriver::create(shared, why, regular, leader);
+        });
+    }
+    std::unique_ptr<npc_graph::GraphDriver> take_driver(bool regular, bool leader, std::string& why) {
+        for (auto& p : prebuilt_drivers_)
+            if (p.regular == regular && p.leader == leader && p.driver.valid()) {
+                auto driver = p.driver.get();
+                start_prebuild(regular, leader);
+                if (driver) return driver;
+                break; // a failed build: once more here, for its message
+            }
+        auto driver = npc_graph::GraphDriver::create(graph_shared_, why, regular, leader);
+        if (driver && std::none_of(prebuilt_drivers_.begin(), prebuilt_drivers_.end(), [&](const Prebuilt& p) { return p.regular == regular && p.leader == leader && p.driver.valid(); }))
+            start_prebuild(regular, leader); // the next spawn with this key
+        return driver;
+    }
+    std::filesystem::path graph_root() const {
+        std::filesystem::path root = graph_assets_;
+        if (!skate3::io::exists(root / "private/stock/data/anim/OnBoard.abin") && skate3::io::exists("private/stock/data/anim/OnBoard.abin")) root = ".";
+        return root;
+    }
     std::unordered_map<std::string, bool> stances_;               // model stem -> natural stance regular (set_skater_stances)
     bool ai_graph_logged_ = false;
     std::filesystem::path graph_assets_, graph_data_;

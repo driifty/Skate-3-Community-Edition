@@ -38,7 +38,7 @@ struct PlayerFootstepTuning {
 };
 inline PlayerFootstepTuning load_player_footstep_tuning(const std::filesystem::path& db_big) {
     using namespace collision_asset_detail;
-    const auto db = skate3::assets::load_attrib_database(db_big);
+    const auto db_shared = skate3::assets::shared_attrib_database(db_big); const auto& db = *db_shared;
     const auto* owner = db.find_collection(0xC1831BDB6CB1B1EAull, 0x1ABD2984D7248589ull);
     if (!owner) throw std::runtime_error("db.big: missing retail OffBoard footstep tuning");
     const auto required = [&](const skate3::assets::AttribCollection* c, std::uint64_t field) {

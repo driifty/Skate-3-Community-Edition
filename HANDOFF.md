@@ -1,3 +1,39 @@
+OPTIMIZE (2026-11-19, Claude side session for the coordinator; user: "optimize the fuck out the game i want it to use multithreading /
+throw anything at it to make it run better without effecting functionality", "aim for idle of around 1000fps ... 1440p at 1k fps",
+"do all your work in downtown as thats the hardest area to run", then "u done any multithreading ... wait time on gpu is kinda high
+like its waiting on cpu"). Branch `optimize` off main 0da3dce, worktree `..\skate3-optimize` (junctions private, work, .deps, local,
+research\private, src\generated), test build `.TESTING BUILDS\builds\optimize` (game preset, -DSKATE3_DEPS_DIR = main's .deps; its cache
+adds /Zi + /DEBUG /OPT:REF /OPT:ICF for profiler symbols, same code), launcher `.TESTING BUILDS\optimize.bat` (DownTown, living world,
+sound on, shared config.ini then --max-frame-rate 0: uncapped, F4 toggles the cap; save copy in builds\optimize\test-data). Not merged,
+not pushed. Write-up: research/PERFORMANCE.md (method, numbers, every change and its proof). Session notes: side-session notes
+`optimize.md` (+ the measuring scripts optimize-*.ps1 and optimize\*.py there).
+- Rule kept throughout: the 60 Hz sim bit-identical (golden DownTown live-script run: POS / PARTS / TRACE / TARGETS / OFFBOARD / ANIM
+  lines + SKATE3_SKIN_HASH hashes of every skinned vertex, compared kind by kind against the unmodified game), GPU data byte-identical
+  (SKATE3_VERIFY_BOARD_UPLOAD=1), shader output 0 px different (tick-paced fixed-camera screenshots, 4 views), no FP policy change.
+- Result, DownTown 2560x1440 idle, living world, both exes with Windows power throttling off, interleaved: 327 -> 669 fps (frame 3.05 ->
+  1.49 ms); launch -> first frame 7.2 -> 5.6 s (-> ~4.6 s after the later load work below). Now GPU-limited (~1.4 ms: world opaque pass ~0.89 ms with 4x MSAA).
+- Commits: 0893e3b skinning in place (SSE) + changed-range vertex upload; 32b8284 solver passes SSE / FMA3; df34ab7 parallel cull /
+  player skinning, ReBAR stream, SKATE3_GPU_PASSES; 6d74e37 parallel collision tree; 3c38ecb off-board worlds on workers; 490c8ba shared
+  db.big; dff0f7a AES-NI + 64 KB reads; 36bf4f6 queued prop uploads (17-45 ms fade hitches); 8c581ff render thread; b88e978 power
+  throttling opt-out; 825afab map.frag skips unused stand-in inputs (subgroup vote, plain fallback). A / B switches: SKATE3_RENDER_THREAD=0,
+  SKATE3_SOLVER_FAST=0, SKATE3_CULL_THREADS=1, SKATE3_DEVICE_MAPPED=0, SKATE3_PROP_UPLOAD=sync, SKATE3_POWER_THROTTLING=1,
+  SKATE3_SUBGROUP_VOTE=0, SKATE3_COLLISION_BUILD=serial.
+- After the user's "Keep going": e0b9483 solver rows in registers (physics tick 2.44 -> 1.05 ms, bit-identical); 9cfa361 AI skater
+  graphs prebuilt (spawn ~9 -> 0.7 ms); dd02e9f animation clips prepared on a worker, one shared StockAnimation (ride worst frame 20 ->
+  5.7 ms, +154 MB); 037c8eb BIG lookups in place, parallel dropper models, world-cell read-ahead, 64 KB reads; 42230bb collision
+  chain beside the visual chain; 18cb7b0 parallel BoardWorld build (identical fingerprint). First frame now ~4.6 s (DownTown, warm).
+  More switches: SKATE3_ANIM_WARM=0, SKATE3_BOARD_BUILD=serial; diagnostics SKATE3_ANIM_SPIKE_MS, SKATE3_ANIM_WARM_TRACE.
+- Tools: tools/perf_sampler (target skate3_perf_sampler, not built by default: thread sampling profiler, .txt / .folded / .timeline;
+  6th argument `waits` keeps wait / file-read samples in the timeline).
+- Checks: ctest 212 / 212 at 490c8ba, 825afab and 18cb7b0 (Release, the test build); golden run identical after every sim-side commit;
+  --validation runs 0 messages; nothing played by a person.
+- Skate 2 Rust port review (user 2026-11-19: "have a look over its code flow for optimizations were missing"): research/PERFORMANCE.md
+  section 7. Adopted: ce9e26c the static world shadow map kept while its inputs are unchanged (idle 1966 / 1999 passes kept, 0 px,
+  SKATE3_WORLD_SHADOW_REUSE=0). The rest is already here or does not move a GPU-bound frame (mimalloc, GPU skinning, encode
+  workers, present pacing: reasons in the table).
+- FINAL (interleaved, both unthrottled, DownTown 1440p idle): unmodified 324-328 fps -> optimize 689-719 fps; launch -> first frame
+  7.34 s -> 4.61-4.70 s. Sound-on smoke run (--audio-out wav:): every audio log kind / count equals the unmodified exe's.
+
 PAD READS AT 60 HZ (2026-11-18, Claude side session for the coordinator; user: "add 60hz polling to the controller instead of the
 unlimited were doing"). Branch `pad-60hz` off main c92cdb1, worktree `..\skate3-pad-60hz` (junctions private, work,
 research\private, src\generated, .deps, local), test build `.TESTING BUILDS\builds\pad-60hz` (game preset, -DSKATE3_DEPS_DIR =
