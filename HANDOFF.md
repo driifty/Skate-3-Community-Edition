@@ -387,6 +387,377 @@ build-dist / the playtest are NOT.
 - Checked: a hidden chord bail moves the focus to the body 80 ticks after the bail (1.5 m from the board) and back at the
   respawn. Not played by the user; the far-rolling board from the clip was not reproduced.
 - career-story has the races and still needs main brought in; its session has been told.
+CAREER STORY (2026-11-14, Claude side session, branch `career-story` off main c57eb08, worktree `..\skate3-career-story`, build
+`.TESTING BUILDS\builds\career-story`; IN PROGRESS, not merged, not pushed). User goal (2026-11-14): the complete Skate 3 career
+playable from a new profile to the ending, every DLC pack included, TU3-faithful, reading the game's files at run time (no
+converted mission bundle); done = every challenge reachable / startable / failable / retryable / completable, TU3's rewards
+surviving save + reload, every cutscene and movie at its point, a scripted hidden test of every challenge and of new profile ->
+ending, research/CAREER_CHAIN.md listing every challenge, DLC working in the playtest layout. Do not merge or push until the
+user has played the test build. Plan, design, TU3 evidence and the running log: research/CAREER_STORY.md. Working notes and the
+survey reports (runtime, inventory, movies, DLC, TU3 state-graph runtime): the coordinator's shared notes folder, `career-story\`.
+- Decision: run the game's own challenge state graphs (db.big: 114 challenge_stategraph, 398 states, 955 Lua bytecode message
+  handlers `h_<key>(self, message, vars, sharedvars, globalvars)`, 280 progression actions) in a Lua built like TU3's (5.1,
+  float numbers) behind C++ natives (72 modules / 558 members used by the bytecode), instead of the packer's "followed"
+  operations and the per-family host code. The old MissionHost path keeps working until the new runtime replaces it.
+- Done (ffb2577): assets::ChallengeDb (assets/challenge_db.hpp: every challenge / progression / state-graph vault of db.big and
+  the DLC packs, one database per vault, vaulted references, blobs); float Lua (missions/CMakeLists.txt); missions::host_chunk
+  + ChallengeLua (retail chunks load on the x64 host); attrib reader fix (an empty array may be only its header at the end of a
+  vault: 7 retail vaults did not parse). Check: `skate3_challenge_db_check "..\skate 3 data\game\data" [--list] [--no-dlc]` from
+  the repo root (ctest challenge_db_retail): 702 vaults (508 base, 194 DLC), 16,350 collections, 1,316 Lua chunks all load, all
+  955 handlers define their global; 2 of 2,218 objective sources have retail syntax errors (tut_sksc_03, hom_indu_05_0).
+  Baseline ctest of the untouched branch: 193 / 194 (animation_pose_stock under --parallel 4, the known flaky one).
+- This PC's private\missions\University.s3mission is S3MIS017 (5 Nov): `skate3_mission_tests` run from the repo root fails
+  "film_univ_09 S3MIS020 fields" on main too (stale bundle; ctest runs it from the build folder, where it is skipped). Not
+  regenerated: the branch replaces the bundle with run-time reads.
+- Then (7d6952b, 868025e, b35bd02, 7b13ed9): new library `skate3_challenge` (challenge/): `graph_data` (find_challenge over the
+  main bank and each pack's bank: 679 definitions, 24 distinct graphs), `runtime` (TU3's ChallengeRuntime ported from an IDA
+  trace: FNV-keyed states, id-matched handlers, deferred ChangeState on the message queue, vars, timers, the activity lifecycle;
+  rules in research/CAREER_STORY.md section 7), `lua_values` (`self`, arrays, RefSpecs, uint64 ids with TU3's type table). All
+  907 natives TU3 binds are reporting stubs (`CHALLENGE_NATIVE missing Module.Function`), the 64 constant tables are filled
+  (research/TU3_LUA_BINDINGS.tsv / TU3_LUA_ENUMS.tsv -> challenge/src/tu3_*.inc by tools/challenge/gen_tu3_bindings.py).
+  `skate3_challenge_run "..\skate 3 data\game\data" film_univ_05 --trace --frames 120` (from the worktree root) runs the
+  retail objectives_shared graph: initial -> pin_player -> make_objectives -> prefilm_display, the scripts' own prints, 0 Lua
+  errors, then it waits for natives that are not bound yet. The single-player graphs call 374 native functions in 49 modules.
+- In progress (2026-11-14 evening): four agents trace those natives in TU3 (arguments, results, behaviour: notes folder
+  `tu3-natives-{ui,objectives,actors,presentation}.md`); one agent ports the offline mission packer
+  (tools/mission_data/prepare_district.py) to a run-time builder `challenge/src/retail_catalog*.cpp` (missions::Catalog from the
+  retail archives, checked field by field against a Python-built reference; its own build folder
+  `.TESTING BUILDS\builds\career-story-catalog`). Neither is merged into the game exe yet: the deck viewer still runs the old
+  MissionHost path on the stale bundle.
+- Then (8c08cb2, 7c3441f): the 374 natives are traced; `challenge/offline_natives` + `challenge/managers` (objective groups,
+  HUD groups, results model, presentation / highlight / indicator handles, AI slots, a Host interface: research/CAREER_STORY.md
+  section 8). A whole retail challenge runs HEADLESS: `skate3_challenge_run "..\skate 3 data\game\data" film_univ_05 --trace
+  --frames 900 --force 60 --force 90 --post 600:cMsgHUDContinue` goes from initial through countdown, challenge_running, both
+  objectives (forced), the Owned-pending timer, cleanup, killed_it, highlight_reel, end_options and complete
+  (Challenge.CompleteChallenge type 1), 0 Lua errors. Photos, Anywhere photos and the tutorials (skate.Park + Skate School)
+  reach challenge_running the same way; Own the Spot, race, Hall of Meat, contests and 1-Up stop in setup on a few unbound
+  natives. Not connected yet: objective evaluation (predicates) and the game exe.
+- Then (b58cb6b, 048ff87, 1f4c58d): more natives (FTL, Own the Spot and the tutorials reach challenge_running headless; NIS
+  natives); `challenge::build_retail_catalog` (the offline packer ported to run time: 545 missions, 231 completion actions,
+  ~300 ms, 0 differences against a Python-built reference: `skate3_retail_catalog_check "..\skate 3 data\game\data" [--reference
+  <bundle>]`); the DECK VIEWER NOW BUILDS ITS CATALOGUE FROM THE RETAIL ARCHIVES (`MISSION_CATALOG retail archives:` in the log;
+  `--mission-bundle <file>` keeps the old converted bundle), so this PC's stale S3MIS017 bundle is no longer read. Hidden muted
+  run on a scratch save copy: exit 0, SHUTDOWN clean, 0 validation messages. Launcher for the user:
+  `.TESTING BUILDS\career-story.bat` (save copy in builds\career-story\test-data, sound on like main.bat; checked hidden +
+  muted, 400 frames, exit 0). The retail state graphs still do not drive the game: challenges run on the old MissionHost path,
+  now with current data. Still converted on that path: private\mission-data\world-mapinfo.tsv, missions.csv,
+  character-unlocks.tsv.
+- Next: bind the natives (the Objectives manager over the existing objective runtime first), a ChallengeHost in the deck viewer
+  that starts the retail graph on accept and ticks it per sim frame, `objectives_shared` end to end on University, then the
+  launcher `.TESTING BUILDS\career-story.bat`.
+- Then (534e5dd .. 572b93a): objective evaluation behind the graph (Managers runs the challenge's own predicates), the 247
+  progression graphs load and run (`challenge/progression`: actions, triggers, one graph at a time), `skate3_challenge_run
+  <data> --all` (667 graphs, 0 missing natives) and `skate3_progression_run <data> --start --complete <id>[:killed] ...`.
+- Then (33bf21b, f6fba41, a228948; 2026-11-14 afternoon):
+  * GAME SIDE: `viewer/examples/challenge_bridge.hpp` (ChallengeBridge = the deck viewer's challenge::Host: starts the accepted
+    challenge's retail graph, adopts MissionHost's objective runtime, posts wipeout / trigger-volume / end-dialog / quit
+    messages, exposes pins, HUD components, timers, central messages, the end dialog and the result) and a retail-graph mode in
+    `mission_host.hpp` (graph_won = result presentation, graph_completed = career after the dialog's Continue, graph_failed,
+    graph_abandoned, graph_reposition). research/CAREER_STORY.md section 11.
+  * Headless test of that flow: `skate3_challenge_bridge_check "..\skate 3 data\game\data" ftl_univ_02 --leader-arrive 400
+    --force 500 --choice 900:continue --expect owned`, and `--all [--tsv]` over the 545 catalogue challenges (8 s): 100 end
+    Owned (films, follow, Hall of Meat, tutorials, 1-Up); photo_skate2 stops in display_photo, ownthespot in highlight_reel,
+    contest_shared in run_round, race_shared in run_heat, skate in wait_for_leader, the Own the Lot activities in
+    run_challenge: each needs its own game messages (the table is in the session notes, bridge-sweep-20261114.tsv).
+  * REWARDS / UNLOCKS per TU3 (trace `tu3-natives-progression.md` in the session notes; research/CAREER_STORY.md section 10):
+    `challenge/src/progression_rewards.cpp`: completion payment (reward blocks A / B), the unlockables table (13 categories,
+    FNV-1 ids, the packs' .unlock files), RewardTracker, teammates, team-brand bits, career start (SetFlags 4), challenges a
+    pack unlocks, the Skate 101 popup answer. `skate3_progression_run <data> --start --complete tut_sksc_01 --complete
+    ftl_univ_02 ... --list` shows every payout and unlock (ftl_univ_03 -> CHARACTERS giovanni_reda, film_skpk_univ_01 ->
+    WORLDS startpark + SKATEPARK_SET, photo_univ_05 killed -> 9375 board sales + brand tier bit 204 + clothing group 1).
+  * MISSION NPCs FROM THE RETAIL FILES (user report: no NPC at the first challenge; cause: this PC has none of the converted
+    sidecars): `challenge/retail_npcs` + `tools/deck_viewer/mission_npcs.hpp`: sign-up characters, leaders, sign-up
+    indicators, keep-others and mission props from db.big / missions.big / the packs; characters built from marquee.big.
+    `skate3_retail_npcs_check <data> [--reference <dir>] [--build .]`. Reda stands at the PCU Tour sign-up and leads it.
+  * main.cpp wiring of the bridge (`--legacy-challenge-flow` turns it off, `--challenge-trace` logs the graph's requests):
+    driven graph families so far `objectives_shared`, `photo_skate2` and `tutorials`; the others keep the host's own flow.
+- VERIFIED IN THE GAME (55e2ea8, 65df5b1; hidden muted runs on a scratch save copy, 0 validation messages, SHUTDOWN clean; logs
+  and screenshots in the session notes `runs\graph1`, `win1`, `chain1`): the career runs on `viewer/examples/retail_career.hpp`
+  (session challenge::Progression: names from the database, the save's career loaded, the five starting actions fired, unlocks
+  written to SKATER.P's UNLOCKABLES); PCU Tour on its retail graph: countdown with the player pinned, Coach Frank's callout,
+  the distance meter, the authored 100 m failure -> the graph's failed message and end screen; followed to the end
+  (`--mission-follow-diag 2`) -> Owned -> the graph's end screen ("S-S-Su-Sick!", A Continue / B Retry) -> Continue -> career
+  completion -> auto sign-up poster of Get Your Trick On. Scripted chain (`--mission-entry-input
+  "200:up,260:accept,600:force_complete,1100:accept,1300:accept,1700:force_complete,..."`): PCU Tour -> Get Your Trick On ->
+  This Is How We Do It -> Shingo's Turn starts, each on its graph, CAREER_SAVE written after each. Not presented yet (logged
+  as `CAREER_EVENT ... finished at once`): the progression graphs' cutscenes / movies / teleports (02_Reda_Passes_Baton ...).
+  Headless ctest rows: challenge_bridge_ftl_univ_02 / photo_univ_08 / film_univ_05 (need SKATE3_GAME_DATA_DIR at configure).
+- Then (a548461, 76f9d8e, fa46530): OWN THE SPOT on its retail graph (the objective runtime's banked points, the score target
+  the graph sets, cMsgDidNotGetEnoughPoints; `skate3_challenge_bridge_check <data> ots_univ_01 --points 300:999999 --force 301`
+  ends Killed with the data's targets 700 / 1000); the sweep is at 166 of 545 Owned / Killed and EVERY challenge with a walk-up
+  sign-up completes (research/CAREER_CHAIN.md regenerated). In the game (runs `fresh1`, `school1`): a new career on a fresh
+  profile (19 active challenges, PCU Tour first), Skate School `tut_sksc_01` on the `tutorials` graph through to the auto
+  sign-up of `tut_sksc_02`. The player's scoring events (sequence begin / complete, air, grind, wipeout over, session marker)
+  are posted to the running graph. Effects.StartEffect -> cMsgEffectFinished and PlayHighlightReelWithSpecifiedOrder for the
+  contest graphs. Own the Spot is driven in the game but has not been looked at there yet.
+- Then (b27cf87, f7eec61, 0017516; late afternoon 2026-11-14):
+  * `uint64_tMetaTable` gets `__eq` (challenge/src/lua_values.cpp; INFERRED: the retail scripts compare volume ids and keys
+    with `==`): before it NO graph recognised a trigger volume. Now the follow challenge runs its own 10 s remaining timer, a
+    race finishes when the player crosses its finish volume (`skate3_challenge_bridge_check <data> race_dwtn_01 --goto
+    600:FINISH` ends Killed), boundary volumes are live (skater-sized swept test in the bridge).
+  * THE CAREER RUNS TO THE FINAL MILESTONE HEADLESS: `skate3_progression_run <data> --start --complete <id>:killed ...` over the
+    144 base challenges that complete today gives 1,169,691 board sales, milestones 1..5 + final, 4 teammates, 92 unlocks,
+    115 actions, no stalled graph (session notes `career-all-killed-20261114.txt`). Two graphs had blocked everything behind
+    them: `tut_sksc_basic_stategraph` (Popup.ShowYesNoPopup: now answered, cMsgHUDYes / cMsgHUDNo) and
+    `photo_anyw_11_stategraph` (TeamBrand.LoadChallengeCareerPhoto: now reports cMsgChallengeTeamBrandImageComplete). Run that
+    command after every progression change and check for "STILL RUNNING".
+  * Rewards overlay: FERewardSummary's unlock lists in TU3's shapes (tabs from data class `progression_reward_tabs`; session
+    notes `tu3-reward-summary.md`); personal bests <-> the save's score map; `--career-activate <id>` test hook; the game's
+    check tool options `--points`, `--goto`, `--rider`, `--volumes`, `--leader-distance-at`.
+  * An OLD host bug fixed on the way: after an auto sign-up an off-board player was put down as if riding and bailed ~30 m at
+    the next accept (main.cpp auto sign-up block now uses location_teleport). main.cpp's `main` frame is close to the stack
+    limit: no large value types as locals there (a 45 KB save chunk crashed start-up; helpers `career_story_*`).
+  * Overlap to settle: branch `party-play` (another session) has its own retail-graph runtime (`missions/challenge_*`,
+    `party_play_host.hpp`) for the Party Play events; the two runtimes must become one when both are tested.
+- Host contracts for the next families (what the game must send; session notes `graphs\race_shared-contract.md`,
+  `graphs\contest_shared-contract.md`): both need N challenge AI skaters riding their AI paths and trigger / scoring messages
+  for every skater; the living world's leader rider is the only challenge AI today.
+- TU3 walk-in rules traced (session notes `tu3-walkin-activities.md`): Global field 122DB7B0F026DBEC (3 sign-up: Own the Spot /
+  Lot; 2 full: teleports / gotos, started at world load and suspended during a main challenge; 0: Own the Lot activities),
+  discovery of spots (OTSTriggerBoundary), trigger messages for every Challenge-group volume, OTL.GetOTLChallengeParent.
+- Then (2026-11-14 evening, the commit after ca38a1c): OWN THE LOT + DLC TEMPLATES (research/CAREER_STORY.md section 12).
+  * Own the Lot runs: a lot's sign-up starts its next not-completed activity (the lot's own graph is empty; INFERRED stand-in
+    for TU3's activity list), the activity graphs `freeskate_ol_*` run start -> win / time up -> progress message -> end screen
+    (Continue / Retry / More Activities) -> Owned; the lot is paid when every activity of its `OnlineFreeSkateActivities` is
+    done. Fixes behind it: `OTL.GetOTLChallengeParent`, the parent field is a ClassRefSpec (key FIRST; the career's lot index
+    read it at the wrong offset and never paid a lot), `ChallengeStatus.IsChallengePassed`, `Trick.GetCompleted*` from the
+    player's last sequence, the activities' objective lists (Objectives / ObjectivesSolo) in the catalogue.
+  * DLC: `ChallengeDb::parent` did not search the packs' own template vaults, so EVERY DLC challenge lost its inherited
+    local-data fields (TimeLimit ...). Fixed (pack vaults, cached per class + key). Check tool:
+    `skate3_challenge_db_check <data> --challenge <id> --field <Name>`.
+  * Every cMsgEffectFinished is posted (FadeIn too: the pro 1-Ups no longer stall in setup_run; INFERRED for FadeIn).
+    S.K.A.T.E. sign-ups removed from the career (no progression graph activates one: Party Play events).
+  * Headless: bridge sweep 304 of 545 Owned / Killed (was 180; session notes `bridge-sweep-20261114f.tsv`), bare runtime sweep
+    49 graphs with script errors (was 86), full career incl. every lot activity: 17 lots paid, board sales 2,083,191,
+    9 milestones, 141 unlocks, 0 stalled graphs (`career-all-killed-20261114b.txt`). Game exe rebuilt, one hidden start-up
+    run clean (0 validation messages). NOT tested in the game: accepting a lot, an activity's scoring, More Activities.
+  * User direction 2026-11-14: implement as much as possible, they playtest; headless checks + one start-up smoke run per
+    exe build, no in-game test per mission.
+- Then (2026-11-14 evening, the commit after adc16f1): PRO 1-UPS, TRIGGER LABELS, STORY TELEPORTS (research/CAREER_STORY.md
+  section 13).
+  * The six pro 1-Ups run their whole graph: the pro sets a score, turns, letters, rounds, elimination, result, end screen.
+    The pro's run is a SCORE MODEL (a stand-in, INFERRED: no recorded pro lines in the port): three landings per run whose
+    total follows the challenge's AIPathScoreThreshold* fields and the bias the graph sets. Headless:
+    `skate3_challenge_bridge_check <data> 1up_dwtn_01 --frames 30000 --sequence-every 500:1400 --choice 29000:continue` -> Owned.
+    Not in the game yet: the letters / leaderboard / score HUD of the 1-Up, the pro visibly skating.
+  * Objective predicates that are only `return true` count on a landed sequence in graph-grouped challenges; a reset
+    completed objective is live again (both INFERRED, see the section). Trigger volumes resolve by id alone (DLC labels).
+  * Progression teleport events (type 8) move the player when the end screen is left and no auto sign-up follows (in place or
+    by a world load). NIS / FMV / achievement / map tutorial events still finish at once.
+  * Headless: tests pass, bridge sweep 304 Owned / Killed, full career incl. lots and pro 1-Ups: board sales 2,144,441,
+    152 unlocks, 9 milestones, 0 stalled graphs (`career-all-killed-20261114c.txt`). Game exe rebuilt + one start-up run.
+- Then (2026-11-14 night, the commit after 2865159): CONTEST AI SCORES, SCORE ROWS, PLAYER FEED FIXES (research/CAREER_STORY.md
+  section 14; contract in the session notes `graphs\contest-ai-scoring-contract.md`).
+  * Contest rounds where everybody skates: the AI contestants score through a MODEL that posts the simulation's own messages
+    (a stand-in, INFERRED scale from the solo rounds' SoloRunAIScoreMin / Max; knobs in `ChallengeBridge::start_contest_ai` /
+    `contest_rate`). Before, a jam round was won with any score. `Random.GetRandomNumberRange` handles the descending ranges
+    of the retail data (every solo AI had scored exactly Max).
+  * Player fixes: cMsgAirCompleted / cMsgGrindCompleted `Wipedout` is a number (the player's airs / grinds never counted in
+    the contests' metric rounds); Trick.GetNumTrickType / GetCompletedAirHeight / GetCompletedAirHorizontalDistance answered
+    for the player from the scoring feed.
+  * The graphs' DPO and leaderboard HUD show as rows of the objective box (1-Up scores and letters, lot targets, contest
+    standings); central messages with placeholders are filled; objectives with DisplayInHUD false have no row.
+  * IN THE GAME (hidden runs, clean exits, 0 validation messages; shots in the session notes `runs\`): `oneup1` a pro 1-Up
+    through two rounds, `contest2` a street contest's first round with three model contestants and the round dialog.
+  * Headless: bridge sweep 321 of 545 Owned / Killed, 1 Abandoned (vert_univ_04: a timed run that must reach its end volume;
+    the tool's player does not move).
+- Then (2026-11-14 night, the commit after f4f6179): STORY MOVIES AND THE MILESTONE PAGES IN THE GAME (research/CAREER_STORY.md
+  section 15).
+  * Progression movie events (type 64) play in the game: the event name is the key of an `fe_movie` record
+    (data/db/skatercollections) whose FileName is the .vp6 (RECOVERED: skate_park_flyby -> skate_park, filmer_end_outro ->
+    film_ender_outro = the ending). Played when the end screen is left, before the rewards overlay / teleport / next sign-up;
+    A or Start skips. Reader: viewer/src/startup_movie.hpp (needs ffmpeg.exe on PATH, as the startup viewer). Test hook
+    `--play-movie <fe_movie name>`. Seen in the game: create_industrial_intro to its end (hidden, muted run `movie1`).
+    Not checked: the movie's sound, the skip press; the game's own sound keeps playing under it.
+  * FE state 65 `unlock/unlock_milestone` (the board-sales milestone pages) after the rewards overlay, from the rewards the
+    progression saved to show; reward icons are read on demand from the game archives (also for the rewards overlay). Test
+    hook `--test-milestone milestone_01`. Seen in the game (run `milestone2`). The teammate screen (state 66) is not ported.
+  * The check tool's sweep now scores a test player in accumulation activities and 1-Ups and takes the single-player
+    finish volume of a race.
+- Then (2026-11-14 night, the commit after 4a03fb8): THE WHOLE CAREER IN THE GAME (research/CAREER_STORY.md section 16).
+  * Test hook `--career-complete all`: completes, pass after pass, every challenge the career makes available, then the game
+    presents what was queued. New profile, hidden run `ending2`: 304 challenges in 8 passes, 17 lots paid, the five story
+    movies in order incl. the ending, the milestone pages, the story's last teleport by a world load; exit 0.
+  * Two story blockers found by it and fixed: (1) OWN THE SPOT was never offered in a real career: the spots are not
+    activated by the progression but found by discovery (Discovery.AllowDiscovery, then the player inside the spot's
+    OTSTriggerBoundary); now modelled (session-only map: not saved yet). (2) The last race `race_univ_04` needs 7 of group
+    `race`, whose 7th member is `race_dwtn_03_ol`; the host refused every `_ol` id. Rule removed.
+  * 42 catalogue challenges are never activated by any progression action (unused / Party Play records; listed in the
+    section): the story is the other 304 (+ Domination, which starts but has no single-player result).
+  * The progression graphs' yes / no and Skate 101 popups show on the game's popup when a player is there (not in hidden
+    runs). Not seen in the game yet.
+- Then (2026-11-14 night, commits 3bb6045, 730e5ea, 2f88167 and the one after): SAVE, TEAMMATE SCREEN, POPUPS, CUTSCENES STAGE 1
+  (research/CAREER_STORY.md sections 16-18).
+  * Save + reload of the whole career checked (321 challenges, 165 unlocks, team, brand tiers, discovered spots; the
+    discovery map is the save's cChallengeDiscoveryManager section).
+  * FE state 66 `unlock/unlock_teammate` after the milestone pages (its rows all continue: creating the teammate there is not
+    ported). The progression graphs' Skate 101 / yes-no popups show on the game's popup (seen: the Skate 101 note).
+  * CUTSCENES STAGE 1: the scenes' camera takes play in the game (HUD hidden, player pinned, A skips after 2 s): the story's
+    cutscenes in the movie queue's order, a challenge's own camera-only cutscene when its graph asks (spot / film / photo
+    intros, fly-throughs). Data and the original player are mapped in the session notes `nis-survey.md` (scene_000.bin
+    directory, ice_000.bin cameras, per-actor clips). NOT YET: the actors (stage 2; the clips' face scale channels are not
+    decoded), speech / audio / letterbox / fade. The four story scenes with a cast play as a camera move without actors.
+- Then (2026-11-14 late): STORY ACCOUNTING (research/CAREER_STORY.md section 19). research/career_story_ids.txt = the 304
+  challenges the progression offers on a new profile (+17 lots = 321 of 545 records); research/CAREER_CHAIN.md has a Story
+  column; all 321 run start to finish in the headless sweep. Game fix: `race_dwtn_03_ol` (the career's last Downtown race) had
+  no trigger volumes - an `_ol` record now takes its single-player twin's trigger group. The other 224 records are Party Play
+  / online events, walk-in locations / teleporters, or never activated by any progression action.
+- Then (2026-11-14 late): CUTSCENES STAGE 2, THE CAST (research/CAREER_STORY.md section 20). The story cutscenes' marquee
+  actors (Reda, Shingo, the two AI skaters, the photographers) are own model instances loaded with the world while their
+  scene is still ahead, posed by the scene's clip files (lw::ClipBank from scene.big bytes + lw::Binding) at the scene's
+  location; `current_player` is the live skater and his board. Seen in hidden runs of `--play-movie
+  nis:02_Reda_Passes_Baton`. The TU3 fades (1 s to black before and after a scene, 1 s back; nis-fade.md) are in; no scene has letterbox bars
+  (RECOVERED). NOT YET: the cast's pedestrians / props, twist joints, speech, challenge cutscenes with a cast. DLC challenge data checked in the playtest folder layout (headless tools run from its _internal).
+- Then (2026-11-14 late): PRESENTATION ORDER (research/CAREER_STORY.md section 21). The story's teleports stay in the queue
+  with the movies / cutscenes (RetailCareer "tp:" entries, events_held / release_events): a teleport between two
+  presentations is applied before the next one plays (Create_start_intro in the training park, 04_Meet_Photographers back in
+  University), the tail resumes after the arrival.
+- Then (2026-11-14 night): UNLOCK ACCOUNTING, TEAMMATES, FIRST PLAYTEST (research/CAREER_STORY.md section 22).
+  research/UNLOCK_ACCOUNTING.md lists all 261 unlockables against the story (162 granted; the rest seeds / DLC / cheats / 15
+  granted by nothing). New: a new profile gets TU3's 43 starting unlocks; the ten team films `film_anyw_*` are in the
+  catalogue (555); a new teammate gets a random preset skater in his Create-A-Skater slot. FIRST PLAYTEST by the user (PCU
+  Tour): follow distance / Reda's rubber band measured to the board, not the on-foot skater -> fixed, NOT yet confirmed;
+  START HERE next session (memory tomorrow-list-2026-11-15-career-story): retest PCU Tour, Reda's animation, the restart.
+- Then (2026-11-15): UNFIRED ACTIONS ARE RETAIL'S, TEAM FILMS, TEAMMATE NAME (research/CAREER_STORY.md section 23).
+  otl_complete / tutorial_unlock_complete / branding_level_10_complete do not fire in TU3 either (traced; the port matches).
+  The ten team films start anywhere and the whole-career run completes 314 challenges (story = 331 of 555 records). The New
+  Teammate screen asks the name with the entry popup and writes TeamData member record t-1. Open: team films in the
+  headless sweep, Customize Teammate / Preset Skaters rows, read_team's member-0 name mapping.
+- Then (2026-11-15): TEAM FILMS COMPLETE, TEAM NAME RECORDS, WIN CELEBRATIONS first cut (research/CAREER_STORY.md
+  sections 23-24). The team films' objective groups resolve (skatercollections vault; repeated objectives kept) and all 331
+  story records finish in the sweep, 166 unlocks in the full-career check. TeamData member record 0 is teammate 1's name
+  (save_hooks fixed). A won contest's celebration plays in the scene's frame at the definition's LocationOverride with the
+  player as the winner; the other standings' skaters and the crowd are not shown yet.
+- Then (2026-11-15): STANDINGS BOX + RESULTS TABLE are the retail movies (research/CAREER_STORY.md section 25):
+  hud2/leaderboardhud (LeaderboardHudScreen) from the graph's Leaderboard HUD values, hudComponents/endchallengeoptions
+  (EndChallengeScreen with tables) from the captured FrontEnd.Results_* blocks; contest opponents named after their pros;
+  `--challenge-test-sequence F:SCORE` test flag. Open: DPO HUD movie, 1-Up / team result screens, Highlight Reel.
+- Then (2026-11-15, commit db20743): THE USER'S SECOND PLAYTEST (11 reports; research/CAREER_STORY.md section 26):
+  sign-up poster waits for the story's presentations (Movin' On Up T-pose), challenge asset group as the fallback for
+  volumes / locators / indicator splines (dumpster outline + arrows), DMO testers by script GUID, cutscene speech from
+  nis.big (tools/deck_viewer/nis_speech.hpp), cutscene input lock, AI skater pose blend + body bump bail, on-board accept
+  through the game's teleport, OnStart 2 sign-up characters stay, Kill It lists on the poster / map,
+  LeaderboardHUDSetVariantType. Open: the reward lines on the poster, the photo outro scene, the filmer AI (Shingo),
+  challenge groups' static Pres geometry (44 groups), AI skater bail.
+- Then (2026-11-15 evening, commits 434a23c .. e616f35; research/CAREER_STORY.md section 27): poster reward lines;
+  the 1-Up result screen (UI player: a goto to the frame whose own action runs no longer re-queues it; String.slice);
+  CHALLENGE HULLS (contest ramps / props of missions.big read with the world, switched on through the dynamic props,
+  collision and placed splines; tool skate3_mission_hull_check, flag --challenge-hull); the photo challenges' ending
+  (the highlight reel's photo scene, held under the result). Open: the photo picker screen + magazine page, team contests
+  (layout, teammate), filmer AI, AI skater bail, hull checks in other worlds.
+- Then (2026-11-15 night, commits fdbfb23 .. 461a885 and the next; research/CAREER_STORY.md section 28): the photo
+  picker; opponents = the challenge's own competitors; team challenges (sides, names, team standings box, team result
+  screen); VOICE LINES (ids >= 5000 from nis.big; the camera man's and the announcers' SPCH lines from their speech
+  banks, spch_speech.hpp + tool skate3_spch_check; main cast = EALayer3, no decoder). THE USER'S THIRD / FOURTH REPORTS:
+  contest points (Trigger.ResetTriggerVolumeState: the player already inside a spot volume enters it; the Maloof final
+  round is one volume over the park) and the rounds' section markers (ContestRounds' VisualIndicators, tag
+  Mission::kRoundIndicator + round); the cutscene cast drawn at opacity 0 (a look slot is per model bundle, shared with
+  a hidden sign-up character); highlight reel scenes show the recorded run (ReplayRecorder); the leader finishes his
+  landing before he steps off his board, stands at the end of the route, gets a new graph on a retry. Open: the user's
+  retest of all five; the "A-pose" half of the Reda report (no cause found); the new-leader announcer line; AI skater
+  animation in general ("really ass": not reviewed beyond the leader's route end).
+- Then (2026-11-15 late night, commits 08c83c2, 37f4478; research/CAREER_STORY.md section 29): MAIN CAST VOICES
+  (viewer/src/rwac/ealayer3.hpp = the Rust engine's EALayer3 decoder; lines picked by speaker; HOST repeat gates), the
+  announcer's new-leader line for the player, the 1-Up pro rides his recorded lines with the camera on him
+  (SwitchCamera), photo picker contrast. Closed as retail facts: no filmer is ever spawned by the scripts; 1up_dwmc_01
+  has no competitor. Open: the 1-Up round start locator, living-world voices, speech tuning records, pro name lines.
+- Then (2026-11-15, the commit after 0bdcdef; research/CAREER_STORY.md section 30): challenge ids that begin with a
+  digit keep their missions.big group under `_<id>` (all 15 1-Ups had no volumes / locators / start slots: fixed, the
+  pro starts each round at its own locator); teammates ride team challenges as their own CAC skater; the photo
+  picker steps the game's nis_custom_photo tables (Y reset, shots wrap); living-world voice fallback. Left out with
+  reasons: team logos (converted files only), the teammate picker (natives not decompiled), photo depth of field /
+  camera sticks / magazine page (not recovered or no renderer).
+- Then (2026-11-15, commits e3b0d96, 32d944f and the next; research/CAREER_STORY.md section 31): THE A-POSE (a
+  placed leader took the pose of a graph that had never been evaluated: after a retry he stood arms out through the
+  countdown; now the idle ride clip until the graph's first update); the announcer names the leading pro (bank
+  names); the speech gates are the game's aud_speecheventtuning records (repeat, speaker gap, probability, speed
+  window; spch_speech::TuningTable); the player's team logo on the team result screen (logo images still converted).
+- Then (2026-11-15, commits f3168c1, 0507c04; section 32): team logos are read from db.big + fedynamic.big (the
+  converted list is only the fallback); the opposing team's logo = the brand logo of its name (seven names, seven
+  files: INFERRED from the one-to-one match).
+- Then (2026-11-15, commits ae508c9, 4b0d71e; sections 33, 34): the poster and the Challenge Map show a team
+  challenge's teammates (the chooser itself is not entered); NPC ANIMATION REVIEW fixes: a skater who ran beside his
+  board gets back on (a new graph on a riding node), challenge riders take the ambient root rule (no more turns at
+  flip landings), contest rider routes go on past a one-path chain. Review method: SKATE3_LW_DIAG
+  snaps=1;events=1;telemetry=<csv> (session notes npc-animation-review.md).
+- Then (2026-11-15, the commit after 726d63c; research/CAREER_STORY.md section 36): THE POSTER'S TEAMMATE CHOOSER
+  runs (challenge_signup state 30 = controls/pick_teammate, the retail movie's own list and slots). A on a team
+  challenge's poster opens it only when the profile has more teammates than the challenge has slots; up / down / A / B
+  go to the movie as UpdateInput with the Apt key table codes (the poster's movies now answer AptUp / AptDown / AptNext:
+  MissionEntryScreen::set_apt_keys); the picked teammates ride and fill the standings. The flow (when it opens, B) is
+  INFERRED. Test hooks: --test-teammate N, SKATE3_TEST_TEAMMATE_NAMES=a,b. Not done: the Challenge Map's chooser (state
+  22). Still open on the branch: photo depth of field / camera sticks / magazine page, real trick scoring for contest
+  opponents, the party-play fold-in (the user's call), the user's retest.
+- STOPPED HERE (2026-11-15 evening; the user ended the day: "finish up take notes well get started tomorrow"). WORK IN
+  PROGRESS, committed but NOT wired and never run: THE MAGAZINE PAGE after a cover photo challenge (TU3: the photo
+  picker's confirm 82617FE8 pushes FE state 69 FrontEndState_MagazinePromo, movie screens/mags_promo/mags_promo). In
+  the tree: DebugViewer::request_capture(cb, without_ui) (one frame drawn with no UI layer),
+  EndChallengeScreen::set_magazine(state, asset), PauseMenuHost end_magazine_ / "photo:career" image slot /
+  set_magazine_page / take_magazine_capture / show_magazine. Inert until tools/deck_viewer/main.cpp calls
+  set_magazine_page. NEXT: wire main.cpp (the page from the challenge's cover class read from db.big, the capture, the
+  texture, show_magazine), hidden run on photo_univ_05, docs section 37, ctest. The step list is the "END OF DAY" entry
+  of the session notes NOTES.md (side-session-notes\...\career-story), the research is magazine-cover-report.md beside
+  it. Nothing on career-story is merged or pushed; the user has not retested the branch.
+- Then (2026-11-16; research/CAREER_STORY.md section 37): THE MAGAZINE PAGE IS IN (the work in progress above is
+  finished). A cover photo challenge (29 of them: its photo_effects collection of db.big descends from magazine or
+  billboard) shows the photo on its magazine page / billboard after the picker's confirm: one frame is captured without
+  UI, the collection's layers (crop, page art from fedynamic.big, team logo, team name, a skater's name) are laid over
+  it on the CPU (tools/deck_viewer/magazine_cover.hpp), and the movie screens/mags_promo/mags_promo shows it. Tools:
+  skate3_magazine_check <data dir> [--challenge ID --out x.jpg], ctest magazine_cover. Seen in hidden runs: full page,
+  Thrasher page, billboard with a teammate's name. Not seen: team name / logo layers (no team in the test profiles),
+  a two page spread in the game. Differences left: B retries without the confirm popup, Y (Edit) does nothing, the
+  saved career photo is not written. IDA WARNING: two working copies of the database were damaged by headless runs in
+  this work (sk83_tu3-career-story-team.i64, then -mag.i64: "Database is empty", error 1228); make a fresh copy from a
+  good one for the next batch and keep runs short. Still open on the branch: photo depth of field and camera sticks,
+  real trick scoring for contest opponents, the party-play fold-in (the user's call), the user's retest.
+- Then (2026-11-16; section 38): the photo picker's sticks work: left stick turns the held photo's camera about the
+  skater, right stick zooms the lens (HOST rates and limits: TU3's stick reader was not recovered); Y and another
+  shot reset. Test hook actions photo_rotate / photo_zoom. Depth of field (X) is still not done (no DOF pass).
+- Then (2026-11-16 evening; research/CAREER_STORY.md section 39): USER REPORT 5, Shingo's Turn (ftl_univ_03) played in the
+  port and in retail (clips M:\videos\Videos\our version.mp4 and 2026-11-16 18-52-34.mp4): "feet keep clipping in the
+  board / tricks are wrong / angles of the skater is off", the trail should fade near the player, the end timer differs,
+  the start is buggy. FOUND: the follow leader had neither of the two things the player's skater has. FIXED (c242149 and
+  the commit after): (1) npc_feet.hpp plants his feet on the DRAWN deck (two-bone IK, off in the air; ctest npc_feet);
+  (2) his root follows Skeleton::UpdateRootTransforms 82BE0318 like skeleton_root.hpp (the pose's deck joint on the
+  board, heading aligned, attitude from a reckoning stand-in = the recorded skater frame's up) instead of being
+  rooted in the recorded board frame; (3) the deck's rest rotation from the bank's riding pose; (4) no fade-in at the
+  start and he stands on the ground; (5) the trail is a short fading streak; (6) the end countdown is plain seconds
+  in the distance readout; (7) presentation event 66 shows the finish arrow from the start. Diagnostics:
+  SKATE3_LW_DIAG board_gap=1 / leader_feet=off / leader_root=board. OPEN from the report: after a restart the player
+  camera hides Reda behind the player's body; flip tricks in the air not compared with retail; the bench grind at the
+  end; the OWNED emblem; riders (contest / 1-Up) and ambient skaters do not have (1) and (2). THE USER HAD THE TEST
+  BUILD OPEN: everything was checked in a separately linked skate3_deck_viewer_dev.exe (session scratchpad
+  build_dev.ps1); builds\career-story's real exe must be rebuilt (and the full ctest run) once their game is closed.
+- Then (2026-11-17; section 40; ae8305b, ff234c8): challenge riders (contest / 1-Up / race) take the leader's root + feet,
+  and the drawn deck is the nearer of the recorded deck and its half turn (fakie riders); the OWNED crest
+  (screens/challenge/ownthespot, OwnedItHUD; Show = SetState 0 then 1, Hide = SetState 0) replaces "Challenge
+  Complete!" after a win; the follow leader rides out his line after the end volume instead of freezing. The restart
+  framing is the goofy test skater, not a bug. OPEN: in the air the drawn board follows the record while the body
+  plays the graph's clip (large gaps on vert airs and flips); the user has not yet looked at any of report 5's fixes.
+- Then (2026-11-17; section 41; de2172c..7980e72): the board in the air is the animation's (leader + riders); challenge
+  natives now acted on: team central messages, SessionMarker overrides, the race position (player ETA), PlaySkaterSpeech
+  (the pros' own lines), race gates (AddTriggerIndicator: the racegate shape filling each gate volume, finish red) and
+  the race's own chevrons. Minimap race icons and DPO icons are still not acted on.
+- Then (2026-11-17; section 42; 80275ee): challenge music from the graphs (ChallengeMusic.PlayMusic: only contests and
+  races change the music, as in TU3); race music on game.mpf (8 race songs, speed intensity controller, win / lose
+  endings; path_mpf reads game.mpf's 0xFFFC hop nodes); the music stream queues 3.5 s ahead by time (no race underruns).
+- Then (2026-11-17 evening; research/CAREER_STORY.md section 43): USER REPORT 6, Shingo's Turn: the leader's nose manual
+  (trick class 8 was never acted on: now Manual +-0.5 held from the node to EndTrick, early while airborne, BoardAdjust in
+  the air so the graph lands straight in B_NOSE_MANUAL; ctest npc_graph_smoke_manual), the start (slot 1 is 6.7 m from the
+  line: a 2.5 m/s smoothstep join instead of a 0.5 s slide at 13 m/s), pedestrians react to and are knocked down by AI
+  skaters (radius contact), and the finish arrow is cleared when the challenge completes or fails. Rust-port comparison
+  in the session notes (rust-npc-animation-report.md): the leader is still kinematic; that is the remaining trick gap.
+- Then (2026-11-17 night; research/CAREER_STORY.md section 44): the follow leader is a PHYSICAL skater (user: "Physical Reda
+  now"): tools/deck_viewer/physical_leader.hpp, its own board physics (second DeckLab) and graphs (second GraphSkater,
+  set_intent_override) driven by a port of the AI PathController (Rust Skate 2 port spec + TU3 BlendToPath / UpdateAIPathFollowing
+  values from db.big); HOST pops (recorded launch), HOST grinds (state 400 publication, board on the recorded rail). Default on;
+  SKATE3_PHYSICAL_LEADER=0 = the old replay. Open: game ground riding, real grinds, wipeouts, off-board, riders / ambient.
+- Next: (1) Progression into the game: the bridge owns a challenge::Progression, completion -> complete_challenge, MissionHost's
+  career queries route to it, its state <-> SKATER.P (career_save.hpp, native_unlock_save.hpp, SaveRewardData), the reward
+  summary from the tracker; (2) Events.* of the progression graphs (NIS 5, teleport 8, FMV 64, achievement 28, map tutorial
+  68) in the game; (3) the remaining graph families one by one (photo first: it is the second challenge), pin / countdown /
+  leader start from the graph; (4) research/CAREER_CHAIN.md full list from the sweep; (5) converted inputs still read:
+  private\mission-data\world-mapinfo.tsv, missions.csv, character-unlocks.tsv, challenge-rewards.json, retail-board.
 
 PLAYTEST BUILD 269237 (2026-11-14, Claude coordinator; user: "add discord rpc saying like skate 3 and while were doing playtesting
 show a link to click to join the discord to test the playtest / include the game icon i gave you for the app / and show the build

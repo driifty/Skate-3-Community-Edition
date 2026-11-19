@@ -74,6 +74,13 @@ public:
         frames_ = std::make_unique<anim::AnimationFrames>(anim::AnimationFrames::from_banks(*banks_, anim::PartCoverage::prefix));
         rest_ = named_pose(rest_pose);
     }
+    // The same from a bank file's bytes (a cutscene actor's clip file inside scene.big).
+    ClipBank(std::vector<std::uint8_t> bytes, std::string name, std::string_view rest_pose) {
+        auto bank = std::make_shared<anim::abin::Bank>(anim::abin::Bank::parse(std::move(bytes)));
+        banks_ = std::make_unique<anim::AnimationBanks>(anim::AnimationBanks{{bank}, {std::move(name)}});
+        frames_ = std::make_unique<anim::AnimationFrames>(anim::AnimationFrames::from_banks(*banks_, anim::PartCoverage::prefix));
+        rest_ = named_pose(rest_pose);
+    }
     const std::vector<anim::Sqt>& rest_locals() const { return rest_; }
     const std::vector<std::string>& bone_names() const { return frames_->bone_names; }
     const std::vector<std::int32_t>& parents() const { return frames_->parents; }

@@ -9,6 +9,8 @@
 // (skate-game physics/animation_phase.rs) or as a labelled HOST stand-in.
 // The per-field decisions are tabulated in tools/deck_viewer/README.md.
 #include "skate3/anim/playback_tree.hpp"
+#include "skate3/anim/input/intent_map.hpp"
+#include "skate3/anim/sqt.hpp"
 #include "skate3/deck_lab.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/skater_profile.hpp"
@@ -513,6 +515,10 @@ public:
     // ==== mount-stance DIAGNOSTIC ==== POSE_CMDS / POSE_BONES / POSE_FROM / POSE_TO lines on stdout every tick: the pose
     // commands and the bones the off-board hand adjust reads (--board-offset-trace).
     void set_pose_trace(bool on);
+    // ==== career story ==== an AI skater (the physical follow leader, physical_leader.hpp): these Action-graph intents replace the
+    // pad's for the next tick only (PathController::GenerateActionGraphIntents writes the intents a pad would, Actor 82594310).
+    void set_intent_override(std::optional<anim::input::IntentMap> intents);
+    const std::vector<anim::Sqt>& pose_sqt() const; // ==== career story ==== the evaluated animation locals (SQT) of the last tick
     // Foot IK observations for the next tick (nullopt, --host-foot-ik: the old
     // HOST values, support false and the record's toe-part translations).
     void set_foot_ik(std::optional<FootIkObservation> observation);

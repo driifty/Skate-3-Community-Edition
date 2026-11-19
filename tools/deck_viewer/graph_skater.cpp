@@ -208,6 +208,7 @@ struct Profile {
 
 struct GraphSkater::Impl {
     bool force_brake = false; // ==== Party Play ==== set_force_brake
+    std::optional<input::IntentMap> intent_override; // ==== career story ==== an AI controller's Action-graph intents for the next tick (set_intent_override)
     std::shared_ptr<const StockCollections> collections;
     std::shared_ptr<const StockAnimation> source;
     StockGraphs graphs;
@@ -577,6 +578,8 @@ void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& a
 void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { impl_->foot_ik = observation; }
 void GraphSkater::set_manual_board_target(std::optional<bool> on_board) { impl_->manual_on_board = on_board; }
 void GraphSkater::set_pose_trace(bool on) { impl_->pose_trace = on; }
+void GraphSkater::set_intent_override(std::optional<anim::input::IntentMap> intents) { impl_->intent_override = std::move(intents); }
+const std::vector<anim::Sqt>& GraphSkater::pose_sqt() const { return impl_->skater->pose; }
 // ==== wallride ====
 void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
 void GraphSkater::set_host_reckoning_order(bool host) { impl_->host_reckoning_order = host; } // ==== nocomply-speed ====
@@ -1362,11 +1365,14 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // skate-game animation_phase_packet.rs: the reset's requested physics mode is the profile's
     // physics_mode (the selected difficulty), published as packet state variant 10928.
     reset.requested_physics_mode = static_cast<std::uint32_t>(I.physics_mode);
+    // ==== career story ==== an AI controller's intents replace the pad's for this tick (set_intent_override)
+    const auto& action_intents_in = I.intent_override ? *I.intent_override : intents.action_intents;
     if (I.force_brake) { // ==== Party Play ==== the pinned player's ForceBrake action intent (set_force_brake)
-        auto action_intents = intents.action_intents;
+        auto action_intents = action_intents_in;
         action_intents.insert("ForceBrake", 1.0f);
         skater.advance(I.graphs, dt, action_intents, physical, reset);
-    } else skater.advance(I.graphs, dt, intents.action_intents, physical, reset);
+    } else skater.advance(I.graphs, dt, action_intents_in, physical, reset);
+    I.intent_override.reset(); // one tick
 
     // ------------------------------------------------ outputs
     TickOutput out;

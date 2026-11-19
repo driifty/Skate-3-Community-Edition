@@ -12,6 +12,7 @@ add_library(skate3_assets STATIC
   src/stats_backend.cpp
   src/bail_damage.cpp
   src/profile_progression.cpp
+  src/challenge_db.cpp
   src/retail_frontend_files.cpp
   src/trick_display.cpp
   src/hud_central.cpp
@@ -21,8 +22,10 @@ add_library(skate3_assets STATIC
   src/hud_countdown.cpp
   src/hud_spotfound.cpp
   src/hud_leaderboard.cpp
+  src/hud_leaderboard_contest.cpp
   src/hud_abd.cpp
   src/hud_party.cpp
+  src/hud_dpo.cpp
   src/welcome_setup.cpp
   src/freeskate_options.cpp
   src/phone_list.cpp
@@ -109,6 +112,13 @@ add_executable(skate3_rx2_inspect tools/rx2_inspect.cpp)
 target_link_libraries(skate3_rx2_inspect PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_rx2_inspect PRIVATE /W4 /WX /permissive-)
+endif()
+
+# Read-only check of a challenge asset group (content/missions.big) through the district loader (geometry, collision, rails).
+add_executable(skate3_mission_hull_check tools/mission_hull_check.cpp)
+target_link_libraries(skate3_mission_hull_check PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_mission_hull_check PRIVATE /W4 /WX /permissive-)
 endif()
 
 # Read-only inventory of extracted character-creator RX2 arenas.
