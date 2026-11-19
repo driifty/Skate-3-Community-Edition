@@ -1,3 +1,28 @@
+CAREER-STORY MERGED INTO MAIN + PLAYTEST 903107 (2026-11-19, coordinator; user, after a Free Play screenshot: "the game is not
+loading freeplay characters causing the story to not work either, ples fix no mistakes", then "merge it but dont delete the
+workspace i assume theres more to do there").
+- Free Play first (070ce04): the playtest and the dev exe behaved the same; a profile without story progress lists only the
+  3 seeded rows. TU3's UnlockablesBackEnd::LoadUnlocksFromFiles also grants every DLC data\unlocks\*.unlock line (Time is
+  Money: 36 roster recipes) and the port applied that only to clothing / park pieces / Profile screen: saved_character_unlocks
+  now takes the CAS sources' DLC grants (ctest freeskate_options checks it). With the user's DLC: 39 roster skaters.
+- The story existed only on branch career-story (never merged). Merged as 9de59bb (branch af6b78f and worktree
+  ..\skate3-career-story KEPT for more work). Resolutions and the three fixes the build / tests found are in the merge commit
+  message; the ones the story branch must know when it next merges main:
+  * the shared Lua is the story's float build; Party Play's ChallengeRuntime now pushes lua_Number and carries __key as light
+    userdata (a float would corrupt the 48-bit key);
+  * attrib_vlt: only an array at the very end of a .bin takes its 8-byte header alone (career-story's all-arrays change broke
+    ctest anim_stock_collections: 2177 fields);
+  * PauseMenuHost: the story's leaderboardhud / dpo are contest_leaderboard_ / contest_dpo_ (contest_leaderboard_screen(),
+    contest_dpo_screen()); Party Play keeps hud_leaderboard_ / hud_dpo_; LeaderboardHudScreen lives in hud_leaderboard_contest.*;
+  * EndChallengeScreen::on_input = picker / magazine branches, then option_for (main's), then table paging;
+  * tools/setup/private_reads_allowlist.txt rewritten (the converted-table reads moved to mission_npcs.hpp).
+- Checks: game build, ctest 221 / 221; playtest copy (M:\S3T, deleted): new profile -> 43 starting unlocks, 22 sign-up pros
+  placed at University with living_world = off (lw_signups_here), 515 sign-up indicators, FREEPLAY_ROSTER 39; the user's save
+  loads (0 completed, 17 available); film_univ_05 accepted -> retail graph objectives_shared + its NIS; Party Play
+  skate_univ_01 to the ready screen on the float Lua; no Lua errors, no missing natives, no dev paths. Not played by a person.
+- build-dist\Skate3-playtest = build 903107 (exe 96.6 MB = 29.1 program + 72 pack), config.ini and gamedata\profile kept, no
+  zip; Discord notes build-dist\playtest-903107-discord.md (everything since 296086). Not pushed.
+
 MAIN PUSHED TO GITHUB (2026-11-19, coordinator; user: "is everything weve worked on in the github nwo", then "Merge and push").
 GitHub main had stopped at 6e74bda (2026-11-12) plus Drifty's two later commits d735063 (off-board ground collision probes sped
 up) and 4c5d6ef (park editor Duplicate = LB + A, new ctest park_editor_input_tests). Merged origin/main into main as ac8fb6a
