@@ -105,7 +105,9 @@ struct GraphAssets {
             auto a = std::make_shared<GraphAssets>();
             a->collections.emplace(anim::StockCollections::load(game_data / "big" / "db.big"));
             a->graphs.emplace(anim::StockGraphs::load(asset_root));
-            a->source = std::make_shared<const anim::StockAnimation>(asset_root);
+            // ==== performance ==== the player's banks when loaded (one set per process), every clip prepared on a worker
+            a->source = anim::StockAnimation::shared(asset_root);
+            a->source->start_warming();
             a->asset_root = asset_root;
             a->push_slope_limit = a->collections->real("anim_motion", "pushing", "disable_push_brake_at_slope");
             a->hand_banks = skate3::io::exists(asset_root / "private/stock/data/anim/SkaterLeftHand.abin") && skate3::io::exists(asset_root / "private/stock/data/anim/SkaterRightHand.abin");
