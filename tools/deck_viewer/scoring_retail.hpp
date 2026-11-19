@@ -91,7 +91,7 @@ inline scoring::ScorableCatalog load_scorable_catalog(std::span<const std::uint8
 inline scoring::ScorableCatalog load_scorable_catalog(const std::filesystem::path& tu3_image) {
     skate3::io::ifstream in(tu3_image, std::ios::binary);
     if (!in) return {};
-    const std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>(in), {});
+    const std::vector<std::uint8_t> bytes = skate3::io::read_rest(in);
     return load_scorable_catalog(bytes);
 }
 

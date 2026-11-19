@@ -142,7 +142,7 @@ inline AemsTrickPcm load_aems_mono_wav(const std::filesystem::path& path, std::u
                                        std::uint32_t want_frames) {
     skate3::io::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Missing decoded AEMS sample " + path.string());
-    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
+    std::vector<std::uint8_t> bytes = skate3::io::read_rest(file);
     if (bytes.size() < 12 || std::memcmp(bytes.data(), "RIFF", 4) != 0 || std::memcmp(bytes.data() + 8, "WAVE", 4) != 0)
         throw std::runtime_error("Invalid decoded AEMS WAV " + path.string());
     const auto le16 = [&](std::size_t at) -> std::uint16_t {
@@ -1690,7 +1690,7 @@ public:
         cloth_utility_patch_.post(utility_packet);
         skate3::io::ifstream file(mixmap_path, std::ios::binary);
         if (!file) throw std::runtime_error("Missing MixMapSK8.mxb for trick audio: " + mixmap_path.string());
-        std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
+        std::vector<std::uint8_t> bytes = skate3::io::read_rest(file);
         mixmap_ = std::make_unique<MixMapRuntime>(MixMapRuntime::from_bytes(bytes));
         for (std::size_t i = 1; i <= 4; ++i) mixmap_->set_input(mixmap_keys::master, i, 32767);
         for (const auto id : {1u, 2u, 5u}) mixmap_->set_input(mixmap_keys::obj(0, 1, 0), id, 32767);
@@ -2237,7 +2237,7 @@ public:
             } else {
                 skate3::io::ifstream f(dir / "bank.abk", std::ios::binary);
                 if (!f) throw std::runtime_error("Missing rolling AEMS bank " + (dir / "bank.abk").string());
-                bank.bytes.assign(std::istreambuf_iterator<char>(f), {});
+                bank.bytes = skate3::io::read_rest(f);
             }
             bank.samples = load_aems_flip_samples(bank.bytes, dir, 0);
             bank.voices = std::make_unique<AemsFlipVoiceMixer>(bank.samples, base_gain_);

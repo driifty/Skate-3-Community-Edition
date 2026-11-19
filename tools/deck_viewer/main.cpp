@@ -139,6 +139,7 @@ static const skate3::viewer::host::CareerNames& career_names(){
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <atomic>
 #include <set>
 #include <unordered_set>
 #include <map>
@@ -1337,7 +1338,7 @@ static const viewer::host::CasBank* cas_edit_bank(bool female,const std::optiona
         if(path.empty()&&skate3::io::is_regular_file(c,ec))path=c;
     if(path.empty()){std::cout<<"CAS_ANIM no "<<file<<" (the game's data/anim folder)\n";return nullptr;}
     try{
-        skate3::io::ifstream in(path,std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in),{}};
+        skate3::io::ifstream in(path,std::ios::binary);std::vector<std::uint8_t> bytes=skate3::io::read_rest(in);
         slot=std::make_unique<viewer::host::CasBank>(viewer::host::CasBank::parse(std::move(bytes),file));
         std::cout<<"CAS_ANIM "<<path.string()<<": "<<slot->clip_names().size()<<" clips\n";
     }catch(const std::exception& e){std::cout<<"CAS_ANIM "<<path.string()<<" unreadable: "<<e.what()<<'\n';slot.reset();}
@@ -2234,7 +2235,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (!menu_options.exe_image.empty()) {
                 skate3::io::ifstream in(menu_options.exe_image, std::ios::binary);
                 if (!in) throw std::runtime_error("--exe-image cannot be read: " + menu_options.exe_image.string());
-                bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                bytes = skate3::io::read_rest(in);
                 source = "image " + menu_options.exe_image.string();
             } else {
                 const bool explicit_input = !retail_xex.empty() || !retail_update.empty();
@@ -2951,10 +2952,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 dropper_catalog_store=catalog;
                 std::cout<<"DROPPER catalog "<<catalog.size()<<" objects from "<<parkassets.string()<<'\n';
                 std::map<std::string,std::shared_ptr<skate3::assets::DropperObject>> loaded;
+                static const bool rgba=[]{char* v=nullptr;std::size_t n=0;const bool set=_dupenv_s(&v,&n,"SKATE3_MODEL_TEXTURES_RGBA")==0&&v&&*v&&*v!='0';std::free(v);return set;}(); // HOST A/B switch (debug_viewer.cpp)
+                // ==== performance ==== (research/PERFORMANCE.md) the catalogue's models decoded on workers up front, the first item of
+                // each name as the serial loads did; load() below takes them in the old order (notes, skips, failures unchanged) and loads
+                // any other item (another model under a name, the world DMOs) itself.
+                struct Prepared{std::uint64_t arena_id,diffuse_id;std::shared_ptr<skate3::assets::DropperObject> object;std::exception_ptr failed;};
+                std::map<std::string,Prepared> prepared;
+                {std::vector<const skate3::assets::DropperCatalogItem*> first;
+                 for(const auto& item:catalog)if(prepared.try_emplace(item.name,Prepared{item.arena_id,item.diffuse_id,nullptr,nullptr}).second)first.push_back(&item);
+                 std::vector<Prepared*> slots;for(const auto* item:first)slots.push_back(&prepared.at(item->name));
+                 std::atomic<std::size_t> next{0};
+                 const auto work=[&]{for(std::size_t k;(k=next.fetch_add(1))<first.size();){
+                     try{slots[k]->object=std::make_shared<skate3::assets::DropperObject>(skate3::assets::load_dropper_object(archive,*first[k],!rgba));}
+                     catch(...){slots[k]->failed=std::current_exception();}}};
+                 const unsigned threads=std::clamp(std::thread::hardware_concurrency(),1u,8u);
+                 std::vector<std::jthread> pool;for(unsigned t=1;t<threads;++t)pool.emplace_back(work);
+                 work();}
                 const auto load=[&](const skate3::assets::DropperCatalogItem& item){
                     auto& o=loaded[item.name];
-                    if(!o){static const bool rgba=[]{char* v=nullptr;std::size_t n=0;const bool set=_dupenv_s(&v,&n,"SKATE3_MODEL_TEXTURES_RGBA")==0&&v&&*v&&*v!='0';std::free(v);return set;}(); // HOST A/B switch (debug_viewer.cpp)
-                        o=std::make_shared<skate3::assets::DropperObject>(skate3::assets::load_dropper_object(archive,item,!rgba));
+                    if(!o){const auto p=prepared.find(item.name);
+                        if(p!=prepared.end()&&p->second.arena_id==item.arena_id&&p->second.diffuse_id==item.diffuse_id){
+                            if(p->second.failed)std::rethrow_exception(p->second.failed);
+                            o=p->second.object;}
+                        else o=std::make_shared<skate3::assets::DropperObject>(skate3::assets::load_dropper_object(archive,item,!rgba));
                         for(const auto& note:o->notes)std::cout<<"DROPPER note "<<item.name<<": "<<note<<'\n';}
                     return o;};
                 options.dropper_palette.clear();

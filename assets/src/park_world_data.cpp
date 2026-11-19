@@ -166,7 +166,7 @@ bool visit_sim_arenas(ArchiveSet& set, const SearchDir& d, ParkWorldReport* repo
             } catch (const std::exception& e) {
                 if (report) report->warnings.push_back(source_name(d) + " arena " + hex64(asset.asset_id) + ": " + e.what());
             }
-        });
+        }, false); // the load stats are not used: no conflict hashing (performance)
     } catch (const std::exception& e) {
         if (report) report->warnings.push_back(source_name(d) + ": " + e.what());
     }
@@ -573,7 +573,7 @@ MissionSpatialIndex load_mission_spatial_index(const std::filesystem::path& cont
                             out.volumes.try_emplace(v.instance_id, std::move(v));
                         }
                     } catch (const std::exception&) {}
-                });
+                }, false); // the load stats are not used: no conflict hashing (performance)
             } catch (const std::exception& x) {
                 out.warnings.push_back(archive.filename().string() + ":" + dir + ": " + x.what());
             }
@@ -589,7 +589,7 @@ std::vector<ParkLocation> load_group_locations(const std::filesystem::path& cont
         world.for_each_asset("Sim", 0, [&](const StreamAsset& asset) {
             if (!is_rx2(asset.data)) return;
             try { for (auto& l : parse_arena_locations(asset.data)) out.push_back(std::move(l)); } catch (const std::exception&) {}
-        });
+        }, false); // the load stats are not used: no conflict hashing (performance)
     } catch (const std::exception&) {}
     return out;
 }

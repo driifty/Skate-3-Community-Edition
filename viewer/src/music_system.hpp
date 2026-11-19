@@ -342,7 +342,7 @@ private:
     static std::vector<std::uint8_t> read(const std::filesystem::path& p) {
         skate3::io::ifstream f(p, std::ios::binary);
         if (!f) throw std::runtime_error("missing " + p.string());
-        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(f)), {});
+        return skate3::io::read_rest(f);
     }
     // The iPod / DJ song id and name tables in the TU3 image (the game maps default.xex + TU3 at run time).
     void load_static_lists(std::span<const std::uint8_t> image) {

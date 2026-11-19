@@ -159,7 +159,7 @@ inline std::unordered_map<int, Scorable> load_scorables(std::span<const std::uin
 inline std::unordered_map<int, Scorable> load_scorables(const std::filesystem::path& image) {
     skate3::io::ifstream in(image, std::ios::binary);
     if (!in) return {};
-    const std::vector<std::uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::vector<std::uint8_t> d = skate3::io::read_rest(in);
     return load_scorables(std::span<const std::uint8_t>(d));
 }
 // Each node's trick class / variant from its scorable (the rules of tools/livingworld/pack_aipaths.py trick_bytes).

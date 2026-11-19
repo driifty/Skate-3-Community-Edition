@@ -128,7 +128,7 @@ std::vector<WorldRow> load_world_rows(const std::filesystem::path& data_dir, con
         std::sort(files.begin(), files.end());
         for (const auto& f : files) {
             skate3::io::ifstream in(f, std::ios::binary);
-            const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const std::vector<std::uint8_t> bytes = skate3::io::read_rest(in);
             add_locators(f.generic_string(), bytes);
         }
         for (const char* kind : {".rx2", ".loc"}) // the packs' 0x00EB0009 records, then their .loc XML tables (the location manager's)
