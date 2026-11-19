@@ -164,6 +164,9 @@ public:
     float shake_impulse() const;          // landing impulse currently decaying in the shake (0 = none)
     float avoidance_weight() const;       // heading weight of the wall avoidance (0 = free, 1 = fully swung back along the trail)
     void set_collision(CameraCollisionFn); // positioner collision (camera pulled in by walls and ground); none = free camera
+    // ==== water ==== the positioner's own six fat lines (TU3 CameraCollisionQueryServer, with its surface mask: no water); unset = the
+    // set_collision query. The drop predictor and the avoidance paths keep set_collision's.
+    void set_positioner_collision(CameraCollisionFn);
     const CameraView& view() const { return view_; }
     const std::array<CamVec, 3>& basis() const { return basis_; } // right, up, at (camera frame, before the viewer's yaw/pitch/roll split)
     float fov_degrees() const { return fov_degrees_; }

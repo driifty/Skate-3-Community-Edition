@@ -251,6 +251,12 @@ void DeckLab::tick(const CollisionWorld& world){
     const auto boxes_meet=[](const std::pair<Vec3,Vec3>& a,Vec3 low,Vec3 high){return a.first.x<=high.x&&low.x<=a.second.x&&a.first.y<=high.y&&low.y<=a.second.y&&a.first.z<=high.z&&low.z<=a.second.z;};
     WorldDispatchSettings settings;settings.world_body.contact_id=world_reaction;settings.world_body.words[7]=world_reaction;settings.world_body.words[35]=1;settings.world_material=profile_.world_material;settings.maximum_separating_distance=profile_.maximum_separation;settings.normal_threshold=profile_.normal_threshold;
     settings.fixup={profile_.bend,profile_.epsilon,false,profile_.face_tolerance,profile_.edgeless_tolerance};
+    // ==== water ==== SkaterGround's surface culling table (Island sub_82767D60 -> pipeline +0x3A8 -> tester +0x2C, RECOVERED): the
+    // released board (group 7) and the water ragdoll (request 10 -> EnterState 9 -> group 7) get no contacts from surface-12 (water)
+    // triangles: the board sinks to the bed, the skater floats on the wipeout buoyancy (82BE3998); the
+    // riding board (4) and the skater's other groups still land on the water and raise 82DB8120's wipeout / water flag. The island's
+    // group table (InitCullingTable) is applied as the native_collision_groups_allow prefilters.
+    settings.surface_exclusions=&native_surface_culling_table();
     // ==== DMO physics ==== SkaterGround (InitWorld 82764FE8, Params at 827654A8..827654B4: assembliesPerJob 2, allowMultipleContactWrites
     // (Params +4 -> pipeline +0x390 -> job +0x2C -> TempContactBuffer +0x328C, Run 82777390 / worker 8277C68C) 1, applyObjectFixes 0; the
     // 0.0 stored at 82765540 is the SkaterSkater AssemblyAssembly pipeline's additionalPadding, not this flag) is ONE TempContactBuffer
@@ -298,7 +304,7 @@ void DeckLab::tick(const CollisionWorld& world){
         // the normal policy at the mount.
         for(unsigned i=0;i<26;++i){if(!skater_->collision_enabled(i)||!native_collision_groups_allow(skater_->assembly_group,0)
                                        ||!native_collision_groups_allow(skater_->pair_group(i),0))continue;
-            WorldMovingVolume v;v.gp=actor_gps[i];v.body=actor_base+i;v.native_type=static_cast<std::uint32_t>(v.gp.type());v.eligible=1;v.group=0;v.padding=profile_.padding;v.material=skater_->material(i);
+            WorldMovingVolume v;v.gp=actor_gps[i];v.body=actor_base+i;v.native_type=static_cast<std::uint32_t>(v.gp.type());v.eligible=1;v.group=skater_->pair_group(i);v.padding=profile_.padding;v.material=skater_->material(i); // ==== water ==== the part's group (entry +0xD4) indexes the surface culling table
             v.query_box=host_volume_box?host_box(v.gp):swept_volume_box(v.gp,skater_->state.parts[i].body,q); // ==== skate3-phys ==== 82777E70 (was the HOST radius + 0.5 m box)
             std::vector<WorldTriangleInput> actor_triangles;for(const auto index:world.query_bounds(xyz(v.query_box.minimum),xyz(v.query_box.maximum))){if(pool_&&pool_->owns_triangle(index))continue; // ==== DMO physics ====
                 const auto& t=world.asset().triangles[index];actor_triangles.push_back({triangle_gp_instance(build_world_gp_triangle(t,profile_.normal_threshold,q.feature),index),t.surface});}

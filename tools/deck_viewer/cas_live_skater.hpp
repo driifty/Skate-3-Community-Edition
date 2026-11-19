@@ -7,6 +7,7 @@
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/local_cas_graphics.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -27,7 +28,12 @@ public:
     // CasSession::profile_text: the parts (after CASAssembler::Correct), morphs, tints and stamps.
     struct Request {
         struct Part { std::string slot; std::uint64_t asset = 0, material = 0; };
-        struct Stamp { std::uint64_t material = 0; std::array<float, 4> placement{}; int zone = 0; };
+        struct Stamp {
+            std::uint64_t material = 0;
+            std::array<float, 4> placement{};
+            int zone = 0;
+            std::string local_png, file_revision;
+        };
         std::vector<Part> parts;                                            // CasSession slot order
         assets::CasMorphValues morphs;
         std::map<std::string, std::array<std::array<float, 3>, 2>> tints;  // by slot
@@ -57,8 +63,10 @@ public:
                 auto& t = r.tints[f[1]];
                 for (int k = 0; k < 2; ++k) sscanf_s(f[2 + k].c_str(), "%f,%f,%f", &t[k][0], &t[k][1], &t[k][2]);
                 key << line << '\n';
-            } else if (f[0] == "stamp" && f.size() >= 8) {
-                r.stamps[f[1]] = {hex(f[2]), {std::stof(f[3]), std::stof(f[4]), std::stof(f[5]), std::stof(f[6])}, std::stoi(f[7])};
+            } else if ((f[0] == "stamp" && f.size() >= 8) || (f[0] == "stamp_png" && f.size() >= 10)) {
+                auto& stamp = r.stamps[f[1]];
+                stamp = {hex(f[2]), {std::stof(f[3]), std::stof(f[4]), std::stof(f[5]), std::stof(f[6])}, std::stoi(f[7]), {}, {}};
+                if (f[0] == "stamp_png") { stamp.local_png = f[8]; stamp.file_revision = f[9]; }
                 key << line << '\n';
             } else if (f[0] == "male" && f.size() >= 2) { r.male = f[1] != "0"; key << line << '\n'; }
         }
@@ -169,7 +177,12 @@ private:
         const auto tint = r.tints.find(p.slot);
         if (tint != r.tints.end()) for (const auto& row : tint->second) for (const float v : row) key << ' ' << v;
         const auto stamp = r.stamps.find(p.slot);
-        if (stamp != r.stamps.end()) { key << " s" << stamp->second.material << ' ' << stamp->second.zone; for (const float v : stamp->second.placement) key << ' ' << v; }
+        if (stamp != r.stamps.end()) {
+            const auto& s = stamp->second;
+            key << " s" << s.material << ' ' << s.zone;
+            for (const float v : s.placement) key << ' ' << v;
+            if (!s.local_png.empty()) key << '\t' << s.local_png << '\t' << s.file_revision;
+        }
         {
             std::lock_guard lock(cache_mutex_);
             if (const auto it = materials_.find(key.str()); it != materials_.end()) return it->second;
@@ -181,7 +194,13 @@ private:
         in.shader_variant = g.shader_variant;
         for (const auto& [channel, id] : m->second.textures) in.textures.emplace_back(channel, texture(id, "Retail_" + p.slot + "_" + channel));
         if (tint != r.tints.end()) in.tint = tint->second;
-        if (stamp != r.stamps.end()) {
+        if (stamp != r.stamps.end() && !stamp->second.local_png.empty()) {
+            const auto& s = stamp->second;
+            if (auto texture = assets::load_local_cas_graphic(s.local_png)) {
+                in.stamp = assets::CasStamp{std::move(*texture), s.placement, s.zone, true};
+                std::cout << "CAS_GRAPHIC " << p.slot << " loaded " << s.local_png << '\n';
+            } else std::cout << "CAS_GRAPHIC " << p.slot << " unavailable: " << s.local_png << '\n';
+        } else if (stamp != r.stamps.end()) {
             const auto sm = db_->materials.find(stamp->second.material);
             if (sm != db_->materials.end())
                 for (const auto& [channel, id] : sm->second.textures)

@@ -50,6 +50,26 @@ double apt_hud_edge_offset();
 // -2 * offset (its parent is not moved), which a negative offset pushes off the right edge.
 double apt_screen_edge_offset();
 
+// HOST (mod system, research/modding/MOD_SYSTEM.md: game.hud.set_colours): HUD / menu recolour. Retail's HUD and menus use one
+// family of blues (render/ui.hpp lists them); every APT movie is drawn by AptPlayer::emit, which marks what to recolour, and ui.frag
+// swaps those blues to the given colours, keeping their light / dark structure:
+//  - text colour: text glyphs (the blue theme, plus bright white / cream text) and untextured blue shapes (slider notches);
+//  - glow colour: text in the Futura Glow fonts and everything under a clip named *glow* (menu_part_glow's layers, the
+//    multiplier's mBlueGlow), always swapped and its alpha scaled by the strength (0..10, 10 = retail); and other
+//    textured shapes where their pixels are in the blue theme (the multiplier ring, the menus' blue trim).
+// A colour of -1 is retail (unchanged); the default palette is retail everywhere.
+struct AptHudPalette {
+    std::int64_t text = -1, glow = -1; // 0xRRGGBB, or -1 = retail
+    int glow_strength = 10;
+    bool operator==(const AptHudPalette&) const = default;
+};
+AptHudPalette apt_hud_palette();
+void set_apt_hud_palette(const AptHudPalette&);
+class AptInstance;
+// Debug (hud_colour_check): called for every drawn shape element / text pass with its retail colour (before recolouring).
+struct AptDrawTraceItem { const AptInstance* instance; bool text, glow; std::string font; std::uint32_t texture; float rgba[4]; };
+void set_apt_draw_trace(std::function<void(const AptDrawTraceItem&)>);
+
 struct AptMovieContext;
 struct AptImportedCharacter {
     std::shared_ptr<const AptMovieContext> movie;
@@ -299,6 +319,8 @@ public:
     void flush_actions(); // run frame scripts queued by gotos since the last flush
     // Appends this movie's triangles; positions map the movie stage onto clip space.
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    // HOST mod: false draws this movie with the retail colours whatever the HUD colour picker holds (the loading screens).
+    bool hud_colours = true;
 
     // Diagnostics: unsupported features met while playing (masks, unknown opcodes...).
     const std::vector<std::string>& warnings() const { return warnings_; }
@@ -327,7 +349,7 @@ private:
     void run_action(AptInstance&, std::uint32_t offset);
     void warn(std::string);
     void emit(const AptInstance&, const AptMatrix&, const AptColourTransform&,
-              std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+              std::vector<render::UiVertex>&, std::vector<render::UiBatch>&, bool glow = false) const;
 
     std::shared_ptr<const AptMovieContext> movie_;
     AptHost* host_{};

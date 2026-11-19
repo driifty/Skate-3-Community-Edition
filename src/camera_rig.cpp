@@ -818,6 +818,7 @@ struct CameraRig::Impl {
     // graph
     std::string active_state;
     CameraCollisionFn collision;
+    CameraCollisionFn positioner_collision; // ==== water ==== the positioner's six lines (TU3: the masked query server); empty = collision
     DropPredictor drop;
     PathEvaluator paths[3];
     ShakeEffect shake[2];
@@ -1178,7 +1179,8 @@ struct CameraRig::Impl {
             const V reference_position = position_from_angles(anchor, p.offset, reference_elevation, heading, distance, p.clamp_height, p.radius + p.floor_height);
             const V starts[3] = {s.reference_positions[3], s.reference_positions[0], add(s.reference_positions[7], scale(s.root_up, 0.15f))};
             std::optional<CameraHit> hits[6];
-            for (int i = 0; i < 6; ++i) hits[i] = collision(starts[i % 3], i < 3 ? p.position : reference_position, p.radius);
+            const CameraCollisionFn& lines = positioner_collision ? positioner_collision : collision; // ==== water ====
+            for (int i = 0; i < 6; ++i) hits[i] = lines(starts[i % 3], i < 3 ? p.position : reference_position, p.radius);
             const auto project = [&](const V& end, float fraction) { const float f = clamp_fraction(fraction); V r; for (int k = 0; k < 3; ++k) r[k] = std::fma(end[k] - starts[0][k], f, starts[0][k]); return r; };
             if (rig.collision_mode != 2) {
                 p.flags |= 2; p.available_distance = 0.f;
@@ -1630,6 +1632,7 @@ struct CameraRig::Impl {
 CameraRig::CameraRig(CameraProfile profile) : impl_(std::make_unique<Impl>(std::move(profile))) {}
 CameraRig::~CameraRig() = default;
 void CameraRig::set_collision(CameraCollisionFn fn) { impl_->collision = std::move(fn); }
+void CameraRig::set_positioner_collision(CameraCollisionFn fn) { impl_->positioner_collision = std::move(fn); }
 void CameraRig::set_shake_samples(int index, const std::vector<std::array<float, 8>>& rows) { if (index == 0 || index == 1) impl_->shake_samples[index] = ShakeSamples::from_rows(rows); }
 bool CameraRig::load_shake_file(int index, const std::filesystem::path& path) {
     std::ifstream in(path);

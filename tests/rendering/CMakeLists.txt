@@ -114,3 +114,28 @@ add_executable(skate3_ambience_pcm_tests ambience_pcm_tests.cpp)
 target_compile_features(skate3_ambience_pcm_tests PRIVATE cxx_std_20)
 target_link_libraries(skate3_ambience_pcm_tests PRIVATE skate3_assets)
 add_test(NAME ambience_pcm_runtime COMMAND skate3_ambience_pcm_tests)
+
+# HOST mod (local drop-in build): HUD colour picker check. Needs the game data, so it is run by hand with the drop-in
+# sandbox as the working directory (not a ctest).
+if(WIN32)
+  add_executable(skate3_hud_colour_check hud_colour_check.cpp)
+  target_link_libraries(skate3_hud_colour_check PRIVATE skate3_assets skate3_debug_viewer Xinput winmm)
+  target_compile_definitions(skate3_hud_colour_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(WIN32)
+  add_executable(skate3_hud_colour_dump hud_colour_dump.cpp)
+  target_link_libraries(skate3_hud_colour_dump PRIVATE skate3_assets skate3_debug_viewer Xinput winmm)
+  target_compile_definitions(skate3_hud_colour_dump PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(WIN32)
+  # HOST mod: Video Settings' lighting / sky rows, the HDRI decoders and the drop import (run by hand from the drop-in sandbox).
+  add_executable(skate3_host_graphics_check host_graphics_check.cpp)
+  target_link_libraries(skate3_host_graphics_check PRIVATE skate3_assets skate3_debug_viewer Xinput winmm)
+  target_compile_definitions(skate3_host_graphics_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(WIN32 AND SKATE3_BUILD_DECK_VIEWER) # skate3_modding is built with the deck viewer
+  # HOST: the mod system with the bundled example mods (mods/) against the real front end (run by hand from the drop-in sandbox).
+  add_executable(skate3_mods_check mods_check.cpp)
+  target_link_libraries(skate3_mods_check PRIVATE skate3_modding skate3_assets skate3_debug_viewer Xinput winmm)
+  target_compile_definitions(skate3_mods_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN "SKATE3_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+endif()

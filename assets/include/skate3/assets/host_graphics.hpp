@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// HOST (mod system, research/modding/MOD_SYSTEM.md): the engine side of lighting, custom HDRI skies, the debug camera and the
+// mouse lock. Retail until a mod changes it (game.renderer / game.camera / game.window); mods keep their own settings and menus.
+//  - dynamic_lighting: the baked lightmap is switched off and the world is lit live by the sun and the sky (render/host_sky.hpp).
+//  - dynamic_shadows: the cascade, world and park shadow passes and the board's deck shadow.
+//  - sky: an equirectangular HDRI file (.hdr Radiance RGBE, or .exr: scanline, NONE / RLE / ZIPS / ZIP, HALF / FLOAT), decoded on a
+//    worker; empty = the retail sky. sky_lighting: its light tints / lights the scene. sky_rotation degrees, sky_brightness in stops (-10..4,
+//    0 = automatic, 1 EV a step).
+//  - street_lamps / lamp_brightness: the world's street lamps (found by shape at map load, include/skate3/host_lamps.hpp) light up.
+// host_graphics_tick (once a frame, main thread) finishes decodes and publishes to the renderer.
+#include "skate3/render/host_sky.hpp"
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace skate3::assets {
+
+struct HostGraphics {
+    bool dynamic_lighting = false;
+    bool dynamic_shadows = true;
+    std::string sky;        // "" = retail, else an .hdr / .exr path (UTF-8)
+    bool sky_lighting = true;
+    int sky_rotation = 0;   // degrees
+    int sky_brightness = 0; // stops, -10..4; 0 = automatic
+    bool debug_camera = false; // the F2 free camera tool is available (main.cpp)
+    bool mouse_lock = false;   // click-to-lock mouse (main.cpp)
+    int street_lamps = 0;      // Street Lamps: 0 off, 1 auto (lit below dusk with a custom sky), 2 always on (render/host_sky.hpp)
+    float lamp_brightness = 1.f; // their light, x (0..4)
+    bool live_reflections = false; // reflections rendered live around the camera instead of the baked cube maps
+    int fog = 0;                   // 0 off, 1 light, 2 medium, 3 heavy
+    float light_bloom = 0.f;       // halos around lit lights: 0 off, 1 default, up to 2
+    bool operator==(const HostGraphics&) const = default;
+};
+HostGraphics host_graphics();
+void set_host_graphics(const HostGraphics&);
+void request_debug_camera_toggle(); // game.camera.toggle_debug: main.cpp toggles the debug camera on the next frame
+void set_debug_camera_active(bool);  // main.cpp, every frame: the debug camera is flying (game.camera.debug_active)
+bool debug_camera_active();
+bool take_debug_camera_toggle();
+std::string host_sky_status();      // "retail", "loading", "ready" or "error: ..."
+bool is_custom_sky_file(const std::filesystem::path&); // .hdr / .exr
+
+// A decoded HDRI: linear RGB floats, row 0 at the top.
+struct HdrImage {
+    std::uint32_t width = 0, height = 0;
+    std::vector<float> rgb;
+};
+HdrImage load_hdr_image(const std::filesystem::path&); // .hdr or .exr by extension; throws std::runtime_error
+
+// What the renderer needs from one image (see render/host_sky.hpp).
+struct PreparedSky {
+    std::string name;
+    std::shared_ptr<const render::HostSkyImage> image; // at most 4096 wide
+    std::array<std::array<float, 4>, 9> sh{};        // irradiance SH (A_l L_lm, rgb)
+    float sh_norm = 1.f;                              // 1 / luminance of the mean irradiance
+    float auto_scale = 1.f;                           // brings a brighter-than-retail sky down to the retail level (<= 1)
+    float median = 0.f;                               // the upper hemisphere's median luminance (file units)
+    std::array<float, 3> sun{};                       // the sun's irradiance at normal incidence (file units; 0 = no sun)
+    std::array<float, 3> sun_dir{};                   // toward it (image space, before the rotation)
+    // Where the sky's light comes from: the compact sun's direction, else the brightest region above the horizon (a soft or clipped
+    // sun, a sunset glow) when it stands out (>= 3 x the sky median); image space. has_light_dir false: no clear sun (overcast, night).
+    bool has_light_dir = false;
+    std::array<float, 3> light_dir{};
+    float sun_ratio = 0.f, region_ratio = 0.f;        // the candidates' strength (prepare_sky)
+    std::array<float, 3> region_dir{};
+};
+PreparedSky prepare_sky(const HdrImage&, std::string name);
+
+// Once a frame on the main thread: finishes the selected sky's decode and publishes render::host_lighting /
+// render::host_sky_image. Returns what happened (for the log).
+std::vector<std::string> host_graphics_tick();
+// For checks: waits until no decode is pending, ticking; returns every message.
+std::vector<std::string> host_graphics_settle();
+
+} // namespace skate3::assets

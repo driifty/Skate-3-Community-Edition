@@ -101,14 +101,16 @@ def adapt(name,meta,source):
       'textureGrad(':'s3_world_grad(','textureLod(':'s3_world_lod('}
     for a,b in substitutions.items(): body=body.replace(a,b)
     body=re.sub(r'xe_in_interpolator_(\d+)\b',r'inputs[\1]',body)
-    # Converted world assets flip rows; runtime CSM atlases do not. Keep this
-    # resource-coordinate bridge separate from all original ALU expressions.
+    # Converted world assets flip rows; runtime CSM atlases do not. Route the
+    # blurred near cascade separately so Dynamic Lighting can replace that
+    # shadow at the input without changing the original ALU expressions.
     for tf,role in bindings.items():
         if role not in ('shadowAtlasBlurred','shadowAtlasDepth','shadowWorld','shadowAtlasExponential'): continue
+        bridge = 'csm' if role == 'shadowAtlasBlurred' else 'atlas'
         for token in dict.fromkeys(re.findall(r'\bxe_texture'+str(tf)+r'_\w+',body)):
             for op in ('grad','lod'):
                 old=f's3_world_{op}(sampler2D({token},'
-                new=f's3_world_atlas_{op}(sampler2D({token},'
+                new=f's3_world_{bridge}_{op}(sampler2D({token},'
                 if old in body: body=body.replace(old,new);atlas_rewrites.append((old,new))
     recovered=re.sub(r'inputs\[(\d+)\]',r'xe_in_interpolator_\1',body)
     for a,b in reversed(atlas_rewrites):recovered=recovered.replace(b,a)

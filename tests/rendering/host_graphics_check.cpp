@@ -1,0 +1,312 @@
+// HOST check: the engine behind the Graphics Overhaul mod (research/modding/MOD_SYSTEM.md). The HDRI decoders (.hdr Radiance RLE / flat,
+// .exr NONE / RLE / ZIP, HALF / FLOAT / Y), the RGB9E5 packing, the sky lighting SH, the sun and light level, and a sky file decoded and
+// published to the renderer. The mod's menus, drop import and storage are skate3_mods_check. Run with the working directory set to the
+// drop-in sandbox (it only reads the Graphics Overhaul mod's skies there, for reference numbers); needs no window or GPU.
+#include "skate3/assets/host_graphics.hpp"
+#include "skate3/render/host_sky.hpp"
+#include "skate3/assets/zlib_inflate.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+using namespace skate3;
+namespace fs = std::filesystem;
+static void check(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); std::cout << "ok  " << message << '\n'; }
+
+// ---- synthetic skies: top half blue (0.2, 0.4, 1.0) x 2, bottom half brown (0.3, 0.2, 0.1), a small bright sun at row 4
+static constexpr std::uint32_t W = 64, H = 32;
+static std::vector<float> sky_pixels() {
+    std::vector<float> rgb(std::size_t{W} * H * 3);
+    for (std::uint32_t y = 0; y < H; ++y)
+        for (std::uint32_t x = 0; x < W; ++x) {
+            float* p = &rgb[(std::size_t{y} * W + x) * 3];
+            if (y < H / 2) { p[0] = .4f; p[1] = .8f; p[2] = 2.f; } else { p[0] = .3f; p[1] = .2f; p[2] = .1f; }
+            p[0] *= 1.f + .01f * static_cast<float>(x); // a gradient so rows are not all runs
+            if (y == 4 && x >= 30 && x < 33) { p[0] = 900.f; p[1] = 850.f; p[2] = 700.f; }
+        }
+    return rgb;
+}
+static void put(std::vector<std::uint8_t>& out, const void* p, std::size_t n) { const auto* b = static_cast<const std::uint8_t*>(p); out.insert(out.end(), b, b + n); }
+static void write(const fs::path& path, const std::vector<std::uint8_t>& bytes) { std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())); }
+
+static std::vector<std::uint8_t> make_hdr(const std::vector<float>& rgb, bool rle, bool flip) {
+    std::vector<std::uint8_t> out;
+    const std::string header = std::string("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nEXPOSURE=1.0\n\n") + (flip ? "+Y " : "-Y ") + std::to_string(H) + " +X " + std::to_string(W) + "\n";
+    put(out, header.data(), header.size());
+    for (std::uint32_t row = 0; row < H; ++row) {
+        const std::uint32_t y = flip ? H - 1 - row : row; // +Y stores the bottom row first
+        std::vector<std::uint8_t> px(std::size_t{W} * 4);
+        for (std::uint32_t x = 0; x < W; ++x) {
+            const float* p = &rgb[(std::size_t{y} * W + x) * 3];
+            const float v = std::max(p[0], std::max(p[1], p[2]));
+            int e = 0;
+            const float f = std::frexp(v, &e) * 256.f / v;
+            for (int c = 0; c < 3; ++c) px[std::size_t{x} * 4 + static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(p[c] * f);
+            px[std::size_t{x} * 4 + 3] = static_cast<std::uint8_t>(e + 128);
+        }
+        if (!rle) { put(out, px.data(), px.size()); continue; }
+        const std::uint8_t head[4] = {2, 2, static_cast<std::uint8_t>(W >> 8), static_cast<std::uint8_t>(W & 255)};
+        put(out, head, 4);
+        for (std::size_t c = 0; c < 4; ++c) {
+            for (std::uint32_t x = 0; x < W;) {
+                std::uint32_t run = 1;
+                while (x + run < W && run < 127 && px[(x + run) * 4 + c] == px[std::size_t{x} * 4 + c]) ++run;
+                if (run >= 3) { out.push_back(static_cast<std::uint8_t>(128 + run)); out.push_back(px[std::size_t{x} * 4 + c]); x += run; continue; }
+                std::uint32_t n = 0;
+                while (x + n < W && n < 128) {
+                    std::uint32_t r = 1;
+                    while (x + n + r < W && r < 3 && px[(x + n + r) * 4 + c] == px[(x + n) * 4 + c]) ++r;
+                    if (r >= 3) break;
+                    ++n;
+                }
+                out.push_back(static_cast<std::uint8_t>(n));
+                for (std::uint32_t k = 0; k < n; ++k) out.push_back(px[(x + k) * 4 + c]);
+                x += n;
+            }
+        }
+    }
+    return out;
+}
+
+static std::uint16_t to_half(float f) {
+    std::uint32_t b; std::memcpy(&b, &f, 4);
+    const std::uint32_t sign = (b >> 16) & 0x8000u;
+    const int e = static_cast<int>((b >> 23) & 0xffu) - 127 + 15;
+    std::uint32_t m = b & 0x7fffffu;
+    if (e <= 0) return static_cast<std::uint16_t>(sign);
+    if (e >= 31) return static_cast<std::uint16_t>(sign | 0x7bffu);
+    m += 0x1000u; // round
+    if (m & 0x800000u) { m = 0; return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(e + 1) << 10)); }
+    return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(e) << 10) | (m >> 13));
+}
+// compression: 0 NONE, 1 RLE, 3 ZIP. type: 1 HALF, 2 FLOAT. grey: one Y channel (luminance of the pixels).
+static std::vector<std::uint8_t> make_exr(const std::vector<float>& rgb, int compression, int type, bool grey) {
+    std::vector<std::uint8_t> out;
+    const auto i32 = [&](std::int32_t v) { put(out, &v, 4); };
+    const auto str = [&](const char* s) { put(out, s, std::strlen(s) + 1); };
+    const std::uint32_t magic = 20000630u, version = 2u;
+    put(out, &magic, 4); put(out, &version, 4);
+    const std::vector<const char*> names = grey ? std::vector<const char*>{"Y"} : std::vector<const char*>{"B", "G", "R"};
+    str("channels"); str("chlist"); i32(static_cast<std::int32_t>(names.size() * 18 + 1));
+    for (const char* n : names) { str(n); i32(type); const std::uint8_t z[4]{}; put(out, z, 4); i32(1); i32(1); }
+    out.push_back(0);
+    str("compression"); str("compression"); i32(1); out.push_back(static_cast<std::uint8_t>(compression));
+    for (const char* window : {"dataWindow", "displayWindow"}) { str(window); str("box2i"); i32(16); i32(0); i32(0); i32(W - 1); i32(H - 1); }
+    str("lineOrder"); str("lineOrder"); i32(1); out.push_back(0);
+    const float one = 1.f, zero2[2]{};
+    str("pixelAspectRatio"); str("float"); i32(4); put(out, &one, 4);
+    str("screenWindowCenter"); str("v2f"); i32(8); put(out, zero2, 8);
+    str("screenWindowWidth"); str("float"); i32(4); put(out, &one, 4);
+    out.push_back(0);
+    const std::uint32_t lines = compression == 3 ? 16u : 1u, chunks = (H + lines - 1) / lines;
+    const std::size_t table_at = out.size();
+    out.resize(out.size() + std::size_t{chunks} * 8);
+    for (std::uint32_t chunk = 0; chunk < chunks; ++chunk) {
+        std::vector<std::uint8_t> raw;
+        for (std::uint32_t y = chunk * lines; y < std::min(H, (chunk + 1) * lines); ++y)
+            for (std::size_t c = 0; c < names.size(); ++c)
+                for (std::uint32_t x = 0; x < W; ++x) {
+                    const float* p = &rgb[(std::size_t{y} * W + x) * 3];
+                    const float v = grey ? 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2] : p[2 - c];
+                    if (type == 1) { const auto h = to_half(v); put(raw, &h, 2); } else put(raw, &v, 4);
+                }
+        std::vector<std::uint8_t> packed = raw;
+        if (compression != 0) {
+            std::vector<std::uint8_t> t(raw.size());
+            const std::size_t half = (raw.size() + 1) / 2;
+            for (std::size_t i = 0; i < raw.size(); ++i) (i & 1 ? t[half + i / 2] : t[i / 2]) = raw[i];
+            for (std::size_t i = t.size() - 1; i > 0; --i) t[i] = static_cast<std::uint8_t>(t[i] - t[i - 1] + 128);
+            packed.clear();
+            if (compression == 1) { // literal runs only
+                for (std::size_t i = 0; i < t.size();) {
+                    const std::size_t n = std::min<std::size_t>(127, t.size() - i);
+                    packed.push_back(static_cast<std::uint8_t>(-static_cast<int>(n)));
+                    packed.insert(packed.end(), t.begin() + static_cast<std::ptrdiff_t>(i), t.begin() + static_cast<std::ptrdiff_t>(i + n));
+                    i += n;
+                }
+            } else { // zlib with stored DEFLATE blocks
+                packed = {0x78, 0x01};
+                for (std::size_t i = 0; i < t.size();) {
+                    const std::size_t n = std::min<std::size_t>(65535, t.size() - i);
+                    packed.push_back(i + n == t.size() ? 1 : 0);
+                    const std::uint16_t len = static_cast<std::uint16_t>(n), nlen = static_cast<std::uint16_t>(~len);
+                    put(packed, &len, 2); put(packed, &nlen, 2);
+                    packed.insert(packed.end(), t.begin() + static_cast<std::ptrdiff_t>(i), t.begin() + static_cast<std::ptrdiff_t>(i + n));
+                    i += n;
+                }
+                const std::uint32_t a = assets::adler32(t);
+                const std::uint8_t be[4] = {static_cast<std::uint8_t>(a >> 24), static_cast<std::uint8_t>(a >> 16), static_cast<std::uint8_t>(a >> 8), static_cast<std::uint8_t>(a)};
+                put(packed, be, 4);
+            }
+        }
+        const std::uint64_t at = out.size();
+        std::memcpy(&out[table_at + std::size_t{chunk} * 8], &at, 8);
+        i32(static_cast<std::int32_t>(chunk * lines));
+        i32(static_cast<std::int32_t>(packed.size()));
+        put(out, packed.data(), packed.size());
+    }
+    return out;
+}
+
+static float rel_error(const assets::HdrImage& got, const std::vector<float>& want, bool grey) {
+    float worst = 0.f;
+    for (std::size_t i = 0; i < std::size_t{W} * H; ++i)
+        for (std::size_t c = 0; c < 3; ++c) {
+            const float* p = &want[i * 3];
+            const float w = grey ? 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2] : p[c];
+            worst = std::max(worst, std::abs(got.rgb[i * 3 + c] - w) / std::max(w, 1e-3f));
+        }
+    return worst;
+}
+// CPU twin of map.frag host_sky_tint (render/host_sky.hpp lighting), squared back to linear.
+static std::array<float, 3> tint(const assets::PreparedSky& s, float nx, float ny, float nz) {
+    const float Y[9] = {0.282095f, 0.488603f * ny, 0.488603f * nz, 0.488603f * nx, 1.092548f * nx * ny, 1.092548f * ny * nz,
+                        0.315392f * (3.f * nz * nz - 1.f), 1.092548f * nx * nz, 0.546274f * (nx * nx - ny * ny)};
+    float e[3]{};
+    for (std::size_t k = 0; k < 9; ++k) for (std::size_t c = 0; c < 3; ++c) e[c] += s.sh[k][c] * Y[k];
+    for (float& v : e) v = std::max(v, 0.f) * s.sh_norm;
+    const float lum = 0.2126f * e[0] + 0.7152f * e[1] + 0.0722f * e[2];
+    std::array<float, 3> out{};
+    const float level = 1.f + (std::clamp(lum, .5f, 1.6f) - 1.f) * .4f;
+    for (std::size_t c = 0; c < 3; ++c) out[c] = std::clamp(1.f + (e[c] / std::max(lum, 1e-4f) - 1.f) * .6f, .5f, 1.6f) * level;
+    return out;
+}
+
+int main() {
+    // The sandbox's own skies (the Graphics Overhaul mod's data folder) are only read, for the printed reference numbers.
+    const fs::path skies = "private/mod-data/graphics-overhaul/skies";
+    const fs::path work = fs::temp_directory_path() / "skate3_host_sky_check";
+    const auto cleanup = [&] { std::error_code ec; fs::remove_all(work, ec); assets::set_host_graphics({}); assets::host_graphics_tick(); };
+    try {
+        fs::create_directories(work);
+        const auto pixels = sky_pixels();
+
+        // ---- RGB9E5
+        float worst = 0.f;
+        for (float v : {1e-4f, .01f, .35f, 1.f, 2.5f, 100.f, 900.f, 60000.f}) {
+            float back[3];
+            render::unpack_rgb9e5(render::pack_rgb9e5(v, v * .5f, v * .25f), back);
+            worst = std::max({worst, std::abs(back[0] - v) / v, std::abs(back[1] - v * .5f) / (v * .5f)});
+        }
+        check(worst < 0.01f, "RGB9E5 packing round-trips within 1 % (worst " + std::to_string(worst) + ")");
+
+        // ---- decoders
+        struct Case { const char* file; std::vector<std::uint8_t> bytes; float tolerance; bool grey; };
+        const std::vector<Case> cases{
+            {"zz-host-sky-check rle.hdr", make_hdr(pixels, true, false), .02f, false},
+            {"zz-host-sky-check flat flipped.hdr", make_hdr(pixels, false, true), .02f, false},
+            {"zz-host-sky-check zip half.exr", make_exr(pixels, 3, 1, false), .002f, false},
+            {"zz-host-sky-check rle float.exr", make_exr(pixels, 1, 2, false), 1e-6f, false},
+            {"zz-host-sky-check none y.exr", make_exr(pixels, 0, 1, true), .002f, true}};
+        for (const auto& c : cases) {
+            write(work / c.file, c.bytes);
+            const auto image = assets::load_hdr_image(work / c.file);
+            const float err = image.width == W && image.height == H ? rel_error(image, pixels, c.grey) : 1e9f;
+            check(err <= c.tolerance, std::string(c.file) + " decodes " + std::to_string(image.width) + " x " + std::to_string(image.height) +
+                                          " (worst relative error " + std::to_string(err) + ")");
+        }
+        write(work / "zz-host-sky-check broken.hdr", {'#', '?', 'R', 'A', 'D', '\n', '\n', '-', 'Y', ' ', '9', ' ', '+', 'X', ' ', '9', '\n', 1, 2});
+        bool threw = false;
+        try { (void)assets::load_hdr_image(work / "zz-host-sky-check broken.hdr"); } catch (const std::exception& e) { threw = true; std::cout << "    (" << e.what() << ")\n"; }
+        check(threw, "a truncated .hdr is rejected");
+        std::vector<std::uint8_t> piz = make_exr(pixels, 0, 1, false);
+        for (std::size_t i = 0; i + 12 < piz.size(); ++i) if (std::memcmp(&piz[i], "compression\0compression\0", 24) == 0) { piz[i + 28] = 4; break; }
+        write(work / "zz-host-sky-check piz.exr", piz);
+        threw = false;
+        try { (void)assets::load_hdr_image(work / "zz-host-sky-check piz.exr"); } catch (const std::exception& e) { threw = std::string(e.what()).find("PIZ") != std::string::npos; std::cout << "    (" << e.what() << ")\n"; }
+        check(threw, "a PIZ-compressed .exr is refused with a message naming PIZ");
+
+        // ---- lighting
+        assets::HdrImage uniform; uniform.width = W; uniform.height = H; uniform.rgb.assign(std::size_t{W} * H * 3, 1.f);
+        const auto flat = assets::prepare_sky(uniform, "uniform");
+        // Below the horizon the ambient sees a ground bounce (the sky's mean x 0.3), not the image: mean irradiance pi x (1 + 0.3) / 2.
+        const float mean_e = flat.sh[0][0] * 0.282095f;
+        check(std::abs(mean_e - 3.14159f * 0.65f) < .05f, "a uniform sky of radiance 1 over a ground bounce of 0.3 gives a mean irradiance of 0.65 pi (" + std::to_string(mean_e) + ")");
+        bool neutral = true;
+        for (const auto& n : {std::array<float, 3>{0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {0, 0, -1}}) {
+            const auto t = tint(flat, n[0], n[1], n[2]);
+            neutral &= std::abs(t[0] - t[1]) < .01f && std::abs(t[1] - t[2]) < .01f;
+        }
+        const auto flat_up = tint(flat, 0, 1, 0), flat_down = tint(flat, 0, -1, 0);
+        check(neutral && flat_up[0] > 1.f && flat_down[0] < 1.f, "a white sky keeps the scene's colour; faces toward the sky get more light than faces toward the ground");
+        // Bright lights below the horizon (city lights, a lit floor) do not light the scene from below.
+        assets::HdrImage lamps = uniform;
+        for (std::size_t i = std::size_t{W} * (H / 2) * 3; i < lamps.rgb.size(); ++i) lamps.rgb[i] = 50.f;
+        const auto lit_floor = assets::prepare_sky(lamps, "lamps");
+        check(std::abs(lit_floor.sh[0][0] - flat.sh[0][0]) < 1e-3f, "an HDRI's bright floor below the horizon is ignored by the sky light");
+        check(std::abs(flat.auto_scale - 0.35f) < 1e-3f, "automatic brightness brings a sky brighter than retail (median 1) down to 0.35");
+        // A night sky: dark (0.01) with stars (0.4): kept at its own level (no boost), no sun, and it darkens the scene.
+        assets::HdrImage night = uniform;
+        for (std::size_t i = 0; i < night.rgb.size(); ++i) night.rgb[i] = (i / 3) % 37 == 0 ? .4f : .01f;
+        const auto dark = assets::prepare_sky(night, "night");
+        const auto level = [](const assets::PreparedSky& s) { // map.frag host_sky_level at Sky Brightness 5
+            return std::clamp(s.median * s.auto_scale / 0.35f, 0.02f, 1.f);
+        };
+        std::cout << "    night: auto scale " << dark.auto_scale << ", sun " << dark.sun[0] << ", light level " << level(dark) << '\n';
+        check(dark.auto_scale == 1.f && dark.sun[0] == 0.f, "a night sky keeps its own (dark) level and has no sun");
+        check(level(dark) < 0.1f && level(flat) == 1.f, "a night sky darkens the scene's light (level < 10 %); a sky at day level leaves it");
+        std::error_code dir_error;
+        for (fs::directory_iterator it(skies, dir_error), end; !dir_error && it != end; it.increment(dir_error)) { // for reference (no pass / fail)
+            if (!assets::is_custom_sky_file(it->path())) continue;
+            const std::string name = it->path().filename().string();
+            const auto s = assets::prepare_sky(assets::load_hdr_image(it->path()), name);
+            std::cout << "    your sky " << name << ": median " << s.median << ", auto scale " << s.auto_scale << ", sun " << s.sun[0] << ' ' << s.sun[1]
+                      << ' ' << s.sun[2] << " toward " << s.sun_dir[0] << ' ' << s.sun_dir[1] << ' ' << s.sun_dir[2] << ", light level " << level(s) << ", sun ratio " << s.sun_ratio << ", region ratio " << s.region_ratio << " at elevation " << std::asin(s.region_dir[1]) * 57.2958f << ", light from " << (s.has_light_dir ? std::to_string(s.light_dir[0]) + " " + std::to_string(s.light_dir[1]) + " " + std::to_string(s.light_dir[2]) : std::string("none (game sun)")) << std::endl;
+        }
+        const auto blue = assets::prepare_sky(assets::load_hdr_image(work / "zz-host-sky-check rle.hdr"), "blue");
+        const auto up = tint(blue, 0, 1, 0), down = tint(blue, 0, -1, 0);
+        std::cout << "    tint up " << up[0] << ' ' << up[1] << ' ' << up[2] << ", down " << down[0] << ' ' << down[1] << ' ' << down[2] << '\n';
+        check(up[2] > up[0] && up[0] + up[1] + up[2] > down[0] + down[1] + down[2],
+              "blue sky above: upward faces turn blue and get more light than downward faces (SH orientation)");
+        check(blue.image && blue.image->width == W && blue.image->texels.size() == std::size_t{W} * H, "the GPU image is the full 64 x 32 RGB9E5 equirect");
+        float top[3], bottom[3];
+        render::unpack_rgb9e5(blue.image->texels[0], top);
+        render::unpack_rgb9e5(blue.image->texels[std::size_t{W} * (H - 1)], bottom);
+        check(top[2] > top[0] && bottom[0] > bottom[2], "row 0 of the GPU image is the sky (up), the last row the ground");
+        std::cout << "    sun " << blue.sun[0] << ' ' << blue.sun[1] << ' ' << blue.sun[2] << " toward " << blue.sun_dir[0] << ' ' << blue.sun_dir[1] << ' ' << blue.sun_dir[2] << '\n';
+        check(blue.sun[0] > 1.f && blue.sun_dir[1] > 0.85f && blue.sun_dir[2] < 0.f, "the bright spot 25 degrees from the zenith is found as the sun, in its direction");
+        check(blue.has_light_dir && blue.light_dir[1] > 0.85f && !dark.has_light_dir && !flat.has_light_dir,
+              "the sun gives the light's direction; a night sky or a uniform sky has none (the game's sun is kept)");
+
+        // ---- the engine: a sky file decoded on the worker, published to the renderer, cleared again (the menus and the drop
+        // import belong to the Graphics Overhaul mod: skate3_mods_check)
+        assets::HostGraphics g;
+        g.sky = (work / "zz-host-sky-check zip half.exr").string();
+        assets::set_host_graphics(g);
+        check(assets::host_sky_status() == "loading", "a sky file is decoded on a worker (status loading)");
+        for (const auto& m : assets::host_graphics_settle()) std::cout << "    HOST_SKY " << m << '\n';
+        check(assets::host_sky_status() == "ready", "the sky is ready after the decode");
+        const auto lighting = render::host_lighting();
+        const auto image = render::host_sky_image();
+        check(lighting.sky && image && image->width == W && lighting.sky_light == 1.f, "the renderer gets the sky image and its lighting (Sky Lighting On)");
+        g.sky = (work / "zz-host-sky-check broken.hdr").string();
+        assets::set_host_graphics(g);
+        assets::host_graphics_settle();
+        check(assets::host_sky_status().rfind("error:", 0) == 0 && !render::host_lighting().sky, "a broken file reports an error and shows the retail sky");
+        g.sky.clear();
+        assets::set_host_graphics(g);
+        assets::host_graphics_tick();
+        check(!render::host_lighting().sky && !render::host_sky_image() && assets::host_sky_status() == "retail", "no sky file: the retail dome, no tint");
+        g.dynamic_shadows = false;
+        assets::set_host_graphics(g);
+        check(!render::host_lighting().dynamic_shadows, "Dynamic Shadows Off reaches the renderer");
+        g.dynamic_lighting = true;
+        assets::set_host_graphics(g);
+        check(render::host_lighting().dynamic_lighting && !render::host_lighting().sky, "Dynamic Lighting On reaches the renderer");
+
+        cleanup();
+        std::cout << "PASS host graphics check\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "FAIL " << e.what() << '\n';
+        cleanup();
+        return 1;
+    }
+}

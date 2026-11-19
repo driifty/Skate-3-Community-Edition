@@ -172,6 +172,8 @@ struct FrameParams {
     // shadows.hpp). Casters are the dynamic board stream (board + actor ranges).
     // Disabled: the atlas stays cleared, so every receiver is lit.
     ShadowParams shadows;
+    // World-space centre and radius of the posed skater for street-lamp shadow fitting.
+    std::array<float, 4> host_skater_bounds{};
     WorldShadowParams world_shadow;
     ParkShadowParams park_shadow;
     std::array<std::array<float,4>,7> water_pca{};

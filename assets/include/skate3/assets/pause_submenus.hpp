@@ -146,6 +146,7 @@ private:
 // Options > Game Settings: options/options.swf (FE state 45, template 90). Screens and rows are the TU3 tables
 // (CrossbarTables::settings_rows / settings_screens); values live in GameSettings.
 class VideoCalibrationScreen;
+struct HostSettingRow; // host_settings.hpp
 class OptionsScreen final : public RetailScreen {
 public:
     OptionsScreen(std::shared_ptr<const AptMovieContext>, const CrossbarTables&, GameSettings&);
@@ -162,11 +163,14 @@ protected:
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
     int row_at(int index) const;  // screens[+68][index] (-1 outside the list)
+    const HostSettingRow* host_row_of(int row) const; // HOST: a mod's row (host_settings.hpp), else nullptr
     void change(int row, int direction);
     const CrossbarTables& tables_;
     GameSettings& settings_;
     VideoCalibrationScreen* calibration_ = nullptr;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
+    std::vector<int> host_stack_; // HOST: the screens a mod system screen was opened from (B returns to the last)
+    std::uint64_t host_revision_ = 0; // HOST: host_settings().revision last drawn
 };
 
 // Game Settings > Video Calibration: options/videocal.swf (FE state 51, template 91): three static pages stepped by A / B.

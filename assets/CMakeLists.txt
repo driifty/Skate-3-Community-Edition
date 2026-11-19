@@ -31,6 +31,9 @@ add_library(skate3_assets STATIC
   src/cas_sources.cpp
   src/cas_part_geometry.cpp
   src/cas_part_material.cpp
+  src/local_cas_graphics.cpp
+  src/local_cas_video.cpp
+  src/host_graphics.cpp
   src/cas_originals.cpp
   src/memcard_save.cpp
   src/stfs_package.cpp
@@ -73,6 +76,9 @@ add_library(skate3_assets STATIC
   src/world_frames.cpp
   src/particles.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
+if(WIN32)
+  target_link_libraries(skate3_assets PRIVATE windowscodecs ole32 mfplat mfreadwrite mfuuid)
+endif()
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)
   target_compile_options(skate3_assets PRIVATE /W4 /WX /permissive-)

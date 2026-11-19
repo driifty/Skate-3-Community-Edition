@@ -20,12 +20,14 @@ void LoadingScreen::restart() {
     ready_ = populated_ = outro_done_ = false;
     clock_ = 0;
     player_ = std::make_unique<AptPlayer>(context_, this);
+    player_->hud_colours = false; // HOST mod: loading screens keep the retail colours (the HUD colour picker skips them)
     if (screen_.is_undefined()) screen_ = player_->variable(player_->root(), "screen");
     player_->root().goto_label("intro", true); // ScreenManager.OnLoaded -> gotoAndPlay("intro")
     player_->flush_actions();
     wheel_player_.reset();
     if (wheel_context_) { // ScreenManager shows the loading tag: autosave.Load_EnableTag(true)
         wheel_player_ = std::make_unique<AptPlayer>(wheel_context_, this);
+        wheel_player_->hud_colours = false;
         const AptValue tag = wheel_player_->variable(wheel_player_->root(), "loadtag");
         const AptValue args[] = {AptValue::of(true)};
         // The control publishes Load_EnableTag(true) as a _global function; its body is autosave.mThis.SetLoadingVisible(true), called here on the instance.

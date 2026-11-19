@@ -7,6 +7,7 @@
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/cas_unlock_policy.hpp"
+#include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/native_unlock_save.hpp"
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_cac_recipe.hpp"
@@ -17,6 +18,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 
 namespace skate3::assets::cac {
@@ -438,12 +440,13 @@ constexpr OptionDef kOptions[] = {
     {"ID_CAC_CUSTOMGRAPHIC_SHIRT_BACK", nullptr, -1, f_none, "option", 0, 0, 0}, // 112
     {"ID_CAC_CUSTOMGRAPHIC_SHIRT_LEFTARM", nullptr, -1, f_none, "option", 0, 0, 0}, // 113
     {"ID_CAC_CUSTOMGRAPHIC_SHIRT_RIGHTARM", nullptr, -1, f_none, "option", 0, 0, 0}, // 114
+    {"#Custom Logos", nullptr, 37, f_none, "option", 0, 0, 0}, // 115 HOST
 };
 constexpr int kOptionCount = static_cast<int>(std::size(kOptions));
 struct MenuDef { const char* name; const char* title; int layout, shop, a_text, b_type; std::vector<int> options; };
 // Menu records (0x8302FA10 + 48 m: name, title, movie SetState, shop, ButtonHelpTextA type, B type) and their option
 // lists (0x83026778; the dynamic lists are rebuilt by SetScreenState).
-const std::array<MenuDef, 37> kMenus{{
+const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"Shops", "ID_CAC_SHOPS_TITLE", 0, 0, 1, 2, {1, 0}},
     {"Slappys", "ID_CAC_MAINMENU_TITLE", 0, 1, 1, 2, {4, 5, 6, 7, 8, 9, 10, 11, 12, 2, 3}},
     {"Accessories", "ID_CAC_ACCESSORIES_TITLE", 0, 1, 1, 2, {13, 14, 43, 44}},
@@ -456,7 +459,7 @@ const std::array<MenuDef, 37> kMenus{{
     {"Piercings", "ID_CAC_PIERCINGS_TITLE", 0, 1, 1, 2, {35, 36, 37, 38, 39, 40, 41, 42}},
     {"PartThumbnails", "ID_CAC_THUMBNAILS_TITLE", 1, 1, 2, 2, {}},
     {"TattooThumbnails", "ID_CAC_THUMBNAILS_TITLE", 6, 1, 1, 2, {}},
-    {"GraphicCategories", "ID_CAC_GRAPHICS_TITLE", 0, 1, 1, 0, {101, 102}},
+    {"GraphicCategories", "ID_CAC_GRAPHICS_TITLE", 0, 1, 1, 2, {101, 102, 115}},
     {"BrandGraphicThumbnails", "ID_CAC_THUMBNAILS_TITLE", 6, 1, 1, 2, {}},
     {"TeamGraphicThumbnails", "ID_CAC_THUMBNAILS_TITLE", 6, 1, 1, 2, {}},
     {"EditSkaterMain", "ID_CAC_EDITSKATER_TITLE", 3, 0, 1, 1, {0, 1, 46, 47, 48}},
@@ -481,12 +484,14 @@ const std::array<MenuDef, 37> kMenus{{
     {"ShirtGraphicAdjust", "ID_CAC_GRAPHIC_ADJUST", 4, 1, 2, 3, {}},
     {"BoardGraphicAdjust", "ID_CAC_GRAPHIC_ADJUST", 4, 1, 2, 3, {}},
     {"HatGraphicAdjust", "ID_CAC_GRAPHIC_ADJUST", 4, 1, 2, 3, {}},
+    {"CustomLogoThumbnails", "#Custom Logos", 6, 1, 1, 2, {}},
 }};
 enum MenuId : int {
     m_shops, m_slappys, m_accessories, m_skateboards, m_tattoo_upper, m_tattoo_lower, m_tattoo_categories, m_tattoo_upper_adjust,
     m_tattoo_lower_adjust, m_piercings, m_part_thumbs, m_tattoo_thumbs, m_graphic_categories, m_brand_graphics, m_team_graphics,
     m_main, m_style, m_body_mods, m_skin, m_body_shape, m_hair, m_facial_hair, m_face_mod, m_eyes, m_brow, m_nose, m_jaw, m_mouth,
-    m_chin, m_presets, m_wear_styles, m_filters, m_brand_filters, m_shirt_location, m_shirt_adjust, m_board_adjust, m_hat_adjust};
+    m_chin, m_presets, m_wear_styles, m_filters, m_brand_filters, m_shirt_location, m_shirt_adjust, m_board_adjust, m_hat_adjust,
+    m_custom_logos};
 constexpr std::uint64_t kStanding = 0xAD454A0ECD0E2EDFull; // cac_camera / cac_body "standing"
 constexpr int kRemove = -2;                                 // the remove entry of a part list (FrontEndState_CaC+6788)
 
@@ -872,7 +877,8 @@ cac::Record cac::record_from_save(const CacRecordData& d, const PartDb& db, cons
     }
     r.stamps.clear();
     for (const auto& st : d.custom.stamps)
-        if (!st.user_gen && st.key <= 4) r.set_stamp(st.key, st.path, hex16(st.stamp_material));
+        if (st.key <= 4 && (!st.user_gen || is_local_cas_graphic(st.path)))
+            r.set_stamp(st.key, st.path, hex16(st.stamp_material));
     for (std::size_t z = 0; z < 5; ++z) r.locations[z] = d.custom.locations[z] == 0xFFFFFFFFu ? -1 : static_cast<int>(d.custom.locations[z]);
     r.placements = d.custom.placements;
     r.topless = d.custom.topless;
@@ -941,25 +947,29 @@ bool cac::record_to_save(const Record& r, CacRecordData& d, const PartDb& db, co
         if (tinted >= 0 && (colour_changed || part_changed[static_cast<std::size_t>(tinted)]))
             entry(s).part = part_id(db, r.installed[static_cast<std::size_t>(tinted)]);
     }
-    // stamps: per key, a changed or removed built-in graphic; online graphics are not in the Record and stay
+    // Stamps editable by this host. Legacy online entries stay unless the player replaces them.
     for (int k = 0; k < 5; ++k) {
         const auto* now = r.stamp(k);
         const auto* was = before.stamp(k);
-        if ((now == nullptr) == (was == nullptr) && (!now || *now == *was)) continue;
+        const auto slot = static_cast<std::size_t>(kStampPart[static_cast<std::size_t>(k)]);
+        const bool local = now && is_local_cas_graphic(now->path);
+        if ((now == nullptr) == (was == nullptr) && (!now || *now == *was) && !(local && part_changed[slot])) continue;
         look = true;
         auto& list = d.custom.stamps;
-        const auto built_in = [&](const CacCustomizations::Stamp& s) { return s.key == k && !s.user_gen; };
-        if (!now) { std::erase_if(list, built_in); continue; }
+        const auto editable = [&](const CacCustomizations::Stamp& s) {
+            return s.key == k && (!s.user_gen || is_local_cas_graphic(s.path));
+        };
+        if (!now) { std::erase_if(list, editable); continue; }
         auto at = std::find_if(list.begin(), list.end(), [&](const CacCustomizations::Stamp& s) { return s.key == k; });
         if (at == list.end()) {
             if (list.size() >= d.custom.stamp_max) continue;
             at = list.insert(list.end(), CacCustomizations::Stamp{});
         }
         at->path = now->path;
-        at->stamp_material = hex64(now->material);
-        at->user_gen = 0;
+        at->user_gen = local;
+        at->stamp_material = at->user_gen ? kCacInvalidPart : hex64(now->material);
         at->key = static_cast<std::uint8_t>(k);
-        at->part = part_id(db, r.installed[static_cast<std::size_t>(kStampPart[static_cast<std::size_t>(k)])]);
+        at->part = part_id(db, r.installed[slot]);
     }
     for (std::size_t z = 0; z < 5; ++z)
         if (r.locations[z] != before.locations[z]) { d.custom.locations[z] = r.locations[z] < 0 ? 0xFFFFFFFFu : static_cast<std::uint32_t>(r.locations[z]); look = true; }
@@ -1180,7 +1190,11 @@ std::string CasSession::profile_text(bool going_into_game) const {
         static constexpr int kKeySlot[5] = {hat, outer_torso, skate_board, arm, leg};
         const int slot = s.key == 3 && r.topless ? outer_torso : kKeySlot[s.key];
         const auto& p = r.placements[static_cast<std::size_t>(kKeyZone[s.key])];
-        out << "stamp\t" << slot_name(slot) << '\t' << s.material << '\t' << p[0] << '\t' << p[1] << '\t' << p[2] << '\t' << p[3] << '\t' << kKeyZone[s.key] << '\n';
+        const bool local = is_local_cas_graphic(s.path);
+        out << (local ? "stamp_png\t" : "stamp\t") << slot_name(slot) << '\t' << s.material << '\t'
+            << p[0] << '\t' << p[1] << '\t' << p[2] << '\t' << p[3] << '\t' << kKeyZone[s.key];
+        if (local) out << '\t' << s.path << '\t' << local_cas_graphic_revision(s.path);
+        out << '\n';
     }
     out << "male\t" << (r.male ? 1 : 0) << "\ncorrected\n"; // tools/cas/cas_build.py builds these parts as they are
     return out.str();
@@ -1297,7 +1311,9 @@ void CreateSkaterScreen::on_prepare() {
 void CreateSkaterScreen::on_open() { // OnEnter 0x825FB0F8, then SetScreenState(EditSkaterMain)
     s_.active = true;
     if (!resume || stack_.empty()) {
+        s_.fe.unlimited_logo_scaling = read_local_cas_unlimited_scaling();
         for (std::size_t m = 0; m < menus_.size(); ++m) menus_[m] = {0, 0, kMenus[m].options};
+        if (!local_cas_graphics_enabled()) std::erase(menus_[m_graphic_categories].options, 115); // HOST: Custom Logos only with its mod on
         extra_filter_ = f_all;
         preset_ = 0; // the preset instance starts on custom
         stack_.assign(1, m_main);
@@ -1311,6 +1327,87 @@ void CreateSkaterScreen::on_open() { // OnEnter 0x825FB0F8, then SetScreenState(
 int CreateSkaterScreen::option_at(int menu, int index) const {
     const auto& o = menus_[static_cast<std::size_t>(menu)].options;
     return index >= 0 && static_cast<std::size_t>(index) < o.size() ? o[static_cast<std::size_t>(index)] : -1;
+}
+bool CreateSkaterScreen::stamp_menu(int menu) const {
+    return menu == m_tattoo_thumbs || menu == m_brand_graphics || menu == m_team_graphics || menu == m_custom_logos;
+}
+const std::string* CreateSkaterScreen::local_graphic_at(int index) const {
+    const auto& list = s_.fe.local_graphics;
+    return index >= 0 && static_cast<std::size_t>(index) < list.size() ? &list[static_cast<std::size_t>(index)] : nullptr;
+}
+void CreateSkaterScreen::local_graphics_changed() {
+    if (top() == m_custom_logos) refresh_local_graphics_ = true;
+}
+void CreateSkaterScreen::local_graphic_imported(std::string_view reference) {
+    if (!is_local_cas_graphic(reference)) return;
+    local_graphics_changed();
+    ++imported_logo_count_;
+    last_imported_logo_ = reference.substr(local_cas_graphic_prefix.size());
+    import_popup_delay_ = .15; // group the filenames from one Explorer drop
+}
+void CreateSkaterScreen::delete_highlighted_logo() {
+    if (!is_open() || top() != m_custom_logos || popup || s_.swapping()) return;
+    const auto* highlighted = local_graphic_at(menus_[m_custom_logos].current);
+    if (!highlighted) return;
+    const auto reference = *highlighted;
+    const auto filename = reference.substr(local_cas_graphic_prefix.size());
+    show_popup(Popup{"ID_COMMON_WARNING_TITLE", "#Delete " + filename + " from Custom Logos?",
+        {"ID_COMMON_YES", "ID_COMMON_NO"}, [this, reference](int choice) {
+            if (choice != 0) return;
+            if (!delete_local_cas_graphic(reference)) {
+                show_popup(Popup{"ID_COMMON_WARNING_TITLE", "#Could not delete this graphic", {"ID_COMMON_OK"}, {}});
+                return;
+            }
+            const auto matches = [&](const cac::Record::Stamp& stamp) { return stamp.path == reference; };
+            std::erase_if(s_.undo.stamps, matches);
+            if (s_.fe.saved_shirt_stamp && matches(*s_.fe.saved_shirt_stamp)) s_.fe.saved_shirt_stamp.reset();
+            if (std::erase_if(s_.record.stamps, matches)) changed();
+            local_graphics_changed();
+        }});
+}
+void CreateSkaterScreen::toggle_logo_scaling() {
+    const bool enabled = !s_.fe.unlimited_logo_scaling;
+    if (write_local_cas_unlimited_scaling(enabled)) s_.fe.unlimited_logo_scaling = enabled;
+    else show_popup(Popup{"ID_COMMON_WARNING_TITLE", "#Could not save the scaling setting", {"ID_COMMON_OK"}, {}});
+}
+void CreateSkaterScreen::update_logo_footer() {
+    auto* movie = player();
+    if (!movie || !is_open()) return;
+    auto& root = movie->root();
+    if (auto* old = root.child("customLogoControls")) movie->remove(*old); // the earlier free-standing hint line
+    if (top() != m_custom_logos) { logo_buttons_shown_ = false; logo_buttons_stale_ = false; return; }
+    if (logo_buttons_shown_ && !logo_buttons_stale_ && logo_buttons_unlimited_ == s_.fe.unlimited_logo_scaling) return;
+    logo_buttons_stale_ = false;
+    // The strip is createskater's mCreateSkater.panel (UpdateButtonHelp: ClearButtonItems, AddButtonItem("B", text),
+    // AddButtonItem("A", text), RefreshButtonHelp). Rebuild it the same way and append X and Y after A, the order retail's
+    // spawnskater uses for its X item, so the extra hints get the same icons, font, spacing and row as Select / Back.
+    AptInstance* panel = root.find("mCreateSkater.panel");
+    if (!panel) {
+        const auto search = [&](auto& self, AptInstance& at) -> AptInstance* {
+            if (at.name() == "mCreateSkater") if (auto* p = at.child("panel")) return p;
+            AptInstance* found = nullptr;
+            at.for_each_child([&](AptInstance& child) { if (!found) found = self(self, child); });
+            return found;
+        };
+        panel = search(search, root);
+    }
+    if (!panel) return;
+    const auto& m = kMenus[m_custom_logos];
+    const char* b_text = m.b_type == 1 ? "ID_CAC_EXIT" : m.b_type == 2 ? "ID_COMMON_BACK" : m.b_type == 3 ? "ID_CAC_CHANGE_GRAPHIC" : "#";
+    const char* a_text = m.a_text == 1 ? "ID_COMMON_SELECT" : m.a_text == 2 ? "ID_COMMON_ACCEPT" : "#";
+    const auto item = [&](const char* button, std::string text) {
+        const AptValue args[] = {AptValue::of(button), AptValue::of(std::move(text))};
+        movie->call_method(AptValue::of(panel), "AddButtonItem", args);
+    };
+    movie->call_method(AptValue::of(panel), "ClearButtonItems", {});
+    if (std::string_view(b_text) != "#") item("B", b_text);
+    if (std::string_view(a_text) != "#") item("A", a_text);
+    item("X", "#Delete");
+    item("Y", s_.fe.unlimited_logo_scaling ? "#Unlimited: On" : "#Unlimited: Off");
+    movie->call_method(AptValue::of(panel), "RefreshButtonHelp", {});
+    movie->flush_actions();
+    logo_buttons_shown_ = true;
+    logo_buttons_unlimited_ = s_.fe.unlimited_logo_scaling;
 }
 void CreateSkaterScreen::push(int menu) {
     stack_.push_back(menu);
@@ -1328,7 +1425,7 @@ void CreateSkaterScreen::pop() {
     if (from == m_part_thumbs) { s_.preview = -1; s_.camera_key = kStanding; changed(true, false); } // ClearPreview, the default camera
     if (from == m_style) s_.record.gestures = gesture_slots_;
     if (from != m_shirt_adjust && from != m_board_adjust && from != m_hat_adjust && from != m_tattoo_upper_adjust && from != m_tattoo_lower_adjust &&
-        from != m_brand_graphics && from != m_team_graphics && from != m_tattoo_thumbs)
+        from != m_brand_graphics && from != m_team_graphics && from != m_custom_logos && from != m_tattoo_thumbs)
         s_.body_key = kStanding;
     set_screen_state(top());
 }
@@ -1639,9 +1736,16 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         });
         break;
     }
-    case m_team_graphics: // CASStampHelper::AppendUserGeneratedStamps (none offline) + sub_8253E4D8(team)
+    case m_team_graphics:
         stamps_ = stamp_parts(false, true, false, nullptr);
         break;
+    case m_custom_logos: {
+        s_.fe.local_graphics = local_cas_graphics();
+        auto& row = menus_[m_custom_logos];
+        row.current = std::clamp(row.current, 0, std::max(0, static_cast<int>(s_.fe.local_graphics.size()) - 1));
+        row.window = std::clamp(row.window, 0, row.current);
+        break;
+    }
     case m_hair: {
         current_part_ = installed(hair);
         part_filter_ = f_hair_style;
@@ -1720,7 +1824,13 @@ std::string CreateSkaterScreen::description(int index) const { // GetDescription
         for (auto& c : key) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         return key;
     }
-    if (menu == m_brand_graphics || menu == m_team_graphics) return "ID_CUSTOM_LOGO"; // every entry (0x825FF160)
+    if (menu == m_custom_logos) {
+        if (const auto* reference = local_graphic_at(index))
+            return "#" + reference->substr(local_cas_graphic_prefix.size());
+        return "#Drop a PNG, JPG, or MP4 here";
+    }
+    if (menu == m_graphic_categories && option_at(menu, index) == 115) return "#Drop PNG, JPG, or MP4 files into the game window";
+    if (menu == m_brand_graphics || menu == m_team_graphics) return "ID_CUSTOM_LOGO";
     const int o = option_at(menu, index);
     return o >= 0 && kOptions[o].desc ? kOptions[o].desc : "#";
 }
@@ -1730,11 +1840,15 @@ std::string CreateSkaterScreen::option_type(int index) const { // GetOptionType 
         const int p = index >= 0 && static_cast<std::size_t>(index) < parts_.size() ? parts_[static_cast<std::size_t>(index)] : -1;
         return p == kRemove ? "none" : part_status(p);
     }
-    if (menu == m_tattoo_thumbs || menu == m_brand_graphics || menu == m_team_graphics) return "none";
+    if (stamp_menu(menu)) return "none";
     const int o = option_at(menu, index);
     return o >= 0 ? kOptions[o].type : "";
 }
 std::string CreateSkaterScreen::thumbnail(int index) const { // GetThumbnailFileName 0x825FF7D0 / GetThumbnailPath 0x82604958
+    if (top() == m_custom_logos) {
+        if (const auto* reference = local_graphic_at(index)) return "fe/cas/" + *reference;
+        return "no_image";
+    }
     if (stamp_menu(top())) { // a stamp: "fe/cas/logos/logo_object_%s" (0x8223AE60) with its MaterialVariantName
         const int p = index >= 0 && static_cast<std::size_t>(index) < stamps_.size() ? stamps_[static_cast<std::size_t>(index)] : -1;
         if (p == kRemove) return "fe\\cas\\general\\remove";
@@ -2067,7 +2181,9 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
 void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 0x825FD9F0
     if (stamp_menu(top())) { // a stamp: ApplyStamp (the character reloads), then the op-completion handler sub_825FAAF0
         const int menu = top();
-        const int p = index >= 0 && static_cast<std::size_t>(index) < stamps_.size() ? stamps_[static_cast<std::size_t>(index)] : -1;
+        const int p = menu != m_custom_logos && index >= 0 && static_cast<std::size_t>(index) < stamps_.size()
+            ? stamps_[static_cast<std::size_t>(index)] : -1;
+        const auto* local = menu == m_custom_logos ? local_graphic_at(index) : nullptr;
         auto& r = s_.record;
         const bool lower = s_.fe.tattoo_lower != 0;
         if (p == kRemove) { // the tattoo placeholder: RemoveStamp, location -1 (codes 13 / 14 re-wear), PopToScreenState(Body Mods)
@@ -2079,12 +2195,20 @@ void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 
             pop_to(m_body_mods);
             return;
         }
-        if (p < 0) return;
-        const auto& stamp = s_.parts.parts[static_cast<std::size_t>(p)];
+        if (p < 0 && !local) return;
         const int slot = current_part_ >= 0 ? s_.parts.parts[static_cast<std::size_t>(current_part_)].slot : -1;
         const int key = menu == m_tattoo_thumbs ? (lower ? 4 : 3) : stamp_key_of_slot(slot);
         if (key < 0) return;
-        r.set_stamp(key, s_.parts.text(stamp, material_variant_name), stamp.material);
+        if (local) {
+            if (!load_local_cas_graphic(*local, 32, 32)) {
+                show_popup(Popup{"ID_COMMON_WARNING_TITLE", "#Could not open this graphic", {"ID_COMMON_OK"}, {}});
+                return;
+            }
+            r.set_stamp(key, *local, hex16(kCacInvalidPart));
+        } else {
+            const auto& stamp = s_.parts.parts[static_cast<std::size_t>(p)];
+            r.set_stamp(key, s_.parts.text(stamp, material_variant_name), stamp.material);
+        }
         changed();
         if (menu == m_tattoo_thumbs) { default_placement(lower ? 2 : 1); push(lower ? m_tattoo_lower_adjust : m_tattoo_upper_adjust); } // codes 10 / 9
         else if (slot == skate_board) push(m_board_adjust); // code 11
@@ -2148,6 +2272,18 @@ void CreateSkaterScreen::adjust_stamp(int zone, int axis, float delta) { // sub_
     if (zone == 1 && !(r.topless || loc >= 2)) return;
     const int target = r.installed[static_cast<std::size_t>(zone == 0 ? outer_torso : zone == 1 ? (r.topless ? outer_torso : arm) : zone == 2 ? leg : zone == 3 ? skate_board : hat)];
     if (target < 0) return;
+    static constexpr int kZoneKey[5] = {1, 3, 4, 2, 0};
+    const auto* stamp = r.stamp(kZoneKey[zone]);
+    const bool custom = stamp && is_local_cas_graphic(stamp->path);
+    if (custom && s_.fe.unlimited_logo_scaling) {
+        auto p = r.placements[static_cast<std::size_t>(zone)];
+        if (axis == 1) p[1] *= std::exp(delta * .16f); // inverse scale, so equal stick time changes size by equal ratios
+        else p[static_cast<std::size_t>(axis)] += delta;
+        const float translation_factor = std::max(4.f, 8.f * (std::abs(p[2]) + std::abs(p[3])));
+        if (p[1] >= std::numeric_limits<float>::min() && p[1] <= std::numeric_limits<float>::max() / translation_factor)
+            set_placement(zone, p);
+        return;
+    }
     const int q = region <= 3 ? 0 : region <= 5 ? 1 : region <= 8 ? 2 : 3; // StampUVConstraintQ1..Q4
     const auto& uv = s_.parts.parts[static_cast<std::size_t>(target)].stamp[static_cast<std::size_t>(1 + q)];
     static constexpr std::array<float, 4> kQuadrant[4] = {{.5f, 0.f, 0.f, .5f}, {.5f, 0.f, .5f, 1.f}, {1.f, .5f, 0.f, .5f}, {1.f, .5f, .5f, 1.f}};
@@ -2155,21 +2291,21 @@ void CreateSkaterScreen::adjust_stamp(int zone, int axis, float delta) { // sub_
     const std::array<float, 4> rect = unset ? kQuadrant[q] : std::array<float, 4>{1.f - uv[1], 1.f - uv[0], uv[2], uv[3]}; // (f2, f3, f4, f5)
     // the stamp's StampBorderConstraint (its Misc part, by MaterialVariantName); default (1, 0, 0, 1)
     std::array<float, 4> border{1.f, 0.f, 0.f, 1.f};
-    static constexpr int kZoneKey[5] = {1, 3, 4, 2, 0};
-    if (const auto* st = r.stamp(kZoneKey[zone]))
+    if (const auto* st = stamp)
         for (const int i : s_.parts.by_slot[misc])
             if (s_.parts.text(s_.parts.parts[static_cast<std::size_t>(i)], material_variant_name) == st->path) {
                 const auto& b = s_.parts.parts[static_cast<std::size_t>(i)].stamp[0];
                 if (b[0] != 0.f || b[1] != 0.f || b[2] != 0.f || b[3] != 0.f) border = b;
                 break;
             }
-    // 0x82C2E3A8 maps chart UV to stamp UV: U = s (c u - n v) + .5, V = 2s (n u + c v) + .5 with u = x + tx - .5, v = y + ty - .5;
+    const float v_gain = cas_stamp_v_gain(custom);
+    // Map chart UV to stamp UV using the same vertical gain as the material.
     // the fit test 0x82C2EBD8 takes the border corners back into the chart: x in [f4, f5], y in [f3, f2]
     const auto corners = [&](const std::array<float, 4>& p, std::array<float, 4>& x, std::array<float, 4>& y) {
         const float c = std::cos(p[0]), n = std::sin(p[0]);
         const float us[4] = {border[3], border[2], border[2], border[3]}, vs[4] = {border[0], border[0], border[1], border[1]};
         for (int k = 0; k < 4; ++k) {
-            const float a = (us[k] - .5f) / p[1], b = (vs[k] - .5f) / (2.f * p[1]);
+            const float a = (us[k] - .5f) / p[1], b = (vs[k] - .5f) / (v_gain * p[1]);
             x[static_cast<std::size_t>(k)] = (c * a + n * b) - p[2] + .5f;
             y[static_cast<std::size_t>(k)] = (-n * a + c * b) - p[3] + .5f;
         }
@@ -2182,7 +2318,8 @@ void CreateSkaterScreen::adjust_stamp(int zone, int axis, float delta) { // sub_
     };
     auto p = r.placements[static_cast<std::size_t>(zone)];
     if (axis >= 0 && axis <= 3) p[static_cast<std::size_t>(axis)] += delta;
-    if (axis == 1 && p[1] > 15.f) p[1] = 15.f;
+    if (custom) p[1] = std::clamp(p[1], .001f, 15.f);
+    else if (axis == 1 && p[1] > 15.f) p[1] = 15.f;
     if (!fits(p)) { // push the translation back inside by the overshoot + 0.001 (X, then Y), then grow Scale x1.001 until it fits
         std::array<float, 4> x{}, y{};
         corners(p, x, y);
@@ -2278,6 +2415,10 @@ bool CreateSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x825FC7E8
         return false;
     }
     const int menu = top();
+    if (menu == m_custom_logos) {
+        if (in == FeInput::option) { delete_highlighted_logo(); return false; }
+        if (in == FeInput::legend) { toggle_logo_scaling(); set_screen_state(menu); return false; }
+    }
     if (const int zone = adjust_zone(menu); zone >= 0) { // the graphic / tattoo adjust screens (ReceiveInput keys 2, 4, 5)
         if (in == FeInput::select) { // A keeps it: Merchandise, or Body Mods with the shirt / pants back on
             if (zone == 1 || zone == 2) {
@@ -2347,7 +2488,19 @@ void CreateSkaterScreen::analog(float left_x, float dpad_x, float left_trigger, 
 }
 void CreateSkaterScreen::update(double seconds) {
     RetailScreen::update(seconds);
+    update_logo_footer();
     if (popup_screen && popup_screen->is_open()) popup_screen->update(seconds);
+    if (refresh_local_graphics_ && !popup) {
+        refresh_local_graphics_ = false;
+        if (top() == m_custom_logos) { set_screen_state(m_custom_logos); flush_states(); }
+    }
+    if (imported_logo_count_ && (import_popup_delay_ -= seconds) <= 0.0 && !popup && !s_.swapping()) {
+        const auto description = imported_logo_count_ == 1
+            ? "#Added " + last_imported_logo_ + " to Custom Logos."
+            : "#Added " + std::to_string(imported_logo_count_) + " graphics to Custom Logos.";
+        imported_logo_count_ = 0;
+        show_popup(Popup{"#Custom Logos", description, {"ID_COMMON_OK"}, {}});
+    }
     if (preview_pending_ && top() == m_part_thumbs) { // OnUpdate: preview the highlighted part after 500 ms
         preview_timer_ += seconds;
         // the 32nd 60 Hz tick (the dT 16 sum first passes 500, cmpwi 500 at 0x825FBDD8); one shot, and dropped while a swap is
@@ -2386,6 +2539,7 @@ std::optional<AptValue> CreateSkaterScreen::native(std::string_view object, std:
     if (method == "CAC_GetFilterText" || method == "CAC_GetReceiptBalance") return AptValue::of(method == "CAC_GetFilterText" ? "#" : "");
     if (method == "CAC_GetNumItems") {
         if (menu == m_part_thumbs) return AptValue::of(static_cast<int>(parts_.size()));
+        if (menu == m_custom_logos) return AptValue::of(static_cast<int>(std::max<std::size_t>(1, s_.fe.local_graphics.size())));
         if (stamp_menu(menu)) return AptValue::of(static_cast<int>(stamps_.size())); // 0x825A73D8: the 400-byte stamp list
         if (menu == m_brand_filters) return AptValue::of(static_cast<int>(s_.brands.size()));
         return AptValue::of(static_cast<int>(rec.options.size()));
@@ -2437,6 +2591,7 @@ std::optional<AptValue> CreateSkaterScreen::native(std::string_view object, std:
         return AptValue::of(a == 2 ? "ID_COMMON_ACCEPT" : "#");
     }
     if (method == "CAC_GetButtonHelpTextB") {
+        logo_buttons_stale_ = true; // the movie's UpdateButtonHelp is rebuilding the panel strip (A / B only)
         static constexpr std::array<const char*, 4> k{"#", "ID_CAC_EXIT", "ID_COMMON_BACK", "ID_CAC_CHANGE_GRAPHIC"};
         return AptValue::of(k[static_cast<std::size_t>(std::clamp(kMenus[menu].b_type, 0, 3))]);
     }

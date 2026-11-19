@@ -1,9 +1,38 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <span>
 
 namespace skate3::render {
+
+// HOST mod (local drop-in build): HUD colour picker. Retail's HUD / menu theme is one family of blues (item text 385570 /
+// 70BBFF, values 0F4670 / 37A5FF, LINE 91C7DB, glows 00CBFF / E0F0FF, the multiplier ring and glow bitmaps). A textured
+// UiVertex whose texture id carries ui_recolour has its final colour (texel x vertex) hue-swapped by ui.frag:
+// c' = min(c) + (max(c) - min(c)) * P, which keeps the retail light / dark structure (selected lighter than unselected)
+// in the picked colour P. Without ui_recolour_always only blue-family colours (hue 170..235 deg, saturation >= 0.25)
+// are swapped; ui_recolour_text also turns bright neutral (white / cream) text into max(c) * P. P is ui_palette():
+// [0..3] text colour, [4..7] glow colour (ui_recolour_glow picks it). recolour_ui_colour is the CPU twin (untextured).
+inline constexpr std::uint32_t ui_recolour = 0x40000000u, ui_recolour_glow = 0x20000000u, ui_recolour_text = 0x10000000u,
+                               ui_recolour_always = 0x08000000u, ui_recolour_mask = 0x78000000u;
+inline std::array<float, 8>& ui_palette() { static std::array<float, 8> palette{}; return palette; }
+inline void recolour_ui_colour(float c[3], std::uint32_t flags) {
+    const auto& pal = ui_palette();
+    const float* p = pal.data() + ((flags & ui_recolour_glow) ? 4 : 0);
+    float hi = c[0], lo = c[0];
+    for (int k = 1; k < 3; ++k) { hi = hi > c[k] ? hi : c[k]; lo = lo < c[k] ? lo : c[k]; }
+    const float chroma = hi - lo, sat = hi > 0.f ? chroma / hi : 0.f;
+    float hue = 0.f;
+    if (chroma > 0.f) {
+        if (hi == c[0]) hue = 60.f * ((c[1] - c[2]) / chroma);
+        else if (hi == c[1]) hue = 60.f * ((c[2] - c[0]) / chroma + 2.f);
+        else hue = 60.f * ((c[0] - c[1]) / chroma + 4.f);
+        if (hue < 0.f) hue += 360.f;
+    }
+    const bool blue = sat >= .25f && hue >= 170.f && hue <= 235.f;
+    if ((flags & ui_recolour_always) || blue) { for (int k = 0; k < 3; ++k) c[k] = lo + chroma * p[k]; }
+    else if ((flags & ui_recolour_text) && sat < .25f && hi >= .6f) { for (int k = 0; k < 3; ++k) c[k] = hi * p[k]; }
+}
 
 // Screen-space triangle emitted by the APT frontend. Positions are clip-space
 // coordinates after applying the authored APT matrix stack. Texture ids retain

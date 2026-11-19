@@ -2,7 +2,6 @@
 // crates/skate-core/src/physics/skeleton_output/board.rs, (c) its contributors.
 #include "skate3/render/visual_map.hpp"
 #include <algorithm>
-#include <cctype>
 #include <iterator>
 #include <numeric>
 #include <stdexcept>

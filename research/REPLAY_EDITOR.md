@@ -62,8 +62,10 @@ code/data), **I** INFERRED, **H** HOST (port-only), **M** MISSING. The base-XEX 
   head. `ManualTimeController` (0x82728628..) is the film / photo path, not the editor.
 - H Port recorder (`ReplayRecorder`): one sample per sim tick of what the renderer is fed (board bodies, skater joint palette,
   gameplay camera, hips = physical part 23), stamped with the presentation time `(tick - 1 + alpha) x step`; samples are blended
-  with TU3's rule (nlerp / slerp at cos 5 deg, lerp) at the exact take time each rendered frame. M living-world actors, particles,
-  audio and the visual director are not recorded (TU3 records them: `LivingWorldPresentation`, `ParticlePresentation`, ...).
+  with TU3's rule (nlerp / slerp at cos 5 deg, lerp) at the exact take time each rendered frame. The living-world pedestrians and
+  vehicles ride along per frame (`ReplayExtra`, `lw::System::replay_record` / `pose_replay`; research/LIVING_WORLD_REPLAY.md).
+  M ambient AI skaters, sign-up characters, particles, audio and the visual director are not recorded (TU3 records them:
+  `LivingWorldPresentation`, `ParticlePresentation`, ...).
 - I Take length = recorded seconds (`pTakeData->Length`; the writer of Length for the live recording was not read).
 
 ## 3. Edit model = the ICELITE take (R)

@@ -67,6 +67,32 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     // HOST user exposure (FrameParams::user_exposure, 2^EV; not a TU3 input) for the stand-ins below that do not read the frame
     // exposure (pc.extra.z, which already carries it for every native program): x the linear scale, y its square root. (1, 1) = retail.
     vec4 host_exposure;
+    // HOST mod (render/host_sky.hpp): the custom HDRI sky. x on, y rotation (radians about +y), z radiance scale (x the user exposure),
+    // w sky lighting; host_sky_sh: its irradiance SH (rgb, A_l L_lm), [0].w = 1 / luminance of the mean irradiance. Zero = retail.
+    vec4 host_sky;
+    vec4 host_sky_sh[9];
+    // HOST mod: x Dynamic Lighting (the lightmap off, world receivers lit live), y unused, z the custom sky's
+    // upper-hemisphere median (file units, host_sky_level); host_sun: toward the sun.
+    vec4 host_light;
+    vec4 host_sun;
+    // HOST mod: the custom sky's sun irradiance (rgb, file units; 0 = no sun) and w its scale without the user exposure.
+    vec4 host_sky_sun;
+    // HOST mod Street Lamps: x the lamps in host_lamps, y the mode (0 off, 1 auto, 2 on), z the brightness, w the heads in
+    // host_lamp_heads; host_lamps: the lamps nearest the camera (xyz, w their weight: heads x distance fade); host_lamp_heads: the
+    // nearest heads (xyz, w their fade) for the glow (render/host_sky.hpp, vk_renderer.cpp).
+    vec4 host_lamp_params;
+    vec4 host_lamps[64];
+    vec4 host_lamp_heads[64];
+    // per host_lamps entry: a spotlight's direction x its size (xyz) and cone cosine (w); a lamp (all round): w = -(1 + its size)
+    vec4 host_lamp_dirs[64];
+    // HOST mod Live Reflections: x 1 while the live cube (binding 15) is complete and in use.
+    vec4 host_reflect;
+    // HOST mod Atmosphere: x fog (0 off, 1 light, 2 medium, 3 heavy), y unused, z light bloom strength (0..2, 1 the default).
+    vec4 host_atmos;
+    vec4 host_skater_bounds; // xyz centre, w fit radius, zero when no lamp casting
+    uvec4 host_lamp_shadow_indices; // light indices plus one, zero for unused tiles
+    vec4 host_lamp_shadow_near;
+    mat4 host_lamp_shadow_transform[3];
 } s3_frame;
 // shadowWorld 0x8AB5C317: the shadow manager's +36, the 512 x 512 D24 static world-shadow map (read as depth, point sampled).
 layout(set = 0, binding = 11) uniform texture2D shadow_world_depth;
@@ -75,6 +101,20 @@ layout(set = 0, binding = 12) uniform texture2D shadow_atlas_exp;
 // Its sampler state 8307E028 (82CF5A10: linear, D3DTADDRESS_BORDER, white border; research/SHADOWS.md 9). Binding 6 is the depth
 // receivers' 8307E02C (point, BORDER, white border) since round 12.
 layout(set = 0, binding = 13) uniform sampler shadow_exp_sampler;
+layout(set = 0, binding = 16) uniform texture2D host_lamp_shadow_atlas;
+// HOST mod: the custom HDRI sky, equirectangular RGB9E5 (row 0 straight up); read only while s3_frame.host_sky.x is set.
+layout(set = 0, binding = 14) uniform texture2D host_sky_map;
+// HOST mod Live Reflections: the cube rendered around the camera, one face a frame (vk_renderer.cpp record_reflect_face), indexed
+// by world direction.
+layout(set = 0, binding = 15) uniform textureCube host_reflect_map;
+// Set in main(): the live cube replaces every reflection cube lookup. Off in the capture pass itself (pc.camera_position.w = 1),
+// which keeps the retail cubes: the cube is never read while it is drawn.
+bool s3_host_live_reflect = false;
+// The world programs' cube coordinates are the retail cubes': the world reflection with z negated (the game's left-handed cube
+// convention; the reference lookup in main() reads vec3(-r.x, -r.y, r.z) with r = reflect(to_camera, n), the reflection negated).
+// The live cube is in world directions. (The first version negated x and y: every lookup pointed the opposite way, into the wall
+// behind the glass; user test.)
+vec3 s3_host_reflect_dir(vec3 p) { return vec3(p.x, p.y, -p.z); }
 
 layout(push_constant) uniform Push {
     mat4 view_projection;
@@ -141,14 +181,26 @@ vec4 s3_native_constant(uint id,int guest){return strip4(id,32+4*guest);}
 #define s3_world_lod(image,p,lod) textureLod(image,vec2((p).x,1.0-(p).y),lod)
 #define s3_world_atlas_grad(image,p,dx,dy) textureGrad(image,(p).xy,dx,dy)
 #define s3_world_atlas_lod(image,p,lod) textureLod(image,(p).xy,lod)
-#define s3_world_cube_grad(image,p,dx,dy) textureGrad(image,p,dx,dy)
-#define s3_world_cube_lod(image,p,lod) textureLod(image,p,lod)
-uint s3_world_word(uint profile,uint material,int word){uint index=(material-1u)*96u+uint(word);return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0));}
+#define s3_world_cube_grad(image,p,dx,dy) (s3_host_live_reflect ? textureGrad(samplerCube(host_reflect_map,samplers[2]),s3_host_reflect_dir(p),s3_host_reflect_dir(dx),s3_host_reflect_dir(dy)) : textureGrad(image,p,dx,dy))
+#define s3_world_cube_lod(image,p,lod) (s3_host_live_reflect ? textureLod(samplerCube(host_reflect_map,samplers[2]),s3_host_reflect_dir(p),lod) : textureLod(image,p,lod))
+// Dynamic Lighting supplies the lightmap and the near cascade's attenuation through exposure.
+// The translated program reads a white lightmap (bank word 33) and zero coverage in the blurred cascade.
+bool s3_host_dynamic_lighting = false;
+#define s3_world_csm_grad(image,p,dx,dy) (s3_host_dynamic_lighting ? vec4(0.0) : s3_world_atlas_grad(image,p,dx,dy))
+#define s3_world_csm_lod(image,p,lod) (s3_host_dynamic_lighting ? vec4(0.0) : s3_world_atlas_lod(image,p,lod))
+uint s3_world_word(uint profile,uint material,int word){if(word==33&&s3_host_dynamic_lighting)return 0u;uint index=(material-1u)*96u+uint(word);return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0));}
 vec4 s3_world_four(uint profile,uint material,int word){return uintBitsToFloat(uvec4(s3_world_word(profile,material,word),s3_world_word(profile,material,word+1),s3_world_word(profile,material,word+2),s3_world_word(profile,material,word+3)));}
 // i_params of dynamicobject_ghostPS: the DMO presentation entity's +0x210 vector, (1, 0, 0, 0) from the ctor 827C0FD0 with x = the
 // opacity 0x827C1188 writes (research/park_editor/remaining.md 6.2.5); set in main() from the vertex before the program runs.
 vec4 s3_dmo_params=vec4(1.0,0.0,0.0,0.0);
+// HOST mod Dynamic Lighting: the translated world programs take the frame exposure as pc.extra.z x pc.extra.y and multiply it into
+// the light before the game's tone chain, as the lightmap is. They read it from this copy of the push block instead, whose extra.z
+// main() scales per pixel by the live light (the lightmap itself reads white), so the live light goes where the baked light did.
+struct S3HostPush { mat4 view_projection; vec4 camera_position; uvec4 mode; uvec4 extra; };
+S3HostPush s3_host_pc;
+#define pc s3_host_pc
 #include "world_native.glsl"
+#undef pc
 #endif
 // World receiver: the shadow term of defaultenvironment_defaultPS, ucode 10..22
 // (finest covering cascade by max(|x|,|y|) < 0.99), 28-33 and 51-54
@@ -184,12 +236,242 @@ vec3 tone_out(vec3 xe) {
     vec3 tm = max(xe * 0.25 + 0.75, vec3(1.0)) - t1 * t1;
     return clamp(sqrt(max(tm * 0.5, vec3(0.0))) * 1.41, 0.0, 1.0);
 }
+// HOST mod (render/host_sky.hpp): the custom sky's radiance along d, and the tint its irradiance gives a lit pixel with normal n.
+// The lookup is the one assets::prepare_sky projects the SH with: u = 0.5 + atan(x, -z) / 2pi, v = acos(y) / pi, after the rotation.
+vec3 host_sky_rotate(vec3 d) {
+    const float c = cos(s3_frame.host_sky.y), s = sin(s3_frame.host_sky.y);
+    return vec3(c * d.x + s * d.z, d.y, -s * d.x + c * d.z);
+}
+vec3 host_sky_radiance(vec3 d) {
+    d = host_sky_rotate(normalize(d));
+    const float pi = 3.14159265358979;
+    const float rows = float(textureSize(sampler2D(host_sky_map, samplers[0]), 0).y);
+    vec2 st = vec2(atan(d.x, -d.z) * (0.5 / pi) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / pi);
+    st.y = clamp(st.y, 0.5 / rows, 1.0 - 0.5 / rows); // no wrap across the poles (u repeats: the seam filters across)
+    return textureLod(sampler2D(host_sky_map, samplers[0]), st, 0.0).rgb;
+}
+vec3 host_sky_irradiance(vec3 n) { // normalised: the mean irradiance has luminance 1
+    n = host_sky_rotate(n);
+    vec3 e = s3_frame.host_sky_sh[0].rgb * 0.282095
+           + s3_frame.host_sky_sh[1].rgb * (0.488603 * n.y) + s3_frame.host_sky_sh[2].rgb * (0.488603 * n.z) + s3_frame.host_sky_sh[3].rgb * (0.488603 * n.x)
+           + s3_frame.host_sky_sh[4].rgb * (1.092548 * n.x * n.y) + s3_frame.host_sky_sh[5].rgb * (1.092548 * n.y * n.z)
+           + s3_frame.host_sky_sh[6].rgb * (0.315392 * (3.0 * n.z * n.z - 1.0)) + s3_frame.host_sky_sh[7].rgb * (1.092548 * n.x * n.z)
+           + s3_frame.host_sky_sh[8].rgb * (0.546274 * (n.x * n.x - n.y * n.y));
+    return max(e, vec3(0.0)) * s3_frame.host_sky_sh[0].w;
+}
+// How much light the custom sky gives against the retail day: its sky (the upper hemisphere's median) at its scale over the retail
+// sky level 0.35, 0.02..1. A night sky (or Sky Brightness turned down) darkens the scene; a day sky leaves it as it is.
+float host_sky_level() {
+    return clamp(s3_frame.host_light.z * s3_frame.host_sky_sun.w / 0.35, 0.02, 1.0);
+}
+vec3 host_sky_tint(vec3 n) {
+    const vec3 e = host_sky_irradiance(n);
+    const float lum = dot(e, vec3(0.2126, 0.7152, 0.0722));
+    // HOST display choices: mostly the sky light's colour (60 %), a little of its direction (brighter facing the bright sky, 40 %).
+    const vec3 chroma = clamp(mix(vec3(1.0), e / max(lum, 1e-4), 0.6), vec3(0.5), vec3(1.6));
+    const float level = mix(1.0, clamp(lum, 0.5, 1.6), 0.4);
+    return sqrt(chroma * level * host_sky_level()); // the outputs are the square root of linear light
+}
+// HOST mod Street Lamps (include/skate3/host_lamps.hpp finds the heads): how lit they are, 0..1. Auto: lit while a custom sky's
+// light level (host_sky_level) is below dusk, fully from 0.25 down, off from 0.5 up; the retail sky is day (off). On: always.
+// How much it is night, 0..1: a custom sky's light level below dusk (Street Lamps' Auto); the retail sky is day.
+float host_night() {
+    return s3_frame.host_sky.x != 0.0 ? 1.0 - smoothstep(0.25, 0.5, host_sky_level()) : 0.0;
+}
+float host_lamp_strength() {
+    const float mode = s3_frame.host_lamp_params.y;
+    if (mode == 0.0 || s3_frame.host_lamp_params.x == 0.0) return 0.0;
+    if (mode == 2.0) return 1.0;
+    return s3_frame.host_sky.x != 0.0 ? 1.0 - smoothstep(0.25, 0.5, host_sky_level()) : 0.0;
+}
+// Their light at p (normal n; zero n = no facing), linear, in the units of host_dynamic_light (the retail sun is 0.45): a warm white
+// point light at each lamp's heads' centre, as strong as its heads together, with a wide, soft pool: a softened inverse square (1 / (d^2 + 16)), wrapped facing (light
+// carries along the ground away from the pole) and a 30 m range. HOST display choices (widened after the first test).
+float host_lamp_occlusion(vec3 p, uint lamp) {
+    const uvec4 tiles = s3_frame.host_lamp_shadow_indices;
+    const uint slot = lamp + 1u;
+    const int tile = slot == tiles.x ? 0 : slot == tiles.y ? 1 : slot == tiles.z ? 2 : -1;
+    if (tile < 0) return 0.0;
+    const vec4 clip = s3_frame.host_lamp_shadow_transform[tile] * vec4(p, 1.0);
+    const float near_plane = s3_frame.host_lamp_shadow_near[tile];
+    const float receiver = clip.w - 0.025;
+    if (receiver <= near_plane) return 0.0;
+    const vec2 uv = 0.5 * (clip.xy / clip.w + vec2(1.0));
+    if (any(lessThanEqual(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return 0.0;
+
+    // Filter the mesh silhouette in the lamp's own projection. The penumbra grows past the skater.
+    const float caster = near_plane / 0.75 + s3_frame.host_skater_bounds.w;
+    const float radius = clamp(1.1 + (clip.w - caster) * 1.3, 1.1, 5.0);
+    const float receiver_depth = 1.0 - near_plane / receiver;
+    const vec2 texel = 1.0 / vec2(textureSize(sampler2D(host_lamp_shadow_atlas, shadow_point_sampler), 0));
+    const vec2 tile_size = vec2(texel.x * 3.0, texel.y);
+    float blocked = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const vec2 sample_uv = clamp(uv + vec2(x, y) * radius * tile_size, 0.5 * tile_size, 1.0 - 0.5 * tile_size);
+            const vec2 atlas_uv = vec2((sample_uv.x + float(tile)) / 3.0, sample_uv.y);
+            const float depth = textureLod(sampler2D(host_lamp_shadow_atlas, shadow_point_sampler), atlas_uv, 0.0).r;
+            blocked += depth < receiver_depth ? 1.0 : 0.0;
+        }
+    }
+    return blocked / 9.0;
+}
+vec3 host_lamp_light(vec3 n, vec3 p, float strength, bool world_receiver, out vec3 blocked) {
+    float sum = 0.0, shadow = 0.0;
+    const vec3 to_skater = s3_frame.host_skater_bounds.xyz - p;
+    const float shadow_range = world_receiver && s3_frame.host_skater_bounds.w > 0.0
+        ? 1.0 - smoothstep(14.0 * 14.0, 18.0 * 18.0, dot(to_skater, to_skater)) : 0.0;
+    const int count = min(int(s3_frame.host_lamp_params.x), 64);
+    for (int i = 0; i < count; ++i) {
+        const vec3 to = s3_frame.host_lamps[i].xyz - p;
+        const float d2 = dot(to, to);
+        const vec4 dir = s3_frame.host_lamp_dirs[i];
+        // a spotlight: a cone along dir.xyz to 70 m, soft edged (the inner third of the cone is full); a lamp: all round to 30 m.
+        // The size (Small 0.5 / Medium 1 / Large 2) scales the reach and the softening; the strength (x size^2) is in w.
+        const bool spot = dir.w > -0.5;
+        const float size = spot ? length(dir.xyz) : -dir.w - 1.0;
+        const float range = (spot ? 70.0 : 30.0) * size;
+        if (d2 > range * range) continue;
+        const vec3 l = to * inversesqrt(max(d2, 1e-6));
+        float cone = 1.0;
+        if (spot) {
+            cone = smoothstep(dir.w, mix(dir.w, 1.0, 0.35), dot(-l, dir.xyz / size));
+            if (cone <= 0.0) continue;
+        }
+        const float facing = dot(n, n) > 0.0 ? max((dot(n, l) + 0.4) / 1.4, 0.0) : 0.5;
+        const float x = d2 / (range * range);
+        const float window = (1.0 - x * x) * (1.0 - x * x);
+        // a lamp: a softened inverse square; a spotlight carries (a floodlight's beam): 1 / (1 + (d / (25 m x size))^2), so it still
+        // lights a pitch 40 m away (the first version used the lamps' falloff and its beam faded out before reaching the ground)
+        const float falloff = spot ? 0.004 / (1.0 + d2 / (625.0 * size * size)) : 1.0 / (d2 + 16.0 * size * size);
+        const float light = facing * window * cone * s3_frame.host_lamps[i].w * falloff;
+        sum += light;
+        if (shadow_range > 0.0 && light > 0.0)
+            shadow += light * host_lamp_occlusion(p, uint(i));
+    }
+    const vec3 colour = vec3(1.0, 0.78, 0.52) * (15.0 * strength * s3_frame.host_lamp_params.z);
+    blocked = colour * (shadow * shadow_range);
+    return colour * sum;
+}
+vec3 host_visible_lamp_light(vec3 n, vec3 p, float strength, bool world_receiver) {
+    vec3 blocked;
+    const vec3 light = host_lamp_light(n, p, strength, world_receiver, blocked);
+    return max(light - blocked, vec3(0.0));
+}
+// HOST mod Atmosphere (render/host_sky.hpp). HOST display choices throughout, not retail data.
+// Fog: a haze with the distance from the camera (from 60 m; Light / Medium / Heavy reach 63 % of their most at 400 / 200 / 100 m
+// more, at most 60 / 75 / 88 %; toned down after the first test) in the colour of the horizon in that direction: the custom sky just above the horizon (as the sky dome shows it
+// there), else a retail-day haze. The world's edge and the line where it meets the sky fade into it.
+vec3 host_fog_colour(vec3 view) {
+    if (s3_frame.host_sky.x == 0.0) return vec3(0.62, 0.66, 0.72);
+    const vec3 d = vec3(view.x, 0.03 * length(view.xz) + 1e-3, view.z);
+    return tone_out(host_sky_radiance(d) * s3_frame.host_sky.z);
+}
+float host_fog_amount(float distance) {
+    const int mode = int(s3_frame.host_atmos.x);
+    if (mode <= 0) return 0.0;
+    const float reach = mode == 1 ? 400.0 : mode == 2 ? 200.0 : 100.0;
+    const float most = mode == 1 ? 0.6 : mode == 2 ? 0.75 : 0.88;
+    return most * (1.0 - exp(-max(distance - 60.0, 0.0) / reach));
+}
+// Light bloom: the soft glow in the air around a lit lamp head or spotlight, along the view ray to this pixel (only where the light
+// is in front of the surface): exp(-(miss / r)^2), r growing with the distance so a far lamp keeps a visible halo.
+vec3 host_light_halo(vec3 p, float strength) {
+    const vec3 cam = pc.camera_position.xyz;
+    const vec3 v = p - cam;
+    const float len = length(v);
+    if (len < 1e-3) return vec3(0.0);
+    const vec3 dir = v / len;
+    float halo = 0.0;
+    const int count = min(int(s3_frame.host_lamp_params.w), 64);
+    for (int i = 0; i < count; ++i) {
+        const vec3 to = s3_frame.host_lamp_heads[i].xyz - cam;
+        const float t = dot(to, dir);
+        if (t <= 0.2 || t > len) continue;
+        const float miss = length(to - dir * t);
+        const float radius = 0.22 + 0.008 * t; // tighter after the first test (0.35 + 0.015 t read as blobs)
+        halo += exp(-(miss * miss) / (radius * radius)) * s3_frame.host_lamp_heads[i].w;
+    }
+    return vec3(1.0, 0.86, 0.62) * (0.15 * min(halo, 1.5) * strength); // 0.32 (and up to 2 overlapping) was too much
+}
+// The lit head itself: surfaces within 0.9 m of a light glow (its underside most), 0..1.
+float host_lamp_glow(vec3 n, vec3 p, float strength) {
+    float glow = 0.0;
+    const int count = min(int(s3_frame.host_lamp_params.w), 64);
+    for (int i = 0; i < count; ++i) {
+        const vec3 to = s3_frame.host_lamp_heads[i].xyz - p;
+        if (dot(to, to) > 0.81) continue;
+        glow = max(glow, (1.0 - smoothstep(0.25, 0.9, length(to))) * (n.y < -0.3 ? 1.0 : 0.4) * s3_frame.host_lamp_heads[i].w);
+    }
+    return clamp(glow * strength, 0.0, 1.0);
+}
+// HOST mod Dynamic Lighting with the HDRI's sun (host_light.y = 1): the static world's sun shadow from the world-shadow map (fitted to
+// that sun around the camera; WorldShadow_MatRow rows, the CSM tiles' clip-to-uv mapping), 3 x 3 bilinear PCF (textureGather of
+// each tap's 2 x 2 texels) and a normal offset; it fades out toward the map's edge instead of stopping at it.
+float host_world_shadow(vec3 p, vec3 n) {
+    const vec4 P = vec4(p + n * 0.08, 1.0);
+    const float x = dot(s3_frame.world_row[0], P), y = dot(s3_frame.world_row[1], P), d = dot(s3_frame.world_row[2], P);
+    const float edge = max(abs(x), abs(y));
+    if (edge >= 0.99) return 1.0;
+    const vec2 tc = vec2(x * 0.5 + 0.5, y * -0.5 + 0.5);
+    const float size = float(textureSize(sampler2D(shadow_world_depth, shadow_point_sampler), 0).x);
+    const float ref = clamp(d - 0.0015, 0.0, 1.0);
+    float lit = 0.0;
+    for (int j = -1; j <= 1; ++j)
+        for (int i = -1; i <= 1; ++i) {
+            const vec2 st = (tc + vec2(i, j) / size) * size - 0.5;
+            const vec2 f = fract(st);
+            const vec4 depth = textureGather(sampler2D(shadow_world_depth, shadow_point_sampler), (floor(st) + 1.0) / size);
+            const vec4 pass = step(vec4(ref), depth); // gather order: (0, 1), (1, 1), (1, 0), (0, 0)
+            lit += mix(mix(pass.w, pass.z, f.x), mix(pass.x, pass.y, f.x), f.y);
+        }
+    return mix(lit / 9.0, 1.0, smoothstep(0.75, 0.99, edge));
+}
+// The static world's sun shadow and sky occlusion come from the baked lightmap, whose sun is the same sun (direction) the live light
+// uses: `baked` is its squared luminance (linear light). Open shade sits near 0.12 and a sunlit floor near 0.45, so
+//  - occlusion = baked / 0.12 (0.15..1): corners, undersides and tunnels keep the retail darkening of the sky ambient;
+//  - shadow = (baked - 0.12) / (0.33 N.L) (0..1): where the baked sun reached, at the map's full resolution and range (no pop-in,
+//    no texel steps). The light itself (the sun's strength and colour, the sky ambient, night) is live; the baked brightness is not
+//    shown. HOST display choices (0.12 / 0.33), not retail data. Characters and props keep the cascades' real-time shadows.
+// host_dynamic_light also returns, in host_sun_share, the share of the light that the sun gives (0..1). The live cascade shadow
+// only attenuates that share, so a dim night sun casts a faint shadow and lamp light remains in the shadow.
+float host_sun_share = 0.0;
+vec3 host_dynamic_light(vec3 n, vec3 p, float baked) {
+    vec3 l = s3_frame.host_sun.xyz;
+    if (l.y < 0.0) l = -l; // the sun is above the horizon in every district
+    const float ndl = max(dot(n, l), 0.0);
+    const float occlusion = clamp(baked / 0.12, 0.15, 1.0);
+    // the HDRI's sun points elsewhere than the baked one: its shadow is the world-shadow map's (1), or none with dynamic shadows off (2)
+    const float shadow = s3_frame.host_light.y == 1.0 ? (ndl > 0.0 ? host_world_shadow(p, n) : 0.0)
+                       : s3_frame.host_light.y == 2.0 ? 1.0
+                       : clamp((baked - 0.12) / max(0.33 * ndl, 0.02), 0.0, 1.0);
+    if (s3_frame.host_sky.x != 0.0 && s3_frame.host_sky.w > 0.0) {
+        // The custom sky's own light, at its displayed scale: its irradiance (calibrated so a sky at the retail level gives the
+        // fixed ambient below) and its sun (calibrated so a sun 4 x that sky's irradiance is the fixed sun below; capped). A night
+        // sky has no sun and little ambient: a dark scene.
+        const float s = s3_frame.host_sky_sun.w;
+        const vec3 sky = host_sky_irradiance(n) / s3_frame.host_sky_sh[0].w * s * (0.16 / (3.14159265 * 0.35));
+        // No sun in the HDRI (a clipped or hidden one, a night sky): the game's sun, as strong as the sky is bright (moonlight at night).
+        const vec3 sun = dot(s3_frame.host_sky_sun.rgb, vec3(1.0)) > 0.0 ? min(s3_frame.host_sky_sun.rgb * s * (0.45 / (4.0 * 3.14159265 * 0.35)), vec3(0.9))
+                                                                       : vec3(1.0, 0.95, 0.86) * (0.45 * host_sky_level());
+        const vec3 direct = sun * (ndl * shadow), indirect = sky * occlusion;
+        host_sun_share = dot(direct, vec3(0.2126, 0.7152, 0.0722)) / max(dot(direct + indirect, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
+        return direct + indirect;
+    }
+    const vec3 ambient = mix(vec3(0.62, 0.56, 0.48), vec3(0.95, 1.0, 1.1), n.y * 0.5 + 0.5);
+    const vec3 direct = vec3(1.0, 0.95, 0.86) * (0.45 * ndl * shadow), indirect = ambient * (0.16 * occlusion);
+    host_sun_share = dot(direct, vec3(0.2126, 0.7152, 0.0722)) / max(dot(direct + indirect, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
+    return direct + indirect;
+}
 
 void main() {
 #if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
     // The translated programs declare SampleMask. Initialize it on every path,
     // including world and approximate materials which never call those programs.
     gl_SampleMask[0] = -1;
+#endif
+#ifdef SKATE3_NATIVE_WORLD
+    s3_host_pc = S3HostPush(pc.view_projection, pc.camera_position, pc.mode, pc.extra);
 #endif
     uvec4 m = materials[3u * material];
     uvec4 m2 = materials[3u * material + 1u];
@@ -238,6 +520,7 @@ void main() {
     // generated/anisotropic mips: the existing recomp's scene.hlsl records this
     // fetch as clamped, bilinear, mip 0 (canopy/awning brightness mismatch).
     vec3 lightmap = textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb;
+    const vec3 host_baked_lightmap = lightmap; // HOST mod Dynamic Lighting: the baked value, for its occlusion only
     vec2 duv = (m2.w & FLAG_DECAL_CLAMP) != 0u ? clamp(decal_uv, 0.0, 1.0) : decal_uv;
     vec4 decal = texture(sampler2D(textures[nonuniformEXT(m2.x)], samplers[0]), duv);
     vec3 masks = texture(sampler2D(textures[nonuniformEXT(m2.z)], samplers[0]), uv).rgb;
@@ -263,8 +546,10 @@ void main() {
     vec3 n = normalize(world_normal);
     vec3 to_camera = normalize(pc.camera_position.xyz - world_position);
     vec3 reflected = reflect(to_camera, n);
-    vec3 cube = texture(samplerCube(environment_maps[nonuniformEXT(m3.y)], samplers[2]),
-                        vec3(-reflected.x, -reflected.y, reflected.z), log2(float(pc.extra.x) / 640.0)).rgb;
+    s3_host_live_reflect = s3_frame.host_reflect.x != 0.0 && pc.camera_position.w == 0.0;
+    vec3 cube = s3_host_live_reflect ? texture(samplerCube(host_reflect_map, samplers[2]), -reflected, log2(float(pc.extra.x) / 640.0)).rgb
+                                     : texture(samplerCube(environment_maps[nonuniformEXT(m3.y)], samplers[2]),
+                                               vec3(-reflected.x, -reflected.y, reflected.z), log2(float(pc.extra.x) / 640.0)).rgb;
     // Defer alpha rejection until native texture gradients have been evaluated.
     // Terminating lanes here makes subsequent native derivatives undefined.
     bool glass = pc.extra.w != 0u && (m3.x == 13u || m3.x == 16u);
@@ -275,8 +560,43 @@ void main() {
     float exposure = uintBitsToFloat(pc.extra.y);
     if (m.y == 0u) lightmap = vec3(1.0 / max(exposure, 1e-3)); // no lightmap: show albedo as-is
     const bool world_receiver = (m2.w & FLAG_DYNAMIC_LIT) == 0u;
+    // HOST mod Dynamic Lighting: a lightmapped world receiver (not the sky) drops its lightmap; lit live at the end of main().
+#ifdef SKATE3_NATIVE_WORLD
+    const uint host_lightmap = native_world ? s3_world_word(m3.w, material, 33) : m.y;
+#else
+    const uint host_lightmap = m.y;
+#endif
+    const bool host_dynamic = s3_frame.host_light.x != 0.0 && world_receiver && (m2.w & 128u) == 0u && pc.mode.x == VIEW_LIT && host_lightmap != 0u;
+#ifdef SKATE3_NATIVE_WORLD
+    s3_host_dynamic_lighting = host_dynamic;
+#endif
+    // The live light replaces lightmap^2: its luminance goes into the native programs' exposure (s3_host_pc) and is the diagnostic
+    // path's lightmap; its colour is applied to the result at the end (host_light_tint).
+    vec3 host_light_tint = vec3(1.0);
+    const float host_lamps_on = pc.mode.x == VIEW_LIT ? host_lamp_strength() : 0.0;
+    if (host_dynamic) {
+        vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
+        if (!gl_FrontFacing) hn = -hn;
+        // no baked value (the diagnostic slot is empty): open, fully sunlit
+        const float baked = m.y != 0u ? dot(host_baked_lightmap * host_baked_lightmap, vec3(0.2126, 0.7152, 0.0722)) : 0.45;
+        const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+        vec3 light = host_dynamic_light(hn, world_position, baked);
+        const float sun_level = dot(light, luma) * host_sun_share;
+        vec3 blocked_lamps = vec3(0.0);
+        if (host_lamps_on > 0.0)
+            light += host_lamp_light(hn, world_position, host_lamps_on, true, blocked_lamps);
+        const float level = max(dot(light, luma), 1e-4);
+        host_light_tint = sqrt(clamp(light / level, vec3(0.5), vec3(1.6)));
+        // Each shadow only blocks its own light. Apply both in linear luminance so the shadow cannot add a colour cast.
+        const float s = s3_frame.flags.x != 0u ? s3_environment_csm(world_position) : 1.0;
+        const float shadowed = max(level - sun_level * (1.0 - s) - dot(blocked_lamps, luma), 1e-4);
+        lightmap = vec3(sqrt(shadowed));
+#ifdef SKATE3_NATIVE_WORLD
+        s3_host_pc.extra.z = floatBitsToUint(uintBitsToFloat(pc.extra.z) * shadowed);
+#endif
+    }
     // defaultenvironment_defaultPS ucode 62-64: lightmap^2 = min(lightmap^2, s + (0.05, 0.09, 0.13)).
-    if (world_receiver && m.y != 0u && s3_frame.flags.x != 0u)
+    if (world_receiver && m.y != 0u && s3_frame.flags.x != 0u && !host_dynamic)
         lightmap = sqrt(min(lightmap * lightmap, vec3(s3_environment_csm(world_position)) + vec3(0.05, 0.09, 0.13)));
     bool has_decal = m2.x != 0u;
     // RECOVERED from the original decalenvironment_defaultPS (translated disassembly):
@@ -379,6 +699,14 @@ void main() {
         // frame's park_flags.x), else `default` (research/SHADOWS.md 10, RECOVERED); an effect without one keeps its program.
         vec4 result=s3_frame.park_flags.x!=0u?s3_native_character_program(s3_native_character_skatepark(s3_native_word(m3.w,7)),m3.w,inputs)
                                              :s3_native_character(m3.w,inputs);
+        if(stamp_zone!=0u&&stamp_zone<=5u&&s3_native_word(m3.w,13)==1u){
+            // Native lighting can clip the decal's channels independently. Keep
+            // its visible brightness and restore the imported RGB proportions.
+            const vec4 ink=texture(sampler2D(textures[nonuniformEXT(s3_native_texture(m3.w,4))],samplers[0]),inputs[0].zw);
+            const float ink_peak=max(ink.r,max(ink.g,ink.b));
+            const float brightness=clamp(max(result.r,max(result.g,result.b)),0.0,1.0);
+            if(ink_peak>0.0)result.rgb=mix(result.rgb,(ink.rgb/ink_peak)*brightness,ink.a);
+        }
         lit=result.rgb;native_alpha=result.a;character=true;
         // Hair's alpha is continuous strand coverage, composited by its two
         // opposite-cull passes. The GLB's inferred MASK cutoff must not clip it.
@@ -498,5 +826,75 @@ void main() {
     // i_params[1] (`add oC0, r0, c20` after the sqrt), RECOVERED; the w lane (+528.w, never written by 0x82869008) is not added.
     if (park_technique == 1u && !park_highlight_in_program && pc.mode.x == VIEW_LIT) colour += s3_frame.park_highlight.rgb;
     if (world_receiver && (m2.w&128u)==0u && s3_frame.flags.y != 0u && pc.mode.x == VIEW_LIT) colour *= s3_deck_occlusion(world_position);
+    bool host_lamp_done = false; // the Street Lamps' light went in with the sky tint
+    if (s3_frame.host_sky.x != 0.0 && pc.mode.x == VIEW_LIT) { // HOST mod: the custom HDRI sky (render/host_sky.hpp)
+        if ((m2.w & 128u) != 0u) {
+            // The retail dome (family 40) is drawn around (camera x, skyAnchor, camera z) (map.vert): the view direction is the vertex
+            // offset with the anchor height relative to the camera.
+            float anchor = 0.0;
+#ifdef SKATE3_NATIVE_WORLD
+            if (m3.w != 0u) anchor = uintBitsToFloat(s3_world_word(m3.w, material, 20));
+#endif
+            // Below the horizon the HDRI is not shown (many skies, the "puresky" ones, have a flat dark band there that read as a hard
+            // line): every direction under 1 degree keeps the colour just above the horizon, like haze, so the sky meets the world
+            // without a seam.
+            vec3 sky_dir = world_position + vec3(0.0, anchor - pc.camera_position.y, 0.0);
+            sky_dir.y = max(sky_dir.y, 0.0175 * length(sky_dir.xz));
+            colour = tone_out(host_sky_radiance(sky_dir) * s3_frame.host_sky.z);
+            alpha = 1.0;
+        } else if (s3_frame.host_sky.w > 0.0 && !host_dynamic && dot(world_normal, world_normal) > 1e-8) {
+            vec3 hn = normalize(world_normal);
+            if (!gl_FrontFacing) hn = -hn;
+            const vec3 t = host_sky_tint(hn);
+            // Street Lamps add to the sky's light (t is the square root of its linear scale; 0.6 = the retail day's sun + sky)
+            colour *= host_lamps_on > 0.0 ? sqrt(t * t + host_visible_lamp_light(hn, world_position, host_lamps_on, world_receiver) / 0.6) : t;
+            host_lamp_done = true;
+        }
+    }
+    // Street Lamps where the sky tint above did not run (no custom sky, or Sky Lighting off), outside Dynamic Lighting
+    if (host_lamps_on > 0.0 && !host_lamp_done && !host_dynamic && (m2.w & 128u) == 0u && dot(world_normal, world_normal) > 1e-8) {
+        vec3 hn = normalize(world_normal);
+        if (!gl_FrontFacing) hn = -hn;
+        colour *= sqrt(1.0 + host_visible_lamp_light(hn, world_position, host_lamps_on, world_receiver) / 0.6);
+    }
+    if (host_dynamic) colour *= host_light_tint;
+    if (host_lamps_on > 0.0 && (m2.w & 128u) == 0u) { // Street Lamps: the lit heads glow
+        vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0);
+        if (!gl_FrontFacing) hn = -hn;
+        colour = mix(colour, vec3(1.0, 0.9, 0.7), host_lamp_glow(hn, world_position, host_lamps_on));
+    }
+    if (pc.mode.x == VIEW_LIT && (m2.w & 128u) != 0u) {
+        // HOST mod: the void below the horizon. The sky dome under the horizon shows through cracks and seams in the ground; it kept the
+        // horizon's pale colour (the haze below the horizon), so every crack read as a bright line. It fades to a dark void colour
+        // from 2 to 12 degrees below the horizon: a crack seen from above is near black, the horizon itself is unchanged.
+        float void_anchor = 0.0;
+#ifdef SKATE3_NATIVE_WORLD
+        if (m3.w != 0u) void_anchor = uintBitsToFloat(s3_world_word(m3.w, material, 20));
+#endif
+        const vec3 vd = world_position + vec3(0.0, void_anchor - pc.camera_position.y, 0.0);
+        const float void_elevation = vd.y / max(length(vd), 1e-3);
+        colour = mix(colour, vec3(0.035, 0.035, 0.04), smoothstep(-0.035, -0.2, void_elevation));
+    }
+    if (pc.mode.x == VIEW_LIT) { // HOST mod Atmosphere: light bloom, then fog (the fog veils it)
+        if ((m2.w & 128u) == 0u) {
+            if (s3_frame.host_atmos.z > 0.0 && host_lamps_on > 0.0) colour += host_light_halo(world_position, host_lamps_on * s3_frame.host_atmos.z);
+            if (s3_frame.host_atmos.x != 0.0) {
+                const vec3 view = world_position - pc.camera_position.xyz;
+                colour = mix(colour, host_fog_colour(view), host_fog_amount(length(view)));
+            }
+        } else if (s3_frame.host_atmos.x != 0.0) {
+            // The sky dome: drawn around (camera x, skyAnchor, camera z); near the horizon it takes the same haze, so the fogged world
+            // and the sky meet without a line.
+            float anchor = 0.0;
+#ifdef SKATE3_NATIVE_WORLD
+            if (m3.w != 0u) anchor = uintBitsToFloat(s3_world_word(m3.w, material, 20));
+#endif
+            const vec3 d = world_position + vec3(0.0, anchor - pc.camera_position.y, 0.0);
+            const float elevation = d.y / max(length(d), 1e-3);
+            const int mode = int(s3_frame.host_atmos.x);
+            const float most = mode == 1 ? 0.6 : mode == 2 ? 0.75 : 0.88;
+            colour = mix(colour, host_fog_colour(d), most * (1.0 - smoothstep(-0.02, 0.1, elevation)));
+        }
+    }
     out_colour = vec4(min(colour, vec3(1.0)), alpha);
 }

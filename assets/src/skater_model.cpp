@@ -1,4 +1,5 @@
 #include "skate3/assets/skater_model.hpp"
+#include "skate3/assets/local_cas_graphics.hpp"
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -164,14 +165,17 @@ std::vector<MaterialMap> load_material_maps(const std::filesystem::path& path) {
     Reader r(path);
     char magic[8]{};
     r.bytes(magic, sizeof magic);
-    if (std::string_view(magic, sizeof magic) != "S3MATX01") throw std::runtime_error("material maps: bad magic");
+    const bool video = std::string_view(magic, sizeof magic) == "S3MATX02";
+    if (!video && std::string_view(magic, sizeof magic) != "S3MATX01") throw std::runtime_error("material maps: bad magic");
     const auto count = r.scalar<std::uint32_t>();
     if (count > 4096u) throw std::runtime_error("material maps: too many entries");
     std::vector<MaterialMap> out(count);
     for (auto& m : out) {
         m.material = r.string();
+        auto reference = video ? r.string() : std::string{};
         m.kind = r.scalar<std::uint32_t>();
         m.texture.name = m.material + (m.kind == 1 ? "_normal" : m.kind == 2 ? "_specular" : "_params");
+        if (m.kind == 9 && is_local_cas_video(reference)) m.texture.name = std::move(reference);
         m.texture.width = r.scalar<std::uint32_t>();
         m.texture.height = r.scalar<std::uint32_t>();
         const auto bytes = r.scalar<std::uint32_t>();

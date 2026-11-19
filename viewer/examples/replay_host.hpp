@@ -6,7 +6,9 @@
 // N-1 / N blended by it (camera: CameraFrame::Lerp 0x828E0FD8, skater: UpdateSkater 0x8278D5A0 / joints 0x8278C9E8; quaternions
 // nlerp above cos 5 degrees, slerp below; positions lerp; a hard-cut / teleport frame is not blended).
 // HOST: the port records what its renderer is fed (board bodies, skater joint palette, gameplay camera, the hips), stamped
-// with the presentation time, at most one sample per sim tick; the living-world actors, particles and audio are not recorded.
+// with the presentation time, at most one sample per sim tick; particles and audio are not recorded. The living-world
+// population rides along as an opaque extra record per frame (ReplayExtra: the deck viewer's pedestrians and vehicles,
+// LivingWorldPresentation::DoSimSubmit 827BF090 / research/LIVING_WORLD_REPLAY.md).
 #include "skate3/assets/replay_editor.hpp"
 #include "skate3/render/camera.hpp"
 #include "skate3/render/snapshot.hpp"
@@ -16,12 +18,18 @@
 #include <array>
 #include <cmath>
 #include <deque>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace skate3::viewer::host {
 namespace replay = assets::replay;
+
+// Another presentation system's record for one frame (the host defines what it holds).
+struct ReplayExtra { virtual ~ReplayExtra() = default; };
+using ReplayExtraPtr = std::shared_ptr<const ReplayExtra>;
 
 struct ReplaySample {
     double time = 0.0;  // presentation time (s): (tick - 1 + alpha) * step
@@ -30,6 +38,10 @@ struct ReplaySample {
     std::vector<render::Mat4> joints;
     std::optional<render::FreeFlyCamera> camera;
     Vec3 hips{};
+    // The extra records: `extra` this frame's (sample(): the newer of the two around t), `extra_prev` the older one and
+    // `extra_percent` the blend between them (1 = `extra` alone: a cut, the ends of the recording or one frame).
+    ReplayExtraPtr extra, extra_prev;
+    float extra_percent = 1.f;
 };
 
 namespace replay_math {
@@ -90,8 +102,10 @@ public:
     // teleport, Go To Marker: DeckLab::reset clears its tick count). DataSysMan keeps recording across those (no
     // ResetSystem), so the recording keeps its own clock: a cut that would go back in time continues one step after the
     // last frame (offset_), and the frames stay in time order for sample()'s binary search and first() / seconds().
+    // `extra` (optional) builds the frame's extra record; it is called only for a frame that is kept, with true for the first
+    // frame after clear() (a recording that starts over).
     void capture(double time, bool cut, const render::TransformSnapshot& snapshot, const std::vector<render::Mat4>& joints,
-                 const std::optional<render::FreeFlyCamera>& camera, Vec3 hips) {
+                 const std::optional<render::FreeFlyCamera>& camera, Vec3 hips, const std::function<ReplayExtraPtr(bool)>& extra = {}) {
         time += offset_;
         if (!samples_.empty() && !cut && time < samples_.back().time + kStep * 0.999) return;
         if (!samples_.empty() && time <= samples_.back().time) { // time ran backwards (a reset / reload): a cut, on the recording's clock
@@ -99,7 +113,9 @@ public:
             time = samples_.back().time + kStep;
             cut = true;
         }
-        samples_.push_back({time, cut, snapshot, joints, camera, hips});
+        ReplaySample s{time, cut, snapshot, joints, camera, hips};
+        if (extra) s.extra = extra(samples_.empty());
+        samples_.push_back(std::move(s));
         while (samples_.size() > kFrames) samples_.pop_front();
     }
     void clear() { samples_.clear(); offset_ = 0.0; } // DataSysMan::ResetSystem 0x82726B68 (StateReplay leave 0x8271BE40)
@@ -125,6 +141,9 @@ public:
         const float f = static_cast<float>((t - a.time) / std::max(1e-9, b.time - a.time));
         ReplaySample out;
         out.time = t;
+        out.extra = b.extra;
+        out.extra_prev = a.extra;
+        out.extra_percent = f;
         out.snapshot = b.snapshot;
         if (a.snapshot.bodies.size() == b.snapshot.bodies.size())
             for (std::size_t i = 0; i < out.snapshot.bodies.size(); ++i) {

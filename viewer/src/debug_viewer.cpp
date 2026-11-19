@@ -19,6 +19,7 @@
 #include "skate3/assets/world_district.hpp"
 #include "skate3/assets/cas_originals.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/host_lamps.hpp" // HOST mod Street Lamps
 #include <mutex>
 #include <limits>
 #include "skate3/assets/cas_sources.hpp"
@@ -47,6 +48,18 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include "skate3/render/host_sky.hpp"
+// HOST mod (render/host_sky.hpp): while a custom HDRI sky's sun lights the scene (Dynamic Lighting + Sky Lighting), the shadow fits
+// (cascades, static world-shadow map, park set) use its direction instead of the location's sun_position.
+template <class V> static V host_shadow_sun(V retail) {
+    const auto l = skate3::render::host_lighting();
+    if (!l.sun_from_sky) return retail;
+    V v = retail;
+    v.x = l.sky_sun_dir[0];
+    v.y = l.sky_sun_dir[1];
+    v.z = l.sky_sun_dir[2];
+    return v;
+}
 
 namespace skate3::viewer {
 using namespace skate3::render;
@@ -686,9 +699,15 @@ struct DebugViewer::Impl {
             // 827FFFB0: a park world (S+0 = 1, outside Create-A-Skater) reads rendering/csm_park_edit, whose near-set fields are
             // cascade_shadowmap's (inherited); research/SHADOWS.md 9.
             const auto& settings = park_shadow_world() ? retail_shadows->park_cascades : retail_shadows->cascades;
-            const auto fit = fit_cascade_shadows(settings, retail_shadows->sun, gameplay_camera.forward(), gameplay_camera.position, casters);
+            const auto fit = fit_cascade_shadows(settings, host_shadow_sun(retail_shadows->sun), gameplay_camera.forward(), gameplay_camera.position, casters);
             params.shadows = {true, fit.caster_view_projection, fit.row0, fit.row1, fit.row2,
                               settings.self_bias, settings.blur_bias, fit.weights_5, fit.weights_3};
+            if (params.board_stream_includes_actor && options.shadow_location != "cas") {
+                const Vec3 centre = (casters.minimum + casters.maximum) * 0.5f;
+                const float radius = 0.5f * length(casters.maximum - casters.minimum);
+                if (std::isfinite(radius) && radius > 0.f)
+                    params.host_skater_bounds = {centre.x, centre.y, centre.z, radius + 0.25f};
+            }
             // 827FC4D0's far-set scan: the highest AABB top of every renderable shadow-view entity; the host's share is the posed
             // board / character / living-world actor stream (hidden actor slots sit at y = -1e4).
             character_top = -INFINITY;
@@ -1537,6 +1556,28 @@ struct DebugViewer::Impl {
             assets::merge_skate_object(*skate, shell, {0.f, 0.f, 0.f}, 0.f, object->name);
         }
         if (!options.dropper_palette.empty()) std::cout << "DROPPER palette " << dropper_material_bases.size() << " objects registered with the visual map\n";
+        { // HOST mod Street Lamps (include/skate3/host_lamps.hpp): the lamp heads, found once per district (kept across CAS visits)
+            static std::string lamps_identity;
+            static std::shared_ptr<const HostLamps> lamps;
+            if (skate && world && !options.placeholder_world) {
+                if (district_cache_identity.empty() || lamps_identity != district_cache_identity || !lamps) {
+                    const auto began = std::chrono::steady_clock::now();
+                    auto found = std::make_shared<HostLamps>();
+                    found->district = options.map.stem().string();
+                    offload([&] {
+                        const auto heads = find_host_lamps(*skate, *world);
+                        for (const auto& h : heads) found->heads.push_back({h.x, h.y, h.z});
+                        found->lights = group_host_lamps(heads);
+                        return true;
+                    });
+                    lamps = found;
+                    lamps_identity = district_cache_identity;
+                    std::cout << "STREET_LAMPS " << lamps->heads.size() << " lamp heads, " << lamps->lights.size() << " lamps found in "
+                              << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count() << " ms\n";
+                }
+                set_host_lamps(lamps);
+            } else set_host_lamps(nullptr);
+        }
         // Visual map data is pure CPU too; build it before the renderer exists so the loading screen keeps animating through it.
         std::optional<VisualMapData> prepared_visual;
         assets::SkateMap empty_visual_map;
@@ -1748,7 +1789,9 @@ struct DebugViewer::Impl {
         params.frustum_cull = options.frustum_cull;
         params.detail_cull = options.detail_cull;
         params.proxy_world = options.proxy_world;
-        if (has_map) params.clear_colour = {0.45f, 0.6f, 0.78f}; // flat placeholder, not the original sky
+        // HOST mod: the void behind the map (seen through cracks and seams under the sky dome): dark, as map.frag's void below the
+        // horizon; it was a flat sky blue placeholder (0.45, 0.6, 0.78) that showed every crack as a bright blue line (user test).
+        if (has_map) params.clear_colour = {0.035f, 0.035f, 0.04f};
         if(options.placeholder_world){params.show_map=false;params.show_collision=false;params.show_skater=false;params.show_board=false;params.show_gizmos=false;params.clear_colour={0.f,0.f,0.f};}
         last = fps_start = std::chrono::steady_clock::now();
     }
@@ -2194,6 +2237,7 @@ struct DebugViewer::Impl {
         params.actor_instances = {};
         params.board_stream_includes_actor = false;
         params.shadows.enabled = false;
+        params.host_skater_bounds = {};
         params.deck_occlusion.enabled = false;
         if (rigid_board) {
             std::array<Mat4, 7> poses;
@@ -2324,7 +2368,7 @@ struct DebugViewer::Impl {
             params.world_shadow.pass = !world_skatepark;
             params.world_shadow.draw = retail_shadows->world_onto_object_shadow;
             params.world_shadow.settings = retail_shadows->world;
-            params.world_shadow.sun = retail_shadows->sun;
+            params.world_shadow.sun = host_shadow_sun(retail_shadows->sun);
             params.world_shadow.camera_row2 = gameplay_camera.forward();
             params.world_shadow.camera_position = gameplay_camera.position;
         }
@@ -2337,7 +2381,7 @@ struct DebugViewer::Impl {
             params.park_shadow.draw = params.park_shadow.park && options.dynamic_shadows;
             params.park_shadow.settings = retail_shadows->park;
             params.park_shadow.centre_mask = retail_shadows->park_cascades.centre_mask;
-            params.park_shadow.sun = retail_shadows->sun;
+            params.park_shadow.sun = host_shadow_sun(retail_shadows->sun);
             params.park_shadow.camera_row2 = gameplay_camera.forward();
             params.park_shadow.camera_position = gameplay_camera.position;
             params.park_shadow.character_top = rigid_board ? character_top : -INFINITY;
@@ -2651,6 +2695,7 @@ std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follo
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
 const CollisionWorld& DebugViewer::collision() const { return *impl_->world; }
+bool DebugViewer::has_collision() const { return impl_->world != nullptr; }
 void DebugViewer::set_dynamic_props(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i, std::size_t casters) {
     impl_->renderer->upload_dynamic_props(v, i, casters, std::exchange(impl_->pending_prop_ranges, render::DynamicPropRanges{}));
 }

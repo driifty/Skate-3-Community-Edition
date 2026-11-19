@@ -1,0 +1,9 @@
+{
+  "id": "custom-logos",
+  "name": "Custom Logos",
+  "version": "1.0.0",
+  "author": "Skate 3 Community Edition",
+  "description": "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them under Custom Logos. Also adds Control Settings > Mouse Lock.",
+  "api": 1,
+  "main": "main.lua"
+}

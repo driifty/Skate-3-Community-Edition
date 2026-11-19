@@ -15,6 +15,28 @@
     "implemented_by": "tools/prepare_game.py (ISO via pinned extract-xiso; --game uses the folder unmodified) and tools/prepare_tu3.py (identity checks; independent STFS reader extracts default.xexp)"
   },
   "groups": {
+    "local_street_lamp_shadows": {
+      "entry": "Optional Graphics Overhaul presentation in the native viewer.",
+      "inputs": [],
+      "notes": "PROVISIONAL display settings: lamp atlas resolution and light selection in renderer/src/vk_renderer.cpp, projection padding in viewer/src/debug_viewer.cpp, and depth bias, coverage cutoff, filtering and receiver fade in renderer/shaders/shadow_caster_alpha.frag and map.frag. Uses the existing posed skater and board meshes and lamp positions."
+    },
+    "local_custom_graphics": {
+      "entry": "Optional native viewer mod. Drop PNG, JPEG, or MP4 files into the window or place them in custom-graphics/ relative to the working directory.",
+      "inputs": [
+        {
+          "path": "custom-graphics/*.{png,jpg,jpeg,mp4}",
+          "status": "scripted-external",
+          "producer": "User-supplied media, copied without re-encoding. Windows Imaging Component decodes stills and Media Foundation decodes silent video",
+          "used_by": "Create-A-Skater Custom Logos and native decal materials"
+        },
+        {
+          "path": "custom-graphics-scaling.txt",
+          "status": "scripted-external",
+          "producer": "Optional local preference written when Unlimited Scaling is toggled in Edit Skater",
+          "used_by": "Create-A-Skater Custom Logos placement controls"
+        }
+      ]
+    },
     "audio": {
       "entry": "python -B tools/prepare_audio.py <default.xex|game folder|data> [--private DIR]",
       "tools": [

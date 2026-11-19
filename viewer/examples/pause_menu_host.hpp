@@ -22,6 +22,7 @@
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_hooks.hpp"
 #include "skate3/assets/save_indicator.hpp"
@@ -223,6 +224,7 @@ public:
     }
     // ==== pause submenus ==== the crossbar rows' screens (retail movies run by RetailScreen subclasses).
     bool open_screen(std::string_view row){return pause_fe->open_screen(row);}
+    assets::OptionsScreen* options_screen()const{return options_;} // HOST mod: the HUD colour check (verify-hud-colours)
     bool open_quick_menu(){return quick_menu_&&pause_fe->open_screen("ObjectQuickMenu");} // 825C9F88 (push state 54)
     // ==== career chain ==== the park editor's quick menu while it is open: its submenu (0 main, 1 options, 2 colour, 3 branding, 4 style), else -1.
     int park_quick_menu_sub()const{return quick_menu_&&quick_menu_->is_open()?quick_menu_->submenu():-1;}
@@ -472,12 +474,15 @@ public:
     }
     // ==== replay editor ==== (replay_host.hpp, research/REPLAY_EDITOR.md) The recording runs while the game runs: one sample of
     // the presentation per sim tick, stamped with its presentation time (TU3 DataSysMan, 5400 frames).
-    void replay_capture(double time,bool cut,const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,Vec3 hips){
+    void replay_capture(double time,bool cut,const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,Vec3 hips,
+                        const std::function<ReplayExtraPtr(bool)>& extra={}){ // extra: the living world's record of this frame (built only for a kept frame)
         if(pause_fe->active())return; // the sim is held (PauseMan) while a pause screen is up
-        replay_rec_.capture(time,cut,snapshot,joints,camera,hips);
+        replay_rec_.capture(time,cut,snapshot,joints,camera,hips,extra);
         replay_model_.seconds=replay_rec_.seconds();
     }
     bool replay_active()const{return replay_screen_&&replay_screen_->is_open();}
+    // The host draws the other recorded presentation systems for the editor's frame: the sample at the playhead and its camera.
+    std::function<void(DebugViewer&,const ReplaySample&,const render::FreeFlyCamera&)> replay_extras;
     // Back (AptSelect, FE keycode 1 = Back.pressed; PS Select through the controller layer) opens the editor from play. TU3: not an FE
     // state's input but the FE state manager's global pre-handler 0x825EB998 (called by StateManagerFrontEnd::ReceiveInput 0x825EC0E8
     // before the active state), which sends the Start hub row's Flow message 144. Its refusals, in the port's terms; nullptr = open.
@@ -518,6 +523,7 @@ public:
         const auto eye=replay_screen_->resolve_collision(pose,av);
         const auto c=replay_camera(pose,eye,take,replay_screen_->shake_takes);
         viewer.set_gameplay_camera(c);
+        if(replay_extras)replay_extras(viewer,s,c); // the living world from its recording (UpdateLivingWorldPresentationEntities 827BADD8)
         ++replay_frames_;
         if(replay_trace_&&replay_frames_==1)std::cout<<"REPLAY_RECORDING "<<replay_rec_.size()<<" frames, "<<replay_rec_.seconds()<<" s, in time order "<<(replay_rec_.ordered()?"yes":"NO")<<'\n';
         if(replay_trace_){
@@ -1578,19 +1584,19 @@ private:
     // the least recently used slot of a pool takes a new image (same size as the pool's probe)
     template<std::size_t N> const assets::AptTextureBinding* cas_pooled_image(const std::filesystem::path& dir,std::array<assets::AptTextureBinding,N>& slots,
                                                                              std::array<std::string,N>& names,std::array<std::uint64_t,N>& used,std::string_view name){
-        std::string key(name);for(auto& c:key)c=c=='\\'?'/':static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        std::string key(name);
+        if(assets::is_local_cas_graphic(name))key+='\t'+assets::local_cas_graphic_revision(name);
+        else for(auto& c:key)c=c=='\\'?'/':static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         std::size_t pick=0;
         for(std::size_t k=0;k<N;++k){
             if(names[k]==key){used[k]=++cas_thumb_clock_;return &slots[k];}
             if(used[k]<used[pick])pick=k;
         }
         if(slots[pick].width==0)return nullptr;
-        std::vector<std::uint8_t> bytes;
-        if(!cas_image_bytes(dir,key,bytes))return nullptr;
-        auto decoded=assets::decode_rx2_ui_textures(bytes,key);
-        if(decoded.empty()||decoded.front().width!=slots[pick].width||decoded.front().height!=slots[pick].height)return nullptr;
+        auto decoded=cas_pool_texture(dir,key,slots[pick]);
+        if(!decoded)return nullptr;
         names[pick]=key;used[pick]=++cas_thumb_clock_;
-        cas_thumb_uploads_.emplace_back(slots[pick].slot,std::move(decoded.front()));
+        cas_thumb_uploads_.emplace_back(slots[pick].slot,std::move(*decoded));
         return &slots[pick];
     }
     // The retail big/fedynamic.big the part thumbnails are read from: the game's data folder as the CAS finds it
@@ -1612,12 +1618,20 @@ private:
         return false;
     }
     const assets::AptTextureBinding* cas_thumbnail(std::string_view name){return cas_pooled_image(cas_thumb_dir_,cas_thumb_bindings_,cas_thumb_names_,cas_thumb_used_,name);}
+    std::optional<assets::SkateTexture> cas_pool_texture(const std::filesystem::path& dir,const std::string& key,
+                                                        const assets::AptTextureBinding& slot){
+        const auto reference=std::string_view(key).substr(0,key.find('\t'));
+        if(dir==cas_thumb_dir_&&assets::is_local_cas_graphic(reference))return assets::load_local_cas_graphic(reference,slot.width,slot.height);
+        std::vector<std::uint8_t> bytes;
+        if(!cas_image_bytes(dir,key,bytes))return std::nullopt;
+        auto decoded=assets::decode_rx2_ui_textures(bytes,key);
+        if(decoded.empty()||decoded.front().width!=slot.width||decoded.front().height!=slot.height)return std::nullopt;
+        return std::move(decoded.front());
+    }
     template<std::size_t N> void cas_repool(const std::filesystem::path& dir,const std::array<assets::AptTextureBinding,N>& slots,std::array<std::string,N>& names){
         for(std::size_t k=0;k<N;++k){
             if(names[k].empty())continue;
-            std::vector<std::uint8_t> bytes;
-            if(cas_image_bytes(dir,names[k],bytes))try{auto decoded=assets::decode_rx2_ui_textures(bytes,names[k]);
-                if(!decoded.empty()&&decoded.front().width==slots[k].width&&decoded.front().height==slots[k].height){cas_thumb_uploads_.emplace_back(slots[k].slot,std::move(decoded.front()));continue;}}
+            try{if(auto decoded=cas_pool_texture(dir,names[k],slots[k])){cas_thumb_uploads_.emplace_back(slots[k].slot,std::move(*decoded));continue;}}
             catch(const std::exception&){}
             names[k].clear();
         }

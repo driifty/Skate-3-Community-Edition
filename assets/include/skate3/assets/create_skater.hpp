@@ -135,7 +135,7 @@ struct Record {
     // tattoo; max 5), and the tattoo block per ZONE SLOT (0 shirt, 1 upper tattoo, 2 lower tattoo, 3 board, 4 hat): location
     // (-1 none; shirt / upper 0 front, 1 back, 2 left arm, 3 right arm; lower 0 left leg, 1 right leg; board / hat 0) and
     // placement {Rotate (rad), Scale, TranslateX, TranslateY}; isTopless (+112) while no outer torso is worn.
-    struct Stamp { // path = the Misc part's MaterialVariantName, material its id
+    struct Stamp { // path = the Misc part's MaterialVariantName or a host local-png: reference
         int key = -1;
         std::string path, material;
         bool operator==(const Stamp&) const = default;
@@ -154,7 +154,7 @@ struct Record {
 
 // ==== saves ==== One CACRecord of the profile save (save_cac.hpp) as the editor's Record and back
 // (research/SAVE_SKATER_TEAM_GRAPHICS.md section 3). record_from_save leaves out what a Record cannot hold: parts missing from the
-// part database (DLC / promo ids), online-graphic stamps (their path is a URL), colour ids missing from attrib; zones 19 and 20
+// part database (DLC / promo ids), legacy online-graphic URLs, colour ids missing from attrib; zones 19 and 20
 // of `defaults`' morphs (not saved) stay. record_to_save writes only the fields that differ from record_from_save(save), so
 // everything else (those ids, the recipe, thumbnail, closet, the rendered colours of unchanged slots, stale bytes) stays as read
 // and an unedited record writes back byte for byte. A newly worn part joins the slot's owned list (the port owns every part).
@@ -222,13 +222,16 @@ struct CasSession {
     struct FeState {
         struct Menu { int current = 0, window = 0; std::vector<int> options; };
         std::vector<int> stack;                  // +5840 the menu stack
-        std::array<Menu, 37> menus{};            // gCACMenu records: current / window index, options
+        static constexpr std::size_t menu_count = 38;
+        std::array<Menu, menu_count> menus{};    // gCACMenu records plus the host's Custom Logos menu
         int banner = 0;                          // +6012: 0 Merchandise, 1 Body Mods, 2 Edit Skater
         int part_filter = 0, extra_filter = 0;   // +6028 option filter, +6036 the Filters menu choice
         std::uint16_t brand = 0xFFFF;            // the brand filter's sponsor name (+5260+16, a part string id)
         const char* thumbs_title = "";           // +6024
         std::vector<int> parts;                  // +6040 (-2 = the remove entry, +6788)
         std::vector<int> stamps;                 // +6112 the stamp list (Misc parts; -2 = the remove entry +6792)
+        std::vector<std::string> local_graphics;  // the Custom Logos list's local PNG references
+        bool unlimited_logo_scaling = false;
         int tattoo_category = 0;                 // the Tattoo Categories row (cac_tattoo_category_order index)
         int tattoo_lower = 0;                    // +6064: 0 upper, 1 lower tattoo flow
         int stamp_zone = -1;                     // +6104 the selected cac_stamp_zone, as its zone slot (0 shirt .. 4 hat)
@@ -288,6 +291,8 @@ public:
     std::optional<Popup> popup;     // an open StateManagerFrontEnd popup (shown on popup_screen)
     void popup_choice(int option);
     void show_popup(Popup);
+    void local_graphic_imported(std::string_view reference);
+    void delete_highlighted_logo();
 private:
     using Menu = CasSession::FeState::Menu;
     int top() const { return stack_.empty() ? 15 : stack_.back(); } // the movie asks before OnEnter: EditSkaterMain
@@ -324,7 +329,11 @@ private:
     std::vector<const cac::Collection*> presets() const; // the leaf cac_presets
     bool preset_male(const cac::Collection&) const;
     int preset_number(const cac::Collection&) const;  // Hash_0DF636FBCE4D41B0 (0 custom)
-    bool stamp_menu(int menu) const { return menu == 11 || menu == 13 || menu == 14; } // tattoo / brand / team graphic thumbnails
+    bool stamp_menu(int menu) const;
+    const std::string* local_graphic_at(int index) const;
+    void local_graphics_changed();
+    void toggle_logo_scaling();
+    void update_logo_footer();
     int adjust_zone(int menu) const;  // the zone slot an adjust screen (7 / 8 / 34 / 35 / 36) edits, -1 for other menus
     void begin_tattoo(bool lower, int option); // sub_825FE0E0 / sub_825FE280
     void show_location(int zone);     // the zone's camera / body for its location (0x83044528.. / 0x830445C8..)
@@ -336,7 +345,7 @@ private:
     CasSession& s_;
     // the FE state's fields (CasSession::FeState)
     std::vector<int>& stack_ = s_.fe.stack;
-    std::array<Menu, 37>& menus_ = s_.fe.menus;
+    std::array<Menu, CasSession::FeState::menu_count>& menus_ = s_.fe.menus;
     int& banner_ = s_.fe.banner;
     int& part_filter_ = s_.fe.part_filter;
     int& extra_filter_ = s_.fe.extra_filter;
@@ -351,6 +360,13 @@ private:
     int& preset_ = s_.fe.preset;
     bool preview_pending_ = false; double preview_timer_ = 0.0; // +7232 / +7236
     bool morph_sound_ = false;       // +6785
+    bool refresh_local_graphics_ = false;
+    // Custom Logos' X / Y hints live on the movie's own panel button strip (panel.AddButtonItem, as retail's
+    // UpdateButtonHelp adds B and A). Stale when the movie rebuilt the strip or the Y setting changed.
+    bool logo_buttons_stale_ = true, logo_buttons_shown_ = false, logo_buttons_unlimited_ = false;
+    std::size_t imported_logo_count_ = 0;
+    double import_popup_delay_ = 0.0;
+    std::string last_imported_logo_;
 };
 
 } // namespace skate3::assets

@@ -195,6 +195,16 @@ std::uint32_t adler32(std::span<const std::uint8_t> bytes) {
     return (b << 16) | a;
 }
 
+namespace {
+// The DEFLATE body (RFC 1951) from `in` into exactly expected_size bytes; `in` is left after the last block, byte aligned.
+std::vector<std::uint8_t> inflate_body(Bits& in, std::size_t expected_size);
+} // namespace
+
+std::vector<std::uint8_t> inflate_raw(std::span<const std::uint8_t> input, std::size_t expected_size) {
+    Bits in{input.data(), input.data() + input.size()};
+    return inflate_body(in, expected_size);
+}
+
 std::vector<std::uint8_t> zlib_decompress(std::span<const std::uint8_t> input, std::size_t expected_size) {
     if (input.size() < 2) fail("truncated input");
     const unsigned cmf = input[0], flg = input[1];
@@ -202,10 +212,20 @@ std::vector<std::uint8_t> zlib_decompress(std::span<const std::uint8_t> input, s
     if ((cmf & 15) != 8) fail("unsupported compression method");
     if ((cmf >> 4) > 7) fail("invalid window size");
     if (flg & 0x20) fail("preset dictionary not supported");
+    Bits in{input.data() + 2, input.data() + input.size()};
+    const auto out = inflate_body(in, expected_size);
+    const std::ptrdiff_t rest = in.end - in.p;
+    if (rest < 4) fail("truncated input");
+    if (rest > 4) fail("trailing bytes after stream");
+    const std::uint32_t want = (std::uint32_t{in.p[0]} << 24) | (std::uint32_t{in.p[1]} << 16) | (std::uint32_t{in.p[2]} << 8) | in.p[3];
+    if (adler32(out) != want) fail("Adler-32 mismatch");
+    return out;
+}
 
+namespace {
+std::vector<std::uint8_t> inflate_body(Bits& in, std::size_t expected_size) {
     std::vector<std::uint8_t> out(expected_size);
     std::size_t op = 0;
-    Bits in{input.data() + 2, input.data() + input.size()};
     Huffman lit, dist;
     bool last = false;
     while (!last) {
@@ -242,12 +262,8 @@ std::vector<std::uint8_t> zlib_decompress(std::span<const std::uint8_t> input, s
     }
     if (op != expected_size) fail("decompressed size mismatch");
     in.align_and_rewind();
-    const std::ptrdiff_t rest = in.end - in.p;
-    if (rest < 4) fail("truncated input");
-    if (rest > 4) fail("trailing bytes after stream");
-    const std::uint32_t want = (std::uint32_t{in.p[0]} << 24) | (std::uint32_t{in.p[1]} << 16) | (std::uint32_t{in.p[2]} << 8) | in.p[3];
-    if (adler32(out) != want) fail("Adler-32 mismatch");
     return out;
 }
+} // namespace
 
 } // namespace skate3::assets

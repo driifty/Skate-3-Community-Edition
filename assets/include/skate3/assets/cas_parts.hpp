@@ -112,7 +112,11 @@ struct CasStamp {
     SkateTexture decal;
     std::array<float, 4> placement{};
     int zone = 0;
+    bool local_png = false;
 };
+// Square PNG canvases use equal scaling on both axes. The twofold V multiplier
+// is part of the retail transform for the built-in stamp sheets.
+inline constexpr float cas_stamp_v_gain(bool local_png) { return local_png ? 1.f : 2.f; }
 struct CasPartMaterialInput {
     std::string slot;
     std::string shader_variant;                                    // CasPartGeometry::shader_variant

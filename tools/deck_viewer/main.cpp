@@ -67,6 +67,11 @@
 #include "skate3/assets/game_data.hpp" // ==== missions ==== ai_skater rubber-band fields
 #include "session_marker.hpp" // ==== session marker ====
 #include "cas_live_skater.hpp" // ==== Create-A-Skater ====
+#include "custom_logo_drop.hpp"
+#include "skate3/assets/host_graphics.hpp" // HOST: lighting, custom skies, debug camera and mouse lock (driven by mods)
+#include "skate3/modding/mod_manager.hpp"   // HOST: the mod system (docs/MODDING.md)
+#include "mouse_lock.hpp"
+#include "../../viewer/src/win32_window.hpp"
 #include "cas_photo.hpp" // ==== skater photo ====
 #include "skate3/assets/skater_photo.hpp" // ==== skater photo ====
 #include "skate3/render/png_writer.hpp" // ==== skater photo ==== SKATE3_PHOTO_DUMP
@@ -133,6 +138,8 @@ using namespace skate3::research;
 namespace gs = skate3::viewer::graph_skater;
 namespace helpers = skate3::viewer::helpers; // ==== helpers ====
 namespace lw = skate3::viewer::living_world; // ==== living world ====
+// ==== replay editor ==== the population's record in each replay frame (lw::System::replay_record, research/LIVING_WORLD_REPLAY.md)
+struct LivingWorldReplay final : skate3::viewer::host::ReplayExtra { lw::System::ReplayFrame frame; };
 namespace ftl_ribbon = skate3::viewer::follow_trail; // ==== missions ==== follow trail
 
 namespace {
@@ -280,9 +287,10 @@ static Mat4 cas_turned(const Mat4& m){
 // ==== Create-A-Skater ==== a zone's i_customGraphic (0x82C2E3A8 via SkaterPresEntity 0x82784B88) as the map from the part's
 // second UV to the stamp sheet: U = s (c u - n v) + .5, V = 2 s (n u + c v) + .5 with u = x + tx - .5, v = y + ty - .5
 // (tools/cas/cas_build.py custom_graphic writes the same map into the bank for outside the set).
-static std::array<float,6> cas_custom_graphic(const std::array<float,4>& p){
+static std::array<float,6> cas_custom_graphic(const std::array<float,4>& p,bool local_png){
     const float c=std::cos(p[0]),n=std::sin(p[0]),s=p[1],u0=p[2]-.5f,v0=p[3]-.5f;
-    return {s*c,-s*n,s*(c*u0-n*v0)+.5f,2.f*s*n,2.f*s*c,2.f*s*(n*u0+c*v0)+.5f};
+    const float v_gain=assets::cas_stamp_v_gain(local_png)*s;
+    return {s*c,-s*n,s*(c*u0-n*v0)+.5f,v_gain*n,v_gain*c,v_gain*(n*u0+c*v0)+.5f};
 }
 // ==== Create-A-Skater ==== the parts assembled in C++ from the game data (cas_live_skater.hpp), one instance for the process (its
 // caches), opened once on first use: the bank inputs (big/db.big, big/shaders_final.big) from --game-data's folder, else a raw
@@ -1026,10 +1034,14 @@ static bool cas_banks_current(std::filesystem::path skater){
     std::ifstream in(skater,std::ios::binary);
     if(!in)return true; // no banks of its own: the shared (upgraded) banks are used
     char magic[8]{};std::uint32_t count=0;
-    if(!in.read(magic,8)||std::string_view(magic,8)!="S3MATX01"||!in.read(reinterpret_cast<char*>(&count),4))return false;
+    if(!in.read(magic,8))return false;
+    const bool video=std::string_view(magic,8)=="S3MATX02";
+    if((!video&&std::string_view(magic,8)!="S3MATX01")||!in.read(reinterpret_cast<char*>(&count),4))return false;
     for(std::uint32_t e=0;e<count;++e){
         std::uint16_t name=0;std::uint32_t head[4]{};
-        if(!in.read(reinterpret_cast<char*>(&name),2)||!in.seekg(name,std::ios::cur)||!in.read(reinterpret_cast<char*>(head),sizeof head))return false;
+        if(!in.read(reinterpret_cast<char*>(&name),2)||!in.seekg(name,std::ios::cur))return false;
+        if(video&&(!in.read(reinterpret_cast<char*>(&name),2)||!in.seekg(name,std::ios::cur)))return false;
+        if(!in.read(reinterpret_cast<char*>(head),sizeof head))return false;
         if(head[0]==4){std::uint32_t words[17]{};if(head[3]<sizeof words||!in.read(reinterpret_cast<char*>(words),sizeof words)||words[16]==0)return false;in.seekg(head[3]-sizeof words,std::ios::cur);}
         else in.seekg(head[3],std::ios::cur);
     }
@@ -2305,6 +2317,35 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(const auto p=mission_host->location_position(mission_inspect))options.stream_focus=std::array<float,3>{(*p)[0],(*p)[1],(*p)[2]};
 #endif
         viewer::DebugViewer viewer(options);
+        const auto win32 = std::static_pointer_cast<viewer::Win32Window>(viewer.share_window());
+        viewer::host::CustomLogoDrop logo_drop(!options.hidden && win32 ? static_cast<HWND>(win32->native().hwnd) : nullptr);
+        viewer::host::MouseLock mouse_lock(!options.hidden && win32 ? static_cast<HWND>(win32->native().hwnd) : nullptr); // click to keep the cursor in the game
+        // ==== mods ==== the mod system (docs/MODDING.md): mods/ and private/ under the working directory. One manager per scene (it
+        // reloads the mods; their settings live in their own storage).
+        skate3::modding::ModManager mod_manager;
+        mod_manager.set_host({[&] { return menu && menu->cas_open(); },
+                              [&](const std::filesystem::path& file) {
+                                  if (!(menu && menu->cas_open())) return false;
+                                  const auto reference = assets::import_local_cas_graphic(file);
+                                  if (!reference) return false;
+                                  std::cout << "CAS_GRAPHIC imported " << *reference << '\n';
+                                  menu->create_skater()->local_graphic_imported(*reference);
+                                  return true;
+                              },
+                              [&]() -> std::optional<std::array<float, 6>> { // game.camera.view
+                                  if (!viewer.has_collision()) return std::nullopt;
+                                  const auto& c = viewer.camera();
+                                  const auto f = c.forward();
+                                  return std::array<float, 6>{c.position.x, c.position.y, c.position.z, f.x, f.y, f.z};
+                              },
+                              [&](std::array<float, 3> o, std::array<float, 3> d, float max) -> std::optional<std::array<float, 6>> { // game.world.raycast
+                                  if (!viewer.has_collision()) return std::nullopt;
+                                  const auto hit = viewer.collision().debug_raycast({o[0], o[1], o[2]}, {d[0], d[1], d[2]}, max, false);
+                                  if (!hit) return std::nullopt;
+                                  return std::array<float, 6>{hit->point.x, hit->point.y, hit->point.z, hit->normal.x, hit->normal.y, hit->normal.z};
+                              }});
+        mod_manager.load_all();
+        for (const auto& line : mod_manager.take_log()) std::cout << line << '\n';
         if(fixed_camera_at||!stream_path.empty())viewer.set_stream_focus(options.stream_focus); // from the first frame (the camera rig starts later)
         { // RenderMan+0x34786 = this world's IsSkatePark (828A2D28 -> message 0x4B6965CE -> 8279EBA0 on the world load): the DMOs'
           // `skatepark` / `default` technique (0x827C1188), riding or editing; the same IsSkatePark test as the crossbar's park modes
@@ -7884,6 +7925,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto hit=fat_line_query(world,Vec3{a[0],a[1],a[2]},Vec3{b[0],b[1],b[2]},radius);
                 if(!hit)return std::nullopt;
                 return CameraHit{hit->fraction,{hit->position.x,hit->position.y,hit->position.z},{hit->normal.x,hit->normal.y,hit->normal.z}};});
+            // ==== water ==== the positioner's six lines go through the CameraCollisionQueryServer with its surface mask {0, 0, 0, 0x1000}
+            // (82DF6590 / 82DF30C0 / 82DF31C0 -> line kernel 82771B60, R): water (type 12) never pushes the camera; research/WATER.md
+            camera_rig->set_positioner_collision([&world](const CamVec& a,const CamVec& b,float radius)->std::optional<CameraHit>{
+                const auto hit=fat_line_query(world,Vec3{a[0],a[1],a[2]},Vec3{b[0],b[1],b[2]},radius,&skate3::research::kCameraPositionerSurfaceMask);
+                if(!hit)return std::nullopt;
+                return CameraHit{hit->fraction,{hit->position.x,hit->position.y,hit->position.z},{hit->normal.x,hit->normal.y,hit->normal.z}};});
             if(camera_shake){ // stock .shk samples (extract with skate3_big_extract miscload.big 1.shk private/stock/data/camera/1.shk, same for 2.shk)
                 const auto shake_dir=camera_profile_path.parent_path()/"stock/data/camera";
                 const bool shaken=camera_rig->load_shake_file(0,shake_dir/"1.shk")&&camera_rig->load_shake_file(1,shake_dir/"2.shk");
@@ -8409,6 +8456,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         } exposure_flush{exposure_config,exposure_ev,exposure_save_due};
         bool exposure_arrows_noted=false;
         while ([&]{const skate3::viewer::frame_profile::Scope profile(skate3::viewer::frame_profile::render);return viewer.frame();}()) {
+            // ==== mods ==== every file dropped on the window goes to the mod system: a .zip installs a mod, anything else is offered to
+            // the mods' file_drop handlers (Custom Logos takes PNG / JPEG / MP4 in Edit Skater, Graphics Overhaul takes .hdr / .exr).
+            logo_drop.set_enabled(true);
+            logo_drop.set_skies_enabled(true);
+            mouse_lock.set_enabled(assets::host_graphics().mouse_lock);
+            mouse_lock.tick();
+            for (auto file = logo_drop.next_sky(); file; file = logo_drop.next_sky())
+                if (!mod_manager.file_drop(*file)) std::cout << "MOD no installed mod took the dropped file " << file->filename().string() << '\n';
+            for (auto file = logo_drop.next(); file; file = logo_drop.next())
+                if (!mod_manager.file_drop(*file)) std::cout << "MOD no installed mod took the dropped file " << file->filename().string() << '\n';
+            for (const auto& message : assets::host_graphics_tick()) std::cout << "HOST_SKY " << message << '\n';
+            for (const auto& line : mod_manager.take_log()) std::cout << line << '\n';
+            if (menu && menu->cas_open() && assets::local_cas_graphics_enabled() && viewer.key_pressed(VK_DELETE)) menu->create_skater()->delete_highlighted_logo();
             { // HOST diagnostic (SKATE3_FRAME_PROFILE): the frame = top of the loop to the next top
                 namespace fp=skate3::viewer::frame_profile;static auto top=std::chrono::steady_clock::now();const auto t=std::chrono::steady_clock::now();
                 if(fp::enabled()){const double ms=std::chrono::duration<double,std::milli>(t-top).count();fp::total_ms[fp::frame]+=ms;if(ms>fp::max_ms[fp::frame])fp::max_ms[fp::frame]=ms;++fp::calls[fp::frame];fp::report();}
@@ -8495,18 +8555,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 const auto test_frame=viewer.presented_frames();
                 const bool test_f2=debug_camera_test&&test_frame==debug_camera_test->first,test_b=debug_camera_test&&test_frame==debug_camera_test->second;
-                if(debug_camera_enabled&&(viewer.key_pressed(VK_F2)||test_f2)&&(debug_cam||!menu_up)){
+                // ==== mods ==== the mods' frame event with this frame's pad (game.input); a mod may ask for the debug camera
+                // (game.camera.set_debug_enabled turns the tool on, as config.ini [dev] debug_camera; game.camera.toggle_debug acts like F2).
+                {
+                    skate3::modding::ModPad mod_pad;
+                    if(found_slot>=0){mod_pad.buttons=pad_state.Gamepad.wButtons;mod_pad.left_trigger=pad_state.Gamepad.bLeftTrigger;mod_pad.right_trigger=pad_state.Gamepad.bRightTrigger;}
+                    mod_manager.frame(raw_frame_seconds,mod_pad);
+                }
+                const bool mod_toggle=assets::take_debug_camera_toggle();
+                if((debug_camera_enabled||assets::host_graphics().debug_camera)&&(viewer.key_pressed(VK_F2)||test_f2||mod_toggle)&&(debug_cam||!menu_up)){
                     if(debug_cam){debug_cam.reset();std::cout<<"DEBUG_CAMERA off (F2), the skater stays\n";}
                     else{debug_cam=DebugCamera{viewer.camera(),found_slot>=0?pad_state.Gamepad.wButtons:WORD{0}};debug_cam->camera.roll=0.f;
                         std::cout<<"DEBUG_CAMERA on at "<<debug_cam->camera.position.x<<','<<debug_cam->camera.position.y<<','<<debug_cam->camera.position.z<<'\n';}
                 }
+                assets::set_debug_camera_active(debug_cam.has_value()); // HOST mod: game.camera.debug_active
                 if(debug_cam){
                     const XINPUT_GAMEPAD g=found_slot>=0?pad_state.Gamepad:XINPUT_GAMEPAD{};
                     const auto axis=[](SHORT v,int dead){const float a=static_cast<float>(v);return std::abs(a)<dead?0.f:(a-std::copysign(static_cast<float>(dead),a))/(32767.f-dead);};
                     const float lx=axis(g.sThumbLX,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE),ly=debug_camera_test?1.f:axis(g.sThumbLY,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
                     const float rx=axis(g.sThumbRX,XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE),ry=axis(g.sThumbRY,XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
-                    const float up=(g.bRightTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD?g.bRightTrigger/255.f:0.f)-(g.bLeftTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD?g.bLeftTrigger/255.f:0.f);
-                    const float speed=8.f*((g.wButtons&XINPUT_GAMEPAD_A)?4.f:1.f)*((g.wButtons&XINPUT_GAMEPAD_X)?.25f:1.f);
+                    // HOST mod (user's layout): LT speeds up (up to x4 with pressure), RT slows down (to x0.25), RB / LB up / down; hold A / X
+                    // still x4 / x0.25.
+                    const auto trigger=[](BYTE t){return t>XINPUT_GAMEPAD_TRIGGER_THRESHOLD?(t-XINPUT_GAMEPAD_TRIGGER_THRESHOLD)/(255.f-XINPUT_GAMEPAD_TRIGGER_THRESHOLD):0.f;};
+                    const float up=((g.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)?1.f:0.f)-((g.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)?1.f:0.f);
+                    const float speed=8.f*(1.f+3.f*trigger(g.bLeftTrigger))*(1.f-.75f*trigger(g.bRightTrigger))*((g.wButtons&XINPUT_GAMEPAD_A)?4.f:1.f)*((g.wButtons&XINPUT_GAMEPAD_X)?.25f:1.f);
                     const float dt=static_cast<float>(frame_seconds);
                     debug_cam->camera.rotate(-rx*2.2f*dt,ry*1.6f*dt);
                     debug_cam->camera.move_local(Vec3{lx,up,ly}*(speed*dt)); // move_local x = right() = cross(forward, up), the screen's right (as the mouse look turns)
@@ -9737,7 +9809,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 viewer.set_gameplay_camera(cam);
                 // the stamps follow the record's placements live (the adjust screens edit them without a rebuild)
                 std::array<render::FrameParams::CasGraphic,5> graphics{};
-                for(std::size_t z=0;z<graphics.size();++z){graphics[z].map=cas_custom_graphic(cas.record.placements[z]);graphics[z].live=true;}
+                static constexpr std::array<int,5> stamp_keys{1,3,4,2,0};
+                for(std::size_t z=0;z<graphics.size();++z){
+                    const auto* stamp=cas.record.stamp(stamp_keys[z]);
+                    graphics[z].map=cas_custom_graphic(cas.record.placements[z],stamp&&assets::is_local_cas_graphic(stamp->path));
+                    graphics[z].live=true;
+                }
                 viewer.set_cas_graphics(graphics);
             } else
             if(scene_picker){ // character-creator set: authored freeskate camera and native projection scale; ( SKATE3_SCENE_CAM="px,py,pz,tx,ty,tz,fov_degrees" overrides)
@@ -9964,7 +10041,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         lw_system->update(dt,{f(d[4]),f(d[5]),f(d[6])},{f(d[8]),f(d[9]),f(d[10])},settings,[&](float x,float y,float z,float depth)->std::optional<float>{
                             if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
                             return std::nullopt;});
-                        if(dt>0.f||!lw_posed){lw_system->pose(viewer);lw_posed=true;} // nothing moves between physics ticks
+                        if((dt>0.f||!lw_posed)&&!(menu&&menu->replay_active())){lw_system->pose(viewer);lw_posed=true;} // nothing moves between physics ticks; the replay editor draws the recording
                         { // diagnostics (with SKATE3_GPU_TIMING / SKATE3_RENDER_STATS): pedestrians drawn at LOD 2 (research/RENDER_CULL_LOD.md 1.4)
                             static const bool lod_stats=[]{bool on=false;for(const char* name:{"SKATE3_GPU_TIMING","SKATE3_RENDER_STATS"}){char* e=nullptr;std::size_t len=0;
                                 if(_dupenv_s(&e,&len,name)==0&&e&&*e&&*e!='0')on=true;std::free(e);}return on;}();static unsigned lod_ticks=0;
@@ -10008,7 +10085,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 for(unsigned k=0;k<actor_test_copies&&k<viewer.extra_actor_count();++k){ // --actor-test: the same pose, 1.5 m apart along world x
                     auto copy=joints;for(auto& m:copy)m[12]+=1.5f*static_cast<float>(k+1);viewer.set_extra_actor_poses(k,std::move(copy));}
-                if(menu)menu->replay_capture((static_cast<double>(lab.ticks())-1.0+alpha)*step,replay_cut,snapshot,joints,frame_camera,{part_world[23][12],part_world[23][13],part_world[23][14]}); // ==== replay editor ==== presentation time, hips (part 23)
+                if(menu)menu->replay_capture((static_cast<double>(lab.ticks())-1.0+alpha)*step,replay_cut,snapshot,joints,frame_camera,{part_world[23][12],part_world[23][13],part_world[23][14]}, // ==== replay editor ==== presentation time, hips (part 23)
+                    lw_system?std::function<viewer::host::ReplayExtraPtr(bool)>([&](bool restart){auto r=std::make_shared<LivingWorldReplay>();r->frame=lw_system->replay_record(restart);return viewer::host::ReplayExtraPtr(std::move(r));}) // the population (DoSimSubmit 827BF090)
+                             :std::function<viewer::host::ReplayExtraPtr(bool)>{});
                 if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
                 else viewer.set_character_joint_poses(std::move(joints));
             }
@@ -10449,7 +10528,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu)menu->replay_trace_=replay_trace; // also the BACK_REPLAY refusals while the editor is closed
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;
+                if(lw_system)menu->replay_extras=[&](skate3::viewer::DebugViewer& v,const viewer::host::ReplaySample& s,const FreeFlyCamera& c){ // ==== living world ==== the population at the playhead
+                    const auto* cur=dynamic_cast<const LivingWorldReplay*>(s.extra.get());if(!cur)return;
+                    const auto* prev=dynamic_cast<const LivingWorldReplay*>(s.extra_prev.get());
+                    lw_system->pose_replay(v,prev?&prev->frame:nullptr,cur->frame,s.extra_percent,{c.position.x,c.position.y,c.position.z},viewer::host::replay_math::joint_blend);};
                 menu->replay_frame(viewer,test?replay_test_pad:pad_state.Gamepad,test||found_slot>=0,options.screenshot?1.0/60.0:frame_seconds);
+                menu->replay_extras=nullptr;
+                lw_posed=false; // the live population is drawn again on the first frame after the editor (its sim state was never touched)
             }else replay_test_frames=0;
             { // ==== skater photo ==== the Edit Skaters card shows the player's saved photo: TU3 82640EB0 builds
               // FrontEndState_TeamManagement_Profile_0.Texture from TeamData slot 1 (research/CAS_SKATER_PHOTO.md). No saved photo,
@@ -10870,7 +10955,10 @@ int main(int argc,char** argv){
         }
         if(arrival->leave_scene&&saved_arguments.empty()&&!arrival->character.empty()){
             const auto gameplay=viewer::host::resolve_demo_asset("private/University.skate");
-            if(!viewer::map_available(gameplay)){std::cerr<<"Free Play requires University's world stream (content/worldDIST_University.big) or private/University.skate\n";return 1;}
+            // The world stream is looked up in --game-data: a session that started in Edit Skater has not opened a district yet.
+            std::optional<std::filesystem::path> game_big_dir;
+            for(std::size_t i=1;i+1<arguments.size();++i)if(arguments[i]=="--game-data")game_big_dir=arguments[i+1];
+            if(!viewer::map_available(gameplay,game_big_dir)){std::cerr<<"Free Play requires University's world stream (content/worldDIST_University.big) or private/University.skate\n";return 1;}
             saved_arguments=arguments;saved_arguments[2]=gameplay.string();
             for(std::size_t i=3;i<saved_arguments.size();){
                 const auto& a=saved_arguments[i];const bool flag=a=="--scene-picker";

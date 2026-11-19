@@ -289,6 +289,7 @@ public:
 
     // Original collision (read-only) for host-side debug queries.
     const CollisionWorld& collision() const;
+    bool has_collision() const; // a world is loaded (collision() may be called)
     // ==== object dropper ==== live props (research/OBJECT_DROPPER.md): replace all dynamic geometry / collision at once.
     void set_dynamic_props(std::span<const assets::SkateVertex> vertices, std::span<const std::uint32_t> indices, std::size_t caster_indices = ~std::size_t{0});
     // Vertices [first, first + n) of the last set_dynamic_props rewritten in place (render::VulkanRenderer::update_dynamic_prop_vertices);

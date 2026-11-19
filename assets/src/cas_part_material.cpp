@@ -13,6 +13,7 @@
 // The texture decoder reproduces extract_default_skater.decode_texture: the vendor utt rx2_parser (MIT, duckyinnit) with its
 // rx2_fast batch decoders: truncating 565 expansion, rounded 2/3 palette entries, its XGAddress2DTiled X / Y walk.
 #include "skate3/assets/cas_parts.hpp"
+#include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/rx2_world.hpp"
@@ -446,14 +447,20 @@ CasPartMaterial build_cas_part_material(const CasPartMaterialInput& in, const Ca
         const auto& q = in.stamp->placement;
         const double rot = text_double(q[0]), scale = text_double(q[1]), u0 = text_double(q[2]) - .5, v0 = text_double(q[3]) - .5;
         const double c = std::cos(rot), s = std::sin(rot);
-        const double map[6] = {scale * c, -scale * s, scale * (c * u0 - s * v0) + .5, 2 * scale * s, 2 * scale * c, 2 * scale * (s * u0 + c * v0) + .5};
+        const double v_scale = cas_stamp_v_gain(in.stamp->local_png) * scale;
+        const double map[6] = {scale * c, -scale * s, scale * (c * u0 - s * v0) + .5,
+                               v_scale * s, v_scale * c, v_scale * (s * u0 + c * v0) + .5};
         w[12] = std::uint32_t(in.stamp->zone + 1);
+        w[13] = in.stamp->local_png; // host decal highlight handling in map.frag
         for (int k = 0; k < 6; ++k) w[20 + std::size_t(k)] = std::bit_cast<std::uint32_t>(static_cast<float>(map[k]));
     }
 
     CasPartMaterial out;
     const std::string material = "Retail_" + in.slot;
-    const auto add = [&](std::uint32_t kind, SkateTexture t) { t.name = material + "_params"; out.maps.push_back({material, kind, std::move(t)}); }; // load_material_maps' names
+    const auto add = [&](std::uint32_t kind, SkateTexture t) {
+        if (kind != 9 || !is_local_cas_video(t.name)) t.name = material + "_params";
+        out.maps.push_back({material, kind, std::move(t)});
+    };
     SkateTexture bank; bank.width = kWords; bank.height = 1; bank.rgba.resize(std::size_t(kWords) * 4);
     for (std::size_t i = 0; i < w.size(); ++i) for (int b = 0; b < 4; ++b) bank.rgba[i * 4 + b] = std::uint8_t(w[i] >> (8 * b));
     add(4, std::move(bank));
@@ -492,15 +499,19 @@ CasPartMaterial build_cas_part_material(const CasPartMaterialInput& in, const Ca
 void save_material_maps(std::span<const MaterialMap> maps, const std::filesystem::path& path) {
     // S3MATX01 (load_material_maps): u32 count, then per entry u16 name length, name, u32 kind, width, height, byte count, RGBA8.
     if (maps.size() > 4096) throw std::runtime_error("material maps: too many entries");
-    std::string out = "S3MATX01";
+    const bool video = std::any_of(maps.begin(), maps.end(), [](const auto& m) { return m.kind == 9 && is_local_cas_video(m.texture.name); });
+    std::string out = video ? "S3MATX02" : "S3MATX01";
     const auto u32 = [&](std::uint32_t v) { for (int b = 0; b < 4; ++b) out.push_back(char(v >> (8 * b))); };
+    const auto str = [&](std::string_view t) {
+        out.push_back(char(t.size() & 0xff)); out.push_back(char(t.size() >> 8)); out += t;
+    };
     u32(std::uint32_t(maps.size()));
     for (const auto& m : maps) {
         const auto& t = m.texture;
         if (m.material.size() > 65535 || m.kind < 1 || m.kind > 10 || !t.width || !t.height || std::uint64_t(t.width) * t.height * 4 != t.rgba.size())
             throw std::runtime_error("material maps: invalid entry " + m.material);
-        out.push_back(char(m.material.size() & 0xff)); out.push_back(char(m.material.size() >> 8));
-        out += m.material;
+        str(m.material);
+        if (video) str(m.kind == 9 && is_local_cas_video(t.name) ? std::string_view(t.name) : std::string_view{});
         u32(m.kind); u32(t.width); u32(t.height); u32(std::uint32_t(t.rgba.size()));
         out.append(reinterpret_cast<const char*>(t.rgba.data()), t.rgba.size());
     }

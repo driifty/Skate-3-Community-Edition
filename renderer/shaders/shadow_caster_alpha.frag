@@ -11,9 +11,30 @@
 layout(set = 0, binding = 0) uniform texture2D textures[];
 layout(set = 0, binding = 1, std430) readonly buffer Materials { uvec4 materials[]; };
 layout(set = 0, binding = 2) uniform sampler samplers[4];
+layout(push_constant) uniform Push { layout(offset = 80) uint material_coverage; } pc;
 layout(location = 0) in vec2 uv;
 layout(location = 1) flat in uint material;
+uint bank_word(uint bank, int word) {
+    return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(bank)], samplers[0]), ivec2(word, 0), 0));
+}
 void main() {
-    const float alpha = texture(sampler2D(textures[nonuniformEXT(materials[3u * material].x)], samplers[0]), uv).a;
-    if (0.0 > alpha - uintBitsToFloat(0x3DF5C28Fu)) discard;
+    const uvec4 m = materials[3u * material];
+    if (pc.material_coverage == 0u) {
+        const float alpha = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv).a;
+        if (alpha < uintBitsToFloat(0x3DF5C28Fu)) discard;
+        return;
+    }
+    if (m.z == 0u) return;
+    // The lamp pass uses the player's visible geometry, including masked hair cards.
+    const bool hair = (materials[3u * material + 1u].w & 16u) != 0u;
+    const uint bank = materials[3u * material + 2u].w;
+    const uint hair_alpha = hair && bank != 0u ? bank_word(bank, 3) : 0u; // character material role i_alpha
+    float alpha;
+    if (hair_alpha != 0u) {
+        const uint slot = bank - bank_word(bank, 6) + hair_alpha;
+        alpha = texture(sampler2D(textures[nonuniformEXT(slot)], samplers[0]), uv).r;
+    } else {
+        alpha = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv).a;
+    }
+    if (alpha < (m.z == 1u ? uintBitsToFloat(m.w) : 0.25)) discard;
 }

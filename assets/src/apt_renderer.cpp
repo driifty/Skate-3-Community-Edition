@@ -4,6 +4,7 @@
 #include <bit>
 #include <cctype>
 #include <cmath>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -755,13 +756,65 @@ double apt_hud_edge_offset() {
 }
 double apt_screen_edge_offset() { return std::max(0.0, apt_hud_edge_offset()); }
 
+// ------------------------------------------------------------------ HUD colour picker (HOST mod)
+namespace {
+// The palette ui.frag swaps the retail blue theme to (render::ui_palette): text rgb + on, glow rgb + on.
+void publish_palette(const AptHudPalette& p) {
+    auto& out = render::ui_palette();
+    const auto put = [&](std::int64_t colour, std::size_t at) {
+        const auto rgb = static_cast<std::uint32_t>(colour < 0 ? 0 : colour);
+        out[at] = static_cast<float>((rgb >> 16) & 0xffu) / 255.f;
+        out[at + 1] = static_cast<float>((rgb >> 8) & 0xffu) / 255.f;
+        out[at + 2] = static_cast<float>(rgb & 0xffu) / 255.f;
+        out[at + 3] = colour >= 0 ? 1.f : 0.f;
+    };
+    put(p.text, 0);
+    put(p.glow, 4);
+}
+AptHudPalette& hud_palette_state() { static AptHudPalette palette; return palette; }
+} // namespace
+namespace { std::function<void(const AptDrawTraceItem&)> g_draw_trace; }
+void set_apt_draw_trace(std::function<void(const AptDrawTraceItem&)> trace) { g_draw_trace = std::move(trace); }
+AptHudPalette apt_hud_palette() { return hud_palette_state(); }
+void set_apt_hud_palette(const AptHudPalette& palette) {
+    AptHudPalette p = palette;
+    if (p.text > 0xFFFFFF) p.text = 0xFFFFFF;
+    if (p.glow > 0xFFFFFF) p.glow = 0xFFFFFF;
+    p.glow_strength = std::clamp(p.glow_strength, 0, 10);
+    hud_palette_state() = p;
+    publish_palette(p);
+}
+
 void AptPlayer::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
     emit(*root_, AptMatrix{}, AptColourTransform{}, vertices, batches);
 }
 
 void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, const AptColourTransform& parent_colour,
-                     std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
+                     std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches, bool glow) const {
     if (!inst.visible_ || inst.clip_depth_ > 0) return;
+    // HUD colour picker (apt_hud_palette): a clip named *glow* (menu_part_glow and its layers) marks its whole subtree.
+    if (!glow) {
+        constexpr std::string_view needle = "glow";
+        glow = std::search(inst.name_.begin(), inst.name_.end(), needle.begin(), needle.end(), [](char a, char b) {
+                   return std::tolower(static_cast<unsigned char>(a)) == b;
+               }) != inst.name_.end();
+    }
+    const AptHudPalette palette = hud_colours ? apt_hud_palette() : AptHudPalette{}; // {} = Retail, full glow
+    // Text glyphs: text colour (blue theme + bright neutral text). Glow (glow fonts, *glow* clips): glow colour, always,
+    // alpha x strength. Other textured shapes (the multiplier ring, panel trim): glow colour, blue theme only. Other
+    // untextured shapes (slider notches): text colour, blue theme only. Textured vertices are swapped per pixel by ui.frag.
+    enum class Part { text, glow, accent };
+    const auto recolour = [&](render::UiVertex& v, Part part) {
+        const bool textured = v.texture != std::numeric_limits<std::uint32_t>::max();
+        if (part == Part::glow) v.colour[3] *= static_cast<float>(palette.glow_strength) / 10.f;
+        const bool glow_palette = part == Part::glow || (part == Part::accent && textured);
+        if ((glow_palette ? palette.glow : palette.text) < 0) return; // Retail
+        std::uint32_t flags = render::ui_recolour | (glow_palette ? render::ui_recolour_glow : 0u);
+        if (part == Part::glow) flags |= render::ui_recolour_always;
+        if (part == Part::text) flags |= render::ui_recolour_text;
+        if (textured) v.texture |= flags;
+        else render::recolour_ui_colour(v.colour, flags);
+    };
     const bool is_root = &inst == root_.get();
     // The root has no placement; it moves only once a script sets it (HUD movies shift mScreen, their root, by
     // _global.Screen_EdgeOffset: 0 at 16:9, so 16:9 is unchanged).
@@ -810,6 +863,10 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                 if (slot == inst.movie_->texture_slots.end()) continue;
                 binding = slot->second;
             }
+            if (g_draw_trace) {
+                render::UiVertex probe; shade(e.colour, probe);
+                g_draw_trace({&inst, false, glow, {}, textured ? binding.slot : std::numeric_limits<std::uint32_t>::max(), {probe.colour[0], probe.colour[1], probe.colour[2], probe.colour[3]}});
+            }
             render::UiBatch batch{static_cast<std::uint32_t>(vertices.size()), 0, e.kind == AptGeometryElement::Kind::texture_wrapped};
             for (const auto& pt : e.positions) {
                 render::UiVertex v;
@@ -819,6 +876,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                 v.uv[1] = (t.b * pt.x + t.d * pt.y + t.ty) / static_cast<float>(std::max(1u, binding.height));
                 shade(e.colour, v);
                 v.texture = textured ? binding.slot : std::numeric_limits<std::uint32_t>::max();
+                recolour(v, glow ? Part::glow : Part::accent);
                 vertices.push_back(v);
             }
             batch.vertex_count = static_cast<std::uint32_t>(vertices.size()) - batch.first_vertex;
@@ -839,9 +897,11 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             const auto heavy=inst.movie_->fonts.find("Futura Std Medium");
             if(heavy!=inst.movie_->fonts.end())foreground=&heavy->second;
         }
+        const auto glow_font = inst.movie_->fonts.find("Futura Glow");
         for(unsigned pass=0;pass<(foreground?2u:1u);++pass){
         const auto* font=pass==0?primary_font:foreground;
         const bool shadow_pass=foreground&&pass==0;
+        const bool glow_text = glow || (glow_font != inst.movie_->fonts.end() && font->atlas.slot == glow_font->second.atlas.slot);
         const auto& field = c->text;
         const auto formatted = format_apt_button_text(inst.text_);
         const float height=inst.font_size_?*inst.font_size_:field.height;
@@ -851,6 +911,12 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
         const float offset_y=font->native_layout?font->native_layout->offset_y*scale_y:0.f;
         const std::uint32_t argb = inst.text_colour_ ? (0xff000000u | *inst.text_colour_) : field.colour;
         const float rgba[4] = {shadow_pass?0.f:channel(argb, 16), shadow_pass?0.f:channel(argb, 8), shadow_pass?0.f:channel(argb, 0), channel(argb, 24)};
+        if (g_draw_trace) {
+            std::string family;
+            for (const auto& [name, binding] : inst.movie_->fonts) if (&binding == font) family = name;
+            render::UiVertex probe; shade(rgba, probe);
+            g_draw_trace({&inst, true, glow_text, family + (shadow_pass ? " (shadow pass)" : ""), font->atlas.slot, {probe.colour[0], probe.colour[1], probe.colour[2], probe.colour[3]}});
+        }
         const float left = field.bounds.left + text_gutter + offset_x + (pass?1.f:0.f);
         const float wrap_width = field.bounds.right - field.bounds.left - 2.f * text_gutter;
         const auto lines = inst.text_lines();
@@ -916,6 +982,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                     v.uv[1] = q[3];
                     shade(rgba, v);
                     v.texture = font->atlas.slot;
+                    if (!shadow_pass) recolour(v, glow_text ? Part::glow : Part::text);
                     vertices.push_back(v);
                 }
                 batches.push_back(batch);
@@ -1022,7 +1089,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             if (kind.ends_with("Component") || kind == "CustomButton") return;
         }
     }
-    for (const auto& [depth, child] : inst.children_) emit(*child, m, colour, vertices, batches);
+    for (const auto& [depth, child] : inst.children_) emit(*child, m, colour, vertices, batches, glow);
 }
 
 } // namespace skate3::assets

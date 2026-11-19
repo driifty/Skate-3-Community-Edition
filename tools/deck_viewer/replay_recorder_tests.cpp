@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <memory>
 
 namespace {
 int failures = 0;
@@ -62,6 +64,45 @@ int main() {
     for (int t = 0; t < 1000; ++t) ring.capture((t - 0.5) * step, t == 0, snapshot, joints, camera, {});
     check(ring.size() == ReplayRecorder::kFrames && ring.ordered(), "the ring stays in order when it wraps after a reset");
     check(std::fabs(ring.seconds() - (ReplayRecorder::kFrames - 1) * step) < 1e-6, "the ring spans 5400 frames");
+
+    // The living world's record rides with each kept frame (DoSimSubmit 827BF090) and comes back as the two frames around the
+    // playhead with the blend between them (UpdateLivingWorldPresentationEntities 827BADD8 (prev, current, percent)).
+    {
+        struct Tick final : skate3::viewer::host::ReplayExtra { int tick = 0; bool restart = false; };
+        using skate3::viewer::host::ReplayExtraPtr;
+        ReplayRecorder lw;
+        int built = 0, restarts = 0;
+        const auto record = [&](int tick) {
+            return std::function<ReplayExtraPtr(bool)>([&built, &restarts, tick](bool restart) {
+                ++built; restarts += restart ? 1 : 0;
+                auto t = std::make_shared<Tick>(); t->tick = tick; t->restart = restart; return ReplayExtraPtr(std::move(t)); });
+        };
+        const auto tick_of = [](const ReplayExtraPtr& p) { const auto* t = dynamic_cast<const Tick*>(p.get()); return t ? t->tick : -1; };
+        for (int t = 0; t <= 10; ++t) {
+            lw.capture(t * step, t == 0, snapshot, joints, camera, {}, record(t));
+            lw.capture((t + 0.5) * step, false, snapshot, joints, camera, {}, record(1000 + t)); // a second rendered frame in the tick: dropped
+        }
+        check(lw.size() == 11 && built == 11, "the record is built only for the kept frames");
+        check(restarts == 1, "the first frame of the recording is a restart");
+        const auto mid = lw.sample(lw.first() + 4.25 * step);
+        check(tick_of(mid.extra_prev) == 4 && tick_of(mid.extra) == 5 && std::fabs(mid.extra_percent - 0.25f) < 1e-4f, "the two ticks around the playhead, 25% of the way");
+        const auto start = lw.sample(lw.first());
+        check(tick_of(start.extra) == 0 && !start.extra_prev && start.extra_percent == 1.f, "the start: the first tick alone");
+        const auto last = lw.sample(lw.first() + lw.seconds() + 1.0);
+        check(tick_of(last.extra) == 10 && last.extra_percent == 1.f, "past the end: the last tick alone");
+        // A reset is a cut: the new frame alone, never blended from the run before it.
+        lw.capture(-0.5 * step, true, snapshot, joints, camera, {}, record(20));
+        lw.capture(0.5 * step, false, snapshot, joints, camera, {}, record(21));
+        const auto across = lw.sample(lw.first() + 10.5 * step);
+        check(tick_of(across.extra) == 20 && across.extra_percent == 1.f, "across a reset: the cut frame unblended");
+        const auto after_cut = lw.sample(lw.first() + 11.5 * step);
+        check(tick_of(after_cut.extra_prev) == 20 && tick_of(after_cut.extra) == 21 && std::fabs(after_cut.extra_percent - 0.5f) < 1e-4f, "after the cut: blended again");
+        // clear() (ResetSystem): the next kept frame restarts the record; a capture without a record keeps none.
+        lw.clear();
+        lw.capture(0.0, true, snapshot, joints, camera, {}, record(30));
+        lw.capture(step, false, snapshot, joints, camera, {});
+        check(restarts == 2 && tick_of(lw.sample(lw.first()).extra) == 30 && !lw.sample(lw.first() + step).extra, "clear() restarts the record");
+    }
 
     // The editor's 100-marker limit (0x82613500) counts TU3's keys: a deleted clip's keys go with it (ICELITETake::Delete
     // 0x82C89528), so 60 hard cuts placed and deleted again leave the channel's two keys, not 122.

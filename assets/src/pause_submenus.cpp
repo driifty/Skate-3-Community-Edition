@@ -6,6 +6,7 @@
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/save_hooks.hpp"
+#include "skate3/assets/host_settings.hpp"
 #include <algorithm>
 #include <iostream>
 #include <cctype>
@@ -449,10 +450,30 @@ enum SettingsRowId {
     row_sfx_volume = 7, row_dialog_volume = 8, row_music_volume = 9, row_sfx_pack = 10, row_camera_angle = 11, row_offboard_y = 12,
     row_offboard_x = 13, row_subtitles = 14, row_minimap = 15, row_hud = 16, row_cameraman = 17, row_vibration = 19, row_auto_sign_in = 21,
     row_units = 24, row_video_calibration = 25, row_transparency = 26, row_difficulty = 28, row_hom_mode = 29,
-    row_skatefeed_bootflow = 30, row_skatefeed_status = 34, row_skatefeed_settings = 35};
+    row_skatefeed_bootflow = 30, row_skatefeed_status = 34, row_skatefeed_settings = 35,
+    // HOST rows (not in TU3's table): the mod system's settings (host_settings.hpp). Entries opening a mod screen (after Video
+    // Settings) 2000 + screen, Control Settings rows 3000 + row, a mod screen's rows 10000 + 100 x screen + row.
+    };
+constexpr int kHostScreen = 1000, kHostEntry = 2000, kHostControl = 3000, kHostRow = 10000;
 constexpr std::array<const char*, 5> kDifficulty{"ID_GAMESETTINGS_DIFFICULTY_EASY", "ID_GAMESETTINGS_DIFFICULTY_NORMAL", "ID_GAMESETTINGS_DIFFICULTY_HARDCORE",
                                                  "ID_GAMESETTINGS_DIFFICULTY_MOTORIZED", "ID_GAMESETTINGS_DIFFICULTY_TEST"};
 const char* on_off(bool v) { return v ? "ID_COMMON_ON" : "ID_COMMON_OFF"; }
+// HOST: UTF-8 -> a "#" literal in UTF-16 (the menu font has Latin-1, e.g. the degree sign).
+std::u16string literal_utf16(const std::string& value) {
+    std::u16string wide = u"#";
+    for (std::size_t i = 0; i < value.size();) {
+        const auto c = static_cast<unsigned char>(value[i]);
+        char32_t cp = c; std::size_t n = 1;
+        if (c >= 0xC0 && c < 0xE0 && i + 1 < value.size()) { cp = ((c & 0x1Fu) << 6) | (static_cast<unsigned char>(value[i + 1]) & 0x3Fu); n = 2; }
+        else if (c >= 0xE0 && c < 0xF0 && i + 2 < value.size()) {
+            cp = ((c & 0x0Fu) << 12) | ((static_cast<unsigned char>(value[i + 1]) & 0x3Fu) << 6) | (static_cast<unsigned char>(value[i + 2]) & 0x3Fu);
+            n = 3;
+        }
+        wide += static_cast<char16_t>(cp <= 0xFFFF ? cp : U'?');
+        i += n;
+    }
+    return wide;
+}
 } // namespace
 
 OptionsScreen::OptionsScreen(std::shared_ptr<const AptMovieContext> movie, const CrossbarTables& tables, GameSettings& settings)
@@ -460,28 +481,106 @@ OptionsScreen::OptionsScreen(std::shared_ptr<const AptMovieContext> movie, const
     if (tables_.settings_rows.empty() || tables_.settings_screens.empty()) events.push_back("GameSettings: no settings tables in the executable image");
 }
 bool OptionsScreen::is_open() const { return RetailScreen::is_open() || (calibration_ && calibration_->is_open()); }
-void OptionsScreen::update(double seconds) { RetailScreen::update(seconds); if (calibration_ && calibration_->is_open()) calibration_->update(seconds); }
+void OptionsScreen::update(double seconds) {
+    RetailScreen::update(seconds);
+    if (calibration_ && calibration_->is_open()) calibration_->update(seconds);
+    // HOST: the mod system changed its screens or rows (a mod switched on / off): leave a screen that is gone, redraw the list.
+    const auto& host = host_settings();
+    if (host.revision != host_revision_ && RetailScreen::is_open()) {
+        host_revision_ = host.revision;
+        if (screen_ >= kHostScreen && screen_ < kHostEntry && static_cast<std::size_t>(screen_ - kHostScreen) >= host.screens.size()) {
+            screen_ = host_stack_.empty() ? 1 : host_stack_.front();
+            host_stack_.clear();
+        }
+        queue_state(1);
+    }
+}
 void OptionsScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
-    if (calibration_ && calibration_->is_open()) calibration_->render(v, b); // state 51 is pushed over Options
-    else RetailScreen::render(v, b);
+    if (calibration_ && calibration_->is_open()) {
+        calibration_->render(v, b); // state 51 is pushed over Options
+        return;
+    }
+    const std::size_t first = v.size();
+    RetailScreen::render(v, b);
+    if (screen_ < kHostScreen || screen_ >= kHostEntry || first == v.size()) return;
+
+    // The authored panel grows with the row count, including past the screen edges.
+    // Fit long mod panels as a whole so labels, controls and button help stay together.
+    float top = v[first].position[1], bottom = top;
+    for (std::size_t i = first + 1; i < v.size(); ++i) {
+        top = std::min(top, v[i].position[1]);
+        bottom = std::max(bottom, v[i].position[1]);
+    }
+    constexpr float safe_edge = 0.94f;
+    if (top >= -safe_edge && bottom <= safe_edge) return;
+    const float centre = (top + bottom) * 0.5f;
+    const float scale = std::min(1.f, 2.f * safe_edge / (bottom - top));
+    for (std::size_t i = first; i < v.size(); ++i) {
+        v[i].position[0] *= scale;
+        v[i].position[1] = (v[i].position[1] - centre) * scale;
+    }
 }
 bool OptionsScreen::input(FeInput in) {
     if (calibration_ && calibration_->is_open()) { if (calibration_->input(in)) calibration_->close(); return false; }
     return RetailScreen::input(in);
 }
 int OptionsScreen::row_at(int index) const {
+    if (index < 0) return -1;
+    const auto& host = host_settings();
+    if (screen_ >= kHostScreen && screen_ < kHostEntry) { // HOST: a mod's screen
+        const auto k = static_cast<std::size_t>(screen_ - kHostScreen);
+        if (k >= host.screens.size() || static_cast<std::size_t>(index) >= host.screens[k].rows.size()) return -1;
+        return kHostRow + 100 * static_cast<int>(k) + index;
+    }
     if (screen_ < 0 || static_cast<std::size_t>(screen_) >= tables_.settings_screens.size()) return -1;
-    const auto& rows = tables_.settings_screens[static_cast<std::size_t>(screen_)].rows;
-    return index >= 0 && static_cast<std::size_t>(index) < rows.size() ? rows[static_cast<std::size_t>(index)] : -1;
+    const auto& screen = tables_.settings_screens[static_cast<std::size_t>(screen_)];
+    const auto& rows = screen.rows;
+    const auto at = [&](std::size_t i) { return i < rows.size() ? rows[i] : -1; };
+    const auto i = static_cast<std::size_t>(index);
+    // HOST: Control Settings gets the mods' control rows after its own.
+    if (screen.title.find("CONTROL") != std::string::npos && i >= rows.size())
+        return i - rows.size() < host.control_rows.size() ? kHostControl + static_cast<int>(i - rows.size()) : -1;
+    // HOST: a list with the Video Settings entry gets one entry per mod screen right after it.
+    const auto video = std::find(rows.begin(), rows.end(), row_video_settings);
+    if (video == rows.end()) return at(i);
+    std::vector<int> listed;
+    for (std::size_t k = 0; k < host.screens.size(); ++k) if (host.screens[k].listed) listed.push_back(static_cast<int>(k));
+    const auto after = static_cast<std::size_t>(video - rows.begin()) + 1, n = listed.size();
+    if (i < after) return at(i);
+    if (i < after + n) return kHostEntry + listed[i - after];
+    return at(i - n);
+}
+const HostSettingRow* OptionsScreen::host_row_of(int row) const {
+    const auto& host = host_settings();
+    if (row >= kHostRow) {
+        const auto k = static_cast<std::size_t>((row - kHostRow) / 100), r = static_cast<std::size_t>((row - kHostRow) % 100);
+        return k < host.screens.size() && r < host.screens[k].rows.size() ? &host.screens[k].rows[r] : nullptr;
+    }
+    if (row >= kHostControl && row < kHostRow) {
+        const auto k = static_cast<std::size_t>(row - kHostControl);
+        return k < host.control_rows.size() ? &host.control_rows[k].row : nullptr;
+    }
+    return nullptr;
 }
 void OptionsScreen::on_open() { // OnEnter 0x8260BF58 (+68 = 0) and intro complete 0x8260C010: SetScreenState(1)
     screen_ = 0;
     selection_ = -1;
+    host_stack_.clear();                       // HOST
+    host_revision_ = host_settings().revision; // HOST
     queue_state(1);
 }
 void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258, left / right on the highlighted row
     auto toggle = [](bool& v) { v = !v; };
     auto slider = [&](float& v) { v = std::clamp(v + 0.1f * static_cast<float>(direction), 0.f, 1.f); if (v < 0.05f) v = 0.f; };
+    if (const auto* host = host_row_of(row)) { // HOST: a mod's row; the mod applies and saves it
+        if (!host->opens.empty() || host->label) return; // an entry that opens a screen (A), or plain text
+        const std::string title = host->title;
+        const auto change = host->change; // a copy: the callback may ask for the registry to be rebuilt
+        if (change) change(direction);
+        events.push_back("GameSettings host row " + title + " changed");
+        queue_state(50);
+        return;
+    }
     switch (row) {
     case row_sfx_volume: slider(settings_.sfx_volume); break;
     case row_dialog_volume: slider(settings_.dialog_volume); break;
@@ -511,6 +610,12 @@ bool OptionsScreen::on_input(FeInput in) {
     const int row = row_at(selection_);
     switch (in) {
     case FeInput::back:
+        if (screen_ >= kHostScreen && screen_ < kHostEntry) { // HOST: a mod system screen: back to the screen it was opened from
+            screen_ = host_stack_.empty() ? 1 : host_stack_.back();
+            if (!host_stack_.empty()) host_stack_.pop_back();
+            queue_state(1);
+            return false;
+        }
         if (screen_ >= 2) { screen_ = 1; queue_state(1); return false; } // back to the top list (in game: screen 1)
         return true; // exit path 0x8260D158: the settings already live in GameSettings
     case FeInput::left: case FeInput::right:
@@ -532,8 +637,56 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
         while (row_at(n) >= 0 && row_at(n) != row_sfx_pack) ++n; // aud_sound_sets has one ("default") collection: count 1
         return AptValue::of(n);
     }
+    const auto& host = host_settings();
+    if (method == "GameSettings_GetScreenTitle" && screen_ >= kHostScreen && screen_ < kHostEntry) {
+        const auto k = static_cast<std::size_t>(screen_ - kHostScreen);
+        return AptValue::of("#" + (k < host.screens.size() ? host.screens[k].title : std::string("Mod")));
+    }
     if (method == "GameSettings_GetScreenTitle")
         return AptValue::of(screen_ >= 0 && static_cast<std::size_t>(screen_) < tables_.settings_screens.size() ? tables_.settings_screens[static_cast<std::size_t>(screen_)].title : std::string("#"));
+    if (row >= kHostEntry && row < kHostControl) { // HOST: an entry opening a mod's screen (retail `option` row)
+        const auto k = static_cast<std::size_t>(row - kHostEntry);
+        const std::string title = k < host.screens.size() ? host.screens[k].title : std::string("Mod");
+        if (method == "GameSettings_GetOptionType") return AptValue::of("option");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + title);
+        if (method == "GameSettings_GetButtonHelpTextA") return AptValue::of("ID_COMMON_SELECT");
+        if (method == "GameSettings_GetStringValue" || method == "GameSettings_GetValueDescription") return AptValue::of("#");
+        if (method == "GameSettings_GetIntegerValue") return AptValue::of(0);
+        if (method == "OnMenuSelect") {
+            if (k >= host.screens.size()) return AptValue{};
+            host_stack_.push_back(screen_);
+            screen_ = kHostScreen + static_cast<int>(k);
+            events.push_back("GameSettings open " + title);
+            queue_state(1);
+            return AptValue{};
+        }
+    }
+    if (const auto* r = host_row_of(row); r && !r->opens.empty()) { // HOST: a row opening a screen (Mods > a mod): retail `option`
+        if (method == "GameSettings_GetOptionType") return AptValue::of("option");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + r->title);
+        if (method == "GameSettings_GetButtonHelpTextA") return AptValue::of("ID_COMMON_SELECT");
+        if (method == "GameSettings_GetStringValue" || method == "GameSettings_GetValueDescription") return AptValue::of("#");
+        if (method == "GameSettings_GetIntegerValue") return AptValue::of(0);
+        if (method == "OnMenuSelect") {
+            const int k = host.find(r->opens);
+            if (k < 0) return AptValue{};
+            host_stack_.push_back(screen_);
+            screen_ = kHostScreen + k;
+            events.push_back("GameSettings open " + host.screens[static_cast<std::size_t>(k)].title);
+            queue_state(1);
+            return AptValue{};
+        }
+    }
+    if (const auto* r = host_row_of(row)) { // HOST: a mod's row (retail widgets: selector, slider; a label: a disabled `option`)
+        if (method == "GameSettings_GetOptionType") return AptValue::of(r->label ? "option" : r->slider ? "slider" : "selector");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + r->title);
+        if (method == "GameSettings_GetIntegerValue") return AptValue::of(r->number ? std::clamp(r->number(), 0, 10) : 0);
+        if (method == "GameSettings_GetStringValue") {
+            return text(literal_utf16(r->text ? r->text() : std::string()));
+        }
+        if (method == "GameSettings_GetValueDescription" || method == "GameSettings_GetButtonHelpTextA") return AptValue::of("#");
+        if (method == "OnMenuGetItemEnabled") return AptValue::of(!r->label); // a label row: greyed out, skipped
+    }
     if (method == "GameSettings_GetOptionType") return AptValue::of(row >= 0 && static_cast<std::size_t>(row) < rows.size() ? rows[static_cast<std::size_t>(row)].widget : std::string("option"));
     if (method == "GameSettings_GetOptionTitle") { // 0x8260D718
         if (row == row_skatefeed_status) return text(u"#Show \u00ABFeed status messages"); // the TU3 literal (no localization id)

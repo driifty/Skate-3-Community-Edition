@@ -40,7 +40,9 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
+#include <memory>
 #include <iostream>
 #include <limits>
 #include <random>
@@ -675,6 +677,150 @@ public:
             if (a.actor.attachment) viewer.set_extra_actor_poses(a.actor.attachment->instance, std::move(board));
             // The skater's fade-in (HOST: the body only; the board bundle, and so its look, is shared by every AI slot).
             viewer.set_extra_actor_look(a.actor.instance, {1.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, a.fade);
+        }
+    }
+    // ==== replay ==== The population in the replay editor (research/LIVING_WORLD_REPLAY.md). RECOVERED (TU3, headless IDA):
+    // LivingWorldPresentation::DoSimSubmit 827BF090 writes every living-world entity into the DataSysMan frame of each sim tick
+    // (kReplayDataTypeSizes 821AA0F8: 128 / 96 / 80 / 112-byte records for the four entity kinds, keyed by tEntityLivingWorldID)
+    // with its pose stream; the presentation draws only from those frames: UpdateLivingWorldPresentationEntities 827BADD8
+    // (prev, current, percent) matches the entities by ID, SLerps the transform of one in both frames by `percent`, shows one
+    // new in the current frame at that frame (percent 1.0, prev = current), destroys one missing from it; UpdateAnimationPoses
+    // 827BCF58 blends the two frames' SQT buffers by the same percent (AnimCommandSystem::Blend) before posing.
+    // HOST: a slot is the entity (its viewer instance is fixed); the record holds what Pedestrian::locals / Vehicle::palette
+    // need (clip + time + mirror, the crossfade's weight and from-pose, the external pose), not the SQTs themselves; a slot
+    // that went inactive -> active or moved more than 4 m in one tick is a new entity (a new spawn id: not blended).
+    struct ReplayPed {
+        bool active = false;
+        std::uint32_t spawn = 0;
+        Mat4 world{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        const anim::ClipFrames* clip = nullptr;
+        float time = 0.f, blend = 1.f, spawn_fade = 1.f;
+        bool mirror = false; // mirrored != base_mirror
+        std::shared_ptr<const std::vector<anim::Sqt>> from, external;
+    };
+    struct ReplayCar {
+        bool active = false;
+        std::uint32_t spawn = 0;
+        Mat4 world{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        float travelled = 0.f, spawn_fade = 1.f;
+    };
+    struct ReplayFrame { std::vector<ReplayPed> peds; std::vector<ReplayCar> cars; };
+    // One sim tick's record (called once per recorded DataSysMan frame, in time order; `restart` after the recording was cleared).
+    ReplayFrame replay_record(bool restart = false) const {
+        if (restart) replay_last_ = {};
+        ReplayFrame f;
+        const auto moved = [](const Mat4& a, const Mat4& b) { return distance3_squared(a, {b[12], b[13], b[14]}) > 16.f; };
+        const auto share = [](std::shared_ptr<const std::vector<anim::Sqt>>& last, const std::vector<anim::Sqt>& now) {
+            const bool same = last && last->size() == now.size() && (now.empty() || std::memcmp(last->data(), now.data(), now.size() * sizeof(anim::Sqt)) == 0);
+            if (!same) last = std::make_shared<const std::vector<anim::Sqt>>(now); // shared while it does not change
+            return last;
+        };
+        replay_from_.resize(peds_.size());
+        replay_external_.resize(peds_.size());
+        f.peds.resize(peds_.size());
+        for (std::size_t i = 0; i < peds_.size(); ++i) {
+            const auto& p = peds_[i];
+            auto& r = f.peds[i];
+            const ReplayPed* last = i < replay_last_.peds.size() ? &replay_last_.peds[i] : nullptr;
+            r.active = p.active && p.actor.clip;
+            r.spawn = last ? last->spawn : 0u;
+            if (r.active && (!last || !last->active || moved(last->world, p.actor.world))) r.spawn = ++replay_spawns_;
+            if (!r.active) continue;
+            r.world = p.actor.world;
+            r.clip = p.actor.clip;
+            r.time = p.actor.time;
+            r.mirror = p.actor.mirrored != p.actor.base_mirror;
+            r.blend = p.actor.blend;
+            r.spawn_fade = p.look.spawn_fade;
+            if (r.blend < 1.f && !p.actor.from.empty()) r.from = share(replay_from_[i], p.actor.from);
+            if (p.actor.external) r.external = share(replay_external_[i], p.actor.ext_pose);
+        }
+        f.cars.resize(cars_.size());
+        for (std::size_t i = 0; i < cars_.size(); ++i) {
+            const auto& c = cars_[i];
+            auto& r = f.cars[i];
+            const ReplayCar* last = i < replay_last_.cars.size() ? &replay_last_.cars[i] : nullptr;
+            r.active = c.active;
+            r.spawn = last ? last->spawn : 0u;
+            if (r.active && (!last || !last->active || moved(last->world, c.vehicle.world))) r.spawn = ++replay_spawns_;
+            r.world = c.vehicle.world;
+            r.travelled = c.vehicle.travelled;
+            r.spawn_fade = c.look.spawn_fade;
+        }
+        replay_last_ = f;
+        return f;
+    }
+    // The pedestrian's local pose from its record (Pedestrian::locals on the recorded state).
+    std::vector<anim::Sqt> replay_locals(const ReplayPed& r) const {
+        auto pose = r.external ? *r.external : ped_bank_->sample(*r.clip, r.time, r.mirror);
+        if (r.blend < 1.f && r.from && r.from->size() == pose.size()) {
+            const float w = r.blend * r.blend * (3.f - 2.f * r.blend);
+            for (std::size_t b = 0; b < pose.size(); ++b) pose[b] = anim::blend_sample((*r.from)[b], pose[b], w);
+        }
+        return pose;
+    }
+    // Draw the population from two recorded frames at `percent` between them (prev may be null: the current frame alone).
+    // `blend_world(a, b, t)` blends two placements (the replay's matrix SLerp). The opacity is cLivingWorldPresEntity::Update's
+    // distance fade from the replay camera `eye` with the recorded spawn fade; pedestrians draw at LOD 0 (TU3 draws LOD 0 in
+    // replays, research/RENDER_CULL_LOD.md 1.4).
+    template <class Viewer, class BlendWorld>
+    void pose_replay(Viewer& viewer, const ReplayFrame* prev, const ReplayFrame& cur, float percent, const std::array<float, 3>& eye,
+                     BlendWorld&& blend_world) const {
+        const auto opacity = [&](const Look& look, const Mat4& w, float spawn_fade) {
+            const float dx = w[12] - eye[0], dy = w[13] + 1.f - eye[1], dz = w[14] - eye[2];
+            const float fade = look.model ? look.model->opacity(std::sqrt(dx * dx + dy * dy + dz * dz), speed_kmh_) : 1.f;
+            return std::min(fade, spawn_fade);
+        };
+        for (std::size_t i = 0; i < peds_.size(); ++i) {
+            const auto& p = peds_[i];
+            const ReplayPed* b = i < cur.peds.size() ? &cur.peds[i] : nullptr;
+            const ReplayPed* a = prev && i < prev->peds.size() ? &prev->peds[i] : nullptr;
+            if (a && (!a->active || !b || a->spawn != b->spawn)) a = nullptr; // a new entity in this frame: shown at it (percent 1)
+            std::vector<Mat4> palette;
+            float o = 0.f;
+            if (b && b->active && b->clip && ped_bank_) {
+                auto locals = replay_locals(*b);
+                Mat4 world = b->world;
+                float spawn_fade = b->spawn_fade;
+                if (a && percent < 1.f) {
+                    const auto from = replay_locals(*a);
+                    if (from.size() == locals.size())
+                        for (std::size_t k = 0; k < locals.size(); ++k) locals[k] = anim::blend_sample(from[k], locals[k], percent);
+                    world = blend_world(a->world, b->world, percent);
+                    spawn_fade = a->spawn_fade + (b->spawn_fade - a->spawn_fade) * percent;
+                }
+                o = opacity(p.look, world, spawn_fade);
+                if (o > 0.f) palette = p.actor.binding.palette(world, ped_bank_->globals(locals));
+            }
+            viewer.set_extra_actor_poses(p.actor.instance, std::move(palette));
+            viewer.set_extra_actor_look(p.actor.instance, p.look.red, p.look.blue, o);
+            if (p.lod2_instance) {
+                viewer.set_extra_actor_poses(*p.lod2_instance, std::vector<Mat4>{});
+                viewer.set_extra_actor_look(*p.lod2_instance, p.look.red, p.look.blue, 0.f);
+            }
+        }
+        for (std::size_t i = 0; i < cars_.size(); ++i) {
+            const auto& c = cars_[i];
+            const ReplayCar* b = i < cur.cars.size() ? &cur.cars[i] : nullptr;
+            const ReplayCar* a = prev && i < prev->cars.size() ? &prev->cars[i] : nullptr;
+            if (a && (!a->active || !b || a->spawn != b->spawn)) a = nullptr;
+            std::vector<Mat4> palette;
+            float o = 0.f;
+            if (b && b->active) {
+                Vehicle v = c.vehicle; // the slot's binding with the recorded placement and wheel roll
+                v.world = b->world;
+                v.travelled = b->travelled;
+                float spawn_fade = b->spawn_fade;
+                if (a && percent < 1.f) {
+                    v.world = blend_world(a->world, b->world, percent);
+                    v.travelled = a->travelled + (b->travelled - a->travelled) * percent;
+                    spawn_fade = a->spawn_fade + (b->spawn_fade - a->spawn_fade) * percent;
+                }
+                o = opacity(c.look, v.world, spawn_fade);
+                if (o > 0.f) palette = v.palette();
+            }
+            viewer.set_extra_actor_poses(c.vehicle.instance, std::move(palette));
+            viewer.set_extra_actor_look(c.vehicle.instance, c.look.red, c.look.blue, o);
         }
     }
     // ==== skater contact ==== The pedestrians' skater collision capsules (cLWPedestrianCollision::InitCollisionBodies
@@ -2389,6 +2535,10 @@ private:
     std::optional<std::array<float, 3>> drive_; // diagnostics drive=1: the stand-in the population follows
     std::array<float, 3> drive_velocity_{};
     float speed_kmh_ = 0.f;
+    // ==== replay ==== the last recorded frame (spawn ids) and the shared crossfade / external poses per pedestrian slot
+    mutable ReplayFrame replay_last_;
+    mutable std::uint32_t replay_spawns_ = 0;
+    mutable std::vector<std::shared_ptr<const std::vector<anim::Sqt>>> replay_from_, replay_external_;
     std::uint64_t frame_ = 0;
     std::uint64_t toward_next_ = 0; // ped_toward: the next send, its heading, the closest approach so far
     unsigned toward_turn_ = 0;
