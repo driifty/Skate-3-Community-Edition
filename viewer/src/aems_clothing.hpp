@@ -42,7 +42,7 @@ struct ClothingTuning {
 
 inline ClothingTuning load_clothing_tuning(const std::filesystem::path& db_big) {
     ClothingTuning t;
-    const auto db = assets::load_attrib_database(db_big);
+    const auto db_shared = assets::shared_attrib_database(db_big); const auto& db = *db_shared;
     const auto read = [&](const char* cls, std::uint32_t low) -> const assets::AttribValue* {
         const auto* c = db.find_collection(cls, "default");
         if (!c) return nullptr;

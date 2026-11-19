@@ -51,7 +51,7 @@ render::CascadeShadowSettings cascade_settings(const assets::AttribDatabase& db,
 
 RetailShadowData load_retail_shadow_data(const std::filesystem::path& big_dir, std::string_view location, std::string_view map_stream) {
     RetailShadowData out;
-    const auto db = assets::load_attrib_database(big_dir / "db.big");
+    const auto db_shared = assets::shared_attrib_database(big_dir / "db.big"); const auto& db = *db_shared;
     // 827FFFB0 reads class "rendering"; outside Create-A-Skater (RenderMan+0x20 null) it selects cascade_shadowmap (key
     // 0xB9A92367E7AC68B9) in an open world and csm_park_edit (0x403A4474313B9A01) while the world's IsSkatePark is set (S+0 = 1).
     const auto* csm = db.find_collection("rendering", "cascade_shadowmap");

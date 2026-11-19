@@ -354,7 +354,7 @@ int main(int argc,char** argv){try{
     const auto coach_intro_movie_slot=movie_slot+2;
     std::uint32_t camera_low_slot=0,camera_high_slot=0;
     assets::AptTextureBinding camera_low_texture{},camera_high_texture{};
-    auto db=assets::load_attrib_database(data/"big/db.big");
+    const auto db_shared=assets::shared_attrib_database(data/"big/db.big");const auto& db=*db_shared;
     float fe_mixmap_gain=14568.f/32767.f;
     const auto mixmap_path=data/"audio/MixMapSK8.mxb";
     if(std::filesystem::is_regular_file(mixmap_path)){

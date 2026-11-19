@@ -404,8 +404,10 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     if (!s.data_dir.empty()) {
         try {
             // a DLC world: its `world` / fe_locations rows are in the packs' vaults, its locators and sky in its pack
-            const auto db = s.pack.empty() ? assets::load_attrib_database(s.data_dir / "big" / "db.big")
-                                           : assets::load_attrib_database_with_dlc(s.data_dir / "big" / "db.big", assets::find_dlc_bigs());
+            const std::shared_ptr<const assets::AttribDatabase> db_shared = s.pack.empty()
+                ? assets::shared_attrib_database(s.data_dir / "big" / "db.big")
+                : std::make_shared<const assets::AttribDatabase>(assets::load_attrib_database_with_dlc(s.data_dir / "big" / "db.big", assets::find_dlc_bigs()));
+            const auto& db = *db_shared;
             const std::vector<std::filesystem::path> packs = s.pack.empty() ? std::vector<std::filesystem::path>{} : std::vector<std::filesystem::path>{s.pack};
             out->start = assets::resolve_district_start(db, s.data_dir, archive->district(), packs);
             try { out->sky = assets::load_world_sky(db, s.data_dir / "big", archive->district(), packs); } // the world row's sky (TU3 sub_828A1460)
@@ -2032,7 +2034,7 @@ struct DebugViewer::Impl {
         params.exposure = options.exposure;
         params.user_exposure = options.user_exposure > 0.f && std::isfinite(options.user_exposure) ? options.user_exposure : 1.f; // HOST
         if(options.game_big_dir&&has_map){
-            const auto db=offload([&]{return assets::load_attrib_database(*options.game_big_dir/"db.big");});
+            const auto db_shared=offload([&]{return assets::shared_attrib_database(*options.game_big_dir/"db.big");});const auto& db=*db_shared;
             // ==== culling ==== the anti-frustum selection radius (rendering/viz_curtains 0x26E595493AC54662, 300 m; the collection the
             // RenderMan ctor binds for AntiFrustumManager::Select_Antifrustums 827FD548; research/RENDER_CULL_LOD.md 1.5)
             if(options.anti_frustums)if(const auto* curtains=db.find_collection("rendering","viz_curtains"))

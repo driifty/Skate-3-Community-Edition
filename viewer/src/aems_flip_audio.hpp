@@ -1696,7 +1696,7 @@ public:
         for (const auto id : {1u, 2u, 5u}) mixmap_->set_input(mixmap_keys::obj(0, 1, 0), id, 32767);
         mixmap_->set_input(mixmap_keys::obj(0, 5, 0), 5, 32767);
         for (int i = 0; i < 5; ++i) mixmap_->tick(1.f / 60.f);
-        const auto db=skate3::assets::load_attrib_database(audiofiles.parent_path().parent_path()/"big/db.big");
+        const auto db_shared = skate3::assets::shared_attrib_database(audiofiles.parent_path().parent_path()/"big/db.big"); const auto& db = *db_shared;
         const auto* preset=db.find_collection(0x4CDD7CDC1A955D5Cull,0xDFDFFAD67CCBA322ull);
         constexpr std::array<std::uint64_t,9> fields{0xDE9BF5C10AB2C866ull,0x113F78E17495296Full,0x3C0376079AD9A56Cull,
             0x7D3294EC1C443CBDull,0xCD44B25FAD9E48D9ull,0xEDEE41D561FA8CE5ull,0x9C890EC62D3BC5C6ull,

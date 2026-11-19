@@ -189,7 +189,7 @@ public:
           globals_(AemsFlipAudio::load_global_defaults(audiofiles)), functions_(std::make_shared<AemsFunctionBus>()),
           surface_word_(std::move(surface_word)), gain_(std::clamp(gain, 0.f, 1.f)) {
         // The pattern records (index 0 = `default`, 1..15 = the named patterns).
-        const auto db = assets::load_attrib_database(db_big);
+        const auto db_shared = assets::shared_attrib_database(db_big); const auto& db = *db_shared;
         constexpr std::uint64_t kClass = 0x7242F32831ED3332ull;
         static constexpr std::array<const char*, 15> names{"spidercrack", "square_2_x_2", "square_4_x_4", "square_8_x_8", "square_12_x_12",
             "square_24_x_24", "irregular_small", "irregular_medium", "irregular_large", "slats", "sidewalk", "brick_tile_random_size",

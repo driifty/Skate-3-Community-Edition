@@ -56,7 +56,7 @@ inline std::uint32_t board_surface_collection_low(std::int32_t surface, bool sof
 inline BoardRattleTuning load_board_rattle_tuning(const std::filesystem::path& db_big) {
     constexpr std::uint64_t kGrainClass = 0x7AB23C11B6ADA2DEull, kMaxSpeed = 0x12275AA8AC4A63FBull, kSos = 0xC04832978CDED925ull;
     BoardRattleTuning t;
-    const auto db = assets::load_attrib_database(db_big);
+    const auto db_shared = assets::shared_attrib_database(db_big); const auto& db = *db_shared;
     for (int soft = 0; soft < 2; ++soft)
         for (std::int32_t s = 0; s < 16; ++s) {
             const auto low = board_surface_collection_low(s, soft != 0);

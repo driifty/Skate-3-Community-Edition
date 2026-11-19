@@ -81,7 +81,7 @@ std::optional<ParkLightmap> park_lightmap_in(const assets::AttribDatabase& db,st
 }
 // Volume addressing ported from Skate2 render_postfx_math::cube_texel_index.
 assets::SkateTexture load_retail_colour_lut(const std::filesystem::path& big,std::string_view location,bool allow_shipped_candidate){
-    const auto db=assets::load_attrib_database(big/"db.big");
+    const auto db_shared = assets::shared_attrib_database(big/"db.big"); const auto& db = *db_shared;
     const auto* loc=db.find_collection("render_locations",location);if(!loc)throw std::runtime_error("grade: missing location");
     const auto ref=field(db,*loc,"colour_cube").refspec();const auto* cube=db.find_collection(ref.class_key,ref.key);
     if(!cube)throw std::runtime_error("grade: unresolved colour cube");const auto raw_name=db.resolve_field(*cube,0xBE88128A30BE926Eull);
@@ -130,7 +130,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         restore();
         std::cout<<"NATIVE_WORLD_FRAMES vertices="<<applied<<" [source RX2 frames; quantized B bridge]\n";
     }
-    const auto db=assets::load_attrib_database(big/"db.big");
+    const auto db_shared = assets::shared_attrib_database(big/"db.big"); const auto& db = *db_shared;
     const auto* env=db.find_collection("material_envattributes","default");
     const auto* loc=db.find_collection("render_locations",location);
     if(!env||!loc)throw std::runtime_error("world: missing environment/location collection");

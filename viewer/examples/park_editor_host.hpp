@@ -1011,7 +1011,7 @@ inline void ensure(skate3::viewer::DebugViewer& viewer, const std::optional<std:
     park_session::is_hidden = [](std::uint32_t serial) { return hidden.count(serial) > 0; };
     if (!tuned && game_big_dir) {
         try {
-            const auto db = sa::load_attrib_database(*game_big_dir / "db.big");
+            const auto db_shared = sa::shared_attrib_database(*game_big_dir / "db.big"); const auto& db = *db_shared;
             tunings = sa::load_godhand_tunings(db);
             load_terrain_vi(db);
             park_session::has_locator = [](std::uint64_t id) { return marker_of(id) != nullptr; }; // T+0x3B2C (0x82865CF0)

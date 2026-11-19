@@ -381,7 +381,7 @@ static void start_cas_photo(CasPhotoJob& job,const std::filesystem::path& big_di
         auto path=assets::find_cas_game_file(relative,big_dir);
         if(path.empty())throw std::runtime_error("the game's "+relative+" was not found");
         return path;};
-    const auto db=assets::load_attrib_database(game_file("big/db.big"));
+    const auto db_shared = assets::shared_attrib_database(game_file("big/db.big")); const auto& db = *db_shared;
     job.spec=assets::load_skater_photo(db,"team_profile",0); // member 0: the player (the port's team has one active member)
     const auto bank=game_file(std::string("anim/")+(male?"cac_edit_male.abin":"cac_edit_female.abin"));
     auto pose=viewer::host::cas_photo_pose(bank,job.spec.pose_animation,male?"CAC_MALE":"CAC_FEMALE",bones);
@@ -2174,7 +2174,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(recipe_id)park_session::park.add_piece(recipe_id,rows,o.tint.value_or(std::array<float,3>{1,1,1}));}
                     std::cout<<"PARK imported the old private/parks layout: "<<park_session::park.pieces.size()<<" pieces\n";}
                 park_session::park.record={};park_session::park.dirty=false;park_session::park_world=here_world->world;
-                if(options.game_big_dir)try{park_session::park.template_id=park_session::world_park_id(assets::load_attrib_database(*options.game_big_dir/"db.big"),here_world->world);}catch(const std::exception&){}
+                if(options.game_big_dir)try{park_session::park.template_id=park_session::world_park_id(*assets::shared_attrib_database(*options.game_big_dir/"db.big"),here_world->world);}catch(const std::exception&){}
             }
             // --park-test-piece NAME X Y Z (HOST test hook, repeatable): commit a recipe piece into the live park at load (identity rotation,
             // the recipe's default tint), then the provider's teleporter pass (0x8287B918) as a commit would run it.
@@ -2217,7 +2217,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // "default" (RECOVERED; its "freeskate" branch, a presentation flag, is not traced).
             std::string location=here_world->render_location;
             if(options.game_big_dir)try{
-                if(!assets::load_attrib_database(*options.game_big_dir/"db.big").find_collection("render_locations",location)){
+                if(!assets::shared_attrib_database(*options.game_big_dir/"db.big")->find_collection("render_locations",location)){
                     std::cout<<"WORLD render location "<<location<<" of "<<here_world->world<<" is defined in no database; using default\n";location="default";}
             }catch(const std::exception& e){std::cout<<"WORLD render location check failed: "<<e.what()<<'\n';}
             options.shadow_location=location;
@@ -2447,7 +2447,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(policy.ambient_ai){
                 constexpr std::size_t kAmbientCast=5;
                 std::vector<AmbientCharacter> pool;
-                if(options.game_big_dir)try{pool=ambient_skater_pool(assets::load_attrib_database(*options.game_big_dir/"db.big"));}
+                if(options.game_big_dir)try{pool=ambient_skater_pool(*assets::shared_attrib_database(*options.game_big_dir/"db.big"));}
                     catch(const std::exception& e){std::cout<<"LIVING_WORLD AI skaters: db.big unreadable: "<<e.what()<<'\n';}
                 const std::size_t usable=pool.size();
                 std::erase_if(pool,[&](const AmbientCharacter& c){return c.recipe==character_model.stem().string()||std::find(lw_skate_with.begin(),lw_skate_with.end(),c.recipe)!=lw_skate_with.end();});
@@ -2501,7 +2501,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(const auto scorables=session.retail_executable?lw::load_scorables(*session.retail_executable):std::unordered_map<int,lw::Scorable>{};!scorables.empty()){
                     std::unordered_map<int,std::string> names;for(const auto& [id,s]:scorables)names[id]=s.name;lw_system->set_leader_trick_names(std::move(names));}
                 else std::cout<<"LIVING_WORLD AI skater tricks: no TU3 image (your default.xex + TU3): recorded trick names unknown, pops are ollies / random flips"<<'\n';
-                if(options.game_big_dir)try{const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                if(options.game_big_dir)try{const auto db_shared = assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                     if(const auto* c=db.find_collection("ai_skater","default")){
                         const auto f=[&](std::uint64_t key)->float{const auto* v=c->own(key);if(!v||v->raw.size()<4)throw std::runtime_error("ai_skater field missing");
                             const std::uint32_t u=(std::uint32_t(v->raw[0])<<24)|(std::uint32_t(v->raw[1])<<16)|(std::uint32_t(v->raw[2])<<8)|v->raw[3];return std::bit_cast<float>(u);};
@@ -2549,7 +2549,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // TU3 character LOD (research/RENDER_CULL_LOD.md 1.4): rendering/renderview 0xF412FC7B191F16C8, the distances
             // SceneRenderView::GetLODDistancesFromAttrib 827E1AD8 reads; without them every pedestrian stays LOD 0.
             if(options.game_big_dir)try{
-                const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                const auto db_shared = assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                 if(lw_peds)lw_system->load_animation_sets(db,*lw_peds); // the pedestrian locomotion's clips, branch windows and speed tables
                 const auto* view=db.find_collection("rendering","renderview");
                 const auto field=view?db.resolve_field(*view,0xF412FC7B191F16C8ull):std::nullopt;
@@ -8161,7 +8161,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::vector<const lw::AiPath*> route;std::string serials;float seconds=0.f;
                             for(const auto i:leader_lines->route){route.push_back(&leader_lines->lines.paths[i]);serials+=(serials.empty()?"":",")+std::to_string(leader_lines->serials[i]);seconds+=leader_lines->lines.paths[i].seconds();}
                             if(!leader_band_loaded){leader_band_loaded=true; // ai_skater / default rubber-band fields from the user's db.big
-                                try{const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                                try{const auto db_shared = assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                                     if(const auto* c=db.find_collection("ai_skater","default")){
                                         const auto f=[&](std::uint64_t key)->float{const auto* v=c->own(key);if(!v||v->raw.size()<4)throw std::runtime_error("ai_skater field missing");
                                             const std::uint32_t u=(std::uint32_t(v->raw[0])<<24)|(std::uint32_t(v->raw[1])<<16)|(std::uint32_t(v->raw[2])<<8)|v->raw[3];return std::bit_cast<float>(u);};
@@ -9530,7 +9530,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== camera ==== the Low graph's slow motion (SlowMotionController, sim_rate.hpp): slowmotion_controller/default from db.big
             if(options.game_big_dir){
                 try{
-                    const auto db=skate3::assets::load_attrib_database(*options.game_big_dir/"db.big");
+                    const auto db_shared = skate3::assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                     const auto* row=db.find_collection("slowmotion_controller","default");
                     if(!row)throw std::runtime_error("no slowmotion_controller/default");
                     const auto curve=db.resolve_field(*row,0xACD9D371834D4577ull),fps=db.resolve_field(*row,0x340E0FAA2438D48Dull); // timescale, fps_at_scale_one
@@ -10318,7 +10318,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(debug_cam){debug_cam_fov=debug_cam->frame.fov_degrees;debug_cam.reset();std::cout<<"DEBUG_CAMERA off (F2), the skater stays\n";}
                     else{
                         if(!debug_cam_tuning&&options.game_big_dir)try{ // CameraPresentation::mDebugAttribs (ctor 8279FB38..50)
-                            const auto db=assets::load_attrib_database(*options.game_big_dir/"db.big");
+                            const auto db_shared = assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                             if(const auto* row=db.find_collection(mc::vault_class,mc::vault_collection)){
                                 const auto value=[&](std::uint64_t key)->std::optional<float>{const auto v=db.resolve_field(*row,key);if(!v||!v->value)return std::nullopt;return v->value->as_float();};
                                 const auto v_boost=value(mc::field_boost),v_dead=value(mc::field_dead_zone),v_turn=value(mc::field_turn),v_base=value(mc::field_base);
