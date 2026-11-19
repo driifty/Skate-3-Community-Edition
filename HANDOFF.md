@@ -1,3 +1,11 @@
+MAIN PUSHED TO GITHUB (2026-11-19, coordinator; user: "is everything weve worked on in the github nwo", then "Merge and push").
+GitHub main had stopped at 6e74bda (2026-11-12) plus Drifty's two later commits d735063 (off-board ground collision probes sped
+up) and 4c5d6ef (park editor Duplicate = LB + A, new ctest park_editor_input_tests). Merged origin/main into main as ac8fb6a
+(only HANDOFF.md conflicted: both tops kept), game build + ctest 213 / 213, then pushed 4c5d6ef..ac8fb6a: main = origin/main.
+The push was checked first: 624 files of source / docs / third_party Lua, nothing from private/ or research/private/, no keys.
+Still local only: career-story, online (never into main), pop-hunt (research only), render-pass-dump; loading-times and pad-60hz
+have nothing main lacks. Playtest 268869 does not have Drifty's two commits (not rebuilt).
+
 PLAYTEST 268869 = main bdb5bac (optimize merged) (2026-11-19, coordinator; user: "right merge all this into the playtest", "give me a
 discord.md for it", "do the notes based from build this 296086").
 - `cmake --build --preset playtest` (373 s; the build regenerated its own world / shadow shaders into build\playtest\generated, so
