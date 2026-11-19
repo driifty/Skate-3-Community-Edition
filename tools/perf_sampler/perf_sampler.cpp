@@ -29,6 +29,7 @@ struct ThreadSamples {
     DWORD id = 0;
     std::uint64_t created = 0;
     std::vector<std::vector<DWORD64>> stacks;
+    std::vector<double> at_ms; // each stack's sample time since the start (the .timeline file)
 };
 
 std::vector<DWORD> list_threads(DWORD pid) {
@@ -125,7 +126,11 @@ int main(int argc, char** argv) {
                     if (!f.AddrPC.Offset) break;
                     stack.push_back(f.AddrPC.Offset);
                 }
-                if (!stack.empty()) threads[it->first].stacks.push_back(std::move(stack));
+                if (!stack.empty()) {
+                    auto& ts = threads[it->first];
+                    ts.stacks.push_back(std::move(stack));
+                    ts.at_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+                }
             }
             ResumeThread(t);
             ++it;
@@ -171,8 +176,19 @@ int main(int argc, char** argv) {
     fopen_s(&folded, (out + ".folded").c_str(), "w");
     if (!txt || !folded) return 1;
     std::fprintf(txt, "perf_sampler pid %lu, %.1f s, interval %ld us, %llu rounds\n", pid, seconds, interval_us, static_cast<unsigned long long>(rounds));
+    FILE* timeline = nullptr; // <ms> t<index> outer;...;leaf, busy samples only (time-ordered per thread)
+    fopen_s(&timeline, (out + ".timeline").c_str(), "w");
     int index = 0;
     for (auto* t : order) {
+        if (timeline)
+            for (std::size_t k = 0; k < t->stacks.size(); ++k) {
+                const auto& s = t->stacks[k];
+                const std::string& leaf = name_of(s.front());
+                if (leaf.rfind("Nt", 0) == 0 || leaf.rfind("Zw", 0) == 0) continue; // waits and other kernel calls
+                std::string line;
+                for (auto r = s.rbegin(); r != s.rend(); ++r) { if (!line.empty()) line += ';'; line += name_of(*r); }
+                std::fprintf(timeline, "%.1f t%d %s\n", t->at_ms[k], index, line.c_str());
+            }
         std::unordered_map<std::string, std::uint64_t> excl, incl;
         std::map<std::string, std::uint64_t> folds;
         std::uint64_t idle = 0;
@@ -211,6 +227,7 @@ int main(int argc, char** argv) {
     }
     std::fclose(txt);
     std::fclose(folded);
+    if (timeline) std::fclose(timeline);
     SymCleanup(process);
     CloseHandle(process);
     std::printf("perf_sampler: %llu rounds, %zu threads -> %s.txt / .folded\n", static_cast<unsigned long long>(rounds), order.size(), out.c_str());
