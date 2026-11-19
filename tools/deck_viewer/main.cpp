@@ -3622,9 +3622,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         prebuilt->trajectory = std::async(std::launch::async, [&world] { return std::make_unique<skate3::viewer::reference::trajectory::TrajectoryWorld>(world); });
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         prebuilt->board = std::async(std::launch::async, [&world] {
+            const auto began = std::chrono::steady_clock::now();
             std::size_t invalid = 0;
             auto built = std::make_unique<skate3::viewer::reference::offboard::board_world::BoardWorld>(
                 skate3::viewer::reference::offboard::board_world::retail_collision_world(world.asset(), &invalid));
+            std::printf("LOADING board world built_ms=%.1f\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
             return std::pair{std::move(built), invalid};
         });
 #endif
@@ -3632,7 +3634,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         const auto prebuilt_current = [&] { return world.generation() == prebuilt->generation; };
         const auto take_prebuilt_board = [&]() -> std::pair<std::unique_ptr<skate3::viewer::reference::offboard::board_world::BoardWorld>, std::size_t> {
             if (!prebuilt->board.valid()) return {};
+            const auto waited = std::chrono::steady_clock::now();
             auto built = prebuilt->board.get();
+            std::printf("LOADING board world wait_ms=%.1f\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waited).count());
             if (!prebuilt_current()) return {};
             return built;
         };

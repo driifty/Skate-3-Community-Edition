@@ -1,5 +1,6 @@
 // HOST diagnostic tool (not part of the game): a small sampling profiler for the running viewer (research/PERFORMANCE.md).
-// perf_sampler <pid> <seconds> <out-prefix> [interval_us]
+// perf_sampler <pid> <seconds> <out-prefix> [interval_us] [main|all] [waits]
+// (waits: the .timeline keeps the samples whose leaf is a kernel call: waits, file reads; default busy samples only)
 // Every interval it suspends each thread of the process, reads its context, walks its stack (x64 unwind data via DbgHelp)
 // and resumes it. At the end the addresses are named from the PDBs next to the modules and three files are written:
 //   <out>.txt     per thread: samples, the top exclusive (leaf) and inclusive functions
@@ -56,6 +57,7 @@ int main(int argc, char** argv) {
     const std::string out = argv[3];
     const long interval_us = argc > 4 ? std::atol(argv[4]) : 1000;
     const bool main_only = argc > 5 && std::string(argv[5]) == "main"; // only the oldest thread: many more samples per second
+    const bool keep_waits = argc > 6 && std::string(argv[6]) == "waits";
     HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
     if (!process) {
         std::fprintf(stderr, "OpenProcess %lu failed (%lu)\n", pid, GetLastError());
@@ -184,7 +186,7 @@ int main(int argc, char** argv) {
             for (std::size_t k = 0; k < t->stacks.size(); ++k) {
                 const auto& s = t->stacks[k];
                 const std::string& leaf = name_of(s.front());
-                if (leaf.rfind("Nt", 0) == 0 || leaf.rfind("Zw", 0) == 0) continue; // waits and other kernel calls
+                if (!keep_waits && (leaf.rfind("Nt", 0) == 0 || leaf.rfind("Zw", 0) == 0)) continue; // waits and other kernel calls
                 std::string line;
                 for (auto r = s.rbegin(); r != s.rend(); ++r) { if (!line.empty()) line += ';'; line += name_of(*r); }
                 std::fprintf(timeline, "%.1f t%d %s\n", t->at_ms[k], index, line.c_str());
