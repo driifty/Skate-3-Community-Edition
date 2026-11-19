@@ -72,7 +72,10 @@ public:
     // HOST check (research/PERFORMANCE.md): rebuilds the static tree with the one-thread recursive build and compares every node and
     // the triangle order with the tree the constructor built (in parallel when large). True when identical.
     bool static_tree_matches_serial_build() const;
+    // Counts set_dynamic / move_dynamic calls: a copy of asset() taken on another thread is still current while it is unchanged.
+    std::uint64_t generation() const { return generation_; }
 private:
+    std::uint64_t generation_ = 0;
     struct Bounds { Vec3 minimum, maximum; };
     struct Node { Bounds bounds; std::uint32_t first{}, count{}, left{}, right{}; };
     struct Tree { std::vector<std::uint32_t> order; std::vector<Node> nodes; };

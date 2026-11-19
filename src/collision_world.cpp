@@ -166,6 +166,7 @@ bool CollisionWorld::static_tree_matches_serial_build() const {
     return true;
 }
 void CollisionWorld::set_dynamic(std::vector<Triangle> triangles, std::vector<std::pair<std::uint32_t, std::uint32_t>> bodies) {
+    ++generation_;
     for (const auto& t : triangles) for (const auto point : t.points)
         if (!finite(point)) throw std::runtime_error("Nonfinite dynamic collision triangle");
     std::sort(bodies.begin(), bodies.end());
@@ -192,6 +193,7 @@ bool CollisionWorld::move_dynamic(std::uint32_t first, std::span<const Triangle>
     if (it == bodies_.end() || it->first != first || it->end - it->first != triangles.size()) return false;
     for (const auto& t : triangles) for (const auto point : t.points)
         if (!finite(point)) throw std::runtime_error("Nonfinite dynamic collision triangle");
+    ++generation_;
     std::copy(triangles.begin(), triangles.end(), asset_.triangles.begin() + static_cast<std::ptrdiff_t>(first));
     it->bounds = bounds_of(it->first, it->end);
     return true;

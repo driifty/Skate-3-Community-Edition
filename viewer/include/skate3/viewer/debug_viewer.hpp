@@ -331,6 +331,9 @@ public:
     // follows it every frame (the DMOs' `skatepark` / `default` technique, research/park_editor/remaining.md 6.2.3).
     void set_world_skatepark(bool);
     // `bodies`: CollisionWorld::set_dynamic's rigid-body ranges (the placed DMO props), moved in place by move_dynamic_collision.
+    // HOST performance (research/PERFORMANCE.md): `wait` blocks until a worker that reads collision().asset() has finished; the next
+    // set_dynamic_collision / move_dynamic_collision calls every pending wait first, so no change overlaps such a read.
+    void hold_collision_changes(std::function<void()> wait);
     void set_dynamic_collision(std::vector<Triangle> triangles, std::vector<std::pair<std::uint32_t, std::uint32_t>> bodies = {});
     bool move_dynamic_collision(std::uint32_t first, std::span<const Triangle> triangles); // CollisionWorld::move_dynamic
     std::optional<std::uint32_t> dropper_material_base(const std::string& object_name) const;

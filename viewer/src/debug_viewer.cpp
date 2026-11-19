@@ -616,6 +616,8 @@ struct DebugViewer::Impl {
     std::vector<ExtraBundleSource> extra_bundle_sources;
     std::size_t player_vertex_end = 0; // posed_board: [0, board_vertex_count) board, then the character up to here, then the extra actors
     std::vector<std::size_t> actor_offsets; // each extra actor's first vertex in posed_board
+    std::vector<std::function<void()>> collision_readers; // hold_collision_changes
+    void wait_collision_readers() { if (collision_readers.empty()) return; for (auto& w : collision_readers) w(); collision_readers.clear(); }
     // posed_board ranges [first, count) written since the renderer last took them (FrameParams::board_vertex_changes); all of it
     // when board_changes_all. Cleared after the frame's draw calls (research/PERFORMANCE.md).
     std::vector<std::pair<std::uint32_t, std::uint32_t>> board_changes;
@@ -3199,8 +3201,9 @@ void DebugViewer::set_dynamic_prop_ranges(const render::DynamicPropRanges& r) { 
 bool DebugViewer::update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex> v) { return impl_->renderer->update_dynamic_prop_vertices(first, v); }
 void DebugViewer::set_park_items(const render::FrameParams::ParkItems& items) { impl_->park_items = items; }
 void DebugViewer::set_world_skatepark(bool skatepark) { impl_->world_skatepark = skatepark; }
-void DebugViewer::set_dynamic_collision(std::vector<Triangle> t, std::vector<std::pair<std::uint32_t, std::uint32_t>> bodies) { impl_->world->set_dynamic(std::move(t), std::move(bodies)); }
-bool DebugViewer::move_dynamic_collision(std::uint32_t first, std::span<const Triangle> t) { return impl_->world->move_dynamic(first, t); }
+void DebugViewer::hold_collision_changes(std::function<void()> wait) { impl_->collision_readers.push_back(std::move(wait)); }
+void DebugViewer::set_dynamic_collision(std::vector<Triangle> t, std::vector<std::pair<std::uint32_t, std::uint32_t>> bodies) { impl_->wait_collision_readers(); impl_->world->set_dynamic(std::move(t), std::move(bodies)); }
+bool DebugViewer::move_dynamic_collision(std::uint32_t first, std::span<const Triangle> t) { impl_->wait_collision_readers(); return impl_->world->move_dynamic(first, t); }
 const assets::SkateMap* DebugViewer::park_model(std::uint64_t arena) const {
     const auto it = impl_->park_models.find(arena);
     return it == impl_->park_models.end() ? nullptr : &it->second;

@@ -3588,6 +3588,34 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(options.loading_tick)options.loading_tick();
         bool menu_overlays_hidden=false;
         const CollisionWorld& world = viewer.collision();
+        // ==== performance ==== (research/PERFORMANCE.md) The off-board BoardWorld and the TrajectoryWorld's margin pass read only the
+        // collision world: they build on workers from here while the setup below runs (they were ~1.3 s of main-thread work before the
+        // first frame). The viewer holds collision changes until both are done; their sites take them while world.generation() is
+        // unchanged, and build them there as before otherwise. The same objects from the same triangles either way.
+        struct Prebuilt {
+            std::uint64_t generation{};
+            std::future<std::unique_ptr<skate3::viewer::reference::trajectory::TrajectoryWorld>> trajectory;
+            std::future<std::pair<std::unique_ptr<skate3::viewer::reference::offboard::board_world::BoardWorld>, std::size_t>> board;
+        };
+        const auto prebuilt = std::make_shared<Prebuilt>();
+        prebuilt->generation = world.generation();
+        prebuilt->trajectory = std::async(std::launch::async, [&world] { return std::make_unique<skate3::viewer::reference::trajectory::TrajectoryWorld>(world); });
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        prebuilt->board = std::async(std::launch::async, [&world] {
+            std::size_t invalid = 0;
+            auto built = std::make_unique<skate3::viewer::reference::offboard::board_world::BoardWorld>(
+                skate3::viewer::reference::offboard::board_world::retail_collision_world(world.asset(), &invalid));
+            return std::pair{std::move(built), invalid};
+        });
+#endif
+        viewer.hold_collision_changes([prebuilt] { if (prebuilt->trajectory.valid()) prebuilt->trajectory.wait(); if (prebuilt->board.valid()) prebuilt->board.wait(); });
+        const auto prebuilt_current = [&] { return world.generation() == prebuilt->generation; };
+        const auto take_prebuilt_board = [&]() -> std::pair<std::unique_ptr<skate3::viewer::reference::offboard::board_world::BoardWorld>, std::size_t> {
+            if (!prebuilt->board.valid()) return {};
+            auto built = prebuilt->board.get();
+            if (!prebuilt_current()) return {};
+            return built;
+        };
         if(dump_tris){const auto& d=*dump_tris;const Vec3 lo{d[0]-d[3],d[1]-d[3],d[2]-d[3]},hi{d[0]+d[3],d[1]+d[3],d[2]+d[3]}; // ==== skate3-phys ==== --dump-tris
             for(const auto index:world.query_bounds(lo,hi)){const auto& t=world.asset().triangles[index];
                 const Vec3 a=t.points[0],b=t.points[1],c=t.points[2];const Vec3 u{b.x-a.x,b.y-a.y,b.z-a.z},v{c.x-a.x,c.y-a.y,c.z-a.z};
@@ -4515,7 +4543,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(game_owner){
             const auto& c=graph->collections();
             selector_settings=rf::StateSelectorSettings::load(c);
-            trajectory_world=std::make_unique<tr::TrajectoryWorld>(world);
+            if(prebuilt->trajectory.valid()){auto built=prebuilt->trajectory.get();if(prebuilt_current())trajectory_world=std::move(built);} // ==== performance ====
+            if(!trajectory_world)trajectory_world=std::make_unique<tr::TrajectoryWorld>(world);
             grind=std::make_unique<gro::ViewerGrind>(c,viewer.map_rails(),viewer.map_grind_extensions(),*trajectory_world);
             std::cout<<"GRINDS static provider: "<<viewer.map_rails().size()<<" rails, "<<grind->provider().primitives().size()
                      <<" primitives, "<<grind->provider().asset_count()<<" source sections (grind_world.hpp); grind manager, states 400..405 / 701\n";
@@ -4618,7 +4647,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<obo::Owner> offboard;
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         if(game_owner&&lab.skater()&&foot_ik&&!host_offboard){
-            offboard=obo::load(graph->collections(),graph->metadata(),lab,profile,world.asset());
+            auto [prebuilt_world,prebuilt_invalid]=take_prebuilt_board(); // ==== performance ====
+            offboard=obo::load(graph->collections(),graph->metadata(),lab,profile,world.asset(),std::move(prebuilt_world),prebuilt_invalid);
             offboard->host_ground_record_board=host_ground_record_board; // ==== mount-stance ====
             attach_grind_edges(*offboard->world);
             const auto& m=offboard->settings.metrics;
@@ -4746,7 +4776,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             spawn_deck[3]={f(d[4]),f(d[5]),f(d[6]),0.f};
             respawn.emplace(RespawnOwner{rsp::Settings::load(graph->collections()),{},nullptr,rsp::History(rsp::Candidate{spawn_deck,graph->checkpoint_stance(),false,0.f})});
             if(offboard)respawn->world=offboard->world.get();
-            else{std::size_t invalid=0;respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(world.asset(),&invalid));if(invalid)std::cout<<"RESPAWN world: "<<invalid<<" invalid triangles left out (82AC75B8)\n";
+            else{std::size_t invalid=0;if(auto [built,left_out]=take_prebuilt_board();built){respawn->own_world=std::move(built);invalid=left_out;} // ==== performance ====
+                else respawn->own_world=std::make_unique<obo::ob::board_world::BoardWorld>(obo::ob::board_world::retail_collision_world(world.asset(),&invalid));if(invalid)std::cout<<"RESPAWN world: "<<invalid<<" invalid triangles left out (82AC75B8)\n";
                 attach_grind_edges(*respawn->own_world);respawn->world=respawn->own_world.get();}
             const auto& s=respawn->settings;
             std::cout<<"RESPAWN checkpoint history (Hash_12B64C0E804B0853: height "<<s.height<<" m, radius "<<s.radius<<" m, drop "<<s.drop
@@ -4756,6 +4787,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         (void)host_respawn;
 #endif
         // ==== end respawn ====
+        if(prebuilt->trajectory.valid())(void)prebuilt->trajectory.get(); // ==== performance ==== an unused prebuilt world: freed now
+        if(prebuilt->board.valid())(void)prebuilt->board.get();
         wpo::Processed wipeout_p;                        // the Processed values of this tick (filled before selection)
         std::array<rf::Frame,24> wipeout_drive_frames{}; // Skeleton12624 consumed by this tick's drives
         rf::V4 wipeout_deck_forward_96{};                // BoardToolkit deck[2] (PrepareBoardToolkit, before the solve)
