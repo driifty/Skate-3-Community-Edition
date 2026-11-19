@@ -15,7 +15,7 @@ namespace {
 std::vector<std::uint8_t> read_file(const std::filesystem::path& path) {
     skate3::io::ifstream input(path, std::ios::binary);
     if (!input) throw std::runtime_error("TU3: cannot open " + path.string());
-    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    return skate3::io::read_rest(input); // 64 KB reads (research/PERFORMANCE.md)
 }
 }
 std::vector<std::uint8_t> load_tu3_image(const std::filesystem::path& xex, const std::filesystem::path& update) {

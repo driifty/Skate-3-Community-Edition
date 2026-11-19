@@ -35,7 +35,7 @@ using namespace skate3;
 namespace {
 std::vector<std::uint8_t> read(const std::filesystem::path& path){
     std::ifstream f(path,std::ios::binary);if(!f)throw std::runtime_error("Missing original FE asset: "+path.string());
-    return {(std::istreambuf_iterator<char>(f)),{}};
+    return skate3::io::read_rest(f);
 }
 std::string utf8_from_wide(std::wstring_view value){
     if(value.empty())return {};

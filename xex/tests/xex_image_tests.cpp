@@ -132,6 +132,27 @@ void test_aes() {
     bool cbc_ok = std::memcmp(result, plain, 16) == 0;
     for (int i = 0; i < 16; ++i) cbc_ok = cbc_ok && result[16 + i] == (plain[i] ^ cipher[i]);
     check(cbc_ok && std::memcmp(iv, cipher, 16) == 0, "AES-128 CBC chaining");
+    // The hardware path (AES-NI, research/PERFORMANCE.md) against the portable one: random keys, IVs and lengths (8-block groups and
+    // the remainder), in place and out of place.
+    if (skate3::xex::Aes128Decrypt::hardware_available()) {
+        std::uint32_t seed = 0x1234567u;
+        const auto next = [&] { seed = seed * 1664525u + 1013904223u; return static_cast<std::uint8_t>(seed >> 24); };
+        bool same = true;
+        for (int trial = 0; trial < 200; ++trial) {
+            std::uint8_t k[16], iv_a[16], iv_b[16];
+            for (auto& b : k) b = next();
+            for (int i = 0; i < 16; ++i) iv_a[i] = iv_b[i] = next();
+            const std::size_t size = 16 * (static_cast<std::size_t>(trial) % 37 + (trial % 5 == 0 ? 64 : 0));
+            std::vector<std::uint8_t> data(size), a(size), b(size);
+            for (auto& d : data) d = next();
+            const skate3::xex::Aes128Decrypt dec(k);
+            dec.cbc_portable(data.data(), a.data(), size, iv_a);
+            if (trial % 2) { b = data; dec.cbc(b.data(), b.data(), size, iv_b); } // in place
+            else dec.cbc(data.data(), b.data(), size, iv_b);
+            same = same && a == b && std::memcmp(iv_a, iv_b, 16) == 0;
+        }
+        check(same, "AES-128 CBC: AES-NI path equals the portable path");
+    }
 }
 
 void test_lzx() {

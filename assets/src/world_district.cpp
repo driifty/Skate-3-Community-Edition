@@ -1054,7 +1054,7 @@ std::optional<DistrictStart> resolve_district_start(const AttribDatabase& db, co
     for (auto it = skate3::io::recursive_directory_iterator(root, ec); !ec && it != skate3::io::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file() || lower(it->path().extension().string()) != ".rx2" || lower(it->path().parent_path().filename().string()) != want) continue;
         skate3::io::ifstream in(it->path(), std::ios::binary);
-        const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::vector<std::uint8_t> bytes = skate3::io::read_rest(in);
         try {
             for (const auto& l : parse_arena_locations(bytes))
                 if (l.name == locator && std::find(matrices.begin(), matrices.end(), l.rows) == matrices.end()) matrices.push_back(l.rows);

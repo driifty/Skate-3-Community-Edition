@@ -586,4 +586,14 @@ private:
     std::shared_ptr<State> state_;
 };
 
+// The rest of a stream's bytes in 64 KB reads: the same bytes as std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), {}),
+// without a function call per byte (research/PERFORMANCE.md).
+inline std::vector<std::uint8_t> read_rest(std::istream& in) {
+    std::vector<std::uint8_t> bytes;
+    std::vector<char> chunk(1 << 16);
+    while (in.read(chunk.data(), static_cast<std::streamsize>(chunk.size())) || in.gcount() > 0)
+        bytes.insert(bytes.end(), chunk.data(), chunk.data() + in.gcount());
+    return bytes;
+}
+
 } // namespace skate3::io

@@ -1176,7 +1176,7 @@ private:
     static std::vector<std::uint8_t> read(const std::filesystem::path& path) {
         skate3::io::ifstream f(path, std::ios::binary);
         if (!f) throw std::runtime_error("cannot open menu asset: " + path.string());
-        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(f)), {});
+        return skate3::io::read_rest(f);
     }
 
     std::filesystem::path db_path_;
