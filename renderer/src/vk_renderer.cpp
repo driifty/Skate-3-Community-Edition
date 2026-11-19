@@ -967,6 +967,45 @@ struct VulkanRenderer::Impl {
         vkFreeCommandBuffers(device, command_pool, 1, &cb);
     }
 
+    // HOST performance (research/PERFORMANCE.md): uploads made between frames (the object dropper / world DMO props) without draining
+    // the GPU. The data goes to a staging buffer now; the next draw copies it into the target at the start of its command buffer,
+    // behind a barrier on the earlier frames' vertex / index reads (queue order, as update_dynamic_prop_vertices). The target keeps
+    // its memory while the data fits and is re-made 1.5x larger otherwise; the replaced buffer and the used staging buffers are freed
+    // once the frames that may read them have completed (retired[slot], after that slot's fence). The next frame draws the same bytes
+    // the old wait-idle upload gave it. SKATE3_PROP_UPLOAD=sync keeps the old upload.
+    struct PendingCopy { Buffer staging; VkBuffer target{}; VkDeviceSize size{}; };
+    std::vector<PendingCopy> pending_copies;
+    std::array<std::vector<Buffer>, frames_in_flight> retired;
+    static bool sync_prop_upload() {
+        static const bool sync = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_PROP_UPLOAD") == 0 && v && std::string_view(v) == "sync"; std::free(v); return on; }();
+        return sync;
+    }
+    void upload_deferred(Buffer& target, const void* data, VkDeviceSize size, std::uint32_t count, VkBufferUsageFlags usage) {
+        if (sync_prop_upload()) { upload(target, data, size, count, usage); return; }
+        const std::size_t last_submitted = (frame + frames_in_flight - 1) % frames_in_flight; // its fence covers every frame before it
+        if (size == 0) {
+            if (target.buffer) retired[last_submitted].push_back(target);
+            target = {};
+            return;
+        }
+        if (!target.buffer || target.size < size) {
+            if (target.buffer) retired[last_submitted].push_back(target);
+            target = make_buffer(size + size / 2, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        }
+        target.count = count;
+        Buffer staging = make_buffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        void* mapped = nullptr;
+        check(vkMapMemory(device, staging.memory, 0, size, 0, &mapped), "vkMapMemory(staging)");
+        std::memcpy(mapped, data, static_cast<std::size_t>(size));
+        vkUnmapMemory(device, staging.memory);
+        pending_copies.push_back({staging, target.buffer, size});
+    }
+    void release_pending_uploads() { // with the device idle
+        for (auto& c : pending_copies) destroy(c.staging);
+        pending_copies.clear();
+        for (auto& list : retired) { for (auto& b : list) destroy(b); list.clear(); }
+    }
+
     void upload(Buffer& target, const void* data, VkDeviceSize size, std::uint32_t count,
                 VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, const std::function<void()>& progress = {}) {
         vkDeviceWaitIdle(device);
@@ -3166,6 +3205,7 @@ struct VulkanRenderer::Impl {
         map_blend_drawn = 0; map_islands = false;
         destroy(map_vertices);
         destroy(prop_vertices); destroy(prop_indices);
+        release_pending_uploads();
         for (auto& b : board_vertices) destroy(b);
         board_stale.fill(true);
         model_vertex_first = model_vertex_count = 0;
@@ -4469,6 +4509,8 @@ struct VulkanRenderer::Impl {
         const VkResult fence_waited = vkWaitForFences(device, 1, &in_flight[frame], VK_TRUE, UINT64_MAX);
         if (fence_waited == VK_ERROR_DEVICE_LOST) report_checkpoints("vkWaitForFences");
         check(fence_waited, "vkWaitForFences");
+        for (auto& b : retired[frame]) destroy(b); // their last readers / copies were in this slot's previous frame or earlier
+        retired[frame].clear();
         if (map_sets[frame]) map_set = map_sets[frame]; // this frame's set: its last use has completed
         stream_frame_begin();
         const auto fenced = timing_pool ? timing_clock::now() : timing_clock::time_point{};
@@ -4687,21 +4729,29 @@ struct VulkanRenderer::Impl {
         };
         if (passes_pool) { read_passes(); vkCmdResetQueryPool(cb, passes_pool, frame * pass_marks, pass_marks); }
         checkpoint(0);
-        if (!prop_vertex_updates.empty() && prop_vertices.buffer) { // update_dynamic_prop_vertices: in place, ahead of every pass
-            // The barriers' first scopes hold the earlier frames' commands on this queue (frames in flight still reading the buffer)
-            // and this frame's copies: no host wait.
+        if (!pending_copies.empty() || (!prop_vertex_updates.empty() && prop_vertices.buffer)) { // upload_deferred, then
+            // update_dynamic_prop_vertices: in place, ahead of every pass. The barriers' first scopes hold the earlier frames' commands
+            // on this queue (frames in flight still reading the buffers) and this frame's copies: no host wait.
             VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            before.srcAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+            before.srcAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
             before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
-            for (const auto& [offset, bytes] : prop_vertex_updates)
+            for (auto& c : pending_copies) { // a copy for a buffer replaced since (a later upload) is dropped
+                if (c.target == prop_vertices.buffer || c.target == prop_indices.buffer) {
+                    const VkBufferCopy region{0, 0, c.size};
+                    vkCmdCopyBuffer(cb, c.staging.buffer, c.target, 1, &region);
+                }
+                retired[frame].push_back(c.staging);
+            }
+            pending_copies.clear();
+            if (prop_vertices.buffer) for (const auto& [offset, bytes] : prop_vertex_updates)
                 for (std::size_t at = 0; at < bytes.size(); at += 65536) {
                     const auto n = std::min<std::size_t>(65536, bytes.size() - at); // vkCmdUpdateBuffer: <= 65536 bytes, multiples of 4
                     vkCmdUpdateBuffer(cb, prop_vertices.buffer, offset + at, n, bytes.data() + at);
                 }
             VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            after.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+            after.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 1, &after, 0, nullptr, 0, nullptr);
             prop_vertex_updates.clear();
         }
@@ -5877,6 +5927,7 @@ struct VulkanRenderer::Impl {
             destroy(collision);
             destroy(lines);
             destroy(prop_vertices); destroy(prop_indices);
+            release_pending_uploads();
             destroy(readback);
             if (collision_pipeline) vkDestroyPipeline(device, collision_pipeline, nullptr);
             if(bloom_pipeline)vkDestroyPipeline(device,bloom_pipeline,nullptr);
@@ -5991,8 +6042,8 @@ void VulkanRenderer::upload_dynamic_props(std::span<const assets::SkateVertex> v
     for (std::size_t k = 0; k < v.size(); ++k) impl_->prop_heights[k] = v[k].position[1];
     for (std::size_t k = 0; k + 2 < i.size(); k += 3)
         if (i[k] < v.size()) for (std::size_t c = 0; c < 3; ++c) if (i[k + c] < v.size()) impl_->prop_referenced[i[k + c]] = 1;
-    impl_->upload(impl_->prop_vertices, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()));
-    impl_->upload(impl_->prop_indices, i.data(), i.size_bytes(), static_cast<std::uint32_t>(i.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    impl_->upload_deferred(impl_->prop_vertices, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    impl_->upload_deferred(impl_->prop_indices, i.data(), i.size_bytes(), static_cast<std::uint32_t>(i.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
 }
 bool VulkanRenderer::update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex> v) {
     auto& m = *impl_;
