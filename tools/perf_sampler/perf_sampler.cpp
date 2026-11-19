@@ -54,6 +54,7 @@ int main(int argc, char** argv) {
     const double seconds = std::atof(argv[2]);
     const std::string out = argv[3];
     const long interval_us = argc > 4 ? std::atol(argv[4]) : 1000;
+    const bool main_only = argc > 5 && std::string(argv[5]) == "main"; // only the oldest thread: many more samples per second
     HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
     if (!process) {
         std::fprintf(stderr, "OpenProcess %lu failed (%lu)\n", pid, GetLastError());
@@ -80,13 +81,23 @@ int main(int argc, char** argv) {
         }
     };
     refresh();
+    if (main_only && threads.size() > 1) { // keep the oldest thread (the game's main thread)
+        DWORD oldest = 0;
+        std::uint64_t at = ~0ull;
+        for (const auto& [id, t] : threads)
+            if (t.created < at) { at = t.created; oldest = id; }
+        for (auto it = handles.begin(); it != handles.end();)
+            if (it->first != oldest) { CloseHandle(it->second); it = handles.erase(it); } else ++it;
+        for (auto it = threads.begin(); it != threads.end();)
+            if (it->first != oldest) it = threads.erase(it); else ++it;
+    }
     const auto start = std::chrono::steady_clock::now();
     auto last_refresh = start;
     std::uint64_t rounds = 0;
     while (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds) {
         DWORD code = 0;
         if (!GetExitCodeProcess(process, &code) || code != STILL_ACTIVE) break;
-        if (std::chrono::steady_clock::now() - last_refresh > std::chrono::seconds(1)) {
+        if (!main_only && std::chrono::steady_clock::now() - last_refresh > std::chrono::seconds(1)) {
             refresh();
             last_refresh = std::chrono::steady_clock::now();
         }

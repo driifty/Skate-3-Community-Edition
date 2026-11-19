@@ -16,7 +16,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # to every target below (viewer/, animation/ and tools/feature_viewer/ add it again for their standalone builds).
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/platform/include")
 add_library(skate3_core src/collision_asset.cpp src/collision_world.cpp src/park_collision.cpp src/native_body.cpp src/physics_snapshot.cpp)
-target_sources(skate3_core PRIVATE src/reference_vmx_math.cpp src/rotation_probe.cpp)
+target_sources(skate3_core PRIVATE src/reference_vmx_math.cpp src/rotation_probe.cpp src/vmx_reference_fast.cpp)
 target_sources(skate3_core PRIVATE src/body_update.cpp)
 target_sources(skate3_core PRIVATE src/scoring.cpp)
 target_sources(skate3_core PRIVATE src/contact_solver.cpp src/contact_snapshot.cpp)

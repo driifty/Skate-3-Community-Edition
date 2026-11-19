@@ -1,5 +1,6 @@
 #include "skate3/joint_solver.hpp"
 #include "skate3/contact_solver.hpp"
+#include "vmx_reference_fast.hpp"
 #include <bit>
 #include <cmath>
 #include <stdexcept>
@@ -26,6 +27,40 @@ struct Op {
     V min(const V& a, const V& b) const { V r; for (unsigned i = 0; i < 4; ++i) r[i] = o.vector_min(a[i], b[i]); return r; }
     V max(const V& a, const V& b) const { V r; for (unsigned i = 0; i < 4; ++i) r[i] = o.vector_max(a[i], b[i]); return r; }
 };
+// HOST performance (vmx_reference_fast.hpp, research/PERFORMANCE.md): the reference backend's lane operations, four lanes at a time
+// with SSE / FMA3; a vector with a NaN operand takes Op's per-lane backend calls. Bit-identical to Op over reference_joint_candidate().
+struct SimdOp {
+    Op slow;
+    static __m128i w(const V& v) { return fast::load(v); }
+    V add(const V& a, const V& b) const {
+        const __m128i x = w(a), y = w(b);
+        if (fast::any_nan(x) || fast::any_nan(y)) return slow.add(a, b);
+        return fast::store(fast::flush4(fast::pi(_mm_add_ps(fast::ps(fast::flush4(x)), fast::ps(fast::flush4(y))))));
+    }
+    V sub(const V& a, const V& b) const { // add(a, -b)
+        const __m128i x = w(a), y = _mm_xor_si128(w(b), fast::sign4());
+        if (fast::any_nan(x) || fast::any_nan(y)) return slow.sub(a, b);
+        return fast::store(fast::flush4(fast::pi(_mm_add_ps(fast::ps(fast::flush4(x)), fast::ps(fast::flush4(y))))));
+    }
+    V mul(const V& a, const V& b) const {
+        const __m128i x = w(a), y = w(b);
+        if (fast::any_nan(x) || fast::any_nan(y)) return slow.mul(a, b);
+        return fast::store(fast::flush4(fast::pi(_mm_mul_ps(fast::ps(fast::flush4(x)), fast::ps(fast::flush4(y))))));
+    }
+    V madd(const V& a, const V& b, const V& c) const {
+        const __m128i x = w(a), y = w(b), z = w(c);
+        if (fast::any_nan(x) || fast::any_nan(y) || fast::any_nan(z)) return slow.madd(a, b, c);
+        return fast::store(fast::flush4(fast::pi(_mm_fmadd_ps(fast::ps(fast::flush4(x)), fast::ps(fast::flush4(y)), fast::ps(fast::flush4(z))))));
+    }
+    V nmsub(const V& a, const V& b, const V& c) const { // -fma(a, b, -c)
+        const __m128i x = w(a), y = w(b), z = w(c);
+        if (fast::any_nan(x) || fast::any_nan(y) || fast::any_nan(z)) return slow.nmsub(a, b, c);
+        const __m128 t = _mm_fmadd_ps(fast::ps(fast::flush4(x)), fast::ps(fast::flush4(y)), fast::ps(_mm_xor_si128(fast::flush4(z), fast::sign4())));
+        return fast::store(fast::flush4(_mm_xor_si128(fast::pi(t), fast::sign4())));
+    }
+    V min(const V& a, const V& b) const { return fast::store(fast::pi(_mm_min_ps(fast::ps(fast::flush4(w(a))), fast::ps(fast::flush4(w(b)))))); }
+    V max(const V& a, const V& b) const { return fast::store(fast::pi(_mm_max_ps(fast::ps(fast::flush4(w(a))), fast::ps(fast::flush4(w(b)))))); }
+};
 V zxy(const V& v) { return {v[2], v[0], v[1], v[3]}; } // mask 8212BCB0
 V yzx(const V& v) { return {v[1], v[2], v[0], v[3]}; } // mask 8212BCC0
 V splat(std::uint32_t w) { return {w, w, w, w}; }
@@ -51,8 +86,16 @@ float rust_nmsub(float a, float b, float c) { return std::fma(-a, b, c); }
 float host_add(float a, float b) { return a + b; }
 float host_mul(float a, float b) { return a * b; }
 float host_fma(float a, float b, float c) { return std::fma(a, b, c); }
+// The reference backend exactly (its function pointers): the passes may then use SimdOp.
+bool simd_reference(const JointOps& o) {
+    if (!fast::active()) return false;
+    static const JointOps r = reference_joint_candidate();
+    return o.vector.add == r.vector.add && o.vector.multiply == r.vector.multiply && o.vector.fused_multiply_add == r.vector.fused_multiply_add &&
+           o.negative_multiply_subtract == r.negative_multiply_subtract && o.vector_min == r.vector_min && o.vector_max == r.vector_max;
+}
 // Shared tail: joint 82AE2D4C..2E40, drive 82AE2FE0..30D4 (same operations).
-void apply_changes(const Op& op, const JointWords& j, ReactionWords& a, ReactionWords& b, const V& arm_a, const V& arm_b,
+template <class O>
+void apply_changes(const O& op, const JointWords& j, ReactionWords& a, ReactionWords& b, const V& arm_a, const V& arm_b,
                    const V& lin_a, const V& lin_b, const V& ang_a, const V& ang_b, JointTrace& t) {
     const V zero{};
     // World impulses from the change columns (zero addend first).
@@ -72,17 +115,8 @@ void apply_changes(const Op& op, const JointWords& j, ReactionWords& a, Reaction
     rput(b, 32, op.nmsub(row(j, 368), splat(tb[2]), op.nmsub(row(j, 352), splat(tb[1]), op.nmsub(row(j, 336), splat(tb[0]), ang_b))));
 }
 
-} // namespace
-
-JointOps reference_joint_candidate() {
-    const auto c = reference_contact_candidate();
-    return {c.vector, c.negative_multiply_subtract, ref_min, ref_max};
-}
-JointOps rust_policy_joint_candidate() { return {{host_add, host_mul, host_fma}, rust_nmsub, host_min, host_max}; }
-
-JointTrace joint_iteration_candidate(JointWords& j, ReactionWords& a, ReactionWords& b, JointOps backend) {
-    validate(backend);
-    const Op op{backend};
+template <class O>
+JointTrace joint_iteration(const O& op, JointWords& j, ReactionWords& a, ReactionWords& b) {
     JointTrace t;
     const V lin_a = rrow(a, 0), lin_b = rrow(b, 0), ang_a = rrow(a, 32), ang_b = rrow(b, 32);
     const V arm_a = row(j, 0), arm_b = row(j, 16);
@@ -117,9 +151,8 @@ JointTrace joint_iteration_candidate(JointWords& j, ReactionWords& a, ReactionWo
     return t;
 }
 
-JointTrace drive_iteration_candidate(DriveWords& j, ReactionWords& a, ReactionWords& b, JointOps backend) {
-    validate(backend);
-    const Op op{backend};
+template <class O>
+JointTrace drive_iteration(const O& op, DriveWords& j, ReactionWords& a, ReactionWords& b) {
     JointTrace t;
     const V lin_a = rrow(a, 0), lin_b = rrow(b, 0), ang_a = rrow(a, 32), ang_b = rrow(b, 32);
     const V arm_a = row(j, 0), arm_b = row(j, 16);
@@ -156,11 +189,34 @@ JointTrace drive_iteration_candidate(DriveWords& j, ReactionWords& a, ReactionWo
     return t;
 }
 
+} // namespace
+
+JointOps reference_joint_candidate() {
+    const auto c = reference_contact_candidate();
+    return {c.vector, c.negative_multiply_subtract, ref_min, ref_max};
+}
+JointOps rust_policy_joint_candidate() { return {{host_add, host_mul, host_fma}, rust_nmsub, host_min, host_max}; }
+
+JointTrace joint_iteration_candidate(JointWords& j, ReactionWords& a, ReactionWords& b, JointOps backend) {
+    validate(backend);
+    return joint_iteration(Op{backend}, j, a, b);
+}
+
+JointTrace drive_iteration_candidate(DriveWords& j, ReactionWords& a, ReactionWords& b, JointOps backend) {
+    validate(backend);
+    return drive_iteration(Op{backend}, j, a, b);
+}
+
 void solve_joint_pass(std::span<JointConstraint> joints, std::span<ReactionWords> reactions, JointOps backend) {
     validate(backend);
     for (const auto& c : joints)
         if (c.reaction_a == c.reaction_b || c.reaction_a >= reactions.size() || c.reaction_b >= reactions.size())
             throw std::invalid_argument("Joint reaction bindings must be distinct and in range");
+    if (simd_reference(backend)) {
+        const SimdOp op{Op{backend}};
+        for (auto& c : joints) joint_iteration(op, c.words, reactions[c.reaction_a], reactions[c.reaction_b]);
+        return;
+    }
     for (auto& c : joints) joint_iteration_candidate(c.words, reactions[c.reaction_a], reactions[c.reaction_b], backend);
 }
 void solve_drive_pass(std::span<DriveConstraint> drives, std::span<ReactionWords> reactions, JointOps backend) {
@@ -168,6 +224,11 @@ void solve_drive_pass(std::span<DriveConstraint> drives, std::span<ReactionWords
     for (const auto& c : drives)
         if (c.reaction_a == c.reaction_b || c.reaction_a >= reactions.size() || c.reaction_b >= reactions.size())
             throw std::invalid_argument("Drive reaction bindings must be distinct and in range");
+    if (simd_reference(backend)) {
+        const SimdOp op{Op{backend}};
+        for (auto& c : drives) drive_iteration(op, c.words, reactions[c.reaction_a], reactions[c.reaction_b]);
+        return;
+    }
     for (auto& c : drives) drive_iteration_candidate(c.words, reactions[c.reaction_a], reactions[c.reaction_b], backend);
 }
 }
