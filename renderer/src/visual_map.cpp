@@ -229,14 +229,27 @@ inline __m128 transform4(const float* m, float x, float y, float z, float w) {
     r = _mm_add_ps(r, _mm_mul_ps(_mm_loadu_ps(m + 8), _mm_set1_ps(z)));
     return _mm_add_ps(r, _mm_mul_ps(_mm_loadu_ps(m + 12), _mm_set1_ps(w)));
 }
+// std::lround for the tangent quantisation (|x| <= 127 here): x - trunc(x) is exact below 2^22, so rounding half away from zero on it
+// is lround's result; anything else (NaN, huge) takes std::lround itself.
+inline long lround_exact(float x) {
+    if (!(std::fabs(x) < 4194304.f)) return std::lround(x);
+    const int t = static_cast<int>(x);
+    const float d = x - static_cast<float>(t);
+    return d >= 0.5f ? t + 1 : d <= -0.5f ? t - 1 : t;
+}
 } // namespace
 
 void skin_rigid_vertices_into(const assets::SkaterModel& model, std::span<const Mat4> poses, std::span<assets::SkateVertex> out) {
-    if(model.board_rig && model.skin){skin_character_vertices_into(model,poses,out);return;}
+    skin_rigid_vertices_range(model, poses, out, 0, out.size());
+}
+void skin_rigid_vertices_range(const assets::SkaterModel& model, std::span<const Mat4> poses, std::span<assets::SkateVertex> out,
+                               std::size_t first, std::size_t count) {
+    if(model.board_rig && model.skin){skin_character_vertices_range(model,poses,out,first,count);return;}
     if (model.rigid_bodies.size() != model.vertices.size())
         throw std::invalid_argument("Rigid vertex ownership count differs from geometry");
     if (out.size() != model.vertices.size()) throw std::invalid_argument("Rigid skinning output size differs from geometry");
-    for (std::size_t i = 0; i < out.size(); ++i) {
+    const std::size_t end = std::min(out.size(), first + std::min(count, out.size()));
+    for (std::size_t i = first; i < end; ++i) {
         const auto owner = model.rigid_bodies[i];
         if (owner >= poses.size()) throw std::invalid_argument("Missing rigid vertex pose");
         auto& v = out[i];
@@ -260,7 +273,7 @@ void skin_rigid_vertices_into(const assets::SkaterModel& model, std::span<const 
         alignas(16) float tangent[4];
         _mm_store_ps(tangent, transform4(m, v.tangent_frame[0] / 127.f, v.tangent_frame[1] / 127.f, v.tangent_frame[2] / 127.f, 0.f));
         for (unsigned a = 0; a < 3; ++a)
-            v.tangent_frame[a] = static_cast<std::int8_t>(std::lround(std::clamp(tangent[a], -1.f, 1.f) * 127.f));
+            v.tangent_frame[a] = static_cast<std::int8_t>(lround_exact(std::clamp(tangent[a], -1.f, 1.f) * 127.f));
     }
 }
 
@@ -275,6 +288,10 @@ std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel& 
 
 void skin_character_vertices_into(const assets::SkaterModel& model, std::span<const Mat4> joints, std::span<assets::SkateVertex> out,
                                   float hand_curl_radians) {
+    skin_character_vertices_range(model, joints, out, 0, out.size(), hand_curl_radians);
+}
+void skin_character_vertices_range(const assets::SkaterModel& model, std::span<const Mat4> joints, std::span<assets::SkateVertex> out,
+                                   std::size_t first, std::size_t count, float hand_curl_radians) {
     if (!model.skin || model.skin->joints.size() != model.vertices.size())
         throw std::invalid_argument("Character skin count differs from geometry");
     if (joints.size() != model.skin->joint_names.size()) throw std::invalid_argument("Missing character joint pose");
@@ -319,7 +336,8 @@ void skin_character_vertices_into(const assets::SkaterModel& model, std::span<co
     }
     const auto& skin_joints = model.skin->joints;
     const auto& skin_weights = model.skin->weights;
-    for (std::size_t i = 0; i < out.size(); ++i) {
+    const std::size_t end = std::min(out.size(), first + std::min(count, out.size()));
+    for (std::size_t i = first; i < end; ++i) {
         auto& v = out[i];
         v = model.vertices[i];
         std::array<float,3> source_position{v.position[0],v.position[1],v.position[2]};
@@ -358,7 +376,7 @@ void skin_character_vertices_into(const assets::SkaterModel& model, std::span<co
         const float tlength = std::sqrt(tg[0] * tg[0] + tg[1] * tg[1] + tg[2] * tg[2]);
         for (unsigned c = 0; c < 3; ++c) {
             v.position[c] = pp[c]; v.normal[c] = model.native_frames ? nn[c] : length > 0.f ? nn[c] / length : v.normal[c];
-            if (!model.native_frames && tlength > 0.f) v.tangent_frame[c] = static_cast<std::int8_t>(std::lround(tg[c] / tlength * 127.f));
+            if (!model.native_frames && tlength > 0.f) v.tangent_frame[c] = static_cast<std::int8_t>(lround_exact(tg[c] / tlength * 127.f));
         }
         if(model.native_frames){v.decal_uv[0]=tg[0];v.decal_uv[1]=tg[1];std::memcpy(v.tangent_frame,&tg[2],sizeof(float));}
     }

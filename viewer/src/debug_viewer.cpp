@@ -39,6 +39,7 @@
 #include <share.h>
 #include <algorithm>
 #include <bit>
+#include <exception>
 #include <execution>
 #include <future>
 #include <source_location>
@@ -2605,11 +2606,30 @@ struct DebugViewer::Impl {
                     for (auto& actor : extra_actors) actor.dirty = true;
                     all_changed = true;
                 }
-                skin_rigid_vertices_into(*rigid_board, poses, std::span(posed_board.data(), board_size));
+                { // the board and the posed character in fixed vertex chunks on the pool (independent vertices: the same words as one pass)
+                    struct Chunk { bool body; std::size_t first, count; };
+                    std::array<Chunk, 64> chunks{};
+                    std::size_t n = 0;
+                    const auto split = [&](bool body, std::size_t size) {
+                        const std::size_t parts = std::clamp<std::size_t>(size / 1024, 1, 16);
+                        for (std::size_t k = 0; k < parts && n < chunks.size(); ++k) chunks[n++] = {body, size * k / parts, size * (k + 1) / parts - size * k / parts};
+                    };
+                    split(false, board_size);
+                    if (body_posed) split(true, body_size);
+                    const std::span board(posed_board.data(), board_size);
+                    const std::span body(posed_board.data() + board_size, body_size);
+                    std::array<std::exception_ptr, 64> failed{};
+                    std::for_each(std::execution::par, chunks.begin(), chunks.begin() + static_cast<std::ptrdiff_t>(n), [&](const Chunk& c) {
+                        try {
+                            if (c.body) skin_character_vertices_range(*character, character_poses, body, c.first, c.count, character_hand_curl);
+                            else skin_rigid_vertices_range(*rigid_board, poses, board, c.first, c.count);
+                        } catch (...) { failed[static_cast<std::size_t>(&c - chunks.data())] = std::current_exception(); }
+                    });
+                    for (std::size_t k = 0; k < n; ++k) if (failed[k]) std::rethrow_exception(failed[k]);
+                }
                 if (character) {
                     const std::span body(posed_board.data() + board_size, body_size);
                     if (body_posed) {
-                        skin_character_vertices_into(*character, character_poses, body, character_hand_curl);
                         apply_character_cloth(body);
                     } else std::copy(character->vertices.begin(), character->vertices.end(), body.begin());
                     params.board_stream_includes_actor = body_posed;

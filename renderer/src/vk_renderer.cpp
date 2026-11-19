@@ -331,6 +331,39 @@ struct VulkanRenderer::Impl {
     // presentation start and the end; averages go to stdout every 120 frames.
     VkQueryPool timing_pool = VK_NULL_HANDLE;
     std::array<bool, frames_in_flight> timing_written{};
+    // HOST diagnostic (SKATE3_GPU_PASSES=1, research/PERFORMANCE.md): a timestamp at every draw() checkpoint (0..31, ALL_COMMANDS);
+    // GPU_PASSES prints, every 120 frames, the mean GPU milliseconds between each checkpoint and the previous one written.
+    static constexpr std::uint32_t pass_marks = 32;
+    VkQueryPool passes_pool = VK_NULL_HANDLE;
+    std::array<std::array<bool, pass_marks>, frames_in_flight> passes_written{};
+    std::array<double, pass_marks> passes_ms{};
+    std::array<std::uint32_t, pass_marks> passes_from{};
+    std::uint32_t passes_frames = 0;
+    void read_passes() {
+        if (!passes_pool) return;
+        auto& written = passes_written[frame];
+        std::int32_t previous = -1;
+        std::uint64_t previous_t = 0;
+        bool any = false;
+        for (std::uint32_t n = 0; n < pass_marks; ++n) {
+            if (!written[n]) continue;
+            std::uint64_t t = 0;
+            if (vkGetQueryPoolResults(device, passes_pool, frame * pass_marks + n, 1, sizeof t, &t, sizeof t, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) continue;
+            if (previous >= 0) { passes_ms[n] += static_cast<double>(t - previous_t) * static_cast<double>(limits.timestampPeriod) * 1e-6; passes_from[n] = static_cast<std::uint32_t>(previous); }
+            previous = static_cast<std::int32_t>(n);
+            previous_t = t;
+            any = true;
+        }
+        written.fill(false);
+        if (!any || ++passes_frames < 120) return;
+        double total = 0.0;
+        std::cout << "GPU_PASSES";
+        for (std::uint32_t n = 0; n < pass_marks; ++n)
+            if (passes_ms[n] > 0.0) { std::cout << ' ' << passes_from[n] << '-' << n << ' ' << passes_ms[n] / passes_frames; total += passes_ms[n]; }
+        std::cout << " total " << total / passes_frames << "\n";
+        passes_ms.fill(0.0);
+        passes_frames = 0;
+    }
     double timing_frame_ms = 0.0, timing_present_ms = 0.0;
     std::uint32_t timing_frames = 0;
     // The same print's CPU side: the time between draw calls and the time draw blocks in the
@@ -859,6 +892,37 @@ struct VulkanRenderer::Impl {
         throw std::runtime_error("Vulkan: no suitable memory type");
     }
 
+    // HOST performance (research/PERFORMANCE.md): host-written buffers the GPU reads every frame (the dynamic board / character /
+    // actor vertex stream) go to device-local memory the CPU can map (ReBAR / the 256 MB BAR window) when there is one: the shadow
+    // and scene passes then read them from VRAM instead of across PCIe. The same bytes either way. SKATE3_DEVICE_MAPPED=0: never.
+    Buffer make_buffer_device_mapped(VkDeviceSize size, VkBufferUsageFlags usage) {
+        static const bool allowed = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_DEVICE_MAPPED") == 0 && v && *v == '0'; std::free(v); return !off; }();
+        constexpr VkMemoryPropertyFlags mapped = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        if (allowed) {
+            Buffer b;
+            b.size = size;
+            VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            info.size = size;
+            info.usage = usage;
+            info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            check(vkCreateBuffer(device, &info, nullptr, &b.buffer), "vkCreateBuffer");
+            VkMemoryRequirements req;
+            vkGetBufferMemoryRequirements(device, b.buffer, &req);
+            for (std::uint32_t i = 0; i < memory_properties.memoryTypeCount; ++i) {
+                const auto flags = memory_properties.memoryTypes[i].propertyFlags;
+                if (!(req.memoryTypeBits & (1u << i)) || (flags & (mapped | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) != (mapped | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) continue;
+                VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+                alloc.allocationSize = req.size;
+                alloc.memoryTypeIndex = i;
+                if (vkAllocateMemory(device, &alloc, nullptr, &b.memory) != VK_SUCCESS) { b.memory = VK_NULL_HANDLE; break; } // heap full: host memory
+                check(vkBindBufferMemory(device, b.buffer, b.memory, 0), "vkBindBufferMemory");
+                return b;
+            }
+            vkDestroyBuffer(device, b.buffer, nullptr);
+        }
+        return make_buffer(size, usage, mapped);
+    }
+
     Buffer make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props) {
         Buffer b;
         b.size = size;
@@ -1350,6 +1414,17 @@ struct VulkanRenderer::Impl {
             } else std::cout << "GPU_TIMING unavailable: no graphics-queue timestamps\n";
         }
         render_stats = timing && *timing && *timing != '0';
+        {
+            char* passes = nullptr;
+            std::size_t passes_length = 0;
+            if (_dupenv_s(&passes, &passes_length, "SKATE3_GPU_PASSES") == 0 && passes && *passes == '1' && limits.timestampComputeAndGraphics) {
+                VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                q.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                q.queryCount = frames_in_flight * pass_marks;
+                check(vkCreateQueryPool(device, &q, nullptr, &passes_pool), "vkCreateQueryPool(GPU passes)");
+            }
+            std::free(passes);
+        }
         std::free(timing);
         char* stats = nullptr;
         std::size_t stats_length = 0;
@@ -4563,8 +4638,7 @@ struct VulkanRenderer::Impl {
             const VkDeviceSize size = p.board_vertices.size_bytes();
             if (buffer.size < size) {
                 destroy(buffer);
-                buffer = make_buffer(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                buffer = make_buffer_device_mapped(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
                 board_stale[frame] = true;
             }
             void* mapped = nullptr;
@@ -4606,7 +4680,12 @@ struct VulkanRenderer::Impl {
         ++checkpoint_frame;
         const auto checkpoint = [&](std::uintptr_t pass) { // HOST diagnostic (report_checkpoints): marker = frame * 64 + pass
             if (cmd_set_checkpoint) cmd_set_checkpoint(cb, reinterpret_cast<const void*>(static_cast<std::uintptr_t>(checkpoint_frame * 64 + pass)));
+            if (passes_pool && pass < pass_marks) { // SKATE3_GPU_PASSES
+                vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, passes_pool, static_cast<std::uint32_t>(frame * pass_marks + pass));
+                passes_written[frame][pass] = true;
+            }
         };
+        if (passes_pool) { read_passes(); vkCmdResetQueryPool(cb, passes_pool, frame * pass_marks, pass_marks); }
         checkpoint(0);
         if (!prop_vertex_updates.empty() && prop_vertices.buffer) { // update_dynamic_prop_vertices: in place, ahead of every pass
             // The barriers' first scopes hold the earlier frames' commands on this queue (frames in flight still reading the buffer)
@@ -5818,6 +5897,7 @@ struct VulkanRenderer::Impl {
             if (masked_blur_set_layout) vkDestroyDescriptorSetLayout(device, masked_blur_set_layout, nullptr);
             if (present_pipeline) vkDestroyPipeline(device, present_pipeline, nullptr);
             if (timing_pool) vkDestroyQueryPool(device, timing_pool, nullptr);
+            if (passes_pool) vkDestroyQueryPool(device, passes_pool, nullptr);
             if (stats_pool) vkDestroyQueryPool(device, stats_pool, nullptr);
             if (blur_layout) vkDestroyPipelineLayout(device, blur_layout, nullptr);
             if (blur_pool) vkDestroyDescriptorPool(device, blur_pool, nullptr);

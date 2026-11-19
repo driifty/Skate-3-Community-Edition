@@ -173,6 +173,11 @@ std::vector<assets::SkateVertex> skin_character_vertices(const assets::SkaterMod
 void skin_rigid_vertices_into(const assets::SkaterModel&, std::span<const Mat4>, std::span<assets::SkateVertex> out);
 void skin_character_vertices_into(const assets::SkaterModel&, std::span<const Mat4> joints, std::span<assets::SkateVertex> out,
                                   float hand_curl_radians = 0.f);
+// Only vertices [first, first + count) of `out` (still the whole model's span): independent vertices, so ranges can run in parallel.
+void skin_rigid_vertices_range(const assets::SkaterModel&, std::span<const Mat4>, std::span<assets::SkateVertex> out, std::size_t first,
+                               std::size_t count);
+void skin_character_vertices_range(const assets::SkaterModel&, std::span<const Mat4> joints, std::span<assets::SkateVertex> out,
+                                   std::size_t first, std::size_t count, float hand_curl_radians = 0.f);
 // Board-only pose adapter based on TU3 worker 82DB993C..A55C. Uses the native
 // common -X axle reference with opposite front/rear wheel subtraction order.
 // Host float policy; full animated carrier/wobble controller remains separate.
