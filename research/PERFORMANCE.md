@@ -210,6 +210,37 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
 Load timeline now (golden DownTown run, warm, `LOAD_TIMING`): loading screen ~1.3 s, world loaded ~3.95 s, first frame
 ~4.55-4.65 s (interleaved A/B; it was ~5.5 s before 4.12, 7.2 s on main).
 
+### 4.15 GPU: the static world shadow map kept while its inputs are unchanged (vk_renderer.cpp, ce9e26c)
+
+- From the Skate 2 Rust port (section 7). `record_world_shadow_pass` draws depth only from the map vertices with one caster
+  transform and the fitted draw ranges; the fit (827FCC60 / 827FB200) is texel-snapped, so an idle camera gives the same inputs bit
+  for bit. A pass whose caster transform, ranges, map geometry generation, pipeline and image equal the last recorded pass's keeps
+  the image (still in DEPTH_STENCIL_READ_ONLY_OPTIMAL); map uploads / releases and the image's creation / destruction invalidate it.
+- Idle DownTown: 1966 of 1999 passes kept (`WORLD_SHADOW reuse:` line), pass ~0.08 -> 0 ms, GPU 1.40-1.45 -> 1.39 ms, ~686 -> ~698 fps.
+  Fixed-camera tick-paced stills (plaza, street, high view, skater): 0 px against `SKATE3_WORLD_SHADOW_REUSE=0`.
+
+## 7. The Skate 2 Rust port's optimizations, compared (user request 2026-11-19)
+
+Three read-only passes over `Native build\skate 2 rust rewrite` (renderer, frame loop / sim threading, loading / streaming; its own
+evidence docs `docs/evidence/performance-*.md`). What it does, and where this port stands:
+
+| Rust port | this port |
+|---|---|
+| World shadow: caster selection, a recorded bundle and the resolved image kept while the light rows are unchanged | adopted (4.15) |
+| Sim on its own thread, strictly lock-step with the window; presentation interpolation (`DoSimRestore`) | render thread overlapping the next frame (4.6); pose interpolation already |
+| Map encode split into runs on rayon workers; selection cached per view matrix; island run merging; state elision | cull over 8 threads on the render thread (4.3, 4.6); the frame is GPU-bound, so CPU-side recording savings do not raise fps |
+| GPU skinning (bone palette per character) | CPU skinning in place into mapped memory (4.1, 4.3): ~0.11 ms of actor skinning per frame now |
+| mimalloc as the global allocator (-11..-14 % tick) | allocator ~0.06 ms per frame here, spread over many sites (largest ~3 us per tick): not worth a new dependency and the pointer-order risk to the golden run |
+| `target-cpu=x86-64-v3` so `mul_add` is an instruction | CRT `fmaf` ~2-3 % of the main thread's busy time; the solver kernels already use FMA3 intrinsics (4.2, 4.9); a global /arch:AVX2 would drop pre-AVX2 CPUs |
+| XInput: an empty slot is not polled again for 1 s | already (pad_manager.cpp `empty_slot_retry`) |
+| Async loads delivered at a fixed later tick; resident collections prefetched on workers | AI graphs / clip banks / board worlds prebuilt on workers (4.10, 4.11, 4.14) |
+| Unchanged-frame skipping and present pacing (show each new tick once, evenly spaced) | not adopted: every frame here is a new interpolated pose; it is frame pacing, not throughput |
+| Loading: one rayon pool for stream loads, textures kept as BC, uploads from the loader worker, append-only mesh arena | stream reads / decode on their own threads (4.4, 4.12); character textures keep the game's stored formats already (`CHARACTER_TEXTURES ... stored with mips`); uploads stay with the renderer (texture upload ~0.42 s of the load is the next candidate) |
+| No mmap, no on-disk caches, no memory budget | the same (and converted caches are not allowed here) |
+
+Not about speed but worth noting: its wgpu-hal patches treat a lost full-screen-exclusive mode and an acquire-fence timeout (covered or
+minimised window) as "reconfigure" instead of device loss.
+
 ## 5. Result (DownTown, 2560x1440, living world, idle; both exes with power throttling off, interleaved)
 
 | | unmodified (main 0da3dce) | optimize |
@@ -217,6 +248,8 @@ Load timeline now (golden DownTown run, warm, `LOAD_TIMING`): loading screen ~1.
 | fps | 326.9 / 326.5 | **668.7 / 670.0** |
 | frame (main thread) | 3.05 ms | 1.49 ms |
 | launch -> first frame (warm) | 7.2 s (10.1 s on a colder run) | **5.6-5.7 s** |
+| **final (after 4.9-4.15), fps** | 324-328 / 324-327 | **689-693 / 712-719** |
+| **final, launch -> first frame** | 7.34 s / 7.34 s | **4.70 s / 4.61 s** |
 
 With Windows' throttling on (another window in front, or the hidden test runs) the unmodified game ran ~150-165 fps there.
 A real ride (60 s, real time) on the optimize build: median frame 1.6 ms; the frames that run a physics tick ~2.4 ms longer.

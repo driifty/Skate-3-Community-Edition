@@ -26,8 +26,13 @@ not pushed. Write-up: research/PERFORMANCE.md (method, numbers, every change and
 - Tools: tools/perf_sampler (target skate3_perf_sampler, not built by default: thread sampling profiler, .txt / .folded / .timeline;
   6th argument `waits` keeps wait / file-read samples in the timeline).
 - Checks: ctest 212 / 212 at 490c8ba, 825afab and 18cb7b0 (Release, the test build); golden run identical after every sim-side commit;
-  --validation runs 0 messages; nothing played by a person. Next: the user asked (2026-11-19) for a look over the Skate 2 Rust port's
-  code flow for optimizations this port lacks (research in progress, notes optimize.md).
+  --validation runs 0 messages; nothing played by a person.
+- Skate 2 Rust port review (user 2026-11-19: "have a look over its code flow for optimizations were missing"): research/PERFORMANCE.md
+  section 7. Adopted: ce9e26c the static world shadow map kept while its inputs are unchanged (idle 1966 / 1999 passes kept, 0 px,
+  SKATE3_WORLD_SHADOW_REUSE=0). The rest is already here or does not move a GPU-bound frame (mimalloc, GPU skinning, encode
+  workers, present pacing: reasons in the table).
+- FINAL (interleaved, both unthrottled, DownTown 1440p idle): unmodified 324-328 fps -> optimize 689-719 fps; launch -> first frame
+  7.34 s -> 4.61-4.70 s. Sound-on smoke run (--audio-out wav:): every audio log kind / count equals the unmodified exe's.
 
 PAD READS AT 60 HZ (2026-11-18, Claude side session for the coordinator; user: "add 60hz polling to the controller instead of the
 unlimited were doing"). Branch `pad-60hz` off main c92cdb1, worktree `..\skate3-pad-60hz` (junctions private, work,
