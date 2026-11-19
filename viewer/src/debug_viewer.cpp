@@ -1876,17 +1876,25 @@ struct DebugViewer::Impl {
         static std::string retained_collision_identity; // ==== world streaming ==== the stream archive's or the package's (path, size, time)
         static bool retained_collision_surfaceless=false;
         const bool district=!options.placeholder_world&&!district_cache_identity.empty();
-        if(district&&retained_district_collision&&retained_collision_identity==district_cache_identity&&retained_collision_surfaceless==options.include_surfaceless){
-            world=retained_district_collision;
-            offload([&]{asset={};return true;});
-            std::cout<<"LOADING reused district collision tree\n";
-        }else{
-            world=offload([&]{return std::make_shared<CollisionWorld>(std::move(asset));});
-            if(district){retained_district_collision=world;retained_collision_identity=district_cache_identity;retained_collision_surfaceless=options.include_surfaceless;}
-        }
-        world->set_dynamic(std::move(load_dynamic_triangles)); // ==== object dropper ==== also clears a cached world's previous props
-        const CollisionAsset& a = world->asset();
-        CollisionMeshData mesh = offload([&] { return build_collision_mesh(a.triangles); });
+        const bool reuse_collision=district&&retained_district_collision&&retained_collision_identity==district_cache_identity&&retained_collision_surfaceless==options.include_surfaceless;
+        // ==== performance ==== (research/PERFORMANCE.md) the collision chain (tree, collision render mesh, fingerprint) builds on a
+        // worker while the visual chain below (park palette, world materials, visual map: none of them read it) runs; joined before
+        // the renderer step. Same steps, same inputs, as when each was its own offload.
+        struct CollisionChain { std::shared_ptr<CollisionWorld> world; CollisionMeshData mesh; std::uint64_t fingerprint{}; double world_ms{}, mesh_ms{}, fingerprint_ms{}; };
+        auto collision_chain = std::async(std::launch::async, [&, reuse_collision, dynamic = std::move(load_dynamic_triangles)]() mutable {
+            CollisionChain c;
+            auto t = std::chrono::steady_clock::now();
+            const auto lap = [&t] { const auto n = std::chrono::steady_clock::now(); const double ms = std::chrono::duration<double, std::milli>(n - t).count(); t = n; return ms; };
+            if (reuse_collision) { c.world = retained_district_collision; asset = {}; }
+            else c.world = std::make_shared<CollisionWorld>(std::move(asset));
+            c.world_ms = lap();
+            c.world->set_dynamic(std::move(dynamic)); // ==== object dropper ==== also clears a cached world's previous props
+            c.mesh = build_collision_mesh(c.world->asset().triangles);
+            c.mesh_ms = lap();
+            c.fingerprint = collision_fingerprint(c.world->asset().triangles);
+            c.fingerprint_ms = lap();
+            return c;
+        });
         if(!options.placeholder_world && !options.game_big_dir && !skate3::game_files::big_dir().empty())options.game_big_dir=skate3::game_files::big_dir(); // ==== dev setup ====
         if(!options.placeholder_world && !options.game_big_dir && skate3::io::is_regular_file("private/game-data/big/db.big"))options.game_big_dir="private/game-data/big";
         if(!options.placeholder_world && !options.game_big_dir && skate3::io::is_regular_file("../skate 3 data/game/data/big/db.big")) options.game_big_dir="../skate 3 data/game/data/big";
@@ -1975,12 +1983,20 @@ struct DebugViewer::Impl {
             } else data.skater_triangle_position = {};
             return data;
         });
+        auto collision_done = offload([&] { return collision_chain.get(); }); // ==== performance ==== the collision chain's join
+        world = std::move(collision_done.world);
+        if (reuse_collision) std::cout << "LOADING reused district collision tree\n";
+        else if (district) { retained_district_collision = world; retained_collision_identity = district_cache_identity; retained_collision_surfaceless = options.include_surfaceless; }
+        std::cout << "LOADING collision chain world_ms=" << collision_done.world_ms << " mesh_ms=" << collision_done.mesh_ms
+                  << " fingerprint_ms=" << collision_done.fingerprint_ms << " (beside the visual chain)\n";
+        const CollisionAsset& a = world->asset();
+        CollisionMeshData mesh = std::move(collision_done.mesh);
         if (options.before_renderer) { auto handed=options.before_renderer();
             if(handed.window)options.reuse_window=std::move(handed.window);
             if(handed.renderer)options.reuse_renderer=std::move(handed.renderer);
         }
         bounds = mesh.bounds;
-        const auto fingerprint=offload([&]{return collision_fingerprint(a.triangles);});
+        const auto fingerprint=collision_done.fingerprint;
         std::cout << "VIEWER [DIAGNOSTIC] map=" << a.name << " triangles=" << a.triangles.size()
                   << " meshes=" << a.mesh_names.size() << " decoded_fnv64=" << std::hex << fingerprint
                   << std::dec << " spawn=" << a.spawn.x << ',' << a.spawn.y << ',' << a.spawn.z << " heading=" << a.heading
