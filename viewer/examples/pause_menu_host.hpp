@@ -128,12 +128,18 @@ inline std::vector<std::string> completion_character_unlocks(const std::filesyst
     return {earned.begin(),earned.end()};
 }
 
-inline std::vector<std::string> saved_character_unlocks(const assets::NativeUnlockChunk& chunk,const std::filesystem::path& roster){
+// The roster recipes the profile has unlocked (CHARACTERS records of its UnlockablesBackEnd chunk) and, with `dlc`, the ones a
+// mounted DLC pack grants: UnlockablesBackEnd::LoadUnlocksFromFiles 0x82505220 reads data\unlocks\*.unlock from every device
+// (Time is Money's unlckall_attrib.unlock lists 36 roster recipes) and IsUnlocked 0x82503AE0 (fromDLC 1) admits them, as the
+// park editor's catalogue and the Profile screen already do here (assets::CasSources::dlc_granted).
+inline std::vector<std::string> saved_character_unlocks(const assets::NativeUnlockChunk& chunk,const std::filesystem::path& roster,
+                                                        const assets::CasSources* dlc=nullptr){
     skate3::io::ifstream input(roster);std::set<std::string> names;
     for(std::string line;std::getline(input,line);){
         std::istringstream row(line);std::string group,recipe;
         if(!std::getline(row,group,'|')||!std::getline(row,recipe,'|'))continue;
-        if(chunk.contains(1,assets::native_unlock_name_hash(recipe)))names.insert(recipe);
+        const auto id=assets::native_unlock_name_hash(recipe);
+        if(chunk.contains(assets::unlock_characters,id)||(dlc&&dlc->dlc_granted(assets::unlock_characters,id)))names.insert(recipe);
     }
     return {names.begin(),names.end()};
 }

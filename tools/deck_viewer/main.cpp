@@ -2699,7 +2699,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         session.unlock_component_dirty=session.unlock_component_dirty||new_unlock;
         if(session.unlock_component_dirty&&session.unlock_component_writable)try{profile_save.set_unlocks(session.saved_unlocks);profile_save.write();session.unlock_component_dirty=false;}
         catch(const std::exception& error){std::cerr<<error.what()<<"; runtime unlocks retained\n";}
-        menu_options.unlocked_skater_recipes=viewer::host::saved_character_unlocks(session.saved_unlocks,viewer::host::resolve_demo_asset("private/menu/freeplay-roster.txt"));
+        { // ==== Free Play characters ==== the profile's unlocked roster skaters plus the ones a mounted DLC pack grants
+          // (LoadUnlocksFromFiles: Time is Money unlocks 36 pros at once, as in the game)
+            const auto roster=viewer::host::resolve_demo_asset("private/menu/freeplay-roster.txt");
+            const auto dlc=assets::cas_sources();
+            menu_options.unlocked_skater_recipes=viewer::host::saved_character_unlocks(session.saved_unlocks,roster,dlc.get());
+            static std::size_t logged=static_cast<std::size_t>(-1);
+            if(menu_options.unlocked_skater_recipes.size()!=logged){logged=menu_options.unlocked_skater_recipes.size();
+                std::cout<<"FREEPLAY_ROSTER "<<logged<<" unlocked roster skater(s) ("<<viewer::host::saved_character_unlocks(session.saved_unlocks,roster).size()
+                         <<" from the profile, the rest from DLC unlock files"<<(dlc?"":"; no DLC sources")<<")\n";}
+        }
 #endif
         // ==== skate.Park editor ==== the catalogue's UnlockablesBackEndCore::IsUnlocked 0x82503AE0 (fromDLC 1): the profile's granted
         // set (SKATER.P 0xDC90B828, this run's chunk), then the DLC packs' data/unlocks/*.unlock grants (park_editor_host.hpp)
