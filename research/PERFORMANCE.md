@@ -113,7 +113,7 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
   members keep no caches. The read-only loaders use it (memory unchanged: the audio engines used to keep their own copies).
 - `Aes128Decrypt::cbc` uses AES-NI when available (`cbc_portable` = the table code, the fallback and the test reference);
   `skate3::io::read_rest` replaces character-by-character whole-file copies.
-- Checks: golden run identical after each; ctest 212 / 212 at 490c8ba (one earlier -j 8 run had `cas_animation_playback`
+- Checks: golden run identical after each; ctest 212 / 212 at fc7f162 (one earlier -j 8 run had `cas_animation_playback`
   fail once: it rewrites one temp file four times; passes alone, in 10 parallel repeats and on main: a pre-existing flake).
 
 ### 4.5 Hitches: prop uploads without draining the GPU (renderer)
@@ -155,7 +155,7 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
   0 px. `--validation`: 0 messages. World opaque pass 0.97 -> 0.89 ms; GPU 1.53 -> ~1.40 ms; 619 -> 662-678 fps.
 - MSAA (a look setting, untouched): 4x 632 fps, 2x 678, off 709 (GPU 1.50 / 1.36 / 1.27 ms): not the lever.
 
-### 4.9 Physics: joint / drive rows with every value in a register (src/joint_solver.cpp, e0b9483)
+### 4.9 Physics: joint / drive rows with every value in a register (src/joint_solver.cpp, e03d876)
 
 - `kernel::joint_row` / `drive_row` keep a row's lanes in SSE registers for the whole row (VMX reference semantics: denormals
   flushed on operands and results, nmsub = -fma(a, b, -c), min / max as compare + blend, negation as a sign-bit xor) with one
@@ -164,13 +164,13 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
 - `skate3_joint_tests fast_path_identical` (6000 trials x 3 passes, 7.2M words) and the golden run: identical. Physics tick
   2.44 -> 1.05 ms (`SKATE3_SOLVER_FAST=0` for the old path).
 
-### 4.10 Hitches: AI skaters' animation graphs built before they spawn (living_world_system.hpp, 9cfa361)
+### 4.10 Hitches: AI skaters' animation graphs built before they spawn (living_world_system.hpp, e5e54d6)
 
 - An AI skater built its GraphDriver (graph instances, controllers) on the frame it appeared: ~9 ms. The leader graph assets
   load on a worker (`graph_preload_`) and a driver per stance is prebuilt on a worker (`start_prebuild` / `take_driver`); the
   spawn takes a ready one (~0.7 ms) and starts the next. Same driver, same inputs.
 
-### 4.11 Hitches: animation clips prepared on a worker after loading (animation/host, dd02e9f)
+### 4.11 Hitches: animation clips prepared on a worker after loading (animation/host, 8cc7c7d)
 
 - `PoseEvaluator::evaluate` decoded (VBR) and copied a clip on the frame the skater first used it: 1.5-3.5 ms spikes on a ride
   (`SKATE3_ANIM_SPIKE_MS=<ms>` prints the steps of every slow `SkaterAnimation::advance`). `StockAnimation::start_warming`
@@ -180,7 +180,7 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
 - Ride (real time, 60 s): worst frame 20 -> 5.7 ms, frames over 8 ms 2 -> 0; private memory +154 MB. `SKATE3_ANIM_WARM=0`
   keeps the old way; `SKATE3_ANIM_WARM_TRACE=1` prints the warm-up.
 
-### 4.12 Load: BIG lookups, dropper models, world cells, file reads (037c8eb)
+### 4.12 Load: BIG lookups, dropper models, world cells, file reads (4155981)
 
 - `BigArchive::find`'s case-blind passes lowered a copy of every entry name per lookup (two thirds of the dropper models' load
   time): compared in place now, same passes and results.
@@ -191,14 +191,14 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
 - 20 load-path reads (animation banks, state graphs, audio packs, TU3 image scans, saves) went through `istreambuf_iterator`
   byte by byte: `io::read_rest` (64 KB reads, the same bytes).
 
-### 4.13 Load: the collision chain beside the visual chain (debug_viewer.cpp, 42230bb)
+### 4.13 Load: the collision chain beside the visual chain (debug_viewer.cpp, 8817eee)
 
 - After the district decode the steps ran one after another: collision tree (~130 ms), collision render mesh (~26 ms),
   fingerprint (~59 ms), then park palette, world materials (~215 ms) and the visual map (~210 ms). The collision steps read only
   the collision asset, the visual steps only the visual map: the collision chain now runs on a worker beside the visual chain and
   is joined before the renderer step (`LOADING collision chain ...` line).
 
-### 4.14 Load + hitches: the off-board BoardWorld built in parallel (offboard_contacts.cpp, 18cb7b0)
+### 4.14 Load + hitches: the off-board BoardWorld built in parallel (offboard_contacts.cpp, 53ee03f)
 
 - After the world loaded the main thread waited ~360 ms for the prebuilt BoardWorld (610 ms on one worker); the dropper world
   copy rebuilds it in the background whenever props change. Per-triangle validity, bounds and centres now fill in fixed chunks;
@@ -210,7 +210,7 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
 Load timeline now (golden DownTown run, warm, `LOAD_TIMING`): loading screen ~1.3 s, world loaded ~3.95 s, first frame
 ~4.55-4.65 s (interleaved A/B; it was ~5.5 s before 4.12, 7.2 s on main).
 
-### 4.15 GPU: the static world shadow map kept while its inputs are unchanged (vk_renderer.cpp, ce9e26c)
+### 4.15 GPU: the static world shadow map kept while its inputs are unchanged (vk_renderer.cpp, 03e7183)
 
 - From the Skate 2 Rust port (section 7). `record_world_shadow_pass` draws depth only from the map vertices with one caster
   transform and the fitted draw ranges; the fit (827FCC60 / 827FB200) is texel-snapped, so an idle camera gives the same inputs bit
