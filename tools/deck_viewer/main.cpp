@@ -13556,6 +13556,14 @@ static int deck_viewer_main(int argc,char** argv){
      if(_dupenv_s(&e,&n,"SKATE3_UNBUFFERED")==0&&e&&*e=='1'){std::setvbuf(stdout,nullptr,_IONBF,0);std::cout<<std::unitbuf;std::cerr<<std::unitbuf;}std::free(e);}
     skate3::viewer::console_filter::install(); // HOST: per-tick diagnostics stay out of an interactive console (SKATE3_VERBOSE=1 keeps them)
     viewer::audio::hidden_runs_discard_audio(argc,argv); // a --hidden run never reaches the speakers (audio_device.hpp)
+    { // ==== performance ==== (research/PERFORMANCE.md) Windows 11 may run a window that is not in front (alt-tabbed to OBS, covered,
+      // hidden) as efficiency work: E-cores, low clocks, coarse timers (EcoQoS). A game opts out: full speed whatever window has the
+      // focus. SKATE3_POWER_THROTTLING=1 leaves the default.
+        char* e=nullptr;std::size_t n=0;const bool keep=_dupenv_s(&e,&n,"SKATE3_POWER_THROTTLING")==0&&e&&*e=='1';std::free(e);
+        if(!keep){PROCESS_POWER_THROTTLING_STATE state{};state.Version=PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+            state.ControlMask=PROCESS_POWER_THROTTLING_EXECUTION_SPEED|PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;state.StateMask=0;
+            SetProcessInformation(GetCurrentProcess(),ProcessPowerThrottling,&state,sizeof state);}
+    }
     // --find-guid BIG_DIR GUID (research tool): every entry of the game's boot / load / park / missions archives and the DLC packs
     // whose bytes hold the 64-bit big-endian GUID, then exit (used to locate the skate.Park marker ribbon splines).
     // ==== cloth / hair ==== --build-skater PROFILE.txt OUT.s3skater [GAME_BIG_DIR] (test tool): builds a Create-A-Skater skater from a
