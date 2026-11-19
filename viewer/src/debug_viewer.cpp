@@ -39,6 +39,9 @@
 #include <share.h>
 #include <algorithm>
 #include <bit>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <exception>
 #include <execution>
 #include <future>
@@ -619,6 +622,105 @@ struct DebugViewer::Impl {
     std::size_t player_vertex_end = 0; // posed_board: [0, board_vertex_count) board, then the character up to here, then the extra actors
     std::vector<std::size_t> actor_offsets; // each extra actor's first vertex in posed_board
     std::vector<std::function<void()>> collision_readers; // hold_collision_changes
+    // ==== render thread ==== (research/PERFORMANCE.md) A normal frame's renderer->draw_frame (culling, command recording, submit,
+    // present) runs on this worker while the host computes the next frame. The draw reads draw_params, whose lists are copies made
+    // at launch (UI, ribbons / particles, splines, gizmo, labels, debug lines, the stream's change list) or data only frame() writes
+    // (the skinned stream, actor views, residency), and frame() and every DebugViewer call that touches the renderer or those data
+    // wait for it first (join_render). Frames with a capture, screenshot, photo, present dump, frame-time log or the last frame draw
+    // on this thread as before. `presented` counts the frame at launch, and is taken back at the join if the draw reports no
+    // present (swapchain recreation). SKATE3_RENDER_THREAD=0: every draw on this thread.
+    struct RenderWorker {
+        std::thread thread;
+        std::mutex m;
+        std::condition_variable wake, finished;
+        std::function<bool()> job;
+        bool busy = false, quit = false, result = true;
+        std::exception_ptr error;
+        RenderWorker() : thread([this] { run(); }) {}
+        ~RenderWorker() {
+            { const std::lock_guard lock(m); quit = true; }
+            wake.notify_one();
+            thread.join();
+        }
+        void run() {
+            for (;;) {
+                std::function<bool()> j;
+                {
+                    std::unique_lock lock(m);
+                    wake.wait(lock, [&] { return quit || static_cast<bool>(job); });
+                    if (!job) return;
+                    j = std::move(job);
+                    job = nullptr;
+                }
+                bool r = false;
+                std::exception_ptr e;
+                try { r = j(); } catch (...) { e = std::current_exception(); }
+                { const std::lock_guard lock(m); result = r; error = e; busy = false; }
+                finished.notify_all();
+            }
+        }
+        void submit(std::function<bool()> j) {
+            { const std::lock_guard lock(m); job = std::move(j); busy = true; }
+            wake.notify_one();
+        }
+        bool wait() { // the job's result; its exception is rethrown here
+            std::unique_lock lock(m);
+            finished.wait(lock, [&] { return !busy; });
+            if (error) std::rethrow_exception(std::exchange(error, nullptr));
+            return result;
+        }
+    };
+    std::unique_ptr<RenderWorker> render_worker;
+    bool draw_in_flight = false;
+    bool renderer_shared = false; // share_renderer: another viewer may use the renderer, so this one draws on its own thread
+    FrameParams draw_params;
+    std::vector<LineVertex> draw_tested, draw_on_top;
+    std::vector<UiVertex> draw_ui_vertices;
+    std::vector<UiBatch> draw_ui_batches;
+    std::vector<RibbonVertex> draw_ribbons, draw_gizmo;
+    std::vector<RibbonBatch> draw_ribbon_batches;
+    std::vector<SplineBlock> draw_splines;
+    std::vector<LabelVertex> draw_labels;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> draw_board_changes;
+    static bool render_thread_enabled() {
+        static const bool on = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_RENDER_THREAD") == 0 && v && *v == '0'; std::free(v); return !off; }();
+        return on;
+    }
+    // One draw in flight at a time, process-wide (viewers can share a renderer: the loading screen's, then the game's): joining
+    // waits for it whichever viewer launched it. Only the host thread launches and joins.
+    static Impl*& in_flight() { static Impl* owner = nullptr; return owner; }
+    static void join_render() {
+        Impl* owner = std::exchange(in_flight(), nullptr);
+        if (!owner) return;
+        owner->draw_in_flight = false;
+        if (!owner->render_worker->wait()) { --owner->presented; --owner->fps_frames; } // no present after all (the old count never had it)
+    }
+    void launch_draw(const FrameParams& p, std::vector<LineVertex>& tested, std::vector<LineVertex>& on_top) {
+        if (!render_worker) render_worker = std::make_unique<RenderWorker>();
+        draw_params = p;
+        draw_tested.swap(tested);
+        draw_on_top.swap(on_top);
+        draw_params.debug_tested = draw_tested;
+        draw_params.debug_on_top = draw_on_top;
+        draw_ui_vertices.assign(p.ui.vertices.begin(), p.ui.vertices.end());
+        draw_ui_batches.assign(p.ui.batches.begin(), p.ui.batches.end());
+        draw_params.ui = {draw_ui_vertices, draw_ui_batches};
+        draw_ribbons.assign(p.ribbons.begin(), p.ribbons.end());
+        draw_ribbon_batches.assign(p.ribbon_batches.begin(), p.ribbon_batches.end());
+        draw_params.ribbons = draw_ribbons;
+        draw_params.ribbon_batches = draw_ribbon_batches;
+        draw_gizmo.assign(p.park_gizmo.begin(), p.park_gizmo.end());
+        draw_params.park_gizmo = draw_gizmo;
+        draw_splines.assign(p.ribbon_splines.begin(), p.ribbon_splines.end());
+        draw_params.ribbon_splines = draw_splines;
+        draw_labels.assign(p.park_labels.begin(), p.park_labels.end());
+        draw_params.park_labels = draw_labels;
+        draw_board_changes.assign(p.board_vertex_changes.begin(), p.board_vertex_changes.end());
+        draw_params.board_vertex_changes = draw_board_changes;
+        draw_in_flight = true;
+        in_flight() = this;
+        render_worker->submit([this] { return renderer->draw_frame(draw_params, nullptr); });
+    }
     void wait_collision_readers() { if (collision_readers.empty()) return; for (auto& w : collision_readers) w(); collision_readers.clear(); }
     // posed_board ranges [first, count) written since the renderer last took them (FrameParams::board_vertex_changes); all of it
     // when board_changes_all. Cleared after the frame's draw calls (research/PERFORMANCE.md).
@@ -2386,6 +2488,7 @@ struct DebugViewer::Impl {
 
     bool frame() {
         if (!open) return false;
+        join_render(); // ==== render thread ==== the previous frame's draw is done before anything it reads changes
         if (!window->pump()) return finish();
         // Hidden verification should not run an uncapped GPU workload while
         // the user is using the desktop. Interactive presentation is unchanged.
@@ -2942,6 +3045,10 @@ struct DebugViewer::Impl {
             if (drawn && done) done(photo);
         } else if (presentation_held) {
             if (dump_presented) { ++present_dump.held; std::cout << "PRESENT_DUMP held after presented frame " << presented << '\n'; }
+        } else if (render_thread_enabled() && !renderer_shared && !pending_screenshot && !pending_capture && !dump_presented && !frame_times && !last_frame) {
+            launch_draw(photo_params ? *photo_params : params, tested, on_top); // ==== render thread ====
+            ++presented;
+            ++fps_frames;
         } else if (renderer->draw_frame(photo_params ? *photo_params : params, pending_screenshot || pending_capture || dump_presented ? &capture : nullptr)) {
             ++presented;
             if (dump_presented) {
@@ -2995,6 +3102,7 @@ struct DebugViewer::Impl {
     bool finish() {
         if (open) {
             open = false;
+            join_render();
             renderer->wait_idle();
             flush_present_dump();
             std::cout << "SHUTDOWN clean presented=" << presented << " swapchain_recreations=" << renderer->swapchain_recreations()
@@ -3041,16 +3149,17 @@ DebugViewer::DebugViewer(const DebugViewerOptions& options) : impl_(std::make_un
     if(options.low_camera)std::cout<<"CAMERA LOW (Skate 3 low follow), deck heading body="<<options.board_body_id<<'\n';
 }
 DebugViewer::~DebugViewer() {
+    if (impl_) try { impl_->join_render(); } catch (...) {} // ==== render thread ====
     if (impl_ && impl_->renderer) impl_->finish();
     if (impl_ && impl_->frame_times) { std::fclose(impl_->frame_times); impl_->frame_times = nullptr; }
 }
 bool DebugViewer::frame() { return impl_->frame(); }
-std::shared_ptr<void> DebugViewer::share_window() const { return impl_->window; }
-bool DebugViewer::pump_shared_window(const std::shared_ptr<void>& window) {
+std::shared_ptr<void> DebugViewer::share_window() const { impl_->join_render(); return impl_->window; }
+bool DebugViewer::pump_shared_window(const std::shared_ptr<void>& window) { Impl::join_render();
     return window && std::static_pointer_cast<Win32Window>(window)->pump();
 }
-std::shared_ptr<void> DebugViewer::share_renderer() const { return impl_->renderer; }
-void DebugViewer::prepare_map_pipelines() { if (impl_->renderer) impl_->renderer->prepare_map_pipelines(); }
+std::shared_ptr<void> DebugViewer::share_renderer() const { impl_->join_render(); impl_->renderer_shared = true; return impl_->renderer; }
+void DebugViewer::prepare_map_pipelines() { impl_->join_render(); if (impl_->renderer) impl_->renderer->prepare_map_pipelines(); }
 DebugDraw& DebugViewer::draw() { return impl_->debug; }
 
 bool DebugViewer::publish(const TransformSnapshot& s) {
@@ -3137,18 +3246,18 @@ void DebugViewer::set_extra_actor_poses(std::size_t i, std::vector<Mat4> poses) 
     actor.dirty = true;
 }
 void DebugViewer::set_cas_graphics(const std::array<render::FrameParams::CasGraphic, 5>& graphics) { impl_->cas_graphics = graphics; }
-bool DebugViewer::replace_character(assets::SkaterModel character, std::vector<assets::MaterialMap> maps, std::optional<assets::SkaterModel> board) {
+bool DebugViewer::replace_character(assets::SkaterModel character, std::vector<assets::MaterialMap> maps, std::optional<assets::SkaterModel> board) { impl_->join_render();
     return impl_->replace_character(std::move(character), std::move(maps), std::move(board));
 }
 DebugViewer::CharacterSwap DebugViewer::load_character_swap(const std::filesystem::path& character, const std::optional<std::filesystem::path>& board,
                                                             const std::optional<std::filesystem::path>& material_maps,
-                                                            const std::optional<std::filesystem::path>& native_maps) const {
+                                                            const std::optional<std::filesystem::path>& native_maps) const { impl_->join_render();
     const auto& o = impl_->options;
     auto b = load_bundles(board, character, material_maps, native_maps, o.world_textures && !model_textures_rgba(), o.game_big_dir);
     if (!b.character) throw std::runtime_error("no character read from " + character.string());
     return CharacterSwap{std::move(*b.character), std::move(b.board), std::move(b.maps)};
 }
-void DebugViewer::set_shadow_collection(std::string_view name) {
+void DebugViewer::set_shadow_collection(std::string_view name) { impl_->join_render();
     auto& shadows = impl_->retail_shadows;
     if (!shadows) return;
     const auto found = shadows->named.find(name);
@@ -3161,7 +3270,7 @@ bool DebugViewer::set_character_positions(std::span<const std::array<float, 3>> 
     impl_->cloth_reset = true; // ==== cloth / hair ==== new body shape: the particles start again from their drivers
     return true;
 }
-void DebugViewer::set_extra_actor_look(std::size_t i, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity) {
+void DebugViewer::set_extra_actor_look(std::size_t i, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity) { impl_->join_render();
     const auto slot = impl_->extra_actors.at(i).slot;
     if (slot) impl_->actor_looks[slot - 1] = {red[0], red[1], red[2], 0.f, blue[0], blue[1], blue[2], 0.f, opacity, 0.f, 0.f, 0.f};
 }
@@ -3196,11 +3305,11 @@ std::optional<std::uint32_t> DebugViewer::followed() const { return impl_->follo
 const FreeFlyCamera& DebugViewer::camera() const { return impl_->camera; }
 void DebugViewer::set_camera(const FreeFlyCamera& c) { impl_->camera = c; }
 const CollisionWorld& DebugViewer::collision() const { return *impl_->world; }
-void DebugViewer::set_dynamic_props(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i, std::size_t casters) {
+void DebugViewer::set_dynamic_props(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i, std::size_t casters) { impl_->join_render();
     impl_->renderer->upload_dynamic_props(v, i, casters, std::exchange(impl_->pending_prop_ranges, render::DynamicPropRanges{}));
 }
-void DebugViewer::set_dynamic_prop_ranges(const render::DynamicPropRanges& r) { impl_->pending_prop_ranges = r; }
-bool DebugViewer::update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex> v) { return impl_->renderer->update_dynamic_prop_vertices(first, v); }
+void DebugViewer::set_dynamic_prop_ranges(const render::DynamicPropRanges& r) { impl_->join_render(); impl_->pending_prop_ranges = r; }
+bool DebugViewer::update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex> v) { impl_->join_render(); return impl_->renderer->update_dynamic_prop_vertices(first, v); }
 void DebugViewer::set_park_items(const render::FrameParams::ParkItems& items) { impl_->park_items = items; }
 void DebugViewer::set_world_skatepark(bool skatepark) { impl_->world_skatepark = skatepark; }
 void DebugViewer::hold_collision_changes(std::function<void()> wait) { impl_->collision_readers.push_back(std::move(wait)); }
@@ -3233,7 +3342,7 @@ void DebugViewer::set_killed_it_effect(const std::array<std::array<float, 4>, 3>
     impl_->params.killed_it_rows = rows;
     impl_->params.killed_it_mix = std::isfinite(mix) ? std::clamp(mix, 0.f, 1.f) : 0.f;
 }
-void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->renderer->upload_ui_textures(textures); }
+void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->join_render(); impl_->renderer->upload_ui_textures(textures); }
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
 void DebugViewer::set_world_ribbons(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->ribbon_vertices = std::move(vertices); impl_->ribbon_batches = std::move(batches); }
 void DebugViewer::set_particles(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->particle_vertices = std::move(vertices); impl_->particle_batches = std::move(batches); }
@@ -3250,14 +3359,14 @@ void DebugViewer::set_photo_frame(std::optional<PhotoFrame> photo) { impl_->phot
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
 void DebugViewer::set_zombie_look(bool on) { impl_->zombie_look = on; } // ==== cheat codes ====
 void DebugViewer::set_presentation_held(bool held) { impl_->presentation_held = held; }
-float DebugViewer::render_aspect() const {
+float DebugViewer::render_aspect() const { impl_->join_render();
     const auto e = impl_->renderer->render_extent();
     return e.height ? static_cast<float>(e.width) / static_cast<float>(e.height) : 16.f / 9.f;
 }
-void DebugViewer::update_ui_texture(std::uint32_t slot, const assets::SkateTexture& texture) { impl_->renderer->update_ui_texture(slot, texture); }
-void DebugViewer::request_close() { impl_->window->close(); }
+void DebugViewer::update_ui_texture(std::uint32_t slot, const assets::SkateTexture& texture) { impl_->join_render(); impl_->renderer->update_ui_texture(slot, texture); }
+void DebugViewer::request_close() { impl_->join_render(); impl_->window->close(); }
 std::uint64_t DebugViewer::presented_frames() const { return impl_->presented; }
-std::uint64_t DebugViewer::validation_messages() const { return impl_->renderer->validation_messages(); }
+std::uint64_t DebugViewer::validation_messages() const { impl_->join_render(); return impl_->renderer->validation_messages(); }
 
 } // namespace skate3::viewer
 
