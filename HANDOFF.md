@@ -1,3 +1,14 @@
+PLAYTEST 268869 = main bdb5bac (optimize merged) (2026-11-19, coordinator; user: "right merge all this into the playtest", "give me a
+discord.md for it", "do the notes based from build this 296086").
+- `cmake --build --preset playtest` (373 s; the build regenerated its own world / shadow shaders into build\playtest\generated, so
+  the old stale-src\generated risk no longer applies), then `python tools/make_playtest.py build-dist\Skate3-playtest --build-id
+  268869`: config.ini (input_delay_ms = 0, pad_poll_hz = 60) and gamedata\profile kept; no zip (the user zips with pak.bat).
+- Exe 94.9 MB = 27.3 MB program (was 20.5: optimize embeds the *plain map.frag variants for GPUs without subgroup vote) + 72 MB pack.
+- Checked on copies outside the repo (M:\S3T, deleted after): first start unpacks 1421 files, clean shutdowns, 0 validation
+  messages, no dev paths in the log, living world builds the pros from marquee.big; University warm first frame 6.65 s (872852 exe)
+  -> 4.85 s; tick-paced fixed-camera stadium still (300,82,-300 -> 415,88,-60, --no-character) 0 px different from the 872852 exe.
+- Discord notes: build-dist\playtest-268869-discord.md (everything since 296086: the 872852 list + speed-ups + 60 Hz pad reads).
+
 OPTIMIZE (2026-11-19, Claude side session for the coordinator; user: "optimize the fuck out the game i want it to use multithreading /
 throw anything at it to make it run better without effecting functionality", "aim for idle of around 1000fps ... 1440p at 1k fps",
 "do all your work in downtown as thats the hardest area to run", then "u done any multithreading ... wait time on gpu is kinda high
