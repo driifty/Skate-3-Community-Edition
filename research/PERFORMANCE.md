@@ -155,6 +155,61 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
   0 px. `--validation`: 0 messages. World opaque pass 0.97 -> 0.89 ms; GPU 1.53 -> ~1.40 ms; 619 -> 662-678 fps.
 - MSAA (a look setting, untouched): 4x 632 fps, 2x 678, off 709 (GPU 1.50 / 1.36 / 1.27 ms): not the lever.
 
+### 4.9 Physics: joint / drive rows with every value in a register (src/joint_solver.cpp, e0b9483)
+
+- `kernel::joint_row` / `drive_row` keep a row's lanes in SSE registers for the whole row (VMX reference semantics: denormals
+  flushed on operands and results, nmsub = -fma(a, b, -c), min / max as compare + blend, negation as a sign-bit xor) with one
+  NaN check per row; a row with a NaN falls back to the per-operation path. MSVC folded a literal zero vector (0 + x -> x,
+  fma(a, b, 0) -> a * b), which turned -0 into +0 in one drive impulse: the zero is now opaque (`opaque_zero`, a volatile load).
+- `skate3_joint_tests fast_path_identical` (6000 trials x 3 passes, 7.2M words) and the golden run: identical. Physics tick
+  2.44 -> 1.05 ms (`SKATE3_SOLVER_FAST=0` for the old path).
+
+### 4.10 Hitches: AI skaters' animation graphs built before they spawn (living_world_system.hpp, 9cfa361)
+
+- An AI skater built its GraphDriver (graph instances, controllers) on the frame it appeared: ~9 ms. The leader graph assets
+  load on a worker (`graph_preload_`) and a driver per stance is prebuilt on a worker (`start_prebuild` / `take_driver`); the
+  spawn takes a ready one (~0.7 ms) and starts the next. Same driver, same inputs.
+
+### 4.11 Hitches: animation clips prepared on a worker after loading (animation/host, dd02e9f)
+
+- `PoseEvaluator::evaluate` decoded (VBR) and copied a clip on the frame the skater first used it: 1.5-3.5 ms spikes on a ride
+  (`SKATE3_ANIM_SPIKE_MS=<ms>` prints the steps of every slow `SkaterAnimation::advance`). `StockAnimation::start_warming`
+  prepares all 3324 clips on a below-normal worker (~0.5 s, 181 MB); `clip()` decodes outside its lock, so the game never waits
+  for another clip. `StockAnimation::shared(root)`: the player's graph and the AI GraphAssets loaded the same banks twice (one
+  145 ms load gone), and `AnimationFrames::decode` hands the decode over uncached (each clip was held twice).
+- Ride (real time, 60 s): worst frame 20 -> 5.7 ms, frames over 8 ms 2 -> 0; private memory +154 MB. `SKATE3_ANIM_WARM=0`
+  keeps the old way; `SKATE3_ANIM_WARM_TRACE=1` prints the warm-up.
+
+### 4.12 Load: BIG lookups, dropper models, world cells, file reads (037c8eb)
+
+- `BigArchive::find`'s case-blind passes lowered a copy of every entry name per lookup (two thirds of the dropper models' load
+  time): compared in place now, same passes and results.
+- The 119 dropper catalogue models decode on workers up front; the palette loop takes them in catalogue order (notes, skips and
+  failures print as before).
+- `WorldArchive::for_each_asset` reads and decompresses cells on workers (8 ahead) and visits them in cell order; the in-game
+  callers drop its stats, so `conflict_stats=false` skips hashing every payload. World DMO scan 283 -> 154 ms.
+- 20 load-path reads (animation banks, state graphs, audio packs, TU3 image scans, saves) went through `istreambuf_iterator`
+  byte by byte: `io::read_rest` (64 KB reads, the same bytes).
+
+### 4.13 Load: the collision chain beside the visual chain (debug_viewer.cpp, 42230bb)
+
+- After the district decode the steps ran one after another: collision tree (~130 ms), collision render mesh (~26 ms),
+  fingerprint (~59 ms), then park palette, world materials (~215 ms) and the visual map (~210 ms). The collision steps read only
+  the collision asset, the visual steps only the visual map: the collision chain now runs on a worker beside the visual chain and
+  is joined before the renderer step (`LOADING collision chain ...` line).
+
+### 4.14 Load + hitches: the off-board BoardWorld built in parallel (offboard_contacts.cpp, 18cb7b0)
+
+- After the world loaded the main thread waited ~360 ms for the prebuilt BoardWorld (610 ms on one worker); the dropper world
+  copy rebuilds it in the background whenever props change. Per-triangle validity, bounds and centres now fill in fixed chunks;
+  the triangle hierarchy's top halves build on their own threads into pre-sized nodes numbered as the serial pre-order build.
+  `skate3_board_world_split_tests` builds a 300k-triangle world both ways (`BoardWorld::set_parallel_build`): identical
+  `structure_fingerprint()` and line candidates. Build 610 -> 220 ms, wait 360 -> 0 ms (`LOADING board world` lines;
+  `SKATE3_BOARD_BUILD=serial` for A/B).
+
+Load timeline now (golden DownTown run, warm, `LOAD_TIMING`): loading screen ~1.3 s, world loaded ~3.95 s, first frame
+~4.55-4.65 s (interleaved A/B; it was ~5.5 s before 4.12, 7.2 s on main).
+
 ## 5. Result (DownTown, 2560x1440, living world, idle; both exes with power throttling off, interleaved)
 
 | | unmodified (main 0da3dce) | optimize |
@@ -171,7 +226,12 @@ A real ride (60 s, real time) on the optimize build: median frame 1.6 ms; the fr
 - GPU ~1.35-1.4 ms (world opaque ~0.89): the limit. Cheaper further without changing a pixel is hard: the world pass is one
   uber-shader holding all 73k lines of translated TU3 world programs; a depth pre-pass or front-to-back order would change which of
   two exactly equal depths wins (coplanar overlaps), and per-program pipelines can change the driver's FMA contraction.
-- Physics tick ~2.4 ms every 16.7 ms (50 Gauss-Seidel iterations over every row, sequential): a longer frame once a tick. More
-  SIMD in the solver rows (register-resident vectors, one NaN check per row) is the next CPU item.
-- Load: district read 0.9 s, texture upload 0.65 s, geometry 0.2 s, world materials 0.3 s, start-up WAVs / clip bank before the
-  loading screen.
+- Physics tick ~1.05 ms since 4.9 (was ~2.4 ms).
+- Load: Vulkan instance + swapchain ~0.4 s (driver and overlay layers), district read + decode ~0.8 s (~300 MB read), texture
+  upload ~0.42 s, world materials ~0.2 s and the visual map ~0.2 s (now beside the collision chain), before the loading screen:
+  TU3 image LZX ~0.15 s, the pedestrian clip bank, the crossbar tables scan, UI textures. Muted runs also load the FE sounds from
+  the decoded WAV folder; with sound on the audio engine path is used, so that is a test-run cost only.
+- Loading-screen smoothness: one gap of ~360 ms without a loading frame (`LOADING presentation max_gap_ms`).
+- Harness: `optimize-run.ps1` restores `-Env` values after each run (before, a value leaked into later runs of the same call).
+  The render thread's one-off `WORLD_SHADOW` line can splice into a `TRACE` line (stdout from two threads): gcmp then reports
+  TRACE + WORLD_SHADOW; de-interleaved the values are equal.
