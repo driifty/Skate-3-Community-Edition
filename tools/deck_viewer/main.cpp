@@ -9879,7 +9879,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== world DMOs ==== CensusMan's dynamic-object turn (world_dmos.hpp): every 4th lab tick (EvaluateCensus 826B71F0's round robin), the
         // cull then the spawn around the skater (local_skater's position / velocity, as the living world's census); a map's first evaluation is the
         // initial fill (budget 100). The live props with a world locator's id are its objects.
-        const auto world_dmo_census=[&]{
+        const auto world_dmo_census=[&]{const skate3::viewer::frame_profile::Scope profile_census(skate3::viewer::frame_profile::census); // HOST diagnostic
             const auto stem=options.map.stem().string();
             if(world_dmos::locators.empty()||world_dmos::stem!=stem)return;
             if(dropper_live::dragging||push_live.active)return;                       // HOST: a prop index is held (RB carry / off-board pushing)
@@ -11404,7 +11404,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     menu->pad_triggers={std::max(menu->pad_triggers[0],menu_test_pad.lt),std::max(menu->pad_triggers[1],menu_test_pad.rt)};}
                 menu->park_edit().trace_keys=!menu_inputs.empty(); // the editors' key-code trace for the controls tests
                 menu->set_challenge_active(mission_host&&mission_host->follow_active());
-                menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);
+                {const skate3::viewer::frame_profile::Scope profile_hud(skate3::viewer::frame_profile::hud);menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);} // HOST diagnostic scope
                 if(pad_trace){ // ==== pad poll rate ==== each button press the menus got (their `pressed`: down now, up last frame)
                     if(const WORD pressed=static_cast<WORD>(menu_buttons&~pad_trace_menu_buttons))
                         std::cout<<"PAD_MENU frame "<<viewer.presented_frames()<<" read "<<pad_reads<<" pressed 0x"<<std::hex<<pressed<<std::dec
@@ -12644,7 +12644,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const float hand_time=(static_cast<float>(lab.ticks())+alpha)*lab.timestep();
                     viewer.set_character_hand_curl(.72f+.10f*std::sin(hand_time*2.1f));
                 }
-                if(!lw_pedestrians.empty()||!lw_vehicles.empty()||!lw_ai_skaters.empty()||lw_system){ // ==== living world ==== advance by the physics ticks since the last frame, then pose
+                if(!lw_pedestrians.empty()||!lw_vehicles.empty()||!lw_ai_skaters.empty()||lw_system){const skate3::viewer::frame_profile::Scope profile_lw(skate3::viewer::frame_profile::living_world); // ==== living world ==== advance by the physics ticks since the last frame, then pose
                     const auto ticks=lab.ticks();const float dt=static_cast<float>(ticks-std::min(ticks,lw_last_tick))*lab.timestep();lw_last_tick=ticks;
                     if(lw_system){ // the population at the Free Play sliders' density (pause menu FreeSkateOption model)
                         lw::Settings settings;
@@ -13342,6 +13342,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(menu_test_pad.frames>0){spawner_pad.wButtons|=menu_test_pad.buttons;spawner_pad.bLeftTrigger=std::max(spawner_pad.bLeftTrigger,menu_test_pad.lt);
                     spawner_pad.bRightTrigger=std::max(spawner_pad.bRightTrigger,menu_test_pad.rt);}
                 world_spawner::trace=!menu_inputs.empty(); // the controls tests' evidence (park_editor::trace_controls)
+                const skate3::viewer::frame_profile::Scope profile_spawner(skate3::viewer::frame_profile::spawner); // HOST diagnostic
                 world_spawner::tick(viewer,*menu,{{f(d[4]),f(d[5]),f(d[6])},{f(d[24]),f(d[25]),f(d[26])},{f(d[8]),f(d[9]),f(d[10])},spawner_pad,
                                                   options.screenshot?1.0/60.0:frame_seconds,steps/60.0});
             }
