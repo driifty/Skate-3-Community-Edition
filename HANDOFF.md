@@ -1,3 +1,21 @@
+OPTIMIZE (2026-11-19, Claude side session for the coordinator; user: "optimize the fuck out the game i want it to use multithreading /
+throw anything at it to make it run better without effecting functionality", "aim for idle of around 1000fps ... 1440p at 1k fps",
+"do all your work in downtown as thats the hardest area to run"). Branch `optimize` off main 0da3dce, worktree `..\skate3-optimize`
+(junctions private, work, .deps, local, research\private, src\generated), test build `.TESTING BUILDS\builds\optimize` (game preset,
+-DSKATE3_DEPS_DIR = main's .deps; its cache adds /Zi + /DEBUG /OPT:REF /OPT:ICF for profiler symbols, same code). Not merged, not
+pushed. Write-up: research/PERFORMANCE.md (method, numbers, every change and its proof). Session notes: side-session notes `optimize.md`.
+- Rule kept throughout: the 60 Hz sim bit-identical (golden DownTown live-script run: POS / PARTS / TRACE / TARGETS / OFFBOARD / ANIM
+  lines + SKATE3_SKIN_HASH hashes of every skinned vertex, compared kind by kind against the unmodified game), the uploaded GPU data
+  byte-identical (SKATE3_VERIFY_BOARD_UPLOAD=1), no FP policy change (/fp:strict on skate3_core untouched).
+- DownTown 2560x1440 idle (living world): ~150-165 fps -> ~495 fps (frame 6.0-6.4 -> ~2.0 ms). Now GPU-limited (~1.45 ms, world opaque
+  pass ~0.95 ms with 4x MSAA). Launch -> first frame (warm): 9.0 -> 6.7 s.
+- Commits: 0893e3b in-place SSE skinning + changed-range vertex upload + shadow top fold; 32b8284 solver passes inline SSE / FMA3
+  (SKATE3_SOLVER_FAST=0); df34ab7 parallel cull / player skinning, ReBAR vertex stream, SKATE3_GPU_PASSES; 6d74e37 parallel collision
+  tree (identical nodes); 3c38ecb BoardWorld / TrajectoryWorld on workers; 490c8ba shared db.big parse; dff0f7a AES-NI + 64 KB reads.
+- Tools: tools/perf_sampler (target skate3_perf_sampler, not built by default: suspends threads ~1 kHz, DbgHelp stacks, .txt / .folded
+  / .timeline). Measuring scripts in the notes folder (optimize-run / -profile / -loadprof / -golden .ps1, gcmp.py, psum.py, tline.py).
+- Checks: ctest 212 / 212 at 490c8ba (Release, the test build); golden run identical after every commit; nothing played by a person.
+
 PAD READS AT 60 HZ (2026-11-18, Claude side session for the coordinator; user: "add 60hz polling to the controller instead of the
 unlimited were doing"). Branch `pad-60hz` off main c92cdb1, worktree `..\skate3-pad-60hz` (junctions private, work,
 research\private, src\generated, .deps, local), test build `.TESTING BUILDS\builds\pad-60hz` (game preset, -DSKATE3_DEPS_DIR =

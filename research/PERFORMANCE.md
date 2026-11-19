@@ -67,3 +67,60 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
 - Checks: golden run identical (sim lines + 1300 SKIN_HASH lines), `SKATE3_VERIFY_BOARD_UPLOAD=1`: 0 mismatches.
 - Result (two interleaved pairs, ms per frame): frame 6.09 / 5.99 -> 2.36 / 2.43; render 3.83 / 3.77 -> 1.43 / 1.47; actor
   skinning 1.36 -> 0.53; **fps 164.5 / 166.9 -> 425.0 / 412.4**. GPU 1.4-1.5 ms (unchanged work).
+
+### 4.2 Solver passes: the reference VMX lane operations inline (src/joint_solver.cpp, src/contact_solver.cpp)
+
+- The reference backend reached every VMX lane through a function pointer, then the CRT's fmaf (which already uses the FMA3
+  instruction: 0.56 ns a call against 0.43 inline; identical bits over 125M cases incl. NaN / inf / denormal operands).
+- `SimdOp` (joint and drive passes) runs each vector op's four lanes with SSE + FMA3 doing the reference's own steps (denormal
+  flush of operands and result, `-fma(a, b, -c)` for nmsub, `minps` / `maxps` = `(a < b) ? a : b` on flushed words); `FastOps`
+  (contact pass) calls the same lane ops inline. A NaN operand takes the backend's functions (NaN payload rules depend on the
+  instruction form). Used only when the backend is `reference_*_candidate()` and the CPU has FMA3 + OS YMM state
+  (`vmx_reference_fast.cpp`); `SKATE3_SOLVER_FAST=0` / `set_reference_fast_path(false)` for A / B.
+- Checks: `skate3_joint_tests` fast_path_identical (18000 random joint / drive / contact passes, 7.2M words); golden run identical.
+- Result: physics tick ~3.9 -> ~3.4 ms; fps ~425 -> ~450. The passes stay ~26 % of the main thread (50 Gauss-Seidel iterations
+  over every row: inherently sequential).
+
+### 4.3 Culling, player skinning, vertex memory (renderer / viewer)
+
+- `cull_clusters`: 8 fixed contiguous chunks of model groups on the pool, joined in chunk order with keep()'s range rule
+  (`SKATE3_VERIFY_CULL=1` compares with one pass, `SKATE3_CULL_THREADS=1` for A / B). cull 0.35 -> 0.15 ms, record 0.59 -> 0.38.
+- The player's board and character skin in fixed vertex chunks (`skin_*_vertices_range`); `lround_exact` replaces the CRT
+  `lroundf` in the tangent quantisation (x - trunc(x) is exact below 2^22). Skinning 0.52 -> 0.22 ms a frame.
+- The dynamic stream sits in DEVICE_LOCAL | HOST_VISIBLE memory when the device has it (`SKATE3_DEVICE_MAPPED=0` = host memory):
+  GPU 1.54 -> ~1.46 ms.
+- `SKATE3_GPU_PASSES=1`: GPU milliseconds between draw()'s checkpoints. DownTown 2560x1440, 4x MSAA: world opaque 0.91-0.99 ms of
+  ~1.45 (pixel-bound: 0.26 ms at 1280x720), shadow cascades + world shadow ~0.2, characters 0.12, post + UI 0.07, present 0.02.
+- Result: fps ~450 -> ~495; the frame now waits ~0.5 ms on the GPU fence (OBS capture + Wallpaper Engine share the GPU here).
+
+### 4.4 Load: collision tree, off-board worlds, db.big, TU3 image (DownTown launch -> first frame)
+
+| step | before | after |
+|---|---|---|
+| collision tree (1545252 triangles) | 1.27 s, one thread | 0.19 s |
+| BoardWorld + TrajectoryWorld margin pass | ~1.3 s on the main thread before the first frame | on workers during setup |
+| db.big parsed by every loader | ~0.25 s each, many times | once per process, shared |
+| TU3 image AES-128 CBC + byte-wise file reads | ~0.4 s before the loading screen | AES-NI, 64 KB reads |
+| **launch -> first frame (warm)** | **9.0-9.1 s** (14.4 s cold in the very first baseline) | **6.7 s** |
+
+- Collision tree: each subtree's node count follows from its triangle count, so subtrees build in parallel into their pre-order
+  slots, each node running build()'s steps on its own range (nth_element over (centroid, index) with the same total order).
+  `SKATE3_COLLISION_BUILD=serial`, `SKATE3_VERIFY_COLLISION_TREE=1` / `static_tree_matches_serial_build()`: DownTown identical
+  node for node; collision_contracts checks a 300k-triangle world with tied centroids.
+- Off-board worlds: started right after `viewer.collision()` exists; `DebugViewer::hold_collision_changes` makes collision
+  changes wait for them, and their sites take them only while `CollisionWorld::generation()` is unchanged (else built in place).
+- `assets::shared_attrib_database(path)`: keyed by path, size and write time, parsed by the first caller; AttribDatabase's const
+  members keep no caches. The read-only loaders use it (memory unchanged: the audio engines used to keep their own copies).
+- `Aes128Decrypt::cbc` uses AES-NI when available (`cbc_portable` = the table code, the fallback and the test reference);
+  `skate3::io::read_rest` replaces character-by-character whole-file copies.
+- Checks: golden run identical after each; ctest 212 / 212 at 490c8ba (one earlier -j 8 run had `cas_animation_playback`
+  fail once: it rewrites one temp file four times; passes alone, in 10 parallel repeats and on main: a pre-existing flake).
+
+## 5. Where the time is now (DownTown idle, 2560x1440, ~495 fps)
+
+- GPU ~1.45 ms (world opaque pass ~0.95): the limit. Making the world pass cheaper without changing a pixel is hard: it is one
+  uber-shader holding all 73k lines of translated TU3 world programs (docs/rendering/WORLD_MATERIALS.md "Map shader variants");
+  a depth pre-pass or front-to-back order would change which of two exactly equal depths wins (coplanar overlaps), and per-program
+  pipelines can change the driver's FMA contraction (last-bit colour changes). Not done.
+- Main thread ~2.0 ms: physics tick ~3.4 ms every 16.7 ms (~0.4 ms a frame at this rate, a 3.4 ms longer frame once a tick),
+  renderer draw ~0.4 (recording 0.38 incl. cull), skinning 0.22, living world / AI graphs ~0.2, HUD movies ~0.07.
