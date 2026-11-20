@@ -39,6 +39,19 @@ user's playtest save: a long hoodie-coloured spike from the head to the set's or
 - In-game (hidden runs, CAS set, `--mission-shot-at` captures): every male entry on the default skater and on a copy of
   the user's playtest save (male, plaid ROPA shirt, cap), every female entry 1..9: all render cleanly at the chest camera.
 
-## 2. Volume sliders only apply after leaving the menu
+## 2. Volume sliders only apply after leaving the menu - FIXED
 
-(in progress)
+- Cause: Options > Audio Settings writes GameSettings at once and main.cpp writes the sliders into the game's MixMap every
+  frame (Master input 1 = music, input 2 = SFX), but the MixMap only TICKED inside the gameplay tick
+  (BoardRollingAudio::update). The pause menu holds the game (no ticks), so the Music object's volume output and the
+  Ambience object's outputs kept their old values until play resumed. (FE cues already took the SFX slider live.)
+- TU3: AudioSystem::Update 0x82485190 runs every frame whatever the game is doing (research/AUDIO_CORE_PORT.md), so its mixer
+  follows the sliders at once.
+- Fix: a held frame (`pad_sim_held`: the last frame ran no game tick by design) ticks the shared MixMap once after this
+  frame's inputs (BoardRollingAudio::held_tick, dt = the frame, max 0.1 s) and hands the world ambience its outputs
+  (WorldAmbienceAudio::refresh_shared_outputs); before the Music object's output is read. Gameplay frames are unchanged (the
+  game tick still ticks it; frames between ticks at high frame rates do not tick).
+- Not ported (as before): TU3's Pause object (MAIN object; in0 / in2 silence the world while paused).
+- Check (hidden, `--audio-out wav:`, scratch profile, University, music playing): pause > Game Settings > Audio Settings,
+  Music Volume 10 x left: before the fix the recording stayed at ~-29 dB for the whole menu; after it it falls to ~-49 dB
+  (the ambience floor) within the presses. Then SFX Volume 10 x left: -46 dB -> silence, still in the menu.

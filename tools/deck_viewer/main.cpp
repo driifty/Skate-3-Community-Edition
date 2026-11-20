@@ -13302,6 +13302,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(board_slide_audio)board_slide_audio->set_user_gain(object_gain);
                 if(ambience_audio)ambience_audio->set_user_gain(ambience_audio->on_engine()?object_gain:sfx_gain); // on the engine it reads the game's MixMap
                 if(world_emitters)world_emitters->set_user_gain(object_gain);
+                // ==== volume sliders ==== while the game is held (pause menu, menus) no game tick runs, and the MixMap only ticked in
+                // the game tick: the Options sliders (Master inputs 1 / 2) reached the music and the ambience only after the menu
+                // closed. TU3's AudioSystem::Update 0x82485190 runs every frame whatever the game is doing, so its sliders act at once:
+                // a held frame ticks the shared MixMap after this frame's inputs and hands the ambience its outputs.
+                bool held_mixer_ticked=false;
+                const auto held_mixer_tick=[&]{
+                    if(held_mixer_ticked||!pad_sim_held||!board_audio)return;
+                    held_mixer_ticked=true;
+                    board_audio->held_tick(static_cast<float>(options.screenshot?1.0/60.0:frame_seconds));
+                    if(ambience_audio)ambience_audio->refresh_shared_outputs(board_audio.get());
+                };
                 if(music_system){ // ==== music ==== profile mode, FE state, MixMap inputs, then the per-frame update
                     auto& gs=menu->game_settings();
                     // HOST diagnostics: SKATE3_TEST_MUSIC_OFF=1 puts the music slider at 0 (mix measurements against
@@ -13313,6 +13324,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                            :viewer::audio::FeMusicState::in_game);
                     if(world_emitters)music_system->set_zone(world_emitters->music_zone(),music_speed_kmh,music_bailed,static_cast<float>(frame_seconds));
                     if(board_audio)board_audio->set_music_inputs(music_system->playing(),gs.music_volume,music_system->zone_inside(),music_system->zone_latched());
+                    held_mixer_tick(); // ==== volume sliders ==== (above) before the Music object's output is read
                     const auto level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
                                                 :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
 #if defined(SKATE3_HAS_MISSIONS)
@@ -13378,6 +13390,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(music_system->playing()&&music_system->vol_type()!=last_vol_type){last_vol_type=music_system->vol_type();
                         std::cout<<"MUSIC volume type now "<<last_vol_type<<" level "<<level<<'\n';}
                 }
+                held_mixer_tick(); // ==== volume sliders ==== no music: the world's sounds still follow the SFX slider
                 session.settings=menu->freeskate_options_model();
 #if defined(SKATE3_HAS_MISSIONS)
                 if(const auto challenge_action=menu->take_challenge_action();!challenge_action.empty()&&party&&party->running()){ // ==== Party Play ==== the "#Party Play" rows
