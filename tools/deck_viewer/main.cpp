@@ -14264,8 +14264,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::reset_happened=menu&&menu->object_dropper_open();}
                         reset_held=reset;
                         if(menu){auto& quick=menu->phone_list_model(); // the quick menu's object dropper / reset rows (were greyed out)
-                            const bool any=!live.empty();
-                            if(!quick.object_dropper||quick.reset_all_objects!=any){quick.object_dropper=true;quick.reset_all_objects=any;if(auto* q=menu->phone_list_screen())q->refresh();}}
+                            // TU3: the Y "Reset All Props" row (GetPhoneListCanResetAllObjectsOption 82661180 -> 826691D0) is a skate
+                            // park world's (offline), whether props are down or not; never in the open world, where the music rows
+                            // follow the B row. AreWeInSkatePark names the B row "Edit Park" there (LB + B opens the editor).
+                            const bool park=menu->in_park_world;
+                            if(!quick.object_dropper||quick.reset_all_objects!=park||quick.in_skate_park!=park){
+                                quick.object_dropper=true;quick.reset_all_objects=park;quick.in_skate_park=park;if(auto* q=menu->phone_list_screen())q->refresh();}}
                     }
                     { // ==== object dropper ==== hold RB as the skater to drag a prop (HOST: --host-prop-drag / --drag-test only)
                         // host_drag: this block started the drag. The retail grab (PhysState_OffBoard_Pushing, pushing_state_update) also
@@ -14449,7 +14453,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(lb&&!menu->active()){
                             if(!quick->is_open())menu->queue_fe_sound(0x61F19941u); // PhoneList ReceiveInput 826682B0: fe cellphone_activate on opening
                             quick->open();
-                        }else quick->close();
+                            // D-pad Left / Right while it is open (PhonelistHUD::ReceiveInput 826682B0: AptDLeft / AptDRight, the
+                            // .repeat pulses: one on the press, then one every 12 ticks held), only while the music rows show:
+                            // FE sound 0xDB6349B1 + MusicSystem +0x685 (restart) / 0xAEC71C38 + +0x686 (next).
+                            const auto pulse=[&](bool held,int& ticks){
+                                if(!held){ticks=-1;return false;}
+                                if(ticks<0){ticks=0;return true;}
+                                ticks+=steps;if(ticks>=12){ticks-=12;return true;}return false;};
+                            const bool restart=pulse((marker_buttons&XINPUT_GAMEPAD_DPAD_LEFT)!=0,restart_ticks);
+                            const bool next=pulse((marker_buttons&XINPUT_GAMEPAD_DPAD_RIGHT)!=0,next_ticks);
+                            if(music_rows&&restart){menu->queue_fe_sound(0xDB6349B1u);music_system->restart_song();std::cout<<"QUICK_MENU restart song\n";}
+                            if(music_rows&&next){menu->queue_fe_sound(0xAEC71C38u);music_system->next_song();std::cout<<"QUICK_MENU next track\n";}
+                        }else{quick->close();restart_ticks=next_ticks=-1;}
                     }
                     menu->set_teleport_progress(marker_progress);
                 }
@@ -14465,6 +14480,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::optional<viewer::host::ReplaySample> reel_sample;bool reel_playing=false; // ==== career story ==== a highlight reel's scene: the recorded frame shown
             if(camera_rig&&camera_started){ // presentation: interpolate the tick-rate camera with the same phase as the bodies
                 const auto lerp3=[&](float a,float b){return std::lerp(a,b,alpha);};
+                        // ==== LB quick menu ==== the music rows (GetPhoneListCanShowMusicOption 826611A8): Restart Song / Next Track
+                        const bool music_rows=music_system&&music_system->quick_menu_music_available(menu->game_settings().music_volume);
+                        if(model.music!=music_rows){model.music=music_rows;quick->refresh();}
+                        static int restart_ticks=-1,next_ticks=-1;
                 FreeFlyCamera cam;cam.position={lerp3(camera_previous.position[0],camera_current.position[0]),lerp3(camera_previous.position[1],camera_current.position[1]),lerp3(camera_previous.position[2],camera_current.position[2])};
                 const float dyaw=std::remainder(camera_current.yaw-camera_previous.yaw,6.28318531f);
                 cam.yaw=camera_previous.yaw+dyaw*alpha;cam.pitch=lerp3(camera_previous.pitch,camera_current.pitch);cam.fov_y=lerp3(camera_previous.fov_y,camera_current.fov_y);cam.roll=lerp3(camera_previous.roll,camera_current.roll);
