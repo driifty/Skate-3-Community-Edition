@@ -1,3 +1,14 @@
+CAREER-STORY CUTSCENE CAST + INVISIBLE SIGN-UP FIX MERGED INTO MAIN 20c4d3a / 04c5327 (2026-11-20, coordinator; user: "cool looks
+good merge this shi into main then look into why tf hes invis here also, pull from main").
+- career-story took main 97dcd2a (bugfix-nov20) first (4d78843, no conflicts), then merged as 20c4d3a: cutscene cast members carry
+  their own recipe boards on the clip's SKATEBOARD_ROOT (Shingo's missing board), 02's pedestrians and 04's four zprop_* props
+  (built from livingworld.big at run time) are placed, 06_Coach_Frank_Intro has its cast on the Skate School map
+  (research/CAREER_STORY.md section 45).
+- 04c5327: DebugViewer::set_extra_actor_look ignores an instance without a pose. Actors of one model share a look slot, and a
+  hidden sign-up (or the hidden Anywhere photographer) wrote opacity 0 over the drawn one: Attiba at the First Thrasher Photo
+  sign-up drew only his shadow. A / B hidden runs at photo_univ_02: build-main before = nobody, after = Attiba.
+- Checks: build-main ctest 222 / 222. Playtest NOT rebuilt; nothing pushed. Branch career-story + worktree kept.
+
 BUGFIX-NOV20 MERGED INTO MAIN 4b70a56 (2026-11-20, same side session; user: "merge the shi you done ive tested it all its good").
 - Rebased the 13 branch commits onto main 4039114 (only HANDOFF.md conflicted: entries kept, newest first), merged --no-ff. All
   nine items of the three entries below are in main: hoodie spike, volumes, Resume Career, replay living world, gender outfits,
