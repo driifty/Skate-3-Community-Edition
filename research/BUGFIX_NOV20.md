@@ -89,3 +89,26 @@ select make sure it works in there too".
 - Check (hidden, `--audio-out wav:`): Career > Game Settings > Audio, SFX and Music to 0, then the Free Play picker / Edit
   Skater. main's build (build-main exe): ~-30 dB music for the whole picker visit. This branch: silence in the picker and in
   Edit Skater (before the seeding a ~0.2 s -33 dB blip at the set's first frame; gone after it).
+
+## 4. Pedestrians did not play back in replays - FIXED
+
+- Before: the recorder (viewer/examples/replay_host.hpp) kept the board, the skater's joints, the camera and the hips per sim
+  tick; the living-world actors were not recorded (research/REPLAY_EDITOR.md "M living-world actors ... are not recorded (TU3
+  records them: LivingWorldPresentation ...)"). The editor holds the game, so the crowd, the traffic and the AI skaters stood
+  frozen in their pause-time poses for the whole replay.
+- Fix: every kept sample also records the extra actors as the viewer draws them that frame (after every system has posed
+  them: living world, sign-up characters, NIS cast): each shown instance's joint poses packed (unit quaternion, millimetres from
+  the actor's origin and a scale per axis, all 16-bit: 20 bytes a joint; an unpackable actor keeps its matrices) and the actor
+  look slots (colours, fade). Playback blends an actor shown in both samples (rotation as the skater's blend, translation and
+  scales lerped) and draws the recorded set over the held world each editor frame (others hidden), then the living world takes
+  over again when the editor closes. New DebugViewer getters extra_actor_poses / extra_actor_looks / set_extra_actor_looks.
+  The crowd's skin matrices carry ~0.3 % shear and the feet ~1 % non-uniform scale (measured); the packing keeps the scale
+  per axis and drops the shear (< 1 %).
+- Memory: University with living world on, ~19 actors shown: ~24 KB a tick, ~130 MB for a full 5400-tick (90 s) recording
+  (`REPLAY_RECORDING ... actors N KB` with --replay-trace; REPLAY_FRAME lines now print `actors N`).
+- Checks: ctest replay_recorder_tests (pack / unpack within 1 mm, a 1 % non-uniform scale kept, shear refused, actors made only
+  for kept frames, blending halfway, an actor new in the newer sample taken as it is). Hidden run (living world, 800 frames,
+  Back replay, RB play, SKATE3_REPLAY_SHOTS): 18-20 actors per editor frame; frames at take time 4.7 s and 10.9 s show the
+  pedestrians at different places, walking.
+- Not done: Replay Mode's "skaters visible" flag (the recorded AI skaters are always drawn); particles and audio still not
+  recorded.

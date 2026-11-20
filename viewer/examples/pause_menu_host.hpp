@@ -827,9 +827,10 @@ public:
     }
     // ==== replay editor ==== (replay_host.hpp, research/REPLAY_EDITOR.md) The recording runs while the game runs: one sample of
     // the presentation per sim tick, stamped with its presentation time (TU3 DataSysMan, 5400 frames).
-    void replay_capture(double time,bool cut,const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,Vec3 hips){
+    // `actors_from`: the viewer whose living-world actors (as drawn this frame) go into the sample too (replay_host.hpp record_actors).
+    void replay_capture(double time,bool cut,const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,Vec3 hips,const DebugViewer* actors_from=nullptr){
         if(pause_fe->active())return; // the sim is held (PauseMan) while a pause screen is up
-        replay_rec_.capture(time,cut,snapshot,joints,camera,hips);
+        replay_rec_.capture(time,cut,snapshot,joints,camera,hips,actors_from);
         replay_model_.seconds=replay_rec_.seconds();
     }
     bool replay_active()const{return replay_screen_&&replay_screen_->is_open();}
@@ -874,6 +875,7 @@ public:
         const auto s=replay_rec_.sample(replay_rec_.first()+take.param*take.length);
         viewer.publish(s.snapshot);
         viewer.set_character_joint_poses(s.joints);
+        ReplayRecorder::apply_actors(viewer,s.actors); // ==== living world in replays ==== the recorded pedestrians / traffic / AI skaters
         const auto av=replay_rec_.avatars(s);
         const auto pose=replay_screen_->camera_pose(av);
         const auto eye=replay_screen_->resolve_collision(pose,av);
@@ -889,13 +891,13 @@ public:
             if(on(take.saturation))look.saturate=take.saturation.value(p).near_value;
             if(on(take.tint)){const auto k=take.tint.value(p);look.tint=std::array<float,4>{k.near_x,k.near_y,k.far_y,k.far_x};} // 65 66 69 68
             const auto& mode=replay_screen_->replay_mode_flags();
-            look.green_screen=mode[0];look.player_visible=mode[1]; // [2] skaters visible: the port replays no other skater (MISSING)
+            look.green_screen=mode[0];look.player_visible=mode[1]; // [2] skaters visible: the recorded AI skaters are drawn whatever it says (MISSING: not wired)
             viewer.set_replay_look(look);
         }
         ++replay_frames_;
-        if(replay_trace_&&replay_frames_==1)std::cout<<"REPLAY_RECORDING "<<replay_rec_.size()<<" frames, "<<replay_rec_.seconds()<<" s, in time order "<<(replay_rec_.ordered()?"yes":"NO")<<'\n';
+        if(replay_trace_&&replay_frames_==1)std::cout<<"REPLAY_RECORDING "<<replay_rec_.size()<<" frames, "<<replay_rec_.seconds()<<" s, actors "<<(replay_rec_.actor_bytes()>>10)<<" KB, in time order "<<(replay_rec_.ordered()?"yes":"NO")<<'\n';
         if(replay_trace_){
-            std::cout<<"REPLAY_FRAME "<<replay_frames_<<" dt "<<seconds<<" param "<<take.param<<" t "<<(s.time-replay_rec_.first())<<" mode "<<replay_screen_->mode()
+            std::cout<<"REPLAY_FRAME "<<replay_frames_<<" dt "<<seconds<<" param "<<take.param<<" t "<<(s.time-replay_rec_.first())<<" actors "<<s.actors.shown.size()<<" mode "<<replay_screen_->mode()
                 <<" clips "<<take.camera.count()<<" cam "<<static_cast<int>(assets::replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(take.param))].selectors))
                 <<" scale "<<take.time.value(take.param).scale<<" shake "<<take.shake.value(take.param).type<<" heads "<<take.start_head<<','<<take.end_head
                 <<" popup "<<(replay_popup_&&replay_popup_->is_open())<<" help "<<(replay_help_&&replay_help_->is_open())<<" edit "<<replay_screen_->camera_edit_active()
