@@ -8905,7 +8905,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // play 2026-11-14: the follow distance grew while the player ran beside the leader) - else the deck as before.
                 // HOST: his hips less the bind hip height, so the point stays at board height.
                 std::array<float,3> player_at{f(b[4]),f(b[5]),f(b[6])};
-                if(lab.skater()&&rf::state_category(state)==500u){
+                // ==== career story ==== (user play 2026-11-19: a bump bailed the player, the board flew off and the follow distance read
+                // 999 m, failing Shingo's Turn at once) also while he WIPES OUT or teleports: the AI's path_relative_position (Actor 110:
+                // the skeleton root translation if off board OR wiping out, else the deck; the Skate 2 port's actor.rs, RECOVERED there).
+                if(lab.skater()&&(rf::state_category(state)==500u||state==PS::WipeoutGround||state==PS::Teleporting)){
                     const auto hips=skater_part_transform(lab.skater()->state.parts[23].local_mass_frame,lab.skater()->state.parts[23].body,reference_skater_spawn_candidate());
                     player_at={f(hips[12]),f(hips[13])-0.921f,f(hips[14])};}
                 viewer::host::GameplayTelemetry telemetry; // ==== scoring ==== objective inputs from the Score2 module
@@ -12515,13 +12518,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // body behind, which launched the skater (58 m/s) and tripped the retail distance failures: take the Actor::Teleport route.
                     const bool accept_off_board=rf::state_category(state)==500u;
                     const auto* accepted=mission_host->active_mission();
-                    if(const auto start_slot=mission_host->active_spawn_transform();start_slot&&(accept_off_board||(accepted&&accepted->spawn_offboard))&&location_teleport(*start_slot)){
+                    // ==== career story ==== (user 2026-11-19: "sometimes in a challenge it spawns me in switch") the leading foot is the
+                    // profile's natural stance (RepositionAI / Actor::Teleport with the profile stance, as the map's Location teleport):
+                    // natural_checkpoint_stance() (1 regular, 0 goofy). The on-board accept passed foot 1, which is switch for a goofy
+                    // skater; the off-board one kept whatever foot he last rode.
+                    const auto natural_foot=graph?std::optional<std::uint32_t>(graph->natural_checkpoint_stance()):std::nullopt;
+                    if(const auto start_slot=mission_host->active_spawn_transform();start_slot&&(accept_off_board||(accepted&&accepted->spawn_offboard))&&location_teleport(*start_slot,false,natural_foot)){
                         std::cout<<"MISSION_SPAWN accepted at retail locator "<<(*start_slot)[12]<<','<<(*start_slot)[13]<<','<<(*start_slot)[14]<<" via Actor::Teleport (off board)"<<std::endl;
                     // ==== career story ==== on the board too (user play 2026-11-15: the start teleport "bugs out sometimes"): the same
                     // Actor::Teleport (Teleporting 702 -> 100) as the session marker and the story's teleports, which leaves whatever
                     // state the skater was in (air, grind, bail); the host deck drop below only replaced the deck's transform. The
                     // natural forward stance as before (foot 1). The drop stays for a scene without the game owner systems.
-                    }else if(start_slot&&location_teleport(*start_slot,true,1u)){
+                    }else if(start_slot&&location_teleport(*start_slot,true,natural_foot)){
                         spawn={(*start_slot)[12],(*start_slot)[13],(*start_slot)[14]};
                         std::cout<<"MISSION_SPAWN accepted at retail locator "<<(*start_slot)[12]<<','<<(*start_slot)[13]<<','<<(*start_slot)[14]<<" via Actor::Teleport (on board)"<<std::endl;
                     }else if(const auto authored=mission_host->active_spawn_transform()){
@@ -12533,7 +12541,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // The locator's +Z is the travel direction; the skater must take it in the natural (forward) stance,
                         // not the switch/fakie stance it was riding in before the accept (user playtest: spawn spun 180).
                         // INFERRED: the same request as the respawn's ResetToGivenStance, foot 1 = natural forward.
-                        if(graph)graph->request_checkpoint_stance(1);
+                        if(graph)graph->request_checkpoint_stance(graph->natural_checkpoint_stance()); // the natural stance (1 regular, 0 goofy)
                         if(graph)graph->reset_host_trackers();accumulator=0;camera_force_reset=true;
                         roots.supplied_prediction=std::array<float,4>{deck[3][0],deck[3][1],deck[3][2],0.f};
                         board_animation.reset();spawn={deck[3][0],deck[3][1]-1.f,deck[3][2]};
@@ -14708,6 +14716,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
                             return std::nullopt;});
                         if(const auto taken=lw_system->take_takedown())lw_takedown=taken; // ==== zombie takedown ==== the next tick bails the skater
+                        {static const std::optional<std::uint64_t> test_at=[]()->std::optional<std::uint64_t>{char* v=nullptr;std::size_t n=0; // ==== career story ==== diagnostic: SKATE3_PLAYER_TAKEDOWN_AT=<tick> bails the player as an AI bump does
+                            std::optional<std::uint64_t> r;if(_dupenv_s(&v,&n,"SKATE3_PLAYER_TAKEDOWN_AT")==0&&v)r=std::strtoull(v,nullptr,10);std::free(v);return r;}();
+                         static bool test_done=false;if(test_at&&!test_done&&mission_host&&mission_host->active_mission()&&lab.ticks()>=*test_at){test_done=true;lw_takedown=std::array<float,3>{0.f,0.f,1.f};std::cout<<"TEST player takedown at tick "<<lab.ticks()<<'\n';}}
                         if(dt>0.f||!lw_posed){lw_system->pose(viewer,alpha,dt/lab.timestep());lw_posed=true;} // the population moves on physics ticks ...
                         else lw_system->pose_between(viewer,alpha);                                    // ... ==== career story ==== the AI skaters are blended between them
 #if defined(SKATE3_HAS_CHALLENGE)
