@@ -1,3 +1,12 @@
+PLAYTEST BUG PASS bugfix-nov20, round 3 (2026-11-20, same side session; user: "fix the invert honestly look for anything in
+settings that's not wired up and report that back too"; NOT merged, not pushed). 25193e7: the Options Offboard X / Y Axis
+settings now negate the off-board look stick every update (TU3 CameraManager 8252FF6C..FFB0, bytes 193 / 192), checked headless
+through the real Options screen (look Y -1 and the camera pitching down with Inverted, +1 / up without); ctest 222 / 222.
+research/BUGFIX_NOV20.md section 9 has the audit of every Game Settings option: stored but unused in the port = subtitles,
+mini-map, cam-man toggle, vibration (no rumble at all), auto sign-in, grind transparency, the five skate.feed toggles, SFX pack,
+video calibration; Play Mode works by reloading the district but the saved value is not restored at start (--physics-mode).
+This supersedes the round 2 "Open" note about invert X / Y.
+
 PLAYTEST BUG PASS bugfix-nov20, round 2 (2026-11-20, same side session; user asks in the session: "high cam also doesnt work, look
 exactly how the game does it ... including if theres different cams for like the nocomplys" and "also missing coach frank loading
 messages"; NOT merged, not pushed). Two more commits on branch `bugfix-nov20` (research/BUGFIX_NOV20.md sections 7 / 8):
