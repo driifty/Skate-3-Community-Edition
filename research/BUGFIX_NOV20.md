@@ -112,3 +112,26 @@ select make sure it works in there too".
   pedestrians at different places, walking.
 - Not done: Replay Mode's "skaters visible" flag (the recorded AI skaters are always drawn); particles and audio still not
   recorded.
+
+## 5. Gender switch kept the skin colour and the board - still wrong on main, FIXED
+
+- Main 9651413: SwitchGender only swapped the gendered parts to that gender's defaults; colours (skin), the board (a unisex
+  part), morphs and stamps stayed. Checked on a copy of the user's save: the female kept his dark skin and his board.
+- TU3 (RECOVERED on copies of the symbol IDB, research/private/tu3/symbols/bugfix-nov20/r1..r7; scan script
+  research/private/tu3/symbols/bugfixnov20_scan.py): CASSimManager::SwitchGender 0x825373F8 queues CASSwitchGenderOperation;
+  its record step sub_82546418: StoreCurrentOutfitInCloset(record.male ? 0 : 1) (0x82DDF3A0: the record into closet outfit 0
+  male / 1 female, and "last worn" for that gender); if the other gender's outfit holds parts, SwitchToOutfit 0x82DDF428
+  (recipe bytes, the 13 colourisations, gender, the installed parts, 19 morphs, the texture stamps, stance +0x2010, style
+  +0x2014, the body name +0x2031); else CASPlayerInitializer::InitializePlayer 0x8253D470 for that gender (morphs at the
+  defaults, truck / wheel 0.7, GetDefaultPartID for every slot - RemovePartID where there is none -, every colour slot at its
+  zone's default cac_colour) and StoreCurrentOutfitInCloset for it. The pres side (ReceivePresCASSwitchGender 0x8253BD58) only
+  flips the animation set's gender. So the first switch gives that gender's new default skater, and switching back gives the
+  old outfit again (the popup: "not all clothing will be used, but will be stored if you want to switch back").
+- Port: CasSession::closet (two outfits as whole records, process lifetime) and the switch above in CreateSkaterScreen's Gender
+  row; CasSession::default_colour (zone default; slots 3..5 the skin zone). Arms have no IsDefault part (none of 70), so the
+  new skater's arms come from Correct (GetArmPartForTorso), which needs the skin colour set: InitializePlayer's explicit zone
+  colours give it (with "" the tone was empty and the arms vanished).
+- HOST: the profile's own closet bytes (save_cac `closet`, two Outfit v4) are kept as read and not mapped into the session, so a
+  gender not worn in this session starts as the new default skater (TU3 would bring back the save's stored outfit).
+- Check (hidden, copy of the user's save): male -> female: light default skin, the default blue stampable board, default
+  clothes, arms; female -> male again: his dark skin, his board and clothes back.
