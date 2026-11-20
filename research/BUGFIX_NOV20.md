@@ -75,3 +75,17 @@ User: "exiting freeplay puts you back where you were in freeplay it should just 
   294.62,74.09,-432.51` and the career arrival `FREEPLAY_RESTORE root=294.62,74.09,-432.51 mode=career`. NOT exercised: moving
   in Free Play first. In hidden scripted runs the Free Play arrival crossbar never closes (back / pause ignored, 0 game ticks,
   so a test teleport never completes), which looks like a hidden-run harness issue (the user leaves the crossbar in play).
+
+## 2b. Volumes went back to the defaults in Edit Skater / the Free Play picker - FIXED
+
+User (mid-session): "the volumes stop working ... and it goes back to default volumes when your in like edit skater or freeplay
+select make sure it works in there too".
+- Cause: each scene makes its own BoardRollingAudio, whose MixMap starts with the Master inputs at full scale
+  (initialise_mixmap). The sets hold the game (scene_picker), so that mixer never ticked: the sliders main.cpp writes every
+  frame never reached its outputs, and the music played at the default level for the whole visit.
+- Fix: the held-frame tick of section 2 covers the sets (they are held); and a new scene's mixer is seeded with the
+  profile's sliders (Master input 1 = music, 2 = SFX) and settled with 5 ticks when it is created (TU3 keeps one mixer for the
+  session), so the first frames of a set or a district are not at the defaults either.
+- Check (hidden, `--audio-out wav:`): Career > Game Settings > Audio, SFX and Music to 0, then the Free Play picker / Edit
+  Skater. main's build (build-main exe): ~-30 dB music for the whole picker visit. This branch: silence in the picker and in
+  Edit Skater (before the seeding a ~0.2 s -33 dB blip at the set's first frame; gone after it).

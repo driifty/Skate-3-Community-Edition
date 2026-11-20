@@ -4170,6 +4170,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(skate3::io::is_regular_file(db_path)&&(skate3::io::is_directory(decoded)||viewer::audio::rwac::AudioEngine::enabled())){
                 try{
                     board_audio=loading_work([&]{return std::make_unique<viewer::audio::BoardRollingAudio>(db_path,decoded,menu_options.audio_volume);});
+                    { // ==== volume sliders ==== TU3 keeps one mixer for the whole session; the port makes one per scene, and its Master
+                      // starts at full scale (initialise_mixmap): the profile's sliders go in before anything plays through it, or the
+                      // first frames of Edit Skater / the Free Play picker / a district were at the default volumes.
+                        const auto& gs=menu_options.settings;
+                        board_audio->mix_input(viewer::audio::mixmap_keys::master,1,static_cast<std::int32_t>(std::lround(std::clamp(gs.music_volume,0.f,1.f)*32767.f)));
+                        if(viewer::audio::rwac::AudioEngine::enabled())
+                            board_audio->mix_input(viewer::audio::mixmap_keys::master,2,static_cast<std::int32_t>(std::lround(std::clamp(gs.sfx_volume,0.f,1.f)*32767.f)));
+                        for(int frame=0;frame<5;++frame)board_audio->held_tick(1.f/60.f); // as initialise_mixmap settles it
+                    }
                     std::cout<<"BOARD_AUDIO ready: retail GrainPlayer assets and continuous stereo output";
                     for(const auto& item:board_audio->unresolved_members())
                         std::cout<<" unresolved="<<item;
