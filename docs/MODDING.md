@@ -173,7 +173,7 @@ Every mod gets a global table `game`. Colours are `0xRRGGBB` numbers.
 | `game.mod.id`, `.name`, `.version` | From your `mod.json`. |
 | `game.mod.path` | Your mod's folder. |
 | `game.mod.data_path` | Your writable data folder (`local/mod-data/<id>`). |
-| `game.api_version` | The API version of this game (1). |
+| `game.api_version` | The API version of this game (2). |
 | `game.log(...)` | Writes a line to the game's log: `MOD <id>: ...`. Takes any values. |
 
 ### game.storage: saved settings
@@ -214,6 +214,14 @@ Rows are described in [section 6](#6-settings-rows-in-depth).
 
 Buttons: `a b x y lb rb lt rt back start ls rs dpad_up dpad_down dpad_left dpad_right` (`ls` / `rs` = clicking the sticks).
 Read input in a `"frame"` handler. The game still sees every button press too, so prefer combos the game doesn't use on its own.
+
+### game.skater
+
+| Call | What it does |
+|---|---|
+| `game.skater.require_regular_board_catch_aim(required)` | API 2. Pass `true` to require a projected deck intercept for automatic board catches in the skater's natural regular stance. Pass `false` to withdraw this mod's request. The request ends when the mod unloads, and the stock catch applies when no enabled mod requests the policy. Goofy stance, held-board mounts and hippy jumps use their stock catch paths. |
+
+The optional Regular Board Catch mod uses this call. Its source is in `modding/drop-ins/regular-board-catch`. To distribute it, zip the folder with its `mod.json` and `main.lua`, then drop the ZIP onto an API 2 game window. Toggle it in **Game Settings > Mods > Regular Board Catch**.
 
 ### game.hud: the HUD and menu colours
 

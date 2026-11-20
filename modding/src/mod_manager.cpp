@@ -234,6 +234,7 @@ struct LoadedMod {
     std::set<std::string> loaded_modules;
     bool touched_hud = false, touched_renderer = false, touched_cas = false, touched_camera = false, touched_mouse = false;
     bool touched_lamps = false; // game.renderer.set_lamps / set_lamp_cursor
+    bool regular_board_catch_aim_required = false;
     bool failed = false;
     std::vector<assets::HostSettingsScreen> screens;  // game.settings.add_screen: shown under Game Settings > Mods > this mod
     std::vector<assets::HostSettingRow> control_rows; // game.settings.add_rows("controls")
@@ -586,6 +587,12 @@ int l_window_mouse_lock(lua_State* L) {
     g.mouse_lock = lua_toboolean(L, 1) != 0;
     assets::set_host_graphics(g);
     m.touched_mouse = true;
+    return 0;
+}
+
+int l_skater_require_regular_board_catch_aim(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TBOOLEAN);
+    mod_of(L).regular_board_catch_aim_required = lua_toboolean(L, 1) != 0;
     return 0;
 }
 
@@ -980,6 +987,7 @@ bool ModManager::Impl::load(ModInfo& info) {
     set_functions(L, "input", {{"pad_down", l_input_down}, {"pad_pressed", l_input_pressed}, {"trigger", l_input_trigger}});
     set_functions(L, "settings", {{"add_screen", l_settings_add_screen}, {"add_rows", l_settings_add_rows}});
     set_functions(L, "hud", {{"set_colours", l_hud_set_colours}});
+    set_functions(L, "skater", {{"require_regular_board_catch_aim", l_skater_require_regular_board_catch_aim}});
     set_functions(L, "renderer", {{"set_lighting", l_renderer_set_lighting}, {"set_sky", l_renderer_set_sky}, {"clear_sky", l_renderer_clear_sky},
                                   {"sky_status", l_renderer_sky_status}, {"lamps", l_renderer_lamps}, {"set_lamps", l_renderer_set_lamps},
                                   {"set_lamp_cursor", l_renderer_set_lamp_cursor}});
@@ -1165,6 +1173,11 @@ ModManager::~ModManager() {
 }
 void ModManager::set_host(ModHost host) { impl_->host = std::move(host); }
 const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
+bool ModManager::regular_board_catch_aim_required() const {
+    return std::any_of(impl_->loaded.begin(), impl_->loaded.end(), [](const auto& mod) {
+        return !mod->failed && mod->regular_board_catch_aim_required;
+    });
+}
 std::vector<std::string> ModManager::take_log() { return std::exchange(impl_->log, {}); }
 
 void ModManager::load_all() {

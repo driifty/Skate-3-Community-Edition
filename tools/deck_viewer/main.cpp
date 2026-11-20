@@ -7326,7 +7326,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(landing){
                         if(const auto wobble=obo::finish_landing(*offboard,c,u)){deck_wobble.trigger(wobble->near_deck,wobble->mirrored);
                             std::cout<<"DECK_WOBBLE near deck at tick "<<lab.ticks()<<(wobble->mirrored?" (reversed)":"")<<'\n';}
-                    } else obo::finish_air(*offboard,c);
+                    } else obo::finish_air(*offboard,c,out.regular_stance&&mod_manager.regular_board_catch_aim_required());
                     biped_call=u.reckoning;
                     if(graph)graph->set_skeleton_root(roots.animation_to_world);
                     if(offboard_trace){

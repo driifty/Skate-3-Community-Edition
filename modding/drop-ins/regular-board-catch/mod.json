@@ -1,0 +1,9 @@
+{
+  "id": "regular-board-catch",
+  "name": "Regular Board Catch",
+  "version": "1.0.0",
+  "author": "Skate 3 Community Edition",
+  "description": "Limits the automatic catch in regular stance to jumps already headed towards the board.",
+  "api": 2,
+  "main": "main.lua"
+}

@@ -1,0 +1,1 @@
+game.skater.require_regular_board_catch_aim(true)

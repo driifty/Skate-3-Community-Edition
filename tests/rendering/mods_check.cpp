@@ -125,6 +125,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error("no mod " + id);
         };
         check(info("hud-colours").loaded && info("graphics-overhaul").loaded && info("custom-logos").loaded, "the three bundled mods load");
+        check(!mm.regular_board_catch_aim_required(), "the regular board catch is stock without an opting-in mod");
         {
             const auto lamps = render::host_lamps();
             check(info("zzz-api").loaded && lamps && lamps->heads.size() == 2 && lamps->lights.size() == 2 && render::host_lamp_cursor().has_value() &&
@@ -310,6 +311,13 @@ int main(int argc, char** argv) {
             const auto r = mm.install_zip(argv[k]);
             pump();
             check(r.ok && info(r.id).loaded, std::string("installs and runs ") + argv[k] + (r.ok ? "" : ": " + r.message));
+            if (r.id == "regular-board-catch") {
+                check(mm.regular_board_catch_aim_required(), "the drop-in enables its regular board catch policy");
+                mm.set_enabled(r.id, false);
+                check(!mm.regular_board_catch_aim_required(), "disabling the drop-in restores stock behavior");
+                mm.set_enabled(r.id, true);
+                check(mm.regular_board_catch_aim_required(), "re-enabling the drop-in restores its policy");
+            }
         }
 
         cleanup();

@@ -467,6 +467,7 @@ add_test(NAME offboard_possession_vs_rust COMMAND skate3_offboard_possession_tes
 # selector, the hippy jump and LandingOnDeck 503 (82D79F00, 82D4D418, 82D78B28, 82D78D30, 82D794A0).
 add_executable(skate3_offboard_air_tests offboard_air_vs_rust.cpp offboard_contacts.cpp air_trajectory.cpp)
 target_link_libraries(skate3_offboard_air_tests PRIVATE skate3_anim_host skate3_core skate3_assets)
+add_test(NAME offboard_deck_catch COMMAND skate3_offboard_air_tests --deck-catch)
 add_test(NAME offboard_air_vs_rust COMMAND skate3_offboard_air_tests "${_offboard_stage}/air/trace.txt"
          "${_air_reckoning_db}" "${_air_trajectory_university}" "${SKATE3_STOCK_ASSET_ROOT}")
 # The viewer's off-board glue (offboard_owner.hpp: board SetTransform 82C0B2C8, the Biped skeleton

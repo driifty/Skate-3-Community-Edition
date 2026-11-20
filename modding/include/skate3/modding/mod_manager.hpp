@@ -17,7 +17,7 @@
 
 namespace skate3::modding {
 
-inline constexpr int api_version = 1; // the `game` API this build provides (mod.json "api" may not be higher)
+inline constexpr int api_version = 2; // the `game` API this build provides (mod.json "api" may not be higher)
 
 struct ModInfo {
     std::string id, name, version, author, description, main = "main.lua";
@@ -57,6 +57,7 @@ public:
     // Finds the installed mods (again) and loads every enabled one that is not running; registers Game Settings > Mods.
     void load_all();
     const std::vector<ModInfo>& mods() const;
+    bool regular_board_catch_aim_required() const;
     // Switches a mod on (loads it now) or off (unloads it now) and saves the choice.
     void set_enabled(const std::string& id, bool enabled);
     // Once a frame: the "frame" event (dt seconds) with this frame's pad for game.input.
