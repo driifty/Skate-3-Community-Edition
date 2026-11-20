@@ -249,6 +249,15 @@ if(MSVC)
 endif()
 add_test(NAME trick_analyzer_tests COMMAND skate3_trick_analyzer_tests "${_cas_game_data}")
 
+# ==== loading tips ==== the loading screen's one-module-per-load choice (TU3 sub_82608598) always; the Coach Frank / hint texts
+# from the user's db.big when present (research/BUGFIX_NOV20.md section 8).
+add_executable(skate3_loading_tips_tests tests/loading_tips_tests.cpp)
+target_link_libraries(skate3_loading_tips_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_loading_tips_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME loading_tips_tests COMMAND skate3_loading_tips_tests "${_cas_game_data}")
+
 # ==== saves ==== SKATER.P round trips over the user's real saves (skipped when the folders are absent).
 add_executable(skate3_memcard_save_tests tests/memcard_save_tests.cpp)
 target_link_libraries(skate3_memcard_save_tests PRIVATE skate3_assets)
