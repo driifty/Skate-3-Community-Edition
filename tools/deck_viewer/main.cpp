@@ -13634,6 +13634,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                         if(auto built=cas_live.take()){
                             const auto revision=built->revision;
+                            // ==== skin ancestry ==== the swapped skater's palette roots ride on their presentation-skeleton ancestor, as the
+                            // player's, the picker's and Party Play's do: the joints the set's pose does not cover (a new part's) take their
+                            // nearest posed ancestor's matrix (DebugViewer::set_character_joint_poses). Without it a joint the canonical table
+                            // has no parent for kept the identity and its vertices stayed at the model's origin: the hood-up hoodies (Style
+                            // option 2 of the zip-up hoodie) skin the hood to the face rig's Offset_* joints, which drew a spike from the head
+                            // to the set's origin.
+                            if(auto& skin=built->model.skin;skin&&skin->joint_parents.size()==skin->joint_names.size()){
+                                const auto& pres=presentation_skeleton(anim_assets);std::size_t repaired=0;
+                                skin->joint_parents=helpers::presentation_skin_parents(skin->joint_names,skin->joint_parents,pres.names,pres.parents,&repaired);
+                                if(repaired)std::cout<<"SKIN_ANCESTRY CAS revision "<<revision<<": "<<repaired<<" palette roots under their presentation-skeleton ancestor\n";}
                             if(menu->cas_open()&&viewer.replace_character(std::move(built->model),std::move(built->maps)))std::cout<<"CAS showing revision "<<revision<<" in place\n";
                             else std::cout<<"CAS could not swap the skater in place\n";
                             cas.shown_revision=std::max(cas.shown_revision,revision); // FECASCallback: Edit Skater takes input again
