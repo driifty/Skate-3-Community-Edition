@@ -11440,6 +11440,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(action=="select")menu->input(assets::FeInput::select);else if(action=="down")menu->input(assets::FeInput::down);else if(action=="up")menu->input(assets::FeInput::up);
                 else if(action=="back")menu->input(assets::FeInput::back);else if(action=="option")menu->input(assets::FeInput::option);
                 else if(action=="pause")menu->toggle();
+                else if(action=="resume_career")menu->request_resume_career(); // the crossbar's Resume Career row
                 if(!action.empty())std::cout<<"FE_TEST "<<action<<" row="<<menu->selected_crossbar_item()<<'\n';
             }
 #if defined(SKATE3_HAS_MISSIONS)
@@ -13412,6 +13413,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
 #endif
                 if(menu->take_resume_career_request()){
+                    // ==== Free Play ==== Resume Career (crossbar row kind 32, StartHub row dispatch 0x8261BC30) sends Flow message 30 and
+                    // unpauses (0x8261AFA0); StateMainGameFlow 0x8270B3D0 case 30 gives the player the career skater again
+                    // (ApplyPlayerAttributes(0)) with no world reload and no teleport: the career goes on where the Free Play skater is.
+                    // HOST: the port travels (a load); the arrival takes this spot and this map, no longer the spot Free Play was
+                    // entered from (user, 2026-11-20: "it should just have you where you were at").
+                    if(!scene_picker){session.career_transform=obo::board_pose::body_matrix(lab.body());if(!options.map.empty())session.career_map=options.map;
+                        const auto& t=*session.career_transform;std::cout<<"FREEPLAY_RESUME_CAREER here: "<<t[3][0]<<','<<t[3][1]<<','<<t[3][2]<<" on "<<session.career_map.string()<<'\n';}
                     session.active=false;session.recipe="player";session.regular_stance.reset();
                     MapTravelRequest request;request.resume_career=true;
                     request.map=session.career_map.empty()?viewer::host::resolve_demo_asset("private/University.skate"):session.career_map;

@@ -1041,6 +1041,7 @@ public:
         return false;
     }
     bool take_resume_career_request(){return pause_fe->take_resume_career_request();}
+    void request_resume_career(){pause_fe->request_resume_career();} // test hook (SKATE3_SCENE_INPUT resume_career)
     std::string take_challenge_action(){return pause_fe->take_challenge_action();} // ==== career chain ====
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     bool in_crossbar()const{return pause_fe->in_crossbar();}

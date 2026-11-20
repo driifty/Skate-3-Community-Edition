@@ -55,3 +55,23 @@ user's playtest save: a long hoodie-coloured spike from the head to the set's or
 - Check (hidden, `--audio-out wav:`, scratch profile, University, music playing): pause > Game Settings > Audio Settings,
   Music Volume 10 x left: before the fix the recording stayed at ~-29 dB for the whole menu; after it it falls to ~-49 dB
   (the ambience floor) within the presses. Then SFX Volume 10 x left: -46 dB -> silence, still in the menu.
+
+## 3. Exiting Free Play moved the skater back - FIXED
+
+User: "exiting freeplay puts you back where you were in freeplay it should just have you where you were at".
+- Port before: opening the Free Play picker from Career saved `session.career_transform` (and the career map); Resume
+  Career travelled back to that map and dropped the skater on that saved spot: the spot Free Play was ENTERED from.
+- TU3 (RECOVERED, existing decompile research/private/tu3/symbols/freeplayback/r6/8261BC30-c.txt): the crossbar row kinds are
+  the item table indices (ReplayEditor 0 .. SoloFreeskate 27, SoloFreeskateOptions 28, SkateFeed 29, Leaderboards 30,
+  MusicPlayer 31, ResumeCareer 32, ... ExitPartyPlay 48; strings pe-save/strtab2.txt). Case 32 sends Flow message 30 and calls
+  0x8261AFA0 (unpause, pop the crossbar). Message 30 (StateMainGameFlow 0x8270B3D0, research/PARTY_PLAY.md): loading screen,
+  UnloadAll, game mode single player, ResetGame, ApplyPlayerAttributes(0): the career skater again, NO world reload and NO
+  teleport. Free Play itself never unloads the gameplay world (research/FREEPLAY_BACK.md). So the career goes on where the
+  Free Play skater is, as the user says.
+- Fix (main.cpp, take_resume_career_request): the request takes the live board transform and the current map as the
+  career's (HOST: the port still travels; the arrival restores that spot). Log line `FREEPLAY_RESUME_CAREER here: x,y,z on map`.
+  Test hook: SKATE3_SCENE_INPUT action `resume_career` (as the ResumeCareer row).
+- Check: hidden run Career -> picker -> Andrew Reynolds -> Free Play -> resume_career: `FREEPLAY_RESUME_CAREER here:
+  294.62,74.09,-432.51` and the career arrival `FREEPLAY_RESTORE root=294.62,74.09,-432.51 mode=career`. NOT exercised: moving
+  in Free Play first. In hidden scripted runs the Free Play arrival crossbar never closes (back / pause ignored, 0 game ticks,
+  so a test teleport never completes), which looks like a hidden-run harness issue (the user leaves the crossbar in play).
