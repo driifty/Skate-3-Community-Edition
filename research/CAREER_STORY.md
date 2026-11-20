@@ -1605,3 +1605,34 @@ OPEN: the game's ground riding owner (manual pitch, propulsion, carving), retail
     starts at the placed deck (an identity root drew him at the world origin for the teleport tick: ~390 m, the failure again).
   - Switch spawns: the on-board accept teleported with leading foot 1 (= regular, switch for a goofy skater); both accept teleports now
     use natural_checkpoint_stance() (1 regular, 0 goofy), as the map's Location teleport (the profile stance).
+
+## 45. Cutscene boards and props (2026-11-20; user: "shingo is missing his board bro in the cutscenes ... your missing a decent amount of assets")
+
+RECOVERED (TU3, session notes `nis-props-report.md`): a cutscene has no prop or board attach code and no per-scene set-piece list.
+`SceneBinDirectory::AddLoaders` 0x82823EA8 loads one character + one clip per cast entry; `SceneCharacterLoader::Load` 0x82824610
+maps the category (`Character::gCategoryMapping`: marquee / livingworld / vehicle; `dynamic` loads nothing) to the recipe
+`data/content/recipe/<category>/<schema>` (`Character::GetRecipeFileName` 0x82C21F40), and `CreateCharacterRenderable` 0x8282D1F0
+builds every recipe component (body, SkateBoard, Accessory / WristItem / Hat) skinned BY NAME to the clip file's hierarchy
+(`RemapBones(..., "Hips")`). So a cast member's board follows the clip's SKATEBOARD_ROOT, the `_prop` recipes' camera is their own
+Accessory part on the clip's PROP bones, and a `livingworld` entry (pedestrian or `zprop_*`) is its livingworld.big recipe posed by
+its clip. No hide code was found: the board is always drawn (INFERRED from its absence).
+
+Census of the story scenes (scene_000.bin; `current_player` counted as placed), before -> after:
+| scene | cast | placed before | after | boards after |
+|---|---|---|---|---|
+| 02_Reda_Passes_Baton | 9 | 5 (Reda, Shingo, ai_skater_03/04, player; 4 pedestrians missing) | 9 | 4 + the player's |
+| 03_Reda_Leaves_Shingo | 3 | 3 | 3 | 2 + the player's |
+| 04_Meet_Photographers | 8 | 4 (zprop dumpster / garbage can / picnic table / rail missing) | 8 | 3 + the player's |
+| 06_Coach_Frank_Intro | 2 | 0 (the cast was never loaded: camera only) | 2 | 2 |
+Boards before: only the player's. The `_prop` cameras were already drawn (parts of the marquee build).
+
+In the game (`main.cpp` cutscene cast): each marquee cast member's own recipe board (`<recipe>.board.s3skater`, built with him from
+marquee.big) is a model instance posed rigidly on the clip's SKATEBOARD_ROOT (HOST simplification of the by-name skinning: the
+wheel bones are not driven), the living world's way of carrying an AI skater's board; pedestrians take the living world's
+pedestrian bundles (still the converted `private/livingworld/peds`, RETAIL_DIRECT list), each cast entry its own instance; a
+`zprop_*` is built at run time from livingworld.big (`build_marquee_skater(..., "livingworld")`, cached with the marquee builds in private/cas/marquee;
+the rail and garbage can have no translated `livingworld_stamp_defaultPS`: approximate shading from their diffuse); the Skate
+School map loads 06_Coach_Frank_Intro's cast. Checks: hidden runs `nisprops02/03/04/06` (`--play-movie nis:<scene>`), boards traced
+with `SKATE3_NIS_BOARD_TRACE=1` (every board within ~1 m of its rider's hips; Reda's lies on the ground beside him in 02, one leans
+on the bench in 03). Not done: the scenes the story never plays (01_Reda_Welcome, 07_*, 08_*, Dwnnt_Hotel_*, Memorial_*,
+00_JumpTheShark_*), vehicles.
