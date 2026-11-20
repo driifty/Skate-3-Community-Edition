@@ -1464,6 +1464,19 @@ static std::optional<std::filesystem::path> marquee_recipe_model(const std::stri
     if(built)std::cout<<"MARQUEE_SKATER "<<recipe<<" from marquee.big ("<<built->string()<<")\n";
     return built;
 }
+// ==== cutscenes ==== a living-world recipe of content/livingworld.big (a cutscene's `livingworld` prop, zprop_rail ...: one Accessory
+// part skinned to its ZPROP_* rig), the same run-time build as a marquee character (cached beside the marquee builds, private/cas/marquee/<recipe>.s3skater: zprop_* names are not marquee recipes)
+static std::optional<std::filesystem::path> livingworld_recipe_model(const std::string& recipe,const std::optional<std::filesystem::path>& game_big_dir){
+    const auto marquee=marquee_big_path(game_big_dir);
+    std::error_code ec;
+    const auto big=marquee.empty()?std::filesystem::path():marquee.parent_path()/"livingworld.big";
+    if(big.empty()||!skate3::io::exists(big,ec)){std::cout<<"LIVINGWORLD_RECIPE no content/livingworld.big: "<<recipe<<" is not built\n";return std::nullopt;}
+    const auto built=viewer::host::marquee_skater_cached(recipe,big,
+        [&]()->const assets::CasBankContext*{return open_cas_live(game_big_dir)?cas_live_skater().banks():nullptr;},
+        std::filesystem::path("private/cas/marquee"),std::nullopt,"livingworld");
+    if(built)std::cout<<"LIVINGWORLD_RECIPE "<<recipe<<" from livingworld.big ("<<built->string()<<")\n";
+    return built;
+}
 static std::filesystem::path marquee_character(const std::filesystem::path& bundle,const std::optional<std::filesystem::path>& game_big_dir,
                                                const std::function<const assets::CasBankContext*()>& banks={}){
     const auto folder=bundle.parent_path().filename();
@@ -3431,7 +3444,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // scene.big (lw::ClipBank + lw::Binding, the living world's clip -> skin path) at the scene's location (INFERRED: the
         // clips are authored in the scene frame, no turn; session notes nis-actors-pipeline.md). NOT YET: the player
         // (`current_player`), the pedestrians / props (`livingworld`), the procedural twist joints.
-        struct NisActor{std::size_t instance=0;std::unique_ptr<lw::ClipBank> bank;lw::Binding binding;const anim::ClipFrames* clip=nullptr;render::Mat4 world{};float start=0.f;};
+        // `board`: the cast member's own board (his recipe's SkateBoard part, a model instance of its own) riding the clip's
+        // SKATEBOARD_ROOT bone (`board_bone`), every board joint on that bone as the living world's AI skaters carry theirs
+        struct NisActor{std::size_t instance=0;std::unique_ptr<lw::ClipBank> bank;lw::Binding binding;const anim::ClipFrames* clip=nullptr;render::Mat4 world{};float start=0.f;
+            std::optional<std::size_t> board;std::size_t board_slots=0;int board_bone=-1;};
         struct StoryNis{std::string name;std::vector<assets::trick_guide::CameraTrack> tracks;double time=0;WORD buttons=0;bool challenge=false;std::vector<NisActor> actors;
             std::optional<NisActor> player;std::vector<BodyTransform> board_rest;int board_bone=-1;
             // the fades (TU3 StartTransition 0x82795720: 1.0 s each, linear; session notes nis-fade.md): `lead` = the fade to black
@@ -3495,34 +3511,69 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         double spch_time=0.,spch_start_delay=0.;std::unique_ptr<viewer::spch_speech::TuningTable> spch_tuning;bool spch_tuning_tried=false;
         std::map<std::tuple<int,int,int>,double> spch_said;std::map<std::pair<int,int>,double> spch_spoke; // (project, speaker, line) / (project, speaker) -> when
         double nis_fade_out=0.; // gameplay fades up from black after a scene (the OUT effect StopNISTransitionInCallback 0x82820828 starts)
-        struct CutsceneActor{std::string scene,schema,file,clip;std::size_t instance=0;std::array<float,3> offset{};float start=0.f;};
+        // `pose`: the clip file's bind pose record (a marquee character's own name, PEDESTRIAN_RIG_TPOSE for a pedestrian);
+        // `board`: the instance of his board (marquee characters whose recipe has one)
+        struct CutsceneActor{std::string scene,schema,category,file,clip,pose;std::size_t instance=0;std::optional<std::size_t> board;std::array<float,3> offset{};float start=0.f;};
         std::vector<CutsceneActor> cutscene_cast;
         if(retail_career&&options.game_big_dir&&!scene_picker){
             // the story scenes with a cast, while the challenge whose completion plays them is still ahead (RECOVERED from the
             // progression graphs: film_univ_05 -> trigger_baton_pass, ftl_univ_03 -> trigger_reda_leave, film_skpk_univ_01 ->
-            // meet_photographers), and the --play-movie nis:<scene> test hook's scene
+            // meet_photographers; gpmm_starting -> play_coach_frank, at the Skate School: loaded in that district), and the
+            // --play-movie nis:<scene> test hook's scene
             std::vector<std::string> scenes;
             if(play_movie.starts_with("nis:"))scenes.push_back(play_movie.substr(4));
             for(auto& queued:retail_career->queued_scenes())if(std::find(scenes.begin(),scenes.end(),queued)==scenes.end())scenes.push_back(std::move(queued)); // waiting behind a teleport into this world
             for(const auto& [challenge,scene]:std::initializer_list<std::pair<const char*,const char*>>{{"film_univ_05","02_Reda_Passes_Baton"},{"ftl_univ_03","03_Reda_Leaves_Shingo"},{"film_skpk_univ_01","04_Meet_Photographers"}})
                 if(!retail_career->completed(challenge)&&std::find(scenes.begin(),scenes.end(),scene)==scenes.end())scenes.push_back(scene);
-            std::map<std::string,std::size_t> instances;std::size_t built=0;
+            {std::string district=options.map.stem().string();for(auto& c:district)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+             if(district=="skateschool"&&std::find(scenes.begin(),scenes.end(),"06_Coach_Frank_Intro")==scenes.end())scenes.push_back("06_Coach_Frank_Intro");}
+            std::map<std::string,std::size_t> instances,boards;std::size_t built=0,board_models=0,peds=0;
+            std::map<std::string,std::array<int,4>> census; // scene -> {cast entries, placed characters, boards, not placed}
+            const auto upper_of=[](std::string text){for(auto& c:text)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));return text;};
             for(const auto& scene:scenes){
                 const auto info=career_story_scene_info(*options.game_big_dir,assets::trick_guide::scene_hash(scene));
                 if(!info)continue;
-                std::set<std::string> in_scene;
+                auto& count=census[scene];count[0]=static_cast<int>(info->entries.size());
+                std::set<std::string> in_scene;std::map<std::string,int> repeats;
                 for(const auto& entry:info->entries){
-                    if(entry.category!="marquee"||entry.schema=="current_player"||!in_scene.insert(entry.schema).second)continue;
-                    auto found=instances.find(entry.schema);
-                    if(found==instances.end()){
-                        const auto model=marquee_recipe_model(entry.schema,options.game_big_dir);
-                        if(!model){std::cout<<"STORY_NIS cast "<<entry.schema<<" ("<<scene<<"): no marquee.big recipe model, not shown"<<std::endl;continue;}
-                        found=instances.emplace(entry.schema,options.extra_actor_models.size()).first;
-                        options.extra_actor_models.push_back(*model);++built;}
-                    cutscene_cast.push_back({scene,entry.schema,entry.file,entry.clip,found->second,entry.offset,entry.start});
+                    if(entry.schema=="current_player"){++count[1];continue;} // the live skater (his own board), placed when the scene starts
+                    if(entry.category=="marquee"){
+                        if(!in_scene.insert(entry.schema).second)continue;
+                        auto found=instances.find(entry.schema);
+                        if(found==instances.end()){
+                            const auto model=marquee_recipe_model(entry.schema,options.game_big_dir);
+                            if(!model){std::cout<<"STORY_NIS cast "<<entry.schema<<" ("<<scene<<"): no marquee.big recipe model, not shown"<<std::endl;++count[3];continue;}
+                            found=instances.emplace(entry.schema,options.extra_actor_models.size()).first;
+                            options.extra_actor_models.push_back(*model);++built;
+                            // his recipe's SkateBoard part, built beside him (marquee_skater.hpp: <recipe>.board.s3skater)
+                            if(const auto own=model->parent_path()/(model->stem().string()+".board.s3skater");skate3::io::exists(own)){
+                                boards.emplace(entry.schema,options.extra_actor_models.size());options.extra_actor_models.push_back(own);++board_models;}
+                        }
+                        CutsceneActor actor{scene,entry.schema,entry.category,entry.file,entry.clip,upper_of(entry.schema),found->second,std::nullopt,entry.offset,entry.start};
+                        if(const auto b=boards.find(entry.schema);b!=boards.end()){actor.board=b->second;++count[2];}
+                        cutscene_cast.push_back(std::move(actor));++count[1];
+                    }else if(entry.category=="livingworld"){
+                        // a pedestrian of the living world (male_adult_2 ...): its own instance per cast entry (a scene can hold the
+                        // same entity twice); HOST source: the living world's pedestrian bundles (research/RETAIL_DIRECT.md: the
+                        // pedestrian models are not read from livingworld.big yet)
+                        // pedestrians pose on PEDESTRIAN_RIG_TPOSE; a prop (zprop_*: no pedestrian bundle) is its livingworld.big recipe
+                        // built at run time, posed on its own rig (the clip's pose record = the upper-cased name, ZPROP_RAIL ...)
+                        std::filesystem::path model=std::filesystem::path("private/livingworld/peds")/(entry.schema+".s3skater");
+                        std::string pose="PEDESTRIAN_RIG_TPOSE";
+                        if(!skate3::io::exists(model)){
+                            const auto prop=livingworld_recipe_model(entry.schema,options.game_big_dir);
+                            if(!prop){std::cout<<"STORY_NIS cast "<<entry.schema<<" ("<<scene<<", livingworld): no model, not shown"<<std::endl;++count[3];continue;}
+                            model=*prop;pose=upper_of(entry.schema);}
+                        const auto key=entry.schema+"#"+std::to_string(repeats[entry.schema]++);
+                        auto found=instances.find(key);
+                        if(found==instances.end()){found=instances.emplace(key,options.extra_actor_models.size()).first;options.extra_actor_models.push_back(model);++peds;}
+                        cutscene_cast.push_back({scene,entry.schema,entry.category,entry.file,entry.clip,pose,found->second,std::nullopt,entry.offset,entry.start});++count[1];
+                    }else{std::cout<<"STORY_NIS cast "<<entry.schema<<" ("<<scene<<", "<<entry.category<<"): not placed"<<std::endl;++count[3];}
                 }
             }
-            if(!scenes.empty())std::cout<<"STORY_NIS cast: "<<cutscene_cast.size()<<" actors of "<<scenes.size()<<" scene(s), "<<built<<" character models"<<std::endl;
+            for(const auto& [scene,count]:census)
+                std::cout<<"STORY_NIS census "<<scene<<": "<<count[0]<<" cast entries, "<<count[1]<<" placed (incl. the player), "<<count[2]<<" boards, "<<count[3]<<" not placed"<<std::endl;
+            if(!scenes.empty())std::cout<<"STORY_NIS cast: "<<cutscene_cast.size()<<" actors of "<<scenes.size()<<" scene(s), "<<built<<" character models, "<<board_models<<" boards, "<<peds<<" pedestrians"<<std::endl;
         }
         std::unique_ptr<viewer::StartupMovie> story_movie;double story_movie_seconds=0;WORD story_movie_buttons=0;std::string story_movie_name;
         assets::SkateTexture story_movie_picture;
@@ -12140,7 +12191,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(story_nis->held){} // (the graph was told when the hold began)
                         else if(story_nis->challenge){if(challenge_bridge)challenge_bridge->nis_finished();} // -> cMsgNISChallengeNotify (Managers::update)
                         else graph_continue_frames=1;                                                  // the tail goes on next frame
-                        for(const auto& actor:story_nis->actors)viewer.set_extra_actor_poses(actor.instance,{}); // the cast leaves
+                        for(const auto& actor:story_nis->actors){viewer.set_extra_actor_poses(actor.instance,{});if(actor.board)viewer.set_extra_actor_poses(*actor.board,{});} // the cast leaves (and their boards)
                         nis_speech.reset(); // the scene's speech stops with it (TU3 AudioSystem slot +0x54)
                         if(story_nis->held||gone)reel_end.reset(); // the result is left (Continue / Retry) or the challenge is gone
                         story_nis.reset();menu->set_cutscene(false);}
@@ -12231,15 +12282,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         const auto* entry=scene_big->find("data/"+member.file);
                                         if(!entry)throw std::runtime_error("no data/"+member.file+" in scene.big");
                                         NisActor actor;actor.instance=member.instance;actor.start=member.start;
-                                        // the file's bind pose record is the character's name (GIOVANNI_REDA_PROP ...)
-                                        actor.bank=std::make_unique<lw::ClipBank>(scene_big->read(*entry),member.file,upper(member.schema));
+                                        // the file's bind pose record: the character's name (GIOVANNI_REDA_PROP ...), PEDESTRIAN_RIG_TPOSE for a pedestrian
+                                        actor.bank=std::make_unique<lw::ClipBank>(scene_big->read(*entry),member.file,member.pose);
+                                        // the fit's reference joint: Hips, else (a prop's ZPROP_* rig) its first skin joint the clip has
+                                        std::string reference="Hips";
+                                        {const auto& skin=viewer.extra_actor_joint_names(member.instance);
+                                         const auto has=[&](const std::string& name){return lw::bone_index(*actor.bank,name)>=0;};
+                                         if(!std::any_of(skin.begin(),skin.end(),[&](const std::string& j){return lower_of(j)=="hips"&&has(j);}))
+                                             for(const auto& j:skin)if(has(j)){reference=j;break;}}
                                         actor.binding=lw::Binding::make(*actor.bank,viewer.extra_actor_joint_names(member.instance),viewer.extra_actor_joint_parents(member.instance),
-                                                                        viewer.extra_actor_inverse_bind(member.instance),upper(member.schema),"Hips",true);
+                                                                        viewer.extra_actor_inverse_bind(member.instance),member.pose,reference,member.category=="marquee");
                                         actor.clip=&actor.bank->clip(upper(member.clip));
                                         actor.world[0]=actor.world[5]=actor.world[10]=actor.world[15]=1.f;
                                         for(int k=0;k<3;++k)actor.world[12+k]=info->location[static_cast<std::size_t>(k)]+member.offset[static_cast<std::size_t>(k)];
-                                        std::cout<<"STORY_NIS cast "<<member.schema<<": clip "<<member.clip<<" "<<lw::ClipBank::duration(*actor.clip)<<" s, "<<actor.binding.bound<<" of "
-                                                 <<viewer.extra_actor_joint_names(member.instance).size()<<" skin joints bound, bind fit "<<actor.binding.alignment_error<<std::endl;
+                                        if(member.board){ // his board on the clip's SKATEBOARD_ROOT (TU3 SceneCharacterAnim::Init 8282E138 finds that bone by name)
+                                            actor.board_bone=lw::bone_index(*actor.bank,"SKATEBOARD_ROOT");
+                                            if(actor.board_bone>=0){actor.board=*member.board;actor.board_slots=viewer.extra_actor_joint_names(*member.board).size();}}
+                                        std::cout<<"STORY_NIS cast "<<member.schema<<" ("<<member.category<<"): clip "<<member.clip<<" "<<lw::ClipBank::duration(*actor.clip)<<" s, "<<actor.binding.bound<<" of "
+                                                 <<viewer.extra_actor_joint_names(member.instance).size()<<" skin joints bound, bind fit "<<actor.binding.alignment_error
+                                                 <<(actor.board?", board on SKATEBOARD_ROOT "+std::to_string(actor.board_bone):member.board?", board: no SKATEBOARD_ROOT bone":"")<<std::endl;
                                         story_nis->actors.push_back(std::move(actor));
                                     }catch(const std::exception& error){std::cout<<"STORY_NIS cast "<<member.schema<<" not shown: "<<error.what()<<std::endl;}
                                 }
@@ -14334,7 +14395,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer.set_gameplay_camera(nc);viewer.set_gameplay_camera_previous(nc);frame_camera=nc;nis_focus=shot.eye;
                     for(const auto& actor:story_nis->actors){ // the cast at the scene's clock (the clip holds its last frame)
                         const float at=std::clamp(static_cast<float>(story_nis->time)+actor.start,0.f,lw::ClipBank::duration(*actor.clip));
-                        viewer.set_extra_actor_poses(actor.instance,actor.binding.palette(actor.world,actor.bank->globals(actor.bank->sample(*actor.clip,at,false,false))));}}
+                        const auto globals=actor.bank->globals(actor.bank->sample(*actor.clip,at,false,false));
+                        viewer.set_extra_actor_poses(actor.instance,actor.binding.palette(actor.world,globals));
+                        if(actor.board){ // every board joint on SKATEBOARD_ROOT (lw::Pedestrian::attachment_palette: world x alignment x the bone)
+                            const auto pose=render::multiply(render::multiply(actor.world,actor.binding.alignment),globals.at(static_cast<std::size_t>(actor.board_bone)));
+                            viewer.set_extra_actor_poses(*actor.board,std::vector<render::Mat4>(actor.board_slots,pose));
+                            static const bool board_trace=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_NIS_BOARD_TRACE")==0&&v;std::free(v);return on;}();
+                            static std::map<std::size_t,int> board_traced;if(board_trace&&std::exchange(board_traced[actor.instance],static_cast<int>(story_nis->time*2.))!=static_cast<int>(story_nis->time*2.)){
+                                const auto hips=render::multiply(render::multiply(actor.world,actor.binding.alignment),globals.at(1));
+                                std::cout<<"NIS_BOARD t "<<story_nis->time<<" instance "<<actor.instance<<" board ("<<pose[12]<<','<<pose[13]<<','<<pose[14]<<") hips ("<<hips[12]<<','<<hips[13]<<','<<hips[14]<<")"<<std::endl;}}}}
 #else
                 const std::optional<std::array<float,3>> nis_focus;
 #endif
@@ -14725,7 +14794,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // ==== cutscenes ==== a cast member's look: the look slot belongs to the model's bundle, which a sign-up
                         // character of the same model shares, and the pass above writes opacity 0 for a sign-up that is not shown
                         // (user play 2026-11-15, 04_Meet_Photographers: Atiba and the ambassador cast shadows but were not drawn)
-                        if(story_nis)for(const auto& actor:story_nis->actors)viewer.set_extra_actor_look(actor.instance,{1.f,0.f,0.f},{0.f,0.f,1.f},1.f);
+                        if(story_nis)for(const auto& actor:story_nis->actors){viewer.set_extra_actor_look(actor.instance,{1.f,0.f,0.f},{0.f,0.f,1.f},1.f);if(actor.board)viewer.set_extra_actor_look(*actor.board,{1.f,0.f,0.f},{0.f,0.f,1.f},1.f);}
 #endif
                         viewer.set_zombie_look(lw_system->zombie_mode()); // ==== cheat codes ==== the yellow grade (PostFX 0x827F4D28 / VisualFX_Animation 0x827F5450)
                         { // diagnostics (with SKATE3_GPU_TIMING / SKATE3_RENDER_STATS): pedestrians drawn at LOD 2 (research/RENDER_CULL_LOD.md 1.4)
