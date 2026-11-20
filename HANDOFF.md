@@ -1,3 +1,17 @@
+WATER IS NOT SOLID, CAMERA IGNORES WATER (pushed 2026-11-20, Claude; user: "push all the swimming stuff to the skate 3 cpp repo").
+Branch `water-not-solid` off origin/main c72362a with only the water work from the playtest checkout (made 2026-11-14 on 4c5d6ef;
+the replay / pedestrian and frame-stall timing changes there were left out). Details and evidence: research/WATER.md.
+- Collision: TU3's SkaterGround surface culling table (`native_surface_culling_table`, 21 groups x 14 surface types, bits (7, 12) and
+  (16, 12)) is passed as `surface_exclusions`, and skater volumes carry their part group: the water ragdoll and the released board
+  sink through type-12 water sheets instead of lying on them; the riding board still lands on water and starts the wipeout path.
+- Camera: the positioner's six fat lines use TU3's CameraCollisionQueryServer surface mask (`kCameraPositionerSurfaceMask`, no
+  type 12), so water no longer pushes the camera up (`CameraRig::set_positioner_collision`).
+- Tool: `skate3_surfaces_tests --survey-water <data> <District>` / `--survey-water-model` list drawn water without a type-12 sheet.
+  Drawn water over other collision stays as retail (user: "Keep it like retail").
+- Checks: game preset build clean; ctest 183 / 184, the new camera_sweep_water_mask and world_contacts_candidate pass; the one
+  failure is game_volume's DLC check (no DLC packages in this machine's skate 3 files\DLC), unrelated. Not re-run in game on this
+  base (the playtest checkout's runs are in research/WATER.md section 5).
+
 MAIN PUSHED TO GITHUB (2026-11-19, coordinator; user: "is everything weve worked on in the github nwo", then "Merge and push").
 GitHub main had stopped at 6e74bda (2026-11-12) plus Drifty's two later commits d735063 (off-board ground collision probes sped
 up) and 4c5d6ef (park editor Duplicate = LB + A, new ctest park_editor_input_tests). Merged origin/main into main as ac8fb6a
