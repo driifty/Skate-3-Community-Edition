@@ -1,3 +1,13 @@
+BUGFIX-NOV20 MERGED INTO MAIN 4b70a56 (2026-11-20, same side session; user: "merge the shi you done ive tested it all its good").
+- Rebased the 13 branch commits onto main 4039114 (only HANDOFF.md conflicted: entries kept, newest first), merged --no-ff. All
+  nine items of the three entries below are in main: hoodie spike, volumes, Resume Career, replay living world, gender outfits,
+  startup sequence, High camera + grind cams, Coach Frank / hint loading tips, Options invert X / Y; research/BUGFIX_NOV20.md.
+- Checks: the test build (rebased tree = merged tree) Release + ctest 222 / 222; build-main Release rebuilt after the merge,
+  ctest 222 / 222. The user played the test build. Nothing pushed; playtest (build-dist) NOT rebuilt.
+- Branch bugfix-nov20, worktree ..\skate3-bugfix-nov20 and the test build .TESTING BUILDS\builds\bugfix-nov20 (bugfix-nov20.bat)
+  KEPT until the user says to remove them. Unwired Game Settings left (section 9): subtitles, mini-map, cam-man, vibration,
+  auto sign-in, grind transparency, skate.feed, SFX pack, video calibration; Play Mode not restored at start.
+
 PLAYTEST BUG PASS bugfix-nov20, round 3 (2026-11-20, same side session; user: "fix the invert honestly look for anything in
 settings that's not wired up and report that back too"; NOT merged, not pushed). 25193e7: the Options Offboard X / Y Axis
 settings now negate the off-board look stick every update (TU3 CameraManager 8252FF6C..FFB0, bytes 193 / 192), checked headless
