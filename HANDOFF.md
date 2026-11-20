@@ -1,3 +1,22 @@
+PLAYTEST BUG PASS bugfix-nov20, round 2 (2026-11-20, same side session; user asks in the session: "high cam also doesnt work, look
+exactly how the game does it ... including if theres different cams for like the nocomplys" and "also missing coach frank loading
+messages"; NOT merged, not pushed). Two more commits on branch `bugfix-nov20` (research/BUGFIX_NOV20.md sections 7 / 8):
+- b22da58 High camera: Options Camera Angle (GameSettings +0xBC) was never read and the rig had only the Low graph. camera_type
+  feeds Default_cameragraph CameraHigh (cameragraph_high.xml order: hand plant, highboneless / footplant / highfootplant before
+  Air, high_grind*, Reentry, low_ollie, bl_high_air, high_manual, bl_high_chase); Low gains FixedInAir, GrindExit*, Air.Reentry
+  and Grinding; the grind publication (Grinds +316 from the substate as 82DB794C, +0 / +320 / +112), the ledge side on the
+  grind start (82DF8E80) and direction_incline. `--camera-angle low|high` test preset; the camera trace shows camtype / grind.
+- 49b98da Loading screen: Coach Frank lines and hints (db.big tips_loader / default) and TU3's one-module-per-load picker (the
+  loading-tips FE state 82605860 / selector 82608598: not yet shown this boot first, never the previous one, re-pick every 9.5 s).
+  The six Is*Enabled bytes are that FE state's, NOT ProfileBackEnd +196.. (those are skate.feed options). Test hooks
+  SKATE3_TEST_LOADING_SHOT / SKATE3_TEST_LOADING_HOLD.
+- Checks: full Release build + `ctest -C Release -j 4` in the test build: 222 / 222 (new loading_tips_tests, 12 new camera
+  checks); hidden planter 50-50 picks high_grind_right / bl_grind_ledge_right then stop_grind; a 22 s held load shows hint ->
+  Coach Frank -> stats one at a time. Launcher header lists items 7 / 8. Nothing played by a person.
+- Open: the ledge side sign not checked against a TU3 capture; the hint panel's "Did you know?" title targets an undefined clip
+  in the movie; online modules (leaderboard / feed / reel) off; the Options invert X / Y settings are still not applied to the
+  camera (only the --camera-invert-x / -y flags), a follow-up.
+
 PLAYTEST BUG PASS bugfix-nov20 (2026-11-20, Claude side session for the coordinator; NOT merged, not pushed). Branch `bugfix-nov20`
 off main 9651413, worktree `..\skate3-bugfix-nov20` (private = a folder of junctions to main's private\* except a copy of private\cas;
 work, .deps, local, research\private, src\generated junctions), test build `.TESTING BUILDS\builds\bugfix-nov20` (game preset), launcher
