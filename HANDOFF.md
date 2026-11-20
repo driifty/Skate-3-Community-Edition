@@ -12,6 +12,22 @@ in cutscenes", then "Game's closed, go").
 - Checks: build-main ctest 222 / 222, hidden smoke run at photo_univ_02. Playtest NOT rebuilt; nothing pushed. Branch career-story +
   worktree kept.
 
+PLAYTEST BUG PASS bugfix-nov20b (2026-11-20 night, Claude side session; STOPPED by the user: "stop where your at and just
+note down"; NOT merged, not pushed). Branch `bugfix-nov20b` off main 17730cc, worktree `..\skate3-bugfix-nov20b` (private = junctions
+to main's private\* except copies of private\cas and the private root files; .deps, local, work, research\private, src\generated
+junctions), test build `.TESTING BUILDS\builds\bugfix-nov20b`, launcher `.TESTING BUILDS\bugfix-nov20b.bat` (sound on).
+Write-up and next steps: research/BUGFIX_NOV20B.md. User list: grind sounds always metal, ped "attack with board" anims, peds
+angry when hit, LB menu music rows (Restart Song / Next Track), save icon at wrong times, challenge complete partial.
+- 8ad09ea grind sound: the edge audio tag -> material id (FillSkaterData 827A24B0, tag - 1); does not explain "always metal" on
+  the University sweep spots (rows stay concrete / rail), so listen first.
+- 4367eda challenge complete: no HUD under the result card. The retail untinted frozen blur behind it is NOT done.
+- cca4065 LB quick menu music rows + D-pad Left / Right (TU3 826611A8 / 826682B0); Reset All Props only in parks.
+- cc5eaa9 save icon only with TU3's saves (challenge done after its screens, CAS Finish with a change, leaving Options / Music
+  Player / team screen with a change, cheat code, parks); profile writes otherwise silent.
+- 6924bd3 fixes two blocks the per-fix split misplaced: 8ad09ea and cca4065 alone do not build; the tip is the tested tree.
+- Checks: Release build, ctest 221 / 221 (worktree baseline). Not seen in a run: LB rows, icon moments, challenge HUD. Peds not
+  started (traced: side-session notes bugfix-nov20b-pedhit.md). Nobody has played it.
+
 CAREER-STORY CUTSCENE CAST + INVISIBLE SIGN-UP FIX MERGED INTO MAIN 20c4d3a / 04c5327 (2026-11-20, coordinator; user: "cool looks
 good merge this shi into main then look into why tf hes invis here also, pull from main").
 - career-story took main 97dcd2a (bugfix-nov20) first (4d78843, no conflicts), then merged as 20c4d3a: cutscene cast members carry
