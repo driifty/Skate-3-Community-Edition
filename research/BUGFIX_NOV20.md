@@ -266,3 +266,40 @@ Checks:
   hidden, the stats panel from 19.5 s; `modules=hint,coach_frank,stats`. Normal loads (~1.3 s here) show one module each.
 - Open: the hint panel's "Did you know?" title is set on an undefined clip by the movie (`undefined.text = ID_TIPS_HINT` in the
   trace), so no header shows; not checked whether TU3 shows one. The online modules stay off (no TU3 web service).
+
+## 9. Options invert X / Y did nothing - FIXED; audit of every Game Settings option
+
+User (after round 2): "fix the invert honestly look for anything in settings that's not wired up and report that back too".
+
+Invert: TU3's CameraManager (8252FF6C..FFB0, every update) copies ProfileBackEnd bytes 193 / 192 (GameSettings invert_x +0xC1,
+invert_y +0xC0; Options "Offboard X / Y Axis") into camera globals +24 / +25, which negate the look stick's X / Y in the subject
+publisher (82DF76DC..773C; research/CAMERA.md "look stick"). The port only had `--camera-invert-x / -y`. main.cpp now reads the
+live settings every update (OR-ed with the flags). The look stick is the off-board one (OB_LookAtX / Y); on the board the right
+stick is the flick stick, so the option only shows off the board, as in TU3. Control Settings lists Offboard Y Axis, Vibration
+and Hall Of Meat Mode (TU3's screen-9 table); the X row is not on it, the saved X value is applied all the same.
+Check (hidden, menu-input Game Settings > Control > Offboard Y Axis right = Inverted, pause; script: Y off the board, right
+stick up 200 ticks, --camera-trace 20): look = (0, -1), free-cam pitch -14.8 .. -28 deg; without the toggle (0, 1), +14.8 ..
++28 deg.
+
+Audit (Sonnet read of the code, spot-checked by grep; side-session notes bugfix-nov20-settings-audit.md):
+
+| Setting | State in the port |
+| --- | --- |
+| SFX / dialogue / music volume | wired, live |
+| Music mode / Music Player playlist | wired (shuffle is not saved) |
+| Trick analyzer, manual meter (On Screen Help) | wired, live |
+| HUD | wired: hides the trick display and On Screen Help in Free Play (the port has no other HUD) |
+| Units | wired (score feed, Hall of Meat live; statistics / loading stats when shown) |
+| Hall of Meat mode | wired (free skate) |
+| Camera angle | wired (section 7) |
+| Offboard Y / X axis | wired (this section) |
+| Play Mode (difficulty) | partly: changing it reloads the district with that physics mode, but the saved value is not loaded at start (the port starts in --physics-mode, default Easy) |
+| Subtitles | not wired: no subtitle display exists |
+| Mini-map | not wired: no mini-map exists |
+| Cam-man toggle | not wired (TU3 reader 82801990, a HUD rule for replay / filming; not traced) |
+| Vibration | not wired: the port sends no rumble at all |
+| Auto sign-in | not wired: no online sign-in |
+| Grind transparency | not wired: no grind transparency in the renderer |
+| skate.feed (boot flow, chyron, incoming, outgoing, status) | not wired: no skate.feed; the Feed Settings row is disabled offline |
+| SFX pack | row hidden (one pack) and nothing reads it; the saved value is kept |
+| Video calibration | the calibration screens play, but no value is changed or applied |

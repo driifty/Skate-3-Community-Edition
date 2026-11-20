@@ -10704,7 +10704,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 s.predicted_air_time=publication.air_184; // ==== camera ==== PhysOut Air +184 of the completed tick (SlowMotionController::Update)
                 // ==== camera ==== the look stick (82DF76DC..773C, every category): PhysOutSkeleton+552 / +556 of the completed tick, X negated
                 // by the invert X option (camera globals +24 = options byte 193) and Y by invert Y (+25 = byte 192; CameraManager 8252FF6C..FFB0).
-                s.look={camera_invert_x?-camera_look[0]:camera_look[0],camera_invert_y?-camera_look[1]:camera_look[1]};
+                // Options > Invert X / Invert Y (GameSettings invert_x +0xC1 = byte 193, invert_y +0xC0 = byte 192), copied every update like
+                // the camera angle; --camera-invert-x / -y force them on for test runs.
+                const auto& look_settings=menu?menu->game_settings():menu_options.settings;
+                const bool invert_x=camera_invert_x||look_settings.invert_x,invert_y=camera_invert_y||look_settings.invert_y;
+                s.look={invert_x?-camera_look[0]:camera_look[0],invert_y?-camera_look[1]:camera_look[1]};
                 s.running_out=(flags_2480&4u)!=0u; // Processed2480 bit 2 (IsOffboard also holds while running out)
                 s.onboard_air=category==200u;
                 s.footplant=state==PS::FootPlant;s.boneless=(flags_2480&0x800u)!=0u; // ==== skate3-offboard ==== 601; Processed2480 bit 11 (PushTricking)
