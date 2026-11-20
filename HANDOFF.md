@@ -1,3 +1,13 @@
+CAREER-STORY PHYSICAL REDA MERGED INTO MAIN 9651413 (2026-11-20, coordinator; user: "Merge into main").
+- One commit on top of 851c08e (0bfdc7d), no conflicts: the player's challenge position is his skeleton root while he wipes
+  out / teleports (a thrown board read 999 m and failed Shingo's Turn at once); the physical leader's board adjust for the
+  landing + grind lock (BS noseslide instead of a body bail); his respawn stays on the bail's link and his root starts at the
+  placed deck; challenge accepts spawn in the profile's natural stance (goofy skaters were switch). Details in
+  research/CAREER_STORY.md (2026-11-20 bullets).
+- Checks: build-main Release build, ctest 221 / 221. Branch career-story, worktree ..\skate3-career-story and its test build
+  KEPT. Playtest (build-dist, 903107) NOT rebuilt; nothing pushed. Still HOST: the AI body-bump rule (2.5 m/s closing bails the
+  player), riders / ambient skaters not on the physical owner, off-board toggles, route selection.
+
 CAREER-STORY MERGED INTO MAIN + PLAYTEST 903107 (2026-11-19, coordinator; user, after a Free Play screenshot: "the game is not
 loading freeplay characters causing the story to not work either, ples fix no mistakes", then "merge it but dont delete the
 workspace i assume theres more to do there").
