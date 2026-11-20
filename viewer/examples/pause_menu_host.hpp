@@ -1259,6 +1259,7 @@ public:
         if(cutscene_){pause_vertices.clear();pause_batches.clear();} // ==== cutscenes ==== nothing of the HUD above
         pause_fe->render(pause_vertices,pause_batches);
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
+        watch_save_screens();
         update_save_indicator(dt);
         if(loading_outro&&loading_screen){
             if(compact_loading_){if(viewer.character_pose_ready())loading_outro=false;else{loading_screen->update(dt);loading_screen->render_black_transition(pause_vertices,pause_batches);}}
@@ -1710,7 +1711,7 @@ private:
                 const std::string_view name=row;
                 if(name=="TrickGuide"){auto guide=std::make_unique<assets::TrickGuideScreen>(context);trick_guide_=guide.get(); // ==== trick guide ====
                     if(o.game_big_dir)guide->db_big=*o.game_big_dir/"db.big";screen=std::move(guide);}
-                else if(name=="MusicPlayer")screen=std::make_unique<assets::MusicPlayerScreen>(context,settings_,&music_backend);
+                else if(name=="MusicPlayer"){auto player=std::make_unique<assets::MusicPlayerScreen>(context,settings_,&music_backend);music_player_screen_=player.get();screen=std::move(player);}
                 else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();screen=std::move(options);}
                 else if(name=="SkateProfileOffline"){
                     auto profile = std::make_unique<assets::ProfileScreen>(context, profile_save(), career_progression());
@@ -2353,6 +2354,32 @@ private:
     // the bottom-right corner (assets/save_icon_state.hpp, research/SAVE_ICON.md)
     std::unique_ptr<assets::SaveIndicator> save_indicator_;
     std::uint64_t seen_writes_=assets::save_icon::last_request().serial;
+    // ==== saves ==== the pause screens that save (research/BUGFIX_NOV20B.md 5, RECOVERED): leaving Options (8260D158, changed byte
+    // +80 from the compare 8260E388) or the Music Player (8260BCF8, +84) after a change requests a profile save, as does leaving the
+    // team screen (82651B40, +72) after an edit; the corner icon (Options' OnLeave clears FrontEndManager+0x1A0 first). No other
+    // pause screen saves, and nothing saves when the pause menu closes. Only with a profile save in use (mbIsUsingSavedProfile).
+    const assets::FeScreen* save_watch_screen_=nullptr;
+    assets::GameSettings save_watch_settings_{};
+    std::uint64_t save_watch_writes_=0;
+    assets::MusicPlayerScreen* music_player_screen_=nullptr;
+    void watch_save_screens(){
+        const assets::FeScreen* now=pause_fe->current_screen();
+        if(now==save_watch_screen_)return;
+        const assets::FeScreen* left=save_watch_screen_;
+        const bool settings_screen=left&&(left==static_cast<const assets::FeScreen*>(options_)||left==static_cast<const assets::FeScreen*>(music_player_screen_));
+        auto& profile=profile_save();
+        auto before=save_watch_settings_;before.music_song_index=settings_.music_song_index; // (the song moving on by itself is no change)
+        if(settings_screen&&!(before==settings_)&&!profile.path().empty()){
+            assets::save_icon::set_central(false);
+            try{assets::save_hooks::collect_settings(settings_,profile);profile.write();}catch(const std::exception& e){std::cerr<<"PROFILE_SAVE settings not written: "<<e.what()<<'\n';}
+            assets::save_icon::notify_write();
+            std::cout<<"AUTOSAVE "<<(left==static_cast<const assets::FeScreen*>(options_)?"Options":"Music Player")<<" left with a change\n";
+        }else if(left&&left==static_cast<const assets::FeScreen*>(team_)&&assets::ProfileSave::write_count()!=save_watch_writes_&&!profile.path().empty()){
+            assets::save_icon::notify_write();
+            std::cout<<"AUTOSAVE team screen left with a change\n";
+        }
+        save_watch_screen_=now;save_watch_settings_=settings_;save_watch_writes_=assets::ProfileSave::write_count();
+    }
     void update_save_indicator(double dt){ // before the loading screen draws: the console hides the loading wheel under the save icon
         if(!save_indicator_)return;
         if(const auto request=assets::save_icon::last_request();request.serial!=seen_writes_){

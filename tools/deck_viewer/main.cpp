@@ -3344,6 +3344,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(session.unlock_component_writable){profile.set_unlocks(session.saved_unlocks);session.unlock_component_dirty=false;}
 #endif
                         profile.write();std::cout<<"CHEAT profile saved to "<<profile.path().string()<<'\n';
+                        // Extras 82656198 sets FrontEndManager+0x1A0 before the request (OnLeave 826555A8 clears it): the centred icon
+                        assets::save_icon::set_central(true);assets::save_icon::notify_write();assets::save_icon::set_central(false);
                     }catch(const std::exception& e){std::cerr<<"CHEAT profile save failed: "<<e.what()<<'\n';}
                 }
                 // OpenPopup: one option, A closes it. TU3's popup sits over the Extras state and closing it shows Extras again; the
@@ -13930,6 +13932,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
 #if defined(SKATE3_HAS_MISSIONS)
+                if(mission_host){ // ==== saves ==== a completed challenge's autosave (RECOVERED: the progression manager posts cMsgInitAutosave,
+                    // 827CF570 / 827CD298, only once its graphs are idle and the reward summary / teammate screens are dismissed; with
+                    // nothing to show, once idle). HOST: 0.5 s with no result, reward, milestone or teammate screen open. The port
+                    // already wrote the progress (silently); this is TU3's save with the corner icon.
+                    static std::uint64_t completions_seen=mission_host->completions();static bool autosave_due=false;static float quiet=0.f;
+                    if(mission_host->completions()!=completions_seen){completions_seen=mission_host->completions();autosave_due=true;quiet=0.f;}
+                    if(autosave_due){
+                        const bool screens=menu->end_challenge_active()||menu->reward_summary_active()||menu->milestone_unlock_active()||menu->teammate_unlock_active();
+                        quiet=screens?0.f:quiet+static_cast<float>(frame_seconds);
+                        if(quiet>=0.5f){
+                            autosave_due=false;
+                            auto& autosave=viewer::host::PauseMenuHost::profile_save();
+                            if(!autosave.path().empty())try{autosave.mark_dirty();autosave.write();assets::save_icon::set_central(false);assets::save_icon::notify_write();
+                                std::cout<<"AUTOSAVE challenge completed (cMsgInitAutosave)\n";}catch(const std::exception& e){std::cout<<"AUTOSAVE not written: "<<e.what()<<'\n';}
+                        }
+                    }
+                }
                 if(mission_host&&!career_names().empty()){ // ==== saves ==== the port's career progress into SKATER.P whenever it changes (career_save.hpp)
                     static std::optional<missions::CareerProgression::Snapshot> career_written;
                     const auto same=[](const auto& a,const auto& b){return a.available==b.available&&a.completed==b.completed&&a.actions==b.actions&&a.fired==b.fired;};
@@ -15642,7 +15661,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // 825DE0B8 -> SaveLoadManager::SaveCommands, the profile case): a whole-profile save, every savable's SaveData (HOST trigger)
                 auto& autosave=viewer::host::PauseMenuHost::profile_save();
                 std::cout<<"AUTOSAVE frame "<<*autosave_at<<" (test hook: cMsgInitAutosave 0x478AA499 -> a profile save)\n";
-                if(!autosave.path().empty())try{autosave.mark_dirty();autosave.write();}catch(const std::exception& e){std::cout<<"AUTOSAVE not written: "<<e.what()<<'\n';}
+                if(!autosave.path().empty())try{autosave.mark_dirty();autosave.write();assets::save_icon::notify_write();}catch(const std::exception& e){std::cout<<"AUTOSAVE not written: "<<e.what()<<'\n';}
             }
             if(menu&&menu->park_edit().world_spawner&&menu->park_edit().sim){ // ==== world spawner ==== FE state 55 (world_spawner_host.hpp):
                 // flow message 122, OnEnter / OnLeave, the GodHand with the leash over the open world's props (replaces the HOST spawner)
