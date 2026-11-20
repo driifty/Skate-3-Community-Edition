@@ -290,7 +290,8 @@ public:
     std::array<float, 6> extra_actor_bind_bounds(std::size_t instance) const;
     void set_extra_actor_poses(std::size_t instance, std::vector<render::Mat4> poses);
     // Its look: the colourise mask colours (i_colorize_red / i_colorize_blue) and the opacity. Instances of one bundle
-    // share a look; the default is the identity (red, blue, opaque).
+    // share a look; the default is the identity (red, blue, opaque). Ignored while the instance has no pose (not drawn), so a
+    // hidden instance never changes the look of a drawn one of the same bundle: set the pose first.
     void set_extra_actor_look(std::size_t instance, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity);
     // ==== replay editor ==== what the actors are drawn with now, for the replay recording (viewer/examples/replay_host.hpp):
     // an instance's joint poses (empty while hidden), and every look slot (i_colorize_red, i_colorize_blue, opacity; the

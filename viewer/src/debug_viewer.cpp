@@ -3341,7 +3341,12 @@ bool DebugViewer::set_character_positions(std::span<const std::array<float, 3>> 
     return true;
 }
 void DebugViewer::set_extra_actor_look(std::size_t i, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity) { impl_->join_render();
-    const auto slot = impl_->extra_actors.at(i).slot;
+    const auto& actor = impl_->extra_actors.at(i);
+    // An instance that is not drawn (no pose) leaves the bundle's shared look alone: a hidden sign-up / far pedestrian of the
+    // same model wrote opacity 0 over the one on screen (user play 2026-11-20: the First Thrasher Photo photographer drew
+    // only his shadow; two Attiba sign-ups share his model).
+    if (actor.poses.empty()) return;
+    const auto slot = actor.slot;
     if (slot) impl_->actor_looks[slot - 1] = {red[0], red[1], red[2], 0.f, blue[0], blue[1], blue[2], 0.f, opacity, 0.f, 0.f, 0.f};
 }
 const std::vector<Mat4>& DebugViewer::extra_actor_poses(std::size_t i) const { return impl_->extra_actors.at(i).poses; }
