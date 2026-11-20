@@ -1,3 +1,27 @@
+PLAYTEST BUG PASS bugfix-nov20 (2026-11-20, Claude side session for the coordinator; NOT merged, not pushed). Branch `bugfix-nov20`
+off main 9651413, worktree `..\skate3-bugfix-nov20` (private = a folder of junctions to main's private\* except a copy of private\cas;
+work, .deps, local, research\private, src\generated junctions), test build `.TESTING BUILDS\builds\bugfix-nov20` (game preset), launcher
+`.TESTING BUILDS\bugfix-nov20.bat` (sound on, shared config, living world, --startup-sequence, save copy in builds\bugfix-nov20\test-data).
+Write-up with the evidence: research/BUGFIX_NOV20.md. One commit per item:
+- 166b555 Edit Skater: the hood-up hoodie style (zip-up hoodie > Edit Clothing "Option 2") drew a spike: its Offset_* face joints had no
+  canonical parent and kept the identity skin matrix after the in-place part swap; the CAS swap now re-parents palette roots under their
+  SkaterPresentationDB ancestor like the gameplay paths.
+- adbaf4f + a4308fe Options volume sliders act at once: the shared MixMap ticks on held frames (TU3 AudioSystem::Update runs every frame),
+  the ambience re-reads it, and a new scene's mixer starts at the profile's sliders (Edit Skater / the Free Play picker were at defaults).
+- 559d612 Resume Career keeps the skater where the Free Play skater is (TU3 row kind 32 -> Flow message 30: no reload, no teleport).
+- a0f4a48 Replays record and play back the living world (pedestrians, traffic, AI skaters): packed actor poses + looks per sample,
+  ~24 KB a tick with ~19 actors (~130 MB for a full 90 s buffer).
+- e18c7ef Gender switch = TU3's closet outfits (StoreCurrentOutfitInCloset / SwitchToOutfit / InitializePlayer, RECOVERED): the new gender
+  starts as its default skater (skin, board, clothes), switching back restores the old outfit (session closet; the save's closet bytes
+  are kept as read, not mapped).
+- 23126c0 Startup sequence (ESRB, EA / Black Box ea_intro, Press Start) before play from the retail FE / movie files; config.ini [dev]
+  startup_sequence (unset = on in the playtest exe, off in dev builds; never in --hidden / scripted runs); make_playtest.py appends the new
+  key to a kept config.ini.
+- Checks: full Release build of the test build (game preset, worktree source) and `ctest -C Release -j 4` there: 220 / 220 passed;
+  launcher smoke (hidden, muted, 200 frames): clean shutdown, 0 validation messages. Nothing played by a person.
+- Open: Free Play exit not exercised headless after moving (the hidden-run Free Play arrival crossbar never closes); the playtest preset
+  not built here; IDA copies used and deleted (dumps in research/private/tu3/symbols/bugfix-nov20).
+
 CAREER-STORY PHYSICAL REDA MERGED INTO MAIN 9651413 (2026-11-20, coordinator; user: "Merge into main").
 - One commit on top of 851c08e (0bfdc7d), no conflicts: the player's challenge position is his skeleton root while he wipes
   out / teleports (a thrown board read 999 m and failed Shingo's Turn at once); the physical leader's board adjust for the
