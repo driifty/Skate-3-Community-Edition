@@ -109,6 +109,7 @@ struct PauseMenuOptions {
     bool goofy=false;              // ==== pause submenus ==== the player's stance (--camera-goofy): gesture art mirroring
     std::string map_stem;          // ==== pause submenus ==== the loaded map (e.g. IndustrialSkatePark): Save Park's park
     bool setup_resources=false; // Explicit startup/setup host only; no gameplay reload overhead.
+    bool boot_screens=false; // ==== startup sequence ==== load bootflow/esrb and bootflow/pressstart (main.cpp's boot before play)
     bool all_skaters=false; // Explicit content inspection only; never normal new-profile admission.
     std::vector<std::string> unlocked_skater_recipes; // Profile producer supplies genuine later unlocks; empty starts from native seeds.
     std::optional<std::filesystem::path> game_big_dir;
@@ -145,6 +146,16 @@ inline std::vector<std::string> saved_character_unlocks(const assets::NativeUnlo
     return {names.begin(),names.end()};
 }
 
+// ==== startup sequence ==== one boot screen movie (bootflow/esrb, bootflow/pressstart) run as the FE ScreenManager runs it
+// (RetailScreen: OnLoaded, intro, IntroComplete); the boot host (main.cpp) sends its SetState values and closes it (the outro).
+class BootScreen : public assets::RetailScreen {
+public:
+    BootScreen(std::shared_ptr<const assets::AptMovieContext> movie, std::string name) : RetailScreen(std::move(movie), std::move(name), {}) {}
+    void send_state(int state) { set_state(state); }
+protected:
+    bool on_input(assets::FeInput) override { return false; } // the boot host reads the pad itself
+};
+
 class PauseMenuHost {
 public:
     // A native Sk8::FE::GlobalFEPlaySound cue (one 32-bit half of its `fe` record key, see fe_sound_by_hash), played
@@ -155,6 +166,13 @@ public:
     void show_now_playing(const std::u16string& title,const std::u16string& artist,const std::u16string& album){
         if(chyron){chyron->display(title,artist,album);std::cout<<"CHYRON display (state "<<static_cast<int>(chyron->state())<<")"<<std::endl;}}
     void queue_fe_sound(std::uint32_t hash){char b[24];std::snprintf(b,sizeof b,"FE sound 0x%08X",hash);native_sounds_.emplace_back(b);}
+    // ==== startup sequence ==== an fe sound record by name (e.g. titlescreen_start), through the FE sound queue
+    void queue_fe_record(std::string_view record){std::string cue="FE_SOUND_";for(const char c:record)cue+=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));native_sounds_.push_back(std::move(cue));}
+    // ==== startup sequence ==== the boot screens (PauseMenuOptions::boot_screens; null when not loaded) and the black screen
+    // they are drawn on, over everything but a movie (the game's world and HUD are not shown during the boot)
+    BootScreen* boot_screen(bool press_start)const{return press_start?boot_press_.get():boot_legal_.get();}
+    void set_boot_black(bool on){boot_black_=on;}
+    bool boot_black()const{return boot_black_;}
     // Returns null when no core_menu movie is available (the host runs without a menu).
     static std::unique_ptr<PauseMenuHost> load(PauseMenuOptions o) {
         auto big_dir = o.game_big_dir.value_or(resolve_demo_asset("private/game-data/big/fedata.big").parent_path());
@@ -1251,6 +1269,17 @@ public:
                 v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=screen_fade_;v.texture=*movie_slot_;pause_vertices.push_back(v);}
             pause_batches.push_back(render::UiBatch{first,6u,false});
         }
+        if(boot_black_){ // ==== startup sequence ==== black, then the open boot screen; nothing of the game's own UI under it
+            pause_vertices.clear();pause_batches.clear();
+            if(movie_slot_){
+                const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                const float corners[6][2]={{-1.f,-1.f},{1.f,-1.f},{1.f,1.f},{-1.f,-1.f},{1.f,1.f},{-1.f,1.f}};
+                for(const auto& c:corners){render::UiVertex v;v.position[0]=c[0];v.position[1]=c[1];v.uv[0]=v.uv[1]=.5f;
+                    v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=1.f;v.texture=*movie_slot_;pause_vertices.push_back(v);}
+                pause_batches.push_back(render::UiBatch{first,6u,false});
+            }
+            for(auto* screen:{boot_legal_.get(),boot_press_.get()})if(screen&&screen->is_open()){screen->update(dt);screen->render(pause_vertices,pause_batches);}
+        }
         if(movie_overlay_&&movie_slot_){ // ==== story movies ==== last, over the HUD and the menus
             const auto quad=[&](float half_w,float half_h,float shade){
                 const auto first=static_cast<std::uint32_t>(pause_vertices.size());
@@ -2068,6 +2097,11 @@ private:
             phone_list->textures=[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;};
         }
         if(o.setup_resources){if(const auto welcome=load_movie("source/screens/bootflow/welcomescreen"))welcome_setup=std::make_unique<assets::WelcomeSetupScreen>(welcome,welcome_model);}
+        if(o.boot_screens){ // ==== startup sequence ==== the retail boot screens, read from the game's front end like every other movie
+            if(const auto legal=load_movie("source/screens/bootflow/esrb")){boot_legal_=std::make_unique<BootScreen>(legal,"ESRB");configure_screen(*boot_legal_);}
+            else std::cout<<"BOOT no bootflow/esrb movie in the front end\n";
+            if(const auto press=load_movie("source/screens/bootflow/pressstart")){boot_press_=std::make_unique<BootScreen>(press,"PressStart");configure_screen(*boot_press_);}
+            else std::cout<<"BOOT no bootflow/pressstart movie in the front end\n";}
         if(const auto fso=load_movie("source/screens/main/freeskate_options"))freeskate_options=std::make_unique<assets::FreeSkateOptionsScreen>(fso,freeskate_model);
         if(const auto autosave=load_movie("source/controls/autosave"))try{save_indicator_=std::make_unique<assets::SaveIndicator>(autosave);} // ==== saves ==== the save icon
             catch(const std::exception& error){std::cerr<<"SAVE_ICON "<<error.what()<<'\n';}
@@ -2356,6 +2390,7 @@ private:
     std::unique_ptr<assets::ImportSkaterScreen> import_skater_;
     std::optional<std::uint32_t> portrait_slot_;
     bool cutscene_=false;float screen_fade_=0.f;
+    std::unique_ptr<BootScreen> boot_legal_,boot_press_;bool boot_black_=false; // ==== startup sequence ====
     std::optional<std::uint32_t> movie_slot_;bool movie_overlay_=false;float movie_aspect_=16.f/9.f,movie_screen_aspect_=16.f/9.f;
     std::optional<std::uint32_t> photo_backdrop_slot_; // ==== skater photo ==== the photo's background (kPortraitWidth x kPortraitHeight)
     std::unique_ptr<assets::ObjectDropperScreen> object_dropper_;

@@ -135,3 +135,29 @@ select make sure it works in there too".
   gender not worn in this session starts as the new default skater (TU3 would bring back the save's stored outfit).
 - Check (hidden, copy of the user's save): male -> female: light default skin, the default blue stampable board, default
   clothes, arms; female -> male again: his dark skin, his board and clothes back.
+
+## 6. Feature: the startup sequence, on by default in the playtest exe
+
+- What existed: the standalone `skate3_startup_viewer` (viewer/src/startup_preview.cpp, VIEW_STARTUP.cmd): the recovered boot
+  (ESRB 4 s, fe_movie ea_intro, Press Start) and the new-career flow, but it reads the extracted work/retail-ui and decoded
+  local/startup-audio and launches the game as a second process: not usable in the ISO playtest (one exe, retail files only).
+  The game exe already had the pieces: the menu host loads FE movies straight from the game's front end archives, and the
+  career story plays VP6 movies full screen (StartupMovie + the movie overlay; FFmpeg on PATH, as for the story movies).
+- Now (main.cpp "==== startup sequence ====", pause_menu_host.hpp BootScreen): the first scene of the process, before play:
+  bootflow/esrb for 4 s, the EA / Black Box movie (db.big fe_movie ea_intro: FileName EA_Blackbox, Folder, volume; A / Start
+  skips it after its InterruptTime, 5000 ms), then bootflow/pressstart (intro, SetState(1), titlescreen_startfx; Start / A
+  after 1.5 s plays titlescreen_start and SetState(2), the outro 1.4 s later), then play. The game is held and drawn black
+  under it, the HUD and the pause menu get nothing (and the pad reaches the menus only once the accepting Start is released),
+  and career events wait for it. HOST: the world is loaded first (TU3 loads after Press Start); the new-career welcome flow of
+  the startup viewer is not part of it.
+- Setting: config.ini [dev] `startup_sequence = on / off` (playtest_config.hpp; in default_text). Unset = on in the playtest
+  exe (SKATE3_PLAYTEST_BUILD), off in dev builds. `--startup-sequence` / `--no-startup-sequence` override. Never in a travel's
+  arrival, a set, Party Play, or a --hidden / --frames / --screenshot / --menu-input / --script-input / --record /
+  --virtual-pad-input run (test hook: SKATE3_TEST_BOOT=1 lets a scripted run show it, pressed with --menu-input pad=).
+- tools/make_playtest.py keeps a tester's config.ini and now appends missing new [dev] keys (NEW_DEV_KEYS: startup_sequence)
+  with their default comment to its [dev] section; nothing else changes, CRLF kept, a second run adds nothing, a key already
+  set (e.g. off) is left alone. Checked on a copy of the user's build-dist config.ini and on synthetic files.
+- Checks: ctest playtest_config_tests (60 checks, + startup_sequence on / off / bad). Hidden run with SKATE3_TEST_BOOT=1
+  --startup-sequence: ESRB screen (skate 3 logo, copyright, ESRB line) -> EA logo movie (8.94 s, ended) -> Press Start (title
+  art, "Press Start to continue") -> accepted -> play; the pause menu stays shut after the accepting Start. Dev build without
+  the flag: no boot. The playtest preset itself was not built here (only the default differs: #ifdef SKATE3_PLAYTEST_BUILD).

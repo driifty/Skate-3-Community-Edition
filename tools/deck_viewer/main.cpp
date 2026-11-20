@@ -1744,6 +1744,9 @@ const std::vector<std::pair<std::uint64_t,std::string>> g_test_teleport=[]{
     }
     std::free(v);return out;}();
 std::size_t g_test_teleport_next=0;
+// ==== startup sequence ==== the boot (ESRB, EA / Black Box, Press Start) has been offered in this process (it runs before the first
+// scene's play only, never again after a map travel)
+bool g_boot_offered=false;
 double load_timing_now(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-g_process_start).count();}
 std::string load_timing_kind(const std::optional<MapTravelRequest>& a){
     if(!a)return "launch";
@@ -1889,6 +1892,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // pad manager. 60 (default) = once per game tick, as TU3 reads the pad once per timer tick; 0 = every presented frame (the
         // old behaviour); other values = a plain N Hz clock. See the read below g_pads.
         int pad_poll_hz=playtest_config::default_pad_poll_hz;
+        // ==== startup sequence ==== config.ini [dev] startup_sequence / --startup-sequence / --no-startup-sequence (later flags win):
+        // TU3's boot before play. Unset = on in the playtest exe, off in dev builds; --hidden and scripted runs never show it.
+        std::optional<bool> startup_sequence;
         // ==== v10 bounce pop ==== config.ini v10_bounce_pop / --v10-bounce-pop (--no-v10-bounce-pop) / F5 in play: KnownAir
         // selection as the 1.0 base default.xex has it (no late-dismount wipeouts; research/V10_BOUNCE_POP.md). Off = TU3.
         bool v10_bounce_pop=false;
@@ -2273,8 +2279,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.living_world)lw_enabled=*config.living_world; // ==== iso playtest ==== living_world = on / off (a later --living-world still turns it on)
                 if(config.input_delay_ms)input_delay_ms=*config.input_delay_ms; // ==== input delay ==== [dev]
                 if(config.pad_poll_hz)pad_poll_hz=*config.pad_poll_hz; // ==== pad poll rate ==== [dev]
+                if(config.startup_sequence)startup_sequence=*config.startup_sequence; // ==== startup sequence ==== [dev]
                 continue;}
             if(arg=="--input-delay-ms"&&i+1<argc){input_delay_ms=std::clamp(std::stof(argv[++i]),0.f,playtest_config::input_delay_ms_max);continue;} // ==== input delay ====
+            if(arg=="--startup-sequence"){startup_sequence=true;continue;}     // ==== startup sequence ==== the boot before play
+            if(arg=="--no-startup-sequence"){startup_sequence=false;continue;}
             if(arg=="--pad-poll-hz"&&i+1<argc){pad_poll_hz=std::clamp(std::stoi(argv[++i]),0,playtest_config::pad_poll_hz_max);continue;} // ==== pad poll rate ====
             if(arg=="--speed-wobble-strength"&&i+1<argc){speed_wobble_strength=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_wobble_strength_max);continue;} // ==== speed wobble ====
             if(arg=="--speed-wobble-start"&&i+1<argc){speed_wobble_start=std::clamp(std::stof(argv[++i]),playtest_config::speed_wobble_start_min,playtest_config::speed_wobble_start_max);continue;}
@@ -3239,6 +3248,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // no other condition: "#Party Play" (vtable 0x82303EBC): Restart Challenge / Exit Party Play, Replay Editor, Trick Guide, Game
         // Settings / Sign In (research/PARTY_PLAY.md section 13).
         if(!party_play_arg.empty())menu_options.crossbar_mode="#Party Play";
+        // ==== startup sequence ==== the first scene of the process, a normal launch into play: never a travel's arrival, a set, Party
+        // Play, nor a hidden / scripted / screenshot run (tests keep starting straight in the game)
+#ifdef SKATE3_PLAYTEST_BUILD
+        const bool boot_default=true;
+#else
+        const bool boot_default=false;
+#endif
+        // Test hook (HOST): SKATE3_TEST_BOOT=1 shows it in a hidden / scripted run too (with --startup-sequence), its presses from
+        // --menu-input "F:pad=start/N".
+        static const bool boot_test=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TEST_BOOT")==0&&e&&e[0]=='1';std::free(e);return on;}();
+        const bool boot_scripted=!boot_test&&(options.hidden||options.frames||options.screenshot||!menu_inputs.empty()||script_path||record_dir||!virtual_pad_input.empty());
+        const bool boot_wanted=!g_boot_offered&&!arrival&&!scene_picker&&party_play_arg.empty()&&!boot_scripted&&startup_sequence.value_or(boot_default);
+        g_boot_offered=true;
+        menu_options.boot_screens=boot_wanted;
+        if(boot_wanted)std::cout<<"BOOT startup sequence on (config.ini [dev] startup_sequence; --no-startup-sequence skips it)\n";
         if(menu_enabled||mission_entries_enabled) {
             if(previous_menu&&arrival&&arrival->scene_swap&&!arrival->cas){ // ==== Create-A-Skater ==== a rebuilt skater reloads the menu host (below): a reused one draws the grid blank
                 menu=std::move(previous_menu);reused_picker_menu=true;loading_host=menu.get();
@@ -3525,6 +3549,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!scenes.empty())std::cout<<"STORY_NIS cast: "<<cutscene_cast.size()<<" actors of "<<scenes.size()<<" scene(s), "<<built<<" character models"<<std::endl;
         }
         std::unique_ptr<viewer::StartupMovie> story_movie;double story_movie_seconds=0;WORD story_movie_buttons=0;std::string story_movie_name;
+        // ==== startup sequence ==== stage 0 ESRB, 1 the EA / Black Box movie, 2 Press Start, 3 its outro (the game held until it ends)
+        struct BootSequence{int stage=0;double ms=0,ready_ms=0;WORD buttons=0;bool entered=false,ready=false,outro=false;
+                            std::unique_ptr<viewer::StartupMovie> movie;double interrupt_ms=0;assets::SkateTexture picture;};
+        std::optional<BootSequence> boot_seq;
+        bool boot_wait_release=false; // after the boot: the pad reaches the menus once every button is up (the Start that ended it)
+        if(boot_wanted)boot_seq.emplace();
         assets::SkateTexture story_movie_picture;
         static bool play_movie_queued=false; // once per process (a world load starts a new scene)
         const bool play_movie_now=!play_movie.empty()&&retail_career&&!std::exchange(play_movie_queued,true);
@@ -12042,16 +12072,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // with a retail state graph two frames after the graph reached `complete` (TU3 completes the challenge after the dialog).
                 bool continue_tail=false;
 #if defined(SKATE3_HAS_CHALLENGE)
-                if(graph_continue_frames>0&&--graph_continue_frames==0)continue_tail=true;
+                if(!boot_seq&&graph_continue_frames>0&&--graph_continue_frames==0)continue_tail=true; // ==== startup sequence ==== nothing goes on under the boot
                 // ==== career story ==== presentations that wait behind a story teleport (RetailCareer::events_held) go on a second
                 // after the arrival, once no reward screen is open (HOST timing: TU3 runs the next event under its load fade)
                 {static int held_frames=0;
-                    if(retail_career&&retail_career->events_held()&&!continue_tail&&graph_continue_frames==0&&!story_movie&&!story_nis&&menu&&!menu->end_challenge_active()
+                    if(!boot_seq&&retail_career&&retail_career->events_held()&&!continue_tail&&graph_continue_frames==0&&!story_movie&&!story_nis&&menu&&!menu->end_challenge_active()
                        &&!menu->reward_summary_active()&&!menu->milestone_unlock_active()&&!menu->teammate_unlock_active()&&!(challenge_bridge&&challenge_bridge->running())){
                         if(++held_frames>=60){held_frames=0;retail_career->release_events();continue_tail=true;std::cout<<"CAREER_EVENT the presentations behind the teleport go on"<<std::endl;}
                     }else held_frames=0;}
                 // ==== career story ==== the arrival's sign-up poster, once the presentations are over and gameplay has faded up
-                if(deferred_signup&&mission_host&&!(retail_career&&retail_career->events_pending())&&!continue_tail&&graph_continue_frames==0&&!story_movie&&!story_nis&&nis_fade_out<=0.
+                if(!boot_seq&&deferred_signup&&mission_host&&!(retail_career&&retail_career->events_pending())&&!continue_tail&&graph_continue_frames==0&&!story_movie&&!story_nis&&nis_fade_out<=0.
                    &&menu&&!menu->reward_summary_active()&&!menu->milestone_unlock_active()&&!menu->teammate_unlock_active()){
                     mission_host->map_signup(*deferred_signup);if(deferred_signup_accept)mission_host->accept_selected();
                     std::cout<<"MISSION_ENTRY arrival sign-up "<<*deferred_signup<<" after the presentations"<<std::endl;deferred_signup.reset();}
@@ -13239,6 +13269,83 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== cutscenes ==== a scene or a story movie has the pad (TU3 pins the player and the pause is off during a NIS):
                 // no pause menu, no quick menu, no replay / marker shortcuts until gameplay has faded back up. (A skips: read above.)
                 if(story_movie||(story_nis&&!story_nis->held)||nis_fade_out>0.)menu_buttons=0;
+                if(boot_seq&&menu){ // ==== startup sequence ==== (research/BUGFIX_NOV20.md 6) TU3's StateBootFlow before play, as the startup
+                    // viewer (viewer/src/startup_preview.cpp) recovered it: the ESRB screen bootflow/esrb for 4 s, the EA / Black Box movie
+                    // (db.big fe_movie ea_intro: FileName, Folder, volume; A / Start skips it after its InterruptTime), then Press Start
+                    // (bootflow/pressstart: intro, SetState(1); Start / A after 1.5 s plays titlescreen_start and SetState(2), the outro
+                    // 1.4 s later). The game is held and drawn black under it. HOST: the port has loaded the world already (TU3 loads it
+                    // after Press Start).
+                    auto& b=*boot_seq;
+                    const WORD raw=static_cast<WORD>((found_slot>=0?pad_state.Gamepad.wButtons:0)|(menu_test_pad.frames>0?menu_test_pad.buttons:0)); // + scripted pad= presses
+                    WORD pressed=static_cast<WORD>(raw&~b.buttons);b.buttons=raw;
+                    if(viewer.key_pressed(VK_RETURN))pressed|=XINPUT_GAMEPAD_START;
+                    const double step_ms=(options.screenshot?1.0/60.0:frame_seconds)*1000.0;
+                    b.ms+=step_ms;
+                    const auto next=[&](int stage){b.stage=stage;b.ms=0;b.entered=false;};
+                    menu->set_boot_black(true);
+                    if(b.stage==0){
+                        auto* legal=menu->boot_screen(false);
+                        if(!b.entered){b.entered=true;if(legal)legal->open();std::cout<<"BOOT_STAGE ESRB"<<(legal?"":" (no movie)")<<std::endl;}
+                        if(!legal||b.ms>=4000.){if(legal&&legal->is_open())legal->close();next(1);}
+                    }
+                    if(b.stage==1){
+                        if(!b.entered){b.entered=true;
+                            try{
+                                if(!options.game_big_dir||!menu->movie_slot())throw std::runtime_error("no game data / movie slot");
+                                const auto db_shared=assets::shared_attrib_database(*options.game_big_dir/"db.big");const auto& db=*db_shared;
+                                const auto* config=db.find_collection("fe_movie","ea_intro");
+                                if(!config)throw std::runtime_error("no fe_movie ea_intro");
+                                const auto field=[&](std::uint64_t key)->const assets::AttribValue&{const auto v=db.resolve_field(*config,key);if(!v||!v->value)throw std::runtime_error("ea_intro lacks a field");return *v->value;};
+                                const auto name=field(0x1971fb20f9154669ull).text(),folder=field(0xc4b18d4b2056ccf1ull).text(); // FileName, Folder
+                                const float volume=field(0x4d518fdebf91b7feull).as_float();b.interrupt_ms=field(0x0ac11eda5b6e4e50ull).as_float(); // volume, InterruptTime
+                                const auto path=options.game_big_dir->parent_path()/folder/(name+"_english_ntsc.vp6");
+                                b.movie=std::make_unique<viewer::StartupMovie>(path,menu_options.mute_audio,volume);
+                                b.movie->start();
+                                const auto& frame=b.movie->frame;
+                                menu->set_movie_overlay(true,frame.height?static_cast<float>(frame.width)/static_cast<float>(frame.height):16.f/9.f,viewer.render_aspect());
+                                std::cout<<"BOOT_STAGE EA/Black Box "<<path.filename().string()<<" ("<<b.movie->duration()<<" s, skippable after "<<b.interrupt_ms<<" ms)"<<std::endl;
+                            }catch(const std::exception& error){std::cout<<"BOOT ea_intro not played: "<<error.what()<<std::endl;b.movie.reset();}
+                        }
+                        bool ended=!b.movie;
+                        if(b.movie){
+                            const bool skip=b.ms>=b.interrupt_ms&&(pressed&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_START))!=0;
+                            try{
+                                const double at=b.movie->position(b.ms/1000.0);
+                                if(skip||at>=b.movie->duration()-0.05)ended=true;
+                                else if(b.movie->advance(at)){
+                                    const auto& frame=b.movie->frame;
+                                    if(frame.width==viewer::host::PauseMenuHost::kMovieWidth&&frame.height==viewer::host::PauseMenuHost::kMovieHeight)viewer.update_ui_texture(*menu->movie_slot(),frame);
+                                    else if(frame.width&&frame.height){ // fitted to the slot (nearest texel), as the story movies are
+                                        auto& out=b.picture;out.name="movie:frame";out.width=viewer::host::PauseMenuHost::kMovieWidth;out.height=viewer::host::PauseMenuHost::kMovieHeight;
+                                        out.rgba.resize(static_cast<std::size_t>(out.width)*out.height*4);
+                                        for(std::uint32_t y=0;y<out.height;++y){const std::uint32_t sy=y*frame.height/out.height;
+                                            for(std::uint32_t x=0;x<out.width;++x){const std::uint32_t sx=x*frame.width/out.width;
+                                                std::memcpy(&out.rgba[(static_cast<std::size_t>(y)*out.width+x)*4],&frame.rgba[(static_cast<std::size_t>(sy)*frame.width+sx)*4],4);}}
+                                        viewer.update_ui_texture(*menu->movie_slot(),out);}
+                                }
+                            }catch(const std::exception& error){std::cout<<"BOOT ea_intro stopped: "<<error.what()<<std::endl;ended=true;}
+                            if(ended)std::cout<<"BOOT ea_intro "<<(skip?"skipped":"ended")<<" at "<<b.ms/1000.0<<" s"<<std::endl;
+                        }
+                        if(ended){b.movie.reset();menu->set_movie_overlay(false);next(2);}
+                    }
+                    if(b.stage==2){
+                        auto* press=menu->boot_screen(true);
+                        if(!b.entered){b.entered=true;b.ready=false;if(press)press->open();std::cout<<"BOOT_STAGE Press Start"<<(press?"":" (no movie)")<<std::endl;}
+                        if(!press)next(4);
+                        else{
+                            if(!b.ready&&(press->ready()||b.ms>=5000.)){b.ready=true; /* HOST safety: ready after 5 s without IntroComplete */ b.ready_ms=b.ms;menu->queue_fe_record("titlescreen_startfx");press->send_state(1);}
+                            if(b.ready&&b.ms-b.ready_ms>=1500.&&(pressed&(XINPUT_GAMEPAD_START|XINPUT_GAMEPAD_A))!=0){
+                                menu->queue_fe_record("titlescreen_start");press->send_state(2);std::cout<<"BOOT Press Start accepted"<<std::endl;next(3);b.entered=true;b.outro=false;}
+                        }
+                    }
+                    if(b.stage==3){
+                        auto* press=menu->boot_screen(true);
+                        if(!b.outro&&b.ms>=1400.){b.outro=true;if(press)press->close();}
+                        if(b.outro&&(!press||!press->is_open()||b.ms>=4400.))next(4); // HOST safety: the outro gets 3 s at most
+                    }
+                    if(b.stage==4){menu->set_boot_black(false);boot_seq.reset();boot_wait_release=true;std::cout<<"BOOT done: play"<<std::endl;}
+                    menu_buttons=0; // nothing reaches the pause menu (Start would open it) during the boot
+                }else if(boot_wait_release){if((found_slot>=0?pad_state.Gamepad.wButtons:0)==0)boot_wait_release=false;else menu_buttons=0;}
 #endif
                 if(menu->in_challenge_map()){
                     // Original map tabs show LT/RT glyphs; translate their analog
@@ -13271,7 +13378,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }else cas_tick=0.0;
                 if(found_slot>=0)menu->pad_triggers={pad_state.Gamepad.bLeftTrigger,pad_state.Gamepad.bRightTrigger};
                 else menu->pad_triggers={0,0};
-                if(menu_test_pad.frames>0){ // --menu-input pad=: the scripted buttons / triggers join the pad's
+                if(menu_test_pad.frames>0&&!boot_seq){ // --menu-input pad=: the scripted buttons / triggers join the pad's (not during the boot)
                     menu_buttons|=menu_test_pad.buttons;
                     menu->pad_triggers={std::max(menu->pad_triggers[0],menu_test_pad.lt),std::max(menu->pad_triggers[1],menu_test_pad.rt)};}
                 menu->park_edit().trace_keys=!menu_inputs.empty(); // the editors' key-code trace for the controls tests
@@ -13970,7 +14077,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!poster)settle_frames=0;
                 if(settle_frames>0){--settle_frames;poster_settling=true;}}
 #endif
-            const bool held = paused || (menu_open && !poster_settling) || scene_picker || debug_cam.has_value(); // the debug camera freezes the game
+            const bool held = paused || (menu_open && !poster_settling) || scene_picker || debug_cam.has_value() || boot_seq.has_value(); // the debug camera freezes the game; ==== startup sequence ==== the boot holds it
             pad_sim_held=held; // ==== pad poll rate ==== the next frame reads on the tick (not held) or on the timer clock (held)
             if (held) {
                 accumulator = 0.0;
