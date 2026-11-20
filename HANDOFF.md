@@ -1,3 +1,65 @@
+BUGFIX-NOV20 MERGED INTO MAIN 4b70a56 (2026-11-20, same side session; user: "merge the shi you done ive tested it all its good").
+- Rebased the 13 branch commits onto main 4039114 (only HANDOFF.md conflicted: entries kept, newest first), merged --no-ff. All
+  nine items of the three entries below are in main: hoodie spike, volumes, Resume Career, replay living world, gender outfits,
+  startup sequence, High camera + grind cams, Coach Frank / hint loading tips, Options invert X / Y; research/BUGFIX_NOV20.md.
+- Checks: the test build (rebased tree = merged tree) Release + ctest 222 / 222; build-main Release rebuilt after the merge,
+  ctest 222 / 222. The user played the test build. Nothing pushed; playtest (build-dist) NOT rebuilt.
+- Branch bugfix-nov20, worktree ..\skate3-bugfix-nov20 and the test build .TESTING BUILDS\builds\bugfix-nov20 (bugfix-nov20.bat)
+  REMOVED on the user's word ("Remove them"; junctions unlinked first). Unwired Game Settings left (section 9): subtitles, mini-map, cam-man, vibration,
+  auto sign-in, grind transparency, skate.feed, SFX pack, video calibration; Play Mode not restored at start.
+
+PLAYTEST BUG PASS bugfix-nov20, round 3 (2026-11-20, same side session; user: "fix the invert honestly look for anything in
+settings that's not wired up and report that back too"; NOT merged, not pushed). 25193e7: the Options Offboard X / Y Axis
+settings now negate the off-board look stick every update (TU3 CameraManager 8252FF6C..FFB0, bytes 193 / 192), checked headless
+through the real Options screen (look Y -1 and the camera pitching down with Inverted, +1 / up without); ctest 222 / 222.
+research/BUGFIX_NOV20.md section 9 has the audit of every Game Settings option: stored but unused in the port = subtitles,
+mini-map, cam-man toggle, vibration (no rumble at all), auto sign-in, grind transparency, the five skate.feed toggles, SFX pack,
+video calibration; Play Mode works by reloading the district but the saved value is not restored at start (--physics-mode).
+This supersedes the round 2 "Open" note about invert X / Y.
+
+PLAYTEST BUG PASS bugfix-nov20, round 2 (2026-11-20, same side session; user asks in the session: "high cam also doesnt work, look
+exactly how the game does it ... including if theres different cams for like the nocomplys" and "also missing coach frank loading
+messages"; NOT merged, not pushed). Two more commits on branch `bugfix-nov20` (research/BUGFIX_NOV20.md sections 7 / 8):
+- b22da58 High camera: Options Camera Angle (GameSettings +0xBC) was never read and the rig had only the Low graph. camera_type
+  feeds Default_cameragraph CameraHigh (cameragraph_high.xml order: hand plant, highboneless / footplant / highfootplant before
+  Air, high_grind*, Reentry, low_ollie, bl_high_air, high_manual, bl_high_chase); Low gains FixedInAir, GrindExit*, Air.Reentry
+  and Grinding; the grind publication (Grinds +316 from the substate as 82DB794C, +0 / +320 / +112), the ledge side on the
+  grind start (82DF8E80) and direction_incline. `--camera-angle low|high` test preset; the camera trace shows camtype / grind.
+- 49b98da Loading screen: Coach Frank lines and hints (db.big tips_loader / default) and TU3's one-module-per-load picker (the
+  loading-tips FE state 82605860 / selector 82608598: not yet shown this boot first, never the previous one, re-pick every 9.5 s).
+  The six Is*Enabled bytes are that FE state's, NOT ProfileBackEnd +196.. (those are skate.feed options). Test hooks
+  SKATE3_TEST_LOADING_SHOT / SKATE3_TEST_LOADING_HOLD.
+- Checks: full Release build + `ctest -C Release -j 4` in the test build: 222 / 222 (new loading_tips_tests, 12 new camera
+  checks); hidden planter 50-50 picks high_grind_right / bl_grind_ledge_right then stop_grind; a 22 s held load shows hint ->
+  Coach Frank -> stats one at a time. Launcher header lists items 7 / 8. Nothing played by a person.
+- Open: the ledge side sign not checked against a TU3 capture; the hint panel's "Did you know?" title targets an undefined clip
+  in the movie; online modules (leaderboard / feed / reel) off; the Options invert X / Y settings are still not applied to the
+  camera (only the --camera-invert-x / -y flags), a follow-up.
+
+PLAYTEST BUG PASS bugfix-nov20 (2026-11-20, Claude side session for the coordinator; NOT merged, not pushed). Branch `bugfix-nov20`
+off main 9651413, worktree `..\skate3-bugfix-nov20` (private = a folder of junctions to main's private\* except a copy of private\cas;
+work, .deps, local, research\private, src\generated junctions), test build `.TESTING BUILDS\builds\bugfix-nov20` (game preset), launcher
+`.TESTING BUILDS\bugfix-nov20.bat` (sound on, shared config, living world, --startup-sequence, save copy in builds\bugfix-nov20\test-data).
+Write-up with the evidence: research/BUGFIX_NOV20.md. One commit per item:
+- 166b555 Edit Skater: the hood-up hoodie style (zip-up hoodie > Edit Clothing "Option 2") drew a spike: its Offset_* face joints had no
+  canonical parent and kept the identity skin matrix after the in-place part swap; the CAS swap now re-parents palette roots under their
+  SkaterPresentationDB ancestor like the gameplay paths.
+- adbaf4f + a4308fe Options volume sliders act at once: the shared MixMap ticks on held frames (TU3 AudioSystem::Update runs every frame),
+  the ambience re-reads it, and a new scene's mixer starts at the profile's sliders (Edit Skater / the Free Play picker were at defaults).
+- 559d612 Resume Career keeps the skater where the Free Play skater is (TU3 row kind 32 -> Flow message 30: no reload, no teleport).
+- a0f4a48 Replays record and play back the living world (pedestrians, traffic, AI skaters): packed actor poses + looks per sample,
+  ~24 KB a tick with ~19 actors (~130 MB for a full 90 s buffer).
+- e18c7ef Gender switch = TU3's closet outfits (StoreCurrentOutfitInCloset / SwitchToOutfit / InitializePlayer, RECOVERED): the new gender
+  starts as its default skater (skin, board, clothes), switching back restores the old outfit (session closet; the save's closet bytes
+  are kept as read, not mapped).
+- 23126c0 Startup sequence (ESRB, EA / Black Box ea_intro, Press Start) before play from the retail FE / movie files; config.ini [dev]
+  startup_sequence (unset = on in the playtest exe, off in dev builds; never in --hidden / scripted runs); make_playtest.py appends the new
+  key to a kept config.ini.
+- Checks: full Release build of the test build (game preset, worktree source) and `ctest -C Release -j 4` there: 220 / 220 passed;
+  launcher smoke (hidden, muted, 200 frames): clean shutdown, 0 validation messages. Nothing played by a person.
+- Open: Free Play exit not exercised headless after moving (the hidden-run Free Play arrival crossbar never closes); the playtest preset
+  not built here; IDA copies used and deleted (dumps in research/private/tu3/symbols/bugfix-nov20).
+
 CAREER-STORY PHYSICAL REDA MERGED INTO MAIN 9651413 (2026-11-20, coordinator; user: "Merge into main").
 - One commit on top of 851c08e (0bfdc7d), no conflicts: the player's challenge position is his skeleton root while he wipes
   out / teleports (a thrown board read 999 m and failed Shingo's Turn at once); the physical leader's board adjust for the

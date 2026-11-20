@@ -292,6 +292,12 @@ public:
     // Its look: the colourise mask colours (i_colorize_red / i_colorize_blue) and the opacity. Instances of one bundle
     // share a look; the default is the identity (red, blue, opaque).
     void set_extra_actor_look(std::size_t instance, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity);
+    // ==== replay editor ==== what the actors are drawn with now, for the replay recording (viewer/examples/replay_host.hpp):
+    // an instance's joint poses (empty while hidden), and every look slot (i_colorize_red, i_colorize_blue, opacity; the
+    // layout set_extra_actor_look writes), which set_extra_actor_looks puts back.
+    const std::vector<render::Mat4>& extra_actor_poses(std::size_t instance) const;
+    std::vector<std::array<float, 12>> extra_actor_looks() const;
+    void set_extra_actor_looks(const std::vector<std::array<float, 12>>& looks);
     // Create-A-Skater: the live i_customGraphic map per stamp zone (FrameParams::cas_graphics), held until changed.
     void set_cas_graphics(const std::array<render::FrameParams::CasGraphic, 5>&);
     // Create-A-Skater (DebugViewerOptions::live_character): the skinned character replaced in the running scene, as TU3 swaps

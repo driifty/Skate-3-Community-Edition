@@ -109,6 +109,7 @@ struct PauseMenuOptions {
     bool goofy=false;              // ==== pause submenus ==== the player's stance (--camera-goofy): gesture art mirroring
     std::string map_stem;          // ==== pause submenus ==== the loaded map (e.g. IndustrialSkatePark): Save Park's park
     bool setup_resources=false; // Explicit startup/setup host only; no gameplay reload overhead.
+    bool boot_screens=false; // ==== startup sequence ==== load bootflow/esrb and bootflow/pressstart (main.cpp's boot before play)
     bool all_skaters=false; // Explicit content inspection only; never normal new-profile admission.
     std::vector<std::string> unlocked_skater_recipes; // Profile producer supplies genuine later unlocks; empty starts from native seeds.
     std::optional<std::filesystem::path> game_big_dir;
@@ -145,6 +146,16 @@ inline std::vector<std::string> saved_character_unlocks(const assets::NativeUnlo
     return {names.begin(),names.end()};
 }
 
+// ==== startup sequence ==== one boot screen movie (bootflow/esrb, bootflow/pressstart) run as the FE ScreenManager runs it
+// (RetailScreen: OnLoaded, intro, IntroComplete); the boot host (main.cpp) sends its SetState values and closes it (the outro).
+class BootScreen : public assets::RetailScreen {
+public:
+    BootScreen(std::shared_ptr<const assets::AptMovieContext> movie, std::string name) : RetailScreen(std::move(movie), std::move(name), {}) {}
+    void send_state(int state) { set_state(state); }
+protected:
+    bool on_input(assets::FeInput) override { return false; } // the boot host reads the pad itself
+};
+
 class PauseMenuHost {
 public:
     // A native Sk8::FE::GlobalFEPlaySound cue (one 32-bit half of its `fe` record key, see fe_sound_by_hash), played
@@ -155,6 +166,13 @@ public:
     void show_now_playing(const std::u16string& title,const std::u16string& artist,const std::u16string& album){
         if(chyron){chyron->display(title,artist,album);std::cout<<"CHYRON display (state "<<static_cast<int>(chyron->state())<<")"<<std::endl;}}
     void queue_fe_sound(std::uint32_t hash){char b[24];std::snprintf(b,sizeof b,"FE sound 0x%08X",hash);native_sounds_.emplace_back(b);}
+    // ==== startup sequence ==== an fe sound record by name (e.g. titlescreen_start), through the FE sound queue
+    void queue_fe_record(std::string_view record){std::string cue="FE_SOUND_";for(const char c:record)cue+=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));native_sounds_.push_back(std::move(cue));}
+    // ==== startup sequence ==== the boot screens (PauseMenuOptions::boot_screens; null when not loaded) and the black screen
+    // they are drawn on, over everything but a movie (the game's world and HUD are not shown during the boot)
+    BootScreen* boot_screen(bool press_start)const{return press_start?boot_press_.get():boot_legal_.get();}
+    void set_boot_black(bool on){boot_black_=on;}
+    bool boot_black()const{return boot_black_;}
     // Returns null when no core_menu movie is available (the host runs without a menu).
     static std::unique_ptr<PauseMenuHost> load(PauseMenuOptions o) {
         auto big_dir = o.game_big_dir.value_or(resolve_demo_asset("private/game-data/big/fedata.big").parent_path());
@@ -827,9 +845,10 @@ public:
     }
     // ==== replay editor ==== (replay_host.hpp, research/REPLAY_EDITOR.md) The recording runs while the game runs: one sample of
     // the presentation per sim tick, stamped with its presentation time (TU3 DataSysMan, 5400 frames).
-    void replay_capture(double time,bool cut,const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,Vec3 hips){
+    // `actors_from`: the viewer whose living-world actors (as drawn this frame) go into the sample too (replay_host.hpp record_actors).
+    void replay_capture(double time,bool cut,const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,Vec3 hips,const DebugViewer* actors_from=nullptr){
         if(pause_fe->active())return; // the sim is held (PauseMan) while a pause screen is up
-        replay_rec_.capture(time,cut,snapshot,joints,camera,hips);
+        replay_rec_.capture(time,cut,snapshot,joints,camera,hips,actors_from);
         replay_model_.seconds=replay_rec_.seconds();
     }
     bool replay_active()const{return replay_screen_&&replay_screen_->is_open();}
@@ -874,6 +893,7 @@ public:
         const auto s=replay_rec_.sample(replay_rec_.first()+take.param*take.length);
         viewer.publish(s.snapshot);
         viewer.set_character_joint_poses(s.joints);
+        ReplayRecorder::apply_actors(viewer,s.actors); // ==== living world in replays ==== the recorded pedestrians / traffic / AI skaters
         const auto av=replay_rec_.avatars(s);
         const auto pose=replay_screen_->camera_pose(av);
         const auto eye=replay_screen_->resolve_collision(pose,av);
@@ -889,13 +909,13 @@ public:
             if(on(take.saturation))look.saturate=take.saturation.value(p).near_value;
             if(on(take.tint)){const auto k=take.tint.value(p);look.tint=std::array<float,4>{k.near_x,k.near_y,k.far_y,k.far_x};} // 65 66 69 68
             const auto& mode=replay_screen_->replay_mode_flags();
-            look.green_screen=mode[0];look.player_visible=mode[1]; // [2] skaters visible: the port replays no other skater (MISSING)
+            look.green_screen=mode[0];look.player_visible=mode[1]; // [2] skaters visible: the recorded AI skaters are drawn whatever it says (MISSING: not wired)
             viewer.set_replay_look(look);
         }
         ++replay_frames_;
-        if(replay_trace_&&replay_frames_==1)std::cout<<"REPLAY_RECORDING "<<replay_rec_.size()<<" frames, "<<replay_rec_.seconds()<<" s, in time order "<<(replay_rec_.ordered()?"yes":"NO")<<'\n';
+        if(replay_trace_&&replay_frames_==1)std::cout<<"REPLAY_RECORDING "<<replay_rec_.size()<<" frames, "<<replay_rec_.seconds()<<" s, actors "<<(replay_rec_.actor_bytes()>>10)<<" KB, in time order "<<(replay_rec_.ordered()?"yes":"NO")<<'\n';
         if(replay_trace_){
-            std::cout<<"REPLAY_FRAME "<<replay_frames_<<" dt "<<seconds<<" param "<<take.param<<" t "<<(s.time-replay_rec_.first())<<" mode "<<replay_screen_->mode()
+            std::cout<<"REPLAY_FRAME "<<replay_frames_<<" dt "<<seconds<<" param "<<take.param<<" t "<<(s.time-replay_rec_.first())<<" actors "<<s.actors.shown.size()<<" mode "<<replay_screen_->mode()
                 <<" clips "<<take.camera.count()<<" cam "<<static_cast<int>(assets::replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(take.param))].selectors))
                 <<" scale "<<take.time.value(take.param).scale<<" shake "<<take.shake.value(take.param).type<<" heads "<<take.start_head<<','<<take.end_head
                 <<" popup "<<(replay_popup_&&replay_popup_->is_open())<<" help "<<(replay_help_&&replay_help_->is_open())<<" edit "<<replay_screen_->camera_edit_active()
@@ -1041,6 +1061,7 @@ public:
         return false;
     }
     bool take_resume_career_request(){return pause_fe->take_resume_career_request();}
+    void request_resume_career(){pause_fe->request_resume_career();} // test hook (SKATE3_SCENE_INPUT resume_career)
     std::string take_challenge_action(){return pause_fe->take_challenge_action();} // ==== career chain ====
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     bool in_crossbar()const{return pause_fe->in_crossbar();}
@@ -1248,6 +1269,17 @@ public:
                 v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=screen_fade_;v.texture=*movie_slot_;pause_vertices.push_back(v);}
             pause_batches.push_back(render::UiBatch{first,6u,false});
         }
+        if(boot_black_){ // ==== startup sequence ==== black, then the open boot screen; nothing of the game's own UI under it
+            pause_vertices.clear();pause_batches.clear();
+            if(movie_slot_){
+                const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                const float corners[6][2]={{-1.f,-1.f},{1.f,-1.f},{1.f,1.f},{-1.f,-1.f},{1.f,1.f},{-1.f,1.f}};
+                for(const auto& c:corners){render::UiVertex v;v.position[0]=c[0];v.position[1]=c[1];v.uv[0]=v.uv[1]=.5f;
+                    v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=1.f;v.texture=*movie_slot_;pause_vertices.push_back(v);}
+                pause_batches.push_back(render::UiBatch{first,6u,false});
+            }
+            for(auto* screen:{boot_legal_.get(),boot_press_.get()})if(screen&&screen->is_open()){screen->update(dt);screen->render(pause_vertices,pause_batches);}
+        }
         if(movie_overlay_&&movie_slot_){ // ==== story movies ==== last, over the HUD and the menus
             const auto quad=[&](float half_w,float half_h,float shade){
                 const auto first=static_cast<std::uint32_t>(pause_vertices.size());
@@ -1302,10 +1334,28 @@ public:
         update_save_indicator(dt);
         if(compact_loading_)loading_screen->render_black_transition(pause_vertices,pause_batches);else loading_screen->render(pause_vertices,pause_batches);
         render_save_indicator();save_icon_shot_frame(viewer);
+        // ==== loading tips ==== test hooks: SKATE3_TEST_LOADING_SHOT=<png> captures the populated loading picture 15 frames after
+        // the intro; with SKATE3_TEST_LOADING_HOLD=<seconds> the first load holds that long (TU3 loads take far longer) and
+        // <png stem>-<second>.png is captured every second.
+        static const std::string loading_shot=[]{char* e=nullptr;std::size_t n=0;std::string s;if(_dupenv_s(&e,&n,"SKATE3_TEST_LOADING_SHOT")==0&&e)s=e;std::free(e);return s;}();
+        static const int loading_hold=[]{char* e=nullptr;std::size_t n=0;int s=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_LOADING_HOLD")==0&&e)s=std::atoi(e);std::free(e);return s;}();
+        static int after_intro=-1;static bool holding=false,held=false;static std::chrono::steady_clock::time_point hold_start;static int hold_shot=-1;
+        if(!loading_shot.empty()&&loading_screen->intro_complete()){
+            ++after_intro;
+            if(loading_hold<=0&&after_intro==15){viewer.request_screenshot(loading_shot);std::cout<<"LOADING_SHOT "<<loading_shot<<'\n';}
+            if(holding){const int second=static_cast<int>(std::chrono::duration<double>(now-hold_start).count());
+                if(second>hold_shot){hold_shot=second;auto p=std::filesystem::path(loading_shot);p.replace_filename(p.stem().string()+"-"+std::to_string(second)+".png");
+                    viewer.request_screenshot(p);std::cout<<"LOADING_SHOT "<<p.string()<<'\n';}}
+        }
         viewer.set_ui_frame(pause_vertices,pause_batches);
         viewer.set_screen_blur(render::ScreenBlur{});
         const bool open=viewer.frame();
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        if(open&&loading_hold>0&&!loading_shot.empty()&&!holding&&!held&&after_intro>=0){
+            holding=true;hold_start=std::chrono::steady_clock::now();
+            while(std::chrono::steady_clock::now()-hold_start<std::chrono::seconds(loading_hold))if(!tick_loading(viewer))break;
+            holding=false;held=true;
+        }
         return open;
     }
     // Fade the loading screen out over the world that just finished loading (its own outro timeline).
@@ -1319,7 +1369,10 @@ public:
         seen_writes_=other.seen_writes_;
         if(save_indicator_&&other.save_indicator_)save_indicator_->restore(other.save_indicator_->state());
     }
-    void report_loading() const { std::cout<<"LOADING presentation frames="<<loading_frames<<" max_gap_ms="<<loading_max_gap*1000.0<<'\n'; }
+    void report_loading() const { std::cout<<"LOADING presentation frames="<<loading_frames<<" max_gap_ms="<<loading_max_gap*1000.0;
+        if(loading_screen){std::cout<<" modules=";for(std::size_t i=0;i<loading_screen->shown_modules().size();++i)std::cout<<(i?",":"")<<loading_screen->shown_modules()[i];
+            std::cout<<" coach_frank="<<(loading_screen->last_coach_frank().empty()?"-":loading_screen->last_coach_frank())<<" hint="<<(loading_screen->last_hint().empty()?"-":loading_screen->last_hint());}
+        std::cout<<'\n'; }
     // Legacy blocking presentation (kept for reference): plays the intro for at least `minimum_frames` presented frames.
     bool show_loading(DebugViewer& viewer, unsigned minimum_frames = 72) {
         if(!loading_screen) return true;
@@ -2065,10 +2118,18 @@ private:
             phone_list->textures=[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;};
         }
         if(o.setup_resources){if(const auto welcome=load_movie("source/screens/bootflow/welcomescreen"))welcome_setup=std::make_unique<assets::WelcomeSetupScreen>(welcome,welcome_model);}
+        if(o.boot_screens){ // ==== startup sequence ==== the retail boot screens, read from the game's front end like every other movie
+            if(const auto legal=load_movie("source/screens/bootflow/esrb")){boot_legal_=std::make_unique<BootScreen>(legal,"ESRB");configure_screen(*boot_legal_);}
+            else std::cout<<"BOOT no bootflow/esrb movie in the front end\n";
+            if(const auto press=load_movie("source/screens/bootflow/pressstart")){boot_press_=std::make_unique<BootScreen>(press,"PressStart");configure_screen(*boot_press_);}
+            else std::cout<<"BOOT no bootflow/pressstart movie in the front end\n";}
         if(const auto fso=load_movie("source/screens/main/freeskate_options"))freeskate_options=std::make_unique<assets::FreeSkateOptionsScreen>(fso,freeskate_model);
         if(const auto autosave=load_movie("source/controls/autosave"))try{save_indicator_=std::make_unique<assets::SaveIndicator>(autosave);} // ==== saves ==== the save icon
             catch(const std::exception& error){std::cerr<<"SAVE_ICON "<<error.what()<<'\n';}
         if(const auto loading_context=load_movie("source/screens/main/tiploader")){loading_screen=std::make_unique<assets::LoadingScreen>(loading_context,load_movie("source/controls/autosave"));
+            // ==== loading tips ==== the Coach Frank lines and hints the tiploader movie asks TipsLoader for (db.big tips_loader / default)
+            if(skate3::io::is_regular_file(db_path_))try{const auto db=assets::shared_attrib_database(db_path_);loading_screen->set_tips(assets::read_loading_tips(*db));}
+                catch(const std::exception& e){std::cerr<<"LOADING_TIPS unavailable: "<<e.what()<<'\n';}
         }
         pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
         const auto fe_lookup=[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;};
@@ -2281,6 +2342,7 @@ private:
     void refresh_loading_stats(){
         const auto seed=static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
         loading_screen->set_stats(profile_save().statistics().loading_rows(16,settings_.units,seed));
+        loading_screen->seed_tips(seed^0x9E3779B9u); // ==== loading tips ==== the pick (TU3: the profile RNG, +244)
     }
     std::unique_ptr<assets::LoadingScreen> loading_screen;
     // ==== saves ==== the game's save icon (autosave control's save tag), shown for each memcard write (profile and content saves
@@ -2353,6 +2415,7 @@ private:
     std::unique_ptr<assets::ImportSkaterScreen> import_skater_;
     std::optional<std::uint32_t> portrait_slot_;
     bool cutscene_=false;float screen_fade_=0.f;
+    std::unique_ptr<BootScreen> boot_legal_,boot_press_;bool boot_black_=false; // ==== startup sequence ====
     std::optional<std::uint32_t> movie_slot_;bool movie_overlay_=false;float movie_aspect_=16.f/9.f,movie_screen_aspect_=16.f/9.f;
     std::optional<std::uint32_t> photo_backdrop_slot_; // ==== skater photo ==== the photo's background (kPortraitWidth x kPortraitHeight)
     std::unique_ptr<assets::ObjectDropperScreen> object_dropper_;

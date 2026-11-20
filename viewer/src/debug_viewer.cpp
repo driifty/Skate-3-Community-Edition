@@ -3344,6 +3344,11 @@ void DebugViewer::set_extra_actor_look(std::size_t i, const std::array<float, 3>
     const auto slot = impl_->extra_actors.at(i).slot;
     if (slot) impl_->actor_looks[slot - 1] = {red[0], red[1], red[2], 0.f, blue[0], blue[1], blue[2], 0.f, opacity, 0.f, 0.f, 0.f};
 }
+const std::vector<Mat4>& DebugViewer::extra_actor_poses(std::size_t i) const { return impl_->extra_actors.at(i).poses; }
+std::vector<std::array<float, 12>> DebugViewer::extra_actor_looks() const { impl_->join_render(); return impl_->actor_looks; }
+void DebugViewer::set_extra_actor_looks(const std::vector<std::array<float, 12>>& looks) { impl_->join_render();
+    if (looks.size() == impl_->actor_looks.size()) impl_->actor_looks = looks;
+}
 std::optional<float> DebugViewer::character_pose_min_y(const std::vector<Mat4>& poses) const {
     if(!impl_->character||poses.size()!=impl_->character->skin->joint_names.size())return {};
     const auto vertices=skin_character_vertices(*impl_->character,poses);
