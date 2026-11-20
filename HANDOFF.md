@@ -5,7 +5,7 @@ BUGFIX-NOV20 MERGED INTO MAIN 4b70a56 (2026-11-20, same side session; user: "mer
 - Checks: the test build (rebased tree = merged tree) Release + ctest 222 / 222; build-main Release rebuilt after the merge,
   ctest 222 / 222. The user played the test build. Nothing pushed; playtest (build-dist) NOT rebuilt.
 - Branch bugfix-nov20, worktree ..\skate3-bugfix-nov20 and the test build .TESTING BUILDS\builds\bugfix-nov20 (bugfix-nov20.bat)
-  KEPT until the user says to remove them. Unwired Game Settings left (section 9): subtitles, mini-map, cam-man, vibration,
+  REMOVED on the user's word ("Remove them"; junctions unlinked first). Unwired Game Settings left (section 9): subtitles, mini-map, cam-man, vibration,
   auto sign-in, grind transparency, skate.feed, SFX pack, video calibration; Play Mode not restored at start.
 
 PLAYTEST BUG PASS bugfix-nov20, round 3 (2026-11-20, same side session; user: "fix the invert honestly look for anything in
