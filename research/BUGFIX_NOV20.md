@@ -224,20 +224,45 @@ Checks:
   Low's new Reentry / GrindExit / FixedInAir states in play.
 - Not ported: CameraManager +972 forced camera type (no caller found in this pass), Skitching (the port has none).
 
-## 8. "Missing Coach Frank loading messages" - IN PROGRESS
+## 8. "Missing Coach Frank loading messages" - FIXED
 
 The tiploader movie's SetState(Populate) asks the native TipsLoader for six modules (IsXEnabled / UpdateX): Coach Frank, Stats,
-Hint, Leaderboard, Feed, Reel. The port answered only IsStatsEnabled / GetStats; every other Is*Enabled returned false.
-TU3 (RECOVERED, Sonnet trace in side-session notes bugfix-nov20-coachfrank.md; IDA output
-research/private/tu3/symbols/bugfix-nov20/coachfrank):
-- Is*Enabled 825B9E40 .. 825B9F80 return ProfileBackEnd bytes +196 .. +201 (loading-screen options, handler 8260C258; defaults
-  824FFAB0: Coach Frank, Stats, Hint, Leaderboard, Feed on, Reel off).
-- GetCoachFrankText 825B9FC0 -> 82605FA8 and GetHint 825BA2F8 -> 82606C98 read db.big Attrib `tips_loader` / `default`:
-  field 0x4D69B97002FE67B1 (Text array, ID_TIPS_COACHFRANK_1..20) and 0x3636A2D5841CBCA0 (Sk8::FE::TipsLoaderHint, 8 bytes
-  = title / text Text pointers, ID_HINTS_TITLE_n / ID_HINTS_TEXT_n). Pick: r = rng % (n - 1), r + 1 when r >= the previous pick
-  (statics 830CEBDC / 830CEBE0, 0 at boot): never the same tip twice in a row. The IDs go back to the movie, which localizes.
-- Leaderboard / Feed / Reel need online data (GetTipsLoaderData 82607B50): off offline.
+Hint, Leaderboard, Feed, Reel. The port answered only IsStatsEnabled / GetStats; every other Is*Enabled returned false, so the
+loading screen only ever showed the stats panel.
 
-Fix: assets::read_loading_tips (the two arrays, at run time from db.big), LoadingScreen::set_tips / seed_tips and the natives
-IsCoachFrankEnabled, IsHintEnabled, GetCoachFrankText, GetHint; the pause menu host reads them from the shared database.
-`LOADING presentation ...` now names the coach_frank / hint ids the load showed.
+TU3 (RECOVERED; Sonnet traces in the side-session notes bugfix-nov20-coachfrank.md and bugfix-nov20-tipsel.md, IDA output
+research/private/tu3/symbols/bugfix-nov20/coachfrank and tipsel):
+- The movie itself (traced in the port's interpreter): UpdateX(enabled) -> UpdateControl(panel, enabled, was_on) plays the
+  panel's "on" / "off" animation, and every panel sits at the same place. So exactly one native may be true at a time; with
+  Coach Frank, Stats and Hint all true they overlap (seen in a first attempt).
+- The natives 825B9E40 .. 825B9F80 read `*(*(StateManagerFrontEnd + 8) + 0xD0)` (FE state table slot 52: the loading-tips FE
+  state, ctor 82605860, built once at boot) bytes +196 .. +201, a one-hot "picked now" flag per module. (Not ProfileBackEnd:
+  its +196 .. +200 are the skate.feed Options toggles, which the natives never read; the first trace assumed that wrongly.)
+- The selector sub_82608598 (via Update 82605CC0 -> 82605F30, then 82605ED0(state, 1) = the movie's Populate): available =
+  Coach Frank and Hint always, Stats with local stats rows (or online stats), Leaderboard / Feed / Reel only with the online
+  GetTipsLoaderData reply (Feed at most twice a boot). Buckets for the available modules: D the current pick (+196), C picked
+  since this OnEnter (+202 .. +207, cleared by OnEnter 82605AA0), A shown no more than the least-shown module (counters +208,
+  never reset, min over all six), B the rest; the first non-empty of A, B, C, D gives list[rng % n] (Sk8::Random::RandValue of
+  the state's +244). So offline: the first three loads show Coach Frank, Stats and Hint once each in random order, then a random
+  one of the two that were not shown last; never the same module twice in a row.
+- Timing (82605CC0): the module shows 9.0 s, is hidden (82605ED0(state, 2) = SetState 2) for 0.5 s, then the next pick. Player
+  options play no part.
+- Texts: GetCoachFrankText 825B9FC0 -> 82605FA8 and GetHint 825BA2F8 -> 82606C98 read db.big Attrib `tips_loader` / `default`:
+  field 0x4D69B97002FE67B1 (Text array, ID_TIPS_COACHFRANK_1..20) and 0x3636A2D5841CBCA0 (Sk8::FE::TipsLoaderHint, 8 bytes =
+  title / text Text pointers, ID_HINTS_TITLE_n / ID_HINTS_TEXT_n, 31). Pick: r = rng % (n - 1), r + 1 when r >= the previous
+  pick (statics 830CEBDC / 830CEBE0, 0 at boot): never the same text twice in a row. The IDs go to the movie, which localizes.
+
+Fix: assets::read_loading_tips (the two arrays, read from db.big at run time through the shared database), LoadingModulePicker
+(the selector and its boot-long state; one process-wide instance), LoadingScreen picks on the first Populate and re-picks every
+9.5 s of a long load (SetState 2, then Populate), the six Is*Enabled natives return the picked flag, GetCoachFrankText / GetHint
+with TU3's no-repeat pick. `LOADING presentation ...` names the modules and text ids a load showed.
+
+Checks:
+- ctest loading_tips_tests (new): one flag per pick, never the previous module, the first three loads = each offline module
+  once (50 seeds x 40 loads), Coach Frank / Hint alternate without stats, a long load cycles all three, and from the user's
+  db.big 20 Coach Frank ids and 31 hint pairs.
+- Hidden run with the new test hooks SKATE3_TEST_LOADING_SHOT=<png> SKATE3_TEST_LOADING_HOLD=22 (the first load held 22 s,
+  a shot a second): the hint "Backside vs. Frontside" 0 .. 9 s, hidden, "Coach Frank Says" (portrait, line 12) 10 .. 18 s,
+  hidden, the stats panel from 19.5 s; `modules=hint,coach_frank,stats`. Normal loads (~1.3 s here) show one module each.
+- Open: the hint panel's "Did you know?" title is set on an undefined clip by the movie (`undefined.text = ID_TIPS_HINT` in the
+  trace), so no header shows; not checked whether TU3 shows one. The online modules stay off (no TU3 web service).

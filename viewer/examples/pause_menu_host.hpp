@@ -1334,10 +1334,28 @@ public:
         update_save_indicator(dt);
         if(compact_loading_)loading_screen->render_black_transition(pause_vertices,pause_batches);else loading_screen->render(pause_vertices,pause_batches);
         render_save_indicator();save_icon_shot_frame(viewer);
+        // ==== loading tips ==== test hooks: SKATE3_TEST_LOADING_SHOT=<png> captures the populated loading picture 15 frames after
+        // the intro; with SKATE3_TEST_LOADING_HOLD=<seconds> the first load holds that long (TU3 loads take far longer) and
+        // <png stem>-<second>.png is captured every second.
+        static const std::string loading_shot=[]{char* e=nullptr;std::size_t n=0;std::string s;if(_dupenv_s(&e,&n,"SKATE3_TEST_LOADING_SHOT")==0&&e)s=e;std::free(e);return s;}();
+        static const int loading_hold=[]{char* e=nullptr;std::size_t n=0;int s=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_LOADING_HOLD")==0&&e)s=std::atoi(e);std::free(e);return s;}();
+        static int after_intro=-1;static bool holding=false,held=false;static std::chrono::steady_clock::time_point hold_start;static int hold_shot=-1;
+        if(!loading_shot.empty()&&loading_screen->intro_complete()){
+            ++after_intro;
+            if(loading_hold<=0&&after_intro==15){viewer.request_screenshot(loading_shot);std::cout<<"LOADING_SHOT "<<loading_shot<<'\n';}
+            if(holding){const int second=static_cast<int>(std::chrono::duration<double>(now-hold_start).count());
+                if(second>hold_shot){hold_shot=second;auto p=std::filesystem::path(loading_shot);p.replace_filename(p.stem().string()+"-"+std::to_string(second)+".png");
+                    viewer.request_screenshot(p);std::cout<<"LOADING_SHOT "<<p.string()<<'\n';}}
+        }
         viewer.set_ui_frame(pause_vertices,pause_batches);
         viewer.set_screen_blur(render::ScreenBlur{});
         const bool open=viewer.frame();
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        if(open&&loading_hold>0&&!loading_shot.empty()&&!holding&&!held&&after_intro>=0){
+            holding=true;hold_start=std::chrono::steady_clock::now();
+            while(std::chrono::steady_clock::now()-hold_start<std::chrono::seconds(loading_hold))if(!tick_loading(viewer))break;
+            holding=false;held=true;
+        }
         return open;
     }
     // Fade the loading screen out over the world that just finished loading (its own outro timeline).
@@ -1351,7 +1369,10 @@ public:
         seen_writes_=other.seen_writes_;
         if(save_indicator_&&other.save_indicator_)save_indicator_->restore(other.save_indicator_->state());
     }
-    void report_loading() const { std::cout<<"LOADING presentation frames="<<loading_frames<<" max_gap_ms="<<loading_max_gap*1000.0<<'\n'; }
+    void report_loading() const { std::cout<<"LOADING presentation frames="<<loading_frames<<" max_gap_ms="<<loading_max_gap*1000.0;
+        if(loading_screen){std::cout<<" modules=";for(std::size_t i=0;i<loading_screen->shown_modules().size();++i)std::cout<<(i?",":"")<<loading_screen->shown_modules()[i];
+            std::cout<<" coach_frank="<<(loading_screen->last_coach_frank().empty()?"-":loading_screen->last_coach_frank())<<" hint="<<(loading_screen->last_hint().empty()?"-":loading_screen->last_hint());}
+        std::cout<<'\n'; }
     // Legacy blocking presentation (kept for reference): plays the intro for at least `minimum_frames` presented frames.
     bool show_loading(DebugViewer& viewer, unsigned minimum_frames = 72) {
         if(!loading_screen) return true;
@@ -2106,6 +2127,9 @@ private:
         if(const auto autosave=load_movie("source/controls/autosave"))try{save_indicator_=std::make_unique<assets::SaveIndicator>(autosave);} // ==== saves ==== the save icon
             catch(const std::exception& error){std::cerr<<"SAVE_ICON "<<error.what()<<'\n';}
         if(const auto loading_context=load_movie("source/screens/main/tiploader")){loading_screen=std::make_unique<assets::LoadingScreen>(loading_context,load_movie("source/controls/autosave"));
+            // ==== loading tips ==== the Coach Frank lines and hints the tiploader movie asks TipsLoader for (db.big tips_loader / default)
+            if(skate3::io::is_regular_file(db_path_))try{const auto db=assets::shared_attrib_database(db_path_);loading_screen->set_tips(assets::read_loading_tips(*db));}
+                catch(const std::exception& e){std::cerr<<"LOADING_TIPS unavailable: "<<e.what()<<'\n';}
         }
         pause_fe=std::make_unique<assets::PauseFrontEnd>(*crossbar,challenge_map.get());
         const auto fe_lookup=[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;};
@@ -2318,6 +2342,7 @@ private:
     void refresh_loading_stats(){
         const auto seed=static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
         loading_screen->set_stats(profile_save().statistics().loading_rows(16,settings_.units,seed));
+        loading_screen->seed_tips(seed^0x9E3779B9u); // ==== loading tips ==== the pick (TU3: the profile RNG, +244)
     }
     std::unique_ptr<assets::LoadingScreen> loading_screen;
     // ==== saves ==== the game's save icon (autosave control's save tag), shown for each memcard write (profile and content saves
