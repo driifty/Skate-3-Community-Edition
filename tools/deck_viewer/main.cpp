@@ -10192,8 +10192,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto loose=viewer::audio::loose_board_state(bail_or_on_foot,(flags_2468&0x0001'0000u)!=0u,0,deck_v4(20)[1]);
                     board_slide_audio->update(loose,rf::length(deck_v4(8)),board_audio->board_slide_mix_update());
                 }
-                if(grind_audio&&grind){
-                    const auto& grind_output=grind->output();
                 // Grinds +216 is the grind edge's audio TAG (tAudioSurfaceType = material + 1, the triangle's 7-bit tag). FillSkaterData
                 // turns it into the material id like the wheels' (827A24B0..24D8: 0 or > 0x8F -> 143 none, else tag - 1) before
                 // SFXObj_Rail (824C28B0) and the splice voices read it; the port passed the raw tag, one material off.
@@ -10205,6 +10203,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                               <<" row="<<collision_audio->tuning().grind_material(grind_material_id)
                               <<" (raw-tag row "<<collision_audio->tuning().grind_material(grind_tag)<<")\n";
                  grind_audio_was=now;}
+                if(grind_audio&&grind){
+                    const auto& grind_output=grind->output();
                     const auto mix=board_audio?board_audio->rail_grind_update():viewer::audio::RailGrindMixUpdate{air==Air::grind};
                     // The material maps to the Class_grind surface row (GetGrindMaterial 82494E18). Untagged (-1) posts no loop.
                     const auto grind_row=collision_audio?collision_audio->tuning().grind_material(grind_material_id)
@@ -14469,6 +14469,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(auto* quick=menu->phone_list_screen()){
                         const bool can_use=session_marker.mark().has_value();
                         if(model.can_use_marker!=can_use){model.can_use_marker=can_use;quick->refresh();}
+                        // ==== LB quick menu ==== the music rows (GetPhoneListCanShowMusicOption 826611A8): Restart Song / Next Track
+                        const bool music_rows=music_system&&music_system->quick_menu_music_available(menu->game_settings().music_volume);
+                        if(model.music!=music_rows){model.music=music_rows;quick->refresh();}
+                        static int restart_ticks=-1,next_ticks=-1;
                         if(lb&&!menu->active()){
                             if(!quick->is_open())menu->queue_fe_sound(0x61F19941u); // PhoneList ReceiveInput 826682B0: fe cellphone_activate on opening
                             quick->open();
@@ -14499,10 +14503,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::optional<viewer::host::ReplaySample> reel_sample;bool reel_playing=false; // ==== career story ==== a highlight reel's scene: the recorded frame shown
             if(camera_rig&&camera_started){ // presentation: interpolate the tick-rate camera with the same phase as the bodies
                 const auto lerp3=[&](float a,float b){return std::lerp(a,b,alpha);};
-                        // ==== LB quick menu ==== the music rows (GetPhoneListCanShowMusicOption 826611A8): Restart Song / Next Track
-                        const bool music_rows=music_system&&music_system->quick_menu_music_available(menu->game_settings().music_volume);
-                        if(model.music!=music_rows){model.music=music_rows;quick->refresh();}
-                        static int restart_ticks=-1,next_ticks=-1;
                 FreeFlyCamera cam;cam.position={lerp3(camera_previous.position[0],camera_current.position[0]),lerp3(camera_previous.position[1],camera_current.position[1]),lerp3(camera_previous.position[2],camera_current.position[2])};
                 const float dyaw=std::remainder(camera_current.yaw-camera_previous.yaw,6.28318531f);
                 cam.yaw=camera_previous.yaw+dyaw*alpha;cam.pitch=lerp3(camera_previous.pitch,camera_current.pitch);cam.fov_y=lerp3(camera_previous.fov_y,camera_current.fov_y);cam.roll=lerp3(camera_previous.roll,camera_current.roll);
