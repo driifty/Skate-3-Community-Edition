@@ -659,6 +659,10 @@ public:
         signups_.push_back(std::move(c));
     }
     std::size_t signup_characters() const { return signups_.size(); }
+    // ==== career story ==== the ambient pedestrians are not drawn while a story cutscene plays (user's retail call 2026-11-20:
+    // "peds should disappear in cutscenes"); they keep walking underneath. HOST rule (TU3's NIS-time population state not traced).
+    // Returns true when the state changed (pose again so it shows at once).
+    bool set_pedestrians_hidden(bool hidden) { const bool changed = peds_hidden_ != hidden; peds_hidden_ = hidden; return changed; }
     // ==== Anywhere photos ==== put a character (by its challenge tag) at a new spot; it re-spawns there on the next update.
     void move_signup(const std::string& challenge, const Mat4& spawn) {
         for (auto& c : signups_) if (c.challenge == challenge) { c.spawn = spawn; c.active = false; }
@@ -805,12 +809,21 @@ public:
         // of its bind (user playtest 2026-11-10: pinched shoulders and wrists). Face joints ride the head as on the follow leader.
         static const std::vector<std::string> shared_body = {"Trajectory", "Hips", "Spine", "Spine1", "Spine2", "Spine3", "Neck", "Neck1", "Head",
             "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand",
-            "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase"};
+            "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase",
+            // ==== career story ==== the prop joints: a `_prop` recipe's Accessory (Atiba's video camera) is skinned to them and the
+            // idle clip carries them (PHOT_STAND_IDLE holds the camera); left out, they stayed at their bind spot on the floor
+            // (user play 2026-11-20: "his camera is on the floor"). TU3 binds every recipe part by name to the clip hierarchy.
+            "Left_Prop", "Right_Prop"};
         for (auto& c : signups_) {
             c.actor.instance = i++;
             if (ped_bank_)
                 c.actor.binding = Binding::make(*ped_bank_, viewer.extra_actor_joint_names(c.actor.instance), viewer.extra_actor_joint_parents(c.actor.instance),
                                                 viewer.extra_actor_inverse_bind(c.actor.instance), "PEDESTRIAN_RIG_TPOSE", "Hips", true, &shared_body);
+        }
+        if (ped_bank_ && !signups_.empty()) { // the prop joints that ride the hand-prop bones (Atiba's camera)
+            std::size_t props = 0;
+            for (const auto& c : signups_) for (bool m : c.actor.binding.model_local) props += m ? 1 : 0;
+            std::cout << "SIGNUP_CHARACTERS prop joints on LEFTHANDPROP / RIGHTHANDPROP: " << props << '\n';
         }
         if (skater_bank_) { // the pops the bank has (each needs its LOW / HIGH ground and air halves)
             const auto has_pop = [&](const std::string& base) {
@@ -995,7 +1008,7 @@ public:
             shown = now;
         };
         for (const auto& p : peds_) {
-            const float o = p.active ? opacity(p.look, p.actor.world) : 0.f;
+            const float o = p.active && !peds_hidden_ ? opacity(p.look, p.actor.world) : 0.f;
             note("pedestrian", p.recipe, p.shown, o, p.actor.world, p.active, p.gone);
             // SceneRenderView::UpdateEntityLOD 827E1D60 / PresentationEntity::UpdateLOD 8277E8C8 (research/RENDER_CULL_LOD.md 1.4):
             // the squared camera distance against renderview's character distances, then down to the first LOD with parts
@@ -1450,6 +1463,7 @@ private:
         return {};
     }
     std::vector<SignupSlot> signups_;
+    bool peds_hidden_ = false;
     // ==== cheat codes ==== a livingworld_entity_takedown record and a livingworld_entities_chase row (load_chase_data)
     struct Takedown {
         std::string name, other;

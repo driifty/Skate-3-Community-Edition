@@ -4,6 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -173,6 +177,38 @@ inline std::optional<std::vector<IndicatorCubic>> load_indicator_spline(
     const auto* entry = archive.find("data/content/world/models/visual_indicators_sk82.rx2");
     if (!entry) return std::nullopt;
     return find_indicator_spline(archive.read(*entry), guid);
+}
+
+// SplineIndicator::Cull 0x827B1A00 (RECOVERED, career-story billboard-report.md): a billboard spline (header +0x30 bit 0, Spline
+// +0x96A) gets new X / Z rows from the camera's view direction before SetLocalToWorldMatrix: N = normalize(-camera forward)
+// (CameraPresentation::GetMatrix row 2), X = (N.z, N.y, -N.x) (the vperm keeps N.y in X's y slot), Z = N; the Y row (up, with its
+// scale) and the translation stay. Every billboard turns in parallel (no camera position); the X / Z scale is dropped.
+// `axes`: rows = local axes in world.
+inline void billboard_axes(float (&axes)[3][3], float forward_x, float forward_y, float forward_z) {
+    float n[3]{-forward_x, -forward_y, -forward_z};
+    const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (l < 1e-6f) return;
+    for (float& c : n) c /= l;
+    axes[0][0] = n[2]; axes[0][1] = n[1]; axes[0][2] = -n[0];
+    axes[2][0] = n[0]; axes[2][1] = n[1]; axes[2][2] = n[2];
+}
+
+// The header flags of a miscload.big visual_indicators_sk82.rx2 spline (0 when it is not there), read once per guid.
+inline std::uint32_t indicator_spline_flags(const std::filesystem::path& big_dir, std::uint64_t guid) {
+    static std::vector<std::uint8_t> rx2;
+    static bool read = false;
+    static std::map<std::uint64_t, std::uint32_t> flags;
+    if (const auto it = flags.find(guid); it != flags.end()) return it->second;
+    if (!read) {
+        read = true;
+        try {
+            const assets::BigArchive archive(big_dir / "miscload.big");
+            if (const auto* entry = archive.find("data/content/world/models/visual_indicators_sk82.rx2")) rx2 = archive.read(*entry);
+        } catch (const std::exception&) {}
+    }
+    std::uint32_t f = 0;
+    try { if (!rx2.empty()) if (const auto s = find_indicator_spline_tu3(rx2, guid)) f = s->flags; } catch (const std::exception&) {}
+    return flags.emplace(guid, f).first->second;
 }
 
 } // namespace skate3::viewer
