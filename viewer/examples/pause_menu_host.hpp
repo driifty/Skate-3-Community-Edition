@@ -256,6 +256,7 @@ public:
         else if(throwdown&&end_throwdown_&&!tables.empty()){screen=end_throwdown_.get();end_throwdown_->set_tables(std::move(tables));end_throwdown_->set_throwdown(throwdown);}
         else if(won&&end_table_&&!tables.empty()&&tables.front().rows.size()>=2){screen=end_table_.get();end_table_->set_tables(std::move(tables));}
         if(!screen)return false;
+        if(hud_central&&hud_central->showing())hud_central->hide(); // EndChallengeOptions::OnEnter 825F0CE8 clears the central HUD (SetState 5)
         screen->setup(std::move(slots),won,killed_it);screen->open();return true;}
     assets::EndChallengeScreen* open_end_screen()const{
         if(end_challenge_&&end_challenge_->is_open())return end_challenge_.get();
@@ -1196,7 +1197,9 @@ public:
         const bool hud=settings_.hud||!crossbar_model->mode().key.starts_with("FreePlay");
         // The in-game HUD is off while an FE state is up over the game: the pause stack, and (INFERRED from the retail capture: no
         // leaderboard behind "Player 2 ready!" though spot_battle never hides it) Party Play's ready screen, FE state 32.
-        const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false);
+        // The end-of-challenge result too (FrontEnd.OpenContinueRetryDialog -> PushState(4) FrontEndState_EndChallengeOptions, OnEnter
+        // 825F0CE8 clears the central HUD; the retail capture has no objective card, timer or trick display under the card).
+        const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false)||end_challenge_active();
         if(!loading_outro)party_black(party_fade_[0]); // ==== Party Play ==== the challenge effect fade, under the HUD (set_party_fade)
         if(trick_display&&hud&&!hud_off&&!loading_outro&&!trick_display_hidden_){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(hud_central&&!hud_off&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
