@@ -2044,7 +2044,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool script_realtime=false; // --script-realtime: --script-live with the ticks on the real-time accumulator (sounds at game speed; audio tests)
         bool frame_timing=false; // --frame-timing: a FRAME_SLOW line for each presented frame over 20 ms, with the host's rebuilds in it (HOST diagnostic)
         std::filesystem::path score_trace; // ==== scoring ==== --score-trace FILE
-        bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset; // ==== trick analyzer ====
+        bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset;std::optional<int> camera_angle_preset; // ==== trick analyzer ====
         std::filesystem::path camera_profile_path=retail_cache?retail_cache->camera_profile:std::filesystem::path("private/camera.s3cam");bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         std::filesystem::path retail_xex, retail_update;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs,party_play_arg;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
@@ -2381,6 +2381,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--physics-mode"){const std::string m=argv[++i];physics_mode=m=="easy"?0u:m=="normal"?1u:m=="hardcore"?2u:99u;
                 if(physics_mode==99u)throw std::invalid_argument("--physics-mode must be easy, normal or hardcore");}
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
+            else if(arg=="--camera-angle"){const std::string v=argv[++i];if(v!="low"&&v!="high")throw std::invalid_argument("--camera-angle low|high");camera_angle_preset=v=="high"?1:0;menu_options.settings.camera_angle=*camera_angle_preset;} // ==== high camera ==== preset Options > Camera Angle
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
             else if(arg=="--menu-screen") open_menu_screen=argv[++i]; // ==== pause submenus ==== open this crossbar row's screen at start (captures)
             else if(arg=="--on-screen-help"){const std::string v=argv[++i];on_screen_help_preset=v;menu_options.settings.trick_analyzer=v=="analyzer";menu_options.settings.manual_meter=v=="meter";} // ==== pause submenus ==== preset Learn > On Screen Help (analyzer|meter|off)
@@ -3120,6 +3121,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             assets::save_hooks::set_save_hook_log(true);
             assets::save_hooks::apply_profile_save(profile_save,{&menu_options.settings}); // every component's hook (assets/save_hooks.hpp)
             if(on_screen_help_preset){menu_options.settings.trick_analyzer=*on_screen_help_preset=="analyzer";menu_options.settings.manual_meter=*on_screen_help_preset=="meter";} // ==== trick analyzer ==== the test preset wins over the save's settings
+            if(camera_angle_preset)menu_options.settings.camera_angle=*camera_angle_preset; // ==== high camera ==== likewise --camera-angle
             assets::save_hooks::apply_content_saves(viewer::host::resolve_demo_asset(native_profile_dir)); // parks / replays / photos beside it
             // the career the save holds (challenge status + progression actions) becomes the port's (viewer/examples/career_save.hpp);
             // it wins over the career-progress sidecar above, which stays the fallback for a SKATER.P without a career
@@ -10706,6 +10708,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 s.running_out=(flags_2480&4u)!=0u; // Processed2480 bit 2 (IsOffboard also holds while running out)
                 s.onboard_air=category==200u;
                 s.footplant=state==PS::FootPlant;s.boneless=(flags_2480&0x800u)!=0u; // ==== skate3-offboard ==== 601; Processed2480 bit 11 (PushTricking)
+                if(grind){ // ==== high camera ==== PhysOut Grinds of this tick's Fill (82DF69C0): +316 grinding, +0 direction, +320 ledge, +112 high side
+                    const auto& g=grind->output();
+                    // +316 is Update5_ProcessOutput's (82DB794C: substate +140 is 1 or 2, right after the Fill); the port's condition() writes it
+                    // a graph tick later, so it is taken from the substate here
+                    s.grinding=g.words_136_140[1]==1u||g.words_136_140[1]==2u;s.grind_ledge=g.is_ledge_320!=0;
+                    s.grind_direction={g.direction_0[0],g.direction_0[1],g.direction_0[2]};s.grind_high_side={g.high_side_112[0],g.high_side_112[1],g.high_side_112[2]};
+                }
                 if(category==500u||state==PS::HandPlant){
                     ref_subject=true;
                     const auto* actor=lab.skater();
@@ -10791,6 +10800,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const bool source_changed=followed_wipeout_root!=last_followed_wipeout_root;last_followed_wipeout_root=followed_wipeout_root;
                 s.reset=camera_force_reset||(camera_started&&!source_changed&&jx*jx+jy*jy+jz*jz>4.f);camera_force_reset=false;last_deck=followed;
             }
+            // ==== high camera ==== the Options Camera Angle (GameSettings +0xBC = ProfileBackEnd +188), which CameraManager 8252FEB0 copies
+            // into the camera globals every update: Default_cameragraph runs CameraLow (0) or CameraHigh (1).
+            s.camera_type=static_cast<unsigned>(menu?menu->game_settings().camera_angle:menu_options.settings.camera_angle)==1u?1u:0u;
             camera_was_air=host_trajectory;
             ++camera_ticks;
             camera_previous2=camera_previous;camera_previous=camera_current;camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
@@ -10803,7 +10815,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // its mMatrixPrevious writer was not traced).
             if(s.reset){camera_previous=camera_current;camera_previous2=camera_current;}
             if(camera_trace_every&&camera_ticks%camera_trace_every==0){char dbg[200];float clearance=-99.f;{const auto& v=camera_rig->view();const auto g=world.debug_raycast(Vec3{v.position[0],v.position[1]+1.f,v.position[2]},Vec3{0.f,-1.f,0.f},50.f,false);if(g)clearance=v.position[1]-(v.position[1]+1.f-g->distance);}
-                std::snprintf(dbg,sizeof dbg," DECK %.5f %.5f %.5f fwd_heading %.4f speed %.4f up_y %.5f steer %.3f push %.3f clear %.3f",s.deck_position[0],s.deck_position[1],s.deck_position[2],std::atan2(s.deck_z[0],s.deck_z[2])*57.29578f,std::hypot(s.velocity[0],s.velocity[2]),s.deck_y[1],steer,push,clearance);std::cout<<"tick "<<lab.ticks()<<' '<<camera_rig->describe()<<dbg;{const auto bodies=lab.bodies();std::cout<<" BODIES";for(std::size_t n=0;n<bodies.size()&&n<8;++n)std::cout<<' '<<f(bodies[n][4])<<','<<f(bodies[n][5])<<','<<f(bodies[n][6]);if(lab.skater()){const auto& h=lab.skater()->state.parts[23].body;std::cout<<" HIPS "<<f(h[4])<<','<<f(h[5])<<','<<f(h[6]);}}std::cout<<std::endl;}
+                std::snprintf(dbg,sizeof dbg," DECK %.5f %.5f %.5f fwd_heading %.4f speed %.4f up_y %.5f steer %.3f push %.3f clear %.3f",s.deck_position[0],s.deck_position[1],s.deck_position[2],std::atan2(s.deck_z[0],s.deck_z[2])*57.29578f,std::hypot(s.velocity[0],s.velocity[2]),s.deck_y[1],steer,push,clearance);std::cout<<"tick "<<lab.ticks()<<' '<<camera_rig->describe()<<dbg<<" camtype "<<s.camera_type<<" grind "<<(s.grinding?1:0)<<(s.grind_ledge?" ledge":"")
+                         <<" graph "<<(s.graph_branches?1:0)<<" sub "<<(grind?grind->output().words_136_140[1]:0u);{const auto bodies=lab.bodies();std::cout<<" BODIES";for(std::size_t n=0;n<bodies.size()&&n<8;++n)std::cout<<' '<<f(bodies[n][4])<<','<<f(bodies[n][5])<<','<<f(bodies[n][6]);if(lab.skater()){const auto& h=lab.skater()->state.parts[23].body;std::cout<<" HIPS "<<f(h[4])<<','<<f(h[5])<<','<<f(h[6]);}}std::cout<<std::endl;}
         };
         for(std::uint64_t i=0;i<drive_ticks;++i)control_tick(automatic_push,automatic_steer);
         if(drive_ticks) {

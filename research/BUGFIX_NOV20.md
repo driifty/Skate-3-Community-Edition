@@ -161,3 +161,83 @@ select make sure it works in there too".
   --startup-sequence: ESRB screen (skate 3 logo, copyright, ESRB line) -> EA logo movie (8.94 s, ended) -> Press Start (title
   art, "Press Start to continue") -> accepted -> play; the pause menu stays shut after the accepting Start. Dev build without
   the flag: no boot. The playtest preset itself was not built here (only the default differs: #ifdef SKATE3_PLAYTEST_BUILD).
+
+## 7. "High cam also doesn't work" (+ the no-comply / grind cams) - FIXED
+
+User: "high cam also doesnt work, look exactly how the game does it so its correct, including if theres different cams for like
+the nocomplys like there is in low cam".
+
+Cause: Options > Game Settings > Camera Angle toggles GameSettings::camera_angle (+0xBC, saved as Settings +188), but nothing
+read it: the camera rig's `choose()` was a transcription of the Low graph only. The grind states of both graphs were also
+missing (the rig published `grinding = false`, so SkaterIsGrinding never held).
+
+TU3 (all RECOVERED; graph from miscload.big `data/script/camera/Default_cameragraph.stategraph`, checked token by token against
+`cameragraph_low.xml` / `cameragraph_high.xml`):
+- CameraManager update 8252FEB0 copies ProfileBackEnd +188 into the camera globals `*(0x83085450)` +20 every update (unless a
+  forced type, CameraManager +972 != 2). Default_cameragraph: CameraLow when IsCameraTypeActive (82DF4F70) type 0 or observer,
+  CameraHigh when type 1. Both share WipeOut and OffBoard; then Skitching (bl_skitching / bl_high_skitching), NPC_Security
+  (never: SkaterIsUnderThreat 82DF5050 returns false), OnBoard.
+- High OnBoard, in order: FixedInAir (fixed_in_air 1 / 1), HandPlant (handplant), HighBoneless (boneless and launch incline >
+  40: highboneless, in 0), FootPlant_From_Low_ollie (footplant with previous shot low_ollie / footplant: footplant, in 0),
+  FootPlant (highfootplant, in 0), Grinding (GrindingStop stop_grind out 0; LedgeLeft high_grind_left 1 / 0.3; LedgeRight
+  high_grind_right; Default high_grind 0.5 / 0.3), Air (PredictedAirTime > 0.1: Reentry {ShortAir, LowAir, SpineTransfer ->
+  bl_high_air; Frontside bl_reentry_fs; Backside bl_reentry_bs; Default bl_high_air}, LowOllie (launch incline > -3, air >
+  0.2, max height < 1, landing > -0.5: low_ollie 0 / 0.5), DefaultAir bl_high_air 0 / 1), Ground (Manual high_manual,
+  Forwards bl_high_chase). So in High the no-comply / boneless / foot plant and hand plant cams come BEFORE Air (they hold in
+  the air), there is no plain Boneless, Road, Turning, OllieAnticipation or PotentialLand state.
+- Low OnBoard (compiled): FixedInAir, GrindExitLowOllie (was grinding, ratio < .47, height < 1, air > .15, landing > -.5, off
+  the ground: low_ollie 1 / 0.3), GrindExitGround (was grinding, air > .2: grind_exit 0.5), Air (Reentry first, then the
+  existing PredictorBugFix .. DefaultAir), HandPlant fs / bs, HighBoneless, FootPlant x2, Boneless, DeathRace (never),
+  Grinding (stop_grind 0 / 0.3, bl_grind_ledge_left / right 1 / 0.3, bl_grind 0.5 / 0.3), Road, Ground. The port lacked
+  FixedInAir, both GrindExit states, the Reentry substates and Grinding.
+- Grind inputs: PhysOut Grinds (bundle 4; publisher 82DF69C0): +316 grinding (Update5_ProcessOutput 82DB794C: substate 1 or 2)
+  -> Subject+670 = SkaterIsGrinding (the rig's height mode 2) / SkaterWasGrinding; +0 the grind state's direction -> Subject
+  +384 (GrindInclineAngle 82E002A8 = the rig's direction_incline, 90 deg - angle(direction, up), set in the incline tail while
+  the bound anchor moves); +320 is-ledge (geometry kind 2) -> Subject+671; +112 the ledge's high side (only stored for a
+  ledge) -> Subject+416. 82DF8E80 (the only runtime writer of camera globals +37 / +38 / +39): on the tick a grind starts, no
+  side when not a ledge or the deck's horizontal velocity (SkateboardMotion +80 with Y = 0) is under 0.001; else left =
+  (normalized velocity x (0,1,0)) . high side < 0, right = not left; held until the next grind start. (Sonnet trace:
+  side-session notes bugfix-nov20-grindcam.md; IDA output research/private/tu3/symbols/bugfix-nov20/grindcam, r8..r10.)
+- Every grind / High shot exists in the retail profile; the grind shots aim at anchor 0 (the board), so the grind anchor is
+  not involved.
+
+Fix: CameraSubject::camera_type (main.cpp: the menu's / preset GameSettings camera_angle every frame), the grind publication
+(grind_owner output of this tick's Fill: +316 is taken from the substate word, 1 or 2, as 82DB794C does right after the Fill;
+the port's condition() writes +316 a graph tick later, after the camera has read it), the ledge side bytes (publish(),
+82DF8E80), the direction_incline tail, and `choose()` with the High graph and the missing Low states. `--camera-angle
+low|high` presets the option for test runs (wins over the save like --on-screen-help). The camera trace (--camera-trace N)
+now ends with `camtype T grind G [ledge] graph B sub S`.
+
+Checks:
+- ctest camera_rig_retail_profile: every shot both graphs name is in the retail profile; High riding = Ground.Forwards /
+  bl_high_chase (3.0 m, 30 deg, vs bl_chase 1.8 m, 7 deg), High manual = high_manual, a foot plant in the air keeps
+  highfootplant in High (Low: Air first), grinds: high_grind / bl_grind, ledge high side +x while moving +z = LedgeLeft
+  (high_grind_left / bl_grind_ledge_left), -x = LedgeRight, 1 m/s on a flat rail = stop_grind, High hand plant = handplant.
+- Hidden runs (Easy, scratch profile): research/grind_friction/caveman_planter.txt (the 50-50 on the round planter):
+  High bl_high_chase -> Grinding.GrindingLedgeRight / high_grind_right (tick 257) -> GrindingStop / stop_grind (tick 327,
+  the grind slows under 2 m/s) -> bl_high_chase after the roll-off; Low the same with bl_grind_ledge_right. Before the
+  fix both stayed in the chase with height mode 1 through the grind. footplant.txt: low_ollie -> FootPlant_From_Low_ollie /
+  footplant -> low_ollie in both (prev shot low_ollie). boneless.txt: Low shows `boneless` (the flat boneless state); High
+  keeps bl_high_chase, as CameraHigh has only HighBoneless (launch incline > 40); its 5-0 / 50-50 afterwards picks
+  high_grind_left (High) / bl_grind_ledge_left (Low). grind_ledge.txt misses the ledge in Easy (no grind either way).
+- Not checked against a TU3 capture: which side a given ledge counts as (the sign comes from the 82DF8E80 decompile), and
+  Low's new Reentry / GrindExit / FixedInAir states in play.
+- Not ported: CameraManager +972 forced camera type (no caller found in this pass), Skitching (the port has none).
+
+## 8. "Missing Coach Frank loading messages" - IN PROGRESS
+
+The tiploader movie's SetState(Populate) asks the native TipsLoader for six modules (IsXEnabled / UpdateX): Coach Frank, Stats,
+Hint, Leaderboard, Feed, Reel. The port answered only IsStatsEnabled / GetStats; every other Is*Enabled returned false.
+TU3 (RECOVERED, Sonnet trace in side-session notes bugfix-nov20-coachfrank.md; IDA output
+research/private/tu3/symbols/bugfix-nov20/coachfrank):
+- Is*Enabled 825B9E40 .. 825B9F80 return ProfileBackEnd bytes +196 .. +201 (loading-screen options, handler 8260C258; defaults
+  824FFAB0: Coach Frank, Stats, Hint, Leaderboard, Feed on, Reel off).
+- GetCoachFrankText 825B9FC0 -> 82605FA8 and GetHint 825BA2F8 -> 82606C98 read db.big Attrib `tips_loader` / `default`:
+  field 0x4D69B97002FE67B1 (Text array, ID_TIPS_COACHFRANK_1..20) and 0x3636A2D5841CBCA0 (Sk8::FE::TipsLoaderHint, 8 bytes
+  = title / text Text pointers, ID_HINTS_TITLE_n / ID_HINTS_TEXT_n). Pick: r = rng % (n - 1), r + 1 when r >= the previous pick
+  (statics 830CEBDC / 830CEBE0, 0 at boot): never the same tip twice in a row. The IDs go back to the movie, which localizes.
+- Leaderboard / Feed / Reel need online data (GetTipsLoaderData 82607B50): off offline.
+
+Fix: assets::read_loading_tips (the two arrays, at run time from db.big), LoadingScreen::set_tips / seed_tips and the natives
+IsCoachFrankEnabled, IsHintEnabled, GetCoachFrankText, GetHint; the pause menu host reads them from the shared database.
+`LOADING presentation ...` now names the coach_frank / hint ids the load showed.
