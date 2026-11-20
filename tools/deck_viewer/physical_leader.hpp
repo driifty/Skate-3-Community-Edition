@@ -37,6 +37,7 @@
 #include "wipeout_owner.hpp"
 #include "foot_ik.hpp"
 #include "known_air.hpp"
+#include "grind_air_adjust.hpp"
 #include "skate3/camera_sweep.hpp"
 #include "skate3/animation_pose.hpp"
 #include "skate3/deck_lab.hpp"
@@ -73,6 +74,7 @@ namespace tr = skate3::viewer::reference::trajectory;
 namespace wpo = skate3::viewer::wipeout_owner;
 namespace fik = skate3::viewer::reference::foot_ik;
 namespace ka = skate3::viewer::reference::known_air;
+namespace gaa = skate3::viewer::reference::grind_air;
 using PS = skate3::viewer::reference::PhysicalStateId;
 
 // ai_skater / physics_ai default values of the retail db.big (session notes tu3-ai-path-physics.md section 4: RECOVERED; HOST: written
@@ -265,6 +267,11 @@ public:
         graph_->reset_host_trackers();
         graph_->reset_reckoning({deck[2][0], deck[2][1], deck[2][2], 0.f});
         roots_ = rf::SkeletonRootFrames{};
+        // the root at the placed deck until the first skeleton update (an identity root put him at the world origin for the teleport
+        // tick: the follow distance read ~390 m and the retail graph's distance failure fired, run fix22)
+        roots_.animation_to_world = rf::kIdentity;
+        roots_.animation_to_world[3] = {deck[3][0], deck[3][1], deck[3][2], 0.f};
+        roots_.world_to_animation = rf::inverse_rigid(roots_.animation_to_world);
         roots_.initialize_heading = true;
         board_animation_ = rf::BoardAnimation{};
         prepared_jump_ = {};
@@ -300,6 +307,7 @@ private:
         try { // KnownAir 201 (the AI path's trajectory): its spin / alignment settings (main.cpp 5252)
             known_air_settings_ = ka::Settings::load(graph_->collections());
             known_air_mode_ = ka::ModeSettings::load(graph_->collections(), gs::physics_mode_key(physics_mode_));
+            grind_air_settings_ = gaa::Settings::load(graph_->collections()); // GrindAirAdjust Settings 82D72B40
         } catch (const std::exception& e) { std::cout << "PHYSICAL_LEADER KnownAir settings unavailable (" << e.what() << ")" << std::endl; }
         { // diagnostic: SKATE3_LEADER_BAIL_AT=<tick> forces a wipeout request on that board tick (tests the respawn)
             char* v = nullptr; std::size_t n = 0;
@@ -380,13 +388,14 @@ private:
         // The approximated / predicted points (update_nodes, PC:1331).
         float off = 0.f;
         float approx = project(position, std::max(t_, predicted_ - 2.f * kTick), off);
-        if (approx >= line().seconds() - 2.f * kTick && link_ + 1 < route_.size()) { // the link's end: the next link (FindNewPath on the route)
+        if (wiping_) approx = t_; // while wiping out the route position is held (the body / free board are off the line): the respawn
+        else if (approx >= line().seconds() - 2.f * kTick && link_ + 1 < route_.size()) { // the link's end: the next link (FindNewPath on the route)
             ++link_;
             approx = project(position, 0.f, off);
             predicted_ = -1.f; // the crossing window starts at the new link's beginning
             if (grinding_ && !grind_) end_grind("link end");
         }
-        if (link_ + 1 >= route_.size() && approx >= line().seconds() - 2.f * kTick) done_ = true;
+        if (!wiping_ && link_ + 1 >= route_.size() && approx >= line().seconds() - 2.f * kTick) done_ = true;
         t_ = approx;
         off_ = off;
         const auto& node = line().nodes[lw::node_at(line(), t_)];
@@ -494,11 +503,15 @@ private:
                           << wrap(std::atan2(rz[0], rz[2]) - (*air_ref_)[0]) * 57.29578f << " deg at tick " << lab_.ticks() << (grinding_ ? " (onto a rail)" : "") << std::endl;
             }
             air_ref_.reset();
+            board_adjust_.reset();
         } else {
             const auto& rz = roots_.animation_to_world[2];
             const float root_yaw = std::atan2(rz[0], rz[2]);
             const auto skater_yaw = [&](const lw::AiPathSample& smp) { const auto m = lw::pose_matrix(smp.skater, {0.f, 0.f, 0.f}); return std::atan2(m[8], m[10]); };
-            if (!air_ref_) air_ref_ = std::array<float, 2>{root_yaw, skater_yaw(sample_ahead(t_, 0.f))};
+            if (!air_ref_) {
+                air_ref_ = std::array<float, 2>{root_yaw, skater_yaw(sample_ahead(t_, 0.f))};
+                board_adjust_ = required_board_adjust_for_landing(); // update_airborne_status: took off
+            }
             if (active) {
                 const float desired = (*air_ref_)[0] + wrap(skater_yaw(soon) - (*air_ref_)[1]);
                 const float angle = wrap(desired - root_yaw);
@@ -620,6 +633,12 @@ private:
                 sig += 'm';
             }
         }
+        // generate_turn_intents_air's else branch: has_landing_node_been_found && is_board_adjust_required -> SetBoardAdjust
+        if (active && air_ && !takeoff_ && !grinding_ && board_adjust_ && !intents.contains("BoardAdjustAngle")) {
+            intents.insert("BoardAdjustAngle", (*board_adjust_)[0]);
+            intents.insert("BoardAdjustMag", (*board_adjust_)[1]);
+            sig += 'b';
+        }
         for (const auto& [k, v] : pulses_) intents.insert(k, v);
         pulses_.clear();
         if (air_) sig += '^';
@@ -736,6 +755,7 @@ private:
             air_ = takeoff_ = true;
             takeoff_tick_ = lab_.ticks();
         }
+        apply_grind_air(out);
         if (grind_ && grinding_) grind_update(out);
         else {
             update_roots(out, !air_);
@@ -816,6 +836,7 @@ private:
                         const auto& m = path.nodes[e];
                         if ((m.event == 1 && m.trick_class == 5) || !(m.flags & 4)) {
                             aim_ = Aim{path.nodes[j].position, m.position, path.time[e] - path.time[j], m.event == 1 && m.trick_class == 5};
+                            if (!aim_->grind && leads_to_grind(path, j)) aim_->grind = true; // TRAJECTORY_ENTERS_GRIND
                             break;
                         }
                     }
@@ -1101,7 +1122,7 @@ private:
                 const V3 v{(aim_->to[0] - p0[0]) / t, (aim_->to[1] - p0[1]) / t + 0.5f * 9.8f * t, (aim_->to[2] - p0[2]) / t};
                 lab_.set_linear_velocity({v[0], v[1], v[2]});
                 flight_ = Flight{p0, v, lab_.ticks(), t};
-                enter_known_air(v, t);
+                enter_known_air(p0, v, t);
                 std::cout << "PHYSICAL_LEADER pop at tick " << lab_.ticks() << ": aimed at the recorded " << (aim_->grind ? "grind start " : "landing ")
                           << aim_->to[0] << ',' << aim_->to[1] << ',' << aim_->to[2] << " in " << t << " s: " << v[0] << ',' << v[1] << ',' << v[2]
                           << " (recorded launch " << (*recorded_launch_)[0] << ',' << (*recorded_launch_)[1] << ',' << (*recorded_launch_)[2]
@@ -1191,14 +1212,105 @@ private:
 #endif
     }
 
+    // Path::DoesNextTrajectoryLeadToGrind 0x824c1090 (the Skate 2 port's path.rs, the same in TU3's AddTrajectory: flag 0x08000000):
+    // from the trajectory node, a GRIND start before another trajectory more than 60 frames on, a MANUAL / SLIDE start, an END_TRICK
+    // on the ground, incidental air or 600 frames; after an airborne END_TRICK the first ground node decides (the next node a GRIND
+    // start). HOST: the trajectory node is the flight's first airborne node (no extended node data).
+    static bool leads_to_grind(const lw::AiPath& path, std::size_t index) {
+        const auto& nodes = path.nodes;
+        int frames = 0;
+        bool ended = false;
+        bool was_air = (nodes[index].flags & 4) != 0;
+        for (std::size_t at = index + 1; at < nodes.size(); ++at) {
+            const auto& n = nodes[at];
+            const bool air = (n.flags & 4) != 0;
+            const bool valid = air && !was_air; // a new trajectory
+            was_air = air;
+            frames += n.frames;
+            if (valid) {
+                if (frames > 60) return false;
+                frames = 0;
+            }
+            if (n.event == 1) {
+                if (n.trick_class == 5) return true;
+                if (n.trick_class > 7 && n.trick_class <= 9) return false;
+            } else if (n.event == 2) {
+                if (!air) return false;
+                ended = true;
+            } else if (n.event == 4) return false;
+            if (!ended || air) {
+                if (frames > 600) return false;
+                continue;
+            }
+            return at + 1 < nodes.size() && nodes[at + 1].event == 1 && nodes[at + 1].trick_class == 5;
+        }
+        return false;
+    }
+
+    // CalculateRequiredBoardAdjustForLanding 0x824be6f8 at take-off: the landing node (Path::NextNodeOnGroundIndex: the first ground
+    // node after an airborne one, outside a FOOTPLANT), its board heading against its skater heading folded into a half turn either way;
+    // over 0x3EA0D97C (18 deg): BoardAdjustAngle = +-pi/2, BoardAdjustMag = |difference| x 2/pi (0x3F22F983). The Skate 2 port's
+    // path_controller.rs (the same AI core in TU3).
+    std::optional<std::array<float, 2>> required_board_adjust_for_landing() const {
+        const auto& path = line();
+        const auto& nodes = path.nodes;
+        bool airborne = false;
+        std::uint8_t current = 0;
+        for (std::size_t at = lw::node_at(path, t_); at < nodes.size(); ++at) {
+            const auto& n = nodes[at];
+            if (n.event == 1) current = n.trick_class;
+            else if (n.event == 2) current = 0;
+            if (n.flags & 4) { airborne = true; continue; }
+            if (!airborne || current == 13) continue;
+            const auto mb = lw::pose_matrix(n.board, {0.f, 0.f, 0.f}), ms = lw::pose_matrix(n.skater, {0.f, 0.f, 0.f});
+            const float board_angle = -std::atan2(mb[8], mb[10]), skater_angle = -std::atan2(ms[8], ms[10]);
+            constexpr float kPi = 3.14159265f, kHalfPi = 1.57079633f;
+            float difference = board_angle - skater_angle;
+            if (difference > kPi) difference -= 2.f * kPi;
+            else if (difference < -kPi) difference += 2.f * kPi;
+            if (difference > kHalfPi) difference -= kPi;
+            else if (difference < -kHalfPi) difference += kPi;
+            const float magnitude = std::fabs(difference);
+            if (magnitude <= rf::bits(0x3EA0D97Cu)) return std::nullopt;
+            std::cout << "PHYSICAL_LEADER board adjust for the landing at node " << at << ": " << difference * 57.29578f << " deg" << std::endl;
+            return std::array<float, 2>{difference >= 0.f ? kHalfPi : -kHalfPi, magnitude * rf::bits(0x3F22F983u)};
+        }
+        return std::nullopt;
+    }
+
     // ---- KnownAir 201 on the AI path's trajectory (TrajectorySelector::LaunchAIPath 82D67A00 -> KnownAir; known_air.hpp)
     // HOST: the selector is not run; the selection is the aimed flight (launch() / the grind pop): its contact time is the flight
     // time, its landing normal world up (HOST: no surface query), the landing heading the flight's horizontal velocity at contact
     // (init_trajectory_info 82D35B40). Each air tick the graph gets KnownAir's Reckoning call (Update 82D35C58): the landing normal,
     // the alignment weight and calculate_body_spin_speed (with the AI's BodySpin input present the native auto spin does not run:
     // Processed2472 bit 28 is never set, as for the player).
-    void enter_known_air(const V3& v0, float seconds) {
+    void enter_known_air(const V3& p0, const V3& v0, float seconds) {
         known_air_.reset();
+        grind_air_.started_288 = grind_air_.active_289 = false; // KnownAir Exit 82D35978 / Enter
+        // The selector's grind lock (9653) for a flight that ends on a rail (the AI path's TRAJECTORY_ENTERS_GRIND): the predicted
+        // trajectory's world query (82E099A0: radius 0.2, error radius 1.0 as LaunchAIPath submits it) and the grind evaluator's
+        // acquisition 82D6AA50 give the grind primitive and its landing orientation; KnownAir Enter 82D353A0..3450 then starts
+        // GrindAirAdjust 82D34FE8 with them (main.cpp 6296..6306). HOST: run once at the launch, not by the selector's updates.
+        if (aim_ && aim_->grind && grind_ && trajectory_world_ && grind_air_settings_) {
+            tr::QueryRequest request;
+            request.trajectory.position = {p0[0], p0[1], p0[2], 0.f};
+            request.trajectory.velocity = {v0[0], v0[1], v0[2], 0.f};
+            request.trajectory.acceleration = {0.f, -9.8f, 0.f, 0.f};
+            request.trajectory.duration = seconds + 0.5f;
+            request.radius = 0.2f;
+            request.start_error = request.end_error = 1.f;
+            tr::Prediction prediction{trajectory_world_->query(request), request};
+            const auto com = rf::transform_point(roots_.animation_to_world, {f(last_.com[0]), f(last_.com[1]), f(last_.com[2]), 0.f});
+            grind_->update_context(deck_v4(4), {com[0], com[1], com[2], 0.f}, lock_distance_);
+            const auto evaluation = grind_->evaluator()(prediction, true);
+            if (evaluation.target) {
+                const auto& g = *evaluation.target;
+                gaa::start(grind_air_, {g.edge.start, g.edge.end, g.orientation.boardslide_dir, g.orientation.tipslide_dir, g.orientation.backslash_dir});
+                std::cout << "PHYSICAL_LEADER grind lock at tick " << lab_.ticks() << ": rail " << g.edge.start[0] << ',' << g.edge.start[1] << ',' << g.edge.start[2]
+                          << " -> " << g.edge.end[0] << ',' << g.edge.end[1] << ',' << g.edge.end[2] << " (prediction "
+                          << (prediction.result.valid() ? "hits" : "misses") << ", score " << evaluation.score << "): GrindAirAdjust started" << std::endl;
+            } else std::cout << "PHYSICAL_LEADER grind lock at tick " << lab_.ticks() << ": no grind target on the predicted flight" << std::endl;
+        }
         if (!known_air_settings_ || !known_air_mode_) return;
         ka::State s{};
         s.landing_normal_64 = {0.f, 1.f, 0.f, 0.f};
@@ -1242,9 +1354,43 @@ private:
         call.body_flip_speed = 0.f;
         const float remaining_frames = (s.collision_time_196 - s.time_in_state_180) / f.delta_time_2604;
         const float after_lead = remaining_frames - 3.f;
-        call.alignment_weight = 1.f / (after_lead - 2.f >= 0.f ? after_lead : 2.f);
+        const float alignment_frames = after_lead - 2.f >= 0.f ? after_lead : 2.f;
+        call.alignment_weight = 1.f / alignment_frames;
+        if (f.velocity_400[1] < 0.f) s.reached_apex_208 = true; // 82D36590 apex latch (the deck falling)
+        // 82D35D28: GrindAirAdjust+289 = +288 once at the apex or within FramesForGrindAirAssist of the contact
+        if (!s.grind_air_adjust_activated_212 && (s.reached_apex_208 || alignment_frames < known_air_settings_->frames_for_grind_air_assist_436)) {
+            s.grind_air_adjust_activated_212 = true;
+            grind_air_.active_289 = grind_air_.started_288;
+        }
         if ((f.flags_2468 & 0x8u) == 0u) s.time_in_state_180 += f.delta_time_2604;
         return call;
+    }
+
+    // UpdateGrindAirAdjust 82BDCFB0 (ProcessInput) arming the skeleton's board offset, then UpdateSkateboardOffsetTransform 82BDD630
+    // (ProcessData) applying it to drive frame 0 (the animated board the air hook follows) and the IK targets (main.cpp 7086..7133).
+    void apply_grind_air(gs::TickOutput& out) {
+        if (grind_air_settings_ && grind_air_.active_289 && air_ && !takeoff_ && !grinding_) {
+            gaa::Processed gp;
+            gp.board_64 = deck_frame();
+            gp.velocity_400 = deck_v4(8);
+            gp.angular_velocity_720 = deck_v4(12);
+            gp.up_544 = {out.reckoning_up[0], out.reckoning_up[1], out.reckoning_up[2], 0.f};
+            gp.flags_2468 = flags_2468_; gp.flags_2472 = flags_2472_; gp.flags_2480 = 0u; gp.flags_2484 = flags_2484_;
+            gp.timestep_2604 = lab_.timestep();
+            const auto o = gaa::update(grind_air_, *grind_air_settings_, gp);
+            if (air_trace_)
+                std::cout << "GRIND_AIR tick " << lab_.ticks() << ' ' << (o.valid_48 ? "adjust" : "none") << " type " << grind_air_.type_2680 << " contact "
+                          << grind_air_.contact_2676 << " heading " << grind_air_.heading_2688 << " roll " << grind_air_.roll_degrees_2692 << " angles "
+                          << grind_air_.angles_2640[0] << ',' << grind_air_.angles_2640[1] << ',' << grind_air_.angles_2640[2] << std::endl;
+            if (o.valid_48) {
+                const rf::V4 board_position{f(out.parts[0][12]), f(out.parts[0][13]), f(out.parts[0][14]), f(out.parts[0][15])};
+                board_offset_.arm(gaa::skeleton_offset(o, roots_.animation_to_world, roots_.world_to_animation, ik_physical_board_[2], board_position));
+                ++grind_air_ticks_;
+            }
+        }
+        if (!air_ || grinding_) grind_air_.started_288 = grind_air_.active_289 = false; // KnownAir Exit 82D35978
+        if (const auto applied = board_offset_.update())
+            out.parts[0] = wpo::words_of(rf::compose_affine(*applied, wpo::frame_of(out.parts[0])));
     }
 
     // ---- the foot IK (main.cpp foot_ik_drive_words / foot_ik_post_physics / the line tests)
@@ -1399,6 +1545,7 @@ private:
         wiping_ = true;
         wipe_ticks_ = 0;
         respawn_node_ = find_respawn_node();
+        respawn_link_ = link_;
         // GetMaxWipeoutDurationInSeconds: the follow challenge's 3.0 s, plus the frames to the respawn node, in [1.5, 7.9]
         const float frames_ahead = std::max(0.f, line().time[respawn_node_] - t_) * 60.f;
         max_wipeout_ = std::clamp(3.f + frames_ahead / 60.f, 1.5f, 7.9f);
@@ -1429,6 +1576,7 @@ private:
         return true;
     }
     void teleport_to_node(std::size_t index) {
+        if (wiping_ && respawn_link_ < route_.size()) link_ = respawn_link_; // FindRespawnNode's path: the one he bailed on
         const auto& line_ref = line();
         index = std::min(index, line_ref.nodes.size() - 1);
         const auto& n = line_ref.nodes[index];
@@ -1754,7 +1902,7 @@ private:
                     const V3 v{(aim_->to[0] - p0[0]) / t, (aim_->to[1] - p0[1]) / t + 0.5f * 9.8f * t, (aim_->to[2] - p0[2]) / t};
                     lab_.set_linear_velocity({v[0], v[1], v[2]});
                     flight_ = Flight{p0, v, lab_.ticks(), t};
-                    enter_known_air(v, t);
+                    enter_known_air(p0, v, t);
                     std::cout << "PHYSICAL_LEADER grind pop aimed at the recorded " << (aim_->grind ? "grind start " : "landing ") << aim_->to[0] << ','
                               << aim_->to[1] << ',' << aim_->to[2] << " in " << t << " s (take-off " << std::sqrt(dot(e, e)) << " m off)" << std::endl;
                 }
@@ -2018,16 +2166,21 @@ private:
     struct Flight { V3 p0{}, v0{}; std::uint64_t tick = 0; float seconds = 0.f; };
     std::optional<Flight> flight_;
     std::optional<std::array<float, 2>> air_ref_;
+    std::optional<std::array<float, 2>> board_adjust_; // BoardAdjustAngle / Mag for this air (CalculateRequiredBoardAdjustForLanding)
     std::optional<ka::Settings> known_air_settings_;
     std::optional<ka::ModeSettings> known_air_mode_;
     std::optional<ka::State> known_air_;
+    std::optional<gaa::Settings> grind_air_settings_;
+    gaa::State grind_air_{};
+    gaa::SkateboardOffset board_offset_{};
+    std::uint64_t grind_air_ticks_ = 0;
     bool known_air_clear_ = false; // root yaw / recorded skater yaw at the take-off (TurnInAir)
     // wipeouts / respawn
     bool wiping_ = false;
     std::optional<std::string> wipe_request_;
     int wipe_ticks_ = 0, stuck_ = 0, not_stuck_ = 0, stuck_before_start_ = 0;
     float max_wipeout_ = 3.f, last_t_ = 0.f, last_frames_ = 1.f, best_start_distance_ = 1e30f;
-    std::size_t respawn_node_ = 0;
+    std::size_t respawn_node_ = 0, respawn_link_ = 0;
     rf::Frame wipe_root_{};
     std::optional<std::uint64_t> bail_at_;
     std::optional<research::DeckProfile> deck_profile_;

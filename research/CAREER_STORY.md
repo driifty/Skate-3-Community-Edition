@@ -1588,3 +1588,20 @@ OPEN: the game's ground riding owner (manual pitch, propulsion, carving), retail
   contact bail (request 0) because the board is not turned across the ledge: retail's KnownAir grind lock (TRAJECTORY_ENTERS_GRIND) starts
   GrindAirAdjust 82D34FE8, which needs the trajectory selector's LaunchAIPath (not ported) and its grind acquisition; the Cove ledge comes
   out BS 50-50 and the closing ledge FS (recording: FS / BS).
+* 2026-11-20 (user: "figure out why redas bailing / when reda bails he should respawn there ... and will fail u / sometimes in a
+  challenge it spawns me in switch"; the user's playtest last_run.log, 903107):
+  - The fail: Reda's body bump bailed the PLAYER (living-world HOST bump rule, closing 3.4 m/s >= 2.5) and while the player was in
+    WipeoutGround "the player" for the challenge code was the board, which the bump had thrown 999 m: the retail graph's distance
+    failure (Shingo >= 50 m) fired at once. Fix (main.cpp player_at): the skeleton root also in WipeoutGround / Teleporting
+    (path_relative_position, Actor 110). Run take1: 18 player wipeouts during the follow, the distance never over 42 m, no failure.
+    Test switch SKATE3_PLAYER_TAKEDOWN_AT=<tick> (the bump's takedown on the player, once a challenge runs).
+  - Reda's own bail (the noseslide ledge, air body contact request 0): CalculateRequiredBoardAdjustForLanding 0x824be6f8 (at take-off,
+    the landing node's board vs skater heading folded to +-90 deg; over 18 deg BoardAdjustAngle +-pi/2, Mag |d| x 2/pi), the grind lock
+    for flights whose path leads to a grind (DoesNextTrajectoryLeadToGrind 0x824c1090 port; the flight's world query 82E099A0 and the
+    grind evaluator's acquisition -> GrindAirAdjust 82D34FE8 started, activated at the apex / FramesForGrindAirAssist, its board
+    offset applied to drive frame 0). Run fix23: BS_NOSESLIDE on the noseslide ledge (the recording's trick), no bails, Owned It.
+  - His respawn: the route position is held while he wipes out (the projection had advanced him onto the next link, so node 35 of
+    the WRONG link put him ~55 m ahead: the distance failure) and FindRespawnNode's link is the one he bailed on; the skeleton root
+    starts at the placed deck (an identity root drew him at the world origin for the teleport tick: ~390 m, the failure again).
+  - Switch spawns: the on-board accept teleported with leading foot 1 (= regular, switch for a goofy skater); both accept teleports now
+    use natural_checkpoint_stance() (1 regular, 0 goofy), as the map's Location teleport (the profile stance).
