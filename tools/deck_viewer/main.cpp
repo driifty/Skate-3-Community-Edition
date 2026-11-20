@@ -10192,20 +10192,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 if(grind_audio&&grind){
                     const auto& grind_output=grind->output();
+                // Grinds +216 is the grind edge's audio TAG (tAudioSurfaceType = material + 1, the triangle's 7-bit tag). FillSkaterData
+                // turns it into the material id like the wheels' (827A24B0..24D8: 0 or > 0x8F -> 143 none, else tag - 1) before
+                // SFXObj_Rail (824C28B0) and the splice voices read it; the port passed the raw tag, one material off.
+                const std::uint32_t grind_tag=grind?grind->output().audio_surface_216:0u;
+                const std::uint32_t grind_material_id=grind_tag==0u||grind_tag-1u>0x8Fu?143u:grind_tag-1u;
+                {static bool grind_audio_was=false;const bool now=grind&&air==Air::grind;
+                 if(now&&!grind_audio_was&&collision_audio)
+                     std::cout<<"GRIND_AUDIO tag="<<grind_tag<<" material="<<grind_material_id
+                              <<" row="<<collision_audio->tuning().grind_material(grind_material_id)
+                              <<" (raw-tag row "<<collision_audio->tuning().grind_material(grind_tag)<<")\n";
+                 grind_audio_was=now;}
                     const auto mix=board_audio?board_audio->rail_grind_update():viewer::audio::RailGrindMixUpdate{air==Air::grind};
-                    // Grinds +216 is the audio material; retail maps it to the Class_grind surface row
-                    // (GetGrindMaterial 82494E18). Untagged (-1) posts no loop.
-                    const auto grind_row=collision_audio?collision_audio->tuning().grind_material(grind_output.audio_surface_216)
-                                                        :static_cast<std::int32_t>(grind_output.audio_surface_216);
+                    // The material maps to the Class_grind surface row (GetGrindMaterial 82494E18). Untagged (-1) posts no loop.
+                    const auto grind_row=collision_audio?collision_audio->tuning().grind_material(grind_material_id)
+                                                        :static_cast<std::int32_t>(grind_material_id);
                     grind_audio->update(air==Air::grind&&grind_row>=0,static_cast<std::int32_t>(grind_output.words_136_140[0]),
                                         std::max(grind_row,0),rf::length(ground_velocity),mix);
                 }
                 if(collision_audio&&grind&&board_audio){
                     const auto& grind_output=grind->output();
                     const auto mix=board_audio?board_audio->rail_grind_update():viewer::audio::RailGrindMixUpdate{air==Air::grind};
-                    const auto grind_row=collision_audio->tuning().grind_material(grind_output.audio_surface_216);
+                    const auto grind_row=collision_audio->tuning().grind_material(grind_material_id);
                     collision_audio->update_grind_contacts(air==Air::grind,grind_row,
-                        static_cast<std::int32_t>(grind_output.audio_surface_216),
+                        static_cast<std::int32_t>(grind_material_id),
                         static_cast<std::int32_t>(grind_output.words_136_140[0]),rf::length(ground_velocity),mix,
                         board_audio?board_audio->master_gain():menu_options.audio_volume*(14568.f/32767.f),
                         {board_position[0],board_position[1],board_position[2]},spatial,lab.timestep(),*board_audio);
