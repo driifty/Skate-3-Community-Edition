@@ -14472,7 +14472,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(model.can_use_marker!=can_use){model.can_use_marker=can_use;quick->refresh();}
                         // ==== LB quick menu ==== the music rows (GetPhoneListCanShowMusicOption 826611A8): Restart Song / Next Track
                         const bool music_rows=music_system&&music_system->quick_menu_music_available(menu->game_settings().music_volume);
-                        if(model.music!=music_rows){model.music=music_rows;quick->refresh();}
+                        if(model.music!=music_rows){model.music=music_rows;quick->refresh();std::cout<<"QUICK_MENU music rows "<<(music_rows?"on":"off")<<'\n';}
                         static int restart_ticks=-1,next_ticks=-1;
                         if(lb&&!menu->active()){
                             if(!quick->is_open())menu->queue_fe_sound(0x61F19941u); // PhoneList ReceiveInput 826682B0: fe cellphone_activate on opening
