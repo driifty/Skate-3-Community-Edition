@@ -14193,7 +14193,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!poster)settle_frames=0;
                 if(settle_frames>0){--settle_frames;poster_settling=true;}}
 #endif
-            const bool held = paused || (menu_open && !poster_settling) || scene_picker || debug_cam.has_value() || boot_seq.has_value(); // the debug camera freezes the game; ==== startup sequence ==== the boot holds it
+            const bool held = paused || (menu_open && !poster_settling) || scene_picker || debug_cam.has_value() || boot_seq.has_value() // the debug camera freezes the game; ==== startup sequence ==== the boot holds it
+                              || (menu && menu->presentation_locked()); // ==== challenge result ==== LockForPresentation: PauseMan::Push(6) under the result card
             pad_sim_held=held; // ==== pad poll rate ==== the next frame reads on the tick (not held) or on the timer clock (held)
             if (held) {
                 accumulator = 0.0;
