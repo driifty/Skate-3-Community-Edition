@@ -397,6 +397,14 @@ branch"). Branch `online`, worktree ..\skate3-online, NOT merged, not pushed. Te
   per-index spawn points. (Challenges: the entry above.)
 - Two stray EMPTY junctions were made by a mis-quoted command at M:\private and M:\work (dead targets); removing them was blocked
   for Claude: `cmd /c rmdir M:\private` and `cmd /c rmdir M:\work` remove the links.
+BUGFIX-NOV20B MERGED INTO MAIN 4679716 (2026-11-21, same side session; user: "push your current fixes first to main then start on ts").
+- Rebased twice onto main (career-story merge 1214b0f, then its HANDOFF 400dc97; only HANDOFF.md conflicted, every entry kept),
+  merged --no-ff: grind sound material, LB music rows, save icon at TU3's saves, angry peds, the challenge result's pause and
+  untinted blur (research/BUGFIX_NOV20B.md). Test build ctest 221 / 221 on the rebased tree; build-main Release rebuilt, ctest
+  222 / 222. Not pushed to GitHub; playtest (build-dist) not rebuilt. The user played round 1 ("the rb menu is now fixed").
+- Branch bugfix-nov20b, its worktree and test build stay for the next items (startup language select / autosave warning / DLC
+  scan; board throws hitting peds).
+
 CAREER-STORY SIGN-UP CAMERA + INDICATOR BILLBOARDS + CUTSCENE PEDESTRIANS MERGED INTO MAIN 1214b0f1 (2026-11-21, coordinator;
 user: "his camera is on the floor", "the arrows on challenges should follow the camera like billboards", "peds should dissapear
 in cutscenes", then "Game's closed, go").
@@ -410,6 +418,33 @@ in cutscenes", then "Game's closed, go").
 - lw::System::set_pedestrians_hidden while a story NIS plays (HOST rule, the user's call).
 - Checks: build-main ctest 222 / 222, hidden smoke run at photo_univ_02. Playtest NOT rebuilt; nothing pushed. Branch career-story +
   worktree kept.
+
+PLAYTEST BUG PASS bugfix-nov20b, round 2 (2026-11-21, same side session; user: "get going again"; NOT merged, not pushed).
+- b969cd1 peds get angry like TU3: a man hit a 2nd time by the skater warns (WarnChannel NPC_WARN_CHN_*), a 3rd time holds 1.25 s
+  and chases with the zombie chase states and his own takedown row (generic_male / bum), wipes the skater out on a hit and taunts
+  (NPC_ATCK_TAUNT_*); one count per new Colliding; women do not get angry; SKATE3_LW_DIAG ped_anger=N test key.
+- 1bcd504 challenge result: Progression.LockForPresentation = the game paused + FE blur flag B (radius ramp, tint held at 255;
+  TU3 sub_825D8E68) while the result card (not photo) / reward / milestone / teammate screens are open.
+- 7756f3e QUICK_MENU music rows on/off log line. Notes: research/BUGFIX_NOV20B.md "Second session".
+- Checks: Release build, ctest 221 / 221. Hidden: the ped warn / chase / takedown / taunt sequence; PCU Tour forced win shows crest,
+  OWNED, neon zoom over the frozen undarkened blur, the card. LB music rows only by log (the hidden shots miss the menu layer).
+  Still open: the grind "always metal" ear check; nobody has played round 2.
+
+PLAYTEST BUG PASS bugfix-nov20b (2026-11-20 night, Claude side session; STOPPED by the user: "stop where your at and just
+note down"; NOT merged, not pushed). Branch `bugfix-nov20b` off main 17730cc, worktree `..\skate3-bugfix-nov20b` (private = junctions
+to main's private\* except copies of private\cas and the private root files; .deps, local, work, research\private, src\generated
+junctions), test build `.TESTING BUILDS\builds\bugfix-nov20b`, launcher `.TESTING BUILDS\bugfix-nov20b.bat` (sound on).
+Write-up and next steps: research/BUGFIX_NOV20B.md. User list: grind sounds always metal, ped "attack with board" anims, peds
+angry when hit, LB menu music rows (Restart Song / Next Track), save icon at wrong times, challenge complete partial.
+- 8ad09ea grind sound: the edge audio tag -> material id (FillSkaterData 827A24B0, tag - 1); does not explain "always metal" on
+  the University sweep spots (rows stay concrete / rail), so listen first.
+- 4367eda challenge complete: no HUD under the result card. The retail untinted frozen blur behind it is NOT done.
+- cca4065 LB quick menu music rows + D-pad Left / Right (TU3 826611A8 / 826682B0); Reset All Props only in parks.
+- cc5eaa9 save icon only with TU3's saves (challenge done after its screens, CAS Finish with a change, leaving Options / Music
+  Player / team screen with a change, cheat code, parks); profile writes otherwise silent.
+- 6924bd3 fixes two blocks the per-fix split misplaced: 8ad09ea and cca4065 alone do not build; the tip is the tested tree.
+- Checks: Release build, ctest 221 / 221 (worktree baseline). Not seen in a run: LB rows, icon moments, challenge HUD. Peds not
+  started (traced: side-session notes bugfix-nov20b-pedhit.md). Nobody has played it.
 
 CAREER-STORY CUTSCENE CAST + INVISIBLE SIGN-UP FIX MERGED INTO MAIN 20c4d3a / 04c5327 (2026-11-20, coordinator; user: "cool looks
 good merge this shi into main then look into why tf hes invis here also, pull from main").
