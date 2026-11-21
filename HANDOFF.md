@@ -1,3 +1,17 @@
+CAREER-STORY SIGN-UP CAMERA + INDICATOR BILLBOARDS + CUTSCENE PEDESTRIANS MERGED INTO MAIN 1214b0f1 (2026-11-21, coordinator;
+user: "his camera is on the floor", "the arrows on challenges should follow the camera like billboards", "peds should dissapear
+in cutscenes", then "Game's closed, go").
+- Sign-up characters: the skater rig's root prop joints Left_Prop / Right_Prop (a _prop recipe's Accessory: Atiba's camera) ride
+  the pedestrian rig's LEFTHANDPROP / RIGHTHANDPROP, posed by the bone's local transform as a model-space placement (Binding
+  model_local; INFERRED pairing, research/CHALLENGE_SIGNUP_CHARACTERS.md 4).
+- viewer::billboard_axes = SplineIndicator::Cull 0x827B1A00 (RECOVERED): N = normalize(-camera forward with y = 0.0, lfs
+  0x82165A10), X = (N.z, 0, -N.x), Z = N, Y + translation kept: upright yaw by the view direction (the user's retail shot).
+  Applied to sign-up emblems, location ribbons, Party Play ribbons and the objective / endpoint arrow strips (header bit 0 only;
+  race gates are flag 2 and stay fixed).
+- lw::System::set_pedestrians_hidden while a story NIS plays (HOST rule, the user's call).
+- Checks: build-main ctest 222 / 222, hidden smoke run at photo_univ_02. Playtest NOT rebuilt; nothing pushed. Branch career-story +
+  worktree kept.
+
 CAREER-STORY CUTSCENE CAST + INVISIBLE SIGN-UP FIX MERGED INTO MAIN 20c4d3a / 04c5327 (2026-11-20, coordinator; user: "cool looks
 good merge this shi into main then look into why tf hes invis here also, pull from main").
 - career-story took main 97dcd2a (bugfix-nov20) first (4d78843, no conflicts), then merged as 20c4d3a: cutscene cast members carry
