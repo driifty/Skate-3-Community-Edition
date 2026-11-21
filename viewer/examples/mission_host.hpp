@@ -687,7 +687,7 @@ public:
         kill_it_replay_=career_completed(m->id)&&!m->killed_it_groups.empty();
         ++accepts_;completed_title_.clear();follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;
         last_tick_=(std::numeric_limits<std::uint64_t>::max)();
-        std::cout<<"MISSION_ENTRY retry "<<m->id<<'\n';return true;}
+        std::cout<<"MISSION_ENTRY retry "<<m->id<<" (objective card: "<<(kill_it_replay_?"Kill It":"Own It")<<" group)"<<'\n';return true;}
     const std::string& last_completed_id()const{return last_completed_id_;}
     bool last_completed_killed_it()const{return last_completed_killed_it_;}
     // ==== career chain ==== Quit Challenge: global/abandonchallenge (objectives_shared aa5b0744 / tutorials 5371e93a) plays
@@ -721,7 +721,7 @@ public:
         runtime_=std::make_unique<missions::ObjectiveRuntime>(mission);
         kill_it_replay_=career_completed(mission.id)&&!mission.killed_it_groups.empty();
         entries_.accept();++accepts_;follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;sequence_active_=false;results_.clear();completed_groups_.clear();latched_.clear();completed_title_.clear();completed_names_.clear();acc_={};last_tick_=(std::numeric_limits<std::uint64_t>::max)();
-        std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective probe; native mission admission pending)"<<std::endl;return true;}
+        std::cout<<"MISSION_ENTRY accept "<<definition().id<<" (objective card: "<<(kill_it_replay_?"Kill It":"Own It")<<" group)"<<std::endl;return true;}
     void map_signup(std::string_view id){if(freeplay_||!entries_.open(id))throw std::runtime_error("Map challenge has no source-backed signup in this mode");std::cout<<"MISSION_ENTRY map confirmation "<<id<<'\n';}
     bool modal()const{return entries_.state()==missions::EntryController::State::confirmation;}
     // ==== career chain ==== Challenge Objectives (Career Challenge pause row): the running challenge's challenge_info (title, description,
@@ -1065,9 +1065,17 @@ public:
     // accept edge places the player and the leader again.
     void graph_reposition(){
         if(!runtime_)return;
-        const std::string id=runtime_->mission().id;
+        const auto& m=runtime_->mission();
+        const std::string id=m.id;
+        // ==== career story ==== the objective card's group is picked again for the new attempt (objectives_shared make_objectives
+        // bcdc99d4 stores the completion type, 8090c369 binds Owned group 1 when it is Abandoned, else Killed group 1; RECOVERED,
+        // hud-objective-killit-report.md): a Retry after this session's Owned / Killed result targets the Kill It group. The graph
+        // records the career result only at `complete` (Continue), so this attempt's win counts too (user play 2026-11-21: the
+        // retry after Owning still listed "Trick Into the Bank").
+        const bool won_before=career_completed(id)||(last_completed_id_==id&&presented_wins_>0);
+        kill_it_replay_=won_before&&!m.killed_it_groups.empty();
         reset();++accepts_;completed_title_.clear();
-        std::cout<<"MISSION_ENTRY restart "<<id<<" [retail state graph]"<<std::endl;
+        std::cout<<"MISSION_ENTRY restart "<<id<<" [retail state graph] (objective card: "<<(kill_it_replay_?"Kill It":"Own It")<<" group)"<<std::endl;
     }
     // Challenge.CompleteChallenge(self, Owned / Killed) reached by the graph's `complete` state: the career advances and the
     // challenge ends (the result screens were the graph's).
