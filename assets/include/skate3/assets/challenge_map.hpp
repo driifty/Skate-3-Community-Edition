@@ -207,6 +207,7 @@ public:
     const FeBlur& blur() const { return crossbar_.blur(); }
     void hold_pause_blur(bool dark = false) { crossbar_.hold_blur(dark); } // ==== trick guide ==== the crossbar a Trick Guide return keeps, blurred again
     void release_pause_blur() { crossbar_.release_blur(); } // ==== Party Play ==== the ready screen's dark blur ends
+    void hold_lit_blur(bool on) { crossbar_.hold_lit_blur(on); } // ==== challenge result ==== FeBlur flag B (LockForPresentation)
     bool take_resume_career_request(){const bool value=resume_career_;resume_career_=false;return value;}
     void request_resume_career(){resume_career_=true;} // test hook (SKATE3_SCENE_INPUT resume_career): as the ResumeCareer row
     // ==== career chain ==== a Career Challenge crossbar row the player chose (RestartChallenge / QuitChallenge / ChallengeObjectives).

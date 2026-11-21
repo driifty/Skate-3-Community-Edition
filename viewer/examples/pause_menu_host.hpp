@@ -257,6 +257,7 @@ public:
         else if(throwdown&&end_throwdown_&&!tables.empty()){screen=end_throwdown_.get();end_throwdown_->set_tables(std::move(tables));end_throwdown_->set_throwdown(throwdown);}
         else if(won&&end_table_&&!tables.empty()&&tables.front().rows.size()>=2){screen=end_table_.get();end_table_->set_tables(std::move(tables));}
         if(!screen)return false;
+        if(hud_central&&hud_central->showing())hud_central->hide(); // EndChallengeOptions::OnEnter 825F0CE8 clears the central HUD (SetState 5)
         screen->setup(std::move(slots),won,killed_it);screen->open();return true;}
     assets::EndChallengeScreen* open_end_screen()const{
         if(end_challenge_&&end_challenge_->is_open())return end_challenge_.get();
@@ -267,6 +268,8 @@ public:
         if(end_teams_&&end_teams_->is_open())return end_teams_.get();
         if(end_failed_&&end_failed_->is_open())return end_failed_.get();return nullptr;}
     bool end_challenge_active()const{return open_end_screen()!=nullptr;}
+    bool presentation_locked()const{return presentation_lock_;} // ==== challenge result ==== Progression.LockForPresentation: the game is paused
+    bool presentation_lock_=false;
     // ==== Party Play ==== the versus results (challenge/throwdownresults): rows, letters / ranks and the party's end options.
     bool open_throwdown_results(std::vector<assets::EndMissionOption> slots,int type,std::string title,std::vector<assets::ThrowdownRow> rows,bool won){
         if(!throwdown_results_)return false;throwdown_results_->setup(std::move(slots),type,std::move(title),std::move(rows),won);
@@ -1200,7 +1203,9 @@ public:
         const bool hud=settings_.hud||!crossbar_model->mode().key.starts_with("FreePlay");
         // The in-game HUD is off while an FE state is up over the game: the pause stack, and (INFERRED from the retail capture: no
         // leaderboard behind "Player 2 ready!" though spot_battle never hides it) Party Play's ready screen, FE state 32.
-        const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false);
+        // The end-of-challenge result too (FrontEnd.OpenContinueRetryDialog -> PushState(4) FrontEndState_EndChallengeOptions, OnEnter
+        // 825F0CE8 clears the central HUD; the retail capture has no objective card, timer or trick display under the card).
+        const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false)||end_challenge_active();
         if(!loading_outro)party_black(party_fade_[0]); // ==== Party Play ==== the challenge effect fade, under the HUD (set_party_fade)
         if(trick_display&&hud&&!hud_off&&!loading_outro&&!trick_display_hidden_){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(hud_central&&!hud_off&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
@@ -1224,6 +1229,13 @@ public:
         if(!loading_outro)party_black(party_fade_[1]); // ==== Party Play ==== the FE loading fader (set_party_fade), over the HUD
         party_fade_={0.f,0.f};
         for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get(),end_photo_.get(),end_teams_.get(),end_magazine_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
+        { // ==== challenge result ==== Progression.LockForPresentation (the result graph's end_options [9016fb36] -> 82838708 -> sub_827CFBA8,
+          // before OpenContinueRetryDialog): PauseMan::Push(6) pauses the game (main.cpp holds its ticks on presentation_locked()) and FE blur
+          // flag B blurs the frozen frame without darkening it (sub_825D8E68). Not for photo challenges. UnlockFromPresentation (827CFC58)
+          // comes with a retry or with the challenge's exit after the reward / teammate screens (827CD298 ...): HOST, while those screens are open.
+            const bool lock=(end_challenge_active()&&!(end_photo_&&end_photo_->is_open()))||reward_summary_active()||milestone_unlock_active()||teammate_unlock_active();
+            if(lock!=presentation_lock_){presentation_lock_=lock;pause_fe->hold_lit_blur(lock);std::cout<<"PRESENTATION "<<(lock?"locked (game paused, lit blur)":"unlocked")<<'\n';}
+        }
         if(party_start_){ // ==== Party Play ==== the ready screen (partyplay/partyplay_start, FE state 32)
             // The world behind it is the FE background blur at its normal floors (tint 90 / 85 / 81, FeBlur sub_825C08B0, the tint in
             // both blur passes: x0.125 / 0.111 / 0.101). The retail capture (60 fps, research/PARTY_PLAY.md 11) fades down in equal
@@ -1262,6 +1274,7 @@ public:
         if(photo_treatment_&&!loading_outro){photo_treatment_->update(dt);photo_treatment_->render(pause_vertices,pause_batches);}
         pause_fe->render(pause_vertices,pause_batches);
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
+        watch_save_screens();
         update_save_indicator(dt);
         if(loading_outro&&loading_screen){
             if(compact_loading_){if(viewer.character_pose_ready())loading_outro=false;else{loading_screen->update(dt);loading_screen->render_black_transition(pause_vertices,pause_batches);}}
@@ -1716,7 +1729,7 @@ private:
                 const std::string_view name=row;
                 if(name=="TrickGuide"){auto guide=std::make_unique<assets::TrickGuideScreen>(context);trick_guide_=guide.get(); // ==== trick guide ====
                     if(o.game_big_dir)guide->db_big=*o.game_big_dir/"db.big";screen=std::move(guide);}
-                else if(name=="MusicPlayer")screen=std::make_unique<assets::MusicPlayerScreen>(context,settings_,&music_backend);
+                else if(name=="MusicPlayer"){auto player=std::make_unique<assets::MusicPlayerScreen>(context,settings_,&music_backend);music_player_screen_=player.get();screen=std::move(player);}
                 else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();screen=std::move(options);}
                 else if(name=="SkateProfileOffline"){
                     auto profile = std::make_unique<assets::ProfileScreen>(context, profile_save(), career_progression());
@@ -2359,6 +2372,32 @@ private:
     // the bottom-right corner (assets/save_icon_state.hpp, research/SAVE_ICON.md)
     std::unique_ptr<assets::SaveIndicator> save_indicator_;
     std::uint64_t seen_writes_=assets::save_icon::last_request().serial;
+    // ==== saves ==== the pause screens that save (research/BUGFIX_NOV20B.md 5, RECOVERED): leaving Options (8260D158, changed byte
+    // +80 from the compare 8260E388) or the Music Player (8260BCF8, +84) after a change requests a profile save, as does leaving the
+    // team screen (82651B40, +72) after an edit; the corner icon (Options' OnLeave clears FrontEndManager+0x1A0 first). No other
+    // pause screen saves, and nothing saves when the pause menu closes. Only with a profile save in use (mbIsUsingSavedProfile).
+    const assets::FeScreen* save_watch_screen_=nullptr;
+    assets::GameSettings save_watch_settings_{};
+    std::uint64_t save_watch_writes_=0;
+    assets::MusicPlayerScreen* music_player_screen_=nullptr;
+    void watch_save_screens(){
+        const assets::FeScreen* now=pause_fe->current_screen();
+        if(now==save_watch_screen_)return;
+        const assets::FeScreen* left=save_watch_screen_;
+        const bool settings_screen=left&&(left==static_cast<const assets::FeScreen*>(options_)||left==static_cast<const assets::FeScreen*>(music_player_screen_));
+        auto& profile=profile_save();
+        auto before=save_watch_settings_;before.music_song_index=settings_.music_song_index; // (the song moving on by itself is no change)
+        if(settings_screen&&!(before==settings_)&&!profile.path().empty()){
+            assets::save_icon::set_central(false);
+            try{assets::save_hooks::collect_settings(settings_,profile);profile.write();}catch(const std::exception& e){std::cerr<<"PROFILE_SAVE settings not written: "<<e.what()<<'\n';}
+            assets::save_icon::notify_write();
+            std::cout<<"AUTOSAVE "<<(left==static_cast<const assets::FeScreen*>(options_)?"Options":"Music Player")<<" left with a change\n";
+        }else if(left&&left==static_cast<const assets::FeScreen*>(team_)&&assets::ProfileSave::write_count()!=save_watch_writes_&&!profile.path().empty()){
+            assets::save_icon::notify_write();
+            std::cout<<"AUTOSAVE team screen left with a change\n";
+        }
+        save_watch_screen_=now;save_watch_settings_=settings_;save_watch_writes_=assets::ProfileSave::write_count();
+    }
     void update_save_indicator(double dt){ // before the loading screen draws: the console hides the loading wheel under the save icon
         if(!save_indicator_)return;
         if(const auto request=assets::save_icon::last_request();request.serial!=seen_writes_){

@@ -3344,6 +3344,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(session.unlock_component_writable){profile.set_unlocks(session.saved_unlocks);session.unlock_component_dirty=false;}
 #endif
                         profile.write();std::cout<<"CHEAT profile saved to "<<profile.path().string()<<'\n';
+                        // Extras 82656198 sets FrontEndManager+0x1A0 before the request (OnLeave 826555A8 clears it): the centred icon
+                        assets::save_icon::set_central(true);assets::save_icon::notify_write();assets::save_icon::set_central(false);
                     }catch(const std::exception& e){std::cerr<<"CHEAT profile save failed: "<<e.what()<<'\n';}
                 }
                 // OpenPopup: one option, A closes it. TU3's popup sits over the Extras state and closing it shows Extras again; the
@@ -10195,22 +10197,32 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto loose=viewer::audio::loose_board_state(bail_or_on_foot,(flags_2468&0x0001'0000u)!=0u,0,deck_v4(20)[1]);
                     board_slide_audio->update(loose,rf::length(deck_v4(8)),board_audio->board_slide_mix_update());
                 }
+                // Grinds +216 is the grind edge's audio TAG (tAudioSurfaceType = material + 1, the triangle's 7-bit tag). FillSkaterData
+                // turns it into the material id like the wheels' (827A24B0..24D8: 0 or > 0x8F -> 143 none, else tag - 1) before
+                // SFXObj_Rail (824C28B0) and the splice voices read it; the port passed the raw tag, one material off.
+                const std::uint32_t grind_tag=grind?grind->output().audio_surface_216:0u;
+                const std::uint32_t grind_material_id=grind_tag==0u||grind_tag-1u>0x8Fu?143u:grind_tag-1u;
+                {static bool grind_audio_was=false;const bool now=grind&&air==Air::grind;
+                 if(now&&!grind_audio_was&&collision_audio)
+                     std::cout<<"GRIND_AUDIO tag="<<grind_tag<<" material="<<grind_material_id
+                              <<" row="<<collision_audio->tuning().grind_material(grind_material_id)
+                              <<" (raw-tag row "<<collision_audio->tuning().grind_material(grind_tag)<<")\n";
+                 grind_audio_was=now;}
                 if(grind_audio&&grind){
                     const auto& grind_output=grind->output();
                     const auto mix=board_audio?board_audio->rail_grind_update():viewer::audio::RailGrindMixUpdate{air==Air::grind};
-                    // Grinds +216 is the audio material; retail maps it to the Class_grind surface row
-                    // (GetGrindMaterial 82494E18). Untagged (-1) posts no loop.
-                    const auto grind_row=collision_audio?collision_audio->tuning().grind_material(grind_output.audio_surface_216)
-                                                        :static_cast<std::int32_t>(grind_output.audio_surface_216);
+                    // The material maps to the Class_grind surface row (GetGrindMaterial 82494E18). Untagged (-1) posts no loop.
+                    const auto grind_row=collision_audio?collision_audio->tuning().grind_material(grind_material_id)
+                                                        :static_cast<std::int32_t>(grind_material_id);
                     grind_audio->update(air==Air::grind&&grind_row>=0,static_cast<std::int32_t>(grind_output.words_136_140[0]),
                                         std::max(grind_row,0),rf::length(ground_velocity),mix);
                 }
                 if(collision_audio&&grind&&board_audio){
                     const auto& grind_output=grind->output();
                     const auto mix=board_audio?board_audio->rail_grind_update():viewer::audio::RailGrindMixUpdate{air==Air::grind};
-                    const auto grind_row=collision_audio->tuning().grind_material(grind_output.audio_surface_216);
+                    const auto grind_row=collision_audio->tuning().grind_material(grind_material_id);
                     collision_audio->update_grind_contacts(air==Air::grind,grind_row,
-                        static_cast<std::int32_t>(grind_output.audio_surface_216),
+                        static_cast<std::int32_t>(grind_material_id),
                         static_cast<std::int32_t>(grind_output.words_136_140[0]),rf::length(ground_velocity),mix,
                         board_audio?board_audio->master_gain():menu_options.audio_volume*(14568.f/32767.f),
                         {board_position[0],board_position[1],board_position[2]},spatial,lab.timestep(),*board_audio);
@@ -13954,6 +13966,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
 #if defined(SKATE3_HAS_MISSIONS)
+                if(mission_host){ // ==== saves ==== a completed challenge's autosave (RECOVERED: the progression manager posts cMsgInitAutosave,
+                    // 827CF570 / 827CD298, only once its graphs are idle and the reward summary / teammate screens are dismissed; with
+                    // nothing to show, once idle). HOST: 0.5 s with no result, reward, milestone or teammate screen open. The port
+                    // already wrote the progress (silently); this is TU3's save with the corner icon.
+                    static std::uint64_t completions_seen=mission_host->completions();static bool autosave_due=false;static float quiet=0.f;
+                    if(mission_host->completions()!=completions_seen){completions_seen=mission_host->completions();autosave_due=true;quiet=0.f;}
+                    if(autosave_due){
+                        const bool screens=menu->end_challenge_active()||menu->reward_summary_active()||menu->milestone_unlock_active()||menu->teammate_unlock_active();
+                        quiet=screens?0.f:quiet+static_cast<float>(frame_seconds);
+                        if(quiet>=0.5f){
+                            autosave_due=false;
+                            auto& autosave=viewer::host::PauseMenuHost::profile_save();
+                            if(!autosave.path().empty())try{autosave.mark_dirty();autosave.write();assets::save_icon::set_central(false);assets::save_icon::notify_write();
+                                std::cout<<"AUTOSAVE challenge completed (cMsgInitAutosave)\n";}catch(const std::exception& e){std::cout<<"AUTOSAVE not written: "<<e.what()<<'\n';}
+                        }
+                    }
+                }
                 if(mission_host&&!career_names().empty()){ // ==== saves ==== the port's career progress into SKATER.P whenever it changes (career_save.hpp)
                     static std::optional<missions::CareerProgression::Snapshot> career_written;
                     const auto same=[](const auto& a,const auto& b){return a.available==b.available&&a.completed==b.completed&&a.actions==b.actions&&a.fired==b.fired;};
@@ -14198,7 +14227,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!poster)settle_frames=0;
                 if(settle_frames>0){--settle_frames;poster_settling=true;}}
 #endif
-            const bool held = paused || (menu_open && !poster_settling) || scene_picker || debug_cam.has_value() || boot_seq.has_value(); // the debug camera freezes the game; ==== startup sequence ==== the boot holds it
+            const bool held = paused || (menu_open && !poster_settling) || scene_picker || debug_cam.has_value() || boot_seq.has_value() // the debug camera freezes the game; ==== startup sequence ==== the boot holds it
+                              || (menu && menu->presentation_locked()); // ==== challenge result ==== LockForPresentation: PauseMan::Push(6) under the result card
             pad_sim_held=held; // ==== pad poll rate ==== the next frame reads on the tick (not held) or on the timer clock (held)
             if (held) {
                 accumulator = 0.0;
@@ -14288,8 +14318,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             dropper_live::rebuild(viewer,stem,nullptr,true);dropper_live::reset_happened=menu&&menu->object_dropper_open();}
                         reset_held=reset;
                         if(menu){auto& quick=menu->phone_list_model(); // the quick menu's object dropper / reset rows (were greyed out)
-                            const bool any=!live.empty();
-                            if(!quick.object_dropper||quick.reset_all_objects!=any){quick.object_dropper=true;quick.reset_all_objects=any;if(auto* q=menu->phone_list_screen())q->refresh();}}
+                            // TU3: the Y "Reset All Props" row (GetPhoneListCanResetAllObjectsOption 82661180 -> 826691D0) is a skate
+                            // park world's (offline), whether props are down or not; never in the open world, where the music rows
+                            // follow the B row. AreWeInSkatePark names the B row "Edit Park" there (LB + B opens the editor).
+                            const bool park=menu->in_park_world;
+                            if(!quick.object_dropper||quick.reset_all_objects!=park||quick.in_skate_park!=park){
+                                quick.object_dropper=true;quick.reset_all_objects=park;quick.in_skate_park=park;if(auto* q=menu->phone_list_screen())q->refresh();}}
                     }
                     { // ==== object dropper ==== hold RB as the skater to drag a prop (HOST: --host-prop-drag / --drag-test only)
                         // host_drag: this block started the drag. The retail grab (PhysState_OffBoard_Pushing, pushing_state_update) also
@@ -14470,10 +14504,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(auto* quick=menu->phone_list_screen()){
                         const bool can_use=session_marker.mark().has_value();
                         if(model.can_use_marker!=can_use){model.can_use_marker=can_use;quick->refresh();}
+                        // ==== LB quick menu ==== the music rows (GetPhoneListCanShowMusicOption 826611A8): Restart Song / Next Track
+                        const bool music_rows=music_system&&music_system->quick_menu_music_available(menu->game_settings().music_volume);
+                        if(model.music!=music_rows){model.music=music_rows;quick->refresh();std::cout<<"QUICK_MENU music rows "<<(music_rows?"on":"off")<<'\n';}
+                        static int restart_ticks=-1,next_ticks=-1;
                         if(lb&&!menu->active()){
                             if(!quick->is_open())menu->queue_fe_sound(0x61F19941u); // PhoneList ReceiveInput 826682B0: fe cellphone_activate on opening
                             quick->open();
-                        }else quick->close();
+                            // D-pad Left / Right while it is open (PhonelistHUD::ReceiveInput 826682B0: AptDLeft / AptDRight, the
+                            // .repeat pulses: one on the press, then one every 12 ticks held), only while the music rows show:
+                            // FE sound 0xDB6349B1 + MusicSystem +0x685 (restart) / 0xAEC71C38 + +0x686 (next).
+                            const auto pulse=[&](bool held,int& ticks){
+                                if(!held){ticks=-1;return false;}
+                                if(ticks<0){ticks=0;return true;}
+                                ticks+=steps;if(ticks>=12){ticks-=12;return true;}return false;};
+                            const bool restart=pulse((marker_buttons&XINPUT_GAMEPAD_DPAD_LEFT)!=0,restart_ticks);
+                            const bool next=pulse((marker_buttons&XINPUT_GAMEPAD_DPAD_RIGHT)!=0,next_ticks);
+                            if(music_rows&&restart){menu->queue_fe_sound(0xDB6349B1u);music_system->restart_song();std::cout<<"QUICK_MENU restart song\n";}
+                            if(music_rows&&next){menu->queue_fe_sound(0xAEC71C38u);music_system->next_song();std::cout<<"QUICK_MENU next track\n";}
+                        }else{quick->close();restart_ticks=next_ticks=-1;}
                     }
                     menu->set_teleport_progress(marker_progress);
                 }
@@ -15647,7 +15696,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // 825DE0B8 -> SaveLoadManager::SaveCommands, the profile case): a whole-profile save, every savable's SaveData (HOST trigger)
                 auto& autosave=viewer::host::PauseMenuHost::profile_save();
                 std::cout<<"AUTOSAVE frame "<<*autosave_at<<" (test hook: cMsgInitAutosave 0x478AA499 -> a profile save)\n";
-                if(!autosave.path().empty())try{autosave.mark_dirty();autosave.write();}catch(const std::exception& e){std::cout<<"AUTOSAVE not written: "<<e.what()<<'\n';}
+                if(!autosave.path().empty())try{autosave.mark_dirty();autosave.write();assets::save_icon::notify_write();}catch(const std::exception& e){std::cout<<"AUTOSAVE not written: "<<e.what()<<'\n';}
             }
             if(menu&&menu->park_edit().world_spawner&&menu->park_edit().sim){ // ==== world spawner ==== FE state 55 (world_spawner_host.hpp):
                 // flow message 122, OnEnter / OnLeave, the GodHand with the leash over the open world's props (replaces the HOST spawner)

@@ -177,6 +177,49 @@ public:
     }
     void play_next() { step_player(+1); }
     void play_prev() { step_player(-1); }
+
+    // ==== LB quick menu ==== HUDComponents.GetPhoneListCanShowMusicOption (826611A8 -> sub_8249C078, RECOVERED): the
+    // Restart Song / Next Track rows show when music is on and the music volume setting is not 0; with World music
+    // (default state 4) also not while a challenge (8) or race (6) song plays, nor when no world song is really playing.
+    // The Music Player mode (7) takes the volume test only.
+    bool quick_menu_music_available(float music_volume) const {
+        if (default_state_ == kNone || (state_ == kChallenge && challenge_waiting_)) return false; // GameMusicDisabled
+        if (!(music_volume > 0.f)) return false;
+        if (default_state_ == kEnvironment)
+            return state_ == kEnvironment && song_id_ != 0 && !paused_;
+        return true;
+    }
+    // D-pad Left with the quick menu open (PhonelistHUD::ReceiveInput 826682B0 sets MusicSystem +0x685; the deferred
+    // trigger sub_8249C168): the Music Player restarts the same song (sub_8249C558 RESTART); World music clears its
+    // resume target, so UpdateEnvironmentState resets the stream and chooses a song again (INFERRED: a new one).
+    void restart_song() {
+        if (default_state_ == kPlayer) { if (state_ == kPlayer) play_player_song(current_player_song()); return; }
+        if (state_ == kEnvironment) { reset_stream(); start_world_song(); }
+    }
+    // D-pad Right (+0x686): the Music Player starts a random song of its playlist not played yet (sub_825E46B0: a played
+    // byte per song, all cleared once every song played); World music re-triggers the environment playlist (a new song).
+    void next_song() {
+        if (default_state_ == kPlayer) {
+            if (state_ != kPlayer) return;
+            const int n = std::clamp(player_.count, 0, static_cast<int>(player_.playlist.size()));
+            if (n == 0) return;
+            if (static_cast<int>(player_played_.size()) != n) player_played_.assign(static_cast<std::size_t>(n), false);
+            player_played_[static_cast<std::size_t>(std::clamp(player_.current_index, 0, n - 1))] = true;
+            std::vector<int> open;
+            for (int i = 0; i < n; ++i) if (!player_played_[static_cast<std::size_t>(i)]) open.push_back(i);
+            if (open.empty()) { // every song played: the history starts again (the one playing stays marked)
+                player_played_.assign(static_cast<std::size_t>(n), false);
+                player_played_[static_cast<std::size_t>(std::clamp(player_.current_index, 0, n - 1))] = true;
+                for (int i = 0; i < n; ++i) if (!player_played_[static_cast<std::size_t>(i)]) open.push_back(i);
+            }
+            if (open.empty()) { play_player_song(current_player_song()); return; } // (a one-song playlist)
+            player_.current_index = open[std::uniform_int_distribution<std::size_t>(0, open.size() - 1)(rng_)];
+            player_played_[static_cast<std::size_t>(player_.current_index)] = true;
+            play_player_song(current_player_song());
+            return;
+        }
+        if (state_ == kEnvironment) { reset_stream(); start_world_song(); }
+    }
     std::uint32_t current_player_song() const {
         if (player_.playlist.empty()) return 0;
         return player_.playlist[static_cast<std::size_t>(std::clamp(player_.current_index, 0, static_cast<int>(player_.playlist.size()) - 1))];
@@ -425,6 +468,7 @@ private:
     std::uint64_t queued_tag_{};
     std::optional<std::uint32_t> started_;
     int synced_index_{-1};
+    std::vector<bool> player_played_; // ==== LB quick menu ==== Next Track's played history (sub_825E46B0)
     float track_fade_{1.f}; // PATH track volume (the leave-CAC fade)
 
     static int state_for(int mode) { return mode == 0 ? kNone : mode == 2 ? kPlayer : kEnvironment; }
