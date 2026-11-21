@@ -130,6 +130,7 @@ struct Diagnostics {
     float snap_bone = 0.f, snap_turn = 0.f, snap_root = 0.f; // 0: the per-kind defaults (System::note_snap)
     float car_ahead = 0.f;
     int zombie_trace_every = 0;
+    std::optional<std::array<float, 2>> at; // ped_at=X,Z: a test man stands at that spot facing the skater (board-throw checks)
     int anger = 0; // ped_anger=N: the ped_ahead test pedestrian (a man) starts with N - 1 hits by the skater (the angry reactions)
     bool floating = false, ground_old = false; // float=1, ground=old
     int freeze_after = 0;
@@ -161,6 +162,7 @@ struct Diagnostics {
             else if (key == "ped_side") d.side = std::stof(value);
             else if (key == "ped_face") d.face = std::stof(value);
             else if (key == "ped_anger") d.anger = std::stoi(value);
+            else if (key == "ped_at") { const auto c = value.find(','); if (c != std::string::npos) d.at = std::array<float, 2>{std::stof(value.substr(0, c)), std::stof(value.substr(c + 1))}; }
             else if (key == "stand_in") d.stand_in = std::stof(value);
             else if (key == "stand_in_heading") d.stand_in_heading = std::stof(value);
             else if (key == "drive") d.drive = value == "1";
@@ -902,6 +904,7 @@ public:
         if (diag_.zombie_trace_every > 0 && frame_ % static_cast<unsigned>(diag_.zombie_trace_every) == 0) zombie_trace(skater);
         if (turn == 1) for (int t = 0; t < 2; ++t) if (try_vehicle(policy_.vehicle_spawn_min, policy_.vehicle_spawn_max, car_scale)) break;
         if (diag_.ahead > 0.f) place_test_pedestrian(skater, skater_velocity, ground);
+        if (diag_.at && !test_ped_) place_test_pedestrian_at(skater, ground);
         if (diag_.car_ahead > 0.f && !test_car_) place_test_car(skater, skater_velocity, ground);
         if (diag_.toward > 0.f) send_test_pedestrian(skater, skater_velocity);
         // The pedestrians update in simulation ticks (the rotate-to-target is a per-tick step, the branch windows are a few
@@ -4190,6 +4193,24 @@ private:
         test_ped_ = k;
         std::cout << "LIVING_WORLD_DIAG test pedestrian " << p.recipe << " at " << x << ',' << *y << ',' << z << " (skater " << player[0] << ','
                   << player[1] << ',' << player[2] << " velocity " << velocity[0] << ',' << velocity[1] << ',' << velocity[2] << ")\n";
+    }
+    void place_test_pedestrian_at(const std::array<float, 3>& player, const GroundProbe& ground) {
+        if (peds_.empty() || !ped_bank_ || !diag_.at) return;
+        const float x = (*diag_.at)[0], z = (*diag_.at)[1];
+        const auto y = ground(x, player[1] + 3.f, z, 10.f);
+        if (!y) return;
+        std::size_t k = 0;
+        while (k < peds_.size() && (peds_[k].active || peds_[k].archetype == "FEM")) ++k;
+        if (k == peds_.size()) return;
+        auto& p = peds_[k];
+        p.actor.world = yaw_matrix(std::atan2(player[0] - x, player[2] - z), x, *y, z);
+        spawn_reset(p, false);
+        p.pause = 1e9f;
+        dress(p.look, true);
+        p.active = true;
+        test_ped_ = k;
+        if (diag_.anger > 1) { p.anger_hits = diag_.anger - 1; p.anger_life = kAngerEntrySeconds; }
+        std::cout << "LIVING_WORLD_DIAG test pedestrian " << p.recipe << " placed at " << x << ',' << *y << ',' << z << " facing the skater at " << player[0] << ',' << player[2] << '\n';
     }
     void send_test_pedestrian(const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
         if (!nav_ || !ped_bank_ || peds_.empty() || std::hypot(velocity[0], velocity[2]) > policy_.avoid_min_speed) return;

@@ -14979,9 +14979,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // ==== skater contact ==== the shapes the board or the skater touched in the ticks since they were placed:
                         // a pedestrian's capsules (Pedestrian::OnEntityCollision), an AI skater's, a vehicle's box (Vehicle::OnEntityCollision)
                         lw_system->set_physics_contacts(lab.skater()!=nullptr);
+                        // ==== board hits ==== (user 2026-11-21: "I can hit people with my board") TU3 has no swing: a thrown (RT) or loose
+                        // board hits a pedestrian through physics, as the skater's body (Pedestrian::OnEntityCollision 82E38FB8: the board's
+                        // owner is the player, flag 0x40; research bugfix-nov20b-boardhit.md). A board-only contact closes at the BOARD's
+                        // speed from the board's place (the thrower may stand still: his own speed is under the 0.3 m/s floor).
+                        const std::array<float,3> board_at{f(d[4]),f(d[5]),f(d[6])},board_velocity{f(d[8]),f(d[9]),f(d[10])};
                         if(dt>0.f){const auto& touches=lab.external_touches();
                             for(std::size_t k=0;k<touches.size()&&k<lw_shape_owners.size();++k)if(touches[k].board||touches[k].skater){const auto& owner=lw_shape_owners[k];
-                                if(owner.kind==0)lw_system->touched(owner.index,touches[k].board&&!touches[k].skater,lw_at,lw_velocity,owner.arm);
+                                const bool board_only=touches[k].board&&!touches[k].skater;
+                                if(owner.kind==0)lw_system->touched(owner.index,board_only,board_only?board_at:lw_at,board_only?board_velocity:lw_velocity,owner.arm);
                                 else if(owner.kind==1)lw_system->ai_touched(owner.index,touches[k].skater&&!owner.arm,lw_at,lw_velocity);
                                 else if(owner.kind==2)lw_system->vehicle_touched(owner.index);}} // kind 3: a Party Play waiting player (the tick loop)
 #endif
@@ -15035,6 +15041,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto capsule=[&](const lw::System::Capsule& c,int kind){
                                 capsules.push_back({{c.a[0],c.a[1],c.a[2]},{c.b[0],c.b[1],c.b[2]},c.radius,c.mass,{c.velocity[0],c.velocity[1],c.velocity[2]},c.group});lw_shape_owners.push_back({kind,c.ped,c.arm});};
                             for(const auto& c:lw_system->skater_collision(lw_at,5.f))capsule(c,0);
+                            { // ==== board hits ==== a board away from the skater (thrown, rolling off) meets the pedestrians round it too
+                                const auto& bd=lab.body();const std::array<float,3> board{f(bd[4]),f(bd[5]),f(bd[6])};
+                                if(std::hypot(board[0]-lw_at[0],board[1]-lw_at[1],board[2]-lw_at[2])>3.f){
+                                    std::set<std::size_t> have;for(std::size_t k=0;k<lw_shape_owners.size();++k)if(lw_shape_owners[k].kind==0)have.insert(lw_shape_owners[k].index);
+                                    std::size_t added=0;
+                                    for(const auto& c:lw_system->skater_collision(board,5.f))if(!have.contains(c.ped)){capsule(c,0);++added;}
+                                    static const bool trace=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_TRACE_BOARD_HITS")==0&&v;std::free(v);return on;}();
+                                    if(trace)std::cout<<"BOARD_AWAY tick "<<lab.ticks()<<" board "<<board[0]<<','<<board[1]<<','<<board[2]<<" velocity "<<f(bd[8])<<','<<f(bd[9])<<','<<f(bd[10])
+                                                     <<" skater "<<lw_at[0]<<','<<lw_at[2]<<"; pedestrian capsules added "<<added<<'\n';}
+                            }
                             for(const auto& c:lw_system->ai_collision(lw_at,5.f))capsule(c,1);
 #if defined(SKATE3_HAS_MISSIONS)
                             // ==== Party Play ==== the waiting players' shapes after the population's (owner kind 3; the external order is the
