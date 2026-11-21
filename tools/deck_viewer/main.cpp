@@ -8415,9 +8415,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::optional<std::array<float,4>> suggested;
             if(game_owner&&air==Air::air)suggested=trajectory->suggested_normal();
             try{
+                if(!graph->shove_query)graph->shove_query=[&lw_system](const std::array<float,3>& point)->std::optional<gs::GraphSkater::ShoveTarget>{
+                    if(!lw_system)return std::nullopt; // ==== shove ==== LivingWorld::Manager's pedestrian in reach (826BED80)
+                    const auto c=lw_system->shove_target(point);if(!c)return std::nullopt;
+                    return gs::GraphSkater::ShoveTarget{static_cast<std::uint32_t>(c->ped),c->position,c->velocity};};
                 out=graph->tick(lab,phase,tick_pads,tick_device,suggested,game_owner?&publication:nullptr,
                                 game_owner&&known_air_call_pending?&known_air_call:nullptr,grind_call?&*grind_call:nullptr,
                                 biped_call?&*biped_call:nullptr); // ==== offboard ====
+                if(const auto shove=graph->take_shove_hit();shove&&lw_system){ // ==== shove ==== 8275F0D8: the strike reaches the pedestrian
+                    const bool down=lw_system->shoved(shove->id,shove->velocity);
+                    std::cout<<"SHOVE tick "<<lab.ticks()<<" pedestrian "<<shove->id<<" velocity "<<shove->velocity[0]<<','<<shove->velocity[1]<<','<<shove->velocity[2]
+                             <<(down?" knocked down":" (already down)")<<'\n';}
                 audio_deck_impact=out.deck_impact;graph_tree_name=out.tree;
                 audio_is_dark=(out.attribute_flags_2484&0x0020'0000u)!=0u;
                 audio_deck_surface=out.deck_audio_surface;

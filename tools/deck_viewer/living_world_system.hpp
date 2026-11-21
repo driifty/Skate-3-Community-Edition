@@ -2583,6 +2583,48 @@ private:
 public:
     // The arrows to draw (at most 10, ChaseArrowMan's table): the pedestrian's point 0.72 m over its origin (the distance test) and
     // its state (1 warn, 2 chase, 3 tired, 4 give up). The arrow's anchor is that point + 1.15 m (kFEChaseArrowSkaterOffsetY).
+    // ==== shove ==== LivingWorld::Manager's answers to the skater's shove probe (research bugfix-nov20b-rbhit.md): vslot +64
+    // GetPedestriansWithinRange (3.5 m of the query point, at most 6), vslot +68 826BED80 (not wiped out; the point inside the pedestrian's
+    // collision body box with a 1.5 m margin on each axis; HOST box 0.6 x 1.8 x 0.6 m over the feet). The first one in reach.
+    struct ShoveCandidate { std::size_t ped = 0; std::array<float, 3> position{}, velocity{}; };
+    std::optional<ShoveCandidate> shove_target(const std::array<float, 3>& point) const {
+        if (peds_hidden_) return std::nullopt;
+        std::size_t seen = 0;
+        for (std::size_t i = 0; i < peds_.size() && seen < 6; ++i) {
+            const auto& p = peds_[i];
+            if (!p.active || p.remove_in >= 0.f) continue;
+            const auto& w = p.actor.world;
+            const float cx = point[0] - w[12], cy = point[1] - (w[13] + .9f), cz = point[2] - w[14];
+            if (cx * cx + cz * cz > 3.5f * 3.5f) continue;
+            ++seen;
+            if (p.mode == Mode::fall || p.mode == Mode::down) continue; // IsWipedOut
+            const float lx = cx * w[0] + cy * w[1] + cz * w[2], ly = cx * w[4] + cy * w[5] + cz * w[6], lz = cx * w[8] + cy * w[9] + cz * w[10];
+            if (std::abs(lx) < .3f + 1.5f && std::abs(ly) < .9f + 1.5f && std::abs(lz) < .3f + 1.5f)
+                return ShoveCandidate{i, {w[12], w[13], w[14]}, p.velocity};
+        }
+        return std::nullopt;
+    }
+    // The strike (8275F0D8 -> Pedestrian 82E38CC0): always the knockdown (collision force 0), from the side the shove comes from
+    // (82E38DD8: within 55 degrees of the pedestrian's facing = from behind, of its back = from the front, else left / right).
+    // INFERRED (the shove itself posts no mood event; the skater's body meets the pedestrian at the strike): it counts as a hit by the
+    // skater toward his anger (note_anger).
+    bool shoved(std::size_t ped, const std::array<float, 3>& velocity) {
+        if (ped >= peds_.size()) return false;
+        auto& p = peds_[ped];
+        if (!p.active || p.mode == Mode::fall || p.mode == Mode::down || !p.anim) return false;
+        float dx = velocity[0], dz = velocity[2];
+        const float n = std::hypot(dx, dz);
+        if (n > 1e-5f) { dx /= n; dz /= n; } else { dx = 0.f; dz = 1.f; }
+        const char side = sector(facing(p.actor.world), dx, dz, 55.f);
+        if (!p.loco.knock_down(p.actor, *ped_bank_, *p.anim, rng_, side)) return false;
+        p.path.clear();
+        ++knockdowns_;
+        ++shoves_;
+        if (diag_.events) std::cout << "LIVING_WORLD_EVENT shove knocks pedestrian " << p.recipe << " down from side " << side << " at " << n << " m/s (frame " << frame_ << ")\n";
+        note_anger(p);
+        return true;
+    }
+    std::size_t shoves() const { return shoves_; }
     struct ChaseArrow { std::array<float, 3> at{}; std::uint8_t state = 0; };
     void chase_arrows(std::vector<ChaseArrow>& out) const {
         out.clear();
@@ -4425,7 +4467,7 @@ private:
     std::map<std::string, TakedownTable, std::less<>> takedown_tables_;
     float zombie_hearing_ = 5.f;
     ChaseRow chase_zombie_{8.f, 1u}, chase_pedestrians_{65.f, 2u};
-    std::size_t warns_ = 0, angry_chases_ = 0, taunts_ = 0; // ==== peds ==== the hit pedestrians' reactions (trace)
+    std::size_t warns_ = 0, angry_chases_ = 0, taunts_ = 0, shoves_ = 0; // ==== peds ==== the hit pedestrians' reactions (trace)
     bool skater_down_ = false;
     std::size_t ai_bumps_ = 0;
     std::vector<int> rider_landings_;

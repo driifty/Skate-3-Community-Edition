@@ -290,6 +290,8 @@ struct GraphSkater::Impl {
     ref::PushLimits push_limits;
     V4 previous_lateral_tilt{}; // AnimationFeedback 82DEFB6C..FB7C
     std::optional<ref::Frame> skeleton_root; // previous physics tick's animation_to_world (set_skeleton_root)
+    std::uint32_t previous_offboard_2484{};  // ==== shove ==== the preceding tick's 2484 attribute subset (Shoving 0x80000, ShoveDirection 0x40000)
+    std::optional<GraphSkater::ShoveHit> shove_hit; // ==== shove ==== a strike this tick (take_shove_hit)
     std::optional<bool> manual_on_board;     // ==== skate3-phys ==== set_manual_board_target
     bool pose_trace{};                       // ==== mount-stance DIAGNOSTIC ==== set_pose_trace (--board-offset-trace)
     // ProcessAnimAttributes scalar/flag subset of the previous animation tick.
@@ -575,6 +577,7 @@ std::array<research::PoseWords, 24> GraphSkater::part_physics_frames() const { r
 void GraphSkater::set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world) {
     impl_->skeleton_root = animation_to_world;
 }
+std::optional<GraphSkater::ShoveHit> GraphSkater::take_shove_hit() { return std::exchange(impl_->shove_hit, std::nullopt); }
 void GraphSkater::set_foot_ik(std::optional<FootIkObservation> observation) { impl_->foot_ik = observation; }
 void GraphSkater::set_manual_board_target(std::optional<bool> on_board) { impl_->manual_on_board = on_board; }
 void GraphSkater::set_pose_trace(bool on) { impl_->pose_trace = on; }
@@ -1305,12 +1308,58 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.gesture_selections,                        // REF AnimationProfile gesture selections (the record's)
         false,                                       // REF suppress_up: a HUD claiming D-pad Up (sub_82B988B8; none shown)
         true};                                       // REF force_brake_bypass: !FE state 55 / 27 on the stack (sub_82594AA8), true in play
-    m.shove_physical = motion::hand::ShovePhysical{
-        false,          // HOST interaction trigger: Processed probe 1792 (interaction probe owner)
+    motion::hand::ShovePhysical shove{
+        false,          // interaction trigger (Processed probe 1792 found && GrabWorld), below
         {},             // REF zero without a trigger
         category_12 == 500u, // REF category_12 == 500 ==== offboard ====
         offboard.flag_311,   // REF OffBoard 311
         animation_height};
+    // ==== shove ==== (research bugfix-nov20b-rbhit.md; the Skate 2 Rust port's shove_probe.rs / animation_phase.rs:228-283 on the same
+    // TU3 addresses) 82D7A440 runs while state flag 86 holds (RB, no grabbable prop): 82D7A670's query point is the system position
+    // + the effective Z axis x 0.8 (kOBLT_TrajEndLength), the first pedestrian in reach (the host's shove_query); 82D7A770's zones in the
+    // skater frame: anticipated |x| < 1, 0 < z < 1 for the target + 0.2 s of relative velocity, hit |x| < 0.8, 0 < z < 0.9 now. ProcessOutput
+    // 82DB7E38 (categories 100 / 500): the interaction trigger = found && Processed2476 bit 22 (GrabWorld); Ground240 = the target point
+    // (or its look-ahead before the ShoveDirection attribute) in animation space; a hit inside the clip's Shoving window (Processed2484
+    // bit 19) gives the game the strike with 82DB7FC0's velocity: 7 m/s along system -> target + (board - target velocity).
+    // HOST: the system position is the previous tick's skeleton root (Reckoning 64 not kept here); on board flag 86 is not published.
+    // SKATE3_TRACE_SHOVE prints the zone test per tick (Shove clip ~20 ticks after the trigger; strike = hit && Shoving).
+    I.shove_hit.reset();
+    static const bool shove_trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_TRACE_SHOVE") == 0 && v; std::free(v); return on; }();
+    if (offboard.state_86 && (category_12 == 500u || category_12 == 100u) && shove_query && I.skeleton_root) {
+        const auto& root = *I.skeleton_root;
+        const V4 sys{root[3][0], root[3][1], root[3][2], 0.f};
+        const std::array<float, 3> point{sys[0] + root_z[0] * 0.8f, sys[1] + root_z[1] * 0.8f, sys[2] + root_z[2] * 0.8f};
+        if (const auto target = shove_query(point)) {
+            const V4 a{target->position[0], target->position[1], target->position[2], 0.f}, b{target->velocity[0], target->velocity[1], target->velocity[2], 0.f};
+            V4 d{}, e{}, ahead{};
+            for (int k = 0; k < 3; ++k) {
+                d[k] = a[k] - sys[k];
+                e[k] = (b[k] - com_velocity[k]) * 0.2f + d[k];
+                ahead[k] = (b[k] - com_velocity[k]) * 0.2f + a[k];
+            }
+            const float ex = dot3(e, root_x), ez = dot3(e, root_z), dx = dot3(d, root_x), dz = dot3(d, root_z);
+            const bool anticipated = std::abs(ex) < 1.f && ez < 1.f && ez > 0.f;
+            const bool hit = std::abs(dx) < .8f && dz < .9f && dz > 0.f;
+            if (shove_trace) std::cout << "SHOVE_PROBE target " << target->id << " local now " << dx << ',' << dz << " ahead " << ex << ',' << ez
+                                       << " -> anticipated " << anticipated << " hit " << hit << " Shoving " << ((I.previous_offboard_2484 & 0x80000u) != 0u) << '\n';
+            if (anticipated || hit) {
+                const bool trigger = (pa.flags_2476 & 0x0040'0000u) != 0u;
+                const bool strike = hit && (I.previous_offboard_2484 & 0x80000u) != 0u;
+                if (trigger || strike) { // world_to_animation of the target (the skeleton root is a rigid frame): R^T (p - origin)
+                    const V4& p = strike || (I.previous_offboard_2484 & 0x40000u) != 0u ? a : ahead;
+                    const V4 rel{p[0] - root[3][0], p[1] - root[3][1], p[2] - root[3][2], 0.f};
+                    shove.direction = {dot3(rel, root[0]), dot3(rel, root[1]), dot3(rel, root[2]), 1.f};
+                    shove.interaction_trigger = trigger;
+                }
+                if (strike) {
+                    const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    const float s = length > 1e-6f ? 7.f / length : 0.f;
+                    I.shove_hit = ShoveHit{target->id, {d[0] * s + deck_velocity[0] - b[0], d[1] * s + deck_velocity[1] - b[1], d[2] * s + deck_velocity[2] - b[2]}};
+                }
+            }
+        }
+    }
+    m.shove_physical = shove;
     // animation_grind.rs publish: the FilteredState grind (82DE5BA0 caches the
     // Grinds block in 400..405) and the Grinds / Air 443 conditions of the
     // completed tick. Without a publication (--host-air-owner): the resets.
@@ -1958,6 +2007,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.offboard.air_dismount_revert_frames_10800 = skater.packet.air_dismount_revert_frames;
     out.offboard.physical_body_spin_2812 = I.processed.physical_body_spin; // ==== offboard ====
     I.previous_offboard_2480 = out.offboard.flags_2480;                     // ==== offboard ====
+    I.previous_offboard_2484 = out.offboard.flags_2484;                     // ==== shove ==== Shoving / ShoveDirection for the next tick's probe
     out.wheel_normal = I.wheel_normal;
     out.reckoning_ground = I.frames.ground;
     out.body_flipping = I.air_state.flip_active;

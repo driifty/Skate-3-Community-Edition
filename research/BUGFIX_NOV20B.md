@@ -151,3 +151,28 @@ whole world); FE sounds never; loading screens unload the in-game sounds. Port: 
 voice's signal in the mixer (all but the mastering voice and sk8_menu FE splices; music and ambience are host sources), opened when
 the game ticks or the Replay Editor plays, closed while held and when a scene ends. Check: pushes + pause 300..600, music off: main
 build -35 dB through the pause (rolling loop frozen), this build -48 dB (ambience) and back on resume.
+
+### Angry pedestrian arrows - DONE (81beef72)
+User: "the arrows above peds showing if they are angry if they slightly angry they have a yellow arrow if they are move its red".
+TU3 (bugfix-nov20b-angerarrow.md): ChaseArrowMan (Update 825E2738, Render 825E2B80), a screen sprite per ped: arrow_warn (yellow,
+the 6 s warning), arrow_chase (red, the chase after the 1.25 s hold), arrow_giveup (3 s), removed after a takedown; textures
+arrow_*.rx2 in fedynamic.big (read at run time). Anchor 1.15 m above the point 0.72 m over the ped, 64 px at 720p, scale 1.0 under
+1 m to 0.4 at 50 m; off screen at the edge (20 px in) turned toward the ped; at most 10. Port: lw::System::chase_arrows, main.cpp
+builds the sprites from the camera, PauseMenuHost draws them under the HUD (not while the HUD is off or on a loading outro).
+
+### RB shove: board hit / push - DONE (this commit)
+User: "if im holding RB with my board in my hand i hit them with it and if i do it with nothing in my hand i push them".
+TU3 (bugfix-nov20b-rbhit.md; same addresses as the Skate 2 Rust port's shove_probe.rs): RB = GrabWorld; state flag 86 = RB and no
+grabbable prop; 82D7A440 / 670 / 770 probe from the system position: query point 0.8 m ahead, peds within 3.5 m, the reach box
+(half size + 1.5 m); anticipated |x| < 1, 0 < z < 1 with 0.2 s of relative velocity, hit |x| < 0.8, 0 < z < 0.9. ProcessOutput
+82DB7E38: trigger = found && GrabWorld -> the graph's Shove behaviour starts the TKDWN_* clip (SHOVE_OFFB_BRD_SEL_SPACE with the
+board in hand: SMASH / SWIPE / ELBOW / PUNCH / BODYCHECK _BRD; SHOVE_OFFB_SEL_SPACE without: BODYCHECK / CLOTHESLINE / SWIPE /
+PUNCH; picked by ShoveDirection); a hit inside the clip's Shoving window = the strike, 7 m/s along skater -> ped + (board - ped
+velocity); 82E38CC0 always knocks the ped down, side by 55 deg. Port: GraphSkater::shove_query / take_shove_hit (graph_skater.cpp
+probe; HOST: the system position is the previous tick's skeleton root), lw::System::shove_target / shoved (knock_down + note_anger,
+event "shove knocks pedestrian ..."), main.cpp wires them around the graph tick. SKATE3_TRACE_SHOVE prints the zone test.
+Checked hidden (ped_at on the walk path, stick 0.35 walk with RB): no board (LT drop first): clip at 1.42 m, Shoving 20 ticks later,
+"shove knocks pedestrian male_adult_1 down from side B at 7.01 m/s". Board in hand: the clip starts the same way, the carried board
+(collision group 4, TU3) and the swing touch him before the window: knocked down by contact (closing 8.8 m/s), and TU3's held-board
+let-go rule (75F00: a board contact against the hand / player axes) drops the board. Running at full speed the body reaches him
+before the window (TU3's zones are the same). Standing still nothing triggers past 1 m (TU3 zone).

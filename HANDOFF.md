@@ -6,6 +6,11 @@ PLAYTEST BUG PASS bugfix-nov20b, round 3 (2026-11-21, same side session, after m
 - 4738bcc pause: the world sounds go quiet while the game is held and through loading (TU3 MixMap Pause object 7; HOST gate on the
   world voices in the engine mixer: AudioEngine::set_world_open; FE splices, music and ambience play on).
 - Checks: Release build, ctest 221 / 221; hidden runs for each (research/BUGFIX_NOV20B.md "Round 3"). Nobody has played round 3.
+- 81beef72 angry-ped arrows: TU3 ChaseArrowMan sprites (arrow_warn yellow / arrow_chase red / arrow_giveup from fedynamic.big)
+  over warned / chasing peds; lw::System::chase_arrows -> main.cpp camera projection -> PauseMenuHost::set_chase_arrows.
+- RB shove (commit after 81beef72): off board, RB with a ped in TU3's zone plays the Shove clip (board in hand = the _BRD swings,
+  no board = pushes) and the strike knocks him down (82D7A440 / 82DB7E38 / 82E38CC0); GraphSkater::shove_query / take_shove_hit,
+  lw::System::shove_target / shoved; SKATE3_TRACE_SHOVE. Checked hidden (no-board strike at 7 m/s; board swing knocks by contact).
 
 CAREER-STORY SIGN-UP CAMERA + INDICATOR BILLBOARDS + CUTSCENE PEDESTRIANS MERGED INTO MAIN 1214b0f1 (2026-11-21, coordinator;
 user: "his camera is on the floor", "the arrows on challenges should follow the camera like billboards", "peds should dissapear
