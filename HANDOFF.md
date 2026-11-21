@@ -1,3 +1,15 @@
+CAREER-STORY PHOTO RESULT + KILL IT CARD + STAMP TIMER MERGED INTO MAIN c3735724 (2026-11-21, coordinator; user compared our.mp4
+with retail animation.mp4 of First Thrasher Photo, then "Merge into main").
+- career-story took main 103d994 (bugfix-nov20b) first (no conflicts; ctest 222 / 222; photo smoke run), then merged as c3735724.
+- Retry after this session's Owned / Killed result lists the Kill It objectives (MissionHost::graph_reposition; objectives_shared
+  bcdc99d4 / 8090c369 bind one group per attempt, RECOVERED).
+- HUD display timers run on seconds (hud_clock): the OWNED / KILLED stamp keeps its 3.1 / 3.3 s at any frame rate (186 presented
+  frames were about 0.5 s); also the challenge central messages and Party Play's central message / countdown.
+- Photo scene: BLOOM_TO_WHITE in (RunReplayNIS BeginTransition 6), per PhotoShot key a 10-frame freeze, the B&W photo grade
+  (sub_8267F778) and hudComponents/phototreatment's snapshot (drawn after the cutscene HUD clear), the NIS fisheye lens on the scene
+  and the picker. research/CAREER_STORY.md section 46. Open: retail's two colour wide shots, the picker's darkened thirds.
+- Checks: build-main ctest 222 / 222. Playtest NOT rebuilt; nothing pushed. Branch career-story + worktree kept.
+
 BUGFIX-NOV20B MERGED INTO MAIN 4679716 (2026-11-21, same side session; user: "push your current fixes first to main then start on ts").
 - Rebased twice onto main (career-story merge 1214b0f, then its HANDOFF 400dc97; only HANDOFF.md conflicted, every entry kept),
   merged --no-ff: grind sound material, LB music rows, save icon at TU3's saves, angry peds, the challenge result's pause and
