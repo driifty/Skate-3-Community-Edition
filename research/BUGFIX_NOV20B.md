@@ -85,3 +85,37 @@ Next, in order:
    stopped before writing notes (no bugfix-nov20b-endblur.md); its IDA copies were deleted.
 3. Grind sound: listen on wood / concrete in the test build; if still metal, the Class_grind sample choice and the truck clank.
 4. Check the LB menu, save icon and challenge HUD in a run.
+
+## Second session (2026-11-21, user: "get going again")
+
+### 2 / 3. Peds get angry - DONE (b969cd1)
+living_world_system.hpp: a Full contact by the player that starts a new Colliding (hit() returns true: one collision mood event
+per PedestrianColliding::Begin; the bailed skater's ragdoll touching the ped again does not count) adds to the ped's entry about
+the skater (30 s HOST life; GetMoodEventExpireTime not recovered). Men: 2nd hit -> WARN (a random WarnChannel clip as a channel
+over its walk / stand, 3.5 s or the clip's end); 3rd -> ANGRY CHASE once the ped is up and the skater is not wiped out
+(ChaseeIsWipedOut would end it at once; the entry picks it again), HoldBeforeChaseStart 1.25 s facing the skater, then the zombie
+chase states with the ped's own takedown row (generic_male 7 records / bum 2; db.big livingworld_entity_takedown), the `pedestrians`
+chase row (escape 65 m), HOST exhaustion 30 s; a successful takedown wipes the skater out and the ped TAUNTS (a random Taunt clip,
+NPC_ATCK_TAUNT_*, facing the skater), then SuppressMoodAboutChasee 5.5 s and back to its wander. Women: no anger (TU3 flee / watch,
+not ported). No voices (lw_501_warn etc. not wired). Test key SKATE3_LW_DIAG `ped_anger=N` (the ped_ahead test man starts with
+N - 1 hits).
+Checks (hidden, University, four pushes into `ped_ahead=8;no_avoid=1`): ped_anger=3: hit 3 -> the skater bails -> after his
+teleport the chase starts (hold 1.25 s) -> PushFront NPC_ATCK_PUSH_N_0_N hits -> skater WipeoutGround (living-world takedown
+push) -> taunt NPC_ATCK_TAUNT_N4_0_N -> chase ends. ped_anger=2: hit 2 -> NPC_WARN_CHN_N6_0_N for 2.3 s.
+Not done: the hand-prop board throw (NPC_ATCK_THROWRH_*): no TU3 reaction table reaches it (pedhit notes 1.4).
+
+### 6. Challenge result background - DONE (1bcd504)
+TU3 (bugfix-nov20b-endblur.md, RECOVERED): the result graph's end_options calls Progression.LockForPresentation (82838708 ->
+sub_827CFBA8) before OpenContinueRetryDialog: PauseMan::Push(6) (the game pauses, rendering goes on: the frozen frame) and FE blur
+flag B (+462). The real blur update sub_825D8E68 has three branches: flag A = the dark ramp the port had, flag B = the radius ramp
+with the tint held at 255 (the measured no-darkening blur), neither = release. Unlock (827CFC58, PauseMan::Pull) comes with a retry
+or the challenge's exit after the reward / teammate screens. Not for photo challenges.
+Fix: FeBlur::lit (flag B branch), PauseFrontEnd::hold_lit_blur; PauseMenuHost holds it (and presentation_locked() holds main.cpp's
+game ticks) while the result card (not photo) or the reward / milestone / teammate screens are open. (The bridge logs
+`Progression.LockForPresentation` as not acted on: the port follows the screens instead.)
+Check (hidden, PCU Tour, force_complete, shots every 15 frames): the crest bursts, shrinks to OWNED with stars, a short gap, the
+neon frame zoom over the frozen blurred undarkened world, the card (Congrats! / Aw Yeah! / Epic! are the movie's random comments).
+
+### 4. LB menu - checked by log
+Hidden run away from a sign-up (a sign-up prompt hides the quick menu): `QUICK_MENU music rows on` once the world song plays; the
+LB hook opens the menu (cellphone_activate). The hidden screenshot hooks do not show the menu layer, so the rows were not SEEN.

@@ -12,6 +12,17 @@ in cutscenes", then "Game's closed, go").
 - Checks: build-main ctest 222 / 222, hidden smoke run at photo_univ_02. Playtest NOT rebuilt; nothing pushed. Branch career-story +
   worktree kept.
 
+PLAYTEST BUG PASS bugfix-nov20b, round 2 (2026-11-21, same side session; user: "get going again"; NOT merged, not pushed).
+- b969cd1 peds get angry like TU3: a man hit a 2nd time by the skater warns (WarnChannel NPC_WARN_CHN_*), a 3rd time holds 1.25 s
+  and chases with the zombie chase states and his own takedown row (generic_male / bum), wipes the skater out on a hit and taunts
+  (NPC_ATCK_TAUNT_*); one count per new Colliding; women do not get angry; SKATE3_LW_DIAG ped_anger=N test key.
+- 1bcd504 challenge result: Progression.LockForPresentation = the game paused + FE blur flag B (radius ramp, tint held at 255;
+  TU3 sub_825D8E68) while the result card (not photo) / reward / milestone / teammate screens are open.
+- 7756f3e QUICK_MENU music rows on/off log line. Notes: research/BUGFIX_NOV20B.md "Second session".
+- Checks: Release build, ctest 221 / 221. Hidden: the ped warn / chase / takedown / taunt sequence; PCU Tour forced win shows crest,
+  OWNED, neon zoom over the frozen undarkened blur, the card. LB music rows only by log (the hidden shots miss the menu layer).
+  Still open: the grind "always metal" ear check; nobody has played round 2.
+
 PLAYTEST BUG PASS bugfix-nov20b (2026-11-20 night, Claude side session; STOPPED by the user: "stop where your at and just
 note down"; NOT merged, not pushed). Branch `bugfix-nov20b` off main 17730cc, worktree `..\skate3-bugfix-nov20b` (private = junctions
 to main's private\* except copies of private\cas and the private root files; .deps, local, work, research\private, src\generated
