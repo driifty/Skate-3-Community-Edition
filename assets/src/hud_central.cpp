@@ -55,7 +55,7 @@ AptValue HudCentralScreen::get(const AptValue& object, std::string_view member) 
 }
 AptValue HudCentralScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
     if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
-    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");
+    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of(apt_language());
     if (object.text == "_global.HUDComponents") {
         if (method == "Central_GetMessageData" || method == "Central_GetModifiedMessageData")
             return AptValue::of(AptScript::make_array({AptValue::of(message_.text), AptValue::of(message_.colour)}));
@@ -123,7 +123,7 @@ AptValue ChyronScreen::invoke(const AptValue& object, std::string_view method, s
         if (method == "ChyronOutroDone") { state_ = State::hidden; std::cout << "CHYRON outro done\n"; return {}; }
         if (method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return {}; }
     }
-    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");
+    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of(apt_language());
     missing_.insert(object.text + "." + std::string(method));
     return {};
 }
@@ -185,7 +185,7 @@ AptValue HudObjectiveScreen::invoke(const AptValue& object, std::string_view met
     const auto arg = [&](std::size_t i) -> AptValue { return i < args.size() ? args[i] : AptValue{}; };
     if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
     if (object.text == "_global.FELanguage") {
-        if (method == "GetLanguage") return AptValue::of("english");
+        if (method == "GetLanguage") return AptValue::of(apt_language());
         if (method == "GetLocalizedFormatStringCustom" && !args.empty())
             return AptValue::of(args.size()>1 && args[0].to_string()==" " ? args[1].to_string() : args[0].to_string());
     }
@@ -356,7 +356,7 @@ AptValue HudTutorialScreen::global(std::string_view name) {
 AptValue HudTutorialScreen::get(const AptValue& object, std::string_view member) { return AptHost::get(object, member); }
 AptValue HudTutorialScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
     if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
-    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");
+    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of(apt_language());
     if (object.text == "_global.HUDComponents") {
         if (method == "GetTutorialHalText") return AptValue::of(text_.value_or(std::string{})); // an ID_ key: label.text localizes it
         if (method == "GetTutorialGesturesButtons") { // [count, gesture, button, connector] per item (FillTrickData 0x2765 reads them in that order)
@@ -402,7 +402,7 @@ AptValue KilledItScreen::global(std::string_view name) {
 AptValue KilledItScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
     if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
     if (object.text == "_global.ScreenManager") return {};
-    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of("english");
+    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of(apt_language());
     if (object.text == "_global.Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return {}; }
     if (object.text.starts_with("_global.Render") || (object.text == "_global.Mission" && method == "SetKilledItShakeActivation")) {
         std::string line = object.text.substr(8) + "." + std::string(method);

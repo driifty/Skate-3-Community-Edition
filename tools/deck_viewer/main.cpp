@@ -3605,7 +3605,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
         std::unique_ptr<viewer::StartupMovie> story_movie;double story_movie_seconds=0;WORD story_movie_buttons=0;std::string story_movie_name;
         // ==== startup sequence ==== stage 0 ESRB, 1 the EA / Black Box movie, 2 Press Start, 3 its outro (the game held until it ends)
-        struct BootSequence{int stage=0;double ms=0,ready_ms=0;WORD buttons=0;bool entered=false,ready=false,outro=false;
+        struct BootSequence{int stage=10;double ms=0,ready_ms=0;WORD buttons=0;bool entered=false,ready=false,outro=false;int row=0;double idle_ms=0; // stage 10: the language select first
                             std::unique_ptr<viewer::StartupMovie> movie;double interrupt_ms=0;assets::SkateTexture picture;};
         std::optional<BootSequence> boot_seq;
         bool boot_wait_release=false; // after the boot: the pad reaches the menus once every button is up (the Start that ended it)
@@ -13382,6 +13382,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     b.ms+=step_ms;
                     const auto next=[&](int stage){b.stage=stage;b.ms=0;b.entered=false;};
                     menu->set_boot_black(true);
+                    if(b.stage==10){ // ==== startup sequence ==== FE state 47 FrontEndState_LanguageSelect (research/BUGFIX_NOV20B.md, boot): StateBootFlow
+                        // pushes it on every boot before the legal screen. ReceiveInput 82639440: up / down wrap over the 6 rows (SetState(row)),
+                        // A = FrontEndManager::ChangeLanguage(row's language) and PopState; OnUpdate 82639400: 10 s with no input pops it unchanged.
+                        auto* select=menu->boot_language();
+                        static constexpr std::array<const char*,6> kLanguages{"english","french","italian","german","spanish","dutch"}; // the rows (table 821FC8D4)
+                        if(!b.entered){b.entered=true;b.row=0;b.idle_ms=0;if(select){select->open();}std::cout<<"BOOT_STAGE language select"<<(select?"":" (no movie)")<<std::endl;}
+                        if(!select)next(0);
+                        else if(select->ready()){
+                            if(viewer.key_pressed(VK_UP))pressed|=XINPUT_GAMEPAD_DPAD_UP;
+                            if(viewer.key_pressed(VK_DOWN))pressed|=XINPUT_GAMEPAD_DPAD_DOWN;
+                            b.idle_ms+=step_ms;
+                            if(pressed&(XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN)){
+                                b.row=(b.row+((pressed&XINPUT_GAMEPAD_DPAD_DOWN)?1:5))%6;b.idle_ms=0;select->send_state(b.row);
+                                std::cout<<"BOOT language row "<<b.row<<" ("<<kLanguages[static_cast<std::size_t>(b.row)]<<")"<<std::endl;}
+                            if(pressed&XINPUT_GAMEPAD_A){menu->set_language(kLanguages[static_cast<std::size_t>(b.row)]);select->close();std::cout<<"BOOT language "<<kLanguages[static_cast<std::size_t>(b.row)]<<" chosen"<<std::endl;next(0);}
+                            else if(b.idle_ms>=10000.){select->close();std::cout<<"BOOT language select timed out (kept "<<assets::apt_language()<<")"<<std::endl;next(0);}
+                        }else if(b.ms>=5000.){select->close();next(0);} // HOST safety: no IntroComplete
+                    }
                     if(b.stage==0){
                         auto* legal=menu->boot_screen(false);
                         if(!b.entered){b.entered=true;if(legal)legal->open();std::cout<<"BOOT_STAGE ESRB"<<(legal?"":" (no movie)")<<std::endl;}
@@ -13434,13 +13452,34 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else{
                             if(!b.ready&&(press->ready()||b.ms>=5000.)){b.ready=true; /* HOST safety: ready after 5 s without IntroComplete */ b.ready_ms=b.ms;menu->queue_fe_record("titlescreen_startfx");press->send_state(1);}
                             if(b.ready&&b.ms-b.ready_ms>=1500.&&(pressed&(XINPUT_GAMEPAD_START|XINPUT_GAMEPAD_A))!=0){
-                                menu->queue_fe_record("titlescreen_start");press->send_state(2);std::cout<<"BOOT Press Start accepted"<<std::endl;next(3);b.entered=true;b.outro=false;}
+                                menu->queue_fe_record("titlescreen_start");press->send_state(2);std::cout<<"BOOT Press Start accepted"<<std::endl;next(5);}
                         }
                     }
-                    if(b.stage==3){
-                        auto* press=menu->boot_screen(true);
-                        if(!b.outro&&b.ms>=1400.){b.outro=true;if(press)press->close();}
-                        if(b.outro&&(!press||!press->is_open()||b.ms>=4400.))next(4); // HOST safety: the outro gets 3 s at most
+                    // ==== startup sequence ==== after Start (sub_826FE1D8): FE 22 popped at once (its outro is cut), then OpenPopup(template 0x17)
+                    // = the autosave warning (popup/save_warning, MC_AUTOSAVE_WARNING2_PS3, one option; FE sound 0x17CECF40 on open), every boot.
+                    // A: StateBootFlow::MainFEState -> StateDLCFlow::EnumerateDLC 82702428: black with the loading tag, the option-less sk8popup
+                    // ID_DLC_REGISTERING while DLC::Manager enumerates the packages (no minimum time in TU3; HOST 0.4 s so it is seen), black
+                    // with the tag again, then the game (TU3 shows the loading screen; the port has loaded the world before the boot).
+                    if(b.stage==5){
+                        auto* warning=menu->boot_warning();
+                        if(!b.entered){b.entered=true;if(auto* press=menu->boot_screen(true);press&&press->is_open())press->close();
+                            if(warning){warning->open();menu->queue_fe_sound(0x17CECF40u);}std::cout<<"BOOT_STAGE autosave warning"<<(warning?"":" (no movie)")<<std::endl;}
+                        if(!warning)next(6);
+                        else if(warning->ready()&&(pressed&XINPUT_GAMEPAD_A)){warning->close();std::cout<<"BOOT autosave warning: Continue"<<std::endl;next(6);}
+                    }
+                    if(b.stage==6){ // black with the loading tag (EnableLoadingTag(true)) until the DLC flow's popup
+                        if(!b.entered){b.entered=true;menu->set_boot_wheel(true);}
+                        if(b.ms>=600.)next(7);
+                    }
+                    if(b.stage==7){
+                        auto* scan=menu->boot_scan();
+                        static std::size_t dlc_packs=0;
+                        if(!b.entered){b.entered=true;if(scan)scan->open();dlc_packs=assets::find_dlc_bigs().size(); // DLC::Manager's enumeration: the port's pack scan
+                            std::cout<<"BOOT_STAGE scanning for downloadable content: "<<dlc_packs<<" pack(s)"<<(scan?"":" (no movie)")<<std::endl;}
+                        if(b.ms>=400.){if(scan&&scan->is_open())scan->close();next(8);}
+                    }
+                    if(b.stage==8){
+                        if(b.ms>=400.){menu->set_boot_wheel(false);next(4);}
                     }
                     if(b.stage==4){menu->set_boot_black(false);boot_seq.reset();boot_wait_release=true;std::cout<<"BOOT done: play"<<std::endl;}
                     menu_buttons=0; // nothing reaches the pause menu (Start would open it) during the boot
