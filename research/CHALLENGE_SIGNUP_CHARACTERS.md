@@ -101,8 +101,8 @@ style instead of SplineIndicator's three crossed strips and the indicator's ribb
   active indicators within 400 m (constants 400.0 / 0.0), nearest first, max 22; while a challenge runs only groups with byte +8777.
   The billboard flag is the spline header bit 0 (all 14 emblem splines). RECOVERED (2026-11-20, career-story billboard-report.md):
   only SplineIndicator::Cull 0x827B1A00 reads it (Spline +0x96A, set by InitFromSplineHeader 0x827B0728) and rebuilds the rows
-  before SetLocalToWorldMatrix from the camera view direction (CameraPresentation::GetMatrix row 2): N = normalize(-forward),
-  X = (N.z, N.y, -N.x), Y kept (with its scale), Z = N, translation kept; every billboard turns in parallel, the X / Z scale is
+  before SetLocalToWorldMatrix from the camera view direction (CameraPresentation::GetMatrix row 2) with its y set to 0.0 (lfs 0x82165A10): N = normalize(-forward.x, 0, -forward.z),
+  X = (N.z, 0, -N.x), Y kept (with its scale), Z = N, translation kept: a yaw only, upright at any pitch; every billboard turns in parallel, the X / Z scale is
   dropped. CPU only (i_matWorld), nothing in spline_defaultVS. Per spline asset: gates (flag 2) never turn; the PCU Tour follow
   arrow 1ae2203e38707 does. Port: viewer::billboard_axes for emblems, location ribbons, Party Play ribbons, objective / endpoint arrows.
 * Retail RemapAnim 82E39FA8 picks a variant with Random % count per play: matches the random idle per spawn.

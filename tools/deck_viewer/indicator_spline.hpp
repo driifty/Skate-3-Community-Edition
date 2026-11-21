@@ -179,13 +179,15 @@ inline std::optional<std::vector<IndicatorCubic>> load_indicator_spline(
     return find_indicator_spline(archive.read(*entry), guid);
 }
 
-// SplineIndicator::Cull 0x827B1A00 (RECOVERED, career-story billboard-report.md): a billboard spline (header +0x30 bit 0, Spline
-// +0x96A) gets new X / Z rows from the camera's view direction before SetLocalToWorldMatrix: N = normalize(-camera forward)
-// (CameraPresentation::GetMatrix row 2), X = (N.z, N.y, -N.x) (the vperm keeps N.y in X's y slot), Z = N; the Y row (up, with its
-// scale) and the translation stay. Every billboard turns in parallel (no camera position); the X / Z scale is dropped.
+// SplineIndicator::Cull 0x827B1A00 (RECOVERED, career-story billboard-report.md + the y store below): a billboard spline (header
+// +0x30 bit 0, Spline +0x96A) gets new X / Z rows from the camera's view direction before SetLocalToWorldMatrix:
+// v = -camera forward (CameraPresentation::GetMatrix row 2) with its y replaced by 0.0 (0x827B1A84 lfs 0x82165A10 = 0.0, 0x827B1A9C
+// stfs into v.y), N = normalize(v), X = (N.z, N.y = 0, -N.x), Z = N; the Y row (up, with its scale) and the translation stay. A yaw
+// about world up by the view direction: the shape stays upright whatever the camera pitch (user's retail shot 2026-11-21: the
+// arrows never lean or shear at the top / bottom of the screen). Every billboard turns in parallel; the X / Z scale is dropped.
 // `axes`: rows = local axes in world.
-inline void billboard_axes(float (&axes)[3][3], float forward_x, float forward_y, float forward_z) {
-    float n[3]{-forward_x, -forward_y, -forward_z};
+inline void billboard_axes(float (&axes)[3][3], float forward_x, float /*forward_y: zeroed by TU3*/, float forward_z) {
+    float n[3]{-forward_x, 0.f, -forward_z};
     const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     if (l < 1e-6f) return;
     for (float& c : n) c /= l;
