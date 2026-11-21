@@ -11923,8 +11923,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             // SplineIndicator::SetLocalToWorldMatrix 0x827B14E0 with the locator's matrix (INFERRED: its rotation rows are the
                             // shape's axes); a billboard shape (spline header bit 0) turns toward the camera as the sign-up emblems do.
                             float axes[3][3]{{n.at[0],n.at[1],n.at[2]},{n.at[4],n.at[5],n.at[6]},{n.at[8],n.at[9],n.at[10]}};
-                            if(sp->second->flags&1u){float fx=cam.x-at[0],fz=cam.z-at[2];const float fl=std::sqrt(fx*fx+fz*fz);if(fl>1e-4f){fx/=fl;fz/=fl;}else{fx=0.f;fz=1.f;}
-                                const float b[3][3]{{fz,0.f,-fx},{0.f,1.f,0.f},{fx,0.f,fz}};for(int i=0;i<3;++i)for(int k=0;k<3;++k)axes[i][k]=b[i][k];}
+                            if(sp->second->flags&1u){const auto fw=viewer.camera().forward();viewer::billboard_axes(axes,fw.x,fw.y,fw.z);} // SplineIndicator::Cull 0x827B1A00
                             frame.add(*sp->second,st->second.ribbon,axes,at,trail_style.colour_texture,trail_style.background_texture);
                         }
                         // type 1: a world-space arena spline (S.K.A.T.E.'s glowing outline of the arena on the ground; the user's retail capture).
@@ -12948,6 +12947,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto component=[&](int a){return ((segment[0][a]*t+segment[1][a])*t+segment[2][a])*t+segment[3][a];};
                         if(!shape)return component(axis);
                         return axis==0?-component(2):axis==2?component(0):component(1);};
+                    // A billboard shape (its visual_indicators_sk82 header bit 0; user play 2026-11-20: "the arrows on challenges should
+                    // follow the camera like billboards"): SplineIndicator::Cull 0x827B1A00's rows from the camera's view direction, the
+                    // locator's Y column kept, no host turn. Rows = local axes in world (the transform's columns).
+                    const auto billboard_rows=[&](std::uint64_t guid,const auto& transform,float (&rows)[3][3]){
+                        if(!options.game_big_dir||!(viewer::indicator_spline_flags(*options.game_big_dir,guid)&1u))return false;
+                        for(int axis=0;axis<3;++axis)for(int row=0;row<3;++row)rows[axis][row]=transform[axis*4+row];
+                        const auto fw=viewer.camera().forward();viewer::billboard_axes(rows,fw.x,fw.y,fw.z);
+                        static std::set<std::uint64_t> told;if(told.insert(guid).second)std::cout<<"MISSION_INDICATOR spline "<<std::hex<<guid<<std::dec<<" billboards (header bit 0) at "<<transform[12]<<','<<transform[13]<<','<<transform[14]<<std::endl;
+                        return true;};
                     // User's retail-reference correction: the endpoint arrow appears when the leader reaches its endpoint.
                     const auto& mission_definition=mission_host->definition();
                     if (mission_host->finish_arrow_shown() && mission_definition.endpoint_indicator && options.game_big_dir) {
@@ -12967,12 +12975,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             // Owned cubic coefficients and transform. Strip width and leader-end visibility
                             // use the provisional host presentation until the SplineIndicator draw path is ported.
                             std::vector<ftl_ribbon::V3> points;
+                            float bb[3][3]{};const bool billboard=billboard_rows(endpoint.spline_guid,endpoint.transform,bb);
                             const auto sample=[&](const viewer::IndicatorCubic& segment,float t) {
                                 ftl_ribbon::V3 world{};
                                 for (int row=0;row<3;++row) {
                                     world[row]=endpoint.transform[12+row];
                                     for (int axis=0;axis<3;++axis)
-                                        world[row]+=endpoint.transform[axis*4+row]*arrow_local(segment,t,axis,true);
+                                        world[row]+=billboard?bb[axis][row]*arrow_local(segment,t,axis,false):endpoint.transform[axis*4+row]*arrow_local(segment,t,axis,true);
                                 }
                                 points.push_back(world);
                             };
@@ -13018,10 +13027,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             }
                             if(!found->second||found->second->empty())continue;
                             std::vector<ftl_ribbon::V3> points;
+                            float bb[3][3]{};const bool billboard=vi.source==0&&billboard_rows(vi.spline_guid,vi.transform,bb);
                             const auto sample=[&](const viewer::IndicatorCubic& segment,float t){
                                 ftl_ribbon::V3 world{};
                                 for(int row=0;row<3;++row){world[row]=vi.transform[12+row];
-                                    for(int axis=0;axis<3;++axis)world[row]+=vi.transform[axis*4+row]*arrow_local(segment,t,axis,vi.source==0);}
+                                    for(int axis=0;axis<3;++axis)world[row]+=billboard?bb[axis][row]*arrow_local(segment,t,axis,false):vi.transform[axis*4+row]*arrow_local(segment,t,axis,vi.source==0);}
                                 points.push_back(world);};
                             for(const auto& segment:*found->second)for(int k=0;k<trail_style.samples;++k)sample(segment,static_cast<float>(k)/trail_style.samples);
                             sample(found->second->back(),1.f);
@@ -13036,7 +13046,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // byte +8777 set are included (INFERRED: not the sign-up group). How (RECOVERED, the skate.Park marker path below):
                     // SplineIndicator::Update 0x827B1B70 with the indicator's visualindicators settings (i_clipvalues fade, half-width, intensity,
                     // crossed strips) drawn by spline_defaultVS; colour key -1 -> the blue ribbon_spline_colour (visual_indicator_blue / _bg_blue).
-                    // PROVISIONAL: the billboard turn (mBillboard, spline header bit 0) as a yaw toward the camera; the point of interest = the camera.
+                    // The billboard (spline header bit 0) is SplineIndicator::Cull 0x827B1A00's (RECOVERED, viewer::billboard_axes); the point
+                    // of interest = the camera (PROVISIONAL).
                     if(options.game_big_dir&&!mission_host->active_mission()){
                         // ==== career story ==== by default the rows are the run-time tables' (each challenge's SignUpIndicator -> ribbon_indicator
                         // / ribbon_spline in db.big, at its sign-up locator: mission_npcs.hpp); the converted table only with --mission-bundle.
@@ -13071,10 +13082,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 st=emblem_styles.emplace(e->indicator,rs).first;}
                             if(!sp->second||sp->second->control_points.empty()||!st->second.valid)continue;
                             const auto& spline=*sp->second;const auto& rs=st->second;
-                            // the billboard yaw: local +Z (the shape's plane normal) toward the camera on the ground plane, Y up
-                            float fx=cam.x-e->at[0],fz=cam.z-e->at[2];const float fl=std::sqrt(fx*fx+fz*fz);if(fl>1e-4f){fx/=fl;fz/=fl;}else{fx=0.f;fz=1.f;}
-                            if(!(spline.flags&1u)){fx=0.f;fz=1.f;}
-                            const float axes[3][3]{{fz,0.f,-fx},{0.f,1.f,0.f},{fx,0.f,fz}};
+                            // the billboard (spline header bit 0): SplineIndicator::Cull 0x827B1A00's rows from the camera's view direction
+                            float axes[3][3]{{1.f,0.f,0.f},{0.f,1.f,0.f},{0.f,0.f,1.f}};
+                            if(spline.flags&1u){const auto fw=viewer.camera().forward();viewer::billboard_axes(axes,fw.x,fw.y,fw.z);}
                             frame.add(spline,rs,axes,e->at,trail_style.colour_texture,trail_style.background_texture); // location_ribbon.hpp
                         }
                         frame.append_to(ribbon,ribbon_batches); // 0x827AFC80: every back (darken) pass, then every front (default) pass
@@ -13177,8 +13187,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 if(!look.spline)continue;
                                 const std::array<float,3> at{vi->transform[12],vi->transform[13],vi->transform[14]};
                                 float axes[3][3]{{vi->transform[0],vi->transform[1],vi->transform[2]},{vi->transform[4],vi->transform[5],vi->transform[6]},{vi->transform[8],vi->transform[9],vi->transform[10]}};
-                                if(look.spline->flags&1u){float fx=cam.x-at[0],fz=cam.z-at[2];const float fl=std::sqrt(fx*fx+fz*fz);if(fl>1e-4f){fx/=fl;fz/=fl;}else{fx=0.f;fz=1.f;}
-                                    const float b[3][3]{{fz,0.f,-fx},{0.f,1.f,0.f},{fx,0.f,fz}};for(int i=0;i<3;++i)for(int k=0;k<3;++k)axes[i][k]=b[i][k];}
+                                if(look.spline->flags&1u){const auto fw=viewer.camera().forward();viewer::billboard_axes(axes,fw.x,fw.y,fw.z);} // Cull 0x827B1A00
                                 add(look,axes,at,0);++ribbons_drawn;}
                         }
                         const auto base_back=static_cast<std::uint32_t>(ribbon.size());ribbon.insert(ribbon.end(),back_v.begin(),back_v.end());
@@ -14952,6 +14961,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         {static const std::optional<std::uint64_t> test_at=[]()->std::optional<std::uint64_t>{char* v=nullptr;std::size_t n=0; // ==== career story ==== diagnostic: SKATE3_PLAYER_TAKEDOWN_AT=<tick> bails the player as an AI bump does
                             std::optional<std::uint64_t> r;if(_dupenv_s(&v,&n,"SKATE3_PLAYER_TAKEDOWN_AT")==0&&v)r=std::strtoull(v,nullptr,10);std::free(v);return r;}();
                          static bool test_done=false;if(test_at&&!test_done&&mission_host&&mission_host->active_mission()&&lab.ticks()>=*test_at){test_done=true;lw_takedown=std::array<float,3>{0.f,0.f,1.f};std::cout<<"TEST player takedown at tick "<<lab.ticks()<<'\n';}}
+#if defined(SKATE3_HAS_CHALLENGE)
+                        if(lw_system->set_pedestrians_hidden(story_nis.has_value())){lw_posed=false; // ==== cutscenes ==== no walk-by pedestrians in a story scene
+                            std::cout<<"STORY_NIS pedestrians "<<(story_nis?"hidden":"shown again")<<std::endl;}
+#endif
                         if(dt>0.f||!lw_posed){lw_system->pose(viewer,alpha,dt/lab.timestep());lw_posed=true;} // the population moves on physics ticks ...
                         else lw_system->pose_between(viewer,alpha);                                    // ... ==== career story ==== the AI skaters are blended between them
 #if defined(SKATE3_HAS_CHALLENGE)
