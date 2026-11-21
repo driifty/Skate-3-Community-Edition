@@ -1,3 +1,11 @@
+BUGFIX-NOV20B MERGED INTO MAIN 4679716 (2026-11-21, same side session; user: "push your current fixes first to main then start on ts").
+- Rebased twice onto main (career-story merge 1214b0f, then its HANDOFF 400dc97; only HANDOFF.md conflicted, every entry kept),
+  merged --no-ff: grind sound material, LB music rows, save icon at TU3's saves, angry peds, the challenge result's pause and
+  untinted blur (research/BUGFIX_NOV20B.md). Test build ctest 221 / 221 on the rebased tree; build-main Release rebuilt, ctest
+  222 / 222. Not pushed to GitHub; playtest (build-dist) not rebuilt. The user played round 1 ("the rb menu is now fixed").
+- Branch bugfix-nov20b, its worktree and test build stay for the next items (startup language select / autosave warning / DLC
+  scan; board throws hitting peds).
+
 CAREER-STORY SIGN-UP CAMERA + INDICATOR BILLBOARDS + CUTSCENE PEDESTRIANS MERGED INTO MAIN 1214b0f1 (2026-11-21, coordinator;
 user: "his camera is on the floor", "the arrows on challenges should follow the camera like billboards", "peds should dissapear
 in cutscenes", then "Game's closed, go").
