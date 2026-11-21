@@ -74,6 +74,14 @@ const std::uint32_t map_world_frag_spv[] =
 const std::uint32_t map_character_frag_spv[] =
 #include "map_character.frag.spv.inc"
     ;
+// The same two fragment shaders without the subgroup-vote skip (research/PERFORMANCE.md): for a device whose fragment stage has no
+// subgroup vote operations.
+const std::uint32_t map_worldplain_frag_spv[] =
+#include "map_worldplain.frag.spv.inc"
+    ;
+const std::uint32_t map_characterplain_frag_spv[] =
+#include "map_characterplain.frag.spv.inc"
+    ;
 const std::uint32_t ui_vert_spv[] =
 #include "ui.vert.spv.inc"
     ;
@@ -331,6 +339,39 @@ struct VulkanRenderer::Impl {
     // presentation start and the end; averages go to stdout every 120 frames.
     VkQueryPool timing_pool = VK_NULL_HANDLE;
     std::array<bool, frames_in_flight> timing_written{};
+    // HOST diagnostic (SKATE3_GPU_PASSES=1, research/PERFORMANCE.md): a timestamp at every draw() checkpoint (0..31, ALL_COMMANDS);
+    // GPU_PASSES prints, every 120 frames, the mean GPU milliseconds between each checkpoint and the previous one written.
+    static constexpr std::uint32_t pass_marks = 32;
+    VkQueryPool passes_pool = VK_NULL_HANDLE;
+    std::array<std::array<bool, pass_marks>, frames_in_flight> passes_written{};
+    std::array<double, pass_marks> passes_ms{};
+    std::array<std::uint32_t, pass_marks> passes_from{};
+    std::uint32_t passes_frames = 0;
+    void read_passes() {
+        if (!passes_pool) return;
+        auto& written = passes_written[frame];
+        std::int32_t previous = -1;
+        std::uint64_t previous_t = 0;
+        bool any = false;
+        for (std::uint32_t n = 0; n < pass_marks; ++n) {
+            if (!written[n]) continue;
+            std::uint64_t t = 0;
+            if (vkGetQueryPoolResults(device, passes_pool, frame * pass_marks + n, 1, sizeof t, &t, sizeof t, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) continue;
+            if (previous >= 0) { passes_ms[n] += static_cast<double>(t - previous_t) * static_cast<double>(limits.timestampPeriod) * 1e-6; passes_from[n] = static_cast<std::uint32_t>(previous); }
+            previous = static_cast<std::int32_t>(n);
+            previous_t = t;
+            any = true;
+        }
+        written.fill(false);
+        if (!any || ++passes_frames < 120) return;
+        double total = 0.0;
+        std::cout << "GPU_PASSES";
+        for (std::uint32_t n = 0; n < pass_marks; ++n)
+            if (passes_ms[n] > 0.0) { std::cout << ' ' << passes_from[n] << '-' << n << ' ' << passes_ms[n] / passes_frames; total += passes_ms[n]; }
+        std::cout << " total " << total / passes_frames << "\n";
+        passes_ms.fill(0.0);
+        passes_frames = 0;
+    }
     double timing_frame_ms = 0.0, timing_present_ms = 0.0;
     std::uint32_t timing_frames = 0;
     // The same print's CPU side: the time between draw calls and the time draw blocks in the
@@ -360,6 +401,25 @@ struct VulkanRenderer::Impl {
     std::array<Buffer, frames_in_flight> debug_lines{};
     std::array<void*, frames_in_flight> debug_mapped{};
     std::array<Buffer, frames_in_flight> board_vertices{};
+    // FrameParams::board_vertex_changes per frame slot (research/PERFORMANCE.md): the ranges written by the host since the slot's buffer
+    // was last filled; `board_stale` = fill it whole. Every draw call notes its changes into every slot first, so a slot that is filled
+    // gets all changes made while it was in flight.
+    std::array<std::vector<std::pair<std::uint32_t, std::uint32_t>>, frames_in_flight> board_pending{};
+    std::array<bool, frames_in_flight> board_stale{true, true};
+    std::array<std::size_t, frames_in_flight> board_filled_count{};
+    void note_board_changes(const FrameParams& p) {
+        if (!p.board_vertex_changes_known) {
+            board_stale.fill(true);
+            for (auto& v : board_pending) v.clear();
+            return;
+        }
+        for (std::size_t k = 0; k < frames_in_flight; ++k) {
+            if (board_stale[k]) continue;
+            auto& v = board_pending[k];
+            v.insert(v.end(), p.board_vertex_changes.begin(), p.board_vertex_changes.end());
+            if (v.size() > 8192) { v.clear(); board_stale[k] = true; }
+        }
+    }
     // Dynamic shadows and deck occlusion (research/SHADOWS.md).
     VkFormat shadow_ds_format = VK_FORMAT_UNDEFINED;
     VkImage shadow_ds = VK_NULL_HANDLE;
@@ -392,6 +452,20 @@ struct VulkanRenderer::Impl {
         std::vector<CullRun> runs;                       // the visible blocks' index ranges, merged where contiguous
     } world_shadow;
     std::uint32_t world_shadow_fits = 0; // the one-time WORLD_SHADOW log line describes the 120th fit since the map upload
+    // HOST performance (research/PERFORMANCE.md 4.15): the map is a pure function of what record_world_shadow_pass draws from (the
+    // caster transform, the draw ranges, the map geometry, the pipeline, the image), so a frame whose inputs equal the last recorded
+    // pass's bit for bit keeps the image instead of drawing the same depths again (an idle camera: the fit is texel-snapped).
+    // SKATE3_WORLD_SHADOW_REUSE=0 draws it every frame.
+    struct WorldShadowKept {
+        bool valid = false, draw = false;
+        Mat4 caster{};
+        std::vector<CullRun> runs;
+        std::uint64_t geometry = 0;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        VkImage image = VK_NULL_HANDLE;
+    } world_shadow_kept;
+    std::uint64_t map_geometry_generation = 0; // bumped by every map vertex / index upload or release
+    std::uint64_t world_shadow_reused = 0, world_shadow_recorded = 0;
     // Diagnostic (HOST): SKATE3_WORLD_SHADOW_DUMP=<png> writes the map once, at the SKATE3_WORLD_SHADOW_DUMP_FRAME-th drawn pass
     // (default 300), as grey = 1 - depth (white = highest caster, black = cleared).
     std::string world_shadow_dump_path;
@@ -834,10 +908,61 @@ struct VulkanRenderer::Impl {
         std::cout << "FULLSCREEN_EXCLUSIVE " << (full_screen_exclusive ? "disallowed" : "not controllable (no VK_EXT_full_screen_exclusive)") << '\n';
     }
 
+    // The map fragment shaders: with the subgroup-vote skip when the fragment stage has subgroup vote operations (every current
+    // desktop driver), else the *plain build of the same source (research/PERFORMANCE.md).
+    bool fragment_subgroup_vote() const {
+        VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        properties.pNext = &subgroup;
+        vkGetPhysicalDeviceProperties2(physical, &properties);
+        char* v = nullptr; std::size_t n = 0; // SKATE3_SUBGROUP_VOTE=0: the plain shaders (A / B, tests)
+        const bool off = _dupenv_s(&v, &n, "SKATE3_SUBGROUP_VOTE") == 0 && v && *v == '0'; std::free(v);
+        return !off && (subgroup.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) && (subgroup.supportedOperations & VK_SUBGROUP_FEATURE_VOTE_BIT);
+    }
+    std::span<const std::uint32_t> map_world_frag() const {
+        static const bool vote = fragment_subgroup_vote();
+        return vote ? std::span<const std::uint32_t>(map_world_frag_spv) : std::span<const std::uint32_t>(map_worldplain_frag_spv);
+    }
+    std::span<const std::uint32_t> map_character_frag() const {
+        static const bool vote = fragment_subgroup_vote();
+        return vote ? std::span<const std::uint32_t>(map_character_frag_spv) : std::span<const std::uint32_t>(map_characterplain_frag_spv);
+    }
+
     std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags wanted) const {
         for (std::uint32_t i = 0; i < memory_properties.memoryTypeCount; ++i)
             if ((bits & (1u << i)) && (memory_properties.memoryTypes[i].propertyFlags & wanted) == wanted) return i;
         throw std::runtime_error("Vulkan: no suitable memory type");
+    }
+
+    // HOST performance (research/PERFORMANCE.md): host-written buffers the GPU reads every frame (the dynamic board / character /
+    // actor vertex stream) go to device-local memory the CPU can map (ReBAR / the 256 MB BAR window) when there is one: the shadow
+    // and scene passes then read them from VRAM instead of across PCIe. The same bytes either way. SKATE3_DEVICE_MAPPED=0: never.
+    Buffer make_buffer_device_mapped(VkDeviceSize size, VkBufferUsageFlags usage) {
+        static const bool allowed = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_DEVICE_MAPPED") == 0 && v && *v == '0'; std::free(v); return !off; }();
+        constexpr VkMemoryPropertyFlags mapped = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        if (allowed) {
+            Buffer b;
+            b.size = size;
+            VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            info.size = size;
+            info.usage = usage;
+            info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            check(vkCreateBuffer(device, &info, nullptr, &b.buffer), "vkCreateBuffer");
+            VkMemoryRequirements req;
+            vkGetBufferMemoryRequirements(device, b.buffer, &req);
+            for (std::uint32_t i = 0; i < memory_properties.memoryTypeCount; ++i) {
+                const auto flags = memory_properties.memoryTypes[i].propertyFlags;
+                if (!(req.memoryTypeBits & (1u << i)) || (flags & (mapped | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) != (mapped | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) continue;
+                VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+                alloc.allocationSize = req.size;
+                alloc.memoryTypeIndex = i;
+                if (vkAllocateMemory(device, &alloc, nullptr, &b.memory) != VK_SUCCESS) { b.memory = VK_NULL_HANDLE; break; } // heap full: host memory
+                check(vkBindBufferMemory(device, b.buffer, b.memory, 0), "vkBindBufferMemory");
+                return b;
+            }
+            vkDestroyBuffer(device, b.buffer, nullptr);
+        }
+        return make_buffer(size, usage, mapped);
     }
 
     Buffer make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props) {
@@ -882,6 +1007,45 @@ struct VulkanRenderer::Impl {
         check(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit(upload)");
         check(vkQueueWaitIdle(queue), "vkQueueWaitIdle(upload)");
         vkFreeCommandBuffers(device, command_pool, 1, &cb);
+    }
+
+    // HOST performance (research/PERFORMANCE.md): uploads made between frames (the object dropper / world DMO props) without draining
+    // the GPU. The data goes to a staging buffer now; the next draw copies it into the target at the start of its command buffer,
+    // behind a barrier on the earlier frames' vertex / index reads (queue order, as update_dynamic_prop_vertices). The target keeps
+    // its memory while the data fits and is re-made 1.5x larger otherwise; the replaced buffer and the used staging buffers are freed
+    // once the frames that may read them have completed (retired[slot], after that slot's fence). The next frame draws the same bytes
+    // the old wait-idle upload gave it. SKATE3_PROP_UPLOAD=sync keeps the old upload.
+    struct PendingCopy { Buffer staging; VkBuffer target{}; VkDeviceSize size{}; };
+    std::vector<PendingCopy> pending_copies;
+    std::array<std::vector<Buffer>, frames_in_flight> retired;
+    static bool sync_prop_upload() {
+        static const bool sync = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_PROP_UPLOAD") == 0 && v && std::string_view(v) == "sync"; std::free(v); return on; }();
+        return sync;
+    }
+    void upload_deferred(Buffer& target, const void* data, VkDeviceSize size, std::uint32_t count, VkBufferUsageFlags usage) {
+        if (sync_prop_upload()) { upload(target, data, size, count, usage); return; }
+        const std::size_t last_submitted = (frame + frames_in_flight - 1) % frames_in_flight; // its fence covers every frame before it
+        if (size == 0) {
+            if (target.buffer) retired[last_submitted].push_back(target);
+            target = {};
+            return;
+        }
+        if (!target.buffer || target.size < size) {
+            if (target.buffer) retired[last_submitted].push_back(target);
+            target = make_buffer(size + size / 2, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        }
+        target.count = count;
+        Buffer staging = make_buffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        void* mapped = nullptr;
+        check(vkMapMemory(device, staging.memory, 0, size, 0, &mapped), "vkMapMemory(staging)");
+        std::memcpy(mapped, data, static_cast<std::size_t>(size));
+        vkUnmapMemory(device, staging.memory);
+        pending_copies.push_back({staging, target.buffer, size});
+    }
+    void release_pending_uploads() { // with the device idle
+        for (auto& c : pending_copies) destroy(c.staging);
+        pending_copies.clear();
+        for (auto& list : retired) { for (auto& b : list) destroy(b); list.clear(); }
     }
 
     void upload(Buffer& target, const void* data, VkDeviceSize size, std::uint32_t count,
@@ -1331,6 +1495,17 @@ struct VulkanRenderer::Impl {
             } else std::cout << "GPU_TIMING unavailable: no graphics-queue timestamps\n";
         }
         render_stats = timing && *timing && *timing != '0';
+        {
+            char* passes = nullptr;
+            std::size_t passes_length = 0;
+            if (_dupenv_s(&passes, &passes_length, "SKATE3_GPU_PASSES") == 0 && passes && *passes == '1' && limits.timestampComputeAndGraphics) {
+                VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                q.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                q.queryCount = frames_in_flight * pass_marks;
+                check(vkCreateQueryPool(device, &q, nullptr, &passes_pool), "vkCreateQueryPool(GPU passes)");
+            }
+            std::free(passes);
+        }
         std::free(timing);
         char* stats = nullptr;
         std::size_t stats_length = 0;
@@ -1519,6 +1694,7 @@ struct VulkanRenderer::Impl {
         make_image(tile, shadow_ds_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, world_shadow_ds, world_shadow_ds_memory, world_shadow_ds_view);
         world_shadow_depth_view = make_view(world_shadow_ds, shadow_ds_format, VK_IMAGE_ASPECT_DEPTH_BIT);
+        world_shadow_kept.valid = false; // a new image: nothing drawn into it yet
         // 827F7F90 (created when S+0 turns 1, 827FFFB0): the shadow manager's +128, 1024 x 512 G16R16 (EDRAM G16R16_EDRAM, texture
         // G16R16), linear filter, no depth: shadowAtlasExponential. HOST: allocated once and cleared while the far set is off.
         make_image(Extent{2 * shadow_tile, shadow_tile}, shadow_blur_format, colour_use | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
@@ -1834,6 +2010,7 @@ struct VulkanRenderer::Impl {
             if (*view) { vkDestroyImageView(device, *view, nullptr); *view = VK_NULL_HANDLE; }
         destroy_image(shadow_ds, shadow_ds_memory, shadow_ds_view);
         destroy_image(world_shadow_ds, world_shadow_ds_memory, world_shadow_ds_view);
+        world_shadow_kept.valid = false;
         destroy(world_shadow_dump);
         destroy_image(shadow_raw, shadow_raw_memory, shadow_raw_view);
         destroy_image(shadow_tile_image, shadow_tile_memory, shadow_tile_view);
@@ -2253,6 +2430,33 @@ struct VulkanRenderer::Impl {
     // view and this matrix; WorldShadowView vt+16 827FD170 while drawing; Resolve(depth). Recorded every frame so the image keeps
     // a valid layout; with the pass off it stays cleared (every shadowWorld tap lit).
     void record_world_shadow_pass(VkCommandBuffer cb) {
+        static const bool reuse = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_WORLD_SHADOW_REUSE") == 0 && v && *v == '0'; std::free(v); return !off; }();
+        const auto same_runs = [this] {
+            const auto& a = world_shadow_kept.runs;
+            const auto& b = world_shadow.runs;
+            if (a.size() != b.size()) return false;
+            for (std::size_t i = 0; i < a.size(); ++i)
+                if (a[i].first != b[i].first || a[i].count != b[i].count || a[i].cull_back != b[i].cull_back) return false;
+            return true;
+        };
+        auto& kept = world_shadow_kept;
+        if (world_shadow_recorded + world_shadow_reused == 1999)
+            std::printf("WORLD_SHADOW reuse: %llu of the first 1999 passes kept the map (SKATE3_WORLD_SHADOW_REUSE=0 draws every one)\n",
+                        static_cast<unsigned long long>(world_shadow_reused));
+        if (reuse && world_shadow_dump_path.empty() && kept.valid && kept.draw == world_shadow.draw && kept.geometry == map_geometry_generation &&
+            kept.pipeline == world_shadow_caster_pipeline && kept.image == world_shadow_ds &&
+            (!world_shadow.draw || (std::memcmp(kept.caster.data(), world_shadow.caster.data(), sizeof(float) * 16) == 0 && same_runs()))) {
+            ++world_shadow_reused; // the image holds these depths, in DEPTH_STENCIL_READ_ONLY_OPTIMAL since that pass
+            return;
+        }
+        kept.valid = true;
+        kept.draw = world_shadow.draw;
+        kept.caster = world_shadow.caster;
+        kept.runs = world_shadow.runs;
+        kept.geometry = map_geometry_generation;
+        kept.pipeline = world_shadow_caster_pipeline;
+        kept.image = world_shadow_ds;
+        ++world_shadow_recorded;
         constexpr VkImageAspectFlags depth_aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
         const VkPipelineStageFlags2 ds_stages = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         const VkAccessFlags2 ds_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
@@ -2949,8 +3153,7 @@ struct VulkanRenderer::Impl {
         const auto hash_words=[](std::span<const std::uint32_t> words){return cache_hash(std::span<const char>(reinterpret_cast<const char*>(words.data()),words.size()*sizeof(std::uint32_t)));};
         // Keyed by every map shader variant: the world vertex / fragment pair and the character fragment shader (map.vert is the first key).
         std::uint64_t variants=14695981039346656037ull;
-        for(const auto words:{std::span<const std::uint32_t>(map_world_vert_spv),std::span<const std::uint32_t>(map_world_frag_spv),
-                              std::span<const std::uint32_t>(map_character_frag_spv)}){variants^=hash_words(words);variants*=1099511628211ull;}
+        for(const auto words:{std::span<const std::uint32_t>(map_world_vert_spv),map_world_frag(),map_character_frag()}){variants^=hash_words(words);variants*=1099511628211ull;}
         VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
         // The enabled device features are part of the driver's pipeline key: a BC-enabled device (world textures) misses every entry a
         // device without it saved, and the driver did not add the new pipelines to the shared blob (2 s per load, 2026-11-10).
@@ -3071,8 +3274,11 @@ struct VulkanRenderer::Impl {
         map_opaque_visible = {}; map_blend_visible = {};
         map_blend_drawn = 0; map_islands = false;
         destroy(map_vertices);
+        ++map_geometry_generation; world_shadow_kept.valid = false; // ==== performance ==== the world shadow map's geometry
         destroy(prop_vertices); destroy(prop_indices);
+        release_pending_uploads();
         for (auto& b : board_vertices) destroy(b);
+        board_stale.fill(true);
         model_vertex_first = model_vertex_count = 0;
         destroy(map_indices);
         destroy(map_materials);
@@ -3671,10 +3877,12 @@ struct VulkanRenderer::Impl {
 
         upload(map_vertices, data.vertices.data(), data.vertices.size() * sizeof(assets::SkateVertex),
                static_cast<std::uint32_t>(data.vertices.size()),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,progress);
+        ++map_geometry_generation; world_shadow_kept.valid = false; // ==== performance ==== the world shadow map's geometry
         std::vector<std::uint32_t> indices(data.opaque_indices);
         indices.insert(indices.end(), data.blend_indices.begin(), data.blend_indices.end());
         indices.insert(indices.end(), data.hair_indices.begin(), data.hair_indices.end());
         upload(map_indices, indices.data(), indices.size() * 4, static_cast<std::uint32_t>(indices.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,progress);
+        ++map_geometry_generation; world_shadow_kept.valid = false;
         map_total_opaque_indices = static_cast<std::uint32_t>(data.opaque_indices.size());
         map_opaque_indices = data.map_opaque_count;
         map_blend_indices = data.map_blend_count;
@@ -3995,7 +4203,7 @@ struct VulkanRenderer::Impl {
         // one (map_world.vert / .frag: the map and prop buffers) or the character one (map.vert + map_character.frag: the actor and board
         // ranges). HOST: the driver compiles them on parallel workers (the pipeline cache is internally synchronized and a compile
         // shares no state), the largest (character) shaders first; the pipelines and their states are unchanged.
-        const std::span<const std::uint32_t> wv=map_world_vert_spv,wf=map_world_frag_spv,cv=map_vert_spv,cf=map_character_frag_spv;
+        const std::span<const std::uint32_t> wv=map_world_vert_spv,wf=map_world_frag(),cv=map_vert_spv,cf=map_character_frag();
         {
             load_map_pipeline_cache();
             const std::array<std::function<VkPipeline()>,mp_count> jobs{
@@ -4361,6 +4569,7 @@ struct VulkanRenderer::Impl {
     // `offscreen` (draw_offscreen): the frame is drawn into offscreen_targets at that size and read back into `capture`; the
     // swapchain is not acquired, written or presented, so the window keeps showing the last presented frame.
     bool draw(const FrameParams& p, Capture* capture, const Extent* offscreen = nullptr) {
+        note_board_changes(p); // first: the host counts these changes as taken by this call, whatever happens below
         if (offscreen) {
             if (!capture || !offscreen->width || !offscreen->height) return false;
         } else {
@@ -4377,6 +4586,8 @@ struct VulkanRenderer::Impl {
         const VkResult fence_waited = vkWaitForFences(device, 1, &in_flight[frame], VK_TRUE, UINT64_MAX);
         if (fence_waited == VK_ERROR_DEVICE_LOST) report_checkpoints("vkWaitForFences");
         check(fence_waited, "vkWaitForFences");
+        for (auto& b : retired[frame]) destroy(b); // their last readers / copies were in this slot's previous frame or earlier
+        retired[frame].clear();
         if (map_sets[frame]) map_set = map_sets[frame]; // this frame's set: its last use has completed
         stream_frame_begin();
         const auto fenced = timing_pool ? timing_clock::now() : timing_clock::time_point{};
@@ -4546,13 +4757,33 @@ struct VulkanRenderer::Impl {
             const VkDeviceSize size = p.board_vertices.size_bytes();
             if (buffer.size < size) {
                 destroy(buffer);
-                buffer = make_buffer(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                buffer = make_buffer_device_mapped(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+                board_stale[frame] = true;
             }
             void* mapped = nullptr;
             check(vkMapMemory(device, buffer.memory, 0, size, 0, &mapped), "vkMapMemory(board)");
-            std::memcpy(mapped, p.board_vertices.data(), static_cast<std::size_t>(size));
+            auto& pending = board_pending[frame];
+            if (board_stale[frame] || board_filled_count[frame] != p.board_vertices.size()) {
+                std::memcpy(mapped, p.board_vertices.data(), static_cast<std::size_t>(size));
+            } else { // only the ranges written since this slot was filled (merged, in order)
+                std::sort(pending.begin(), pending.end());
+                const std::size_t n = p.board_vertices.size();
+                std::size_t i = 0;
+                while (i < pending.size()) {
+                    std::size_t first = pending[i].first, end = std::size_t{pending[i].first} + pending[i].second;
+                    for (++i; i < pending.size() && pending[i].first <= end; ++i) end = std::max(end, std::size_t{pending[i].first} + pending[i].second);
+                    end = std::min(end, n);
+                    if (first < end)
+                        std::memcpy(static_cast<assets::SkateVertex*>(mapped) + first, p.board_vertices.data() + first, (end - first) * sizeof(assets::SkateVertex));
+                }
+            }
+            static const bool verify_upload = [] { char* v = nullptr; std::size_t l = 0; const bool on = _dupenv_s(&v, &l, "SKATE3_VERIFY_BOARD_UPLOAD") == 0 && v && *v == '1'; std::free(v); return on; }();
+            if (verify_upload && std::memcmp(mapped, p.board_vertices.data(), static_cast<std::size_t>(size)) != 0)
+                std::cout << "BOARD_UPLOAD_MISMATCH slot " << frame << " vertices " << p.board_vertices.size() << '\n';
             vkUnmapMemory(device, buffer.memory);
+            pending.clear();
+            board_stale[frame] = false;
+            board_filled_count[frame] = p.board_vertices.size();
             board_base = -static_cast<std::int32_t>(model_vertex_first);
         }
         fit_world_shadow_frame(p.world_shadow);
@@ -4568,23 +4799,36 @@ struct VulkanRenderer::Impl {
         ++checkpoint_frame;
         const auto checkpoint = [&](std::uintptr_t pass) { // HOST diagnostic (report_checkpoints): marker = frame * 64 + pass
             if (cmd_set_checkpoint) cmd_set_checkpoint(cb, reinterpret_cast<const void*>(static_cast<std::uintptr_t>(checkpoint_frame * 64 + pass)));
+            if (passes_pool && pass < pass_marks) { // SKATE3_GPU_PASSES
+                vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, passes_pool, static_cast<std::uint32_t>(frame * pass_marks + pass));
+                passes_written[frame][pass] = true;
+            }
         };
+        if (passes_pool) { read_passes(); vkCmdResetQueryPool(cb, passes_pool, frame * pass_marks, pass_marks); }
         checkpoint(0);
-        if (!prop_vertex_updates.empty() && prop_vertices.buffer) { // update_dynamic_prop_vertices: in place, ahead of every pass
-            // The barriers' first scopes hold the earlier frames' commands on this queue (frames in flight still reading the buffer)
-            // and this frame's copies: no host wait.
+        if (!pending_copies.empty() || (!prop_vertex_updates.empty() && prop_vertices.buffer)) { // upload_deferred, then
+            // update_dynamic_prop_vertices: in place, ahead of every pass. The barriers' first scopes hold the earlier frames' commands
+            // on this queue (frames in flight still reading the buffers) and this frame's copies: no host wait.
             VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            before.srcAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+            before.srcAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
             before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
-            for (const auto& [offset, bytes] : prop_vertex_updates)
+            for (auto& c : pending_copies) { // a copy for a buffer replaced since (a later upload) is dropped
+                if (c.target == prop_vertices.buffer || c.target == prop_indices.buffer) {
+                    const VkBufferCopy region{0, 0, c.size};
+                    vkCmdCopyBuffer(cb, c.staging.buffer, c.target, 1, &region);
+                }
+                retired[frame].push_back(c.staging);
+            }
+            pending_copies.clear();
+            if (prop_vertices.buffer) for (const auto& [offset, bytes] : prop_vertex_updates)
                 for (std::size_t at = 0; at < bytes.size(); at += 65536) {
                     const auto n = std::min<std::size_t>(65536, bytes.size() - at); // vkCmdUpdateBuffer: <= 65536 bytes, multiples of 4
                     vkCmdUpdateBuffer(cb, prop_vertices.buffer, offset + at, n, bytes.data() + at);
                 }
             VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            after.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+            after.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 1, &after, 0, nullptr, 0, nullptr);
             prop_vertex_updates.clear();
         }
@@ -5755,10 +5999,12 @@ struct VulkanRenderer::Impl {
                 destroy(label_vertices[i]);
                 destroy(debug_lines[i]);
                 destroy(board_vertices[i]);
+                board_stale[i] = true;
             }
             destroy(collision);
             destroy(lines);
             destroy(prop_vertices); destroy(prop_indices);
+            release_pending_uploads();
             destroy(readback);
             if (collision_pipeline) vkDestroyPipeline(device, collision_pipeline, nullptr);
             if(bloom_pipeline)vkDestroyPipeline(device,bloom_pipeline,nullptr);
@@ -5779,6 +6025,7 @@ struct VulkanRenderer::Impl {
             if (masked_blur_set_layout) vkDestroyDescriptorSetLayout(device, masked_blur_set_layout, nullptr);
             if (present_pipeline) vkDestroyPipeline(device, present_pipeline, nullptr);
             if (timing_pool) vkDestroyQueryPool(device, timing_pool, nullptr);
+            if (passes_pool) vkDestroyQueryPool(device, passes_pool, nullptr);
             if (stats_pool) vkDestroyQueryPool(device, stats_pool, nullptr);
             if (blur_layout) vkDestroyPipelineLayout(device, blur_layout, nullptr);
             if (blur_pool) vkDestroyDescriptorPool(device, blur_pool, nullptr);
@@ -5872,8 +6119,8 @@ void VulkanRenderer::upload_dynamic_props(std::span<const assets::SkateVertex> v
     for (std::size_t k = 0; k < v.size(); ++k) impl_->prop_heights[k] = v[k].position[1];
     for (std::size_t k = 0; k + 2 < i.size(); k += 3)
         if (i[k] < v.size()) for (std::size_t c = 0; c < 3; ++c) if (i[k + c] < v.size()) impl_->prop_referenced[i[k + c]] = 1;
-    impl_->upload(impl_->prop_vertices, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()));
-    impl_->upload(impl_->prop_indices, i.data(), i.size_bytes(), static_cast<std::uint32_t>(i.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    impl_->upload_deferred(impl_->prop_vertices, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    impl_->upload_deferred(impl_->prop_indices, i.data(), i.size_bytes(), static_cast<std::uint32_t>(i.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
 }
 bool VulkanRenderer::update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex> v) {
     auto& m = *impl_;

@@ -816,6 +816,8 @@ void AptPlayer::flush_actions() {
 // ------------------------------------------------------------------ frame scripts
 
 void AptPlayer::run_action(AptInstance& self, std::uint32_t offset) {
+    // ==== merge career-story ==== main's fdfb4f4 and career-story's fe63156 fixed the same throwdownresults freeze; main's
+    // form is kept (queue_actions skips the exact running action, exception-safe), career-story's running_frame_ is dropped
     const auto outer = running_;
     running_ = {&self, offset};
     try { script_->run_frame_action(self, offset); } catch (...) { running_ = outer; throw; }

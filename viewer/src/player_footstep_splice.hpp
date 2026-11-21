@@ -138,7 +138,7 @@ public:
     PlayerFootstepSplice(const std::filesystem::path& db_big,const std::filesystem::path& audiofiles,const std::filesystem::path& root) {
         using namespace collision_asset_detail;
         const auto collision=load_collision_audio_tuning(db_big);surfaces_=collision.surface_footstep;
-        const auto db=skate3::assets::load_attrib_database(db_big);
+        const auto db_shared = skate3::assets::shared_attrib_database(db_big); const auto& db = *db_shared;
         const auto* owner=db.find_collection(0xC1831BDB6CB1B1EAull,0x1ABD2984D7248589ull);
         run_threshold_=word(db,owner,0x729D6290FB6A8E3Bull);mode_threshold_=word(db,owner,0xE82237E2D18B5C5Full);
         if(!value(db,owner,0x729D6290FB6A8E3Bull)||!value(db,owner,0xE82237E2D18B5C5Full))throw std::runtime_error("db.big: missing footstep mode thresholds");

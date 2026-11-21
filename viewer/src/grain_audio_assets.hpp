@@ -111,7 +111,7 @@ inline GrainAudioAssets load_grain_audio_assets(const std::filesystem::path& db_
                                                 const std::filesystem::path& decoded_grains,
                                                 bool decode_pcm = true) {
     using namespace detail;
-    auto db = assets::load_attrib_database(db_big);
+    const auto db_shared = assets::shared_attrib_database(db_big); const auto& db = *db_shared;
     GrainAudioAssets out;
 
     const auto* map = db.find_collection(kAudioSurfaceMapClass, kAudioSurfaceMapCollection);

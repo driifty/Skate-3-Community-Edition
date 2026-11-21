@@ -79,7 +79,7 @@ public:
               return archive.read(*entry);
           }()), samples_(load_aems_flip_samples(bank_, decoded, 0)), voices_(samples_, gain),
           patch_(bank_, "Class_Treatment", 0), base_gain_(std::clamp(gain, 0.f, 1.f)) {
-        const auto db = assets::load_attrib_database(db_big);
+        const auto db_shared = assets::shared_attrib_database(db_big); const auto& db = *db_shared;
         if (const auto* c = db.find_collection(0xC1831BDB6CB1B1EAull, 0xEE7B8A8A893A4E30ull)) {
             constexpr std::array<std::uint64_t, 3> keys{0x32F9111CBF746F34ull, 0xE4BC6FE030A553C4ull, 0x1F11951C2AF58CC7ull};
             for (std::size_t i = 0; i < keys.size(); ++i)

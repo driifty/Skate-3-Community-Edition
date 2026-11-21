@@ -45,7 +45,12 @@ public:
     explicit Aes128Decrypt(const std::uint8_t (&key)[16]);
     void block(const std::uint8_t* in, std::uint8_t* out) const;                     // ECB, one 16-byte block
     void cbc(const std::uint8_t* in, std::uint8_t* out, std::size_t size, std::uint8_t (&iv)[16]) const; // whole blocks only
+    // cbc() runs the CPU's AES instructions when it has them (AES is exact: the same bytes); this is the portable table version,
+    // also cbc()'s fallback (research/PERFORMANCE.md).
+    void cbc_portable(const std::uint8_t* in, std::uint8_t* out, std::size_t size, std::uint8_t (&iv)[16]) const;
+    static bool hardware_available();
 private:
+    void cbc_hardware(const std::uint8_t* in, std::uint8_t* out, std::size_t size, std::uint8_t (&iv)[16]) const;
     std::array<std::uint32_t, 44> round_keys_{};
 };
 

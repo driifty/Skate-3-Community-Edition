@@ -80,7 +80,7 @@ public:
 
     // The retail db.big's skater vault (`load_attrib_database`).
     [[nodiscard]] static Vault load(const std::filesystem::path& db_big) {
-        return Vault(std::make_shared<const skate3::assets::AttribDatabase>(skate3::assets::load_attrib_database(db_big)));
+        return Vault(skate3::assets::shared_attrib_database(db_big));
     }
 
     // A 4-byte attribute read as `f32` (0.0 from `DefaultDataArea`).

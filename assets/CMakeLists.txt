@@ -12,6 +12,7 @@ add_library(skate3_assets STATIC
   src/stats_backend.cpp
   src/bail_damage.cpp
   src/profile_progression.cpp
+  src/challenge_db.cpp
   src/retail_frontend_files.cpp
   src/trick_display.cpp
   src/hud_central.cpp
@@ -22,8 +23,10 @@ add_library(skate3_assets STATIC
   src/hud_spotfound.cpp
   src/hud_leaderboard.cpp
   src/hud_skate.cpp
+  src/hud_leaderboard_contest.cpp
   src/hud_abd.cpp
   src/hud_party.cpp
+  src/hud_dpo.cpp
   src/welcome_setup.cpp
   src/freeskate_options.cpp
   src/phone_list.cpp
@@ -112,6 +115,13 @@ add_executable(skate3_rx2_inspect tools/rx2_inspect.cpp)
 target_link_libraries(skate3_rx2_inspect PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_rx2_inspect PRIVATE /W4 /WX /permissive-)
+endif()
+
+# Read-only check of a challenge asset group (content/missions.big) through the district loader (geometry, collision, rails).
+add_executable(skate3_mission_hull_check tools/mission_hull_check.cpp)
+target_link_libraries(skate3_mission_hull_check PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_mission_hull_check PRIVATE /W4 /WX /permissive-)
 endif()
 
 # Read-only inventory of extracted character-creator RX2 arenas.
@@ -242,6 +252,15 @@ if(MSVC)
 endif()
 add_test(NAME trick_analyzer_tests COMMAND skate3_trick_analyzer_tests "${_cas_game_data}")
 
+# ==== loading tips ==== the loading screen's one-module-per-load choice (TU3 sub_82608598) always; the Coach Frank / hint texts
+# from the user's db.big when present (research/BUGFIX_NOV20.md section 8).
+add_executable(skate3_loading_tips_tests tests/loading_tips_tests.cpp)
+target_link_libraries(skate3_loading_tips_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_loading_tips_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME loading_tips_tests COMMAND skate3_loading_tips_tests "${_cas_game_data}")
+
 # ==== saves ==== SKATER.P round trips over the user's real saves (skipped when the folders are absent).
 add_executable(skate3_memcard_save_tests tests/memcard_save_tests.cpp)
 target_link_libraries(skate3_memcard_save_tests PRIVATE skate3_assets)
@@ -330,6 +349,14 @@ if(_cas_game_data AND EXISTS "${_cas_game_data}/big/db.big")
   set(_godhand_db "${_cas_game_data}/big/db.big")
 endif()
 add_test(NAME park_godhand_tests COMMAND skate3_park_godhand_tests ${_godhand_db})
+
+# ==== skate.Park editor ==== Duplicate: LB (UI action 29) + A clones in FE states 53 and 55 (no game data)
+add_executable(skate3_park_editor_input_tests tests/park_editor_input_tests.cpp)
+target_link_libraries(skate3_park_editor_input_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_park_editor_input_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME park_editor_input_tests COMMAND skate3_park_editor_input_tests)
 
 # ==== skate.Park editor ==== snapping (park_snap.hpp, TU3 SnappingBatch 0x8286F2E0): synthetic matcher tests always; the pieces'
 # snap points from content/parkassets.big (SKATE3_GAME_DATA_DIR, else the data folder beside the workspace) when present.

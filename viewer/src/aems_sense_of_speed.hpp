@@ -40,7 +40,7 @@ struct SenseOfSpeedTuning {
 
 inline SenseOfSpeedTuning load_sense_of_speed_tuning(const std::filesystem::path& db_big) {
     SenseOfSpeedTuning t;
-    const auto db = assets::load_attrib_database(db_big);
+    const auto db_shared = assets::shared_attrib_database(db_big); const auto& db = *db_shared;
     const auto* c = db.find_collection("aud_senseofspeed", "default");
     if (!c) throw std::runtime_error("db.big has no aud_senseofspeed default");
     const auto field = [&](std::uint32_t low) -> const assets::AttribValue* {

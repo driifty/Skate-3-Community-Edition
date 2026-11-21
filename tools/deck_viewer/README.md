@@ -2705,6 +2705,14 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   controller poll that many milliseconds late (0..500, 0 = none): every frame takes the newest pad-manager poll that is at least
   that old (until the scene's first poll is, the oldest one), for every slot and the menus. Scripted input is not delayed. A
   non-zero value logs `INPUT_DELAY <ms> ms on every controller`.
+- **Pad poll rate (config.ini [dev] `pad_poll_hz`, `--pad-poll-hz N`; 2026-11-18, research/PAD_POLL_RATE.md):** how often the
+  scene loop reads the pad manager. `60` (default) = once per game tick, as TU3 reads the pad once per timer tick (RECOVERED:
+  XamInputGetState's only caller chain ends in Sk8AppMan::TimerCallback 826D6098 on the timer thread): a frame that will run a
+  tick reads first, so each tick gets a fresh read (60 a second; 62 with online_speed; fewer in slow motion), and while the
+  game is held (menus, pause, the Free Play picker, the debug camera) a clock at the timer rate reads. `0` = every presented
+  frame (the old behaviour: up to max_fps). Other values = that many reads a second on a plain clock (0..1000). Frames between
+  reads keep the last read, so menus see each read once. The input delay line holds these reads; `--virtual-pad` scripts and
+  `PAD_STATE frame=` count them; with `--pad-trace` a `PAD_POLL` line a second gives reads / frames / game ticks per second.
 - **Exposure (config.ini `exposure_ev`, `--exposure-ev N`, Up / Down arrow in play; HOST, 2026-11-11):** picture brightness in EV
   stops, -3..3, default 0 = the retail image bit for bit. The scale 2^EV multiplies the frame exposure the game feeds its lit
   programs (`g_envattributes[2].x` = world exposure x basic exposure, push constant `extra.z` x `extra.y`): every native world

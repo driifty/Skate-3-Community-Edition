@@ -82,12 +82,23 @@ startup viewer.
 Anything else (a dev build in build\..., a run with a map argument) runs exactly as before.
 
 **The pack** (written by tools/make_playtest.py): `[exe][file bytes][index text][trailer "S3PLYPK1" + u64 index offset + u64
-index size + u64 0]`; index `S3PACK 1 <build id> <pack id>` then `<offset> <size> <hash> <path>` per file. The PE loader ignores
+index size + u64 0]`; index `S3PACK 1 <build id> <pack id>` then `<offset> <size> <hash> <path>` per file (`S3PACK 2` since
+2026-11-19: `<offset> <stored> <size> <hash> <path>`, deflated files, below). The PE loader ignores
 data after the image. The files are tools/playtest_files.txt: the playtest 236133 set (every file 31 hidden runs read, HANDOFF
 2026-11-11) without `private\game-data` (the ISO and DLC now) and without one PC's state; plus `skate3_controller_config.exe`.
-About 490 MB today (livingworld 130, npcs pros_f 200, work\retail-ui 80, menu 19, the default skater and shading 20): these are
+About 490 MB at first (livingworld 130, npcs pros_f 200, work\retail-ui 80, menu 19, the default skater and shading 20): these are
 the Tier 3 converted files of research/RETAIL_DIRECT.md. Each one that gets a direct reader leaves the list; the goal is an
 empty list and a ~15 MB exe.
+
+**Smaller exe (2026-11-19; user: "look into why my exe is so large, like its nearly half a GB ... try and get it smaller").**
+The program itself was 20 MB (the icon is a few KB); the rest was the pack. Two changes:
+- `S3PACK 2`: each line `<offset> <stored> <size> <hash> <path>`; a file is a zlib stream (level 9) when stored != size,
+  make_playtest.py keeps it raw unless deflate is strictly smaller, and the hash is of the file itself. playtest_layout.hpp
+  still reads `S3PACK 1` and inflates with the in-repo `assets::zlib_decompress` on up to 8 threads (the first start of a new
+  build only). 468 MB of packed files deflate to ~131 MB.
+- The 35 converted `private/npcs/pros_f` bundles (211 MB raw) left the list: the pros were already built from marquee.big at
+  run time (marquee_skater.hpp); the two places that still needed the converted file now fall back to that build too (the
+  Anywhere photographer and the challenge sign-up characters in main.cpp, the cheat-unlock roster row in pause_menu_host.hpp).
 
 **The exe** (CMake preset `playtest`, build\playtest): `SKATE3_PLAYTEST_BUILD=ON`, `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`
 (the C++ runtime linked in: no msvcp140 / vcruntime140 DLLs; the old playtest never shipped MSVCP140_2.dll), the TU3 image

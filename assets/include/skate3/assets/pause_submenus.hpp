@@ -304,12 +304,27 @@ protected:
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
+public:
+    // ==== career story ==== the "New Teammate!" screen's keyboard (TU3 state 66, OnMenuSelect 8264FB90: Keyboard::SetData titled
+    // ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME with an empty text; an empty accepted name is accepted). The same entry popup
+    // as this screen's names; the host draws it over the teammate screen. False: no popup movie.
+    bool open_new_teammate_name_entry(std::function<void(const std::string&)> accepted);
+    // ==== career story ==== the logo choices read from the game (db.big challenge_team_logos/predefined: name, asset id)
+    // instead of the converted list; set before the screen first opens.
+    void set_logos(const std::vector<std::pair<std::string, std::string>>& named_assets) {
+        logos_.clear();
+        for (const auto& [name, asset] : named_assets) logos_.push_back({name, asset});
+    }
 private:
     struct Logo { std::string name, asset; };
     void save() const;
     void open_name_entry(bool team);
     std::vector<Logo> logos_;   // private/menu/teamlogos.txt
     std::string team_name_, logo_asset_;
+public:
+    const std::string& team_name() const { return team_name_; }   // ==== career story ==== for the teammate unlock screen
+    const std::string& logo_asset() const { return logo_asset_; }
+private:
     int selected_ = 0;          // dword_83083A04
     int mode_ = 0;              // +68: 0 teammates, 1 logos
     ImportSkaterScreen* import_ = nullptr;
@@ -608,7 +623,7 @@ struct ParkEditModel {
         std::function<std::string()> held_name;             // 82881C00's input: the recipe name when exactly one record is held
         std::function<UnlockState(const std::string& unlock)> unlock_state; // 82882060 / 82881F40 / 82881D90 / 82881E68
         std::function<void(int id)> locked_popup;           // OpenPopup 0xC0 / 0xC1 / 0xC2 (E+52 / S+52 = 1 until the choice)
-        std::function<bool()> clone_hover;                 // free cam LT + A: 825C9780(.., 1, 1) -> 8288D1F0 / 8288D488
+        std::function<bool()> clone_hover;                 // free cam LB + A: 825C9780(.., 1, 1) -> 8288D1F0 / 8288D488
         std::function<void()> begin_group, end_group;      // 82889EA8 / 82889DA0 + 82889E38
         std::function<int(bool add)> group_edit;           // group select A / Y held: 82887D50 result (3 = full -> 825C8F10), -1 none
         std::function<bool()> group_pick_up;               // group select X: pick up the group
@@ -647,7 +662,7 @@ struct ParkEditModel {
     int hint = 0;               // E+688: 1 RB hint (lock axis), 2 RT hint (rotate)
     bool duplicate = false;     // E+716 (LB held)
     bool fine_tune = false;     // E+717 (LT held in manipulate)
-    bool lt_held = false;       // E+554 (General_AdvancedModifier)
+    bool lb_held = false;       // E+554 = cInput::GetState(UI, 29) = TopLeftShoulderHeld (LB held, input.cfg); the clone modifier
     bool a_armed = false;       // E+524 (A down in free cam: held 200 ms = group select)
     float a_held_ms = 0.f;      // E+520
     bool picked_from_park = false; // E+532 (cancel restores the undo snapshot)
@@ -661,8 +676,11 @@ struct ParkEditModel {
                                 // fields after it and the movie states it sent
     void set_fe_mode(int);      // SetMode 825CC4F8 (sends the movie's mode and the sim calls)
     // FE state 55 (world_spawner && sim, vtable 0x82301A58): the fields above stand for S: fe_mode = S+60 (1 free cam, 2 catalogue,
-    // 3 manipulate), control = S+68 (2 move, 0 rotate), hint = S+76 (2 rotate hint), duplicate = S+88, selecting_sub = S+89, lt_held = S+72.
+    // 3 manipulate), control = S+68 (2 move, 0 rotate), hint = S+76 (2 rotate hint), duplicate = S+88, selecting_sub = S+89, lb_held = S+72.
     void set_spawner_mode(int); // S.SetMode 825C7480
+    // One TU3 key code into ReceiveInput (53: 825C8D38, 55: 825C61F8) without the screen: what ObjectDropperScreen::on_input runs
+    // once the FE pause / input gates pass (the input model tests). Needs sim.
+    bool tu3_key(int key, const std::function<void(int)>& send = {});
     bool spawner_resume = false; // S+52: a popup interrupted the spawner; reopening its movie resumes S+60 instead of OnEnter (HOST)
     std::function<void(int)> send_state; // the screen's SetState (set by ObjectDropperScreen)
 };

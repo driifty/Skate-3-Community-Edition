@@ -83,7 +83,7 @@ public:
     static AudioRegions load(const std::filesystem::path& path) {
         skate3::io::ifstream f(path,std::ios::binary);
         if(!f) throw std::runtime_error("Missing audio region pack: "+path.string());
-        std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(f)),{});
+        std::vector<std::uint8_t> bytes=skate3::io::read_rest(f);
         return from_bytes(bytes);
     }
 };

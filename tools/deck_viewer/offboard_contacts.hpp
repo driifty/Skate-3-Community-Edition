@@ -1239,8 +1239,14 @@ class BoardWorld {
 public:
     // Validates like QueryMetadata::validate (throws std::runtime_error with its message).
     BoardWorld(std::vector<WorldTriangle> triangles, QueryMetadata metadata);
+    // HOST performance A/B (research/PERFORMANCE.md): false builds every table on the calling thread (SKATE3_BOARD_BUILD=serial at
+    // start-up); the built world is the same either way (skate3_board_world_split_tests compares structure_fingerprint()).
+    static void set_parallel_build(bool on);
+    // HOST test: a hash over every built table (triangles, bounds, both hierarchies and their orders, the margins).
+    std::uint64_t structure_fingerprint() const;
     const QueryMetadata& query_metadata() const { return metadata_; }
     const std::vector<WorldTriangle>& triangles() const { return triangles_; }
+    const QueryMesh& mesh_for_triangle(std::size_t index) const { return metadata_.meshes[triangle_mesh_[index]]; }
     std::optional<Bounds> line_candidate_bounds(const Vector3& start, const Vector3& end, float radius) const;
     // Ascending candidate triangle indices (candidate_ranges then the triangle-bounds filter).
     std::vector<std::size_t> line_candidates(const Vector3& start, const Vector3& end, float radius) const;
@@ -1281,7 +1287,9 @@ private:
     // every triangle of each overlapping cluster; the off-board toolkit issues ~100 such queries per tick (~1.7 ms on foot).
     std::vector<Node> triangle_nodes_;
     std::vector<std::uint32_t> triangle_order_, triangle_mesh_;
-    std::size_t build_triangles(std::size_t begin, std::size_t end, const std::vector<float>& centres);
+    // HOST performance (research/PERFORMANCE.md): builds node `id` and its subtree into the pre-sized triangle_nodes_ in the serial
+    // build's pre-order numbering (left subtree from id + 1, right after it); the top levels' halves build on their own threads.
+    void build_triangles(std::size_t id, std::size_t begin, std::size_t end, const std::vector<float>& centres, int depth);
     GrindBoxTest grind_box_test_;
 };
 // skate-game skate_world.rs retail_collision_world over the viewer's RWCM decode: one Ground

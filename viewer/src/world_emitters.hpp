@@ -219,7 +219,7 @@ class WorldEmitters {
     };
 
     std::filesystem::path audiofiles_, decoded_;
-    assets::AttribDatabase db_;
+    std::shared_ptr<const assets::AttribDatabase> db_; // shared_attrib_database (research/PERFORMANCE.md)
     assets::BigArchive archive_;
     std::shared_ptr<std::unordered_map<std::uint64_t, std::int32_t>> globals_;
     std::shared_ptr<AemsFunctionBus> functions_;
@@ -259,10 +259,10 @@ class WorldEmitters {
 
     std::uint32_t next() { rng_ ^= rng_ << 13; rng_ ^= rng_ >> 17; rng_ ^= rng_ << 5; return rng_; }
     std::optional<RandomSet> load_set(std::uint64_t key) {
-        const auto* c = db_.find_collection(0x39A2DE0232912CE5ull, key);
+        const auto* c = db_->find_collection(0x39A2DE0232912CE5ull, key);
         if (!c) return std::nullopt;
         RandomSet set;
-        const auto value = [&](std::uint64_t k) { const auto f = db_.resolve_field(*c, k); return f && f->value ? f->value : nullptr; };
+        const auto value = [&](std::uint64_t k) { const auto f = db_->resolve_field(*c, k); return f && f->value ? f->value : nullptr; };
         if (const auto* v = value(0x29C68772F509F5A9ull)) set.min_level = v->as_float();
         if (const auto* v = value(0xB6AD5C13F4A403B3ull)) set.max_level = v->as_float();
         if (const auto* v = value(0xB1E6821F7F31E517ull)) set.min_interval = v->as_float();
@@ -278,9 +278,9 @@ class WorldEmitters {
             const std::size_t i = index++;
             if (item.size() < 16) continue;
             const std::uint64_t id = (std::uint64_t(aems_detail::u32(item, 8)) << 32) | aems_detail::u32(item, 12);
-            const auto* a = db_.find_collection(0xF0CEF367088EFFF8ull, id);
+            const auto* a = db_->find_collection(0xF0CEF367088EFFF8ull, id);
             if (!a) continue;
-            const auto field = [&](std::uint64_t k) { const auto f = db_.resolve_field(*a, k); return f && f->value ? f->value : nullptr; };
+            const auto field = [&](std::uint64_t k) { const auto f = db_->resolve_field(*a, k); return f && f->value ? f->value : nullptr; };
             const auto* bank = field(0xBE88128A30BE926Eull);
             if (!bank || !bank->is_text() || bank->text().empty()) continue;
             RandomSound sound;
@@ -453,7 +453,7 @@ public:
     // `regions_dir` holds <map>.s3argn packs of the region layer `audio_emitters` (tools/prepare_audio_regions.py).
     WorldEmitters(const std::filesystem::path& audiofiles, const std::filesystem::path& decoded,
                   const std::filesystem::path& db_big, const std::filesystem::path& regions_dir, float gain)
-        : audiofiles_(audiofiles), decoded_(decoded), db_(assets::load_attrib_database(db_big)), archive_(audiofiles),
+        : audiofiles_(audiofiles), decoded_(decoded), db_(assets::shared_attrib_database(db_big)), archive_(audiofiles),
           globals_(AemsFlipAudio::load_global_defaults(audiofiles)), functions_(std::make_shared<AemsFunctionBus>()),
           gain_(std::clamp(gain, 0.f, 1.f)), regions_dir_(regions_dir) {
         if (const auto* e = archive_.find("data/audio/emitter_utility.abk")) {
@@ -495,7 +495,7 @@ public:
         music_zones_.clear();
         reverb_volumes_.clear();
         reverb_current_.clear();
-        records_ = load_map_emitters(db_, archive_, stem, &files, &music_zones_, &reverb_volumes_);
+        records_ = load_map_emitters(*db_, archive_, stem, &files, &music_zones_, &reverb_volumes_);
         std::cout << "WORLD_EMITTERS map " << stem << ": " << records_.size() << " sound emitters, " << music_zones_.size() << " music zones, "
                   << reverb_volumes_.size() << " reverb volumes from";
         for (const auto& f : files) std::cout << ' ' << f;

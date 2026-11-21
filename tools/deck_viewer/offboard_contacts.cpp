@@ -9,6 +9,12 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
 
 namespace skate3::viewer::reference::offboard {
 namespace {
@@ -23,6 +29,38 @@ Vector lanes(const Vector3& v) { return {v.x, v.y, v.z, 0.f}; }
 // broadphase.rs THIN_MARGIN: positive magnitude of thin_triangle's 0xb727_c5ac tolerance.
 const float kThinMargin = f32(0x3727c5acu);
 const float kEightEpsilon = 8.f * std::numeric_limits<float>::epsilon();
+// HOST performance (research/PERFORMANCE.md): BoardWorld::set_parallel_build / SKATE3_BOARD_BUILD=serial.
+std::atomic<bool>& parallel_board_build() {
+    static std::atomic<bool> on{[] {
+        char* v = nullptr; std::size_t n = 0;
+        const bool serial = _dupenv_s(&v, &n, "SKATE3_BOARD_BUILD") == 0 && v && std::string_view(v) == "serial";
+        std::free(v);
+        return !serial;
+    }()};
+    return on;
+}
+// [0, n) in fixed contiguous chunks over up to 8 threads. Each index is written by one chunk only, so the results do not depend on
+// the split. `f` must not throw.
+template <class F> void for_chunks(std::size_t n, F&& f) {
+    const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 8);
+    if (n < 16384 || threads == 1 || !parallel_board_build()) { f(std::size_t{0}, n); return; }
+    const std::size_t chunk = (n + threads - 1) / threads;
+    std::vector<std::jthread> pool;
+    for (std::size_t t = 1; t < threads; ++t) {
+        const std::size_t b = t * chunk, e = std::min(n, b + chunk);
+        if (b < e) pool.emplace_back([&f, b, e] { f(b, e); });
+    }
+    f(std::size_t{0}, std::min(n, chunk));
+}
+// Nodes of a build_triangles subtree over `n` triangles (a leaf at 8 or fewer, else halves at n / 2): the serial build's count.
+std::size_t triangle_tree_nodes(std::size_t n) {
+    static thread_local std::unordered_map<std::size_t, std::size_t> memo;
+    if (n <= 8) return 1;
+    if (const auto it = memo.find(n); it != memo.end()) return it->second;
+    const std::size_t count = 1 + triangle_tree_nodes(n / 2) + triangle_tree_nodes(n - n / 2);
+    memo.emplace(n, count);
+    return count;
+}
 } // namespace
 
 // ================================================================ board_world
@@ -123,11 +161,13 @@ BoardWorld::BoardWorld(std::vector<WorldTriangle> triangles, QueryMetadata metad
             throw std::runtime_error("Invalid authored query edge");
     // BoardWorld::new.
     const float inf = std::numeric_limits<float>::infinity();
-    triangle_bounds_.reserve(triangles_.size());
-    for (const WorldTriangle& t : triangles_) {
-        const auto b = Bounds::from_points(t.vertices);
-        triangle_bounds_.push_back(b ? *b : Bounds{{-inf, -inf, -inf}, {inf, inf, inf}});
-    }
+    triangle_bounds_.resize(triangles_.size());
+    for_chunks(triangles_.size(), [&](std::size_t first, std::size_t last) {
+        for (std::size_t i = first; i < last; ++i) {
+            const auto b = Bounds::from_points(triangles_[i].vertices);
+            triangle_bounds_[i] = b ? *b : Bounds{{-inf, -inf, -inf}, {inf, inf, inf}};
+        }
+    });
     maximum_fatness_ = 0.f;
     maximum_triangle_margin_ = 0.f;
     for (const Bounds& b : triangle_bounds_) {
@@ -146,16 +186,20 @@ BoardWorld::BoardWorld(std::vector<WorldTriangle> triangles, QueryMetadata metad
     triangle_order_.resize(triangles_.size());
     for (std::size_t i = 0; i < triangle_order_.size(); ++i) triangle_order_[i] = static_cast<std::uint32_t>(i);
     std::vector<float> centres(triangles_.size() * 3);
-    for (std::size_t i = 0; i < triangles_.size(); ++i) {
-        const auto& v = triangles_[i].vertices;
-        centres[3 * i] = (v[0].x + v[1].x + v[2].x) / 3.f;
-        centres[3 * i + 1] = (v[0].y + v[1].y + v[2].y) / 3.f;
-        centres[3 * i + 2] = (v[0].z + v[1].z + v[2].z) / 3.f;
+    for_chunks(triangles_.size(), [&](std::size_t first, std::size_t last) {
+        for (std::size_t i = first; i < last; ++i) {
+            const auto& v = triangles_[i].vertices;
+            centres[3 * i] = (v[0].x + v[1].x + v[2].x) / 3.f;
+            centres[3 * i + 1] = (v[0].y + v[1].y + v[2].y) / 3.f;
+            centres[3 * i + 2] = (v[0].z + v[1].z + v[2].z) / 3.f;
+        }
+    });
+    if (!triangle_order_.empty()) {
+        triangle_nodes_.resize(triangle_tree_nodes(triangle_order_.size()));
+        build_triangles(0, 0, triangle_order_.size(), centres, 0);
     }
-    triangle_nodes_.reserve(triangles_.size() / 4 + 1);
-    if (!triangle_order_.empty()) build_triangles(0, triangle_order_.size(), centres);
 }
-std::size_t BoardWorld::build_triangles(std::size_t begin, std::size_t end, const std::vector<float>& centres) {
+void BoardWorld::build_triangles(std::size_t id, std::size_t begin, std::size_t end, const std::vector<float>& centres, int depth) {
     Bounds bounds = triangle_bounds_[triangle_order_[begin]];
     float lo[3] = {centres[3 * triangle_order_[begin]], centres[3 * triangle_order_[begin] + 1], centres[3 * triangle_order_[begin] + 2]};
     float hi[3] = {lo[0], lo[1], lo[2]};
@@ -168,21 +212,57 @@ std::size_t BoardWorld::build_triangles(std::size_t begin, std::size_t end, cons
             hi[a] = std::max(hi[a], centres[3 * triangle_order_[k] + a]);
         }
     }
-    const std::size_t id = triangle_nodes_.size();
-    triangle_nodes_.push_back(Node{bounds, 0, 0, true, begin, end});
+    triangle_nodes_[id] = Node{bounds, 0, 0, true, begin, end};
     if (end - begin > 8) {
         const int axis = hi[0] - lo[0] >= hi[1] - lo[1] && hi[0] - lo[0] >= hi[2] - lo[2] ? 0 : hi[1] - lo[1] >= hi[2] - lo[2] ? 1 : 2;
         const std::size_t mid = begin + (end - begin) / 2;
         std::nth_element(triangle_order_.begin() + static_cast<std::ptrdiff_t>(begin), triangle_order_.begin() + static_cast<std::ptrdiff_t>(mid),
                          triangle_order_.begin() + static_cast<std::ptrdiff_t>(end),
                          [&](std::uint32_t a, std::uint32_t b) { return centres[3 * a + axis] < centres[3 * b + axis]; });
-        const std::size_t left = build_triangles(begin, mid, centres);
-        const std::size_t right = build_triangles(mid, end, centres);
+        const std::size_t left = id + 1, right = id + 1 + triangle_tree_nodes(mid - begin);
+        if (depth < 4 && end - begin >= 65536 && parallel_board_build()) { // disjoint ranges of triangle_order_ and of triangle_nodes_
+            std::jthread left_half([&, left, begin, mid, depth] { build_triangles(left, begin, mid, centres, depth + 1); });
+            build_triangles(right, mid, end, centres, depth + 1);
+        } else {
+            build_triangles(left, begin, mid, centres, depth + 1);
+            build_triangles(right, mid, end, centres, depth + 1);
+        }
         triangle_nodes_[id].leaf = false;
         triangle_nodes_[id].left = left;
         triangle_nodes_[id].right = right;
     }
-    return id;
+}
+void BoardWorld::set_parallel_build(bool on) { parallel_board_build() = on; }
+std::uint64_t BoardWorld::structure_fingerprint() const {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    const auto bytes = [&h](const void* data, std::size_t size) {
+        const auto* p = static_cast<const unsigned char*>(data);
+        for (std::size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+    };
+    const auto value = [&](const auto& v) { bytes(&v, sizeof v); };
+    const auto box = [&](const Bounds& b) { for (const float f : {b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z}) value(f); };
+    const auto nodes = [&](const std::vector<Node>& list) {
+        value(list.size());
+        for (const Node& n : list) { box(n.bounds); value(n.left); value(n.right); value(n.leaf); value(n.begin); value(n.end); }
+    };
+    value(triangles_.size());
+    for (const WorldTriangle& t : triangles_) { for (const Vector3& p : t.vertices) { value(p.x); value(p.y); value(p.z); } value(t.tag); }
+    value(triangle_bounds_.size());
+    for (const Bounds& b : triangle_bounds_) box(b);
+    value(metadata_.meshes.size());
+    for (const QueryMesh& m : metadata_.meshes) { value(m.triangle_range.start); value(m.triangle_range.end); box(m.local_bounds); }
+    value(metadata_.packed_surfaces.size());
+    for (const auto s : metadata_.packed_surfaces) value(s);
+    value(maximum_fatness_); value(maximum_triangle_margin_);
+    nodes(nodes_);
+    value(order_.size());
+    for (const auto o : order_) value(o);
+    nodes(triangle_nodes_);
+    value(triangle_order_.size());
+    for (const auto o : triangle_order_) value(o);
+    value(triangle_mesh_.size());
+    for (const auto m : triangle_mesh_) value(m);
+    return h;
 }
 std::size_t BoardWorld::build(std::size_t begin, std::size_t end) {
     const auto& meshes = metadata_.meshes;
@@ -310,6 +390,16 @@ BoardWorld retail_collision_world(const CollisionAsset& asset, std::size_t* inva
     triangles.reserve(asset.triangles.size());
     metadata.packed_surfaces.reserve(asset.triangles.size());
     const auto& source = asset.triangles;
+    const auto points_of = [](const Triangle& t) {
+        return std::array<Vector3, 3>{Vector3{t.points[0].x, t.points[0].y, t.points[0].z}, Vector3{t.points[1].x, t.points[1].y, t.points[1].z},
+                                      Vector3{t.points[2].x, t.points[2].y, t.points[2].z}};
+    };
+    // HOST performance (research/PERFORMANCE.md): from_vertices for every source triangle on workers; it returns WorldTriangle{points,
+    // surface} when it accepts one, so the loop below builds that from the flag.
+    std::vector<std::uint8_t> accepted(source.size());
+    for_chunks(source.size(), [&](std::size_t first, std::size_t last) {
+        for (std::size_t i = first; i < last; ++i) accepted[i] = WorldTriangle::from_vertices(points_of(source[i]), source[i].surface).has_value();
+    });
     std::size_t cursor = 0;
     while (cursor < source.size()) {
         // Preserve cluster order and partition further only for group filters.
@@ -318,10 +408,7 @@ BoardWorld retail_collision_world(const CollisionAsset& asset, std::size_t* inva
         while (cursor < source.size() && source[cursor].mesh == first.mesh && source[cursor].cluster == first.cluster &&
                source[cursor].group == first.group) {
             const Triangle& t = source[cursor];
-            const std::array<Vector3, 3> points{Vector3{t.points[0].x, t.points[0].y, t.points[0].z},
-                                                Vector3{t.points[1].x, t.points[1].y, t.points[1].z},
-                                                Vector3{t.points[2].x, t.points[2].y, t.points[2].z}};
-            const auto triangle = WorldTriangle::from_vertices(points, t.surface);
+            const bool triangle = accepted[cursor] != 0;
             ++cursor;
             if (!triangle) {
                 // The Rust reference errs (retail RWCM never holds one). The port's own triangle soups can: the fused skate.Park
@@ -331,15 +418,22 @@ BoardWorld retail_collision_world(const CollisionAsset& asset, std::size_t* inva
                 ++*invalid;
                 continue;
             }
-            triangles.push_back(*triangle);
+            triangles.push_back(WorldTriangle{points_of(t), t.surface});
             metadata.packed_surfaces.push_back(t.surface);
         }
         if (triangles.size() == start) continue; // every triangle of the run left out
-        std::vector<Vector3> vertices;
-        vertices.reserve((triangles.size() - start) * 3);
-        for (std::size_t i = start; i < triangles.size(); ++i)
-            for (const Vector3& p : triangles[i].vertices) vertices.push_back(p);
-        const auto bounds = Bounds::from_points(vertices);
+        // Bounds::from_points over the run's vertices in order, without copying them out (the same fold)
+        const auto bounds = [&]() -> std::optional<Bounds> {
+            std::optional<Bounds> b;
+            for (std::size_t i = start; i < triangles.size(); ++i)
+                for (const Vector3& p : triangles[i].vertices) {
+                    if (!finite(p)) return std::nullopt;
+                    if (!b) { b = Bounds{p, p}; continue; }
+                    b->min = {min_rs(b->min.x, p.x), min_rs(b->min.y, p.y), min_rs(b->min.z, p.z)};
+                    b->max = {max_rs(b->max.x, p.x), max_rs(b->max.y, p.y), max_rs(b->max.z, p.z)};
+                }
+            return b;
+        }();
         if (!bounds) throw std::runtime_error("Invalid RWCM cluster bounds");
         QueryMesh mesh;
         mesh.triangle_range = {start, triangles.size()};
@@ -633,6 +727,45 @@ Vector3 face(const std::array<Vector3, 3>& v) {
 } // namespace transform
 
 namespace lines {
+namespace {
+struct LineCast {
+    explicit LineCast(const ground_query::Line& line) : line(line), delta(transform::sub(line.end, line.start)) {
+        if (!std::isfinite(line.radius) || line.radius < 0.f) throw std::runtime_error("Invalid Biped line radius");
+    }
+
+    bool active() const {
+        const float threshold = f32(0x37800000u);
+        return std::fabs(delta.x) > threshold || std::fabs(delta.y) > threshold || std::fabs(delta.z) > threshold;
+    }
+
+    Bounds bounds() const {
+        const auto low = [&](float a, float b) { return min_rs(a, b) - line.radius; };
+        const auto high = [&](float a, float b) { return max_rs(a, b) + line.radius; };
+        return {{low(line.start.x, line.end.x), low(line.start.y, line.end.y), low(line.start.z, line.end.z)},
+                {high(line.start.x, line.end.x), high(line.start.y, line.end.y), high(line.start.z, line.end.z)}};
+    }
+
+    void consider(const ground_query::Frame& frame, const board_world::WorldTriangle& triangle, std::uint16_t surface) {
+        const auto& source = triangle.vertices;
+        const std::array<Vector3, 3> vertices{transform::point(frame, source[0]), transform::point(frame, source[1]),
+                                              transform::point(frame, source[2])};
+        trajectory::TriangleLineHit hit;
+        if (!trajectory::triangle_segment(hit, arr(line.start), arr(delta), {arr(vertices[0]), arr(vertices[1]), arr(vertices[2])},
+                                          line.radius, 0.f))
+            return;
+        // Native outer leaf uses fsel, including its unordered choice.
+        const float lower = -hit.fraction >= 0.f ? 0.f : hit.fraction;
+        const float fraction = 1.f - lower >= 0.f ? lower : 1.f;
+        if (!best || fraction < best->fraction)
+            best = ground_query::LineHit{vec3(hit.position), transform::face(vertices), fraction, surface};
+    }
+
+    const ground_query::Line& line;
+    Vector3 delta;
+    std::optional<ground_query::LineHit> best;
+};
+} // namespace
+
 std::array<std::optional<ground_query::LineHit>, 7> query(const Scene& scene, const ground_query::GroundQueryPacket& packet) {
     return query_pools({scene.ground_pool, scene.island_pool, scene.island_flags == 3 ? scene.conditional_pool : std::span<const Mesh>{}},
                        packet);
@@ -645,40 +778,19 @@ std::array<std::optional<ground_query::LineHit>, 7> query_pools(const std::array
                 throw std::runtime_error("Biped query mesh lacks exact per-triangle packed surfaces");
     std::array<std::optional<ground_query::LineHit>, 7> output{};
     for (std::size_t index = 0; index < packet.lines.size(); ++index) {
-        const ground_query::Line& line = packet.lines[index];
-        if (!std::isfinite(line.radius) || line.radius < 0.f) throw std::runtime_error("Invalid Biped line radius");
-        const Vector3 delta = transform::sub(line.end, line.start);
-        const float threshold = f32(0x37800000u);
-        if (!(std::fabs(delta.x) > threshold || std::fabs(delta.y) > threshold || std::fabs(delta.z) > threshold)) continue;
-        const auto low = [&](float a, float b) { return min_rs(a, b) - line.radius; };
-        const auto high = [&](float a, float b) { return max_rs(a, b) + line.radius; };
-        const Bounds bounds{{low(line.start.x, line.end.x), low(line.start.y, line.end.y), low(line.start.z, line.end.z)},
-                            {high(line.start.x, line.end.x), high(line.start.y, line.end.y), high(line.start.z, line.end.z)}};
-        float nearest = std::numeric_limits<float>::max();
+        LineCast cast(packet.lines[index]);
+        if (!cast.active()) continue;
+        const Bounds bounds = cast.bounds();
         for (const auto pool : pools) {
             for (const Mesh& mesh : pool) {
                 if (!transform::matches(packet.context.matching_id_2952, mesh.matching_group) ||
                     !transform::overlaps(transform::bounds(mesh.world_to_local, bounds), mesh.local_bounds))
                     continue;
-                for (std::size_t k = 0; k < mesh.triangles.size(); ++k) {
-                    const auto& source = mesh.triangles[k].vertices;
-                    const std::array<Vector3, 3> vertices{transform::point(mesh.local_to_world, source[0]),
-                                                          transform::point(mesh.local_to_world, source[1]),
-                                                          transform::point(mesh.local_to_world, source[2])};
-                    trajectory::TriangleLineHit hit;
-                    if (trajectory::triangle_segment(hit, arr(line.start), arr(delta), {arr(vertices[0]), arr(vertices[1]), arr(vertices[2])},
-                                                     line.radius, 0.f)) {
-                        // Native outer leaf uses fsel, including its unordered choice.
-                        const float lower = -hit.fraction >= 0.f ? 0.f : hit.fraction;
-                        const float fraction = 1.f - lower >= 0.f ? lower : 1.f;
-                        if (fraction < nearest) {
-                            nearest = fraction;
-                            output[index] = ground_query::LineHit{vec3(hit.position), transform::face(vertices), fraction, mesh.surfaces[k]};
-                        }
-                    }
-                }
+                for (std::size_t k = 0; k < mesh.triangles.size(); ++k)
+                    cast.consider(mesh.local_to_world, mesh.triangles[k], mesh.surfaces[k]);
             }
         }
+        output[index] = cast.best;
     }
     return output;
 }
@@ -742,35 +854,47 @@ std::array<std::optional<ground_query::LineHit>, 7> Scene::query_lines(const gro
     return lines::query(*this, packet);
 }
 
-namespace {
-ground_query::Frame frame_of(const board_world::AffineTransform& f) {
-    return ground_query::Frame{vec3(f.columns[0]), vec3(f.columns[1]), vec3(f.columns[2]), f.translation};
-}
-} // namespace
 std::array<std::optional<ground_query::LineHit>, 7> WorldScene::query_lines(const ground_query::GroundQueryPacket& packet) const {
-    const board_world::QueryMetadata& metadata = world_->query_metadata();
+    using board_world::QueryPool;
+    const auto& metadata = world_->query_metadata();
     const auto& triangles = world_->triangles();
-    std::vector<std::size_t> candidates;
-    for (const ground_query::Line& line : packet.lines) {
-        if (!std::isfinite(line.radius) || line.radius < 0.f) throw std::runtime_error("Invalid Biped line radius");
-        const auto found = world_->candidate_mesh_indices(world_->line_candidate_bounds(line.start, line.end, line.radius));
-        candidates.insert(candidates.end(), found.begin(), found.end());
+    std::array<std::optional<ground_query::LineHit>, 7> output{};
+    for (std::size_t index = 0; index < packet.lines.size(); ++index) {
+        const auto& line = packet.lines[index];
+        lines::LineCast cast(line);
+        if (!cast.active()) continue;
+        // BoardWorld validates identity transforms for its static meshes. Keep the exact
+        // Biped mesh gate and use the existing conservative triangle index within it.
+        const Bounds local = transform::bounds(ground_query::IDENTITY, cast.bounds());
+        // The thick sweep can report a face hit outside the line's radius-expanded
+        // bounds (the parallel face case). Keep the original mesh walk for that probe.
+        const bool thin = line.radius == 0.f;
+        const auto candidates = thin ? world_->line_candidates(line.start, line.end, line.radius)
+                                     : world_->candidate_mesh_indices(world_->line_candidate_bounds(line.start, line.end, line.radius));
+        const auto eligible = [&](const board_world::QueryMesh& mesh, QueryPool pool) {
+            return mesh.pool == pool && transform::matches(packet.context.matching_id_2952, mesh.matching_group) &&
+                   transform::overlaps(local, {mesh.local_bounds.min, mesh.local_bounds.max});
+        };
+        const auto consider = [&](std::size_t candidate) {
+            cast.consider(ground_query::IDENTITY, triangles[candidate], metadata.packed_surfaces[candidate]);
+        };
+        // Equal fractions retain the first hit in pool and canonical triangle order.
+        for (const QueryPool pool : {QueryPool::Ground, QueryPool::Island, QueryPool::Conditional}) {
+            if (pool == QueryPool::Conditional && metadata.island_flags != 3) continue;
+            for (const auto candidate : candidates) {
+                if (thin) {
+                    if (eligible(world_->mesh_for_triangle(candidate), pool)) consider(candidate);
+                } else {
+                    const auto& mesh = metadata.meshes[candidate];
+                    if (!eligible(mesh, pool)) continue;
+                    for (std::size_t i = mesh.triangle_range.start; i < mesh.triangle_range.end; ++i)
+                        consider(i);
+                }
+            }
+        }
+        output[index] = cast.best;
     }
-    std::sort(candidates.begin(), candidates.end());
-    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
-    std::array<std::vector<Mesh>, 3> pools;
-    for (const std::size_t index : candidates) {
-        const board_world::QueryMesh& source = metadata.meshes[index];
-        const std::size_t pool = static_cast<std::size_t>(source.pool);
-        const std::size_t first = source.triangle_range.start;
-        const std::size_t count = source.triangle_range.end - source.triangle_range.start;
-        pools[pool].push_back(Mesh{frame_of(source.local_to_world), frame_of(source.world_to_local),
-                                   Bounds{source.local_bounds.min, source.local_bounds.max}, source.matching_group,
-                                   std::span<const board_world::WorldTriangle>(triangles).subspan(first, count),
-                                   std::span<const std::uint16_t>(metadata.packed_surfaces).subspan(first, count)});
-    }
-    return lines::query_pools({pools[0], pools[1], metadata.island_flags == 3 ? std::span<const Mesh>(pools[2]) : std::span<const Mesh>{}},
-                              packet);
+    return output;
 }
 
 std::vector<ground_query::Edge> SceneService::edge_candidates(const ground_query::EdgeSearch& search) const {
@@ -778,7 +902,7 @@ std::vector<ground_query::Edge> SceneService::edge_candidates(const ground_query
 }
 std::array<std::optional<ground_query::LineHit>, 7> SceneService::query_lines(const ground_query::GroundQueryPacket& packet) const {
     // BoardWorld external lines (network / mod solids) are empty in single player.
-    return with_world_scene(*world, PrimaryEdges::normal({}, {}), {}, [&](const WorldScene& scene) { return scene.query_lines(packet); });
+    return WorldScene(*world, {}).query_lines(packet);
 }
 } // namespace ground_query_scene
 

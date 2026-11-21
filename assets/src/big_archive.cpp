@@ -311,19 +311,28 @@ void BigArchive::read_named_table(std::istream& in) {
     }
 }
 
+// lower(text) == lowered, without building lower(text) (BigArchive::find compared every entry's lowered copy: allocations
+// per entry per lookup, the start-up's dropper objects and cell reads; research/PERFORMANCE.md).
+static bool lowers_to(std::string_view text, std::string_view lowered) {
+    if (text.size() != lowered.size()) return false;
+    for (std::size_t i = 0; i < text.size(); ++i)
+        if (static_cast<char>(std::tolower(static_cast<unsigned char>(text[i]))) != lowered[i]) return false;
+    return true;
+}
+
 const BigEntry* BigArchive::find(std::string_view query) const {
     const std::string q = normalize(query);
     for (const BigEntry& e : entries_)
         if (e.path == q) return &e;
     const std::string lq = lower(q);
     for (const BigEntry& e : entries_)
-        if (lower(e.path) == lq) return &e;
+        if (lowers_to(e.path, lq)) return &e;
     if (q.find('/') != std::string::npos) return nullptr;
     const BigEntry* found = nullptr;
     for (const BigEntry& e : entries_) {
         const std::size_t slash = e.path.rfind('/');
-        const std::string name = lower(slash == std::string::npos ? e.path : e.path.substr(slash + 1));
-        if (name != lq) continue;
+        const std::string_view name = slash == std::string::npos ? std::string_view(e.path) : std::string_view(e.path).substr(slash + 1);
+        if (!lowers_to(name, lq)) continue;
         if (found) return nullptr; // ambiguous
         found = &e;
     }

@@ -16,7 +16,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # to every target below (viewer/, animation/ and tools/feature_viewer/ add it again for their standalone builds).
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/platform/include")
 add_library(skate3_core src/collision_asset.cpp src/collision_world.cpp src/park_collision.cpp src/native_body.cpp src/physics_snapshot.cpp)
-target_sources(skate3_core PRIVATE src/reference_vmx_math.cpp src/rotation_probe.cpp)
+target_sources(skate3_core PRIVATE src/reference_vmx_math.cpp src/rotation_probe.cpp src/vmx_reference_fast.cpp)
 target_sources(skate3_core PRIVATE src/body_update.cpp)
 target_sources(skate3_core PRIVATE src/scoring.cpp)
 target_sources(skate3_core PRIVATE src/contact_solver.cpp src/contact_snapshot.cpp)
@@ -72,6 +72,12 @@ include(CTest)
 # The XEX2 reader (research/XEX_READER.md): the game and the build's TU3 code generation map your own default.xex + TU3
 # with it. In-repo code, no SDK.
 add_subdirectory(xex)
+# HOST diagnostic: a sampling profiler for the running game (research/PERFORMANCE.md). Not built by default:
+# cmake --build <dir> --config Release --target skate3_perf_sampler
+if(WIN32)
+  add_executable(skate3_perf_sampler EXCLUDE_FROM_ALL tools/perf_sampler/perf_sampler.cpp)
+  target_compile_options(skate3_perf_sampler PRIVATE /W4 /WX /permissive-)
+endif()
 if(BUILD_TESTING)
   # Long paths: the skate3::io wrappers on a > 300-character folder chain, and no plain opens left in the shipped code
   # (after merging a branch that adds some: skate3_long_paths_check <repo> --fix).
@@ -239,6 +245,10 @@ endif()
 # Online play: the client of the Skate 2 Rust port's dedicated servers (online/, research/ONLINE.md). Standalone:
 # no renderer or game data; the deck viewer links skate3_online_release.
 add_subdirectory(online)
+# The retail challenge runtime (research/CAREER_STORY.md) needs the mission Lua and the asset readers.
+if(TARGET skate3_missions AND TARGET skate3_assets)
+  add_subdirectory(challenge)
+endif()
 option(SKATE3_BUILD_DECK_VIEWER "Build the physics deck-lab live viewer (needs SKATE3_BUILD_VIEWER and Vulkan SDK)" OFF)
 # Skater animation tree (stock banks, TU3 graph runtime, playback, input and
 # graph host; research/ANIMATION_GRAPH.md). Independent of skate3_core; the deck

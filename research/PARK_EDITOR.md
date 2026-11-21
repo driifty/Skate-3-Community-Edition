@@ -103,7 +103,7 @@ Related: `PARK_TEMPLATES.md` (the park data block, templates), `SAVE_PHOTOS_REPL
 | the solve, islands and resting props (entry_exit.md 5.14: 82763E00 m_MaxIteration 50 in mode 3, 82DC3820 / 82AE5358 / 82AE30F0 islands, 827794B0 / 8277B4D0 IsValid, 82779D60 / 82779EB0 / 827798F8 the 50-row reduced batches, 8275D4B0 TerrainPool + 827765C0 fuse, 82763EE0 DmoGround #1 reduced / #2 unreduced) | 50 iterations everywhere; a prop the skater does not touch is solved in its own loop after the lab's (the skater's solve unchanged), one the skater touches joins the lab's loop in the kick order (DMO rows, the lab's ground rows, SkaterDmo, the rest); IsValid complete; DMO vs the live park's pieces' own meshes (`dmo_physics::terrain_pool`) unreduced; the rest guard removed; the ground material {0, 0, 1.0} (0x83034F34, R, 5.16); SkaterGround = one 50-row TempContactBuffer per job shared by the board and the skater, flushed (allowMultipleContactWrites 1, 827654A8..B4; 5.16) | R; I: rows' order across pipelines (TU3: job completion order), the TerrainPool's piece order (IgnoreFuser pieces: TerrainPool only since 5.15, unreduced as TU3). A many-box hull on the static world (the KickerRampMedium on University, 98-135 raw rows a step) keeps rocking as TU3's identical batches would, and stays awake (seen by the line queries where it is, saved where it is at a profile save; the host rest notice is removed); on park pieces it sleeps by the counter |
 | open-world LW ModelMan (828803D8 / 828A0AC8 / 82DD34D0, entry_exit.md 5.12) | `world_spawner::load_world_dmo_models` -> `park_editor::world_dmo_models`: the Instance_DMO model ids of the world's dmo_banks packs (worlddmo.big); University lists 86 DMOs (32 `_DT_` / `_Ind_` rows hidden) | R (I: 82BF3BD8 = the LOD arena id); HOST: unreadable packs list every DMO |
 | DMO rotation in 55 (8288C310 mode 2, entry_exit.md 5.11) | yaw about world up and pitch about the camera-right axis, analog (options 0x48 has 0x08), tilted props kept as full rows (render, collision, rails, SKATER.P quaternion, layout) | R |
-| controls test hook (HOST) | `--menu-input` `pad=lt+a/N` (buttons / triggers held N frames into the FE pad and the GodHand pad), key-code and `controls:` traces; LT + A place-and-clone, RT rotate, RB lock axis, D-pad elevate / zoom, LB duplicate verified in 53 and 55 (entry_exit.md 5.11) | HOST |
+| controls test hook (HOST) | `--menu-input` `pad=lb+a/N` (buttons / triggers held N frames into the FE pad and the GodHand pad), key-code and `controls:` traces; LB + A place-and-clone / clone (see Duplicate below; the 2026-11-06 runs in entry_exit.md 5.11 used LT, the old wrong wiring), RT rotate, RB lock axis, D-pad elevate / zoom | HOST |
 | undo history P1+600 | two stacks of park snapshots, 6 deep | R (depth / call sites), I (stack form) |
 | editor entry (825C79E0 / 82515A38) | start spot ring with `godhand_camera_start` object_dropper, park volumes, start marker piece (SkatePark_Spawner) at the start matrix, options \| 0xC0, skater hidden | R |
 | editor exit (825CB440 / E.OnLeave 825C8278) | marker -> park start matrix, marker removed, 8286E308 view test -> session marker E+624; cMsgSpawnPlayerAtPosition 0x04AE9407 at E+624 -> AdjustSpawnPosition (0.75 up / 500 down / +0.15) -> a new skater on board, FootForward 0 (entry_exit.md 3.6) | R; P: through the port's respawn reply, no fade wait. B (toPause 0) pops straight to the game, Start (toPause 1) to the pause menu (`Sim::leave` -> `PauseMenuHost::park_editor_leave_to_world` / the screen's pop; before 2026-11-13 both opened the pause menu). Not ported: Start in a challenge = the restart / quit popup 825C91F8 (fe.md 11.3) |
@@ -116,6 +116,61 @@ Related: `PARK_TEMPLATES.md` (the park data block, templates), `SAVE_PHOTOS_REPL
 | Save Park / My Parks / delete | `pause_menu_host.hpp` `save_park_checked`, My Parks hooks (thumbnails from each item's .H), `ChoicePopup` | R |
 | SPARK container | `assets/content_save` writers (`build_park_block`, `build_park_body`, `ContentFolder`); pieces in the terrain hash walk (`ParkState::to_saved`, 82867F48), block C = the walk's distinct ids (82867B80) | R; the 16 Xbox parks rebuild byte-identically outside heap tails, and load -> save gives the walk of keys 1..N (identity below 709 pieces) |
 | park screenshot / thumbnail | drawn from the screenshot camera 0x82516598 over the world's viewports (`park_world_data.hpp`), `assets/jpeg` (q 75 -> 5 steps, 153600 / 15360 limits) | R |
+
+## Duplicate (LB + A), 2026-11-14
+
+Report: the Duplicate button did nothing. Root cause: the port fed the clone modifier from the wrong button.
+
+- **RECOVERED.** Every clone path is gated on `E+554` (FE state 53) or `S+72` (state 55). Both are written every frame by
+  `cInput::GetState(UI input, 29)`: the state 53 OnUpdate (fe.md section 1) and the state 55 OnUpdate 825C6058 (entry_exit.md 5.5). The cInputMap action
+  names are stored in index order in the TU3 image, at file offsets 0x1E640C..0x1E6620: MenuKey (0) .. LeftAnalogShoulder (27),
+  RightAnalogShoulder (28), TopLeftShoulderHeld (29). research/SESSION_MARKER.md reads the same table for the LB quick menu. In the
+  user's `data/config/input.cfg`, `TopLeftShoulderHeld = LBumper.held;` (line 98). So action 29 is **LB held**. LT is a different
+  action, `GodHand_AdvancedModifier = LTrigger.held;` (line 366): the GodHand's own modifier, which the FE never reads. In state 53's
+  manipulate mode, the LT press (key 10) only sets fine tune (`E+717`, SetState 23).
+- **RECOVERED (fe.md 2.1 / 2.3 / 2.4, entry_exit.md 5.6).** Retail Duplicate with LB held:
+  - LB press (key 9): if something may be duplicated (53: 825CDAD8, a highlighted / selected non-spawner record; 55: a hover), sound
+    0x1DAA5144, `E+716` / `S+88` = 1, SetState(22 RefreshDuplicate). The footer then shows `ID_SKATEPARK_SELECT_WITH_DUPLICATE`
+    (natives IsDuplicateModeEnabled / Allowed). LB release (key 53) clears it.
+  - Free cam, LB + A on the highlight: a copy of the highlighted record(s) (825C9780(.., 1, 1)) at the same matrix becomes the held
+    item, if CanPlace (8288EF58) passes (else the object-limit popup 825C8E20). Sound 0x608EAD63, then manipulate. State 53 acts
+    on the A release (key 46, after the 200 ms group-select arm); state 55 acts on the A press (key 2). The original stays put, and
+    the start marker cannot be duplicated (FEstate+728).
+  - Manipulate, LB + A: the held item is placed (8288D280), then copies of it are held again (8288D1F0(G, C, 1)), staying in
+    manipulate ("place and clone", for laying rows of the same piece).
+  - Group select (53), LB + X: the group's copies are held (mask bit 18 GroupSelect_Clone).
+  - The copies count against the item budget like any placement (8288EF58: Feng Shui / object limit).
+- **Port before the fix.** `ParkEditModel::lt_held` was set from the left trigger (`pause_menu_host.hpp`). LB only toggled the footer
+  hint. LB + A picked up or placed the original, and only LT + A cloned.
+- **Fix.** `ParkEditModel::lb_held` (E+554 / S+72) is now `XINPUT_GAMEPAD_LEFT_SHOULDER` held. The host sets it before the tick's key
+  codes, so LB and A pressed on the same frame clone. LT keeps its retail roles: fine tune (key 10 / 54) and the GodHand modifier
+  (`park_editor::read_input`). The clone hooks (`clone_hover` in `park_editor_host.hpp` / `world_spawner_host.hpp`) are unchanged.
+  `ParkEditModel::tu3_key` exposes the two ReceiveInput handlers without the movie.
+- **Verified (headless).** `assets/tests/park_editor_input_tests.cpp` (CTest `park_editor_input_tests`) checks states 53 and 55 with
+  a fake GodHand:
+  - LB + A in free cam clones (not a pick-up) and enters manipulate;
+  - A alone picks up;
+  - LT + A picks up and does not clone;
+  - LB with nothing highlighted is not duplicate mode;
+  - LB + A in manipulate places and holds a copy (mode stays 3);
+  - A alone places and returns to free cam;
+  - a failed place clones nothing;
+  - LT in manipulate is fine tune only.
+
+- **Verified (live, hidden, 2026-11-14, user-approved).** Runs used the Release `build-vulkan-debug` viewer, University, FE state 55
+  via `--menu-screen ObjectDropper`, scratch profiles and logs in the session scratchpad `dup/`. Every run ended `SHUTDOWN clean ...
+  validation_messages=0`, exit 0.
+  - Manipulate LB + A (`400:option,430:select,450:pad=up/30,490:pad=lb+a/1,540:pad=a/1`, lb.log):
+    `placed ab_DMO_GLBL_ConstructionBarrier ... 20 props`, then `cloned ab_DMO_GLBL_ConstructionBarrier`, `key 2: mode 3 ... LB 1`.
+    The copy stays held. A then places it (`... 21 props`).
+  - Free cam LB + A on the highlight (`400:option,430:select,490:pad=a/1,492:pad=lb+a/1`, lb3.log): `hover
+    ab_DMO_GLBL_ConstructionBarrier`, then `cloned ab_DMO_GLBL_ConstructionBarrier`, `key 2: mode 3 ... LB 1`.
+  - The just-placed barrier stays highlighted for only about 2 frames: it settles away from the cursor. This is why a free-cam
+    LB + A 50 frames later found no hover (lb.log at frame 600, lb2.log).
+  - Seen (HOST order): when LB and A go down on the same frame, the host sends A (key 2) before LB (key 9). The clone happens, but
+    the duplicate footer is not lit for that press, because 55's manipulate key 9 needs a hover. Holding LB first, as a player does,
+    lights it.
+  - LT + A was not run live. The headless test covers it.
 
 ## Open / not done
 

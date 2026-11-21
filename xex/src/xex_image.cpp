@@ -3,6 +3,8 @@
 #include "skate3/xex/xex_image.hpp"
 #include <algorithm>
 #include <cstring>
+#include <intrin.h>
+#include <wmmintrin.h>
 #include <stdexcept>
 #include <string>
 
@@ -336,7 +338,59 @@ void Aes128Decrypt::block(const std::uint8_t* in, std::uint8_t* out) const {
     std::memcpy(out, s, 16);
 }
 
+bool Aes128Decrypt::hardware_available() {
+    static const bool available = [] { int r[4]{}; __cpuid(r, 1); return ((r[2] >> 25) & 1) != 0; }(); // CPUID.1:ECX.AES
+    return available;
+}
+
 void Aes128Decrypt::cbc(const std::uint8_t* in, std::uint8_t* out, std::size_t size, std::uint8_t (&iv)[16]) const {
+    if (hardware_available()) cbc_hardware(in, out, size, iv);
+    else cbc_portable(in, out, size, iv);
+}
+
+// AES-NI: the equivalent inverse cipher (aesdec / aesdeclast with InvMixColumns'd round keys) over the same key schedule; CBC
+// decryption does not chain through the cipher, so eight blocks are in flight. Every block is read before its output is written
+// (in and out may be the same buffer).
+void Aes128Decrypt::cbc_hardware(const std::uint8_t* in, std::uint8_t* out, std::size_t size, std::uint8_t (&iv)[16]) const {
+    __m128i rk[11];
+    for (int r = 0; r < 11; ++r) {
+        alignas(16) std::uint8_t bytes[16];
+        for (int c = 0; c < 4; ++c)
+            for (int b = 0; b < 4; ++b) bytes[4 * c + b] = static_cast<std::uint8_t>(round_keys_[4 * r + c] >> (24 - 8 * b));
+        rk[r] = _mm_load_si128(reinterpret_cast<const __m128i*>(bytes));
+    }
+    __m128i dk[11];
+    dk[0] = rk[10];
+    for (int i = 1; i < 10; ++i) dk[i] = _mm_aesimc_si128(rk[10 - i]);
+    dk[10] = rk[0];
+    const auto decrypt = [&](__m128i x) {
+        x = _mm_xor_si128(x, dk[0]);
+        for (int i = 1; i < 10; ++i) x = _mm_aesdec_si128(x, dk[i]);
+        return _mm_aesdeclast_si128(x, dk[10]);
+    };
+    __m128i previous = _mm_loadu_si128(reinterpret_cast<const __m128i*>(iv));
+    const std::size_t blocks = size / 16;
+    std::size_t k = 0;
+    for (; k + 8 <= blocks; k += 8) {
+        __m128i c[8], x[8];
+        for (int j = 0; j < 8; ++j) c[j] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(in + 16 * (k + j)));
+        for (int j = 0; j < 8; ++j) x[j] = _mm_xor_si128(c[j], dk[0]);
+        for (int i = 1; i < 10; ++i)
+            for (int j = 0; j < 8; ++j) x[j] = _mm_aesdec_si128(x[j], dk[i]);
+        for (int j = 0; j < 8; ++j) x[j] = _mm_aesdeclast_si128(x[j], dk[10]);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 16 * k), _mm_xor_si128(x[0], previous));
+        for (int j = 1; j < 8; ++j) _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 16 * (k + j)), _mm_xor_si128(x[j], c[j - 1]));
+        previous = c[7];
+    }
+    for (; k < blocks; ++k) {
+        const __m128i c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(in + 16 * k));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 16 * k), _mm_xor_si128(decrypt(c), previous));
+        previous = c;
+    }
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(iv), previous);
+}
+
+void Aes128Decrypt::cbc_portable(const std::uint8_t* in, std::uint8_t* out, std::size_t size, std::uint8_t (&iv)[16]) const {
     std::uint8_t cipher[16];
     for (std::size_t at = 0; at + 16 <= size; at += 16) {
         std::memcpy(cipher, in + at, 16); // in and out may be the same buffer
