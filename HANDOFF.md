@@ -1,3 +1,12 @@
+PLAYTEST BUG PASS bugfix-nov20b, round 3 (2026-11-21, same side session, after main 4679716; NOT merged, not pushed).
+- 0c6d52f board hits: a thrown (RT) or loose board hits pedestrians at the board's own speed (TU3 has no swing; the board is the
+  player's). SKATE3_LW_DIAG ped_at=X,Z test key, SKATE3_TRACE_BOARD_HITS.
+- bb1a076 + 2b16686 startup like TU3: language select first (FE 47; reloads the FE strings: assets::apt_language), the legal
+  screen's PAL frame (no ESRB), EA, Press Start, the autosave warning (popup 0x17; MC_ keys now localized in popups), DLC scan.
+- 4738bcc pause: the world sounds go quiet while the game is held and through loading (TU3 MixMap Pause object 7; HOST gate on the
+  world voices in the engine mixer: AudioEngine::set_world_open; FE splices, music and ambience play on).
+- Checks: Release build, ctest 221 / 221; hidden runs for each (research/BUGFIX_NOV20B.md "Round 3"). Nobody has played round 3.
+
 CAREER-STORY SIGN-UP CAMERA + INDICATOR BILLBOARDS + CUTSCENE PEDESTRIANS MERGED INTO MAIN 1214b0f1 (2026-11-21, coordinator;
 user: "his camera is on the floor", "the arrows on challenges should follow the camera like billboards", "peds should dissapear
 in cutscenes", then "Game's closed, go").

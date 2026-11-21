@@ -119,3 +119,35 @@ neon frame zoom over the frozen blurred undarkened world, the card (Congrats! / 
 ### 4. LB menu - checked by log
 Hidden run away from a sign-up (a sign-up prompt hides the quick menu): `QUICK_MENU music rows on` once the world song plays; the
 LB hook opens the menu (cellphone_activate). The hidden screenshot hooks do not show the menu layer, so the rows were not SEEN.
+
+## Round 3 (2026-11-21, after the merge into main 4679716; user: "push your current fixes first to main then start on ts")
+
+User items: "the attack with board thing is me i can hit people with my board"; "the launch process is missing a acknowledgement after
+the start, plus scanning for downloadable content and the language select at the start" (retail video M:\videos\Videos\2026-11-21
+16-23-37.mp4); then "pausing doesnt mute the last sound that was playing ... a loading screen keeps playing the last sound".
+
+### Board hits - DONE (0c6d52f)
+TU3 (bugfix-nov20b-boardhit.md): no board swing exists; the player hits people through physics (a thrown board, RT, or a loose /
+rolling one; the board's owner is the player, Pedestrian::OnEntityColliding flag 0x40). Port: a board-only contact now closes at the
+board's own speed from the board's place (the thrower stands still: his speed was under the 0.3 m/s floor), and pedestrians round a
+board more than 3 m from the skater get capsules. Check: offboard_throw_mount, a man 4 m ahead (SKATE3_LW_DIAG ped_at=X,Z):
+hit at 2.1 m/s, his 3rd hit, chase, PushFront attempt. SKATE3_TRACE_BOARD_HITS traces the loose board.
+
+### Startup sequence - DONE (bb1a076, 2b16686)
+TU3 (bugfix-nov20b-boot.md): StateBootFlow: FE state 47 language select on every boot (languages/languageselect; up / down wrap,
+A = ChangeLanguage, 10 s idle keeps the language; not saved), the legal screen (bootflow/esrb) in its PAL frame (PALMode true: the
+retail xex region is not NTSC-U, no ESRB rating), EA / Black Box, Press Start, then the autosave warning (popup template 0x17,
+popup/save_warning, MC_AUTOSAVE_WARNING2_PS3, FE sound 0x17CECF40), black with the loading tag, StateDLCFlow::EnumerateDLC's
+sk8popup ID_DLC_REGISTERING, black with the tag. Port: main.cpp boot stages 10 (language), 0, 1, 2, 5 (warning), 6, 7 (scan, 0.4 s
+HOST minimum; counts the DLC packs), 8; PauseMenuHost::set_language reloads the FE strings in place (assets::apt_language for the
+GetLanguage natives); BootWheel = the autosave control's loading tag; ChoicePopup localizes a non-ID_ key (bugfix-nov20b-realmc.md:
+the text is in LANGUAGE_<Name>_Global, not the realmc .loc files). Audio and movies stay English. Checked hidden: French -> the
+legal line and the scan text in French; the warning's English sentence as the retail video.
+
+### Pause silences the world sounds - DONE (4738bcc)
+TU3 (bugfix-nov20b-pausesnd.md): SFXObj_Pause (MixMap MAIN object 7, UpdateParams 824E1D00) runs every audio update; PauseMan holding
+the game drives gated envelopes (pause menu input 2: 33 ms in, 83 ms out on the player's sounds; a frozen presentation input 0, the
+whole world); FE sounds never; loading screens unload the in-game sounds. Port: AudioEngine::set_world_open: a gate on every world
+voice's signal in the mixer (all but the mastering voice and sk8_menu FE splices; music and ambience are host sources), opened when
+the game ticks or the Replay Editor plays, closed while held and when a scene ends. Check: pushes + pause 300..600, music off: main
+build -35 dB through the pause (rolling loop frozen), this build -48 dB (ambience) and back on resume.
