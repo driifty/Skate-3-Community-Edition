@@ -1636,3 +1636,24 @@ School map loads 06_Coach_Frank_Intro's cast. Checks: hidden runs `nisprops02/03
 with `SKATE3_NIS_BOARD_TRACE=1` (every board within ~1 m of its rider's hips; Reda's lies on the ground beside him in 02, one leans
 on the bench in 03). Not done: the scenes the story never plays (01_Reda_Welcome, 07_*, 08_*, Dwnnt_Hotel_*, Memorial_*,
 00_JumpTheShark_*), vehicles.
+
+## 46. The photo result as retail plays it (2026-11-21; the user's clips our.mp4 / retail animation.mp4 of First Thrasher Photo)
+
+* Objective card on a Retry: objectives_shared make_objectives (bcdc99d4) stores the completion type and 8090c369 binds the
+  Owned group 1 when it is Abandoned, else the Killed group 1 (RECOVERED, session notes hud-objective-killit-report.md); one
+  group per attempt, never both. The port re-picks it in MissionHost::graph_reposition: after this session's Owned / Killed
+  result the Retry lists the Kill It rows (the graph records the career result only at Continue).
+* OWNED / KILLED stamp: the movie was right, the host hid it after 186 / 198 PRESENTED FRAMES (3.1 / 3.3 s only at 60 fps; about
+  0.5 s at the game's real rate). HUD display timers now run on seconds (hud_clock), also the central messages and Party Play's.
+* The photo scene (photo-viewfinder-report.md; all RECOVERED unless marked):
+  * RunReplayNIS 0x8285EC08 BeginTransition(6) -> presentation 0x82795428 BLOOM_TO_WHITE: 1 s up over the game, 1 s down while the
+    scene plays. Port: a white quad (HOST for the bloom ramp) on every replay scene (types 4 / 6 with a recording).
+  * Each PhotoShot key of the scene's FREEZE channel (the track's photo_marks; photo_generic_mid: 8 at 1.338 .. 3.675 s) runs
+    ICEUserChannelFreeze::FireEvent 0x8267F168: the scene stands FREEZE_TIME 10 frames (INFERRED 1/3 s), sub_8267F778 installs the
+    photo grade (saturate -1, contrast 2.0, midpoint 0.4; the brightness block 1.0 / 0.2 read as neutral, INFERRED: +0.2 burnt the
+    picture white), kept to the picker, and cMsgNISFEEvent shows hudComponents/phototreatment (screen 39): SetState(1) =
+    FE_SOUND_PHOTO_FLYTHROUGH + the `snapshot` flash (focus rectangle, corner brackets, focus circle; ~0.31 s).
+  * The round dark lens edge is TU3's NIS final pass (PostFX 4414 fisheye + vignette, as Party Play's intro): on for the photo scene
+    and the held frame under the picker; off for the magazine page's capture frame (HOST).
+* Open: retail's two short colour wide shots between the B&W shots and the picker (not resolved in the trace); the picker's
+  darkened left / right thirds; other story cutscenes do not take the NIS fisheye pass yet.

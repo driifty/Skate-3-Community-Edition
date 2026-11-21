@@ -3493,6 +3493,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // INFERRED alignment: TU3 plays the highlight pinned by HighlightReel.AddHighlightUsingDefinition (start frame ..
             // ChallengeReplay.GetLastFrameNumberWritten); the pin's frames are not carried to the host yet.
             bool replay=false;
+            // ==== career story ==== a PHOTO scene (photo-viewfinder-report.md, RECOVERED): it comes in through BLOOM_TO_WHITE
+            // (RunReplayNIS), and each PhotoShot key of its FREEZE channel (the track's photo_marks) runs ICEUserChannelFreeze::FireEvent
+            // 0x8267F168: the scene stands for FREEZE_TIME 10 frames (INFERRED 1/3 s), sub_8267F778 puts in the B&W photo grade (kept to
+            // the scene's end) and cMsgNISFEEvent shows hudComponents/phototreatment's snapshot (shutter sound, flash, viewfinder frame).
+            bool white=false,photo_grade=false;std::size_t next_shot=0;double freeze=0.;
             bool skip_at_once=false;}; // TU3 IsNISSkippable 82820068: only STORY / SPOT_INTRO / PRO_CHALLENGE_INTRO scenes hold the skip for 2 s (HOST: set for the celebrations, type 27) // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
         std::optional<StoryNis> story_nis;
         std::optional<double> reel_end;int reel_idle_frames=0; // the recording time the running reel ends at (kept across its scenes)
@@ -12201,7 +12206,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // TU3: RunBasicNIS fades to black (1 s), the scene fades up while it already plays (1 s); StopNIS fades to black
                     // (1 s), unloads the scene at full black, and gameplay fades up (1 s). A skip takes the same path. A scene that
                     // follows another starts from the black it left.
-                    if(story_nis->lead>0.&&(nis_fade_out>0.||!story_nis->fade)){story_nis->lead=0.;nis_fade_out=0.;}
+                    if(story_nis->lead>0.&&(nis_fade_out>0.||(!story_nis->fade&&!story_nis->white))){story_nis->lead=0.;nis_fade_out=0.;}
                     if(!story_nis->speech_queued){story_nis->speech_queued=true;nis_speech.reset(); // TU3 AudioQueueForStart 82826C98: queued before the scene starts
                         if(!menu_options.mute_audio&&options.game_big_dir&&viewer::audio::rwac::AudioEngine::enabled()){
                             if(!nis_speech_tried){nis_speech_tried=true;
@@ -12221,7 +12226,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(nis_speech&&story_nis->lead<=0.)nis_speech->update(story_nis->time,std::clamp(menu->game_settings().dialog_volume,0.f,1.f)*(story_nis->ending>=0.?static_cast<float>((std::max)(0.,story_nis->ending)):1.f));
                     bool finish=false,gone=false;
                     if(story_nis->lead>0.){
-                        story_nis->lead-=nis_dt;menu->set_screen_fade(static_cast<float>(1.-(std::max)(0.,story_nis->lead)));
+                        story_nis->lead-=nis_dt;menu->set_screen_fade(static_cast<float>(1.-(std::max)(0.,story_nis->lead)),story_nis->white);
                     }else if(story_nis->held){ // the photo scene's last frame under the result: until NIS.KillNIS (Continue / Retry) or the challenge's end
                         gone=!challenge_bridge||!challenge_bridge->running();
                         if(gone||challenge_bridge->take_nis_kill()){std::cout<<"STORY_NIS "<<story_nis->name<<" released"<<std::endl;finish=true;}
@@ -12230,11 +12235,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const double at=track.photo_marks[(std::min)(static_cast<std::size_t>((std::max)(0,*shot)),track.photo_marks.size()-1)];
                             if(at!=story_nis->time){story_nis->time=at;std::cout<<"STORY_NIS "<<story_nis->name<<" photo "<<*shot+1<<" of "<<track.photo_marks.size()<<" at "<<at<<" s"<<std::endl;}}
                     }else if(story_nis->ending<0.){
-                        story_nis->time+=nis_dt*assets::trick_guide::time_scale(track,(std::min)(1.,story_nis->time/length));
+                        if(story_nis->freeze>0.)story_nis->freeze-=nis_dt; // a PhotoShot's freeze: the scene stands
+                        else story_nis->time+=nis_dt*assets::trick_guide::time_scale(track,(std::min)(1.,story_nis->time/length));
+                        if(story_nis->hold)while(story_nis->next_shot<track.photo_marks.size()&&story_nis->time>=track.photo_marks[story_nis->next_shot]){
+                            ++story_nis->next_shot;story_nis->freeze=10.0/30.0;story_nis->photo_grade=true;
+                            if(auto* snap=menu->photo_treatment_screen()){snap->show();
+                                if(story_nis->next_shot==1)std::cout<<"PHOTO_TREATMENT "<<snap->describe()<<std::endl;
+                                for(const auto& m:snap->missing())std::cout<<"PHOTO_TREATMENT native not answered: "<<m<<std::endl;}
+                            std::cout<<"STORY_NIS "<<story_nis->name<<" PhotoShot "<<story_nis->next_shot<<" of "<<track.photo_marks.size()<<" at "<<story_nis->time
+                                     <<" s: freeze 10 frames, photo grade, phototreatment snapshot (frame "<<viewer.presented_frames()<<")"<<std::endl;}
                         const bool skip=!story_nis->hold&&(story_nis->skip_at_once||story_nis->time>2.0)&&((((pad&~story_nis->buttons)&XINPUT_GAMEPAD_A)!=0)||action=="accept");
                         gone=story_nis->challenge&&challenge_bridge&&!challenge_bridge->running();                 // the challenge is gone: no fade
                         const bool killed=gone||(story_nis->challenge&&challenge_bridge&&challenge_bridge->take_nis_kill()); // NIS.KillNIS
-                        menu->set_screen_fade(story_nis->fade?static_cast<float>((std::max)(0.,1.-story_nis->time)):0.f);
+                        menu->set_screen_fade((story_nis->fade||story_nis->white)?static_cast<float>((std::max)(0.,1.-story_nis->time)):0.f,story_nis->white);
                         if(skip||killed||story_nis->time>=length){
                             std::cout<<"STORY_NIS "<<story_nis->name<<(killed?" stopped":skip?" skipped":" ended")<<" at "<<story_nis->time<<" s"<<std::endl;
                             if(story_nis->hold&&story_nis->challenge&&!gone&&!killed&&!skip){ // hold the last frame; the graph goes on to the result
@@ -12286,6 +12299,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::cout<<"STORY_NIS "<<*scene<<": shows the recorded run, "<<(*reel_end-menu->replay_first_time())<<" s recorded"<<std::endl;}
                     if(info->type==6){story_nis->fade=false; // PHOTO_OUTRO: no fade (StopNIS; FRONTEND / VIEW_MODE scenes are not played here)
                         story_nis->look_at_player=true;story_nis->hold=true;}
+                    // ==== career story ==== a replay scene comes in through white (RunReplayNIS BeginTransition 6 = BLOOM_TO_WHITE): 1 s up
+                    // over the game, then 1 s down while the scene already plays (user's retail clip of First Thrasher Photo)
+                    if(story_nis->replay){story_nis->white=true;story_nis->lead=1.;}
                     return true;}()){
                     continue_tail=false;
                 }else if(story_movie&&menu){
@@ -12689,17 +12705,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(const auto* team=menu->team_screen())poster.team_name=team->team_name();}}
 #endif
                 if(menu){ // ==== career story ==== the photo picker's effects are the renderer's replay look, while the picker is open
+                    // ==== career story ==== the photo scene and its held frame under the picker are an NIS: TU3's fisheye final pass with
+                    // the lens vignette (PostFX+3420 4414 while an NIS runs, as Party Play's intro; the round dark edge of the retail
+                    // viewfinder and picker), and from the first PhotoShot to the picker the B&W photo grade (sub_8267F778: saturate -1,
+                    // contrast 2.0 with midpoint 0.4: RECOVERED stores, INFERRED slot meaning; its brightness block 1.0 / 0.2 read as
+                    // neutral: +0.2 burnt the picture white against the user's retail clip; photo-viewfinder-report.md)
+                    const bool magazine_capture=menu->take_magazine_capture(); // (that frame is the printed photo: no lens on it, HOST)
+                    const bool photo_scene=story_nis&&story_nis->hold&&!magazine_capture;
                     if(menu->photo_index()&&(photo_brightness!=0.f||photo_saturation!=0.f||photo_contrast!=0.f)){viewer::DebugViewer::ReplayLook look;
                         if(photo_contrast!=0.f){look.contrast_near=photo_contrast;look.contrast_far=photo_contrast;} // (untouched: the picture as shot, no look at all)
                         if(photo_brightness!=0.f){look.brightness_near=photo_brightness;look.brightness_far=photo_brightness;}
                         if(photo_saturation!=0.f)look.saturate=photo_saturation;
+                        look.fisheye=photo_scene;
+                        viewer.set_replay_look(look);photo_look_set=true;}
+                    else if(photo_scene){viewer::DebugViewer::ReplayLook look;look.fisheye=true;
+                        if(story_nis->photo_grade&&!menu->photo_index()){look.saturate=-1.f;look.contrast_near=look.contrast_far=2.f;look.midpoint_near=look.midpoint_far=0.4f;}
                         viewer.set_replay_look(look);photo_look_set=true;}
                     else if(photo_look_set){viewer.set_replay_look(std::nullopt);photo_look_set=false;}
                     if(!menu->photo_index()){photo_brightness=photo_saturation=photo_contrast=0.f;photo_steps={-1,-1,-1};photo_orbit_yaw=photo_orbit_pitch=photo_zoom=0.f;photo_camera_shot=-1;}
                     // ==== career story ==== the magazine page: the picker's confirm asks for the photo. One frame is drawn without
                     // UI (with the picker's look), then the challenge's photo effect layers are laid over it and the crop becomes the
                     // "photo:career" image the page movie loads (TU3 827E1F58 on the render thread; here on the CPU: HOST).
-                    if(menu->take_magazine_capture())viewer.request_capture([shot=magazine_shot](const render::Capture& c){*shot=c;},true);
+                    if(magazine_capture)viewer.request_capture([shot=magazine_shot](const render::Capture& c){*shot=c;},true);
                     if(magazine_shot->has_value()){
                         viewer::magazine::Picture frame{(*magazine_shot)->width,(*magazine_shot)->height,std::move((*magazine_shot)->rgba)};
                         magazine_shot->reset();
