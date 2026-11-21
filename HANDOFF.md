@@ -11,6 +11,8 @@ PLAYTEST BUG PASS bugfix-nov20b, round 3 (2026-11-21, same side session, after m
 - RB shove (commit after 81beef72): off board, RB with a ped in TU3's zone plays the Shove clip (board in hand = the _BRD swings,
   no board = pushes) and the strike knocks him down (82D7A440 / 82DB7E38 / 82E38CC0); GraphSkater::shove_query / take_shove_hit,
   lw::System::shove_target / shoved; SKATE3_TRACE_SHOVE. Checked hidden (no-board strike at 7 m/s; board swing knocks by contact).
+- Women (TU3 fleeperp / tazeperp rows): 2nd hit = she runs 15 m away from the skater, 3rd = warn, then she draws a tazer and the
+  taze bails the skater (ForceWipeOut = the takedown push). No tazer model / voices yet. Diag key ped_female=1.
 
 CAREER-STORY SIGN-UP CAMERA + INDICATOR BILLBOARDS + CUTSCENE PEDESTRIANS MERGED INTO MAIN 1214b0f1 (2026-11-21, coordinator;
 user: "his camera is on the floor", "the arrows on challenges should follow the camera like billboards", "peds should dissapear

@@ -132,6 +132,7 @@ struct Diagnostics {
     int zombie_trace_every = 0;
     std::optional<std::array<float, 2>> at; // ped_at=X,Z: a test man stands at that spot facing the skater (board-throw checks)
     int anger = 0; // ped_anger=N: the ped_ahead test pedestrian (a man) starts with N - 1 hits by the skater (the angry reactions)
+    bool female = false; // ped_female=1: the ped_at test pedestrian is a woman (her flee / taze reactions)
     bool floating = false, ground_old = false; // float=1, ground=old
     int freeze_after = 0;
     static Diagnostics from_environment() {
@@ -162,6 +163,7 @@ struct Diagnostics {
             else if (key == "ped_side") d.side = std::stof(value);
             else if (key == "ped_face") d.face = std::stof(value);
             else if (key == "ped_anger") d.anger = std::stoi(value);
+            else if (key == "ped_female") d.female = value != "0";
             else if (key == "ped_at") { const auto c = value.find(','); if (c != std::string::npos) d.at = std::array<float, 2>{std::stof(value.substr(0, c)), std::stof(value.substr(c + 1))}; }
             else if (key == "stand_in") d.stand_in = std::stof(value);
             else if (key == "stand_in_heading") d.stand_in_heading = std::stof(value);
@@ -1542,8 +1544,17 @@ private:
         // (taunts after a takedown), not zombie mode's.
         int anger_hits = 0;
         float anger_life = 0.f;          // the entry's life left (HOST: 30 s, GetMoodEventExpireTime not recovered)
-        enum class Want : std::uint8_t { none, warn, chase };
+        enum class Want : std::uint8_t { none, warn, chase, flee, taze };
         Want anger_due = Want::none;
+        // ==== peds ==== the women's reactions (bugfix-nov20b-fleetaze.md): Flee (pedestrian_wanttoflee.xml) and the taze
+        // (pedestrian_wanttotaze.xml: DrawTazer -> TazeEntity -> EndTaze)
+        bool fleeing = false;
+        float flee_repick = 0.f;         // FleeTargetIterator's update interval (0.1667 s)
+        enum class Taze : std::uint8_t { none, pending, draw, fire, out };
+        Taze taze = Taze::none;
+        bool taze_drawn = false;         // HasDrawnTazer: the TazerCyc loop is playing
+        bool taze_fired = false;         // TazeWantTarget's ForceWipeOut this cycle
+        float taze_timer = 0.f, taze_wait = 0.f, taze_cycle = 0.f; // DrawTazer's 10 s and TazerWaitTime 1.5 s, TazerCycTime 2.0 s
         float warn_left = 0.f;           // ChannelWarnWantTarget's 3.5 s timer
         float chase_hold = 0.f;          // HoldBeforeChaseStart 1.25 s (standing, facing the skater)
         float chase_time = 0.f;          // seconds of the chase (HOST exhaustion)
@@ -1868,6 +1879,7 @@ private:
         p.attempt = nullptr;
         p.anger_hits = 0; p.anger_life = 0.f; p.anger_due = PedSlot::Want::none;
         p.warn_left = p.chase_hold = p.chase_time = 0.f; p.angry = false; p.arrow = 0; p.arrow_age = 0.f;
+        p.fleeing = false; p.flee_repick = 0.f; p.taze = PedSlot::Taze::none; p.taze_drawn = p.taze_fired = false;
         p.zombie_born = zombie_;
         p.actor.fading.clip = nullptr;
         p.actor.from.clear();
@@ -2071,6 +2083,7 @@ private:
             p.attempt = nullptr;
             p.zombie_born = false; // alive when the mode changed: its own entity's chase row
             p.angry = false; p.anger_hits = 0; p.anger_due = PedSlot::Want::none; p.warn_left = p.chase_hold = 0.f; // ==== peds ====
+            p.fleeing = false; p.taze = PedSlot::Taze::none; p.taze_drawn = p.taze_fired = false;
             if (on) { enter_zombie(p, skater); continue; }
             leave_zombie(p);
             ++reset;
@@ -2403,6 +2416,7 @@ private:
         // a takedown (TakedownTauntVictim 826A70E0: NPC_ATCK_TAUNT_*)
         keys.push_back("WarnChannel");
         keys.push_back("Taunt");
+        for (const char* key : {"TazerInto", "TazerCyc", "TazerOut"}) keys.push_back(key); // DrawTazer / EndTaze (default set: SG_TAZR_*)
         takedown_tables_.clear();
         // The zombie row (zombie mode), and the ordinary pedestrians' rows (bugfix-nov20b-pedhit.md 1.3): generic_male for the male
         // entities (jock, skater_male, business_man, tourist_male ...), bum, and default (the `pedestrians` entity).
@@ -2636,16 +2650,137 @@ public:
     }
 private:
     static constexpr int kWarnOccurrences = 2, kChaseOccurrences = 3;
+    // The women's rows (default_female / adult_female / teen_female / tourist_female / business_female / skater_female / granny):
+    // fleeperp (collision, occurrences >= 2, result flee, only while nobody chases the skater: chase-count range 0..0) and tazeperp
+    // (collision, occurrences >= 3, results warn + taze, priority 1; the entry is reset afterwards, as skatercollisionchase's).
+    static constexpr int kFleeOccurrences = 2, kTazeOccurrences = 3;
     static constexpr float kAngerEntrySeconds = 30.f, kWarnSeconds = 3.5f, kHoldBeforeChase = 1.25f;
     void note_anger(PedSlot& p) {
-        if (zombie_ || p.archetype == "FEM" || p.remove_in >= 0.f || p.angry || p.chase_suppress > 0.f) return;
+        if (zombie_ || p.remove_in >= 0.f || p.angry || p.chase_suppress > 0.f || p.taze != PedSlot::Taze::none) return;
         if (p.anger_life <= 0.f) p.anger_hits = 0;
         ++p.anger_hits;
         p.anger_life = kAngerEntrySeconds;
         using Want = PedSlot::Want;
-        p.anger_due = p.anger_hits >= kChaseOccurrences ? Want::chase : p.anger_hits >= kWarnOccurrences ? Want::warn : Want::none;
+        if (p.archetype == "FEM") p.anger_due = p.anger_hits >= kTazeOccurrences ? Want::taze : p.anger_hits >= kFleeOccurrences ? Want::flee : Want::none;
+        else p.anger_due = p.anger_hits >= kChaseOccurrences ? Want::chase : p.anger_hits >= kWarnOccurrences ? Want::warn : Want::none;
         if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " hit by the skater " << p.anger_hits << (p.anger_hits == 1 ? " time" : " times")
-                                    << (p.anger_due == Want::chase ? ": angry chase next" : p.anger_due == Want::warn ? ": warning next" : "") << " (frame " << frame_ << ")\n";
+                                    << (p.anger_due == Want::chase ? ": angry chase next" : p.anger_due == Want::warn ? ": warning next"
+                                        : p.anger_due == Want::flee ? ": flees next" : p.anger_due == Want::taze ? ": warning and taze next" : "") << " (frame " << frame_ << ")\n";
+    }
+    std::size_t skater_chasers() const { // the chase count the fleeperp row tests (ChaseMan: pedestrians chasing the skater)
+        std::size_t n = 0;
+        for (const auto& q : peds_) n += q.active && q.chase != PedSlot::Chase::none ? 1u : 0u;
+        return n;
+    }
+    // Flee (bugfix-nov20b-fleetaze.md 1, RECOVERED): nav mode 4; FleeTargetIterator::IncrementTarget(pedPos, 0.1667 s): the target is
+    // 15 m from the pedestrian straight away from the skater, on the mesh; the want ends once the skater is more than 15 m away
+    // (pedestrian_wanttoflee.xml HasEscaped). HOST: the run speed is the chase speed (the speed's attribute was not resolved).
+    static constexpr float kFleeDistance = 15.f, kFleeRepick = 0.1666667f;
+    float flee_target(PedSlot& p, float dt, const std::array<float, 3>& skater) {
+        const auto& w = p.actor.world;
+        p.flee_repick -= dt;
+        if (p.flee_repick <= 0.f || p.path.empty() || p.corner >= p.path.size()) {
+            p.flee_repick = kFleeRepick;
+            float ax = w[12] - skater[0], az = w[14] - skater[2];
+            const float n = std::hypot(ax, az);
+            if (n > 1e-3f) { ax /= n; az /= n; } else { ax = w[8]; az = w[10]; }
+            p.zombie_want = {w[12] + ax * kFleeDistance, w[13], w[14] + az * kFleeDistance};
+        }
+        zombie_goto(p, dt);
+        return policy_.chase_speed;
+    }
+    void begin_flee(PedSlot& p) {
+        p.fleeing = true;
+        p.flee_repick = 0.f;
+        p.path.clear();
+        p.corner = 0;
+        p.pause = 0.f;
+        p.zombie_replan = 0.f;
+        p.zombie_goal = {1e9f, 1e9f, 1e9f};
+        ++flees_;
+        if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " flees from the skater at " << std::hypot(skater_[0] - p.actor.world[12], skater_[2] - p.actor.world[14])
+                                    << " m (frame " << frame_ << ")\n";
+    }
+    // The taze (pedestrian_wanttotaze.xml; bugfix-nov20b-fleetaze.md 2-5, RECOVERED): StopAndFaceWantTarget; DrawTazer plays TazerInto
+    // (the `tazr` hand prop 0.133 s in: HOST not drawn, the pedestrians carry no props) and loops TazerCyc from 0.2 s before its end
+    // (HasDrawnTazer); within the 10 s timer, once TazerWaitTime (1.5 s) has run, the skater within 10 m on the ground plane and inside
+    // a 20 degree cone of her facing (IsFacingWantTarget) and in her line of sight (HOST: not tested): TazeEntity for TazerCycTime
+    // 2.0 s, whose TazeWantTarget 0.3 s in calls the skater's ForceWipeOut (825948A8 -> 82592390, the takedown's Actor function: the
+    // WipeoutGround bail from any state, pushed along pedestrian -> skater); EndTaze plays TazerOut and unsets the want.
+    static constexpr float kTazeTimeout = 10.f, kTazeWait = 1.5f, kTazeCycle = 2.f, kTazeFireDelay = 0.3f, kTazeRange = 10.f, kTazeCone = 20.f;
+    void end_taze(PedSlot& p, const char* why) {
+        if (p.loco.packet() == Locomotion::Packet::attack) p.loco.attack_out(p.actor, *ped_bank_, p.anim ? p.anim->pick("TazerOut", rng_) : nullptr, false);
+        p.taze = p.loco.packet() == Locomotion::Packet::attack_out ? PedSlot::Taze::out : PedSlot::Taze::none;
+        p.taze_drawn = false;
+        p.anger_hits = 0; p.anger_life = 0.f; p.anger_due = PedSlot::Want::none; // the tazeperp row resets the entry
+        if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " puts the tazer away: " << why << " (frame " << frame_ << ")\n";
+    }
+    void taze_update(PedSlot& p, float dt, const std::array<float, 3>& skater) {
+        using T = PedSlot::Taze;
+        using Packet = Locomotion::Packet;
+        const auto& w = p.actor.world;
+        const float dx = skater[0] - w[12], dy = skater[1] - w[13], dz = skater[2] - w[14], flat = std::hypot(dx, dz);
+        const float error = flat > 0.05f ? std::remainder(std::atan2(dx, dz) - std::atan2(w[8], w[10]), 6.2831853f) : 0.f;
+        const auto face = [&] { // StopAndFaceWantTarget (the rotate-to-target step, as the takedown's RotateToTarget)
+            const float step = std::min(std::abs(error), Locomotion::kMaxRotation);
+            if (step > Locomotion::kMinRotation) p.actor.world = render::multiply(p.actor.world, yaw_about(error < 0.f ? -step : step));
+        };
+        const auto cycle = [&] { // UpdateHandProp: TazerCyc when about 0.2 s of TazerInto is left
+            if (p.taze_drawn || p.actor.remaining() > 0.2f) return;
+            if (const AnimClip* c = p.anim ? p.anim->pick("TazerCyc", rng_) : nullptr) p.loco.attack_clip(p.actor, *ped_bank_, *c, true, 0.2f);
+            p.taze_drawn = true;
+        };
+        switch (p.taze) {
+        case T::none: return;
+        case T::pending: { // the warning first (the result list's order: warn, then taze)
+            if (p.warn_left > 0.f || p.loco.in_packet()) return;
+            const AnimClip* into = p.anim ? p.anim->pick("TazerInto", rng_) : nullptr;
+            if (!into || !p.loco.attack(p.actor, *ped_bank_, *into, false)) { p.taze = T::none; return; }
+            p.taze = T::draw;
+            p.taze_drawn = p.taze_fired = false;
+            p.taze_timer = kTazeTimeout;
+            p.taze_wait = kTazeWait;
+            p.path.clear();
+            p.corner = 0;
+            if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " draws a tazer: " << into->name << ", skater at " << flat << " m (frame " << frame_ << ")\n";
+            return;
+        }
+        case T::draw:
+            if (p.loco.packet() != Packet::attack) { p.taze = T::none; p.taze_drawn = false; return; } // knocked over: the want is gone
+            face();
+            cycle();
+            p.taze_timer -= dt;
+            p.taze_wait -= dt;
+            if (p.taze_timer <= 0.f) { end_taze(p, "the skater stayed out of reach"); return; }
+            if (p.taze_drawn && p.taze_wait <= 0.f && flat <= kTazeRange && std::abs(error) <= kTazeCone * 0.017453293f && !skater_down_) {
+                p.taze = T::fire;
+                p.taze_cycle = kTazeCycle;
+                p.taze_wait = kTazeFireDelay;
+                p.taze_fired = false;
+                ++tazes_;
+                if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " tazes the skater at " << flat << " m (frame " << frame_ << ")\n";
+            }
+            return;
+        case T::fire:
+            if (p.loco.packet() != Packet::attack) { p.taze = T::none; p.taze_drawn = false; return; }
+            face();
+            p.taze_wait -= dt;
+            p.taze_cycle -= dt;
+            if (!p.taze_fired && p.taze_wait <= 0.f) { // TazeWantTarget -> ITargetable::ForceWipeOut(pedestrian position)
+                p.taze_fired = true;
+                if (!skater_down_ && !takedown_push_) {
+                    const float n = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    takedown_push_ = n > 0.f ? std::array<float, 3>{dx / n, dy / n, dz / n} : std::array<float, 3>{};
+                    ++taze_hits_;
+                    if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " taze hits the skater at " << flat << " m (frame " << frame_ << ")\n";
+                }
+            }
+            if (p.taze_cycle <= 0.f) end_taze(p, "TazerCycTime ran out");
+            return;
+        case T::out:
+            if (p.loco.packet() != Packet::attack_out) p.taze = T::none; // TazerOut played to its end
+            return;
+        }
     }
     // The reactions (pedestrian_addresswants.xml order: Colliding, then warn ... chase):
     // * warn (pedestrian_dowarning.xml): ChannelWarnWantTarget 8269F7B0 plays a random `WarnChannel` clip (NPC_WARN_CHN_N1..N8) as a
@@ -2659,7 +2794,20 @@ private:
         if (p.angry) { if (p.chase != PedSlot::Chase::none) zombie_chase(p, dt, skater, velocity); return; }
         p.chase_suppress = std::max(0.f, p.chase_suppress - dt);
         if (p.anger_life > 0.f && (p.anger_life -= dt) <= 0.f) { p.anger_hits = 0; p.anger_due = Want::none; }
+        if (p.taze != PedSlot::Taze::none) { taze_update(p, dt, skater); return; } // ==== peds ==== a woman's taze
+        if (p.fleeing && std::hypot(skater[0] - p.actor.world[12], skater[2] - p.actor.world[14]) > kFleeDistance) { // HasEscaped: UnsetWant flee
+            p.fleeing = false;
+            p.path.clear();
+            p.corner = 0;
+            if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " has escaped the skater (frame " << frame_ << ")\n";
+        }
         if (p.anger_due == Want::none || p.loco.in_packet() || p.remove_in >= 0.f) return; // Colliding first (the stagger / the get-up)
+        if (p.anger_due == Want::flee) { // fleeperp: only while nobody chases the skater (the row waits for that)
+            if (skater_chasers() != 0u) return;
+            p.anger_due = Want::none;
+            if (!p.fleeing) begin_flee(p);
+            return;
+        }
         // A wiped-out skater: the chase would end at once (ChaseeIsWipedOut -> AggressiveCaptureAutoEndChase) and, the entry still alive,
         // FindCurrentMoodResults picks it again on the next updates: it starts once he is up again.
         if (p.anger_due == Want::chase && skater_down_ && table_for(p)) return;
@@ -2680,6 +2828,7 @@ private:
                                         << std::hypot(skater[0] - p.actor.world[12], skater[2] - p.actor.world[14]) << " m (frame " << frame_ << ")\n";
             return;
         }
+        if (due == Want::taze) { p.fleeing = false; p.path.clear(); p.corner = 0; p.taze = PedSlot::Taze::pending; } // tazeperp: warn, then taze
         if (p.warn_left > 0.f) return; // (still warning)
         if (const AnimClip* clip = p.anim ? p.anim->pick("WarnChannel", rng_) : nullptr) {
             p.actor.play_channel(*ped_bank_, clip->name, 0.2f);
@@ -2804,10 +2953,12 @@ private:
         if (!p.loco.in_packet()) {
             const bool following = zombie_ && p.remove_in < 0.f; // ==== cheat codes ==== ZombieFollow owns the target and the speed
             const bool angry_run = !zombie_ && p.angry && p.chase == PedSlot::Chase::intercept; // ==== peds ==== the angry chase owns them too
+            const bool flee_run = !zombie_ && p.fleeing;                                         // ==== peds ==== and a woman's flee
             if (angry_run && p.chase_hold > 0.f) drive = face_skater(p, player);
             else {
                 const float requested = following ? (p.chase == PedSlot::Chase::intercept ? chase_target(p, dt, player, velocity) : zombie_target(p, dt, player))
                                       : angry_run ? chase_target(p, dt, player, velocity)
+                                      : flee_run  ? flee_target(p, dt, player)
                                                   : nav_ ? wander_target(p, dt) : host_wander(p, dt);
                 drive = follow(p, dt, requested, player, velocity);
             }
@@ -4278,7 +4429,7 @@ private:
         const auto y = ground(x, player[1] + 3.f, z, 10.f);
         if (!y) return;
         std::size_t k = 0;
-        while (k < peds_.size() && (peds_[k].active || peds_[k].archetype == "FEM")) ++k;
+        while (k < peds_.size() && (peds_[k].active || (peds_[k].archetype == "FEM") != diag_.female)) ++k;
         if (k == peds_.size()) return;
         auto& p = peds_[k];
         p.actor.world = yaw_matrix(std::atan2(player[0] - x, player[2] - z), x, *y, z);
@@ -4473,6 +4624,7 @@ private:
     std::vector<int> rider_landings_;
     std::optional<std::array<float, 3>> takedown_push_;
     std::size_t chases_ = 0, attempts_ = 0, takedown_hits_ = 0, takedown_misses_ = 0;
+    std::size_t flees_ = 0, tazes_ = 0, taze_hits_ = 0; // ==== peds ==== the women's reactions
     const ClipBank* skater_bank_ = nullptr;
     const AiPaths* lines_ = nullptr;
     std::vector<const AiPath*> leader_route_; // ==== missions ==== the leader's challenge line chain and its current link

@@ -176,3 +176,18 @@ Checked hidden (ped_at on the walk path, stick 0.35 walk with RB): no board (LT 
 (collision group 4, TU3) and the swing touch him before the window: knocked down by contact (closing 8.8 m/s), and TU3's held-board
 let-go rule (75F00: a board contact against the hand / player axes) drops the board. Running at full speed the body reaches him
 before the window (TU3's zones are the same). Standing still nothing triggers past 1 m (TU3 zone).
+
+### Women run away / taze - DONE (this commit)
+User: "i hit a women mutliple times and she still didnt get angry". TU3 data (db.big livingworld_entities_moodreactions): the
+women's tables (default_female, adult / teen / tourist / business / skater_female, granny) hold no warn / chase rows: fleeperp
+(collision, occurrences >= 2, result flee, only while nobody chases the skater: chase-count range 0..0; priority 2) and tazeperp
+(occurrences >= 3, results warn + taze, priority 1, entry reset like skatercollisionchase). TU3 code (bugfix-nov20b-fleetaze.md, a
+Sonnet trace of IDA copies): Flee runs nav mode 4 to a point 15 m straight away from the skater (FleeTargetIterator, 0.1667 s), ends
+past 15 m (HasEscaped); the taze stops and faces the skater, DrawTazer plays TazerInto (SG_TAZR_STND2TAZR_F_0_N, inherited from the
+default set), loops TazerCyc from 0.2 s before its end, and within 10 s, after 1.5 s, with the skater within 10 m and a 20 degree
+cone, TazeEntity's TazeWantTarget calls ForceWipeOut 0.3 s in: the same Actor function as a takedown (WipeoutGround bail from any
+state, pushed away from her); EndTaze plays TazerOut. Port: lw::System note_anger (women counted), anger_update (flee / taze wants),
+flee_target, taze_update, Locomotion::attack_clip; diag key ped_female=1 (the ped_at test pedestrian is a woman). HOST: no tazer
+prop model (the peds carry no props), no line-of-sight test, flee speed = the chase speed (its attribute not resolved), no voices.
+Checked hidden: ped_female=1 at the walk path + shove: 2nd hit -> she gets up and flees, escaped 4.6 s later; ped_anger=2 + shove
+(3rd hit): warn 2.3 s, draws the tazer, aims 1.5 s, taze hits 0.3 s later -> the skater WipeoutGround from 500.
