@@ -1147,8 +1147,13 @@ void CasSession::save_record() {
         const auto board_count = slot->owned[skate_board].size() + (slot->installed[skate_board].valid() ? 1u : 0u);
         stats.set(Statistic::boards_owned, static_cast<float>(board_count));
         profile->write();
+        // CASShutdownOperation::OnCompleteImpl 82544828 requests the profile save only when the CAS record changed (+29 from
+        // the record's changed byte, CASSimManager::Shutdown 825361A0): the centred icon only then.
+        const bool edited = look || prior_gender != slot->male;
+        if (edited) save_icon::notify_write();
         from_save = true;
-        std::cout << "CAS_SAVE slot 0 written to " << profile->path().string() << " (recipe " << recipe << ")\n";
+        std::cout << "CAS_SAVE slot 0 written to " << profile->path().string() << " (recipe " << recipe << ")"
+                  << (edited ? "" : ", unchanged: no save icon") << '\n';
     } catch (const std::exception& e) {
         std::cout << "CAS_SAVE not written to the profile save: " << e.what() << '\n';
     }
