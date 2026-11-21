@@ -4111,6 +4111,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     done(std::move(shot),std::move(thumb));});
             };
         }
+        std::array<std::uint32_t,4> chase_arrow_slots{~0u,~0u,~0u,~0u}; // ==== peds ==== the arrow textures (warn, chase, tired, give up) in the APT table
         if(menu){
             const bool same=preloader&&loading_host&&menu->same_ui_textures(*loading_host);
             const std::size_t ui_texture_count_before_trail=menu->texture_count();
@@ -4194,6 +4195,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else std::cout<<"PARTICLES texture "<<d->texture<<" ("<<d->name<<", type "<<t<<") is not in particletextures.rx2: not drawn (PROVISIONAL, TU3 draws its missing-texture asset)\n";}
                     std::cout<<"PARTICLES textures: "<<loaded<<" from miscboot.big particletextures.rx2\n";}
             }catch(const std::exception& e){std::cout<<"PARTICLES textures unavailable: "<<e.what()<<'\n';}
+            if(options.game_big_dir&&lw_system)try{ // ==== peds ==== ChaseArrowMan's four arrows (825D6EC0: arrow_warn / arrow_chase / arrow_tired /
+                // arrow_giveup .Texture), the retail fedynamic.big's arrow_*.rx2, read in place
+                const assets::BigArchive fe(*options.game_big_dir/"fedynamic.big");
+                std::size_t loaded=0;
+                for(std::size_t k=0;k<chase_arrow_slots.size();++k){
+                    static constexpr std::array<const char*,4> kNames{"arrow_warn","arrow_chase","arrow_tired","arrow_giveup"};
+                    const std::string file=std::string(kNames[k])+".rx2";
+                    for(const auto& e:fe.entries()){
+                        std::string p=e.path;for(auto& c:p)c=c=='\\'?'/':static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if(!(p.size()>=file.size()+1&&p.ends_with("/"+file)))continue;
+                        if(auto tex=assets::decode_rx2_texture(fe.read(e),std::string(kNames[k])+".Texture")){chase_arrow_slots[k]=menu->add_texture(std::move(*tex));++loaded;}
+                        break;
+                    }
+                }
+                std::cout<<"CHASE_ARROWS "<<loaded<<" of 4 arrow textures from fedynamic.big\n";
+            }catch(const std::exception& e){std::cout<<"CHASE_ARROWS unavailable: "<<e.what()<<'\n';}
             const bool ui_texture_table_changed=menu->texture_count()!=ui_texture_count_before_trail;
             if(ui_texture_table_changed)std::cout<<"MISSION_TRAIL texture table extended from "<<ui_texture_count_before_trail<<" to "<<menu->texture_count()<<"; reuploading APT descriptors"<<'\n';
             if(ui_texture_table_changed||(!same&&!reused_menu_resources))menu->upload(viewer);
@@ -15067,6 +15084,34 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
                         if(dt>0.f||!lw_posed){lw_system->pose(viewer,alpha,dt/lab.timestep());lw_posed=true;} // the population moves on physics ticks ...
                         else lw_system->pose_between(viewer,alpha);                                    // ... ==== career story ==== the AI skaters are blended between them
+                        if(menu){ // ==== peds ==== ChaseArrowMan::Update 825E2738: each arrow's anchor (1.15 m over the point 0.72 m above the pedestrian)
+                            // projected; the scale from the camera's distance to that point (1.0 under 1 m, 0.4 from 50 m); on screen inside the
+                            // title-safe area (HOST 90 %), else at its edge pointing at the pedestrian (RenderOffScreenArrow, 20 px in)
+                            static std::vector<lw::System::ChaseArrow> arrows;lw_system->chase_arrows(arrows);
+                            std::vector<viewer::host::PauseMenuHost::ChaseArrowSprite> sprites;
+                            const float aspect=viewer.render_aspect();
+                            const auto& cam=viewer.camera();const auto vp=cam.view_projection(aspect);
+                            for(const auto& a:arrows){
+                                if(a.state<1||a.state>4||chase_arrow_slots[a.state-1]==~0u)continue;
+                                const float x=a.at[0],y=a.at[1]+1.15f,z=a.at[2];
+                                const float cx=vp[0]*x+vp[4]*y+vp[8]*z+vp[12],cy=vp[1]*x+vp[5]*y+vp[9]*z+vp[13],cw=vp[3]*x+vp[7]*y+vp[11]*z+vp[15];
+                                const float cam_d=std::hypot(cam.position.x-a.at[0],cam.position.y-a.at[1],cam.position.z-a.at[2]);
+                                const float scale=cam_d<1.f?1.f:cam_d>=50.f?.4f:.4f+.6f*(50.f-cam_d)/49.f;
+                                viewer::host::PauseMenuHost::ChaseArrowSprite s;s.size=scale*64.f/360.f;s.aspect=aspect;s.texture=chase_arrow_slots[a.state-1];
+                                constexpr float kSafe=.9f;
+                                float nx=cw>1e-4f?cx/cw:0.f,ny=cw>1e-4f?cy/cw:0.f; // the projection is y-down, as the UI NDC
+                                if(cw>1e-4f&&std::abs(nx)<=kSafe&&std::abs(ny)<=kSafe){s.x=nx;s.y=ny;}
+                                else{ // off screen: the direction from the centre (behind the camera: turned round), clamped to the inset edge
+                                    float dx=cw>1e-4f?nx:-cx,dy=cw>1e-4f?ny:cy;const float n=std::hypot(dx*aspect,dy);if(n<1e-6f)continue;dx/=n;dy/=n; // (square units)
+                                    const float inset=20.f/360.f,ex=1.f-inset/aspect,ey=1.f-inset;
+                                    const float t=std::min(dx!=0.f?ex*aspect/std::abs(dx*aspect):1e9f,dy!=0.f?ey/std::abs(dy):1e9f);
+                                    s.angle=std::atan2(-dx*aspect,dy); // the sprite's down (its tip) toward the pedestrian
+                                    s.x=dx*t-(-std::sin(s.angle))*s.size/aspect;s.y=dy*t-std::cos(s.angle)*s.size; // the tip at the edge
+                                }
+                                sprites.push_back(s);
+                            }
+                            menu->set_chase_arrows(std::move(sprites));
+                        }
 #if defined(SKATE3_HAS_CHALLENGE)
                         // ==== cutscenes ==== a cast member's look: the look slot belongs to the model's bundle, which a sign-up
                         // character of the same model shares, and the pass above writes opacity 0 for a sign-up that is not shown

@@ -301,6 +301,12 @@ public:
         if(end_magazine_&&end_magazine_->is_open())return end_magazine_.get();
         if(end_teams_&&end_teams_->is_open())return end_teams_.get();
         if(end_failed_&&end_failed_->is_open())return end_failed_.get();return nullptr;}
+    // ==== peds ==== Sk8::FE::ChaseArrowMan (Render 825E2B80, the HUD pass): the arrows over the pedestrians angry at the player, screen
+    // sprites the gameplay host places each frame. (x, y): the anchor in UI NDC (y down); `size`: the 64 px quad's side in NDC y units;
+    // `angle`: radians the sprite turns about the anchor (0 on screen; off screen it points at the pedestrian); `aspect` width / height.
+    struct ChaseArrowSprite { float x = 0.f, y = 0.f, size = 0.f, angle = 0.f, aspect = 16.f / 9.f; std::uint32_t texture = 0; };
+    void set_chase_arrows(std::vector<ChaseArrowSprite> sprites){chase_arrows_=std::move(sprites);}
+    std::vector<ChaseArrowSprite> chase_arrows_;
     bool end_challenge_active()const{return open_end_screen()!=nullptr;}
     bool presentation_locked()const{return presentation_lock_;} // ==== challenge result ==== Progression.LockForPresentation: the game is paused
     bool presentation_lock_=false;
@@ -1257,6 +1263,16 @@ public:
         if(hud_spotfound_){if(!pause_fe->active()&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
             for(const auto& cue:std::exchange(hud_spotfound_->sounds,{}))dispatch_sound(cue);}
         if(hud_tutorial_&&!hud_off&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
+        if(!hud_off&&!loading_outro)for(const auto& a:chase_arrows_){ // ==== peds ==== ChaseArrowMan: RenderOnScreenArrow 825E31F8 / RenderOffScreenArrow 825E2DF0
+            // the quad hangs below its anchor, its corners turned by pi (RotatePoint): the picture upside down (uv turned over)
+            const float hw=a.size*.5f,h=a.size,c=std::cos(a.angle),s=std::sin(a.angle);
+            const float corners[6][4]={{-hw,0.f,1.f,1.f},{hw,0.f,0.f,1.f},{hw,h,0.f,0.f},{-hw,0.f,1.f,1.f},{hw,h,0.f,0.f},{-hw,h,1.f,0.f}};
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            for(const auto& k:corners){render::UiVertex v;const float rx=k[0]*c-k[1]*s,ry=k[0]*s+k[1]*c;
+                v.position[0]=a.x+rx/a.aspect;v.position[1]=a.y+ry;v.uv[0]=k[2];v.uv[1]=k[3];
+                v.colour[0]=v.colour[1]=v.colour[2]=v.colour[3]=1.f;v.texture=a.texture;pause_vertices.push_back(v);}
+            pause_batches.push_back(render::UiBatch{first,6u,false});
+        }
         if(!loading_outro)party_black(party_fade_[1]); // ==== Party Play ==== the FE loading fader (set_party_fade), over the HUD
         party_fade_={0.f,0.f};
         for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get(),end_photo_.get(),end_teams_.get(),end_magazine_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result

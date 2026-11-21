@@ -1548,6 +1548,10 @@ private:
         float chase_hold = 0.f;          // HoldBeforeChaseStart 1.25 s (standing, facing the skater)
         float chase_time = 0.f;          // seconds of the chase (HOST exhaustion)
         bool angry = false;
+        // ==== peds ==== Sk8::FE::ChaseArrowMan's arrow over a pedestrian angry at the player (eFEChaserState: SendChaseStateMessage
+        // 826A77A8): 1 warn (yellow, 6 s), 2 chase (red, until the next state), 3 tired, 4 give up (3 s); 0 none
+        std::uint8_t arrow = 0;
+        float arrow_age = 0.f;
         float chase_suppress = 0.f;      // SuppressMoodAboutChasee: seconds it ignores the skater's zombiemode event
         float attempt_left = 0.f;        // AttemptTakeDownTimeout
         bool attempt_contact = false;    // a contact with the skater since the attempt began (the collision state's +8 flag)
@@ -1863,7 +1867,7 @@ private:
         p.chase_suppress = 0.f;
         p.attempt = nullptr;
         p.anger_hits = 0; p.anger_life = 0.f; p.anger_due = PedSlot::Want::none;
-        p.warn_left = p.chase_hold = p.chase_time = 0.f; p.angry = false;
+        p.warn_left = p.chase_hold = p.chase_time = 0.f; p.angry = false; p.arrow = 0; p.arrow_age = 0.f;
         p.zombie_born = zombie_;
         p.actor.fading.clip = nullptr;
         p.actor.from.clear();
@@ -2196,6 +2200,7 @@ private:
         case Chase::intercept: {
             if (p.loco.in_packet()) break; // staggering or knocked down: the chase goes on afterwards
             if (p.chase_hold > 0.f) { p.chase_hold -= dt; break; } // HoldBeforeChaseStart (an angry chase; update_pedestrian keeps it standing)
+            if (p.arrow != kArrowChase) set_arrow(p, kArrowChase); // InterceptChasee: SendChaseStateMessage chase
             // HOST exhaustion of an angry chase (livingworld_entities_chase exhaustion 30 / 45 / 60 s; ChaserExhausted not ported)
             if (p.angry && (p.chase_time += dt) > kAngryChaseSeconds) { end_chase(p, policy_.chase_suppress, "it is exhausted"); break; }
             // ChaseeEscaped 826AC668 (livingworld_entities_chase 240EB11A0CB469C3: zombie 8 m, pedestrians 65 m) and
@@ -2245,14 +2250,14 @@ private:
             // ==== peds ==== an angry pedestrian taunts first (TauntAfterTakedown: want `taunt`, TakedownTauntVictim 826A70E0: the
             // ped turns to face the skater and plays a random `Taunt` clip, NPC_ATCK_TAUNT_*); zombies skip it.
             if (p.attempt_hit && p.angry && !zombie_ && begin_taunt(p)) { p.attempt = nullptr; break; }
-            if (p.attempt_hit) end_chase(p, policy_.chase_suppress, "its takedown is done");
+            if (p.attempt_hit) end_chase(p, policy_.chase_suppress, "its takedown is done", true);
             else p.chase = Chase::intercept;
             p.attempt = nullptr;
             break;
         case Chase::taunt:
             if (p.loco.packet() == Packet::attack && p.actor.remaining() > Locomotion::kAttackExit) break;
             p.loco.attack_out(p.actor, *ped_bank_, nullptr, false);
-            end_chase(p, policy_.chase_suppress, "it taunted the skater");
+            end_chase(p, policy_.chase_suppress, "it taunted the skater", true);
             break;
         }
     }
@@ -2338,7 +2343,10 @@ private:
                       << " m (frame " << frame_ << ")\n";
         }
     }
-    void end_chase(PedSlot& p, float suppress, const char* why) {
+    // `captured`: AggressiveCaptureEndChase (a takedown hit: SendChaseStateMessage end, the arrow goes at once); otherwise the
+    // default / lost-interest end chase: give up (3 s).
+    void end_chase(PedSlot& p, float suppress, const char* why, bool captured = false) {
+        set_arrow(p, captured ? kArrowNone : kArrowGiveUp);
         if (diag_.events) std::cout << "LIVING_WORLD_EVENT " << (p.angry ? "angry pedestrian " : "zombie ") << p.recipe << " ends its chase: " << why << " (frame " << frame_ << ")\n";
         if (p.angry) { // UnsetWant angrychase; the mood about the skater is suppressed (SuppressMoodAboutChasee) and its entry spent
             p.angry = false;
@@ -2559,6 +2567,32 @@ private:
     // again (the want addresser runs after Colliding): the men's reaction tables answer 2 occurrences with skatercollisionwarn and 3 with
     // skatercollisionchase (priority 1 beats warn's 2). Women and granny only flee or watch (fleeperp / spectatecollision: not ported).
     // HOST: the entry's life (GetMoodEventExpireTime 82BFF290 for `collision` was not recovered) is 30 s, KnowAboutEntity's time.
+    static constexpr std::uint8_t kArrowNone = 0, kArrowWarn = 1, kArrowChase = 2, kArrowTired = 3, kArrowGiveUp = 4;
+    // ChaseArrowMan::AddArrow 825E35F0: a new state restarts the timer, the same state again changes nothing, end removes.
+    static void set_arrow(PedSlot& p, std::uint8_t state) {
+        if (state == p.arrow) return;
+        p.arrow = state;
+        p.arrow_age = 0.f;
+    }
+    // ChaseArrowMan::Update 825E2738: warn goes after 6000 ms, give up after 3000 ms; chase / tired stay until the next state.
+    static void age_arrow(PedSlot& p, float dt) {
+        if (p.arrow == kArrowNone) return;
+        p.arrow_age += dt;
+        if ((p.arrow == kArrowWarn && p.arrow_age >= 6.f) || (p.arrow == kArrowGiveUp && p.arrow_age >= 3.f)) { p.arrow = kArrowNone; p.arrow_age = 0.f; }
+    }
+public:
+    // The arrows to draw (at most 10, ChaseArrowMan's table): the pedestrian's point 0.72 m over its origin (the distance test) and
+    // its state (1 warn, 2 chase, 3 tired, 4 give up). The arrow's anchor is that point + 1.15 m (kFEChaseArrowSkaterOffsetY).
+    struct ChaseArrow { std::array<float, 3> at{}; std::uint8_t state = 0; };
+    void chase_arrows(std::vector<ChaseArrow>& out) const {
+        out.clear();
+        for (const auto& p : peds_) {
+            if (!p.active || p.arrow == kArrowNone || p.remove_in >= 0.f || peds_hidden_) continue;
+            out.push_back({{p.actor.world[12], p.actor.world[13] + 0.72f, p.actor.world[14]}, p.arrow});
+            if (out.size() == 10) break;
+        }
+    }
+private:
     static constexpr int kWarnOccurrences = 2, kChaseOccurrences = 3;
     static constexpr float kAngerEntrySeconds = 30.f, kWarnSeconds = 3.5f, kHoldBeforeChase = 1.25f;
     void note_anger(PedSlot& p) {
@@ -2609,6 +2643,7 @@ private:
             p.actor.play_channel(*ped_bank_, clip->name, 0.2f);
             p.warn_left = std::min(kWarnSeconds, ClipBank::duration(ped_bank_->clip(clip->name)));
             ++warns_;
+            set_arrow(p, kArrowWarn); // PedestrianDoWarning: SendChaseStateMessage warn
             if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " warns the skater: " << clip->name << " for " << p.warn_left << " s (frame " << frame_ << ")\n";
         }
     }
@@ -2719,6 +2754,7 @@ private:
             if (!a.active || a.spare_leader) continue;
             react(p, {a.actor.world[12], a.actor.world[13], a.actor.world[14]}, a.velocity, true);
         }
+        age_arrow(p, dt); // ==== peds ==== ChaseArrowMan's timers
         if (zombie_ && p.remove_in < 0.f) zombie_chase(p, dt, player, velocity);
         else if (p.remove_in < 0.f) anger_update(p, dt, player, velocity); // ==== peds ==== a hit pedestrian's warning / angry chase
         const Mat4 previous = p.actor.world;
