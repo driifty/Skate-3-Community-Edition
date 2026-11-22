@@ -573,8 +573,8 @@ MEASURED, tu3-20261115-164145 rows 458..1300, user's skater (k = row - 458; air 
 | 517 laser flip dark catch + back flip | 71 / 1.78 | 70 / 1.73 | **BAIL 3 ticks after take-off** |
 | 604, 659, 710, 763 | 46 / 0.51, 41 / 0.49, 42 / 0.44, 42 / 0.47 | 46 / 0.51, 41 / 0.50, 42 / 0.45, 42 / 0.47 | not reached |
 
-So build 845709 (and 916883) bails on a real pop that 903107 and the real game land. The round 1 change is NOT right as
-it stands.
+(First reading: "845709 bails on a real pop that 903107 lands, so the round 1 change is not right". WRONG, see 13.4: the
+port's line had drifted onto a kerb the real run never touched.)
 
 What each order gets right (same recording):
 - mid-air and landing of the body-flip air k 257: the new order is on TU3 (pitch within 0.6 deg from k 260 on; on the last
@@ -587,10 +587,7 @@ What each order gets right (same recording):
   WipeoutGround. TU3's own wipeout fields (wo_cframes 3 3 2 1 0 from row 975) say its board touched on k 517 and k 518 and not
   after; the port (both orders) reports no board contact on ticks 517..519.
 - Both orders pitch 2 deg more than TU3 on k 517 / 518 already (-43.5 / -48 against -41.6 / -46.2), before any flip.
-OPEN (next thing to do): why the same-tick application turns the board the wrong way on the first flip tick near the ground.
-Candidates not yet checked: BeginBodyFlip's basis (TU3 captures the system frame before this tick's UpdateAirStates);
-TU3 sets Skeleton+16417 while mTimeInState < 0.06 (82D35C58, after UpdateKnownAir); the board contact TU3 has on the first
-two air ticks that the port lacks.
+(Resolved in 13.4: no wrong-way turn; the two orders differ by 1-2 deg of board pose on that tick and one of them meets a kerb.)
 
 ### 13.3 The landing blend itself
 
@@ -614,24 +611,27 @@ two air ticks that the port lacks.
   This softening does not run on ordinary KnownAir pop landings (2484 is 0 around the landings of 134349), so it explains
   landings out of PhysicsAir (air mounts, drops, 103>200 pops), not every pop landing.
 
-### 13.4 What the new order's bail at k 517 actually is (MEASURED, `--contact-trace`; not fixed)
+### 13.4 The new order's bail at k 517 is a real kerb, not a defect (MEASURED; corrects what this section said before)
 
-Body lean (pelvis -> head, `leancmp.py`): the NEW order is the one on TU3, in the air (k 262..268: 52.0 / 46.5 / 42.8 deg
-against TU3 51.9 / 46.5 / 42.8; old 52.7 / 48.6 / 45.3) and at this take-off (k 518 / 519: TU3 48.5 / 49.1, new 49.0 / 49.5,
-old 49.5 / 50.2). So the order is right for the skater; the bail comes from the BOARD near the ground:
-- The spot is a crest: flat ground (normal 0,1,0, y 69.996) meets a 9.5 deg downhill face (normal -0.159, 0.986, 0.042).
-- CONTACTS, new order (port tick = k + 1): tick 517 deck part c23 against the ground with impulse 0.87; ticks 518 and 519
-  every board row has impulse 0 while the tail's points go 3 cm UNDER the surface (y 69.966 at tick 519); tick 520 two rows of
-  the deck with normals (0.259, 0, 0.966) and (0.256, 0.157, 0.954) and impulse 0.02 / 0.62. That normal is the direction of
-  the crest edge itself (cross of the two face normals = 0.255, 0, 0.967): a garbage normal for a tail that is inside the
-  ground. Closing velocity n * dot(n, v) with v = (-14.2, 3.1, -1.0) = 4.6 m/s horizontal -> request 2 (limit 3.1 x 0.5).
-- TU3: its wipeout fields say the board had a real contact (impulse > 0) on k 517 and k 518 and none from k 519; its board is
-  2 deg less pitched and 2 cm higher on k 517 than the port's (both orders). INFERRED: in TU3 the ground holds the tail up
-  against the KnownAir board drive (target orientation hook + the velocity that carries the deck to the target); in the port
-  the drive wins (zero contact impulses), the tail sinks, and whether the next tick yields the garbage contact depends on
-  1-2 deg of board pose, which is where the two orders differ.
-So the thing to fix is the board / ground contact against the KnownAir board drive on the first air ticks (it also explains
-the 2 deg over-pitch both orders have at take-off), not the reckoning order. 845709 keeps the new order.
+WITHDRAWN: "the tail sinks 3 cm into the ground" and "a garbage contact normal". Both were misreadings of the
+`--contact-trace` rows. What the rows say, with the fix-up diagnostic `SKATE3_WORLD_FIXUP_TRACE=1` (src/world_contacts.cpp:
+prints accepted world contacts whose normal is off their triangle's or whose triangle is steep):
+- By this pop the port's line is about 6 m beside TU3's (k 500: TU3 223.86, -394.88; port 220.96, -400.11; headings -90.6
+  and -92.6 deg after the off-board run and three airs). Both ride towards the same drop (TU3 lands 2.0 m lower), but TU3
+  takes off about 1.2 m before the edge and the port exactly on it.
+- At the port's spot the flat top (y 69.996) ends in a 17 cm vertical face: triangle (215.992, 69.996, -400.493),
+  (215.992, 69.83, -400.493), (216.958, 69.996, -400.752), normal (0.259, 0, 0.966). On port tick 520 the deck's tail meets
+  that face: fix-up path `face` / `edge`, normal along the face normal, impulse 0.62; closing velocity 4.6 m/s against
+  the limit 3.1 x 0.5 -> request 2 -> wipeout. On ticks 518 / 519 the tail is 3-4 cm ABOVE the sloped face next to it (the
+  "below 69.996" readings were heights over a face that falls away, not penetration).
+- With the old order the board is 1.6 deg less pitched on that tick and clears the kerb.
+So this is a legitimate bail for that spot, reached because the replay drifted, and it says nothing about which order is
+right. What does: the skater's body (pelvis -> head lean, `leancmp.py`) is on TU3 only with the NEW order, in the air
+(k 262..268: 52.0 / 46.5 / 42.8 deg against TU3 51.9 / 46.5 / 42.8; old 52.7 / 48.6 / 45.3) and at this take-off (k 518 / 519:
+TU3 48.5 / 49.1, new 49.0 / 49.5, old 49.5 / 50.2), and so are the board's air and landing angles (13.2). The order stays.
+TU3's board contact on k 517 / 518 (wo_cframes) is at TU3's own spot (flat ground under the tail) and is not comparable.
+Lesson for replays: after an off-board stretch (camera-relative stick) positions drift by metres; compare a pop's
+contacts with TU3's only where the positions still agree.
 
 ### 13.5 The mod records the softening objects too
 

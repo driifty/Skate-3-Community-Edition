@@ -2,6 +2,8 @@
 #include "feature_vmx.hpp"
 #include <algorithm>
 #include <bit>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <vector>
 
@@ -11,6 +13,17 @@ using namespace vmx;
 V load(const std::uint32_t* p) { return {p[0],p[1],p[2],p[3]}; }
 void store(std::uint32_t* p, const V& v) { std::copy(v.begin(),v.end(),p); }
 void valid_count(std::uint32_t n) { if (n > 50) throw std::out_of_range("TempContactBuffer count exceeds physical storage"); }
+// ==== nate pop ==== SKATE3_WORLD_FIXUP_TRACE=1: print every accepted world contact whose normal is more than 45 degrees off
+// its triangle's face normal, with the fix-up's decision (HOST diagnostic).
+bool world_fixup_trace() {
+    static const bool on = [] {
+        char* e = nullptr; std::size_t n = 0;
+        const bool v = _dupenv_s(&e, &n, "SKATE3_WORLD_FIXUP_TRACE") == 0 && e && *e == '1';
+        std::free(e);
+        return v;
+    }();
+    return on;
+}
 void validate(FeatureOps o) {
     if (!o.vector.add || !o.vector.multiply || !o.vector.fused_multiply_add || !o.negative_multiply_subtract ||
         !o.dot3 || !o.reciprocal_sqrt_estimate || !o.greater || !o.greater_equal || !o.scalar.add)
@@ -224,6 +237,17 @@ WorldDispatchResult dispatch_world_triangles_candidate(std::span<const WorldTria
             auto scratch=volume.scratch;
             const auto query=world_pair_query_candidate(volume.gp,triangle.gp,limit,settings.fixup,settings.normal_threshold,pairs,backend,&scratch);
             result.accepted_pairs+=query.native_return;
+            if(query.native_return&&world_fixup_trace()){ // HOST diagnostic (SKATE3_WORLD_FIXUP_TRACE=1): accepted contacts whose normal leaves the triangle's
+                const auto& t=triangle.gp.words;const auto& tr=query.trace;const auto& n=tr.final_normal;
+                const float along=f(n[0])*f(t[4])+f(n[1])*f(t[5])+f(n[2])*f(t[6]);
+                if((along>-0.7f&&along<0.7f)||(f(t[5])>-0.5f&&f(t[5])<0.5f)) // ... or whose triangle is steeper than 60 degrees
+                    std::printf("WORLD_FIXUP tag %u pairs %u | tri n %g %g %g flags %08X cos %g %g %g fat %g v0 %g %g %g v1 %g %g %g v2 %g %g %g | sep %g limit %g init n %g %g %g prism %u refined %d | "
+                                "fixup called %d ret %u region %u classified %d path %u proj %g bent %d toward %g %g %g | final n %g %g %g\n",
+                                volume.tag,query.native_return,f(t[4]),f(t[5]),f(t[6]),t[37],f(t[38]),f(t[39]),f(t[40]),f(t[32]),f(t[0]),f(t[1]),f(t[2]),f(t[8]),f(t[9]),f(t[10]),
+                                f(t[12]),f(t[13]),f(t[14]),f(tr.separation),f(limit),f(tr.initial_normal[0]),f(tr.initial_normal[1]),f(tr.initial_normal[2]),tr.prism_return,int(tr.refined),
+                                int(tr.fixup_called),tr.fixup.native_return,unsigned(tr.fixup.trace.region),int(tr.fixup.trace.classified),unsigned(tr.fixup.trace.path),
+                                f(tr.fixup.trace.projection),int(tr.fixup.trace.bent),f(tr.fixup.trace.toward[0]),f(tr.fixup.trace.toward[1]),f(tr.fixup.trace.toward[2]),f(n[0]),f(n[1]),f(n[2]));
+            }
             for(std::uint32_t i=0;i<query.native_return;++i){
                 const auto slot=buffer.allocate(sink,backend.feature);
                 if(!slot){result.buffer_exhausted=true;return result;}
