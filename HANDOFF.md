@@ -23,11 +23,19 @@ Write-up with every number: research/NATE_POP_TIMING.md. Two fixes, both against
   WIPEOUT_CHECK line prints flags and limits, SKATE3_TEST_OWN_CLOSING=0.
 - Checks: test build Release, `ctest -C Release -j 4` 221 / 221; 18 stock scripts old vs new order: no new bail.
   Nobody has played it. Session notes: nate-pop-style-tu3.md, nate-pop-landing-tu3.md, nate-pop-launch-tu3.md.
-- Tester build: `.TESTING BUILDS\pop_skate_3_test\pop_skate_3_test.exe` (playtest preset built in
-  `.TESTING BUILDS\builds\nate-pop-playtest`, packed by tools/make_playtest.py, renamed) + config.ini + controller config.bat
-  + README.txt, BUILD ID 916883. Standalone, hidden, from a copy on C: and one in M:\S3T (deleted again): starts on the
-  picked ISO / TU3, 600 frames, clean shutdown, no dev-tree file; the Nate pop line in it with the real save: 61 ticks.
-  Dev launcher `.TESTING BUILDS\nate-pop.bat` (sound on, shared config).
+- Tester build: `.TESTING BUILDS\pop_skate_3_test.exe`, LOOSE, nothing else (user: "put only the exe there the users
+  already have all there files for the normal playtest build so they can put it the same folder and run thats why its a
+  different exe name too"). Playtest preset built in `.TESTING BUILDS\builds\nate-pop-playtest`, packed by
+  tools/make_playtest.py, renamed. BUILD ID 916883 (no README: the id goes in the report / the Discord post).
+  Players drop it next to `skate 3.exe` in their playtest folder. Checked that way, hidden, in a stand-in playtest folder
+  on C: (the main checkout's playtest program packed as build 903107, its config.ini with max_fps changed to 123, gamedata
+  made by that exe; deleted again): the pop exe starts with no file prompt on that folder's gamedata\iso.txt, title update
+  and gamedata\profile\SKATER.P, reads that folder's config.ini (max_fps 123), 600 frames and a scripted push / ollie /
+  kickflip run (no bail), clean shutdown; `skate 3.exe` 903107 then starts and shuts down clean again, and the pop exe
+  after it. Each exe re-unpacks the ONE packed file that differs between the two packs on its start (gamedata\cache
+  files.manifest is keyed by the pack id); nothing else in gamedata changes hands.
+  Earlier standalone checks (the exe alone in an empty folder on C: and in M:\S3T): starts on a picked ISO / TU3, no
+  dev-tree file; the Nate pop line in it with the real save: 61 ticks. Dev launcher `.TESTING BUILDS\nate-pop.bat`.
 - Side fix found by that check (469aa7d0): the playtest exe could not copy a title update chosen from ANOTHER DRIVE than
   the game folder ("Could not copy ... Is the disk full?": the pick is mounted for validation and skate3::io::copy_file
   then sees a folder). `bring_in` now tries CopyFileW first. Main and playtest 903107 still have the old code.

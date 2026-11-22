@@ -286,3 +286,21 @@ The line is a goofy skater's. With the default skater the same inputs gave (pack
 So for a regular skater the pop is still one step wide on this line and sits about 2 ticks later than before (the flip
 is one tick further along at any moment). There is no TU3 recording of a regular-stance skater to say which is right;
 the order itself is TU3's for both stances.
+
+### 10.1 Where the tester exe goes (changed the same day)
+
+User: "put only the exe there the users already have all there files for the normal playtest build so they can put it the
+same folder and run thats why its a different exe name too". So the deliverable is the loose file
+`.TESTING BUILDS/pop_skate_3_test.exe` (build id 916883): no folder, no config.ini, no README. Players put it next to
+`skate 3.exe` in their playtest folder.
+
+Checked that way (hidden, a stand-in playtest folder on C:, deleted afterwards): the folder was made with the main
+checkout's playtest program packed as build 903107 and run once (ISO read in place, title update linked, gamedata made),
+then `max_fps = 123` written into its config.ini. With `pop_skate_3_test.exe` dropped in and no file answers given:
+- it starts as build 916883 on that folder's gamedata/iso.txt, title update and gamedata/profile/SKATER.P, with no prompt;
+- its CONFIG line is that folder's config.ini with max_fps 123;
+- 600 frames, then a scripted push / ollie / kickflip run (600 ticks, one 44-tick ollie, no bail), clean shutdowns;
+- `skate 3.exe` (903107) started afterwards runs and shuts down clean, and so does the pop exe after it;
+- each exe unpacks one file on its start ("1421 packed files (1 unpacked now)"): the one packed file that differs between
+  the two packs. gamedata/cache/files.manifest carries the pack id, so the exes take turns on that one file; the saves,
+  the config and the rest of the cache are shared untouched.
