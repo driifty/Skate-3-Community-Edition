@@ -3,6 +3,25 @@ User report: "the timing is too tight and the height of them is off ... a tomoha
 Worktree `..\skate3-nate-pop` (junctions private, work, research\private, src\generated, .deps, local), test build
 `.TESTING BUILDS\builds\nate-pop` (game preset), playtest exe for testers `.TESTING BUILDS\pop_skate_3_test\`.
 Write-up with every number: research/NATE_POP_TIMING.md. Two fixes, both against TU3 evidence:
+ROUND 4 (same day, user: "Yes, fix it" to the manual-landing snap; research/NATE_POP_TIMING.md section 16; commit 43622d76):
+- FIXED: THE ONE-TICK BODY DIP WHEN AN AIR LANDS INTO A MANUAL (the "snappy" landing; a Nate pop is always preceded by
+  one). TU3 takes the board prediction the root sits on in PreState 82DB6050 (Player slot 10, AFTER the selection's Exit /
+  Enter): PhysicsState::PredictFutureOfDeck 82D2D860 = deck part 6's transform + its body's LIVE velocity x dt ->
+  Skeleton16112, read by the ground skeleton update 82BDF530 -> UpdateRootTransforms 82BE0318. The landing's Enter has
+  already removed the fall speed (RemoveVelIntoGroundForManual 82D37960; KnownAir Exit's RestoreVelocity 82D35998). The
+  port took the prediction before the selection, so the root went through the ground by fall speed x dt (2 to 13 cm) for
+  one tick and came back. main.cpp, the landing branch after set_state: the root is redone on the velocity the Enter left
+  (`--host-landing-root` = old order). The landing adjust spring (82BD9028) was already right; section 15's guess at the
+  cause was wrong.
+- MEASURED (three TU3 recordings, user's skater, `rootsum.py` in the scratchpad): the root's change on the landing tick /
+  the tick after, e.g. TU3 -9.9 / -8.1, before -21.5 / +3.1, after -9.9 / -8.4 cm. 15 manual landings: the 10 that land
+  on TU3's tick are within 1.1 cm of TU3 on both ticks, the 5 that land a tick apart within 1.3 cm except two (3 and 8 cm).
+  The head's height on the landing tick is within 1 cm of TU3 in 12 of the 15 (before 1.5 to 12.6 cm low in all 15).
+  Plain landings were never affected. Airs and the Nate test line (103 x4, 61 ticks, 1.57 m) unchanged. ctest 221 / 221.
+- TESTER EXE: .TESTING BUILDS/pop_skate_3_test.exe = build 654786 (replaces 482184), drop-in checked as before.
+- STILL OPEN: Nate line 61 / 1.57 against 60 / 1.72; landings a tick early / late (start height of the landing spring up
+  to 5 cm off); the landing tick's heading re-derivation (OPEN note in main.cpp); get-off 3-5 ticks early in two of four
+  recordings; no recording with the new mod yet.
 ROUND 3 (same day, user: "can you make a rexglue version mod to read all the values you wanna read"; research/NATE_POP_TIMING.md
 section 12; tools/recomp_trace_mod/README.md):
 - THE RECOMP TRACE MOD STORES WHOLE OBJECTS NOW. tools/recomp_trace_mod/tu3_trace.cpp: `block=` (raw guest memory blocks,

@@ -822,3 +822,20 @@ tu3-20261112-134349 from row 255: manual landings 2, 3, 5, 7: TU3 -5.1 / -4.3, -
 
 Correction to 13.3 / the round 3 report: "plain pop landings already match" was true of the plain ones only. Every
 landing into a manual had this dip (2 to 13 cm for one tick), and a Nate pop is always preceded by one.
+
+### 16.1 Tester build 654786 (replaces 482184)
+
+`.TESTING BUILDS/pop_skate_3_test.exe`, build id 654786 (101,424,586 bytes, SHA256 25931621292D70C420C8DF867850C0D4C43B1214BF0FB974250C9F12FEA3B504): the branch at
+commit 43622d76 (KnownAir reckoning order, the softening of section 14, the landing root of section 16, the title update
+copy fix). Playtest preset built in `.TESTING BUILDS\builds\nate-pop-playtest`, packed by tools/make_playtest.py (random
+id). `ctest -C Release -j 4` on the game-preset build: 221 / 221. Drop-in check (hidden; a stand-in playtest folder in the
+session scratchpad made with the main checkout's 903107 program, `max_fps = 123` written into its config.ini; deleted
+afterwards): the exe starts as build 654786 on that folder's gamedata/iso.txt, title update, profile and config.ini
+(max_fps 123), no prompt, empty stderr; 600 frames, then the scripted push / ollie / kickflip run (600 ticks, a 44-tick
+ollie, no bail), clean shutdowns; `skate 3.exe` (903107) starts clean after it and the pop exe again after that.
+
+Still open after this round: the Nate test line 61 ticks / 1.57 m against TU3's 60 / 1.72 (lost recording); some airs land
+a tick early or late (63 for 64, 66 for 65: the board reaches the ground a tick apart), which moves the landing spring's
+start height by up to 5 cm; the landing tick's heading re-derivation (the OPEN note at the landing branch in main.cpp);
+the port's get-off reaches BipedGround 3-5 ticks early in two of four recordings; no real-game recording made with the
+block-recording mod exists yet.
