@@ -189,7 +189,9 @@ public:
     std::array<SpecificContact, 2> specific{};
     V highest_normal{0.f, 1.f, 0.f, 0.f}, foot_normal{0.f, 1.f, 0.f, 0.f};
     std::array<V, 2> material_normals{};
-    float timer{}, drive_weight{}, maximum_priority{};
+    // drive_weight = mUnrideableContact (SkeletonCollision +0xFBC): 1 until a contact / request starts the timer (it is read by
+    // the drive update before the first collision update of a run)
+    float timer{}, drive_weight{1.f}, maximum_priority{};
     std::array<float, 3> wipeout_times{};
     float maximum_skater_force{};
     std::int32_t other_skater{-1};

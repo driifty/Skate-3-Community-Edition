@@ -671,26 +671,35 @@ MEASURED against TU3 (hidden replays, new air order):
   k 140 (10 ticks), same ticks in the port. tu3-20261115-164145: air mount k 191 (10 ticks) the same; the get-off 4 ticks
   earlier in the port (its 103 -> 500 is 3 ticks early in that replay).
 - What it does (head / pelvis height over the deck, `landcmp.py`, default skater, air mount landing of 172402, ticks
-  relative to touchdown):
+  relative to touchdown; two runs of the fixed build, see the note under the table):
 
-  | tick | TU3 | port before | port after |
-  | --- | --- | --- | --- |
-  | -2 | 0.719 / 0.458 | 0.804 / 0.458 | 0.718 / 0.458 |
-  | +0 | 0.712 / 0.394 | 0.788 / 0.422 | 0.718 / 0.400 |
-  | +3 | 0.756 / 0.370 | 0.838 / 0.441 | 0.766 / 0.375 |
-  | +7 | 0.686 / 0.392 | 0.847 / 0.440 | 0.691 / 0.395 |
-  | +12 | 0.712 / 0.441 | 0.878 / 0.497 | 0.715 / 0.444 |
-  | +20 | 0.874 / 0.503 | 0.973 / 0.586 | 0.877 / 0.506 |
+  | tick | TU3 | port before | port after, run 1 | port after, run 2 |
+  | --- | --- | --- | --- | --- |
+  | -2 | 0.719 / 0.458 | 0.804 / 0.458 | 0.718 / 0.458 | 0.719 / 0.458 |
+  | +0 | 0.712 / 0.394 | 0.788 / 0.422 | 0.718 / 0.400 | 0.719 / 0.401 |
+  | +3 | 0.756 / 0.370 | 0.838 / 0.441 | 0.766 / 0.375 | 0.797 / 0.400 |
+  | +7 | 0.686 / 0.392 | 0.847 / 0.440 | 0.691 / 0.395 | 0.783 / 0.400 |
+  | +12 | 0.712 / 0.441 | 0.878 / 0.497 | 0.715 / 0.444 | 0.822 / 0.461 |
+  | +20 | 0.874 / 0.503 | 0.973 / 0.586 | 0.877 / 0.506 | 0.925 / 0.561 |
 
-  Pose change in the first six ticks after touchdown: TU3 66.4 mm / tick, before 40.3, after 65.9. Same landing with the
-  user's skater (164145): on TU3 from 3 ticks before to 2 after touchdown (0.572 / 0.572, 0.567 / 0.569, 0.634 / 0.655);
-  later it differs because `ChooseRandomLanding` picks one of 3 (Straight) or 5 (Sketchy) landing variants at random.
-- Replays follow TU3 further. 134349 (user's skater): 14 airs in a row on TU3's take-off ticks (before: 8), the second
-  get-off / mount now included. 164145 (new order): all eight airs, 66 / 1.49, 45 / 0.46, 67 / 1.69, 70 / 1.76, 46 / 0.51,
-  41 / 0.49, 42 / 0.45, 42 / 0.48 against TU3 66 / 1.49, 46 / 0.47, 67 / 1.70, 71 / 1.78, 46 / 0.51, 41 / 0.49, 42 / 0.44,
-  42 / 0.47; no kerb bail (13.4), the line passes it.
+  Pose change in the first six ticks after touchdown: TU3 66.4 mm / tick, before 40.3, after 65.9 (run 1) / 64.3 (run 2).
+  Up to touchdown both runs are on TU3 to the millimetre. After it the landing clip is one of five drawn at random
+  (`ChooseRandomLanding numlandings="5"` on `Land.Normal.Sketchy`): run 1 drew one that stays on TU3 within 1 cm, run 2
+  another (4-11 cm higher). Run 1 was a build whose weight started at 0 for the first tick of the run (fixed: `drive_weight`
+  now starts at 1 as SkeletonCollision's does), which is the only difference between the two builds and moved the draw.
+  Same landing with the user's skater (164145): on TU3 from 3 ticks before to 2 after touchdown (0.572 / 0.572,
+  0.567 / 0.569, 0.634 / 0.655), then another variant of `Land.Normal.Straight` (one of three).
+- Replays follow TU3 further. 134349 (user's skater): 11 airs in a row on TU3's take-off ticks (14 in run 1; before the
+  fix 8), the second get-off / mount now included. 164145 (new order): all eight airs, 66 / 1.49, 45 / 0.46, 67 / 1.69,
+  70 / 1.76, 46 / 0.51, 41 / 0.49, 42 / 0.45, 42 / 0.48 against TU3 66 / 1.49, 46 / 0.47, 67 / 1.70, 71 / 1.78, 46 / 0.51,
+  41 / 0.49, 42 / 0.44, 42 / 0.47 (run 1; run 2: 66 / 1.49, 45 / 0.46, 67 / 1.68, 70 / 1.88, 45 / 0.47, 41 / 0.50, 42 / 0.45,
+  42 / 0.48, the last one 103>200>201 as in TU3). The kerb of 13.4 is not met on either line; the fourth air leaves from
+  the edge of the drop, so its deck rise moves by 10 cm with centimetres of take-off position.
+- The Nate pop test line (no get-off, no mount) is unchanged: 103 x4, 61 ticks, 1.57 m with the fix on and with
+  `--host-no-partial-request`.
 - On-board side effect to know: a body contact while riding (a bump) also softens the drives now, as in TU3. One such
-  event in the two replays (164145 tick 837, `RidingIdle.Bumped`); TU3 has one in 15767 rows of that recording (row 4322).
+  event in the replays (164145 tick 837, `RidingIdle.Bumped`); TU3 has one in 15767 rows of that recording (row 4322).
+- `ctest -C Release -j 4`: 221 / 221.
 
 Where a player sees it: every time the skater steps off the board, jumps onto it (run-jump mount, the speed-glitch
 start), and on bumps. A plain pop landing (KnownAir, board under the feet) does not use it and already matched (13.3).
