@@ -23,6 +23,16 @@ Write-up with every number: research/NATE_POP_TIMING.md. Two fixes, both against
   WIPEOUT_CHECK line prints flags and limits, SKATE3_TEST_OWN_CLOSING=0.
 - Checks: test build Release, `ctest -C Release -j 4` 221 / 221; 18 stock scripts old vs new order: no new bail.
   Nobody has played it. Session notes: nate-pop-style-tu3.md, nate-pop-landing-tu3.md, nate-pop-launch-tu3.md.
+- Tester build: `.TESTING BUILDS\pop_skate_3_test\pop_skate_3_test.exe` (playtest preset built in
+  `.TESTING BUILDS\builds\nate-pop-playtest`, packed by tools/make_playtest.py, renamed) + config.ini + controller config.bat
+  + README.txt, BUILD ID 916883. Standalone, hidden, from a copy on C: and one in M:\S3T (deleted again): starts on the
+  picked ISO / TU3, 600 frames, clean shutdown, no dev-tree file; the Nate pop line in it with the real save: 61 ticks.
+  Dev launcher `.TESTING BUILDS\nate-pop.bat` (sound on, shared config).
+- Side fix found by that check (469aa7d0): the playtest exe could not copy a title update chosen from ANOTHER DRIVE than
+  the game folder ("Could not copy ... Is the disk full?": the pick is mounted for validation and skate3::io::copy_file
+  then sees a folder). `bring_in` now tries CopyFileW first. Main and playtest 903107 still have the old code.
+- Regular-stance skater (the playtest's default) on the goofy line: the pop is still one timing step wide and sits about 2
+  ticks later than with the old order (section 8.6); no TU3 recording of a regular skater exists to compare.
 - Open (research/NATE_POP_TIMING.md section 9): the style reason, PhysicsAir's reckoning order (same class, not checked),
   the tomahawk's height against the clip, NPC riders keep the deferred call.
 
