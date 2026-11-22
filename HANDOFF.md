@@ -12,7 +12,10 @@ PLAYTEST BUG PASS bugfix-nov20b, round 3 (2026-11-21, same side session, after m
   no board = pushes) and the strike knocks him down (82D7A440 / 82DB7E38 / 82E38CC0); GraphSkater::shove_query / take_shove_hit,
   lw::System::shove_target / shoved; SKATE3_TRACE_SHOVE. Checked hidden (no-board strike at 7 m/s; board swing knocks by contact).
 - Women (TU3 fleeperp / tazeperp rows): 2nd hit = she runs 15 m away from the skater, 3rd = warn, then she draws a tazer and the
-  taze bails the skater (ForceWipeOut = the takedown push). No tazer model / voices yet. Diag key ped_female=1.
+  taze bails the skater (ForceWipeOut = the takedown push). Diag key ped_female=1.
+- Ped voices (livingworldspeech.big: TU3 audio state -> SPCH event, voices from livingworld_models / aud_characteristics, gates,
+  two streams, positioned; ped_speech.hpp) and the tazer model (tasergun_lw from worlddmo.big DMO_Global, assets
+  decode_arena_meshes, hand_props.hpp, on RightHandProp). SKATE3_PED_SPEECH=0 mutes them (diagnostics).
 
 CAREER-STORY SIGN-UP CAMERA + INDICATOR BILLBOARDS + CUTSCENE PEDESTRIANS MERGED INTO MAIN 1214b0f1 (2026-11-21, coordinator;
 user: "his camera is on the floor", "the arrows on challenges should follow the camera like billboards", "peds should dissapear

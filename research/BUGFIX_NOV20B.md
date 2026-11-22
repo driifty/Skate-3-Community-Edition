@@ -191,3 +191,29 @@ flee_target, taze_update, Locomotion::attack_clip; diag key ped_female=1 (the pe
 prop model (the peds carry no props), no line-of-sight test, flee speed = the chase speed (its attribute not resolved), no voices.
 Checked hidden: ped_female=1 at the walk path + shove: 2nd hit -> she gets up and flees, escaped 4.6 s later; ped_anger=2 + shove
 (3rd hit): warn 2.3 s, draws the tazer, aims 1.5 s, taze hits 0.3 s later -> the skater WipeoutGround from 500.
+
+### Pedestrian voices + the tazer model - DONE (this commit)
+User: "Yes, do both" (the peds' voice lines and the tazer in the woman's hand).
+Voices (bugfix-nov20b-pedspeech.md, a Sonnet trace of IDA copies; RECOVERED unless marked): a ped speaks when its audio state CHANGES
+(ped +0x9A4, SendSpeechEvent / code paths vt+0xCC; SFXObj_PedestrianSpeech 824D9908 latches it); sub_824AB6C8 maps the state to an
+event of data/audio/english/livingworldspeech.big (knockdown 6 -> 202_impact_react, stagger 7 -> 201_grunt, warn 54 -> 501_warn,
+chase 14 -> 603 / 607, takedown 17 / 18 / 19 -> 609 / 604 / 606, flee 20 -> 108 / 109, taze 66 / 67 -> 330 / 331, idle 2 -> 1901_shout,
+avoid 4 -> 204_gasp ...); gates sub_824A8C78 / sub_824A75F0 (repeat per speaker + event, speaker gap, probability, speed window,
+zombie byte 60), two living-world streams with the interrupt by priority (sub_824A73F0); parameters [1] CharType, [2] CharID from
+aud_characteristics of the model's Character (livingworld_models: recipe text + eSk8Characters), [3] near / far or the zombie flag.
+Port: lw::System audio_state / take_speech / load_voices (state set at the hits, the locomotion packets / idle / walk, warn, chase,
+takedowns, flee, taze); ped_speech.hpp (Speaker: event_of, the gates, two streams, a pan by the listener's right axis and the MixMap
+"1 - sin" roll-off 4..70 m); spch_speech.hpp Project::pick_event, Tuning priority / interrupt / zombie, Line source id + pan;
+nis_speech::Voice set_pan. HOST: no MixMap slot levels, no echo pre-delay / notch, no race-mode mute, no NotFollow lists.
+SKATE3_PED_SPEECH=0 turns them off (diagnostics). Data: the taser lines (330 / 331) exist only for some voices (tourist / business /
+teen / skater women, some men): female_adult_1 has none, as in TU3.
+Tazer (bugfix-nov20b-tazrprop.md): livingworld_handprops tazr -> dmo_models tasergun_lw 0x0001991A03E38707, one of the 41 models of
+content/worlddmo.big DMO_Global (one Pres arena: Instance_DMO +0x68 the id, +0x80 the record indices; the tRModelData's descriptor
+index is at +0x80 of the object, 507), its texture a type-0x1000 asset "0x<GUID|1<<63>.Texture"; on the RightHandProp bone x
+Translate(0.02, 0, 0) x RotZ(-30) x grip^-1 (the 0xEB001E record), shown 0.133 s into TazerInto until TazerOut has 0.2 s left.
+Port: assets decode_arena_meshes (ParkModelLibrary::load's mesh decode split into material_groups / decode_mesh), hand_props.hpp
+build_hand_prop (a one-joint S3SKTR06 bundle cached as private/cas/marquee/tasergun_lw.handprop.s3skater), lw::System
+set_tazer_prop (a pool of 2, posed in pose() from the bone).
+Checked hidden: woman 3rd hit -> grunt, impact react, warn line, tazer in her right hand (screenshot), taze bail; a 20 s roam: 3 idle
+shouts + the bumps' lines; a tourist woman bumped three times tazed the skater and said 330_85_TzerStart; wav RMS with / without voices
+0.0295 / 0.0058 (the lines at 17.5-19.5 s).

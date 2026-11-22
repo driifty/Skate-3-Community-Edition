@@ -83,6 +83,8 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "session_marker.hpp" // ==== session marker ====
 #include "cas_live_skater.hpp" // ==== Create-A-Skater ====
 #include "marquee_skater.hpp" // ==== Free Play characters ====
+#include "hand_props.hpp"     // ==== peds ==== the tazer a woman draws (tasergun_lw from worlddmo.big)
+#include "ped_speech.hpp"     // ==== peds ==== the pedestrians' voices (livingworldspeech.big)
 #include "cas_photo.hpp" // ==== skater photo ====
 #include "skate3/assets/skater_photo.hpp" // ==== skater photo ====
 #include "skate3/render/png_writer.hpp" // ==== skater photo ==== SKATE3_PHOTO_DUMP
@@ -3008,12 +3010,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 if(added||missing){std::cout<<"SIGNUP_CHARACTERS "<<district<<" ("<<npc_tables.source<<"): "<<added<<" placed";if(missing){std::cout<<", "<<missing<<(npc_tables.retail?" whose recipe did not build from marquee.big:":" without a converted model:");for(const auto& a:absent)std::cout<<' '<<a;}std::cout<<'\n';}
             }
+            if(options.game_big_dir)try{ // ==== peds ==== the tazer hand prop (livingworld_handprops tazr -> tasergun_lw, built once)
+                const auto prop_db=assets::shared_attrib_database(*options.game_big_dir/"db.big");
+                if(const auto prop=viewer::host::build_hand_prop(*prop_db,options.game_big_dir->parent_path(),"tazr",std::filesystem::path("private/cas/marquee"))){
+                    Mat4 place{};for(std::size_t k=0;k<16;++k)place[k]=prop->place[k];
+                    lw_system->set_tazer_prop(prop->bundle,place);}
+            }catch(const std::exception& error){std::cout<<"HAND_PROP tazr unavailable: "<<error.what()<<'\n';}
             for(const auto& m:lw_system->models())options.extra_actor_models.push_back(m);
             // TU3 character LOD (research/RENDER_CULL_LOD.md 1.4): rendering/renderview 0xF412FC7B191F16C8, the distances
             // SceneRenderView::GetLODDistancesFromAttrib 827E1AD8 reads; without them every pedestrian stays LOD 0.
             if(options.game_big_dir)try{
                 const auto db_shared = assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                 if(lw_peds)lw_system->load_animation_sets(db,*lw_peds); // the pedestrian locomotion's clips, branch windows and speed tables
+                lw_system->load_voices(db); // ==== peds ==== each pedestrian recipe's voice (livingworld_models -> aud_characteristics)
                 const auto* view=db.find_collection("rendering","renderview");
                 const auto field=view?db.resolve_field(*view,0xF412FC7B191F16C8ull):std::nullopt;
                 if(field&&field->value&&field->value->array&&field->value->array->items.size()>=3){
@@ -15083,6 +15092,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
                             return std::nullopt;});
                         if(const auto taken=lw_system->take_takedown())lw_takedown=taken; // ==== zombie takedown ==== the next tick bails the skater
+                        { // ==== peds ==== the pedestrians' voices (ped_speech.hpp: livingworldspeech.big, played on an audio-state change)
+                            static std::unique_ptr<viewer::ped_speech::Speaker> ped_voices;static bool ped_voices_tried=false;
+                            static std::vector<lw::System::SpeechCue> ped_cues;
+                            static const bool ped_voices_off=[]{char* v=nullptr;std::size_t n=0;const bool off=_dupenv_s(&v,&n,"SKATE3_PED_SPEECH")==0&&v&&v[0]=='0';std::free(v);return off;}(); // diagnostics: SKATE3_PED_SPEECH=0
+                            if(!ped_voices_tried&&!ped_voices_off&&options.game_big_dir&&!menu_options.mute_audio&&viewer::audio::rwac::AudioEngine::enabled()){ped_voices_tried=true;
+                                try{auto project=std::make_shared<viewer::spch_speech::Project>(options.game_big_dir->parent_path()/"audio"/"english"/"livingworldspeech.big","livingworld");
+                                    const auto speech_db=assets::shared_attrib_database(*options.game_big_dir/"db.big");
+                                    auto tuning=std::make_shared<viewer::spch_speech::TuningTable>(*speech_db);
+                                    std::cout<<"PED_SPEECH livingworld: "<<project->events()<<" events, "<<project->banks()<<" banks, "<<tuning->size()<<" event tunings"<<std::endl;
+                                    ped_voices=std::make_unique<viewer::ped_speech::Speaker>(std::move(project),std::move(tuning));}
+                                catch(const std::exception& error){std::cout<<"PED_SPEECH unavailable: "<<error.what()<<std::endl;}}
+                            const auto ped_cam=viewer.camera();const auto cam_right=ped_cam.right();
+                            const std::array<float,3> listener{ped_cam.position.x,ped_cam.position.y,ped_cam.position.z};
+                            lw_system->take_speech(ped_cues,listener);
+                            if(ped_voices&&!(menu&&menu->replay_active())){
+                                const viewer::ped_speech::Speaker::Context context{static_cast<double>(lab.ticks())*lab.timestep(),
+                                    std::hypot(lw_velocity[0],lw_velocity[2])*3.6f,lw_system->zombie_mode()};
+                                for(const auto& c:ped_cues){
+                                    const float distance=std::hypot(c.at[0]-listener[0],c.at[1]-listener[1],c.at[2]-listener[2]);
+                                    if(const auto said=ped_voices->cue(c.ped,c.state,c.character,c.char_type,c.char_id,c.near_distance,distance,context))
+                                        std::cout<<"PED_SPEECH tick "<<lab.ticks()<<" "<<*said<<std::endl;
+                                    else if(c.state>=4&&c.state!=9)std::cout<<"PED_SPEECH tick "<<lab.ticks()<<" pedestrian "<<c.ped<<" state "<<c.state<<" silent: "<<ped_voices->why_silent()<<std::endl;}}
+                            if(ped_voices)ped_voices->update([&](std::size_t ped){return lw_system->ped_head(ped);},listener,{cam_right.x,cam_right.y,cam_right.z},
+                                menu?std::clamp(menu->game_settings().dialog_volume,0.f,1.f):1.f);
+                        }
                         {static const std::optional<std::uint64_t> test_at=[]()->std::optional<std::uint64_t>{char* v=nullptr;std::size_t n=0; // ==== career story ==== diagnostic: SKATE3_PLAYER_TAKEDOWN_AT=<tick> bails the player as an AI bump does
                             std::optional<std::uint64_t> r;if(_dupenv_s(&v,&n,"SKATE3_PLAYER_TAKEDOWN_AT")==0&&v)r=std::strtoull(v,nullptr,10);std::free(v);return r;}();
                          static bool test_done=false;if(test_at&&!test_done&&mission_host&&mission_host->active_mission()&&lab.ticks()>=*test_at){test_done=true;lw_takedown=std::array<float,3>{0.f,0.f,1.f};std::cout<<"TEST player takedown at tick "<<lab.ticks()<<'\n';}}
