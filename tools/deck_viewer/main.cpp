@@ -15116,6 +15116,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     else if(c.state>=4&&c.state!=9)std::cout<<"PED_SPEECH tick "<<lab.ticks()<<" pedestrian "<<c.ped<<" state "<<c.state<<" silent: "<<ped_voices->why_silent()<<std::endl;}}
                             if(ped_voices)ped_voices->update([&](std::size_t ped){return lw_system->ped_head(ped);},listener,{cam_right.x,cam_right.y,cam_right.z},
                                 menu?std::clamp(menu->game_settings().dialog_volume,0.f,1.f):1.f);
+                            { // HOST (the user: in the real game the picture goes negative while you are tazed; its TU3 source was not found,
+                              // bugfix-nov20b-tazenegative.md): the FxMatrix rows of a negative (1 - c), through the Killed It effect's blend,
+                              // in over 0.05 s from the hit, out over 0.25 s after the pedestrian's TazeEntity ends; never over a Killed It.
+                                static float taze_mix=0.f;static bool taze_shown=false;
+                                const float taze_step=static_cast<float>(frame_seconds);
+                                taze_mix=lw_system->player_tazed()?(std::min)(1.f,taze_mix+taze_step/0.05f):(std::max)(0.f,taze_mix-taze_step/0.25f);
+                                if(!killed_it_effect_frames){
+                                    if(taze_mix>0.f){viewer.set_killed_it_effect({{{-1.f,0.f,0.f,1.f},{0.f,-1.f,0.f,1.f},{0.f,0.f,-1.f,1.f}}},taze_mix);
+                                        if(!taze_shown)std::cout<<"TAZED_EFFECT on (HOST negative picture)"<<std::endl;taze_shown=true;}
+                                    else if(taze_shown){viewer.set_killed_it_effect({},0.f);taze_shown=false;std::cout<<"TAZED_EFFECT off"<<std::endl;}}}
                             if(const auto hud=lw_system->take_hud_message()){ // ChaseMan::ShowHUDChaseEndMessage: the central HUD text (white, no audio hook)
                                 if(menu&&menu->hud_central_screen()){menu->hud_central_screen()->show({*hud,0,"kAUDIOHOOK_NONE"},false);central_hide_frame=viewer.presented_frames()+180;}
                                 std::cout<<"HUD_CENTRAL "<<*hud<<" (tazed by a pedestrian)"<<std::endl;}

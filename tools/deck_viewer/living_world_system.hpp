@@ -1428,6 +1428,12 @@ public:
     std::optional<std::array<float, 3>> take_takedown() { return std::exchange(takedown_push_, std::nullopt); }
     // ==== peds ==== a central HUD text the living world shows the player (the taze's ID_CHASE_TAZER_1 / _2), once.
     std::optional<std::string> take_hud_message() { return std::exchange(hud_message_, std::nullopt); }
+    // ==== peds ==== HOST (the user, 2026-11-22: in the real game the picture goes negative while you are tazed; TU3 source not found,
+    // bugfix-nov20b-tazenegative.md): true from the taze's hit until the tazing pedestrian's TazeEntity ends (EndTaze / cut short).
+    bool player_tazed() const {
+        for (const auto& p : peds_) if (p.active && p.taze == PedSlot::Taze::fire && p.taze_fired && p.taze_hit_player) return true;
+        return false;
+    }
     std::size_t zombie_chases() const { return chases_; }
     std::size_t takedown_attempts() const { return attempts_; }
     std::size_t takedown_hits() const { return takedown_hits_; }
@@ -1579,6 +1585,7 @@ private:
         Taze taze = Taze::none;
         bool taze_drawn = false;         // HasDrawnTazer: the TazerCyc loop is playing
         bool taze_fired = false;         // TazeWantTarget's ForceWipeOut this cycle
+        bool taze_hit_player = false;    // that ForceWipeOut bailed the player (player_tazed)
         float taze_timer = 0.f, taze_wait = 0.f, taze_cycle = 0.f; // DrawTazer's 10 s and TazerWaitTime 1.5 s, TazerCycTime 2.0 s
         int prop = -1;                   // the hand prop slot it holds (the tazer), -1 none
         // ==== peds ==== the pedestrian audio state (Sk8::LivingWorld::ePedestrianAudioState, ped +0x9A4, written by SendSpeechEvent and
@@ -2875,7 +2882,9 @@ private:
             p.taze_cycle -= dt;
             if (!p.taze_fired && p.taze_wait <= 0.f) { // TazeWantTarget -> ITargetable::ForceWipeOut(pedestrian position)
                 p.taze_fired = true;
+                p.taze_hit_player = false;
                 if (!skater_down_ && !takedown_push_) {
+                    p.taze_hit_player = true;
                     const float n = std::sqrt(dx * dx + dy * dy + dz * dz);
                     takedown_push_ = n > 0.f ? std::array<float, 3>{dx / n, dy / n, dz / n} : std::array<float, 3>{};
                     ++taze_hits_;

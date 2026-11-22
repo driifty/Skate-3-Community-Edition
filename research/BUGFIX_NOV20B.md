@@ -229,3 +229,9 @@ User: "she still doesnt have the tazer in her hand also, when you get tazered th
   rumble. Taze-only: the central HUD text (ShowHUDChaseEndMessage 826B4FC0: ID_CHASE_TAZER_1 when RandomImpl % 101 * 0.01 < 0.5, else
   _2), SetGroupEndChaseReason(1) on the player while chasers exist (not ported), speech 330 / 331. Port: lw::System take_hud_message
   -> the central HUD (white, no audio hook, 180 frames): "Tazed!" checked in a still. The user's run log shows an ordinary bail.
+- The negative picture (user: "Colours went negative ... In the real game"): a second trace (bugfix-nov20b-tazenegative.md) found
+  no TU3 source either: the post-FX NisFX_t.negative (PostfxPresentation +0x160 / +0x1A0) is written only by ICE cutscene tint
+  channels and read by nothing; the hudcentral movie has no blend / filter; only physics reads the force bit. Left unread: the
+  Xenos shader microcode, the ped clips' event tracks, ICE takes. HOST stand-in per the user: lw::System::player_tazed (from the
+  hit until the tazing pedestrian's TazeEntity ends, ~1.7 s) -> the FxMatrix rows of 1 - c through the Killed It blend (in
+  0.05 s, out 0.25 s; never over a Killed It). Checked in stills: negative while tazed, normal after.
