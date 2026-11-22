@@ -695,6 +695,12 @@ MEASURED against TU3 (hidden replays, new air order):
   41 / 0.49, 42 / 0.44, 42 / 0.47 (run 1; run 2: 66 / 1.49, 45 / 0.46, 67 / 1.68, 70 / 1.88, 45 / 0.47, 41 / 0.50, 42 / 0.45,
   42 / 0.48, the last one 103>200>201 as in TU3). The kerb of 13.4 is not met on either line; the fourth air leaves from
   the edge of the drop, so its deck rise moves by 10 cm with centimetres of take-off position.
+- A third recording, tu3-20261115-145454 from row 698 (user's skater, only 22 rows of standstill before the first input):
+  seven airs in a row on TU3's take-off ticks, 5 / -0.06 (mount), 63 / 1.22, 70 / 1.40, 66 / 1.35, 46 / 0.52, 65 / 1.54 (out of
+  a Bean Plant, 602 > 201), 46 / 0.41 against TU3 5 / -0.06, 64 / 1.24, 70 / 1.39, 65 / 1.38, 46 / 0.52, 65 / 1.55, 46 / 0.41; the
+  mount's softening on TU3's ticks (11 ticks from k 156). OPEN, seen in this one and in 164145: the port's get-off reaches
+  BipedGround 3-5 ticks before TU3's (103 -> 500), so its get-off softening starts that much earlier and ends on TU3's tick;
+  in 134349 and 172402 the get-off is on TU3's tick.
 - The Nate pop test line (no get-off, no mount) is unchanged: 103 x4, 61 ticks, 1.57 m with the fix on and with
   `--host-no-partial-request`.
 - On-board side effect to know: a body contact while riding (a bump) also softens the drives now, as in TU3. One such
@@ -707,3 +713,40 @@ MEASURED against TU3 (hidden replays, new air order):
 
 Where a player sees it: every time the skater steps off the board, jumps onto it (run-jump mount, the speed-glitch
 start), and on bumps. A plain pop landing (KnownAir, board under the feet) does not use it and already matched (13.3).
+
+### 14.1 Tester build 482184 (replaces 845709)
+
+`.TESTING BUILDS/pop_skate_3_test.exe`, build id 482184: the branch at commit a46c0a69 (KnownAir reckoning order, the
+softening above, the title update copy fix). Playtest preset built in `.TESTING BUILDS\builds\nate-pop-playtest`, packed by
+tools/make_playtest.py (random id). Drop-in check (hidden; a stand-in playtest folder in the session scratchpad made with the
+main checkout's 903107 program, `max_fps = 123` written into its config.ini; deleted afterwards): the exe starts as build
+482184 on that folder's gamedata/iso.txt, title update, profile and config.ini (max_fps 123), no prompt, empty stderr; 600
+frames, then the scripted push / ollie / kickflip run (600 ticks, a 44-tick ollie, no bail), clean shutdowns; `skate 3.exe`
+(903107) starts clean after it and the pop exe again after that.
+
+## 15. Next target, MEASURED not fixed: the snap when a body-flip air lands into the manual
+
+This is the landing before a Nate pop, and it is where the port really is "snappy". tu3-20261115-145454 from row 698 (user's
+skater), the air that leaves at k 225 (body flip, dark catch) and lands into the nose manual; published centre of mass
+(Processed592) over the deck, per tick (`comland.py`; the port registers the landing one tick earlier, k 288 against k 289):
+
+| k | TU3 state | TU3 COM over deck | TU3 COM vy | port state | port COM over deck | port COM vy |
+| --- | --- | --- | --- | --- | --- | --- |
+| 287 | 201 | 1.036 | -6.85 | 201 | 1.027 | -6.91 |
+| 288 | 201 (board down) | 0.979 | -7.04 | 100 | 0.915 | -7.09 |
+| 289 | 100 | 0.863 | -7.22 | 100 | 0.728 | -11.68 |
+| 290 | 100 | 0.803 | -3.92 | 100 | 0.780 | +2.75 |
+| 291 | 100 | 0.742 | -4.09 | 100 | 0.738 | -2.81 |
+| 292 | 100 | 0.700 | -3.02 | 100 | 0.710 | -1.99 |
+| 294 | 100 | 0.617 | -2.52 | 100 | 0.671 | -1.68 |
+
+TU3's COM keeps its fall speed through touchdown and then slows over several ticks (the root sinks below the board:
+root_y - deck_y 0.00, -0.07, -0.17, -0.24, -0.29, -0.32, -0.34 from k 287); the port's COM drops 19 cm in its second ground
+tick and comes back up 5 cm. Body parts (`landcmp.py`): pose change peak 178 mm / tick against TU3's 102; head over the
+deck -21 cm in one tick. Same total compression, done in one tick instead of six.
+INFERRED place to look: the root / COM hand-over from the KnownAir root (COM on the trajectory, Skeleton::UpdateKnownAir
+82BDE600 / 82BDE7B8) to the ground root (UpdateRootTransforms 82BE0318, the COM lift, the landing adjust Skeleton16516:
+`roots`, `com_lift`, `landing_adjust` in main.cpp / skeleton_root.hpp). TU3 carries the sink over the landing; the port
+seems to start the ground root from the board again. The same recording's other landings: plain and spin landings on TU3
+(111 / 113 and 120 / 122 mm / tick peaks), manual landings one tick early or late (63 for 64, 66 for 65 ticks of air).
+Also open from this round: the port's get-off reaches BipedGround 3-5 ticks early in two of four recordings.

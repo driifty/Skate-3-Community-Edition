@@ -25,20 +25,28 @@ section 12; tools/recomp_trace_mod/README.md):
     not settled). The "board turned 180 deg" open item was this artifact.
   * REAL Nate-style pops with body-part data are on disk: scratch scan_flips.py lists 66 body-flip airs; replayable:
     tu3-20261115-164145 from row 458 (also 145454 row 698, 101755 row 223).
-  * That recording, user's skater: the OLD order (`--host-air-reckoning-order`, = playtest 903107) follows TU3 on all eight
-    airs (66 / 1.46, 45 / 0.46, 66 / 1.66, 70 / 1.73 ... against TU3 66 / 1.49, 46 / 0.47, 67 / 1.70, 71 / 1.78); the NEW order
-    (845709) matches the first three and BAILS 3 ticks after the take-off of the fourth (laser flip dark catch + back flip).
-    The skater's body and the mid-air / landing board angles are on TU3 only with the new order, so the order stays;
-    the bail is a board contact with a garbage normal (the crest edge's own direction) after the tail sank 3 cm into the
-    ground on the first air ticks, where TU3's ground holds it up. NEXT: the board / ground contact against the KnownAir
-    board drive (set_hook_target + set_linear_velocity, main.cpp ~7740) on the first air ticks; it also explains the 2 deg
-    over-pitch both orders have at take-off. NOT FIXED; the tester exe was NOT rebuilt (still 845709).
-  * Landing blend: plain pop landings match TU3 (134349, 8 landings: 81.9 against 82.1 mm / tick of pose change, heights
-    within 2 cm). After an air mount (landing out of PhysicsAir) TU3's upper body sinks 8-16 cm lower and stays down:
-    TU3 softens the bone drives (SkeletonCollision timer +0xFB8 / mUnrideableContact +0xFBC, Processed2484 bit 26,
-    SkeletonDrives::Update 82BEB488; request = Player+0x734 -> +0x1C0 == 1 and a board part in contact, Update4 82DB6D5C).
-    The port has none of it. NOT IMPLEMENTED: needs T, the bone weights and the condition's object; the mod now records
-    all three (blocks skelcollision / skelbody / p734).
+  * That recording, user's skater: first read as "the new order (845709) bails at the take-off of the fourth air where the
+    old order and TU3 do not". WITHDRAWN as a finding against the order (section 13.4): by that pop the replay is 6 m beside
+    TU3's line and the port takes off exactly on a 17 cm kerb face the real run never touched; one order clips it, the
+    other clears it by 1.6 deg of board pitch. The skater's body and the air / landing board angles are on TU3 only with
+    the new order. The order stays.
+  * FIXED (user said "Yes, fix it"; commits 8d28a5a6 + a46c0a69, section 14): the body softens when the HELD board touches
+    down. TU3 Update4_PostEngineAdjust 82DB6D5C: request = SkateboardController +448 == 1 (held) && SkateboardBody +0x364
+    != 0 -> SkeletonCollision timer = CollisionEffectTime (0.16 s) -> SkeletonDrives' soft collision mode, in every state.
+    The port had the timer and the soft mode; the request was `false // HOST` (wipeout_owner.hpp) and the on-board drive
+    update passed full strength (target_clip_skater). Now wired; `--host-no-partial-request` = old behaviour;
+    `--wipeout-trace` prints SOFTEN lines; `drive_weight` starts at 1. MEASURED: fires on TU3's ticks with TU3's lengths
+    (get-offs 22 / 29 ticks, air mounts 10); the air-mount landing's head / pelvis heights on TU3 to the millimetre up to
+    touchdown and within 1-11 cm after (the landing clip is drawn at random, 1 of 5); pose change in the first 6 ticks
+    66.4 (TU3) / 40.3 (before) / 64-66 (after) mm a tick; replays follow TU3 further (134349: 11-14 airs, before 8;
+    164145: all eight). Nate pop test line unchanged (61 ticks, 1.57 m). ctest 221 / 221.
+  * Plain pop landings (KnownAir, board under the feet) already matched TU3 (134349, 8 landings) and do not use this.
+  * Tester exe rebuilt: `.TESTING BUILDS/pop_skate_3_test.exe`, BUILD ID 482184 (replaces 845709).
+  * STILL OPEN: Nate line 61 / 1.57 against TU3 60 / 1.72 (lost recording; the real Nate-style pops of 164145 are within
+    1-4 cm / 1 tick); PhysicsAir-entered airs landing a tick late; THE SNAP WHEN A BODY-FLIP AIR LANDS INTO THE MANUAL
+    (section 15: the COM drops 19 cm in one ground tick and rebounds, TU3 sinks over six ticks: the next target, it is
+    the landing before a Nate pop); the get-off 3-5 ticks early in two recordings; the replay line drifts by metres after an
+    off-board stretch (camera-relative stick), so contact comparisons need positions that still agree.
 
 ROUND 2 (same day, user after build 916883: "something still off keep digging its better tho"; research/NATE_POP_TIMING.md
 section 11). READ THIS FIRST, it corrects the round 1 text below:
