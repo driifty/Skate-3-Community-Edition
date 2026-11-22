@@ -2050,6 +2050,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
         bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
         bool host_no_partial_request=false; // ==== nate pop ==== --host-no-partial-request: no partial-ragdoll request from the held board (the old HOST behaviour)
+        bool host_landing_root=false;       // ==== nate pop ==== --host-landing-root: the landing tick's root on the board prediction taken BEFORE the selection (the old order)
         bool host_offboard_camera=false; // ==== camera ==== --host-offboard-camera: the old HOST camera subject off-board and in the hand plant (the board)
         bool host_board_camera=false;    // ==== camera ==== --host-board-camera: the old board-tied camera subject while riding
         bool host_wipeout_camera=false;  // ==== bails ==== --host-wipeout-camera: no WipeOut camera states, the deck-rooted subject while wiping out
@@ -2274,6 +2275,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--surfaces-trace"){surfaces_trace=true;continue;} // ==== surfaces ==== per-tick vote / Processed2540 trace
             if(arg=="--host-respawn"){host_respawn=true;continue;} // ==== respawn ==== diagnostic: no checkpoint history (the old HOST reply)
             if(arg=="--host-no-partial-request"){host_no_partial_request=true;continue;} // ==== nate pop ==== diagnostic: the body never softens when the held board touches down
+            if(arg=="--host-landing-root"){host_landing_root=true;continue;}             // ==== nate pop ==== diagnostic: the landing tick's root before the landing's Enter (the body dips for one tick)
             if(arg=="--host-offboard-camera"){host_offboard_camera=true;continue;} // ==== camera ==== diagnostic: the old HOST camera subject
             if(arg=="--host-wipeout-camera"){host_wipeout_camera=true;continue;} // ==== bails ==== diagnostic: the old bail camera (board chase)
             if(arg=="--host-state83"){host_state83=true;continue;} // ==== bails ==== diagnostic: no State+83 left-stick remap
@@ -7636,8 +7638,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // keeps the previous heading) does not inherit the air heading. Without it, a pop on the first ground tick after
                 // a body spin aimed the 103 target at the spun air heading and the board whipped ~180 deg (user video 2026-11-07,
                 // nollie laser flip out of a nose-manual landing).
-                else if(!(offboard&&(is_offboard(left)||is_offboard(state)))&&!roots_ground&&ground_skeleton_state(state))
+                // ==== nate pop ==== The landing tick's board prediction. TU3 takes it in PreState 82DB6050 (player slot 10, AFTER
+                // the selection's Exit / Enter): the state's PredictFutureOfDeck 82D2D860 = the deck part's transform with its
+                // translation + the deck body's LIVE linear velocity x Processed2604, stored at Skeleton16112; the ground skeleton
+                // update 82BDF530 -> UpdateRootTransforms 82BE0318 (state Update +12) then places the root on it. So the landing's
+                // Enter (RemoveVelIntoGroundForManual 82D37960: the fall speed removed when the air lands into a manual; KnownAir
+                // Exit's RestoreVelocity 82D35998) is already in that velocity. The port took the prediction before the selection:
+                // with the board still carrying its fall speed the root went through the ground for one tick (fall speed x dt,
+                // 11.6 cm at 7 m/s) and came back up on the next, the "snappy" manual landing (TU3 recording tu3-20261115-145454:
+                // root y steps -9.8, -8.1, -5.7, -3.7 cm; port before -21.5, +3.1, -5.8, -3.8). Redo this tick's root on the
+                // velocity the Enter left (same deck, board part, reckoning and heading). --host-landing-root: the old order.
+                else if(!(offboard&&(is_offboard(left)||is_offboard(state)))&&!roots_ground&&ground_skeleton_state(state)){
+                    if(!host_landing_root){roots=roots_before_update;update_roots(out,false);}
                     roots.rederive_heading(frame_of(host_root_board?out.parts[0]:drive_part_0));
+                }
             }
             // ==== offboard: a Biped tick runs no root update (undo this tick's ProcessInput update when 500 was
             // entered); PreState 82DB60EC consumes the grab manager's preceding validation / queries ====

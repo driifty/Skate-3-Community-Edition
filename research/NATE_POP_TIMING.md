@@ -724,7 +724,7 @@ main checkout's 903107 program, `max_fps = 123` written into its config.ini; del
 frames, then the scripted push / ollie / kickflip run (600 ticks, a 44-tick ollie, no bail), clean shutdowns; `skate 3.exe`
 (903107) starts clean after it and the pop exe again after that.
 
-## 15. Next target, MEASURED not fixed: the snap when a body-flip air lands into the manual
+## 15. The snap when a body-flip air lands into the manual (MEASURED here; FIXED in section 16, which also corrects the INFERRED cause below)
 
 This is the landing before a Nate pop, and it is where the port really is "snappy". tu3-20261115-145454 from row 698 (user's
 skater), the air that leaves at k 225 (body flip, dark catch) and lands into the nose manual; published centre of mass
@@ -750,3 +750,75 @@ INFERRED place to look: the root / COM hand-over from the KnownAir root (COM on 
 seems to start the ground root from the board again. The same recording's other landings: plain and spin landings on TU3
 (111 / 113 and 120 / 122 mm / tick peaks), manual landings one tick early or late (63 for 64, 66 for 65 ticks of air).
 Also open from this round: the port's get-off reaches BipedGround 3-5 ticks early in two of four recordings.
+
+## 16. Fix: the landing tick's root uses the board prediction taken AFTER the landing's Enter (RECOVERED rule, MEASURED outcome)
+
+User, 2026-11-22: "Yes, fix it" (the snap of section 15). The cause is not the hand-over section 15 guessed at; the landing
+adjust spring (UpdateLandingAdjust 82BD9028, `landing_adjust`) was already right. It is the ORDER of one read.
+
+**TU3** (dumps `research/private/tu3/symbols/natepop-dig/land1/raw.txt`):
+- The Player's per-tick calls: slot 9 Update2_SystemLogic 82DB5FA8 selects the state (SetPhysicsState: old Exit, new
+  Enter); slot 10 PreState 82DB6050 calls the state's virtual +24, `PhysicsState::PredictFutureOfDeck` 82D2D860 = the deck
+  part's transform (SkateboardBody part 6) with its translation + that part's body LIVE linear velocity (body +32) x
+  Processed2604, stores the translation at Skeleton16112 and sets Skeleton16416; slots 11 / 12 run the state's Update +8 / +12.
+  PhysicsGround's +12 (82D37F38) calls the ground skeleton update 82BDF530 -> UpdateRootTransforms 82BE0318, which places
+  the root on Skeleton16112 (or, with 16416 clear, on the same live velocity x dt).
+- A landing's Enter changes that velocity first: PhysicsGround::Enter 82D37538 calls RemoveVelIntoGroundForManual 82D37960
+  when the previous category is not 100 (Balance != 0: the part 6 body, and the wheel bodies in contact, lose their velocity
+  along Processed464), and KnownAir::Exit 82D35920 calls RestoreVelocity 82D35998 when the new state is 100.
+
+**The port** took the prediction in `update_roots` BEFORE the selection, so on a landing tick the root sat on
+deck + (the fall speed the board still carried) x dt: through the ground by up to 11.6 cm at 7 m/s. One tick later the
+board's speed is gone and the root comes back up. A plain landing has both trucks down and no fall speed left in the deck
+body, so it never showed; a landing into a MANUAL has (the deck still pitches about the wheels that touched), which is
+why every manual landing dipped: the "snappy" landing. The body-flip one of section 15 is just the fastest fall.
+
+**Change** (main.cpp, the landing branch after `set_state`): on a tick that selects a ground state from a non-ground
+skeleton state, `roots = roots_before_update; update_roots(out, false)` again, now on the velocity the Enter left; the
+heading handling is unchanged (the stored heading is still re-derived afterwards, the OPEN item about the landing tick's
+re-derivation stands). `--host-landing-root` = the old order.
+
+**Outcome** (hidden replays, user's skater, `rootsum.py`: change of the root height on the landing tick / the tick after,
+in cm, and the head's height over the deck on the landing tick; `--host-landing-root` against the fix):
+
+tu3-20261115-145454 from row 698:
+
+| landing | TU3 | before | after | kind |
+| --- | --- | --- | --- | --- |
+| 2 (body flip) | -9.9 / -8.1, 1.260 | -21.5 / +3.1, 1.185 | -9.9 / -8.4, 1.301 | nose manual |
+| 3 | +3.9 / +0.5, 0.727 | -3.1 / +7.9, 0.650 | +4.3 / +0.5, 0.724 | nose manual |
+| 4 | -3.5 / +3.5, 0.729 | +1.7 / +4.9, 0.709 | +4.5 / +2.1, 0.738 | tail manual (port lands a tick late) |
+| 6 | -1.1 / -1.6, 0.728 | -8.9 / +7.5, 0.643 | 0.0 / -1.3, 0.731 | nose manual |
+| 7 | -1.2 / -0.8, 0.777 | -6.7 / +4.7, 0.727 | -1.1 / -0.9, 0.784 | nose manual |
+| 1, 5 | -3.9 / +0.5, -3.5 / +2.0 | -3.2 / +0.7, -2.7 / +1.7 | the same | plain (BLEND_LAND, B_LAND_NICE) |
+
+tu3-20261115-164145 from row 458 (the Nate-style pops):
+
+| landing | TU3 | before | after | kind |
+| --- | --- | --- | --- | --- |
+| 2 | -9.7 / -9.5, 1.094 | -22.3 / +3.5, 0.968 | -9.6 / -9.2, 1.095 | nose manual |
+| 3 | -5.0 / -4.2, 1.105 | -11.0 / +0.8, 1.090 | -4.8 / -5.4, 1.152 | nose manual |
+| 5 | +8.7 / +0.6, 0.723 | -0.6 / +6.7, 0.657 | +5.5 / +0.6, 0.718 | nose manual |
+| 6 | -0.5 / -0.4, 0.817 | -8.1 / +5.8, 0.760 | -1.8 / -0.5, 0.823 | nose manual |
+| 7 | -4.6 / -2.8, 1.097 | -7.8 / +0.3, 1.082 | -4.6 / -3.0, 1.114 | nose manual |
+| 8 | -4.4 / -3.4, 1.178 | -8.2 / +0.4, 1.145 | -4.4 / -3.4, 1.183 | nose manual |
+| 1, 4, 9 | plain | unchanged | unchanged | BLEND_LAND, B_LAND_NICE |
+
+tu3-20261112-134349 from row 255: manual landings 2, 3, 5, 7: TU3 -5.1 / -4.3, -1.6 / -0.9, -5.0 / -3.9, -5.1 / -4.2; before
+-6.7 / -2.5, -8.4 / +5.6, -9.1 / +0.3, -10.1 / +0.9; after -5.1 / -4.1, -1.7 / -1.1, -5.0 / -3.8, -5.1 / -4.1 (heads within
+1 cm of TU3, before 2 to 6 cm low).
+
+- Body parts (`landcmp.py`, 145454): peak pose change per landing TU3 111 102 51 121 120 267 133 mm / tick, before
+  113 178 80 57 122 264 132, after 113 84 46 47 120 265 133. The centre of mass over the deck on the body-flip landing
+  (end of step, from the landing tick): TU3 0.797 0.735 0.692 0.655 0.614, before 0.721 0.774 0.733 0.704 0.684, after
+  0.836 0.774 0.733 0.704 0.684 (steps -7.9 -7.0 -4.7 -3.3 against TU3's -6.5 -6.8 -5.0 -4.5; before -19.5 +4.6).
+  What is left there is the start height: TU3's board is stopped half way through its first-contact step (the root is
+  7 cm below the deck when the landing starts), the port's reached the ground at the end of a step (1.5 cm), so the
+  spring starts 5 cm higher; that is where in the step the board met the ground, not a rule.
+- Airs are unchanged by it: 145454 5 / 63 / 70 / 66 / 46 / 65 / 46 as before; 164145 66 / 1.49, 45 / 0.46, 67 / 1.68,
+  70 / 1.88, 45 / 0.47, 41 / 0.50, 42 / 0.45, 42 / 0.48 as before; the Nate pop test line 103 x4, 61 ticks, 1.57 m with the
+  fix and with `--host-landing-root`. 134349: ten airs on TU3's ticks, then one two ticks short (k 862) and one pop
+  missed, then seven more on TU3's ticks (run-to-run spread as in section 14).
+
+Correction to 13.3 / the round 3 report: "plain pop landings already match" was true of the plain ones only. Every
+landing into a manual had this dip (2 to 13 cm for one tick), and a Nate pop is always preceded by one.
