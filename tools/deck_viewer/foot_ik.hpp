@@ -950,6 +950,8 @@ struct FootIkState {
     std::array<LimbFrames, 4> frames{};
     std::array<ExternalTarget, 4> external_targets{};
     ContactState contacts{};
+    // Hands corrected against the deck on the preceding solved tick.
+    std::array<bool, 2> landing_grab{};
     bool feet_enabled = true; // 82BED780 enables the feet
 
     // Ground::Enter writes (*(Skeleton+16432))+464 directly.
@@ -1167,19 +1169,34 @@ inline std::array<bool, 4> post_physics_update(FootIkState& state, PhysicalPose&
         const bool airborne = input.state_id == 200u || input.state_id == 201u;
         if ((!airborne || input.board_body_flag_868) && input.category_id != 500u)
             post_physics_detail::feet(state, body, geometry, settings, post, input, updated);
-        if (airborne && input.board_body_flag_868) {
-            for (std::size_t limb = 2; limb < 4; ++limb) {
-                if (!state.frames[limb].within_contact_bounds) continue;
-                state.frames[limb].world = compose_affine(input.board, state.frames[limb].board);
-                const std::size_t part = kLimbs[limb].part;
-                const V4 offset = subtract(state.frames[limb].world[3], body.pose[part][3]);
-                if (solve_physical(body, geometry, part, offset)) {
-                    body.set_part_transform(part, state.frames[limb].world);
-                    updated[limb] = true;
-                }
+        const bool landing = (input.state_id == 100u || input.state_id == 103u) &&
+                             input.board_body_flag_868 && !input.wipeout;
+        for (std::size_t limb = 2; limb < 4; ++limb) {
+            const auto& status = state.limbs[limb];
+            auto& frames = state.frames[limb];
+            const bool carry_grab = landing && state.landing_grab[limb - 2] &&
+                                    status.mode == Mode::on_deck && status.board_blend > 0.f;
+            const bool air_contact = airborne && input.board_body_flag_868 && frames.within_contact_bounds;
+            if (!air_contact && !carry_grab) continue;
+
+            const std::size_t part = kLimbs[limb].part;
+            const Frame deck_target = compose_affine(input.board, frames.board);
+            // A hard landing can put the full grip target outside the arm's reach.
+            // Keep the existing release weight and try smaller corrections on touchdown.
+            float weight = carry_grab ? status.board_blend : 1.f;
+            const unsigned attempts = carry_grab ? 6u : 1u;
+            for (unsigned attempt = 0; attempt < attempts; ++attempt, weight *= 0.5f) {
+                const Frame target = carry_grab ? board_blend(body.pose[part], deck_target, weight) : deck_target;
+                const V4 offset = subtract(target[3], body.pose[part][3]);
+                if (!solve_physical(body, geometry, part, offset)) continue;
+                frames.world = target;
+                body.set_part_transform(part, target);
+                updated[limb] = true;
+                break;
             }
         }
     }
+    state.landing_grab = {updated[2], updated[3]};
     // The external-target pass always runs, including state 702.
     for (std::size_t limb = 0; limb < 2; ++limb) {
         if (state.limbs[limb].external_blend <= 0.f) continue;

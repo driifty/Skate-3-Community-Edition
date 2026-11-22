@@ -66,8 +66,8 @@ and `HANDOFF.md` before substantive work. Claude reads the same files through
   retained from the merged developer handoff.
 - Preserve other contributors' edits. Coordinate shared interfaces and CMake
   changes; do not overwrite another agent's active checkpoint or implementation.
-- The user consolidated this checkout on `main`; do not recreate deleted branches
-  automatically. Do not commit, push or publish unless the user requests it.
+- Start new CE work on a separate local branch. Merge into `main` only after the
+  user confirms that merge. Do not commit, push or publish unless the user requests it.
 - Run checks appropriate to the change. Record the exact build directory,
   configuration, command and result; distinguish a fresh build from running
   existing binaries. Never silently omit optional generated-builder tests.
@@ -77,12 +77,11 @@ and `HANDOFF.md` before substantive work. Claude reads the same files through
   `--audio-out null` or `wav:<path>`, which run the audio but play nothing).
   That is for automated runs only. Builds the USER launches have sound (user
   rule, 2026-11-17: "make all test builds have sound please and put it in the
-  rules"): a `.TESTING BUILDS\<name>.bat` launcher never passes `--mute-audio`.
-- Every `.TESTING BUILDS\<name>.bat` launcher passes `--config "%~dp0config.ini"`:
-  the one shared `.TESTING BUILDS\config.ini`, so all test builds play with the
-  same settings (user, 2026-11-17: "a global config file in the root of the
-  testing build cause i want the same settings for all"). No launcher makes or
-  reads a config of its own build; a build that lacks a setting only warns.
+  rules"): a `.TESTING_BUILDS\<name>.bat` launcher never passes `--mute-audio`.
+- Store test builds in `.TESTING_BUILDS\builds\<name>` and give each workflow a
+  short, descriptive `.TESTING_BUILDS\<name>.bat` launcher. All launchers use the
+  same `.TESTING_BUILDS\config.ini`. Pass workflow-specific flags after
+  `--config` so they override the shared settings for that launch.
 - Test runs must not read the user's controllers either: `--hidden` turns real gamepads off (`--hidden-controller`
   only for input work), so a test skater never moves or accepts anything from the user's pad.
 - Typed text goes through the one text-entry framework (user rule, 2026-11-12):

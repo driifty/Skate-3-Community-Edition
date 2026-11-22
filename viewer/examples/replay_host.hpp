@@ -5,8 +5,8 @@
 // (GameModule::Render 0x826D7E20) the time controller gives a frame and a blend delta and every system restores frames
 // N-1 / N blended by it (camera: CameraFrame::Lerp 0x828E0FD8, skater: UpdateSkater 0x8278D5A0 / joints 0x8278C9E8; quaternions
 // nlerp above cos 5 degrees, slerp below; positions lerp; a hard-cut / teleport frame is not blended).
-// HOST: the port records what its renderer is fed (board bodies, skater joint palette, gameplay camera, the hips), stamped
-// with the presentation time, at most one sample per sim tick; particles and audio are not recorded. The living-world
+// The port records the solved board, skater palette, gameplay camera and hips on the simulation clock.
+// Playback interpolates those tick poses; particles and audio are not recorded. The living-world
 // population rides along as an opaque extra record per frame (ReplayExtra: the deck viewer's pedestrians and vehicles,
 // LivingWorldPresentation::DoSimSubmit 827BF090 / research/LIVING_WORLD_REPLAY.md).
 #include "skate3/assets/replay_editor.hpp"
@@ -32,7 +32,7 @@ struct ReplayExtra { virtual ~ReplayExtra() = default; };
 using ReplayExtraPtr = std::shared_ptr<const ReplayExtra>;
 
 struct ReplaySample {
-    double time = 0.0;  // presentation time (s): (tick - 1 + alpha) * step
+    double time = 0.0;  // sample time on the recording clock
     bool cut = false;   // reset / teleport this frame: not blended from the previous sample (wasTeleported)
     render::TransformSnapshot snapshot;
     std::vector<render::Mat4> joints;
@@ -104,10 +104,13 @@ public:
     // last frame (offset_), and the frames stay in time order for sample()'s binary search and first() / seconds().
     // `extra` (optional) builds the frame's extra record; it is called only for a frame that is kept, with true for the first
     // frame after clear() (a recording that starts over).
+    bool wants_capture(double time, bool cut) const {
+        return samples_.empty() || cut || time + offset_ >= samples_.back().time + kStep * 0.999;
+    }
     void capture(double time, bool cut, const render::TransformSnapshot& snapshot, const std::vector<render::Mat4>& joints,
                  const std::optional<render::FreeFlyCamera>& camera, Vec3 hips, const std::function<ReplayExtraPtr(bool)>& extra = {}) {
+        if (!wants_capture(time, cut)) return;
         time += offset_;
-        if (!samples_.empty() && !cut && time < samples_.back().time + kStep * 0.999) return;
         if (!samples_.empty() && time <= samples_.back().time) { // time ran backwards (a reset / reload): a cut, on the recording's clock
             offset_ += samples_.back().time + kStep - time;
             time = samples_.back().time + kStep;

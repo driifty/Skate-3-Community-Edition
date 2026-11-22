@@ -160,3 +160,14 @@ The upstream merge replaced the port's own debug camera with TU3's Manual Cam (t
 up / down height, D-pad left / right zoom, RT speed, B drop. Graphics Overhaul 1.9.2 moves the editor to the free buttons: A lamp,
 Y spotlight (unchanged), X remove / cancel, LB size, Back + X reset; its debug-camera toggle is both stick clicks (was D-pad Right
 + right stick click, which also zoomed).
+
+## District light discovery after the merge (2026-11-19)
+
+The collision worker built the district while the visual map was prepared. The lamp scan still ran before the viewer took the
+worker's result, so `world` was null and Graphics Overhaul received no district or lamps. The scan now runs after that existing
+join. The worker still overlaps with visual preparation, and the detected lamps are cached for the district.
+
+Update 32 at University captured the Qwantani night scene with no district lamps. The Release game-preset build on
+`test-builds-lighting` loaded 462 curated University lights and cast the saved skater's mesh shadow in the same fixed-camera view.
+DownTown loaded 673 curated lights. Both validation captures shut down with zero Vulkan messages. The first scan took roughly
+1.1 seconds at University and 1.3 seconds at DownTown in these runs. Captures and logs are under `.TESTING_BUILDS/builds`.

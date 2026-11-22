@@ -219,6 +219,7 @@ struct GraphSkater::Impl {
     std::map<std::string, std::vector<input::GesturePattern>> patterns;
     SpeedAndSlope speed_and_slope;
     core::landing_quality::Settings landing_settings;
+    core::landing_quality::Output landing_quality;
     Profile profile;
     research::TrickHeightSettings jump_settings;
     // ProcessAnimAttributes JumpAttributeState (Skeleton16496/16511).
@@ -456,6 +457,7 @@ std::unique_ptr<GraphSkater> GraphSkater::load(const Paths& paths, const researc
 
 void GraphSkater::reset_host_trackers() {
     impl_->filtered = {};
+    impl_->landing_quality = {};
     impl_->wheel_normal = impl_->overall_normal = {0.f, 1.f, 0.f, 0.f};
     impl_->plane_valid = false;
     impl_->height_override.reset();
@@ -1222,8 +1224,9 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         publication ? publication->wipeout_hips_right_angle_496 : 0.f,                           // Skeleton496
         publication ? publication->wipeout_hips_up_angle_500 : 0.f};                             // Skeleton500
     // ==== end wipeout ====
-    // REF CalcLandingQuality 82DE61D0, reset every tick (publish_feedback).
-    core::landing_quality::Output landing{};
+    // CalcLandingQuality 82DE61D0 only writes on entry to filtered ground.
+    // Retain Animation92/96 for the landing blend until the next landing or reset.
+    auto& landing = I.landing_quality;
     landing.update({I.filtered.previous_category, category, I.overall_normal /* REF Collision+32 (HOST --host-wallride) */, deck_velocity,
                     flipped, deck_z, I.air_state.spin_speed /* REF Reckoning1572 (Ground Enter clears it first) */},
                    I.landing_settings);

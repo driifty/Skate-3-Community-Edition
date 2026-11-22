@@ -1988,28 +1988,6 @@ struct DebugViewer::Impl {
             assets::merge_skate_object(*skate, shell, {0.f, 0.f, 0.f}, 0.f, object->name);
         }
         if (!options.dropper_palette.empty()) std::cout << "DROPPER palette " << dropper_material_bases.size() << " objects registered with the visual map\n";
-        { // HOST mod Street Lamps (include/skate3/host_lamps.hpp): the lamp heads, found once per district (kept across CAS visits)
-            static std::string lamps_identity;
-            static std::shared_ptr<const HostLamps> lamps;
-            if (skate && world && !options.placeholder_world) {
-                if (district_cache_identity.empty() || lamps_identity != district_cache_identity || !lamps) {
-                    const auto began = std::chrono::steady_clock::now();
-                    auto found = std::make_shared<HostLamps>();
-                    found->district = options.map.stem().string();
-                    offload([&] {
-                        const auto heads = find_host_lamps(*skate, *world);
-                        for (const auto& h : heads) found->heads.push_back({h.x, h.y, h.z});
-                        found->lights = group_host_lamps(heads);
-                        return true;
-                    });
-                    lamps = found;
-                    lamps_identity = district_cache_identity;
-                    std::cout << "STREET_LAMPS " << lamps->heads.size() << " lamp heads, " << lamps->lights.size() << " lamps found in "
-                              << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count() << " ms\n";
-                }
-                set_host_lamps(lamps);
-            } else set_host_lamps(nullptr);
-        }
         // Visual map data is pure CPU too; build it before the renderer exists so the loading screen keeps animating through it.
         std::optional<VisualMapData> prepared_visual;
         assets::SkateMap empty_visual_map;
@@ -2032,6 +2010,28 @@ struct DebugViewer::Impl {
                   << " fingerprint_ms=" << collision_done.fingerprint_ms << " (beside the visual chain)\n";
         const CollisionAsset& a = world->asset();
         CollisionMeshData mesh = std::move(collision_done.mesh);
+        { // The collision worker must have published the world before lamp detection can run.
+            static std::string lamps_identity;
+            static std::shared_ptr<const HostLamps> lamps;
+            if (skate && world && !options.placeholder_world) {
+                if (district_cache_identity.empty() || lamps_identity != district_cache_identity || !lamps) {
+                    const auto began = std::chrono::steady_clock::now();
+                    auto found = std::make_shared<HostLamps>();
+                    found->district = options.map.stem().string();
+                    offload([&] {
+                        const auto heads = find_host_lamps(*skate, *world);
+                        for (const auto& h : heads) found->heads.push_back({h.x, h.y, h.z});
+                        found->lights = group_host_lamps(heads);
+                        return true;
+                    });
+                    lamps = found;
+                    lamps_identity = district_cache_identity;
+                    std::cout << "STREET_LAMPS " << lamps->heads.size() << " lamp heads, " << lamps->lights.size() << " lamps found in "
+                              << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count() << " ms\n";
+                }
+                set_host_lamps(lamps);
+            } else set_host_lamps(nullptr);
+        }
         if (options.before_renderer) { auto handed=options.before_renderer();
             if(handed.window)options.reuse_window=std::move(handed.window);
             if(handed.renderer)options.reuse_renderer=std::move(handed.renderer);

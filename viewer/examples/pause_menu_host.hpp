@@ -693,9 +693,12 @@ public:
     }
     // ==== replay editor ==== (replay_host.hpp, research/REPLAY_EDITOR.md) The recording runs while the game runs: one sample of
     // the presentation per sim tick, stamped with its presentation time (TU3 DataSysMan, 5400 frames).
+    bool replay_wants_capture(double time,bool cut)const{
+        return !pause_fe->active()&&!replay_active()&&replay_rec_.wants_capture(time,cut);
+    }
     void replay_capture(double time,bool cut,const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,Vec3 hips,
                         const std::function<ReplayExtraPtr(bool)>& extra={}){ // extra: the living world's record of this frame (built only for a kept frame)
-        if(pause_fe->active())return; // the sim is held (PauseMan) while a pause screen is up
+        if(!replay_wants_capture(time,cut))return;
         replay_rec_.capture(time,cut,snapshot,joints,camera,hips,extra);
         replay_model_.seconds=replay_rec_.seconds();
     }
