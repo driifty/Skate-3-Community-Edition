@@ -247,3 +247,18 @@ lengths, end speeds differ in the second decimal on the spin scripts (the spin t
 - KnownAir's air length against its own prediction differs from TU3's by a few ticks on some jumps (the body-flip audit,
   session notes `body-flips-audit.md` section 5): not touched here.
 - An NPC rider (physical_leader.hpp) still uses the deferred call.
+
+## 10. The tester build
+
+`.TESTING BUILDS\pop_skate_3_test\` (not in git): `pop_skate_3_test.exe` (playtest preset, built in
+`.TESTING BUILDS\builds\nate-pop-playtest`, packed by tools/make_playtest.py and renamed: the exe finds its pack by its own
+path), `config.ini` (the defaults), `controller config.bat`, `README.txt`. Build id 916883.
+
+Standalone check (a copy outside the dev tree, hidden, the game files answered through SKATE3_TEST_PICK_ISO / _TU,
+SKATE3_FILES cleared): see the HANDOFF entry for the result lines.
+
+Side find, fixed here because it stopped that check: `playtest_layout.hpp` `bring_in` could not copy a title update
+chosen from ANOTHER DRIVE than the game folder. The pick is validated by mounting the package
+(`assets::mount_container`), after which `skate3::io::copy_file` sees the package as a folder of the mounted volume and
+fails with "no such file or directory" -> "Could not copy ... Is the disk full?". Same drive = hard link, which worked.
+Now a plain `CopyFileW` of the file runs before that fallback. Main and the 903107 playtest still have the old code.
