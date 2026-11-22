@@ -2051,6 +2051,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
         bool host_no_partial_request=false; // ==== nate pop ==== --host-no-partial-request: no partial-ragdoll request from the held board (the old HOST behaviour)
         std::uint64_t nate_new_from=0;        // ==== nate pop ==== --nate-new-from N (HOST diagnostic): the two reckoning changes below only from tick N on
+        bool host_processed_up=false;         // ==== nate pop ==== --host-processed-up: the board physics reads this tick's reckoning up (no one-tick delay)
         bool host_landing_reckoning=false;    // ==== nate pop ==== --host-landing-reckoning: the first ground reckoning update one tick after the landing (the old order)
         bool host_reckoning_attributes=false; // ==== nate pop ==== --host-reckoning-attributes: the ground reckoning reads the previous tick's animation attributes (the old order)
         bool host_landing_root=false;       // ==== nate pop ==== --host-landing-root: the landing tick's root on the board prediction taken BEFORE the selection (the old order)
@@ -2168,6 +2169,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
             if(arg=="--host-reckoning-order"){host_reckoning_order=true;continue;} // diagnostic: keep the extra ground reckoning update at a 103 -> 601 / 602 entry (old no comply launch)
             if(arg=="--nate-new-from"&&i+1<argc){nate_new_from=std::stoull(argv[++i]);continue;}
+            if(arg=="--host-processed-up"){host_processed_up=true;continue;}               // ==== nate pop ==== diagnostic: Processed544 = this tick's reckoning up
             if(arg=="--host-landing-reckoning"){host_landing_reckoning=true;continue;}     // ==== nate pop ==== diagnostic: no ground reckoning update on the landing tick
             if(arg=="--host-reckoning-attributes"){host_reckoning_attributes=true;continue;} // ==== nate pop ==== diagnostic: the ground reckoning on the previous tick's Balance / coffin attributes
             if(arg=="--host-deck-force-offset"){host_deck_force_offset=true;continue;} // diagnostic: the old physicsdeck "default" DeckForceYOffset (0.05) on board forces
@@ -5769,6 +5771,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<ka::Settings> known_air_settings;ka::ModeSettings known_air_mode{};
         if(game_owner){known_air_settings=ka::Settings::load(graph->collections());known_air_mode=ka::ModeSettings::load(graph->collections(),gs::physics_mode_key(physics_mode));}
         gs::KnownAirReckoning known_air_call;bool known_air_call_pending=false;
+        // ==== nate pop ==== Processed544 (the up vector the board physics reads) is the reckoning up at the END of the previous
+        // tick. MEASURED in the real game (block recording 2026-11-22): Processed +544 is constant through all ten phases of a
+        // tick and equals Reckoning +1152 of the previous tick's end, on the ground and in the air; on a landing tick it is still
+        // the air's (0, 1, 0) while Reckoning +1152 already holds the reset, ground-updated vector the root is placed with.
+        // published_up_544 = that previous value; live_up_544 = this tick's (the graph tick's ground update, the KnownAir
+        // update's, the landing tick's), published at the end of the tick. --host-processed-up: no delay (the old behaviour).
+        std::optional<std::array<float,3>> published_up_544;std::array<float,3> live_up_544{};
         // KnownAir grind air assist (grind_air_adjust.hpp): the GrindAirAdjust (KnownAir+52) the grind lock starts, its
         // settings, the Skeleton board offset transform (82BDD630) and the transform applied this tick (for the IK
         // targets, AddOffsetTransform 82BF1C68). --host-grind-air: none (the previous HOST behaviour).
@@ -6997,6 +7006,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         };
         const auto game_owner_tick=[&](const gs::TickOutput& out,auto&& place_skater,auto&& foot_ik_drive_words){
+            live_up_544=out.reckoning_up; // ==== nate pop ==== see published_up_544
+            if(!host_processed_up&&lab.ticks()>=nate_new_from&&out.ground_reckoning_this_tick&&published_up_544)
+                const_cast<gs::TickOutput&>(out).reckoning_up=*published_up_544;
+            struct PublishUp{std::optional<std::array<float,3>>& to;const std::array<float,3>& from;~PublishUp(){to=from;}} publish_up{published_up_544,live_up_544};
             std::optional<skate3::viewer::frame_profile::Scope> profile_go;profile_go.emplace(skate3::viewer::frame_profile::go_pre);
             const float dt=lab.timestep();
             // ForcePhysics Begin 82BB2868 -> Skeleton16420, consumed once per request.
@@ -7666,19 +7679,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto fr=graph->apply_ground_entry_reckoning(known_air_call_pending?&known_air_call:nullptr,&applied);
                         if(applied){
                             if(known_air_call_pending)known_air_call.reset_flip=known_air_call.clear_spin=false; // done inside apply
+                            // With this tick's ground reckoning the root is TU3's whole landing update: the ground skeleton update
+                            // 82BDF530 sets Skeleton16417 and UpdateRootTransforms 82BE0318 re-derives the heading from the board
+                            // heading alone, then places the root (the OPEN note above: the re-derivation and the ground reckoning
+                            // belong together; either one alone turns the root against the body for a tick and bails the landing).
+                            // ONLY the root reads the new frame this tick: the ground state's board physics reads Processed (up 544,
+                            // ...), which ProcessInput copied before the state's Update, i.e. the previous reckoning. MEASURED
+                            // (the real Nate line re-recorded 2026-11-22, landing k 300): with the new frame handed to the whole
+                            // tick the board's roll on the landing tick was 10.7 deg for TU3's 14.1 (13.6 with it kept back).
                             auto& o=const_cast<gs::TickOutput&>(out); // the caller's mutable graph output (as the KnownAir update's)
-                            o.reckoning_system=fr.system;o.reckoning_up=fr.up;o.reckoning_heading=fr.heading;
+                            live_up_544=fr.up; // published for the next tick's Processed544
+                            const auto kept=o.reckoning_system;
+                            o.reckoning_system=fr.system;
+                            roots=roots_before_update;update_roots(out,true);
+                            o.reckoning_system=kept;
+                            // What the Exit reset and the ground update left in the Reckoning object itself (the heading, the
+                            // flip / spin state) is read from it directly, so it is this tick's.
+                            o.reckoning_heading=fr.heading;
                             o.air_spin_angle=fr.spin_angle;o.air_spin_speed=fr.spin_speed;
                             o.body_flipping=fr.body_flipping;o.flip_requested_speed=fr.flip_requested_speed;
                             landing_reckoned=true;
                         }
                     }
-                    // With this tick's ground reckoning in place the root is TU3's whole landing update: the ground skeleton
-                    // update 82BDF530 sets Skeleton16417 and UpdateRootTransforms 82BE0318 re-derives the heading from the board
-                    // heading alone, then places the root (the OPEN note above: the re-derivation and the ground reckoning belong
-                    // together; either one alone turns the root against the body for a tick and bails the landing).
-                    if(landing_reckoned){roots=roots_before_update;update_roots(out,true);}
-                    else{
+                    if(!landing_reckoned){
                         if(!host_landing_root){roots=roots_before_update;update_roots(out,false);}
                         roots.rederive_heading(frame_of(host_root_board?out.parts[0]:drive_part_0));
                     }
@@ -7752,7 +7775,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto fr=graph->apply_known_air_reckoning(known_air_call,lab.timestep());
                     known_air_call.applied=true;known_air_call.reset_flip=known_air_call.clear_spin=false; // done inside apply
                     auto& o=const_cast<gs::TickOutput&>(out); // the caller's mutable graph output (game_owner_tick(out, ...))
-                    o.reckoning_system=fr.system;o.reckoning_up=fr.up;o.reckoning_heading=fr.heading;
+                    o.reckoning_system=fr.system;o.reckoning_heading=fr.heading;
+                    live_up_544=fr.up;if(host_processed_up||lab.ticks()<nate_new_from)o.reckoning_up=fr.up; // ==== nate pop ==== Processed544 keeps the previous tick's
                     o.air_spin_angle=fr.spin_angle;o.air_spin_speed=fr.spin_speed;
                     o.body_flipping=fr.body_flipping;o.flip_requested_speed=fr.flip_requested_speed;
                 }

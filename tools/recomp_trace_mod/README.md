@@ -117,3 +117,13 @@ As a module: `BlocksFile(path).snapshots()` yields one `Snapshot` per captured p
   `headless`, `audio_mute`, `user_data_root`, `input_backend`, `window_width` / `window_height`, `log_level`.
   2026-11-22: 10 hooks x 60 calls a second, 32 blocks, no fault, 33677 values read from the blocks equal to the old watch
   columns of the same rows, mod cost 0.5 ms a tick.
+
+## Unattended runs (HOST test switch)
+
+`TU3_TRACE_AUTO=FILE` together with `TU3_TRACE_NO_PAD=1` plays a pad script in the real game with nobody at the
+controller (user 0 reads as a connected pad that only the file drives). FILE lines: `press TICK BUTTONS_HEX TICKS` (a
+button at a session tick: the menus), `line PATH` (the pad script, started once the skater has stood still on the board),
+`still TICKS`, `ymin Y` / `ymax Y` (the deck height range that tells the world from the front end), `after TICKS` (the
+process ends this long after the script), `poke ADDR VALUE` / `pokeptr PTR OFFSET VALUE` (guest words kept at a value,
+hex). Run it through `run_hidden.ps1` on a stand-in copy of the recomp, never on the user's folder. Example files and
+the two recordings of 2026-11-22: `research/private/tu3/natepop-realrun/` (see research/NATE_POP_TIMING.md section 18).

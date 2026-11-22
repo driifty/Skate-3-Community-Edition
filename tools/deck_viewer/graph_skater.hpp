@@ -387,6 +387,9 @@ struct TickOutput {
     float lateral_tilt{}, target_lean{}, pump_acceleration{};
     bool bumped{};
     std::array<float, 3> reckoning_up{}, reckoning_ground_normal{};
+    // ==== nate pop ==== this graph tick ran a ground reckoning update, so reckoning_up is THIS tick's (TU3's Processed544
+    // holds the previous tick's: the viewer swaps it in, main.cpp game_owner_tick)
+    bool ground_reckoning_this_tick{};
     // Reckoning system frame (PhysOutSystemReckoning, columns X, Y, Z, translation):
     // the ground reckoning's output on the ground and in the takeoff, the air
     // reckoning's (UpdateAirStates 82D8DBD8, body spins included) in the air.

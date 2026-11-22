@@ -569,15 +569,79 @@ DWORD g_packet = 1;
 // mod cannot be driven by a controller somebody is using for something else.
 bool g_no_pad = false;
 
+// HOST test switch (environment TU3_TRACE_AUTO=FILE, with TU3_TRACE_NO_PAD=1): an unattended run that plays a pad script in
+// the real game with nobody at the controller. User 0 then reads as a connected pad that only this file drives. FILE lines:
+//   press TICK BUTTONS_HEX TICKS   a button held from session tick TICK for TICKS ticks (the menus)
+//   line PATH                      the pad script to play once the skater stands still on the board
+//   still TICKS                    ... for this many ticks in a row (state 100, no speed; default 150)
+//   ymin Y / ymax Y                ... with the deck's height inside this range (tells the world from the front end)
+//   after TICKS                    end the process this many ticks after the line ended (default 240)
+//   poke ADDR_HEX VALUE_HEX        a 32-bit guest word kept at this value (written on every pad poll and tick)
+//   pokeptr PTR_HEX OFFSET_HEX VALUE_HEX   the same at [PTR] + OFFSET (skipped while the pointer is not readable)
+struct AutoPress {
+    std::uint64_t tick = 0, count = 0;
+    std::uint16_t buttons = 0;
+};
+struct AutoPoke {
+    std::uint32_t address = 0, offset = 0, value = 0;
+    bool pointer = false;
+};
+struct AutoRun {
+    bool on = false;
+    std::vector<AutoPress> presses;
+    std::vector<AutoPoke> pokes;
+    std::filesystem::path line;
+    std::uint64_t still = 150, after = 240, still_count = 0, ended_at = 0;
+    float ymin = -1.0e9f, ymax = 1.0e9f;
+    int stage = 0; // 0 waiting for the standstill, 1 the line plays, 2 the line ended
+};
+AutoRun g_auto;
+std::atomic<std::uint64_t> g_session_tick{0};
+void auto_pokes() {
+    __try {
+        for (const auto& k : g_auto.pokes) {
+            std::uint32_t a = k.address;
+            if (k.pointer) {
+                if (!guest_ok(a)) continue;
+                a = be32(a) + k.offset;
+            }
+            if (!guest_ok(a)) continue;
+            const std::uint32_t v = _byteswap_ulong(k.value);
+            std::memcpy(host(a), &v, 4);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 DWORD WINAPI hooked_xinput_get_state(DWORD user, XINPUT_STATE* state) {
     if (g_no_pad) {
         if (state) *state = XINPUT_STATE{};
-        if (user == 0) {
-            std::lock_guard lock(g_pad_mutex);
-            g_last_pad = Pad{};
-            ++g_pad_reads;
+        if (user != 0) return ERROR_DEVICE_NOT_CONNECTED;
+        std::lock_guard lock(g_pad_mutex);
+        Pad p{};
+        if (g_auto.on) {
+            if (!g_auto.pokes.empty()) auto_pokes();
+            const auto t = g_replay_tick.load();
+            if (t >= 0 && t < static_cast<std::int64_t>(g_replay.size())) p = g_replay[static_cast<std::size_t>(t)];
+            else {
+                const auto now = g_session_tick.load();
+                for (const auto& a : g_auto.presses)
+                    if (now >= a.tick && now < a.tick + a.count) p.buttons = a.buttons;
+            }
+            if (state) {
+                state->Gamepad.wButtons = p.buttons;
+                state->Gamepad.bLeftTrigger = p.lt;
+                state->Gamepad.bRightTrigger = p.rt;
+                state->Gamepad.sThumbLX = p.lx;
+                state->Gamepad.sThumbLY = p.ly;
+                state->Gamepad.sThumbRX = p.rx;
+                state->Gamepad.sThumbRY = p.ry;
+                if (!(g_last_pad == p)) ++g_packet;
+                state->dwPacketNumber = g_packet;
+            }
         }
-        return ERROR_DEVICE_NOT_CONNECTED;
+        g_last_pad = p;
+        ++g_pad_reads;
+        return g_auto.on ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;
     }
     DWORD r = g_xinput_original ? g_xinput_original(user, state) : ERROR_DEVICE_NOT_CONNECTED;
     if (user != 0 || !state) return r;
@@ -940,8 +1004,13 @@ void on_tick(std::uint32_t self) {
     std::string phys = "-";
     if (const auto a = resolve(g_cfg.phys, self); a && guest_ok(*a)) phys = std::to_string(state_id(be32(*a)));
     char deck[256] = "-\t-\t-\t-\t-\t-\t-\t-\t-\t-";
+    bool deck_known = false;
+    float deck_y = 0.f, deck_speed = 0.f;
     if (const auto b = resolve(g_cfg.deck, self); b && guest_ok(*b, 112)) {
         const float x = bef(*b + 16), y = bef(*b + 20), z = bef(*b + 24), vx = bef(*b + 32), vy = bef(*b + 36), vz = bef(*b + 40);
+        deck_known = true;
+        deck_y = y;
+        deck_speed = std::sqrt(vx * vx + vy * vy + vz * vz);
         const auto clamp1 = [](float v) { return v < -1.f ? -1.f : v > 1.f ? 1.f : v; };
         const float pitch = std::asin(clamp1(bef(*b + 100))) * 57.29578f, roll = std::asin(clamp1(bef(*b + 68))) * 57.29578f;
         const float yaw = std::atan2(bef(*b + 96), bef(*b + 104)) * 57.29578f;
@@ -955,6 +1024,32 @@ void on_tick(std::uint32_t self) {
     g_rec.trace << '\n';
     capture_blocks(self, 0, t);
     g_last_phase.store(0, std::memory_order_relaxed);
+    if (g_auto.on) { // HOST test switch TU3_TRACE_AUTO
+        g_session_tick.store(t + 1, std::memory_order_relaxed);
+        if (g_auto.stage == 0) {
+            const bool standing = deck_known && phys == "100" && deck_speed < 0.01f && deck_y >= g_auto.ymin && deck_y <= g_auto.ymax;
+            g_auto.still_count = standing ? g_auto.still_count + 1 : 0;
+            if (g_auto.still_count >= g_auto.still && load_replay(g_auto.line)) {
+                note_skater();
+                g_replay_armed = true;
+                g_auto.stage = 1;
+                log("auto: the line starts on tick " + std::to_string(t + 1));
+            }
+        } else if (g_auto.stage == 1) {
+            if (g_replay_tick.load() < 0 && !g_replay_armed.load()) {
+                g_auto.stage = 2;
+                g_auto.ended_at = t;
+                log("auto: the line ended on tick " + std::to_string(t));
+            }
+        } else if (t >= g_auto.ended_at + g_auto.after) {
+            g_rec.trace.flush();
+            g_rec.script.flush();
+            if (g_rec.blocks.is_open()) g_rec.blocks.flush();
+            if (g_rec.calls.is_open()) g_rec.calls.flush();
+            log("auto: done, ending the process");
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+    }
     if (t % 60 == 0) {
         g_rec.trace.flush();
         g_rec.script.flush();
@@ -1252,6 +1347,42 @@ DWORD WINAPI worker(void*) {
     log_function(0x8296D3D0u, "cXenonPadDevice::SampleButtons");
     log_function(0x82EE22C0u, "XInputGetState wrapper");
     log_function(0x82F9CB14u, "XamInputGetState import thunk");
+    if (const char* e = std::getenv("TU3_TRACE_AUTO"); e && *e) {
+        std::ifstream in{std::filesystem::path(e)};
+        std::string line;
+        while (std::getline(in, line)) {
+            if (const auto h = line.find('#'); h != std::string::npos) line.resize(h);
+            std::istringstream row(line);
+            std::string key;
+            if (!(row >> key)) continue;
+            if (key == "press") {
+                AutoPress a;
+                std::string buttons;
+                if (row >> a.tick >> buttons >> a.count) { a.buttons = static_cast<std::uint16_t>(std::stoul(buttons, nullptr, 16)); g_auto.presses.push_back(a); }
+            } else if (key == "line") {
+                std::string rest;
+                std::getline(row, rest);
+                const auto b = rest.find_first_not_of(" \t");
+                if (b != std::string::npos) g_auto.line = std::filesystem::path(rest.substr(b));
+            } else if (key == "poke" || key == "pokeptr") {
+                AutoPoke k;
+                std::string a, o, v;
+                k.pointer = key == "pokeptr";
+                if (row >> a && (!k.pointer || row >> o) && row >> v) {
+                    k.address = static_cast<std::uint32_t>(std::stoul(a, nullptr, 16));
+                    if (k.pointer) k.offset = static_cast<std::uint32_t>(std::stoul(o, nullptr, 16));
+                    k.value = static_cast<std::uint32_t>(std::stoul(v, nullptr, 16));
+                    g_auto.pokes.push_back(k);
+                }
+            } else if (key == "still") row >> g_auto.still;
+            else if (key == "after") row >> g_auto.after;
+            else if (key == "ymin") row >> g_auto.ymin;
+            else if (key == "ymax") row >> g_auto.ymax;
+        }
+        g_auto.on = !g_auto.line.empty();
+        log("TEST SWITCH TU3_TRACE_AUTO: " + std::to_string(g_auto.presses.size()) + " presses, line " + g_auto.line.string() +
+            (g_auto.on ? "" : " (no line: off)"));
+    }
     if (const char* e = std::getenv("TU3_TRACE_NO_PAD"); e && *e == '1') {
         g_no_pad = true;
         log("TEST SWITCH TU3_TRACE_NO_PAD: every pad reads as unplugged");

@@ -1973,6 +1973,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.reckoning_up = {published_up[0], published_up[1], published_up[2]};
     out.reckoning_ground_normal = {reckoning.ground_normal[0], reckoning.ground_normal[1], reckoning.ground_normal[2]};
     out.reckoning_system = I.frames.system;
+    out.ground_reckoning_this_tick = ground_in.has_value(); // ==== nate pop ====
     out.air_spin_speed = I.air_state.spin_speed;
     out.air_spin_angle = I.air_state.spin_angle;
     out.board_flipped = skater.packet.board_flipped; // AnimOut stance byte of this tick (Processed2468 bit20 next tick)

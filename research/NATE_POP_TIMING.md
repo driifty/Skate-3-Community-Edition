@@ -975,3 +975,69 @@ Drop-in check as before (hidden, a stand-in playtest folder in the scratchpad ma
 program, deleted afterwards): starts as build 746978 on that folder's iso.txt / title update / profile / config.ini
 (max_fps 123), empty stderr, 600 frames, the scripted push / ollie / kickflip run (600 ticks, a 44-tick ollie, no bail),
 clean shutdowns; `skate 3.exe` (903107) starts after it and the pop exe again after that.
+
+## 18. The real Nate pop re-recorded, unattended (user, 2026-11-22: "Yes, dig in" to the height)
+
+Checkpoint. The trace mod has an unattended mode now (`TU3_TRACE_AUTO=FILE` with `TU3_TRACE_NO_PAD=1`; tu3_trace.cpp):
+button presses at session ticks (the menus), a pad script that starts once the skater stands still on the board, guest
+words kept at given values (`poke` / `pokeptr`), and the process ends itself after the script. `run_hidden.ps1` on a
+STAND-IN copy of the recomp (game / dlc as junctions, a copy of %APPDATA%\skate3) runs it with no window, no sound and no
+controller. Two presses (Start at tick 198, A at tick 211, from the user's session tu3-20261121-172135) take the front end
+to free skate; the stand-in's default save spawns at 356.46, 68.28, -262.30 (yaw 135.7), the skater stands on the board
+from tick 301, the line starts on tick 467. The game runs about 166 ticks a second there; dt stays 1/60.
+
+Recordings (with .blocks.bin), kept in `research/private/tu3/natepop-realrun/`:
+- `default/tu3-20261122-200619`: the Nate line (`mate_control.txt`) with the save's default skater (style 3, posture 0,
+  gestures 0 1 2 3, truck / wheel 0.7). TU3 does NOT nate-pop: 103 x5 -> 201, 42 ticks, wipeout.
+- `poked/tu3-20261122-201415`: the same with the user's skater settings forced into the CAC record 8309A800 + 0x2000 and
+  the player table [83067068] (style 0, posture 2, gestures 18 7 12 10, truck / wheel 0.3; the mod's skater line confirms
+  them). TU3 DOES the Nate pop: lands row 975, 103 x4 from 979 (pitch 26.8), 200 at 983 (58.2), 201 at 984, 60 ticks:
+  the lost recording's numbers. (Putting the port-made SKATER.P of the user's playtest profile into the stand-in save
+  stalls the real game after the menu: not used.)
+
+### 18.1 What the real Nate pop is, and the port against it (MEASURED, like for like)
+
+The port replays `poked/tu3-20261122-201415` from row 400 (the skater has stood still since row 301) at the recording's
+spawn with the user's skater (`profile_user`); `default/...200619` with the save the real run used. Airs (ticks / deck rise):
+
+| | 1 | 2 | 3 | 4 | the Nate pop |
+| --- | --- | --- | --- | --- | --- |
+| TU3, user's skater settings | 45 / 0.46 | 52 / 1.36 | 47 / 0.45 | 52 / 1.43 | 103 x4 > 200 > 201, 60 / 1.48 |
+| port, order of build 654786 | 46 / 0.46 | 52 / 1.39 | 47 / 0.46 | 52 / 1.42 | 103 x4 > 200 > 201, 66 / 1.72 |
+| port, build 746978 (section 17) | 46 / 0.46 | 52 / 1.39 | 42 / 0.35 | 52 / 1.45 | 103 x4 > 200 > 201, 58 / 1.46 |
+| port, tree after this section | 46 / 0.46 | 52 / 1.39 | 47 / 0.46 | 52 / 1.43 | 103 x4 > 200 > 201, 64 / 1.68 |
+
+With the default skater TU3 ends the line 103 x5 > 201, 42 ticks, wipeout; the port does the same in every variant
+(46 / 52 / 47 (TU3 45) / 52 / 42, bail).
+- The "1.72 m" of the lost recording was another spot (the mate's marker, 10 m from the user's spawn). At this spot the
+  real Nate pop is 1.48 m. THE PORT'S NATE POP WAS NEVER TOO LOW AGAINST A LIKE-FOR-LIKE RUN: build 654786 is 24 cm too
+  high here and 6 ticks too long, 746978 is 2 cm / 2 ticks short.
+- 746978 has a defect of its own (third air 42 / 0.35 for 47 / 0.45): section 17's fix B handed the landing tick's new
+  reckoning to the whole tick. TU3 (blocks): Processed +544, the up vector the board physics reads, is constant through
+  all ten phases of a tick and equals Reckoning +1152 at the END OF THE PREVIOUS TICK, on the ground and in the air
+  (ticks 970..978 and 1000..1003 checked value for value). On the landing tick 975 it is still the air's (0, 1, 0), while
+  Reckoning +1152 changes at phase 3 (the Exit's ResetFlipping: -0.393 0.809 0.437) and at phase 6 (the ground update:
+  -0.382 0.826 0.415); tick 976 then reads that. With the new frame in the physics the board's roll on the landing tick
+  of the second air was 10.7 deg for TU3's 14.1 (13.6 without).
+
+### 18.2 Changes in the tree after 746978 (committed, not in the tester exe)
+
+- The landing tick's new reckoning goes to the root only (`update_roots(out, true)` on it); the heading and the flip /
+  spin state, which live in the Reckoning object, are this tick's; the up vector for the physics is not.
+- Processed544 is one update old everywhere: `published_up_544` / `live_up_544` in main.cpp game_owner_tick; the graph
+  tick says whether it ran a ground update (`TickOutput::ground_reckoning_this_tick`), the KnownAir update and the landing
+  tick publish theirs. `--host-processed-up` = no delay. `--nate-new-from N` gates it with the others.
+- MEASURED with it: the real Nate line as in the table (all four ordinary airs on TU3, the Nate pop 64 / 1.68);
+  tu3-20261115-145454: 5 / 64 / 70 / 66 / 46 / 66 / 46 against TU3 5 / 64 / 70 / 65 / 46 / 65 / 46 (the first pop after the
+  run-jump mount is on TU3 now, launch error -0.042 -> -0.008 m/s; the pop out of the nose manual dips 0.8 cm on k 463
+  again and lands a tick late; mean lean difference 0.0016, 746978's order 0.0010, before 0.0037).
+- NOT DONE: the tester exe is still 746978 (commit 82e31b3d). Neither build is right on every pop of the real line; the
+  next cause is known (below).
+
+### 18.3 Next cause, MEASURED: the board's heading going into the dark-catch air before the Nate pop
+
+Real Nate line, the fourth air (take-off k 523 after a nose-manual revert): TU3's deck yaw 6.2 deg on k 523, the port's
+-8.5 (both orders); 69 / 49 on k 527, 147 / 119 on k 535, and at the landing k 575 TU3 99.0 deg, pitch 14.6, roll 19.2
+against the port's 66.8 / 10.8 / 24.5 (746978 by chance 111.6 / 15.1 / 22.8). The tail manual and the Nate pop start
+from that pose, which is where 64 / 1.68 against 60 / 1.48 comes from. Look at the revert before k 519 (102, the yaw the
+board takes there) with the block recording (Reckoning, Processed, SkateboardBody blocks per phase).
