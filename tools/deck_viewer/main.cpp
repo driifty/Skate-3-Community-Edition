@@ -525,8 +525,10 @@ void draw_volume(DebugDraw& draw, const GpInstance& source_gp, std::uint32_t rgb
 // drives the mapped parts directly. The hips / COM targets keep the mapped pose
 // (SkeletonTargetInput reads the animation hips, not the IK output).
 bool g_targets_trace=false; // --parts-trace: TARGETS lines (the bone drive targets: hands 3 / 7, pelvis 23)
+// ==== nate pop ==== collision_weight = SkeletonCollision's mUnrideableContact (1 = full strength): SkeletonDrives::Update
+// 82BEB488 reads it in every state, on the board too (the bone drives go to the soft collision mode 3 while it is < 1).
 std::optional<PoseWords> target_clip_skater(DeckLab& lab,const AnimationPoseFrame& frame,const PoseWords* root_carrier=nullptr,
-                                            const std::array<PoseWords,24>* drive_frames=nullptr) {
+                                            const std::array<PoseWords,24>* drive_frames=nullptr,std::uint32_t collision_weight=0x3f800000u) {
     if(!lab.skater()||!frame.parts)return std::nullopt;
     const auto& body=lab.body();PoseWords carrier{};
     if(root_carrier)carrier=*root_carrier;
@@ -535,7 +537,7 @@ std::optional<PoseWords> target_clip_skater(DeckLab& lab,const AnimationPoseFram
     auto& actor=*lab.skater();const auto& mapped=*frame.parts;const auto pose=actor.animation_world_pose(mapped,carrier);auto com=pose[23];
     for(unsigned k=0;k<3;++k){float sum=0;for(unsigned i=0;i<24;++i)sum+=f(actor.weights.fractional[i])*f(pose[i][12+k]);com[12+k]=std::bit_cast<std::uint32_t>(sum);}
     const auto& drives=drive_frames?*drive_frames:mapped;
-    actor.update_animation(drives,false,0x3f800000);
+    actor.update_animation(drives,false,collision_weight);
     if(g_targets_trace){const auto at=[&](unsigned i,unsigned k){return std::bit_cast<float>(drives[i][12+k]);};
         std::cout<<"TARGETS tick "<<lab.ticks();for(const unsigned i:{3u,7u,23u})std::cout<<' '<<at(i,0)<<','<<at(i,1)<<','<<at(i,2);
         std::cout<<'\n'<<"WTARGETS tick "<<lab.ticks();for(unsigned i=0;i<24;++i)std::cout<<' '<<f(pose[i][12])<<','<<f(pose[i][13])<<','<<f(pose[i][14]);std::cout<<'\n';}
@@ -2047,6 +2049,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool host_feet_deck=false; // ==== hippy ==== --host-feet-deck: Processed2480 bits 10 / 9 (feet in the deck box, 82BF22A0) stay 0
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
         bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
+        bool host_no_partial_request=false; // ==== nate pop ==== --host-no-partial-request: no partial-ragdoll request from the held board (the old HOST behaviour)
         bool host_offboard_camera=false; // ==== camera ==== --host-offboard-camera: the old HOST camera subject off-board and in the hand plant (the board)
         bool host_board_camera=false;    // ==== camera ==== --host-board-camera: the old board-tied camera subject while riding
         bool host_wipeout_camera=false;  // ==== bails ==== --host-wipeout-camera: no WipeOut camera states, the deck-rooted subject while wiping out
@@ -2270,6 +2273,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
             if(arg=="--surfaces-trace"){surfaces_trace=true;continue;} // ==== surfaces ==== per-tick vote / Processed2540 trace
             if(arg=="--host-respawn"){host_respawn=true;continue;} // ==== respawn ==== diagnostic: no checkpoint history (the old HOST reply)
+            if(arg=="--host-no-partial-request"){host_no_partial_request=true;continue;} // ==== nate pop ==== diagnostic: the body never softens when the held board touches down
             if(arg=="--host-offboard-camera"){host_offboard_camera=true;continue;} // ==== camera ==== diagnostic: the old HOST camera subject
             if(arg=="--host-wipeout-camera"){host_wipeout_camera=true;continue;} // ==== bails ==== diagnostic: the old bail camera (board chase)
             if(arg=="--host-state83"){host_state83=true;continue;} // ==== bails ==== diagnostic: no State+83 left-stick remap
@@ -8763,7 +8767,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto drive_words=foot_ik_drive_words();
                 if(wipeout)for(unsigned i=0;i<24;++i)wipeout_drive_frames[i]=wpo::frame_of(drive_words?(*drive_words)[i]:out.parts[i]); // ==== wipeout ==== Skeleton12624 for the pose errors
                 if(plants){for(unsigned i=0;i<24;++i)plants->drive_frames[i]=wpo::frame_of(drive_words?(*drive_words)[i]:out.parts[i]);plants->drive_frames_valid=true;} // ==== plants ==== Skeleton12624
-                const auto hips=target_clip_skater(lab,frame,skater_on_deck?nullptr:&carrier,drive_words?&*drive_words:nullptr);
+                const auto hips=target_clip_skater(lab,frame,skater_on_deck?nullptr:&carrier,drive_words?&*drive_words:nullptr,
+                                                   wipeout&&!host_no_partial_request?std::bit_cast<std::uint32_t>(wipeout->feedback.drive_weight):0x3f800000u); // ==== nate pop ====
                 if(hips&&air!=Air::ground){const auto b=words_basis(*hips);if(lab.ticks()==takeoff_tick)target_takeoff=b;target_max_turn=std::max(target_max_turn,turn(target_takeoff,b));}
 #endif
             };
@@ -9593,8 +9598,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     ci.offboard=rf::state_category(state)==500u&&state!=PS::BipedAir&&state!=PS::LandingOnDeck;
                     ci.entering_offboard=state==PS::BipedAir||state==PS::LandingOnDeck;}
                 ci.com_velocity=wipeout_com_velocity_before;ci.animation_to_world=roots.animation_to_world;ci.drive_frames=wipeout_drive_frames;
-                if(offboard){ci.board_alignment_active=offboard->live.alignment_active;ci.board_alignment_flag_1044=offboard->live.alignment.flag_1044;} // ==== DMO physics ==== 82C07D20 group 12
+                if(offboard){ci.board_alignment_active=offboard->live.alignment_active;ci.board_alignment_flag_1044=offboard->live.alignment.flag_1044;
+                    ci.board_held=!host_no_partial_request&&offboard->fields.state_448==1u;} // ==== nate pop ==== 82DB6D5C: the controller holds the board // ==== DMO physics ==== 82C07D20 group 12
                 wpo::observe_contacts(o,actor,wipeout_p,ci);
+                if(wipeout_trace&&offboard&&(offboard->fields.state_448==1u||o.feedback.timer>0.f)) // ==== nate pop ==== the partial-ragdoll request and its timer
+                    std::cout<<"SOFTEN tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" controller "<<offboard->fields.state_448<<" board contacts "<<int(o.board_ground.part_contact_count)
+                             <<" request "<<(ci.board_held&&o.board_ground.part_contact_count!=0)<<" timer "<<o.feedback.timer<<" drive weight "<<o.feedback.drive_weight<<'\n';
                 { static std::uint32_t other_flags=0; // ==== DMO physics ==== 82C07D20's other-entity group flags of the wipeout / off-board BoardGround
                     const auto now=o.board_ground.collision_flags&0x3C00'0000u;
                     if(now!=other_flags){std::cout<<"BOARD_GROUND tick "<<lab.ticks()<<": other-entity flags 0x"<<std::hex<<now<<std::dec<<" (wipeout / off-board board; 0x10000000 group 12, 0x4000000 group 12 into the held board, 0x20000000 group 13 / 14, 0x8000000 group 11; 82C07D20)\n";other_flags=now;}}

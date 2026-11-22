@@ -640,3 +640,57 @@ timer +0xFB8, mUnrideableContact +0xFBC, +0xFE7), `skelbody` (Skeleton +0x1930),
 half of the request). Checked in the real game (stand-in, hidden): the timer counts down 1 / 60 a tick and restarts at a
 teleport, mUnrideableContact 1.0 while nothing softens. A recording with a landing out of PhysicsAir will show the reload
 value T and the drive scaling inputs.
+
+## 14. Fix: the body softens when the held board touches down (RECOVERED rule, MEASURED outcome)
+
+User lead: "the animation of landing for a pop was too snappy compared to retail where its kinda like smooth".
+
+TU3 (Update4_PostEngineAdjust 82DB6CF0, read in the listing, dumps natepop-dig\bit26i / bit26j):
+```
+82DB6D1C  Skateboard::UpdatePostPhysics            ; this tick's board contacts (SkateboardBody +0x364)
+82DB6D5C  request = [Player+0x734]+0x1C0 == 1       ; SkateboardController (ctor 82D74DD8) state: 1 = held (HoldSkateboard 82D75370)
+82DB6D84         && SkateboardBody+0x364 != 0       ; any board part in contact
+82DB6DB8  Skeleton::UpdatePostPhysics(dt, request)  ; -> SkeletonCollision info +0x5A -> timer +0xFB8 = CollisionEffectTime
+```
+While the timer runs, mUnrideableContact (+0xFBC) = 1 - timer / CollisionEffectTime (physics_skeleton default, 0.16 s) is below
+1 and SkeletonDrives::Update 82BEB488 runs the bone drives in the soft collision mode 3 with strength
+(1 - c) * mUnrideableContact + c per bone, in EVERY physical state. Processed2484 bit 26 is that timer running (PhysOut_Collision
++0xD7, Update1 82DB4290).
+
+The port had the timer, the weight and the soft drive mode (skeleton_feedback.hpp, src/skater_drives.cpp), but
+- `ci.request_partial_ragdoll = false; // HOST: no skateboard controller partial request` (wipeout_owner.hpp), and
+- the on-board drive update passed full strength always (`target_clip_skater`: `update_animation(drives, false, 1.0)`).
+Fixed: the request is `SkateboardController +448 == 1 && board part contact count != 0` (the port's `offboard->fields.state_448`
+and `board_ground.part_contact_count`, both of this tick, after the board's post-physics as in TU3), and the on-board drive
+update passes `feedback.drive_weight`. `--host-no-partial-request` = the old behaviour (no request, full strength on board).
+`--wipeout-trace` prints `SOFTEN tick ...` (controller state, board contacts, request, timer, weight).
+
+MEASURED against TU3 (hidden replays, new air order):
+- When it fires. tu3-20261112-134349: TU3's flag runs rows 276 (22 ticks) and 990 (29 ticks), both get-offs; the port's
+  softening runs start on the same ticks with the same lengths (22 and 29). tu3-20261121-172402: get-off k 21 and air mount
+  k 140 (10 ticks), same ticks in the port. tu3-20261115-164145: air mount k 191 (10 ticks) the same; the get-off 4 ticks
+  earlier in the port (its 103 -> 500 is 3 ticks early in that replay).
+- What it does (head / pelvis height over the deck, `landcmp.py`, default skater, air mount landing of 172402, ticks
+  relative to touchdown):
+
+  | tick | TU3 | port before | port after |
+  | --- | --- | --- | --- |
+  | -2 | 0.719 / 0.458 | 0.804 / 0.458 | 0.718 / 0.458 |
+  | +0 | 0.712 / 0.394 | 0.788 / 0.422 | 0.718 / 0.400 |
+  | +3 | 0.756 / 0.370 | 0.838 / 0.441 | 0.766 / 0.375 |
+  | +7 | 0.686 / 0.392 | 0.847 / 0.440 | 0.691 / 0.395 |
+  | +12 | 0.712 / 0.441 | 0.878 / 0.497 | 0.715 / 0.444 |
+  | +20 | 0.874 / 0.503 | 0.973 / 0.586 | 0.877 / 0.506 |
+
+  Pose change in the first six ticks after touchdown: TU3 66.4 mm / tick, before 40.3, after 65.9. Same landing with the
+  user's skater (164145): on TU3 from 3 ticks before to 2 after touchdown (0.572 / 0.572, 0.567 / 0.569, 0.634 / 0.655);
+  later it differs because `ChooseRandomLanding` picks one of 3 (Straight) or 5 (Sketchy) landing variants at random.
+- Replays follow TU3 further. 134349 (user's skater): 14 airs in a row on TU3's take-off ticks (before: 8), the second
+  get-off / mount now included. 164145 (new order): all eight airs, 66 / 1.49, 45 / 0.46, 67 / 1.69, 70 / 1.76, 46 / 0.51,
+  41 / 0.49, 42 / 0.45, 42 / 0.48 against TU3 66 / 1.49, 46 / 0.47, 67 / 1.70, 71 / 1.78, 46 / 0.51, 41 / 0.49, 42 / 0.44,
+  42 / 0.47; no kerb bail (13.4), the line passes it.
+- On-board side effect to know: a body contact while riding (a bump) also softens the drives now, as in TU3. One such
+  event in the two replays (164145 tick 837, `RidingIdle.Bumped`); TU3 has one in 15767 rows of that recording (row 4322).
+
+Where a player sees it: every time the skater steps off the board, jumps onto it (run-jump mount, the speed-glitch
+start), and on bumps. A plain pop landing (KnownAir, board under the feet) does not use it and already matched (13.3).
