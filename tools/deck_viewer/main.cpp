@@ -15116,6 +15116,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     else if(c.state>=4&&c.state!=9)std::cout<<"PED_SPEECH tick "<<lab.ticks()<<" pedestrian "<<c.ped<<" state "<<c.state<<" silent: "<<ped_voices->why_silent()<<std::endl;}}
                             if(ped_voices)ped_voices->update([&](std::size_t ped){return lw_system->ped_head(ped);},listener,{cam_right.x,cam_right.y,cam_right.z},
                                 menu?std::clamp(menu->game_settings().dialog_volume,0.f,1.f):1.f);
+                            if(const auto hud=lw_system->take_hud_message()){ // ChaseMan::ShowHUDChaseEndMessage: the central HUD text (white, no audio hook)
+                                if(menu&&menu->hud_central_screen()){menu->hud_central_screen()->show({*hud,0,"kAUDIOHOOK_NONE"},false);central_hide_frame=viewer.presented_frames()+180;}
+                                std::cout<<"HUD_CENTRAL "<<*hud<<" (tazed by a pedestrian)"<<std::endl;}
                         }
                         {static const std::optional<std::uint64_t> test_at=[]()->std::optional<std::uint64_t>{char* v=nullptr;std::size_t n=0; // ==== career story ==== diagnostic: SKATE3_PLAYER_TAKEDOWN_AT=<tick> bails the player as an AI bump does
                             std::optional<std::uint64_t> r;if(_dupenv_s(&v,&n,"SKATE3_PLAYER_TAKEDOWN_AT")==0&&v)r=std::strtoull(v,nullptr,10);std::free(v);return r;}();

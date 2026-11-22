@@ -133,6 +133,9 @@ struct Diagnostics {
     std::optional<std::array<float, 2>> at; // ped_at=X,Z: a test man stands at that spot facing the skater (board-throw checks)
     int anger = 0; // ped_anger=N: the ped_ahead test pedestrian (a man) starts with N - 1 hits by the skater (the angry reactions)
     bool female = false; // ped_female=1: the ped_at test pedestrian is a woman (her flee / taze reactions)
+    bool taze = false;   // ped_taze=1: the ped_at test woman draws her tazer at once (the taze from any spot); ped_taze=S > 1: after S s
+    float taze_delay = 0.f;
+    std::string recipe;  // ped_recipe=NAME: the ped_at test pedestrian is the slot of that recipe (female_teenager_1 ...)
     bool floating = false, ground_old = false; // float=1, ground=old
     int freeze_after = 0;
     static Diagnostics from_environment() {
@@ -164,6 +167,8 @@ struct Diagnostics {
             else if (key == "ped_face") d.face = std::stof(value);
             else if (key == "ped_anger") d.anger = std::stoi(value);
             else if (key == "ped_female") d.female = value != "0";
+            else if (key == "ped_taze") { d.taze = value != "0"; if (const float s = std::stof(value); s > 1.f) d.taze_delay = s; }
+            else if (key == "ped_recipe") d.recipe = value;
             else if (key == "ped_at") { const auto c = value.find(','); if (c != std::string::npos) d.at = std::array<float, 2>{std::stof(value.substr(0, c)), std::stof(value.substr(c + 1))}; }
             else if (key == "stand_in") d.stand_in = std::stof(value);
             else if (key == "stand_in_heading") d.stand_in_heading = std::stof(value);
@@ -1421,6 +1426,8 @@ public:
     // from the pedestrian to the skater that TakeDownTargetableSuccess hands the skater (Actor sub_82592390 -> ExternalPlayerImpulse).
     void set_skater_down(bool down) { skater_down_ = down; }
     std::optional<std::array<float, 3>> take_takedown() { return std::exchange(takedown_push_, std::nullopt); }
+    // ==== peds ==== a central HUD text the living world shows the player (the taze's ID_CHASE_TAZER_1 / _2), once.
+    std::optional<std::string> take_hud_message() { return std::exchange(hud_message_, std::nullopt); }
     std::size_t zombie_chases() const { return chases_; }
     std::size_t takedown_attempts() const { return attempts_; }
     std::size_t takedown_hits() const { return takedown_hits_; }
@@ -2872,6 +2879,9 @@ private:
                     const float n = std::sqrt(dx * dx + dy * dy + dz * dz);
                     takedown_push_ = n > 0.f ? std::array<float, 3>{dx / n, dy / n, dz / n} : std::array<float, 3>{};
                     ++taze_hits_;
+                    // ChaseMan::ShowHUDChaseEndMessage 826B4FC0 (captured, tazed), the local player: the central HUD's ID_CHASE_TAZER_1
+                    // when RandomImpl % 101 * 0.01 < 0.5, else ID_CHASE_TAZER_2 (bugfix-nov20b-tazefx.md 1b)
+                    hud_message_ = std::uniform_int_distribution<int>(0, 100)(rng_) * 0.01f < 0.5f ? "ID_CHASE_TAZER_1" : "ID_CHASE_TAZER_2";
                     if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " taze hits the skater at " << flat << " m (frame " << frame_ << ")\n";
                 }
             }
@@ -4556,7 +4566,8 @@ private:
         const auto y = ground(x, player[1] + 3.f, z, 10.f);
         if (!y) return;
         std::size_t k = 0;
-        while (k < peds_.size() && (peds_[k].active || (peds_[k].archetype == "FEM") != diag_.female)) ++k;
+        if (!diag_.recipe.empty()) { while (k < peds_.size() && peds_[k].recipe != diag_.recipe) ++k; }
+        else while (k < peds_.size() && (peds_[k].active || (peds_[k].archetype == "FEM") != diag_.female)) ++k;
         if (k == peds_.size()) return;
         auto& p = peds_[k];
         p.actor.world = yaw_matrix(std::atan2(player[0] - x, player[2] - z), x, *y, z);
@@ -4566,6 +4577,7 @@ private:
         p.active = true;
         test_ped_ = k;
         if (diag_.anger > 1) { p.anger_hits = diag_.anger - 1; p.anger_life = kAngerEntrySeconds; }
+        if (diag_.taze) { p.taze = PedSlot::Taze::pending; p.warn_left = diag_.taze_delay; } // the tazeperp reaction's taze, without the hits (after the delay)
         std::cout << "LIVING_WORLD_DIAG test pedestrian " << p.recipe << " placed at " << x << ',' << *y << ',' << z << " facing the skater at " << player[0] << ',' << player[2] << '\n';
     }
     void send_test_pedestrian(const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
@@ -4750,6 +4762,7 @@ private:
     std::size_t ai_bumps_ = 0;
     std::vector<int> rider_landings_;
     std::optional<std::array<float, 3>> takedown_push_;
+    std::optional<std::string> hud_message_; // ==== peds ==== take_hud_message
     std::size_t chases_ = 0, attempts_ = 0, takedown_hits_ = 0, takedown_misses_ = 0;
     std::size_t flees_ = 0, tazes_ = 0, taze_hits_ = 0; // ==== peds ==== the women's reactions
     struct PropSlot { std::size_t instance = 0; std::optional<std::size_t> ped; };

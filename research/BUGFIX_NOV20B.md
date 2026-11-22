@@ -217,3 +217,15 @@ set_tazer_prop (a pool of 2, posed in pose() from the bone).
 Checked hidden: woman 3rd hit -> grunt, impact react, warn line, tazer in her right hand (screenshot), taze bail; a 20 s roam: 3 idle
 shouts + the bumps' lines; a tourist woman bumped three times tazed the skater and said 330_85_TzerStart; wav RMS with / without voices
 0.0295 / 0.0058 (the lines at 17.5-19.5 s).
+
+### Taze follow-up - the HUD text; no screen effect in TU3 (this commit)
+User: "she still doesnt have the tazer in her hand also, when you get tazered the world like inverts".
+- The tazer: hidden runs with the new keys SKATE3_LW_DIAG ped_taze=1 (the ped_at woman draws at once; ped_taze=S > 1 after S s) and
+  ped_recipe=NAME (the ped_at pedestrian of that recipe) show it in the right hand for female_adult_1 and female_teenager_1 (the girl
+  of the user's run, voice 72, who tazed him from 7 m at tick 4196: 330_72_TzerStart, the bail at 4214); seen from the skater it
+  points at him end-on (a small dark shape in the fist).
+- TU3 (bugfix-nov20b-tazefx.md, a Sonnet trace of IDA copies): NO taze screen / camera / colour effect exists: ForceWipeOut 825948A8
+  -> 82592390 only stores the direction and the force bit (the ordinary bail); no post_fx colour matrix inverts; no arcs / particles /
+  rumble. Taze-only: the central HUD text (ShowHUDChaseEndMessage 826B4FC0: ID_CHASE_TAZER_1 when RandomImpl % 101 * 0.01 < 0.5, else
+  _2), SetGroupEndChaseReason(1) on the player while chasers exist (not ported), speech 330 / 331. Port: lw::System take_hud_message
+  -> the central HUD (white, no audio hook, 180 frames): "Tazed!" checked in a still. The user's run log shows an ordinary bail.
