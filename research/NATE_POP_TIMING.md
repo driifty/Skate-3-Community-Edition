@@ -613,3 +613,30 @@ two air ticks that the port lacks.
   identity of Player+0x734, the contact-loop condition.
   This softening does not run on ordinary KnownAir pop landings (2484 is 0 around the landings of 134349), so it explains
   landings out of PhysicsAir (air mounts, drops, 103>200 pops), not every pop landing.
+
+### 13.4 What the new order's bail at k 517 actually is (MEASURED, `--contact-trace`; not fixed)
+
+Body lean (pelvis -> head, `leancmp.py`): the NEW order is the one on TU3, in the air (k 262..268: 52.0 / 46.5 / 42.8 deg
+against TU3 51.9 / 46.5 / 42.8; old 52.7 / 48.6 / 45.3) and at this take-off (k 518 / 519: TU3 48.5 / 49.1, new 49.0 / 49.5,
+old 49.5 / 50.2). So the order is right for the skater; the bail comes from the BOARD near the ground:
+- The spot is a crest: flat ground (normal 0,1,0, y 69.996) meets a 9.5 deg downhill face (normal -0.159, 0.986, 0.042).
+- CONTACTS, new order (port tick = k + 1): tick 517 deck part c23 against the ground with impulse 0.87; ticks 518 and 519
+  every board row has impulse 0 while the tail's points go 3 cm UNDER the surface (y 69.966 at tick 519); tick 520 two rows of
+  the deck with normals (0.259, 0, 0.966) and (0.256, 0.157, 0.954) and impulse 0.02 / 0.62. That normal is the direction of
+  the crest edge itself (cross of the two face normals = 0.255, 0, 0.967): a garbage normal for a tail that is inside the
+  ground. Closing velocity n * dot(n, v) with v = (-14.2, 3.1, -1.0) = 4.6 m/s horizontal -> request 2 (limit 3.1 x 0.5).
+- TU3: its wipeout fields say the board had a real contact (impulse > 0) on k 517 and k 518 and none from k 519; its board is
+  2 deg less pitched and 2 cm higher on k 517 than the port's (both orders). INFERRED: in TU3 the ground holds the tail up
+  against the KnownAir board drive (target orientation hook + the velocity that carries the deck to the target); in the port
+  the drive wins (zero contact impulses), the tail sinks, and whether the next tick yields the garbage contact depends on
+  1-2 deg of board pose, which is where the two orders differ.
+So the thing to fix is the board / ground contact against the KnownAir board drive on the first air ticks (it also explains
+the 2 deg over-pitch both orders have at take-off), not the reckoning order. 845709 keeps the new order.
+
+### 13.5 The mod records the softening objects too
+
+Blocks added to the mod's defaults (commit after this section): `skelcollision` (Skeleton +0x1930 -> +0xA0, 0x1000 bytes:
+timer +0xFB8, mUnrideableContact +0xFBC, +0xFE7), `skelbody` (Skeleton +0x1930), `p734` (Player +0x734, whose +0x1C0 == 1 is
+half of the request). Checked in the real game (stand-in, hidden): the timer counts down 1 / 60 a tick and restarts at a
+teleport, mUnrideableContact 1.0 while nothing softens. A recording with a landing out of PhysicsAir will show the reload
+value T and the drive scaling inputs.

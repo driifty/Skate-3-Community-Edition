@@ -82,7 +82,8 @@ whole objects, several times a tick.
 
 - `block=NAME SIZE_HEX PHASES CHAIN`: a raw memory block captured after those phases (`all`, `end` = phase 0 only, or a
   list). Defaults: player, processed, state, wipeout, skeleton, reckoning, selector, skelctl, skateboard, boardbody,
-  boardparts, body0..5, deck, physout and its children, actor, animiface, mgiface, playertable, cacrecord, gesturedrv,
+  boardparts, body0..5, deck, physout and its children, skelcollision, skelbody, p734, actor, animiface, mgiface,
+  playertable, cacrecord, gesturedrv,
   gesturedev, stickring (chains and the fields known so far are in the ini's comments). A block is written as a full copy
   when its address changes and every `keyframe_ticks`, otherwise as the bytes that changed; unchanged blocks cost nothing.
 - `call=NAME GUEST`: logs every indirect call of a guest function: tick, the last phase captured before it, r3..r6, the
