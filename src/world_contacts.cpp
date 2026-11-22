@@ -1,6 +1,7 @@
 #include "skate3/world_contacts.hpp"
 #include "feature_vmx.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
@@ -219,6 +220,14 @@ bool overlaps(const WorldQueryBox& box,const GpInstance& triangle,QueryOps backe
     }
     return true;
 }
+}
+const WorldExclusionTable& native_surface_culling_table(){ // ==== water ==== sub_82767D60 (82767E54..82767EF4)
+    static const auto words=[]{
+        std::array<std::uint32_t,(kSurfaceCullGroups*kSurfaceCullSurfaces+31)/32> w{};
+        for(const std::uint32_t group:{7u,16u}){const std::uint32_t index=group*kSurfaceCullSurfaces+kWaterSurface;w[index>>5]|=1u<<(index&31u);}
+        return w;}();
+    static const WorldExclusionTable table{kSurfaceCullSurfaces,words};
+    return table;
 }
 WorldDispatchResult dispatch_world_triangles_candidate(std::span<const WorldTriangleInput> triangles,
     std::span<const WorldMovingVolume> volumes,std::span<const ContactBodyInput> bodies,const WorldDispatchSettings& settings,

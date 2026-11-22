@@ -1,3 +1,11 @@
+MAIN PUSHED TO GITHUB (2026-11-22, the nate-pop side session; user: "Yes, push" to "Push main to GitHub as well?").
+- GitHub main had one commit local main lacked, Drifty's 6de388fb (water is not solid, the camera ignores it). Merged into
+  main here (only HANDOFF.md conflicted, every entry kept), build-main Release rebuilt, ctest 223 / 223, then pushed. No force.
+- The push carries everything merged into local main since the push of 2026-11-19 (ac8fb6a), nate-pop (3c0dfe63) last.
+- Checked before the push: no file under private/, local/ or work/ is tracked, no added file over 5 MB.
+- Not pushed: the local-only branches (career-story, pop-hunt, render-pass-dump, bugfix-nov20b, pad-60hz, loading-times);
+  `online` has its own GitHub branch and still never merges into main. Playtest (build-dist) not rebuilt.
+
 NATE POP MERGED INTO MAIN (2026-11-22, side session; user: "push to main and drop this fork and workspace and all").
 - The branch took main 28e0d523 first (only HANDOFF.md conflicted, every entry kept); game preset built from the merged tree,
   ctest 222 / 222, the real Nate line replayed on it as before (46 / 52 / 47 / 52 / 64 ticks). Then merged --no-ff.
@@ -404,6 +412,20 @@ workspace i assume theres more to do there").
   skate_univ_01 to the ready screen on the float Lua; no Lua errors, no missing natives, no dev paths. Not played by a person.
 - build-dist\Skate3-playtest = build 903107 (exe 96.6 MB = 29.1 program + 72 pack), config.ini and gamedata\profile kept, no
   zip; Discord notes build-dist\playtest-903107-discord.md (everything since 296086). Not pushed.
+
+WATER IS NOT SOLID, CAMERA IGNORES WATER (pushed 2026-11-20, Claude; user: "push all the swimming stuff to the skate 3 cpp repo").
+Branch `water-not-solid` off origin/main c72362a with only the water work from the playtest checkout (made 2026-11-14 on 4c5d6ef;
+the replay / pedestrian and frame-stall timing changes there were left out). Details and evidence: research/WATER.md.
+- Collision: TU3's SkaterGround surface culling table (`native_surface_culling_table`, 21 groups x 14 surface types, bits (7, 12) and
+  (16, 12)) is passed as `surface_exclusions`, and skater volumes carry their part group: the water ragdoll and the released board
+  sink through type-12 water sheets instead of lying on them; the riding board still lands on water and starts the wipeout path.
+- Camera: the positioner's six fat lines use TU3's CameraCollisionQueryServer surface mask (`kCameraPositionerSurfaceMask`, no
+  type 12), so water no longer pushes the camera up (`CameraRig::set_positioner_collision`).
+- Tool: `skate3_surfaces_tests --survey-water <data> <District>` / `--survey-water-model` list drawn water without a type-12 sheet.
+  Drawn water over other collision stays as retail (user: "Keep it like retail").
+- Checks: game preset build clean; ctest 183 / 184, the new camera_sweep_water_mask and world_contacts_candidate pass; the one
+  failure is game_volume's DLC check (no DLC packages in this machine's skate 3 files\DLC), unrelated. Not re-run in game on this
+  base (the playtest checkout's runs are in research/WATER.md section 5).
 
 MAIN PUSHED TO GITHUB (2026-11-19, coordinator; user: "is everything weve worked on in the github nwo", then "Merge and push").
 GitHub main had stopped at 6e74bda (2026-11-12) plus Drifty's two later commits d735063 (off-board ground collision probes sped

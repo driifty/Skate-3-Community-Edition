@@ -10863,6 +10863,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto hit=fat_line_query(world,Vec3{a[0],a[1],a[2]},Vec3{b[0],b[1],b[2]},radius);
                 if(!hit)return std::nullopt;
                 return CameraHit{hit->fraction,{hit->position.x,hit->position.y,hit->position.z},{hit->normal.x,hit->normal.y,hit->normal.z}};});
+            // ==== water ==== the positioner's six lines go through the CameraCollisionQueryServer with its surface mask {0, 0, 0, 0x1000}
+            // (82DF6590 / 82DF30C0 / 82DF31C0 -> line kernel 82771B60, R): water (type 12) never pushes the camera; research/WATER.md
+            camera_rig->set_positioner_collision([&world](const CamVec& a,const CamVec& b,float radius)->std::optional<CameraHit>{
+                const auto hit=fat_line_query(world,Vec3{a[0],a[1],a[2]},Vec3{b[0],b[1],b[2]},radius,&skate3::research::kCameraPositionerSurfaceMask);
+                if(!hit)return std::nullopt;
+                return CameraHit{hit->fraction,{hit->position.x,hit->position.y,hit->position.z},{hit->normal.x,hit->normal.y,hit->normal.z}};});
             if(camera_shake){ // stock .shk samples (extract with skate3_big_extract miscload.big 1.shk private/stock/data/camera/1.shk, same for 2.shk)
                 auto shake_dir=anim_assets/"private/stock/data/camera"; // the stock tree (retail cache: miscload.big data/camera)
                 if(!skate3::io::exists(shake_dir/"1.shk"))shake_dir=camera_profile_path.parent_path()/"stock/data/camera";

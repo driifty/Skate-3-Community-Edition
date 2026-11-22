@@ -198,6 +198,9 @@ public:
     void set_slow_motion(const CameraSlowMotionSettings&);
     // The cMsgSetSimRate messages the graph posted during the updates since the last call, in order.
     std::vector<CameraSimRate> take_sim_rates();
+    // ==== water ==== the positioner's own six fat lines (TU3 CameraCollisionQueryServer, with its surface mask: no water); unset = the
+    // set_collision query. The drop predictor and the avoidance paths keep set_collision's.
+    void set_positioner_collision(CameraCollisionFn);
     const CameraView& view() const { return view_; }
     const std::array<CamVec, 3>& basis() const { return basis_; } // right, up, at (camera frame, before the viewer's yaw/pitch/roll split)
     float fov_degrees() const { return fov_degrees_; }
