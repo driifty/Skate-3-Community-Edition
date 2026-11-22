@@ -130,7 +130,12 @@ struct Diagnostics {
     float snap_bone = 0.f, snap_turn = 0.f, snap_root = 0.f; // 0: the per-kind defaults (System::note_snap)
     float car_ahead = 0.f;
     int zombie_trace_every = 0;
+    std::optional<std::array<float, 2>> at; // ped_at=X,Z: a test man stands at that spot facing the skater (board-throw checks)
     int anger = 0; // ped_anger=N: the ped_ahead test pedestrian (a man) starts with N - 1 hits by the skater (the angry reactions)
+    bool female = false; // ped_female=1: the ped_at test pedestrian is a woman (her flee / taze reactions)
+    bool taze = false;   // ped_taze=1: the ped_at test woman draws her tazer at once (the taze from any spot); ped_taze=S > 1: after S s
+    float taze_delay = 0.f;
+    std::string recipe;  // ped_recipe=NAME: the ped_at test pedestrian is the slot of that recipe (female_teenager_1 ...)
     bool floating = false, ground_old = false; // float=1, ground=old
     int freeze_after = 0;
     static Diagnostics from_environment() {
@@ -161,6 +166,10 @@ struct Diagnostics {
             else if (key == "ped_side") d.side = std::stof(value);
             else if (key == "ped_face") d.face = std::stof(value);
             else if (key == "ped_anger") d.anger = std::stoi(value);
+            else if (key == "ped_female") d.female = value != "0";
+            else if (key == "ped_taze") { d.taze = value != "0"; if (const float s = std::stof(value); s > 1.f) d.taze_delay = s; }
+            else if (key == "ped_recipe") d.recipe = value;
+            else if (key == "ped_at") { const auto c = value.find(','); if (c != std::string::npos) d.at = std::array<float, 2>{std::stof(value.substr(0, c)), std::stof(value.substr(c + 1))}; }
             else if (key == "stand_in") d.stand_in = std::stof(value);
             else if (key == "stand_in_heading") d.stand_in_heading = std::stof(value);
             else if (key == "drive") d.drive = value == "1";
@@ -644,7 +653,15 @@ public:
         for (const auto& c : cars_) out.push_back(c.model);
         for (const auto& a : ais_) { out.push_back(a.model); out.push_back(a.board); }
         for (const auto& c : signups_) out.push_back(c.model);
+        for (std::size_t k = 0; k < tazers_.size(); ++k) out.push_back(tazer_bundle_); // ==== peds ==== the hand props
         return out;
+    }
+    // ==== peds ==== the tazer hand prop (hand_props.hpp: the tasergun_lw bundle and its grip placement); `pool` copies (TU3 spawns one
+    // DynamicObject per tazing pedestrian; HOST: a fixed pool, a pedestrian past it draws none). Call before models() / bind().
+    void set_tazer_prop(std::filesystem::path bundle, const Mat4& place, std::size_t pool = 2) {
+        tazer_bundle_ = std::move(bundle);
+        tazer_place_ = place;
+        tazers_.assign(pool, PropSlot{});
     }
     // ==== challenge sign-up characters ==== (research/CHALLENGE_SIGNUP_CHARACTERS.md) the pros / hosts who stand at a challenge's
     // locator (Sk8::Challenge::tGlobalSpawnCharacterInfo, cChallengeCharacterManager). Call before models() / bind().
@@ -822,6 +839,8 @@ public:
                 c.actor.binding = Binding::make(*ped_bank_, viewer.extra_actor_joint_names(c.actor.instance), viewer.extra_actor_joint_parents(c.actor.instance),
                                                 viewer.extra_actor_inverse_bind(c.actor.instance), "PEDESTRIAN_RIG_TPOSE", "Hips", true, &shared_body);
         }
+        for (auto& slot : tazers_) slot.instance = i++; // ==== peds ====
+        if (ped_bank_) prop_bone_ = bone_index(*ped_bank_, "RightHandProp");
         if (ped_bank_ && !signups_.empty()) { // the prop joints that ride the hand-prop bones (Atiba's camera)
             std::size_t props = 0;
             for (const auto& c : signups_) for (bool m : c.actor.binding.model_local) props += m ? 1 : 0;
@@ -902,6 +921,7 @@ public:
         if (diag_.zombie_trace_every > 0 && frame_ % static_cast<unsigned>(diag_.zombie_trace_every) == 0) zombie_trace(skater);
         if (turn == 1) for (int t = 0; t < 2; ++t) if (try_vehicle(policy_.vehicle_spawn_min, policy_.vehicle_spawn_max, car_scale)) break;
         if (diag_.ahead > 0.f) place_test_pedestrian(skater, skater_velocity, ground);
+        if (diag_.at && !test_ped_) place_test_pedestrian_at(skater, ground);
         if (diag_.car_ahead > 0.f && !test_car_) place_test_car(skater, skater_velocity, ground);
         if (diag_.toward > 0.f) send_test_pedestrian(skater, skater_velocity);
         // The pedestrians update in simulation ticks (the rotate-to-target is a per-tick step, the branch windows are a few
@@ -1009,6 +1029,7 @@ public:
             }
             shown = now;
         };
+        std::vector<bool> prop_posed(tazers_.size(), false);
         for (const auto& p : peds_) {
             const float o = p.active && !peds_hidden_ ? opacity(p.look, p.actor.world) : 0.f;
             note("pedestrian", p.recipe, p.shown, o, p.actor.world, p.active, p.gone);
@@ -1029,6 +1050,12 @@ public:
             if ((o > 0.f || diag_.snaps) && p.active && p.actor.clip) {
                 const auto globals = ped_bank_->globals(p.actor.locals(*ped_bank_));
                 if (o > 0.f) palette = (lod == 2 ? p.lod2_binding : p.actor.binding).palette(p.actor.world, globals);
+                // ==== peds ==== UpdateHandPropTargetTransform 82E3E4F0: the hand-prop bone's world matrix x the grip placement
+                if (o > 0.f && p.prop >= 0 && static_cast<std::size_t>(p.prop) < tazers_.size() && prop_bone_ >= 0) {
+                    const Mat4 hand = render::multiply(render::multiply(p.actor.world, p.actor.binding.alignment), globals.at(static_cast<std::size_t>(prop_bone_)));
+                    viewer.set_extra_actor_poses(tazers_[static_cast<std::size_t>(p.prop)].instance, std::vector<Mat4>{render::multiply(hand, tazer_place_)});
+                    prop_posed[static_cast<std::size_t>(p.prop)] = true;
+                }
                 if (diag_.snaps) note_snap(0, p.recipe, p.snap, p.actor, *ped_bank_, globals, static_cast<int>(p.mode));
             } else p.snap.valid = false;
             viewer.set_extra_actor_poses(p.actor.instance, lod == 0 ? palette : std::vector<Mat4>{});
@@ -1038,6 +1065,7 @@ public:
                 viewer.set_extra_actor_look(*p.lod2_instance, p.look.red, p.look.blue, lod == 2 ? o : 0.f);
             }
         }
+        for (std::size_t k = 0; k < tazers_.size(); ++k) if (!prop_posed[k]) viewer.set_extra_actor_poses(tazers_[k].instance, std::vector<Mat4>{});
         for (const auto& c : cars_) {
             const float o = c.active ? opacity(c.look, c.vehicle.world) : 0.f;
             note("vehicle", c.recipe, c.shown, o, c.vehicle.world, c.active, c.gone);
@@ -1398,6 +1426,14 @@ public:
     // from the pedestrian to the skater that TakeDownTargetableSuccess hands the skater (Actor sub_82592390 -> ExternalPlayerImpulse).
     void set_skater_down(bool down) { skater_down_ = down; }
     std::optional<std::array<float, 3>> take_takedown() { return std::exchange(takedown_push_, std::nullopt); }
+    // ==== peds ==== a central HUD text the living world shows the player (the taze's ID_CHASE_TAZER_1 / _2), once.
+    std::optional<std::string> take_hud_message() { return std::exchange(hud_message_, std::nullopt); }
+    // ==== peds ==== HOST (the user, 2026-11-22: in the real game the picture goes negative while you are tazed; TU3 source not found,
+    // bugfix-nov20b-tazenegative.md): true from the taze's hit until the tazing pedestrian's TazeEntity ends (EndTaze / cut short).
+    bool player_tazed() const {
+        for (const auto& p : peds_) if (p.active && p.taze == PedSlot::Taze::fire && p.taze_fired && p.taze_hit_player) return true;
+        return false;
+    }
     std::size_t zombie_chases() const { return chases_; }
     std::size_t takedown_attempts() const { return attempts_; }
     std::size_t takedown_hits() const { return takedown_hits_; }
@@ -1539,12 +1575,31 @@ private:
         // (taunts after a takedown), not zombie mode's.
         int anger_hits = 0;
         float anger_life = 0.f;          // the entry's life left (HOST: 30 s, GetMoodEventExpireTime not recovered)
-        enum class Want : std::uint8_t { none, warn, chase };
+        enum class Want : std::uint8_t { none, warn, chase, flee, taze };
         Want anger_due = Want::none;
+        // ==== peds ==== the women's reactions (bugfix-nov20b-fleetaze.md): Flee (pedestrian_wanttoflee.xml) and the taze
+        // (pedestrian_wanttotaze.xml: DrawTazer -> TazeEntity -> EndTaze)
+        bool fleeing = false;
+        float flee_repick = 0.f;         // FleeTargetIterator's update interval (0.1667 s)
+        enum class Taze : std::uint8_t { none, pending, draw, fire, out };
+        Taze taze = Taze::none;
+        bool taze_drawn = false;         // HasDrawnTazer: the TazerCyc loop is playing
+        bool taze_fired = false;         // TazeWantTarget's ForceWipeOut this cycle
+        bool taze_hit_player = false;    // that ForceWipeOut bailed the player (player_tazed)
+        float taze_timer = 0.f, taze_wait = 0.f, taze_cycle = 0.f; // DrawTazer's 10 s and TazerWaitTime 1.5 s, TazerCycTime 2.0 s
+        int prop = -1;                   // the hand prop slot it holds (the tazer), -1 none
+        // ==== peds ==== the pedestrian audio state (Sk8::LivingWorld::ePedestrianAudioState, ped +0x9A4, written by SendSpeechEvent and
+        // the code paths: vt+0xCC 82E22798) and the value SFXObj_PedestrianSpeech last answered (it speaks on a CHANGE: 824D9908)
+        std::uint8_t audio_state = 0, audio_heard = 0;
+        float prop_in = -1.f;            // SetHandPropToSpawn: seconds until the prop appears (0.133 s into TazerInto)
         float warn_left = 0.f;           // ChannelWarnWantTarget's 3.5 s timer
         float chase_hold = 0.f;          // HoldBeforeChaseStart 1.25 s (standing, facing the skater)
         float chase_time = 0.f;          // seconds of the chase (HOST exhaustion)
         bool angry = false;
+        // ==== peds ==== Sk8::FE::ChaseArrowMan's arrow over a pedestrian angry at the player (eFEChaserState: SendChaseStateMessage
+        // 826A77A8): 1 warn (yellow, 6 s), 2 chase (red, until the next state), 3 tired, 4 give up (3 s); 0 none
+        std::uint8_t arrow = 0;
+        float arrow_age = 0.f;
         float chase_suppress = 0.f;      // SuppressMoodAboutChasee: seconds it ignores the skater's zombiemode event
         float attempt_left = 0.f;        // AttemptTakeDownTimeout
         bool attempt_contact = false;    // a contact with the skater since the attempt began (the collision state's +8 flag)
@@ -1860,7 +1915,10 @@ private:
         p.chase_suppress = 0.f;
         p.attempt = nullptr;
         p.anger_hits = 0; p.anger_life = 0.f; p.anger_due = PedSlot::Want::none;
-        p.warn_left = p.chase_hold = p.chase_time = 0.f; p.angry = false;
+        p.warn_left = p.chase_hold = p.chase_time = 0.f; p.angry = false; p.arrow = 0; p.arrow_age = 0.f;
+        p.fleeing = false; p.flee_repick = 0.f; p.taze = PedSlot::Taze::none; p.taze_drawn = p.taze_fired = false;
+        release_prop(p);
+        p.audio_state = p.audio_heard = 0; // a new pedestrian: its SFX object starts over
         p.zombie_born = zombie_;
         p.actor.fading.clip = nullptr;
         p.actor.from.clear();
@@ -2064,6 +2122,7 @@ private:
             p.attempt = nullptr;
             p.zombie_born = false; // alive when the mode changed: its own entity's chase row
             p.angry = false; p.anger_hits = 0; p.anger_due = PedSlot::Want::none; p.warn_left = p.chase_hold = 0.f; // ==== peds ====
+            p.fleeing = false; p.taze = PedSlot::Taze::none; p.taze_drawn = p.taze_fired = false; release_prop(p);
             if (on) { enter_zombie(p, skater); continue; }
             leave_zombie(p);
             ++reset;
@@ -2193,11 +2252,12 @@ private:
         case Chase::intercept: {
             if (p.loco.in_packet()) break; // staggering or knocked down: the chase goes on afterwards
             if (p.chase_hold > 0.f) { p.chase_hold -= dt; break; } // HoldBeforeChaseStart (an angry chase; update_pedestrian keeps it standing)
+            if (p.arrow != kArrowChase) set_arrow(p, kArrowChase); // InterceptChasee: SendChaseStateMessage chase
             // HOST exhaustion of an angry chase (livingworld_entities_chase exhaustion 30 / 45 / 60 s; ChaserExhausted not ported)
-            if (p.angry && (p.chase_time += dt) > kAngryChaseSeconds) { end_chase(p, policy_.chase_suppress, "it is exhausted"); break; }
+            if (p.angry && (p.chase_time += dt) > kAngryChaseSeconds) { p.audio_state = 12; end_chase(p, policy_.chase_suppress, "it is exhausted"); break; }
             // ChaseeEscaped 826AC668 (livingworld_entities_chase 240EB11A0CB469C3: zombie 8 m, pedestrians 65 m) and
             // AggressiveCaptureAutoEndChase (the chasee is wiped out).
-            if (dx * dx + dy * dy + dz * dz > row.escape * row.escape) { end_chase(p, 0.f, "the skater got away"); break; }
+            if (dx * dx + dy * dy + dz * dz > row.escape * row.escape) { p.audio_state = 66; end_chase(p, 0.f, "the skater got away"); break; }
             if (skater_down_) { end_chase(p, policy_.chase_suppress, "the skater is down"); break; }
             bool mirror = false;
             if (const Takedown* t = takedown_for(p, skater, velocity, mirror)) begin_attempt(p, *t, mirror);
@@ -2231,6 +2291,7 @@ private:
                     if (diag_.events) std::cout << "LIVING_WORLD_EVENT " << (p.angry ? "angry pedestrian " : "zombie ") << p.recipe << " takedown " << p.attempt->name << " misses, skater at " << flat << " m (frame " << frame_ << ")\n";
                 }
                 p.loco.attack_out(p.actor, *ped_bank_, p.anim->pick(p.attempt_name + (p.attempt_hit ? "Success" : "Fail"), rng_), p.attempt_mirror);
+                p.audio_state = p.attempt_hit ? 19 : 18; // TakeDownSuccess / TakeDownFailure
                 p.chase = Chase::out;
             }
             break;
@@ -2242,14 +2303,14 @@ private:
             // ==== peds ==== an angry pedestrian taunts first (TauntAfterTakedown: want `taunt`, TakedownTauntVictim 826A70E0: the
             // ped turns to face the skater and plays a random `Taunt` clip, NPC_ATCK_TAUNT_*); zombies skip it.
             if (p.attempt_hit && p.angry && !zombie_ && begin_taunt(p)) { p.attempt = nullptr; break; }
-            if (p.attempt_hit) end_chase(p, policy_.chase_suppress, "its takedown is done");
+            if (p.attempt_hit) end_chase(p, policy_.chase_suppress, "its takedown is done", true);
             else p.chase = Chase::intercept;
             p.attempt = nullptr;
             break;
         case Chase::taunt:
             if (p.loco.packet() == Packet::attack && p.actor.remaining() > Locomotion::kAttackExit) break;
             p.loco.attack_out(p.actor, *ped_bank_, nullptr, false);
-            end_chase(p, policy_.chase_suppress, "it taunted the skater");
+            end_chase(p, policy_.chase_suppress, "it taunted the skater", true);
             break;
         }
     }
@@ -2266,6 +2327,7 @@ private:
         if (!p.loco.attack(p.actor, *ped_bank_, *clip, false)) return false; // (Chase::out waits until the Success clip's packet ended)
         p.chase = PedSlot::Chase::taunt;
         ++taunts_;
+        p.audio_state = 19; // wanttotaunt.xml: TakeDownSuccess
         if (diag_.events) std::cout << "LIVING_WORLD_EVENT angry pedestrian " << p.recipe << " taunts the skater: " << clip->name << " (frame " << frame_ << ")\n";
         return true;
     }
@@ -2321,6 +2383,7 @@ private:
         const bool flip = state && (state->mirror || (mirror && t.other.empty()));
         if (!clip || !p.loco.attack(p.actor, *ped_bank_, *clip, flip)) return;
         p.chase = PedSlot::Chase::attempt;
+        p.audio_state = 17; // attempttakedowntargetable.xml: AttemptTakeDown
         p.attempt = &t;
         p.attempt_name = state->anim;
         p.attempt_mirror = flip;
@@ -2335,7 +2398,10 @@ private:
                       << " m (frame " << frame_ << ")\n";
         }
     }
-    void end_chase(PedSlot& p, float suppress, const char* why) {
+    // `captured`: AggressiveCaptureEndChase (a takedown hit: SendChaseStateMessage end, the arrow goes at once); otherwise the
+    // default / lost-interest end chase: give up (3 s).
+    void end_chase(PedSlot& p, float suppress, const char* why, bool captured = false) {
+        set_arrow(p, captured ? kArrowNone : kArrowGiveUp);
         if (diag_.events) std::cout << "LIVING_WORLD_EVENT " << (p.angry ? "angry pedestrian " : "zombie ") << p.recipe << " ends its chase: " << why << " (frame " << frame_ << ")\n";
         if (p.angry) { // UnsetWant angrychase; the mood about the skater is suppressed (SuppressMoodAboutChasee) and its entry spent
             p.angry = false;
@@ -2392,6 +2458,7 @@ private:
         // a takedown (TakedownTauntVictim 826A70E0: NPC_ATCK_TAUNT_*)
         keys.push_back("WarnChannel");
         keys.push_back("Taunt");
+        for (const char* key : {"TazerInto", "TazerCyc", "TazerOut"}) keys.push_back(key); // DrawTazer / EndTaze (default set: SG_TAZR_*)
         takedown_tables_.clear();
         // The zombie row (zombie mode), and the ordinary pedestrians' rows (bugfix-nov20b-pedhit.md 1.3): generic_male for the male
         // entities (jock, skater_male, business_man, tourist_male ...), bum, and default (the `pedestrians` entity).
@@ -2543,10 +2610,11 @@ private:
     bool hit(PedSlot& p, float dx, float dz, float closing) {
         const char side = sector(facing(p.actor.world), dx, dz, policy_.collision_forward_deg);
         const bool strong = closing > policy_.knockdown_speed;
-        if (strong && p.loco.knock_down(p.actor, *ped_bank_, *p.anim, rng_, side)) { p.path.clear(); ++knockdowns_; return true; }
+        // motiongraph_collision.xml: Knockdown sends audio state 6, Standing / Colliding 7
+        if (strong && p.loco.knock_down(p.actor, *ped_bank_, *p.anim, rng_, side)) { p.path.clear(); ++knockdowns_; p.audio_state = 6; return true; }
         if (p.loco.packet() == Locomotion::Packet::stumble || p.loco.packet() == Locomotion::Packet::getup) return false; // already staggering
-        if (p.loco.stumble(p.actor, *ped_bank_, *p.anim, rng_, side)) { p.path.clear(); ++stumbles_; return true; }
-        if (p.loco.knock_down(p.actor, *ped_bank_, *p.anim, rng_, side)) { p.path.clear(); ++knockdowns_; return true; }
+        if (p.loco.stumble(p.actor, *ped_bank_, *p.anim, rng_, side)) { p.path.clear(); ++stumbles_; p.audio_state = 7; return true; }
+        if (p.loco.knock_down(p.actor, *ped_bank_, *p.anim, rng_, side)) { p.path.clear(); ++knockdowns_; p.audio_state = 6; return true; }
         return false;
     }
     // ==== peds ==== (playtest 2026-11-20: "peds should get angry when hit"; bugfix-nov20b-pedhit.md, RECOVERED) A Full contact by the
@@ -2556,17 +2624,295 @@ private:
     // again (the want addresser runs after Colliding): the men's reaction tables answer 2 occurrences with skatercollisionwarn and 3 with
     // skatercollisionchase (priority 1 beats warn's 2). Women and granny only flee or watch (fleeperp / spectatecollision: not ported).
     // HOST: the entry's life (GetMoodEventExpireTime 82BFF290 for `collision` was not recovered) is 30 s, KnowAboutEntity's time.
+    static constexpr std::uint8_t kArrowNone = 0, kArrowWarn = 1, kArrowChase = 2, kArrowTired = 3, kArrowGiveUp = 4;
+    // ChaseArrowMan::AddArrow 825E35F0: a new state restarts the timer, the same state again changes nothing, end removes.
+    static void set_arrow(PedSlot& p, std::uint8_t state) {
+        if (state == p.arrow) return;
+        p.arrow = state;
+        p.arrow_age = 0.f;
+    }
+    // ChaseArrowMan::Update 825E2738: warn goes after 6000 ms, give up after 3000 ms; chase / tired stay until the next state.
+    static void age_arrow(PedSlot& p, float dt) {
+        if (p.arrow == kArrowNone) return;
+        p.arrow_age += dt;
+        if ((p.arrow == kArrowWarn && p.arrow_age >= 6.f) || (p.arrow == kArrowGiveUp && p.arrow_age >= 3.f)) { p.arrow = kArrowNone; p.arrow_age = 0.f; }
+    }
+public:
+    // The arrows to draw (at most 10, ChaseArrowMan's table): the pedestrian's point 0.72 m over its origin (the distance test) and
+    // its state (1 warn, 2 chase, 3 tired, 4 give up). The arrow's anchor is that point + 1.15 m (kFEChaseArrowSkaterOffsetY).
+    // ==== shove ==== LivingWorld::Manager's answers to the skater's shove probe (research bugfix-nov20b-rbhit.md): vslot +64
+    // GetPedestriansWithinRange (3.5 m of the query point, at most 6), vslot +68 826BED80 (not wiped out; the point inside the pedestrian's
+    // collision body box with a 1.5 m margin on each axis; HOST box 0.6 x 1.8 x 0.6 m over the feet). The first one in reach.
+    struct ShoveCandidate { std::size_t ped = 0; std::array<float, 3> position{}, velocity{}; };
+    std::optional<ShoveCandidate> shove_target(const std::array<float, 3>& point) const {
+        if (peds_hidden_) return std::nullopt;
+        std::size_t seen = 0;
+        for (std::size_t i = 0; i < peds_.size() && seen < 6; ++i) {
+            const auto& p = peds_[i];
+            if (!p.active || p.remove_in >= 0.f) continue;
+            const auto& w = p.actor.world;
+            const float cx = point[0] - w[12], cy = point[1] - (w[13] + .9f), cz = point[2] - w[14];
+            if (cx * cx + cz * cz > 3.5f * 3.5f) continue;
+            ++seen;
+            if (p.mode == Mode::fall || p.mode == Mode::down) continue; // IsWipedOut
+            const float lx = cx * w[0] + cy * w[1] + cz * w[2], ly = cx * w[4] + cy * w[5] + cz * w[6], lz = cx * w[8] + cy * w[9] + cz * w[10];
+            if (std::abs(lx) < .3f + 1.5f && std::abs(ly) < .9f + 1.5f && std::abs(lz) < .3f + 1.5f)
+                return ShoveCandidate{i, {w[12], w[13], w[14]}, p.velocity};
+        }
+        return std::nullopt;
+    }
+    // The strike (8275F0D8 -> Pedestrian 82E38CC0): always the knockdown (collision force 0), from the side the shove comes from
+    // (82E38DD8: within 55 degrees of the pedestrian's facing = from behind, of its back = from the front, else left / right).
+    // INFERRED (the shove itself posts no mood event; the skater's body meets the pedestrian at the strike): it counts as a hit by the
+    // skater toward his anger (note_anger).
+    bool shoved(std::size_t ped, const std::array<float, 3>& velocity) {
+        if (ped >= peds_.size()) return false;
+        auto& p = peds_[ped];
+        if (!p.active || p.mode == Mode::fall || p.mode == Mode::down || !p.anim) return false;
+        float dx = velocity[0], dz = velocity[2];
+        const float n = std::hypot(dx, dz);
+        if (n > 1e-5f) { dx /= n; dz /= n; } else { dx = 0.f; dz = 1.f; }
+        const char side = sector(facing(p.actor.world), dx, dz, 55.f);
+        if (!p.loco.knock_down(p.actor, *ped_bank_, *p.anim, rng_, side)) return false;
+        p.path.clear();
+        ++knockdowns_;
+        ++shoves_;
+        p.audio_state = 6; // the Knockdown state
+        if (diag_.events) std::cout << "LIVING_WORLD_EVENT shove knocks pedestrian " << p.recipe << " down from side " << side << " at " << n << " m/s (frame " << frame_ << ")\n";
+        note_anger(p);
+        return true;
+    }
+    std::size_t shoves() const { return shoves_; }
+    // ==== peds ==== the voices (bugfix-nov20b-pedspeech.md): every pedestrian within `range` of the listener whose audio state changed
+    // since the last call (SFXObj_PedestrianSpeech's latch; the change of a pedestrian out of range is spent silently). TU3 polls the 15
+    // nearest (INFERRED); HOST: all within range. `voice`: livingworld_models Character of its recipe -> aud_characteristics.
+    struct SpeechCue { std::size_t ped = 0; int state = 0; int character = 104; std::uint32_t char_type = 0, char_id = 0; float near_distance = 20.f; std::array<float, 3> at{}; };
+    void take_speech(std::vector<SpeechCue>& out, const std::array<float, 3>& listener, float range = 50.f) {
+        out.clear();
+        for (std::size_t i = 0; i < peds_.size(); ++i) {
+            auto& p = peds_[i];
+            if (p.audio_state == p.audio_heard) continue;
+            p.audio_heard = p.audio_state;
+            if (!p.active || peds_hidden_ || p.remove_in >= 0.f) continue;
+            const auto at = head_of(p);
+            const float dx = at[0] - listener[0], dy = at[1] - listener[1], dz = at[2] - listener[2];
+            if (dx * dx + dy * dy + dz * dz > range * range) continue;
+            SpeechCue c;
+            c.ped = i;
+            c.state = p.audio_state;
+            c.at = at;
+            if (const auto v = voices_.find(p.recipe); v != voices_.end()) { c.character = v->second.character; c.char_type = v->second.char_type; c.char_id = v->second.char_id; c.near_distance = v->second.near_distance; }
+            out.push_back(c);
+        }
+    }
+    std::optional<std::array<float, 3>> ped_head(std::size_t ped) const {
+        if (ped >= peds_.size() || !peds_[ped].active || peds_hidden_) return std::nullopt;
+        return head_of(peds_[ped]);
+    }
+    // The voice of each pedestrian recipe: livingworld_models (its recipe text Hash_62F7C585686F3371, its eSk8Characters number
+    // Hash_3EB8E0CD15F0891C) -> the aud_characteristics record with that Character: CharType, CharID, the near / far distance.
+    void load_voices(const assets::AttribDatabase& db) {
+        voices_.clear();
+        const auto* models_default = db.find_collection("livingworld_models", "default");
+        const auto* aud_default = db.find_collection("aud_characteristics", "default");
+        if (!models_default || !aud_default) { std::cout << "LIVING_WORLD voices: no livingworld_models / aud_characteristics in db.big\n"; return; }
+        const auto u32 = [](const assets::AttribValue* v) -> std::optional<std::uint32_t> {
+            if (!v || v->raw.size() < 4) return std::nullopt;
+            return std::uint32_t(v->raw[0]) << 24 | std::uint32_t(v->raw[1]) << 16 | std::uint32_t(v->raw[2]) << 8 | std::uint32_t(v->raw[3]);
+        };
+        std::map<std::uint32_t, const assets::AttribCollection*> by_character;
+        for (const auto& c : db.collections()) {
+            if (c.class_key != aud_default->class_key) continue;
+            const auto f = db.resolve_field(c, "Character");
+            if (const auto ch = f ? u32(f->value) : std::nullopt; ch && *ch != 104u && !by_character.contains(*ch)) by_character[*ch] = &c;
+        }
+        for (const auto& c : db.collections()) {
+            if (c.class_key != models_default->class_key) continue;
+            const auto recipe = db.resolve_field(c, 0x62F7C585686F3371ull);
+            const auto character = db.resolve_field(c, 0x3EB8E0CD15F0891Cull);
+            if (!recipe || !recipe->value || !recipe->value->is_text() || !character) continue;
+            const auto ch = u32(character->value);
+            const auto aud = ch ? by_character.find(*ch) : by_character.end();
+            if (aud == by_character.end()) continue;
+            Voice v;
+            v.character = static_cast<int>(*ch);
+            if (const auto f = db.resolve_field(*aud->second, 0x492964E71634DA6Dull)) v.char_type = u32(f->value).value_or(0u);
+            if (const auto f = db.resolve_field(*aud->second, 0x6BD295C16B243F93ull)) v.char_id = u32(f->value).value_or(0u);
+            if (const auto f = db.resolve_field(*aud->second, 0xA27215A909135B62ull); f && f->value && f->value->raw.size() >= 4) v.near_distance = f->value->as_float();
+            voices_[recipe->value->text()] = v;
+        }
+        std::size_t matched = 0;
+        for (const auto& p : peds_) matched += voices_.contains(p.recipe) ? 1u : 0u;
+        std::cout << "LIVING_WORLD voices: " << voices_.size() << " recipes with a voice, " << matched << " of " << peds_.size() << " pedestrian slots\n";
+    }
+    struct ChaseArrow { std::array<float, 3> at{}; std::uint8_t state = 0; };
+    void chase_arrows(std::vector<ChaseArrow>& out) const {
+        out.clear();
+        for (const auto& p : peds_) {
+            if (!p.active || p.arrow == kArrowNone || p.remove_in >= 0.f || peds_hidden_) continue;
+            out.push_back({{p.actor.world[12], p.actor.world[13] + 0.72f, p.actor.world[14]}, p.arrow});
+            if (out.size() == 10) break;
+        }
+    }
+private:
     static constexpr int kWarnOccurrences = 2, kChaseOccurrences = 3;
+    // The women's rows (default_female / adult_female / teen_female / tourist_female / business_female / skater_female / granny):
+    // fleeperp (collision, occurrences >= 2, result flee, only while nobody chases the skater: chase-count range 0..0) and tazeperp
+    // (collision, occurrences >= 3, results warn + taze, priority 1; the entry is reset afterwards, as skatercollisionchase's).
+    static constexpr int kFleeOccurrences = 2, kTazeOccurrences = 3;
     static constexpr float kAngerEntrySeconds = 30.f, kWarnSeconds = 3.5f, kHoldBeforeChase = 1.25f;
     void note_anger(PedSlot& p) {
-        if (zombie_ || p.archetype == "FEM" || p.remove_in >= 0.f || p.angry || p.chase_suppress > 0.f) return;
+        if (zombie_ || p.remove_in >= 0.f || p.angry || p.chase_suppress > 0.f || p.taze != PedSlot::Taze::none) return;
         if (p.anger_life <= 0.f) p.anger_hits = 0;
         ++p.anger_hits;
         p.anger_life = kAngerEntrySeconds;
         using Want = PedSlot::Want;
-        p.anger_due = p.anger_hits >= kChaseOccurrences ? Want::chase : p.anger_hits >= kWarnOccurrences ? Want::warn : Want::none;
+        if (p.archetype == "FEM") p.anger_due = p.anger_hits >= kTazeOccurrences ? Want::taze : p.anger_hits >= kFleeOccurrences ? Want::flee : Want::none;
+        else p.anger_due = p.anger_hits >= kChaseOccurrences ? Want::chase : p.anger_hits >= kWarnOccurrences ? Want::warn : Want::none;
         if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " hit by the skater " << p.anger_hits << (p.anger_hits == 1 ? " time" : " times")
-                                    << (p.anger_due == Want::chase ? ": angry chase next" : p.anger_due == Want::warn ? ": warning next" : "") << " (frame " << frame_ << ")\n";
+                                    << (p.anger_due == Want::chase ? ": angry chase next" : p.anger_due == Want::warn ? ": warning next"
+                                        : p.anger_due == Want::flee ? ": flees next" : p.anger_due == Want::taze ? ": warning and taze next" : "") << " (frame " << frame_ << ")\n";
+    }
+    std::size_t skater_chasers() const { // the chase count the fleeperp row tests (ChaseMan: pedestrians chasing the skater)
+        std::size_t n = 0;
+        for (const auto& q : peds_) n += q.active && q.chase != PedSlot::Chase::none ? 1u : 0u;
+        return n;
+    }
+    // Flee (bugfix-nov20b-fleetaze.md 1, RECOVERED): nav mode 4; FleeTargetIterator::IncrementTarget(pedPos, 0.1667 s): the target is
+    // 15 m from the pedestrian straight away from the skater, on the mesh; the want ends once the skater is more than 15 m away
+    // (pedestrian_wanttoflee.xml HasEscaped). HOST: the run speed is the chase speed (the speed's attribute was not resolved).
+    static constexpr float kFleeDistance = 15.f, kFleeRepick = 0.1666667f;
+    float flee_target(PedSlot& p, float dt, const std::array<float, 3>& skater) {
+        const auto& w = p.actor.world;
+        p.flee_repick -= dt;
+        if (p.flee_repick <= 0.f || p.path.empty() || p.corner >= p.path.size()) {
+            p.flee_repick = kFleeRepick;
+            float ax = w[12] - skater[0], az = w[14] - skater[2];
+            const float n = std::hypot(ax, az);
+            if (n > 1e-3f) { ax /= n; az /= n; } else { ax = w[8]; az = w[10]; }
+            p.zombie_want = {w[12] + ax * kFleeDistance, w[13], w[14] + az * kFleeDistance};
+        }
+        zombie_goto(p, dt);
+        return policy_.chase_speed;
+    }
+    void begin_flee(PedSlot& p) {
+        p.fleeing = true;
+        p.flee_repick = 0.f;
+        p.path.clear();
+        p.corner = 0;
+        p.pause = 0.f;
+        p.zombie_replan = 0.f;
+        p.zombie_goal = {1e9f, 1e9f, 1e9f};
+        ++flees_;
+        p.audio_state = 20; // pedestrian_wanttoflee.xml: Flee
+        if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " flees from the skater at " << std::hypot(skater_[0] - p.actor.world[12], skater_[2] - p.actor.world[14])
+                                    << " m (frame " << frame_ << ")\n";
+    }
+    // The taze (pedestrian_wanttotaze.xml; bugfix-nov20b-fleetaze.md 2-5, RECOVERED): StopAndFaceWantTarget; DrawTazer plays TazerInto
+    // (the `tazr` hand prop 0.133 s in: HOST not drawn, the pedestrians carry no props) and loops TazerCyc from 0.2 s before its end
+    // (HasDrawnTazer); within the 10 s timer, once TazerWaitTime (1.5 s) has run, the skater within 10 m on the ground plane and inside
+    // a 20 degree cone of her facing (IsFacingWantTarget) and in her line of sight (HOST: not tested): TazeEntity for TazerCycTime
+    // 2.0 s, whose TazeWantTarget 0.3 s in calls the skater's ForceWipeOut (825948A8 -> 82592390, the takedown's Actor function: the
+    // WipeoutGround bail from any state, pushed along pedestrian -> skater); EndTaze plays TazerOut and unsets the want.
+    static constexpr float kTazeTimeout = 10.f, kTazeWait = 1.5f, kTazeCycle = 2.f, kTazeFireDelay = 0.3f, kTazeRange = 10.f, kTazeCone = 20.f;
+    void end_taze(PedSlot& p, const char* why) {
+        p.audio_state = 67; // EndTaze::Begin 826A85A8
+        if (p.loco.packet() == Locomotion::Packet::attack) p.loco.attack_out(p.actor, *ped_bank_, p.anim ? p.anim->pick("TazerOut", rng_) : nullptr, false);
+        p.taze = p.loco.packet() == Locomotion::Packet::attack_out ? PedSlot::Taze::out : PedSlot::Taze::none;
+        p.taze_drawn = false;
+        p.anger_hits = 0; p.anger_life = 0.f; p.anger_due = PedSlot::Want::none; // the tazeperp row resets the entry
+        if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " puts the tazer away: " << why << " (frame " << frame_ << ")\n";
+    }
+    void taze_update(PedSlot& p, float dt, const std::array<float, 3>& skater) {
+        using T = PedSlot::Taze;
+        using Packet = Locomotion::Packet;
+        const auto& w = p.actor.world;
+        const float dx = skater[0] - w[12], dy = skater[1] - w[13], dz = skater[2] - w[14], flat = std::hypot(dx, dz);
+        const float error = flat > 0.05f ? std::remainder(std::atan2(dx, dz) - std::atan2(w[8], w[10]), 6.2831853f) : 0.f;
+        const auto face = [&] { // StopAndFaceWantTarget (the rotate-to-target step, as the takedown's RotateToTarget)
+            const float step = std::min(std::abs(error), Locomotion::kMaxRotation);
+            if (step > Locomotion::kMinRotation) p.actor.world = render::multiply(p.actor.world, yaw_about(error < 0.f ? -step : step));
+        };
+        const auto cycle = [&] { // UpdateHandProp: TazerCyc when about 0.2 s of TazerInto is left
+            if (p.taze_drawn || p.actor.remaining() > 0.2f) return;
+            if (const AnimClip* c = p.anim ? p.anim->pick("TazerCyc", rng_) : nullptr) p.loco.attack_clip(p.actor, *ped_bank_, *c, true, 0.2f);
+            p.taze_drawn = true;
+        };
+        // SetHandPropToSpawn 0.133 s into TazerInto (EvaluateHandProps spawns it on a later update); RemoveHandProp when TazerOut has
+        // 0.2 s or less left, or once the taze is cut short (UpdateHandProp)
+        if (p.prop_in >= 0.f && (p.taze == T::draw || p.taze == T::fire) && (p.prop_in -= dt) <= 0.f) { p.prop_in = -1.f; claim_prop(p); }
+        if (p.prop >= 0 && (p.taze == T::none || p.taze == T::pending || (p.taze == T::out && p.actor.remaining() <= 0.2f))) release_prop(p);
+        switch (p.taze) {
+        case T::none: return;
+        case T::pending: { // the warning first (the result list's order: warn, then taze)
+            if (p.warn_left > 0.f || p.loco.in_packet()) return;
+            const AnimClip* into = p.anim ? p.anim->pick("TazerInto", rng_) : nullptr;
+            if (!into || !p.loco.attack(p.actor, *ped_bank_, *into, false)) { p.taze = T::none; return; }
+            p.taze = T::draw;
+            p.taze_drawn = p.taze_fired = false;
+            p.prop_in = kPropSpawnDelay;
+            p.taze_timer = kTazeTimeout;
+            p.taze_wait = kTazeWait;
+            p.path.clear();
+            p.corner = 0;
+            if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " draws a tazer: " << into->name << ", skater at " << flat << " m (frame " << frame_ << ")\n";
+            return;
+        }
+        case T::draw:
+            if (p.loco.packet() != Packet::attack) { p.taze = T::none; p.taze_drawn = false; release_prop(p); return; } // knocked over: the want is gone
+            face();
+            cycle();
+            p.taze_timer -= dt;
+            p.taze_wait -= dt;
+            if (p.taze_timer <= 0.f) { end_taze(p, "the skater stayed out of reach"); return; }
+            if (p.taze_drawn && p.taze_wait <= 0.f && flat <= kTazeRange && std::abs(error) <= kTazeCone * 0.017453293f && !skater_down_) {
+                p.taze = T::fire;
+                p.taze_cycle = kTazeCycle;
+                p.taze_wait = kTazeFireDelay;
+                p.taze_fired = false;
+                ++tazes_;
+                p.audio_state = 66; // TazeWantTarget::Begin 826A8398
+                if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " tazes the skater at " << flat << " m (frame " << frame_ << ")\n";
+            }
+            return;
+        case T::fire:
+            if (p.loco.packet() != Packet::attack) { p.taze = T::none; p.taze_drawn = false; release_prop(p); return; }
+            face();
+            p.taze_wait -= dt;
+            p.taze_cycle -= dt;
+            if (!p.taze_fired && p.taze_wait <= 0.f) { // TazeWantTarget -> ITargetable::ForceWipeOut(pedestrian position)
+                p.taze_fired = true;
+                p.taze_hit_player = false;
+                if (!skater_down_ && !takedown_push_) {
+                    p.taze_hit_player = true;
+                    const float n = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    takedown_push_ = n > 0.f ? std::array<float, 3>{dx / n, dy / n, dz / n} : std::array<float, 3>{};
+                    ++taze_hits_;
+                    // ChaseMan::ShowHUDChaseEndMessage 826B4FC0 (captured, tazed), the local player: the central HUD's ID_CHASE_TAZER_1
+                    // when RandomImpl % 101 * 0.01 < 0.5, else ID_CHASE_TAZER_2 (bugfix-nov20b-tazefx.md 1b)
+                    hud_message_ = std::uniform_int_distribution<int>(0, 100)(rng_) * 0.01f < 0.5f ? "ID_CHASE_TAZER_1" : "ID_CHASE_TAZER_2";
+                    if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " taze hits the skater at " << flat << " m (frame " << frame_ << ")\n";
+                }
+            }
+            if (p.taze_cycle <= 0.f) end_taze(p, "TazerCycTime ran out");
+            return;
+        case T::out:
+            if (p.loco.packet() != Packet::attack_out) { p.taze = T::none; release_prop(p); } // TazerOut played to its end
+            return;
+        }
+    }
+    static constexpr float kPropSpawnDelay = 0.133f;
+    void claim_prop(PedSlot& p) {
+        if (p.prop >= 0) return;
+        const auto self = static_cast<std::size_t>(&p - peds_.data());
+        for (std::size_t k = 0; k < tazers_.size(); ++k)
+            if (!tazers_[k].ped) { tazers_[k].ped = self; p.prop = static_cast<int>(k); return; }
+    }
+    void release_prop(PedSlot& p) {
+        if (p.prop < 0) return;
+        if (static_cast<std::size_t>(p.prop) < tazers_.size()) tazers_[static_cast<std::size_t>(p.prop)].ped.reset();
+        p.prop = -1;
+        p.prop_in = -1.f;
     }
     // The reactions (pedestrian_addresswants.xml order: Colliding, then warn ... chase):
     // * warn (pedestrian_dowarning.xml): ChannelWarnWantTarget 8269F7B0 plays a random `WarnChannel` clip (NPC_WARN_CHN_N1..N8) as a
@@ -2580,13 +2926,27 @@ private:
         if (p.angry) { if (p.chase != PedSlot::Chase::none) zombie_chase(p, dt, skater, velocity); return; }
         p.chase_suppress = std::max(0.f, p.chase_suppress - dt);
         if (p.anger_life > 0.f && (p.anger_life -= dt) <= 0.f) { p.anger_hits = 0; p.anger_due = Want::none; }
+        if (p.taze != PedSlot::Taze::none) { taze_update(p, dt, skater); return; } // ==== peds ==== a woman's taze
+        if (p.fleeing && std::hypot(skater[0] - p.actor.world[12], skater[2] - p.actor.world[14]) > kFleeDistance) { // HasEscaped: UnsetWant flee
+            p.fleeing = false;
+            p.path.clear();
+            p.corner = 0;
+            if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " has escaped the skater (frame " << frame_ << ")\n";
+        }
         if (p.anger_due == Want::none || p.loco.in_packet() || p.remove_in >= 0.f) return; // Colliding first (the stagger / the get-up)
+        if (p.anger_due == Want::flee) { // fleeperp: only while nobody chases the skater (the row waits for that)
+            if (skater_chasers() != 0u) return;
+            p.anger_due = Want::none;
+            if (!p.fleeing) begin_flee(p);
+            return;
+        }
         // A wiped-out skater: the chase would end at once (ChaseeIsWipedOut -> AggressiveCaptureAutoEndChase) and, the entry still alive,
         // FindCurrentMoodResults picks it again on the next updates: it starts once he is up again.
         if (p.anger_due == Want::chase && skater_down_ && table_for(p)) return;
         const auto due = std::exchange(p.anger_due, Want::none);
         if (due == Want::chase && table_for(p)) {
             p.angry = true;
+            p.audio_state = 14; // newchasee.xml: JoinChase
             p.chase = PedSlot::Chase::intercept;
             p.chase_hold = kHoldBeforeChase;
             p.chase_time = 0.f;
@@ -2601,11 +2961,14 @@ private:
                                         << std::hypot(skater[0] - p.actor.world[12], skater[2] - p.actor.world[14]) << " m (frame " << frame_ << ")\n";
             return;
         }
+        if (due == Want::taze) { p.fleeing = false; p.path.clear(); p.corner = 0; p.taze = PedSlot::Taze::pending; } // tazeperp: warn, then taze
         if (p.warn_left > 0.f) return; // (still warning)
         if (const AnimClip* clip = p.anim ? p.anim->pick("WarnChannel", rng_) : nullptr) {
             p.actor.play_channel(*ped_bank_, clip->name, 0.2f);
             p.warn_left = std::min(kWarnSeconds, ClipBank::duration(ped_bank_->clip(clip->name)));
             ++warns_;
+            p.audio_state = 54; // ChannelWarnWantTarget::Begin 8269F7B0: 54, the target is the player
+            set_arrow(p, kArrowWarn); // PedestrianDoWarning: SendChaseStateMessage warn
             if (diag_.events) std::cout << "LIVING_WORLD_EVENT pedestrian " << p.recipe << " warns the skater: " << clip->name << " for " << p.warn_left << " s (frame " << frame_ << ")\n";
         }
     }
@@ -2716,6 +3079,7 @@ private:
             if (!a.active || a.spare_leader) continue;
             react(p, {a.actor.world[12], a.actor.world[13], a.actor.world[14]}, a.velocity, true);
         }
+        age_arrow(p, dt); // ==== peds ==== ChaseArrowMan's timers
         if (zombie_ && p.remove_in < 0.f) zombie_chase(p, dt, player, velocity);
         else if (p.remove_in < 0.f) anger_update(p, dt, player, velocity); // ==== peds ==== a hit pedestrian's warning / angry chase
         const Mat4 previous = p.actor.world;
@@ -2723,15 +3087,29 @@ private:
         if (!p.loco.in_packet()) {
             const bool following = zombie_ && p.remove_in < 0.f; // ==== cheat codes ==== ZombieFollow owns the target and the speed
             const bool angry_run = !zombie_ && p.angry && p.chase == PedSlot::Chase::intercept; // ==== peds ==== the angry chase owns them too
+            const bool flee_run = !zombie_ && p.fleeing;                                         // ==== peds ==== and a woman's flee
             if (angry_run && p.chase_hold > 0.f) drive = face_skater(p, player);
             else {
                 const float requested = following ? (p.chase == PedSlot::Chase::intercept ? chase_target(p, dt, player, velocity) : zombie_target(p, dt, player))
                                       : angry_run ? chase_target(p, dt, player, velocity)
+                                      : flee_run  ? flee_target(p, dt, player)
                                                   : nav_ ? wander_target(p, dt) : host_wander(p, dt);
                 drive = follow(p, dt, requested, player, velocity);
             }
         }
+        const auto packet_before = p.loco.packet();
+        const bool stood_before = p.loco.standing();
         p.loco.update(p.actor, *ped_bank_, *p.anim, rng_, dt, drive);
+        // ==== peds ==== the motion graph states' SendSpeechEvent values (wander.xml / motiongraph_idle / walk / avoid / collision /
+        // template/knockdown.xml): Idle 2, Walk 3, AvoidJump 4, Knockdown 6, Colliding 7, GetUp 9; Wandering 1 after a packet
+        if (const auto packet_now = p.loco.packet(); packet_now != packet_before) {
+            using Packet = Locomotion::Packet;
+            if (packet_now == Packet::avoid) p.audio_state = 4;
+            else if (packet_now == Packet::stumble) p.audio_state = 7;
+            else if (packet_now == Packet::fall) p.audio_state = 6;
+            else if (packet_now == Packet::getup) p.audio_state = 9;
+            else if (packet_now == Packet::none) p.audio_state = 1;
+        } else if (!p.loco.in_packet() && p.loco.standing() != stood_before) p.audio_state = p.loco.standing() ? 2 : 3;
         p.actor.advance(*ped_bank_, dt);
         p.loco.rotate(p.actor);
         const bool walking = !p.loco.in_packet() && !p.loco.standing();
@@ -4191,6 +4569,26 @@ private:
         std::cout << "LIVING_WORLD_DIAG test pedestrian " << p.recipe << " at " << x << ',' << *y << ',' << z << " (skater " << player[0] << ','
                   << player[1] << ',' << player[2] << " velocity " << velocity[0] << ',' << velocity[1] << ',' << velocity[2] << ")\n";
     }
+    void place_test_pedestrian_at(const std::array<float, 3>& player, const GroundProbe& ground) {
+        if (peds_.empty() || !ped_bank_ || !diag_.at) return;
+        const float x = (*diag_.at)[0], z = (*diag_.at)[1];
+        const auto y = ground(x, player[1] + 3.f, z, 10.f);
+        if (!y) return;
+        std::size_t k = 0;
+        if (!diag_.recipe.empty()) { while (k < peds_.size() && peds_[k].recipe != diag_.recipe) ++k; }
+        else while (k < peds_.size() && (peds_[k].active || (peds_[k].archetype == "FEM") != diag_.female)) ++k;
+        if (k == peds_.size()) return;
+        auto& p = peds_[k];
+        p.actor.world = yaw_matrix(std::atan2(player[0] - x, player[2] - z), x, *y, z);
+        spawn_reset(p, false);
+        p.pause = 1e9f;
+        dress(p.look, true);
+        p.active = true;
+        test_ped_ = k;
+        if (diag_.anger > 1) { p.anger_hits = diag_.anger - 1; p.anger_life = kAngerEntrySeconds; }
+        if (diag_.taze) { p.taze = PedSlot::Taze::pending; p.warn_left = diag_.taze_delay; } // the tazeperp reaction's taze, without the hits (after the delay)
+        std::cout << "LIVING_WORLD_DIAG test pedestrian " << p.recipe << " placed at " << x << ',' << *y << ',' << z << " facing the skater at " << player[0] << ',' << player[2] << '\n';
+    }
     void send_test_pedestrian(const std::array<float, 3>& player, const std::array<float, 3>& velocity) {
         if (!nav_ || !ped_bank_ || peds_.empty() || std::hypot(velocity[0], velocity[2]) > policy_.avoid_min_speed) return;
         if (test_ped_) toward_min_ = std::min(toward_min_, std::hypot(peds_[*test_ped_].actor.world[12] - player[0], peds_[*test_ped_].actor.world[14] - player[2]));
@@ -4368,12 +4766,22 @@ private:
     std::map<std::string, TakedownTable, std::less<>> takedown_tables_;
     float zombie_hearing_ = 5.f;
     ChaseRow chase_zombie_{8.f, 1u}, chase_pedestrians_{65.f, 2u};
-    std::size_t warns_ = 0, angry_chases_ = 0, taunts_ = 0; // ==== peds ==== the hit pedestrians' reactions (trace)
+    std::size_t warns_ = 0, angry_chases_ = 0, taunts_ = 0, shoves_ = 0; // ==== peds ==== the hit pedestrians' reactions (trace)
     bool skater_down_ = false;
     std::size_t ai_bumps_ = 0;
     std::vector<int> rider_landings_;
     std::optional<std::array<float, 3>> takedown_push_;
+    std::optional<std::string> hud_message_; // ==== peds ==== take_hud_message
     std::size_t chases_ = 0, attempts_ = 0, takedown_hits_ = 0, takedown_misses_ = 0;
+    std::size_t flees_ = 0, tazes_ = 0, taze_hits_ = 0; // ==== peds ==== the women's reactions
+    struct PropSlot { std::size_t instance = 0; std::optional<std::size_t> ped; };
+    struct Voice { int character = 104; std::uint32_t char_type = 0, char_id = 0; float near_distance = 20.f; };
+    std::map<std::string, Voice> voices_; // ==== peds ==== by pedestrian recipe (load_voices)
+    static std::array<float, 3> head_of(const PedSlot& p) { return {p.actor.world[12], p.actor.world[13] + 1.6f, p.actor.world[14]}; }
+    std::vector<PropSlot> tazers_;      // ==== peds ==== the tazer hand props (set_tazer_prop)
+    std::filesystem::path tazer_bundle_;
+    Mat4 tazer_place_{};
+    int prop_bone_ = -1;                // the pedestrian rig's RightHandProp
     const ClipBank* skater_bank_ = nullptr;
     const AiPaths* lines_ = nullptr;
     std::vector<const AiPath*> leader_route_; // ==== missions ==== the leader's challenge line chain and its current link

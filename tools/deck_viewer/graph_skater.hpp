@@ -18,6 +18,8 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -522,6 +524,14 @@ public:
     // fakie board axis and the off-board analog input; before the first root
     // they fall back to the effective deck (HOST).
     void set_skeleton_root(const std::array<std::array<float, 4>, 4>& animation_to_world);
+    // ==== shove ==== (user 2026-11-21: RB off board hits a pedestrian with the board in hand, pushes him without) TU3's shove probe
+    // (PhysicalPlayerHiLOD 82DB3CE8 -> 82D7A440 / 82D7A670 / 82D7A770, research bugfix-nov20b-rbhit.md): while state flag 86 holds
+    // (RB with no grabbable prop) the host answers `shove_query` with the first pedestrian in reach of the point 0.8 m ahead
+    // (LivingWorld::Manager 826BED80); a strike in the clip's Shoving window gives a hit (82DB7E38 / 82DB7FC0) the host takes.
+    struct ShoveTarget { std::uint32_t id = 0; std::array<float, 3> position{}, velocity{}; };
+    struct ShoveHit { std::uint32_t id = 0; std::array<float, 3> velocity{}; };
+    std::function<std::optional<ShoveTarget>(const std::array<float, 3>& point)> shove_query;
+    std::optional<ShoveHit> take_shove_hit();
     // ==== skate3-phys ==== a marker / location return's board target while its reset ticks run (the Skate 2 port's
     // Skate 3 animation_phase.rs / controls.rs graph_offboard): the off-board byte State75 the graph, the gestures and
     // the stick remap read comes from it instead of the published category. nullopt: the published category.

@@ -159,6 +159,16 @@ public:
                 const std::size_t total = c.frames();
                 std::size_t at = state->position.load();
                 const float g = state->gain.load();
+                const float left = state->left.load(), right = state->right.load();
+                if (left >= 0.f) { // ==== peds ==== a positioned voice: the first channel (the speech banks are mono) panned to L / R
+                    for (std::size_t i = 0; i * 6 + 5 < frame.size() && at < total; ++i, ++at) {
+                        const float s = c.pcm[0][at] * g;
+                        frame[i * 6 + 0] += s * left;
+                        frame[i * 6 + 1] += s * right;
+                    }
+                    state->position.store(at);
+                    return;
+                }
                 // FL FR C LFE SL SR; five channels: L, C, R, Ls, Rs; two: L, R; one: the centre
                 static constexpr std::size_t kFive[5] = {0, 2, 1, 4, 5}, kTwo[2] = {0, 1}, kOne[1] = {2};
                 const std::size_t* map = c.channels >= 5 ? kFive : c.channels >= 2 ? kTwo : kOne;
@@ -178,6 +188,8 @@ public:
     Voice(const Voice&) = delete;
     Voice& operator=(const Voice&) = delete;
     void set_gain(float gain) { state_->gain = gain; }
+    // ==== peds ==== left / right gains of a positioned voice (negative left: the clip's own channel layout, unpanned)
+    void set_pan(float left, float right) { state_->left = left; state_->right = right; }
     bool done() const { return state_->position.load() >= state_->clip->frames(); }
     double seconds() const { return static_cast<double>(state_->position.load()) / state_->clip->rate; }
 
@@ -186,6 +198,7 @@ private:
         std::shared_ptr<const Clip> clip;
         std::atomic<std::size_t> position{0};
         std::atomic<float> gain{1.f};
+        std::atomic<float> left{-1.f}, right{-1.f};
     };
     std::uint32_t source_;
     std::shared_ptr<State> state_;
