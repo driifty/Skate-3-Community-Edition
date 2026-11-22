@@ -701,5 +701,9 @@ MEASURED against TU3 (hidden replays, new air order):
   event in the replays (164145 tick 837, `RidingIdle.Bumped`); TU3 has one in 15767 rows of that recording (row 4322).
 - `ctest -C Release -j 4`: 221 / 221.
 
+- The get-off itself (134349, softening k 21..42; pelvis -> head lean in degrees, TU3 / before / after): k 24 46.6 / 48.3 /
+  46.6, k 27 57.5 / 55.7 / 57.6, k 30 60.4 / 58.2 / 60.5, k 33 57.6 / 53.6 / 57.7, k 36 46.1 / 43.3 / 46.0, k 39 33.3 / 34.5 /
+  33.1: within 0.2 deg of TU3 through the whole get-off, before up to 4 deg off.
+
 Where a player sees it: every time the skater steps off the board, jumps onto it (run-jump mount, the speed-glitch
 start), and on bumps. A plain pop landing (KnownAir, board under the feet) does not use it and already matched (13.3).
