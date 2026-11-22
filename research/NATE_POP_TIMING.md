@@ -100,3 +100,47 @@ COM leaves at 8.6 m/s: the tomahawk is there, the landing check is what stops it
 The body flip: BackFlip gesture at 461 with LT; KnownAir's predicted flight is 0.802 s against the 0.8 s flat-ground
 threshold (CalculateBodyFlipSpeed 82D35F40), so it starts. The clip's skater is upside down over f46-52: the real line
 has the same dark-catch body flip.
+
+### 4b. Style: what was changed, and what is still open
+
+FIX (tools/deck_viewer/main.cpp, the Create-A-Skater record at spawn): the record's riding style is no longer given to the
+animation as the skater's name (`set_customisation(stance, 0)`), so a custom skater plays `Idle.Default`. `--cas-style-name`
+restores the old behaviour (HOST switch); `SKATE3_TEST_STYLE=N` forces a style (HOST test switch). The log line says
+`style 3 (animation style name not set, as TU3 plays it)`.
+
+Checked in TU3 code (IDA copy, session notes `nate-pop-style-tu3.md`): RecipeData::Unpack 82DDE8E0 reads the style into
+record +8212 (and the next field +8216 only for recipe version >= 11); ApplyPlayerAttributes 827D8450 copies +8212 to the
+player table +124 and +8216 to +144; GetCACSettings 82590B50 returns the name from +124 for identity -1;
+SkaterAnim::Initialize 82B97E38 stores a non-null name (vtable +52 -> the FastString<30> at +0x11C, five packed words);
+IsProSkater 82BA6A48 compares all five words; the generated controller has StateUpdate_AggressiveOrLoose_1169 and tests
+IsProSkater at 823F0770 / 07D0 / 0830. So by the code an Aggressive custom skater should take the 0.4 s state. The two
+recordings say it does not. OPEN: the reason. Until a TU3 trace of the player table +124 / the stored name settles it, the
+port follows the measured behaviour.
+
+## 6. The landing check (request 2) against TU3 (IDA audit, session notes `nate-pop-landing-tu3.md`)
+
+RECOVERED, all as the port has them: KnownAir::UpdatePostPhysics 82D3662C calls the air check 82D90358 in state 201 on the
+contact tick; board contact = body +868 (parts with a spy record: row word 11 bit 8 and accumulated normal impulse word
+20 > 0), wheel contact = body +869 (wheels 0..3), both written by 82C07D20; closing velocity = normal x dot(normal, the
+part's previous-tick velocity) of the record with the largest closing speed (body +656, reset every tick); it is rotated
+by WorldToAnim = the inverse of the skater ROOT frame (Skeleton +0x2ED0), xz and y are compared with: trick limits
+(0.1 / 0.6) when Processed2472 bit 15 and jump-fix frames > 4, ground limits (Easy 9.0 / 60) with a wheel in contact, air
+limits (3.1 / 60) otherwise; Processed2476 bit 26 (body flip) halves xz (DeckAccBodyFlipScalar 0.5). No cooldown, no
+manual / dark-catch exemption. A lone request 2 is a run-out only with bit 26 clear.
+Port check: on the tail-first tick the closing record is a ground record (`closing_own 0`), so the audit's lead about the
+rider's own records does not apply here.
+
+So the landing passes or fails on the ROOT TILT at touchdown, i.e. on how far the dark-catch body flip has turned
+(Easy: PerfectBodyFlips, the flip is paced to finish with the predicted flight). Moving the line's LT + left stick block
+(459-469) in the no-grab line:
+
+| LT block | touchdown | closing xz / y (limit) | result |
+| --- | --- | --- | --- |
+| +2 | 505, tail first | 6.72 / -2.98 (1.55) | bail |
+| 0 | 504, tail first | 6.36 / -3.60 (1.55) | bail |
+| -2 | 504, wheels | 5.30 / -4.68 (4.5) | bail |
+| -4 | 503, wheels | 3.58 / -3.93 (4.5) | lands, board-first pop 103 x4 -> 200, 50 ticks |
+| -6 | 503, wheels | 2.87 / -3.95 (4.5) | lands (the fixed-tick flick then comes 8 ticks after it: ordinary pop) |
+
+The clip's LT is 8-16 ticks after its flick, the Nate pop line's 10.5-18.5: the clip is about 2 ticks earlier, within the
+clip's +-2 tick resolution of the -4 row.

@@ -2043,6 +2043,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<std::array<float,4>> dump_tris; // ==== skate3-phys ==== --dump-tris X,Y,Z,R: the collision triangles within R of the point
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
         bool pop_trace=false; // ==== nate pop ==== --pop-trace: the --pad-record trace also carries the physical skater COM and KnownAir's flight time (HOST diagnostic)
+        bool cas_style_name=false; // ==== nate pop ==== --cas-style-name: give the animation the record's riding style name (the old behaviour; TU3 measured without)
         bool host_feet_deck=false; // ==== hippy ==== --host-feet-deck: Processed2480 bits 10 / 9 (feet in the deck box, 82BF22A0) stay 0
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
         bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
@@ -2264,6 +2265,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--dump-tris"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--dump-tris expects X,Y,Z,R");dump_tris=v;continue;} // diagnostic
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
             if(arg=="--pop-trace"){pop_trace=true;continue;} // ==== nate pop ==== COM / KnownAir columns in the --pad-record trace
+            if(arg=="--cas-style-name"){cas_style_name=true;continue;} // ==== nate pop ==== HOST switch: the record's riding style name reaches the animation
             if(arg=="--host-feet-deck"){host_feet_deck=true;continue;} // ==== hippy ==== diagnostic: no feet-in-deck-box publication
             if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
             if(arg=="--surfaces-trace"){surfaces_trace=true;continue;} // ==== surfaces ==== per-tick vote / Processed2540 trace
@@ -4842,15 +4844,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(cas.saved()&&cas.ensure_loaded()){ // a skater saved in SKATER.P or private/cas/record.txt
                 cas_equipment={cas.record.truck,cas.record.wheel};
                 const bool custom=!(session.active&&session.regular_stance)&&party_initial_recipe.empty(); // ==== Party Play ==== a party's skater is a pro
-                // ==== nate pop ==== HOST test switch SKATE3_TEST_STYLE=N: run the record's skater with riding style N (0 = none)
-                {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_STYLE")==0&&e&&*e){cas.record.style=std::atoi(e);std::cout<<"CAS_RECORD test style "<<cas.record.style<<" (SKATE3_TEST_STYLE)\n";}std::free(e);}
+                // ==== nate pop ==== the record's riding style (+8212: 1 Loose, 2 Gonzo, 3 Aggressive) is NOT given to the animation as the
+                // skater's name. MEASURED in TU3 (the real game with a goofy, style 3 custom skater; research/NATE_POP_TIMING.md
+                // section 4): the riding idle blends in Idle.Default's 0.2 s, not Idle.AggressiveOrLoose's 0.4 s (skel_board_zy of two
+                // recordings, to the digit), and with the name set the Nate pop leaves the ground a tick early. The code path
+                // (ApplyPlayerAttributes 827D8450 -> GetCACSettings 82590B50 -> SkaterAnim::Initialize 82B97E38) reads as setting the
+                // name; why TU3's stays unset is OPEN. --cas-style-name gives the name as before (HOST switch); SKATE3_TEST_STYLE=N
+                // forces style N (HOST test switch).
+                int cas_style_applied=cas_style_name?cas.record.style:0;
+                {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_STYLE")==0&&e&&*e){cas_style_applied=std::atoi(e);std::cout<<"CAS_RECORD test style "<<cas_style_applied<<" (SKATE3_TEST_STYLE)\n";}std::free(e);}
                 if(graph){graph->set_truck_tightness(cas.record.truck);
-                    if(custom){graph->set_customisation(cas.record.stance==1,cas.record.style);
+                    if(custom){graph->set_customisation(cas.record.stance==1,cas_style_applied);
                         graph->set_posture(cas.record.posture);cas_custom_skater=true;cas_applied_posture=cas.record.posture; // ==== skate3-phys ====
                         std::array<std::uint32_t,4> gestures{};for(std::size_t k=0;k<4;++k)gestures[k]=static_cast<std::uint32_t>(std::clamp(cas.record.gestures[k],0,36));
                         graph->set_gesture_selections(gestures);}} // a pro keeps GestureSet::Reset's {0, 1, 2, 3}
                 std::cout<<"CAS_RECORD player equipment: truck tightness "<<cas.record.truck<<", wheel hardness "<<cas.record.wheel
-                         <<(custom?", stance "+std::string(cas.record.stance==1?"regular":"goofy")+", style "+std::to_string(cas.record.style):std::string(" (a pro: its own stance)"))<<'\n';
+                         <<(custom?", stance "+std::string(cas.record.stance==1?"regular":"goofy")+", style "+std::to_string(cas.record.style)
+                                   +" (animation style name "+(cas_style_applied>0?"set: "+std::to_string(cas_style_applied):std::string("not set, as TU3 plays it"))+")"
+                                  :std::string(" (a pro: its own stance)"))<<'\n';
             }}
         if(graph&&(speed_wobble_strength!=1.f||speed_wobble_start!=0.f)){ // ==== speed wobble ==== config.ini [dev] (HOST tuning; 1 / 0 = TU3)
             graph->set_speed_wobble_tuning(speed_wobble_strength,speed_wobble_start);
@@ -5497,6 +5508,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             for(unsigned i=0;i<24;++i){bones.names[i]=prof.bones[i].name;bones.limit_words[i]={prof.bones[i].words[21],prof.bones[i].words[20]};}
             wipeout.emplace(wpo::StockSettings::load(graph->collections(),bones));
             wipeout->board_ground.host_own_entity_contacts=host_board_own_contacts; // --host-board-own-contacts
+            {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_OWN_CLOSING")==0&&e&&*e=='0'){wipeout->board_ground.test_skip_own_entity_closing=true;std::cout<<"WIPEOUT test: the rider's own records give no closing velocity (SKATE3_TEST_OWN_CLOSING=0)\n";}std::free(e);} // ==== nate pop ==== HOST test switch
             wpo::verify_normal_limits(*wipeout,*lab.skater());
             const auto& ws=wipeout->s;
             std::cout<<"WIPEOUT owner: requests (MaxSpeedIntoGround "<<ws.requests.air.max_landing_speed<<" m/s, MaxAngularDeckError "
@@ -8613,7 +8625,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(spawn_override)rec.script<<" --spawn "<<spawn_override->x<<','<<spawn_override->y<<','<<spawn_override->z;
                     rec.script<<" --script-input <this file>\n";
                     rec.trace<<"tick\tbuttons\tlt\trt\tlx\tly\trx\try\tphys\tphase\ttrick_active\tstate\ttree\taction\ttrick\tx\ty\tz\tvx\tvy\tvz\tspeed\tpitch_deg\troll_deg\tyaw_deg"
-                             <<(pop_trace?"\tcom_x\tcom_y\tcom_z\tcom_vx\tcom_vy\tcom_vz\tka_collision_time\tka_time":"")<<'\n';
+                             <<(pop_trace?"\tcom_x\tcom_y\tcom_z\tcom_vx\tcom_vy\tcom_vz\tka_collision_time\tka_time\tbody_flipping\tflip_requested\tsystem_up_y\troot_up_y":"")<<'\n';
                     std::cout<<"PAD_RECORD "<<base<<".script.txt / .trace.tsv\n";
                 }
                 if(lab.ticks()<rec.lab_last)rec.script<<"# tick "<<rec.count<<": the skater was reset / respawned: a replay differs from here\n";
@@ -8639,6 +8651,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
                     for(const float v:c)rec.trace<<'\t'<<v;
                     rec.trace<<'\t'<<known_air.collision_time_196<<'\t'<<known_air.time_in_state_180;
+                    // the air reckoning's body flip and the tilt of the reckoning system / the skater root (up axis y)
+                    rec.trace<<'\t'<<(out.body_flipping?1:0)<<'\t'<<out.flip_requested_speed<<'\t'<<out.reckoning_system[1][1]<<'\t'<<roots.animation_to_world[1][1];
                 }
                 rec.trace<<'\n';
             }
@@ -9651,7 +9665,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                              <<" pose "<<rf::length(frame.pose_error)<<"/"<<frame.maximum_pose_error<<" regions "<<*std::max_element(frame.regions_force.begin(),frame.regions_force.end())
                              <<" compliant "<<frame.compliant<<" balance "<<o.requests.balance<<" up_y "<<frame.animation_up[1]
                              <<" | 2468 "<<std::hex<<frame.flags_2468<<" 2472 "<<frame.flags_2472<<" 2476 "<<frame.flags_2476<<" 2484 "<<frame.flags_2484<<std::dec
-                             <<" jumpfix "<<frame.jump_fix_frames<<" count "<<o.requests.count<<" | limits air xz "<<o.s.requests.air.xz_acceleration<<" y "<<o.s.requests.air.y_acceleration
+                             <<" jumpfix "<<frame.jump_fix_frames<<" closing_own "<<o.board_ground.closing_from_own_entity<<" count "<<o.requests.count<<" | limits air xz "<<o.s.requests.air.xz_acceleration<<" y "<<o.s.requests.air.y_acceleration
                              <<" trick xz "<<o.s.requests.air.xz_trick<<" y "<<o.s.requests.air.y_trick<<" ground xz "<<mode.ground_xz<<" y "<<o.s.requests.ground.y_acceleration
                              <<" flip scalars "<<o.s.requests.air.body_flip_scalar<<'/'<<o.s.requests.air.body_flip_acc_scalar<<" ignore "<<o.s.requests.air.ignore_danger_frames<<'\n';
                 }

@@ -570,6 +570,9 @@ struct BoardGround {
     // HOST switch (--host-board-own-contacts): the rider's own skeleton contacts count as board part contacts
     // (the reference's board_reports.rs routing, before the 82C07F38..7F4C entity test was ported).
     bool host_own_entity_contacts{};
+    // ==== nate pop ==== HOST diagnostics: which kind of record gave this tick's closing velocity, and a test switch that drops
+    // the rider's own records before the closing velocity (SKATE3_TEST_OWN_CLOSING=0).
+    bool closing_from_own_entity{}, test_skip_own_entity_closing{};
 
     // PostPhysics 82C082B8..8444: only the previous velocities (the accelerations are not read here).
     void sample_velocities(const std::array<V, 7>& velocities) { previous_velocities = velocities; }
@@ -585,6 +588,7 @@ struct BoardGround {
         const auto add = [](const V& a, const V& b) { return V{a[0] + b[0], a[1] + b[1], a[2] + b[2], 0.f}; };
         parts.fill(PartGroundContact{});
         closing_velocity = {};
+        closing_from_own_entity = false;
         maximum_closing_speed = 0.f;
         surface_twelve_height = 0.f;
         collision_flags &= 0x01FF'FFFFu;
@@ -605,10 +609,12 @@ struct BoardGround {
                 maximum_projection = maximum_projection - projection >= 0.f ? maximum_projection : projection;
             }
             // 82C07ED0..7F2C: the OLD part velocity.
+            if (report.own_entity && test_skip_own_entity_closing && !host_own_entity_contacts) continue; // HOST test switch
             const float closing = -dot(report.normal, previous_velocities[i]);
             if (!(closing <= maximum_closing_speed)) {
                 maximum_closing_speed = closing;
                 closing_velocity = scale(report.normal, -closing);
+                closing_from_own_entity = report.own_entity;
             }
             // 82C07F30..7F4C (TU3 listing): a contact whose other body (record+76) is a Body of the board's own
             // entity (+32 equal, i.e. the rider's skeleton) skips the rest of the record (82C0822C): no surface,
