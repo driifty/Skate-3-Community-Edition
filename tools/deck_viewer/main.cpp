@@ -2050,6 +2050,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
         bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
         bool host_no_partial_request=false; // ==== nate pop ==== --host-no-partial-request: no partial-ragdoll request from the held board (the old HOST behaviour)
+        std::uint64_t nate_new_from=0;        // ==== nate pop ==== --nate-new-from N (HOST diagnostic): the two reckoning changes below only from tick N on
+        bool host_landing_reckoning=false;    // ==== nate pop ==== --host-landing-reckoning: the first ground reckoning update one tick after the landing (the old order)
+        bool host_reckoning_attributes=false; // ==== nate pop ==== --host-reckoning-attributes: the ground reckoning reads the previous tick's animation attributes (the old order)
         bool host_landing_root=false;       // ==== nate pop ==== --host-landing-root: the landing tick's root on the board prediction taken BEFORE the selection (the old order)
         bool host_offboard_camera=false; // ==== camera ==== --host-offboard-camera: the old HOST camera subject off-board and in the hand plant (the board)
         bool host_board_camera=false;    // ==== camera ==== --host-board-camera: the old board-tied camera subject while riding
@@ -2164,6 +2167,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
             if(arg=="--host-reckoning-order"){host_reckoning_order=true;continue;} // diagnostic: keep the extra ground reckoning update at a 103 -> 601 / 602 entry (old no comply launch)
+            if(arg=="--nate-new-from"&&i+1<argc){nate_new_from=std::stoull(argv[++i]);continue;}
+            if(arg=="--host-landing-reckoning"){host_landing_reckoning=true;continue;}     // ==== nate pop ==== diagnostic: no ground reckoning update on the landing tick
+            if(arg=="--host-reckoning-attributes"){host_reckoning_attributes=true;continue;} // ==== nate pop ==== diagnostic: the ground reckoning on the previous tick's Balance / coffin attributes
             if(arg=="--host-deck-force-offset"){host_deck_force_offset=true;continue;} // diagnostic: the old physicsdeck "default" DeckForceYOffset (0.05) on board forces
             if(arg=="--host-skinning"){host_skinning=true;continue;} // diagnostic: the old rigid skinning to the 24 physical parts
             if(arg=="--teleport-trace"){teleport_trace=true;continue;}
@@ -7649,8 +7655,33 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // root y steps -9.8, -8.1, -5.7, -3.7 cm; port before -21.5, +3.1, -5.8, -3.8). Redo this tick's root on the
                 // velocity the Enter left (same deck, board part, reckoning and heading). --host-landing-root: the old order.
                 else if(!(offboard&&(is_offboard(left)||is_offboard(state)))&&!roots_ground&&ground_skeleton_state(state)){
-                    if(!host_landing_root){roots=roots_before_update;update_roots(out,false);}
-                    roots.rederive_heading(frame_of(host_root_board?out.parts[0]:drive_part_0));
+                    // ==== nate pop ==== The landing tick's ground reckoning: TU3's PhysicsGround Update runs it in the tick the
+                    // air ends (after KnownAir Exit's ResetFlipping), so this tick's root already reads the first ground update.
+                    // The graph tick ran the reckoning of the state the tick started in (none for a KnownAir tick), so the lean
+                    // the air left decayed one tick behind TU3's after every landing (graph_skater.hpp). Run it now, before the
+                    // root below. --host-landing-reckoning: the old order.
+                    bool landing_reckoned=false;
+                    if(graph&&game_owner&&!host_landing_reckoning&&lab.ticks()>=nate_new_from&&(left==PS::KnownAir||left==PS::PhysicsAir)){
+                        bool applied=false;
+                        const auto fr=graph->apply_ground_entry_reckoning(known_air_call_pending?&known_air_call:nullptr,&applied);
+                        if(applied){
+                            if(known_air_call_pending)known_air_call.reset_flip=known_air_call.clear_spin=false; // done inside apply
+                            auto& o=const_cast<gs::TickOutput&>(out); // the caller's mutable graph output (as the KnownAir update's)
+                            o.reckoning_system=fr.system;o.reckoning_up=fr.up;o.reckoning_heading=fr.heading;
+                            o.air_spin_angle=fr.spin_angle;o.air_spin_speed=fr.spin_speed;
+                            o.body_flipping=fr.body_flipping;o.flip_requested_speed=fr.flip_requested_speed;
+                            landing_reckoned=true;
+                        }
+                    }
+                    // With this tick's ground reckoning in place the root is TU3's whole landing update: the ground skeleton
+                    // update 82BDF530 sets Skeleton16417 and UpdateRootTransforms 82BE0318 re-derives the heading from the board
+                    // heading alone, then places the root (the OPEN note above: the re-derivation and the ground reckoning belong
+                    // together; either one alone turns the root against the body for a tick and bails the landing).
+                    if(landing_reckoned){roots=roots_before_update;update_roots(out,true);}
+                    else{
+                        if(!host_landing_root){roots=roots_before_update;update_roots(out,false);}
+                        roots.rederive_heading(frame_of(host_root_board?out.parts[0]:drive_part_0));
+                    }
                 }
             }
             // ==== offboard: a Biped tick runs no root update (undo this tick's ProcessInput update when 500 was
@@ -9557,7 +9588,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 observation.deck_contact_normal=riding->ground.parts[6].normal;
                 observation.deck_audio_surface=riding->ground.part_audio_surfaces[2];
                 observation.unridden=is_biped(state)||state==PS::WipeoutGround;
-                graph->set_board_ground(observation);graph->set_host_reckoning_order(host_reckoning_order); // ==== nocomply-speed ====
+                graph->set_board_ground(observation);graph->set_host_reckoning_order(host_reckoning_order);graph->set_host_reckoning_attributes(host_reckoning_attributes||lab.ticks()<nate_new_from); // ==== nocomply-speed ====
                 if(surface_profiles){ // ==== surfaces ==== FillPhysOut 82C02FE0: Collision+16 = the wheel surface vote 82C08818 (CollisionInfo
                     // +776) over this tick's wheel lines (82C079E0, published before the solve) and BoardGround's contacts / water flag.
                     std::array<bool,4> contacts{};for(std::size_t i=0;i<4;++i)contacts[i]=riding->ground.parts[i].in_contact;

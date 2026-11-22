@@ -13,6 +13,17 @@ using namespace vmx;
 V load(const std::uint32_t* p) { return {p[0],p[1],p[2],p[3]}; }
 void store(std::uint32_t* p, const V& v) { std::copy(v.begin(),v.end(),p); }
 void valid_count(std::uint32_t n) { if (n > 50) throw std::out_of_range("TempContactBuffer count exceeds physical storage"); }
+// ==== nate pop ==== SKATE3_WORLD_GATE_TRACE=1: print every world pair query whose separation is under 3 cm: the volume's tag,
+// its body's velocity, the separation gate (limit = predicted approach + padding) and whether a contact came out (HOST diagnostic).
+bool world_gate_trace() {
+    static const bool on = [] {
+        char* e = nullptr; std::size_t n = 0;
+        const bool v = _dupenv_s(&e, &n, "SKATE3_WORLD_GATE_TRACE") == 0 && e && *e == '1';
+        std::free(e);
+        return v;
+    }();
+    return on;
+}
 // ==== nate pop ==== SKATE3_WORLD_FIXUP_TRACE=1: print every accepted world contact whose normal is more than 45 degrees off
 // its triangle's face normal, with the fix-up's decision (HOST diagnostic).
 bool world_fixup_trace() {
@@ -226,7 +237,16 @@ WorldDispatchResult dispatch_world_triangles_candidate(std::span<const WorldTria
             if(volume.body>=bodies.size())throw std::out_of_range("Moving volume body binding missing");
             const auto& body=bodies[volume.body];
             if(body.words[35]==1||(!volume.eligible&&volumes.size()!=1)){++result.filtered;continue;}
-            if(!overlaps(volume.query_box,triangle.gp,backend)){++result.box_rejected;continue;}
+            if(!overlaps(volume.query_box,triangle.gp,backend)){++result.box_rejected;
+                if(world_gate_trace()){ // HOST diagnostic: the swept box missed a triangle that lies under / over it (x and z overlap, y within 5 cm)
+                    const auto& t=triangle.gp.words;const auto lo=[&](unsigned k){return std::min(f(t[k]),std::min(f(t[8+k]),f(t[12+k])));};
+                    const auto hi=[&](unsigned k){return std::max(f(t[k]),std::max(f(t[8+k]),f(t[12+k])));};
+                    const auto& b=volume.query_box;
+                    if(lo(0)<=f(b.maximum[0])&&hi(0)>=f(b.minimum[0])&&lo(2)<=f(b.maximum[2])&&hi(2)>=f(b.minimum[2])&&hi(1)>f(b.minimum[1])-0.05f&&lo(1)<f(b.maximum[1])+0.05f)
+                        std::printf("WORLD_GATE_BOX tag %u type %u body %u v y %g | box y %g .. %g | tri y %g .. %g (miss %g)\n",volume.tag,volume.native_type,
+                                    static_cast<unsigned>(volume.body),f(body.words[9]),f(b.minimum[1]),f(b.maximum[1]),lo(1),hi(1),f(b.minimum[1])-hi(1));
+                }
+                continue;}
             const ContactMaterialWords material{
                 scalar_store(f(volume.material.static_friction)>f(settings.world_material.static_friction)?volume.material.static_friction:settings.world_material.static_friction),
                 scalar_store(f(volume.material.dynamic_friction)>f(settings.world_material.dynamic_friction)?volume.material.dynamic_friction:settings.world_material.dynamic_friction),
@@ -237,6 +257,13 @@ WorldDispatchResult dispatch_world_triangles_candidate(std::span<const WorldTria
             auto scratch=volume.scratch;
             const auto query=world_pair_query_candidate(volume.gp,triangle.gp,limit,settings.fixup,settings.normal_threshold,pairs,backend,&scratch);
             result.accepted_pairs+=query.native_return;
+            if(world_gate_trace()&&f(query.trace.separation)-f(volume.gp.words[32])-f(triangle.gp.words[32])<0.03f) // HOST diagnostic: gap under 3 cm
+                std::printf("WORLD_GATE tag %u type %u body %u v %g %g %g | tri n %g %g %g | sep %g gap %g limit %g (padding %g max %g) fat %g / %g | rejected %d prism %u fixup %d ret %u path %u | contacts %u\n",
+                            volume.tag,volume.native_type,static_cast<unsigned>(volume.body),f(body.words[8]),f(body.words[9]),f(body.words[10]),
+                            f(triangle.gp.words[4]),f(triangle.gp.words[5]),f(triangle.gp.words[6]),f(query.trace.separation),
+                            f(query.trace.separation)-f(volume.gp.words[32])-f(triangle.gp.words[32]),f(limit),f(volume.padding),
+                            f(settings.maximum_separating_distance),f(volume.gp.words[32]),f(triangle.gp.words[32]),int(query.trace.separation_rejected),
+                            query.trace.prism_return,int(query.trace.fixup_called),query.trace.fixup.native_return,unsigned(query.trace.fixup.trace.path),query.native_return);
             if(query.native_return&&world_fixup_trace()){ // HOST diagnostic (SKATE3_WORLD_FIXUP_TRACE=1): accepted contacts whose normal leaves the triangle's
                 const auto& t=triangle.gp.words;const auto& tr=query.trace;const auto& n=tr.final_normal;
                 const float along=f(n[0])*f(t[4])+f(n[1])*f(t[5])+f(n[2])*f(t[6]);

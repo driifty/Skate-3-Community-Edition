@@ -538,6 +538,9 @@ public:
     // ==== nocomply-speed ==== --host-reckoning-order: keep the viewer's extra ground reckoning update at a
     // 103 -> 601 / 602 entry (the old behaviour; diagnostic A/B).
     void set_host_reckoning_order(bool host);
+    // ==== nate pop ==== --host-reckoning-attributes: run the ground reckoning on the previous tick's animation attributes
+    // (Balance, coffin) instead of this tick's (the old order; diagnostic A/B).
+    void set_host_reckoning_attributes(bool host);
     // The completed presentation camera frame's basis columns (right, up, forward) for PlayerUI's
     // off-board left-stick remap 82898D20 (skate-game physics/controls.rs). nullopt: no camera rig
     // (HOST: the raw stick reaches the off-board intents).
@@ -582,6 +585,14 @@ public:
     // trajectory follow and skeleton update (82D35E28, 82D35E38): the viewer's KnownAir update calls this right after
     // known_air::update so this tick's root, board target and post-physics checks read the turned reckoning, as in TU3.
     KnownAirReckoningFrames apply_known_air_reckoning(const KnownAirReckoning& call, float dt);
+    // ==== nate pop ==== The landing tick's ground reckoning. TU3 selects PhysicsGround in the tick the air ends: the old
+    // state's Exit (KnownAir 82D35920: ResetFlipping, the spin clear), the Enter 82D37538, then PhysicsGround's Update runs
+    // the ground reckoning in that same tick, before the skeleton root is placed. The graph tick runs the reckoning of the
+    // state the tick STARTED in, so the first ground update came one tick late (MEASURED: after every landing the root's
+    // lean followed TU3's one tick behind). The viewer calls this right after a selection that leaves 200 / 201 for a
+    // ground state; `exit_call` = the pending KnownAir Exit resets (applied here, as TU3's Exit). Returns the frames for
+    // the caller's TickOutput copy (system / up / heading; `applied` false when this graph tick kept no ground input).
+    KnownAirReckoningFrames apply_ground_entry_reckoning(const KnownAirReckoning* exit_call, bool* applied = nullptr);
     void set_truck_tightness(float tightness);      // Processed2760: the record's truck tightness (+8196)
     // ==== speed wobble ==== HOST tuning (config.ini [dev], research/SPEED_WOBBLE.md): strength x the mode's amplitude multiplier
     // and the SpeedWobble+36 the turn conditioner reads (0 = no wobble), start_offset m/s added to the mode's activation term.

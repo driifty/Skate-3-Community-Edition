@@ -839,3 +839,130 @@ a tick early or late (63 for 64, 66 for 65: the board reaches the ground a tick 
 start height by up to 5 cm; the landing tick's heading re-derivation (the OPEN note at the landing branch in main.cpp);
 the port's get-off reaches BipedGround 3-5 ticks early in two of four recordings; no real-game recording made with the
 block-recording mod exists yet.
+
+## 17. Airs that land a tick early or late (user, 2026-11-22: "Yes, dig in")
+
+Checkpoint while working (numbers below are MEASURED; the fix is in the tree, its outcome follows in 17.3).
+
+### 17.1 What the tick-off airs are
+
+`airerr.py` (scratchpad): per air, the port's deck / centre of mass against TU3's at the same tick. In 134349 the first
+seven pops (positions within 3-90 cm of TU3's) are within 1 cm all the way and their launch speeds within 0.02 m/s. Of 22
+airs in three recordings 15 have TU3's length, 7 are one tick off (4 early, 3 late). Parabola fits of the centre of mass
+(`fitair.py`) on 145454: the apex heights agree within 2 mm in four of six airs; the two exceptions are 1.0-1.3 cm low.
+The air that lands a tick LATE (take-off k 466, a nollie laser flip out of a nose manual, 66 ticks for 65) has the same
+apex 0.4 tick later: the whole parabola is delayed, because the pop itself is.
+
+### 17.2 Cause of the late one: the ground reckoning read the previous tick's Balance (RECOVERED order, MEASURED)
+
+- Tick by tick (TU3 | port, deck y and pitch): k 462 70.140 / -13.2 | 70.139 / -12.0; k 463 70.141 / -14.7 | 70.124 / -13.5;
+  k 464 70.162 / -21.4 | 70.140 / -18.9. The port's deck centre sinks 1.5 cm more on k 463 and comes back.
+- Port contact trace + `SKATE3_WORLD_GATE_TRACE=1` (new HOST diagnostic in src/world_contacts.cpp: every world pair query
+  with a gap under 3 cm, and swept-box misses): the front wheels leave the ground by 5 mm in step 462 (rising 0.26 m/s),
+  the swept query box (82777E70: no padding, only the linear step) then misses the ground triangle by 0.8 / 2.2 mm in
+  step 463, no contact row exists, the hook drive takes the wheels 1.2 / 1.7 cm THROUGH the ground, and step 464 pushes
+  them out. (The pair gate itself has 5 cm of padding, MaximumSeparatingDistance 0.5 m; it is never reached.)
+- Why the wheels lift: the animated board target. TU3's recording holds it (`target_z*` = Processed +0x20, the board
+  target's Z axis) and the animation-space board part (`skel_board_zy` = Skeleton12660). The animation is identical in
+  both (Z.y equal to six digits every tick). The world targets are not: TU3 Z.y k 460 -0.5099 (animation -0.4811), k 461
+  -0.3833 (-0.3109), k 462 -0.2414 (-0.1565), k 463 -0.3523 (-0.2869); port k 460 = the animation (root level), k 461
+  -0.3422, k 462 -0.1886, k 463 -0.3150. So TU3's reckoning frame leans 1.9 deg nose-down on k 460 and 4.4 deg from
+  k 461; the port's 0 on k 460 and 1.9 deg from k 461 (its `reckoning Z` -0.0332).
+- The lean is GroundOrientation::update's deck term: with two or more wheels down and Processed2720 Balance == 0 the up
+  target blends towards the deck's up by DeckAngleUsageVsSpeed. In a manual Balance != 0, so the frame is level; the
+  take-off clip's first tick (k 460, still PhysicsGround) clears Balance. TU3's tick is graphs -> ProcessInput
+  (ProcessAnimAttributes 82BDA0D0: THIS tick's attributes) -> selection -> the state's Update (the reckoning). The port's
+  GraphSkater::tick ran the reckoning before the graph, on `pa` = the previous tick's attributes: the first lean step
+  came a tick late, and the second never (the wheels had left the ground by then).
+
+### 17.3 Fix A (in the tree): the ground reckoning redone on this tick's attributes; outcome on 145454
+
+graph_skater.cpp: after the graph tick's attributes are known, the ground update is redone from the state before it when
+Balance changed to / from zero or the coffin flag changed (`--host-reckoning-attributes` = old). MEASURED, 145454:
+- The pop out of the nose manual (k 461..466), TU3 | port, deck y / pitch: 70.150 / -16.3 | 70.150 / -16.3; 70.140 / -13.2 |
+  70.140 / -13.1; 70.141 / -14.7 | 70.140 / -14.6; 70.162 / -21.4 | 70.162 / -21.3; 70.211 / -32.1 | 70.211 / -32.1;
+  70.257 / -38.7 | 70.258 / -38.8 (roll equal to 0.1 deg too). Port reckoning Z.y k 460..464: -0.0332 -0.0771 -0.0878 -0.0735
+  -0.0912 against TU3's implied -0.033 -0.076 -0.087 -0.073 -0.092.
+- That air: 65 ticks / 1.38 m (TU3 65 / 1.38; before 66 / 1.35), deck within 0.5 cm of TU3 all the way (before 2.2-4.4 cm).
+- `tiltcmp.py` (scratchpad; the root's lean = world board target Z.y - animation board Z.y, TU3 from `target_zy` /
+  `skel_board_zy`, the port from BOARD_FRAME lines): mean |difference| over 282 on-board ticks 0.0037 -> 0.0026; the three
+  pop starts (k 460, 550, 775) no longer differ.
+- SIDE EFFECT, not understood as a defect: the Nate test line (`mate_control`, the lost recording's pad) no longer reaches its
+  Nate pop. The two runs part at row 337: one push adds 0.58 m/s instead of 0.21 (4.565 -> 5.144 against 4.615 -> 4.820; the
+  speeds before it differ by 0.05 m/s), the dark-catch spin then lands the board the other way round. Before the change the
+  run was still on TU3's line at tick 507 (animation Z.y equal to TU3's to six digits), so the old order kept that line
+  for the wrong reason or the push has a threshold near 4.6 m/s. The line cannot be used as a regression any more; the
+  recordings with TU3 data are the reference (164145 has real board-first pops: take-off k 387 and k 763).
+
+### 17.4 Second difference, MEASURED: the first ground reckoning update comes one tick late after every landing
+
+`tiltcmp.py` after Fix A, the ticks after each landing (TU3 | port): k 417..420 +0.0749 +0.0531 +0.0367 +0.0217 | +0.1075
++0.0742 +0.0521 +0.0359; k 531..535 +0.1042 +0.0716 +0.0487 +0.0284 +0.0135 | +0.1301 +0.0998 +0.0692 +0.0473 +0.0281;
+k 715..718 the same pattern. The port's value on tick k is TU3's on tick k - 1. Cause (RECOVERED order): TU3 selects
+PhysicsGround in the tick the air ends, KnownAir::Exit 82D35920 runs ResetFlipping and PhysicsGround's Update runs the
+ground reckoning in that tick; the port's graph tick runs the reckoning of the state the tick STARTED in, so the Exit
+resets and the first ground update happen one tick later. A pop three or four ticks after a landing (the Nate pop)
+starts from a lean 1-2 deg larger than TU3's.
+Fix B (being tested): `GraphSkater::apply_ground_entry_reckoning`, called by main.cpp after a selection that leaves 200 /
+201 for a ground state. First try (the reckoning alone) bailed the body-flip landing at k 288: the root's heading
+alignment is still the air one for that tick. TU3's landing tick also re-derives the heading (82BDF530 sets Skeleton16417,
+82BE0318 re-derives); the OPEN note in main.cpp records the mirror image (re-derivation without the ground reckoning also
+bails). Second try: both together (`update_roots(out, true)`), `--host-landing-reckoning` = old.
+
+### 17.5 Fix B (in the tree): the landing tick runs the ground reckoning and the heading re-derivation together
+
+`GraphSkater::apply_ground_entry_reckoning` (KnownAir Exit's resets, the ground Enter's spin reset, one ground update on
+this graph tick's input and this tick's attributes) + main.cpp's landing branch: after a selection that leaves 200 / 201
+for a ground state the root is `update_roots(out, true)` on that reckoning (TU3's 82BDF530: Skeleton16417 set, 82BE0318
+re-derives the heading from the board heading alone). Either half alone bails the body-flip landing (the root turns
+against the body for one tick); together they land. This closes the OPEN note that stood at the landing branch.
+`--host-landing-reckoning` = old. MEASURED (`tiltcmp.py`, mean |lean difference| to TU3 over the on-board ticks):
+
+| recording | before | fix A | fix A + B |
+| --- | --- | --- | --- |
+| 145454 (282 ticks) | 0.0037, 37 ticks over 0.01 | 0.0026, 27 | 0.0010, 8 |
+| 164145 (first 201 ticks) | 0.0052, 45 | 0.0039, 36 | 0.0018, 14 |
+
+- 145454 airs with A + B: 5 / 63 / 70 / 65 / 46 / 65 / 46 against TU3 5 / 64 / 70 / 65 / 46 / 65 / 46 (before 66 for the
+  fourth); the deck within 0.5 cm of TU3 through the 70, 65 (k 466) and both 46-tick airs.
+- 164145: 66 / 45 / 66 against TU3 66 / 46 / 67, then the replay (6 m beside TU3's line by now) lands its fourth air on a
+  ledge and leaves the line.
+- What is left in the lean (164145 k 381..386, the board-first pop three ticks after a landing): the port's deck term
+  starts two ticks before TU3's (port lean 0.057 0.073 0.073 0.071, TU3 0.032 0.028 0.042 0.047). `SKATE3_RECKONING_TRACE=1`
+  (new HOST diagnostic, one RECKON line per ground update) shows the port with 2 wheels down and Balance 0 from k 380;
+  TU3's Processed2472 bit 24 is clear on k 381 / 382 and set again from 383, the tick its lean starts to rise. INFERRED:
+  TU3 counts one wheel there. Not fixed.
+
+### 17.6 The Nate test line under A + B
+
+The whole line no longer reaches the pop (17.3: a push 180 ticks earlier lands differently), so the pop itself was
+tested with the new order switched on at tick 500 only (`--nate-new-from 500`, HOST diagnostic; the landing is tick 507):
+
+| | TU3 | old order | A + B from tick 500 |
+| --- | --- | --- | --- |
+| 103 ticks, path | 4, 103 > 200 > 201 | 4, 103 > 200 > 201 | 4, 103 > 200 > 201 |
+| ticks in the air | 60 | 61 | 60 |
+| deck rise | 1.72 m | 1.57 | 1.53 |
+
+Fix A alone changes nothing there; Fix B gives the 60. The height against TU3 stays open.
+
+Board pitch through that pop (TU3 ticks 511..515): TU3 26.8 37.8 48.7 55.3 58.3; old order 27.6 39.3 50.7 57.1 58.6; A + B
+27.5 38.8 49.9 56.2 57.6 (largest error 2.0 -> 1.2 deg).
+
+Flick timing sweep on the line (`sweep.py --clean`, the user's skater; flick tick: air ticks / deck rise), old order | A + B
+from tick 500: 509 56 / 0.98 | 55 / 0.94; 510 59 / 1.06 | 57 / 1.01; 511 57 / 0.98 | 56 / 0.93; 512 55 / 0.91 | 50 / 0.73;
+513 48 / 0.71 | 48 / 0.69; 508 and 514..516 ordinary pops, the same in both. The window is the same five ticks; the pops are
+1-5 ticks shorter and 2-18 cm lower. So with B the port's Nate pop is closer to TU3 in air time and board angle and
+4 cm further from its height at the one known point (1.53 against 1.57, TU3 1.72). The height is the open item it was
+before (INFERRED place: the PhysicsAir -> KnownAir launch, whose start velocity is the deck's).
+
+### 17.7 What is still off after this round
+
+- 145454 take-off k 225 (the first pop after a run-jump mount, 103 x9): launch 0.04 m/s low, apex 1.3 cm low, lands a tick
+  early (63 for 64). 134349 k 862 is the same kind. Cause not found; needs the trajectory selector's values from TU3
+  (the block-recording mod has them, no recording made with it exists).
+- The pop three ticks after a landing (164145 k 381..386): the deck term two ticks early (17.5).
+- Swept query box 82777E70 has no padding, so a wheel that hovers under 5 mm above the ground and is then driven down
+  by the hook can pass through for a tick (17.2). It no longer happens in that pop; the box itself was not changed.
+- New HOST diagnostics: `SKATE3_WORLD_GATE_TRACE=1`, `SKATE3_RECKONING_TRACE=1`, `--nate-new-from N`,
+  `--host-reckoning-attributes`, `--host-landing-reckoning`; scratch tools airerr.py, tiltcmp.py, gateview.py, rundiff*.py.
