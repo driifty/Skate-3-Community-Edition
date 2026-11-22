@@ -15161,7 +15161,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         if(!taze_shown)std::cout<<"TAZED_EFFECT on (HOST negative picture)"<<std::endl;taze_shown=true;}
                                     else if(taze_shown){viewer.set_killed_it_effect({},0.f);taze_shown=false;std::cout<<"TAZED_EFFECT off"<<std::endl;}}}
                             if(const auto hud=lw_system->take_hud_message()){ // ChaseMan::ShowHUDChaseEndMessage: the central HUD text (white, no audio hook)
-                                if(menu&&menu->hud_central_screen()){menu->hud_central_screen()->show({*hud,0,"kAUDIOHOOK_NONE"},false);central_hide_frame=viewer.presented_frames()+180;}
+                                if(menu&&menu->hud_central_screen()){menu->hud_central_screen()->show({*hud,0,"kAUDIOHOOK_NONE"},false);central_hide_at=hud_clock+3.0;}
                                 std::cout<<"HUD_CENTRAL "<<*hud<<" (tazed by a pedestrian)"<<std::endl;}
                         }
                         {static const std::optional<std::uint64_t> test_at=[]()->std::optional<std::uint64_t>{char* v=nullptr;std::size_t n=0; // ==== career story ==== diagnostic: SKATE3_PLAYER_TAKEDOWN_AT=<tick> bails the player as an AI bump does
