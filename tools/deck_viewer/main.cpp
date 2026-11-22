@@ -2042,6 +2042,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool host_grind_reckoning=false; // ==== skate3-phys ==== --host-grind-reckoning: the grind reckoning in the next graph tick (old G6 lag)
         std::optional<std::array<float,4>> dump_tris; // ==== skate3-phys ==== --dump-tris X,Y,Z,R: the collision triangles within R of the point
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
+        bool pop_trace=false; // ==== nate pop ==== --pop-trace: the --pad-record trace also carries the physical skater COM and KnownAir's flight time (HOST diagnostic)
         bool host_feet_deck=false; // ==== hippy ==== --host-feet-deck: Processed2480 bits 10 / 9 (feet in the deck box, 82BF22A0) stay 0
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
         bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
@@ -2262,6 +2263,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--park-commit-test"&&i+1<argc){park_commit_test=argv[++i];continue;} // ==== park grinds ==== HOST test hook: commit a catalogue item at FRAME (park_editor::commit_test_item)
             if(arg=="--dump-tris"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--dump-tris expects X,Y,Z,R");dump_tris=v;continue;} // diagnostic
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
+            if(arg=="--pop-trace"){pop_trace=true;continue;} // ==== nate pop ==== COM / KnownAir columns in the --pad-record trace
             if(arg=="--host-feet-deck"){host_feet_deck=true;continue;} // ==== hippy ==== diagnostic: no feet-in-deck-box publication
             if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
             if(arg=="--surfaces-trace"){surfaces_trace=true;continue;} // ==== surfaces ==== per-tick vote / Processed2540 trace
@@ -4840,6 +4842,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(cas.saved()&&cas.ensure_loaded()){ // a skater saved in SKATER.P or private/cas/record.txt
                 cas_equipment={cas.record.truck,cas.record.wheel};
                 const bool custom=!(session.active&&session.regular_stance)&&party_initial_recipe.empty(); // ==== Party Play ==== a party's skater is a pro
+                // ==== nate pop ==== HOST test switch SKATE3_TEST_STYLE=N: run the record's skater with riding style N (0 = none)
+                {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_STYLE")==0&&e&&*e){cas.record.style=std::atoi(e);std::cout<<"CAS_RECORD test style "<<cas.record.style<<" (SKATE3_TEST_STYLE)\n";}std::free(e);}
                 if(graph){graph->set_truck_tightness(cas.record.truck);
                     if(custom){graph->set_customisation(cas.record.stance==1,cas.record.style);
                         graph->set_posture(cas.record.posture);cas_custom_skater=true;cas_applied_posture=cas.record.posture; // ==== skate3-phys ====
@@ -8608,7 +8612,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                               <<(physics_mode<3?modes[physics_mode]:"easy");
                     if(spawn_override)rec.script<<" --spawn "<<spawn_override->x<<','<<spawn_override->y<<','<<spawn_override->z;
                     rec.script<<" --script-input <this file>\n";
-                    rec.trace<<"tick\tbuttons\tlt\trt\tlx\tly\trx\try\tphys\tphase\ttrick_active\tstate\ttree\taction\ttrick\tx\ty\tz\tvx\tvy\tvz\tspeed\tpitch_deg\troll_deg\tyaw_deg\n";
+                    rec.trace<<"tick\tbuttons\tlt\trt\tlx\tly\trx\try\tphys\tphase\ttrick_active\tstate\ttree\taction\ttrick\tx\ty\tz\tvx\tvy\tvz\tspeed\tpitch_deg\troll_deg\tyaw_deg"
+                             <<(pop_trace?"\tcom_x\tcom_y\tcom_z\tcom_vx\tcom_vy\tcom_vz\tka_collision_time\tka_time":"")<<'\n';
                     std::cout<<"PAD_RECORD "<<base<<".script.txt / .trace.tsv\n";
                 }
                 if(lab.ticks()<rec.lab_last)rec.script<<"# tick "<<rec.count<<": the skater was reset / respawned: a replay differs from here\n";
@@ -8625,7 +8630,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 rec.trace<<t<<'\t'<<std::hex<<s.buttons<<std::dec<<'\t'<<int(s.left_trigger)<<'\t'<<int(s.right_trigger)<<'\t'<<s.left_x<<'\t'<<s.left_y<<'\t'<<s.right_x<<'\t'<<s.right_y
                          <<'\t'<<rf::state_value(state)<<'\t'<<phase_name(air)<<'\t'<<(out.doing_trick?1:0)<<'\t'<<out.state<<'\t'<<out.tree<<'\t'<<out.action_state<<'\t'<<trick
                          <<'\t'<<f(d[4])<<'\t'<<f(d[5])<<'\t'<<f(d[6])<<'\t'<<f(d[8])<<'\t'<<f(d[9])<<'\t'<<f(d[10])<<'\t'<<std::hypot(f(d[8]),f(d[10]))
-                         <<'\t'<<pitch<<'\t'<<roll<<'\t'<<yaw<<'\n';
+                         <<'\t'<<pitch<<'\t'<<roll<<'\t'<<yaw;
+                if(pop_trace){ // ==== nate pop ==== the physical skater's published COM (Processed592 / 608; the deck when there is none),
+                    // KnownAir's predicted flight time (collision time) and its time in state
+                    std::array<float,6> c{f(d[4]),f(d[5]),f(d[6]),f(d[8]),f(d[9]),f(d[10])};
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                    if(const auto* actor=lab.skater())for(unsigned k=0;k<3;++k){c[k]=f(actor->com.centre_of_mass[k]);c[3+k]=f(actor->com.velocity[k]);}
+#endif
+                    for(const float v:c)rec.trace<<'\t'<<v;
+                    rec.trace<<'\t'<<known_air.collision_time_196<<'\t'<<known_air.time_in_state_180;
+                }
+                rec.trace<<'\n';
             }
             if(pos_trace!=0u&&lab.ticks()%pos_trace==0u){const auto& d=lab.body();
                 std::cout<<"POS tick "<<lab.ticks()<<" | deck "<<f(d[4])<<','<<f(d[5])<<','<<f(d[6])<<" velocity "<<f(d[8])<<','<<f(d[9])<<','<<f(d[10])
@@ -9634,7 +9649,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"WIPEOUT_CHECK tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" board "<<frame.board_contact<<" wheels "<<frame.wheel_contact
                              <<" deck error "<<rf::native_acos(std::fmin(std::fmax(c,-1.f),1.f))<<" closing xz "<<std::hypot(local[0],local[2])<<" y "<<local[1]
                              <<" pose "<<rf::length(frame.pose_error)<<"/"<<frame.maximum_pose_error<<" regions "<<*std::max_element(frame.regions_force.begin(),frame.regions_force.end())
-                             <<" compliant "<<frame.compliant<<" balance "<<o.requests.balance<<" up_y "<<frame.animation_up[1]<<'\n';
+                             <<" compliant "<<frame.compliant<<" balance "<<o.requests.balance<<" up_y "<<frame.animation_up[1]
+                             <<" | 2468 "<<std::hex<<frame.flags_2468<<" 2472 "<<frame.flags_2472<<" 2476 "<<frame.flags_2476<<" 2484 "<<frame.flags_2484<<std::dec
+                             <<" jumpfix "<<frame.jump_fix_frames<<" count "<<o.requests.count<<" | limits air xz "<<o.s.requests.air.xz_acceleration<<" y "<<o.s.requests.air.y_acceleration
+                             <<" trick xz "<<o.s.requests.air.xz_trick<<" y "<<o.s.requests.air.y_trick<<" ground xz "<<mode.ground_xz<<" y "<<o.s.requests.ground.y_acceleration
+                             <<" flip scalars "<<o.s.requests.air.body_flip_scalar<<'/'<<o.s.requests.air.body_flip_acc_scalar<<" ignore "<<o.s.requests.air.ignore_danger_frames<<'\n';
                 }
                 if(wipeout_trace&&frame.board_contact&&rf::state_category(state)==200u){ // the bad-landing inputs (82D90D08)
                     const float into=-rf::dot3(frame.board_contact_normal,frame.deck_velocity);
