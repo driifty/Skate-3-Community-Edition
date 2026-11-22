@@ -838,6 +838,9 @@ double apt_hud_edge_offset() {
     return std::round((1280.0 - shown) / 2.0 - (96.0 - 0.075 * shown));
 }
 double apt_screen_edge_offset() { return std::max(0.0, apt_hud_edge_offset()); }
+namespace { std::string& language_slot() { static std::string language = "english"; return language; } }
+const std::string& apt_language() { return language_slot(); }
+void set_apt_language(std::string language) { language_slot() = std::move(language); }
 
 void AptPlayer::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
     emit(*root_, AptMatrix{}, AptColourTransform{}, vertices, batches);

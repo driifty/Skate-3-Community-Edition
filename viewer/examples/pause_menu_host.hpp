@@ -155,6 +155,37 @@ public:
 protected:
     bool on_input(assets::FeInput) override { return false; } // the boot host reads the pad itself
 };
+// ==== startup sequence ==== the loading tag alone over the boot's black screens (ScreenManager EnableLoadingTag(true) =
+// autosave.Load_EnableTag(true): the control's loadtag.SetLoadingVisible(true)), as the loading screen plays it.
+class BootWheel final : public assets::AptHost {
+public:
+    explicit BootWheel(std::shared_ptr<const assets::AptMovieContext> context) : context_(std::move(context)) {
+        player_ = std::make_unique<assets::AptPlayer>(context_, this);
+        const assets::AptValue tag = player_->variable(player_->root(), "loadtag");
+        const assets::AptValue args[] = {assets::AptValue::of(true)};
+        player_->call_method(tag, "SetLoadingVisible", args);
+        player_->flush_actions();
+    }
+    void update(double seconds) {
+        const double step = std::max(1u, player_->milliseconds_per_frame()) / 1000.0;
+        clock_ += seconds;
+        for (int n = 0; clock_ >= step && n < 16; ++n) { clock_ -= step; player_->advance(); }
+    }
+    void render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const { player_->render(vertices, batches); }
+    assets::AptValue global(std::string_view name) override {
+        if (name == "Screen_EdgeOffset") return assets::AptValue::of(assets::apt_screen_edge_offset());
+        for (const char* object : {"ScreenManager", "Game", "Audio"}) if (name == object) return assets::AptValue::path("_global." + std::string(name));
+        return {};
+    }
+    assets::AptValue invoke(const assets::AptValue&, std::string_view method, std::span<const assets::AptValue>) override {
+        if (method == "GetPlatform") return assets::AptValue::path("_global.Platform_XBOX360"); // the control's Xbox 360 wheel
+        return {};
+    }
+private:
+    std::shared_ptr<const assets::AptMovieContext> context_;
+    std::unique_ptr<assets::AptPlayer> player_;
+    double clock_ = 0;
+};
 
 class PauseMenuHost {
 public:
@@ -171,6 +202,10 @@ public:
     // ==== startup sequence ==== the boot screens (PauseMenuOptions::boot_screens; null when not loaded) and the black screen
     // they are drawn on, over everything but a movie (the game's world and HUD are not shown during the boot)
     BootScreen* boot_screen(bool press_start)const{return press_start?boot_press_.get():boot_legal_.get();}
+    BootScreen* boot_language()const{return boot_language_.get();}       // FE state 47 (languages/languageselect)
+    assets::ChoicePopup* boot_warning()const{return boot_warning_.get();} // popup template 0x17 (popup/save_warning)
+    assets::ChoicePopup* boot_scan()const{return boot_scan_.get();}       // the DLC scan's popup (sk8popup, ID_DLC_REGISTERING)
+    void set_boot_wheel(bool on){boot_wheel_on_=on;}                      // EnableLoadingTag: the blue loading wheel, bottom right
     void set_boot_black(bool on){boot_black_=on;}
     bool boot_black()const{return boot_black_;}
     // Returns null when no core_menu movie is available (the host runs without a menu).
@@ -267,6 +302,12 @@ public:
         if(end_magazine_&&end_magazine_->is_open())return end_magazine_.get();
         if(end_teams_&&end_teams_->is_open())return end_teams_.get();
         if(end_failed_&&end_failed_->is_open())return end_failed_.get();return nullptr;}
+    // ==== peds ==== Sk8::FE::ChaseArrowMan (Render 825E2B80, the HUD pass): the arrows over the pedestrians angry at the player, screen
+    // sprites the gameplay host places each frame. (x, y): the anchor in UI NDC (y down); `size`: the 64 px quad's side in NDC y units;
+    // `angle`: radians the sprite turns about the anchor (0 on screen; off screen it points at the pedestrian); `aspect` width / height.
+    struct ChaseArrowSprite { float x = 0.f, y = 0.f, size = 0.f, angle = 0.f, aspect = 16.f / 9.f; std::uint32_t texture = 0; };
+    void set_chase_arrows(std::vector<ChaseArrowSprite> sprites){chase_arrows_=std::move(sprites);}
+    std::vector<ChaseArrowSprite> chase_arrows_;
     bool end_challenge_active()const{return open_end_screen()!=nullptr;}
     bool presentation_locked()const{return presentation_lock_;} // ==== challenge result ==== Progression.LockForPresentation: the game is paused
     bool presentation_lock_=false;
@@ -1226,6 +1267,16 @@ public:
         if(hud_spotfound_){if(!pause_fe->active()&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
             for(const auto& cue:std::exchange(hud_spotfound_->sounds,{}))dispatch_sound(cue);}
         if(hud_tutorial_&&!hud_off&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
+        if(!hud_off&&!loading_outro)for(const auto& a:chase_arrows_){ // ==== peds ==== ChaseArrowMan: RenderOnScreenArrow 825E31F8 / RenderOffScreenArrow 825E2DF0
+            // the quad hangs below its anchor, its corners turned by pi (RotatePoint): the picture upside down (uv turned over)
+            const float hw=a.size*.5f,h=a.size,c=std::cos(a.angle),s=std::sin(a.angle);
+            const float corners[6][4]={{-hw,0.f,1.f,1.f},{hw,0.f,0.f,1.f},{hw,h,0.f,0.f},{-hw,0.f,1.f,1.f},{hw,h,0.f,0.f},{-hw,h,1.f,0.f}};
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            for(const auto& k:corners){render::UiVertex v;const float rx=k[0]*c-k[1]*s,ry=k[0]*s+k[1]*c;
+                v.position[0]=a.x+rx/a.aspect;v.position[1]=a.y+ry;v.uv[0]=k[2];v.uv[1]=k[3];
+                v.colour[0]=v.colour[1]=v.colour[2]=v.colour[3]=1.f;v.texture=a.texture;pause_vertices.push_back(v);}
+            pause_batches.push_back(render::UiBatch{first,6u,false});
+        }
         if(!loading_outro)party_black(party_fade_[1]); // ==== Party Play ==== the FE loading fader (set_party_fade), over the HUD
         party_fade_={0.f,0.f};
         for(auto* screen:{end_challenge_.get(),end_failed_.get(),end_table_.get(),end_throwdown_.get(),end_photo_.get(),end_teams_.get(),end_magazine_.get()})if(screen&&screen->is_open()){screen->update(dt);if(!pause_fe->active()&&!loading_outro)screen->render(pause_vertices,pause_batches);} // end-of-challenge result
@@ -1297,7 +1348,10 @@ public:
                     v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=1.f;v.texture=*movie_slot_;pause_vertices.push_back(v);}
                 pause_batches.push_back(render::UiBatch{first,6u,false});
             }
-            for(auto* screen:{boot_legal_.get(),boot_press_.get()})if(screen&&screen->is_open()){screen->update(dt);screen->render(pause_vertices,pause_batches);}
+            const bool past_title=boot_wheel_on_||(boot_warning_&&boot_warning_->is_open())||(boot_scan_&&boot_scan_->is_open()); // FE 22 popped: its outro is cut
+            for(auto* screen:std::initializer_list<assets::RetailScreen*>{boot_language_.get(),boot_legal_.get(),boot_press_.get(),boot_warning_.get(),boot_scan_.get()})
+                if(screen&&screen->is_open()){screen->update(dt);if(!(past_title&&screen==boot_press_.get()))screen->render(pause_vertices,pause_batches);}
+            if(boot_wheel_&&boot_wheel_on_){boot_wheel_->update(dt);boot_wheel_->render(pause_vertices,pause_batches);}
         }
         if(movie_overlay_&&movie_slot_){ // ==== story movies ==== last, over the HUD and the menus
             const auto quad=[&](float half_w,float half_h,float shade){
@@ -1431,6 +1485,49 @@ private:
     std::filesystem::path db_path_;
     std::optional<assets::ProfileProgression> career_progression_;
 
+    // The FE strings of `language` (LanguageManager::LoadLanguage 82D083D8: data\fe\languages\<language>\LANGUAGE_<Name>_Global /
+    // _HISTOGRAM_skate3ng.BIN from miscboot.big), then every installed DLC pack's strings in that language as fallbacks.
+    static std::shared_ptr<assets::AptLocalization> build_localization(const assets::RetailFrontendFiles& frontend_files,const std::string& language){
+        const auto [global_bytes,histogram_bytes]=frontend_files.language(language);
+        auto localization=std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(global_bytes,histogram_bytes));
+        std::vector<std::shared_ptr<assets::AptLocalization>> dlc_strings;
+        // ==== DLC ==== every installed pack's strings (TU3 loads dlcbig:data\fe\languages\<lang>\*.BIN, sub_826DAB98), e.g.
+        // the DLC clothing names Edit Skater shows (ID_CAC_PART_...): LANGUAGE_English_<x>_skate3ng-dlc_<x>.BIN + its HISTOGRAM
+        const std::string folder="data/fe/languages/"+language+"/";
+        for(const auto& big:assets::find_dlc_bigs())try{
+            const assets::BigArchive pack(big);
+            const assets::BigEntry* category=nullptr;const assets::BigEntry* histogram=nullptr;
+            for(const auto& e:pack.entries()){
+                std::string p=e.path;for(auto& c:p)c=c=='\\'?'/':static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if(!p.starts_with(folder)||!p.ends_with(".bin"))continue;
+                (p.find("_histogram_")!=std::string::npos?histogram:category)=&e;
+            }
+            if(category&&histogram)dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(pack.read(*category),pack.read(*histogram))));
+        }catch(const std::exception& e){std::cerr<<"DLC strings of "<<big.string()<<" unavailable: "<<e.what()<<'\n';}
+        for(std::size_t k=dlc_strings.size();k-->1;)dlc_strings[k-1]->set_fallback(dlc_strings[k]);
+        if(!dlc_strings.empty())localization->set_fallback(dlc_strings.front());
+        return localization;
+    }
+public:
+    // ==== startup sequence ==== FrontEndManager::ChangeLanguage 825DF1B8 (the boot's language select): the strings of every screen
+    // reloaded in place (the screens keep the pointer), the crossbar's rows named again. Audio and movies stay English (TU3's other
+    // folders are not traced).
+    void set_language(const std::string& language){
+        if(language==assets::apt_language())return;
+        try{
+            const assets::RetailFrontendFiles files(db_path_.parent_path());
+            auto fresh=build_localization(files,language);
+            assets::set_apt_language(language);
+            if(pause_localization)*pause_localization=std::move(*fresh);else pause_localization=fresh;
+            if(crossbar_model&&crossbar_tables){
+                const auto progress=crossbar_model->progression;const auto facts=crossbar_model->facts;const auto mode=crossbar_model->mode().key;
+                *crossbar_model=assets::CrossbarMenuModel(*crossbar_tables,pause_localization.get(),mode);
+                crossbar_model->progression=progress;crossbar_model->facts=facts;
+            }
+            std::cout<<"LANGUAGE "<<language<<" (the front end's strings reloaded)\n";
+        }catch(const std::exception& e){std::cout<<"LANGUAGE "<<language<<" not loaded: "<<e.what()<<" (kept "<<assets::apt_language()<<")\n";}
+    }
+private:
     void build(PauseMenuOptions& o, const assets::RetailFrontendFiles& frontend_files) {
         roster_unlocks_=o.unlocked_skater_recipes;roster_all_=o.all_skaters;
         audio_volume=std::clamp(o.audio_volume,0.f,1.f);mute_audio=o.mute_audio;
@@ -1458,23 +1555,7 @@ private:
         const std::filesystem::path authored_root="data/fe";
         const auto legacy_images=resolve_demo_asset("work/retail-ui/authored/source/images");
         const std::filesystem::path buttons_path=authored_root/"source/images/buttons/xbox360/buttons.rx2";
-        const auto [global_bytes,histogram_bytes]=frontend_files.language("english");
-        pause_localization=std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(global_bytes,histogram_bytes));
-        std::vector<std::shared_ptr<assets::AptLocalization>> dlc_strings;
-        // ==== DLC ==== every installed pack's English strings (TU3 loads dlcbig:data\fe\languages\<lang>\*.BIN, sub_826DAB98), e.g.
-        // the DLC clothing names Edit Skater shows (ID_CAC_PART_...): LANGUAGE_English_<x>_skate3ng-dlc_<x>.BIN + its HISTOGRAM
-        if(pause_localization)for(const auto& big:assets::find_dlc_bigs())try{
-            const assets::BigArchive pack(big);
-            const assets::BigEntry* category=nullptr;const assets::BigEntry* histogram=nullptr;
-            for(const auto& e:pack.entries()){
-                std::string p=e.path;for(auto& c:p)c=c=='\\'?'/':static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                if(!p.starts_with("data/fe/languages/english/")||!p.ends_with(".bin"))continue;
-                (p.find("_histogram_")!=std::string::npos?histogram:category)=&e;
-            }
-            if(category&&histogram)dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(pack.read(*category),pack.read(*histogram))));
-        }catch(const std::exception& e){std::cerr<<"DLC strings of "<<big.string()<<" unavailable: "<<e.what()<<'\n';}
-        for(std::size_t k=dlc_strings.size();k-->1;)dlc_strings[k-1]->set_fallback(dlc_strings[k]);
-        if(pause_localization&&!dlc_strings.empty())pause_localization->set_fallback(dlc_strings.front());
+        pause_localization=build_localization(frontend_files,assets::apt_language());
         // data/fe/fonts/*.bmpFont, bound by their Family field.
         for(const char* font_stem:{"futuraheavy","futurashadow","futuraoverprint","futuraglow"}) {
             const auto metrics_path=std::filesystem::path("data/fe/fonts")/(std::string(font_stem)+".bmpFont");
@@ -2144,7 +2225,22 @@ private:
             if(const auto legal=load_movie("source/screens/bootflow/esrb")){boot_legal_=std::make_unique<BootScreen>(legal,"ESRB");configure_screen(*boot_legal_);}
             else std::cout<<"BOOT no bootflow/esrb movie in the front end\n";
             if(const auto press=load_movie("source/screens/bootflow/pressstart")){boot_press_=std::make_unique<BootScreen>(press,"PressStart");configure_screen(*boot_press_);}
-            else std::cout<<"BOOT no bootflow/pressstart movie in the front end\n";}
+            else std::cout<<"BOOT no bootflow/pressstart movie in the front end\n";
+            // FE state 47 FrontEndState_LanguageSelect (screen 94), the autosave warning (popup template 0x17, style 1 = screen 4
+            // Sk8AutoSavePopup), the DLC scan's option-less sk8popup (StateDLCFlow::EnumerateDLC 82702428) and the loading tag.
+            if(const auto language=load_movie("source/screens/languages/languageselect")){boot_language_=std::make_unique<BootScreen>(language,"LanguageSelect");configure_screen(*boot_language_);}
+            else std::cout<<"BOOT no languages/languageselect movie in the front end\n";
+            if(const auto warning=load_movie("source/screens/popup/save_warning"))try{
+                boot_warning_=std::make_unique<assets::ChoicePopup>(warning);configure_screen(*boot_warning_);
+                boot_warning_->title_id="ID_COMMON_WARNING_TITLE";boot_warning_->description_id="MC_AUTOSAVE_WARNING2_PS3";boot_warning_->options={"ID_COMMON_OK"};boot_warning_->cancelable=false;
+            }catch(const std::exception& e){std::cout<<"BOOT autosave warning unavailable: "<<e.what()<<'\n';}
+            if(const auto scan=load_movie("source/screens/popup/sk8popup"))try{
+                boot_scan_=std::make_unique<assets::ChoicePopup>(scan);configure_screen(*boot_scan_);
+                boot_scan_->title_id="ID_MAIN_MENU_DOWNLOADABLE_CONTENT";boot_scan_->description_id="ID_DLC_REGISTERING";boot_scan_->options={};boot_scan_->cancelable=false;
+            }catch(const std::exception& e){std::cout<<"BOOT DLC scan popup unavailable: "<<e.what()<<'\n';}
+            if(const auto wheel=load_movie("source/controls/autosave"))try{boot_wheel_=std::make_unique<BootWheel>(wheel);}
+                catch(const std::exception& e){std::cout<<"BOOT loading tag unavailable: "<<e.what()<<'\n';}
+        }
         if(const auto fso=load_movie("source/screens/main/freeskate_options"))freeskate_options=std::make_unique<assets::FreeSkateOptionsScreen>(fso,freeskate_model);
         if(const auto autosave=load_movie("source/controls/autosave"))try{save_indicator_=std::make_unique<assets::SaveIndicator>(autosave);} // ==== saves ==== the save icon
             catch(const std::exception& error){std::cerr<<"SAVE_ICON "<<error.what()<<'\n';}
@@ -2465,6 +2561,7 @@ private:
     std::optional<std::uint32_t> portrait_slot_;
     bool cutscene_=false;float screen_fade_=0.f;bool screen_fade_white_=false;
     std::unique_ptr<BootScreen> boot_legal_,boot_press_;bool boot_black_=false; // ==== startup sequence ====
+    std::unique_ptr<BootScreen> boot_language_;std::unique_ptr<assets::ChoicePopup> boot_warning_,boot_scan_;std::unique_ptr<BootWheel> boot_wheel_;bool boot_wheel_on_=false;
     std::optional<std::uint32_t> movie_slot_;bool movie_overlay_=false;float movie_aspect_=16.f/9.f,movie_screen_aspect_=16.f/9.f;
     std::optional<std::uint32_t> photo_backdrop_slot_; // ==== skater photo ==== the photo's background (kPortraitWidth x kPortraitHeight)
     std::unique_ptr<assets::ObjectDropperScreen> object_dropper_;

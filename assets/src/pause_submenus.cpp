@@ -1414,8 +1414,16 @@ std::optional<AptValue> ChoicePopup::native(std::string_view object, std::string
         return AptValue{};
     }
     if (object != "Popup") return std::nullopt;
-    if (method == "GetDescription") return AptValue::of(description_id);
-    if (method == "GetTitle") return AptValue::of(title_id);
+    // TU3's Popup.GetDescription / GetTitle hand over the template's string id and its FE localizes any key the language table has
+    // (the boot's autosave warning: MC_AUTOSAVE_WARNING2_PS3, in LANGUAGE_<Name>_Global); the port's text rule localizes only ID_
+    // keys, so another key is passed resolved, as literal text (as TrickGuideScreen::shown does).
+    const auto shown = [&](const std::string& key) -> std::string {
+        if (key.empty() || key.front() == '#' || key.starts_with("ID_") || !localize) return key;
+        const auto text = localize(key);
+        return text.empty() ? key : "#" + utf8(text);
+    };
+    if (method == "GetDescription") return AptValue::of(shown(description_id));
+    if (method == "GetTitle") return AptValue::of(shown(title_id));
     if (method == "GetNumOptions") return AptValue::of(static_cast<int>(options.size()));
     if (method == "GetOption") {
         const auto i = static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)));

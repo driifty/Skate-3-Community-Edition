@@ -1,3 +1,25 @@
+PLAYTEST BUG PASS bugfix-nov20b, round 3 (2026-11-21, same side session, after main 4679716; NOT merged, not pushed).
+- 0c6d52f board hits: a thrown (RT) or loose board hits pedestrians at the board's own speed (TU3 has no swing; the board is the
+  player's). SKATE3_LW_DIAG ped_at=X,Z test key, SKATE3_TRACE_BOARD_HITS.
+- bb1a076 + 2b16686 startup like TU3: language select first (FE 47; reloads the FE strings: assets::apt_language), the legal
+  screen's PAL frame (no ESRB), EA, Press Start, the autosave warning (popup 0x17; MC_ keys now localized in popups), DLC scan.
+- 4738bcc pause: the world sounds go quiet while the game is held and through loading (TU3 MixMap Pause object 7; HOST gate on the
+  world voices in the engine mixer: AudioEngine::set_world_open; FE splices, music and ambience play on).
+- Checks: Release build, ctest 221 / 221; hidden runs for each (research/BUGFIX_NOV20B.md "Round 3"). Nobody has played round 3.
+- 81beef72 angry-ped arrows: TU3 ChaseArrowMan sprites (arrow_warn yellow / arrow_chase red / arrow_giveup from fedynamic.big)
+  over warned / chasing peds; lw::System::chase_arrows -> main.cpp camera projection -> PauseMenuHost::set_chase_arrows.
+- RB shove (commit after 81beef72): off board, RB with a ped in TU3's zone plays the Shove clip (board in hand = the _BRD swings,
+  no board = pushes) and the strike knocks him down (82D7A440 / 82DB7E38 / 82E38CC0); GraphSkater::shove_query / take_shove_hit,
+  lw::System::shove_target / shoved; SKATE3_TRACE_SHOVE. Checked hidden (no-board strike at 7 m/s; board swing knocks by contact).
+- Women (TU3 fleeperp / tazeperp rows): 2nd hit = she runs 15 m away from the skater, 3rd = warn, then she draws a tazer and the
+  taze bails the skater (ForceWipeOut = the takedown push). Diag key ped_female=1.
+- Ped voices (livingworldspeech.big: TU3 audio state -> SPCH event, voices from livingworld_models / aud_characteristics, gates,
+  two streams, positioned; ped_speech.hpp) and the tazer model (tasergun_lw from worlddmo.big DMO_Global, assets
+  decode_arena_meshes, hand_props.hpp, on RightHandProp). SKATE3_PED_SPEECH=0 mutes them (diagnostics).
+- 9a0f4869 + ee78d13d taze screen: the central HUD "Tazed!" (ID_CHASE_TAZER_1 / _2 like TU3) and a negative picture while a
+  pedestrian tazes the player (HOST stand-in: the user says the real game does it; two IDA traces found no TU3 source).
+  Test keys SKATE3_LW_DIAG ped_taze=1|S, ped_recipe=NAME. The user played it: "tazer fix is good".
+
 CAREER-STORY PHOTO RESULT + KILL IT CARD + STAMP TIMER MERGED INTO MAIN c3735724 (2026-11-21, coordinator; user compared our.mp4
 with retail animation.mp4 of First Thrasher Photo, then "Merge into main").
 - career-story took main 103d994 (bugfix-nov20b) first (no conflicts; ctest 222 / 222; photo smoke run), then merged as c3735724.

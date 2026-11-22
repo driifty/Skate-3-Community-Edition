@@ -83,6 +83,8 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "session_marker.hpp" // ==== session marker ====
 #include "cas_live_skater.hpp" // ==== Create-A-Skater ====
 #include "marquee_skater.hpp" // ==== Free Play characters ====
+#include "hand_props.hpp"     // ==== peds ==== the tazer a woman draws (tasergun_lw from worlddmo.big)
+#include "ped_speech.hpp"     // ==== peds ==== the pedestrians' voices (livingworldspeech.big)
 #include "cas_photo.hpp" // ==== skater photo ====
 #include "skate3/assets/skater_photo.hpp" // ==== skater photo ====
 #include "skate3/render/png_writer.hpp" // ==== skater photo ==== SKATE3_PHOTO_DUMP
@@ -1797,6 +1799,9 @@ bool keyboard_pad_uses_arrows(const skate3::input::pad::Manager& pads) {
 }
 int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTravelRequest>& next_map,const std::optional<MapTravelRequest>& arrival,std::shared_ptr<void>& carried_window,std::shared_ptr<void>& carried_renderer,std::unique_ptr<viewer::host::PauseMenuHost>& carried_loader) {
     const auto run_load_began=std::chrono::steady_clock::now();
+    // ==== pause ==== a scene that ends (map travel, Edit Skater, the Free Play set) leaves its world sounds silent through the loading
+    // screen (TU3: AudioSystem::UnloadInGameData 82487CD0 stops them); the next scene's first game tick opens the gate again.
+    struct WorldSoundGate{~WorldSoundGate(){if(viewer::audio::rwac::AudioEngine::enabled())viewer::audio::rwac::AudioEngine::get().set_world_open(false);}} world_sound_gate;
     const int load_run=++g_load_run;const std::string load_kind=load_timing_kind(arrival);
     std::cout<<"LOAD_TIMING run="<<load_run<<" begin t_ms="<<load_timing_now()<<" kind="<<load_kind
              <<" since_request_ms="<<(arrival?std::chrono::duration<double,std::milli>(run_load_began-arrival->requested_at).count():load_timing_now())<<'\n';
@@ -3005,12 +3010,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 if(added||missing){std::cout<<"SIGNUP_CHARACTERS "<<district<<" ("<<npc_tables.source<<"): "<<added<<" placed";if(missing){std::cout<<", "<<missing<<(npc_tables.retail?" whose recipe did not build from marquee.big:":" without a converted model:");for(const auto& a:absent)std::cout<<' '<<a;}std::cout<<'\n';}
             }
+            if(options.game_big_dir)try{ // ==== peds ==== the tazer hand prop (livingworld_handprops tazr -> tasergun_lw, built once)
+                const auto prop_db=assets::shared_attrib_database(*options.game_big_dir/"db.big");
+                if(const auto prop=viewer::host::build_hand_prop(*prop_db,options.game_big_dir->parent_path(),"tazr",std::filesystem::path("private/cas/marquee"))){
+                    Mat4 place{};for(std::size_t k=0;k<16;++k)place[k]=prop->place[k];
+                    lw_system->set_tazer_prop(prop->bundle,place);}
+            }catch(const std::exception& error){std::cout<<"HAND_PROP tazr unavailable: "<<error.what()<<'\n';}
             for(const auto& m:lw_system->models())options.extra_actor_models.push_back(m);
             // TU3 character LOD (research/RENDER_CULL_LOD.md 1.4): rendering/renderview 0xF412FC7B191F16C8, the distances
             // SceneRenderView::GetLODDistancesFromAttrib 827E1AD8 reads; without them every pedestrian stays LOD 0.
             if(options.game_big_dir)try{
                 const auto db_shared = assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
                 if(lw_peds)lw_system->load_animation_sets(db,*lw_peds); // the pedestrian locomotion's clips, branch windows and speed tables
+                lw_system->load_voices(db); // ==== peds ==== each pedestrian recipe's voice (livingworld_models -> aud_characteristics)
                 const auto* view=db.find_collection("rendering","renderview");
                 const auto field=view?db.resolve_field(*view,0xF412FC7B191F16C8ull):std::nullopt;
                 if(field&&field->value&&field->value->array&&field->value->array->items.size()>=3){
@@ -3610,7 +3622,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
         std::unique_ptr<viewer::StartupMovie> story_movie;double story_movie_seconds=0;WORD story_movie_buttons=0;std::string story_movie_name;
         // ==== startup sequence ==== stage 0 ESRB, 1 the EA / Black Box movie, 2 Press Start, 3 its outro (the game held until it ends)
-        struct BootSequence{int stage=0;double ms=0,ready_ms=0;WORD buttons=0;bool entered=false,ready=false,outro=false;
+        struct BootSequence{int stage=10;double ms=0,ready_ms=0;WORD buttons=0;bool entered=false,ready=false,outro=false;int row=0;double idle_ms=0; // stage 10: the language select first
                             std::unique_ptr<viewer::StartupMovie> movie;double interrupt_ms=0;assets::SkateTexture picture;};
         std::optional<BootSequence> boot_seq;
         bool boot_wait_release=false; // after the boot: the pad reaches the menus once every button is up (the Start that ended it)
@@ -4113,6 +4125,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     done(std::move(shot),std::move(thumb));});
             };
         }
+        std::array<std::uint32_t,4> chase_arrow_slots{~0u,~0u,~0u,~0u}; // ==== peds ==== the arrow textures (warn, chase, tired, give up) in the APT table
         if(menu){
             const bool same=preloader&&loading_host&&menu->same_ui_textures(*loading_host);
             const std::size_t ui_texture_count_before_trail=menu->texture_count();
@@ -4196,6 +4209,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else std::cout<<"PARTICLES texture "<<d->texture<<" ("<<d->name<<", type "<<t<<") is not in particletextures.rx2: not drawn (PROVISIONAL, TU3 draws its missing-texture asset)\n";}
                     std::cout<<"PARTICLES textures: "<<loaded<<" from miscboot.big particletextures.rx2\n";}
             }catch(const std::exception& e){std::cout<<"PARTICLES textures unavailable: "<<e.what()<<'\n';}
+            if(options.game_big_dir&&lw_system)try{ // ==== peds ==== ChaseArrowMan's four arrows (825D6EC0: arrow_warn / arrow_chase / arrow_tired /
+                // arrow_giveup .Texture), the retail fedynamic.big's arrow_*.rx2, read in place
+                const assets::BigArchive fe(*options.game_big_dir/"fedynamic.big");
+                std::size_t loaded=0;
+                for(std::size_t k=0;k<chase_arrow_slots.size();++k){
+                    static constexpr std::array<const char*,4> kNames{"arrow_warn","arrow_chase","arrow_tired","arrow_giveup"};
+                    const std::string file=std::string(kNames[k])+".rx2";
+                    for(const auto& e:fe.entries()){
+                        std::string p=e.path;for(auto& c:p)c=c=='\\'?'/':static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if(!(p.size()>=file.size()+1&&p.ends_with("/"+file)))continue;
+                        if(auto tex=assets::decode_rx2_texture(fe.read(e),std::string(kNames[k])+".Texture")){chase_arrow_slots[k]=menu->add_texture(std::move(*tex));++loaded;}
+                        break;
+                    }
+                }
+                std::cout<<"CHASE_ARROWS "<<loaded<<" of 4 arrow textures from fedynamic.big\n";
+            }catch(const std::exception& e){std::cout<<"CHASE_ARROWS unavailable: "<<e.what()<<'\n';}
             const bool ui_texture_table_changed=menu->texture_count()!=ui_texture_count_before_trail;
             if(ui_texture_table_changed)std::cout<<"MISSION_TRAIL texture table extended from "<<ui_texture_count_before_trail<<" to "<<menu->texture_count()<<"; reuploading APT descriptors"<<'\n';
             if(ui_texture_table_changed||(!same&&!reused_menu_resources))menu->upload(viewer);
@@ -8400,9 +8429,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::optional<std::array<float,4>> suggested;
             if(game_owner&&air==Air::air)suggested=trajectory->suggested_normal();
             try{
+                if(!graph->shove_query)graph->shove_query=[&lw_system](const std::array<float,3>& point)->std::optional<gs::GraphSkater::ShoveTarget>{
+                    if(!lw_system)return std::nullopt; // ==== shove ==== LivingWorld::Manager's pedestrian in reach (826BED80)
+                    const auto c=lw_system->shove_target(point);if(!c)return std::nullopt;
+                    return gs::GraphSkater::ShoveTarget{static_cast<std::uint32_t>(c->ped),c->position,c->velocity};};
                 out=graph->tick(lab,phase,tick_pads,tick_device,suggested,game_owner?&publication:nullptr,
                                 game_owner&&known_air_call_pending?&known_air_call:nullptr,grind_call?&*grind_call:nullptr,
                                 biped_call?&*biped_call:nullptr); // ==== offboard ====
+                if(const auto shove=graph->take_shove_hit();shove&&lw_system){ // ==== shove ==== 8275F0D8: the strike reaches the pedestrian
+                    const bool down=lw_system->shoved(shove->id,shove->velocity);
+                    std::cout<<"SHOVE tick "<<lab.ticks()<<" pedestrian "<<shove->id<<" velocity "<<shove->velocity[0]<<','<<shove->velocity[1]<<','<<shove->velocity[2]
+                             <<(down?" knocked down":" (already down)")<<'\n';}
                 audio_deck_impact=out.deck_impact;graph_tree_name=out.tree;
                 audio_is_dark=(out.attribute_flags_2484&0x0020'0000u)!=0u;
                 audio_deck_surface=out.deck_audio_surface;
@@ -13416,6 +13453,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     b.ms+=step_ms;
                     const auto next=[&](int stage){b.stage=stage;b.ms=0;b.entered=false;};
                     menu->set_boot_black(true);
+                    if(b.stage==10){ // ==== startup sequence ==== FE state 47 FrontEndState_LanguageSelect (research/BUGFIX_NOV20B.md, boot): StateBootFlow
+                        // pushes it on every boot before the legal screen. ReceiveInput 82639440: up / down wrap over the 6 rows (SetState(row)),
+                        // A = FrontEndManager::ChangeLanguage(row's language) and PopState; OnUpdate 82639400: 10 s with no input pops it unchanged.
+                        auto* select=menu->boot_language();
+                        static constexpr std::array<const char*,6> kLanguages{"english","french","italian","german","spanish","dutch"}; // the rows (table 821FC8D4)
+                        if(!b.entered){b.entered=true;b.row=0;b.idle_ms=0;if(select){select->open();}std::cout<<"BOOT_STAGE language select"<<(select?"":" (no movie)")<<std::endl;}
+                        if(!select)next(0);
+                        else if(select->ready()){
+                            if(viewer.key_pressed(VK_UP))pressed|=XINPUT_GAMEPAD_DPAD_UP;
+                            if(viewer.key_pressed(VK_DOWN))pressed|=XINPUT_GAMEPAD_DPAD_DOWN;
+                            b.idle_ms+=step_ms;
+                            if(pressed&(XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN)){
+                                b.row=(b.row+((pressed&XINPUT_GAMEPAD_DPAD_DOWN)?1:5))%6;b.idle_ms=0;select->send_state(b.row);
+                                std::cout<<"BOOT language row "<<b.row<<" ("<<kLanguages[static_cast<std::size_t>(b.row)]<<")"<<std::endl;}
+                            if(pressed&XINPUT_GAMEPAD_A){menu->set_language(kLanguages[static_cast<std::size_t>(b.row)]);select->close();std::cout<<"BOOT language "<<kLanguages[static_cast<std::size_t>(b.row)]<<" chosen"<<std::endl;next(0);}
+                            else if(b.idle_ms>=10000.){select->close();std::cout<<"BOOT language select timed out (kept "<<assets::apt_language()<<")"<<std::endl;next(0);}
+                        }else if(b.ms>=5000.){select->close();next(0);} // HOST safety: no IntroComplete
+                    }
                     if(b.stage==0){
                         auto* legal=menu->boot_screen(false);
                         if(!b.entered){b.entered=true;if(legal)legal->open();std::cout<<"BOOT_STAGE ESRB"<<(legal?"":" (no movie)")<<std::endl;}
@@ -13468,13 +13523,34 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else{
                             if(!b.ready&&(press->ready()||b.ms>=5000.)){b.ready=true; /* HOST safety: ready after 5 s without IntroComplete */ b.ready_ms=b.ms;menu->queue_fe_record("titlescreen_startfx");press->send_state(1);}
                             if(b.ready&&b.ms-b.ready_ms>=1500.&&(pressed&(XINPUT_GAMEPAD_START|XINPUT_GAMEPAD_A))!=0){
-                                menu->queue_fe_record("titlescreen_start");press->send_state(2);std::cout<<"BOOT Press Start accepted"<<std::endl;next(3);b.entered=true;b.outro=false;}
+                                menu->queue_fe_record("titlescreen_start");press->send_state(2);std::cout<<"BOOT Press Start accepted"<<std::endl;next(5);}
                         }
                     }
-                    if(b.stage==3){
-                        auto* press=menu->boot_screen(true);
-                        if(!b.outro&&b.ms>=1400.){b.outro=true;if(press)press->close();}
-                        if(b.outro&&(!press||!press->is_open()||b.ms>=4400.))next(4); // HOST safety: the outro gets 3 s at most
+                    // ==== startup sequence ==== after Start (sub_826FE1D8): FE 22 popped at once (its outro is cut), then OpenPopup(template 0x17)
+                    // = the autosave warning (popup/save_warning, MC_AUTOSAVE_WARNING2_PS3, one option; FE sound 0x17CECF40 on open), every boot.
+                    // A: StateBootFlow::MainFEState -> StateDLCFlow::EnumerateDLC 82702428: black with the loading tag, the option-less sk8popup
+                    // ID_DLC_REGISTERING while DLC::Manager enumerates the packages (no minimum time in TU3; HOST 0.4 s so it is seen), black
+                    // with the tag again, then the game (TU3 shows the loading screen; the port has loaded the world before the boot).
+                    if(b.stage==5){
+                        auto* warning=menu->boot_warning();
+                        if(!b.entered){b.entered=true;if(auto* press=menu->boot_screen(true);press&&press->is_open())press->close();
+                            if(warning){warning->open();menu->queue_fe_sound(0x17CECF40u);}std::cout<<"BOOT_STAGE autosave warning"<<(warning?"":" (no movie)")<<std::endl;}
+                        if(!warning)next(6);
+                        else if(warning->ready()&&(pressed&XINPUT_GAMEPAD_A)){warning->close();std::cout<<"BOOT autosave warning: Continue"<<std::endl;next(6);}
+                    }
+                    if(b.stage==6){ // black with the loading tag (EnableLoadingTag(true)) until the DLC flow's popup
+                        if(!b.entered){b.entered=true;menu->set_boot_wheel(true);}
+                        if(b.ms>=600.)next(7);
+                    }
+                    if(b.stage==7){
+                        auto* scan=menu->boot_scan();
+                        static std::size_t dlc_packs=0;
+                        if(!b.entered){b.entered=true;if(scan)scan->open();dlc_packs=assets::find_dlc_bigs().size(); // DLC::Manager's enumeration: the port's pack scan
+                            std::cout<<"BOOT_STAGE scanning for downloadable content: "<<dlc_packs<<" pack(s)"<<(scan?"":" (no movie)")<<std::endl;}
+                        if(b.ms>=400.){if(scan&&scan->is_open())scan->close();next(8);}
+                    }
+                    if(b.stage==8){
+                        if(b.ms>=400.){menu->set_boot_wheel(false);next(4);}
                     }
                     if(b.stage==4){menu->set_boot_black(false);boot_seq.reset();boot_wait_release=true;std::cout<<"BOOT done: play"<<std::endl;}
                     menu_buttons=0; // nothing reaches the pause menu (Start would open it) during the boot
@@ -14230,6 +14306,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool held = paused || (menu_open && !poster_settling) || scene_picker || debug_cam.has_value() || boot_seq.has_value() // the debug camera freezes the game; ==== startup sequence ==== the boot holds it
                               || (menu && menu->presentation_locked()); // ==== challenge result ==== LockForPresentation: PauseMan::Push(6) under the result card
             pad_sim_held=held; // ==== pad poll rate ==== the next frame reads on the tick (not held) or on the timer clock (held)
+            // ==== pause ==== the world sounds go quiet while the game is held (the MixMap Pause object's gate, AudioEngine::set_world_open);
+            // the Replay Editor plays its own sound (TU3: IsInReplay keeps the Pause object off)
+            if(viewer::audio::rwac::AudioEngine::enabled())viewer::audio::rwac::AudioEngine::get().set_world_open(!held||(menu&&menu->replay_active()));
             if (held) {
                 accumulator = 0.0;
             } else if (record_script && !record_dir && script_realtime) {
@@ -15013,9 +15092,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // ==== skater contact ==== the shapes the board or the skater touched in the ticks since they were placed:
                         // a pedestrian's capsules (Pedestrian::OnEntityCollision), an AI skater's, a vehicle's box (Vehicle::OnEntityCollision)
                         lw_system->set_physics_contacts(lab.skater()!=nullptr);
+                        // ==== board hits ==== (user 2026-11-21: "I can hit people with my board") TU3 has no swing: a thrown (RT) or loose
+                        // board hits a pedestrian through physics, as the skater's body (Pedestrian::OnEntityCollision 82E38FB8: the board's
+                        // owner is the player, flag 0x40; research bugfix-nov20b-boardhit.md). A board-only contact closes at the BOARD's
+                        // speed from the board's place (the thrower may stand still: his own speed is under the 0.3 m/s floor).
+                        const std::array<float,3> board_at{f(d[4]),f(d[5]),f(d[6])},board_velocity{f(d[8]),f(d[9]),f(d[10])};
                         if(dt>0.f){const auto& touches=lab.external_touches();
                             for(std::size_t k=0;k<touches.size()&&k<lw_shape_owners.size();++k)if(touches[k].board||touches[k].skater){const auto& owner=lw_shape_owners[k];
-                                if(owner.kind==0)lw_system->touched(owner.index,touches[k].board&&!touches[k].skater,lw_at,lw_velocity,owner.arm);
+                                const bool board_only=touches[k].board&&!touches[k].skater;
+                                if(owner.kind==0)lw_system->touched(owner.index,board_only,board_only?board_at:lw_at,board_only?board_velocity:lw_velocity,owner.arm);
                                 else if(owner.kind==1)lw_system->ai_touched(owner.index,touches[k].skater&&!owner.arm,lw_at,lw_velocity);
                                 else if(owner.kind==2)lw_system->vehicle_touched(owner.index);}} // kind 3: a Party Play waiting player (the tick loop)
 #endif
@@ -15041,6 +15126,44 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
                             return std::nullopt;});
                         if(const auto taken=lw_system->take_takedown())lw_takedown=taken; // ==== zombie takedown ==== the next tick bails the skater
+                        { // ==== peds ==== the pedestrians' voices (ped_speech.hpp: livingworldspeech.big, played on an audio-state change)
+                            static std::unique_ptr<viewer::ped_speech::Speaker> ped_voices;static bool ped_voices_tried=false;
+                            static std::vector<lw::System::SpeechCue> ped_cues;
+                            static const bool ped_voices_off=[]{char* v=nullptr;std::size_t n=0;const bool off=_dupenv_s(&v,&n,"SKATE3_PED_SPEECH")==0&&v&&v[0]=='0';std::free(v);return off;}(); // diagnostics: SKATE3_PED_SPEECH=0
+                            if(!ped_voices_tried&&!ped_voices_off&&options.game_big_dir&&!menu_options.mute_audio&&viewer::audio::rwac::AudioEngine::enabled()){ped_voices_tried=true;
+                                try{auto project=std::make_shared<viewer::spch_speech::Project>(options.game_big_dir->parent_path()/"audio"/"english"/"livingworldspeech.big","livingworld");
+                                    const auto speech_db=assets::shared_attrib_database(*options.game_big_dir/"db.big");
+                                    auto tuning=std::make_shared<viewer::spch_speech::TuningTable>(*speech_db);
+                                    std::cout<<"PED_SPEECH livingworld: "<<project->events()<<" events, "<<project->banks()<<" banks, "<<tuning->size()<<" event tunings"<<std::endl;
+                                    ped_voices=std::make_unique<viewer::ped_speech::Speaker>(std::move(project),std::move(tuning));}
+                                catch(const std::exception& error){std::cout<<"PED_SPEECH unavailable: "<<error.what()<<std::endl;}}
+                            const auto ped_cam=viewer.camera();const auto cam_right=ped_cam.right();
+                            const std::array<float,3> listener{ped_cam.position.x,ped_cam.position.y,ped_cam.position.z};
+                            lw_system->take_speech(ped_cues,listener);
+                            if(ped_voices&&!(menu&&menu->replay_active())){
+                                const viewer::ped_speech::Speaker::Context context{static_cast<double>(lab.ticks())*lab.timestep(),
+                                    std::hypot(lw_velocity[0],lw_velocity[2])*3.6f,lw_system->zombie_mode()};
+                                for(const auto& c:ped_cues){
+                                    const float distance=std::hypot(c.at[0]-listener[0],c.at[1]-listener[1],c.at[2]-listener[2]);
+                                    if(const auto said=ped_voices->cue(c.ped,c.state,c.character,c.char_type,c.char_id,c.near_distance,distance,context))
+                                        std::cout<<"PED_SPEECH tick "<<lab.ticks()<<" "<<*said<<std::endl;
+                                    else if(c.state>=4&&c.state!=9)std::cout<<"PED_SPEECH tick "<<lab.ticks()<<" pedestrian "<<c.ped<<" state "<<c.state<<" silent: "<<ped_voices->why_silent()<<std::endl;}}
+                            if(ped_voices)ped_voices->update([&](std::size_t ped){return lw_system->ped_head(ped);},listener,{cam_right.x,cam_right.y,cam_right.z},
+                                menu?std::clamp(menu->game_settings().dialog_volume,0.f,1.f):1.f);
+                            { // HOST (the user: in the real game the picture goes negative while you are tazed; its TU3 source was not found,
+                              // bugfix-nov20b-tazenegative.md): the FxMatrix rows of a negative (1 - c), through the Killed It effect's blend,
+                              // in over 0.05 s from the hit, out over 0.25 s after the pedestrian's TazeEntity ends; never over a Killed It.
+                                static float taze_mix=0.f;static bool taze_shown=false;
+                                const float taze_step=static_cast<float>(frame_seconds);
+                                taze_mix=lw_system->player_tazed()?(std::min)(1.f,taze_mix+taze_step/0.05f):(std::max)(0.f,taze_mix-taze_step/0.25f);
+                                if(!killed_it_effect_frames){
+                                    if(taze_mix>0.f){viewer.set_killed_it_effect({{{-1.f,0.f,0.f,1.f},{0.f,-1.f,0.f,1.f},{0.f,0.f,-1.f,1.f}}},taze_mix);
+                                        if(!taze_shown)std::cout<<"TAZED_EFFECT on (HOST negative picture)"<<std::endl;taze_shown=true;}
+                                    else if(taze_shown){viewer.set_killed_it_effect({},0.f);taze_shown=false;std::cout<<"TAZED_EFFECT off"<<std::endl;}}}
+                            if(const auto hud=lw_system->take_hud_message()){ // ChaseMan::ShowHUDChaseEndMessage: the central HUD text (white, no audio hook)
+                                if(menu&&menu->hud_central_screen()){menu->hud_central_screen()->show({*hud,0,"kAUDIOHOOK_NONE"},false);central_hide_at=hud_clock+3.0;}
+                                std::cout<<"HUD_CENTRAL "<<*hud<<" (tazed by a pedestrian)"<<std::endl;}
+                        }
                         {static const std::optional<std::uint64_t> test_at=[]()->std::optional<std::uint64_t>{char* v=nullptr;std::size_t n=0; // ==== career story ==== diagnostic: SKATE3_PLAYER_TAKEDOWN_AT=<tick> bails the player as an AI bump does
                             std::optional<std::uint64_t> r;if(_dupenv_s(&v,&n,"SKATE3_PLAYER_TAKEDOWN_AT")==0&&v)r=std::strtoull(v,nullptr,10);std::free(v);return r;}();
                          static bool test_done=false;if(test_at&&!test_done&&mission_host&&mission_host->active_mission()&&lab.ticks()>=*test_at){test_done=true;lw_takedown=std::array<float,3>{0.f,0.f,1.f};std::cout<<"TEST player takedown at tick "<<lab.ticks()<<'\n';}}
@@ -15050,6 +15173,34 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
                         if(dt>0.f||!lw_posed){lw_system->pose(viewer,alpha,dt/lab.timestep());lw_posed=true;} // the population moves on physics ticks ...
                         else lw_system->pose_between(viewer,alpha);                                    // ... ==== career story ==== the AI skaters are blended between them
+                        if(menu){ // ==== peds ==== ChaseArrowMan::Update 825E2738: each arrow's anchor (1.15 m over the point 0.72 m above the pedestrian)
+                            // projected; the scale from the camera's distance to that point (1.0 under 1 m, 0.4 from 50 m); on screen inside the
+                            // title-safe area (HOST 90 %), else at its edge pointing at the pedestrian (RenderOffScreenArrow, 20 px in)
+                            static std::vector<lw::System::ChaseArrow> arrows;lw_system->chase_arrows(arrows);
+                            std::vector<viewer::host::PauseMenuHost::ChaseArrowSprite> sprites;
+                            const float aspect=viewer.render_aspect();
+                            const auto& cam=viewer.camera();const auto vp=cam.view_projection(aspect);
+                            for(const auto& a:arrows){
+                                if(a.state<1||a.state>4||chase_arrow_slots[a.state-1]==~0u)continue;
+                                const float x=a.at[0],y=a.at[1]+1.15f,z=a.at[2];
+                                const float cx=vp[0]*x+vp[4]*y+vp[8]*z+vp[12],cy=vp[1]*x+vp[5]*y+vp[9]*z+vp[13],cw=vp[3]*x+vp[7]*y+vp[11]*z+vp[15];
+                                const float cam_d=std::hypot(cam.position.x-a.at[0],cam.position.y-a.at[1],cam.position.z-a.at[2]);
+                                const float scale=cam_d<1.f?1.f:cam_d>=50.f?.4f:.4f+.6f*(50.f-cam_d)/49.f;
+                                viewer::host::PauseMenuHost::ChaseArrowSprite s;s.size=scale*64.f/360.f;s.aspect=aspect;s.texture=chase_arrow_slots[a.state-1];
+                                constexpr float kSafe=.9f;
+                                float nx=cw>1e-4f?cx/cw:0.f,ny=cw>1e-4f?cy/cw:0.f; // the projection is y-down, as the UI NDC
+                                if(cw>1e-4f&&std::abs(nx)<=kSafe&&std::abs(ny)<=kSafe){s.x=nx;s.y=ny;}
+                                else{ // off screen: the direction from the centre (behind the camera: turned round), clamped to the inset edge
+                                    float dx=cw>1e-4f?nx:-cx,dy=cw>1e-4f?ny:cy;const float n=std::hypot(dx*aspect,dy);if(n<1e-6f)continue;dx/=n;dy/=n; // (square units)
+                                    const float inset=20.f/360.f,ex=1.f-inset/aspect,ey=1.f-inset;
+                                    const float t=std::min(dx!=0.f?ex*aspect/std::abs(dx*aspect):1e9f,dy!=0.f?ey/std::abs(dy):1e9f);
+                                    s.angle=std::atan2(-dx*aspect,dy); // the sprite's down (its tip) toward the pedestrian
+                                    s.x=dx*t-(-std::sin(s.angle))*s.size/aspect;s.y=dy*t-std::cos(s.angle)*s.size; // the tip at the edge
+                                }
+                                sprites.push_back(s);
+                            }
+                            menu->set_chase_arrows(std::move(sprites));
+                        }
 #if defined(SKATE3_HAS_CHALLENGE)
                         // ==== cutscenes ==== a cast member's look: the look slot belongs to the model's bundle, which a sign-up
                         // character of the same model shares, and the pass above writes opacity 0 for a sign-up that is not shown
@@ -15069,6 +15220,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto capsule=[&](const lw::System::Capsule& c,int kind){
                                 capsules.push_back({{c.a[0],c.a[1],c.a[2]},{c.b[0],c.b[1],c.b[2]},c.radius,c.mass,{c.velocity[0],c.velocity[1],c.velocity[2]},c.group});lw_shape_owners.push_back({kind,c.ped,c.arm});};
                             for(const auto& c:lw_system->skater_collision(lw_at,5.f))capsule(c,0);
+                            { // ==== board hits ==== a board away from the skater (thrown, rolling off) meets the pedestrians round it too
+                                const auto& bd=lab.body();const std::array<float,3> board{f(bd[4]),f(bd[5]),f(bd[6])};
+                                if(std::hypot(board[0]-lw_at[0],board[1]-lw_at[1],board[2]-lw_at[2])>3.f){
+                                    std::set<std::size_t> have;for(std::size_t k=0;k<lw_shape_owners.size();++k)if(lw_shape_owners[k].kind==0)have.insert(lw_shape_owners[k].index);
+                                    std::size_t added=0;
+                                    for(const auto& c:lw_system->skater_collision(board,5.f))if(!have.contains(c.ped)){capsule(c,0);++added;}
+                                    static const bool trace=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_TRACE_BOARD_HITS")==0&&v;std::free(v);return on;}();
+                                    if(trace)std::cout<<"BOARD_AWAY tick "<<lab.ticks()<<" board "<<board[0]<<','<<board[1]<<','<<board[2]<<" velocity "<<f(bd[8])<<','<<f(bd[9])<<','<<f(bd[10])
+                                                     <<" skater "<<lw_at[0]<<','<<lw_at[2]<<"; pedestrian capsules added "<<added<<'\n';}
+                            }
                             for(const auto& c:lw_system->ai_collision(lw_at,5.f))capsule(c,1);
 #if defined(SKATE3_HAS_MISSIONS)
                             // ==== Party Play ==== the waiting players' shapes after the population's (owner kind 3; the external order is the

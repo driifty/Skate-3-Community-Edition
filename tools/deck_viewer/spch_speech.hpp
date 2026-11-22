@@ -70,6 +70,8 @@ public:
         }
     }
     const std::string& project() const { return project_; }
+    // A bank's file stem ("330_46_adtf1_TzerStart"), "" when unknown (diagnostics).
+    std::string bank_stem(std::uint16_t id) const { const auto b = banks_.find(id); return b == banks_.end() ? std::string() : b->second.stem; }
     std::size_t events() const { return events_.size(); }
     std::size_t banks() const { return banks_.size(); }
     std::size_t missions() const { return mission_events_.size(); }
@@ -88,8 +90,16 @@ public:
     std::vector<Sample> pick(int mission, std::span<const std::uint32_t> parameters, std::mt19937& random) const {
         std::vector<Sample> out;
         for (const auto id : events_of(mission)) {
+            if (auto picked = pick_event(id, parameters, random); !picked.empty()) return picked;
+        }
+        return out;
+    }
+    // ==== peds ==== the same for one SPCH event id (the living world's lines are addressed by event: 8210 = 501_warn ...).
+    std::vector<Sample> pick_event(std::uint16_t id, std::span<const std::uint32_t> parameters, std::mt19937& random) const {
+        std::vector<Sample> out;
+        {
             const Event* e = event(id);
-            if (!e) continue;
+            if (!e) return out;
             std::vector<const Sentence*> allowed;
             std::vector<float> weights;
             for (const auto& sentence : e->sentences) {
@@ -102,7 +112,7 @@ public:
                 }
                 if (ok && !sentence.phrases.empty()) { allowed.push_back(&sentence); weights.push_back((std::max)(sentence.weight, 0.001f)); }
             }
-            if (allowed.empty()) continue;
+            if (allowed.empty()) return out;
             std::discrete_distribution<std::size_t> draw(weights.begin(), weights.end());
             const Sentence& sentence = *allowed[draw(random)];
             for (const auto& phrase : sentence.phrases) {
@@ -331,6 +341,10 @@ private:
 // NOT read: the NotFollow lists, the challenge-type block list, the clock gates (+40 / +44), priority and interrupts.
 struct Tuning {
     float delay = 0.f, speaker_gap = 0.f, probability = 100.f, repeat = 0.f, speed_min = 0.f, speed_max = 0.f, coach_repeat = 0.f, reda_repeat = 0.f;
+    // ==== peds ==== (bugfix-nov20b-pedspeech.md 3, RECOVERED: sub_824A73F0 / sub_824A75F0) +13 the line may interrupt a playing one,
+    // +14 the same when the other stream is free, +16 the priority (default 50), byte 60 the line may play in zombie mode
+    bool interrupt = false, interrupt_free = false, zombie = false;
+    std::uint32_t priority = 50;
 };
 class TuningTable {
 public:
@@ -352,7 +366,12 @@ public:
                 if (!field || !field->value || field->value->array || field->value->raw.size() < 64) continue;
                 const auto raw = field->value->raw;
                 const auto f = [&](std::size_t at) { return std::bit_cast<float>(word(raw, at)); };
-                rows_[{type, event}] = Tuning{f(0), f(8), f(20), f(24), f(32), f(36), f(52), f(56)};
+                Tuning tune{f(0), f(8), f(20), f(24), f(32), f(36), f(52), f(56)};
+                tune.interrupt = raw[13] != 0;
+                tune.interrupt_free = raw[14] != 0;
+                tune.priority = word(raw, 16);
+                tune.zombie = raw[60] != 0;
+                rows_[{type, event}] = tune;
             }
         }
     }
@@ -372,7 +391,9 @@ private:
 // lines are voice-overs).
 class Line {
 public:
-    Line(std::shared_ptr<const Project> project, std::vector<Project::Sample> samples, std::string label) : label_(std::move(label)) {
+    // `source`: the mixer's host source id (one per voice that plays at the same time).
+    Line(std::shared_ptr<const Project> project, std::vector<Project::Sample> samples, std::string label, std::uint32_t source = 0x53504300u)
+        : label_(std::move(label)), source_(source) {
         clip_ = std::async(std::launch::async, [project, samples = std::move(samples)]() -> std::shared_ptr<const nis_speech::Clip> {
             nis_speech::Clip joined;
             for (const auto& sample : samples) {
@@ -409,18 +430,24 @@ public:
     }
     // `gain`: the Dialogue slider. Starts the voice once the samples are decoded.
     void update(float gain) {
-        if (voice_) { voice_->set_gain(gain); return; }
+        if (voice_) { voice_->set_gain(gain); voice_->set_pan(left_, right_); return; }
         if (failed_ || !clip_.valid() || clip_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         const auto clip = clip_.get();
         if (!clip) { failed_ = true; return; }
-        voice_ = std::make_unique<nis_speech::Voice>(0x53504300u, clip, 0.0, gain);
+        voice_ = std::make_unique<nis_speech::Voice>(source_, clip, 0.0, gain);
+        voice_->set_pan(left_, right_);
         std::cout << "SPCH_SPEECH " << label_ << ": " << clip->name << " (" << clip->channels << " ch, " << clip->frames() / static_cast<double>(clip->rate) << " s, peak "
                   << clip->peak << ") started" << std::endl;
     }
     bool finished() const { return failed_ || (voice_ && voice_->done()); }
+    // ==== peds ==== a positioned line: left / right gains (applied from the next update)
+    void set_pan(float left, float right) { left_ = left; right_ = right; }
+    bool started() const { return voice_ != nullptr; }
 
 private:
     std::string label_;
+    std::uint32_t source_ = 0x53504300u;
+    float left_ = -1.f, right_ = -1.f;
     std::future<std::shared_ptr<const nis_speech::Clip>> clip_;
     std::unique_ptr<nis_speech::Voice> voice_;
     bool failed_ = false;
