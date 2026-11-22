@@ -2044,6 +2044,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
         bool pop_trace=false; // ==== nate pop ==== --pop-trace: the --pad-record trace also carries the physical skater COM and KnownAir's flight time (HOST diagnostic)
         bool cas_style_name=false; // ==== nate pop ==== --cas-style-name: give the animation the record's riding style name (the old behaviour; TU3 measured without)
+        bool host_air_reckoning_order=false; // ==== nate pop ==== --host-air-reckoning-order: KnownAir's reckoning writes one tick late (the old order)
         bool host_feet_deck=false; // ==== hippy ==== --host-feet-deck: Processed2480 bits 10 / 9 (feet in the deck box, 82BF22A0) stay 0
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
         bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
@@ -2266,6 +2267,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
             if(arg=="--pop-trace"){pop_trace=true;continue;} // ==== nate pop ==== COM / KnownAir columns in the --pad-record trace
             if(arg=="--cas-style-name"){cas_style_name=true;continue;} // ==== nate pop ==== HOST switch: the record's riding style name reaches the animation
+            if(arg=="--host-air-reckoning-order"){host_air_reckoning_order=true;continue;} // ==== nate pop ==== diagnostic: KnownAir's body flip / spin / alignment a tick late
             if(arg=="--host-feet-deck"){host_feet_deck=true;continue;} // ==== hippy ==== diagnostic: no feet-in-deck-box publication
             if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
             if(arg=="--surfaces-trace"){surfaces_trace=true;continue;} // ==== surfaces ==== per-tick vote / Processed2540 trace
@@ -7693,6 +7695,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 known_air_call.update=true;known_air_call.begin_flip=call.begin_flip;known_air_call.landing_normal=call.landing_normal;
                 known_air_call.alignment_weight=call.alignment_weight;known_air_call.body_spin_speed=call.body_spin_speed;
                 known_air_call.body_flip_speed=call.body_flip_speed;known_air_call_pending=true;
+                // ==== nate pop ==== TU3 order (KnownAir Update 82D35C58: CalculateBodyFlipSpeed 82D35C9C -> BeginBodyFlip,
+                // UpdateAirStates 82D35E20, THEN the trajectory follow 82D35E28 and Skeleton::UpdateKnownAir 82D35E38): the body
+                // flip, body spin and landing alignment of this tick turn the reckoning before this tick's root / board target
+                // and post-physics checks read it. The graph tick applied the call one tick later (--host-air-reckoning-order).
+                if(graph&&!host_air_reckoning_order){
+                    const auto fr=graph->apply_known_air_reckoning(known_air_call,lab.timestep());
+                    known_air_call.applied=true;known_air_call.reset_flip=known_air_call.clear_spin=false; // done inside apply
+                    auto& o=const_cast<gs::TickOutput&>(out); // the caller's mutable graph output (game_owner_tick(out, ...))
+                    o.reckoning_system=fr.system;o.reckoning_up=fr.up;o.reckoning_heading=fr.heading;
+                    o.air_spin_angle=fr.spin_angle;o.air_spin_speed=fr.spin_speed;
+                    o.body_flipping=fr.body_flipping;o.flip_requested_speed=fr.flip_requested_speed;
+                }
                 if(call.grind_air_adjust_activated)grind_air.active_289=grind_air.started_288; // 82D35D28
                 // 82D35D38..5E10: targeting a grind, activated and this tick's GrindAirAdjust+290 -> SkeletonController
                 // slots 3152..3160 / 3168..3176 (parts 15..17 / 19..21, as the foot plant 82D70350): count 2 (+8188..),

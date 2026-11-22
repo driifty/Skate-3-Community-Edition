@@ -1,3 +1,31 @@
+NATE POP / TOMAHAWK POP: TIMING AND HEIGHT (2026-11-22, Claude side session; branch `nate-pop`, NOT merged, not pushed).
+User report: "the timing is too tight and the height of them is off ... a tomohawk pop (its a version where you dont grab)".
+Worktree `..\skate3-nate-pop` (junctions private, work, research\private, src\generated, .deps, local), test build
+`.TESTING BUILDS\builds\nate-pop` (game preset), playtest exe for testers `.TESTING BUILDS\pop_skate_3_test\`.
+Write-up with every number: research/NATE_POP_TIMING.md. Two fixes, both against TU3 evidence:
+- KnownAir's reckoning writes ran one tick late. TU3 PhysState_KnownAir::Update 82D35C58 calls CalculateBodyFlipSpeed
+  (82D35C9C, BeginBodyFlip inside) and Reckoning::UpdateAirStates (82D35E20) BEFORE the trajectory follow (82D35E28) and
+  Skeleton::UpdateKnownAir (82D35E38); the port applied the call at the next graph tick, so every KnownAir tick's root was
+  one body-flip / body-spin / alignment step behind. `GraphSkater::apply_known_air_reckoning` (graph_skater.cpp), called by
+  the viewer's KnownAir update; `--host-air-reckoning-order` = the old order. On the real-game Nate pop line
+  (tu3-20261030-203226 rows 1736..): tail manual pitch 22-23.6 -> 14.8-16.7 deg (TU3 14-16.4), take-off pitch
+  33.6 42.0 51.1 56.3 57.8 -> 27.7 39.2 50.6 57.1 58.6 (TU3 26.8 37.8 48.7 55.3 58.3), air 55 -> 61 ticks (TU3 60).
+- A custom skater's riding style name is no longer given to the animation (main.cpp at the Create-A-Skater record;
+  `--cas-style-name` = the old behaviour, SKATE3_TEST_STYLE=N a test switch). MEASURED: two TU3 recordings with the user's
+  style 3 (Aggressive) skater show `Idle.Default`'s 0.2 s riding-idle blend to the digit, not `Idle.AggressiveOrLoose`'s
+  0.4 s; with the name set the Nate pop left the ground a tick early (103 x3). The TU3 code reads as setting the name
+  (827D8450 -> 82590B50 -> 82B97E38, IsProSkater 82BA6A48): OPEN why it does not show.
+- Tomahawk (no grab): the landing check (request 2, 82D90358 / 82D90AB8) matches TU3 (IDA audit); what bails it is the
+  root tilt of the unfinished dark-catch body flip. The body-flip input now has 2 ticks instead of 1, the pop flick 6 ticks
+  (0..5 after the touchdown) instead of 5, air up to 56 (61 with a grab) instead of 48. The reference clip
+  (Downloads\tomohawk pop.mp4, decoded frame by frame: section 1) flies about 76 ticks: still higher, OPEN.
+- Diagnostics: `--pop-trace` (COM, KnownAir flight time, body flip, root tilt columns in the --pad-record trace), the
+  WIPEOUT_CHECK line prints flags and limits, SKATE3_TEST_OWN_CLOSING=0.
+- Checks: test build Release, `ctest -C Release -j 4` 221 / 221; 18 stock scripts old vs new order: no new bail.
+  Nobody has played it. Session notes: nate-pop-style-tu3.md, nate-pop-landing-tu3.md, nate-pop-launch-tu3.md.
+- Open (research/NATE_POP_TIMING.md section 9): the style reason, PhysicsAir's reckoning order (same class, not checked),
+  the tomahawk's height against the clip, NPC riders keep the deferred call.
+
 CAREER-STORY PHOTO RESULT + KILL IT CARD + STAMP TIMER MERGED INTO MAIN c3735724 (2026-11-21, coordinator; user compared our.mp4
 with retail animation.mp4 of First Thrasher Photo, then "Merge into main").
 - career-story took main 103d994 (bugfix-nov20b) first (no conflicts; ctest 222 / 222; photo smoke run), then merged as c3735724.

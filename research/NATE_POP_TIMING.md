@@ -144,3 +144,106 @@ So the landing passes or fails on the ROOT TILT at touchdown, i.e. on how far th
 
 The clip's LT is 8-16 ticks after its flick, the Nate pop line's 10.5-18.5: the clip is about 2 ticks earlier, within the
 clip's +-2 tick resolution of the -4 row.
+
+## 7. Finding 3: KnownAir's reckoning writes ran one tick late (RECOVERED order)
+
+TU3 PhysState_KnownAir::Update 82D35C58, in call order (own IDA copy, disassembly):
+82D35C74 footplant 82D36728; 82D35C8C InitTrajectoryInfo 82D35508; 82D35C94 UpdateAirCollision;
+82D35C9C CalculateBodyFlipSpeed 82D35F40 (BeginBodyFlip 82D8EAB0 inside it when a flip starts);
+82D35CA8 CalculateBodySpinSpeed; **82D35E20 Reckoning::UpdateAirStates 82D8DBD8**; 82D35E28 the trajectory follow 82D36460;
+**82D35E38 Skeleton::UpdateKnownAir 82BDE600**; then the board (82C040F0).
+So the body flip, body spin and landing alignment of a tick turn the reckoning BEFORE that tick's skeleton root, board
+target and post-physics checks are made. The port computed the call in its KnownAir update and applied it at the NEXT
+graph tick: every KnownAir tick's root was one air update behind (about 9 deg of body flip per tick on Easy). The earlier
+body-flip audit had measured exactly that against TU3 recordings ("5 - 25 deg apart = 1 - 2 ticks behind").
+
+UpdateBodyFlip 82D8EC70 and CalculateBodyFlipSpeed 82D35F40 themselves were re-read and match the port (smoothing on both
+branches, Easy "perfect" branch: speed limited to (2 pi - |angle|) x 12, angle clamped to +-2 pi).
+
+How the lag shows on the two lines (clip-timed tomahawk, flip from tick 460, requested -9.40 rad/s): the reckoning's up.y
+is 1.00 at 460, -0.15 at 488 (the flip axis is diagonal: the up vector moves on a cone), 0.74 at touchdown 503 = about
+304 deg of 360 done, root tilt 42 deg; closing velocity 7.3 m/s -> xz 5.2 in the root frame against 1.55 (tail first) /
+4.5 (wheels): bail. Nate pop line (grab): tilt 42 deg at touchdown, deck pitch 21-24 deg (TU3 14-16.4), take-off from
+33.6 deg (TU3 26.8): a smaller swing, so a slower launch (the launch velocity is the deck's, Processed400: IDA audit
+`nate-pop-launch-tu3.md`, rule identical to the port's) and 55 ticks in the air (TU3 60).
+
+FIX: `GraphSkater::apply_known_air_reckoning` (graph_skater.cpp), called by the viewer's KnownAir update right after
+`known_air::update`; the graph tick skips a call marked `applied`. `--host-air-reckoning-order` keeps the old order.
+
+## 8. Results (test build `.TESTING BUILDS\builds\nate-pop`, Easy, University, the real game's save copy, hidden runs)
+
+### 8.1 The real-game Nate pop line (TU3 tu3-20261030-203226 rows 1736.., pad per tick)
+
+| | TU3 | before (main 94ff6ef8) | style fix only | style fix + same-tick KnownAir reckoning |
+| --- | --- | --- | --- | --- |
+| tail manual deck pitch after the landing | 14 - 16.4 deg | 22.1 - 23.6 | 22.1 - 23.6 | 14.8 - 16.7 |
+| GroundAnimation 103 from the flick tick | 4 ticks | 3 | 4 | 4 |
+| PhysicsAir 200 / KnownAir 201 | 515 / 516 | 514 / 515 | 515 / 516 | 515 / 516 |
+| deck pitch 511..515 | 26.8 37.8 48.7 55.3 58.3 | 33.8 42.4 51.3 56.6 58.7 | 33.6 42.0 51.1 56.3 57.8 | 27.7 39.2 50.6 57.1 58.6 |
+| deck velocity up at the launch | (not recorded) | 3.8 m/s | 3.7 | 4.3 |
+| ticks in the air | 60 | 55 (51 with the port's own profile copy) | 55 | 61 |
+| deck rise | 1.72 m | 1.33 | 1.34 | 1.56 |
+
+`--host-air-reckoning-order` on the new exe gives the "style fix only" column again, tick for tick.
+
+### 8.2 Timing window of the pop flick on that line (flick = 2 ticks, nothing pressed after it; landing = tick 507)
+
+| flick, ticks after the landing | before: take-off, air ticks | after: take-off, air ticks |
+| --- | --- | --- |
+| 0 | ordinary manual pop, 44 | ordinary, 44 |
+| +1 | ordinary, 39 | board first (103 x4 -> 200), 56 |
+| +2 | board first, 45 | board first, 58 |
+| +3 | board first, 50 | board first, 57 |
+| +4 (the real line's tick) | board first, 50 | board first, 55 (61 with the line's grab + front flip; TU3 60) |
+| +5 | board first, 47 | board first, 48 |
+| +6 | board first, 44 | ordinary, 38 |
+| +7, +8 | ordinary, 38 | ordinary, 38 |
+| +9 and later | no pop | no pop |
+
+The window is 5 ticks wide before and after (it sits one tick earlier now); the pop is 5 - 11 ticks longer everywhere in it.
+TU3 has one data point (+4: 60 ticks with the grab), which the new build meets (61) and the old one missed (55).
+
+### 8.3 The no-grab line (= tomahawk): where the body-flip input may come
+
+Nate pop line without the tail grab; its LT + left stick block (the dark-catch body flip) moved by N ticks:
+
+| N | before | after |
+| --- | --- | --- |
+| +2 | bail on the landing | bail |
+| 0 | bail | bail (closing xz 5.88 against 4.5) |
+| -2 | bail (5.30 against 4.5) | lands (4.29), board-first pop 54 ticks |
+| -4 | lands (3.58), board-first pop 50 ticks | lands (2.86); the line's fixed-tick flick is then 8 ticks late: ordinary pop |
+
+### 8.4 The clip's own inputs (overlay decode, section 1), pop flick k ticks after the touchdown
+
+The clip's sticks and buttons from its nollie 360 hardflip flick on (frame f -> tick 450 + 2 (f - 29)); S = the body-flip
+input (LT + the left stick track) moved S ticks against that reading (the overlay resolves about +-2 ticks):
+
+| S | before | after |
+| --- | --- | --- |
+| 0 (literal) | bail on the landing | bail on the landing, by 1 % (closing xz 4.546 against 4.5) |
+| -1 | bail on the landing | lands; board-first pops for k = 0..5: 47 48 48 46 46 44 ticks |
+| -2 | lands; board-first for k = 1..5: 48 48 47 45 42 (k = 0 ordinary 39) | lands; board-first for k = 0..5: 56 55 55 53 48 44 (61 59 59 57 52 48 with the clip's air inputs) |
+| -3 | lands with the flip finished: ordinary pops (37 - 45) | the same: ordinary (42 - 49) |
+
+Landing -> board off the ground: 6 - 11 ticks after (clip about 10, TU3 Nate pop 8).
+So before, the tomahawk popped big on exactly one tick of body-flip timing and reached 48 ticks; now it has two ticks and
+reaches 56 (61 with a grab held in the pop's air). The clip's pop is about 76 ticks with a Method grab and a front flip:
+still higher than the port's. OPEN, with no TU3 trace of a tomahawk to measure against (the recordings folder has none;
+the scan tool finds board-first take-offs soon after a landing).
+
+### 8.5 Regression
+
+`ctest -C Release -j 4` in the test build: 221 / 221. Eighteen stock scripts (spins, flips, pop strength, carve pops, trick
+tour, wallride, grind ledge ...) with the new and the old order: no bail in either, the same take-off ticks and air
+lengths, end speeds differ in the second decimal on the spin scripts (the spin turns one tick sooner).
+
+## 9. Open
+
+- The style name: why TU3 plays `Idle.Default` with a style 3 record (section 4b).
+- PhysicsAir 200 (82D346C0) probably makes its UpdateAirStates call inside its Update too; the port still applies that one
+  at the next graph tick (one tick of landing alignment / spin on drops and bumps). Not checked, not changed.
+- The tomahawk's height against the clip (section 8.4) and the last 1 % of its landing at the literal clip timing.
+- KnownAir's air length against its own prediction differs from TU3's by a few ticks on some jumps (the body-flip audit,
+  session notes `body-flips-audit.md` section 5): not touched here.
+- An NPC rider (physical_leader.hpp) still uses the deferred call.

@@ -248,6 +248,17 @@ struct KnownAirReckoning {
     std::optional<bool> begin_flip; // side
     std::array<float, 4> landing_normal{};
     float alignment_weight{}, body_spin_speed{}, body_flip_speed{};
+    // ==== nate pop ==== already run by apply_known_air_reckoning inside the KnownAir update (TU3's order, 82D35C58): the
+    // graph tick does not repeat it.
+    bool applied{};
+};
+// ==== nate pop ==== the reckoning values after an in-update KnownAir reckoning (the TickOutput fields it changes).
+struct KnownAirReckoningFrames {
+    std::array<std::array<float, 4>, 4> system{};
+    std::array<float, 3> up{};
+    std::array<float, 4> heading{};
+    float spin_angle{}, spin_speed{}, flip_requested_speed{};
+    bool body_flipping{};
 };
 
 // One XInput slot as the native pad converter 8296D5F8 receives it.
@@ -567,6 +578,10 @@ public:
     // grind/advance.rs reckon(): first for 400..405, last for 701), so the same tick's substate and ground skeleton
     // update (82BDF530) read this tick's reckoning, as in TU3; returns the frames for the caller's TickOutput copy.
     GrindReckoningFrames apply_grind_reckoning(const GrindReckoningCall& call);
+    // ==== nate pop ==== KnownAir Update 82D35C58 runs BeginBodyFlip / UpdateAirStates (82D35C9C, 82D35E20) before its
+    // trajectory follow and skeleton update (82D35E28, 82D35E38): the viewer's KnownAir update calls this right after
+    // known_air::update so this tick's root, board target and post-physics checks read the turned reckoning, as in TU3.
+    KnownAirReckoningFrames apply_known_air_reckoning(const KnownAirReckoning& call, float dt);
     void set_truck_tightness(float tightness);      // Processed2760: the record's truck tightness (+8196)
     // ==== speed wobble ==== HOST tuning (config.ini [dev], research/SPEED_WOBBLE.md): strength x the mode's amplitude multiplier
     // and the SpeedWobble+36 the turn conditioner reads (0 = no wobble), start_offset m/s added to the mode's activation term.
@@ -581,6 +596,9 @@ public:
 private:
     struct Impl;
     static void run_grind_reckoning(Impl& I, const GrindReckoningCall* grind); // ==== skate3-phys ==== G6
+    static void run_known_air_reckoning(Impl& I, const KnownAirReckoning& call, bool flipped, float body_spin_2640,
+                                        float physical_body_spin_2812, const std::array<float, 4>& com_to_deck, float dt); // ==== nate pop ====
+    static void run_known_air_resets(Impl& I, const KnownAirReckoning& call); // ==== nate pop ====
     explicit GraphSkater(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;
 };
