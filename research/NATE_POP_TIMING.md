@@ -540,3 +540,76 @@ values that live only in registers inside such a function are not seen; the skat
 (positions are in the Skeleton block); which MotionGraph state is playing (the interfaces are stored raw, not decoded).
 
 What a recording needs for the open items: a few Nate pops and a few tomahawk pops (also failed ones) in Easy; any spot.
+
+## 13. Round 3 measurements (2026-11-22, user lead: "the animation of landing for a pop was too snappy compared to retail where its kinda like smooth")
+
+Tools (session scratchpad `tools\`): `landcmp.py STEM FIRST RUN_DIR` (head / pelvis height over the deck and the pose change
+rate of the 24 parts, TU3 part00..23 against a port replay with `--parts-trace`), `scan_flips.py` (every recording with part
+columns: airs with the body-flip flag and what follows), `tick3.py` (TU3 | run | run, tick by tick), `tickcmp.py`,
+`tu3cols.py` (any TU3 columns of a row range), `tu3cam.py`, `rowinfo.py`.
+
+### 13.1 A replay must not start on tick 0 (open item 4 of section 11.4 was a harness artifact)
+
+A cut whose first pad line is Y on tick 0 made the port run the opposite way after the get-off (164145 from row 518; the
+"board turned 180 deg" of the 174824 replay was the same thing). The off-board stick is camera-relative (PlayerUI 82898D20)
+and the port's camera rig has not settled behind the skater in the first ticks after a spawn. With a one-second lead-in
+(cut from row 458, the standstill before row 518) the port follows TU3 through the get-off, sprint, air mount and the whole
+line. RULE for tu3cmp.py: start the cut at least 60 rows before the first input.
+
+### 13.2 Real Nate-style pops ARE on disk, with body parts (the "lost" Nate line is not the only source)
+
+`scan_flips.py` lists 66 body-flip airs in the recordings of 2026-11-07..21 (the user's skater up to 11-21 17:21). The
+replayable one: tu3-20261115-164145 from row 458 (University spawn standstill 308.682,74.088,-438.965 yaw -63.29; speed
+glitch mount, then a body-flip air, pops out of body-flip / dark-catch landings up to 1.78 m). Others with a standstill:
+tu3-20261115-145454 row 698, tu3-20261115-101755 row 223. Rows are in `runs\scan_flips.txt`.
+
+MEASURED, tu3-20261115-164145 rows 458..1300, user's skater (k = row - 458; air ticks / deck rise):
+
+| take-off k | TU3 | old order (`--host-air-reckoning-order`, = playtest 903107) | new order (845709) |
+| --- | --- | --- | --- |
+| 257 body-flip air | 66 / 1.49 | 66 / 1.46 | 66 / 1.49 |
+| 333 pop out of that landing | 46 / 0.47 | 45 / 0.46 | 45 / 0.46 |
+| 387 dark catch pop | 67 / 1.70 (103>200>201) | 66 / 1.66 (103>201) | 66 / 1.67 (103>201) |
+| 517 laser flip dark catch + back flip | 71 / 1.78 | 70 / 1.73 | **BAIL 3 ticks after take-off** |
+| 604, 659, 710, 763 | 46 / 0.51, 41 / 0.49, 42 / 0.44, 42 / 0.47 | 46 / 0.51, 41 / 0.50, 42 / 0.45, 42 / 0.47 | not reached |
+
+So build 845709 (and 916883) bails on a real pop that 903107 and the real game land. The round 1 change is NOT right as
+it stands.
+
+What each order gets right (same recording):
+- mid-air and landing of the body-flip air k 257: the new order is on TU3 (pitch within 0.6 deg from k 260 on; on the last
+  air tick pitch 3.1 / roll -7.6 against TU3 3.4 / -8.1), the old order lags (yaw up to 10 deg, last air tick pitch 6.7 /
+  roll -10.9).
+- take-off k 517 (flip request Processed2468 0x50 on k 518, the second KnownAir tick; 2476 bit 26 on k 519, both on the same
+  ticks in TU3 and in the port): TU3 pitch / roll k 518..521 -46.2 / -2.0, -45.9 / -1.5, -41.5 / 3.4, -35.0 / 13.1; old
+  -48.1 / -3.9, -47.2 / -3.7, -41.9 / 0.8, -34.7 / 10.4 (follows); new -47.9 / -3.7, -48.8 / -5.0, then on port tick 520 a
+  board contact (`WIPEOUT_CHECK ... board 1 wheels 0 closing xz 4.6`, limit 3.1 x 0.5 with the flip flag) -> request 2 ->
+  WipeoutGround. TU3's own wipeout fields (wo_cframes 3 3 2 1 0 from row 975) say its board touched on k 517 and k 518 and not
+  after; the port (both orders) reports no board contact on ticks 517..519.
+- Both orders pitch 2 deg more than TU3 on k 517 / 518 already (-43.5 / -48 against -41.6 / -46.2), before any flip.
+OPEN (next thing to do): why the same-tick application turns the board the wrong way on the first flip tick near the ground.
+Candidates not yet checked: BeginBodyFlip's basis (TU3 captures the system frame before this tick's UpdateAirStates);
+TU3 sets Skeleton+16417 while mTimeInState < 0.06 (82D35C58, after UpdateKnownAir); the board contact TU3 has on the first
+two air ticks that the port lacks.
+
+### 13.3 The landing blend itself
+
+- User's skater, tu3-20261112-134349 (8 pop landings, among them landings into the nose manual and one `Land.Normal.Straight`):
+  pose change rate after touchdown TU3 82.1 mm / tick, port 81.9 (mean of the first 6 ticks over the 8 landings); head and
+  pelvis heights over the deck within 2 cm (the port's head 1-2 cm lower on the plain landing). No snap there.
+- Default skater, tu3-20261121-172402 rows 2505.., the landing after the air mount (BS grab mount, PhysicsAir 200, k 140..145):
+  the board is on TU3 tick for tick, but from the first PhysicsAir tick TU3's upper body bends lower and stays down: head
+  over the deck TU3 0.72 -> 0.69 (k 143..153) against the port's 0.80 -> 0.86; hand +30 cm, pelvis +4 cm in the port 8 ticks
+  after touchdown; legs equal. Same in the port with the style name on or off.
+  Cause (IDA, Sonnet agent, dumps natepop-dig\bit26a..i; RECOVERED unless marked): TU3 Processed2484 bit 26 is on for exactly
+  those ticks (k 140..149). It is PhysOut_Collision byte 0xD7 (Update1 82DB4290) = SkeletonCollision +0xFE7 = "mUnrideableContact
+  < 1": a timer (+0xFB8, decremented each SkeletonCollision::Update 82BD4A30) that is reloaded to a tuning time T
+  (GlobalAttributeCollection +0x10C -> +4 -> +0xD8, value not read yet) when Skeleton::UpdatePostPhysics is called with its
+  bool set, which Update4_PostEngineAdjust 82DB6D5C..6D90 computes as `[Player+0x734]+0x1C0 == 1` AND SkateboardBody+0x364 (the
+  any-part-in-contact count) != 0, and by some contact-spy entries. While it runs, SkeletonDrives::Update 82BEB488 scales the
+  bone drives of masked bones by `(1 - w) * mUnrideableContact + w` (per-bone w in SkeletonBody) and sets their drive flags 3:
+  the body goes soft and sinks. INFERRED: `[Player+0x734]+0x1C0 == 1` is the PhysicsAir case (the bit starts on the first 200
+  tick). The port has none of this (it never produces the bit). NOT IMPLEMENTED YET: needs T, the bone weights, the
+  identity of Player+0x734, the contact-loop condition.
+  This softening does not run on ordinary KnownAir pop landings (2484 is 0 around the landings of 134349), so it explains
+  landings out of PhysicsAir (air mounts, drops, 103>200 pops), not every pop landing.
