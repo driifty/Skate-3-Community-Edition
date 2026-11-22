@@ -3,6 +3,32 @@ User report: "the timing is too tight and the height of them is off ... a tomoha
 Worktree `..\skate3-nate-pop` (junctions private, work, research\private, src\generated, .deps, local), test build
 `.TESTING BUILDS\builds\nate-pop` (game preset), playtest exe for testers `.TESTING BUILDS\pop_skate_3_test\`.
 Write-up with every number: research/NATE_POP_TIMING.md. Two fixes, both against TU3 evidence:
+ROUND 2 (same day, user after build 916883: "something still off keep digging its better tho"; research/NATE_POP_TIMING.md
+section 11). READ THIS FIRST, it corrects the round 1 text below:
+- THE TEST PROFILE WAS NOT THE USER'S SKATER. The real game's save (AppData/Roaming/skate3/.../ALIAS_SKATER/SKATER.P) was
+  replaced on 2026-11-21 about 17:24 by a default skater (stance 0, style 3, posture 0, gestures 0 1 2 3, truck / wheel
+  0.7); every SKATER.P under private/ and local/ is a default skater too. The user's skater is in THEIR playtest profile
+  (build-dist/Skate3-playtest/gamedata/profile/SKATER.P; copy it, never write it): stance 0 (goofy), STYLE 0, POSTURE 2
+  (slouch), gestures 18 7 12 10, TRUCK 0.3, WHEEL 0.3. `skate3_cac_dump <profile dir>` now prints these fields.
+  MEASURED: every TU3 recording up to tu3-20261121-172135 plays gestures 18 / 7 / 12 / 10 and stands slouched; forcing
+  posture 2 on the default save puts all 24 body parts within 1 mm of TU3 (28.9 mm without). Use that profile for every
+  TU3 replay of this user's recordings.
+- With it the port follows TU3 far better than round 1 saw: tu3-20261112-134349 rows 255..: 8 pops in a row with TU3's
+  take-off tick, path and air ticks (45 46 40 46 46 47, then 47 for 46), rise within 1 cm, a nose-manual pop chain tick
+  for tick; tu3-20261101-174824 rows 1465.. (starts off the board: scratch tu3cmp_off.py): body-flip airs 51/51 52/52
+  51/51, and a body-flip pop out of a manual 52 ticks / 2.14 m against TU3's 51 / 2.13.
+- So the only pop change that stands is the KnownAir reckoning order. With the user's skater on the Nate pop line: old
+  order 103 x3, 57 ticks, 1.42 m; new 103 x4, 61 ticks, 1.57 m; TU3 103 x4, 60 ticks, 1.72 m. Flick window 5 ticks in
+  both orders (+2..+6 after the landing), 3-6 ticks more air and 8-25 cm more board height with the new one. Clip-timed
+  tomahawk: exists on one body-flip timing (2 ticks earlier than the clip reads) in both orders, up to 57 ticks new
+  against 49 old; the clip's literal timing bails in both.
+- Still different (seen in replays, not fixed): two PhysicsAir-entered airs land one tick late (a stick release or a
+  gesture on that tick then picks another landing state); speed drifts +0.03 m/s a trick; Nate line 61 / 1.57 against
+  60 / 1.72; after an off-board mount + revert the port's board is turned 180 deg against TU3's and travels the other way;
+  the port's recordless default skater has no style name (TU3's reset record is style 3).
+- New switches: SKATE3_TEST_POSTURE=N, SKATE3_SELECTOR_TRACE=1; the CAS_RECORD line prints the posture.
+- Tester exe rebuilt: `.TESTING BUILDS/pop_skate_3_test.exe`, BUILD ID 845709 (916883 had the style name switched off, which
+  was wrong for testers whose skater is Loose / Gonzo / Aggressive).
 - KnownAir's reckoning writes ran one tick late. TU3 PhysState_KnownAir::Update 82D35C58 calls CalculateBodyFlipSpeed
   (82D35C9C, BeginBodyFlip inside) and Reckoning::UpdateAirStates (82D35E20) BEFORE the trajectory follow (82D35E28) and
   Skeleton::UpdateKnownAir (82D35E38); the port applied the call at the next graph tick, so every KnownAir tick's root was
@@ -10,11 +36,9 @@ Write-up with every number: research/NATE_POP_TIMING.md. Two fixes, both against
   the viewer's KnownAir update; `--host-air-reckoning-order` = the old order. On the real-game Nate pop line
   (tu3-20261030-203226 rows 1736..): tail manual pitch 22-23.6 -> 14.8-16.7 deg (TU3 14-16.4), take-off pitch
   33.6 42.0 51.1 56.3 57.8 -> 27.7 39.2 50.6 57.1 58.6 (TU3 26.8 37.8 48.7 55.3 58.3), air 55 -> 61 ticks (TU3 60).
-- A custom skater's riding style name is no longer given to the animation (main.cpp at the Create-A-Skater record;
-  `--cas-style-name` = the old behaviour, SKATE3_TEST_STYLE=N a test switch). MEASURED: two TU3 recordings with the user's
-  style 3 (Aggressive) skater show `Idle.Default`'s 0.2 s riding-idle blend to the digit, not `Idle.AggressiveOrLoose`'s
-  0.4 s; with the name set the Nate pop left the ground a tick early (103 x3). The TU3 code reads as setting the name
-  (827D8450 -> 82590B50 -> 82B97E38, IsProSkater 82BA6A48): OPEN why it does not show.
+- WITHDRAWN (round 2, below): "a custom skater's riding style name is not given to the animation". The record's style
+  names the skater again, as TU3 does (827D8450 -> 82590B50 -> 82B97E38, IsProSkater 82BA6A48; `--cas-style-name` is gone,
+  SKATE3_TEST_STYLE=N stays). The recordings showed `Idle.Default` because the user's skater is style 0, not 3.
 - Tomahawk (no grab): the landing check (request 2, 82D90358 / 82D90AB8) matches TU3 (IDA audit); what bails it is the
   root tilt of the unfinished dark-catch body flip. The body-flip input now has 2 ticks instead of 1, the pop flick 6 ticks
   (0..5 after the touchdown) instead of 5, air up to 56 (61 with a grab) instead of 48. The reference clip
@@ -41,8 +65,7 @@ Write-up with every number: research/NATE_POP_TIMING.md. Two fixes, both against
   then sees a folder). `bring_in` now tries CopyFileW first. Main and playtest 903107 still have the old code.
 - Regular-stance skater (the playtest's default) on the goofy line: the pop is still one timing step wide and sits about 2
   ticks later than with the old order (section 8.6); no TU3 recording of a regular skater exists to compare.
-- Open (research/NATE_POP_TIMING.md section 9): the style reason, PhysicsAir's reckoning order (same class, not checked),
-  the tomahawk's height against the clip, NPC riders keep the deferred call.
+- Open: see round 2 above and research/NATE_POP_TIMING.md section 11.4; NPC riders keep the deferred reckoning call.
 
 CAREER-STORY PHOTO RESULT + KILL IT CARD + STAMP TIMER MERGED INTO MAIN c3735724 (2026-11-21, coordinator; user compared our.mp4
 with retail animation.mp4 of First Thrasher Photo, then "Merge into main").

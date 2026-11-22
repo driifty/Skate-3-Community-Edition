@@ -2043,7 +2043,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<std::array<float,4>> dump_tris; // ==== skate3-phys ==== --dump-tris X,Y,Z,R: the collision triangles within R of the point
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
         bool pop_trace=false; // ==== nate pop ==== --pop-trace: the --pad-record trace also carries the physical skater COM and KnownAir's flight time (HOST diagnostic)
-        bool cas_style_name=false; // ==== nate pop ==== --cas-style-name: give the animation the record's riding style name (the old behaviour; TU3 measured without)
         bool host_air_reckoning_order=false; // ==== nate pop ==== --host-air-reckoning-order: KnownAir's reckoning writes one tick late (the old order)
         bool host_feet_deck=false; // ==== hippy ==== --host-feet-deck: Processed2480 bits 10 / 9 (feet in the deck box, 82BF22A0) stay 0
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
@@ -2266,7 +2265,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--dump-tris"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--dump-tris expects X,Y,Z,R");dump_tris=v;continue;} // diagnostic
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
             if(arg=="--pop-trace"){pop_trace=true;continue;} // ==== nate pop ==== COM / KnownAir columns in the --pad-record trace
-            if(arg=="--cas-style-name"){cas_style_name=true;continue;} // ==== nate pop ==== HOST switch: the record's riding style name reaches the animation
             if(arg=="--host-air-reckoning-order"){host_air_reckoning_order=true;continue;} // ==== nate pop ==== diagnostic: KnownAir's body flip / spin / alignment a tick late
             if(arg=="--host-feet-deck"){host_feet_deck=true;continue;} // ==== hippy ==== diagnostic: no feet-in-deck-box publication
             if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
@@ -4841,28 +4839,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // HOST: only once the player has saved a record (Create-A-Skater Finish); without one the port has no profile (no
         // new-career flow yet) and the default skater keeps the old defaults (regular, no style call, 0.7 / 0.7).
         std::optional<std::array<float,2>> cas_equipment;
-        bool cas_custom_skater=false;int cas_applied_posture=-1; // ==== skate3-phys ==== the riding posture follows the record
+        bool cas_custom_skater=false;int cas_applied_posture=-1;int cas_test_posture=-1; // ==== skate3-phys ==== the riding posture follows the record
         if(!scene_picker){auto& cas=viewer::host::PauseMenuHost::cas_session();
             if(cas.saved()&&cas.ensure_loaded()){ // a skater saved in SKATER.P or private/cas/record.txt
                 cas_equipment={cas.record.truck,cas.record.wheel};
                 const bool custom=!(session.active&&session.regular_stance)&&party_initial_recipe.empty(); // ==== Party Play ==== a party's skater is a pro
-                // ==== nate pop ==== the record's riding style (+8212: 1 Loose, 2 Gonzo, 3 Aggressive) is NOT given to the animation as the
-                // skater's name. MEASURED in TU3 (the real game with a goofy, style 3 custom skater; research/NATE_POP_TIMING.md
-                // section 4): the riding idle blends in Idle.Default's 0.2 s, not Idle.AggressiveOrLoose's 0.4 s (skel_board_zy of two
-                // recordings, to the digit), and with the name set the Nate pop leaves the ground a tick early. The code path
-                // (ApplyPlayerAttributes 827D8450 -> GetCACSettings 82590B50 -> SkaterAnim::Initialize 82B97E38) reads as setting the
-                // name; why TU3's stays unset is OPEN. --cas-style-name gives the name as before (HOST switch); SKATE3_TEST_STYLE=N
-                // forces style N (HOST test switch).
-                int cas_style_applied=cas_style_name?cas.record.style:0;
+                // ==== nate pop ==== the record's riding style (+8212: 0 Normal, 1 Loose, 2 Gonzo, 3 Aggressive) names the skater for the
+                // animation, as TU3 does (ApplyPlayerAttributes 827D8450 -> GetCACSettings 82590B50 -> SkaterAnim::Initialize 82B97E38;
+                // IsProSkater 82BA6A48 then picks Idle.AggressiveOrLoose's 0.4 s riding-idle blend over Idle.Default's 0.2 s). MEASURED:
+                // the user's own skater is style 0 and TU3's recordings of it show the 0.2 s blend (research/NATE_POP_TIMING.md section
+                // 11.3; an earlier reading of this branch took a default style 3 save for that skater and switched the name off).
+                // SKATE3_TEST_STYLE=N forces style N (HOST test switch).
+                int cas_style_applied=cas.record.style;
                 {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_STYLE")==0&&e&&*e){cas_style_applied=std::atoi(e);std::cout<<"CAS_RECORD test style "<<cas_style_applied<<" (SKATE3_TEST_STYLE)\n";}std::free(e);}
                 if(graph){graph->set_truck_tightness(cas.record.truck);
                     if(custom){graph->set_customisation(cas.record.stance==1,cas_style_applied);
-                        graph->set_posture(cas.record.posture);cas_custom_skater=true;cas_applied_posture=cas.record.posture; // ==== skate3-phys ====
+                        {int posture=cas.record.posture; // ==== nate pop ==== SKATE3_TEST_POSTURE=N forces posture N (HOST test switch)
+                            char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_POSTURE")==0&&e&&*e){posture=cas_test_posture=std::atoi(e);std::cout<<"CAS_RECORD test posture "<<posture<<" (SKATE3_TEST_POSTURE)\n";}std::free(e);
+                            graph->set_posture(posture);cas_custom_skater=true;cas_applied_posture=posture;} // ==== skate3-phys ====
                         std::array<std::uint32_t,4> gestures{};for(std::size_t k=0;k<4;++k)gestures[k]=static_cast<std::uint32_t>(std::clamp(cas.record.gestures[k],0,36));
                         graph->set_gesture_selections(gestures);}} // a pro keeps GestureSet::Reset's {0, 1, 2, 3}
                 std::cout<<"CAS_RECORD player equipment: truck tightness "<<cas.record.truck<<", wheel hardness "<<cas.record.wheel
                          <<(custom?", stance "+std::string(cas.record.stance==1?"regular":"goofy")+", style "+std::to_string(cas.record.style)
-                                   +" (animation style name "+(cas_style_applied>0?"set: "+std::to_string(cas_style_applied):std::string("not set, as TU3 plays it"))+")"
+                                   +(cas_style_applied!=cas.record.style?" (animation style "+std::to_string(cas_style_applied)+", test switch)":std::string())
+                                   +", posture "+std::to_string(cas.record.posture)+" (0 none, 1 stiff, 2 slouch, 3 buff)"
                                   :std::string(" (a pro: its own stance)"))<<'\n';
             }}
         if(graph&&(speed_wobble_strength!=1.f||speed_wobble_start!=0.f)){ // ==== speed wobble ==== config.ini [dev] (HOST tuning; 1 / 0 = TU3)
@@ -8392,7 +8392,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             gs::TickOutput out;
             if(graph)graph->set_manual_board_target(manual_on_board); // ==== skate3-phys ==== graph family
             if(graph&&cas_custom_skater){ // ==== skate3-phys ==== a posture changed in Edit Skater applies to the next Play Begin
-                const int p=viewer::host::PauseMenuHost::cas_session().record.posture;
+                const int p=cas_test_posture>=0?cas_test_posture:viewer::host::PauseMenuHost::cas_session().record.posture;
                 if(p!=cas_applied_posture){graph->set_posture(p);cas_applied_posture=p;std::cout<<"CAS_RECORD posture "<<p<<" (1 stiff, 2 slouch, 3 buff)\n";}}
             const auto phase=air==Air::ground?(state==PS::SlideGround?gs::PhysicalPhase::slide:state==PS::RevertGround?gs::PhysicalPhase::revert // ==== slide/revert ====
                                                                  :gs::PhysicalPhase::ground):air==Air::takeoff?gs::PhysicalPhase::takeoff

@@ -66,6 +66,11 @@ tail manual 14-16.4 deg.
 
 ## 4. Finding 1: the riding style (RECOVERED rule, MEASURED outcome)
 
+**WITHDRAWN (section 11.3).** The save taken here for the user's skater was a default skater (style 3). The user's skater
+is style 0, posture 2, truck / wheel 0.3 (their playtest profile); TU3 gives a style 1 / 2 / 3 skater its name and the port
+does again. Every port number in sections 4-10 was measured with that default skater, not with the user's; section 11.4
+has the numbers with the right one. The reckoning order finding (section 5 on) stands.
+
 The user's skater record (the port's profile and the real game's own save
 `AppData\Roaming\skate3\B13E07DFF9AB6772\454108E6\00000001\ALIAS_SKATER\SKATER.P`) is goofy, style 3 (Aggressive).
 The port gives an Aggressive skater the `Idle.AggressiveOrLoose` riding-idle state (ground.xml: BTREE_RIDING with a 0.4 s
@@ -369,3 +374,126 @@ TU3 code read so far (fresh copies of sk83_tu3.i64, dumps under research/private
 
 OPEN at this point: by this reading posture 0 gives index -1 = no pose, yet TU3 plays slouch. The rule that gives slouch is
 being looked for (the SkaterAnim virtual that 825947C0 calls with stance, gestures, style name and posture).
+
+### 11.3 Resolution: the test profile was not the user's skater (2026-11-22)
+
+The "OPEN" above is closed, and with it finding 1 (section 4) falls:
+
+- The real game's save in `AppData/Roaming/skate3/.../ALIAS_SKATER/SKATER.P` was replaced on 2026-11-21 about 17:24. MEASURED:
+  every TU3 recording up to tu3-20261121-172135 plays gestures 18 / 7 / 12 / 10 on the D-pad and stands slouched; the last
+  one (tu3-20261121-172402) plays gestures 0 1 2 3 and stands differently. The save now on disk (written 17:34) holds a
+  default skater: stance 0, style 3, posture 0, gestures 0 1 2 3, truck 0.7, wheel 0.7 (`skate3_cac_dump`, which now prints
+  these fields). That file was copied as "the user's save" for sections 4-10 of this note. It is not the skater of the
+  recordings.
+- The user's skater is in their playtest profile (`build-dist/Skate3-playtest/gamedata/profile/SKATER.P`, read only, copied
+  to the scratch `profile_user`): **stance 0 (goofy), style 0 (Normal), posture 2 (slouch), gestures 18 7 12 10, truck 0.3,
+  wheel 0.3**. Every other SKATER.P on disk (private/profile, private/audio-test-save, private/fps-test, pop-hunt) is a
+  default skater as well.
+- So TU3's rule is exactly the code's: posture 2 -> POSTURE_SLOUCH_POSE (index 1), style 0 -> no style name ->
+  `Idle.Default` (0.2 s). The port already applies the record's posture, and with the record's style 0 it never set a name.
+  **Finding 1 was wrong**: TU3 does give a style 1 / 2 / 3 skater its name; the recordings showed the 0.2 s blend because
+  that skater is style 0. The switch-off is reverted (`--cas-style-name` removed; the record's style names the skater as
+  before, `SKATE3_TEST_STYLE` stays as a test switch).
+- Testers play their own skaters, so the posture / style / truck values of their saves were already in force in their
+  builds. What the 916883 build changed for them is the KnownAir reckoning order (finding 2), nothing else.
+
+Replays with the user's skater (`profile_user`), new order:
+
+| recording | result |
+| --- | --- |
+| tu3-20261112-134349 rows 255.. (University) | 8 pops in a row with TU3's take-off tick, path and 103 count; air ticks 45/45 46/46 40/40 46/46 46/46 47/47 46 -> 47; rise within 1 cm; the manual-pop chain at k 521 (nose manual landing, flick, 103 at 523, PhysicsAir 528, KnownAir 529) tick for tick |
+| tu3-20261101-174824 rows 1465.. (off the board after a teleport; the port gets off with Y at tick 0: scratch `tu3cmp_off.py`) | mount at k 161 (air 27 -> 28), body-flip airs k 297 / 429 / 562: 51/51 52/52 51/51 ticks, deck rise 1.32 -> 1.42, 1.43 -> 1.50, 1.41 -> 1.42; the pops after them 46 -> 45, 47 -> 48 ticks, rise 0.49 -> 0.51, 0.47 -> 0.47 |
+
+Where the two still part (each traced):
+- 134349 k 574: TU3 lands the board-first pop after 46 ticks, the port after 47. On TU3's landing tick the right stick is
+  still at 0.59 (Manual intent), one tick later it is 0: TU3 lands in the nose manual and loses 0.8 m/s more in its exit;
+  the port takes `Land`. Later airs then start from other places on the ramp.
+- 174824 k 188 / 189: TU3 lands the mount jump after 27 ticks, the port after 28. The left-stick SlideBs180 gesture comes on
+  tick 189: TU3 is already in the manual and reverts (RevertGround 102 from k 194); the port is landing on that tick and
+  does not revert, so its first trick (k 216) is a plain pop instead of TU3's body flip (deck rise 2.13 m).
+- Both are airs that start in PhysicsAir (200): the port's run one tick long. Speed also drifts slowly: after six
+  landings the port rolls 0.15 m/s faster (7.0 against 6.8).
+
+The Nate pop line with the user's skater (TU3: 103 x4, PhysicsAir 515, 60 ticks, deck rise 1.72 m):
+
+| | old order (main, 903107) | new order (916883) |
+| --- | --- | --- |
+| GroundAnimation / take-off | 103 x3, 515 | 103 x4, 516 |
+| ticks in the air | 57 | 61 |
+| deck rise | 1.42 m | 1.57 m |
+
+### 11.4 The pops with the user's skater (profile_user), old order against new (hidden runs, Easy, University)
+
+Flick window on the real-game Nate pop line (landing tick 507; TU3 at the recorded flick 511: 60 ticks, 1.72 m):
+
+| flick tick | old order (main / 903107) | new order (916883 and later) |
+| --- | --- | --- |
+| 508 (+1) | ordinary pop, 50 ticks, 0.91 m | the same |
+| 509 (+2) | board first, 56 ticks, 1.34 m | board first, 60 ticks, 1.54 m |
+| 510 (+3) | 57, 1.38 | 63, 1.63 |
+| 511 (+4) | 57, 1.42 (103 x3) | 61, 1.57 (103 x4) |
+| 512 (+5) | 57, 1.39 | 59, 1.51 |
+| 513 (+6) | 52, 1.22 | 54, 1.30 |
+| 514..516 | ordinary pops, 43-45 ticks | the same |
+
+The window is 5 ticks wide in both; the new order adds 3-6 ticks of air and 8-25 cm of board height inside it.
+
+Clip-timed tomahawk (the clip's overlay decoded, body-flip input S ticks off the literal reading, flick k ticks after the
+landing):
+
+| S | old order | new order |
+| --- | --- | --- |
+| -4, -3 | lands flat (pitch -2 .. 2 deg), ordinary pops 37-45 ticks | the same |
+| -2 | lands at 23 deg; flick +1..+5 board first, 43-49 ticks, rise 0.51-0.68 m | lands at 16 deg; flick +0..+5 board first, 44-57 ticks, rise 0.56-0.97 m |
+| -1 | bail at the landing (35 deg) | bail (28 deg) |
+| 0 (the clip as read) | bail (44 deg) | bail (36 deg) |
+| +1, +2 | bail | bail |
+
+So with the user's skater the tomahawk exists on one setting of the body-flip input in both orders (a tick earlier the
+flip is finished and the board lands flat, a tick later the landing check bails it), and the clip's own timing still
+bails. The clip is read off a 30 fps overlay (2 ticks a frame), so S = -2 is one frame. There is no TU3 recording of a
+tomahawk to say how wide the real window is: OPEN. What speaks against a body-flip error: in the tu3-20261101-174824
+replay the flip angle follows TU3 within 4 deg through the whole air and the landing pitch is -31.0 against -30.8 deg.
+
+One more replay with TU3's numbers for a pop out of a manual WITH a body flip (174824 k 216: nose manual revert, N
+laserflip from the manual, BackFlip gesture): once the port's left-stick gesture is moved one tick (`tu3cmp_off.py
+--delay-left 186..202`, making up for its mount jump landing one tick late) it reverts as TU3 does and the pop is
+103 x4, 52 ticks (TU3 51), deck rise 2.14 m (TU3 2.13), and the next five airs are 51/51 46/46 52/52 48/47 51/51 ticks with
+the rise within 2 cm.
+
+Still different, each seen in a replay, none fixed here:
+1. Two airs that start in PhysicsAir land one tick later than TU3's (134349 k 528, 174824 k 161), and when a stick is
+   released or a gesture fires on exactly that tick the landing state differs (manual / revert against plain landing).
+2. Rolling speed drifts up by about 0.03 m/s a trick against TU3.
+3. Nate pop line: 61 ticks / 1.57 m against TU3's 60 / 1.72.
+4. After the mount + revert of the 174824 replay the port's board is turned 180 deg against TU3's from the mount on (yaw
+   142 against -52 while carried) and it travels the other way after the revert (x 315 against 299 at k 604); the
+   landing at k 613 is then on other ground and bails. Mount orientation: not looked at.
+5. The default / fresh skater of the port (no record) rides without a style name; TU3's reset record is style 3
+   (Aggressive). Not touched.
+
+Diagnostics added on the branch: `SKATE3_TEST_POSTURE=N`, `SKATE3_TEST_STYLE=N`, `SKATE3_SELECTOR_TRACE=1` (every Selector
+a tree is built through; none for the riding trees), the posture in the CAS_RECORD line, the riding fields in
+`skate3_cac_dump`.
+
+### 11.5 The style rule checked against the one recording of a style 3 skater
+
+tu3-20261121-172402 is the default skater of the replaced save (style 3, posture 0, truck / wheel 0.7). Rows 2505..3420
+replayed with that save (scratch `profile_default`), the style name on (the record's, as restored) and off
+(`SKATE3_TEST_STYLE=0`): the first three airs are the same in both (k 140, 215, 285); the first trick where the two differ
+is k 368: TU3 40 ticks, rise 0.70 m; name on 40 ticks, 0.68 m; name off 40 ticks, 0.64 m. After that the line goes off
+the board and both replays leave TU3's line (the recording is a get-off / jump-on run), so this is one data point for the
+rule the code states, not a proof.
+
+### 11.6 Build of round 2
+
+Branch sources after this section's commit: the KnownAir reckoning order (unchanged), the record's style name restored, the
+title update copy fix, the diagnostics. Test build `ctest -C Release -j 4`: 221 / 221. Nate pop line on the rebuilt
+viewer: user's skater 103 x4, 61 ticks, 1.57 m; the default skater on the same (style 0 timed) line: 103 x5, ordinary pop,
+bail. Tester exe: `.TESTING BUILDS/pop_skate_3_test.exe`, build id 845709 (replaces 916883).
+
+Drop-in check of 845709 (hidden; a stand-in playtest folder in the session scratchpad on C:, made with the main checkout's
+playtest program as build 903107, its config.ini set to max_fps 123, deleted afterwards): `pop_skate_3_test.exe` starts
+with no file prompt as build 845709 on that folder's gamedata/iso.txt, title update, profile and config.ini (max_fps 123);
+600 frames, then the scripted push / ollie / kickflip run (600 ticks, a 45-tick ollie, no bail); `skate 3.exe` (903107)
+starts clean after it and the pop exe again after that; each exe unpacks the one packed file that differs.
