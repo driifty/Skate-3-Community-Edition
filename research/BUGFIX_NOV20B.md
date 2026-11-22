@@ -235,3 +235,10 @@ User: "she still doesnt have the tazer in her hand also, when you get tazered th
   Xenos shader microcode, the ped clips' event tracks, ICE takes. HOST stand-in per the user: lw::System::player_tazed (from the
   hit until the tazing pedestrian's TazeEntity ends, ~1.7 s) -> the FxMatrix rows of 1 - c through the Killed It blend (in
   0.05 s, out 0.25 s; never over a Killed It). Checked in stills: negative while tazed, normal after.
+
+## Merged into main b512c310 (2026-11-22; user: "tazer fix is good push to main dont remove workspace tho")
+
+- The user played the taze and called it good. The branch took main 94ff6ef8 first (career-story photo result / Kill It card /
+  stamp timer). That change moved the central HUD timers to seconds (hud_clock), so the taze HUD text now hides at
+  hud_clock + 3 s (d9f8cb40; a hidden taze run logs it shown at the hit and "HUD_CENTRAL hidden" after). Merged --no-ff as
+  b512c310, locally only (not pushed). Branch, worktree, test build and launcher are kept for more items.

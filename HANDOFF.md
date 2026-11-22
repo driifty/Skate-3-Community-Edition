@@ -1,4 +1,13 @@
-PLAYTEST BUG PASS bugfix-nov20b, round 3 (2026-11-21, same side session, after main 4679716; NOT merged, not pushed).
+BUGFIX-NOV20B ROUND 3 MERGED INTO MAIN b512c310 (2026-11-22, same side session; user: "tazer fix is good push to main dont
+remove workspace tho").
+- The branch took main 94ff6ef8 first (982e45ad; only HANDOFF.md conflicted, every entry kept). The career-story timer change
+  (hud_clock) replaced central_hide_frame, so the taze HUD text now hides at hud_clock + 3 s (d9f8cb40); hidden taze run: shows
+  at the hit, "HUD_CENTRAL hidden" after. Merged --no-ff as b512c310. Test build ctest 221 / 221; build-main Release rebuilt after
+  the merge, ctest 222 / 222.
+- Merged locally, NOT pushed to GitHub (GitHub main has 1 commit local main lacks). Playtest (build-dist) not rebuilt.
+- Branch bugfix-nov20b, its worktree ..\skate3-bugfix-nov20b, test build and launcher are KEPT (the user's word).
+
+PLAYTEST BUG PASS bugfix-nov20b, round 3 (2026-11-21/22, same side session, after main 4679716; merged b512c310).
 - 0c6d52f board hits: a thrown (RT) or loose board hits pedestrians at the board's own speed (TU3 has no swing; the board is the
   player's). SKATE3_LW_DIAG ped_at=X,Z test key, SKATE3_TRACE_BOARD_HITS.
 - bb1a076 + 2b16686 startup like TU3: language select first (FE 47; reloads the FE strings: assets::apt_language), the legal
