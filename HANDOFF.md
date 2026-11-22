@@ -19,11 +19,13 @@ ROUND 6 (same day, user: "Yes, dig in" to the Nate pop's height; research/NATE_P
 - FINDING: 746978 has a landing defect (the third air of that line 42 / 0.35 for TU3's 47 / 0.45): it gave the landing
   tick's new reckoning to the board physics. TU3 (blocks): Processed +544 = Reckoning +1152 of the END OF THE PREVIOUS
   TICK, constant through a tick, in every state; on a landing tick it is still the air's.
-- TREE (commit after 82e31b3d, NOT in the tester exe): the landing tick's reckoning goes to the root only (+ heading and
+- TREE (commit dbe5eef5, tester build 498562): the landing tick's reckoning goes to the root only (+ heading and
   flip state); Processed544 is one update old everywhere (`--host-processed-up` = no delay). Real Nate line: all four
   ordinary airs on TU3, the Nate pop 64 / 1.68 (TU3 60 / 1.48). 145454: 5 / 64 / 70 / 66 / 46 / 66 / 46 (TU3 5 / 64 / 70 / 65 /
   46 / 65 / 46). ctest 221 / 221.
-- TESTER EXE UNCHANGED: 746978 = commit 82e31b3d. Neither build has every pop of the real line right.
+- TESTER EXE: .TESTING BUILDS/pop_skate_3_test.exe = build 498562 (replaces 746978), commit dbe5eef5, drop-in checked.
+  Neither build has every pop of the real line right: 498562 has the four ordinary airs and the Nate pop 4 ticks /
+  20 cm over; 746978 had the Nate pop 2 ticks / 2 cm under after a third air that was 5 ticks / 10 cm short.
 - NEXT (measured, section 18.3): the board's yaw going into the dark-catch air before the Nate pop (TU3 6.2 deg at the
   take-off, port -8.5; 99 against 67 at the landing). The tail manual and the Nate pop start from that pose.
 ROUND 5 (same day, user: "Yes, dig in" to the airs that land a tick early / late; research/NATE_POP_TIMING.md section 17;

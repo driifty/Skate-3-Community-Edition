@@ -1020,7 +1020,7 @@ With the default skater TU3 ends the line 103 x5 > 201, 42 ticks, wipeout; the p
   -0.382 0.826 0.415); tick 976 then reads that. With the new frame in the physics the board's roll on the landing tick
   of the second air was 10.7 deg for TU3's 14.1 (13.6 without).
 
-### 18.2 Changes in the tree after 746978 (committed, not in the tester exe)
+### 18.2 Changes in the tree after 746978 (commit dbe5eef5; in tester build 498562)
 
 - The landing tick's new reckoning goes to the root only (`update_roots(out, true)` on it); the heading and the flip /
   spin state, which live in the Reckoning object, are this tick's; the up vector for the physics is not.
@@ -1031,8 +1031,9 @@ With the default skater TU3 ends the line 103 x5 > 201, 42 ticks, wipeout; the p
   tu3-20261115-145454: 5 / 64 / 70 / 66 / 46 / 66 / 46 against TU3 5 / 64 / 70 / 65 / 46 / 65 / 46 (the first pop after the
   run-jump mount is on TU3 now, launch error -0.042 -> -0.008 m/s; the pop out of the nose manual dips 0.8 cm on k 463
   again and lands a tick late; mean lean difference 0.0016, 746978's order 0.0010, before 0.0037).
-- NOT DONE: the tester exe is still 746978 (commit 82e31b3d). Neither build is right on every pop of the real line; the
-  next cause is known (below).
+- Neither build is right on every pop of the real line; the next cause is known (18.3). 746978's Nate pop number on
+  that line (58 / 1.46) followed a third air that was five ticks short, so it started from another timing: not a
+  reason to keep its landing order.
 
 ### 18.3 Next cause, MEASURED: the board's heading going into the dark-catch air before the Nate pop
 
@@ -1041,3 +1042,16 @@ Real Nate line, the fourth air (take-off k 523 after a nose-manual revert): TU3'
 against the port's 66.8 / 10.8 / 24.5 (746978 by chance 111.6 / 15.1 / 22.8). The tail manual and the Nate pop start
 from that pose, which is where 64 / 1.68 against 60 / 1.48 comes from. Look at the revert before k 519 (102, the yaw the
 board takes there) with the block recording (Reckoning, Processed, SkateboardBody blocks per phase).
+
+### 18.4 Tester build 498562 (replaces 746978; user, mid-round: "after this run through let me send the exe to playtesters again")
+
+`.TESTING BUILDS/pop_skate_3_test.exe`, build id 498562 (101,431,754 bytes, SHA256 50BA66EBC336A80FFE8DC5484B23199A7E9D427558F759974C92AF40BF178EFB): the branch at
+commit dbe5eef5. `ctest -C Release -j 4` on the game-preset build: 221 / 221. Drop-in check as before (hidden, a stand-in
+playtest folder in the scratchpad, deleted afterwards): starts as build 498562 on that folder's iso.txt / title update /
+profile / config.ini (max_fps 123), empty stderr, the scripted push / ollie / kickflip run (600 ticks, a 44-tick ollie, no
+bail), clean shutdowns; `skate 3.exe` (903107) starts after it and the pop exe again after that.
+What testers get against 746978, on the real line: the pop after a sketchy landing is right again (47 / 0.46 for the
+real 47 / 0.45; 746978 42 / 0.35); the Nate pop is 64 ticks / 1.68 m for the real 60 / 1.48 (746978 58 / 1.46, 654786
+66 / 1.72).
+The stand-in copy of the recomp and its user data are deleted (junctions removed first); the user's recomp folder, its
+installed mod DLL (still the round 3 one) and the real save were only read.
