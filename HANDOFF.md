@@ -3,6 +3,37 @@ User report: "the timing is too tight and the height of them is off ... a tomoha
 Worktree `..\skate3-nate-pop` (junctions private, work, research\private, src\generated, .deps, local), test build
 `.TESTING BUILDS\builds\nate-pop` (game preset), playtest exe for testers `.TESTING BUILDS\pop_skate_3_test\`.
 Write-up with every number: research/NATE_POP_TIMING.md. Two fixes, both against TU3 evidence:
+ROUND 5 (same day, user: "Yes, dig in" to the airs that land a tick early / late; research/NATE_POP_TIMING.md section 17;
+commit 82e31b3d):
+- TWO ORDER FIXES IN THE GROUND RECKONING (the skater's up vector / reckoning frame), both read off TU3's recorded board
+  target (`target_z*` = Processed +0x20 against `skel_board_zy` = Skeleton12660: their difference is the root's lean):
+  A. THIS TICK'S ATTRIBUTES. TU3: graphs -> ProcessAnimAttributes 82BDA0D0 -> selection -> the state's Update runs the
+     ground reckoning 82D8C8F0 on this tick's Processed2720 Balance / coffin flag. GraphSkater::tick ran it before the
+     graph, on the previous tick's. When a pop starts out of a manual the DeckAngleUsageVsSpeed lean (two wheels down,
+     Balance 0) came a tick late and one step short (1.9 deg for TU3's 4.4), the animated board target sat 2.5 deg flatter,
+     the front wheels left the ground and were driven 1.5 cm through it, and the air came out half a tick late. Now the
+     update is redone on this tick's attributes when a gate changed (graph_skater.cpp; `--host-reckoning-attributes` = old).
+     MEASURED (tu3-20261115-145454, the nollie laser flip out of a nose manual): deck height and pitch equal to TU3's on
+     every tick of the pop (to 1 mm / 0.1 deg), 65 ticks / 1.38 m as TU3 (before 66 / 1.35).
+  B. THE LANDING TICK. TU3 selects PhysicsGround in the tick the air ends: KnownAir Exit's ResetFlipping, then
+     PhysicsGround's Update runs the ground reckoning, and 82BDF530 / 82BE0318 re-derive the root's heading, all before
+     that tick's root. The port did the Exit resets and the first ground update one tick later (its lean after every
+     landing was TU3's of the tick before). GraphSkater::apply_ground_entry_reckoning + main.cpp's landing branch
+     (`update_roots(out, true)`; `--host-landing-reckoning` = old). The reckoning and the heading re-derivation must go
+     together: either alone bails a body-flip landing. This closes the OPEN note that stood at the landing branch.
+- MEASURED: mean |lean difference| to TU3 over the on-board ticks 0.0037 -> 0.0010 (145454), 0.0052 -> 0.0018 (164145).
+  145454 airs 5 / 63 / 70 / 65 / 46 / 65 / 46 against TU3 5 / 64 / 70 / 65 / 46 / 65 / 46. ctest 221 / 221.
+- THE NATE TEST LINE (`mate_control`) is no longer a whole-line regression: a push 180 ticks before the pop adds 0.58 m/s
+  instead of 0.21 after a 0.05 m/s difference, and the run leaves TU3's line. The pop itself, with the new order switched
+  on at tick 500 (`--nate-new-from 500`, HOST diagnostic): still 103 x4 -> 200 -> 201, 60 ticks (TU3 60, before 61),
+  board pitch within 1.2 deg of TU3 (before 2.0), deck rise 1.53 m (before 1.57, TU3 1.72). The flick window is the same
+  five ticks; the pops in it are 1-5 ticks shorter and 2-18 cm lower than before. THE HEIGHT IS STILL THE OPEN ITEM.
+- TESTER EXE: .TESTING BUILDS/pop_skate_3_test.exe = build 746978 (replaces 654786), drop-in checked as before.
+- STILL OPEN: Nate pop height (1.53 against 1.72); the first pop after a run-jump mount launches 0.04 m/s low and lands
+  a tick early (145454 k 225, 134349 k 862); the pop three ticks after a landing leans two ticks early (the port has two
+  wheels down where TU3 seems to count one); the swept query box 82777E70 has no padding; no recording with the block
+  mod exists (it would give the trajectory selector's values).
+- NEW HOST DIAGNOSTICS: SKATE3_WORLD_GATE_TRACE=1 (src/world_contacts.cpp), SKATE3_RECKONING_TRACE=1, --nate-new-from N.
 ROUND 4 (same day, user: "Yes, fix it" to the manual-landing snap; research/NATE_POP_TIMING.md section 16; commit 43622d76):
 - FIXED: THE ONE-TICK BODY DIP WHEN AN AIR LANDS INTO A MANUAL (the "snappy" landing; a Nate pop is always preceded by
   one). TU3 takes the board prediction the root sits on in PreState 82DB6050 (Player slot 10, AFTER the selection's Exit /

@@ -966,3 +966,12 @@ before (INFERRED place: the PhysicsAir -> KnownAir launch, whose start velocity 
   by the hook can pass through for a tick (17.2). It no longer happens in that pop; the box itself was not changed.
 - New HOST diagnostics: `SKATE3_WORLD_GATE_TRACE=1`, `SKATE3_RECKONING_TRACE=1`, `--nate-new-from N`,
   `--host-reckoning-attributes`, `--host-landing-reckoning`; scratch tools airerr.py, tiltcmp.py, gateview.py, rundiff*.py.
+
+### 17.8 Tester build 746978 (replaces 654786)
+
+`.TESTING BUILDS/pop_skate_3_test.exe`, build id 746978 (101,430,730 bytes, SHA256 046C0C86DD3457FCEFD5A4D83511B256BB45BD7B1E877E02E9BEBE74D64B277C): the branch at
+commit 82e31b3d (everything up to round 4 + fix A + fix B). `ctest -C Release -j 4` on the game-preset build: 221 / 221.
+Drop-in check as before (hidden, a stand-in playtest folder in the scratchpad made with the main checkout's 903107
+program, deleted afterwards): starts as build 746978 on that folder's iso.txt / title update / profile / config.ini
+(max_fps 123), empty stderr, 600 frames, the scripted push / ollie / kickflip run (600 ticks, a 44-tick ollie, no bail),
+clean shutdowns; `skate 3.exe` (903107) starts after it and the pop exe again after that.
