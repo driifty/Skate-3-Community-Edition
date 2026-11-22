@@ -527,8 +527,10 @@ void draw_volume(DebugDraw& draw, const GpInstance& source_gp, std::uint32_t rgb
 // drives the mapped parts directly. The hips / COM targets keep the mapped pose
 // (SkeletonTargetInput reads the animation hips, not the IK output).
 bool g_targets_trace=false; // --parts-trace: TARGETS lines (the bone drive targets: hands 3 / 7, pelvis 23)
+// ==== nate pop ==== collision_weight = SkeletonCollision's mUnrideableContact (1 = full strength): SkeletonDrives::Update
+// 82BEB488 reads it in every state, on the board too (the bone drives go to the soft collision mode 3 while it is < 1).
 std::optional<PoseWords> target_clip_skater(DeckLab& lab,const AnimationPoseFrame& frame,const PoseWords* root_carrier=nullptr,
-                                            const std::array<PoseWords,24>* drive_frames=nullptr) {
+                                            const std::array<PoseWords,24>* drive_frames=nullptr,std::uint32_t collision_weight=0x3f800000u) {
     if(!lab.skater()||!frame.parts)return std::nullopt;
     const auto& body=lab.body();PoseWords carrier{};
     if(root_carrier)carrier=*root_carrier;
@@ -537,7 +539,7 @@ std::optional<PoseWords> target_clip_skater(DeckLab& lab,const AnimationPoseFram
     auto& actor=*lab.skater();const auto& mapped=*frame.parts;const auto pose=actor.animation_world_pose(mapped,carrier);auto com=pose[23];
     for(unsigned k=0;k<3;++k){float sum=0;for(unsigned i=0;i<24;++i)sum+=f(actor.weights.fractional[i])*f(pose[i][12+k]);com[12+k]=std::bit_cast<std::uint32_t>(sum);}
     const auto& drives=drive_frames?*drive_frames:mapped;
-    actor.update_animation(drives,false,0x3f800000);
+    actor.update_animation(drives,false,collision_weight);
     if(g_targets_trace){const auto at=[&](unsigned i,unsigned k){return std::bit_cast<float>(drives[i][12+k]);};
         std::cout<<"TARGETS tick "<<lab.ticks();for(const unsigned i:{3u,7u,23u})std::cout<<' '<<at(i,0)<<','<<at(i,1)<<','<<at(i,2);
         std::cout<<'\n'<<"WTARGETS tick "<<lab.ticks();for(unsigned i=0;i<24;++i)std::cout<<' '<<f(pose[i][12])<<','<<f(pose[i][13])<<','<<f(pose[i][14]);std::cout<<'\n';}
@@ -2047,9 +2049,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool host_grind_reckoning=false; // ==== skate3-phys ==== --host-grind-reckoning: the grind reckoning in the next graph tick (old G6 lag)
         std::optional<std::array<float,4>> dump_tris; // ==== skate3-phys ==== --dump-tris X,Y,Z,R: the collision triangles within R of the point
         bool hippy_trace=false; // ==== hippy ==== --hippy-trace: per-tick deck / root / COM / hips / feet heights (world and deck-local)
+        bool pop_trace=false; // ==== nate pop ==== --pop-trace: the --pad-record trace also carries the physical skater COM and KnownAir's flight time (HOST diagnostic)
+        bool host_air_reckoning_order=false; // ==== nate pop ==== --host-air-reckoning-order: KnownAir's reckoning writes one tick late (the old order)
         bool host_feet_deck=false; // ==== hippy ==== --host-feet-deck: Processed2480 bits 10 / 9 (feet in the deck box, 82BF22A0) stay 0
         bool host_surfaces=false,surfaces_trace=false; // ==== surfaces ==== --host-surfaces: physics_surfaces smooth, no surface vote / special-surface publication
         bool host_respawn=false; // ==== respawn ==== --host-respawn: no checkpoint history (702's reply is the viewer's reset spot, the board dropped like T)
+        bool host_no_partial_request=false; // ==== nate pop ==== --host-no-partial-request: no partial-ragdoll request from the held board (the old HOST behaviour)
+        std::uint64_t nate_new_from=0;        // ==== nate pop ==== --nate-new-from N (HOST diagnostic): the two reckoning changes below only from tick N on
+        bool host_processed_up=false;         // ==== nate pop ==== --host-processed-up: the board physics reads this tick's reckoning up (no one-tick delay)
+        bool host_landing_reckoning=false;    // ==== nate pop ==== --host-landing-reckoning: the first ground reckoning update one tick after the landing (the old order)
+        bool host_reckoning_attributes=false; // ==== nate pop ==== --host-reckoning-attributes: the ground reckoning reads the previous tick's animation attributes (the old order)
+        bool host_landing_root=false;       // ==== nate pop ==== --host-landing-root: the landing tick's root on the board prediction taken BEFORE the selection (the old order)
         bool host_offboard_camera=false; // ==== camera ==== --host-offboard-camera: the old HOST camera subject off-board and in the hand plant (the board)
         bool host_board_camera=false;    // ==== camera ==== --host-board-camera: the old board-tied camera subject while riding
         bool host_wipeout_camera=false;  // ==== bails ==== --host-wipeout-camera: no WipeOut camera states, the deck-rooted subject while wiping out
@@ -2163,6 +2173,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
             if(arg=="--host-steering"){host_steering=true;continue;} // diagnostic: the old raw-stick truck steering
             if(arg=="--host-reckoning-order"){host_reckoning_order=true;continue;} // diagnostic: keep the extra ground reckoning update at a 103 -> 601 / 602 entry (old no comply launch)
+            if(arg=="--nate-new-from"&&i+1<argc){nate_new_from=std::stoull(argv[++i]);continue;}
+            if(arg=="--host-processed-up"){host_processed_up=true;continue;}               // ==== nate pop ==== diagnostic: Processed544 = this tick's reckoning up
+            if(arg=="--host-landing-reckoning"){host_landing_reckoning=true;continue;}     // ==== nate pop ==== diagnostic: no ground reckoning update on the landing tick
+            if(arg=="--host-reckoning-attributes"){host_reckoning_attributes=true;continue;} // ==== nate pop ==== diagnostic: the ground reckoning on the previous tick's Balance / coffin attributes
             if(arg=="--host-deck-force-offset"){host_deck_force_offset=true;continue;} // diagnostic: the old physicsdeck "default" DeckForceYOffset (0.05) on board forces
             if(arg=="--host-skinning"){host_skinning=true;continue;} // diagnostic: the old rigid skinning to the 24 physical parts
             if(arg=="--teleport-trace"){teleport_trace=true;continue;}
@@ -2267,10 +2281,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--park-commit-test"&&i+1<argc){park_commit_test=argv[++i];continue;} // ==== park grinds ==== HOST test hook: commit a catalogue item at FRAME (park_editor::commit_test_item)
             if(arg=="--dump-tris"&&i+1<argc){std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<float,4> v{};if(!(in>>v[0]>>v[1]>>v[2]>>v[3]))throw std::runtime_error("--dump-tris expects X,Y,Z,R");dump_tris=v;continue;} // diagnostic
             if(arg=="--hippy-trace"){hippy_trace=true;continue;} // ==== hippy ==== per-tick deck / root / COM / feet heights
+            if(arg=="--pop-trace"){pop_trace=true;continue;} // ==== nate pop ==== COM / KnownAir columns in the --pad-record trace
+            if(arg=="--host-air-reckoning-order"){host_air_reckoning_order=true;continue;} // ==== nate pop ==== diagnostic: KnownAir's body flip / spin / alignment a tick late
             if(arg=="--host-feet-deck"){host_feet_deck=true;continue;} // ==== hippy ==== diagnostic: no feet-in-deck-box publication
             if(arg=="--host-surfaces"){host_surfaces=true;continue;} // ==== surfaces ==== diagnostic: the old HOST smooth surface
             if(arg=="--surfaces-trace"){surfaces_trace=true;continue;} // ==== surfaces ==== per-tick vote / Processed2540 trace
             if(arg=="--host-respawn"){host_respawn=true;continue;} // ==== respawn ==== diagnostic: no checkpoint history (the old HOST reply)
+            if(arg=="--host-no-partial-request"){host_no_partial_request=true;continue;} // ==== nate pop ==== diagnostic: the body never softens when the held board touches down
+            if(arg=="--host-landing-root"){host_landing_root=true;continue;}             // ==== nate pop ==== diagnostic: the landing tick's root before the landing's Enter (the body dips for one tick)
             if(arg=="--host-offboard-camera"){host_offboard_camera=true;continue;} // ==== camera ==== diagnostic: the old HOST camera subject
             if(arg=="--host-wipeout-camera"){host_wipeout_camera=true;continue;} // ==== bails ==== diagnostic: the old bail camera (board chase)
             if(arg=="--host-state83"){host_state83=true;continue;} // ==== bails ==== diagnostic: no State+83 left-stick remap
@@ -4864,18 +4882,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // HOST: only once the player has saved a record (Create-A-Skater Finish); without one the port has no profile (no
         // new-career flow yet) and the default skater keeps the old defaults (regular, no style call, 0.7 / 0.7).
         std::optional<std::array<float,2>> cas_equipment;
-        bool cas_custom_skater=false;int cas_applied_posture=-1; // ==== skate3-phys ==== the riding posture follows the record
+        bool cas_custom_skater=false;int cas_applied_posture=-1;int cas_test_posture=-1; // ==== skate3-phys ==== the riding posture follows the record
         if(!scene_picker){auto& cas=viewer::host::PauseMenuHost::cas_session();
             if(cas.saved()&&cas.ensure_loaded()){ // a skater saved in SKATER.P or private/cas/record.txt
                 cas_equipment={cas.record.truck,cas.record.wheel};
                 const bool custom=!(session.active&&session.regular_stance)&&party_initial_recipe.empty(); // ==== Party Play ==== a party's skater is a pro
+                // ==== nate pop ==== the record's riding style (+8212: 0 Normal, 1 Loose, 2 Gonzo, 3 Aggressive) names the skater for the
+                // animation, as TU3 does (ApplyPlayerAttributes 827D8450 -> GetCACSettings 82590B50 -> SkaterAnim::Initialize 82B97E38;
+                // IsProSkater 82BA6A48 then picks Idle.AggressiveOrLoose's 0.4 s riding-idle blend over Idle.Default's 0.2 s). MEASURED:
+                // the user's own skater is style 0 and TU3's recordings of it show the 0.2 s blend (research/NATE_POP_TIMING.md section
+                // 11.3; an earlier reading of this branch took a default style 3 save for that skater and switched the name off).
+                // SKATE3_TEST_STYLE=N forces style N (HOST test switch).
+                int cas_style_applied=cas.record.style;
+                {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_STYLE")==0&&e&&*e){cas_style_applied=std::atoi(e);std::cout<<"CAS_RECORD test style "<<cas_style_applied<<" (SKATE3_TEST_STYLE)\n";}std::free(e);}
                 if(graph){graph->set_truck_tightness(cas.record.truck);
-                    if(custom){graph->set_customisation(cas.record.stance==1,cas.record.style);
-                        graph->set_posture(cas.record.posture);cas_custom_skater=true;cas_applied_posture=cas.record.posture; // ==== skate3-phys ====
+                    if(custom){graph->set_customisation(cas.record.stance==1,cas_style_applied);
+                        {int posture=cas.record.posture; // ==== nate pop ==== SKATE3_TEST_POSTURE=N forces posture N (HOST test switch)
+                            char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_POSTURE")==0&&e&&*e){posture=cas_test_posture=std::atoi(e);std::cout<<"CAS_RECORD test posture "<<posture<<" (SKATE3_TEST_POSTURE)\n";}std::free(e);
+                            graph->set_posture(posture);cas_custom_skater=true;cas_applied_posture=posture;} // ==== skate3-phys ====
                         std::array<std::uint32_t,4> gestures{};for(std::size_t k=0;k<4;++k)gestures[k]=static_cast<std::uint32_t>(std::clamp(cas.record.gestures[k],0,36));
                         graph->set_gesture_selections(gestures);}} // a pro keeps GestureSet::Reset's {0, 1, 2, 3}
                 std::cout<<"CAS_RECORD player equipment: truck tightness "<<cas.record.truck<<", wheel hardness "<<cas.record.wheel
-                         <<(custom?", stance "+std::string(cas.record.stance==1?"regular":"goofy")+", style "+std::to_string(cas.record.style):std::string(" (a pro: its own stance)"))<<'\n';
+                         <<(custom?", stance "+std::string(cas.record.stance==1?"regular":"goofy")+", style "+std::to_string(cas.record.style)
+                                   +(cas_style_applied!=cas.record.style?" (animation style "+std::to_string(cas_style_applied)+", test switch)":std::string())
+                                   +", posture "+std::to_string(cas.record.posture)+" (0 none, 1 stiff, 2 slouch, 3 buff)"
+                                  :std::string(" (a pro: its own stance)"))<<'\n';
             }}
         if(graph&&(speed_wobble_strength!=1.f||speed_wobble_start!=0.f)){ // ==== speed wobble ==== config.ini [dev] (HOST tuning; 1 / 0 = TU3)
             graph->set_speed_wobble_tuning(speed_wobble_strength,speed_wobble_start);
@@ -5522,6 +5553,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             for(unsigned i=0;i<24;++i){bones.names[i]=prof.bones[i].name;bones.limit_words[i]={prof.bones[i].words[21],prof.bones[i].words[20]};}
             wipeout.emplace(wpo::StockSettings::load(graph->collections(),bones));
             wipeout->board_ground.host_own_entity_contacts=host_board_own_contacts; // --host-board-own-contacts
+            {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_OWN_CLOSING")==0&&e&&*e=='0'){wipeout->board_ground.test_skip_own_entity_closing=true;std::cout<<"WIPEOUT test: the rider's own records give no closing velocity (SKATE3_TEST_OWN_CLOSING=0)\n";}std::free(e);} // ==== nate pop ==== HOST test switch
             wpo::verify_normal_limits(*wipeout,*lab.skater());
             const auto& ws=wipeout->s;
             std::cout<<"WIPEOUT owner: requests (MaxSpeedIntoGround "<<ws.requests.air.max_landing_speed<<" m/s, MaxAngularDeckError "
@@ -5768,6 +5800,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<ka::Settings> known_air_settings;ka::ModeSettings known_air_mode{};
         if(game_owner){known_air_settings=ka::Settings::load(graph->collections());known_air_mode=ka::ModeSettings::load(graph->collections(),gs::physics_mode_key(physics_mode));}
         gs::KnownAirReckoning known_air_call;bool known_air_call_pending=false;
+        // ==== nate pop ==== Processed544 (the up vector the board physics reads) is the reckoning up at the END of the previous
+        // tick. MEASURED in the real game (block recording 2026-11-22): Processed +544 is constant through all ten phases of a
+        // tick and equals Reckoning +1152 of the previous tick's end, on the ground and in the air; on a landing tick it is still
+        // the air's (0, 1, 0) while Reckoning +1152 already holds the reset, ground-updated vector the root is placed with.
+        // published_up_544 = that previous value; live_up_544 = this tick's (the graph tick's ground update, the KnownAir
+        // update's, the landing tick's), published at the end of the tick. --host-processed-up: no delay (the old behaviour).
+        std::optional<std::array<float,3>> published_up_544;std::array<float,3> live_up_544{};
         // KnownAir grind air assist (grind_air_adjust.hpp): the GrindAirAdjust (KnownAir+52) the grind lock starts, its
         // settings, the Skeleton board offset transform (82BDD630) and the transform applied this tick (for the IK
         // targets, AddOffsetTransform 82BF1C68). --host-grind-air: none (the previous HOST behaviour).
@@ -6996,6 +7035,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         };
         const auto game_owner_tick=[&](const gs::TickOutput& out,auto&& place_skater,auto&& foot_ik_drive_words){
+            live_up_544=out.reckoning_up; // ==== nate pop ==== see published_up_544
+            if(!host_processed_up&&lab.ticks()>=nate_new_from&&out.ground_reckoning_this_tick&&published_up_544)
+                const_cast<gs::TickOutput&>(out).reckoning_up=*published_up_544;
+            struct PublishUp{std::optional<std::array<float,3>>& to;const std::array<float,3>& from;~PublishUp(){to=from;}} publish_up{published_up_544,live_up_544};
             std::optional<skate3::viewer::frame_profile::Scope> profile_go;profile_go.emplace(skate3::viewer::frame_profile::go_pre);
             const float dt=lab.timestep();
             // ForcePhysics Begin 82BB2868 -> Skeleton16420, consumed once per request.
@@ -7643,8 +7686,55 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // keeps the previous heading) does not inherit the air heading. Without it, a pop on the first ground tick after
                 // a body spin aimed the 103 target at the spun air heading and the board whipped ~180 deg (user video 2026-11-07,
                 // nollie laser flip out of a nose-manual landing).
-                else if(!(offboard&&(is_offboard(left)||is_offboard(state)))&&!roots_ground&&ground_skeleton_state(state))
-                    roots.rederive_heading(frame_of(host_root_board?out.parts[0]:drive_part_0));
+                // ==== nate pop ==== The landing tick's board prediction. TU3 takes it in PreState 82DB6050 (player slot 10, AFTER
+                // the selection's Exit / Enter): the state's PredictFutureOfDeck 82D2D860 = the deck part's transform with its
+                // translation + the deck body's LIVE linear velocity x Processed2604, stored at Skeleton16112; the ground skeleton
+                // update 82BDF530 -> UpdateRootTransforms 82BE0318 (state Update +12) then places the root on it. So the landing's
+                // Enter (RemoveVelIntoGroundForManual 82D37960: the fall speed removed when the air lands into a manual; KnownAir
+                // Exit's RestoreVelocity 82D35998) is already in that velocity. The port took the prediction before the selection:
+                // with the board still carrying its fall speed the root went through the ground for one tick (fall speed x dt,
+                // 11.6 cm at 7 m/s) and came back up on the next, the "snappy" manual landing (TU3 recording tu3-20261115-145454:
+                // root y steps -9.8, -8.1, -5.7, -3.7 cm; port before -21.5, +3.1, -5.8, -3.8). Redo this tick's root on the
+                // velocity the Enter left (same deck, board part, reckoning and heading). --host-landing-root: the old order.
+                else if(!(offboard&&(is_offboard(left)||is_offboard(state)))&&!roots_ground&&ground_skeleton_state(state)){
+                    // ==== nate pop ==== The landing tick's ground reckoning: TU3's PhysicsGround Update runs it in the tick the
+                    // air ends (after KnownAir Exit's ResetFlipping), so this tick's root already reads the first ground update.
+                    // The graph tick ran the reckoning of the state the tick started in (none for a KnownAir tick), so the lean
+                    // the air left decayed one tick behind TU3's after every landing (graph_skater.hpp). Run it now, before the
+                    // root below. --host-landing-reckoning: the old order.
+                    bool landing_reckoned=false;
+                    if(graph&&game_owner&&!host_landing_reckoning&&lab.ticks()>=nate_new_from&&(left==PS::KnownAir||left==PS::PhysicsAir)){
+                        bool applied=false;
+                        const auto fr=graph->apply_ground_entry_reckoning(known_air_call_pending?&known_air_call:nullptr,&applied);
+                        if(applied){
+                            if(known_air_call_pending)known_air_call.reset_flip=known_air_call.clear_spin=false; // done inside apply
+                            // With this tick's ground reckoning the root is TU3's whole landing update: the ground skeleton update
+                            // 82BDF530 sets Skeleton16417 and UpdateRootTransforms 82BE0318 re-derives the heading from the board
+                            // heading alone, then places the root (the OPEN note above: the re-derivation and the ground reckoning
+                            // belong together; either one alone turns the root against the body for a tick and bails the landing).
+                            // ONLY the root reads the new frame this tick: the ground state's board physics reads Processed (up 544,
+                            // ...), which ProcessInput copied before the state's Update, i.e. the previous reckoning. MEASURED
+                            // (the real Nate line re-recorded 2026-11-22, landing k 300): with the new frame handed to the whole
+                            // tick the board's roll on the landing tick was 10.7 deg for TU3's 14.1 (13.6 with it kept back).
+                            auto& o=const_cast<gs::TickOutput&>(out); // the caller's mutable graph output (as the KnownAir update's)
+                            live_up_544=fr.up; // published for the next tick's Processed544
+                            const auto kept=o.reckoning_system;
+                            o.reckoning_system=fr.system;
+                            roots=roots_before_update;update_roots(out,true);
+                            o.reckoning_system=kept;
+                            // What the Exit reset and the ground update left in the Reckoning object itself (the heading, the
+                            // flip / spin state) is read from it directly, so it is this tick's.
+                            o.reckoning_heading=fr.heading;
+                            o.air_spin_angle=fr.spin_angle;o.air_spin_speed=fr.spin_speed;
+                            o.body_flipping=fr.body_flipping;o.flip_requested_speed=fr.flip_requested_speed;
+                            landing_reckoned=true;
+                        }
+                    }
+                    if(!landing_reckoned){
+                        if(!host_landing_root){roots=roots_before_update;update_roots(out,false);}
+                        roots.rederive_heading(frame_of(host_root_board?out.parts[0]:drive_part_0));
+                    }
+                }
             }
             // ==== offboard: a Biped tick runs no root update (undo this tick's ProcessInput update when 500 was
             // entered); PreState 82DB60EC consumes the grab manager's preceding validation / queries ====
@@ -7706,6 +7796,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 known_air_call.update=true;known_air_call.begin_flip=call.begin_flip;known_air_call.landing_normal=call.landing_normal;
                 known_air_call.alignment_weight=call.alignment_weight;known_air_call.body_spin_speed=call.body_spin_speed;
                 known_air_call.body_flip_speed=call.body_flip_speed;known_air_call_pending=true;
+                // ==== nate pop ==== TU3 order (KnownAir Update 82D35C58: CalculateBodyFlipSpeed 82D35C9C -> BeginBodyFlip,
+                // UpdateAirStates 82D35E20, THEN the trajectory follow 82D35E28 and Skeleton::UpdateKnownAir 82D35E38): the body
+                // flip, body spin and landing alignment of this tick turn the reckoning before this tick's root / board target
+                // and post-physics checks read it. The graph tick applied the call one tick later (--host-air-reckoning-order).
+                if(graph&&!host_air_reckoning_order){
+                    const auto fr=graph->apply_known_air_reckoning(known_air_call,lab.timestep());
+                    known_air_call.applied=true;known_air_call.reset_flip=known_air_call.clear_spin=false; // done inside apply
+                    auto& o=const_cast<gs::TickOutput&>(out); // the caller's mutable graph output (game_owner_tick(out, ...))
+                    o.reckoning_system=fr.system;o.reckoning_heading=fr.heading;
+                    live_up_544=fr.up;if(host_processed_up||lab.ticks()<nate_new_from)o.reckoning_up=fr.up; // ==== nate pop ==== Processed544 keeps the previous tick's
+                    o.air_spin_angle=fr.spin_angle;o.air_spin_speed=fr.spin_speed;
+                    o.body_flipping=fr.body_flipping;o.flip_requested_speed=fr.flip_requested_speed;
+                }
                 if(call.grind_air_adjust_activated)grind_air.active_289=grind_air.started_288; // 82D35D28
                 // 82D35D38..5E10: targeting a grind, activated and this tick's GrindAirAdjust+290 -> SkeletonController
                 // slots 3152..3160 / 3168..3176 (parts 15..17 / 19..21, as the foot plant 82D70350): count 2 (+8188..),
@@ -8391,7 +8494,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             gs::TickOutput out;
             if(graph)graph->set_manual_board_target(manual_on_board); // ==== skate3-phys ==== graph family
             if(graph&&cas_custom_skater){ // ==== skate3-phys ==== a posture changed in Edit Skater applies to the next Play Begin
-                const int p=viewer::host::PauseMenuHost::cas_session().record.posture;
+                const int p=cas_test_posture>=0?cas_test_posture:viewer::host::PauseMenuHost::cas_session().record.posture;
                 if(p!=cas_applied_posture){graph->set_posture(p);cas_applied_posture=p;std::cout<<"CAS_RECORD posture "<<p<<" (1 stiff, 2 slouch, 3 buff)\n";}}
             const auto phase=air==Air::ground?(state==PS::SlideGround?gs::PhysicalPhase::slide:state==PS::RevertGround?gs::PhysicalPhase::revert // ==== slide/revert ====
                                                                  :gs::PhysicalPhase::ground):air==Air::takeoff?gs::PhysicalPhase::takeoff
@@ -8645,7 +8748,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                               <<(physics_mode<3?modes[physics_mode]:"easy");
                     if(spawn_override)rec.script<<" --spawn "<<spawn_override->x<<','<<spawn_override->y<<','<<spawn_override->z;
                     rec.script<<" --script-input <this file>\n";
-                    rec.trace<<"tick\tbuttons\tlt\trt\tlx\tly\trx\try\tphys\tphase\ttrick_active\tstate\ttree\taction\ttrick\tx\ty\tz\tvx\tvy\tvz\tspeed\tpitch_deg\troll_deg\tyaw_deg\n";
+                    rec.trace<<"tick\tbuttons\tlt\trt\tlx\tly\trx\try\tphys\tphase\ttrick_active\tstate\ttree\taction\ttrick\tx\ty\tz\tvx\tvy\tvz\tspeed\tpitch_deg\troll_deg\tyaw_deg"
+                             <<(pop_trace?"\tcom_x\tcom_y\tcom_z\tcom_vx\tcom_vy\tcom_vz\tka_collision_time\tka_time\tbody_flipping\tflip_requested\tsystem_up_y\troot_up_y":"")<<'\n';
                     std::cout<<"PAD_RECORD "<<base<<".script.txt / .trace.tsv\n";
                 }
                 if(lab.ticks()<rec.lab_last)rec.script<<"# tick "<<rec.count<<": the skater was reset / respawned: a replay differs from here\n";
@@ -8662,7 +8766,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 rec.trace<<t<<'\t'<<std::hex<<s.buttons<<std::dec<<'\t'<<int(s.left_trigger)<<'\t'<<int(s.right_trigger)<<'\t'<<s.left_x<<'\t'<<s.left_y<<'\t'<<s.right_x<<'\t'<<s.right_y
                          <<'\t'<<rf::state_value(state)<<'\t'<<phase_name(air)<<'\t'<<(out.doing_trick?1:0)<<'\t'<<out.state<<'\t'<<out.tree<<'\t'<<out.action_state<<'\t'<<trick
                          <<'\t'<<f(d[4])<<'\t'<<f(d[5])<<'\t'<<f(d[6])<<'\t'<<f(d[8])<<'\t'<<f(d[9])<<'\t'<<f(d[10])<<'\t'<<std::hypot(f(d[8]),f(d[10]))
-                         <<'\t'<<pitch<<'\t'<<roll<<'\t'<<yaw<<'\n';
+                         <<'\t'<<pitch<<'\t'<<roll<<'\t'<<yaw;
+                if(pop_trace){ // ==== nate pop ==== the physical skater's published COM (Processed592 / 608; the deck when there is none),
+                    // KnownAir's predicted flight time (collision time) and its time in state
+                    std::array<float,6> c{f(d[4]),f(d[5]),f(d[6]),f(d[8]),f(d[9]),f(d[10])};
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                    if(const auto* actor=lab.skater())for(unsigned k=0;k<3;++k){c[k]=f(actor->com.centre_of_mass[k]);c[3+k]=f(actor->com.velocity[k]);}
+#endif
+                    for(const float v:c)rec.trace<<'\t'<<v;
+                    rec.trace<<'\t'<<known_air.collision_time_196<<'\t'<<known_air.time_in_state_180;
+                    // the air reckoning's body flip and the tilt of the reckoning system / the skater root (up axis y)
+                    rec.trace<<'\t'<<(out.body_flipping?1:0)<<'\t'<<out.flip_requested_speed<<'\t'<<out.reckoning_system[1][1]<<'\t'<<roots.animation_to_world[1][1];
+                }
+                rec.trace<<'\n';
             }
             if(pos_trace!=0u&&lab.ticks()%pos_trace==0u){const auto& d=lab.body();
                 std::cout<<"POS tick "<<lab.ticks()<<" | deck "<<f(d[4])<<','<<f(d[5])<<','<<f(d[6])<<" velocity "<<f(d[8])<<','<<f(d[9])<<','<<f(d[10])
@@ -8757,7 +8873,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto drive_words=foot_ik_drive_words();
                 if(wipeout)for(unsigned i=0;i<24;++i)wipeout_drive_frames[i]=wpo::frame_of(drive_words?(*drive_words)[i]:out.parts[i]); // ==== wipeout ==== Skeleton12624 for the pose errors
                 if(plants){for(unsigned i=0;i<24;++i)plants->drive_frames[i]=wpo::frame_of(drive_words?(*drive_words)[i]:out.parts[i]);plants->drive_frames_valid=true;} // ==== plants ==== Skeleton12624
-                const auto hips=target_clip_skater(lab,frame,skater_on_deck?nullptr:&carrier,drive_words?&*drive_words:nullptr);
+                const auto hips=target_clip_skater(lab,frame,skater_on_deck?nullptr:&carrier,drive_words?&*drive_words:nullptr,
+                                                   wipeout&&!host_no_partial_request?std::bit_cast<std::uint32_t>(wipeout->feedback.drive_weight):0x3f800000u); // ==== nate pop ====
                 if(hips&&air!=Air::ground){const auto b=words_basis(*hips);if(lab.ticks()==takeoff_tick)target_takeoff=b;target_max_turn=std::max(target_max_turn,turn(target_takeoff,b));}
 #endif
             };
@@ -9532,7 +9649,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 observation.deck_contact_normal=riding->ground.parts[6].normal;
                 observation.deck_audio_surface=riding->ground.part_audio_surfaces[2];
                 observation.unridden=is_biped(state)||state==PS::WipeoutGround;
-                graph->set_board_ground(observation);graph->set_host_reckoning_order(host_reckoning_order); // ==== nocomply-speed ====
+                graph->set_board_ground(observation);graph->set_host_reckoning_order(host_reckoning_order);graph->set_host_reckoning_attributes(host_reckoning_attributes||lab.ticks()<nate_new_from); // ==== nocomply-speed ====
                 if(surface_profiles){ // ==== surfaces ==== FillPhysOut 82C02FE0: Collision+16 = the wheel surface vote 82C08818 (CollisionInfo
                     // +776) over this tick's wheel lines (82C079E0, published before the solve) and BoardGround's contacts / water flag.
                     std::array<bool,4> contacts{};for(std::size_t i=0;i<4;++i)contacts[i]=riding->ground.parts[i].in_contact;
@@ -9587,8 +9704,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     ci.offboard=rf::state_category(state)==500u&&state!=PS::BipedAir&&state!=PS::LandingOnDeck;
                     ci.entering_offboard=state==PS::BipedAir||state==PS::LandingOnDeck;}
                 ci.com_velocity=wipeout_com_velocity_before;ci.animation_to_world=roots.animation_to_world;ci.drive_frames=wipeout_drive_frames;
-                if(offboard){ci.board_alignment_active=offboard->live.alignment_active;ci.board_alignment_flag_1044=offboard->live.alignment.flag_1044;} // ==== DMO physics ==== 82C07D20 group 12
+                if(offboard){ci.board_alignment_active=offboard->live.alignment_active;ci.board_alignment_flag_1044=offboard->live.alignment.flag_1044;
+                    ci.board_held=!host_no_partial_request&&offboard->fields.state_448==1u;} // ==== nate pop ==== 82DB6D5C: the controller holds the board // ==== DMO physics ==== 82C07D20 group 12
                 wpo::observe_contacts(o,actor,wipeout_p,ci);
+                if(wipeout_trace&&offboard&&(offboard->fields.state_448==1u||o.feedback.timer>0.f)) // ==== nate pop ==== the partial-ragdoll request and its timer
+                    std::cout<<"SOFTEN tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" controller "<<offboard->fields.state_448<<" board contacts "<<int(o.board_ground.part_contact_count)
+                             <<" request "<<(ci.board_held&&o.board_ground.part_contact_count!=0)<<" timer "<<o.feedback.timer<<" drive weight "<<o.feedback.drive_weight<<'\n';
                 { static std::uint32_t other_flags=0; // ==== DMO physics ==== 82C07D20's other-entity group flags of the wipeout / off-board BoardGround
                     const auto now=o.board_ground.collision_flags&0x3C00'0000u;
                     if(now!=other_flags){std::cout<<"BOARD_GROUND tick "<<lab.ticks()<<": other-entity flags 0x"<<std::hex<<now<<std::dec<<" (wipeout / off-board board; 0x10000000 group 12, 0x4000000 group 12 into the held board, 0x20000000 group 13 / 14, 0x8000000 group 11; 82C07D20)\n";other_flags=now;}}
@@ -9671,7 +9792,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"WIPEOUT_CHECK tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" board "<<frame.board_contact<<" wheels "<<frame.wheel_contact
                              <<" deck error "<<rf::native_acos(std::fmin(std::fmax(c,-1.f),1.f))<<" closing xz "<<std::hypot(local[0],local[2])<<" y "<<local[1]
                              <<" pose "<<rf::length(frame.pose_error)<<"/"<<frame.maximum_pose_error<<" regions "<<*std::max_element(frame.regions_force.begin(),frame.regions_force.end())
-                             <<" compliant "<<frame.compliant<<" balance "<<o.requests.balance<<" up_y "<<frame.animation_up[1]<<'\n';
+                             <<" compliant "<<frame.compliant<<" balance "<<o.requests.balance<<" up_y "<<frame.animation_up[1]
+                             <<" | 2468 "<<std::hex<<frame.flags_2468<<" 2472 "<<frame.flags_2472<<" 2476 "<<frame.flags_2476<<" 2484 "<<frame.flags_2484<<std::dec
+                             <<" jumpfix "<<frame.jump_fix_frames<<" closing_own "<<o.board_ground.closing_from_own_entity<<" count "<<o.requests.count<<" | limits air xz "<<o.s.requests.air.xz_acceleration<<" y "<<o.s.requests.air.y_acceleration
+                             <<" trick xz "<<o.s.requests.air.xz_trick<<" y "<<o.s.requests.air.y_trick<<" ground xz "<<mode.ground_xz<<" y "<<o.s.requests.ground.y_acceleration
+                             <<" flip scalars "<<o.s.requests.air.body_flip_scalar<<'/'<<o.s.requests.air.body_flip_acc_scalar<<" ignore "<<o.s.requests.air.ignore_danger_frames<<'\n';
                 }
                 if(wipeout_trace&&frame.board_contact&&rf::state_category(state)==200u){ // the bad-landing inputs (82D90D08)
                     const float into=-rf::dot3(frame.board_contact_normal,frame.deck_velocity);

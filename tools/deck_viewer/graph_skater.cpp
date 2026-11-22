@@ -270,6 +270,7 @@ struct GraphSkater::Impl {
     // SetPhysicsState 82DB8540 zeroes it on the 100 -> 200 change and 82DB6120
     // adds Processed2604 after each state update, so the two are equal in the air.
     float air_time{};
+    V4 last_com_to_deck{}; // ==== nate pop ==== this graph tick's Processed752 (the in-update KnownAir reckoning reads it)
     ref::DynamicNormalSettings dynamic_normal_settings;
     ref::BoardDynamicNormal dynamic_normal;
     std::array<V4, 7> previous_velocities{}; // CollisionInfo 82C082B8 history
@@ -323,6 +324,14 @@ struct GraphSkater::Impl {
     };
     std::optional<HeldReckoning> before_ground_update;
     bool host_reckoning_order{};
+    bool host_reckoning_attributes{}; // ==== nate pop ==== the ground reckoning on the previous tick's animation attributes (the old order)
+    // ==== nate pop ==== this graph tick's ground reckoning input (every phase), for a landing selected after the graph tick
+    struct EntryGround {
+        ref::GroundOrientationInput in;
+        V4 deck_z{};
+        bool flipped{};
+    };
+    std::optional<EntryGround> entry_ground;
     // ==== grind trick: the GrindTrick Update's motion trajectory rotation (set_grind_trick_reckoning), consumed once ====
     std::optional<std::array<V4, 3>> grind_trick_rotation;
     // ==== offboard: physics_reckoning GroundNormalSmoothing / TiltVsRotGround / TiltVsSlopeGround
@@ -585,7 +594,58 @@ void GraphSkater::set_intent_override(std::optional<anim::input::IntentMap> inte
 const std::vector<anim::Sqt>& GraphSkater::pose_sqt() const { return impl_->skater->pose; }
 // ==== wallride ====
 void GraphSkater::set_board_ground(std::optional<BoardGroundObservation> observation) { impl_->board_ground = observation; }
+// ==== nate pop ==== SKATE3_RECKONING_TRACE=1: one line per ground reckoning update (HOST diagnostic).
+static bool reckoning_trace() {
+    static const bool on = [] {
+        char* e = nullptr; std::size_t n = 0;
+        const bool v = _dupenv_s(&e, &n, "SKATE3_RECKONING_TRACE") == 0 && e && *e == '1';
+        std::free(e);
+        return v;
+    }();
+    return on;
+}
+static void trace_ground_reckoning(const char* kind, const ref::GroundOrientationSettings& s, const ref::GroundOrientationInput& in,
+                                   const V4& before, const ref::GroundOrientation& r) {
+    if (!reckoning_trace()) return;
+    std::printf("RECKON %s wheels %d balance %g usage %g | deck up %g %g %g fwd %g %g %g | up %g %g %g -> %g %g %g | target %g %g %g\n", kind,
+                in.wheel_contact_count, in.animation_balance, s.deck_angle_usage_vs_speed.evaluate(in.deck_angle_curve_input), in.board_up[0], in.board_up[1],
+                in.board_up[2], in.board_forward[0], in.board_forward[1], in.board_forward[2], before[0], before[1], before[2], r.up[0], r.up[1], r.up[2],
+                r.target[0], r.target[1], r.target[2]);
+}
 void GraphSkater::set_host_reckoning_order(bool host) { impl_->host_reckoning_order = host; } // ==== nocomply-speed ====
+void GraphSkater::set_host_reckoning_attributes(bool host) { impl_->host_reckoning_attributes = host; } // ==== nate pop ====
+// ==== nate pop ==== the landing tick's ground reckoning (graph_skater.hpp): KnownAir Exit's resets, the ground Enter's spin
+// reset, then one ground update on this graph tick's input, exactly as the ground branch of tick() runs it.
+KnownAirReckoningFrames GraphSkater::apply_ground_entry_reckoning(const KnownAirReckoning* exit_call, bool* applied) {
+    auto& I = *impl_;
+    auto& reckoning = *I.reckoning;
+    if (applied) *applied = false;
+    if (I.entry_ground) {
+        if (exit_call) run_known_air_resets(I, *exit_call); // Exit 82D35920: ResetFlipping, the spin clear
+        I.air_state.reset_spin();                          // Ground Enter 82D37538 (82D375C8 / CC)
+        auto in = I.entry_ground->in;
+        in.previous_reckoning_right = I.frames.system[0];
+        I.frames.heading = I.entry_ground->deck_z;         // PhysicsGround: the heading follows the deck
+        const V4 up_before_entry = reckoning.up;
+        ref::body_spin_update_ground(I.body_spin, I.processed.physical_body_spin);
+        reckoning.update(I.orientation_settings, in);
+        trace_ground_reckoning("entry", I.orientation_settings, in, up_before_entry, reckoning);
+        I.frames.calculate_transform(reckoning.up, reckoning.ground_normal);
+        I.frames.calculate_dynamic_lean(reckoning.up, reckoning.dynamic_up);
+        I.frames.calculate_tilt(I.entry_ground->flipped, I.tilt_vs_rotation, I.tilt_vs_slope);
+        I.entry_ground.reset(); // one entry update per graph tick
+        if (applied) *applied = true;
+    }
+    KnownAirReckoningFrames out;
+    out.system = I.frames.system;
+    out.up = {reckoning.up[0], reckoning.up[1], reckoning.up[2]};
+    out.heading = I.frames.heading;
+    out.spin_angle = I.air_state.spin_angle;
+    out.spin_speed = I.air_state.spin_speed;
+    out.flip_requested_speed = I.air_state.flip_requested_speed;
+    out.body_flipping = I.air_state.flip_active;
+    return out;
+}
 void GraphSkater::set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis) { impl_->camera_basis = basis; }
 void GraphSkater::set_pinned(bool pinned) { impl_->pinned = pinned; }
 
@@ -643,6 +703,100 @@ GrindReckoningFrames GraphSkater::apply_grind_reckoning(const GrindReckoningCall
     out.ground = I.frames.ground;
     out.up = {r.up[0], r.up[1], r.up[2]};
     out.ground_normal = {r.ground_normal[0], r.ground_normal[1], r.ground_normal[2]};
+    return out;
+}
+
+// ==== nate pop ==== KnownAir Update 82D35C58's Reckoning writes (known_air.hpp computes the call): BeginBodyFlip 82D8EAB0
+// when CalculateBodyFlipSpeed starts a flip (82D35C9C), then UpdateAirStates 82D8DBD8 (82D35E20) with the selection's
+// landing normal, the alignment weight 1 / frames-to-landing, CalculateBodySpinSpeed's target (0 unless manual or the
+// landing-heading auto-alignment, so BodySpin's proportional path drives held spins) and the flip speed. TU3 makes both
+// calls inside the state's Update, before the trajectory follow 82D36460 and Skeleton::UpdateKnownAir (82D35E28 / 82D35E38):
+// apply_known_air_reckoning. The graph tick's deferred call (one tick later) is the older order.
+void GraphSkater::run_known_air_reckoning(Impl& I, const KnownAirReckoning& call, bool flipped, float body_spin_2640,
+                                          float physical_body_spin_2812, const std::array<float, 4>& com_to_deck, float dt) {
+    auto& reckoning = *I.reckoning;
+    if (call.begin_flip && !I.air_state.flip_active) {
+        I.frames.body_flip = ref::kIdentity;
+        I.air_state.flip_speed = 0.f;
+        I.air_state.flip_angle = 0.f;
+        ref::Frame basis = I.frames.system;
+        if (flipped) { // BoardToolkit control sign < 0 (Processed2468 bit 20)
+            for (std::size_t i = 0; i < 4; ++i) { basis[0][i] = basis[0][i] * -1.f; basis[2][i] = basis[2][i] * -1.f; }
+        }
+        const float v = body_spin_2640 * 4.f; // Processed2640
+        const float lower = -v >= 0.f ? 0.f : v;
+        const float blend = 1.f - lower >= 0.f ? lower : 1.f;
+        V4 adjustment{};
+        for (std::size_t i = 0; i < 4; ++i) adjustment[i] = I.flip_axis_adjustment[i] * blend;
+        V4 axis{};
+        for (std::size_t i = 0; i < 4; ++i)
+            axis[i] = std::fma(basis[2][i], adjustment[2], std::fma(basis[1][i], adjustment[1], basis[0][i]));
+        V4 unit = ref::known_air::math::normalized(axis).first;
+        if (*call.begin_flip)
+            for (float& lane : unit) lane = lane * -1.f;
+        I.air_state.flip_axis = unit;
+        I.air_state.flip_side = *call.begin_flip;
+        I.air_state.flip_active = true;
+    }
+    ref::AirReckoningInput in;
+    in.landing_normal = call.landing_normal;
+    in.normal_blend = call.alignment_weight;
+    in.target_spin = call.body_spin_speed;
+    in.flip_request = call.body_flip_speed;
+    in.com_to_deck = com_to_deck;                 // Processed752
+    in.timestep = dt;                             // Processed2604
+    in.physical_body_spin = physical_body_spin_2812; // Processed2812, PhysBodySpin of the animation tick
+    // Processed2484 bit 15 (with 2644, Skeleton 82BDD008's grind adjustment): no reference producer sets the bit (the
+    // 82BF9EF0 reset clears it); Processed2472 bit 28 is packet byte 10689, published 0 (animation_phase_packet.rs).
+    // Stance: Processed2468 bit 20.
+    in.grind_adjusted_body_spin = 0.f;
+    in.additive_spin = false;
+    in.direct_spin = false;
+    in.reverse_stance = flipped;
+    in.easy_body_spins = I.air_settings.modes[I.physics_mode].easy_body_spins; // the selected physics_mode
+    in.perfect_body_flips = I.air_settings.modes[I.physics_mode].perfect_body_flips;
+    ref::air_reckoning_update(reckoning, I.frames, I.body_spin, I.air_state, I.air_settings, in);
+    I.air_time += dt;
+}
+
+// KnownAir's other Reckoning writes, in its order (skate-game known_air/flip.rs, lifecycle.rs): ResetBodyFlip 82D8E9E0 on
+// Enter / Exit and the Exit spin clear (82D35920); BeginBodyFlip 82D8EAB0 runs after them, before UpdateAirStates.
+void GraphSkater::run_known_air_resets(Impl& I, const KnownAirReckoning& call) {
+    auto& reckoning = *I.reckoning;
+    if (call.reset_flip) {
+        const auto rotate = [](const ref::Frame& m, const V4& v) {
+            V4 out{};
+            for (std::size_t i = 0; i < 4; ++i) out[i] = std::fma(m[2][i], v[2], std::fma(m[1][i], v[1], m[0][i] * v[0]));
+            return out;
+        };
+        const V4 flipped_up = rotate(I.frames.body_flip, ref::lanes3(reckoning.up));
+        reckoning.up = ref::lanes3(flipped_up);
+        I.frames.heading = rotate(I.frames.body_flip, I.frames.heading);
+        I.frames.body_flip = ref::kIdentity;
+        I.air_state.flip_active = false;
+        I.air_state.flip_speed = 0.f;
+        I.air_state.flip_side = false;
+        I.air_state.flip_angle = 0.f;
+    }
+    if (call.clear_spin) I.air_state.reset_spin(); // Exit 82D35920
+}
+
+KnownAirReckoningFrames GraphSkater::apply_known_air_reckoning(const KnownAirReckoning& call, float dt) { // ==== nate pop ====
+    auto& I = *impl_;
+    run_known_air_resets(I, call); // an Enter's ResetBodyFlip of this tick comes first, as in the deferred order
+    // The same operands the deferred call read at the next graph tick: this tick's processed attributes (Processed2640 /
+    // 2812) and stance bit; Processed752 is the one this graph tick published (the physics has not stepped since).
+    run_known_air_reckoning(I, call, I.skater->packet.board_flipped, I.processed.body_spin, I.processed.physical_body_spin,
+                            I.last_com_to_deck, dt);
+    KnownAirReckoningFrames out;
+    const auto& r = *I.reckoning;
+    out.system = I.frames.system;
+    out.up = {r.up[0], r.up[1], r.up[2]};
+    out.heading = I.frames.heading;
+    out.spin_angle = I.air_state.spin_angle;
+    out.spin_speed = I.air_state.spin_speed;
+    out.flip_requested_speed = I.air_state.flip_requested_speed;
+    out.body_flipping = I.air_state.flip_active;
     return out;
 }
 
@@ -846,6 +1000,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // The grind Update keeps it (UpdateGrindStates has no ResetSpin); Ground
     // Enter after a grind resets it, Nonspecific Enter 82D42D80 resets it.
     if ((on_ground || grinding_phase || wipeout_phase) && I.previous_phase == PhysicalPhase::air) I.air_state.reset_spin();
+    I.last_com_to_deck = com_to_deck; // ==== nate pop ====
     if (on_ground && I.previous_phase == PhysicalPhase::grind) I.air_state.reset_spin();
     if (grind && grind->reset_spin) I.air_state.reset_spin();
     // PhysicsAir time_in_state / Processed2664 for the PhysicsAir inputs. HOST: a
@@ -856,22 +1011,26 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // KnownAir's Reckoning writes of the completed tick, in its order (skate-game
     // known_air/flip.rs, lifecycle.rs): ResetBodyFlip 82D8E9E0 on Enter / Exit and
     // the Exit spin clear; BeginBodyFlip 82D8EAB0 runs below, before UpdateAirStates.
-    if (known_air && known_air->reset_flip) {
-        const auto rotate = [](const ref::Frame& m, const V4& v) {
-            V4 out{};
-            for (std::size_t i = 0; i < 4; ++i) out[i] = std::fma(m[2][i], v[2], std::fma(m[1][i], v[1], m[0][i] * v[0]));
-            return out;
-        };
-        const V4 flipped_up = rotate(I.frames.body_flip, ref::lanes3(reckoning.up));
-        reckoning.up = ref::lanes3(flipped_up);
-        I.frames.heading = rotate(I.frames.body_flip, I.frames.heading);
-        I.frames.body_flip = ref::kIdentity;
-        I.air_state.flip_active = false;
-        I.air_state.flip_speed = 0.f;
-        I.air_state.flip_side = false;
-        I.air_state.flip_angle = 0.f;
+    if (known_air) run_known_air_resets(I, *known_air);
+    // ==== nate pop ==== the ground reckoning update's input and the state before it (see the redo after the graph tick)
+    std::optional<ref::GroundOrientationInput> ground_in;
+    std::optional<std::pair<ref::GroundOrientation, ref::ReckoningFrames>> ground_before;
+    bool ground_reckoning_redone = false;
+    { // ==== nate pop ==== the ground update's input of this tick, whatever the phase (apply_ground_entry_reckoning)
+        ref::GroundOrientationInput e;
+        e.com_to_deck = com_to_deck;
+        e.ground_normal = I.wheel_normal;
+        e.dynamic_up = I.dynamic_normal.normal;
+        e.speed = speed_160;
+        e.wheel_contact_count = wheel_count;
+        e.animation_balance = pa.balance;
+        e.deck_angle_curve_input = std::fabs(forward_speed);
+        e.board_up = deck_y;
+        e.board_forward = deck_z;
+        e.effective_board_forward = effective_z;
+        e.prevent_up_behind_board = pa.coffin;
+        I.entry_ground = Impl::EntryGround{e, deck_z, flipped};
     }
-    if (known_air && known_air->clear_spin) I.air_state.reset_spin(); // Exit 82D35920
     if (grinding_phase) {
         // ---- REF UpdateGrindStates 82D8E3E0, called by the grind Update 82D3F4E8 / Nonspecific 82D42DF0 with its support
         // normal, deck heading and smoothing; ==== skate3-phys ==== normally already run inside that Update (G6).
@@ -906,7 +1065,13 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         in.effective_board_forward = effective_z;
         in.previous_reckoning_right = previous_right;
         in.prevent_up_behind_board = pa.coffin;      // Processed2476 bit30
+        if (!grind_trick_phase) { // ==== nate pop ==== kept for the redo on this tick's attributes (below, after the graph)
+            ground_in = in;
+            ground_before.emplace(reckoning, I.frames);
+        }
+        const V4 up_before_update = reckoning.up;
         reckoning.update(I.orientation_settings, in);
+        trace_ground_reckoning("tick", I.orientation_settings, in, up_before_update, reckoning);
         I.frames.calculate_transform(reckoning.up, reckoning.ground_normal);
         I.frames.calculate_dynamic_lean(reckoning.up, reckoning.dynamic_up);
         I.frames.calculate_tilt(flipped, I.tilt_vs_rotation, I.tilt_vs_slope);
@@ -951,42 +1116,13 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             (void)reference::offboard::ground_reckoning::update(reckoning, I.frames, I.body_spin, I.air_state, I.offboard_reckoning.view(), in);
         }
     } else if (!wipeout_phase) { // ==== wipeout: Wipeout300 Update 82D3B9C8 calls no reckoning; the frames hold ====
-        ref::AirReckoningInput in;
         if (known_air && known_air->update) {
-            // KnownAir Update 82D35C58 (known_air.hpp, computed by the viewer's state
-            // update): BeginBodyFlip 82D8EAB0 when CalculateBodyFlipSpeed starts a
-            // flip, then UpdateAirStates with the selection's landing normal, the
-            // alignment weight 1 / frames-to-landing, CalculateBodySpinSpeed's
-            // target (0 unless manual or the landing-heading auto-alignment, so
-            // BodySpin's proportional path drives held spins) and the flip speed.
-            if (known_air->begin_flip && !I.air_state.flip_active) {
-                I.frames.body_flip = ref::kIdentity;
-                I.air_state.flip_speed = 0.f;
-                I.air_state.flip_angle = 0.f;
-                ref::Frame basis = I.frames.system;
-                if (flipped) { // BoardToolkit control sign < 0 (Processed2468 bit 20)
-                    for (std::size_t i = 0; i < 4; ++i) { basis[0][i] = basis[0][i] * -1.f; basis[2][i] = basis[2][i] * -1.f; }
-                }
-                const float v = pa.body_spin * 4.f; // Processed2640
-                const float lower = -v >= 0.f ? 0.f : v;
-                const float blend = 1.f - lower >= 0.f ? lower : 1.f;
-                V4 adjustment{};
-                for (std::size_t i = 0; i < 4; ++i) adjustment[i] = I.flip_axis_adjustment[i] * blend;
-                V4 axis{};
-                for (std::size_t i = 0; i < 4; ++i)
-                    axis[i] = std::fma(basis[2][i], adjustment[2], std::fma(basis[1][i], adjustment[1], basis[0][i]));
-                V4 unit = ref::known_air::math::normalized(axis).first;
-                if (*known_air->begin_flip)
-                    for (float& lane : unit) lane = lane * -1.f;
-                I.air_state.flip_axis = unit;
-                I.air_state.flip_side = *known_air->begin_flip;
-                I.air_state.flip_active = true;
-            }
-            in.landing_normal = known_air->landing_normal;
-            in.normal_blend = known_air->alignment_weight;
-            in.target_spin = known_air->body_spin_speed;
-            in.flip_request = known_air->body_flip_speed;
+            // KnownAir Update 82D35C58 (known_air.hpp, computed by the viewer's state update). ==== nate pop ==== normally
+            // already run inside that update (apply_known_air_reckoning, TU3's order); the deferred call only with
+            // --host-air-reckoning-order.
+            if (!known_air->applied) run_known_air_reckoning(I, *known_air, flipped, pa.body_spin, pa.physical_body_spin, com_to_deck, dt);
         } else {
+            ref::AirReckoningInput in;
             // PhysicsAir 82D346C0: landing normal = the trajectory selector's suggestion
             // else Reckoning1152, the blend gate and the spin target from Processed2640,
             // flip request 0.
@@ -997,22 +1133,22 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             in.normal_blend = air.normal_blend;
             in.target_spin = air.target_spin;
             in.flip_request = 0.f;                       // PhysicsAir passes 0
+            in.com_to_deck = com_to_deck;                // Processed752
+            in.timestep = dt;                            // Processed2604
+            in.physical_body_spin = pa.physical_body_spin; // Processed2812, PhysBodySpin of the previous animation tick
+            // Processed2484 bit 15 (with 2644, Skeleton 82BDD008's grind adjustment): no
+            // reference producer sets the bit (the 82BF9EF0 reset clears it); Processed2472
+            // bit 28 is packet byte 10689, published 0 (animation_phase_packet.rs).
+            // Stance: Processed2468 bit 20.
+            in.grind_adjusted_body_spin = 0.f;
+            in.additive_spin = false;
+            in.direct_spin = false;
+            in.reverse_stance = flipped;
+            in.easy_body_spins = I.air_settings.modes[I.physics_mode].easy_body_spins; // the selected physics_mode
+            in.perfect_body_flips = I.air_settings.modes[I.physics_mode].perfect_body_flips;
+            ref::air_reckoning_update(reckoning, I.frames, I.body_spin, I.air_state, I.air_settings, in);
+            I.air_time += dt;
         }
-        in.com_to_deck = com_to_deck;                // Processed752
-        in.timestep = dt;                            // Processed2604
-        in.physical_body_spin = pa.physical_body_spin; // Processed2812, PhysBodySpin of the previous animation tick
-        // Processed2484 bit 15 (with 2644, Skeleton 82BDD008's grind adjustment): no
-        // reference producer sets the bit (the 82BF9EF0 reset clears it); Processed2472
-        // bit 28 is packet byte 10689, published 0 (animation_phase_packet.rs).
-        // Stance: Processed2468 bit 20.
-        in.grind_adjusted_body_spin = 0.f;
-        in.additive_spin = false;
-        in.direct_spin = false;
-        in.reverse_stance = flipped;
-        in.easy_body_spins = I.air_settings.modes[I.physics_mode].easy_body_spins; // the selected physics_mode
-        in.perfect_body_flips = I.air_settings.modes[I.physics_mode].perfect_body_flips;
-        ref::air_reckoning_update(reckoning, I.frames, I.body_spin, I.air_state, I.air_settings, in);
-        I.air_time += dt;
     }
     const V4 up = reckoning.up; // Reckoning1152 -> PhysOutSystemReckoning96
     // REF BoardDynamicNormal 82C02388 after physics (Ground64 for the next reckoning).
@@ -1838,6 +1974,37 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         }
     }
     out.revert_direction_2744 = revert_attribute ? revert_direction : 0.f; // ==== slide/revert ==== Accumulator::finish
+    // ==== nate pop ==== The ground reckoning reads THIS tick's animation attributes. TU3's tick: the graphs run, ProcessInput's
+    // ProcessAnimAttributes 82BDA0D0 publishes their attributes (Processed2720 Balance, 2476 bit 30 coffin), the state is
+    // selected, and the selected state's Update then runs the ground reckoning (82D8C8F0) on them, before the skeleton root is
+    // placed. The update above ran before this tick's graph, on the previous tick's attributes, so a change of Balance to or
+    // from zero (the gate of DeckAngleUsageVsSpeed: with two wheels down and no Balance the up vector leans towards the
+    // deck's) reached the up vector one update late. MEASURED (tu3-20261115-145454 row 1158, a nollie laser flip out of a nose
+    // manual): TU3's board target already carries the first lean step on the tick the take-off clip starts (world target
+    // Z.y -0.5099 against the animation's -0.4811) and the second on the next (4.4 deg); the port made the first one tick
+    // later and never the second (1.9 deg, the wheels had left the ground by then). The animated board target then sat 2.5
+    // deg flatter through the pop, the front wheels left the ground and were driven 1.5 cm through it a tick later, and the
+    // air came out half a tick late (66 ticks for TU3's 65). Redo this tick's update on this tick's attributes when a gate
+    // changed; the graph above has read the first result, as TU3's graph reads the previous tick's reckoning.
+    // --host-reckoning-attributes: the previous tick's attributes (the old order).
+    if (!I.host_reckoning_attributes && ground_in && ground_before &&
+        ((ground_in->animation_balance == 0.f) != (I.processed.balance == 0.f) || ground_in->prevent_up_behind_board != I.processed.coffin)) {
+        reckoning = ground_before->first;
+        I.frames = ground_before->second;
+        ground_in->animation_balance = I.processed.balance;
+        ground_in->prevent_up_behind_board = I.processed.coffin;
+        const V4 up_before_redo = reckoning.up;
+        reckoning.update(I.orientation_settings, *ground_in);
+        trace_ground_reckoning("redo", I.orientation_settings, *ground_in, up_before_redo, reckoning);
+        I.frames.calculate_transform(reckoning.up, reckoning.ground_normal);
+        I.frames.calculate_dynamic_lean(reckoning.up, reckoning.dynamic_up);
+        I.frames.calculate_tilt(flipped, I.tilt_vs_rotation, I.tilt_vs_slope);
+        ground_reckoning_redone = true;
+    }
+    if (I.entry_ground && !I.host_reckoning_attributes) { // this tick's attributes for a landing's ground update too
+        I.entry_ground->in.animation_balance = I.processed.balance;
+        I.entry_ground->in.prevent_up_behind_board = I.processed.coffin;
+    }
     // Ground propulsion 82D948B8 (PhysicsGround only; Processed2472 bit9 foot-IK
     // suppression HOST false): the speed change along the effective deck forward.
     // The HOST owner (--host-air-owner) keeps its old ground-or-takeoff gate.
@@ -1851,9 +2018,11 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.target_lean = I.frames.target_lean_angle;
     out.pump_acceleration = I.pumping.pump_acceleration;
     out.bumped = bumped;
-    out.reckoning_up = {up[0], up[1], up[2]};
+    const V4 published_up = ground_reckoning_redone ? reckoning.up : up; // ==== nate pop ==== the redone update's up vector
+    out.reckoning_up = {published_up[0], published_up[1], published_up[2]};
     out.reckoning_ground_normal = {reckoning.ground_normal[0], reckoning.ground_normal[1], reckoning.ground_normal[2]};
     out.reckoning_system = I.frames.system;
+    out.ground_reckoning_this_tick = ground_in.has_value(); // ==== nate pop ====
     out.air_spin_speed = I.air_state.spin_speed;
     out.air_spin_angle = I.air_state.spin_angle;
     out.board_flipped = skater.packet.board_flipped; // AnimOut stance byte of this tick (Processed2468 bit20 next tick)

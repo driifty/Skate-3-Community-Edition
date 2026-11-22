@@ -1,3 +1,210 @@
+NATE POP MERGED INTO MAIN (2026-11-22, side session; user: "push to main and drop this fork and workspace and all").
+- The branch took main 28e0d523 first (only HANDOFF.md conflicted, every entry kept); game preset built from the merged tree,
+  ctest 222 / 222, the real Nate line replayed on it as before (46 / 52 / 47 / 52 / 64 ticks). Then merged --no-ff.
+  Merged locally, NOT pushed to GitHub (as the bugfix-nov20b merge below). Playtest (build-dist) not rebuilt.
+- REMOVED: branch nate-pop, worktree ..\skate3-nate-pop, test builds .TESTING BUILDS\builds\nate-pop and nate-pop-playtest,
+  launcher nate-pop.bat. KEPT: `.TESTING BUILDS\pop_skate_3_test.exe` (tester build 498562 = this code before the merge;
+  the user sends it to playtesters), research/private/tu3/natepop-realrun (the two real-game recordings with blocks, the
+  auto files and the pad line), the installed recomp mod DLL (still the round 3 one; the source in tools/recomp_trace_mod
+  is newer: blocks + the unattended mode).
+- WHAT IT BROUGHT (the entry below, rounds 1-6; research/NATE_POP_TIMING.md): KnownAir's reckoning in the tick's own
+  order; the body softens when the held board touches down; the landing tick's root on the post-Enter board prediction;
+  the ground reckoning on this tick's attributes and on the landing tick; Processed544 one update old; the playtest exe
+  can copy a title update from another drive. Old behaviours: --host-air-reckoning-order, --host-no-partial-request,
+  --host-landing-root, --host-reckoning-attributes, --host-landing-reckoning, --host-processed-up.
+- NEXT (section 18.3): the board's yaw going into the dark-catch air before the Nate pop (the real pop is 60 ticks /
+  1.48 m on the re-recorded line, the port 64 / 1.68). Real-game ground truth for any pad line: the trace mod's
+  TU3_TRACE_AUTO mode (tools/recomp_trace_mod/README.md "Unattended runs").
+
+NATE POP / TOMAHAWK POP: TIMING AND HEIGHT (2026-11-22, Claude side session; branch `nate-pop`, NOT merged, not pushed).
+User report: "the timing is too tight and the height of them is off ... a tomohawk pop (its a version where you dont grab)".
+Worktree `..\skate3-nate-pop` (junctions private, work, research\private, src\generated, .deps, local), test build
+`.TESTING BUILDS\builds\nate-pop` (game preset), playtest exe for testers `.TESTING BUILDS\pop_skate_3_test\`.
+Write-up with every number: research/NATE_POP_TIMING.md. Two fixes, both against TU3 evidence:
+ROUND 6 (same day, user: "Yes, dig in" to the Nate pop's height; research/NATE_POP_TIMING.md section 18):
+- THE REAL NATE POP IS RECORDED AGAIN, WITH BLOCKS, BY AN UNATTENDED RUN OF THE REAL GAME. The trace mod has a test mode
+  `TU3_TRACE_AUTO=FILE` (+ `TU3_TRACE_NO_PAD=1`): presses at session ticks (Start at 198, A at 211 reach free skate), a
+  pad script started once the skater stands still on the board, guest words kept at given values (`poke` / `pokeptr`),
+  the process ends itself. Run with tools/recomp_trace_mod/run_hidden.ps1 on a STAND-IN copy of the recomp (game / dlc
+  as junctions, a copy of %APPDATA%\skate3): no window, no sound, no controller, about 40 s a run. Recordings and the
+  two auto files: research/private/tu3/natepop-realrun/ (`default` = the save's default skater: TU3 does NOT nate-pop,
+  42 ticks and a wipeout; `poked` = the user's skater settings forced into the CAC record 8309A800 + 0x2000 and the
+  player table [83067068]: TU3 nate-pops, 103 x4 > 200 > 201, 60 ticks, pitch 26.8 .. 58.2 as the lost recording).
+  The installed mod DLL in the user's recomp is still the round 3 one; the port-made SKATER.P stalls the real game.
+- FINDING: the port's Nate pop was never too low. Like for like (same spot, same pad, same skater settings) the real
+  pop is 60 ticks / 1.48 m; build 654786 gives 66 / 1.72, build 746978 58 / 1.46. The 1.72 m of the lost recording was
+  another spot.
+- FINDING: 746978 has a landing defect (the third air of that line 42 / 0.35 for TU3's 47 / 0.45): it gave the landing
+  tick's new reckoning to the board physics. TU3 (blocks): Processed +544 = Reckoning +1152 of the END OF THE PREVIOUS
+  TICK, constant through a tick, in every state; on a landing tick it is still the air's.
+- TREE (commit dbe5eef5, tester build 498562): the landing tick's reckoning goes to the root only (+ heading and
+  flip state); Processed544 is one update old everywhere (`--host-processed-up` = no delay). Real Nate line: all four
+  ordinary airs on TU3, the Nate pop 64 / 1.68 (TU3 60 / 1.48). 145454: 5 / 64 / 70 / 66 / 46 / 66 / 46 (TU3 5 / 64 / 70 / 65 /
+  46 / 65 / 46). ctest 221 / 221.
+- TESTER EXE: .TESTING BUILDS/pop_skate_3_test.exe = build 498562 (replaces 746978), commit dbe5eef5, drop-in checked.
+  Neither build has every pop of the real line right: 498562 has the four ordinary airs and the Nate pop 4 ticks /
+  20 cm over; 746978 had the Nate pop 2 ticks / 2 cm under after a third air that was 5 ticks / 10 cm short.
+- NEXT (measured, section 18.3): the board's yaw going into the dark-catch air before the Nate pop (TU3 6.2 deg at the
+  take-off, port -8.5; 99 against 67 at the landing). The tail manual and the Nate pop start from that pose.
+ROUND 5 (same day, user: "Yes, dig in" to the airs that land a tick early / late; research/NATE_POP_TIMING.md section 17;
+commit 82e31b3d):
+- TWO ORDER FIXES IN THE GROUND RECKONING (the skater's up vector / reckoning frame), both read off TU3's recorded board
+  target (`target_z*` = Processed +0x20 against `skel_board_zy` = Skeleton12660: their difference is the root's lean):
+  A. THIS TICK'S ATTRIBUTES. TU3: graphs -> ProcessAnimAttributes 82BDA0D0 -> selection -> the state's Update runs the
+     ground reckoning 82D8C8F0 on this tick's Processed2720 Balance / coffin flag. GraphSkater::tick ran it before the
+     graph, on the previous tick's. When a pop starts out of a manual the DeckAngleUsageVsSpeed lean (two wheels down,
+     Balance 0) came a tick late and one step short (1.9 deg for TU3's 4.4), the animated board target sat 2.5 deg flatter,
+     the front wheels left the ground and were driven 1.5 cm through it, and the air came out half a tick late. Now the
+     update is redone on this tick's attributes when a gate changed (graph_skater.cpp; `--host-reckoning-attributes` = old).
+     MEASURED (tu3-20261115-145454, the nollie laser flip out of a nose manual): deck height and pitch equal to TU3's on
+     every tick of the pop (to 1 mm / 0.1 deg), 65 ticks / 1.38 m as TU3 (before 66 / 1.35).
+  B. THE LANDING TICK. TU3 selects PhysicsGround in the tick the air ends: KnownAir Exit's ResetFlipping, then
+     PhysicsGround's Update runs the ground reckoning, and 82BDF530 / 82BE0318 re-derive the root's heading, all before
+     that tick's root. The port did the Exit resets and the first ground update one tick later (its lean after every
+     landing was TU3's of the tick before). GraphSkater::apply_ground_entry_reckoning + main.cpp's landing branch
+     (`update_roots(out, true)`; `--host-landing-reckoning` = old). The reckoning and the heading re-derivation must go
+     together: either alone bails a body-flip landing. This closes the OPEN note that stood at the landing branch.
+- MEASURED: mean |lean difference| to TU3 over the on-board ticks 0.0037 -> 0.0010 (145454), 0.0052 -> 0.0018 (164145).
+  145454 airs 5 / 63 / 70 / 65 / 46 / 65 / 46 against TU3 5 / 64 / 70 / 65 / 46 / 65 / 46. ctest 221 / 221.
+- THE NATE TEST LINE (`mate_control`) is no longer a whole-line regression: a push 180 ticks before the pop adds 0.58 m/s
+  instead of 0.21 after a 0.05 m/s difference, and the run leaves TU3's line. The pop itself, with the new order switched
+  on at tick 500 (`--nate-new-from 500`, HOST diagnostic): still 103 x4 -> 200 -> 201, 60 ticks (TU3 60, before 61),
+  board pitch within 1.2 deg of TU3 (before 2.0), deck rise 1.53 m (before 1.57, TU3 1.72). The flick window is the same
+  five ticks; the pops in it are 1-5 ticks shorter and 2-18 cm lower than before. THE HEIGHT IS STILL THE OPEN ITEM.
+- TESTER EXE: .TESTING BUILDS/pop_skate_3_test.exe = build 746978 (replaces 654786), drop-in checked as before.
+- STILL OPEN: Nate pop height (1.53 against 1.72); the first pop after a run-jump mount launches 0.04 m/s low and lands
+  a tick early (145454 k 225, 134349 k 862); the pop three ticks after a landing leans two ticks early (the port has two
+  wheels down where TU3 seems to count one); the swept query box 82777E70 has no padding; no recording with the block
+  mod exists (it would give the trajectory selector's values).
+- NEW HOST DIAGNOSTICS: SKATE3_WORLD_GATE_TRACE=1 (src/world_contacts.cpp), SKATE3_RECKONING_TRACE=1, --nate-new-from N.
+ROUND 4 (same day, user: "Yes, fix it" to the manual-landing snap; research/NATE_POP_TIMING.md section 16; commit 43622d76):
+- FIXED: THE ONE-TICK BODY DIP WHEN AN AIR LANDS INTO A MANUAL (the "snappy" landing; a Nate pop is always preceded by
+  one). TU3 takes the board prediction the root sits on in PreState 82DB6050 (Player slot 10, AFTER the selection's Exit /
+  Enter): PhysicsState::PredictFutureOfDeck 82D2D860 = deck part 6's transform + its body's LIVE velocity x dt ->
+  Skeleton16112, read by the ground skeleton update 82BDF530 -> UpdateRootTransforms 82BE0318. The landing's Enter has
+  already removed the fall speed (RemoveVelIntoGroundForManual 82D37960; KnownAir Exit's RestoreVelocity 82D35998). The
+  port took the prediction before the selection, so the root went through the ground by fall speed x dt (2 to 13 cm) for
+  one tick and came back. main.cpp, the landing branch after set_state: the root is redone on the velocity the Enter left
+  (`--host-landing-root` = old order). The landing adjust spring (82BD9028) was already right; section 15's guess at the
+  cause was wrong.
+- MEASURED (three TU3 recordings, user's skater, `rootsum.py` in the scratchpad): the root's change on the landing tick /
+  the tick after, e.g. TU3 -9.9 / -8.1, before -21.5 / +3.1, after -9.9 / -8.4 cm. 15 manual landings: the 10 that land
+  on TU3's tick are within 1.1 cm of TU3 on both ticks, the 5 that land a tick apart within 1.3 cm except two (3 and 8 cm).
+  The head's height on the landing tick is within 1 cm of TU3 in 12 of the 15 (before 1.5 to 12.6 cm low in all 15).
+  Plain landings were never affected. Airs and the Nate test line (103 x4, 61 ticks, 1.57 m) unchanged. ctest 221 / 221.
+- TESTER EXE: .TESTING BUILDS/pop_skate_3_test.exe = build 654786 (replaces 482184), drop-in checked as before.
+- STILL OPEN: Nate line 61 / 1.57 against 60 / 1.72; landings a tick early / late (start height of the landing spring up
+  to 5 cm off); the landing tick's heading re-derivation (OPEN note in main.cpp); get-off 3-5 ticks early in two of four
+  recordings; no recording with the new mod yet.
+ROUND 3 (same day, user: "can you make a rexglue version mod to read all the values you wanna read"; research/NATE_POP_TIMING.md
+section 12; tools/recomp_trace_mod/README.md):
+- THE RECOMP TRACE MOD STORES WHOLE OBJECTS NOW. tools/recomp_trace_mod/tu3_trace.cpp: `block=` (raw guest memory blocks,
+  delta-coded into recordings/tu3-<time>.blocks.bin), `phase_hook=` (the Player's ten per-tick calls, vtable 82328688 slots
+  7..16: blocks captured after each; MEASURED: 1 inputs, 3 state changes, 5 state Update, 7 engine step + post-physics, 9
+  outputs, 0 end of tick), `call=` (argument log of indirectly called functions, .calls.tsv), a copy of the save's
+  SKATER.P and a `# skater:` line per recording, `blocks_max_mb` cap (4000). Reader tools/recomp_trace_mod/tu3_blocks.py.
+- INSTALLED: Skate3Recomp-Windows/Mods/TU3Trace/tu3_trace.dll (the old DLL + ini are in
+  Skate3Recomp-Windows/TU3Trace-backup-20261122). The user's tu3_trace.ini gets the block section appended by the DLL on
+  the next start. Old files (.trace.tsv / .script.txt) are unchanged, so other sessions' tools still read them.
+- CHECKED: tu3_trace_selftest.exe + `tu3_blocks.py verify` (63000 captures bit-exact); two unattended runs of a stand-in
+  copy of the recomp (run_hidden.ps1: hidden desktop, muted, pads unplugged by TU3_TRACE_NO_PAD, own --user_data_root):
+  10 hooks x 60 / s, 32 blocks, no fault, 33677 block values equal to the old watch columns, 0.5 ms a tick, 14 KB a tick
+  (50 MB a minute). The recomp has cvars `--headless --audio_mute --user_data_root --input_backend` (rexruntime).
+- NOT DONE: no new real-game recording exists yet (the user has to play one: Nate pops + tomahawk pops, Easy); nothing
+  in the port changed in this round. Build dir .TESTING BUILDS/builds/nate-pop-recomp-mod.
+- LEAD (user, same day): "the animation of landing for a pop was too snappy compared to retail where its kinda like
+  smooth". Worked on it in the same turn (research/NATE_POP_TIMING.md section 13, commits 6e5d43f3 / 5864abc9):
+  * A replay cut must start 60+ rows before the first input: Y on tick 0 made the port run the other way (camera rig
+    not settled). The "board turned 180 deg" open item was this artifact.
+  * REAL Nate-style pops with body-part data are on disk: scratch scan_flips.py lists 66 body-flip airs; replayable:
+    tu3-20261115-164145 from row 458 (also 145454 row 698, 101755 row 223).
+  * That recording, user's skater: first read as "the new order (845709) bails at the take-off of the fourth air where the
+    old order and TU3 do not". WITHDRAWN as a finding against the order (section 13.4): by that pop the replay is 6 m beside
+    TU3's line and the port takes off exactly on a 17 cm kerb face the real run never touched; one order clips it, the
+    other clears it by 1.6 deg of board pitch. The skater's body and the air / landing board angles are on TU3 only with
+    the new order. The order stays.
+  * FIXED (user said "Yes, fix it"; commits 8d28a5a6 + a46c0a69, section 14): the body softens when the HELD board touches
+    down. TU3 Update4_PostEngineAdjust 82DB6D5C: request = SkateboardController +448 == 1 (held) && SkateboardBody +0x364
+    != 0 -> SkeletonCollision timer = CollisionEffectTime (0.16 s) -> SkeletonDrives' soft collision mode, in every state.
+    The port had the timer and the soft mode; the request was `false // HOST` (wipeout_owner.hpp) and the on-board drive
+    update passed full strength (target_clip_skater). Now wired; `--host-no-partial-request` = old behaviour;
+    `--wipeout-trace` prints SOFTEN lines; `drive_weight` starts at 1. MEASURED: fires on TU3's ticks with TU3's lengths
+    (get-offs 22 / 29 ticks, air mounts 10); the air-mount landing's head / pelvis heights on TU3 to the millimetre up to
+    touchdown and within 1-11 cm after (the landing clip is drawn at random, 1 of 5); pose change in the first 6 ticks
+    66.4 (TU3) / 40.3 (before) / 64-66 (after) mm a tick; replays follow TU3 further (134349: 11-14 airs, before 8;
+    164145: all eight). Nate pop test line unchanged (61 ticks, 1.57 m). ctest 221 / 221.
+  * Plain pop landings (KnownAir, board under the feet) already matched TU3 (134349, 8 landings) and do not use this.
+  * Tester exe rebuilt: `.TESTING BUILDS/pop_skate_3_test.exe`, BUILD ID 482184 (replaces 845709).
+  * STILL OPEN: Nate line 61 / 1.57 against TU3 60 / 1.72 (lost recording; the real Nate-style pops of 164145 are within
+    1-4 cm / 1 tick); PhysicsAir-entered airs landing a tick late; THE SNAP WHEN A BODY-FLIP AIR LANDS INTO THE MANUAL
+    (section 15: the COM drops 19 cm in one ground tick and rebounds, TU3 sinks over six ticks: the next target, it is
+    the landing before a Nate pop); the get-off 3-5 ticks early in two recordings; the replay line drifts by metres after an
+    off-board stretch (camera-relative stick), so contact comparisons need positions that still agree.
+
+ROUND 2 (same day, user after build 916883: "something still off keep digging its better tho"; research/NATE_POP_TIMING.md
+section 11). READ THIS FIRST, it corrects the round 1 text below:
+- THE TEST PROFILE WAS NOT THE USER'S SKATER. The real game's save (AppData/Roaming/skate3/.../ALIAS_SKATER/SKATER.P) was
+  replaced on 2026-11-21 about 17:24 by a default skater (stance 0, style 3, posture 0, gestures 0 1 2 3, truck / wheel
+  0.7); every SKATER.P under private/ and local/ is a default skater too. The user's skater is in THEIR playtest profile
+  (build-dist/Skate3-playtest/gamedata/profile/SKATER.P; copy it, never write it): stance 0 (goofy), STYLE 0, POSTURE 2
+  (slouch), gestures 18 7 12 10, TRUCK 0.3, WHEEL 0.3. `skate3_cac_dump <profile dir>` now prints these fields.
+  MEASURED: every TU3 recording up to tu3-20261121-172135 plays gestures 18 / 7 / 12 / 10 and stands slouched; forcing
+  posture 2 on the default save puts all 24 body parts within 1 mm of TU3 (28.9 mm without). Use that profile for every
+  TU3 replay of this user's recordings.
+- With it the port follows TU3 far better than round 1 saw: tu3-20261112-134349 rows 255..: 8 pops in a row with TU3's
+  take-off tick, path and air ticks (45 46 40 46 46 47, then 47 for 46), rise within 1 cm, a nose-manual pop chain tick
+  for tick; tu3-20261101-174824 rows 1465.. (starts off the board: scratch tu3cmp_off.py): body-flip airs 51/51 52/52
+  51/51, and a body-flip pop out of a manual 52 ticks / 2.14 m against TU3's 51 / 2.13.
+- So the only pop change that stands is the KnownAir reckoning order. With the user's skater on the Nate pop line: old
+  order 103 x3, 57 ticks, 1.42 m; new 103 x4, 61 ticks, 1.57 m; TU3 103 x4, 60 ticks, 1.72 m. Flick window 5 ticks in
+  both orders (+2..+6 after the landing), 3-6 ticks more air and 8-25 cm more board height with the new one. Clip-timed
+  tomahawk: exists on one body-flip timing (2 ticks earlier than the clip reads) in both orders, up to 57 ticks new
+  against 49 old; the clip's literal timing bails in both.
+- Still different (seen in replays, not fixed): two PhysicsAir-entered airs land one tick late (a stick release or a
+  gesture on that tick then picks another landing state); speed drifts +0.03 m/s a trick; Nate line 61 / 1.57 against
+  60 / 1.72; after an off-board mount + revert the port's board is turned 180 deg against TU3's and travels the other way;
+  the port's recordless default skater has no style name (TU3's reset record is style 3).
+- New switches: SKATE3_TEST_POSTURE=N, SKATE3_SELECTOR_TRACE=1; the CAS_RECORD line prints the posture.
+- Tester exe rebuilt: `.TESTING BUILDS/pop_skate_3_test.exe`, BUILD ID 845709 (916883 had the style name switched off, which
+  was wrong for testers whose skater is Loose / Gonzo / Aggressive).
+- KnownAir's reckoning writes ran one tick late. TU3 PhysState_KnownAir::Update 82D35C58 calls CalculateBodyFlipSpeed
+  (82D35C9C, BeginBodyFlip inside) and Reckoning::UpdateAirStates (82D35E20) BEFORE the trajectory follow (82D35E28) and
+  Skeleton::UpdateKnownAir (82D35E38); the port applied the call at the next graph tick, so every KnownAir tick's root was
+  one body-flip / body-spin / alignment step behind. `GraphSkater::apply_known_air_reckoning` (graph_skater.cpp), called by
+  the viewer's KnownAir update; `--host-air-reckoning-order` = the old order. On the real-game Nate pop line
+  (tu3-20261030-203226 rows 1736..): tail manual pitch 22-23.6 -> 14.8-16.7 deg (TU3 14-16.4), take-off pitch
+  33.6 42.0 51.1 56.3 57.8 -> 27.7 39.2 50.6 57.1 58.6 (TU3 26.8 37.8 48.7 55.3 58.3), air 55 -> 61 ticks (TU3 60).
+- WITHDRAWN (round 2, below): "a custom skater's riding style name is not given to the animation". The record's style
+  names the skater again, as TU3 does (827D8450 -> 82590B50 -> 82B97E38, IsProSkater 82BA6A48; `--cas-style-name` is gone,
+  SKATE3_TEST_STYLE=N stays). The recordings showed `Idle.Default` because the user's skater is style 0, not 3.
+- Tomahawk (no grab): the landing check (request 2, 82D90358 / 82D90AB8) matches TU3 (IDA audit); what bails it is the
+  root tilt of the unfinished dark-catch body flip. The body-flip input now has 2 ticks instead of 1, the pop flick 6 ticks
+  (0..5 after the touchdown) instead of 5, air up to 56 (61 with a grab) instead of 48. The reference clip
+  (Downloads\tomohawk pop.mp4, decoded frame by frame: section 1) flies about 76 ticks: still higher, OPEN.
+- Diagnostics: `--pop-trace` (COM, KnownAir flight time, body flip, root tilt columns in the --pad-record trace), the
+  WIPEOUT_CHECK line prints flags and limits, SKATE3_TEST_OWN_CLOSING=0.
+- Checks: test build Release, `ctest -C Release -j 4` 221 / 221; 18 stock scripts old vs new order: no new bail.
+  Nobody has played it. Session notes: nate-pop-style-tu3.md, nate-pop-landing-tu3.md, nate-pop-launch-tu3.md.
+- Tester build: `.TESTING BUILDS\pop_skate_3_test.exe`, LOOSE, nothing else (user: "put only the exe there the users
+  already have all there files for the normal playtest build so they can put it the same folder and run thats why its a
+  different exe name too"). Playtest preset built in `.TESTING BUILDS\builds\nate-pop-playtest`, packed by
+  tools/make_playtest.py, renamed. BUILD ID 916883 (no README: the id goes in the report / the Discord post).
+  Players drop it next to `skate 3.exe` in their playtest folder. Checked that way, hidden, in a stand-in playtest folder
+  on C: (the main checkout's playtest program packed as build 903107, its config.ini with max_fps changed to 123, gamedata
+  made by that exe; deleted again): the pop exe starts with no file prompt on that folder's gamedata\iso.txt, title update
+  and gamedata\profile\SKATER.P, reads that folder's config.ini (max_fps 123), 600 frames and a scripted push / ollie /
+  kickflip run (no bail), clean shutdown; `skate 3.exe` 903107 then starts and shuts down clean again, and the pop exe
+  after it. Each exe re-unpacks the ONE packed file that differs between the two packs on its start (gamedata\cache
+  files.manifest is keyed by the pack id); nothing else in gamedata changes hands.
+  Earlier standalone checks (the exe alone in an empty folder on C: and in M:\S3T): starts on a picked ISO / TU3, no
+  dev-tree file; the Nate pop line in it with the real save: 61 ticks. Dev launcher `.TESTING BUILDS\nate-pop.bat`.
+- Side fix found by that check (469aa7d0): the playtest exe could not copy a title update chosen from ANOTHER DRIVE than
+  the game folder ("Could not copy ... Is the disk full?": the pick is mounted for validation and skate3::io::copy_file
+  then sees a folder). `bring_in` now tries CopyFileW first. Main and playtest 903107 still have the old code.
+- Regular-stance skater (the playtest's default) on the goofy line: the pop is still one timing step wide and sits about 2
+  ticks later than with the old order (section 8.6); no TU3 recording of a regular skater exists to compare.
+- Open: see round 2 above and research/NATE_POP_TIMING.md section 11.4; NPC riders keep the deferred reckoning call.
+
 BUGFIX-NOV20B ROUND 3 MERGED INTO MAIN b512c310 (2026-11-22, same side session; user: "tazer fix is good push to main dont
 remove workspace tho").
 - The branch took main 94ff6ef8 first (982e45ad; only HANDOFF.md conflicted, every entry kept). The career-story timer change
