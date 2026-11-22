@@ -19,9 +19,26 @@ section 12; tools/recomp_trace_mod/README.md):
   (50 MB a minute). The recomp has cvars `--headless --audio_mute --user_data_root --input_backend` (rexruntime).
 - NOT DONE: no new real-game recording exists yet (the user has to play one: Nate pops + tomahawk pops, Easy); nothing
   in the port changed in this round. Build dir .TESTING BUILDS/builds/nate-pop-recomp-mod.
-- NEXT LEAD (user, same day): "the animation of landing for a pop was too snappy compared to retail where its kinda
-  like smooth". Measurable from the existing recordings: the 24 body parts per tick after each pop landing, TU3 against
-  the port replay (scratch tools partscmp.py / tu3cmp.py; PARTS port tick k+1 = TU3 row k).
+- LEAD (user, same day): "the animation of landing for a pop was too snappy compared to retail where its kinda like
+  smooth". Worked on it in the same turn (research/NATE_POP_TIMING.md section 13, commits 6e5d43f3 / 5864abc9):
+  * A replay cut must start 60+ rows before the first input: Y on tick 0 made the port run the other way (camera rig
+    not settled). The "board turned 180 deg" open item was this artifact.
+  * REAL Nate-style pops with body-part data are on disk: scratch scan_flips.py lists 66 body-flip airs; replayable:
+    tu3-20261115-164145 from row 458 (also 145454 row 698, 101755 row 223).
+  * That recording, user's skater: the OLD order (`--host-air-reckoning-order`, = playtest 903107) follows TU3 on all eight
+    airs (66 / 1.46, 45 / 0.46, 66 / 1.66, 70 / 1.73 ... against TU3 66 / 1.49, 46 / 0.47, 67 / 1.70, 71 / 1.78); the NEW order
+    (845709) matches the first three and BAILS 3 ticks after the take-off of the fourth (laser flip dark catch + back flip).
+    The skater's body and the mid-air / landing board angles are on TU3 only with the new order, so the order stays;
+    the bail is a board contact with a garbage normal (the crest edge's own direction) after the tail sank 3 cm into the
+    ground on the first air ticks, where TU3's ground holds it up. NEXT: the board / ground contact against the KnownAir
+    board drive (set_hook_target + set_linear_velocity, main.cpp ~7740) on the first air ticks; it also explains the 2 deg
+    over-pitch both orders have at take-off. NOT FIXED; the tester exe was NOT rebuilt (still 845709).
+  * Landing blend: plain pop landings match TU3 (134349, 8 landings: 81.9 against 82.1 mm / tick of pose change, heights
+    within 2 cm). After an air mount (landing out of PhysicsAir) TU3's upper body sinks 8-16 cm lower and stays down:
+    TU3 softens the bone drives (SkeletonCollision timer +0xFB8 / mUnrideableContact +0xFBC, Processed2484 bit 26,
+    SkeletonDrives::Update 82BEB488; request = Player+0x734 -> +0x1C0 == 1 and a board part in contact, Update4 82DB6D5C).
+    The port has none of it. NOT IMPLEMENTED: needs T, the bone weights and the condition's object; the mod now records
+    all three (blocks skelcollision / skelbody / p734).
 
 ROUND 2 (same day, user after build 916883: "something still off keep digging its better tho"; research/NATE_POP_TIMING.md
 section 11). READ THIS FIRST, it corrects the round 1 text below:
