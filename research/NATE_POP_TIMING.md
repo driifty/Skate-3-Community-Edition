@@ -304,3 +304,68 @@ then `max_fps = 123` written into its config.ini. With `pop_skate_3_test.exe` dr
 - each exe unpacks one file on its start ("1421 packed files (1 unpacked now)"): the one packed file that differs between
   the two packs. gamedata/cache/files.manifest carries the pack id, so the exes take turns on that one file; the saves,
   the config and the rest of the cache are shared untouched.
+
+## 11. "something still off keep digging its better tho" (user, 2026-11-22, after build 916883)
+
+No new recordings or clips. Method: replay cuts of real-game recordings that hold quick pops after a landing
+(scratch `scan_tu3c.py` lists them, `tu3cmp.py STEM FIRST LAST NAME` replays one from its standstill and prints
+TU3 | port airs side by side).
+
+### 11.1 First divergence: tu3-20261112-134349 rows 255.. (spawn 308.682,73.088,-438.965 yaw -63.29)
+
+360 flip dark catch -> dark late kickflip -> board adjust up (right stick up) -> landing -> flick 3 ticks later.
+
+| | TU3 | port (916883 sources) |
+| --- | --- | --- |
+| first air (k 138) | 45 ticks, rise 0.65 | 44 ticks, rise 0.63 |
+| landing | k 183, Processed2484 InManualZone (0x2000): in the nose manual | k 182, `Land.Normal.Spin` (B_LAND_NICE), board flat in 4 ticks |
+| flick (N_Heelflip gesture, tick 186) | 103 at k 186, 201 at k 191, air 46 (2484 TrickFromManual 0x800) | ignored (Land's DisableTricks 0.3 s); next take-off k 217, bail |
+
+Why the port took `Land`: it lands one tick early, and on that tick the right stick is (-6081, 28944), length 0.903 >
+0.9 = ManualBrake, which excludes `NoseManual.Holding.Cycle` (NoseManual.xml precond). TU3 lands on the next tick with
+the stick at 0.759. MEASURED: with only that one stick sample eased to 27500 the port lands in the manual and then follows
+TU3 to the tick (103 at 186, 201 at 191, air 46, rise 0.42 vs 0.41).
+
+Why one tick early: the port's skater sits higher over the board. Physical COM (Processed592) while riding: port 1.2-1.4 cm
+above TU3's with identical deck heights (COM columns: port row k = TU3 row k; deck columns: port row k+1 = TU3 row k). The
+jump velocity (82D93618) is the speed that still lifts the COM to the mode's target height, so a higher COM gives a
+slower launch: TU3 COM fit v0 3.066 m/s, apex 75.759; port 3.017 m/s, apex 75.752; flight about 1 % shorter.
+
+### 11.2 The cause: TU3 plays the user's skater with the SLOUCH posture pose
+
+Per body part (TU3Trace part00..23 against the port's PARTS line, port tick k+1 = TU3 row k), standing still:
+legs and pelvis equal within 6 mm, head 4.4 cm higher and 10 cm closer to the deck centre in the port, neck 3.2 cm, shoulders
+2-3 cm. Riding (k 110..125): head +8.2 cm, neck +6.2 cm.
+
+MEASURED with the test switch `SKATE3_TEST_POSTURE=N` (forces the record posture): posture 2 (POSTURE_SLOUCH_POSE)
+reproduces TU3; 1 (stiff) and 3 (buff) do not.
+
+| | posture 0 (the record's) | posture 2 (slouch) |
+| --- | --- | --- |
+| standing: head height / horizontal offset against TU3 | +4.4 cm / -10.0 cm | +0.8 cm / -0.2 cm |
+| standing: feet against TU3 | -6 mm | 0.3 mm |
+| riding k 110..125: rms over 24 parts | 28.9 mm | 1.0 mm |
+| air k 140..180: rms | 28.4 mm | 6.8 mm |
+| first air | 44 ticks, rise 0.63 | 45 ticks, rise 0.65 (TU3 45 / 0.65) |
+| landing + flick | Land, flick ignored | nose manual at k 183, 103 at 186, 201 at 191 (= TU3), no stick change |
+
+Every TU3 recording with part columns (2026-11-01 .. 11-21) shows the same stance at a standstill (head 0.16-0.18 m out,
+1.555-1.566 m up), so it is the skater's normal pose in the real game.
+
+The save (pristine copy of the real game's SKATER.P, CAC slot 0): style 3, posture 0, and these are also the record's reset
+values (sub_82DDE700: +8212 = 3, +8216 = 0).
+
+TU3 code read so far (fresh copies of sk83_tu3.i64, dumps under research/private/tu3/symbols/natepop-dig):
+- `RecipeData::Unpack 82DDE8E0` stream order: recipe version, size, recipe, truck/wheel (+0x2004), hat (+0x200C), stance
+  (+0x2010), style (+0x2014), posture (+0x2018, only when the recipe version >= 11), 4 gestures (+0x201C..), male byte
+  (+0x2030), then (version > 9) +0x202C and (version > 11) 64 bytes at +0x2031. The port's decode has the same order.
+- `ApplyPlayerAttributes 827D8450`: record dword 2053 (+0x2014) -> player table +124, 2054 (+0x2018) -> +144.
+- `GetCACSettings 82590B50`: table +144: 1 -> 0, 2 -> 1, 3 -> 2, else -1 (written through r6); +124 -> the style name.
+- Actor ctor 82590DC0 / Reload 825922C0 pass that r6 value as r8 to `SkaterAnim::Initialize 82B97E38`, which stores it at
+  SkaterAnim +0x3A98 (15000); +0x3A90 / +0x3A94 = the playback data's first / last posture pose id.
+- `InitAnimation 82858810` registers POSTURE_STIFF_POSE, _SLOUCH_, _BUFF_ in that order (first = stiff id, last = buff id).
+- Posture latch `82B984C8`: needs +15000 >= 0 and the pending byte +15004; pose id = min(first + index, last).
+- No Selector node is built for the riding trees (SKATE3_SELECTOR_TRACE=1), so the style name picks no pose variant.
+
+OPEN at this point: by this reading posture 0 gives index -1 = no pose, yet TU3 plays slouch. The rule that gives slouch is
+being looked for (the SkaterAnim virtual that 825947C0 calls with stance, gestures, style name and posture).
