@@ -262,3 +262,27 @@ chosen from ANOTHER DRIVE than the game folder. The pick is validated by mountin
 (`assets::mount_container`), after which `skate3::io::copy_file` sees the package as a folder of the mounted volume and
 fails with "no such file or directory" -> "Could not copy ... Is the disk full?". Same drive = hard link, which worked.
 Now a plain `CopyFileW` of the file runs before that fallback. Main and the 903107 playtest still have the old code.
+
+Standalone results (2026-11-22, copies deleted afterwards):
+- `C:\...\scratchpad\standalone\pop_skate_3_test` (another drive than the game files): `Skate 3 Native playtest build 916883`,
+  the ISO read in place, `title update chosen ... (copied into gamedata)` (the fix above; before it: "Could not copy"), 1421
+  packed files unpacked, 600 frames, `SHUTDOWN clean`, no path of the dev tree in the log apart from the picked ISO / TU.
+- `M:\S3T\pop-test\pop_skate_3_test`: the same with `(linked into gamedata)`.
+- The Nate pop line in that packed exe with the real game's save as its profile: 103 at 511, 200 at 515, 201 at 516,
+  61 ticks in the air, deck rise 1.56 m = the dev build.
+
+### 8.6 A regular-stance skater (the playtest's default skater: regular, no record)
+
+The line is a goofy skater's. With the default skater the same inputs gave (packed exe, hidden):
+
+| LT + left stick block moved by | old order | new order |
+| --- | --- | --- |
+| -4 | | ordinary pop |
+| -2 | ordinary pop | ordinary pop |
+| 0 | board-first pop (103 511 -> 200 515) | ordinary pop (the board lands on the other wheel pair: Processed2472 bit 26, not 27) |
+| +2 | bail on the landing | board-first pop (103 511 -> 200 515) |
+| +4 | | bail on the landing |
+
+So for a regular skater the pop is still one step wide on this line and sits about 2 ticks later than before (the flip
+is one tick further along at any moment). There is no TU3 recording of a regular-stance skater to say which is right;
+the order itself is TU3's for both stances.
