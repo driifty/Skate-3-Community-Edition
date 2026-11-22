@@ -185,6 +185,7 @@ public:
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     const std::set<std::string>& missing() const { return missing_; }
+    std::string describe() const;                    // diagnostics: the root's frame / playing and its first children
     std::vector<std::string> sounds;                 // Audio.PlaySound names, drained by the host
     std::vector<std::string> requests;               // Render.* / Mission.SetKilledItShakeActivation calls (not ported), drained by the host
     AptValue global(std::string_view) override;

@@ -393,6 +393,18 @@ void KilledItScreen::update(double seconds) {
     for (int n = 0; clock_ >= step && n < 16; ++n) { clock_ -= step; player_->advance(); }
 }
 void KilledItScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { player_->render(v, b); }
+std::string KilledItScreen::describe() const {
+    auto& root = player_->root();
+    std::string out = name_ + " root frame " + std::to_string(root.current_frame()) + (root.playing() ? " playing" : " stopped") + " visible " +
+                      (root.visible() ? "1" : "0") + " alpha " + std::to_string(root.alpha());
+    root.for_each_child([&](const AptInstance& c) {
+        out += " | " + (c.name().empty() ? std::string("#") + std::to_string(c.character_id()) : c.name()) + " frame " + std::to_string(c.current_frame()) +
+               " alpha " + std::to_string(c.alpha()) + (c.visible() ? "" : " hidden");
+    });
+    const auto& warnings = player_->warnings();
+    if (!warnings.empty()) out += " | warnings " + std::to_string(warnings.size()) + ": " + warnings.front();
+    return out;
+}
 AptValue KilledItScreen::global(std::string_view name) {
     for (const char* object : {"ScreenManager", "Audio", "Mission", "Render", "FELanguage"}) if (name == object) return AptValue::path("_global." + std::string(name));
     if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());

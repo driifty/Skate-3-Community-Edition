@@ -3507,6 +3507,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // INFERRED alignment: TU3 plays the highlight pinned by HighlightReel.AddHighlightUsingDefinition (start frame ..
             // ChallengeReplay.GetLastFrameNumberWritten); the pin's frames are not carried to the host yet.
             bool replay=false;
+            // ==== career story ==== a PHOTO scene (photo-viewfinder-report.md, RECOVERED): it comes in through BLOOM_TO_WHITE
+            // (RunReplayNIS), and each PhotoShot key of its FREEZE channel (the track's photo_marks) runs ICEUserChannelFreeze::FireEvent
+            // 0x8267F168: the scene stands for FREEZE_TIME 10 frames (INFERRED 1/3 s), sub_8267F778 puts in the B&W photo grade (kept to
+            // the scene's end) and cMsgNISFEEvent shows hudComponents/phototreatment's snapshot (shutter sound, flash, viewfinder frame).
+            bool white=false,photo_grade=false;std::size_t next_shot=0;double freeze=0.;
             bool skip_at_once=false;}; // TU3 IsNISSkippable 82820068: only STORY / SPOT_INTRO / PRO_CHALLENGE_INTRO scenes hold the skip for 2 s (HOST: set for the celebrations, type 27) // `current_player`: the live skater and his board // challenge: asked by the running challenge's graph
         std::optional<StoryNis> story_nis;
         std::optional<double> reel_end;int reel_idle_frames=0; // the recording time the running reel ends at (kept across its scenes)
@@ -3669,7 +3674,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::array<std::array<float,4>,3> rows{};
             for(int i=0;i<3;++i){float w=0.f;for(int j=0;j<3;++j){rows[i][j]=c*sat[i][j];w+=sat[i][j]*(b+m*(1.f-c));}rows[i][3]=w;}
             return rows;}();
-        bool leader_band_loaded=false;std::uint64_t central_completions=0,central_hide_frame=0;std::set<std::string> central_missing; // ==== missions ==== hudcentral
+        bool leader_band_loaded=false;std::uint64_t central_completions=0;double hud_clock=0.0,central_hide_at=0.0;bool complete_shot_taken=false; /* hud_clock: seconds */std::set<std::string> central_missing; // ==== missions ==== hudcentral
         struct CareerCheckpoint {
             std::unique_ptr<viewer::host::MissionHost>& host;
             std::optional<missions::CareerProgression::Snapshot>& saved;
@@ -4944,7 +4949,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         const void* party_hud_ctx=nullptr;int party_skate_serial=0;double party_dpo_a=-1,party_dpo_b=-1;std::string party_dpo_text_a,party_dpo_text_b;
         bool party_bail_on=false;int party_bail_score=0;bool party_hom_bail=false; // party_hom_bail: the HUD side has seen this bail start
         viewer::hom::Metrics party_hom_metrics{}; // this bail's metric / bonus pairs for hud2/homscoring
-        int party_central_serial=0;std::uint64_t party_central_hide=0;int party_countdown_shown=-1;std::uint64_t party_countdown_hide=0;
+        int party_central_serial=0;double party_central_hide=0.0;int party_countdown_shown=-1;double party_countdown_hide=0.0;
         int party_nis_overlay=0; // the NIS overlay id last seen (2 = SpotFound_BottomLeft: challenge/spotfound)
         std::int32_t party_last_score_tick=-1;
         std::set<std::string> party_shots_taken;std::vector<std::pair<std::uint64_t,std::filesystem::path>> party_shots_due; // SKATE3_PARTY_SHOTS
@@ -11395,6 +11400,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(transition_frames==60)std::cout<<"LOADING arrival max_gap_ms="<<transition_max_ms<<'\n';
             }
             const double frame_seconds = std::min(raw_frame_seconds, 0.25);
+            // ==== HUD timers ==== display times in seconds, not presented frames (the game runs far above 60 fps: the OWNED stamp's
+            // 186 frames were 0.5 s at ~350 fps, user's clip 2026-11-21); --screenshot runs step 1/60 s a frame as their scripts expect.
+            hud_clock += options.screenshot ? 1.0 / 60.0 : frame_seconds;
             // ==== playtest ==== online speed: TU3 online runs its game timer at 62 Hz (OnlineNetwork::UpdateInputRate 82746FC0 ->
             // SetTimerHz 82966910) while each tick steps 1/60 s; game time runs online_speed_percent faster than the clock
             // (default 62 / 60, playtest_config.hpp, research/ONLINE_SPEED.md).
@@ -11721,10 +11729,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::vector<std::string> args(m.args.begin(),m.args.end());
                         static constexpr const char* hooks[]={"kAUDIOHOOK_NONE","kAUDIOHOOK_FAIL","kAUDIOHOOK_SUCCESS","kAUDIOHOOK_OWNED"};
                         const auto line=assets::fe_format(text,args);
-                        central->show({"#"+line,m.type==1?1:0,hooks[std::clamp(m.audio,0,3)]},false);party_central_hide=viewer.presented_frames()+180;party_shot("central",40);
+                        central->show({"#"+line,m.type==1?1:0,hooks[std::clamp(m.audio,0,3)]},false);party_central_hide=hud_clock+3.0;party_shot("central",40);
                         std::cout<<"PARTY_PLAY central \""<<line<<"\"\n";
                     }
-                    if(auto* central=menu->hud_central_screen();central&&central->showing()&&party_central_hide&&viewer.presented_frames()>=party_central_hide){central->hide();party_central_hide=0;}
+                    if(auto* central=menu->hud_central_screen();central&&central->showing()&&party_central_hide>0.0&&hud_clock>=party_central_hide){central->hide();party_central_hide=0.0;}
                     // the challenge timer (HUD2.StartTimer follows a ChallengeTimer; TimerHUD component 0)
                     if(auto* timer=menu->hud_timer_screen()){
                         std::optional<float> left;
@@ -11816,10 +11824,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::optional<double> left;
                         if(ctx.hud.countdown.on)left=party->runtime().timer_seconds_left(ctx.hud.countdown.value);
                         if(left){const int n=std::max(0,static_cast<int>(std::ceil(*left-1e-6)));
-                            if(n!=party_countdown_shown){party_countdown_shown=n;cd->show(n);party_shot("countdown",20);party_countdown_hide=n==0?viewer.presented_frames()+60:0;}}
-                        else if(party_countdown_shown>0){party_countdown_shown=0;cd->show(0);party_countdown_hide=viewer.presented_frames()+60;} // GO
+                            if(n!=party_countdown_shown){party_countdown_shown=n;cd->show(n);party_shot("countdown",20);party_countdown_hide=n==0?hud_clock+1.0:0.0;}}
+                        else if(party_countdown_shown>0){party_countdown_shown=0;cd->show(0);party_countdown_hide=hud_clock+1.0;} // GO
                         if(ctx.hud.countdown.on&&!left)ctx.hud.countdown.on=false; // its timer expired or was removed
-                        if(party_countdown_hide&&viewer.presented_frames()>=party_countdown_hide){cd->hide();party_countdown_hide=0;party_countdown_shown=-1;}
+                        if(party_countdown_hide>0.0&&hud_clock>=party_countdown_hide){cd->hide();party_countdown_hide=0.0;party_countdown_shown=-1;}
                     }
                     menu->set_party_fade(party->effect_fade(),party->loading_fade()); // the challenge effect fade, the FE loading fader
                     menu->set_party_nis(party->nis_playing()); // the in-game HUD is off while an NIS plays (its banner stays)
@@ -12247,7 +12255,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // TU3: RunBasicNIS fades to black (1 s), the scene fades up while it already plays (1 s); StopNIS fades to black
                     // (1 s), unloads the scene at full black, and gameplay fades up (1 s). A skip takes the same path. A scene that
                     // follows another starts from the black it left.
-                    if(story_nis->lead>0.&&(nis_fade_out>0.||!story_nis->fade)){story_nis->lead=0.;nis_fade_out=0.;}
+                    if(story_nis->lead>0.&&(nis_fade_out>0.||(!story_nis->fade&&!story_nis->white))){story_nis->lead=0.;nis_fade_out=0.;}
                     if(!story_nis->speech_queued){story_nis->speech_queued=true;nis_speech.reset(); // TU3 AudioQueueForStart 82826C98: queued before the scene starts
                         if(!menu_options.mute_audio&&options.game_big_dir&&viewer::audio::rwac::AudioEngine::enabled()){
                             if(!nis_speech_tried){nis_speech_tried=true;
@@ -12267,7 +12275,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(nis_speech&&story_nis->lead<=0.)nis_speech->update(story_nis->time,std::clamp(menu->game_settings().dialog_volume,0.f,1.f)*(story_nis->ending>=0.?static_cast<float>((std::max)(0.,story_nis->ending)):1.f));
                     bool finish=false,gone=false;
                     if(story_nis->lead>0.){
-                        story_nis->lead-=nis_dt;menu->set_screen_fade(static_cast<float>(1.-(std::max)(0.,story_nis->lead)));
+                        story_nis->lead-=nis_dt;menu->set_screen_fade(static_cast<float>(1.-(std::max)(0.,story_nis->lead)),story_nis->white);
                     }else if(story_nis->held){ // the photo scene's last frame under the result: until NIS.KillNIS (Continue / Retry) or the challenge's end
                         gone=!challenge_bridge||!challenge_bridge->running();
                         if(gone||challenge_bridge->take_nis_kill()){std::cout<<"STORY_NIS "<<story_nis->name<<" released"<<std::endl;finish=true;}
@@ -12276,11 +12284,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const double at=track.photo_marks[(std::min)(static_cast<std::size_t>((std::max)(0,*shot)),track.photo_marks.size()-1)];
                             if(at!=story_nis->time){story_nis->time=at;std::cout<<"STORY_NIS "<<story_nis->name<<" photo "<<*shot+1<<" of "<<track.photo_marks.size()<<" at "<<at<<" s"<<std::endl;}}
                     }else if(story_nis->ending<0.){
-                        story_nis->time+=nis_dt*assets::trick_guide::time_scale(track,(std::min)(1.,story_nis->time/length));
+                        if(story_nis->freeze>0.)story_nis->freeze-=nis_dt; // a PhotoShot's freeze: the scene stands
+                        else story_nis->time+=nis_dt*assets::trick_guide::time_scale(track,(std::min)(1.,story_nis->time/length));
+                        if(story_nis->hold)while(story_nis->next_shot<track.photo_marks.size()&&story_nis->time>=track.photo_marks[story_nis->next_shot]){
+                            ++story_nis->next_shot;story_nis->freeze=10.0/30.0;story_nis->photo_grade=true;
+                            if(auto* snap=menu->photo_treatment_screen()){snap->show();
+                                if(story_nis->next_shot==1)std::cout<<"PHOTO_TREATMENT "<<snap->describe()<<std::endl;
+                                for(const auto& m:snap->missing())std::cout<<"PHOTO_TREATMENT native not answered: "<<m<<std::endl;}
+                            std::cout<<"STORY_NIS "<<story_nis->name<<" PhotoShot "<<story_nis->next_shot<<" of "<<track.photo_marks.size()<<" at "<<story_nis->time
+                                     <<" s: freeze 10 frames, photo grade, phototreatment snapshot (frame "<<viewer.presented_frames()<<")"<<std::endl;}
                         const bool skip=!story_nis->hold&&(story_nis->skip_at_once||story_nis->time>2.0)&&((((pad&~story_nis->buttons)&XINPUT_GAMEPAD_A)!=0)||action=="accept");
                         gone=story_nis->challenge&&challenge_bridge&&!challenge_bridge->running();                 // the challenge is gone: no fade
                         const bool killed=gone||(story_nis->challenge&&challenge_bridge&&challenge_bridge->take_nis_kill()); // NIS.KillNIS
-                        menu->set_screen_fade(story_nis->fade?static_cast<float>((std::max)(0.,1.-story_nis->time)):0.f);
+                        menu->set_screen_fade((story_nis->fade||story_nis->white)?static_cast<float>((std::max)(0.,1.-story_nis->time)):0.f,story_nis->white);
                         if(skip||killed||story_nis->time>=length){
                             std::cout<<"STORY_NIS "<<story_nis->name<<(killed?" stopped":skip?" skipped":" ended")<<" at "<<story_nis->time<<" s"<<std::endl;
                             if(story_nis->hold&&story_nis->challenge&&!gone&&!killed&&!skip){ // hold the last frame; the graph goes on to the result
@@ -12332,6 +12348,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         std::cout<<"STORY_NIS "<<*scene<<": shows the recorded run, "<<(*reel_end-menu->replay_first_time())<<" s recorded"<<std::endl;}
                     if(info->type==6){story_nis->fade=false; // PHOTO_OUTRO: no fade (StopNIS; FRONTEND / VIEW_MODE scenes are not played here)
                         story_nis->look_at_player=true;story_nis->hold=true;}
+                    // ==== career story ==== a replay scene comes in through white (RunReplayNIS BeginTransition 6 = BLOOM_TO_WHITE): 1 s up
+                    // over the game, then 1 s down while the scene already plays (user's retail clip of First Thrasher Photo)
+                    if(story_nis->replay){story_nis->white=true;story_nis->lead=1.;}
                     return true;}()){
                     continue_tail=false;
                 }else if(story_movie&&menu){
@@ -12735,17 +12754,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(const auto* team=menu->team_screen())poster.team_name=team->team_name();}}
 #endif
                 if(menu){ // ==== career story ==== the photo picker's effects are the renderer's replay look, while the picker is open
+                    // ==== career story ==== the photo scene and its held frame under the picker are an NIS: TU3's fisheye final pass with
+                    // the lens vignette (PostFX+3420 4414 while an NIS runs, as Party Play's intro; the round dark edge of the retail
+                    // viewfinder and picker), and from the first PhotoShot to the picker the B&W photo grade (sub_8267F778: saturate -1,
+                    // contrast 2.0 with midpoint 0.4: RECOVERED stores, INFERRED slot meaning; its brightness block 1.0 / 0.2 read as
+                    // neutral: +0.2 burnt the picture white against the user's retail clip; photo-viewfinder-report.md)
+                    const bool magazine_capture=menu->take_magazine_capture(); // (that frame is the printed photo: no lens on it, HOST)
+                    const bool photo_scene=story_nis&&story_nis->hold&&!magazine_capture;
                     if(menu->photo_index()&&(photo_brightness!=0.f||photo_saturation!=0.f||photo_contrast!=0.f)){viewer::DebugViewer::ReplayLook look;
                         if(photo_contrast!=0.f){look.contrast_near=photo_contrast;look.contrast_far=photo_contrast;} // (untouched: the picture as shot, no look at all)
                         if(photo_brightness!=0.f){look.brightness_near=photo_brightness;look.brightness_far=photo_brightness;}
                         if(photo_saturation!=0.f)look.saturate=photo_saturation;
+                        look.fisheye=photo_scene;
+                        viewer.set_replay_look(look);photo_look_set=true;}
+                    else if(photo_scene){viewer::DebugViewer::ReplayLook look;look.fisheye=true;
+                        if(story_nis->photo_grade&&!menu->photo_index()){look.saturate=-1.f;look.contrast_near=look.contrast_far=2.f;look.midpoint_near=look.midpoint_far=0.4f;}
                         viewer.set_replay_look(look);photo_look_set=true;}
                     else if(photo_look_set){viewer.set_replay_look(std::nullopt);photo_look_set=false;}
                     if(!menu->photo_index()){photo_brightness=photo_saturation=photo_contrast=0.f;photo_steps={-1,-1,-1};photo_orbit_yaw=photo_orbit_pitch=photo_zoom=0.f;photo_camera_shot=-1;}
                     // ==== career story ==== the magazine page: the picker's confirm asks for the photo. One frame is drawn without
                     // UI (with the picker's look), then the challenge's photo effect layers are laid over it and the crop becomes the
                     // "photo:career" image the page movie loads (TU3 827E1F58 on the render thread; here on the CPU: HOST).
-                    if(menu->take_magazine_capture())viewer.request_capture([shot=magazine_shot](const render::Capture& c){*shot=c;},true);
+                    if(magazine_capture)viewer.request_capture([shot=magazine_shot](const render::Capture& c){*shot=c;},true);
                     if(magazine_shot->has_value()){
                         viewer::magazine::Picture frame{(*magazine_shot)->width,(*magazine_shot)->height,std::move((*magazine_shot)->rgba)};
                         magazine_shot->reset();
@@ -12863,7 +12893,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     filled.push_back(utf8[at++]);}
                                 if(replaced)shown="#"+filled;}
                             menu->hud_central_screen()->show({shown,message->colour==1?1:0,message->audio==1?"kAUDIOHOOK_FAIL":message->audio>=2?"kAUDIOHOOK_SUCCESS":"kAUDIOHOOK_NONE"},false);
-                            central_hide_frame=viewer.presented_frames()+180;}
+                            central_hide_at=hud_clock+3.0;}
                         std::cout<<"HUD_CENTRAL "<<message->key<<" (retail state graph"<<(message->modified?", modified":"")<<")"<<std::endl;}
                     for(const auto& [frame,score]:challenge_test_sequences)if(frame==viewer.presented_frames()&&challenge_bridge->running()){ // (test hook)
                         challenge_bridge->test_sequence(score);std::cout<<"CHALLENGE_TEST sequence "<<score<<" at presented frame "<<frame<<std::endl;}
@@ -12907,23 +12937,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // follow after the authored display time (RECOVERED challenge_local_data: KilledItHUDDisplayTime 3.3 s, OwnedItHUDDisplayTime 3.1 s
                         // in all 493 records; 60 Hz presented frames).
                         const bool killed=mission_host->last_completed_killed_it();
-                        central_hide_frame=viewer.presented_frames()+(killed?198:186);
+                        central_hide_at=hud_clock+(killed?3.3:3.1);complete_shot_taken=false; // KilledItHUDDisplayTime / OwnedItHUDDisplayTime
                         if(killed){killed_it_effect_frames=0;std::cout<<"KILLED_IT effect on (tKilledItEffect saturation 0.2, add -0.4, contrast 1.5 over 15 frames)"<<'\n';}
                         if(killed&&menu->killed_it_screen()){menu->killed_it_screen()->show();std::cout<<"KILLED_IT shown (screens/challenge/killedit SetState 0, 1; 3.3 s)"<<'\n';}
                         if(!killed&&menu->owned_it_screen()){menu->owned_it_screen()->show();std::cout<<"OWNED_IT shown (screens/challenge/ownthespot SetState 0, 1; 3.1 s)"<<'\n';}
                         std::cout<<"HUD_CENTRAL challenge complete shown (SetState 4, kAUDIOHOOK_SUCCESS)"<<'\n';}
-                    if(mission_complete_shot&&(central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing())||(menu->owned_it_screen()&&menu->owned_it_screen()->showing()))&&viewer.presented_frames()==central_hide_frame-120){viewer.request_screenshot(*mission_complete_shot);std::cout<<"HUD_CENTRAL screenshot "<<mission_complete_shot->string()<<'\n';}
+                    if(mission_complete_shot&&(central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing())||(menu->owned_it_screen()&&menu->owned_it_screen()->showing()))&&hud_clock>=central_hide_at-2.0&&!complete_shot_taken){complete_shot_taken=true;viewer.request_screenshot(*mission_complete_shot);std::cout<<"HUD_CENTRAL screenshot "<<mission_complete_shot->string()<<'\n';}
                     if(mission_host->failures()!=central_failures){central_failures=mission_host->failures(); // ==== missions ==== eChallengeFlow.Lose
                         const auto& message=mission_host->failed_message();
                         const auto audio=mission_host->central_failed_audio_hook();
-                        central->show({message.empty()?"ID_CHALLENGE_CENTRAL_MESSAGE_OBJECTIVE_CHALLENGEFAILED":message,1,audio.empty()?"kAUDIOHOOK_FAIL":audio},false);central_hide_frame=viewer.presented_frames()+180;
+                        central->show({message.empty()?"ID_CHALLENGE_CENTRAL_MESSAGE_OBJECTIVE_CHALLENGEFAILED":message,1,audio.empty()?"kAUDIOHOOK_FAIL":audio},false);central_hide_at=hud_clock+3.0;
                         end_screen_lost=true;std::cout<<"HUD_CENTRAL challenge failed shown (SetState 4, kAUDIOHOOK_FAIL)"<<'\n';}
-                    if(end_screen_lost&&central->showing()&&viewer.presented_frames()>=central_hide_frame&&!end_screen_opened){
+                    if(end_screen_lost&&central->showing()&&hud_clock>=central_hide_at&&!end_screen_opened){
                         // objectives_shared on Lose: slots Continue_Retry, Retry_Quit, ChangeDifficulty; resolved with won = false.
                         end_screen_opened=true;
                         if(menu->open_end_challenge({assets::EndMissionOption::ContinueRetry,assets::EndMissionOption::RetryQuit,assets::EndMissionOption::ChangeDifficulty},false,false))
                             std::cout<<"MISSION_END_SCREEN challengefailed_small opened (A Retry, B Quit, X Change Difficulty)"<<'\n';}
-                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing())||(menu->owned_it_screen()&&menu->owned_it_screen()->showing()))&&viewer.presented_frames()>=central_hide_frame&&central_completions&&!end_screen_opened&&!end_screen_lost&&!graph_running&&!graph_completed_challenge){
+                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing())||(menu->owned_it_screen()&&menu->owned_it_screen()->showing()))&&hud_clock>=central_hide_at&&central_completions&&!end_screen_opened&&!end_screen_lost&&!graph_running&&!graph_completed_challenge){
                         // ==== missions ==== objectives_shared: OpenContinueRetryDialog after the challenge result. Slots as
                         // SetEndChallengeOption stored them: Continue_Retry, Retry_Quit, then Unknown for a Win / Kill (else
                         // ChangeDifficulty).
@@ -12931,11 +12961,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const bool killed_it=mission_host->last_completed_killed_it();
                         if(menu->open_end_challenge({assets::EndMissionOption::ContinueRetry,assets::EndMissionOption::RetryQuit,assets::EndMissionOption::Unknown},true,killed_it))
                             std::cout<<"MISSION_END_SCREEN endchallenge_small opened ("<<(killed_it?"Killed It":"Owned It")<<", A Continue, B Retry)"<<'\n';}
-                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing())||(menu->owned_it_screen()&&menu->owned_it_screen()->showing()))&&viewer.presented_frames()>=central_hide_frame){central->hide();std::cout<<"HUD_CENTRAL hidden"<<'\n';
+                    if((central->showing()||(menu->killed_it_screen()&&menu->killed_it_screen()->showing())||(menu->owned_it_screen()&&menu->owned_it_screen()->showing()))&&hud_clock>=central_hide_at){central->hide();std::cout<<"HUD_CENTRAL hidden"<<'\n';
                         if(killed_it_effect_frames){killed_it_effect_frames.reset();viewer.set_killed_it_effect({},0.f);std::cout<<"KILLED_IT effect off (StopKilledItEffect)"<<'\n';}
                         if(menu->killed_it_screen()&&menu->killed_it_screen()->showing()){menu->killed_it_screen()->hide();std::cout<<"KILLED_IT hidden (SetState 0)"<<'\n';}
                         if(menu->owned_it_screen()&&menu->owned_it_screen()->showing()){menu->owned_it_screen()->hide();std::cout<<"OWNED_IT hidden (SetState 0)"<<'\n';}}
                     if(menu->killed_it_screen())for(const auto& m:menu->killed_it_screen()->missing())if(central_missing.insert(m).second)std::cout<<"KILLED_IT native not answered: "<<m<<'\n';
+                    for(auto* stamp:{menu->killed_it_screen(),menu->owned_it_screen()})if(stamp){ // the stamp movies' Render / Mission requests (diagnostics)
+                        for(const auto& m:stamp->missing())if(central_missing.insert(m).second)std::cout<<"OWNED_KILLED native not answered: "<<m<<'\n';
+                        for(const auto& r:stamp->requests)std::cout<<"OWNED_KILLED request frame "<<viewer.presented_frames()<<": "<<r<<'\n';
+                        stamp->requests.clear();}
                     for(const auto& m:central->missing())if(central_missing.insert(m).second)std::cout<<"HUD_CENTRAL native not answered: "<<m<<'\n';}
                 for(const auto& [frame,path]:mission_shots)if(viewer.presented_frames()==frame){viewer.request_screenshot(path);std::cout<<"MISSION_SHOT frame "<<frame<<" trail points "<<ftl_trail.size()<<" -> "<<path.string()<<'\n';}
                 // ==== missions ==== FollowTheLeaderRemainingTimer. Retail shows it as a plain number of seconds where the distance
