@@ -3,6 +3,26 @@ User report: "the timing is too tight and the height of them is off ... a tomoha
 Worktree `..\skate3-nate-pop` (junctions private, work, research\private, src\generated, .deps, local), test build
 `.TESTING BUILDS\builds\nate-pop` (game preset), playtest exe for testers `.TESTING BUILDS\pop_skate_3_test\`.
 Write-up with every number: research/NATE_POP_TIMING.md. Two fixes, both against TU3 evidence:
+ROUND 3 (same day, user: "can you make a rexglue version mod to read all the values you wanna read"; research/NATE_POP_TIMING.md
+section 12; tools/recomp_trace_mod/README.md):
+- THE RECOMP TRACE MOD STORES WHOLE OBJECTS NOW. tools/recomp_trace_mod/tu3_trace.cpp: `block=` (raw guest memory blocks,
+  delta-coded into recordings/tu3-<time>.blocks.bin), `phase_hook=` (the Player's ten per-tick calls, vtable 82328688 slots
+  7..16: blocks captured after each; MEASURED: 1 inputs, 3 state changes, 5 state Update, 7 engine step + post-physics, 9
+  outputs, 0 end of tick), `call=` (argument log of indirectly called functions, .calls.tsv), a copy of the save's
+  SKATER.P and a `# skater:` line per recording, `blocks_max_mb` cap (4000). Reader tools/recomp_trace_mod/tu3_blocks.py.
+- INSTALLED: Skate3Recomp-Windows/Mods/TU3Trace/tu3_trace.dll (the old DLL + ini are in
+  Skate3Recomp-Windows/TU3Trace-backup-20261122). The user's tu3_trace.ini gets the block section appended by the DLL on
+  the next start. Old files (.trace.tsv / .script.txt) are unchanged, so other sessions' tools still read them.
+- CHECKED: tu3_trace_selftest.exe + `tu3_blocks.py verify` (63000 captures bit-exact); two unattended runs of a stand-in
+  copy of the recomp (run_hidden.ps1: hidden desktop, muted, pads unplugged by TU3_TRACE_NO_PAD, own --user_data_root):
+  10 hooks x 60 / s, 32 blocks, no fault, 33677 block values equal to the old watch columns, 0.5 ms a tick, 14 KB a tick
+  (50 MB a minute). The recomp has cvars `--headless --audio_mute --user_data_root --input_backend` (rexruntime).
+- NOT DONE: no new real-game recording exists yet (the user has to play one: Nate pops + tomahawk pops, Easy); nothing
+  in the port changed in this round. Build dir .TESTING BUILDS/builds/nate-pop-recomp-mod.
+- NEXT LEAD (user, same day): "the animation of landing for a pop was too snappy compared to retail where its kinda
+  like smooth". Measurable from the existing recordings: the 24 body parts per tick after each pop landing, TU3 against
+  the port replay (scratch tools partscmp.py / tu3cmp.py; PARTS port tick k+1 = TU3 row k).
+
 ROUND 2 (same day, user after build 916883: "something still off keep digging its better tho"; research/NATE_POP_TIMING.md
 section 11). READ THIS FIRST, it corrects the round 1 text below:
 - THE TEST PROFILE WAS NOT THE USER'S SKATER. The real game's save (AppData/Roaming/skate3/.../ALIAS_SKATER/SKATER.P) was

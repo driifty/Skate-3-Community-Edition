@@ -497,3 +497,46 @@ playtest program as build 903107, its config.ini set to max_fps 123, deleted aft
 with no file prompt as build 845709 on that folder's gamedata/iso.txt, title update, profile and config.ini (max_fps 123);
 600 frames, then the scripted push / ollie / kickflip run (600 ticks, a 45-tick ollie, no bail); `skate 3.exe` (903107)
 starts clean after it and the pop exe again after that; each exe unpacks the one packed file that differs.
+
+## 12. The recomp trace mod reads whole objects now (user, 2026-11-22: "can you make a rexglue version mod to read all the values you wanna read")
+
+Why: every open item of section 11.4 needs values the old recordings do not hold (the KnownAir trajectory and its
+contact time, the launch inputs, the contact bookkeeping on the landing tick, who is skating), and each new watch used to
+cost the user another recording session. The mod (`tools/recomp_trace_mod`, installed as
+`Skate3Recomp-Windows\Mods\TU3Trace\tu3_trace.dll`; the old DLL and ini are in `Skate3Recomp-Windows\TU3Trace-backup-20261122`)
+now stores whole guest objects several times a tick, so a recording can be mined afterwards.
+
+What a recording holds from now on (all next to the old `.trace.tsv` / `.script.txt`, which are unchanged):
+- `.blocks.bin`: 32 raw blocks (Player, Processed, the state object, wipeout requests, Skeleton, Reckoning, trajectory
+  selector, SkeletonController, Skateboard, SkateboardBody, its parts and the seven part bodies, PhysOut and its children,
+  Actor, the animation and MotionGraph interfaces, the player table entry, the Create-A-Skater record tail, the stick
+  gesture recogniser) after each of the Player's ten per-tick calls. MEASURED in a real run which phase does what:
+  1 inputs, 3 state changes, 5 the state's Update, 7 the engine step and post-physics, 9 outputs, 0 end of tick (table in
+  the mod's README). Reader: `tools/recomp_trace_mod/tu3_blocks.py` (info / get / changes / find / dump).
+- `.calls.tsv`: Enter / Exit of the air and ground states with the phase they fall in.
+- `.SKATER.P` and a `# skater:` comment: the save and the riding fields the game applied. The user's real-game save is a
+  default skater since 2026-11-21 (section 11.3); a recording now says so itself.
+
+Fields already known for the open items (offsets from the IDA audits in sections 6, 7 and the session notes):
+- one-tick-late landings: state +196 contact time, +216 trajectory index, +144 entry offset, mTimeInState; selector +0xA90 /
+  +0xAA0 / +0xAB0 COM trajectory, +0x25B7 / +0x25B9 latches; SkateboardBody +868 / +869 contact counts, +656 closing
+  velocity; all per phase, so the tick and the phase of the contact are visible.
+- Nate line height: Processed +400 deck velocity on the PhysicsAir tick, +592 / +608 COM, +2576 jump counter, +848 jump
+  reference, GroundAnimation state +68 jump flag; PhysOut Air +442.
+- speed drift: the deck body's velocity before and after the engine step of every tick (phase 5 against 7).
+- who is skating: player table +124 style, +144 posture, +128.. gestures; record tail truck / wheel.
+
+Checks (2026-11-22):
+- offline self test (`tu3_trace_selftest.exe` + `tu3_blocks.py verify`): 63000 block captures rebuilt bit-exact.
+- real game, stand-in copy, hidden desktop, muted, pads unplugged, own user data (`run_hidden.ps1`): all ten hooks 60
+  times a second, 32 blocks, no fault; 33677 values read back from the blocks equal the old watch columns of the same
+  rows; the skater line read `style 3 posture 0 gestures 0 1 2 3 truck 0.7 wheel 0.7`, which is what `skate3_cac_dump`
+  prints for that save. Cost 0.5 ms a tick. The user's recomp folder, save and settings were not touched by the runs
+  (0 files changed).
+- size: 14 KB a tick, about 50 MB a minute; capture stops at 4000 MB per recording (`blocks_max_mb`), `blocks=0` turns it off.
+
+Not covered: functions reached by a direct `bl` cannot be hooked (only what goes through a vtable or pointer), so
+values that live only in registers inside such a function are not seen; the skater's 24 physical bodies' velocities
+(positions are in the Skeleton block); which MotionGraph state is playing (the interfaces are stored raw, not decoded).
+
+What a recording needs for the open items: a few Nate pops and a few tomahawk pops (also failed ones) in Easy; any spot.
