@@ -539,6 +539,79 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   scripted ticks at game speed (use this one for anything about sound).
 - The game spells its multiplier FE sounds "multiplyer" (`multiplyer_2`, `multiplyer_3`): search the data for both spellings.
 
+## Online play (2026-11-15, branch `online`: never merged into main)
+
+- Skate 2 script rounds (2026-11-15): S.K.A.T.E., Spot Battle and Hall of Meat games shared with the Skate 2 Rust port run
+  SKATE 2'S graph (grafted at run time from the user's Skate 2 db.big, missions/skate2_challenge.*), not TU3's. Rules for
+  anyone touching them: everything the script sees must come out the way the RUST PORT computes it, however odd (its Skate 2
+  natives, its facts scopes, its RenderWare overlap for triggers, which over-reports overlap by a tick or two against an exact
+  test, its scene rule), and all of it stays behind `skate2_graph` / `skate2_rules` switches so TU3's own graphs (Party Play,
+  the port's own online games, 1-Up) do not change. A change is checked by running the Rust game as a peer and comparing state
+  changes tick by tick (research/ONLINE.md). The Rust port's shared Hall of Meat games are Skate 3's type 31 ones (`hom_*_sp`),
+  not the type 33 battles.
+- Quality-of-life mods (the user's term) live on this branch only: `skate_barrier_break` is the first. Never port them to main.
+- USER DECISION (2026-11-15): the game starts OFFLINE and never joins a session by itself; going online is TU3's route (pause,
+  Multiplayer, Online Challenge Map: research/ONLINE.md "Going online"). Only the Freeskate and Versus tabs exist ("thats all
+  skate 2s online has") plus the Sessions list; rows keep TU3's strings and order from db.big's `online` map listing. Tests that
+  need a game at start pass `--online-join` or `--online-challenge NAME`; `--online` alone only signs in.
+- A round's screens (2026-11-16) are the game's own HUD movies (Party Play's hosts: leaderboard, timer, countdown, central
+  message, `hud_abd.hpp`; this branch's `assets/hud_skate.hpp`: hudthrowmes, hudonlinevoting), fed from `ChallengeHud` as TU3's components
+  are fed. Rules: (1) anything that only SHOWS a round (the intro scene `nis_show.hpp`, the watched player's trick display,
+  spectating cameras) reads the round and never changes what the script sees or when: the lockstep must run the same with
+  it off. (2) The in-game HUD's group "main" is not a challenge group; `HUD2.Show("main", ...)` is kept in
+  `ChallengeHud::trick_display` (S.K.A.T.E. hides the trick display for the whole game, in both games' scripts). (3) A Skate 2
+  graph numbers tricks by the facts' trick index (`Skate2Tricks::index_key`), a TU3 graph by scorable id. (4) Skate 3's
+  voting movie puts scores 0..3 (Fail, Whatevs, Tight, Sick) on A, B, X, Y; Skate 2's HUD uses X, A, B, Y for the same
+  scores. (5) Before tracing a HUD component in TU3, read the Party Play session's notes (side-session `party-play-*.md`):
+  the same components serve both.
+
+- USER DECISION (2026-11-15): this branch is NOT merged into main, ever. It stays a separate branch and will become the MODDED
+  branch. Do not offer to merge it; main-only work does not come here by merge either unless the user asks.
+
+- HOST feature: a client of the Skate 2 Rust port's dedicated servers (not TU3's lockstep online). `online/` is the wire layer
+  (a C++ port of skate2-net's client half), `tools/deck_viewer/online_play.hpp` the game's session; details and open items in
+  `research/ONLINE.md`.
+- The Rust port's release key (`private/online/release-secret.txt`, user-supplied) is private: it is read only at build time and
+  only the derived build secret reaches the executable. Never print, commit or ship it. A new Rust port release changes the
+  secret (`SKATE3_ONLINE_RELEASE_VERSION`).
+- The wire's pose rig is Skate 3's own presentation skeleton without its four HLP bones, plus 21 Skate 2-only bones at the end;
+  the 127 shared bones have identical bind poses in both games.
+- Other players' skaters (2026-11-17, branch `online-skaters`; research/ONLINE.md "Other players' skaters"): a player's look is
+  the Recipe message. This port sends 'S' '3' + a pro's recipe name or the created skater's checked profile text and builds every
+  other player's (`online/remote_look.hpp`, `tools/deck_viewer/online_looks.hpp`, `DebugViewer::replace_extra_actors`); a Skate 2
+  game's version 1 character is built from Skate 2's own createacharacter.big / marquee.big, read in place
+  (`assets/skate2_data.hpp`, `tools/deck_viewer/skate2_skater.hpp`). Facts worth keeping: the part meshes and textures of the two
+  games are one format (every Skate 2 skater part reads through `read_cas_part_geometry` / `build_cas_part_material`); Skate 2's
+  skin materials have no specular map; everything in a recipe comes from strangers (check counts before allocating, never put a
+  received name in a path before it is checked against this game's own archive); a swap of puppets rebuilds the scene's whole
+  upload (0.3 to 0.5 s), so swaps are batched; the puppet slots must not exist in the character-creator set (they broke Edit
+  Skater's in-place swap); the server kicks a member that sends neither frames nor Busy for 2 s, so a scene the session lives
+  through (the set) keeps `Session::update` running.
+- Edit Skater tests write `private/cas/custom.s3skater` + `custom.profile.txt`: from a worktree whose `private` is a junction
+  that is the USER'S own saved skater. Run them from a run root with its own `private\cas` (side-session notes online-skaters.md).
+- Tests must not make public games on the live server. Loopback: the Rust `skate2-server` built with the release key
+  (`SKATE2_RELEASE_SECRET`, `CARGO_TARGET_DIR` outside its repo) on 127.0.0.1, hidden viewers with `--online --online-server`.
+Online challenges (2026-11-15): the Rust port's challenges are a lockstep of facts, not of simulations. `online/facts.*` (the
+MissionFrame and its coder), `tools/deck_viewer/online_challenge.hpp` (TU3's own challenge graph on every player's facts: the
+missions/ runtime, one seat per player), `online_play.hpp` Session (the server's round flow). A second implementation stays in step
+only if it runs the same script with the same inputs in the same tick order: pacing set (contributors / stints) from
+`AI.RepositionAI`'s flags at the call, script random numbers from the Challenge reset's seed, sync points via the server. Only
+1-Up runs Skate 3's own graph in the Rust port; its other types run Skate 2's scripts, so this port makes those games under its own
+key (`skate3-native/<name>`) and the server's Content filter keeps them apart. A challenge loads in the server's loading phase
+with `Busy` on (the server kicks a game silent for 2 s). Rule for new online work: keep everything the script sees a function of
+the tick and the facts, never of the wall clock or of local-only state.
+
+Online rounds follow the Rust port's rules, not TU3's (2026-11-15, checked against the real Rust game: a whole 1-Up game with
+every state change on the same tick). The Rust port's challenge runtime is the Skate 2 engine's and differs from TU3's as Party
+Play has it: the graph starts in the first tick's flush; a tick queues left players, announced scene ends, mission messages,
+timer expiries, effect ends, triggers, hudloaded, then one flush; listeners (objectives, teleports, presentations) hear a message
+as the queue reaches it; an effect ends below 0.001 s and reports at once (TU3: at 0, the fade in five updates later);
+hudloaded comes a tick after HUD2.CreateGroup. These live behind `ChallengeFades::skate2_rules`, `ChallengeRuntime::
+advance_timers / set_receiver / start(deliver = false)` and ChallengeGame hooks whose defaults keep TU3's behaviour, so Party Play
+is unchanged. Never "fix" the online host toward TU3's timing: it has to match the other game. To check a change, run the Rust
+game as a peer (research/ONLINE.md "Testing against the Rust game") and compare its `career graph ... @tick` lines with this
+game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
+
 ## Party Play / TU3 challenge stategraphs (2026-11-14, branch `party-play`, not merged)
 - TU3 challenges (Party Play's four events, and every career challenge) are Lua 5.1 stategraphs in db.big; the port runs them
   as TU3 does: `missions/challenge_runtime` (cStateGraph order, timers), `challenge_data` (self / local / global data from

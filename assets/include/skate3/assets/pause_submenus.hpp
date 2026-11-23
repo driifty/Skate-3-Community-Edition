@@ -87,6 +87,41 @@ private:
     double send_delay_ms_ = 60.0;                     // this + 332
 };
 
+// ==== online ==== Player List (the online modes' crossbar row): online/friends.swf, the screen TU3's FE state 57 opens (screen
+// registry entry 64 "PlayerList") in its Players mode. RECOVERED from the movie's script and the state (side-session notes
+// online-player-list.md): SetState takes the globals FEPlayerListScreenMode_InitList / _GoToSubMenu / _GoToRootMenu / _HideList
+// (0..3, INFERRED from their registration order); InitList reads Game.GetMenuItems() ("#name" a row),
+// PlayerList.PlayerListGetHeaderArray() (false a row in this mode) and PlayerList.PlayerListTitle()
+// ("ID_PLAYER_LIST_PLAYERS_TITLE"); A on a row is Game.OnMenuSelect: the state builds that player's actions, answers them
+// to the next GetMenuItems and sends GoToSubMenu (title PlayerListSubMenuTitle = "#name"); B is the state's: back to the list
+// (GoToRootMenu), or out. The list is the session's OTHER players (alone, the state shows "You are the only player in the
+// session." instead: the host's popup, PauseFrontEnd::player_list_ready). HOST: TU3's actions for everyone (Send Friend
+// Request, View gamer card) are the console's; the ones kept are the host's Kick (5) and Make Host (9), which the Skate 2
+// port's servers have.
+class PlayerListScreen final : public RetailScreen {
+public:
+    explicit PlayerListScreen(std::shared_ptr<const AptMovieContext>);
+    struct Player { std::string name; std::uint64_t id = 0; bool operator==(const Player&) const = default; };
+    std::function<std::vector<Player>()> players; // the session's other players, by slot
+    std::function<bool()> is_host;                // this game hosts the session
+    // What the player chose to do to someone (TU3's action codes: 5 Kick, 9 Make Host). The host takes it and closes the menu.
+    struct Action { int code = 0; std::uint64_t id = 0; std::string name; };
+    std::optional<Action> take_action() { return std::exchange(action_, std::nullopt); }
+    AptValue global(std::string_view) override;
+    void update(double seconds) override; // a player joined or left: the list again (TU3 net events 21 / 22)
+protected:
+    void on_prepare() override;
+    void on_open() override;
+    bool on_input(FeInput) override;
+    std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
+private:
+    std::vector<Player> rows_;
+    std::vector<int> actions_;
+    int level_ = 0, selected_ = 0;
+    double refresh_ = 0.0;
+    std::optional<Action> action_;
+};
+
 // Options > Extras: main/extras.swf, FrontEndState_Extras (18). Enter Cheat Code pushes the keyboard state 46 in TU3 (the
 // console's keyboard); the port's stand-in is the host's TextEntryPopup on popup/sk8popup, drawn over this screen. Credits
 // pushes CreditsScreen (state 25); videos lists the fe_movie entries.
@@ -464,6 +499,8 @@ public:
     // mask 0 / 1 against the localized ALL_VALID_ALPHANUMERIC_CHARACTERS (0x82639590; a miss opens popup 0x107 and the keyboard
     // again): an owner that sets that string here gets the same texts through, checked per key (HOST) instead of after accept.
     std::string valid_characters;
+    // ==== online chat ==== title_id may be a literal ("#Lobby Chat": the text after '#', not localized).
+    void cancel() { done_ = true; } // the owner takes the prompt down: no more keys, nothing accepted
     bool entering() const { return RetailScreen::is_open() && !done_; } // false once A / B has been taken (the outro)
     void type(char c) { key(TextKey{TextKey::Kind::character, c}); }
     // One typed key (a character, an editing key, a clipboard key): ignored unless entering().

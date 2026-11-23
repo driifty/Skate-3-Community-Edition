@@ -365,6 +365,9 @@ public:
     // ==== custom maps ==== (research/CUSTOM_MAPS.md) the districts that are custom maps and the .blend of each: where a
     // Locations row of such a district travels to.
     void set_custom_maps(std::map<std::string,std::filesystem::path> maps){custom_maps_=std::move(maps);}
+    // ==== skate 2 world ==== another world's Locations (San Vanelona's teleports, main.cpp): rows of the Locations tab whose world is
+    // `d.world`; a row there teleports in place, from another district it travels first (destination_district / district_map).
+    void add_map_district(missions::MapDistrict d){catalog_.map_districts.push_back(std::move(d));}
     // The converted map of a world / stream: the world directory's (the installed maps, private/maps for DLC), else the old
     // private/University.skate and private/missions/city-maps packages.
     std::filesystem::path district_map(std::string_view district)const{
@@ -664,6 +667,165 @@ public:
         model.items=model.listings[0].items;model.selected=0;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.stuff_title.clear();
     }
 
+    // ==== online ==== The Online Challenge Map: TU3's `online` map listing on the Challenge Map screen. Retail's tabs are Team |
+    // Career | Freeskate | Versus; the Skate 2 port's servers have free skate and versus games only, so the Freeskate and Versus
+    // tabs are built, in TU3's map_listing order with its strings (db.big map_listing online_freeskate_options /
+    // online_freeskate_here_solo / online_freeskate_locations_category / online_freeskate_<district>, online_versus_unrankedoptions /
+    // online_versus_unranked_quickmatch / online_competitive_<type>; a type's listing opens with the Versus Options quick match).
+    // The rows that need what those servers lack are left out: the team lobbies, Versus: Ranked, and the game types the port
+    // does not share. A Sessions tab lists the server's games (that port's lobby browser; TU3 has no such list).
+    // Row ids (ChallengeMapModel::teleport_request): "online:solo", "online:free:<location collection>", "online:quick",
+    // "online:quick:<type>", "online:<challenge>", "online:join:<game>"; ChallengeMapModel::option_request is the details
+    // panel's choice (Join Public Game 0 / Create Private Game 1 out of a session; Move to Challenge for the session's host).
+    struct OnlineMap{
+        bool connected=false,in_session=false,host=false;
+        struct Type{std::string id,label,helper;std::vector<std::string> challenges;}; // Versus: Unranked rows, in TU3's order
+        std::vector<Type> types;
+        struct Location{std::string name,world;}; // a district's freeskate_* collection
+        std::vector<Location> free_skate;
+        struct Session{std::string id,text,description,place;}; // id "join:<game>"; place: the collection its map icon comes from
+        std::vector<Session> sessions;
+        // ==== skate 2 world ==== the Skate 2 tab (research/SKATE2_WORLD.md "Online"): San Vanelona's free skate locations (net type 8)
+        // and Skate 2's own challenges this build plays online, each with its English title (Skate 2's string tables) and its area
+        // (the BAM_Sim.loc location's Category: Waterfront, Downtown ...). Rows "online:free:<name>" / "online:<name>" as the other tabs'.
+        bool skate2_available=false;
+        struct Skate2Place{std::string name,title,area;int net_type=-1;};
+        std::vector<Skate2Place> skate2;
+    };
+    void populate_online_map(assets::ChallengeMapModel& model,const OnlineMap& online)const{
+        const auto text=[](const std::string& value){
+            const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0);
+            std::wstring out(static_cast<std::size_t>(n),L'\0');
+            if(n)MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),out.data(),n);
+            return std::u16string(out.begin(),out.end());
+        };
+        using Item=assets::ChallengeMapModel::Item;
+        const auto header=[&](const std::string& label){Item row;row.text=text(label);row.header=true;row.selectable=false;row.can_travel=false;return row;};
+        const auto command=[&](const std::string& id,const std::string& label,const std::string& helper){Item row;row.mission_id="online:"+id;row.text=text(label);row.helper=text(helper);row.immediate=true;row.can_sign_up=false;return row;};
+        // a place the player can open a game at: out of a session Join Public Game / Create Private Game; in one, the host's Move to Challenge
+        const auto place=[&](Item& row){
+            row.can_sign_up=false;
+            if(!online.in_session)row.options={"ID_UNRANKED_GAME_TYPE_JOIN","ID_UNRANKED_GAME_TYPE_CREATE"};
+            else if(online.host)row.options={"ID_ONLINE_MOVE_TO_CHALLENGE"};
+            else row.can_travel=false; // TU3: only the host moves the session
+        };
+        const auto first_row=[](assets::ChallengeMapModel::Listing& listing){
+            listing.selected=0;
+            for(std::size_t i=0;i<listing.items.size();++i)if(!listing.items[i].header){listing.selected=static_cast<int>(i);break;}
+        };
+        const auto pretty=[](std::string name){ // freeskate_university_central -> Central
+            if(const auto cut=name.rfind('_');cut!=std::string::npos)name=name.substr(cut+1);
+            if(!name.empty())name[0]=static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+            return name;
+        };
+        model.items.clear();model.super_categories.clear();model.listings.clear();model.super_category=0;
+        if(!online.connected){ // TU3 asks for a sign-in here; the port's connection comes up by itself
+            assets::ChallengeMapModel::Listing listing;
+            Item row;row.text=u"ID_ONLINE_CANNOT_CONNECT";row.selectable=false;row.can_travel=false;listing.items.push_back(std::move(row));
+            model.super_categories.push_back(u"ID_FREESKATEOPTION_START");model.listings.push_back(std::move(listing));
+        }else{
+            static constexpr std::array<std::array<std::string_view,2>,3> free_districts{{ // online_freeskate_downtown 5, _industrial 6, _university 7
+                {"DIST_DownTown","ID_MAP_HELPER_OL_FREESKATE_DOWNTOWN"},{"DIST_Industrial","ID_MAP_HELPER_OL_FREESKATE_INDUSTRIAL"},{"DIST_University","ID_MAP_HELPER_OL_FREESKATE_UNIVERSITY"}}};
+            const auto district_title=[&](std::string_view world){
+                for(const auto& d:catalog_.map_districts)if(iequals(d.world,world))return d.title;
+                return iequals(world,"DIST_DownTown")?std::string("ID_DISTRICT_DOWNTOWN"):iequals(world,"DIST_Industrial")?std::string("ID_DISTRICT_INDUSTRY"):std::string("ID_DISTRICT_UNIVERSITY");
+            };
+            { // ---- Freeskate ----
+                assets::ChallengeMapModel::Listing listing;
+                if(!online.in_session){
+                    listing.items.push_back(header("ID_MAP_COMMAND_FREESKATE_OPTIONS"));
+                    listing.items.push_back(command("solo","ID_MAP_COMMAND_SOLO_FREESKATE_HERE","ID_MAPCOMMAND_HELPER_FREESKATE_SOLO"));
+                }
+                listing.items.push_back(header("ID_MAP_COMMAND_FREESKATE_LOCATIONS"));
+                for(const auto& [world,helper]:free_districts){
+                    Item district;district.text=text(district_title(world));district.helper=text(std::string(helper));
+                    for(const auto& location:online.free_skate){
+                        if(!iequals(location.world,world))continue;
+                        const auto* m=catalog_.find(location.name);
+                        Item row;row.mission_id="online:free:"+location.name;row.text=text(m&&!m->title.empty()?m->title:pretty(location.name));if(m)row.description=text(m->description);
+                        if(m&&m->start)row.map_offset=map_offset(m->district,(*m->start)[12],(*m->start)[14]);
+                        row.map_icon="teleport";place(row);
+                        district.children.push_back(std::move(row));
+                    }
+                    if(!district.children.empty())listing.items.push_back(std::move(district));
+                }
+                first_row(listing);
+                model.super_categories.push_back(u"ID_FREESKATEOPTION_START");model.listings.push_back(std::move(listing));
+            }
+            { // ---- Versus ----
+                assets::ChallengeMapModel::Listing listing;
+                listing.items.push_back(header("ID_MAP_COMMAND_UNRANKED_VERSUS"));
+                if(!online.in_session)listing.items.push_back(command("quick","ID_MAP_COMMAND_QUICKMATCH","ID_MAPCOMMAND_HELPER_VERSUS_ALL_QUICK"));
+                for(const auto& type:online.types){
+                    Item category;category.text=text(type.label);category.helper=text(type.helper);category.listed=0;
+                    if(!online.in_session){
+                        category.children.push_back(header("ID_MAP_HEADER_VERSUS_OPTIONS"));
+                        category.children.push_back(command("quick:"+type.id,"ID_MAP_COMMAND_QUICKMATCH","ID_MAPCOMMAND_HELPER_VERSUS_TYPE_QUICK"));
+                    }
+                    for(const auto& d:catalog_.map_districts){
+                        std::vector<Item> rows;
+                        for(const auto& name:type.challenges){
+                            const auto* m=catalog_.find(name);
+                            if(!m||!iequals(m->district,d.world))continue;
+                            Item row;row.mission_id="online:"+name;row.text=text(m->title.empty()?name:m->title);row.description=text(m->description);
+                            if(m->start)row.map_offset=map_offset(m->district,(*m->start)[12],(*m->start)[14]);
+                            place(row);rows.push_back(std::move(row));
+                        }
+                        if(rows.empty())continue;
+                        category.children.push_back(header(d.title));
+                        category.listed+=static_cast<int>(rows.size());
+                        for(auto& row:rows)category.children.push_back(std::move(row));
+                    }
+                    if(category.listed>0)listing.items.push_back(std::move(category));
+                }
+                first_row(listing);
+                model.super_categories.push_back(u"ID_MAP_FILTER_VERSUS");model.listings.push_back(std::move(listing));
+            }
+            if(!online.in_session){ // ---- Sessions: the server's games ----
+                assets::ChallengeMapModel::Listing listing;
+                listing.items.push_back(header("Online Sessions ("+std::to_string(online.sessions.size())+")"));
+                for(const auto& session:online.sessions){
+                    const auto* m=session.place.empty()?nullptr:catalog_.find(session.place);
+                    Item row;row.mission_id="online:"+session.id;row.text=text(session.text);row.description=text(session.description);
+                    if(m&&m->start)row.map_offset=map_offset(m->district,(*m->start)[12],(*m->start)[14]);
+                    row.can_sign_up=false;row.options={"ID_UNRANKED_GAME_TYPE_JOIN"};
+                    listing.items.push_back(std::move(row));
+                }
+                if(online.sessions.empty()){Item row;row.text=u"No sessions right now: start one from the Freeskate or Versus tab";row.selectable=false;row.can_travel=false;listing.items.push_back(std::move(row));}
+                first_row(listing);
+                model.super_categories.push_back(u"Sessions");model.listings.push_back(std::move(listing));
+            }
+            if(online.skate2_available&&!online.skate2.empty()){ // ---- Skate 2: San Vanelona's own online games (shared with Skate 2 PC port players) ----
+                assets::ChallengeMapModel::Listing listing;
+                listing.items.push_back(header("San Vanelona (Skate 2)"));
+                // HOST layout: the Skate 2 port's own menus split free skate and versus (FreeskateMatch / CustomMatch); here one tab, free
+                // skate first, then a category a type in the Versus tab's order, rows grouped by area (sorted), each a place to open a game at.
+                static constexpr std::array<std::pair<int,std::string_view>,5> types{{{8,"ID_FREESKATEOPTION_START"},{0,"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE"},
+                    {7,"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE"},{5,"ID_MAP_FILTER_CHALLENGETYPES_SKATE"},{6,"ID_MAP_FILTER_CHALLENGETYPES_DEATHRACE"}}};
+                for(const auto& [net_type,label]:types){
+                    std::vector<const OnlineMap::Skate2Place*> places;
+                    for(const auto& p:online.skate2)if(p.net_type==net_type)places.push_back(&p);
+                    if(places.empty())continue;
+                    std::stable_sort(places.begin(),places.end(),[](const auto* a,const auto* b){return a->area!=b->area?a->area<b->area:a->title<b->title;});
+                    Item category;category.text=text(std::string(label));category.helper=text("Skate 2's own online games in San Vanelona");category.listed=0;
+                    std::string area;
+                    for(const auto* p:places){
+                        if(p->area!=area){area=p->area;category.children.push_back(header(area));}
+                        Item row;row.mission_id=net_type==8?"online:free:"+p->name:"online:"+p->name;row.text=text(p->title);
+                        row.description=text(area+", San Vanelona (Skate 2). "+(net_type==8?std::string("An online free skate with Skate 2 PC port players."):
+                            std::string("Skate 2's own challenge at this spot, shared with Skate 2 PC port players.")));
+                        row.map_icon=net_type==8?"teleport":"";place(row);
+                        category.children.push_back(std::move(row));++category.listed;
+                    }
+                    listing.items.push_back(std::move(category));
+                }
+                first_row(listing);
+                model.super_categories.push_back(u"Skate 2");model.listings.push_back(std::move(listing));
+            }
+        }
+        model.items=model.listings[0].items;model.selected=model.listings[0].selected;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.option_request=0;model.stuff_title.clear();
+    }
+
     // ==== world streaming ==== where teleport_to(id) puts a map location (fe: / park: rows), without doing it: the first stream focus
     // of a Challenge Map arrival (the district's blocking texture load then serves the destination, not the map's spawn).
     std::optional<missions::Point> location_position(std::string_view id)const{
@@ -777,6 +939,10 @@ public:
     // ==== worlds ==== the walk-in teleport the player signed up for (once), and its exit.
     std::string take_teleport_request(){return std::exchange(teleport_request_,{});}
     const missions::Mission::TeleportExit* teleport_exit(std::string_view id)const{const auto* m=catalog_.find(id);return m&&m->teleport?&*m->teleport:nullptr;}
+    // ==== online ==== a challenge's authored start (MapStartLocation / Location locator) in this district, whatever the mode: an
+    // online game's location is its challenge collection, and its players start there (tools/deck_viewer/online_play.hpp).
+    std::string challenge_title(std::string_view id)const{const auto* m=catalog_.find(id);return m?m->title:std::string();} // ==== online ==== the lobby panel's line for a free skate location
+    std::optional<std::array<float,16>> challenge_start(std::string_view id)const{const auto* m=catalog_.find(id);if(!m||!m->start||m->district!=active_district_)return std::nullopt;return *m->start;}
     // The locator of the last teleport_to (once): a Challenge Map destination travels as TeleportLocalToWorldLocation(onboard 0).
     std::optional<std::array<float,16>> take_teleport_matrix(){return std::exchange(teleport_matrix_,std::nullopt);}
     void fill(assets::MissionEntryModel& model)const{

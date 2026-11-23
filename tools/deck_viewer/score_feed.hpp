@@ -7,6 +7,8 @@
 // says where TU3 reads it and whether the viewer supplies the same value (REF), an approximation (HOST) or nothing.
 #pragma once
 #include "graph_skater.hpp"
+#include "online_hud_record.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/io/long_path.hpp"
 #include "scoring_retail.hpp"
 #include "state_selector.hpp"
@@ -97,6 +99,17 @@ public:
     }
     bool loaded() const { return module_ != nullptr; }
     const scoring::ScoreModule& module() const { return *module_; }
+    // ==== online ==== ChallengeManager.SetManualsAreConnectors of the running challenge (a Skate 2 graph's S.K.A.T.E. turns it
+    // off for the turn player): whether a manual links two tricks into one line. True outside a challenge.
+    bool manuals_are_connectors = true;
+    // ==== online ==== Physics::IsScoringMultiplierActive of the running challenge (the sequence multiplier and the line score;
+    // true outside a challenge). The viewer sets it from the online round (online_challenge.hpp Host::multiplier_active).
+    bool multiplier_active = true;
+    // The multiplier the trick display (and the HUD record) shows. HOST: while the challenge scores without it the module keeps
+    // whatever tier the skater had before the round and never changes it, so the display takes 1 (the user's retail Spot
+    // Battle capture shows no multiplier at all).
+    float shown_multiplier(float tier) const { return multiplier_active ? tier : 1.f; }
+    scoring::ScoreModule& module_mut() { return *module_; } // ==== online ==== the challenge's pattern input (online_facts_frame.hpp)
     const scoring::ScorableCatalog& catalog() const { return retail_->catalog; }
     // ==== Party Play ==== a scorable's scoring_trick HAL name (TrickName_HAL, ABDHUDData's trick name: the movie localizes it), else
     // "##" + its localized label (a literal for the FE localizer); "" for an unknown id.
@@ -116,6 +129,8 @@ public:
     // The scoring module input of one tick (public for tests and the replay tools).
     scoring::FrameInput input(const TickOutput& out, const ScoreFrame& f) {
         scoring::FrameInput in;
+        in.manuals_are_connectors = manuals_are_connectors; // ==== online ==== ChallengeManager.SetManualsAreConnectors
+        in.multiplier_active = multiplier_active;           // ==== online ==== Physics::IsScoringMultiplierActive
         // Respawn / marker teleport: entering Teleporting 702 resets scoring like the S2 PhysOut reset
         // (Scoring2.SetResetValues -> ScoreModule::Reset; INFERRED for Skate 3: the external reset bit 0x2000000).
         const bool teleport = f.physical_state == 702u;
@@ -288,6 +303,51 @@ public:
             }
         }
 
+        { // ==== online ==== this tick's trick HUD record (online_hud_record.hpp), as the Rust port's HudRecorder::record fills it
+            using scoring::EventType;
+            auto& r = hud_record_;
+            const scoring::ScoreEvent* begun = nullptr; const scoring::ScoreEvent* converted = nullptr;
+            bool ended = false, air_done = false;
+            for (const auto& e : module_->events()) {
+                if (e.type == EventType::trick_begun && !begun) begun = &e;
+                else if (e.type == EventType::trick_converted && !converted) converted = &e;
+                else if (e.type == EventType::trick_ended) ended = true;
+                else if (e.type == EventType::air_rewarded) air_done = true;
+            }
+            if (const auto* e = begun ? begun : converted) { // a converted trick only counts when none began
+                const auto* settings = e->name.empty() ? nullptr : retail_->tricks.find(e->name);
+                r.trick_key = settings ? assets::attrib_hash64(settings->name) : 0; // the Vault key: the lower-case collection name's hash
+                r.converted = !begun;
+                ++r.counts[online_hud::trick];
+            }
+            if (s.hud.sequence_begun) ++r.counts[online_hud::sequence_begun];
+            if (s.hud.sequence_completed) {
+                ++r.counts[online_hud::sequence_completed];
+                r.finished_score = s.online.finished_sequence_score;
+                r.finished_tricks = static_cast<std::uint16_t>(std::min<std::uint32_t>(s.online.finished_trick_count, 0xffffu));
+                r.finished_taps = 0; // HOST: the finished sequence's tap count is not kept apart here
+            }
+            if (ended) ++r.counts[online_hud::landed];
+            if (s.hud.wipeout_in_sequence) ++r.counts[online_hud::interrupted];
+            if (s.hud.just_entered_wipeout) ++r.counts[online_hud::wiped_out];
+            if (air_done) {
+                ++r.counts[online_hud::air_finished];
+                r.just_landed = s.online.air_finished ? s.online.air_finished->landed_successfully : !s.hud.just_entered_wipeout;
+                r.sketchy = s.landing_sketchy;
+                r.landed_height = online_hud::held(s.finished.air_height, online_hud::max_distance);
+                r.landed_drop = online_hud::held(-s.finished.air_total_height_gain, online_hud::max_distance);
+            }
+            r.aerial = s.hud.air_filled || s.hud.hippy_jumping;
+            r.switched = out.riding_switch; r.fakie = out.riding_fakie;
+            r.spins = std::clamp(s.hud.hippy_jumping ? s.hud.hippy_spin_180 : s.hud.air_spin_180, -online_hud::max_spins, online_hud::max_spins);
+            r.flips = std::clamp(s.hud.hippy_jumping ? 0 : s.hud.air_body_flips, -online_hud::max_flips, online_hud::max_flips);
+            r.multiplier = std::max(0.f, online_hud::held(shown_multiplier(s.multiplier), online_hud::max_multiplier));
+            r.hud_score = static_cast<std::uint32_t>(std::max(0, s.hud_points));
+            r.line_score = static_cast<std::uint32_t>(std::max(0, s.line_points_int));
+            r.line_seconds = online_hud::held(s.line_seconds, online_hud::max_seconds);
+            r.line_points = std::clamp(static_cast<int>(s.line_points), -online_hud::max_points, online_hud::max_points);
+        }
+
         assets::TrickDisplayInput next = input;
         next.available = true; // the movie hides its root until RefreshTrickName and fades its own score
         next.sequence_score = s.hud_points;       // ScoreHolder::FillPhysOut: (int)sequence + (int)trick
@@ -296,7 +356,7 @@ public:
         next.sequence_timer = rate > 0.f ? static_cast<int>(s.momentum_points / rate) : 0;
         next.line_time = s.line_seconds;
         next.line_capacity = retail_->tuning.LineTimerMaxPoints;
-        next.multiplier = s.multiplier;
+        next.multiplier = shown_multiplier(s.multiplier);
         next.clean = clean_; next.sketchy = sketchy_;
         // GetCurrentTrickStance [0],[1],[3]: the movie shows 'switch' for (1,1,_,0) and 'fakie' for (0,1,_,0)
         // (research/TRICKDISPLAY2_HUD.md UpdateStance). The flag meanings are UNKNOWN; these inputs produce the
@@ -335,6 +395,85 @@ public:
         input = std::move(next);
         return changed;
     }
+
+    // ==== online ==== The local skater's trick HUD record of the last tick (the frames carry it to the other games).
+    const online_hud::Record& hud_record() const { return hud_record_; }
+    // ==== online ==== A scoring_trick's collection by its Vault key (the hash of its lower-case name), nullptr when this game
+    // has no such trick; and a collection's display name (TrickName_HAL), for the S.K.A.T.E. trick panel.
+    const std::string* collection_of(std::uint64_t key) {
+        if (!retail_) return nullptr;
+        if (watched_keys_.empty()) for (const auto& [name, settings] : retail_->tricks.all()) watched_keys_.emplace(assets::attrib_hash64(name), name);
+        const auto found = watched_keys_.find(key);
+        return found == watched_keys_.end() ? nullptr : &found->second;
+    }
+    std::string trick_display_name(std::string_view collection) const { return retail_ ? trick_label(collection) : std::string(collection); }
+    // ==== online ==== as trick_hal (above) for a collection: its TrickName_HAL, else "##" + its label (a literal).
+    std::string trick_hal_of(std::string_view collection) const {
+        if (!retail_ || collection.empty()) return {};
+        if (const auto* t = retail_->tricks.find(collection); t && !t->label.empty()) return t->label;
+        return "##" + trick_label(collection);
+    }
+    // ==== online ==== A WATCHED skater's record (the round's view is on another player): one step of its trick display, through
+    // a second TrickNameDisplay fed what PhysOutModule_Hud::Update reads (the trick by its key, spins, flips, the sequence and
+    // wipeout pulses). True when `input` changed. HOST: no context list, no momentum timer (the record carries neither).
+    bool watched_step(const online_hud::Step& step, assets::TrickDisplayInput& input, assets::TrickDisplayEvents& events) {
+        events = {};
+        if (!module_) return false;
+        if (!watched_display_) {
+            watched_display_ = std::make_unique<TrickNameDisplay>(TrickNameLookup{
+                [this](std::string_view c) { return retail_->tricks.find(c); },
+                [this](int id) { return retail_->catalog.info(id); },
+                [this](std::string_view c) { return trick_label(c); },
+                [this](std::string_view key) { return text(key); }});
+        }
+        const auto& r = step.record;
+        scoring::ScoreState s{};
+        std::vector<scoring::ScoreEvent> evs;
+        if (step.events[online_hud::trick]) { // a key this game does not have, or 0: an event without a trick (the air's own name)
+            scoring::ScoreEvent e;
+            e.type = r.converted ? scoring::EventType::trick_converted : scoring::EventType::trick_begun;
+            if (const auto* collection = collection_of(r.trick_key)) e.name = *collection;
+            evs.push_back(std::move(e));
+            watched_clean_ = watched_sketchy_ = false;
+        }
+        if (step.events[online_hud::air_finished]) { watched_sketchy_ = r.sketchy; watched_clean_ = r.just_landed && !r.sketchy; }
+        s.hud.sequence_begun = step.events[online_hud::sequence_begun];
+        s.hud.sequence_completed = step.events[online_hud::sequence_completed];
+        s.hud.wipeout_in_sequence = step.events[online_hud::interrupted];
+        s.hud.just_entered_wipeout = step.events[online_hud::wiped_out];
+        s.hud.air_filled = r.aerial; s.hud.air_spin_180 = r.spins; s.hud.air_body_flips = r.flips;
+        const auto named = watched_display_->tick({&s, &evs, r.switched, r.fakie, true});
+        if (named.new_trick || named.modified_trick) {
+            events.new_trick = named.new_trick; events.modified_trick = named.modified_trick;
+            watched_name_ = watched_display_->name();
+        }
+        assets::TrickDisplayInput next = input;
+        next.available = true;
+        next.sequence_score = static_cast<int>(r.hud_score);
+        next.line_score = static_cast<int>(r.line_score);
+        next.sequence_timer = 0;
+        next.line_time = r.line_seconds;
+        next.line_capacity = retail_->tuning.LineTimerMaxPoints;
+        next.multiplier = r.multiplier;
+        next.clean = watched_clean_; next.sketchy = watched_sketchy_;
+        bool sw = r.switched, fk = r.fakie;
+        if (sw && fk) sw = fk = false;
+        next.stance = {sw, sw || fk, false, false};
+        next.localized_trick_name = watched_name_;
+        next.context_tricks.clear();
+        next.context_tricks.push_back(assets::AptValue::of(static_cast<double>(list_.size())));
+        for (std::size_t i = 0; i < list_.size(); ++i) {
+            next.context_tricks.push_back(assets::AptValue::of(false));
+            next.context_tricks.push_back(assets::AptValue::of(std::string("#")));
+        }
+        const bool changed = events.new_trick || events.modified_trick || next.available != input.available || next.sequence_score != input.sequence_score ||
+                             next.line_score != input.line_score || next.multiplier != input.multiplier || next.clean != input.clean || next.sketchy != input.sketchy ||
+                             next.stance != input.stance || next.localized_trick_name != input.localized_trick_name || std::trunc(next.line_time) != std::trunc(input.line_time);
+        input = std::move(next);
+        return changed;
+    }
+    // The view left that skater: the next one watched starts clean.
+    void watched_reset() { watched_display_.reset(); watched_name_.clear(); watched_clean_ = watched_sketchy_ = false; }
 
 private:
     // Sk8::BE::TricksBackEnd trick display list: 7 x sTrickDisplayItem (40 bytes from +0x104), shared by big tricks
@@ -491,6 +630,11 @@ private:
     std::unique_ptr<viewer::RetailScoring> retail_;
     std::unique_ptr<scoring::ScoreModule> module_;
     std::unique_ptr<TrickNameDisplay> display_;
+    online_hud::Record hud_record_;                          // ==== online ==== hud_record()
+    std::unique_ptr<TrickNameDisplay> watched_display_;      // ==== online ==== watched_step
+    std::map<std::uint64_t, std::string> watched_keys_;      // a trick's Vault key -> its collection
+    std::string watched_name_;
+    bool watched_clean_ = false, watched_sketchy_ = false;
     MissionTelemetry telemetry_;
     bool was_off_board_ = false;
     std::string name_, current_identifier_, log_, why_;

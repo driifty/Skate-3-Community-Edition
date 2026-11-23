@@ -48,7 +48,8 @@ if(MSVC)
   target_compile_options(skate3_lua51 PRIVATE /wd4244 /wd4305)
 endif()
 add_library(skate3_missions STATIC src/catalog.cpp src/objective_runtime.cpp src/entry.cpp src/map_filter.cpp src/progression.cpp src/career_progress_save.cpp
-  src/challenge_runtime.cpp src/challenge_data.cpp src/challenge_natives.cpp src/lua_chunk.cpp src/state_graph.cpp)
+  src/challenge_runtime.cpp src/challenge_data.cpp src/challenge_natives.cpp src/lua_chunk.cpp src/state_graph.cpp
+  src/skate2_challenge.cpp) # ==== online ==== Skate 2 template challenges for Skate 3 games
 target_include_directories(skate3_missions PUBLIC include)
 target_link_libraries(skate3_missions PRIVATE skate3_lua51 skate3_assets)
 target_compile_features(skate3_missions PUBLIC cxx_std_20)
@@ -78,6 +79,16 @@ if(BUILD_TESTING)
       add_test(NAME party_play_${_party_challenge} COMMAND skate3_challenge_lab "${_party_db}" ${_party_challenge} --party 3 --auto --frames 120000)
       set_tests_properties(party_play_${_party_challenge} PROPERTIES PASS_REGULAR_EXPRESSION "FINISHED at frame" FAIL_REGULAR_EXPRESSION "\\] ERROR|\\] MISSING")
     endforeach()
+    # ==== online ==== every placed challenge of the four graphs as a network game (the Online natives answer for one, game
+    # mode OnlineChallenge, the sync points released): each runs to its end with two players.
+    add_test(NAME online_challenges_lab COMMAND skate3_challenge_lab "${_party_db}" x --party-all 2 --online --game-mode 5)
+    set_tests_properties(online_challenges_lab PROPERTIES PASS_REGULAR_EXPRESSION "PARTY_ALL [0-9]+ challenges, 0 not finished")
+    # ==== online ==== the Skate 2 template challenge of each offered Skate 3 game, built from both installs, every handler loads
+    get_filename_component(_s2_db "${CMAKE_SOURCE_DIR}/../skate 2 data/data/db/db.big" ABSOLUTE)
+    if(EXISTS "${_s2_db}")
+      add_test(NAME online_skate2_grafts COMMAND skate3_challenge_lab "${_party_db}" x --skate2 "${_s2_db}" --skate2-all)
+      set_tests_properties(online_skate2_grafts PROPERTIES PASS_REGULAR_EXPRESSION "SKATE2_ALL [0-9]+ games, 0 failed")
+    endif()
   endif()
 endif()
 

@@ -1,0 +1,487 @@
+// Online play: the protocol's messages (skate2-net `protocol.rs`). See protocol.hpp.
+#include "skate3/online/protocol.hpp"
+
+#include "skate3/online/codec.hpp"
+
+#include <algorithm>
+#include <iterator>
+
+namespace skate3::online {
+
+namespace {
+
+bool alphanumeric(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+void write_attributes(Writer& w, const GameAttributes& attributes) {
+    w.string(attributes.game_version);
+    w.u8(attributes.challenge_type);
+    w.u64(attributes.challenge_key);
+    w.boolean(attributes.is_private);
+    w.u8(attributes.max_players);
+    w.boolean(attributes.ranked);
+}
+
+GameAttributes read_attributes(Reader& r) {
+    GameAttributes attributes;
+    attributes.game_version = r.string(MAX_NAME);
+    attributes.challenge_type = r.u8();
+    attributes.challenge_key = r.u64();
+    attributes.is_private = r.boolean();
+    attributes.max_players = r.u8();
+    attributes.ranked = r.boolean();
+    if (attributes.challenge_type >= challenge::COUNT || attributes.max_players == 0 || attributes.max_players > MAX_PLAYERS) throw DecodeError("game attributes out of range");
+    return attributes;
+}
+
+PlayerInfo read_player(Reader& r) {
+    PlayerInfo info;
+    info.user_id = r.u64();
+    info.slot = r.u8();
+    info.name = r.string(MAX_NAME);
+    if (info.slot >= MAX_PLAYERS) throw DecodeError("slot out of range");
+    return info;
+}
+
+Phase read_phase(Reader& r) {
+    const std::uint8_t code = r.u8();
+    if (code > 3) throw DecodeError("phase");
+    return static_cast<Phase>(code);
+}
+
+void write_result(Writer& w, const GameResult& result) {
+    w.f32(result.event_time);
+    w.signed_(result.score);
+    w.varint(result.finish_reason);
+    w.u16(result.ranking);
+    w.boolean(result.players_choice);
+}
+
+GameResult read_result(Reader& r) {
+    GameResult result;
+    result.event_time = r.f32();
+    result.score = r.signed_i32("score");
+    result.finish_reason = r.varint_u32();
+    result.ranking = r.u16();
+    result.players_choice = r.boolean();
+    return result;
+}
+
+LobbyInfo read_lobby(Reader& r) {
+    LobbyInfo lobby;
+    lobby.game = r.u32();
+    lobby.challenge_type = r.u8();
+    lobby.challenge_key = r.u64();
+    lobby.players = r.u8();
+    lobby.max_players = r.u8();
+    lobby.phase = read_phase(r);
+    if (lobby.challenge_type >= challenge::COUNT || lobby.max_players == 0 || lobby.max_players > MAX_PLAYERS || lobby.players > lobby.max_players) throw DecodeError("lobby out of range");
+    return lobby;
+}
+
+FactsNotes read_notes(Reader& r) {
+    const std::uint32_t counts = r.varint_u32();
+    const std::size_t votes = counts & 0xf, left = (counts >> 4) & 0xf, syncing = (counts >> 8) & 1, presented = (counts >> 9) & 0xf;
+    if (votes > MAX_PLAYERS || left > MAX_PLAYERS || (counts >> 13) != 0) throw DecodeError("facts notes");
+    const auto player = [&r]() {
+        const std::uint8_t index = r.u8();
+        if (index >= MAX_PLAYERS) throw DecodeError("player out of range");
+        return index;
+    };
+    FactsNotes notes;
+    for (std::size_t i = 0; i < votes; ++i) {
+        const std::uint8_t index = player();
+        notes.votes.emplace_back(index, r.signed_i32("vote"));
+    }
+    for (std::size_t i = 0; i < left; ++i) notes.left.push_back(player());
+    for (std::size_t i = 0; i < presented; ++i) {
+        Presented event;
+        event.notification = r.u8();
+        event.seq = r.varint_u32();
+        if (event.notification == 0) {
+            event.speech = true;
+            event.character = r.signed_i32("speech line");
+            event.id = r.signed_i32("speech line");
+        }
+        notes.presented.push_back(event);
+    }
+    notes.syncing = syncing == 1;
+    return notes;
+}
+
+// A run: its first tick and length, the frames it is coded against as their distance back from that tick (0 for
+// none), then its payload to the end of the message.
+void write_run(Writer& w, const EncodedRun& run) {
+    w.varint(run.tick);
+    w.u8(run.count);
+    for (const auto& reference : {run.frame, run.frame_before, run.sample, run.sample_before}) w.varint(reference ? std::uint32_t(run.tick - *reference) : 0u);
+    w.raw(run.payload);
+}
+
+EncodedRun read_run(Reader& r) {
+    EncodedRun run;
+    run.tick = r.varint_u32();
+    run.count = r.u8();
+    if (run.count == 0 || run.count > MAX_RUN) throw DecodeError("run length");
+    const auto reference = [&r, &run]() -> std::optional<std::uint32_t> {
+        const std::uint32_t distance = r.varint_u32();
+        if (distance == 0) return std::nullopt;
+        return std::uint32_t(run.tick - distance);
+    };
+    run.frame = reference();
+    run.frame_before = reference();
+    run.sample = reference();
+    run.sample_before = reference();
+    const auto payload = r.raw(r.remaining());
+    run.payload.assign(payload.begin(), payload.end());
+    return run;
+}
+
+std::uint8_t read_slot(Reader& r) {
+    const std::uint8_t slot = r.u8();
+    if (slot >= MAX_PLAYERS) throw DecodeError("slot out of range");
+    return slot;
+}
+
+Bytes just(std::uint8_t tag) {
+    return Bytes{tag};
+}
+
+ServerMessage decode(ByteSpan bytes) {
+    using Kind = ServerMessage::Kind;
+    Reader r(bytes);
+    ServerMessage m;
+    const std::uint8_t tag = r.u8();
+    if (tag > std::uint8_t(Kind::HostChanged)) throw DecodeError("unknown server message");
+    m.kind = static_cast<Kind>(tag);
+    switch (m.kind) {
+    case Kind::Welcome: m.user_id = r.u64(); break;
+    case Kind::Refused: m.code = r.u8(); break;
+    case Kind::PlayNowResult: m.code = r.u8(); break;
+    case Kind::GameJoined: {
+        m.game = r.u32();
+        m.slot = read_slot(r);
+        m.attributes = read_attributes(r);
+        const std::size_t players = r.len(MAX_PLAYERS);
+        for (std::size_t i = 0; i < players; ++i) m.players.push_back(read_player(r));
+        m.phase = read_phase(r);
+        const std::size_t participants = r.len(MAX_PLAYERS);
+        for (std::size_t i = 0; i < participants; ++i) m.participants.push_back(r.u64());
+        m.host = r.u64();
+        break;
+    }
+    case Kind::GameAttributes: m.attributes = read_attributes(r); break;
+    case Kind::PrivacyChanged: m.is_private = r.boolean(); break;
+    case Kind::PlayerJoin: m.players.push_back(read_player(r)); break;
+    case Kind::PlayerLeave:
+        m.user_id = r.u64();
+        m.code = r.u8();
+        break;
+    case Kind::Recipe: {
+        m.user_id = r.u64();
+        const auto data = r.bytes(MAX_RECIPE);
+        m.data.assign(data.begin(), data.end());
+        break;
+    }
+    case Kind::GameReset:
+        m.code = r.u8();
+        if (m.code > reset::CHALLENGE) throw DecodeError("reset type");
+        m.seed = r.u32();
+        m.session = r.u32();
+        for (std::uint64_t& participant : m.reset_participants) participant = r.u64();
+        m.activity = r.u64();
+        break;
+    case Kind::SyncPoint: m.round = r.varint_u32(); break;
+    case Kind::AllPlayersComplete: break;
+    case Kind::FinalResults: {
+        const std::size_t count = r.len(MAX_PLAYERS);
+        for (std::size_t i = 0; i < count; ++i) {
+            PlayerStats row;
+            row.user_id = r.u64();
+            row.result = read_result(r);
+            row.cash = r.signed_i32("value out of range");
+            row.exp = r.f32();
+            row.wager = r.signed_i32("value out of range");
+            row.winnings = r.signed_i32("value out of range");
+            m.results.push_back(row);
+        }
+        break;
+    }
+    case Kind::GameTimer:
+        m.code = r.u8();
+        m.value = r.u64();
+        break;
+    case Kind::ExitPostChallenge: break;
+    case Kind::GameChange:
+        m.challenge_type = r.u8();
+        m.challenge_key = r.u64();
+        m.delay = r.u32();
+        break;
+    case Kind::Kicked: m.code = r.u8(); break;
+    case Kind::Facts: {
+        m.slot = read_slot(r);
+        m.tick = r.varint_u32();
+        m.stint = r.varint_u32();
+        m.notes = read_notes(r);
+        const auto data = r.bytes(MAX_FACTS);
+        m.data.assign(data.begin(), data.end());
+        break;
+    }
+    case Kind::RemoteFrames:
+        m.slot = read_slot(r);
+        m.run = read_run(r);
+        return m; // the payload runs to the end
+    case Kind::FrameAck:
+        m.latest = r.varint_u32();
+        m.mask = r.u32();
+        break;
+    case Kind::Pong: m.value = r.u64(); break;
+    case Kind::Vote:
+        m.user_id = r.u64();
+        m.score = r.signed_i32("vote");
+        break;
+    case Kind::ChatEnabled: break;
+    case Kind::Chat:
+        m.user_id = r.u64();
+        m.text = r.string(CHAT_CHARACTERS);
+        break;
+    case Kind::Lobbies: {
+        const std::size_t count = r.len(MAX_LOBBIES);
+        for (std::size_t i = 0; i < count; ++i) m.lobbies.push_back(read_lobby(r));
+        break;
+    }
+    case Kind::ChallengeLeave: m.user_id = r.u64(); break;
+    case Kind::GameProposal:
+        m.code = r.u8();
+        if (m.code > proposal::MISSED) throw DecodeError("proposal type");
+        m.activity = r.u64();
+        m.user_id = r.u64();
+        m.timeout = r.u32();
+        break;
+    case Kind::HostChanged: m.user_id = r.u64(); break;
+    }
+    r.finish();
+    return m;
+}
+
+} // namespace
+
+bool valid_nickname(std::string_view nickname) {
+    if (nickname.empty() || nickname.size() > NICKNAME_CHARACTERS) return false;
+    if (nickname.front() == ' ' || nickname.back() == ' ') return false;
+    bool any = false;
+    for (const char c : nickname) {
+        if (alphanumeric(c)) any = true;
+        else if (c != ' ' && c != '-' && c != '_' && c != '\'') return false;
+    }
+    return any;
+}
+
+bool valid_chat(std::string_view text) {
+    if (text.empty() || text.size() > CHAT_CHARACTERS) return false;
+    if (text.front() == ' ' || text.back() == ' ') return false;
+    return std::all_of(text.begin(), text.end(), [](char c) { return c >= ' ' && c <= '~'; });
+}
+
+namespace client_message {
+
+Bytes hello(std::string_view nickname, std::string_view game_version) {
+    Writer w;
+    w.u8(0);
+    w.string(nickname);
+    w.string(game_version);
+    return w.take();
+}
+
+Bytes play_now_request(const PlayNow& play) {
+    Writer w;
+    w.u8(1);
+    w.u8(static_cast<std::uint8_t>(play.mode));
+    w.boolean(play.ranked);
+    w.u8(play.challenge_type);
+    w.boolean(play.challenge_key.has_value());
+    w.u64(play.challenge_key.value_or(0));
+    w.boolean(play.is_private);
+    w.boolean(play.create);
+    w.u64(play.fallback_key);
+    w.string(play.game_version);
+    return w.take();
+}
+
+Bytes cancel_play_now() { return just(2); }
+Bytes leave_game() { return just(3); }
+
+Bytes recipe(ByteSpan data) {
+    Writer w;
+    w.u8(4);
+    w.bytes(data);
+    return w.take();
+}
+
+Bytes game_request(std::uint8_t request, std::uint64_t value) {
+    Writer w;
+    w.u8(5);
+    w.u8(request);
+    w.u64(value);
+    return w.take();
+}
+
+Bytes reset_attributes(const GameAttributes& attributes) {
+    Writer w;
+    w.u8(6);
+    write_attributes(w, attributes);
+    return w.take();
+}
+
+Bytes request_change(std::uint8_t challenge_type, std::uint64_t challenge_key) {
+    Writer w;
+    w.u8(7);
+    w.u8(challenge_type);
+    w.u64(challenge_key);
+    return w.take();
+}
+
+Bytes challenge_loaded() { return just(8); }
+
+Bytes sync_point(std::uint32_t round) {
+    Writer w;
+    w.u8(9);
+    w.varint(round);
+    return w.take();
+}
+
+Bytes complete() { return just(10); }
+
+Bytes results(const GameResult& result) {
+    Writer w;
+    w.u8(11);
+    write_result(w, result);
+    return w.take();
+}
+
+Bytes facts(std::uint32_t tick, std::uint32_t stint, const FactsNotes& notes, ByteSpan data) {
+    Writer w;
+    w.u8(12);
+    w.varint(tick);
+    w.varint(stint);
+    const std::size_t votes = std::min(notes.votes.size(), MAX_PLAYERS), left = std::min(notes.left.size(), MAX_PLAYERS), presented = std::min(notes.presented.size(), MAX_PRESENTED);
+    w.varint(votes | left << 4 | (notes.syncing ? 1u : 0u) << 8 | presented << 9);
+    for (std::size_t i = 0; i < votes; ++i) {
+        w.u8(notes.votes[i].first);
+        w.signed_(notes.votes[i].second);
+    }
+    for (std::size_t i = 0; i < left; ++i) w.u8(notes.left[i]);
+    for (std::size_t i = 0; i < presented; ++i) {
+        const Presented& event = notes.presented[i];
+        if (event.speech) {
+            w.u8(0);
+            w.varint(event.seq);
+            w.signed_(event.character);
+            w.signed_(event.id);
+        } else {
+            w.u8(event.notification);
+            w.varint(event.seq);
+        }
+    }
+    w.bytes(data);
+    return w.take();
+}
+
+Bytes frames(const EncodedRun& run) {
+    Writer w;
+    w.u8(13);
+    write_run(w, run);
+    return w.take();
+}
+
+Bytes frame_acks(const std::vector<FrameAckEntry>& acks) {
+    Writer w;
+    w.u8(14);
+    w.varint(acks.size());
+    for (const FrameAckEntry& ack : acks) {
+        w.u8(ack.slot);
+        w.varint(ack.latest);
+        w.u32(ack.mask);
+    }
+    return w.take();
+}
+
+Bytes ping(std::uint64_t time) {
+    Writer w;
+    w.u8(15);
+    w.u64(time);
+    return w.take();
+}
+
+Bytes vote(std::int32_t score) {
+    Writer w;
+    w.u8(16);
+    w.signed_(score);
+    return w.take();
+}
+
+Bytes busy() { return just(17); }
+
+Bytes chat(std::string_view text) {
+    Writer w;
+    w.u8(18);
+    w.string(text);
+    return w.take();
+}
+
+Bytes list_lobbies() { return just(19); }
+
+Bytes join_lobby(std::uint32_t game) {
+    Writer w;
+    w.u8(20);
+    w.u32(game);
+    return w.take();
+}
+
+Bytes leave_challenge() { return just(21); }
+
+Bytes game_proposal(std::uint8_t kind, std::uint64_t activity) {
+    Writer w;
+    w.u8(22);
+    w.u8(kind);
+    w.u64(activity);
+    return w.take();
+}
+
+Bytes content(const std::vector<std::uint64_t>& challenges) {
+    Writer w;
+    w.u8(23);
+    w.varint(challenges.size());
+    for (const std::uint64_t key : challenges) w.u64(key);
+    return w.take();
+}
+
+Bytes stalled(std::uint64_t user_id, std::uint32_t tick) {
+    Writer w;
+    w.u8(24);
+    w.u64(user_id);
+    w.u32(tick);
+    return w.take();
+}
+
+} // namespace client_message
+
+std::optional<ServerMessage> decode_server_message(ByteSpan bytes) {
+    try {
+        return decode(bytes);
+    } catch (const DecodeError&) {
+        return std::nullopt;
+    }
+}
+
+const char* server_message_name(ServerMessage::Kind kind) {
+    static constexpr const char* names[] = {"Welcome",    "Refused",       "PlayNowResult",      "GameJoined",   "GameAttributes", "PrivacyChanged",    "PlayerJoin",
+                                            "PlayerLeave", "Recipe",       "GameReset",          "SyncPoint",    "AllPlayersComplete", "FinalResults",  "GameTimer",
+                                            "ExitPostChallenge", "GameChange", "Kicked",         "Facts",        "RemoteFrames",   "FrameAck",          "Pong",
+                                            "Vote",       "ChatEnabled",   "Chat",               "Lobbies",      "ChallengeLeave", "GameProposal",      "HostChanged"};
+    const std::size_t index = static_cast<std::size_t>(kind);
+    return index < std::size(names) ? names[index] : "?";
+}
+
+} // namespace skate3::online

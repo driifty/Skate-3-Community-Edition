@@ -39,6 +39,7 @@ int main() {
         require(config.exposure_ev && *config.exposure_ev == 0.f, "default file has exposure_ev = 0");
         require(lf(read_bytes(fresh)).find("\nexposure_ev = 0\n") != std::string::npos, "default text has the key");
         require(config.discord_status && *config.discord_status, "default file has discord_status = on"); // ==== discord ====
+        require(config.online && !*config.online && (!config.online_name || config.online_name->empty()), "default file has online = off and no name"); // ==== online ====
         require(config.living_world && !*config.living_world, "default file has living_world = off"); // ==== iso playtest ====
         {
             const auto on = dir / "living.ini";

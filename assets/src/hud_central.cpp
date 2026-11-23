@@ -340,6 +340,13 @@ void HudTutorialScreen::set_text(std::optional<std::string> hal_id) {
     static bool logged = false;
     if (!logged) { logged = true; std::cout << "HUD_TUTORIAL shown " << *text_ << "; unanswered natives:"; for (const auto& m : missing_) std::cout << ' ' << m; std::cout << std::endl; }
 }
+void HudTutorialScreen::set_instruction(std::optional<std::string> hal_id) {
+    if (hal_id == text_) return;
+    const bool was_up = text_.has_value();
+    text_ = std::move(hal_id);
+    if (!text_) { state(13); return; }
+    state(was_up ? 11 : 12);
+}
 void HudTutorialScreen::update(double seconds) {
     const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
     clock_ += std::max(0., seconds);

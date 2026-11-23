@@ -9,6 +9,7 @@
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/cas_sources.hpp"  // find_dlc_bigs
 #include "skate3/assets/world_list.hpp"   // load_world_rows
+#include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== San Vanelona's row
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -38,6 +39,15 @@ class WorldDirectory {
         for (auto& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return out;
     }
+    // ==== skate 2 world ==== San Vanelona (assets/skate2_world.hpp) as one more world when the user's Skate 2 data holds it: stream
+    // and map stem SanVanelona (the viewer reads Skate 2's worldbam.big stream BAM for that stem), no start row (the district's
+    // own start, Skate 2's BAM_Sim.loc), render location "university": PROVISIONAL, Skate 2's own WorldPainter fog / sun / colour
+    // cubes are not read (research/SKATE2_WORLD.md "Not done").
+    static void add_skate2(std::vector<WorldEntry>& rows) {
+        if (!assets::skate2_world_available()) return;
+        for (const auto& r : rows) if (lower(r.stream) == lower(assets::kSkate2WorldStem)) return;
+        rows.push_back(WorldEntry{"skate2_sanvanelona", "skate2", std::string(assets::kSkate2WorldStem), "university", {}, "San Vanelona", {}, false, false, std::nullopt});
+    }
 public:
     static bool same(std::string_view a, std::string_view b) { return lower(a) == lower(b); }
     // The converter's map name for a stream: DIST_ dropped (any case: Dist_Zen -> Zen), other prefixes kept (DLC_DW_MegaCompund).
@@ -57,6 +67,7 @@ public:
             rows.clear();
             for (auto& r : assets::load_world_rows(data_dir, assets::find_dlc_bigs()))
                 rows.push_back(WorldEntry{r.world, r.package, r.stream, r.render_location, r.start_locator, r.title, r.park, r.skate_park, r.parks_tab, r.start});
+            add_skate2(rows);
             loaded_from = data_dir;
         }
         d.worlds_ = rows;
@@ -85,6 +96,7 @@ public:
             }
             d.worlds_.push_back(std::move(w));
         }
+        if (!d.worlds_.empty()) add_skate2(d.worlds_);
         return d;
     }
     bool empty() const { return worlds_.empty(); }

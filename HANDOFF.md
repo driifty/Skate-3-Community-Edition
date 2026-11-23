@@ -334,6 +334,405 @@ with retail animation.mp4 of First Thrasher Photo, then "Merge into main").
   and the picker. research/CAREER_STORY.md section 46. Open: retail's two colour wide shots, the picker's darkened thirds.
 - Checks: build-main ctest 222 / 222. Playtest NOT rebuilt; nothing pushed. Branch career-story + worktree kept.
 
+ONLINE: MAIN MERGED IN AGAIN (2026-11-21, Claude online session; the user: "merge main into online then push it"). 198 commits of
+main (career story with the retail challenge runtime and float Lua like TU3, pad 60 Hz, optimize, the playtest bug passes ...) and
+Drifty's water commit from GitHub main (6de388f).
+- CONFLICTS: CMake source lists (both); big_archive.cpp (online's BIG4 reader + main's allocation-free find); map.frag (main declares
+  `lightmap` earlier: online's Skate 2 lightmap block kept on main's assignment); playtest_config (both keys); pause_menu_host (both
+  screens); main.cpp: online's shared indicator drawer kept, with main's billboard fix (viewer::billboard_axes) moved into it; main's
+  per-frame `hud_timer set_time(nullopt)` dropped (it hid Party Play / online round timers again: online's 2026-11-16 fix), main's
+  rule kept (the follow countdown is not on hud2/hudtimer); the tutorial callout keeps online's lobby hint.
+- online stays its own branch; pushed to GitHub as `online`.
+
+ONLINE: MAIN MERGED IN (2026-11-18, Claude online session; the user: "pull the input delay and alot of the other shi thats been
+added to main so this branch is up to date"). 51 commits of main: input_delay_ms, Party Play's final merge (Hall of Meat bonus,
+big-air slow motion), bug-stuff (glasses, pedestrians, the object dropper entry, RB grab), the ISO playtest and the in-repo XEX
+reader, dev setup (skate 3 files, retail cache), DMO frame drops, stream focus.
+- CONFLICTS: visual_material_flags bit 13 was main's blend_depth_write and online's skate2_lightmap (14 / 15 Skate 2's sky /
+  decal, tested by map.frag / map.vert): blend_depth_write (CPU-only) moved to bit 24 (bits 16..23 = the actor look slot, read
+  masked). playtest_config / its tests / main.cpp: both sides' keys and code; the data-folder default is main's located_big_dir;
+  free skate's Hall of Meat score (main) stays out of an online round as out of Party Play. HANDOFF: both sides' entries below.
+- online stays its own branch (never merges into main).
+
+SKATE 2 WORLD + THE ONLINE CHALLENGE MAP'S SKATE 2 TAB (2026-11-17 evening, Claude session started by the online session; the user:
+"a tab for skate 2 challenges we already have the files so why not let me load the skate 2 map files too so i can play it all").
+Branch `skate2-world` (worktree ..\skate3-skate2-world, cut from online ecc7b42; never main, never pushed). Doc:
+research/SKATE2_WORLD.md. Notes: side-session s2world*.md (local_e700df1e folder). Test build .TESTING BUILDS\builds\skate2-world,
+launcher .TESTING BUILDS\skate2-world.bat (starts in San Vanelona; `skate2-world.bat skate3` = University; online like online.bat).
+- MERGED into online on 2026-11-18 (the user: "works perfect merge it into online").
+- WORLD: San Vanelona = Skate 2's one world stream BAM in <Skate 2 data>\content\worldbam.big (BIG4), read at run time by the Skate 3
+  district reader (BigArchive now reads BIGF / BIG4). Map stem `SanVanelona` (assets/skate2_world.hpp); start F_WF_Waterfront from
+  BAM_Sim.loc; Skate 2's sky / water (miscboot.big) and proxy world (worldproxy.big PROXY); collision, rails, islands, residency, Tex
+  streaming as a Skate 3 district. WorldDirectory row skate2_sanvanelona. 8.2 M triangles, 792 collision meshes, 36,058 rails, load
+  2.5 s, ~5 GB working set.
+- LIGHT: Skate 2's four-channel lightmap x chromaticity (selector = last "li*" channel's image channel) decoded in map.frag
+  (visual_material_flags::skate2_lightmap); those materials are off the translated Skate 3 programs (PROVISIONAL look: no normal /
+  specular terms; University's sun / grade / exposure).
+- ONLINE: online_play districts += sanvanelona (17 Skate 2 free skates), gated by the Skate 2 world (district_available); Skate 2's own
+  S.K.A.T.E. / Own the Spot / Hall of Meat (+ Death Race by name) at San Vanelona spots join the online list (ChallengeInfo::skate2_own,
+  retail key); a "Skate 2" tab (last) on the Online Challenge Map; Skate 2's English strings as the last localizer fallback; travel and
+  arrival at Skate 2 places (skate2_online_places.hpp); rounds run Skate 2's own graph (build_skate2_own_challenge, no graft) with the
+  volumes / locators of Skate 2's missions.big + globallocators.big + BAM_Sim.loc (Host::load_skate2_own).
+- RUN (hidden, local Rust server 127.0.0.1:32190, two port clients; PNGs looked at): free skate at freeskate_waterfront (both see each
+  other); Skate 2's own S.K.A.T.E. ol_skate_01_ot_plazastairs (turns, "Set the trick" / "Did not Trick over Stairs", 18 attempts each);
+  Skate 2's own Own the Spot f_1a_02_ots_wf01_artstructure_ol joined from University through the session list (travel to San Vanelona,
+  Round 1-3, "Spot Owned!", the score bar and session board); the Skate 2 tab and its S.K.A.T.E. list (menu inputs).
+- 2026-11-18 (the user's playtest list): Skate 2's dynamic hulls (GVR fills the hole by the Waterfront start, the new training facility; DistrictLoadOptions::extra_streams), Skate 2's own sky formula + clouds, exposure 1 (was University's 2.5), decal.default blended with a depth pull, 37 Skate 2 teleports in the Challenge Map's Locations tab (fe_location_group), streamed texture uploads 2 MB a frame (was 8), release 0.3.5. research/SKATE2_WORLD.md section 3b.
+- NOT DONE / NOT RUN: research/SKATE2_WORLD.md section 6 (nothing against the real Rust game yet; stand-in lighting; no living world).
+ONLINE: OTHER PLAYERS' SOUND, SCORE BAR, DROPPER, NO AUTO START (2026-11-17 night, Claude online session). Branch `online`.
+Doc: research/ONLINE.md "Other players' sound, the score bar, the object dropper"; session notes online.md checkpoint 51.
+- SOUND: every frame carries the audio record (online/audio_record.hpp, the Rust port's layout); the nearest other skater
+  within 30 m plays its board's rolling on TU3's second CSTATE_Player (BoardRollingAudio set_remote_board, MixMap group 1,
+  rwac::SkateBoard local=false); its pops / landings / wheel hits on a second CollisionAudioOutput (make_remote, Contacts
+  obj(1,1,1)). Grinds, flips, clothing, footsteps of other players: NOT yet. Not run against the Rust game.
+- SCORE BAR: fe_format's {0:points} / {0:d} = atoi + grouping (the "15,902 / 15" bug); B held during a run (user rule).
+  The movie's box never widens (TU3's own); a host widening was tried and dropped (the visible box is not the shape scaled).
+- AUTO START off by default (Start Challenge, as TU3 / Rust); --online-start N keeps the test countdown, announced once.
+- DROPPER off in an online game (quick-menu row hidden, LB + B refused, an open spawner closed).
+
+ONLINE DEATH RACE, WORK IN PROGRESS (2026-11-17 morning, Claude online session). Branch `online`. Doc: research/ONLINE.md "Death
+Race"; research notes side-session `online-deathrace-rust.md`, `online-deathrace-s3.md`, session log `online.md` checkpoints 45+.
+- WHAT RUNS: Skate 2's race graph on a Skate 3 race (graft + record join in missions/src/skate2_challenge.cpp, race manager
+  missions/.../challenge_race.hpp, natives "==== Death Race ====" in challenge_natives.cpp, the host's side in
+  tools/deck_viewer/online_challenge.hpp). Against the real Rust game: 14 of 14 state changes on the same tick and the same ranks.
+- OFFERED ONLY with `--online-skate2 skate,spot,hom,race` ("all" leaves races out) until a race has been FINISHED and looked at:
+  nobody reached a finish volume in any run (FinishPlayer, the finish camera, the results screen DeathRace are unrun / undrawn),
+  and there is no map tab / label for net type 6. The course's chevrons and gate ribbons DO draw (flag-2 splines of
+  visual_indicators_sk82.rx2, draw_indicators).
+- ALSO THAT MORNING: the rest of the event log (bb33ea1), runs against the Rust game of chat, Leave Challenge, S.K.A.T.E. with
+  tricks (42/42), Spot Battle with scored lines (28/28). An array field without a value now reads {Count=0} in every Skate 2
+  graph (the Rust binding's rule): S.K.A.T.E. and Spot Battle were re-run against the Rust game after it (see the commit message).
+- LAB: scratchpad dr-lab.ps1 = `skate3_challenge_lab <db.big> race_univ_01 --skate2 <Skate 2 db.big> --party 2 --online --game-mode 5
+  --auto` (the whole graph headless). Interop: scratchpad interop-run.ps1 -Online "create:6:race_univ_01" -Start 4200 + cmp_states.py.
+ONLINE: OTHER PLAYERS' OWN SKATERS + EDIT SKATER (2026-11-17, Claude session "skater-trace"; the user: "skaters doesnt share
+or sync and i cant edit skater now"). Branch `online-skaters` (worktree skate3-online-skaters, cut from `online`; merged into
+`online` by the online session on the user's word, never into main). Doc: research/ONLINE.md "Other players' skaters and Edit
+Skater in a session". Notes: side-session online-skaters.md (state, test rig), online-skater-trace.md (the spec).
+- EDIT SKATER: the puppet slots were loaded in the character-creator set, so the in-place swap was refused ("CAS could not swap
+  the skater in place"); the set gets none. In a session: `Session::configure(..., scene)` keeps the game through the set, the
+  online pause menu has an Edit Skaters row (HOST, above Leave Challenge / Quit Session, not in a round), back at the session's
+  spot afterwards.
+- LOOKS: every game sends its skater in the Recipe message (`online/remote_look.hpp`: this port's 'S' '3' format = a pro's
+  recipe name or the created skater's checked profile text; a Skate 2 game's version 1 catalog is decoded too) and draws each
+  other player's: `tools/deck_viewer/online_looks.hpp` + the block "The other players' own skaters" in main.cpp (one build at
+  a time on a worker, all finished ones in one `DebugViewer::replace_extra_actors`, 0.3 to 0.5 s a rebuild).
+- SKATE 2 PLAYERS: their parts come out of Skate 2's own createacharacter.big / marquee.big, read in place from the Skate 2
+  data folder (`assets/skate2_data.hpp` BIGF / BIG4 + RefPack; `tools/deck_viewer/skate2_skater.hpp`), through this port's
+  part reader and bank builder. PROVISIONAL: Skate 3's effect per variant, a flat specular where Skate 2's skin has none.
+- RUN on a local Rust server with PNGs: port <-> port (pro / created skater), an edit made in a session, the real Rust game
+  with its default and with a created skater (colours and body shape from its recipe), three clients (two arriving together =
+  one swap), hostile blobs through the wire (refused, stock skater), Party Play's turn swap after the viewer refactor; ctest
+  204 / 204. NOT done: cloth and own boards on puppets, the Skate 2 .iso read in place, this port's skater in a Skate 2 game
+  (its default shows). NOT run: a real link / the live servers, a controller through the new menu row, a Skate 2 player in
+  Skate 3 clothing; the Skate 2 body shape is not checked against a picture of the Rust game. Costs: a swap freezes the game
+  for 0.3 to 0.5 s; +150 MB. A player in Edit Skater stays standing where it was on the others' screens (its last sample is
+  sent again from the set).
+- TEST RIG WARNING: an Edit Skater test run from a worktree (junctioned `private`) writes the user's own
+  private/cas/custom.s3skater; use run roots with their own private\cas (notes, make-runroot.ps1).
+
+ONLINE: SPAWN STANCE + LEAVE CHALLENGE (2026-11-16 night, Claude online session). Branch `online`. Doc: research/ONLINE.md, the
+last two paragraphs of the chat section's neighbourhood ("Spawning in switch", "Leave Challenge").
+- SPAWN STANCE (7146c85): the online arrival teleport and online_host->teleport pass graph->natural_checkpoint_stance(), as Party
+  Play's turn teleports; without it a player riding switch / fakie spawned switch.
+- LEAVE CHALLENGE: the Rust port's pause row, not in TU3: a HOST row above Quit Session with its icon while the local player plays
+  a round (CrossbarMenuModel::leave_challenge_item_, facts.online_leave), No / Yes over the crossbar, Session::leave_challenge.
+- RELEASE VERSION 0.3.5 (bb67ce6): online/CMakeLists.txt default; builds\online-user is on it, the test folders online-dev /
+  online-natives and the local Rust checkout + scratch server are still 0.3.4.
+- A SECOND SESSION (skater-trace) is implementing the players' real skaters and the Edit Skater regression on branch
+  online-skaters (worktree skate3-online-skaters); merge it into online only on the user's word.
+
+ONLINE TEXT CHAT + THE EVENT LOG (2026-11-16 night, Claude online session; the user: T opens a text prompt, a chat view; then "top
+left and use the already existing popup message thing like skate 2 does"). Branch `online`. Doc: research/ONLINE.md "Text chat and
+the online event log".
+- THE EVENT LOG is TU3's own movie hud2/hud_online_eventlog2 (five lines, top left), `assets/hud_skate.hpp HudEventLogScreen`,
+  `PauseMenuHost::hud_eventlog_screen()`. `Session::take_events()` feeds it: joined / left in the game's wording, chat as
+  "[name]: line" in rows of 50 characters. Do NOT draw host panels for such things: the first version (a text panel top right) was
+  rejected by the user the moment he saw it.
+- THE PROMPT: T, `PauseMenuHost::open_chat` (TextEntryPopup over the running game, not a pause state); Enter sends, Esc cancels.
+  The server drops a connection for a line its prompt cannot make: only trimmed `net::valid_chat` lines are sent, and none before
+  the server's ChatEnabled.
+- RUN: two hidden clients on the local server (env SKATE3_ONLINE_TEST_CHAT types through the prompt), PNGs looked at. NOT run: a real
+  keyboard, the live server, the Rust game. TU3's FE::OnlineEventLog timing is the Skate 2 port's, not traced in TU3.
+
+ONLINE AFTER THE USER'S EVENING PLAY (2026-11-16, Claude online session; the user's retail capture of a Session Spot Spot
+Battle and five points: multiplier in Spot Battle, no timer anywhere, other players "framy", no points display, S.K.A.T.E. fine
+but for the timer). Branch `online`. Doc: research/ONLINE.md, the paragraph after "The round's own screens".
+- THE TIMER: the career's mission host hid the shared timer movie every frame (main.cpp, the follow-the-leader timer), so no online
+  round ever showed one; it now only touches the movie while its own timer is up.
+- PARTY PLAY MERGED A THIRD TIME (358fef1): its letters / DPO bar / Hall of Meat score hosts (`assets/hud_party.hpp`) are used by
+  the online round block; this branch's own letters class is gone (`assets/hud_skate.hpp` = the vote only).
+- THE MULTIPLIER: Spot Battle and 1-Up score without it (`Host::multiplier_active` -> `ScoreFeed::multiplier_active` -> the
+  ScoreModule's input); it changed scores, not only the display.
+- OTHER PLAYERS' MOVEMENT: `online_play.hpp Playout` = the Rust port's playout (adaptive delay from the arrivals) instead of a
+  fixed 7 tick delay; this game's own long frames are not counted as lateness. Test aids SKATE3_ONLINE_TEST_BURST, --online-trace.
+- A separate session (skater-trace) is tracing how to draw other players as their real skaters with Skate 2's data linked in
+  (the user's Skate 2 ISO folder): its spec will be side-session `online-skater-trace.md`.
+- RUN: two hidden clients on the local server through a Session Spot (timer, score bar, no multiplier, "Spot Owned!") and
+  S.K.A.T.E. (timer), with 150 ms bursts on one client; ctest in the commit message. NOT run: on a real link, against the Rust game.
+
+ONLINE ROUNDS: THE GAME'S OWN SCREENS (2026-11-16, Claude online session; the user: "get on that shi" = the list saved the
+evening before: round intro, the watched player's trick names, S.K.A.T.E.'s set / copy / list HUD and big letters, Kick / Make
+Host through the server, then the older open items). Branch `online` (never merged into main). Doc: research/ONLINE.md "The
+round's own screens". Notes: side-session online.md checkpoints 32 on, online-trick-hud-record.md, online-skate-hud.md,
+online-round-intro.md, online-voting-hud.md, online-round-hud-port.md (for the Party Play session: the classes are generic).
+- THE TRICK HUD RECORD: frames carry the trick display's state of their skater (the Rust port's hud_record.rs, 16 words);
+  `online_hud_record.hpp`, `ScoreFeed::hud_record` (sent every tick) and `ScoreFeed::watched_step` (the trick display fed from
+  the watched player's records while the round's view is on that player). A Skate 2 game watching this port had a blank trick HUD.
+- S.K.A.T.E.: the trick panel (hud2/hudabd: already been done list, set trick, copy trick with the stick gesture art) is PARTY
+  PLAY's host (`assets/hud_abd.hpp`, its `ChallengeHud::Abd` and natives), fed by the online round block; `assets/hud_skate.hpp`
+  hosts hud2/hudthrowmes (the big letter per ShowSkateMessage, 1-Up's too). A Skate 2 graph's trick numbers are facts trick
+  indices: they are resolved through the Skate 2 tables now (they were read as scorable ids). S.K.A.T.E. hides the normal trick
+  display for the whole game (`ChallengeHud::trick_display`), as both games' scripts ask.
+- PARTY PLAY MERGED AGAIN (party-play 3eb2043 into online, same day): this session had built its own hudabd host before seeing
+  that party-play had one since 2026-11-15 (the user had pointed at it: "the partyplay version has alot of these challenges
+  fleshed out have look now"). The merge keeps party-play's and drops this branch's copy. It also brings Party Play's intro
+  fisheye and bloom (the online scene show uses both), the arena outline, the waiting players' bodies, the confirmation popups.
+  LESSON: before building a round screen here, `git log online..party-play` and read side-session `party-play-*.md`.
+  STILL TO COME from party-play (uncommitted there on 2026-11-16: `assets/hud_party.hpp` HudThrowMesScreen, HudDpoScreen,
+  HudHomScoringScreen): at the next merge keep ITS throw-message host and drop `HudThrowMessageScreen` here, and feed its DPO
+  (1-Up's score to beat) and Hall of Meat scoring screens from the online round block.
+- THE VOTE: hud2/hudonlinevoting (`HudVotingScreen`) in rounds of three or more; a press of another button changes the vote.
+- THE INTRO SCENE: `nis_show.hpp` plays the scene the round is counting (`Host::scene_view`): camera, grade, banner, HUD off.
+  Display only; the round's count and the leader's announcement are untouched.
+- THE BAIL LIMIT: an online S.K.A.T.E. / Spot Battle turn's wipeout ends after 5 s / 4 s (the Rust port's rule; it was computed
+  and never applied): `wipeout_owner.hpp Owner::turn_bail_limit`.
+- RUN (hidden clients, local Rust server, PNGs looked at): Kick and Make Host through the server; the watcher showing the other
+  player's "Heelflip" and score; the S.K.A.T.E. panel through set, copy (both green) and a missed copy; the big S; the trick
+  display gone during S.K.A.T.E.; the intro cameras of skate_univ_01 and ots_univ_01_intro (banner "The Kink") with the scene
+  ending on the same tick as before; a three-player Spot Battle (the first of this port) with the voting HUD; a requested
+  wipeout ended by a shortened limit. ctest: see the commit message. NOT run: any of it against the real Rust game or on the
+  live server; a bail kept going past the real 5 s limit.
+- OPEN: 1-Up's score-to-beat bar (DPOHUD) and Hall of Meat's scoring HUD (traced by the Party Play session,
+  party-play-hud-more.md), Death Race, the record's context list. Other players are still copies of the player's own skater
+  (the user: "just load the default skater for other players"; options in notes online-remote-looks.md).
+
+ONLINE STARTS OFFLINE; GOING ONLINE IS TU3'S ONLINE CHALLENGE MAP (2026-11-15, Claude online session; the user's retail
+run-through video: "spawn me offline", "where is the session browser", "basically just keep versus and freeskate as thats all
+skate 2s online has"). Branch `online` (never merged into main). Doc: research/ONLINE.md "Going online: the Online Challenge
+Map" and "The pause menu online".
+- The session signs in and joins nothing (`online_play.hpp` `Session::Wish`, none = offline). Pause > Multiplayer > Online
+  Challenge Map opens the Challenge Map screen with TU3's online listings (`MissionHost::populate_online_map`, filled as the
+  screen opens through `PauseFrontEnd::map_opening`): tabs Freeskate, Versus, Sessions (the server's games; not in a session).
+  Strings and order are TU3's (`online` map listing in db.big); Team, Career, ranked and the unshared types are left out.
+- A spot's details: Join Public Game / Create Private Game (`Item::options`, `option_request`); in a session the host's Move to
+  Challenge (`Session::move_game`, the server's RequestChange; everyone follows, a place of another district by map travel with
+  the game kept). Quick Match / Solo Freeskate Here act at once (`Item::immediate`). Host Actions = Make Session Private /
+  Public. Quit Session = offline again, still signed in.
+- Test aids: `--online-join`, `--online-challenge NAME`, env `SKATE3_TEST_TELEPORT="FRAME:online:<row>[@option]"`.
+- RUN hidden on the local Rust server (list in research/ONLINE.md): offline start, the three tabs and the details panels as
+  screenshots against the video, private game + three moves (two across districts) on one server game, Make Session Public,
+  three clients into one game by map row / Quick Match / the Sessions tab, a guest following the host's move to another
+  district, a 1-Up round started with --online-challenge. ctest 196/196. NOT run: with the Rust game as a member of a moving
+  session, on the live server. The user's online.bat exe = a clean build of the lobby HUD commit (below).
+- LOBBY HUD (same day, user: "Yes, port it"): TU3's "Challenge Lobby" panel is the leaderboard HUD in layout RankName (11)
+  with the host's arrow, its "Coach Frank Says" box the tutorial callout movie (hudtutorial) for 10 s a hint; both traced in
+  TU3 (notes online-lobby-hud.md, research/ONLINE.md "The lobby HUD"). HOST: only hints that are true here are shown (no
+  contacts on those servers). Screens checked against the video; a round still takes the leaderboard movie and gives it back.
+- ROUNDS AND MENU (same day; user: "skate doesnt really work ... the other player spectated when its there turn", "player list
+  has a UI use it", "i cant leave a game", "the carreer section is still there"): research/ONLINE.md "What a round shows" and
+  "The Player List, Quit Session, the tabs". Spectating = the turn player's own camera from the frames (the port now sends its
+  camera too: Skate 2 players could not watch this port's skater before); a Skate 2 graph's letters board listed one player on
+  every row (ranks 0 until out): fixed in the host block; 1-Up / S.K.A.T.E. end on TU3's throwdown results screen; Player List is
+  TU3's online/friends movie with the host's Kick / Make Host; Quit Session leaves at once (its popup defaulted to No); empty tabs
+  of the online modes are hidden; Spot Battle's arrows are drawn (one drawer with Party Play). Test aid: scratchpad
+  round-shots.ps1 (PNG every N frames of a two-client round). OPEN: intro banner / scene camera, the watched player's trick
+  names; the camera convention against the real Rust game; Kick / Make Host through to the server.
+
+S.K.A.T.E., SPOT BATTLE AND HALL OF MEAT SHARED WITH THE SKATE 2 RUST PORT: SKATE 2'S OWN SCRIPTS (2026-11-15, Claude online
+session; the goal check wanted the other challenge types shared with Skate 2 players and wire evidence of the Skate 3 physics
+report; user allowed Opus workers: "start some opus agents up on ts for your workers too"). Branch `online` (NEVER merged into
+main: it becomes the modded branch). Doc: research/ONLINE.md "S.K.A.T.E., Spot Battle and Hall of Meat with the Skate 2 port's
+players", "The trigger test of a Skate 2 script round", "Against the Rust game, S.K.A.T.E.", "S.K.A.T.E. barrier break". Notes:
+side-session online.md checkpoints 15 to 24; specs online-s2-graft.md, online-s2-natives-skate.md, online-s2-natives-ots-hom.md,
+online-s2-facts-s3mode.md; workers' notes online-s2-data-layer.md, online-s2-facts-work.md, online-s2-natives-work.md,
+online-s2-trigger-overlap.md.
+- What it is: for these three types on a Skate 3 map the Rust port runs SKATE 2's state graph of a template challenge with the
+  Skate 3 game's data grafted in. The port now builds that challenge at run time from the user's Skate 2 db.big
+  (missions/skate2_challenge.*), runs it on the runtime with the Rust port's Skate 2 native semantics behind switches
+  (ChallengeRuntime::skate2_rules, ChallengeGame::skate2_graph, Host::load_skate2 / use_skate2_challenge), sends facts as the Rust
+  port's Skate 3 physics mode fills and scopes them (online_facts_frame.hpp, FactsScope), plays the spot's intro / flythrough
+  scene as that port does (online_scenes.hpp, the presentation leader announces its end), and tests triggers with an exact port
+  of the Rust port's RenderWare overlap (online_trigger_overlap.hpp).
+- Switch: `--online-skate2 <skate,spot,hom|all|none>`, default all; the Skate 2 data is found by config.ini `skate2_data` (env
+  SKATE2_DATA) or a "skate 2 data" folder beside the game's folders; without the data the three types stay this port's own games.
+- RUN against the real Rust game (the test peer built from its source; local server; the Rust game hosting, this port joining):
+  - S.K.A.T.E. skate_univ_01: 111 of 111 state changes on the same tick, a whole game: this port's kickflip in the spot is the
+    set trick on both games ("Trick set!"), the Rust player does not copy and takes letters, "Repeated Trick!" x10, results.
+  - Spot Battle ots_univ_01_ol: 28 of 28, a whole game of 3 rounds, the flythrough scene, the same results on both.
+  - Hall of Meat hom_univ_01_sp: 28 of 28, a whole game, the same results on both.
+  - 1-Up 1up_univ_02 (regression, the Rust game in its Skate 3 physics mode): 41 of 41, a whole game.
+  - WIRE: the Rust game's printed frame of this port's player (SKATE2_TRACE_ONLINE_INPUTS) has the ended trick with
+    trick_attrib_key 0x720b8465436ff5c4 = StringHash64("kickflip"), trick_index 114, type 2 (flip): Skate 3's trick key as its
+    own Skate 3 physics mode computes it (skate3_catalog.rs lookup).
+- NOT exercised yet: a successful COPY in S.K.A.T.E. (MatchedPattern true between the two games: the Rust test skater never
+  reached the spot), a scored line in Spot Battle, a scored bail in Hall of Meat (both games scored 0 in those runs), three or
+  more players (voting; the vote presses are wired: X / A / B / Y or keys 1 to 4), a player leaving mid-round, the bail limit
+  (Host::bail_limit_seconds is not applied to the wipeout owner). Death Race is not built (the port has no race).
+- Lessons: (1) a build that starts while a worker is still editing a header keeps the OLD code and MSBuild then sees it as up to
+  date: touch the header and rebuild. (2) Types that need one player start alone on the Rust test peer after its start ticks:
+  give it `-Start 7200` so the port is in before the round. (3) The user's exe is built from a CLEAN checkout
+  (scratchpad user-build.ps1 -Install: detached worktree ..\skate3-online-user, build folder builds\online-user, exe copied into
+  builds\online), never from the shared worktree while workers edit it.
+- BARRIER BREAK (user request, QOL mod: never on main): config.ini `skate_barrier_break` (default off; --skate-barrier-break):
+  Skate 2's S.K.A.T.E. rule, getting off the board does not fail the attempt (TU3's graph has an extra `skateroffboard` handler).
+  Party Play does not post the message in a S.K.A.T.E.; online the local frame drops the off-board flags in a round of TU3's
+  graph. Checked hidden in Party Play.
+- Tests: ctest 196 of 196 (builds\online-natives); lab --party-all 2 --online --game-mode 5 and --party-all 3: 72 / 0.
+- Test tools (session scratchpad): interop-run.ps1 (the Rust game + this port; -HostOurs), cmp_states.py (state changes of two
+  logs), trick_keys.py (the tricks in a Rust frame dump), party-run.ps1; port test aid `--online-turn-trick PUSH:FLICK[:VOLUME]`.
+
+ONLINE PAUSE MENU (2026-11-15, Claude online session; user: "how do i access the challenges ive still got the non online menu
+make it use the state that exists for being in a online match"). Branch `online` (user: never merged into main, it becomes the
+modded branch). Doc: research/ONLINE.md "The pause menu online".
+- In an online game the pause crossbar is TU3's ONLINE_FREESKATE / ONLINE_CHALLENGE mode, read from the executable (crossbar_menu.cpp
+  dynamic_rows / coded_title; CrossbarMode::variants; CrossbarFacts online_host / online_round). Rows: Online Challenge Map, Start
+  Challenge (host, challenge lobby), Player List, Quit Session work (PauseFrontEnd take_online_action -> main.cpp OnlineMenu popups ->
+  Session choose_challenge / start_now / quit); Host Actions, Contacts, Xbox LIVE Party greyed out.
+- Checked hidden on the local Rust server: pause -> Multiplayer tab -> Online Challenge Map -> 1-Up -> first spot: "the player chose
+  1up_univ_02", game left, a 1-Up game made, mode ONLINE_CHALLENGE with Start Challenge; screenshots of both menus and both popups.
+- NOT checked: Start Challenge with two players, Quit Session, a spot in another district (travel), a guest's rows.
+- IN WORK (not in this entry's commit): S.K.A.T.E. / Spot Battle / Hall of Meat shared with Skate 2 players by running Skate 2's own
+  graphs (notes online.md checkpoint 15 on; specs online-s2-graft.md, online-s2-natives-skate.md, online-s2-facts-s3mode.md; Opus
+  workers on the data layer (missions/skate2_challenge.*) and the facts (online/facts.*, local_frame)).
+
+ONLINE AGAINST THE REAL SKATE 2 RUST GAME (2026-11-15, Claude online session, after the goal check said challenges with Skate 2
+players and the physics report were not evidenced). Branch `online`, on top of 1556062; NOT merged, not pushed. Doc: research/ONLINE.md
+"Which games ...", "Against a Rust-port game (RUN)", "Physics", "Testing against the Rust game". Notes: side-session online.md
+checkpoints 10 on, online-s2-1up-ticks.md (the Rust runtime's tick rules, read by a Sonnet agent).
+- The Rust GAME (skate2-pc) now builds here and runs as a test peer (scratchpad rust-build.ps1 / rust-run.ps1 / interop-run.ps1: its
+  window off every monitor, sound to a file, scratch save root with the Skate 3 data linked, SKATE2_DIAGNOSTIC_ONLINE=create|join).
+  The user's own Skate 2 game is `M:\Skate 3 Modding and saves\skate 2 pc\skate2-pc.exe`: never stop skate2-pc.exe by name.
+- FREE SKATE with it: it takes this port's player ("Test A joined", its default skater, frames at pace 1.000); this game draws its
+  skater standing on its board at the spawn (screenshot in the side-session notes: online-skate2-player-in-skate3.png).
+- 1-UP with it (1up_univ_02; the Rust port offers the ten 1-Ups the bank marks AvailableOnline, not 1up_univ_01): first run, before
+  any change: facts decode both ways, same first player from the seed, the same game on both (scores 220 / 352 / 254, leaders,
+  round winners) with this game's script a constant 6 ticks behind. Then the round host was put on the Rust port's rules (the
+  Skate 2 engine's: graph starts in the first tick's flush; one tick queues left players, announced scene ends, mission messages,
+  timers, effects, triggers, hudloaded, then one flush; listeners hear a message as the queue reaches it; effect ends below
+  0.001 s and at once; hudloaded a tick after CreateGroup; presentations in the same flush with scene events dropped; tick-local
+  GetLocalPlayerID). Second run: 32 of 32 state changes on the SAME tick in both games through three rounds, same central messages.
+  So 1-Up games are SHARED with Skate 2 players by default now (retail key); `--online-1up-own` keeps them to this port.
+- S.K.A.T.E., Spot Battle, Hall of Meat stay on this port's own keys: the Rust port runs Skate 2's scripts for them, which this
+  port does not have. Not solvable here without Skate 2's challenge scripts and natives.
+- PHYSICS: no protocol field names a player's physics (the Rust flag is left out of the frames' audio record: its
+  online/audio_record.rs). What this game reports: its frames (the Skate 3 simulation) and, in challenge facts, each ended trick
+  with Skate 3's trick key (`tricks_ended`, as the Rust port's Skate 3 physics mode names them). Log: "ONLINE physics: Skate 3,
+  always"; the round's end line counts the tricks reported.
+- The online challenge list is filtered by the bank's AvailableOnline (as the Rust port lists them): tests use 1up_univ_02.
+- Code: missions ChallengeRuntime advance_timers / set_receiver / start(deliver=false); ChallengeFades skate2_rules, received(),
+  reset_effect(post); ChallengeGame skater_exists, hud_group_created (defaults = the old behaviour: Party Play unchanged, lab
+  --party-all 3 still 72 / 0); tools/deck_viewer/online_challenge.hpp (tick order, presentation director, listeners, presented
+  delivery, tick-local player, trick facts); online_play.hpp (shared 1-Up key default, physics line); main.cpp (AvailableOnline,
+  --online-1up-own).
+- Checked (all on the local Rust server; the Rust game = skate2-pc built here with the release key):
+  - mixed 1-Up, the Rust game hosting (create:4:1up_univ_02), this port joining: 32 of 32 state changes on the same tick, three
+    rounds, same central messages (logs: session scratchpad runs\mixed2).
+  - mixed 1-Up, THIS PORT hosting (its host start, the Rust game joining with join:4): a whole game, 61 of 61 state changes on
+    the same tick through tick 13536 and into the rematch; the Rust game logged "challenge complete: GameResult { score: 3,
+    ranking: 2 }" and FinalResults with this port's row (ranking 1); this port showed [1. Test A 0] [2. RustA 3], went back to
+    the lobby and started the rematch with it (runs\mixed3). "11 tricks of this game reported with their Skate 3 trick keys".
+  - port to port on the new rules: skate_univ_01 (148 of 148 state changes identical on both clients), ots_univ_01_ol (50 of 50,
+    results on both), hom_univ_01 (68 of 68, [1. Test H 15200] [2. Test G 11200] on both).
+  - lab: --party-all 2 --online --game-mode 5 and --party-all 3: 72 challenges, 0 not finished (Party Play keeps TU3's rules).
+  - ctest in the online build: 202 / 202.
+  - last run on the final build, port to port 1up_univ_02: 37 of 37 state changes identical; then the scripted client quit and the
+    other took "Test A left.", special_disconnected, results and the lobby (the leave path on the new rules).
+- NOT checked: how the Rust game DRAWS this port's skater (no capture mode online); 1-Up with three or more players or with a Rust
+  player leaving mid-round; the Rust port's check_players fix for a player who left early is not ported; the trick keys in the
+  facts equal the Rust port's Skate 3 physics mode keys by both sources (same hash, proved by the shared 1-Up challenge key; both
+  hash the lower-case scoring_trick collection name, its catalog.rs IDENTIFIERS all lower case) but were not compared on the wire.
+
+ONLINE CHALLENGES (2026-11-15, Claude online session; user: "make sure you add challenges btw we need challenges working you can
+probably pull from the party play branch for alot of it"; after a live free skate with another player: "IT WORRRKKKS"). Branch
+`online` (worktree ..\skate3-online), commit 72fce66 on top of the party-play merge 85626c4; NOT merged into main, not pushed.
+Test build .TESTING BUILDS\builds\online, launcher .TESTING BUILDS\online.bat (extra flags pass through). Doc: research/ONLINE.md
+"Challenges". Running notes: side-session notes online.md (checkpoint 5 on), online-s2-challenges.md (the Rust protocol's spec).
+- What it is: the Rust port's online challenges are a lockstep of FACTS (each game simulates only its own skater and sends, per tick,
+  what the challenge reads of it; every game runs the whole script for every player on those frames). online/facts.* = a port of its
+  facts coder; tools/deck_viewer/online_challenge.hpp = the round host: TU3's own challenge graph (the missions/ runtime Party Play
+  uses) with one seat per player, the Rust port's pacing rule (contributors / stints), its script random numbers (seeded by the
+  Challenge reset), sync points (spot_battle / hall_of_meat wait for `onlinesynccomplete`), disconnects; online_play.hpp Session =
+  the server's round flow (LoadChallenge -> ChallengeLoaded -> Challenge -> Facts -> Complete -> Results -> FinalResults ->
+  ExitPostChallenge -> LobbySkate), matchmaking by challenge, the Content list; main.cpp feeds the round from the simulation tick
+  and draws the Party Play HUD screens for it.
+- How to play one: config.ini `online_challenge = <name>` or `online.bat --online-challenge <name>`: a placed 1-Up, S.K.A.T.E., Spot
+  Battle or Hall of Meat battle of the district you are in (1up_univ_01, skate_univ_01, ots_univ_01_ol, hom_univ_01 ...; all 72:
+  `skate3_challenge_lab db.big --challenges`). You join a game of it or make one; HOST (no lobby screen yet): whoever made the game
+  starts it 15 s after a second skater is in (--online-start SECONDS; --online-start-alone for the types the server lets one player
+  start), and again after each round.
+- KEYS: the server offers a game only to clients whose Content list has its key. This port's challenge games are made under a key
+  of its own (StringHash64("skate3-native/" + name)), so Rust-port players are never offered them: the Rust port runs Skate 2's
+  scripts for S.K.A.T.E. / Spot Battle / Hall of Meat, and for 1-Up (Skate 3's own graph) its runtime differs from ours in tick-level
+  details (READ in its source: timer expiry tick, hudloaded / scene event timing, the presentation leader rule, float Lua; notes
+  online-s2-1up-ticks.md), so a mixed round would drift apart. `--online-1up-shared` (test switch, off) puts 1-Up on the retail key.
+  Free skate uses the retail keys: shared with every player.
+- LOBBY BROWSER (user: "make it so i can join other lobbies too atm i can only make one yk"): F6, or by itself a few seconds into
+  the first game when there is something to join: the game's popup lists the other joinable games one at a time (Join / Next /
+  Stay); a game on another district is joined by travelling there. `--online-pick` = test aid (first listed game, no popup),
+  `--online-browse` = the popup in a hidden run (answer it with --menu-input F:select). FOUND with that: the popup is a screen of
+  the pause front end, which stayed up (the pause menu, game held) after the answer; its callback now closes it.
+  Rechecked with the fix: K in a skate_univ_01 lobby, L in a University free skate with --online-browse: the popup read
+  "S.K.A.T.E.: Clocktower SKATE (University). 1 of 8 skaters.", select joined K's game on the same map, L arrived at the
+  challenge's start and its simulation was ticking again 20 frames later.
+- ctest in the online build after all of this: 202 / 202 (online_net, online_play_pose, online_challenges_lab among them).
+- NOT exercised in a two-client viewer run: setting / copying a trick in S.K.A.T.E. (the scripted pad never skates from the start
+  volume into the spot volume; the lab's auto-play does), three or more players, a player joining a game mid-round and playing
+  the next one, the F6 key itself and the popup's Next / Stay answers (the scripted run only pressed Join).
+- HOST simplifications (labelled): voting off online (GetMinPlayersForVoting 99), presentations / scenes / highlight reels complete on
+  the next tick, results show as central messages (no results screen), the view stays on the local skater on other players' turns,
+  a paused game keeps sending standing facts.
+- Checked: lab `--party-all 2 --online --game-mode 5`: 72 challenges, 0 not finished. ctest online_net (facts coder round trip, Facts
+  message). Two hidden clients through the Rust skate2-server built locally with the release key (127.0.0.1:32182), 1up_univ_01:
+  both ran the same states tick for tick (same start player from the seed, lines 110 / 150 / 330, "Score Set: 700", "One Upped!",
+  letters), a full game to three letters, FinalResults on both ([1. Test A 0] [2. Test B 3]), back to the lobby, the host's rematch
+  (new session and seed), then one client quitting mid-round: the other disconnected it at the same tick, the script went
+  special_disconnected -> results. FOUND on the way: the challenge must load in the server's loading phase with Busy on (a load at
+  the Challenge reset stalled the frame loop past the server's 2 s inactivity kick).
+- The user's own live run (online.bat on the live server, 2026-11-15 13:03): free skate, another player joined; "IT WORRRKKKS".
+- NOT checked: a challenge against a real Skate 2 Rust GAME (1-Up is the only type both run). Known gaps for that: the Rust port's
+  presentation leader rule (scene / speech ends only from the first pacing player's FactsNotes.presented) is not ported, its Lua
+  numbers are float (ours double), its natives are its own (so those games are on the port's own keys: KEYS above).
+- More two-client runs (same local server, 2026-11-15, commit b7820f3's exe): skate_univ_01: turn-based pacing (only the leader
+  paces; the same tick numbers on both clients as the lead changes: 541 / 1229 / 1754), wait_for_leader -> wait_for_scoring ->
+  leader_failure ("Tricked out of bounds": the scripted pad pushes out of the spot volume, so no trick was set in these runs).
+  ots_univ_01_ol: the sync points release through the server (ticks from 1048576, 2097152, 3145728 ... on both), turns alternate,
+  each player's lines (110 / 22) seen alike on both, three rounds, "Challenge Complete!", FinalResults alike on both, lobby, the
+  host's rematch countdown. hom_univ_01: sync points, turns, script finished at the same tick on both (6292925), FinalResults
+  [1. Test G 10850] [2. Test H 6450] on both, rematch started. ctest online_challenges_lab (new) passes. Lobby browser: A on
+  DownTown, B on University with
+  --online-pick: B listed the games, travelled to DownTown and joined A; each saw the other.
+
+ONLINE PLAY, FREE SKATE (2026-11-15, Claude online session; user: "implement online that connects to the skate 2 rust servers",
+"dont make a online server just make it so the client can connect to the skate 2 custom servers", "just load the default skater for
+other players", "just spoof the version string its 3.4 rn", then "make sure you add challenges btw ... pull from the party play
+branch"). Branch `online`, worktree ..\skate3-online, NOT merged, not pushed. Test build .TESTING BUILDS\builds\online, launcher
+.TESTING BUILDS\online.bat (asks for the online name once; muted). Doc: research/ONLINE.md. Running notes: side-session notes online.md.
+- HOST feature: the port is a CLIENT of the Skate 2 Rust port's dedicated servers (protocol 16, release 0.3.4), so its players share
+  that game's lobbies. online/ = a C++ port of skate2-net's client half (own SHA-256 / HMAC / HKDF / ChaCha20-Poly1305 / X25519,
+  transport, every message, the replay-frame range coder, a threaded Winsock client); no server code. ctest online_net.
+- The release key is PRIVATE (user-supplied 2026-11-15, private/online/release-secret.txt + release-server.txt, ignored). The build
+  step skate3_online_release_gen puts only the derived build secret in the exe; never print / commit / ship the key. Build id
+  6342bfb2 = the server's. A new Rust port release needs -DSKATE3_ONLINE_RELEASE_VERSION=<version>.
+- Game side: tools/deck_viewer/online_play.hpp (process-wide Session; Rig / SkinBinding / to_wire / to_puppet; playout) and
+  `==== online ====` hooks in main.cpp. config.ini online = on / off (unset: off), online_name, online_server; --online,
+  --online-name, --online-server, --online-trace; a --hidden run is offline unless --online. On University / DownTown / Industrial
+  it joins the fullest public online free skate of that district (else makes one at the district's first location), teleports the
+  skater to the game's location (the challenge's start locator, 1.2 m apart per slot: PROVISIONAL), sends the skater every tick and
+  draws up to 7 others on puppet slots (copies of the player's own bundle + the retail board) under name tags; joins / leaves / chat
+  as hudcentral messages. Activity proposals are accepted and left at load (LeaveChallenge) so the others can play them.
+- The wire's pose rig = the Skate 2 presentation hierarchy (148 bones). COMPARED: it is Skate 3's own 131-bone presentation skeleton
+  minus the 4 HLP bones plus HEADEND + 20 hair bones at the end; the 127 shared bones have the same order, parents and bit-identical
+  RIG_TPOSE. So the order is derived at run time from the retail SkaterPresentationDB.abin (checked against known indices); only the
+  21 extra bones' rest pose is typed in (PROVISIONAL, installer_manifest group "online").
+- Checked: ctest 197 / 197 in the online build (online_net, online_play_pose new). skate3_online_probe and two hidden viewers against
+  the Rust skate2-server built locally with the release key (127.0.0.1:32182): sign-in, lobby list, join, frames both ways through the
+  server's re-coding, chat, leave; each viewer draws the other's skater where it is (screenshots in the session scratchpad). The LIVE
+  server took the probe's sign-in and listed 4 public games (no game joined there from tests).
+- NOT checked: against a real Skate 2 Rust game (how it draws this port's skater is INFERRED from the identical bind poses). No physics
+  flag exists in the protocol. Not done: remote looks, remote sound, trick HUD record, spectating, chat entry, an online menu,
+  per-index spawn points. (Challenges: the entry above.)
+- Two stray EMPTY junctions were made by a mis-quoted command at M:\private and M:\work (dead targets); removing them was blocked
+  for Claude: `cmd /c rmdir M:\private` and `cmd /c rmdir M:\work` remove the links.
 BUGFIX-NOV20B MERGED INTO MAIN 4679716 (2026-11-21, same side session; user: "push your current fixes first to main then start on ts").
 - Rebased twice onto main (career-story merge 1214b0f, then its HANDOFF 400dc97; only HANDOFF.md conflicted, every entry kept),
   merged --no-ff: grind sound material, LB music rows, save icon at TU3's saves, angry peds, the challenge result's pause and

@@ -30,6 +30,7 @@ public:
     struct Data {
         int layout = 0, count = 0;            // eLeaderboardHUDMenuType (+556), players (+412)
         bool teams = false, show_players = true, party_play = true;
+        bool online = false;                  // Leaderboard_GetSetupDataBlock [5] (mIsOnlineMission)
         std::string variant, title;           // +424 (localized text; empty = TU3's "#Unknown", no variant line), Mission.GetTitle (a HAL id or "#literal")
         std::vector<Row> rows;                // by player id
         bool operator==(const Data&) const = default;

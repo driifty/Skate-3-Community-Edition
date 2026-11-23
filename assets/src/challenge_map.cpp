@@ -125,14 +125,20 @@ bool ChallengeMapScreen::input(FeInput input) {
         if(legend_ || model_.selected<0 || static_cast<std::size_t>(model_.selected)>=model_.items.size())return false;
         if(!details_&&!model_.items[static_cast<std::size_t>(model_.selected)].children.empty()){
             const auto row=model_.items[static_cast<std::size_t>(model_.selected)];parent_listings_.push_back({model_.items,model_.selected});
-            model_.items=row.children;model_.selected=0;model_.sub_listing=true;model_.stuff_title=row.text;refresh();return false;
+            model_.items=row.children;model_.selected=0;model_.sub_listing=true;model_.stuff_title=row.text;
+            for(std::size_t i=0;i<model_.items.size();++i)if(!model_.items[i].header){model_.selected=static_cast<int>(i);break;} // ==== online ==== a listing that opens with a header row
+            refresh();return false;
         }
         if(const auto& item=model_.items[static_cast<std::size_t>(model_.selected)];item.selectable&&!item.mission_id.empty()){
-            if(details_){
+            if(item.immediate&&!details_){ // ==== online ==== a map command row: no details panel
+                model_.signup_request=false;model_.option_request=0;model_.teleport_request=item.mission_id;
+                events_.push_back("map command "+item.mission_id);
+            }
+            else if(details_){
                 if(!item.can_travel)return false;
                 int option=0;if(auto* picker=screen_->root().find("mcChallengeInfo.mMenuPicker"))option=static_cast<int>(screen_->call_method(AptValue::of(picker),"GetValue",{}).to_number());
-                model_.signup_request=item.can_sign_up&&option==1;model_.teleport_request=item.mission_id;
-                events_.push_back(std::string(model_.signup_request?"mission signup ":"mission teleport ")+item.mission_id);
+                model_.signup_request=item.options.empty()&&item.can_sign_up&&option==1;model_.option_request=option;model_.teleport_request=item.mission_id;
+                events_.push_back(std::string(model_.signup_request?"mission signup ":"mission teleport ")+item.mission_id+(item.options.empty()?std::string():" option "+std::to_string(option)));
             }
             else {details_=true;set_screen_state(show_cic);set_screen_state(refresh_button_help);}
         }
@@ -370,15 +376,20 @@ AptValue ChallengeMapScreen::fe_challenge_map(std::string_view method, std::span
         const auto* rows=selected_item?&(arg(1).to_boolean()?selected_item->killed_objectives:selected_item->objectives):nullptr; // (index, killed)
         return AptValue::of(rows&&index>=0&&static_cast<std::size_t>(index)<rows->size()?utf8((*rows)[static_cast<std::size_t>(index)]):std::string{});
     }
-    if(method=="GetChallengeComponentNumOptions")return AptValue::of(selected_item&&selected_item->can_travel&&!selected_item->mission_id.empty()?(selected_item->can_sign_up?2:1):0);
-    if(method=="GetChallengeComponentOption")return AptValue::of(arg(0).to_number()==1?"ID_COMMON_SIGNUP":"ID_COMMON_TELEPORT");
+    if(method=="GetChallengeComponentNumOptions")return AptValue::of(selected_item&&selected_item->can_travel&&!selected_item->mission_id.empty()?(!selected_item->options.empty()?static_cast<int>(selected_item->options.size()):selected_item->can_sign_up?2:1):0);
+    if(method=="GetChallengeComponentOption"){
+        const int index=static_cast<int>(arg(0).to_number());
+        if(selected_item&&!selected_item->options.empty()) // ==== online ==== Join Public Game / Create Private Game / Move to Challenge
+            return AptValue::of(index>=0&&static_cast<std::size_t>(index)<selected_item->options.size()?selected_item->options[static_cast<std::size_t>(index)]:std::string("#"));
+        return AptValue::of(index==1?"ID_COMMON_SIGNUP":"ID_COMMON_TELEPORT");
+    }
     if (method == "GetStuffMenuItems") { // sub_8262E040
         std::vector<AptValue> text, header, icon, second;
         for (const auto& item : m.items) {
             auto label=item.text;
             if(!item.children.empty()){
                 if(movie_->localization)if(auto translated=movie_->localization->find(utf8(label)))label=*translated;
-                text.push_back(AptValue::of(utf8(label)+" ("+std::to_string(item.children.size())+")"));
+                text.push_back(AptValue::of(utf8(label)+" ("+std::to_string(item.listed>=0?static_cast<std::size_t>(item.listed):item.children.size())+")"));
             }else text.push_back(AptValue::of(utf8(label)));
             header.push_back(AptValue::of(item.header));
             icon.push_back(AptValue::of(item.icon));
@@ -616,8 +627,10 @@ void PauseFrontEnd::input(FeInput input) {
             // when mEnableSelectSound is set (true by default). Route through
             // the named cue path so the pause-menu audio host can resolve it.
             crossbar_.play_native_sound("FE_SOUND_CORE_A_BUTTON");
-            if (item->name == "ChallengeMap" && map_) { // Host route: original ChallengeMap screen; native dispatch address unresolved.
+            // ==== online ==== OnlineChallengeMap: the same screen with the online listings (the host fills the model while online).
+            if ((item->name == "ChallengeMap" || item->name == "OnlineChallengeMap") && map_) { // Host route: original ChallengeMap screen; native dispatch address unresolved.
                 crossbar_.leave(sound_hash(sound_crossbar_leave)); // OnLeave sub_825FF880
+                if (map_opening) map_opening(item->name == "OnlineChallengeMap"); // ==== online ==== the listings of that map
                 map_->open();                                     // OnEnter sub_82628B28
                 state_ = State::challenge_map;
                 events.push_back("FE push challenge map");
@@ -638,6 +651,17 @@ void PauseFrontEnd::input(FeInput input) {
                 // global/restartchallenge or global/abandonchallenge handler (objectives_shared / tutorials stategraphs).
                 challenge_action_=item->name;crossbar_.close();state_=State::closed;
                 events.push_back("FE challenge action "+item->name);
+            } else if(item->name=="LeaveChallenge"){
+                // ==== online ==== Leave Challenge asks first, as the Party Play rows do: the crossbar stays up and the host shows the
+                // No / Yes popup over it (confirm_crossbar_row).
+                online_action_=item->name;
+                events.push_back("FE online action "+item->name+" (asks first)");
+            } else if(item->name=="OnlineChallengeMap"||item->name=="OnlineStartChallenge"||item->name=="QuitSession"||
+                      (item->name=="PlayerList"&&!(screens_.contains("PlayerList")&&player_list_ready&&player_list_ready()))){
+                // ==== online ==== the online modes' Multiplayer rows the host acts on: the menu closes (Start Challenge, Quit
+                // Session; the Player List alone in the session, whose popup is the host's).
+                online_action_=item->name;crossbar_.close();state_=State::closed;
+                events.push_back("FE online action "+item->name);
             } else if (item->sub_option_kind >= 0 && crossbar_.model().num_sub_options() > 0) { // row select 0x8261BC30 -> 0x8261DA58
                 crossbar_.open_sub_options();
                 events.push_back("crossbar sub-options " + item->name);

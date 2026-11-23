@@ -27,10 +27,13 @@ struct CrossbarScreenTemplate { std::string name, movie; };
 struct SettingsRow { std::string id, widget; };
 struct SettingsScreen { std::string title; std::vector<int> rows; };
 struct CrossbarMode {
-    std::string key, title; // key: Career, CareerPark, FreePlay, FreePlayPark, FreeSkateRestricted, ...
+    std::string key, title; // key: Career, CareerPark, FreePlay, FreePlayPark, FreeSkateRestricted, ONLINE_FREESKATE, ONLINE_CHALLENGE ...
     std::uint32_t slots{};
     std::vector<CrossbarTab> tabs;
     std::uint32_t vtable{};
+    // ==== online ==== the online modes' Multiplayer tab: its row accessor is code that picks one of these lists by the
+    // session's state (host or not, lobby or round, team game ...); `tabs` has the accessor's plain table.
+    std::vector<std::vector<std::string>> variants;
 };
 struct CrossbarTables {
     std::vector<CrossbarCategory> categories;
@@ -73,6 +76,12 @@ struct CrossbarFacts {
     bool trick_analyzer = false, manual_meter = false;
     // HOST: in a running challenge, the SinglePlayer tab uses the mission pause rows.
     bool challenge_active = false;
+    // ==== online ==== the online modes (ONLINE_FREESKATE / ONLINE_CHALLENGE): this player hosts the game; a round is under way.
+    bool online_host = false, online_round = false;
+    // ==== online ==== Host Actions' label: the game is private (Make Session Public) or public (Make Session Private).
+    bool online_private = false;
+    // ==== online ==== Leave Challenge is offered: the local player plays an online round and has not finished it.
+    bool online_leave = false;
 };
 
 class CrossbarMenuModel {
@@ -120,10 +129,13 @@ public:
 private:
     std::vector<const CrossbarItem*> rows(int menu) const;
     std::vector<const CrossbarTab*> visible_tabs() const;
+    const std::vector<std::string>& online_rows(const CrossbarTab&) const; // ==== online ==== the Multiplayer tab's list for facts.online_*
+    bool online_row_enabled(std::string_view name) const;                 // ==== online ==== a row of an online mode this port can act on
     const CrossbarTables* tables_;
     const AptLocalization* localization_;
     const CrossbarMode* mode_;
     CrossbarItem challenge_objectives_item_, quit_challenge_item_;
+    CrossbarItem leave_challenge_item_; // ==== online ==== Leave Challenge (the Skate 2 Rust port's row; TU3 has none)
     int menu_ = 0, level_ = 1, sub_option_ = 0;
     std::vector<int> option_;
 };

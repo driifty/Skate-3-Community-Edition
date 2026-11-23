@@ -139,6 +139,9 @@ struct CasPartMaterialInput {
 // The part's material maps keyed "Retail_<slot>" as tools/cas/cas_build.py part_profiles wrote them (kind 4 native bank,
 // 5..8 diffuse / normal / specular / alpha, 9 decal (stamp sheet or blank), 10 decal2 (blank)), and the albedo texture the
 // approximate path samples. Throws when the part's program / inputs cannot be built (caller falls back).
+// ==== online ==== the maps (of "normal", "specular", "alpha") the part's program samples that `in` does not bind:
+// build_cas_part_material throws for one. Empty when the variant or its program is unknown.
+std::vector<std::string> cas_part_missing_channels(const CasPartMaterialInput& in, const CasBankContext& ctx);
 struct CasPartMaterial {
     std::vector<MaterialMap> maps;
     SkateTexture albedo;

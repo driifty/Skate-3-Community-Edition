@@ -3,6 +3,7 @@
 #include "skate3/io/long_path.hpp"
 #include "skate3/game_files.hpp"
 #include "skate3/assets/world_cull.hpp"
+#include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ====
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
@@ -187,6 +188,19 @@ std::optional<DistrictStream> find_district_stream(const std::filesystem::path& 
     roots.push_back("private/game-data");
     roots.push_back("../skate 3 data/game/data");
     roots.push_back("../data"); // the playtest layout's game data (the deck viewer's ../data/big default)
+    if (assets::is_skate2_world(stem)) { // ==== skate 2 world ==== San Vanelona: the stream BAM of Skate 2's content/worldbam.big
+        if (const auto s2 = assets::find_skate2_data()) {
+            try {
+                const auto location = assets::skate2_world_location(*s2);
+                found = DistrictStream{{}, location.archive, location.directory, *s2};
+                for (const auto& root : roots) // Skate 3's db.big (render locations, materials) stays this game's
+                    if (std::error_code ec; skate3::io::is_regular_file(root / "big" / "db.big", ec)) { found->data_dir = root; break; }
+            } catch (const std::exception& e) { std::cout << "SKATE2_WORLD unavailable: " << e.what() << '\n'; }
+        }
+        std::lock_guard lock(mutex);
+        cache[key] = found;
+        return found;
+    }
     for (const auto& root : roots) {
         std::error_code ec;
         if (skate3::io::is_regular_file(root / "content" / ("worldDIST_" + stem + ".big"), ec)) { found = DistrictStream{root, {}, {}}; break; }
@@ -410,6 +424,16 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     load_options.on_asset = [&](std::string_view stream, const assets::AtocRecord& record, std::span<const std::uint8_t> bytes) {
         cull.add(stream, record, bytes);
     };
+    // ==== skate 2 world ==== the dynamic hulls a free roam keeps (assets/skate2_world.hpp): read into the district with the city
+    std::vector<std::unique_ptr<assets::WorldArchive>> hulls;
+    if (!s.skate2.empty())
+        for (const auto& hull : assets::skate2_free_roam_hulls()) {
+            try {
+                hulls.push_back(std::make_unique<assets::WorldArchive>(assets::skate2_hull_location(s.skate2, hull)));
+                load_options.extra_streams.push_back(hulls.back().get());
+                std::cout << "SKATE2_WORLD dynamic hull " << hull << " (missions.big)\n";
+            } catch (const std::exception& e) { std::cout << "SKATE2_WORLD dynamic hull " << hull << " unreadable: " << e.what() << '\n'; }
+        }
     out->district = assets::load_district(*archive, load_options);
     try { out->cull = std::make_shared<assets::WorldCullData>(cull.finish(archive->table("Pres"), archive->district())); }
     catch (const std::exception& e) { std::cout << "MAP_ISLANDS cull data unreadable: " << e.what() << '\n'; }
@@ -418,7 +442,30 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
         const auto xsm = archive->read_stream_file(archive->district() + "_Pres.xsm");
         if (!xss.empty() && !xsm.empty()) out->pres_collections = assets::parse_stream_collections(xss, xsm);
     } catch (const std::exception& e) { std::cout << "PROXY_WORLD Pres .xss unreadable (cells from their names): " << e.what() << '\n'; }
-    if (!s.data_dir.empty()) {
+    if (!s.skate2.empty()) { // ==== skate 2 world ==== start, sky, water and proxy from Skate 2's own data (assets/skate2_world.hpp)
+        try {
+            const auto locations = assets::read_skate2_locations(*archive);
+            out->start = assets::skate2_world_start(locations);
+            std::cout << "SKATE2_WORLD " << locations.size() << " locations in " << archive->district() << "_Sim.loc\n";
+        } catch (const std::exception& e) { std::cout << "SKATE2_WORLD locations unreadable: " << e.what() << '\n'; }
+        try { out->sky = assets::load_skate2_sky(s.skate2); } catch (const std::exception& e) { out->sky_error = e.what(); }
+        try { out->water = assets::load_skate2_water(s.skate2); } catch (const std::exception& e) { out->water_error = e.what(); }
+        const auto proxy_began = std::chrono::steady_clock::now();
+        try {
+            out->proxy_row = "Skate 2 content/worldproxy.big:PROXY";
+            assets::WorldCullCollector proxy_cull;
+            assets::AtocTable proxy_pres;
+            if (auto proxy = assets::load_skate2_proxy(s.skate2, &out->district, 4,
+                                                       [&](std::string_view stream, const assets::AtocRecord& record, std::span<const std::uint8_t> bytes) {
+                                                           proxy_cull.add(stream, record, bytes);
+                                                       }, &proxy_pres)) {
+                out->proxy = std::make_shared<const assets::District>(std::move(*proxy));
+                try { out->proxy_cull = std::make_shared<assets::WorldCullData>(proxy_cull.finish(proxy_pres, "PROXY")); }
+                catch (const std::exception& e) { std::cout << "PROXY_WORLD cull data unreadable (HOST blocks): " << e.what() << '\n'; }
+            } else out->proxy_error = "no content/worldproxy.big in the Skate 2 data";
+        } catch (const std::exception& e) { out->proxy_error = e.what(); }
+        out->proxy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - proxy_began).count();
+    } else if (!s.data_dir.empty()) {
         try {
             // a DLC world: its `world` / fe_locations rows are in the packs' vaults, its locators and sky in its pack
             const std::shared_ptr<const assets::AttribDatabase> db_shared = s.pack.empty()
@@ -901,6 +948,7 @@ struct DebugViewer::Impl {
     std::unique_ptr<assets::WorldTextureStream> world_textures;
     std::unordered_map<std::string, std::uint32_t> world_texture_ids; // streamed key -> one-based map texture id
     std::optional<assets::WorldSky> native_sky; // the world row's sky read from the game data (native districts)
+    bool skate2_world = false; // ==== skate 2 world ==== the district is Skate 2's San Vanelona (DistrictStream::skate2)
     std::string district_cache_identity; // the loaded district's source (stream archive / package: path, size, time) for the load caches
     std::optional<std::array<float, 3>> stream_focus_override;
     std::optional<std::array<float, 2>> stream_last_focus;
@@ -1105,6 +1153,13 @@ struct DebugViewer::Impl {
     // Create-A-Skater (options.live_character): the set and the board as loaded, for replace_character.
     std::optional<assets::SkateMap> live_map;
     std::optional<assets::SkaterModel> live_board;
+    // ==== online ==== (options.live_actor_looks) the player's character as attached, before merge_character took its
+    // textures and shifted its material ids, and the maps it was attached with: replace_extra_actors rebuilds the upload
+    // with the same character.
+    std::optional<assets::SkaterModel> live_character_source;
+    std::vector<assets::MaterialMap> live_character_maps;
+    bool keeps_live() const { return options.live_character || options.live_actor_looks; }
+    bool keeps_actor_sources() const { return (options.live_character && options.swap_with_extra_actors) || options.live_actor_looks; }
     // ==== cloth / hair ==== TU3 ROPA over the posed character (research/CLOTH_HAIR.md): after the skinning, before the upload.
     void apply_character_cloth(std::span<assets::SkateVertex> posed) {
         if (character_cloth_dirty) {
@@ -1194,6 +1249,15 @@ struct DebugViewer::Impl {
         if (!maps.empty()) assets::attach_material_maps(next, maps);
         const bool new_board = board.has_value();
         if (new_board) live_board = std::move(*board); // the new maps go on it below, as the load attaches its maps to the board
+        if (options.live_actor_looks) { live_character_source = next; live_character_maps = maps; } // ==== online ====
+        return rebuild_live_upload(std::move(next), maps, new_board);
+    }
+
+    // The scene's upload built again from what the load kept: the board (live_board), `next` as the player's character (its
+    // joint table already the live one, its maps attached), then every extra actor bundle and instance. The second half of
+    // replace_character, shared with replace_extra_actors.
+    bool rebuild_live_upload(assets::SkaterModel next, const std::vector<assets::MaterialMap>& maps, bool new_board) {
+        const auto posed_joints = character->skin->joint_names.size();
         auto merged = *live_board;
         // The build's Retail_SkateBoard / Truck / Wheel banks (the deck, trucks and wheels picked, CorrectSkateboard's editor
         // twin) go on the board too: attaching them to the skater alone kept the board as loaded.
@@ -1272,7 +1336,7 @@ struct DebugViewer::Impl {
             rigid_board = std::move(next_rigid);
         }
         // Joints the new parts add ride on their nearest ancestor in the posed table until the host poses them.
-        if (character_poses.size() == names.size()) {
+        if (character_poses.size() == posed_joints) {
             const auto posed = character_poses.size();
             for (std::size_t j = posed; j < next.skin->joint_names.size(); ++j)
                 character_poses.push_back(ride_on_posed_ancestor(next.skin->joint_parents, j, character_poses, posed));
@@ -1280,6 +1344,43 @@ struct DebugViewer::Impl {
         character = std::move(next);
         character_cloth_dirty = true;
         return true;
+    }
+
+    // ==== online ==== Other skaters on extra actor instances (DebugViewer::replace_extra_actors): each swap's model becomes a
+    // bundle of its own (its materials and textures as given, no look slot), the instance points at it with its poses cleared,
+    // bundles no instance shows any more are dropped, and the upload is rebuilt once with the player's character as it is.
+    bool replace_extra_actors(std::vector<DebugViewer::ActorSwap> swaps) {
+        if (swaps.empty()) return true;
+        if (!live_map || !live_board || !character || !live_character_source || extra_bundle_sources.empty() || !renderer) return false;
+        for (const auto& swap : swaps) {
+            if (swap.instance >= extra_actors.size() || !swap.model.skin || swap.model.vertices.empty()) return false;
+            if (!extra_actors[swap.instance].model->skin) return false; // a board instance stays a board
+            for (const auto& m : swap.model.materials)
+                if (m.name.starts_with("Retail_Skate")) return false;
+        }
+        const auto map_materials = static_cast<std::uint32_t>(live_map->materials.size());
+        for (auto& swap : swaps) {
+            if (!swap.maps.empty()) assets::attach_material_maps(swap.model, swap.maps);
+            ExtraBundleSource source;
+            source.materials = swap.model.materials;
+            source.textures = std::move(swap.model.textures);
+            swap.model.textures.clear();
+            source.material_first = 0;
+            source.gpu = ActorBundleMaterials{0, 0, std::vector<bool>(source.materials.size(), false)};
+            // GPU ids as the kept bundles hold them (the map's count + the bundle's first): the rebuild moves them to the new first
+            for (auto& v : swap.model.vertices) v.material += map_materials;
+            source.model = std::make_shared<assets::SkaterModel>(std::move(swap.model));
+            auto& actor = extra_actors[swap.instance];
+            actor.model = source.model;
+            actor.poses.clear();
+            actor.hidden.clear();
+            actor.dirty = true;
+            actor.slot = 0;
+            extra_bundle_sources.push_back(std::move(source));
+        }
+        std::erase_if(extra_bundle_sources, [&](const ExtraBundleSource& source) {
+            return std::none_of(extra_actors.begin(), extra_actors.end(), [&](const ExtraActor& actor) { return actor.model == source.model; }); });
+        return rebuild_live_upload(*live_character_source, live_character_maps, false);
     }
 
     // Runs a pure-CPU load step. With a loading_tick the step runs on a worker thread while this thread keeps the host's loading screen alive.
@@ -1357,6 +1458,7 @@ struct DebugViewer::Impl {
                               << skate->spawn[1] << ',' << skate->spawn[2] << " heading " << skate->heading << '\n';
                 } else native_start_unresolved = true; // the converter's geometric rule on the collision, below
                 district_cache_identity = district_identity(*stream, stem);
+                skate2_world = !stream->skate2.empty();
                 native_sky = std::move(native.sky);
                 if (native_sky && native_sky->scenery) { // the sky model's background meshes (DLC_DW_MegaCompund): world geometry, drawn, not solid
                     assets::merge_skate_object(*skate, *native_sky->scenery, {0.f, 0.f, 0.f}, 0.f, "sky scenery");
@@ -1786,7 +1888,8 @@ struct DebugViewer::Impl {
                 for (const auto& m : character->materials)
                     if (m.name.starts_with("Retail_Skate")) throw std::invalid_argument("Skinned character contains board geometry");
                 board_vertex_count = skater->vertices.size();
-                if (options.live_character) live_board = *skater; // the board alone, with its textures (replace_character)
+                if (keeps_live()) live_board = *skater; // the board alone, with its textures (replace_character)
+                if (options.live_actor_looks) { live_character_source = *character; live_character_maps = maps; } // ==== online ====
                 merge_character(*skater, *character);
                 std::cout << "SKINNED_CHARACTER vertices=" << character->vertices.size() << " triangles=" << character->indices.size() / 3
                           << " joints=" << character->skin->joint_names.size() << '\n';
@@ -1880,7 +1983,7 @@ struct DebugViewer::Impl {
                         // vehicle body (vehicle_chassis -> vehicle) carry the colourise mask (tools/livingworld material names:
                         // '<slot>:<type>' for pedestrians, '<type>' for vehicles).
                         ExtraBundleSource source; // swap_with_extra_actors: as read, before the merge below renumbers it
-                        if (options.live_character && options.swap_with_extra_actors) { source.materials = model.materials; source.textures = model.textures; }
+                        if (keeps_actor_sources()) { source.materials = model.materials; source.textures = model.textures; }
                         ActorBundleMaterials bundle{material_base, 0, {}};
                         if (actor_looks.size() < render::max_actor_looks) {
                             actor_looks.push_back({1.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 0.f});
@@ -1900,7 +2003,7 @@ struct DebugViewer::Impl {
                         for (auto& v : model.vertices) v.material += material_base;
                         shared = std::make_shared<assets::SkaterModel>(std::move(model));
                         slots[shared.get()] = bundle.slot;
-                        if (options.live_character && options.swap_with_extra_actors) {
+                        if (keeps_actor_sources()) {
                             source.model = shared;
                             source.material_first = material_base;
                             source.gpu = bundle;
@@ -2183,7 +2286,7 @@ struct DebugViewer::Impl {
             // Ownership transfers to the upload; copying a district's decoded
             // pixels here otherwise blocks presentation while duplicating >1 GB.
             std::vector<assets::SkateTexture> textures;
-            if(options.live_character&&live_board&&skate)live_map=*skate; // the set as loaded (replace_character rebuilds this upload)
+            if(keeps_live()&&live_board&&skate)live_map=*skate; // the set as loaded (replace_character rebuilds this upload)
             world_texture_ids.clear();
             if (skate && world_textures) // map texture ids are one-based in upload order: the map's own textures come first
                 for (std::size_t i = 0; i < skate->textures.size(); ++i)
@@ -2318,6 +2421,10 @@ struct DebugViewer::Impl {
                 std::cout<<"LENS fisheye warp ("<<(*lens_warp)[0]<<", "<<(*lens_warp)[1]<<", "<<(*lens_warp)[2]<<") from postfx/main\n";
             }catch(const std::exception& e){std::cout<<"LENS no fisheye warp: "<<e.what()<<'\n';}
             try{if(options.colour_grade){renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
+            // ==== skate 2 world ==== Skate 2 lights its world at g_envattributes[2].x = 1 (its Vault default; the Rust port's
+            // envattributes2.x) with no auto exposure: Skate 2's lightmap / sky programs are authored for it, where University's
+            // authored maximum (2.5) washed San Vanelona out. PROVISIONAL: Skate 2's WorldPainter exposure layer (eExposure 17) is not read.
+            if(skate2_world){params.world_exposure=1.f;auto_exposure.enabled=false;std::cout<<"WORLD_EXPOSURE Skate 2 world: 1 (its default)\n";}
             std::cout<<"WORLD_EXPOSURE "<<params.world_exposure<<" [fixed authored maximum; reference baseline, not adaptive Xbox verification]\n";
         }
         params.glass_response = options.glass_response;
@@ -3399,6 +3506,7 @@ void DebugViewer::set_cas_graphics(const std::array<render::FrameParams::CasGrap
 bool DebugViewer::replace_character(assets::SkaterModel character, std::vector<assets::MaterialMap> maps, std::optional<assets::SkaterModel> board) { impl_->join_render();
     return impl_->replace_character(std::move(character), std::move(maps), std::move(board));
 }
+bool DebugViewer::replace_extra_actors(std::vector<ActorSwap> swaps) { return impl_->replace_extra_actors(std::move(swaps)); }
 DebugViewer::CharacterSwap DebugViewer::load_character_swap(const std::filesystem::path& character, const std::optional<std::filesystem::path>& board,
                                                             const std::optional<std::filesystem::path>& material_maps,
                                                             const std::optional<std::filesystem::path>& native_maps) const { impl_->join_render();

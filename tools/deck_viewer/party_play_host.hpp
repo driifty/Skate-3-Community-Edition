@@ -147,12 +147,30 @@ struct Tick {
     // 82DADC48). PROVISIONAL: only the bone score is ported, the bonus terms are 0.
     std::optional<std::uint32_t> hom_bone_score;
     int bones_broken = 0;                                   // bones at BreakPart or worse in this bail (a rise = a bone broke)
+    // ==== online ==== what an online challenge's facts read beyond the above (online_facts_frame.hpp; the Skate 2 Rust
+    // port's MissionFrame in its Skate 3 physics mode). `physics` false: not filled (the facts keep their old sources).
+    bool physics = false;
+    const skate3::scoring::ScoreState* score = nullptr;     // the ScoreModule's state of the tick `events` belong to
+    std::uint32_t physical_state = 100;                     // PhysOut_State +0x10
+    bool regular_stance = true, riding_fakie = false, riding_switch = false; // animation stance [3] / [0] / [2]
+    std::uint32_t anim_trick_bits = 0;                      // AnimOutTrickData bits (raw score_flags)
+    int wheels_in_contact = 4;                              // Collision +0
+    std::array<float, 3> deck_velocity{}, ground_normal{0.f, 1.f, 0.f};
+    bool points_valid = false;                              // the skeleton points below are this tick's
+    std::array<float, 3> root{}, neck{}, left_toe{}, right_toe{}, centre_of_mass{};
+    // WipeoutState (wipeout.hpp fill_output): Skeleton +604 / +576, State 68 / 69, valid while the skater is in WipeoutGround.
+    bool wipeout_state = false, wipeout_teleport_pending = false, wipeout_countdown = false, wipeout_request_teleport = false;
+    float wipeout_time_until_teleport = 0.f;
+    bool grabbing_object = false;                           // OffBoard +304
+    std::uint64_t grind_pathed_guid = ~0ull, grind_local_guid = ~0ull; // Grinds spline guids (+224 / +232), ~0 when not grinding
 };
 
 class Host final : public sm::ChallengeGame {
 public:
     // ---- the viewer's side (main.cpp)
     std::function<bool(const Matrix&, bool on_board)> teleport;          // location_teleport: the skater on show
+    // ==== barrier break ==== config.ini skate_barrier_break: Skate 2's S.K.A.T.E. rule (no failure for getting off the board)
+    bool barrier_break = false;
     std::function<void(int player, const std::string& recipe)> show_player; // swap the skater on show to that player's pro
     std::function<const skate3::scoring::ScorableInfo*(int)> scorable;  // the TU3 scorable table (score feed catalog)
     std::function<std::string(int)> trick_label;                         // a scorable's display name
@@ -290,6 +308,8 @@ public:
     // The challenge's VisualIndicators nodes now up (every group): a location's world matrix (row-major, row 3 = position),
     // its ribbon_indicator / ribbon_spline_colour keys. Type 1 (a world-space arena spline): arena_spline, drawn by main.cpp.
     struct Indicator { int type = 0; std::string locator; std::uint64_t spline = 0, ribbon_indicator = 0, colour = 0; Matrix at{}; bool placed = false; };
+    // ==== online ==== the same decode for an online round's indicators (online_challenge.hpp)
+    static bool decode_indicator(const V& item, Indicator& n) { return indicator_of(item, n); }
     // The world-space arena spline `guid` of a type 1 item (S.K.A.T.E.'s glowing arena outline), read at run time from the challenge's
     // own mission groups in missions.big (the group named after the challenge, then the groups that hold its trigger volumes), every
     // stream of the group (its <group>_<stream>.xst tables; a spline-only arena is valid): the EB0021 record with that id, world-space
@@ -792,7 +812,9 @@ private:
         if (t.wipeout_over && !wipeout_over_) post_now("wipeoutalmostover", {{"PlayerID", pid}, {"TimeToTeleport", V::number(0.5)}});
         if (!t.wiping_out && wiping_) post_now("wipeoutover", {{"PlayerID", pid}});
         if (t.bones_broken > bones_ && bones_ >= 0 && t.wiping_out) post_now("bonesbroken", {{"PlayerID", pid}});
-        if (t.went_off_board) post_now("skateroffboard", {{"PlayerID", pid}});
+        // ==== barrier break ==== TU3's S.K.A.T.E. graph fails an attempt on skateroffboard ("Went offboard!!!"), a handler
+        // Skate 2's graph does not have: with the setting on the message is not posted in a S.K.A.T.E. (Skate 2's rule).
+        if (t.went_off_board && !(barrier_break && challenge_.type == 4)) post_now("skateroffboard", {{"PlayerID", pid}});
         wiping_ = t.wiping_out;
         wipeout_over_ = t.wipeout_over;
         bones_ = t.bones_broken;

@@ -109,6 +109,12 @@ struct Config {
     std::optional<float> speed_wobble_start;       // [dev] m/s, -20..50
     std::optional<float> speed_camera_shake;       // [dev] 0..5
     std::optional<bool> discord_status;            // ==== discord ==== unset = on
+    std::optional<bool> online;                    // ==== online ==== unset = off
+    std::optional<std::string> online_name;        // 1 to 16 letters, digits, spaces, - _ '
+    std::optional<std::string> online_server;      // "host:port"; empty = the build's default server
+    std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_02 ...); empty = online free skate
+    std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
+    std::optional<std::string> skate2_data;        // ==== online ==== the user's Skate 2 data folder (holds data/db/db.big); empty = look beside the game's folders
     std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
@@ -171,6 +177,33 @@ inline const char* default_text =
     "# this empty to let the game find Blender, or give the path to blender.exe.\n"
     "[maps]\n"
     "blender =\n"
+    "# Online (on / off): skate with other players on the Skate 2 PC port's online servers. The game starts offline, as\n"
+    "# always. To go online: pause, the Multiplayer tab, Online Challenge Map. Its Freeskate and Versus tabs start or\n"
+    "# join a session at a spot (Join Public Game / Create Private Game, Quick Match, Solo Freeskate Here); its Sessions\n"
+    "# tab lists the sessions on the server. In a session the pause menu is the online one (Start Challenge, Online\n"
+    "# Challenge Map to move the session, Player List, Host Actions, Quit Session). Other players show as their own\n"
+    "# skaters under their names; you hear the nearest one within 30 m.\n"
+    "online = off\n"
+    "# Your name online: 1 to 16 letters, digits, spaces, - _ or '.\n"
+    "online_name =\n"
+    "# The online server, as host:port. Empty = this build's own server.\n"
+    "online_server =\n"
+    "# Straight into an online challenge when the game starts, without the menu: the name of a 1-Up, S.K.A.T.E., Spot\n"
+    "# Battle or Hall of Meat spot on the map you are on (1up_univ_02, skate_univ_01, ots_univ_01_ol, hom_univ_01_sp ...).\n"
+    "# You join a game of it or make one; the game's host starts it with Start Challenge in the pause menu. 1-Up\n"
+    "# games are shared with Skate 2 PC port players; S.K.A.T.E., Spot Battle and Hall of Meat are too when your Skate 2\n"
+    "# data is found (below), else those three are between players of this game. Empty = start offline (the usual way).\n"
+    "online_challenge =\n"
+    "# Your Skate 2 data folder (the one holding data\\db\\db.big), for S.K.A.T.E., Spot Battle and Hall of Meat games shared\n"
+    "# with Skate 2 PC port players: those run Skate 2's own challenge scripts, read from your copy of Skate 2. Empty = a\n"
+    "# folder named \"skate 2 data\" beside the game's folders, if there is one.\n"
+    "skate2_data =\n"
+    "\n"
+    "# S.K.A.T.E. barrier break (on / off): Skate 2's rule. Skate 3 fails your attempt the moment you get off your board;\n"
+    "# Skate 2 did not, so you could clear out of the S.K.A.T.E. area in the air, hop off your board before landing and\n"
+    "# then set your trick anywhere outside the area. On brings that back for your own skater (and for everyone in Party\n"
+    "# Play). Games played with Skate 2 PC port players run Skate 2's own rules and always allow it.\n"
+    "skate_barrier_break = off\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -293,6 +326,20 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "v10_bounce_pop") {
             config.v10_bounce_pop = parse_bool(value);
             if (!config.v10_bounce_pop) std::cout << "CONFIG line " << number << ": v10_bounce_pop needs on or off, got \"" << value << "\"\n";
+        } else if (key == "online") { // ==== online ====
+            config.online = parse_bool(value);
+            if (!config.online) std::cout << "CONFIG line " << number << ": online needs on or off, got \"" << value << "\"\n";
+        } else if (key == "online_name") {
+            config.online_name = value;
+        } else if (key == "online_server") {
+            config.online_server = value;
+        } else if (key == "online_challenge") {
+            config.online_challenge = value;
+        } else if (key == "skate2_data") { // ==== online ====
+            config.skate2_data = value;
+        } else if (key == "skate_barrier_break") { // ==== barrier break ====
+            config.skate_barrier_break = parse_bool(value);
+            if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";
         } else if (key == "living_world") { // ==== iso playtest ====
             config.living_world = parse_bool(value);
             if (!config.living_world) std::cout << "CONFIG line " << number << ": living_world needs on or off, got \"" << value << "\"\n";
@@ -370,6 +417,10 @@ inline Config load(const std::filesystem::path& path) {
               << ", living_world " << (config.living_world ? (*config.living_world ? "on" : "off") : "(unset: off)")
               << ", discord_status " << (config.discord_status ? (*config.discord_status ? "on" : "off") : "(unset: on)")
               << ", input_delay_ms " << (config.input_delay_ms ? std::to_string(*config.input_delay_ms) : "(unset: 0)")
+              << ", online " << (config.online ? (*config.online ? "on" : "off") : "(unset: off)")
+              << ", online_name " << (config.online_name && !config.online_name->empty() ? *config.online_name : "(unset)")
+              << ", online_server " << (config.online_server && !config.online_server->empty() ? *config.online_server : "(unset: the build's)")
+              << ", online_challenge " << (config.online_challenge && !config.online_challenge->empty() ? *config.online_challenge : "(unset: free skate)")
               << ", pad_poll_hz " << (config.pad_poll_hz ? std::to_string(*config.pad_poll_hz) : "(unset: 60)")
               << ", startup_sequence " << (config.startup_sequence ? (*config.startup_sequence ? "on" : "off") : "(unset)") << '\n';
     return config;

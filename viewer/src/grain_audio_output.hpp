@@ -178,6 +178,19 @@ public:
     bool failed() const { return failed_.load(std::memory_order_acquire); }
 };
 
+// ==== online ==== another skater's board for BoardRollingAudio's second state (set_remote_board): world positions and the
+// physics values its audio record carries.
+struct RemoteBoardAudioFrame {
+    std::uint64_t id{}; // which skater: another one detaches the state and attaches it anew
+    std::array<float, 3> com_position{}, com_velocity{}, board_position{}, board_velocity{};
+    std::array<float, 3> board_up{0.f, 1.f, 0.f}, board_forward{0.f, 0.f, 1.f};
+    std::array<std::uint32_t, 4> audio_surfaces{}; // the wheels' surface tags
+    std::array<bool, 4> wheel_contact{};
+    std::uint32_t surface_pattern{};
+    float speed{}, turn{};
+    bool grinding{}, braking{}, manual{}, pushing{}, push_contact{}, trick_active{}, on_foot{}, bail{};
+};
+
 class BoardRollingAudio {
     struct Truck {
         std::int32_t surface{-1};
@@ -196,8 +209,8 @@ class BoardRollingAudio {
     mutable std::mutex mutex_;
     std::unique_ptr<MixMapRuntime> mixmap_;
     struct ObjPosHistory { std::array<float, 2> distance{}, rate{}; bool primed{}; };
-    // Player COM/board blocks occupy 0/1; the collision slot blocks follow them.
-    std::array<ObjPosHistory, 12> objpos_history_{};
+    // Player COM/board blocks occupy 0/1; the collision slot blocks follow them (2..11); the remote board's COM / board 12 / 13.
+    std::array<ObjPosHistory, 14> objpos_history_{};
     std::array<float, 3> last_camera_position_{};
     bool camera_position_primed_{};
     std::array<std::int32_t, 2> previous_surfaces_{14, 14};
@@ -450,6 +463,18 @@ private:
                     board->grain_timer(i, core, e.rng, period);
                 });
             for (const auto& name : engine_board_->missing_grains()) std::cout << "BOARD_ROLLING_ENGINE missing grain " << name << '\n';
+            // ==== online ==== the second CSTATE_Player's board (set_remote_board), with a timer block of its own; its
+            // InitSFX runs when a skater attaches. UpdateNicotine's relative-speed tuning (GeneralAttributes RelativeSpeed).
+            remote_timer_base_ = 0x534B0000u + 4u * (instances.fetch_add(1) & 0x3FFFu);
+            remote_board_ = std::make_unique<rwac::SkateBoard>(e.vault, grains, remote_timer_base_);
+            auto* remote = remote_board_.get();
+            for (std::uint32_t i = 0; i < 4; ++i)
+                e.set_timer_client(remote_timer_base_ + i, [remote, i, &e](rwac::AudioCore& core, float period) {
+                    remote->grain_timer(i, core, e.rng, period);
+                });
+            constexpr rwac::Collection relative_speed{rwac::skateboard::AUD_GENERAL, 0x3213338D2D2C817Full};
+            remote_relative_max_ = e.vault.f32(relative_speed, 0x204DCC9296DC9400ull);
+            remote_relative_slew_ = e.vault.f32(relative_speed, 0x0395642CA6FC543Aull);
         }
         e.start_output();
         return true;
@@ -463,11 +488,17 @@ private:
         engine_board_->destroy(e.core);
         for (std::uint32_t i = 0; i < 4; ++i) e.clear_timer_client(engine_timer_base_ + i);
         engine_board_.reset();
+        if (remote_board_) {
+            if (remote_attached_) remote_board_->destroy(e.core);
+            for (std::uint32_t i = 0; i < 4; ++i) e.clear_timer_client(remote_timer_base_ + i);
+            remote_board_.reset();
+            remote_attached_ = false;
+        }
     }
 
-    // The SkateBoard mixer object's outputs SFXObj_SkateBoard reads.
-    rwac::SkateBoardMixerOutputs engine_mixer_outputs() const {
-        constexpr auto board = mixmap_keys::obj(1, 0, 0);
+    // The SkateBoard mixer object's outputs SFXObj_SkateBoard reads (group 1: the remote board's).
+    rwac::SkateBoardMixerOutputs engine_mixer_outputs(std::uint32_t group = 0) const {
+        const auto board = mixmap_keys::obj(1, 0, group);
         rwac::SkateBoardMixerOutputs out{};
         if (!mixmap_) return out;
         out.azimuth = mixmap_->raw(board, 0);
@@ -583,7 +614,165 @@ private:
                                 static_cast<std::uint64_t>(engine_board_->grains_initialized(1));
     }
 
+    // ==== online ==== the second state (RemoteBoardFrame). Caller holds mutex_.
+    std::optional<RemoteBoardAudioFrame> remote_frame_;
+    std::unique_ptr<rwac::SkateBoard> remote_board_;
+    std::uint32_t remote_timer_base_{};
+    bool remote_attached_{};
+    std::uint64_t remote_id_{}, remote_attaches_{};
+    rwac::SkateBoardPhysics remote_physics_frame_{};
+    std::array<float, 3> remote_previous_velocity_{};
+    bool remote_velocity_primed_{}, remote_push_contact_{}, remote_previous_grinding_{};
+    std::array<std::uint32_t, 2> remote_last_tag_{};
+    float remote_relative_max_{}, remote_relative_slew_{}, remote_relative_speed_{};
+    std::int32_t remote_rolling_level_{}, remote_azimuth_{};
+    float remote_volume_{};
+
+    // CSTATE_Player::Detach / Attach of the second state: its SkateBoard's voices go, or a fresh InitSFX for a new skater.
+    void remote_attach() {
+        const bool want = engine_ && remote_board_ && remote_frame_;
+        const bool other = want && remote_attached_ && remote_frame_->id != remote_id_;
+        if (remote_attached_ && (!want || other)) {
+            auto& e = rwac::AudioEngine::get();
+            auto guard = e.lock();
+            remote_board_->destroy(e.core);
+            remote_attached_ = false;
+            std::cout << "BOARD_ROLLING remote board detached\n";
+        }
+        if (want && !remote_attached_) {
+            auto& e = rwac::AudioEngine::get();
+            auto guard = e.lock();
+            remote_board_->init_sfx();
+            remote_attached_ = true;
+            remote_id_ = remote_frame_->id;
+            ++remote_attaches_;
+            remote_velocity_primed_ = remote_push_contact_ = remote_previous_grinding_ = false;
+            remote_last_tag_ = {};
+            remote_relative_speed_ = 0.f;
+            objpos_history_[12] = objpos_history_[13] = {};
+            std::cout << "BOARD_ROLLING remote board attached (skater " << std::hex << remote_id_ << std::dec << ")\n";
+        }
+    }
+
+    // The second state's SFXCTL_PlayerPhysics fields from the record (engine_physics' rules). TU3's non-local skater takes the
+    // NPC wheel type, the opposite of the local skater's (CSTATEMGR_Player::GetNPCWheelType 0x8254fee0).
+    rwac::SkateBoardPhysics remote_physics(const RemoteBoardAudioFrame& r, float dt, bool local_soft) {
+        rwac::SkateBoardPhysics p{};
+        p.player_speed = r.speed;
+        p.velocity = {r.com_velocity[0], r.com_velocity[1], r.com_velocity[2], 0.f};
+        if (remote_velocity_primed_ && dt > 0.f)
+            for (std::size_t axis = 0; axis < 3; ++axis) p.acceleration[axis] = (r.com_velocity[axis] - remote_previous_velocity_[axis]) / dt;
+        remote_previous_velocity_ = r.com_velocity;
+        remote_velocity_primed_ = true;
+        p.turn = r.turn;
+        p.num_wheels_on_ground = static_cast<std::int32_t>(std::count(r.wheel_contact.begin(), r.wheel_contact.end(), true));
+        p.pushing_left = p.pushing_right = r.pushing;
+        p.push_started = r.push_contact && !remote_push_contact_;
+        remote_push_contact_ = r.push_contact;
+        p.foot_braking = r.braking;
+        p.manual = r.manual;
+        p.rail_grind = r.grinding;
+        p.landed = r.wheel_contact;
+        p.left_foot_on_deck = p.right_foot_on_deck = !r.on_foot;
+        for (const std::size_t w : {std::size_t{0}, std::size_t{3}}) {
+            auto& held = remote_last_tag_[w == 0 ? 0 : 1];
+            if (r.wheel_contact[w] && (r.audio_surfaces[w] & 0x7fu) != 0) held = r.audio_surfaces[w] & 0x7fu;
+        }
+        const auto tag = [&](std::size_t w, std::size_t truck) {
+            const auto now = r.audio_surfaces[w] & 0x7fu;
+            return r.wheel_contact[w] || remote_last_tag_[truck] == 0 ? now : remote_last_tag_[truck];
+        };
+        p.rolling_material = {rolling_id(tag(0, 0)), rolling_id(tag(3, 1))};
+        p.surface_pattern = static_cast<std::int32_t>(r.surface_pattern);
+        p.soft_wheels = !local_soft;
+        return p;
+    }
+
+    // The second state's PlayerPhysics (UpdateNicotine 0x8253dc30 as the local one, with input 9 = not the local player, 11 =
+    // the bail, 13 = the speed relative to the local skater, capped and slewed) and its two positions, before the tick.
+    void remote_write_inputs(const RemoteBoardAudioFrame& r, const BoardAudioSpatialFrame& spatial, float dt) {
+        const auto physics = mixmap_keys::ctl(1, 0, 1);
+        const auto wheel_count = static_cast<std::int32_t>(std::count(r.wheel_contact.begin(), r.wheel_contact.end(), true));
+        const float speed = std::isfinite(r.speed) ? std::max(0.f, r.speed) : 0.f;
+        const float com_speed = distance(r.com_velocity, {0.f, 0.f, 0.f});
+        mixmap_->set_input(physics, 0, speed_word(speed, 0x46B8507Au));
+        mixmap_->set_input(physics, 1, speed_word(speed, 0x4575C0A3u));
+        mixmap_->set_input(physics, 2, wheel_count == 0 ? 32767 : 0);
+        mixmap_->set_input(physics, 3, std::clamp(static_cast<std::int32_t>(wheel_occlusion(r.board_up, r.board_forward, spatial.camera_forward) * 32767.f), 0, 32767));
+        mixmap_->set_input(physics, 4, r.braking ? 32767 : 0);
+        mixmap_->set_input(physics, 5, 0);
+        mixmap_->set_input(physics, 6, r.trick_active ? 32767 : 0);
+        mixmap_->set_input(physics, 7, speed_word(speed, 0x45137395u));
+        mixmap_->set_input(physics, 8, speed_word(speed, 0x44D2A51Eu));
+        mixmap_->set_input(physics, 9, 32767); // not the local player
+        mixmap_->set_input(physics, 10, wheel_count == 0 ? 0 : wheel_count * 8192 - 1);
+        mixmap_->set_input(physics, 11, r.bail ? 32767 : 0);
+        mixmap_->set_input(physics, 12, spatial.soft_wheels ? 0 : 32767); // the NPC wheel type
+        float relative = distance(r.com_velocity, spatial.com_velocity);
+        if (remote_relative_max_ > 0.f) relative = std::min(relative, remote_relative_max_);
+        const float slew = remote_relative_slew_ * dt;
+        if (relative > remote_relative_speed_ && relative - remote_relative_speed_ > slew) relative = remote_relative_speed_ + slew;
+        else if (relative < remote_relative_speed_ && remote_relative_speed_ - relative > slew) relative = remote_relative_speed_ - slew;
+        remote_relative_speed_ = relative;
+        mixmap_->set_input(physics, 13, remote_relative_max_ > 0.f ? std::clamp(static_cast<std::int32_t>(relative / remote_relative_max_ * 32767.f), 0, 32767) : 0);
+        mixmap_->set_input(physics, 14, speed_word(com_speed, 0x44D2A51Eu));
+        mixmap_->set_input(mixmap_keys::obj(1, 3, 1), 0, r.grinding ? 32767 : 0);
+        mixmap_->set_input(mixmap_keys::obj(1, 3, 1), 1, remote_previous_grinding_ && !r.grinding ? 32767 : 0);
+        remote_previous_grinding_ = r.grinding;
+        mixmap_->set_input(mixmap_keys::obj(1, 9, 1), 0, r.on_foot ? 32767 : 0);
+        write_objpos(mixmap_keys::ctl(1, 1, 1), 12, spatial, r.com_position, r.com_velocity);
+        write_objpos(mixmap_keys::ctl(1, 2, 1), 13, spatial, r.board_position, r.board_velocity);
+    }
+
+    // SFXObj_SkateBoard::UpdateParams of the second state (group A), its SetDMixInput writes into obj(1, 0, 1).
+    void remote_update_params(const rwac::SkateBoardPhysics& physics, float dt) {
+        remote_physics_frame_ = physics;
+        const auto outputs = engine_mixer_outputs(1);
+        rwac::SkateBoardMixerInputs inputs{};
+        {
+            auto& e = rwac::AudioEngine::get();
+            auto guard = e.lock();
+            rwac::SkateBoardContext ctx{e.core, e.global_effects, e.vault, e.rng, false};
+            remote_board_->update_params(dt, physics, outputs, inputs, ctx);
+        }
+        const auto board = mixmap_keys::obj(1, 0, 1);
+        for (std::size_t i = 0; i < inputs.value.size(); ++i)
+            if (inputs.written[i]) mixmap_->set_input(board, i, inputs.value[i]);
+    }
+
+    // Its ProcessUpdate (group B) with this tick's outputs.
+    void remote_process_update() {
+        const auto outputs = engine_mixer_outputs(1);
+        remote_rolling_level_ = outputs.rolling;
+        remote_azimuth_ = outputs.azimuth;
+        auto& e = rwac::AudioEngine::get();
+        auto guard = e.lock();
+        rwac::SkateBoardContext ctx{e.core, e.global_effects, e.vault, e.rng, false};
+        remote_board_->process_update(remote_physics_frame_, outputs, ctx);
+        const std::size_t front = remote_board_->front_left();
+        remote_volume_ = remote_board_->grains_initialized(front) ? remote_board_->last_rolling(front).volume : 0.f;
+    }
+
 public:
+    // ==== online ==== HOST (labelled): another skater's board, TU3's second CSTATE_Player. CSTATEMGR_Player::EnterGamePlay
+    // makes two states with every player object; UpdateParams attaches the local skater and the other skaters within 30 m of
+    // microphone 0 to a free one (the Skate 2 Rust port's PlayerManager, player/mod.rs). The second state's objects are the
+    // MixMap's second instances (RETAIL_INSTANCES: slot 1 has two): PlayerPhysics ctl(1, 0, 1), its positions ctl(1, 1, 1) /
+    // ctl(1, 2, 1), the SkateBoard obj(1, 0, 1). The port plays that skater's board rolling from its online audio record
+    // (online/audio_record.hpp), an rwac::SkateBoard with `local` false (TU3's non-local branches). Its other objects
+    // (contacts, rail, tricks, clothing ...) are not run for it yet.
+    using RemoteBoardFrame = RemoteBoardAudioFrame;
+    // The skater the second state plays this frame; none detaches it (its voices stop).
+    void set_remote_board(std::optional<RemoteBoardFrame> frame) {
+        std::lock_guard lock(mutex_);
+        remote_frame_ = std::move(frame);
+    }
+    struct RemoteBoardStats { bool attached{}; std::uint64_t id{}; std::int32_t rolling{}, azimuth{}; float volume{}; std::uint64_t attaches{}; };
+    RemoteBoardStats remote_board_stats() const {
+        std::lock_guard lock(mutex_);
+        return {remote_attached_, remote_id_, remote_rolling_level_, remote_azimuth_, remote_volume_, remote_attaches_};
+    }
+
     struct CollisionMixOutput { std::int32_t level{}, pitch{4096}; float pan_degrees{}; std::int32_t environment_send{}; };
 
     // `decoded_grains`: the old renderer's decoded WAVs (not read in engine mode, which reads the retail grains.big).
@@ -708,20 +897,28 @@ public:
             mixmap_->set_input(mixmap_keys::obj(1, 9, 0), 0, spatial.on_foot ? 32767 : 0);
             write_objpos(mixmap_keys::ctl(1, 1, 0), 0, spatial, spatial.com_position, spatial.com_velocity);
             write_objpos(mixmap_keys::ctl(1, 2, 0), 1, spatial, spatial.board_position, spatial.board_velocity);
+            // ==== online ==== the second state (another skater's board): attached or detached, its controllers' inputs.
+            remote_attach();
+            if (remote_attached_) remote_write_inputs(*remote_frame_, spatial, dt);
             // TU3 order: every object's UpdateParams (group A), the mixer update, then every ProcessUpdate (group B).
             bool engine_group_b = false;
             if (engine_) {
                 const auto groups = engine_groups(dt);
                 engine_group_b = groups.b;
-                if (groups.a)
+                if (groups.a) {
                     engine_update_params(engine_physics(audio_surfaces, wheel_contact, speed, groups.a_time, spatial, grinding), groups.a_time);
+                    if (remote_attached_) remote_update_params(remote_physics(*remote_frame_, groups.a_time, spatial.soft_wheels), groups.a_time);
+                }
             }
             mixmap_->tick(dt);
             rail_grind_ = {grinding, mixmap_->raw(rail, 0), mixmap_->level(rail, 1),
                            mixmap_->level(rail, 5), mixmap_->level(rail, 6),
                            mixmap_->pitch_4096(rail, 2), mixmap_->filter_hz(rail, 3),
                            mixmap_->filter_hz(rail, 4)};
-            if (engine_group_b) engine_process_update();
+            if (engine_group_b) {
+                engine_process_update();
+                if (remote_attached_) remote_process_update();
+            }
         } else {
             rail_grind_ = {grinding};
         }
@@ -1045,9 +1242,9 @@ public:
 
     // SFXObj_Contacts DMix inputs, written without a tick: the next frame's update() tick consumes them, as TU3's
     // writers (CheckForJumpsAndLands 824B90D8 / TakeOffGround / LandGround) run before its MixMap tick.
-    void contacts_set_input(std::size_t id, std::int32_t value) {
+    void contacts_set_input(std::size_t id, std::int32_t value, std::uint32_t group = 0) {
         std::lock_guard lock(mutex_);
-        if (mixmap_) mixmap_->set_input(mixmap_keys::obj(1, 1, 0), id, value);
+        if (mixmap_) mixmap_->set_input(mixmap_keys::obj(1, 1, group), id, value);
     }
     // SFXObj_Music (MixMap 0x40000010 = state 0, object 1; CSTATEMGR_Base::CreateSFX 828DEA00 key rule) inputs from
     // SFXObj_Music::UpdateParams 824D1208: in5 = 0x7FFF while music really plays; in3 / in4 / in8 / in9 stay 0 in
@@ -1104,16 +1301,16 @@ public:
         return mixmap_ ? mixmap_->explain(key, output, depth) : std::string();
     }
     // CheckForJumpsAndLands clears the take-off (0), landing (1) and landing-material (6) triggers every frame.
-    void contacts_clear_triggers() {
+    void contacts_clear_triggers(std::uint32_t group = 0) {
         std::lock_guard lock(mutex_);
         if (!mixmap_) return;
-        for (const std::size_t id : {0u, 1u, 6u}) mixmap_->set_input(mixmap_keys::obj(1, 1, 0), id, 0);
+        for (const std::size_t id : {0u, 1u, 6u}) mixmap_->set_input(mixmap_keys::obj(1, 1, group), id, 0);
     }
-    CollisionMixOutput contacts_current_mix_output(std::size_t level_output) {
+    CollisionMixOutput contacts_current_mix_output(std::size_t level_output, std::uint32_t group = 0) {
         std::lock_guard lock(mutex_);
         CollisionMixOutput out{0, 4096, 0.f};
         if (!mixmap_) return out;
-        constexpr auto key = mixmap_keys::obj(1, 1, 0);
+        const auto key = mixmap_keys::obj(1, 1, group);
         out.level = mixmap_->level(key, level_output);
         out.pitch = mixmap_->pitch_4096(key, 1);
         out.pan_degrees = static_cast<float>(mixmap_->raw(key, 0)) * (360.f / 65535.f);

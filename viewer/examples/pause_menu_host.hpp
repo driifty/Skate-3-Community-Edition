@@ -26,6 +26,7 @@
 #include "skate3/assets/hud_countdown.hpp"
 #include "skate3/assets/hud_spotfound.hpp"
 #include "skate3/assets/hud_leaderboard.hpp"
+#include "skate3/assets/hud_skate.hpp"
 #include "skate3/assets/hud_abd.hpp"
 #include "skate3/assets/hud_party.hpp"
 #include "skate3/assets/hud_dpo.hpp" // ==== career story ==== DpoHudScreen (contest_dpo_)
@@ -37,6 +38,7 @@
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
+#include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== find_skate2_data
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_hooks.hpp"
 #include "skate3/assets/save_components.hpp" // ==== Call Skater ==== TeamData
@@ -473,6 +475,8 @@ public:
         }catch(const std::exception&){}
         trick_gestures_.emplace(std::string(identifier),out);
         return out;}
+    assets::HudVotingScreen* hud_voting_screen()const{return hud_voting_.get();} // ==== online ==== the vote on a run (hud2/hudonlinevoting)
+    assets::HudEventLogScreen* hud_eventlog_screen()const{return hud_eventlog_.get();} // ==== online ==== the event log, top left: joins, leaves, chat (hud2/hud_online_eventlog2)
     assets::LeaderboardHudScreen* contest_leaderboard_screen()const{return contest_leaderboard_.get();} // ==== career story ==== hud2/leaderboardhud
     assets::DpoHudScreen* contest_dpo_screen()const{return contest_dpo_.get();}                         // ==== career story ==== hud2/dpo
     // A pad input for the open end screen; the resolved choice once it is made (the screen then closes).
@@ -630,7 +634,8 @@ public:
                 if(j==1)save(id);});
         });
     }
-    std::string crossbar_mode()const{return crossbar_model->mode().key;} // carried to the next district's menu
+    std::string crossbar_mode()const{return !crossbar_model->mode().variants.empty()&&!offline_mode_.empty()?offline_mode_:crossbar_model->mode().key;} // carried to the next district's menu (==== online ==== never an online mode: the session sets that)
+    std::string offline_mode_; // ==== online ==== the mode under an online one
     void set_challenge_active(bool active){crossbar_model->set_challenge_active(active);}
     // ==== Call Skater ==== the called skaters (recipes; a teammate is its characters_marquee name teammate_0N) shown as spawned;
     // the host reads skate_with_model().chosen / dismissed. The list is rebuilt each time the screen opens (build_call_skater_rows).
@@ -659,7 +664,7 @@ public:
     // the one taking keys now (null: none); the host feeds it the window's key queue (TextEntryPopup::key). A new typed entry
     // goes in this list, not into its own key handling.
     assets::TextEntryPopup* typing()const{
-        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get()})if(entry&&entry->entering())return entry;
+        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get()})if(entry&&entry->entering())return entry;
         return nullptr;}
     // Extras > Enter Cheat Code: the accepted text reaches extras_screen()->on_code.
     assets::ExtrasScreen* extras_screen()const{return extras_;}
@@ -686,7 +691,19 @@ public:
         return true;
     }
     const assets::TrickGuideScreen* trick_guide()const{return trick_guide_;}
+    assets::PlayerListScreen* player_list_screen()const{return player_list_;} // ==== online ==== (the host wires its players and takes its actions)
     assets::TextEntryPopup* text_entry()const{return save_park_.get();} // Save Park's name
+    // ==== online chat ==== (PC addition, as the Skate 2 Rust port's: T opens "Lobby Chat", Enter sends the line.) The prompt is
+    // the same keyboard stand-in on popup/sk8popup, but over the RUNNING game: it is not a pause state (the pause stack is not
+    // touched, active() stays false, the HUD stays up), so main.cpp feeds it the keyboard alone (chat_input: Enter / Esc) and the
+    // pad keeps playing. A pause state opening takes it down. chat_accepted gets the line as typed.
+    std::function<void(const std::string&)> chat_accepted;
+    bool has_chat()const{return chat_entry_!=nullptr;}
+    bool open_chat(){if(!chat_entry_||chat_entry_->is_open()||pause_fe->active())return false;chat_entry_->open();return true;}
+    bool chat_typing()const{return chat_entry_&&chat_entry_->entering();}
+    void chat_input(assets::FeInput in){if(chat_typing()&&chat_entry_->input(in))chat_entry_->close();}
+    void close_chat(){if(chat_typing()){chat_entry_->cancel();chat_entry_->close();}}
+    // The lines themselves are shown by the game's online event log at the top left (hud_eventlog_screen), as the Rust port's.
     // Edit Skaters: the UI slot of the player card's portrait (kPortraitWidth x kPortraitHeight RGBA), filled by the host.
     static constexpr std::uint32_t kPortraitWidth=128,kPortraitHeight=256;
     std::optional<std::uint32_t> portrait_slot()const{return portrait_slot_;}
@@ -1118,6 +1135,7 @@ public:
         if(save_park_)report(*save_park_);
         if(cheat_entry_)report(*cheat_entry_);
         if(name_entry_)report(*name_entry_);
+        if(chat_entry_)report(*chat_entry_);
         if(import_skater_)report(*import_skater_);
         if(create_skater_)report(*create_skater_);
     }
@@ -1181,6 +1199,32 @@ public:
     bool take_resume_career_request(){return pause_fe->take_resume_career_request();}
     void request_resume_career(){pause_fe->request_resume_career();} // test hook (SKATE3_SCENE_INPUT resume_career)
     std::string take_challenge_action(){return pause_fe->take_challenge_action();} // ==== career chain ====
+    // ==== online ==== In an online game the crossbar is TU3's online mode (ONLINE_FREESKATE / ONLINE_CHALLENGE: Online Challenge
+    // Map, Start Challenge, Player List, Quit Session ...); out of it, the mode it had before. Changed only while the pause
+    // stack is closed. `mode` empty: not in an online game.
+    std::string take_online_action(){if(!online_host_action_.empty())return std::exchange(online_host_action_,{});return pause_fe->take_online_action();}
+    std::string online_host_action_; // Host Actions' sub-option ("HostPrivacy")
+    // The Challenge Map screen is about to open (true: by the Online Challenge Map row): the host fills its listings.
+    void set_map_opening(std::function<void(bool online)> opening){pause_fe->map_opening=std::move(opening);}
+    void set_online_mode(std::string_view mode,bool host,bool round,bool is_private=false,bool can_leave=false){ // can_leave: the Leave Challenge row
+        if(pause_fe->active()&&!pause_fe->closed())return;
+        crossbar_model->facts.online_private=is_private;
+        const bool online_now=!crossbar_model->mode().variants.empty();
+        if(mode.empty()){
+            if(online_now){crossbar_model->set_mode(offline_mode_.empty()?std::string_view("FreePlay"):std::string_view(offline_mode_));std::cout<<"FE crossbar mode "<<crossbar_model->mode().key<<" (offline)\n";}
+            return;
+        }
+        if(crossbar_model->mode().key!=mode){
+            if(!crossbar_tables->mode(mode))return; // tables without the online modes: the menu stays as it is
+            if(!online_now)offline_mode_=crossbar_model->mode().key;
+            crossbar_model->set_mode(mode);
+            std::cout<<"FE crossbar mode "<<crossbar_model->mode().key<<" (online)\n";
+        }
+        if(crossbar_model->facts.online_host!=host||crossbar_model->facts.online_round!=round||crossbar_model->facts.online_leave!=can_leave){
+            crossbar_model->facts.online_host=host;crossbar_model->facts.online_round=round;crossbar_model->facts.online_leave=can_leave;
+            crossbar_model->set_mode(mode); // the rows changed: back to the first row
+        }
+    }
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
@@ -1333,6 +1377,8 @@ public:
         if(hud_dpo_&&hud_dpo_->showing()&&!hud_off&&!loading_outro){hud_dpo_->update(dt);hud_dpo_->render(pause_vertices,pause_batches);} // ==== Party Play ==== DPO bar
         if(hud_homscoring_&&!hud_off&&!loading_outro){hud_homscoring_->update(dt);hud_homscoring_->render(pause_vertices,pause_batches);} // ==== Party Play ==== HoM score (plays its outro)
         if(hud_throwmes_&&!hud_off&&!loading_outro){hud_throwmes_->update(dt);hud_throwmes_->render(pause_vertices,pause_batches);} // ==== Party Play ==== letters (the movie hides itself)
+        if(hud_voting_&&!hud_off&&!loading_outro){hud_voting_->update(dt);hud_voting_->render(pause_vertices,pause_batches);} // ==== online ==== the vote on a run
+        if(hud_eventlog_){hud_eventlog_->update(dt);if(hud_eventlog_->lines()&&!hud_off&&!loading_outro)hud_eventlog_->render(pause_vertices,pause_batches);} // ==== online ==== the event log (its lines time out under a pause too)
         if(hud_countdown_){if(!hud_off&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
             for(const auto& cue:std::exchange(hud_countdown_->sounds,{}))dispatch_sound(cue);}
         if(hud_spotfound_){if(!pause_fe->active()&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
@@ -1376,6 +1422,13 @@ public:
             if(td_trace)std::cerr<<"THROWDOWN done"<<std::endl;}
         if(throwdown_results_){for(const auto& cue:throwdown_results_->sounds)dispatch_sound(cue);throwdown_results_->sounds.clear();}
         if(end_popup_&&end_popup_->is_open()){end_popup_->update(dt);if(!pause_fe->active()&&!loading_outro)end_popup_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 0xD5 / 0xD9
+        // ==== online chat ==== the prompt over the running game, drawn as every text entry is (the cheat code's popup, its own
+        // dimmer included: the user, 2026-11-17, on a version that thinned the dimmer and put a dark band behind the rows: "its
+        // got like the weird box overlay just use the normal text input thing were using for the cheat codes"). A pause state
+        // takes it down.
+        if(chat_entry_&&chat_entry_->is_open()){
+            if(pause_fe->active())close_chat();
+            chat_entry_->update(dt);if(!pause_fe->active()&&!loading_outro)chat_entry_->render(pause_vertices,pause_batches);}
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         if(milestone_unlock_&&milestone_unlock_->is_open()){milestone_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)milestone_unlock_->render(pause_vertices,pause_batches);} // ==== career story ==== milestone unlock
         if(teammate_unlock_&&teammate_unlock_->is_open()){teammate_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)teammate_unlock_->render(pause_vertices,pause_batches);
@@ -1575,6 +1628,16 @@ private:
             }
             if(category&&histogram)dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(pack.read(*category),pack.read(*histogram))));
         }catch(const std::exception& e){std::cerr<<"DLC strings of "<<big.string()<<" unavailable: "<<e.what()<<'\n';}
+        // ==== skate 2 world ==== Skate 2's English strings, searched last (research/SKATE2_WORLD.md): the Skate 2 tab of the Online Challenge
+        // Map titles Skate 2's own online games with them (ID_ONLINE_LOCATION_..., OL_SKATE_...). From the user's Skate 2 data
+        // (miscboot.big data\fe\languages\english\LANGUAGE_English_{Global,HISTOGRAM}_skate2ng.BIN), read in place.
+        if(const auto skate2_data=assets::find_skate2_data())try{
+            const assets::BigArchive misc(*skate2_data/"big"/"miscboot.big");
+            const auto* global=misc.find("data/fe/languages/english/LANGUAGE_English_Global_skate2ng.BIN");
+            const auto* histogram=misc.find("data/fe/languages/english/LANGUAGE_English_HISTOGRAM_skate2ng.BIN");
+            if(global&&histogram){dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(misc.read(*global),misc.read(*histogram))));
+                std::cout<<"SKATE2_WORLD English strings from "<<misc.path().string()<<" (last fallback)\n";}
+        }catch(const std::exception& e){std::cerr<<"Skate 2 strings unavailable: "<<e.what()<<'\n';}
         for(std::size_t k=dlc_strings.size();k-->1;)dlc_strings[k-1]->set_fallback(dlc_strings[k]);
         if(!dlc_strings.empty())localization->set_fallback(dlc_strings.front());
         return localization;
@@ -1880,13 +1943,15 @@ private:
                 {"GameSettings","source/screens/options/options"},{"TrickGuide","source/screens/tricks/trickguide"},
                 {"MusicPlayer","source/screens/musicplayer/musicplayertest"},{"Extras","source/screens/main/extras"},
                 {"SkateProfileOffline","source/screens/profile/offline_skateProfile"},{"MyCareerTeam","source/screens/TeamSkater_Selection/team_management"},
-                {"ReplayEditor",replay_movie},{"EnterSkatePark","source/screens/skatepark/parksetup"}}){
+                {"ReplayEditor",replay_movie},{"EnterSkatePark","source/screens/skatepark/parksetup"},
+                {"PlayerList","source/screens/online/friends"}}){ // ==== online ==== the Player List (FE state 57's movie)
             const auto context=load_movie(movie);
             if(!context){std::cerr<<"Missing FE movie "<<movie<<" ("<<row<<")\n";continue;}
             try{
                 std::unique_ptr<assets::RetailScreen> screen;
                 const std::string_view name=row;
-                if(name=="TrickGuide"){auto guide=std::make_unique<assets::TrickGuideScreen>(context);trick_guide_=guide.get(); // ==== trick guide ====
+                if(name=="PlayerList"){auto list=std::make_unique<assets::PlayerListScreen>(context);player_list_=list.get();screen=std::move(list);} // ==== online ====
+                else if(name=="TrickGuide"){auto guide=std::make_unique<assets::TrickGuideScreen>(context);trick_guide_=guide.get(); // ==== trick guide ====
                     if(o.game_big_dir)guide->db_big=*o.game_big_dir/"db.big";screen=std::move(guide);}
                 else if(name=="MusicPlayer"){auto player=std::make_unique<assets::MusicPlayerScreen>(context,settings_,&music_backend);music_player_screen_=player.get();screen=std::move(player);}
                 else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();screen=std::move(options);}
@@ -1939,6 +2004,11 @@ private:
             catch(const std::exception& e){std::cerr<<"HUD DPO unavailable: "<<e.what()<<std::endl;}
         if(const auto m=load_movie("source/screens/hud2/homscoring"))try{hud_homscoring_=std::make_unique<assets::HudHomScoringScreen>(m);configure_screen(*hud_homscoring_);hud_homscoring_->open();}
             catch(const std::exception& e){std::cerr<<"HUD HOMScoring unavailable: "<<e.what()<<std::endl;}
+        if(const auto voting=load_movie("source/screens/hud2/hudonlinevoting"))try{hud_voting_=std::make_unique<assets::HudVotingScreen>(voting); // ==== online ==== the vote on a run
+            hud_voting_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}
+            catch(const std::exception& e){std::cerr<<"HUD OnlineVoting unavailable: "<<e.what()<<std::endl;}
+        if(const auto eventlog=load_movie("source/screens/hud2/hud_online_eventlog2"))try{hud_eventlog_=std::make_unique<assets::HudEventLogScreen>(eventlog);} // ==== online ==== the event log
+            catch(const std::exception& e){std::cerr<<"HUD OnlineEventLog unavailable: "<<e.what()<<std::endl;}
         if(const auto countdown=load_movie("source/screens/hud2/hudcountdown"))try{hud_countdown_=std::make_unique<assets::HudCountdownScreen>(countdown);} // ==== Party Play ====
             catch(const std::exception& e){std::cerr<<"HUD Countdown unavailable: "<<e.what()<<std::endl;}
         if(const auto banner=load_movie("source/screens/challenge/spotfound"))try{hud_spotfound_=std::make_unique<assets::HudSpotFoundScreen>(banner);} // ==== Party Play ====
@@ -2164,6 +2234,12 @@ private:
             if(team_)try{ // ==== text entry ==== Edit Skaters > team / teammate name: the same stand-in, drawn over the team screen
                 name_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*name_entry_);team_->name_popup=name_entry_.get();
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (name entry) unavailable: "<<e.what()<<'\n';}
+            try{ // ==== online chat ==== T in an online game: the server's limits (1 to 200 printable ASCII characters)
+                chat_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*chat_entry_);
+                chat_entry_->title_id="#Lobby Chat"; // the Rust port's heading; otherwise the cheat code entry's prompt as it is
+                chat_entry_->max_length=200;for(char c=0x20;c<0x7f;++c)chat_entry_->valid_characters+=c;
+                chat_entry_->accepted=[this](const std::string& line){if(chat_accepted)chat_accepted(line);};
+            }catch(const std::exception& e){std::cerr<<"FE screen Popup (chat) unavailable: "<<e.what()<<'\n';}
             if(!o.map_stem.empty())try{
                 save_park_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*save_park_);
                 save_park_->title_id="ID_SKATEPARK_NAME_PARK";
@@ -2342,6 +2418,7 @@ private:
         if(freeskate_options)freeskate_options->textures=fe_lookup;
         pause_fe->set_free_skate_options(freeskate_options.get());
         for(const auto& s:submenus_)pause_fe->add_screen(s->name(),s.get());
+        pause_fe->player_list_ready=[this]{return player_list_&&player_list_->players&&!player_list_->players().empty();}; // ==== online ====
         // Crossbar sub-options (StartHub OnMenuSelect 0x8261E4A0). Learn > On Screen Help (kind 4): sub 0 toggles the Trick
         // Analyzer (+0x9F) and turns the Manual Meter (+0xA1) off, sub 1 the reverse; then PopToState(0) closes the pause menu.
         if(park_setup_)pause_fe->add_screen("ParkSetup",park_setup_.get());
@@ -2442,6 +2519,9 @@ private:
             }
         }
         pause_fe->sub_option_selected=[this](const assets::CrossbarItem& item,int sub){
+            if(item.sub_option_kind==2&&!crossbar_model->mode().variants.empty()){ // ==== online ==== Host Actions: Make Session Private / Public
+                online_host_action_="HostPrivacy";std::cout<<"ONLINE_HUB sub-option "<<sub<<" Host Actions: privacy\n";return true;
+            }
             if(item.sub_option_kind==0){ // skate.Park (0x8261E564): 0 New Park pushes ParkSetup (state 58); 1 My Parks a browser of saved parks
                 // (state 59); 2 Community Parks is online; 3 Tutorial starts the tut_park_01 challenge.
                 if(sub==0&&park_setup_){pause_fe->open_screen("ParkSetup");return false;}
@@ -2631,6 +2711,7 @@ private:
     std::unique_ptr<assets::TextEntryPopup> cheat_entry_; // ==== cheat codes ==== owned here, opened and drawn by ExtrasScreen (code_popup)
     int teammate_index_=1;bool teammate_named_=false,teammate_row_ran_=false;std::optional<std::string> teammate_name_; // ==== career story ==== the New Teammate screen's typed name
     std::unique_ptr<assets::TextEntryPopup> name_entry_;  // ==== text entry ==== the team / teammate name, TeamManagementScreen::name_popup
+    std::unique_ptr<assets::TextEntryPopup> chat_entry_;  // ==== online chat ==== the chat prompt over the running game (open_chat)
     std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows
     std::unique_ptr<assets::ChoicePopup> end_popup_;      // ==== Party Play ==== 0xD5 / 0xD9 over the end options (open_end_popup)
     std::optional<bool> end_popup_answer_;
@@ -2653,6 +2734,7 @@ private:
     std::unique_ptr<assets::ConfirmPopup> cas_popup_;
     assets::TeamManagementScreen* team_=nullptr;
     assets::TrickGuideScreen* trick_guide_=nullptr;bool trick_guide_was_open_=false,keep_crossbar_=false; // ==== trick guide ====
+    assets::PlayerListScreen* player_list_=nullptr; // ==== online ==== the online modes' Player List screen
     bool cas_enter_request_=false,cas_exit_request_=false;
     std::filesystem::path cas_thumb_dir_;
     std::shared_ptr<const assets::BigArchive> cas_fe_big_; // the retail big/fedynamic.big (part thumbnails)
@@ -2950,6 +3032,8 @@ private:
     std::unique_ptr<assets::HudHomScoringScreen> hud_homscoring_; // ==== Party Play ==== hud2/homscoring
     bool trick_display_hidden_=false;                            // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, false)
     std::map<std::string,std::string,std::less<>> trick_gestures_; // ==== Party Play ==== trick_gesture's cache
+    std::unique_ptr<assets::HudVotingScreen> hud_voting_; // ==== online ==== hud2/hudonlinevoting
+    std::unique_ptr<assets::HudEventLogScreen> hud_eventlog_; // ==== online ==== hud2/hud_online_eventlog2
     std::unique_ptr<assets::LeaderboardHudScreen> contest_leaderboard_; // ==== career story ====
     std::unique_ptr<assets::DpoHudScreen> contest_dpo_; // ==== career story ====
     std::unique_ptr<assets::TrickAnalyzerHud> trick_analyzer_;

@@ -135,12 +135,18 @@ void main() {
         uint profile=materials[3u*in_material+2u].w;
         uint index=(in_material-1u)*96u+20u; // retail_world.cpp words_per_material
         float anchor=uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(profile)],samplers[0]),ivec2(index%256u,index/256u),0)));
+        // ==== skate 2 world ==== Skate 2's dome is centred on the eye in y too (SkyPresEntity::Update 0x827d4480: g_vViewPos)
+        if((materials[3u*in_material+1u].w&16384u)!=0u)anchor=pc.camera_position.y;
         gl_Position=pc.view_projection*vec4(in_position+vec3(pc.camera_position.x,anchor,pc.camera_position.z),1);
         gl_Position.z=0.0000001*gl_Position.w; // reference reverse-Z far placement
     }
 #ifdef SKATE3_MAP_FOG
     native_fog=vec4(0,0,0,1);
 #endif
+    // ==== skate 2 world ==== Skate 2's decal.default (decalzbias.xml DEPTHBIAS -0.0001, SLOPESCALEDEPTHBIAS 1.0): the overlay sits on the
+    // ground it decorates. HOST: a relative pull toward the camera in this reverse-Z depth (2e-4 of the distance) instead of the
+    // rasterizer's constant + slope bias.
+    if((materials[3u*in_material+1u].w&32768u)!=0u)gl_Position.z*=1.0002;
 #ifdef SKATE3_NATIVE_CHARACTER
     uint profile=materials[3u*in_material+2u].w;
     if(profile!=0u&&(materials[3u*in_material+1u].w&8u)!=0u){vec4 ramp=native_strip4(profile,1056),colour=native_strip4(profile,1060);

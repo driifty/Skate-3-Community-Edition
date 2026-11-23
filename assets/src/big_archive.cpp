@@ -188,6 +188,10 @@ BigArchive::BigArchive(const std::filesystem::path& file) : path_(file) {
     std::vector<std::uint8_t> header(48);
     in.read(reinterpret_cast<char*>(header.data()), 48);
     if (in.gcount() != 48) big_fail(file.string() + ": truncated BIG header");
+    if (std::memcmp(header.data(), "BIGF", 4) == 0 || std::memcmp(header.data(), "BIG4", 4) == 0) {
+        read_named_table(in);
+        return;
+    }
     const std::uint64_t index_size = View{header, "BIG header"}.u32(12);
     const std::uint64_t names_size = View{header, "BIG header"}.u32(16);
     const std::uint64_t metadata_size = index_size + names_size;
@@ -247,6 +251,63 @@ BigArchive::BigArchive(const std::filesystem::path& file) : path_(file) {
         e.unpacked_size = unpacked;
         e.compression = static_cast<std::uint8_t>(compression);
         entries_.push_back(std::move(e));
+    }
+}
+
+// ==== skate 2 world ==== Skate 2's archives (BIGF / BIG4, research/SKATE2_WORLD.md): +0 magic, +4 u32 LE archive size,
+// +8 u32 BE entry count, +12 u32 BE header size, then per entry {u32 BE offset, u32 BE stored size, zero-terminated name with
+// backslashes} (Rust crates/skate2-formats/src/big.rs). No compression byte: a payload is RefPack when its first two bytes
+// say so (mount.rs is_refpack: (v & 0x3EFF) == 0x10FB), so the first six bytes of each entry are read here to fill
+// compression / unpacked_size as the EB reader does. The .bh sidecar lists the same entries and is not needed.
+void BigArchive::read_named_table(std::istream& in) {
+    in.clear();
+    in.seekg(0);
+    std::uint8_t head[16];
+    if (!in.read(reinterpret_cast<char*>(head), 16)) big_fail(path_.string() + ": truncated BIG4 header");
+    const View h{std::span<const std::uint8_t>(head, 16), "BIG4 header"};
+    const std::uint64_t count = h.u32(8), header_size = h.u32(12);
+    if (count > 1'000'000) big_fail("unreasonable BIG entry count " + std::to_string(count));
+    if (header_size < 16 || header_size > file_size_) big_fail("BIG4 name table exceeds file");
+    std::vector<std::uint8_t> table(static_cast<std::size_t>(header_size - 16));
+    if (!table.empty() && !in.read(reinterpret_cast<char*>(table.data()), static_cast<std::streamsize>(table.size())))
+        big_fail(path_.string() + ": truncated BIG4 name table");
+    const View r{table, "BIG4 name table"};
+    std::uint64_t at = 0;
+    entries_.reserve(static_cast<std::size_t>(count));
+    for (std::uint64_t i = 0; i < count; ++i) {
+        const std::uint64_t offset = r.u32(at), size = r.u32(at + 4);
+        at += 8;
+        r.require(at, 1);
+        const auto rest = r.bytes(at, table.size() - at);
+        const auto end = std::find(rest.begin(), rest.end(), std::uint8_t{0});
+        if (end == rest.end()) big_fail("BIG4 entry name without its end");
+        const std::string name(rest.begin(), end);
+        at += name.size() + 1;
+        if (size > file_size_ || offset > file_size_ - size) big_fail(name + ": payload exceeds BIG archive");
+        BigEntry e;
+        e.index = static_cast<std::uint32_t>(i);
+        e.path = normalize(name);
+        e.offset = offset;
+        e.stored_size = static_cast<std::uint32_t>(size);
+        e.unpacked_size = static_cast<std::uint32_t>(size);
+        entries_.push_back(std::move(e));
+    }
+    // RefPack sniffing, in file order (one handle, forward seeks).
+    std::vector<BigEntry*> order;
+    order.reserve(entries_.size());
+    for (BigEntry& e : entries_) order.push_back(&e);
+    std::sort(order.begin(), order.end(), [](const BigEntry* a, const BigEntry* b) { return a->offset < b->offset; });
+    for (BigEntry* e : order) {
+        if (e->stored_size < 6) continue;
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(e->offset));
+        std::uint8_t b[6];
+        if (!in.read(reinterpret_cast<char*>(b), 6)) big_fail(e->path + ": truncated BIG payload");
+        if (((std::uint32_t{b[0]} << 8 | b[1]) & 0x3EFFu) != 0x10FBu) continue;
+        if (b[0] == 0x10) e->unpacked_size = std::uint32_t{b[2]} << 16 | std::uint32_t{b[3]} << 8 | b[4];
+        else if (b[0] == 0x90) e->unpacked_size = std::uint32_t{b[2]} << 24 | std::uint32_t{b[3]} << 16 | std::uint32_t{b[4]} << 8 | b[5];
+        else continue; // a RefPack variant refpack_decompress cannot read: left stored (none in Skate 2's world archives)
+        e->compression = 1;
     }
 }
 

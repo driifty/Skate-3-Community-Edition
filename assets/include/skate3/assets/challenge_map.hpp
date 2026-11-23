@@ -24,6 +24,13 @@ struct ChallengeMapModel {
         std::u16string helper;   // GetMapHelperInfoString
         bool selectable = true;  // IsSelectAvailable
         bool can_sign_up=false,can_travel=true;
+        // ==== online ==== the Online Challenge Map's rows. `options`: the details panel's choices in place of Teleport /
+        // Sign Up (string ids: Join Public Game, Create Private Game, Move to Challenge); the one chosen is
+        // ChallengeMapModel::option_request. `immediate`: a map command (Quick Match, Solo Freeskate Here): A acts at once,
+        // no details panel.
+        std::vector<std::string> options;
+        bool immediate=false;
+        int listed=-1; // the "(n)" of a row with children, when it is not their number (headers and map commands among them)
         std::vector<Item> children;
         std::string mission_id; // local source-backed mission provider; no career save gating
         std::u16string description;
@@ -59,6 +66,7 @@ struct ChallengeMapModel {
     bool cursor_visible = false;                  // state +242
     float cursor[2]{};                            // state +256, +260
     bool signup_request=false;
+    int option_request=0;         // ==== online ==== which of the row's `options` was chosen
     std::string teleport_request; // consumed once by the host
     std::string default_map = "map1024";         // GetDefaultMapTexture (sub_8262E5C8)
 };
@@ -212,6 +220,15 @@ public:
     void request_resume_career(){resume_career_=true;} // test hook (SKATE3_SCENE_INPUT resume_career): as the ResumeCareer row
     // ==== career chain ==== a Career Challenge crossbar row the player chose (RestartChallenge / QuitChallenge / ChallengeObjectives).
     std::string take_challenge_action(){return std::exchange(challenge_action_,{});}
+    // ==== online ==== an online mode's Multiplayer row the player chose (OnlineChallengeMap / OnlineStartChallenge / PlayerList / QuitSession).
+    std::string take_online_action(){return std::exchange(online_action_,{});}
+    // ==== online ==== Called as the Challenge Map screen is about to open, with whether the Online Challenge Map row
+    // opened it: the host fills the model with that map's listings (the career's, or the online ones).
+    std::function<void(bool online)> map_opening;
+    // ==== online ==== The Player List row opens its screen (add_screen "PlayerList") when this says there is someone to
+    // list; alone in the session (or without the screen) the row is the host's (take_online_action: TU3's "You are the only
+    // player in the session." popup).
+    std::function<bool()> player_list_ready;
     std::vector<std::string> events;   // FE state transitions, for diagnostics
     // A on a sub-option row (StartHub OnMenuSelect 0x8261E4A0, by the item's sub_option_kind); true closes the pause stack
     // (PopToState(0)), as On Screen Help does.
@@ -228,6 +245,7 @@ private:
     bool options_from_picker_ = false, resume_career_ = false;
     bool picker_in_set_ = false; // the picker was opened by open_spawn_picker (the character-creator set scene)
     std::string challenge_action_;
+    std::string online_action_; // ==== online ====
     bool screen_over_set_ = false; // current_ was opened by open_screen_over_set
     std::vector<FeScreen*> under_; // push_overlay: the screens under current_, bottom first (they stay open)
     FeScreen* crossbar_popup_ = nullptr; // push_crossbar_popup: the popup over the crossbar state

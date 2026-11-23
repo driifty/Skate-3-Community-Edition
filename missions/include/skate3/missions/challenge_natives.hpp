@@ -10,10 +10,12 @@
 // messages the graphs wait for.
 #pragma once
 #include "skate3/missions/challenge_runtime.hpp"
+#include "skate3/missions/challenge_race.hpp"
 #include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -117,6 +119,27 @@ struct SkateTrackers {
     int list_limit = 5;                 // SetAlreadyBeenDoneListItemLimit / ABDListItemLimit
     int current = -1;                   // +220
     std::optional<Item> attempt, set;   // +228 attempt item, +272 set item
+    // ==== online ==== A Skate 2 graph (ChallengeGame::skate2_graph): Skate 2's cSkateChallengeManager as the Rust port has
+    // it (challenge/skate.rs SkateChallengeManager): a ring of five entries, `ring_index` the newest (-1 empty), an entry
+    // occupied while `used` (its pattern length 1). `already_done` then mirrors the ring oldest to newest (the HUD list).
+    struct Entry { bool used = false; int trick = -1; int spin = 0; bool switched = false; };
+    std::array<Entry, 5> ring{};
+    int ring_index = -1;
+};
+
+// ==== online ==== Skate 2's VotingManager (the Rust port's challenge/voting.rs): Online.InitVoting / StartVoting / StopVoting /
+// DeInitVoting of a Skate 2 graph; the host feeds each tick's votes (update). Scores: BAD 0, OK 1, GOOD 2, SICK 3.
+struct ChallengeVoting {
+    bool initialized = false, in_voting = false;
+    int votee = 0, local_player = 0;
+    std::array<int, 9> scores{1, 1, 1, 1, 1, 1, 1, 1, 1};
+    void clear() { in_voting = false; votee = 0; local_player = 0; scores.fill(1); }
+    // voting::update: a tick's frames in player order, each (player, vote, local).
+    void update(int player, int vote, bool local) {
+        if (!initialized || !in_voting || player == votee) return;
+        if (player >= 0 && player < 8) scores[static_cast<std::size_t>(player)] = vote;
+        if (local) scores[8] = vote;
+    }
 };
 
 struct ChallengeContext {
@@ -126,6 +149,14 @@ struct ChallengeContext {
     ChallengeHud hud;
     ChallengeResults results;
     SkateTrackers skate;
+    ChallengeVoting voting;             // ==== online ==== a Skate 2 graph's votes
+    // ==== Death Race ==== (the Skate 2 race graph) the race manager, the gates' indicators the script asked for
+    // (VisualIndicators.AddTriggerIndicator: group handle -> volume id -> VisualIndicators.eChallengeIndicators) and the fixed
+    // camera of ChallengeManager.SwitchChallengeCamera (the finish). The host draws the last two.
+    RaceManager race;
+    std::map<int, std::map<std::string, int>> trigger_indicators;
+    int trigger_indicator_serial = 0;
+    struct ChallengeCamera { bool active = false; std::string locator; int serial = 0; } challenge_camera;
     bool pause_disabled = false;        // Pause.DisablePauseMenuAndBackpack
     // ChallengeHOMManager +0x2C (HOM.EnableHOMVisuals 0x82856BE8 -> 0x82569450): the Hall of Meat bail presentation (the homscoring HUD
     // on each bail, broken-bone slow motion). The activity's start (0x82568EE0, I: the name) turns it on for types 31 / 33 (Hall of Meat)
@@ -204,6 +235,59 @@ public:
     virtual void session_marker(bool set) = 0;
     virtual void reset_dmos() = 0;
     virtual void hud_changed() {}                               // a HUD / results native ran (the host redraws)
+    // ==== online ==== a network game (TU3 IsNetworkGame; research/ONLINE.md): the Online natives answer for it. Offline
+    // (Party Play) keeps the answers above: not online, the local player is the input player, nobody is disconnected.
+    virtual bool online() const { return false; }                 // Online.IsOnline 0x82846248
+    virtual int local_player() const { return input_player(); }   // Online.GetLocalPlayerID 0x828466C8
+    virtual bool player_disconnected(int) const { return false; } // Online.IsPlayerDisconnected 0x82847208
+    // Online.OnlineChallengeRoundSyncPoint 0x82846E58 (round, location): every game waits there for the others.
+    virtual void online_round_sync_point(ChallengeRuntime&, int /*round*/) {}
+    // Online.OnlineChallengeComplete 0x82846878: the local game's challenge is over; its arguments are the result(s).
+    virtual void online_challenge_complete(ChallengeRuntime&, std::span<const ChallengeValue> /*arguments*/) {}
+    // GameMode.GetMinPlayersForVoting 0x828393E8 (retail 3): a round of that many players votes on each run.
+    virtual int min_players_for_voting() const { return 3; }
+    // Entity.DoesSkaterExist 0x8283C1B8: the player has a skater (online: not one who left).
+    virtual bool skater_exists(int id) const { return id >= 0 && id < player_count(); }
+    // HUD2.CreateGroup made (or met again) the group `name`: HUDManager2 loads its movies and sends hudloaded { GroupHash }.
+    // The port's HUD is drawn by the host, so by default the message is posted at once; an online round posts it on its
+    // next tick.
+    virtual void hud_group_created(ChallengeRuntime&, const std::string& name, double hash, std::size_t components, bool existed);
+
+    // ==== online ==== A SKATE 2 state graph (S.K.A.T.E. / Spot Battle / Hall of Meat of a Skate 3 online game, built by
+    // skate2_challenge.hpp) runs on the Skate 2 natives as the Rust port has them (its challenge/natives.rs, skate.rs,
+    // players.rs, voting.rs), not TU3's. False (default): every native keeps its TU3 behaviour above.
+    virtual bool skate2_graph() const { return false; }
+    // The player's skater this tick (the Rust port's world.skaters: every connected player has a frame).
+    virtual bool has_frame(int id) const { return id >= 0 && id < player_count(); }
+    // That frame's finished air: (|player_spin180_count|, started_switched); none when no air finished this tick.
+    virtual std::optional<std::pair<int, bool>> finished_air(int) const { return std::nullopt; }
+    // Sk8::Score::HasPatternMatched(frame, 0): in_sequence ? current[0] || (sequence_completed && finished[0]) : the latter.
+    virtual bool pattern_matched(int) const { return false; }
+    // The physics' trick pattern 0 (scoring.patterns): armed with one EXACT_TRICK item by AddTrickToAlreadyBeenDoneList,
+    // off with Skate.ChallengeCompleted. Every simulated skater (here: the local one) matches its lines against it.
+    virtual void trick_pattern(bool /*active*/, int /*trick_index*/) {}
+    // ChallengeManager.SetManualsAreConnectors(on, player): the local row only (its scoring's manual connector rule).
+    virtual void manuals_are_connectors(int /*player*/, bool /*on*/) {}
+    // HOM.EnableHOMVisuals(on): the local skater's Hall of Meat bail effect.
+    virtual void hom_visuals(bool /*on*/) {}
+    // HOM.GetHOMScore(): world.hom_wipeout_score, the local game's last bail score.
+    virtual double hom_wipeout_score() const { return 0.0; }
+    // Trigger.ResetTriggerVolumeState(volume): every player's tester re-enters that volume in the next trigger pass.
+    virtual void reset_trigger_volume(const ChallengeValue&) {}
+    // This game's own index in the challenge (Simulation network local player: StartVoting's local_player).
+    virtual int network_local_player() const { return local_player(); }
+    // ==== Death Race ==== what the Race natives and the race manager read (the Rust port's challenge/race.rs):
+    // the player's trigger tester base this tick (cTriggerTester::GetBasePosition; none without a skater),
+    virtual std::optional<std::array<float, 3>> tester_base(int /*id*/) const { return std::nullopt; }
+    // a trigger volume's centre by its id (the bounding volume's translation through the instance transform),
+    virtual std::optional<std::array<float, 3>> trigger_volume_centre(const std::string& /*volume*/) const { return std::nullopt; }
+    // a location's position (cLocationManager::GetLocationPosition),
+    virtual std::optional<std::array<float, 3>> location_position(const std::string& /*locator*/) const { return std::nullopt; }
+    // and the frame facts Trick.GetCompletedGrindDistance / IsDoingTrick / IsSkaterInAir read.
+    virtual double completed_grind_distance(int /*id*/) const { return 0.0; }
+    virtual bool doing_trick(int /*id*/) const { return false; }
+    virtual bool skater_in_air(int /*id*/) const { return false; }
+    virtual double visual_game_tick() const { return 0.0; } // Time.GetVisualGameTick: Simulation::mTick
 };
 
 void register_challenge_natives(ChallengeRuntime&, ChallengeGame&, ChallengeContext&);
@@ -227,8 +311,15 @@ class ChallengeFades {
 public:
     using Post = std::function<void(const std::string& message, ChallengeValue fields)>;
     using Move = std::function<void()>;
+    // ==== online ==== The Skate 2 engine's rules, as the Rust port has them (its challenge/effects.rs and teleport.rs), for
+    // a round that has to run tick for tick like that port's: an effect ends when its time is below 0.001 s and reports at
+    // once (TU3: at 0, the fade in five updates later); ResetEffect reports at once; the teleport manager hears an
+    // effect's end when the queue delivers it (received()) and starts its fade in before that update's effects step.
+    bool skate2_rules = false;
     void start_effect(int effect, double seconds, const Post&);
     void reset_effect(int effect);
+    void reset_effect(int effect, const Post&); // skate2_rules: effectfinished now
+    void received(int effect, const Post&);     // skate2_rules: effectfinished { Effect } was delivered
     // true when the move waits for a transition (it runs later from update / an effect's end), false when it ran now
     bool teleport(double seconds, Move, const Post&);
     void loading_screen(bool open, bool instant);
@@ -272,6 +363,7 @@ public:
     // trick; 1up / spot_battle: score a line; hall_of_meat: bail). Player p scores 5000 - 1500 p; in S.K.A.T.E. player 0 copies
     // every trick and the others miss.
     bool auto_play = false;
+    bool online_mode = false; // ==== online ==== the lab's --online: the Online natives answer as in a network game (player 0 local)
     int rematches = 0;  // the end dialog answers Retry / Rematch (hudretry) this many times before Continue
     std::shared_ptr<const ChallengeDataProvider> self;
     void frame(ChallengeRuntime&, int frame);
@@ -305,6 +397,25 @@ public:
     void session_marker(bool) override {}
     void reset_dmos() override {}
     void hud_changed() override;
+    bool online() const override { return online_mode; }
+    int local_player() const override { return online_mode ? 0 : input_; }
+    void online_round_sync_point(ChallengeRuntime&, int) override { delayed_.push_back({1, {"onlinesynccomplete", ChallengeValue::table()}}); }
+    int min_players_for_voting() const override { return online_mode ? 99 : 3; } // as the online host: no voting
+    // ==== online ==== the lab's --skate2: a Skate 2 graph (ChallengeGame::skate2_graph). The lab also sets the runtime's
+    // skate2_rules before start (frame() sets it too). Auto-play's airs land with no spin; the copying player's line holds the
+    // armed pattern's trick.
+    bool skate2_mode = false;
+    bool skate2_graph() const override { return skate2_mode; }
+    std::optional<std::pair<int, bool>> finished_air(int id) const override {
+        if (!air_now_.contains(id)) return std::nullopt;
+        return std::make_pair(0, false);
+    }
+    bool pattern_matched(int id) const override {
+        const auto it = last_trick_.find(id);
+        return air_now_.contains(id) && pattern_ >= 0 && it != last_trick_.end() && it->second.first == pattern_;
+    }
+    void trick_pattern(bool active, int trick) override { pattern_ = active ? trick : -1; }
+    double hom_wipeout_score() const override { return last_hom_; }
 
 private:
     struct Event { int frame; std::string message; std::vector<std::pair<std::string, std::string>> fields; };
@@ -323,6 +434,9 @@ private:
     int last_central_ = 0;
     int dialog_frames_ = 0;
     std::map<int, double> seq_;
+    std::set<int> air_now_;   // skate2_mode: players whose air finished this frame
+    int pattern_ = -1;        // skate2_mode: the armed trick pattern
+    double last_hom_ = 0;     // skate2_mode: HOM.GetHOMScore
     std::string policy_state_;
     int policy_frames_ = 0, set_trick_ = 10;
     void policy(ChallengeRuntime&);

@@ -162,6 +162,117 @@ std::optional<std::pair<std::uint32_t, std::uint32_t>> accessor(const Image& img
     return std::make_pair(origin->value, 1u);
 }
 
+// ==== online ==== The online modes' row accessor is not a leaf. It asks the tab accessor for the tab's category and, for
+// the Multiplayer tab, calls a chooser that returns one of several row lists by the session's state (host or not, lobby or
+// round, team game ...); every other tab reads a plain table (TU3 ONLINE_FREESKATE 0x825E83B8: chooser 0x8261FCB0, table
+// 0x82205C88, 8 slots a tab; ONLINE_CHALLENGE 0x825E8448: chooser 0x8261FF58, table 0x82205E10, 9 slots a tab).
+// The address the plain path loads for tab r31 and slot r30:
+std::optional<std::uint32_t> indexed_address(const Image& img, std::uint32_t start, std::uint32_t tab, std::uint32_t slot) {
+    std::array<std::optional<std::uint32_t>, 32> regs{};
+    regs[31] = tab;
+    regs[30] = slot;
+    for (unsigned k = 0; k < 16; ++k) {
+        const auto w = img.word(start + k * 4);
+        if (!w) return std::nullopt;
+        const unsigned op = *w >> 26, rd = (*w >> 21) & 31, ra = (*w >> 16) & 31, rb = (*w >> 11) & 31;
+        const auto simm = static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(*w & 0xffff)));
+        switch (op) {
+        case 14: if (ra && !regs[ra]) return std::nullopt; regs[rd] = (ra ? *regs[ra] : 0u) + simm; break;
+        case 15: if (ra && !regs[ra]) return std::nullopt; regs[rd] = (ra ? *regs[ra] : 0u) + (simm << 16); break;
+        case 21: {
+            if (!regs[rd]) return std::nullopt;
+            const unsigned sh = (*w >> 11) & 31, mb = (*w >> 6) & 31, me = (*w >> 1) & 31;
+            const std::uint32_t mask = mb <= me ? ((0xffffffffu >> mb) & (0xffffffffu << (31 - me)))
+                                                : ((0xffffffffu >> mb) | (0xffffffffu << (31 - me)));
+            regs[ra] = std::rotl(*regs[rd], static_cast<int>(sh)) & mask;
+            break;
+        }
+        case 31: {
+            const unsigned xo = (*w >> 1) & 1023;
+            if (xo == 266) { if (!regs[ra] || !regs[rb]) return std::nullopt; regs[rd] = *regs[ra] + *regs[rb]; break; }
+            if (xo == 23) { if ((ra && !regs[ra]) || !regs[rb]) return std::nullopt; return (ra ? *regs[ra] : 0u) + *regs[rb]; }
+            return std::nullopt;
+        }
+        default: return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+struct DynamicRows { std::uint32_t table{}, stride{}; std::vector<std::vector<std::uint32_t>> variants; };
+std::optional<DynamicRows> dynamic_rows(const Image& img, std::uint32_t function, std::size_t item_count) {
+    if (img.word(function) != 0x7d8802a6u) return std::nullopt; // mflr r12: a function that calls
+    std::optional<std::uint32_t> plain, chooser;
+    for (unsigned k = 1; k < 48; ++k) {
+        const auto at = function + k * 4;
+        const auto w = img.word(at);
+        if (!w || *w == 0x4e800020u) break;
+        const unsigned op = *w >> 26;
+        if (op == 16 && !plain) // the first conditional branch: "not the Multiplayer tab", to the plain table
+            plain = at + static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(*w & 0xfffc)));
+        else if (op == 18 && (*w & 3) == 1 && plain && !chooser && at < *plain) { // bl chooser, before the plain path
+            auto offset = static_cast<std::int32_t>(*w & 0x03fffffcu);
+            if (offset & 0x02000000) offset -= 0x04000000;
+            chooser = at + static_cast<std::uint32_t>(offset);
+        }
+    }
+    if (!plain || !chooser || !img.inside(*chooser)) return std::nullopt;
+    const auto origin = indexed_address(img, *plain, 0, 0), next_slot = indexed_address(img, *plain, 0, 1), next_tab = indexed_address(img, *plain, 1, 0);
+    if (!origin || !next_slot || !next_tab || *next_slot != *origin + 4 || *next_tab <= *origin) return std::nullopt;
+    const auto stride = (*next_tab - *origin) / 4;
+    if (stride < 2 || stride > 16) return std::nullopt;
+    DynamicRows out{*origin, stride, {}};
+    // The chooser's lists: each `lis rX, hi` / `addi r3, rX, lo` that points at item indices ended by -1.
+    std::array<std::optional<std::uint32_t>, 32> regs{};
+    for (unsigned k = 0; k < 160; ++k) {
+        const auto w = img.word(*chooser + k * 4);
+        if (!w || (k && *w == 0x7d8802a6u)) break; // the next function
+        const unsigned op = *w >> 26, rd = (*w >> 21) & 31, ra = (*w >> 16) & 31;
+        const auto simm = static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(*w & 0xffff)));
+        if (op == 15 && ra == 0) regs[rd] = simm << 16;
+        else if (op == 14 && ra && regs[ra]) {
+            const auto value = *regs[ra] + simm;
+            regs[rd] = value;
+            if (rd != 3) continue;
+            std::vector<std::uint32_t> list;
+            bool ended = false;
+            for (std::uint32_t s = 0; s < 16; ++s) {
+                const auto v = img.word(value + s * 4);
+                if (!v) break;
+                if (*v == 0xffffffffu) { ended = true; break; }
+                if (*v >= item_count) break;
+                list.push_back(*v);
+            }
+            if (ended && !list.empty() && std::find(out.variants.begin(), out.variants.end(), list) == out.variants.end())
+                out.variants.push_back(std::move(list));
+        } else if (op == 14 || op == 15 || op == 32) regs[rd].reset(); // overwritten with something not followed here
+    }
+    if (out.variants.empty()) return std::nullopt;
+    return out;
+}
+
+// The mode title out of a title function that is not a leaf (the online modes return the team title or the plain one).
+std::optional<std::string> coded_title(const Image& img, std::uint32_t function) {
+    std::array<std::optional<std::uint32_t>, 32> regs{};
+    std::optional<std::string> team;
+    for (unsigned k = 0; k < 40; ++k) {
+        const auto w = img.word(function + k * 4);
+        if (!w || (k && *w == 0x7d8802a6u)) break;
+        const unsigned op = *w >> 26, rd = (*w >> 21) & 31, ra = (*w >> 16) & 31;
+        const auto simm = static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(*w & 0xffff)));
+        if (op == 15 && ra == 0) regs[rd] = simm << 16;
+        else if (op == 14 && ra && regs[ra]) {
+            const auto value = *regs[ra] + simm;
+            regs[rd] = value;
+            if (const auto text = img.cstr(value); text && text->starts_with("ID_CROSSBAR_") && text->ends_with("_MODE_TITLE")) {
+                if (text->find("_TEAM_") == std::string::npos) return text;
+                if (!team) team = text;
+            }
+        } else if (op == 14 || op == 15 || op == 32) regs[rd].reset();
+    }
+    return team;
+}
+
 std::string mode_key(const CrossbarMode& mode) {
     auto main_has = [&](std::string_view name) {
         for (const auto& t : mode.tabs)
@@ -216,7 +327,13 @@ CrossbarTables CrossbarTables::extract(std::span<const std::uint8_t> bytes, std:
         if (!code(tabs_fn) || !code(rows_fn) || tabs_fn == rows_fn) continue;
         const auto tabs = accessor(img, tabs_fn, false);
         if (!tabs) continue;
-        const auto rows = accessor(img, rows_fn, true);
+        auto rows = accessor(img, rows_fn, true);
+        std::vector<std::vector<std::uint32_t>> variants; // ==== online ==== the online modes' Multiplayer lists
+        if (!rows)
+            if (auto dynamic = dynamic_rows(img, rows_fn, out.items.size())) {
+                rows = std::make_pair(dynamic->table, dynamic->stride);
+                variants = std::move(dynamic->variants);
+            }
         if (!rows) continue;
         std::optional<std::uint32_t> count;
         std::optional<std::string> title;
@@ -230,9 +347,17 @@ CrossbarTables CrossbarTables::extract(std::span<const std::uint8_t> bytes, std:
             if (v->value >= 1 && v->value <= 16) { if (!count) count = v->value; }
             else if (auto t = img.cstr(v->value); t && !t->empty() && !title) title = *t;
         }
+        if (!title && !variants.empty())
+            for (std::size_t s = i + 2; s < i + 1 + vtable_span && !title; ++s)
+                if (const auto slot = word_at(s); code(slot)) title = coded_title(img, slot);
         if (!count || !title) continue;
         CrossbarMode mode;
         mode.title = *title;
+        for (const auto& list : variants) {
+            std::vector<std::string> names;
+            for (const auto index : list) names.push_back(out.items[index].name);
+            mode.variants.push_back(std::move(names));
+        }
         mode.slots = rows->second;
         mode.vtable = base + static_cast<std::uint32_t>(i * 4) - 4;
         bool ok = true;
@@ -427,6 +552,14 @@ CrossbarMenuModel::CrossbarMenuModel(const CrossbarTables& tables, const AptLoca
     quit_challenge_item_.name = "QuitChallenge";
     quit_challenge_item_.label = "##Quit Challenge";
     quit_challenge_item_.help = "##Quit the current challenge";
+    // ==== online ==== Leave Challenge: a PC addition of the Skate 2 Rust port (its pause menu's row above Quit Game), which TU3
+    // does not have. HOST (the user: "its not in skate 3 so just add it above the quit section and just reuse the icon for
+    // it"): Quit Session's row with its own name and label, listed above Quit Session while facts.online_leave.
+    if (const auto* leave_source = tables.item("QuitSession")) leave_challenge_item_ = *leave_source;
+    leave_challenge_item_.name = "LeaveChallenge";
+    leave_challenge_item_.label = "##Leave Challenge";
+    leave_challenge_item_.help = "##Leave the challenge and wait in the lobby";
+    leave_challenge_item_.sub_option_kind = -1;
 }
 
 bool CrossbarMenuModel::set_mode(std::string_view key) {
@@ -470,18 +603,70 @@ std::vector<const CrossbarItem*> CrossbarMenuModel::rows(int menu) const {
         out.push_back(&quit_challenge_item_);
         return out;
     }
-    for (const auto& name : tab.items) {
+    const bool online_tab = !mode_->variants.empty() && tab.category == "Multiplayer";
+    bool leave_listed = !(online_tab && facts.online_leave);
+    for (const auto& name : online_tab ? online_rows(tab) : tab.items) {
         if (name == "Project10" && !facts.project10_unlocked) continue;
+        if (!leave_listed && name == "QuitSession") { out.push_back(&leave_challenge_item_); leave_listed = true; } // above Quit Session
         if (const auto* item = tables_->item(name)) out.push_back(item);
     }
+    if (!leave_listed) out.push_back(&leave_challenge_item_);
+    // ==== online ==== HOST: Edit Skaters in a session's lobby. TU3's online modes have no such row (their Main tab holds
+    // the career profile only); the Skate 2 Rust port added one to its online pause menu (session/online/edit_skater.rs:
+    // offered while no round runs), and the user asked for it here (2026-11-16: "i cant edit skater now"). It is the
+    // Career mode's own row (MyCareerTeam: the team screen, Edit Skater under it), above Leave Challenge / Quit Session.
+    if (online_tab && !facts.online_round)
+        if (const auto* edit = tables_->item("MyCareerTeam"); edit && std::find(out.begin(), out.end(), edit) == out.end()) {
+            const auto quit = std::find_if(out.begin(), out.end(), [](const CrossbarItem* item) { return item->name == "LeaveChallenge" || item->name == "QuitSession"; });
+            out.insert(quit, edit);
+        }
     return out;
+}
+
+// ==== online ==== The online modes' Multiplayer rows. TU3's chooser (ONLINE_FREESKATE 0x8261FCB0, ONLINE_CHALLENGE
+// 0x8261FF58) picks a list by the session; this port's games are never team or ranked games and have no activities, which
+// leaves: a round under way = the mode's plain table (Player List, Contacts, Quit Session); the lobby = the list with Host
+// Options for the host (ONLINE_CHALLENGE's also has Start Challenge), the one without for everyone else.
+// INFERRED: which state takes which list is read off the lists' contents, not the chooser's conditions.
+const std::vector<std::string>& CrossbarMenuModel::online_rows(const CrossbarTab& tab) const {
+    if (facts.online_round) return tab.items;
+    const auto has = [](const std::vector<std::string>& list, std::string_view name) { return std::find(list.begin(), list.end(), name) != list.end(); };
+    const std::vector<std::string>* best = nullptr;
+    for (const auto& list : mode_->variants) {
+        if (has(list, "SwitchTeam") || has(list, "TeamRanked_Cancel_Matchmaking") || has(list, "SelectActivity") || has(list, "ReturnToLobby")) continue;
+        if (has(list, "HostOptions") != facts.online_host) continue;
+        if (!best || list.size() > best->size()) best = &list;
+    }
+    if (best) return *best;
+    // no list of that kind (ONLINE_FREESKATE has none without Host Options): the plain table, which is the guest's
+    return tab.items;
+}
+
+// ==== online ==== HOST: rows of the online modes this port has nothing behind (Xbox LIVE contacts and invites), and the
+// ones that would take the player out of the running game's world (the replay editor, the Trick Guide's scene, the career
+// profile). Host Actions is the host's (Make Session Private / Public).
+bool CrossbarMenuModel::online_row_enabled(std::string_view name) const {
+    if (name == "Contacts" || name == "XBLPartyInvite" || name == "ViewInvites" || name == "SignIn" || name == "ReplayEditor" || name == "TrickGuide" ||
+        name == "SkateProfileOffline") return false;
+    if (name == "HostOptions") return facts.online_host;
+    return true;
 }
 
 std::vector<const CrossbarTab*> CrossbarMenuModel::visible_tabs() const {
     std::vector<const CrossbarTab*> out;
-    for (const auto& tab : mode_->tabs)
-        if (!(facts.challenge_active && (mode_->key == "Career" || mode_->key == "CareerPark") && tab.category == "Multiplayer"))
-            out.push_back(&tab);
+    for (const auto& tab : mode_->tabs) {
+        if (facts.challenge_active && (mode_->key == "Career" || mode_->key == "CareerPark") && tab.category == "Multiplayer") continue;
+        // ==== online ==== HOST (the user: "the career section is still there with nothing to press in online, normally
+        // it's just not there at all"): TU3's tables give ONLINE_FREESKATE a Main tab (skate.Profile: Career) and a Create
+        // tab (Replay Editor), whose rows this port greys out. A tab of an online mode with no row to press is not shown.
+        if (!mode_->variants.empty()) {
+            bool usable = false;
+            for (const auto& name : tab.category == "Multiplayer" ? online_rows(tab) : tab.items)
+                if (tables_->item(name) && online_row_enabled(name) && !(name == "Project10" && !facts.project10_unlocked)) usable = true;
+            if (!usable) continue;
+        }
+        out.push_back(&tab);
+    }
     return out;
 }
 
@@ -515,6 +700,7 @@ bool CrossbarMenuModel::item_enabled(int option, int menu) const {
     const bool park = mode_->key == "CareerPark" || mode_->key == "FreePlayPark";
     const auto& name = r[static_cast<std::size_t>(option)]->name;
     if (park && (name == "SkateReel" || name == "SkateWith")) return false;
+    if (!mode_->variants.empty()) return online_row_enabled(name); // ==== online ====
     return true;
 }
 int CrossbarMenuModel::current_option_index() const { return option_.empty() ? 0 : option_[static_cast<std::size_t>(menu_)]; }
@@ -527,6 +713,8 @@ std::u16string CrossbarMenuModel::option_helper_description() const { // 0x8261E
     const auto* item = current_item();
     if (level_ == 2) {
         const int kind = sub_option_kind();
+        if (kind == 2 && !mode_->variants.empty()) // ==== online ==== Host Actions shows its privacy row only (below)
+            return sub_option_ == 0 ? localize(tables_->sub_option_helpers[2][1]) : std::u16string();
         if (kind >= 0 && static_cast<std::size_t>(kind) < tables_->sub_option_helpers.size() && sub_option_ >= 0 && sub_option_ < 6)
             return localize(tables_->sub_option_helpers[static_cast<std::size_t>(kind)][static_cast<std::size_t>(sub_option_)]);
         return {};
@@ -540,6 +728,10 @@ int CrossbarMenuModel::sub_option_kind() const {
 int CrossbarMenuModel::num_sub_options() const { // GetNumSubOptions 0x8261DB48: the kind's non-null labels
     const int kind = sub_option_kind();
     if (kind < 0 || static_cast<std::size_t>(kind) >= tables_->sub_option_labels.size()) return 0;
+    // ==== online ==== Host Actions (kind 2: Allow / Disable Challenge Proposals, Make Session Private / Public, Reset All
+    // Objects). HOST: the Skate 2 port's servers have no challenge proposals and no shared object reset, which leaves the
+    // privacy row.
+    if (kind == 2 && !mode_->variants.empty()) return 1;
     int n = 0;
     for (const auto& label : tables_->sub_option_labels[static_cast<std::size_t>(kind)]) if (!label.empty()) ++n;
     // Kind 0 (skate.Park) drops the last entry (Tutorial) unless the game-mode word 0x830B7AE8 is 1.
@@ -552,6 +744,8 @@ std::u16string CrossbarMenuModel::sub_option_name(int index) const { // GetSubOp
     if (kind < 0 || static_cast<std::size_t>(kind) >= tables_->sub_option_labels.size() || index < 0 || index >= 6) return {};
     if (kind == 4 && index == 0 && facts.trick_analyzer) return localize("ID_CROSSBAR_TRICK_ANALYZER_OFF");
     if (kind == 4 && index == 1 && facts.manual_meter) return localize("ID_CROSSBAR_MANUAL_METER_OFF");
+    if (kind == 2 && !mode_->variants.empty()) // ==== online ==== the label is what the row does next
+        return index == 0 ? localize(facts.online_private ? "ID_ONLINE_HUB_MAKE_PUBLIC_SLOT" : "ID_ONLINE_HUB_MAKE_PRIVATE_SLOT") : std::u16string();
     return localize(tables_->sub_option_labels[static_cast<std::size_t>(kind)][static_cast<std::size_t>(index)]);
 }
 bool CrossbarMenuModel::move_sub_option(int delta) { // StartHub ReceiveInput 0x8261B560, level 2: up/down wrap

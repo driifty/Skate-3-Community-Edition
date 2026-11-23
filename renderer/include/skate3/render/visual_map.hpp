@@ -43,7 +43,7 @@ inline constexpr std::uint32_t decal_clamp = 1u << 0;   // INFERRED by the Rust 
 inline constexpr std::uint32_t decal_shader = 1u << 1;  // Attribulator name starts with "environment.decal"
 inline constexpr std::uint32_t two_sided = 1u << 2;     // retail render flag 4 (INFERRED by the Rust writer)
 inline constexpr std::uint32_t dynamic_lit = 1u << 3;   // HOST: skater/board sun + ambient + normal map path (map.frag)
-inline constexpr std::uint32_t host_sun_lit = 1u << 14; // HOST (custom maps): a world receiver lit live by the sun and sky (SkateMaterial::host_sun_lit)
+inline constexpr std::uint32_t host_sun_lit = 1u << 25; // HOST (custom maps): a world receiver lit live by the sun and sky (SkateMaterial::host_sun_lit); bit 25 since the online merge (14 is skate2_sky)
 inline constexpr std::uint32_t hair_passes = 1u << 4;   // strand alpha blend, never a fixed alpha cutoff
 inline constexpr std::uint32_t native_world = 1u << 6; // original world PS input bank
 inline constexpr std::uint32_t native_frame = 1u << 5; // full-float authored T/B packed in S3SKTR05/06 vertex
@@ -60,10 +60,20 @@ inline constexpr std::uint32_t uv_scroll = 1u << 11;
 // TU3 treeanimate_defaultVS's sway (research/TREE_ANIMATION.md): map.vert moves the vertex by the three sine terms of m_params[0..2] (world
 // bank words 0, 48, 52), g_fAnimationTime and the TEXCOORD1.zw weights the vertex carries in decal_uv; o2 (the noise uv) goes to map.frag.
 inline constexpr std::uint32_t tree_animate = 1u << 12;
+// ==== skate 2 world ==== A Skate 2 environment material (research/SKATE2_WORLD.md): its light = the selected lightmap channel
+// squared x the chromaticity texture x 4.5 (Rust simple_materials.wgsl / building_material.wgsl, Skate 2's environment programs'
+// (4.5, 4.5, 4.5, 1.5) constant); reserved[0] = the chromaticity texture id | channel << 30. Drawn on map.frag's own path.
+inline constexpr std::uint32_t skate2_lightmap = 1u << 13;
+// ==== skate 2 world ==== Skate 2's sky dome (effect `sky`): map.vert centres it on the eye (SkyPresEntity::Update 0x827d4480 re-centres on
+// g_vViewPos), map.frag draws Skate 2's sky formula; decal = the detail (clouds) texture; reserved[1] stays the bank (sun direction).
+inline constexpr std::uint32_t skate2_sky = 1u << 14;
+// ==== skate 2 world ==== Skate 2's decal.default (decalzbias): blended, alpha test 16 / 255, pulled toward the camera (DEPTHBIAS -0.0001).
+inline constexpr std::uint32_t skate2_decal = 1u << 15;
 // TU3 cac_alpha (the Create-A-Skater Glasses): its default pass blends SrcAlpha / InvSrcAlpha (8307DE98) with depth test and WRITE
 // (8307DDAC), unlike every other blend the actor range holds (hair, vehicle glass: 8307DDD8, no write). Those triangles lead the
 // actor blend range (actor_blend_depth_count) and draw with the char blend pipeline that writes depth (research/CHARACTER_BLEND.md).
-inline constexpr std::uint32_t blend_depth_write = 1u << 13;
+// Bit 24 since the online merge of 2026-11-18 (main had 13, which the Skate 2 world flags hold; a CPU-only flag).
+inline constexpr std::uint32_t blend_depth_write = 1u << 24;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

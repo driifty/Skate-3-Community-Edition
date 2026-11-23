@@ -2750,6 +2750,55 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   `discord_presence::application_id` (empty = no status; the art is `private/branding/skate3-discord-1024.png`, made from
   skate3.ico). `--no-discord` turns it off; a `--hidden` run never sets it unless `--discord`. One `DISCORD` line in the
   log says what happened. ctest `discord_presence` runs the client against a stand-in Discord on a private pipe.
+- **Online play (HOST, 2026-11-15, `online_play.hpp`, `online_challenge.hpp`, `online/`; research/ONLINE.md):** config.ini
+  `online = on` (default off), `online_name`, `online_server` (empty = the build's own), `online_challenge`; or `--online`,
+  `--online-name N`, `--online-server HOST:PORT`, `--online-challenge NAME`. The game is a client of the Skate 2 PC port's
+  online servers (not TU3's own online). It starts OFFLINE (signed in, in no game); going online is TU3's route: pause,
+  Multiplayer, **Online Challenge Map**, which opens the Challenge Map screen with TU3's online listings: tabs Freeskate
+  (Solo Freeskate Here, the districts' locations), Versus (Quick Match, Spot Battle, Hall Of Meat Battle, S.K.A.T.E., 1-Up
+  and their spots) and Sessions (the games on the server); a spot's details offer Join Public Game / Create Private Game,
+  and Move to Challenge to the host of a session (everyone follows, across districts too). The other players show as their
+  own skaters under their names; the nearest one within 30 m is heard (its board's rolling, pops and landings, from the audio record its frames
+  carry, on TU3's second skater sound state: research/ONLINE.md). No object dropper in an online game. **F6** lists the other games in the game's popup (Join this game / Next
+  game / Stay here); a game on another district is joined by loading that district. Test aid `--online-join`: straight
+  into the district's public free skate. With `online_challenge = <name>` (a placed 1-Up, S.K.A.T.E., Spot Battle or Hall of Meat battle of the district: `1up_univ_02`,
+  `skate_univ_01`, `ots_univ_01_ol`, `hom_univ_01` ...; those the bank marks AvailableOnline) it joins or makes that
+  challenge's game and plays its rounds (the challenge runs on every game from each player's own facts; whoever made the
+  game's host starts it with Multiplayer > Start Challenge; test aid `--online-start SECONDS` starts it that long after a
+  second skater arrives). 1-Up games are shared with the Skate 2 PC
+  port's players (run against that game: every state change on the same tick). S.K.A.T.E., Spot Battle and Hall of Meat
+  are shared too when the user's Skate 2 data is found (config.ini `skate2_data`, or a `skate 2 data` folder beside the
+  game's): that port runs SKATE 2's scripts for them, and so does this one then (`missions/skate2_challenge.*`,
+  `--online-skate2 <skate,spot,hom|all|none>`, default all; whole games tick for tick against the real Rust game); without
+  the data they are games between players of this port. In an online game the pause menu is TU3's online crossbar mode
+  (Online Challenge Map on the Challenge Map screen, Start Challenge, Player List, Host Actions > Make Session Private /
+  Public, Quit Session = offline again, still signed in). In a lobby the HUD is TU3's: the "Challenge Lobby" / "Freeskate"
+  panel (the leaderboard HUD: the game type or location, a row a player, an arrow on the host) and Coach Frank's hints
+  (the tutorial callout movie, 10 s each). In a turn-based round the view is on the player whose turn it is: another
+  player's turn shows through that player's own camera (the frames carry every game's camera) and that player's tricks on
+  the trick display (the frames carry every game's trick HUD record). A round's screens are the game's own movies: the
+  spot's intro scene (its camera, grade and banner: `nis_show.hpp`), S.K.A.T.E.'s trick panel (already been done / set /
+  copy, `hud2/hudabd`) and big letters (`hud2/hudthrowmes`, 1-Up's too), the vote on a run in rounds of three or more
+  (`hud2/hudonlinevoting`: A Fail, B Whatevs, X Tight, Y Sick, keys 1 to 4); S.K.A.T.E. hides the normal trick display as TU3's
+  script does. 1-Up and S.K.A.T.E. end on
+  TU3's versus results screen. Player List is TU3's screen (the host: Kick, Make Host); Quit Session leaves at once.
+  Test aids: env `SKATE3_ONLINE_SHOTS=<dir>` + `SKATE3_ONLINE_SHOT_EVERY=<frames>` takes PNGs through a round, env
+  `SKATE3_ONLINE_VOTE=<0..3>` votes that on every run, env `SKATE3_ONLINE_TEST_PRIVATE=<seconds>` / `SKATE3_ONLINE_TEST_MOVE=<seconds>:<challenge>`
+  make the host turn the session private / move it, `--online-skate2 skate,spot,hom,race` also offers the Death Races (work in
+  progress: "all" leaves them out), env `SKATE3_ONLINE_TEST_LEAVE=<round tick>` leaves the round through the
+  pause menu's Leave Challenge row from that tick, env `SKATE3_ONLINE_TEST_CHAT=<line>` types that line through the chat
+  prompt (T in the game) and sends it (`SKATE3_ONLINE_TEST_CHAT_WAIT` seconds after the chat is enabled, default 3; PNGs
+  chat_prompt / chat_view / chat_heard in `SKATE3_ONLINE_SHOTS`), env `SKATE3_ONLINE_TEST_BURST=<ms>` delivers the other players' frames in
+  bursts that far apart (a jittery link; `--online-trace` then prints how evenly they move), env `SKATE3_ONLINE_TEST_BAIL=<round tick>[:<limit seconds>]` requests
+  a wipeout at that tick of a round (a wipeout in an online S.K.A.T.E. / Spot Battle turn ends after 5 s / 4 s, the Skate
+  2 port's rule). config.ini
+  `skate_barrier_break = on` is Skate 2's S.K.A.T.E. rule (getting off the board does not fail the attempt; a
+  quality-of-life mod of this branch). A `--hidden` run stays offline unless `--online`. Test
+  aids: `--online-trace`, `--online-start-alone`, `--online-pick` (join the first listed game), `--online-browse` (the popup
+  in a hidden run), `--online-1up-own` (1-Up games for this port's players only). The game always plays Skate 3's physics;
+  the protocol has no field for it, and a challenge's facts name the tricks by Skate 3's trick keys. The
+  build needs the private release key at build time (`private/online`, research/ONLINE.md "The build secret"). `ONLINE` /
+  `ONLINE_CHALLENGE` lines in the log say what happened. ctest `online_net`, `online_play_pose`, `online_challenges_lab`.
 - **Debug camera (`[dev] debug_camera = on`):** F2 freezes the game and flies TU3's own Manual Cam (`manual_cam.hpp`,
   CameraPresentation::UpdateManualCam 827A0490, a retail leftover: research/RETAIL_DEBUG_LEFTOVERS.md) with its Vault tuning
   (debugmanager D7EDBD362D7D2152): left stick flies (RT faster), right stick looks, D-pad up / down rises / sinks, D-pad left /

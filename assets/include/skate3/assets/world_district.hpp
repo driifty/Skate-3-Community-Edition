@@ -40,6 +40,10 @@ struct DistrictLoadOptions {
     // Texture names this stream's materials use but does not hold, resolved from another stream (the proxy world's trees and
     // alpha-tested models use the full district's textures: pass that District::textures). Appended to the map, shared.
     const std::unordered_map<std::string, std::shared_ptr<const GpuTexture>>* shared_textures = nullptr;
+    // ==== skate 2 world ==== more stream directories read into the same district (Skate 2's dynamic hulls: mission streams of
+    // missions.big that complete the world, skate2_world.hpp skate2_free_roam_hulls): their Pres / Sim assets after the main stream's,
+    // each stream in its own ATOC order; geometry, collision and rails assemble with the district's. Hull arenas are in world space.
+    std::vector<WorldArchive*> extra_streams;
 };
 
 struct DistrictReadStats {
@@ -115,6 +119,8 @@ struct WorldSky {
     std::vector<SkateVertex> vertices;   // material 0, normal / lightmap / decal / frame zero
     std::vector<std::uint32_t> indices;
     std::array<SkateTexture, 2> textures; // diffuse, sun gradient (originals, rgba empty)
+    // ==== skate 2 world ==== Skate 2's sky.default also binds `detail` (the sky_detail clouds; Skate 3's sky has none)
+    std::optional<SkateTexture> detail;
     std::string model, texture_set, shader;
     std::size_t other_meshes = 0;          // meshes of the sky model besides the dome (background scenery)
     // Those meshes as world geometry (world space, world materials with their retail blocks, textures from the texture set by name
@@ -138,6 +144,13 @@ struct WorldWater {
 };
 std::optional<WorldWater> load_world_water(const AttribDatabase&, const std::filesystem::path& big_dir, std::string_view stream,
                                            const std::vector<std::filesystem::path>& packs = {});
+
+// ==== skate 2 world ==== The sky / water builders behind load_world_sky / load_world_water, from the model and texture-set RX2
+// bytes already read (Skate 2's DIST_skybox / DIST_Water in its miscboot.big, research/SKATE2_WORLD.md). Throw like the loaders.
+WorldSky build_world_sky(const std::string& model_name, const std::vector<std::uint8_t>& model_bytes, const std::string& texture_set_name,
+                         const std::vector<std::uint8_t>& texture_bytes);
+WorldWater build_world_water(const std::string& model_name, const std::vector<std::uint8_t>& model_bytes, const std::string& texture_set_name,
+                             const std::vector<std::uint8_t>& texture_bytes);
 
 // A world model (RX2 model + its texture set RX2) read whole as a small map in world space, as the water model is: every mesh with
 // triangles, the district's per-mesh rules (process_model: vertices, retail material block, frames) and the textures of the set

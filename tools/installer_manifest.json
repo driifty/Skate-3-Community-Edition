@@ -538,6 +538,42 @@
           "used_by": "the follow-the-leader host character of ftl_univ_* (HostCharacter 104, character spawn giovanni_reda). PROVISIONAL: current converter requires the sibling recomp tree and is not an in-repo ISO/default.xex-only producer; do not ship this generated model. Other FTL leader models are not produced."
         }
       ]
+    },
+    "online": {
+      "inputs": [
+        {
+          "path": "private/online/release-secret.txt, private/online/release-server.txt (build-time only)",
+          "status": "scripted-external",
+          "producer": "the Skate 2 Rust port's release key and default server address, supplied by the user (2026-11-15); online/tools/release_gen.cpp (skate3_online_release_gen, a build step) derives the release's build secret into <build>/online/generated/online_release.inc. Not a retail game file and never shipped or committed; without it the build gets the development secret and no release server takes it",
+          "used_by": "online play (online/, tools/deck_viewer/online_play.hpp, research/ONLINE.md): the handshake with the Skate 2 Rust port's dedicated servers",
+          "check": "the build prints 'online: release <version>, build <id>'; the server prints the same build id at start. skate3_online_probe signs in."
+        },
+        {
+          "path": "data/anim/SkaterPresentationDB.abin (the presentation skeleton as the wire's bone order)",
+          "status": "retail-direct",
+          "used_by": "online_play::Rig::make: the Skate 2 hierarchy's order derived from the retail Skate 3 skeleton and checked against known indices",
+          "check": "the deck viewer log 'ONLINE rig: 131 presentation bones, wire order checked'"
+        },
+        {
+          "path": "tools/deck_viewer/online_play.hpp wire_extras (21 bones' rest pose) and districts (free skate location names)",
+          "status": "provisional",
+          "producer": "typed in: Skate 2's RIG_TPOSE locals of the 21 bones Skate 3's skeleton lacks (HEADEND and the hair bones), which this game has to send; and the freeskate_<district>_<area> challenge collection names, not yet enumerated from db.big challengebanks",
+          "used_by": "the pose this game sends; the lobby it joins"
+        },
+        {
+          "path": "<Skate 2 data>/data/content/createacharacter.big, marquee.big (optional, user-supplied Skate 2 game data, read in place)",
+          "status": "retail-direct",
+          "producer": "the user's own Skate 2 game data, extracted (the folder the shared online games' data/db/db.big is found in: SKATE2_DATA, or a 'skate 2 data/data' folder up the tree). Never converted, copied or shipped. PROVISIONAL: the disc image (.iso, XDVDFS) is not read in place yet.",
+          "used_by": "==== skate 2 world ==== San Vanelona (map stem SanVanelona: world stream BAM, BAM_Sim.loc, sky / water, proxy world; assets/skate2_world.hpp, viewer/src/debug_viewer.cpp) and Skate 2's own online games there (Skate 2's challenge bank, missions.big hulls, global locators, English strings; tools/deck_viewer/skate2_online_places.hpp, online_challenge.hpp load_skate2_own; research/SKATE2_WORLD.md). Without it the world and the Skate 2 tab are absent.",
+          "check": "skate3_district_check x x x --stream '<Skate 2 data>/content/worldbam.big' BAM prints '285 Pres cells, 284 Sim cells, 1862 models, 42719 meshes ... 792 collision meshes, 36058 rails'; the deck viewer on <maps>/SanVanelona.skate logs 'WORLD_DISTRICT SanVanelona from ...worldbam.big:BAM' and 'WORLD_DISTRICT start F_WF_Waterfront (Skate 2 BAM_Sim.loc)'"
+        },
+        {
+          "path": "data/content/marquee.big, data/content/createacharacter.big + DLC packs, data/big/db.big, data/big/shaders_final.big (another Skate 3 player's skater)",
+          "status": "retail-direct",
+          "used_by": "online: every other Skate 3 player's look, built at run time from this game's own data by the name / part ids its Recipe carries (tools/deck_viewer/online_looks.hpp, marquee_skater.hpp, cas_live_skater.hpp build_for_puppet)",
+          "check": "the deck viewer log 'ONLINE look for puppet N built: ...' and 'ONLINE looks: N puppet(s) swapped in ... ms'"
+        }
+      ]
     }
   },
   "next": [

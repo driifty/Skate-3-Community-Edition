@@ -102,19 +102,38 @@ public:
     void set_missing_native(MissingNative fallback) { missing_ = std::move(fallback); }
     std::vector<ChallengeValue> missing_native(const std::string& name, std::span<const ChallengeValue> args);
 
-    void start(const std::string& initial_state = "initial"); // queues the change into the initial state
+    // Queues the change into the initial state and delivers it; with `deliver` false it waits in the queue for the
+    // host's first flush (the online round: the graph starts in the first tick).
+    void start(const std::string& initial_state = "initial", bool deliver = true);
     void post(std::string message, ChallengeValue fields = ChallengeValue::table());
     void change_state(const std::string& state);               // ChangeState, from a native or the host
     // One 60 Hz frame: timers count down (expiries post timerexpired), then queued messages and state changes are delivered.
     void tick();
     // Deliver what is queued without advancing timers (after the host posts events mid-frame).
     void pump();
+    // The timers' half of tick(): countdowns step and expiries post timerexpired; nothing is delivered. A host that
+    // orders a frame's posts itself (the online round: mission messages, timers, effects, triggers, then the flush)
+    // calls this and pump() in place of tick().
+    void advance_timers();
+    // Called for every message as it is delivered, before the graph's handlers: the game's own listeners (TU3's
+    // objective manager, teleport manager and presentation director hear a message as the queue reaches it; what they
+    // post goes to the queue's tail).
+    using Receiver = std::function<void(const std::string& message, const ChallengeValue& fields)>;
+    void set_receiver(Receiver receiver) { receiver_ = std::move(receiver); }
 
     // ChallengeTimer (0x82D5C230 ...): ids from 1, frames = (int)(seconds * 60).
     int add_timer(double seconds, bool hud = false);
     void remove_timer(int id);
     bool reset_timer(int id, double seconds);
     std::optional<double> timer_seconds_left(int id) const;
+    // ==== Death Race ==== cChallengeTimerManager's count-up timers and pause (the Rust port's timers.rs): a count-up
+    // timer steps up a frame a tick and never expires; a paused timer does not step. timer_frames = its tick count.
+    int add_countup_timer();
+    void pause_timer(int id, bool paused);
+    std::optional<int> timer_frames(int id) const;
+    // Run by tick() between the timers and the flush: the managers the game updates after its timers (the race manager).
+    // A host that calls advance_timers() and pump() itself calls it where its own order has them.
+    std::function<void()> after_timers;
     struct TimerView { int id; int frames_left; bool hud; };
     std::vector<TimerView> timers() const;
 
@@ -125,6 +144,14 @@ public:
     const std::string& error() const { return error_; }
     std::vector<std::string> take_log();
     void log(std::string line) { log_.push_back(std::move(line)); }
+    bool trace_calls = false; // diagnostic: every native call into the log ("CALL Module.Name arguments")
+    // ==== online ==== A Skate 2 state graph run as the Skate 2 Rust port runs it (its challenge/runtime.rs, timers.rs), for a
+    // round that has to agree tick for tick with that port's games. Off (default): TU3's rules above. On:
+    //  - a message goes to the CURRENT state's handlers, then the global state's (runtime.rs handle_message); stateexit /
+    //    stateenter too, with { StateName } (enter_state: handle_local_message);
+    //  - an expired countdown is flagged and stays until the next update (timers.rs update: removed when flagged), so a
+    //    ResetCountdownTimer in between revives it (TimerManager::reset clears the flag).
+    bool skate2_rules = false;
 
     // The activity's persistent table, read back by the host (scores, letters, turn order ...).
     ChallengeValue vars_snapshot(int depth = 3) const;
@@ -136,7 +163,7 @@ public:
     static ChallengeValue read(lua_State*, int index, int depth = 4);
 
 private:
-    struct Timer { int frames = 0; bool removed = false; bool hud = false; };
+    struct Timer { int frames = 0; bool removed = false; bool hud = false; bool expired = false; bool count_up = false; bool paused = false; };
     struct Item { bool change = false; std::string name; ChallengeValue fields; };
     void deliver(const std::string& message, const ChallengeValue& fields);
     void run_handlers(const std::string& state, const std::string& message, int message_ref);
@@ -160,6 +187,7 @@ private:
     std::vector<std::string> log_;
     std::vector<std::unique_ptr<ChallengeNative>> natives_;
     MissingNative missing_;
+    Receiver receiver_;
     void install_missing_metatables();
 };
 

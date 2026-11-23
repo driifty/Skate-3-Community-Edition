@@ -22,6 +22,7 @@ add_library(skate3_assets STATIC
   src/hud_countdown.cpp
   src/hud_spotfound.cpp
   src/hud_leaderboard.cpp
+  src/hud_skate.cpp
   src/hud_leaderboard_contest.cpp
   src/hud_abd.cpp
   src/hud_party.cpp
@@ -79,6 +80,8 @@ add_library(skate3_assets STATIC
   src/jpeg.cpp
   src/skater_model.cpp
   src/big_archive.cpp
+  src/skate2_data.cpp
+  src/skate2_world.cpp
   src/attrib_vlt.cpp
   src/xenos_shader.cpp
   src/game_data.cpp

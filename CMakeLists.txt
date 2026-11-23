@@ -246,6 +246,9 @@ endif()
 if(SKATE3_BUILD_VIEWER)
   add_subdirectory(viewer)
 endif()
+# Online play: the client of the Skate 2 Rust port's dedicated servers (online/, research/ONLINE.md). Standalone:
+# no renderer or game data; the deck viewer links skate3_online_release.
+add_subdirectory(online)
 # The retail challenge runtime (research/CAREER_STORY.md) needs the mission Lua and the asset readers.
 if(TARGET skate3_missions AND TARGET skate3_assets)
   add_subdirectory(challenge)
