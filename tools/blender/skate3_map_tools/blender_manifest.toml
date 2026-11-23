@@ -1,0 +1,14 @@
+schema_version = "1.0.0"
+
+id = "skate3_map_tools"
+version = "0.1.0"
+name = "Skate 3 Map Tools"
+tagline = "Author custom Skate 3 maps: roles, grinds, challenges, baking"
+maintainer = "Skate 3 Community Edition"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-only"]
+
+[permissions]
+files = "Run the game exe; keep the trick list in the config folder"

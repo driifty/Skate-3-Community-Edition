@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import bpy
+
+from . import challenges, export_map, operators, props, tricks
+
+
+class _View3DPanel:
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Skate 3"
+
+
+def draw_material_rows(layout, material):
+    layout.prop(material, "s3ui_surface")
+    layout.prop(material, "s3ui_alpha")
+
+
+class S3_PT_map(_View3DPanel, bpy.types.Panel):
+    bl_label = "Map"
+    bl_idname = "S3_PT_map"
+
+    def draw(self, context):
+        layout, scene = self.layout, context.scene
+        layout.prop(scene, "s3ui_title")
+        layout.prop(scene, "s3ui_sky")
+        if scene.s3ui_sky == "Other":
+            layout.prop(scene, "s3ui_sky_other")
+        layout.prop(context.window_manager, "s3ui_overlay")
+        col = layout.column(align=True)
+        col.operator("s3.check_map", icon="CHECKMARK")
+        col.operator("s3.bake_lighting", icon="LIGHT")
+        col.operator("s3.play", icon="PLAY")
+
+
+class S3_UL_problems(bpy.types.UIList):
+    def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
+        row = layout.row(align=True)
+        row.label(text="", icon="ERROR" if item.severity == "error" else "INFO")
+        row.label(text=item.text)
+        if item.object_name:
+            op = row.operator("s3.focus_object", text=item.object_name, icon="RESTRICT_SELECT_OFF")
+            op.name = item.object_name
+
+
+class S3_PT_check_results(_View3DPanel, bpy.types.Panel):
+    bl_label = "Check Results"
+    bl_parent_id = "S3_PT_map"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        wm = context.window_manager
+        if not wm.s3ui_problems:
+            self.layout.label(text="Press Check My Map")
+            return
+        self.layout.template_list("S3_UL_problems", "", wm, "s3ui_problems", wm, "s3ui_problem_index", rows=4)
+
+
+class S3_PT_object(_View3DPanel, bpy.types.Panel):
+    bl_label = "Object"
+
+    @classmethod
+    def poll(cls, context):
+        return context.object is not None
+
+    def draw(self, context):
+        layout, obj = self.layout, context.object
+        role = export_map.role_of(obj)
+        layout.prop(obj, "s3ui_role")
+        layout.label(text=props.ROLE_INFO[role][1], icon="INFO")
+        if role == "grind":
+            layout.prop(obj, "s3ui_grind_type")
+        elif role == "spawn":
+            layout.prop(obj, "s3ui_default")
+        elif role == "challenge":
+            self.draw_challenge(layout, obj)
+        elif role == "challenge_part":
+            self.draw_part(layout, obj)
+
+    def draw_challenge(self, layout, obj):
+        layout.prop(obj, "s3ui_challenge")
+        info = challenges.type_info(obj.get("s3_challenge"))
+        if info is None:
+            layout.label(text="Pick a challenge type", icon="ERROR")
+            return
+        layout.label(text=info["desc"])
+        layout.prop(obj, "s3ui_title")
+        layout.prop(obj, "s3ui_description")
+        for s in info["settings"]:
+            if s["key"] in {"trick", "tricks"}:
+                self.draw_trick(layout, obj, s["key"])
+            else:
+                layout.prop(obj, "s3ui_" + s["key"])
+        parts = challenges.parts_of(obj)
+        box = layout.box()
+        box.label(text="Parts: " + (", ".join("%s x%d" % (k, n) for k, n in _count(parts).items()) or "none"))
+        for p in info["parts"]:
+            if p["required"] and p["part"] not in {x.get("s3_part") for x in parts}:
+                box.label(text="Missing: %s (the game places one)" % p["part"], icon="ERROR")
+        col = layout.column(align=True)
+        col.operator_menu_enum("s3.add_part", "part", text="Add Part", icon="ADD")
+        if info["main"] == "curve" and info["key"] == "death_race":
+            col.operator("s3.generate_gates", icon="MOD_ARRAY")
+        col.operator("s3.select_challenge", icon="RESTRICT_SELECT_OFF")
+
+    def draw_trick(self, layout, obj, key):
+        col = layout.column(align=True)
+        if not tricks.from_game():
+            col.label(text="Fallback list: press Refresh Trick List", icon="INFO")
+        row = col.row(align=True)
+        row.prop(obj, "s3ui_" + key)
+        op = row.operator("s3.pick_trick", text="", icon="VIEWZOOM")
+        op.target = "s3_" + key
+        op = row.operator("s3.clear_trick", text="", icon="X")
+        op.target = "s3_" + key
+        col.operator("s3.refresh_tricks", icon="FILE_REFRESH")
+
+    def draw_part(self, layout, obj):
+        layout.prop(obj, "s3ui_part")
+        root = challenges.challenge_root(obj.parent) if obj.parent else None
+        if root is None:
+            layout.label(text="Not parented to a challenge box", icon="ERROR")
+        else:
+            layout.label(text="Belongs to %s" % root.name)
+            layout.operator("s3.select_parent", icon="RESTRICT_SELECT_OFF")
+
+
+def _count(parts):
+    out = {}
+    for p in parts:
+        k = str(p.get("s3_part", "?"))
+        out[k] = out.get(k, 0) + 1
+    return out
+
+
+class S3_PT_material(_View3DPanel, bpy.types.Panel):
+    bl_label = "Material"
+
+    @classmethod
+    def poll(cls, context):
+        return context.object is not None and context.object.active_material is not None
+
+    def draw(self, context):
+        self.layout.label(text=context.object.active_material.name, icon="MATERIAL")
+        draw_material_rows(self.layout, context.object.active_material)
+
+
+class S3_PT_material_props(bpy.types.Panel):
+    bl_label = "Skate 3"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "material"
+
+    @classmethod
+    def poll(cls, context):
+        return getattr(context, "material", None) is not None
+
+    def draw(self, context):
+        draw_material_rows(self.layout, context.material)
+
+
+class S3_PT_grinds(_View3DPanel, bpy.types.Panel):
+    bl_label = "Grinds"
+
+    @classmethod
+    def poll(cls, context):
+        return context.object is not None and context.object.type == "MESH" and context.object.mode == "EDIT"
+
+    def draw(self, context):
+        layout = self.layout
+        col = layout.column(align=True)
+        col.operator("s3.mark_grind", icon="ADD")
+        col.operator("s3.clear_grind", icon="REMOVE")
+        col.operator("s3.select_grind", icon="RESTRICT_SELECT_OFF")
+        count = operators.count_grind_edges(context.object)
+        layout.label(text="%d grind edges marked" % count if count is not None else "Marked edges: press Select Grind Edges to count")
+        layout.prop(context.object, "s3ui_grind_type")
+
+
+class S3_PT_add(_View3DPanel, bpy.types.Panel):
+    bl_label = "Add"
+
+    def draw(self, context):
+        col = self.layout.column(align=True)
+        col.operator("s3.add_spawn", icon="EMPTY_SINGLE_ARROW")
+        col.operator("s3.add_out_of_bounds", icon="MESH_CUBE")
+        col.operator("s3.add_rail", icon="CURVE_PATH")
+        col.operator("s3.add_collision", icon="CUBE")
+        self.layout.menu("S3_MT_add_challenge", icon="OUTLINER_OB_EMPTY")
+
+
+classes = (S3_UL_problems, S3_PT_map, S3_PT_check_results, S3_PT_object, S3_PT_material, S3_PT_material_props, S3_PT_grinds, S3_PT_add)

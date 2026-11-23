@@ -35,3 +35,6 @@ __pycache__/
 /local/
 # Pinned third-party downloads made by SETUP (ReXGlue SDK, its disassembler source).
 /.deps/
+
+# Blender keeps the last save of a .blend beside it
+*.blend1
