@@ -1,3 +1,9 @@
+MAIN PUSHED TO GITHUB (2026-11-23, the bugfix-nov20b side session; user: "Push to GitHub" after the rounds 4-5 merge).
+- git fetch: GitHub main had nothing local main lacked (d46853d8), so no merge. Pushed d46853d8..4d6b9c62 (7 commits: the hurt
+  bounce, the Free Play pros, the trace mod's no-pad XInput answers, notes) and then this entry. No force.
+- Checked first: no tracked file under private/, local/ or work/, 7 small text files, no e-mail / key / password / webhook / user
+  path in the added lines. build-main ctest 223 / 223 at f49a9cb3. Playtest (build-dist) not rebuilt.
+
 BUGFIX-NOV20B ROUNDS 4-5 MERGED INTO MAIN f49a9cb3 (2026-11-23, same side session; user: "works merge ts right now" after playing
 the hurt bounce tester exe).
 - Main had not moved since the branch took it (d46853d8), so no catch-up merge; merged --no-ff as f49a9cb3. Brings: the hurt
