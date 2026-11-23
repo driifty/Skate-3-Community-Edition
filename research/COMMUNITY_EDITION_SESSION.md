@@ -5,6 +5,11 @@ as the record.
 
 ## Checkpoint 2026-11-23 (afternoon): Locations list, restriction toggles, curves, the auto-spliner (branch `custom-maps`)
 
+PUSHED: the user answered "Push it" to "Push custom-maps to the fork?". `git push -u origin custom-maps` (a new branch
+on the fork, no force; first push b0c4e37). Checked before it: origin/main has nothing the branch lacks, no tracked file
+under private/, local/ or work/, nothing over 2 MB, the commits carry the GitHub noreply identity. The fork's `main` on
+GitHub was NOT pushed (the question was about the branch): f281ba1 and 796754e are on GitHub only inside `custom-maps`.
+
 Two requests from the user after the brief was finished:
 
 1. "make the custom maps load from the location thing like how dlc maps show up". Done, commit cd52069: every map
