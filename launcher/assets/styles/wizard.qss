@@ -1,0 +1,49 @@
+QWizard,
+QWizard QWidget,
+QWizard QWizardPage,
+QWizard QFrame {
+    background: #101315;
+    color: #f4f5f6;
+    font-family: "Segoe UI";
+    font-size: 10pt;
+}
+QWizard QLabel { color: #f4f5f6; background: transparent; }
+QWizard QLabel#titleLabel { color: #ff7400; font-size: 20pt; font-weight: 800; }
+QWizard QLineEdit {
+    color: #f4f5f6;
+    background: #181d1f;
+    border: 1px solid #343e43;
+    border-radius: 6px;
+    padding: 10px 12px;
+    min-height: 20px;
+}
+QWizard QLineEdit:focus { border-color: #ff7400; }
+QPushButton,
+QToolButton {
+    color: #f4f5f6;
+    background-color: #242a2d;
+    border: 1px solid #343e43;
+    border-radius: 6px;
+    padding: 10px 18px;
+    min-width: 90px;
+}
+QPushButton:hover,
+QToolButton:hover { background-color: #30383c; border-color: #465157; }
+QPushButton:pressed,
+QToolButton:pressed { background-color: #3a4348; }
+QPushButton:disabled,
+QToolButton:disabled { color: #70787e; background-color: #1c2123; border-color: #292f32; }
+QPushButton#wizardPrimaryButton {
+    color: #101315;
+    background-color: #ff7400;
+    border-color: #ff7400;
+    font-weight: 800;
+}
+QPushButton#wizardPrimaryButton:hover { background-color: #ff892e; border-color: #ff892e; }
+QPushButton#wizardPrimaryButton:pressed { background-color: #df6500; border-color: #df6500; }
+QPushButton#wizardPrimaryButton:disabled { color: #5f4a3b; background-color: #603318; border-color: #603318; }
+QPushButton#wizardSecondaryButton {
+    color: #f4f5f6;
+    background-color: #242a2d;
+    border-color: #343e43;
+}

@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from .errors import LauncherError
+from .mod_manager import ModManager
+from .patch_format import validate_patch_file
+from .paths import AppPaths
+from .profile_manager import ProfileManager
+
+
+@dataclass(frozen=True)
+class RuntimePreparation:
+    profile: str
+    patch_mods: tuple[str, ...]
+    patch_files: int
+    proxy_installed: bool
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest().upper()
+
+
+def _atomic_copy(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        shutil.copy2(source, temporary)
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+class RuntimeManager:
+    def __init__(self, paths: AppPaths, profiles: ProfileManager, mods: ModManager):
+        self.paths, self.profiles, self.mods = paths, profiles, mods
+
+    @property
+    def runtime_assets(self) -> Path:
+        return self.paths.resources / "assets" / "runtime"
+
+    def prepare(self, executable: Path, profile_id: str) -> RuntimePreparation:
+        game_dir = executable.resolve().parent
+        proxy_source = self.runtime_assets / "XInput1_4.dll"
+        runtime_source = self.runtime_assets / "SCEPatchRuntime.dll"
+        if not proxy_source.is_file() or not runtime_source.is_file():
+            raise LauncherError("Community Edition native runtime files are missing. Rebuild the launcher.")
+
+        proxy_installed = self._ensure_proxy(game_dir, proxy_source)
+        profile = self.profiles.get(profile_id)
+        installed = self.mods.list()
+        ordered_ids = [mod_id for mod_id in profile.load_order if mod_id in profile.enabled_mods]
+        ordered_ids.extend(sorted(set(profile.enabled_mods) - set(ordered_ids)))
+
+        mods_root = game_dir / "Mods"
+        target = mods_root / "SCE"
+        stage = mods_root / f".sce-stage-{uuid.uuid4().hex}"
+        backup = mods_root / f".sce-backup-{uuid.uuid4().hex}"
+        patch_mods: list[str] = []
+        patch_count = 0
+        try:
+            (stage / "runtime").mkdir(parents=True, exist_ok=False)
+            shutil.copy2(runtime_source, stage / "runtime" / "SCEPatchRuntime.dll")
+            for mod_id in ordered_ids:
+                metadata = installed.get(mod_id)
+                if metadata is None or metadata.type != "patch":
+                    continue
+                source_root = (self.paths.mods / mod_id / "mod").resolve()
+                patch_paths = (
+                    sorted(
+                        path
+                        for path in source_root.rglob("*")
+                        if path.is_file() and path.suffix.casefold() == ".cea"
+                    )
+                    if source_root.is_dir()
+                    else []
+                )
+                if not patch_paths:
+                    raise LauncherError(f"Enabled patch mod {mod_id!r} contains no .cea patch files.")
+                for patch_path in patch_paths:
+                    resolved = patch_path.resolve()
+                    if source_root not in resolved.parents:
+                        raise LauncherError(f"Patch file escaped its installed mod directory: {patch_path}")
+                    validate_patch_file(resolved)
+                    relative = resolved.relative_to(source_root)
+                    destination = stage / "patches" / mod_id / relative
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(resolved, destination)
+                    patch_count += 1
+                patch_mods.append(mod_id)
+            manifest = {
+                "schema_version": 1,
+                "profile": profile.id,
+                "patch_mods": patch_mods,
+                "patch_files": patch_count,
+            }
+            (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            if target.exists():
+                os.replace(target, backup)
+            os.replace(stage, target)
+            if backup.exists():
+                shutil.rmtree(backup)
+        except Exception:
+            if target.exists() and backup.exists():
+                shutil.rmtree(target, ignore_errors=True)
+                os.replace(backup, target)
+            raise
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+            shutil.rmtree(backup, ignore_errors=True)
+        return RuntimePreparation(profile.id, tuple(patch_mods), patch_count, proxy_installed)
+
+    def _ensure_proxy(self, game_dir: Path, source: Path) -> bool:
+        destination = game_dir / "XInput1_4.dll"
+        marker = game_dir / ".sce-community-edition.json"
+        bundled_hash = _sha256(source)
+        if destination.exists():
+            current_hash = _sha256(destination)
+            if current_hash == bundled_hash:
+                marker.write_text(json.dumps({"schema_version": 1, "managed_xinput_sha256": bundled_hash}, indent=2) + "\n", encoding="utf-8")
+                return False
+            managed_hash = ""
+            try:
+                managed_hash = str(json.loads(marker.read_text(encoding="utf-8")).get("managed_xinput_sha256", ""))
+            except (OSError, json.JSONDecodeError, AttributeError):
+                pass
+            if current_hash != managed_hash:
+                raise LauncherError(
+                    "The game folder already contains an unmanaged XInput1_4.dll. "
+                    "Remove it or confirm it is the Community Edition proxy before launching."
+                )
+        _atomic_copy(source, destination)
+        marker.write_text(json.dumps({"schema_version": 1, "managed_xinput_sha256": bundled_hash}, indent=2) + "\n", encoding="utf-8")
+        return True

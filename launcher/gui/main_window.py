@@ -1,0 +1,345 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PyQt5.QtCore import QByteArray, QDir, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPropertyAnimation, QRectF, QRunnable, QSize, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
+from PyQt5.QtGui import QCloseEvent, QDesktopServices, QIcon, QMouseEvent, QPainterPath, QPixmap, QRegion, QResizeEvent
+from PyQt5.QtWidgets import QFileDialog, QInputDialog, QListView, QListWidgetItem, QMainWindow, QMessageBox, QSizePolicy, QWidget
+
+from backend.errors import ConfirmationRequired, LauncherError, ValidationError
+from backend.services import Services
+from generated.mainui import Ui_MainWindowForm
+from .titlebar import TitleBar
+from .tray import TrayController
+
+
+class WorkerSignals(QObject):
+    result = pyqtSignal(object)
+    error = pyqtSignal(object)
+
+
+class Worker(QRunnable):
+    def __init__(self, function: object):
+        super().__init__(); self.function = function; self.signals = WorkerSignals()
+
+    def run(self) -> None:
+        try: self.signals.result.emit(self.function())
+        except Exception as exc: self.signals.error.emit(exc)
+
+
+class MainWindow(QMainWindow):
+    game_exited = pyqtSignal(int)
+    EDGE = 7
+
+    def __init__(self, services: Services):
+        super().__init__()
+        self.services = services; self.selected_mod = ""; self.force_exit = False; self.details_animation = None
+        self.pool = QThreadPool.globalInstance(); self.last_verification = None
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setWindowTitle("Skate 3 Community Edition")
+        self.setWindowIcon(QIcon(str(services.paths.resources / "assets" / "branding" / "logo_orange.png")))
+        self.setMouseTracking(True); self.resize(1200, 750)
+        self.content = QWidget(self)
+        self.ui = Ui_MainWindowForm(); self.ui.setupUi(self.content)
+        self.setCentralWidget(self.content)
+        self.titlebar = TitleBar(self, services.paths.resources); layout = self.ui.titleHost.layout()
+        if layout is None:
+            from PyQt5.QtWidgets import QVBoxLayout
+            layout = QVBoxLayout(self.ui.titleHost); layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.titlebar)
+        self._style()
+        self._configure_home_layout()
+        self.ui.heroImage.set_source(str(services.paths.resources / "assets" / "images" / "community_header.png"))
+        self._connect(); self.clear_mod_details(); self.tray = TrayController(self, self.launch_game, services.paths.resources)
+        self.watcher = QFileSystemWatcher([str(services.paths.data), str(services.paths.profiles), str(services.paths.mods)])
+        self.watcher.directoryChanged.connect(lambda _: QTimer.singleShot(100, self.refresh))
+        self.game_exited.connect(self._on_game_exit)
+        self._restore_geometry(); self.refresh(); QTimer.singleShot(0, self.verify_async)
+
+    def _configure_home_layout(self) -> None:
+        self.ui.brandLabel.setPixmap(QPixmap(str(self.services.paths.resources / "assets" / "branding" / "logo_orange.png")).scaled(116, 116, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.ui.brandLabel.setFixedHeight(116)
+        self.ui.editionLabel.setText("COMMUNITY EDITION")
+        self.ui.sideLayout.setContentsMargins(14, 48, 14, 18)
+        self.ui.sideLayout.setSpacing(6)
+        self.ui.sideLayout.itemAt(2).spacerItem().changeSize(20, 108, QSizePolicy.Minimum, QSizePolicy.Fixed)
+        for widget in (self.ui.settingsButton, self.ui.controllersButton, self.ui.statusLabel, self.ui.profileStatusLabel):
+            widget.hide()
+        self.ui.homeLayout.setContentsMargins(32, 13, 32, 28)
+        self.ui.heroLayout.setContentsMargins(28, 12, 12, 12)
+        self.ui.heroLayout.setStretch(0, 1)
+        self.ui.heroLayout.setStretch(1, 1)
+        self.ui.heroCopy.setMinimumWidth(0)
+        self.ui.heroCopy.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.ui.heroImage.setMinimumWidth(0)
+        self.ui.heroImage.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.ui.verificationLabel.setMinimumWidth(0)
+        self.ui.verificationLabel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.ui.verificationLabel.setTextFormat(Qt.PlainText)
+
+    def _style(self) -> None:
+        QDir.addSearchPath("assets", str(self.services.paths.resources / "assets"))
+        qss = self.services.paths.resources / "assets" / "styles" / "main.qss"
+        if qss.exists(): self.setStyleSheet(qss.read_text(encoding="utf-8"))
+
+    def _update_window_mask(self) -> None:
+        if self.isMaximized() or self.isFullScreen():
+            self.clearMask(); return
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()), 6.0, 6.0)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
+    def _connect(self) -> None:
+        nav = [self.ui.homeButton, self.ui.modsButton, self.ui.profilesButton]
+        for index, button in enumerate(nav):
+            button.setCheckable(True); button.clicked.connect(lambda _=False, i=index: self.navigate(i))
+        self.ui.manageProfilesButton.clicked.connect(lambda: self.navigate(2)); self.ui.playButton.clicked.connect(self.launch_game)
+        self.ui.changeExeButton.clicked.connect(self.choose_executable); self.ui.browseExeButton.clicked.connect(self.choose_executable); self.ui.verifyExeButton.clicked.connect(self.verify)
+        self.ui.exeEdit.editingFinished.connect(self.save_launch_settings); self.ui.argsEdit.editingFinished.connect(self.save_launch_settings)
+        self.ui.profileCombo.currentIndexChanged.connect(self.select_profile); self.ui.importModButton.clicked.connect(self.import_mod)
+        self.ui.gridButton.clicked.connect(lambda: self.set_mod_view("grid")); self.ui.listButton.clicked.connect(lambda: self.set_mod_view("list"))
+        self.ui.openLogsButton.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.services.paths.logs))))
+        self.ui.modSearch.textChanged.connect(self.refresh_mods); self.ui.modList.currentItemChanged.connect(self.show_mod)
+        self.ui.modList.itemChanged.connect(self.mod_checkbox_changed)
+        self.ui.toggleModButton.clicked.connect(self.toggle_mod); self.ui.removeModButton.clicked.connect(self.remove_mod)
+        self.ui.createProfileButton.clicked.connect(self.create_profile); self.ui.renameProfileButton.clicked.connect(self.rename_profile); self.ui.duplicateProfileButton.clicked.connect(self.duplicate_profile); self.ui.deleteProfileButton.clicked.connect(self.delete_profile)
+        self.ui.importProfileButton.clicked.connect(self.import_profile); self.ui.exportProfileButton.clicked.connect(self.export_profile)
+        self.ui.profilesList.itemDoubleClicked.connect(lambda item: self.services.profiles.select(item.data(Qt.UserRole)) or self.refresh())
+        self.setAcceptDrops(True); self.navigate(0)
+
+    def navigate(self, index: int) -> None:
+        self.ui.pages.setCurrentIndex(index)
+        for i, button in enumerate([self.ui.homeButton, self.ui.modsButton, self.ui.profilesButton]): button.setChecked(i == index)
+
+    def refresh(self) -> None:
+        settings = self.services.settings.load(); mods = self.services.mods.list(); profiles = self.services.profiles.list(); active = settings["active_profile"]
+        profile = self.services.profiles.get(active)
+        valid = bool(self.last_verification and self.last_verification.path == settings["game"]["executable"] and self.last_verification.valid)
+        self.ui.statusLabel.setText("●  READY" if valid else "●  NOT READY"); self.ui.statusLabel.setStyleSheet("color:#73d895" if valid else "color:#f08b65")
+        self.ui.profileStatusLabel.setText(f"Profile: {profile.name}"); self.ui.modsCountLabel.setText(f"{len(profile.enabled_mods)} enabled / {len(mods)} installed")
+        self.ui.exePathLabel.setText(settings["game"]["executable"] or "No executable selected"); self.ui.exeEdit.setText(settings["game"]["executable"]); self.ui.argsEdit.setText(settings["game"]["launch_arguments"])
+        self.ui.workingDirLabel.setText(str(Path(settings["game"]["executable"]).parent) if settings["game"]["executable"] else "—")
+        self.ui.profileCombo.blockSignals(True); self.ui.profileCombo.clear()
+        self.ui.profilesList.clear()
+        for p in profiles:
+            self.ui.profileCombo.addItem(p.name, p.id); item = QListWidgetItem(f"{p.name}   ·   {len(p.enabled_mods)} enabled"); item.setData(Qt.UserRole, p.id); self.ui.profilesList.addItem(item)
+        self.ui.profileCombo.setCurrentIndex(max(0, self.ui.profileCombo.findData(active))); self.ui.profileCombo.blockSignals(False)
+        self.set_mod_view(settings["ui"].get("mod_view", "grid"), save=False)
+        self.ui.activityList.clear()
+        for event in self.services.activity.list(10): self.ui.activityList.addItem(f"{event['message']}   ·   {event['timestamp'][:16].replace('T', ' ')}")
+        self.refresh_mods()
+
+    def refresh_mods(self) -> None:
+        query = self.ui.modSearch.text().casefold(); active = self.services.settings.get("active_profile"); enabled = set(self.services.profiles.get(active).enabled_mods)
+        selected_item = None
+        self.ui.modList.blockSignals(True)
+        try:
+            self.ui.modList.clear()
+            for mod in self.services.mods.list().values():
+                searchable = " ".join([mod.name, mod.author, mod.type, *mod.tags]).casefold()
+                if query and query not in searchable: continue
+                item = QListWidgetItem(f"{mod.name}   v{mod.version}   ·   {mod.author}   [{mod.type}]")
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Checked if mod.id in enabled else Qt.Unchecked)
+                thumbnail = self.services.paths.mods / mod.id / "thumb.png"
+                if thumbnail.exists(): item.setIcon(QIcon(str(thumbnail)))
+                item.setData(Qt.UserRole, mod.id); self.ui.modList.addItem(item)
+                if mod.id == self.selected_mod: selected_item = item
+            if selected_item is not None:
+                self.ui.modList.setCurrentItem(selected_item)
+        finally:
+            self.ui.modList.blockSignals(False)
+        if selected_item is not None:
+            self.show_mod(selected_item)
+        elif self.selected_mod:
+            self.clear_mod_details()
+
+    def set_mod_view(self, mode: str, save: bool = True) -> None:
+        grid = mode == "grid"; self.ui.modList.setViewMode(QListView.IconMode if grid else QListView.ListMode); self.ui.modList.setFlow(QListView.LeftToRight if grid else QListView.TopToBottom); self.ui.modList.setWrapping(grid); self.ui.modList.setIconSize(QSize(112, 72) if grid else QSize(52, 36)); self.ui.modList.setGridSize(QSize(190, 125) if grid else QSize())
+        if save:
+            settings = self.services.settings.load(); settings["ui"]["mod_view"] = mode; self.services.settings.save(settings)
+
+    def show_mod(self, current: QListWidgetItem | None, _: object = None) -> None:
+        if not current:
+            self.clear_mod_details(); return
+        self.selected_mod = current.data(Qt.UserRole); mod = self.services.mods.get(self.selected_mod)
+        self.ui.detailTitle.setText(f"{mod.name}  ·  v{mod.version}")
+        runtime = "native memory-patch runtime" if mod.type == "patch" else "runtime unavailable"
+        self.ui.detailBody.setText(f"{mod.description or 'No description.'}\n\nAuthor: {mod.author}\nType: {mod.type} ({runtime})\nTags: {', '.join(mod.tags) or 'None'}\nDependencies: {', '.join(mod.dependencies) or 'None'}\nConflicts: {', '.join(mod.conflicts) or 'None'}\nWebsite: {mod.website or '—'}")
+        enabled = self.selected_mod in self.services.profiles.get(self.services.settings.get("active_profile")).enabled_mods
+        self.ui.toggleModButton.setText("Disable" if enabled else "Enable")
+        self.ui.toggleModButton.setEnabled(True); self.ui.removeModButton.setEnabled(True)
+        if self.ui.modDetails.maximumWidth() < 320:
+            self.details_animation = QPropertyAnimation(self.ui.modDetails, b"maximumWidth", self); self.details_animation.setDuration(180); self.details_animation.setStartValue(self.ui.modDetails.maximumWidth()); self.details_animation.setEndValue(360); self.details_animation.setEasingCurve(QEasingCurve.OutCubic); self.details_animation.start()
+
+    def clear_mod_details(self) -> None:
+        self.selected_mod = ""
+        if self.details_animation is not None:
+            self.details_animation.stop(); self.details_animation = None
+        self.ui.detailTitle.setText("Select a mod to inspect it")
+        self.ui.detailBody.setText("SCE package details, dependencies and runtime capability appear here.")
+        self.ui.toggleModButton.setText("Enable / Disable")
+        self.ui.toggleModButton.setEnabled(False); self.ui.removeModButton.setEnabled(False)
+        self.ui.modDetails.setMaximumWidth(0)
+
+    def mod_checkbox_changed(self, item: QListWidgetItem) -> None:
+        mod_id = item.data(Qt.UserRole)
+        if mod_id:
+            self._set_mod_enabled(mod_id, item.checkState() == Qt.Checked)
+
+    def choose_executable(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Select supported Skate 3 executable", "", "Executables (*.exe)")
+        if path: self.ui.exeEdit.setText(path); self.save_launch_settings(); self.verify_async()
+
+    def save_launch_settings(self) -> None:
+        settings = self.services.settings.load(); settings["game"].update(executable=self.ui.exeEdit.text().strip(), launch_arguments=self.ui.argsEdit.text().strip()); self.services.settings.save(settings); self.refresh()
+
+    def _work(self, function: object, success: object, failure: object | None = None) -> None:
+        worker = Worker(function); worker.signals.result.connect(success); worker.signals.error.connect(failure or (lambda exc: QMessageBox.critical(self, "Operation failed", str(exc)))); self.pool.start(worker)
+
+    def verify(self) -> None:
+        self.save_launch_settings(); self.verify_async(show_dialog=True)
+
+    def verify_async(self, show_dialog: bool = False) -> None:
+        if not self.services.settings.get("game.executable"):
+            self.last_verification = None; return
+        self.ui.verificationLabel.setText("Verifying executable…")
+        def done(result: object) -> None:
+            wrapped_hash = "\u200b".join(result.actual_hash[i:i + 8] for i in range(0, len(result.actual_hash), 8))
+            self.last_verification = result; self.ui.verificationLabel.setText(f"Verified SHA-256:\n{wrapped_hash}" if result.valid else result.error); self.refresh()
+            if show_dialog: (QMessageBox.information if result.valid else QMessageBox.warning)(self, "Executable verification", "Supported build verified." if result.valid else result.error)
+        self._work(self.services.launcher.verify, done)
+
+    def launch_game(self) -> None:
+        self.ui.playButton.setEnabled(False); self.ui.verificationLabel.setText("Verifying and launching…")
+        def done(process: object) -> None:
+            self.ui.playButton.setEnabled(True); self.ui.verificationLabel.setText(f"Running (PID {process.pid})"); self.tray.hide_for_game(self)
+        def failed(exc: Exception) -> None:
+            self.ui.playButton.setEnabled(True); QMessageBox.critical(self, "Cannot launch", str(exc))
+        self._work(lambda: self.services.launcher.launch(on_exit=lambda code: self.game_exited.emit(code)), done, failed)
+
+    def _on_game_exit(self, code: int) -> None:
+        self.show_and_raise(); self.ui.verificationLabel.setText(f"Game exited with code {code}"); self.refresh()
+
+    def show_and_raise(self) -> None:
+        self.show(); self.showNormal() if self.isMinimized() else None; self.raise_(); self.activateWindow()
+
+    def select_profile(self, index: int) -> None:
+        profile_id = self.ui.profileCombo.itemData(index)
+        if profile_id: self.services.profiles.select(profile_id); self.services.activity.add("profile_selected", f"Selected profile {profile_id}"); self.refresh()
+
+    def import_mod(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import SCE package", "", "Skate 3 mod (*.sce)")
+        if path: self._install_mod(Path(path))
+
+    def _install_mod(self, path: Path) -> None:
+        self.ui.importModButton.setEnabled(False); self.ui.importModButton.setText("Importing…")
+        def done(_: object) -> None:
+            self.ui.importModButton.setEnabled(True); self.ui.importModButton.setText("Import SCE"); self.refresh()
+        def failed(exc: Exception) -> None:
+            self.ui.importModButton.setEnabled(True); self.ui.importModButton.setText("Import SCE")
+            if isinstance(exc, ConfirmationRequired) and QMessageBox.question(self, "Replace installed mod", str(exc)) == QMessageBox.Yes:
+                self.ui.importModButton.setEnabled(False); self._work(lambda: self.services.mods.install(path, replace=True), done, lambda inner: QMessageBox.critical(self, "Import failed", str(inner))); return
+            QMessageBox.critical(self, "Import failed", str(exc))
+        self._work(lambda: self.services.mods.install(path), done, failed)
+
+    def toggle_mod(self) -> None:
+        if not self.selected_mod: return
+        profile = self.services.profiles.get(self.services.settings.get("active_profile")); enable = self.selected_mod not in profile.enabled_mods
+        self._set_mod_enabled(self.selected_mod, enable)
+
+    def _set_mod_enabled(self, mod_id: str, enable: bool) -> None:
+        profile = self.services.profiles.get(self.services.settings.get("active_profile"))
+        if (mod_id in profile.enabled_mods) == enable: return
+        try: self.services.mods.set_enabled(mod_id, profile.id, enable); self.refresh()
+        except ConfirmationRequired as exc:
+            if QMessageBox.question(self, "Resolve dependencies", str(exc)) == QMessageBox.Yes:
+                self.services.mods.set_enabled(mod_id, profile.id, enable, confirmed=True)
+            self.refresh()
+        except ValidationError as exc:
+            QMessageBox.warning(self, "Cannot change mod", str(exc)); self.refresh()
+
+    def remove_mod(self) -> None:
+        if not self.selected_mod: return
+        try: self.services.mods.remove(self.selected_mod)
+        except ConfirmationRequired as exc:
+            if QMessageBox.question(self, "Uninstall mod", str(exc)) != QMessageBox.Yes: return
+            self.services.mods.remove(self.selected_mod, confirmed=True)
+        self.clear_mod_details(); self.refresh()
+
+    def _selected_profile(self) -> str | None:
+        item = self.ui.profilesList.currentItem(); return item.data(Qt.UserRole) if item else None
+
+    def create_profile(self) -> None:
+        name, ok = QInputDialog.getText(self, "Create profile", "Name")
+        if ok and name.strip(): self.services.profiles.create(name); self.refresh()
+
+    def rename_profile(self) -> None:
+        pid = self._selected_profile()
+        if pid:
+            name, ok = QInputDialog.getText(self, "Rename profile", "Name", text=self.services.profiles.get(pid).name)
+            if ok: self.services.profiles.rename(pid, name); self.refresh()
+
+    def duplicate_profile(self) -> None:
+        pid = self._selected_profile()
+        if pid:
+            name, ok = QInputDialog.getText(self, "Duplicate profile", "New name")
+            if ok and name: self.services.profiles.duplicate(pid, name); self.refresh()
+
+    def delete_profile(self) -> None:
+        pid = self._selected_profile()
+        if pid and QMessageBox.question(self, "Delete profile", f"Delete {pid}?") == QMessageBox.Yes:
+            try: self.services.profiles.delete(pid); self.refresh()
+            except ValidationError as exc: QMessageBox.warning(self, "Cannot delete", str(exc))
+
+    def import_profile(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import profile", "", "JSON (*.json)")
+        if path:
+            try: self.services.profiles.import_profile(Path(path)); self.refresh()
+            except ValidationError as exc: QMessageBox.warning(self, "Import failed", str(exc))
+
+    def export_profile(self) -> None:
+        pid = self._selected_profile()
+        if pid:
+            path, _ = QFileDialog.getSaveFileName(self, "Export profile", f"{pid}.json", "JSON (*.json)")
+            if path: self.services.profiles.export_profile(pid, Path(path))
+
+    def dragEnterEvent(self, event: object) -> None:
+        if any(url.toLocalFile().lower().endswith(".sce") for url in event.mimeData().urls()): event.acceptProposedAction()
+
+    def dropEvent(self, event: object) -> None:
+        for url in event.mimeData().urls():
+            if url.toLocalFile().lower().endswith(".sce"): self._install_mod(Path(url.toLocalFile()))
+
+    def _restore_geometry(self) -> None:
+        settings = self.services.settings.load()["ui"]
+        if settings.get("geometry"):
+            try: self.restoreGeometry(QByteArray.fromBase64(settings["geometry"].encode("ascii")))
+            except Exception: pass
+        screen = self.screen().availableGeometry()
+        if not screen.intersects(self.frameGeometry()): self.move(screen.center() - self.rect().center())
+        if settings.get("maximized"): self.showMaximized()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        settings = self.services.settings.load(); settings["ui"]["geometry"] = bytes(self.saveGeometry().toBase64()).decode("ascii"); settings["ui"]["maximized"] = self.isMaximized(); self.services.settings.save(settings)
+        if self.services.launcher.running and self.tray.tray and not self.force_exit: event.ignore(); self.hide(); return
+        event.accept()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event); self._update_window_mask()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange: QTimer.singleShot(0, self._update_window_mask)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.LeftButton and not self.isMaximized() and hasattr(self.windowHandle(), "startSystemResize"):
+            x, y, w, h = event.x(), event.y(), self.width(), self.height(); edges = Qt.Edges()
+            if x <= self.EDGE: edges |= Qt.LeftEdge
+            elif x >= w - self.EDGE: edges |= Qt.RightEdge
+            if y <= self.EDGE: edges |= Qt.TopEdge
+            elif y >= h - self.EDGE: edges |= Qt.BottomEdge
+            if edges: self.windowHandle().startSystemResize(edges); return
+        super().mousePressEvent(event)
+

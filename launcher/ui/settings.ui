@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="UTF-8"?><ui version="4.0"><class>SettingsPage</class><widget class="QWidget" name="SettingsPage"><layout class="QVBoxLayout"><item><widget class="QLabel" name="title"><property name="text"><string>Game settings</string></property></widget></item></layout></widget><resources/><connections/></ui>

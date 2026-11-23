@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="UTF-8"?><ui version="4.0"><class>ModDetails</class><widget class="QWidget" name="ModDetails"><layout class="QVBoxLayout"><item><widget class="QLabel" name="title"><property name="text"><string>Mod details</string></property></widget></item></layout></widget><resources/><connections/></ui>

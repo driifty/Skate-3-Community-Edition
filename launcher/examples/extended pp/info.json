@@ -1,0 +1,12 @@
+{
+  "id": "1playerpp",
+  "name": "1 player party play",
+  "version": "1.0.0",
+  "author": "Community Edition",
+  "description": "extends range for party play number selection",
+  "type": "patch",
+  "dependencies": [],
+  "conflicts": [],
+  "min_launcher_version": "1.0.0",
+  "tags": ["Memory Patch", "party play"]
+}

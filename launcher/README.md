@@ -1,0 +1,164 @@
+# Skate 3 Community Edition
+
+A portable Windows launcher and community mod-library foundation for the fixed Skate 3 native PC build. **SCE** means **Skate 3 Community Edition**, and `.sce` is the Community Edition mod-package format. The project provides a PyQt5 desktop application, a fully headless CLI, profile-aware package management, dependency/conflict resolution, executable verification, native memory patches, local activity/logging, and a developer packager.
+
+The current release supports strict, reversible memory patches through a separately built native runtime. It deliberately does **not** execute WASM, overlay arbitrary files, detect controllers, or invent undocumented game settings. Those unsupported areas remain visibly marked unavailable in the UI.
+
+## Development setup
+
+Requires Windows, Python 3.10 or newer, and Visual Studio 2022 Build Tools with the x64 C++ workload for native builds.
+
+```powershell
+py -3.10 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+compile_ui.bat
+python main.py
+```
+
+The checked-in `ui/*.ui` files are the editable Qt Designer sources. `ui/main.ui` owns the primary window and its `QStackedWidget`; `gui/main_window.py` only binds behavior. Run `compile_ui.bat` after any Designer change. Never hand-edit `generated/*ui.py`.
+
+## Supported executable
+
+The launcher accepts one exact build:
+
+`7AC30ABCFDA538112BB051BDDEC5F4E69DF3F8E1FA06E5034EB9A6D94F1BBFDB`
+
+The first-run wizard requires this SHA-256. Verification is repeated before every launch and cannot be bypassed. Hashing is streamed in chunks. The selected absolute executable path and safely parsed launch arguments are portable settings; the game itself is never downloaded or updated.
+
+## CLI
+
+The CLI never imports PyQt or creates a window:
+
+```powershell
+python cli.py verify
+python cli.py launch --profile default
+python cli.py mods list
+python cli.py mods install my_mod.sce
+python cli.py mods enable example_mod --profile default --yes
+python cli.py mods remove example_mod --yes
+python cli.py profiles create "Vanilla"
+python cli.py profiles duplicate default "Testing"
+python cli.py profiles export default default.json
+python cli.py config get game.executable
+python cli.py config set game.executable "C:\Games\Skate3.exe"
+python cli.py activity list
+python cli.py logs --follow
+python cli.py snapshot --profile default
+python cli.py console
+```
+
+Put global `--json` or `--verbose` before the command. Exit code `0` means success, `2` means validation/operation failure, and `3` means explicit confirmation was required. Destructive or secondary dependency changes need `--yes`; automation is never prompted unexpectedly.
+
+The interactive console uses the same parser and services, with persistent history and completion. `snapshot` is the stable boundary intended for a future runtime: it returns the selected profile and immutable metadata for enabled installed mods.
+
+## Skate 3 Community Edition packages
+
+An `.sce` (Skate 3 Community Edition) package is a ZIP with no enclosing root directory:
+
+```text
+info.json
+thumb.png
+mod/
+  ...
+```
+
+Required metadata fields are `id`, `name`, `version`, and `type`. Dependency expressions use a lowercase mod ID followed by an optional PEP 440 constraint, for example `physics_core>=1.2,<2`. Unknown metadata fields are preserved. Classification names are `wasm`, `patch`, and `files`; `patch` is currently executable while `wasm` and `files` remain managed but unavailable.
+
+The validator rejects malformed archives, duplicate case-insensitive names, absolute/traversal paths, symlinks, invalid metadata/versions, non-PNG thumbnails, more than 10,000 entries, compressed packages over 512 MiB, and expanded packages over 1 GiB. Patch packages must contain at least one valid `.cea` file. Extraction occurs in staging and installation/replacement is transactional.
+
+Developer utility:
+
+```powershell
+python tools/sce_tool.py pack examples\example_mod example.sce
+python tools/sce_tool.py validate example.sce
+python tools/sce_tool.py inspect example.sce
+python tools/sce_tool.py pack examples\example_patch_mod example_patch.sce
+```
+
+The example thumbnail is a generated license-free placeholder. Run `python tools/generate_placeholders.py` if it is absent.
+
+## Native memory patches
+
+A patch mod may contain any number of `.cea` files below `mod/`. Each file may contain multiple assertions and writes:
+
+```asm
+[ENABLE]
+
+assert(skate3.exe+0x1234, 01 02 03 04)
+skate3.exe+0x1234:
+    db 90 90 90 90
+
+assert(skate3.exe+0x5678, AA BB)
+skate3.exe+0x5678:
+    db CC DD
+
+[DISABLE]
+
+skate3.exe+0x1234:
+    db 01 02 03 04
+
+skate3.exe+0x5678:
+    db AA BB
+```
+
+Offsets may be written as `+1234` or `+0x1234`; both are hexadecimal. Comments may start with `//`, `#`, or `;`. The supported syntax is deliberately limited to `[ENABLE]`, `[DISABLE]`, `assert(module+offset, bytes)`, an address label, and `db` bytes. Lua, allocation, includes, AOB scans, assembly instructions, and absolute addresses are rejected.
+
+Every enabled write must have an exact assertion and equally sized disable bytes. Before changing memory, the runtime validates every assertion in the file, confirms each target lies within a loaded 64-bit PE image, and checks for overlaps with already applied patches. Writes use temporary page protection and instruction-cache flushing; a failed file is rolled back. This makes version mismatches fail closed instead of writing to an unknown build.
+
+At launch, the launcher verifies the game executable and stages only the selected profile's enabled patch files into `Mods\SCE\patches`. `SCEPatchRuntime.dll` is placed in `Mods\SCE\runtime`, where the stable `XInput1_4.dll` proxy discovers it through its existing custom-DLL loader. Runtime activity is recorded in `Mods\SCE\patch-runtime.log`. The launcher will not overwrite an unrelated `XInput1_4.dll` already present in the game directory.
+
+## Profiles and dependencies
+
+Profiles contain only enabled mod IDs and a reserved `load_order` field for forward compatibility. Display, controller, and launch settings are global. `default` always exists and cannot be deleted. Imports receive a unique local ID and retain references to currently missing mods.
+
+Enabling recursively enables installed dependencies and disables declared conflicts after confirmation. Missing/version-incompatible dependencies and circular graphs block the operation. Disabling recursively identifies enabled dependents. Removal evaluates indirect dependents in every profile and applies accepted changes consistently.
+
+Changes made while the game runs are persisted immediately and staged on the next launch. There is no hot reload.
+
+## Portable data and concurrency
+
+Writable state lives beside the source tree or frozen executable:
+
+```text
+data/settings.json
+data/mods.json
+data/activity.json
+data/profiles/*.json
+data/logs/launcher.log
+mods/<mod-id>/
+```
+
+JSON schemas carry `schema_version`. Writes use a same-directory temporary file, flush/fsync, and atomic replacement. Corrupt JSON raises a visible error and is copied to `*.corrupt`. File locks protect read-modify-write operations across concurrent CLI processes and the GUI. The GUI watches state directories and refreshes after external changes. One GUI instance is allowed; multiple CLI instances are allowed.
+
+## GUI behavior
+
+The custom frameless title bar supports dragging, double-click maximize, minimize, maximize/restore, close, and native edge/corner resize. Geometry is restored and clamped to a visible screen. The Home page presents readiness, profile/mod counts, activity, and launch controls. Mods support search, drag/drop or picker import, inspection, enable/disable, and uninstall. Profiles support full lifecycle and import/export. Launch settings are functional; Display, Graphics, Audio, and Controller pages are honest previews pending verified integrations.
+
+On launch the app hides to `QSystemTrayIcon` when available, monitors the directly launched process asynchronously, and restores when it exits. Hashing and package work are service-isolated; production UI integration can move those calls to `QThreadPool` without changing backend APIs.
+
+## Tests
+
+```powershell
+python -m pytest
+```
+
+Tests cover hashing, missing executables, portable paths, atomic/concurrent settings writes, profile lifecycle/import/export, metadata and archive validation, memory-patch parsing/staging, traversal defense, transactional replacement rollback, dependency/conflict/cycle handling, multi-profile removal impact, CLI parsing, and JSON output. No real game executable is needed.
+
+For a GUI smoke test on Windows: install dependencies, compile UI, run `python main.py`, cancel the wizard if the supported executable is unavailable, and verify resizing/title-bar behavior. Full launch/tray behavior requires the exact supported executable.
+
+## Build
+
+`build.bat` builds and tests the independent `SCEPatchRuntime.dll`, compiles UI files, runs the Python tests, and invokes the PyInstaller spec. It produces one canonical `dist` folder containing console-free `Skate3CommunityEdition.exe`, console-enabled `Skate3CommunityEditionConsole.exe`, shared collected dependencies, `_internal`, and assets. Copy the generated folder as a unit; do not move either executable away from its portable data directory. The stable XInput proxy is bundled as an asset and is not rebuilt when patch support changes.
+
+## Architecture and future runtime
+
+- `backend/`: Qt-free storage, models, validation, profiles, dependencies, launching, and snapshots.
+- `console/`: shared parser/dispatcher, output, and interactive shell.
+- `native/patch_runtime/`: independent native parser and transactional memory-patch engine.
+- `ui/` and `generated/`: Designer source and compiled UI modules.
+- `gui/`: presentation/controllers, custom title bar, tray, and first-run flow.
+- `tools/sce_tool.py`: uses the launcher's exact package validator.
+
+A future native host can consume `Services.launch_snapshot()` and expose tightly controlled functions to WASM modules. The memory-patch runtime does not execute WASM or provide arbitrary scripting; those capabilities require a separate permissions model, lifecycle, compatibility checks, and sandbox policy.
+

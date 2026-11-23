@@ -1,0 +1,22 @@
+{
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "author": "Example Developer",
+  "description": "Custom Character Item",
+  "type": "cosmetics_texture",
+  "dependencies": [],
+  "conflicts": [],
+  "min_launcher_version": "1.0.0",
+  "tags": ["Example"],
+  "cosmetic_data":[
+    {
+      "image_file": "custom_skateboard.png",
+      "comsetic_category": "skateboard",
+      "model": "skateboard",
+      "name": "example skateboard",
+      "thumbnail": "thumb.png"
+    }
+  ]
+}
+

@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.test-tmp/
+build*/
+dist*/
+.native-build/
+data/*.json
+data/*.lock
+data/logs/
+data/profiles/*.json
+mods/*/
+*.spec.bak
+# the Python environment (never committed: launcher/README.md "Development setup")
+.venv/

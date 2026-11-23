@@ -1,0 +1,13 @@
+{
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "author": "Example Developer",
+  "description": "A managed, non-executable WASM placeholder demonstrating the SCE format.",
+  "type": "wasm",
+  "dependencies": [],
+  "conflicts": [],
+  "min_launcher_version": "1.0.0",
+  "tags": ["Example"]
+}
+
