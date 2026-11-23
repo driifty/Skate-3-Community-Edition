@@ -8813,7 +8813,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                             if(party&&party->running())bit4=party->context().hom_visuals;else
 #endif
-                            bit4=menu->game_settings().hom_mode==1&&!(mission_host&&mission_host->active_mission());} // HOST: a career challenge = 0x1C0
+                            {const auto* running=mission_host?mission_host->active_mission():nullptr; // HOST: a career challenge = 0x1C0
+                             // ==== custom maps ==== a custom map's Hall of Meat box has the bail presentation on (TU3: every Hall of Meat
+                             // challenge, ChallengeHOMManager 0x82568EE0; the port's career challenges keep it off): its target is the bail's score
+                             bit4=running?custom_set.has(running->id)&&running->family=="hall_of_meats":menu->game_settings().hom_mode==1;}}
                         const bool slowmo=bit4&&hom_bonus->broken_bone_slowmo();
                         if(slowmo&&!hom_camera_slowmo)std::cout<<"HOM broken-bone slow motion (camera WipeOut.SlowMo, shake) at tick "<<lab.ticks()<<'\n';
                         hom_camera_slowmo=slowmo;
@@ -11944,7 +11947,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // input word has bit 0x200, which 8275F430 sets out of challenges with Game Settings' Hall of Meat mode (0xFFFFF7F7);
                 // UpdateHoM 0x82774828 writes the score each tick of the bail, ReactivateScoring 0x82774648 hides it at the recovery.
                 // HOST: a career challenge running stands for 0x1C0 (the mission host keeps no Hall of Meat flag).
-                const bool word_200=!menu->active()&&menu->game_settings().hom_mode==1&&!(mission_host&&mission_host->active_mission());
+                const auto* hom_running=mission_host?mission_host->active_mission():nullptr; // ==== custom maps ==== and in a custom map's Hall of Meat box
+                const bool word_200=!menu->active()&&(hom_running?custom_set.has(hom_running->id)&&hom_running->family=="hall_of_meats":menu->game_settings().hom_mode==1);
                 if(party_bail_on&&!hom->showing()&&word_200&&!party_hom_bail){hom->set({});hom->show(true);std::cout<<"FREE_SKATE HoM score shown\n";}
                 if(party_bail_on)party_hom_bail=true;
                 else if(party_hom_bail){party_hom_bail=false;if(hom->showing()){hom->show(false);const auto& m=party_hom_metrics;

@@ -113,7 +113,7 @@ in a row; a trick of the right group, the wrong group, any group, outside the bo
 | Type | Headless (objectives forced, scores and places scripted) | In the game (hidden run) |
 | --- | --- | --- |
 | Own the Spot | Owned It, the HUD target is the box's own score | sign-up, poster, accept, Owned It, result saved in the map's results file |
-| Hall of Meat | Owned It; with the Kill It objectives, Killed It | sign-up, accept, Owned It, the retail end dialog |
+| Hall of Meat | Owned It; with the Kill It objectives, Killed It | sign-up, accept; a scripted ride into the platform's wall at 14 m/s: a real bail in the box, the game's bail HUD shows its score (3850), the objective completes when the bail is over: Owned It, the retail end dialog |
 | Own the Lot | the lot starts its activity; two 2000-point sequences: Owned It | the lot's sign-up starts the activity; HUD "Accumulation Target 0 / 3,000 pts" |
 | 1-Up | three turns against the pro's score model: Owned It | the turns run, the pro's targets come from the box's `pro_score` |
 | Street / Tranny contest | score over the box's own score: Owned It; under it: lost; no score to beat: Owned It | a 20 s round against one model contestant, then the results |
@@ -121,14 +121,13 @@ in a row; a trick of the right group, the wrong group, any group, outside the bo
 | Film | both clips: Owned It | Owned It |
 | Follow the Leader | leader in the end volume, then the player: Owned It | the physical leader rides the drawn route (125 m in 17 s, within about 1 m of the line) into the end box |
 | Death Race | finish under the kill time: Killed It; over it: Owned It; an AI first: lost | three racers leave the grid, ride their lines and finish after 29 s; the gate ribbons are drawn at the map's gates |
-| S.K.A.T.E. | (Party Play: not a career script) | Party Play starts it on the map: "Round 1, Player 1 ready" |
+| S.K.A.T.E. | (Party Play: not a career script) | from University: Party Play's setup, its S.K.A.T.E. list, the map's entry, travel to the map; the game starts there on the box ("Round 1, Player 1 ready"), the waiting player stands on the wait marker |
 
 Sign-up markers: every box has the glowing sign-up ribbon of its type over its start (10 drawn on the example map).
 
 Not measured by a script: how riding feels by hand, wheel and grind sounds by ear (the surface words are logged:
 `CUSTOM_MAP surface ...`), lip tricks on the coping, a challenge won by actually skating it (the objectives were
-forced or the scores scripted), a real Hall of Meat bail (a scripted ride into a wall only stops the skater; the
-objective's test itself is covered by `custom_challenges_rules`), a full S.K.A.T.E. game.
+forced or the scores scripted, except the Hall of Meat bail), a full S.K.A.T.E. game.
 
 ## Coordinates and units
 
@@ -219,7 +218,7 @@ speech lines or prop resets.
 | Type | Template | The box's places | Values put over the records | Objective test |
 | --- | --- | --- | --- | --- |
 | Own the Spot | the first retail spot with one spot volume | spot volume = the box, the others = the boundary | `PointRequirement` of the Owned and Kill It groups | retail |
-| Hall of Meat | `hom_dwtn_02_sp` | the volumes its objectives name = the box | none | written here: a bail that passes through the box and scores the points, complete when the bail is over (`ObjectiveHOM.GetScore`, the bail HUD's number) |
+| Hall of Meat | `hom_dwtn_02_sp` | the volumes its objectives name = the box | none | written here: a bail that passes through the box and scores the points, complete when the bail is over (`ObjectiveHOM.GetScore`, the bail HUD's number). The bail HUD and the broken-bone slow motion are on while the box runs (the port keeps them off in the retail career's Hall of Meat challenges) |
 | Own the Lot | lot `otl_dwtn_02` (catalogue entry only) + activity `otl_dwtn_02_accu_02` | scoring volume = the box, boundary | `FreeskateRequiredPoints`, `TimeLimit` | retail |
 | 1-Up | `1up_sksc_01` | none | `TimeLimit`, the pro's four `AIPathScoreThreshold*` | retail |
 | Contests | `vert_ind_01` (the game's one-round contest) | round boundary = the box | `RoundTime`; no `Competitors` when there is no score to beat | retail; the contestant to beat is the port's score model at the box's score (`ChallengeBridge::contest_rates`) |

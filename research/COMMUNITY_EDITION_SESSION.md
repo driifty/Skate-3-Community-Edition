@@ -36,6 +36,16 @@ In-game hidden runs (the scratch folder, a pro as the player, the test variant o
 - Hall of Meat, Film, Photo: forced objectives end "Owned It" with the retail end dialog; the photo scene plays at
   the camera part. Own the Lot: the lot starts its activity, HUD "Accumulation Target 0 / 3,000 pts". 1-Up: turns
   run against the pro's score model. Street contest: a 20 s round against one model contestant, then the results.
+- Hall of Meat with a real bail (a live pad script: get on the board, push, `launch 14` into the platform's wall inside the
+  box): WipeoutGround, the bail HUD shows 3850, "Owned It" when the bail is over. A wall hit at push speed only stops
+  the skater; `boost` does nothing in a live script, `launch` does. So the add-on's default scores (2000 / 6000) are of
+  the size a hard bail gives.
+- S.K.A.T.E. from the menu (University, `career/120:screen=PartyPlay`, 13 x right on the location row): Party Play's
+  S.K.A.T.E. list ends with the custom maps' boxes; A travels to the map and the game starts on the box.
+- Baked lighting: the first comparison showed no difference at all (the shader used the lightmap only under a
+  threshold); now 32,596 pixels change against the unbaked map from the same camera.
+- The player's pro looks blown out (white clothes glow) in these runs, on University too; white on any pro does at this
+  exposure (Chris Cole's red trousers and skin are right). Not from this work; left alone.
 - Trap: a fresh clone has no board model (`private/retail-board/board.s3skater`, a converted private file). Without
   it the game shows no skater and starts no AI skaters, so no leader and no racers. The test runs use a copy of that
   folder from the main repo in the scratch folder (never in this repo) and `--character private/npcs/pros_f/<pro>.s3skater`
