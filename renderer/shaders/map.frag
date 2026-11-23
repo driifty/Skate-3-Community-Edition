@@ -448,6 +448,9 @@ vec3 host_dynamic_light(vec3 n, vec3 p, float baked) {
     if (l.y < 0.0) l = -l; // the sun is above the horizon in every district
     const float ndl = max(dot(n, l), 0.0);
     const float occlusion = clamp(baked / 0.12, 0.15, 1.0);
+    // a custom map's baked image is its occlusion (main() scales it so baked / 0.12 is the image's own value, 1 = open): it dims
+    // the sky's light everywhere and takes the sun out of deep creases, where the shadow map cannot reach
+    const float crease = host_sun_lit_material ? smoothstep(0.0, 0.35, baked / 0.12) : 1.0;
     // the HDRI's sun points elsewhere than the baked one: its shadow is the world-shadow map's (1), or none with dynamic shadows off (2)
     const float rule = host_sun_lit_material && s3_frame.host_light.y == 0.0 ? s3_frame.host_light.w : s3_frame.host_light.y;
     const float shadow = rule == 1.0 ? (ndl > 0.0 ? host_world_shadow(p, n) : 0.0)
@@ -462,12 +465,12 @@ vec3 host_dynamic_light(vec3 n, vec3 p, float baked) {
         // No sun in the HDRI (a clipped or hidden one, a night sky): the game's sun, as strong as the sky is bright (moonlight at night).
         const vec3 sun = dot(s3_frame.host_sky_sun.rgb, vec3(1.0)) > 0.0 ? min(s3_frame.host_sky_sun.rgb * s * (0.45 / (4.0 * 3.14159265 * 0.35)), vec3(0.9))
                                                                        : vec3(1.0, 0.95, 0.86) * (0.45 * host_sky_level());
-        const vec3 direct = sun * (ndl * shadow), indirect = sky * occlusion;
+        const vec3 direct = sun * (ndl * shadow * crease), indirect = sky * occlusion;
         host_sun_share = dot(direct, vec3(0.2126, 0.7152, 0.0722)) / max(dot(direct + indirect, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
         return direct + indirect;
     }
     const vec3 ambient = mix(vec3(0.62, 0.56, 0.48), vec3(0.95, 1.0, 1.1), n.y * 0.5 + 0.5);
-    const vec3 direct = vec3(1.0, 0.95, 0.86) * (0.45 * ndl * shadow), indirect = ambient * (0.16 * occlusion);
+    const vec3 direct = vec3(1.0, 0.95, 0.86) * (0.45 * ndl * shadow * crease), indirect = ambient * (0.16 * occlusion);
     host_sun_share = dot(direct, vec3(0.2126, 0.7152, 0.0722)) / max(dot(direct + indirect, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
     return direct + indirect;
 }
@@ -603,8 +606,8 @@ void main() {
         // no baked value (the diagnostic slot is empty): open, fully sunlit
         // the baked lightmap, read here (explicit mip: any control flow): the stand-in inputs above skip it for native world pixels
         const vec3 host_baked_lightmap = m.y != 0u ? textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb : vec3(0.0);
-        // a custom map's baked image is occlusion only (1 = open): scaled so open reads as the retail sunlit level
-        const float baked = m.y != 0u ? dot(host_baked_lightmap * host_baked_lightmap, vec3(0.2126, 0.7152, 0.0722)) * (host_sun_lit_material ? 0.45 : 1.0) : 0.45;
+        // a custom map's baked image is occlusion only (1 = open): scaled so host_dynamic_light's occlusion is the image's own value
+        const float baked = m.y != 0u ? dot(host_baked_lightmap * host_baked_lightmap, vec3(0.2126, 0.7152, 0.0722)) * (host_sun_lit_material ? 0.12 : 1.0) : 0.45;
         const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
         vec3 light = host_dynamic_light(hn, world_position, baked);
         const float sun_level = dot(light, luma) * host_sun_share;

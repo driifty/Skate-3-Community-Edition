@@ -163,6 +163,12 @@ public:
     bool trace_events = std::getenv("SKATE3_PARTY_TRACE") != nullptr;     // every ScoreModule event in the log
 
     struct Player { std::string name, recipe; Matrix at{}; bool placed = false; int pos = 0; std::string locator; std::set<std::string> inside; std::uint64_t teleport_entry = ~0ull; std::string teleport_locator; };
+    // HOST (Community Edition custom maps, research/CUSTOM_MAPS.md "S.K.A.T.E."): a custom map's Party Play game. A retail game
+    // of the same kind (`type`: 4 S.K.A.T.E.; its script and records, read from db.big) runs under the id `id`; every trigger
+    // volume its records name is the box `area` (axis rows and centre, with `half` along them), every location they name is
+    // `start` (the waiting location: `wait`), each with a spot per player. No retail scene or arena outline is shown.
+    struct Custom { std::string id; int type = 4; sa::ParkRows area{}; std::array<float, 3> half{}; sa::ParkRows start{}, wait{}; };
+    std::vector<Custom> customs; // set before start()
 
     // The game data a party reads before it starts: the challenge database (db.big + packs) and the mission groups' locations /
     // volumes, about two seconds of loading. HOST: main.cpp reads it on a worker from the scene's load (TU3 loads a party behind
@@ -192,7 +198,27 @@ public:
             if (!prepared.db) { error = prepared.error.empty() ? std::string("no challenge database") : prepared.error; return false; }
             db_ = std::move(prepared.db);
             big_dir_ = prepared.big_dir;
-            const auto ch = db_->challenge(challenge);
+            custom_.reset();
+            for (const auto& c : customs) if (c.id == challenge) custom_ = c;
+            auto ch = db_->challenge(challenge);
+            if (custom_) { // the retail game it runs on: the first of its kind that is placed in a world (the setup list's first)
+                ch.reset();
+                const std::uint64_t world_class = sa::attrib_hash64("world"), stream_field = sa::attrib_hash64("WorldStream");
+                auto all = db_->challenges();
+                std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.source != b.source ? a.source < b.source : a.key < b.key; });
+                for (const auto& c : all) {
+                    if (c.type != custom_->type) continue;
+                    std::string stream;
+                    if (const auto* w = db_->attrib().find_collection(world_class, c.world_key))
+                        if (const auto f = db_->attrib().resolve_field(*w, stream_field); f && f->value && f->value->is_text()) stream = f->value->text();
+                    if (stream.empty()) continue; // a template record
+                    ch = c;
+                    break;
+                }
+                if (!ch) { error = "no retail game of type " + std::to_string(custom_->type) + " in db.big to run " + challenge + " on"; return false; }
+                log.push_back("PARTY_PLAY " + challenge + " runs on the retail game " + ch->name);
+                ch->name = challenge;
+            }
             if (!ch) { error = "no challenge " + challenge + " in db.big"; return false; }
             challenge_ = *ch;
             index_ = std::move(prepared.index);
@@ -214,6 +240,7 @@ public:
                 }
             const auto off = self_->field("SpawnOffboard");
             spawn_on_board_ = !(off && off->truthy());
+            if (custom_) place_custom();
             restart();
             log.push_back("PARTY_PLAY started " + challenge + " (graph " + challenge_.graph + ", type " + std::to_string(challenge_.type) + ") with " +
                           std::to_string(players_.size()) + " players; " + std::to_string(index_.groups) + " mission groups, " +
@@ -406,6 +433,7 @@ public:
     }
     void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int pos, bool, double seconds, bool set_local) override {
         if (id < 0 || id >= player_count()) return;
+        if (custom_ && !index_.locations.contains(locator)) custom_location(locator, custom_->start); // a custom map's game: any other location it names is its start
         const auto it = index_.locations.find(locator);
         if (it == index_.locations.end()) { log.push_back("PARTY_PLAY teleport: no location " + locator + " (player " + std::to_string(id + 1) + ")"); return; }
         // cTeleportManager::TeleportPlayer 0x82864330 -> cLocationManager::GetSpawnLocation(location, posID) 0x82910EB0 (RECOVERED): the
@@ -457,6 +485,7 @@ public:
     void indicator_add(int group, const V& item) override {
         Indicator n;
         if (!indicator_of(item, n)) return;
+        if (custom_ && n.type == 1) return; // the retail place's arena outline
         auto& nodes = indicator_groups_[group];
         const auto key = n.type == 1 ? std::to_string(n.spline) : n.locator;
         if (nodes.contains(key)) return;
@@ -560,6 +589,7 @@ private:
             pending_done_ = std::move(done);
         };
         if (scene.empty()) return complete("no scene, done at once");
+        if (custom_) return complete("a custom map's game: the retail place's scene is not played");
         const auto info = scene_info(scene);
         if (info.found && info.entities > 0) return complete("a scene with characters (type " + std::to_string(info.type) + "), not played");
         auto tracks = sa::trick_guide::load_camera_tracks(big_dir_ / "scene.big", sa::trick_guide::scene_hash(scene));
@@ -649,6 +679,49 @@ private:
         for (auto& [k, v] : fields) m.set(k, v);
         runtime_->post(message, m);
     }
+    // ---- a custom map's game (Custom): its box and spots in place of the retail game's volumes and locations
+    void custom_location(const std::string& name, const sa::ParkRows& at) {
+        sa::ParkLocation l;
+        l.name = name;
+        l.rows = at;
+        l.source = "custom map";
+        for (int k = 0; k < 4; ++k) { // a spot per player, side by side: 0, +1.5, -1.5, +3 m along the location's x axis
+            auto slot = at;
+            const float side = (k % 2 ? 1.f : -1.f) * 1.5f * static_cast<float>((k + 1) / 2);
+            for (std::size_t c = 0; c < 3; ++c) slot[3][c] += at[0][c] * side;
+            l.spawn_slots.push_back(slot);
+        }
+        index_.locations[name] = std::move(l);
+    }
+    void place_custom() {
+        for (const auto& v : volumes_) try {
+            sa::ArenaTriggerVolume box;
+            box.instance_id = std::stoull(v, nullptr, 16);
+            box.name = custom_->id + "_area";
+            box.rows = box.item_rows = custom_->area;
+            box.half_extent = custom_->half;
+            index_.volumes[box.instance_id] = box;
+            index_.volume_group.erase(box.instance_id); // not a volume of a retail mission group any more
+        } catch (const std::exception&) {}
+        std::set<std::string> placed; // the first field that names a location decides what it is
+        const auto names = [&](const char* field, const sa::ParkRows& at) {
+            const auto v = self_->field(field);
+            if (!v) return;
+            const auto use = [&](const V& value) { // a tLocationID value is a table with its Locator's name
+                const auto* locator = value.kind == V::Kind::String ? &value : value.get("Locator");
+                if (locator && locator->kind == V::Kind::String && !locator->s.empty() && placed.insert(locator->s).second) custom_location(locator->s, at);
+            };
+            use(*v);
+            for (const auto& i : v->items) use(i);
+        };
+        names("TurnBasedWaitingLocation", custom_->wait);
+        names("WaitLocationRotation", custom_->wait);
+        for (const char* field : {"TurnBasedAttemptSpawnPoint", "StartLocation", "StartLocationRotation", "Location", "MapStartLocation"}) names(field, custom_->start);
+        if (!challenge_.start_locator.empty() && placed.insert(challenge_.start_locator).second) custom_location(challenge_.start_locator, custom_->start);
+        log.push_back("PARTY_PLAY " + custom_->id + ": " + std::to_string(volumes_.size()) + " volumes are the map's box, " + std::to_string(placed.size()) +
+                      " locations the map's start / wait markers");
+    }
+    std::optional<Custom> custom_;
     bool inside(const sa::ArenaTriggerVolume& v, const std::array<float, 3>& p) const {
         const std::array<float, 3> d{p[0] - v.rows[3][0], p[1] - v.rows[3][1], p[2] - v.rows[3][2]};
         for (int k = 0; k < 3; ++k) {

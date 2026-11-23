@@ -22,6 +22,8 @@
 //        [--custom-map FILE.s3cm NAME]        ==== custom maps ==== the challenge boxes of a custom map's export (the map is
 //                                             called NAME) join the catalogue; their ids are cm_<name>_<object>; with the id
 //                                             `--list-custom` they are listed and nothing runs
+//        [--custom-test-map]                  ==== custom maps ==== the same with the built-in test map (custom_test_map.hpp:
+//                                             one box of every type, no Blender needed); its ids are cm_test_<object>
 //
 //   skate3_challenge_bridge_check <game data folder> --all [--frames N] [--no-dlc] [--tsv]
 //
@@ -31,6 +33,7 @@
 // challenge with a sign-up does not end Owned / Killed.
 #include "../../viewer/examples/challenge_bridge.hpp"
 #include "../../viewer/examples/custom_challenges.hpp" // ==== custom maps ==== --custom-map
+#include "custom_test_map.hpp"                         // ==== custom maps ==== --custom-test-map
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/challenge/graph_data.hpp"
 #include "skate3/challenge/retail_catalog.hpp"
@@ -77,6 +80,7 @@ int main(int argc, char** argv) try {
         const auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         if (arg == "--trace") trace = true;
         else if (arg == "--custom-map") { custom_map = next(); custom_name = next(); }
+        else if (arg == "--custom-test-map") custom_name = "test";
         else if (arg == "--no-dlc") no_dlc = true;
         else if (arg == "--frames") frames = std::atoi(next().c_str());
         else if (arg == "--leader-distance") leader_distance = static_cast<float>(std::atof(next().c_str()));
@@ -129,9 +133,9 @@ int main(int argc, char** argv) try {
     catalog_options.dlc_bigs = packs;
     auto catalog = challenge::build_retail_catalog(db, catalog_options);
     viewer::host::custom_challenges::Set custom;
-    if (!custom_map.empty()) { // ==== custom maps ==== the boxes of a .blend's export, on their retail templates
-        const auto file = assets::custom_map::load(custom_map);
-        custom = viewer::host::custom_challenges::build(file, custom_name, "DIST_" + custom_name, catalog);
+    if (!custom_name.empty()) { // ==== custom maps ==== the boxes of a .blend's export (or of the test map), on their retail templates
+        const auto file = custom_map.empty() ? assets::custom_map::test_map() : assets::custom_map::load(custom_map);
+        custom = viewer::host::custom_challenges::build(file, custom_name, "DIST_" + custom_name, catalog, &db);
         for (const auto& line : custom.log) std::cout << line << std::endl;
         for (auto& m : custom.missions) catalog.missions.push_back(m);
         challenge::set_challenge_aliases(custom.aliases);
@@ -282,6 +286,7 @@ int main(int argc, char** argv) try {
     // Content-browser admission: any challenge can be signed up for, whatever the career has unlocked.
     viewer::host::MissionHost host(catalog, std::filesystem::path{}, id, mission->district, true, false);
     viewer::host::ChallengeBridge bridge(db, catalog, host, trace);
+    bridge.contest_rates = custom.contest_rates; // ==== custom maps ==== a contest box's score to beat
     // The sign-up poster when the host has one for it; else started as the Challenge Map / a Retry starts it.
     bool accepted = false;
     try {

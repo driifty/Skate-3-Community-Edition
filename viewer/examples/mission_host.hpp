@@ -39,6 +39,7 @@ struct GameplayTelemetry {
     float manual_length = 0, manual_time = 0, grind_length = 0, current_spin_degrees = 0;
     std::optional<float> grind_finished_length, sequence_points;
     bool air_finished = false; float air_spin_degrees = 0, air_height = 0; int air_body_flips = 0;
+    float bail_score = 0; // HOST: the Hall of Meat score of the bail under way / the last one (ObjectiveHOM.GetScore)
 };
 // ==== career chain ==== what the park / DMO natives read, refreshed by the viewer every tick (HOST adapters over the port's own
 // park editor, live props and grind owner; the native calls themselves are the retail scripts').
@@ -919,6 +920,7 @@ public:
         flag("ObjectiveLocomotion.IsInAir",t.in_air);
         flag("Stance.IsFakie",t.riding_fakie);
         if(t.wipeout_over)flag("Wipeout.IsWipeoutOver",*t.wipeout_over);
+        value("ObjectiveHOM.GetScore",t.bail_score);
         frame.memberships["Tricks.BeganTrick"]=t.begun_tricks;
         frame.memberships["Tricks.BeganTrickGroup"]=t.begun_trick_groups;
         value("Grind.GetLastGrindLength",acc_.last_grind);value("Grind.GetMaxGrindLengthInSequence",(std::max)(acc_.max_grind_seq,t.grind_length));

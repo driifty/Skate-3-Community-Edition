@@ -144,6 +144,46 @@ std::optional<fs::path> find_blender(const fs::path& configured) {
     return std::nullopt;
 }
 
+namespace {
+// The export of a .blend as it is saved now: the name carries everything the export depends on (the file as saved, the
+// exporter, the file format).
+fs::path cache_file(const fs::path& dir, const std::string& name, const std::string& identity) {
+    const std::string key = hex(fnv1a(custom_map_exporter_script(), fnv1a(identity + "|v" + std::to_string(assets::custom_map::format_version))));
+    return dir / (name + "-" + key + ".s3cm");
+}
+bool export_of(const std::string& file, const std::string& name) { // "<name>-<16 hex digits>.s3cm"
+    return file.size() == name.size() + 1 + 16 + 5 && file.rfind(name + "-", 0) == 0 && file.ends_with(".s3cm");
+}
+} // namespace
+
+namespace {
+// The exports of a .blend in the cache: the current one first, then any other.
+std::vector<fs::path> exports_of(const fs::path& blend_in, const fs::path& cache_dir) {
+    std::error_code ec;
+    const fs::path blend = fs::absolute(blend_in, ec).lexically_normal();
+    const fs::path dir = fs::absolute(cache_dir, ec);
+    const std::string name = blend.stem().string();
+    std::vector<fs::path> out;
+    if (const auto identity = custom_map_identity(blend); !identity.empty())
+        if (const auto current = cache_file(dir, name, identity); io::is_regular_file(current, ec)) out.push_back(current);
+    for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (export_of(it->path().filename().string(), name) && std::find(out.begin(), out.end(), it->path()) == out.end()) out.push_back(it->path());
+    return out;
+}
+} // namespace
+
+std::optional<assets::custom_map::Texture> custom_map_picture(const fs::path& blend, const fs::path& cache_dir) {
+    for (const auto& file : exports_of(blend, cache_dir))
+        if (auto picture = assets::custom_map::load_picture(file)) return picture;
+    return std::nullopt;
+}
+
+std::optional<assets::custom_map::File> custom_map_last_export(const fs::path& blend, const fs::path& cache_dir) {
+    for (const auto& file : exports_of(blend, cache_dir))
+        try { return assets::custom_map::load(file); } catch (const std::exception&) {}
+    return std::nullopt;
+}
+
 std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, const CustomMapSettings& settings) {
     const auto say = [&](const std::string& line) { if (settings.log) settings.log(line); };
     std::error_code ec;
@@ -154,11 +194,9 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, 
     world->blend = blend;
     world->identity = custom_map_identity(blend);
     const std::string script = custom_map_exporter_script();
-    // The cache's name carries everything the export depends on: the .blend as saved, the exporter and the file format.
-    const std::string key = hex(fnv1a(script, fnv1a(world->identity + "|v" + std::to_string(assets::custom_map::format_version))));
     const fs::path dir = fs::absolute(settings.cache_dir, ec);
     io::create_directories(dir, ec);
-    world->cache = dir / (world->name + "-" + key + ".s3cm");
+    world->cache = cache_file(dir, world->name, world->identity);
     const fs::path log = dir / (world->name + "-export.log");
     if (!io::is_regular_file(world->cache, ec)) {
         const auto blender = find_blender(settings.blender);
@@ -174,7 +212,7 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, 
         // older exports of this map (another save of the .blend, an older exporter) are of no use any more
         for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
             const auto name = it->path().filename().string();
-            if (it->path().extension() == ".s3cm" && name.rfind(world->name + "-", 0) == 0 && name.size() == world->name.size() + 1 + 16 + 5) io::remove(it->path(), ec);
+            if (export_of(name, world->name)) io::remove(it->path(), ec);
         }
         say("CUSTOM_MAP exporting " + blend.string() + " with " + io::plain_path(*blender).string());
         const auto began = std::chrono::steady_clock::now();
@@ -185,11 +223,13 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, 
         world->exported = true;
         // The exporter's own lines (S3MAP ...) say what went wrong in words meant for the player.
         std::string reason, last;
+        bool exporter_ran = false;
         {
             std::istringstream lines(read_text(log));
             for (std::string line; std::getline(lines, line);) {
                 if (!line.empty() && line.back() == '\r') line.pop_back();
                 if (line.rfind("S3MAP", 0) != 0) continue;
+                exporter_ran = true;
                 say("CUSTOM_MAP " + line);
                 if (line.rfind("S3MAP ERROR: ", 0) == 0) reason += (reason.empty() ? "" : " ") + line.substr(13);
                 if (line.rfind("S3MAP FAILED: ", 0) == 0) last = line.substr(14);
@@ -197,6 +237,8 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, 
         }
         if (!code) throw CustomMapError(error, log);
         if (*code != 0 || !io::is_regular_file(world->cache, ec)) {
+            // Blender gives up before the exporter runs when it cannot read the file at all.
+            if (reason.empty() && !exporter_ran) reason = "Blender could not open the file. It is damaged, or it was saved with a newer Blender than the one installed.";
             if (reason.empty()) reason = !last.empty() && last != "fix the errors above" ? last : "Blender stopped with code " + std::to_string(*code) + ".";
             throw CustomMapError("The map " + world->name + " could not be read from its .blend: " + reason + " (details: " + log.string() + ")", log);
         }
@@ -216,7 +258,7 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, 
 std::vector<fs::path> find_custom_maps(const fs::path& dir) {
     std::vector<fs::path> out;
     std::error_code ec;
-    const auto add = [&](const fs::path& p) { if (is_custom_map(p) && io::is_regular_file(p, ec)) out.push_back(p); };
+    const auto add = [&](const fs::path& p) { if (is_custom_map(p) && io::is_regular_file(p, ec)) out.push_back(io::plain_path(p)); }; // (no \\?\ prefix: Blender is given this path)
     for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->is_directory(ec)) {
             if (lower(it->path().filename().string()) == "backup") continue;

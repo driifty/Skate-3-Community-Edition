@@ -35,14 +35,16 @@ SETTINGS = {s["key"]: s for s in (
     _s("own_score", "Own Score", "int", 500, 0, 10000000, "Score needed to own it."),
     _s("kill_score", "Kill Score", "int", 1500, 0, 10000000, "Score needed to kill it (take it for good)."),
     _s("time_limit", "Time Limit (s)", "int", 120, 1, 36000, "Time limit in seconds."),
-    _s("round_time", "Round Time (s)", "int", 180, 1, 36000, "Length of a contest round in seconds."),
-    _s("trick", "Trick Group", "text", "", None, None, "The trick group to do (empty = any trick)."),
-    _s("tricks", "Trick Groups", "text", "", None, None, "Trick groups, comma separated: one clip each."),
-    _s("time", "Time (s)", "int", 60, 1, 36000, "Time to film in, in seconds."),
-    _s("max_distance", "Max Distance (m)", "float", 15.0, 1.0, 1000.0, "How far behind the leader the player may fall."),
+    _s("round_time", "Round Time (s)", "int", 90, 16, 600, "Length of the contest round in seconds."),
+    _s("trick", "Trick Group", "text", "", None, None, "The trick group to do (empty = any trick; several with commas = any of them)."),
+    _s("tricks", "Trick Groups", "text", "", None, None, "Trick groups, comma separated: one clip each (two clips)."),
+    _s("max_distance", "Max Distance (m)", "float", 15.0, 3.0, 500.0, "How far behind the leader the player may fall."),
+    _s("speed", "Leader Speed (m/s)", "float", 7.0, 2.0, 14.0, "How fast the leader rides the route."),
     _s("kill_time", "Kill Time (s)", "int", 60, 1, 36000, "Time to beat to kill the race, in seconds."),
-    _s("racers", "Racers", "int", 3, 1, 7, "How many AI racers ride the line."),
+    _s("racers", "Racers", "int", 3, 0, 3, "How many AI racers ride the line (0 = against the clock)."),
+    _s("ai_speed", "Racer Speed (m/s)", "float", 7.0, 2.0, 16.0, "How fast the AI racers ride the line."),
     _s("gate_spacing", "Gate Spacing (m)", "float", 10.0, 2.0, 500.0, "Metres between the generated gates."),
+    _s("pro_score", "Pro Score", "int", 800, 50, 1000000, "How strong the pro is: about the score of his hard turns."),
 )}
 COMMON_SETTINGS = ("title", "description")
 
@@ -58,32 +60,33 @@ _SCORES = (("own_score", None, True), ("kill_score", None, True))
 TYPES = [
     _t("own_the_spot", "Own the Spot", (1.0, 0.75, 0.1), "box", "Tricks done in the spot score; reach the own score.",
        [("boundary", False, True), ("start", True, True)], _SCORES),
-    _t("hall_of_meat", "Hall of Meat", (0.9, 0.2, 0.2), "box", "Crash for the biggest bail score inside the area.",
-       [("start", True, True)], _SCORES),
-    _t("one_up", "1-Up", (0.3, 0.9, 0.3), "box", "Two skaters take turns beating each other's trick.",
-       [("start", True, True, True), ("wait", False, False)], [("time_limit", 120, True)]),
-    _t("own_the_lot", "Own the Lot", (1.0, 0.5, 0.0), "box", "Own every spot in the lot.",
-       [("start", True, True)], _SCORES),
+    _t("hall_of_meat", "Hall of Meat", (0.9, 0.2, 0.2), "box", "Bail inside the box: the bail's score owns or kills it.",
+       [("start", True, True)], [("own_score", 2000, True), ("kill_score", 6000, True)]),
+    _t("one_up", "1-Up", (0.3, 0.9, 0.3), "box", "The player and a pro take turns beating each other's score.",
+       [("start", True, True, True), ("wait", False, False)], [("time_limit", 25, True), ("pro_score",)]),
+    _t("own_the_lot", "Own the Lot", (1.0, 0.5, 0.0), "box", "Score the points inside the lot before the time runs out.",
+       [("start", True, True), ("boundary", False, False)], [("own_score", 3000, True), ("time_limit", 180, True)]),
     _t("skate", "S.K.A.T.E.", (0.4, 0.7, 1.0), "box", "Party Play S.K.A.T.E. (two or more players).",
        [("start", True, True), ("wait", False, False)], []),
-    _t("street_contest", "Street Contest", (0.9, 0.4, 0.9), "box", "A timed street contest in the area.",
-       [("spot", False, False, True), ("start", True, True), ("wait", False, False)],
-       [("round_time", None, True), ("own_score", None, False), ("kill_score", None, False)]),
-    _t("tranny_contest", "Tranny Contest", (0.7, 0.4, 1.0), "box", "A timed transition contest in the area.",
-       [("spot", False, False, True), ("start", True, True), ("wait", False, False)],
-       [("round_time", None, True), ("own_score", None, False), ("kill_score", None, False)]),
-    _t("photo", "Photo", (0.2, 0.9, 0.9), "box", "Land a trick on the obstacle for the camera.",
+    _t("street_contest", "Street Contest", (0.9, 0.4, 0.9), "box", "One timed round in the box; beat the own score (0 = taking part wins).",
+       [("start", True, True), ("wait", False, False)],
+       [("round_time", None, True), ("own_score", 3000, False)]),
+    _t("tranny_contest", "Tranny Contest", (0.7, 0.4, 1.0), "box", "One timed round in the box; beat the own score (0 = taking part wins).",
+       [("start", True, True), ("wait", False, False)],
+       [("round_time", None, True), ("own_score", 2000, False)]),
+    _t("photo", "Photo", (0.2, 0.9, 0.9), "box", "Land a trick in the box for the camera.",
        [("camera", True, True), ("start", True, True), ("boundary", False, False)], [("trick",)]),
-    _t("film", "Film", (0.6, 0.9, 0.5), "box", "Film tricks in the area, one clip per trick group.",
-       [("start", True, True), ("boundary", False, False)], [("tricks",), ("time",)]),
+    _t("film", "Film", (0.6, 0.9, 0.5), "box", "Film tricks in the box, one clip per trick group.",
+       [("start", True, True), ("boundary", False, False)], [("tricks",)]),
     _t("follow_the_leader", "Follow the Leader", (0.5, 0.8, 1.0), "curve", "Follow the leader along the route.",
-       [("start", True, True), ("end", False, False)], [("max_distance", None, True)]),
-    _t("death_race", "Death Race", (1.0, 0.3, 0.3), "curve", "Race the AI along the line through the gates.",
+       [("start", True, True), ("end", False, False)], [("max_distance", None, True), ("speed",)]),
+    _t("death_race", "Death Race", (1.0, 0.3, 0.3), "curve", "Race the AI along the line through the gates (the last gate is the finish).",
        [("gate", False, False, True), ("start", True, True)],
-       [("time_limit", 180, True), ("kill_time",), ("racers",), ("gate_spacing",)]),
+       [("time_limit", 180, True), ("kill_time",), ("racers",), ("ai_speed",), ("gate_spacing",)]),
 ]
 BY_KEY = {t["key"]: t for t in TYPES}
 ALL_PART_KEYS = tuple(PARTS)
+MAX_GATES = 12  # a Death Race runs on a retail race's records: 11 gates and the finish
 GENERATED = "s3_generated"
 
 
@@ -282,15 +285,20 @@ def generate_gates(context, curve_obj):
     if len(pts) < 2:
         return made
     inverse = curve_obj.matrix_world.inverted()
-    target, walked, seg = spacing, 0.0, 0
-    while seg < len(pts) - 1 and len(made) < 300:
+    # evenly spaced, the last one on the line's end (it is the finish); the game's races hold at most MAX_GATES
+    total = sum((pts[i + 1] - pts[i]).length for i in range(len(pts) - 1))
+    count = max(1, min(MAX_GATES, int(round(total / spacing))))
+    targets = [total * (k + 1) / count for k in range(count)]
+    walked, seg = 0.0, 0
+    while seg < len(pts) - 1 and len(made) < len(targets):
+        target = targets[len(made)]
         a, b = pts[seg], pts[seg + 1]
         length = (b - a).length
         if length <= 1e-6:
             seg += 1
             continue
-        if walked + length >= target - 1e-6:
-            t = (target - walked) / length
+        if walked + length >= target - 1e-4:
+            t = min(1.0, max(0.0, (target - walked) / length))
             at, tangent = a.lerp(b, t), (b - a)
             gate = bpy.data.objects.new("%s.Gate.%03d" % (curve_obj.name, len(made) + 1), None)
             gate.empty_display_type, gate.empty_display_size = "CUBE", 1.0
@@ -304,7 +312,6 @@ def generate_gates(context, curve_obj):
             gate.parent = curve_obj
             gate.matrix_parent_inverse = curve_obj.matrix_world.inverted()
             made.append(gate)
-            target += spacing
         else:
             walked += length
             seg += 1

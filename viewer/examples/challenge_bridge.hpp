@@ -189,6 +189,9 @@ public:
     std::optional<EndDialog> take_end_dialog() { return std::exchange(end_dialog_, std::nullopt); }
     // Personal bests the graph stored since the last call (ChallengeStatus.SetHighScore).
     std::vector<std::pair<std::string, float>> take_high_scores() { return std::exchange(high_scores_, {}); }
+    // HOST (Community Edition custom maps): a contest's own rate for the model contestants, points per second of round time
+    // (low, high), by challenge id (contest_rate()): the score a custom contest asks the player to beat.
+    std::map<std::string, std::pair<float, float>, std::less<>> contest_rates;
     // The challenge ended through the graph's `complete` state since the last call: 1 Owned, 2 Killed, 0 Abandoned
     // (Challenge.EActivityCompletionType).
     std::optional<int> take_finished() { return std::exchange(reported_, std::nullopt); }
@@ -1190,6 +1193,7 @@ private:
             if (!v || v->raw.size() < 4) return fallback;
             // (also a 16-bit value in the high half: RoundTime 90 is stored 00 5A 00 00)
             const auto word = v->as_u32();
+            if (v->type == assets::attrib_hash64("EA::Reflection::Int16")) return static_cast<float>(static_cast<std::int16_t>(word >> 16)); // by its type (15 s = 00 0F 00 00)
             if (word < 0x00100000u) return static_cast<float>(word);
             return (word >> 24) == 0 ? static_cast<float>(word >> 16) : v->as_float();
         };
@@ -1219,6 +1223,7 @@ private:
     // Points per second of round time a model contestant totals (low, high), by the challenge's family and district.
     std::pair<float, float> contest_rate() const {
         const std::string& id = id_;
+        if (const auto it = contest_rates.find(id); it != contest_rates.end()) return it->second; // HOST: a custom map's contest (its score to beat)
         const auto has = [&](const char* part) { return id.find(part) != std::string::npos; };
         if (has("skp5")) return {500.f, 686.f};
         if (has("dwmc")) return {300.f, 400.f};

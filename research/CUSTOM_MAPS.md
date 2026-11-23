@@ -1,6 +1,7 @@
 # Custom maps from Blender (Community Edition)
 
-Status: in progress (branch `custom-maps`): maps load, draw, collide and grind; Own the Spot boxes are being wired. This file is the contract between the three parts: the Blender add-on
+Status (2026-11-23, branch `custom-maps`): maps load, draw, collide and grind; every challenge type of the add-on runs
+on the retail game's own script. This file is the contract between the three parts: the Blender add-on
 (`tools/blender/skate3_map_tools/`), the exporter the game runs (`export_map.py` in that folder) and the game's loader.
 Working notes of the session are in `research/COMMUNITY_EDITION_SESSION.md`.
 
@@ -34,6 +35,9 @@ files at run time. The cache holds only the player's own .blend content.
 | Collision with TU3's edge bytes | `bake_world_collision` in `src/park_collision.cpp` (`include/skate3/park_collision.hpp`) |
 | Lighting | `SkateMaterial::host_sun_lit`, `map.frag` `FLAG_HOST_SUN_LIT` |
 | Challenge boxes | `viewer/examples/custom_challenges.hpp`, `assets::ChallengeDb` overrides, `challenge::ChallengeAlias` |
+| The leader's route and the racers' lines | `tools/deck_viewer/custom_challenge_lines.hpp` (`challenge_lines_hook` in `challenge_ai_lines.hpp`) |
+| S.K.A.T.E. boxes in Party Play | `tools/deck_viewer/custom_party_play.hpp`, `party_play::Host::Custom` |
+| The map's picture in the map list | `export_map.py render_preview` (chunk `PREV`), `PauseMenuHost::add_custom_map_picture` |
 | The trick list for the add-on | `tools/deck_viewer/trick_dump.hpp` (`--dump-tricks`) |
 
 **Drawing.** The drawn meshes become an ordinary world map (`assets::SkateMap`) and go through the world renderer like a
@@ -47,7 +51,12 @@ names (`s3_sky`), read from the game's files.
 lit live instead (the Graphics Overhaul mod's Dynamic Lighting path, switched on per material whatever that setting
 says): the world's sun by the surface normal, a sky / ground ambient, and the sun's shadow from the world-shadow map,
 whose casters are the map's own triangles. A lightmap baked in Blender (the `Lightmap` image of a material, on the
-`Lightmap` UV map) is used as occlusion on top: white = open.
+`Lightmap` UV map) is used as occlusion on top: white = open. It dims the sky's light by its own value and takes the
+sun out of deep creases (under 0.35), where the shadow map cannot reach. The add-on's Bake Lighting makes it (Cycles
+ambient occlusion, one image per material and object).
+
+**Textures.** RGBA8 with a full mip chain made on the GPU. They are not block compressed (the repo has no encoder for the
+game's formats); a map's textures cost four bytes a texel.
 
 **Collision.** The solid triangles go through TU3's own collision builder, the one the skate.Park editor runs on placed
 pieces (`fuse_park_collision`, recovered from the title update): weld at 2 cm, drop degenerate triangles and the
@@ -88,8 +97,38 @@ reads the run's log. Results of 2026-11-23:
 | Out of bounds | rolling off the floor's edge onto the out-of-bounds mesh respawns the skater at the map's spawn (state 702) |
 | `world_collision_bake` (ctest) | 22 checks: flat seams, T junctions, a ramp resting on a floor, touching boxes |
 
+| A map that cannot be read | no Blender found: popup "Blender was not found ..." and University loads; a damaged .blend: popup "Blender could not open the file ..." |
+| Reload on save | the .blend's time changes while the map is up: the game exports again and reloads it with the skater at the same spot and heading |
+| Baked lighting | the add-on's Bake Lighting on all 13 drawn meshes (7 s): the export carries 25 lightmaps; against the unbaked map from the same camera 32,596 of 1,440,000 pixels change (the pad's and the ledge's shaded sides darken) |
+| Map picture | Blender's Workbench draws the map from above at export (512 x 512, about 1 s); New Park's picture box shows it undistorted for the lot "Custom Maps" |
+
+Challenge boxes (the example map has one of every type). Headless: `skate3_challenge_bridge_check <game data> <id>
+--custom-map <export> ExamplePlaza`; ctest runs the same on a test map made in code (`custom_challenge_*`, 12 entries,
+no Blender needed). Each runs the retail script of its type to the end with no script error. ctest
+`custom_challenges_rules` checks what is written here rather than taken from the retail records, on made-up telemetry in
+the game's own objective runtime: a bail in the box under / over the score, outside the box, through the box, two bails
+in a row; a trick of the right group, the wrong group, any group, outside the box, bailed; the AI line made from a curve
+(on the curve, at its speed, slowing at its end, one chain per racer).
+
+| Type | Headless (objectives forced, scores and places scripted) | In the game (hidden run) |
+| --- | --- | --- |
+| Own the Spot | Owned It, the HUD target is the box's own score | sign-up, poster, accept, Owned It, result saved in the map's results file |
+| Hall of Meat | Owned It; with the Kill It objectives, Killed It | sign-up, accept, Owned It, the retail end dialog |
+| Own the Lot | the lot starts its activity; two 2000-point sequences: Owned It | the lot's sign-up starts the activity; HUD "Accumulation Target 0 / 3,000 pts" |
+| 1-Up | three turns against the pro's score model: Owned It | the turns run, the pro's targets come from the box's `pro_score` |
+| Street / Tranny contest | score over the box's own score: Owned It; under it: lost; no score to beat: Owned It | a 20 s round against one model contestant, then the results |
+| Photo | Owned It, the photo scene is asked for at the camera part's place | Owned It, the photo scene plays at the camera part |
+| Film | both clips: Owned It | Owned It |
+| Follow the Leader | leader in the end volume, then the player: Owned It | the physical leader rides the drawn route (125 m in 17 s, within about 1 m of the line) into the end box |
+| Death Race | finish under the kill time: Killed It; over it: Owned It; an AI first: lost | three racers leave the grid, ride their lines and finish after 29 s; the gate ribbons are drawn at the map's gates |
+| S.K.A.T.E. | (Party Play: not a career script) | Party Play starts it on the map: "Round 1, Player 1 ready" |
+
+Sign-up markers: every box has the glowing sign-up ribbon of its type over its start (10 drawn on the example map).
+
 Not measured by a script: how riding feels by hand, wheel and grind sounds by ear (the surface words are logged:
-`CUSTOM_MAP surface ...`), lip tricks on the coping.
+`CUSTOM_MAP surface ...`), lip tricks on the coping, a challenge won by actually skating it (the objectives were
+forced or the scores scripted), a real Hall of Meat bail (a scripted ride into a wall only stops the skater; the
+objective's test itself is covered by `custom_challenges_rules`), a full S.K.A.T.E. game.
 
 ## Coordinates and units
 
@@ -151,25 +190,56 @@ A challenge is an object with `s3_role = challenge` and `s3_challenge = <type>`.
 shape; its children with `s3_role = challenge_part` and `s3_part = <part>` are the rest. Parts that are left out get a
 sensible default. Boxes should be at least 1 m thick (the game tests the skater's capsule against them).
 
-Common settings on the challenge object: `s3_title` (shown on the poster and in the HUD), `s3_description`.
+Common settings on the challenge object: `s3_title` (shown on the poster and in the HUD), `s3_description`,
+`s3_signup_radius` (how close the player has to be to sign up, default 3 m).
 
-| Type (`s3_challenge`) | The object itself | Parts (`s3_part`) | Settings |
-| --- | --- | --- | --- |
-| `own_the_spot` | box: the spot (tricks done in it score) | `boundary` box (stay inside; default: the spot grown by 10 m), `start` marker | `s3_own_score`, `s3_kill_score` |
-| `hall_of_meat` | box: the area to stay in | `start` | `s3_own_score`, `s3_kill_score` |
-| `one_up` | box: the area | `start` (one or more), `wait` | `s3_time_limit` (seconds) |
-| `own_the_lot` | box: the lot | `start` | `s3_own_score`, `s3_kill_score` |
-| `skate` | box: the area | `start`, `wait` | (Party Play: two or more players) |
-| `street_contest` | box: the contest area | `spot` boxes (where tricks score; default: the area), `start`, `wait` | `s3_round_time`, `s3_own_score`, `s3_kill_score` |
-| `tranny_contest` | box: the contest area | as street | as street |
-| `photo` | box: the obstacle the trick must be done on | `camera` (a Camera: where the photographer stands and looks), `start`, `boundary` | `s3_trick` (a trick group from the picker; empty = any trick) |
-| `film` | box: the area to film in | `start`, `boundary` | `s3_tricks` (trick groups, comma separated: one clip each), `s3_time` (seconds) |
-| `follow_the_leader` | curve: the leader's route | `start`, `end` box (default: at the route's end) | `s3_max_distance` (metres) |
-| `death_race` | curve: the race line (the AI racers ride it) | `gate` boxes (in name order; default: one every `s3_gate_spacing` metres along the line), `start` | `s3_time_limit`, `s3_kill_time`, `s3_racers` |
+| Type (`s3_challenge`) | The object itself | Parts (`s3_part`) | Settings | Won by |
+| --- | --- | --- | --- | --- |
+| `own_the_spot` | box: the spot (tricks done in it score) | `boundary` box (stay inside; default: the spot grown by 10 m), `start` marker | `s3_own_score`, `s3_kill_score` | the points |
+| `hall_of_meat` | box: the area the bail has to pass through | `start` | `s3_own_score`, `s3_kill_score` (Hall of Meat points of one bail) | a bail in the box worth the points |
+| `own_the_lot` | box: the lot (tricks in it score) | `start`, `boundary` (default: the lot grown by 10 m) | `s3_own_score` (points), `s3_time_limit` (seconds) | the points before the time is up |
+| `one_up` | box: marks the place (nothing tests it) | `start`, `wait` | `s3_time_limit` (seconds per turn, 10..90), `s3_pro_score` (how strong the pro is) | beating the pro's turns |
+| `street_contest`, `tranny_contest` | box: the contest area (a sequence scores anywhere in it) | `start`, `wait` | `s3_round_time` (16..600 s), `s3_own_score` (the best sequence to beat; 0 = taking part wins) | a best sequence over the score |
+| `photo` | box: where the trick has to be done | `camera` (a Camera: where the photographer stands), `start`, `boundary` | `s3_trick` (trick groups from the picker, comma separated: any of them; empty = any trick) | landing the trick |
+| `film` | box: where the tricks have to be done | `start`, `boundary` | `s3_tricks` (two trick groups, comma separated: one clip each; empty = any trick) | landing both clips |
+| `follow_the_leader` | curve: the leader's route | `start` (default: 4 m behind the leader), `end` box (default: around the route's end) | `s3_max_distance` (metres), `s3_speed` (the leader, m/s) | entering the end box after the leader, never further behind than the distance |
+| `death_race` | curve: the race line (the AI racers ride it) | `gate` boxes in name order, the last one is the finish (default: one finish at the line's end), `start` | `s3_time_limit`, `s3_kill_time`, `s3_racers` (0..3), `s3_ai_speed` (m/s) | finishing first; under the kill time = killed |
+| `skate` | box: the area | `start`, `wait` | (Party Play: two to four players) | Party Play's rules |
 
-In the game each box gets the challenge marker and poster, retry and quit, and results saved per custom map. The game
-runs the retail game's own script for the type, read from the player's game files, with the box's area, route and
-targets put in place of a retail challenge's.
+In the game each box gets the walk-up sign-up and poster, retry and quit, and results saved per custom map. The game runs
+the retail game's own script for the type, read from the player's game files, with the box's area, route and targets
+put in place of a retail challenge's.
+
+### How each type is run (`viewer/examples/custom_challenges.hpp`)
+
+Every box is a copy of one retail challenge of its type, its TEMPLATE. The script and the records are the template's;
+what changes is listed here. All types: the name (it keys the results), the title, no retail intro scene, indicators,
+speech lines or prop resets.
+
+| Type | Template | The box's places | Values put over the records | Objective test |
+| --- | --- | --- | --- | --- |
+| Own the Spot | the first retail spot with one spot volume | spot volume = the box, the others = the boundary | `PointRequirement` of the Owned and Kill It groups | retail |
+| Hall of Meat | `hom_dwtn_02_sp` | the volumes its objectives name = the box | none | written here: a bail that passes through the box and scores the points, complete when the bail is over (`ObjectiveHOM.GetScore`, the bail HUD's number) |
+| Own the Lot | lot `otl_dwtn_02` (catalogue entry only) + activity `otl_dwtn_02_accu_02` | scoring volume = the box, boundary | `FreeskateRequiredPoints`, `TimeLimit` | retail |
+| 1-Up | `1up_sksc_01` | none | `TimeLimit`, the pro's four `AIPathScoreThreshold*` | retail |
+| Contests | `vert_ind_01` (the game's one-round contest) | round boundary = the box | `RoundTime`; no `Competitors` when there is no score to beat | retail; the contestant to beat is the port's score model at the box's score (`ChallengeBridge::contest_rates`) |
+| Photo | `photo_univ_08` | objective volume = the box, boundary | the objective's `HighlightDefinition`: the scene placed at the camera part | the retail shape with the box's trick groups |
+| Film | `film_univ_06` | objective volumes = the box, boundary | none | the retail shape with the box's trick groups, one per clip |
+| Follow the Leader | `ftl_univ_02` | end volume = the end box; the leader starts on the route's first point | `FTLMaxFollowDistance` | retail (enter the end volume) |
+| Death Race | `race_univ_01` | its gate volumes in order = the gates, its finish = the last gate | the heat's `TimeLimit`, `KilledItTime`, its gate list cut to the box's gates, `Competitors` cut to `s3_racers`, no fly-through / outro scene | none (the script times the gates) |
+| S.K.A.T.E. | the first retail S.K.A.T.E. game | its volumes = the box, its locations = the start / wait markers | none (Party Play reads the records as they are) | none |
+
+Limits that come from running on a template: a contest is one round and cannot be killed; a Hall of Meat's score is one
+bail's; a film has two clips; a race has at most the template's gates (11 and the finish) and three AI racers; the
+leader and the racers ride their line on the ground at one speed (no tricks); a 1-Up's pro is the port's score model
+(no skater rides his turns); an Own the Lot has one activity and its end message counts the retail lot's activities.
+
+Follow the Leader and Death Race lines: the curve is smoothed (corner cutting), resampled to a node every tenth of a
+second and handed to the game as its own AI path nodes (`custom_challenge_lines.hpp`); the leader is the physical AI
+skater the retail Follow the Leader challenges use, the racers are the retail race riders.
+
+S.K.A.T.E. is a Party Play game: the box appears in Party Play's S.K.A.T.E. list under its title once its map has been
+loaded (the list reads the map's last export), and choosing it travels to the map.
 
 ### The trick picker
 
@@ -191,4 +261,5 @@ A string is `u16 length` + UTF-8. Positions are in the game's axes.
 | `MESH` | `u32 vertices, indices`; vertices 48 bytes: position 3f, normal 3f, uv 2f, lightmap uv 2f, `u32 material`, `u32 has lightmap uv`; then `u32` indices |
 | `COLL` | `u32 triangles`; 9 floats per triangle; then per triangle `u32 material`; `u32 object`; `u32 flags (1 out of bounds)` |
 | `RAIL` | `u32 count`; each: name, type, `u8 closed`, `u32 points`, 3 floats per point |
+| `PREV` | optional: `u32 width, height, packed size`, zlib(RGBA8, rows top-down): the map from straight above, drawn by Blender's Workbench at export; the map list's picture |
 | `OBJS` | `u32 count`; each: name, role, parent, kind (Blender type), origin 3f, local x / y / z axes 3f each (with scale), local box centre 3f and half size 3f, `u32 points` + 3 floats each (a curve), `f32 fov` (a camera, degrees), `u32 props` + (key, value) strings |

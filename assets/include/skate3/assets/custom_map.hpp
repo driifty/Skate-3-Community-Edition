@@ -77,6 +77,7 @@ struct File {
     std::vector<CollisionTriangle> collision;
     std::vector<Rail> rails;
     std::vector<Object> objects;
+    std::optional<Texture> picture; // the map from straight above, drawn by Blender at export (PREV): RGBA8, rows top-down
 
     const Object* default_spawn() const; // the spawn marked s3_default, else the first one
     std::vector<const Object*> children(const Object& parent) const;
@@ -85,6 +86,8 @@ struct File {
 // Throws std::runtime_error ("custom map: ...") on a damaged or newer file.
 File parse(std::span<const std::uint8_t> bytes);
 File load(const std::filesystem::path&);
+// Only the map's picture (nothing else of the file is unpacked); nullopt when the file has none or cannot be read.
+std::optional<Texture> load_picture(const std::filesystem::path&);
 
 // The surface names a material may carry, and what each means to the physics: the TU3 physics surface type (bits 7..11 of a
 // collision triangle's surface word; 1 smooth, 2 rough, 3 slow, 4 slippery, 5 very slow, 8 stairs, 12 water) and the kind of

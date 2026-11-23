@@ -265,6 +265,10 @@ struct Script {
         generic("Tricks","BeganTrickGroup",generic_member);
         generic("ObjectiveLocomotion","IsInAir",generic_value);
         generic("Wipeout","IsWipeoutOver",generic_value);
+        // HOST (Community Edition custom maps): the Hall of Meat score of the bail under way / the last one (the bail HUD's
+        // number). The retail name (ObjectiveHOM.GetScore is in the retail objective sources, commented out there); only a
+        // custom map's Hall of Meat box asks for it (custom_challenges.hpp bail_in_volume).
+        generic("ObjectiveHOM","GetScore",generic_value);
         generic("Stance","IsFakie",generic_value);
         module("Flow",{{"GetObjectiveStatus",objective_status},{"ActivateObjective",flow_activate},
                        {"DeactivateObjective",flow_deactivate},{"ResetObjective",flow_reset}});

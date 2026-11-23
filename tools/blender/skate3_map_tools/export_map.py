@@ -485,6 +485,68 @@ def collect(context=None, with_textures=True):
 
 
 # ---- the file
+def render_preview(size=512):
+    """The map from straight above (north up), drawn by Blender's Workbench: {width, height, rgba (rows top-down, sRGB)}.
+    Only what the game draws is in it. The scene is changed in memory only (call this last; nothing is saved)."""
+    import tempfile
+    scene = bpy.context.scene
+    low, high = [1e30] * 3, [-1e30] * 3
+    for obj in scene.objects:
+        drawn = role_of(obj) in {"both", "visual"} and not obj.hide_viewport
+        if not drawn:
+            obj.hide_render = True
+            continue
+        for corner in obj.bound_box:
+            p = obj.matrix_world @ Vector(corner)
+            for k in range(3):
+                low[k], high[k] = min(low[k], p[k]), max(high[k], p[k])
+    if low[0] > high[0]:
+        return None
+    span = max(high[0] - low[0], high[1] - low[1], 1.0) * 1.04
+    camera_data = bpy.data.cameras.new("S3MapPicture")
+    camera_data.type = "ORTHO"
+    camera_data.ortho_scale = span
+    camera_data.clip_start, camera_data.clip_end = 0.1, (high[2] - low[2]) + 200.0
+    camera = bpy.data.objects.new("S3MapPicture", camera_data)
+    scene.collection.objects.link(camera)
+    camera.location = ((low[0] + high[0]) * 0.5, (low[1] + high[1]) * 0.5, high[2] + 100.0)
+    scene.camera = camera
+    render = scene.render
+    render.engine = "BLENDER_WORKBENCH"
+    render.resolution_x = render.resolution_y = size
+    render.resolution_percentage = 100
+    render.film_transparent = True
+    render.image_settings.file_format = "PNG"
+    render.image_settings.color_mode = "RGBA"
+    render.use_file_extension = True
+    try:
+        scene.view_settings.view_transform = "Standard"
+    except TypeError:
+        pass
+    shading = scene.display.shading
+    shading.light = "STUDIO"
+    shading.color_type = "TEXTURE"
+    shading.show_shadows = True
+    shading.show_cavity = True
+    folder = tempfile.mkdtemp(prefix="s3map_")
+    render.filepath = os.path.join(folder, "picture")
+    bpy.ops.render.render(write_still=True)
+    image = bpy.data.images.load(os.path.join(folder, "picture.png"))
+    image.colorspace_settings.name = "Non-Color"  # the file's own (sRGB) values, not scene linear
+    width, height = image.size[0], image.size[1]
+    pixels = np.empty(width * height * 4, dtype=np.float32)
+    image.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(height, width, 4)[::-1]
+    rgba = (np.clip(pixels, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8).tobytes()
+    bpy.data.images.remove(image)
+    try:
+        os.remove(os.path.join(folder, "picture.png"))
+        os.rmdir(folder)
+    except OSError:
+        pass
+    return {"width": width, "height": height, "rgba": rgba}
+
+
 def _string(text):
     raw = text.encode("utf-8")[:65535]
     return struct.pack("<H", len(raw)) + raw
@@ -529,6 +591,9 @@ def write(data, path):
         for key in sorted(o["props"]):
             out.append(_string(key) + _string(o["props"][key]))
     chunks.append((b"OBJS", b"".join(out)))
+    if getattr(data, "preview", None):  # the map's picture for the game's map list
+        packed = zlib.compress(data.preview["rgba"], 6)
+        chunks.append((b"PREV", struct.pack("<III", data.preview["width"], data.preview["height"], len(packed)) + packed))
     temp = path + ".tmp"
     with open(temp, "wb") as f:
         f.write(b"S3CM" + struct.pack("<II", FORMAT_VERSION, len(chunks)))
@@ -543,6 +608,9 @@ def main(argv):
         print("S3MAP usage: blender -b <map.blend> --python export_map.py -- <out.s3cm>")
         return 2
     out = argv[argv.index("--") + 1]
+    if not bpy.data.filepath:  # Blender went on with its start-up scene: the file is damaged, or saved by a much newer Blender
+        print("S3MAP FAILED: Blender could not open the map file. It is damaged, or it was saved with a newer Blender than this one.")
+        return 1
     data = collect()
     for problem in data.problems:
         print("S3MAP", problem)
@@ -550,6 +618,11 @@ def main(argv):
         print("S3MAP FAILED: fix the errors above")
         return 1
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    try:  # the picture is a nicety: a Blender that cannot render here still exports the map
+        data.preview = render_preview()
+    except Exception as error:
+        data.preview = None
+        print("S3MAP WARNING: no map picture (%s)" % error)
     write(data, out)
     triangles = sum(len(v) for v in data.vertices) // 3
     solid = sum(len(c[0]) for c in data.collision)

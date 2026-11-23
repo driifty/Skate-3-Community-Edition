@@ -210,7 +210,7 @@ def add_every_challenge_type():
 def generate_gates_replaces_generated_only():
     race = next(o for o in bpy.data.objects if o.get("s3_challenge") == "death_race")
     gates = [c for c in race.children if c.get("s3_part") == "gate"]
-    assert len(gates) == 10, len(gates)
+    assert len(gates) == 11, len(gates)  # 107 m of line at 10 m: eleven, the last on its end
     names = [g.name for g in gates]
     assert names == sorted(names)
     hand = challenges.add_part(ctx(), race, "gate", name="HandGate")

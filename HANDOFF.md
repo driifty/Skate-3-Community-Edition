@@ -10,10 +10,16 @@ COMMUNITY EDITION: CUSTOM MAPS FROM .BLEND FILES (2026-11-23, branch custom-maps
   "check my map". Example map `maps/ExamplePlaza` (made by `tools/blender/make_example_map.py`), check scripts beside it.
 - Challenge boxes run the retail script of their type on a retail template challenge (`viewer/examples/custom_challenges.hpp`:
   alias + record overrides + the box's volumes and start); results per map in `local/custom-maps/<map>.results`, never the
-  career. Own the Spot works headless and in a hidden game run; the other types are being added (session notes).
-- Map list: skate.Park > New Park > "Custom Maps" (every .blend under `maps\`); the map reloads when its .blend is saved again.
-  Both are in the code and not yet run in the game.
-- Checked: ctest 196 / 196 (new: world_collision_bake), long-path check clean. Nothing pushed; main is untouched by this branch.
+  career. Every type of the add-on runs: Own the Spot, Hall of Meat, Own the Lot, 1-Up, Street / Tranny contest, Photo,
+  Film, Follow the Leader (the physical leader on the drawn route), Death Race (AI racers on the drawn line), and
+  S.K.A.T.E. as a Party Play game. What each one changes and its limits: `research/CUSTOM_MAPS.md` "How each type is run".
+- Each box has its type's sign-up ribbon over its start. Map list: skate.Park > New Park > "Custom Maps" (every .blend
+  under `maps\`, with the map's picture drawn by Blender at export); the map reloads when its .blend is saved again.
+- Checked: ctest `custom_challenge_*` (12 entries, a test map made in code: no Blender needed) and `world_collision_bake`;
+  hidden game runs of every type on the example map (session notes: what each run showed). The add-on's 11 tests pass on
+  Blender 4.2 and 5.2. Not done by a script: a challenge won by really skating it, sounds by ear, lip tricks.
+- A fresh clone has no board model (`private/retail-board`): no skater is drawn and no AI skater starts until it is there.
+- Guide for map makers: `docs/CUSTOM_MAPS.md`. Nothing pushed; main is untouched by this branch.
 
 COMMUNITY EDITION: UPSTREAM MAIN MERGED, THE MODS ARE BUILT IN (2026-11-23, the Community Edition session; user: "get rid of
 driftys lua system rework the mods directly into the codebase and have the[m] still togglable in the launc[h]er").

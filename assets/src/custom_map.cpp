@@ -41,6 +41,17 @@ struct Cursor {
 
 float length(const std::array<float, 3>& v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
 
+Texture picture_chunk(Cursor& chunk) {
+    Texture t;
+    t.name = "picture";
+    t.width = chunk.u32();
+    t.height = chunk.u32();
+    const auto packed = chunk.u32();
+    if (t.width == 0 || t.height == 0 || t.width > 4096 || t.height > 4096) fail("the map's picture has a bad size");
+    t.rgba = zlib_decompress(chunk.take(packed), std::size_t(t.width) * t.height * 4);
+    return t;
+}
+
 } // namespace
 
 std::string Object::prop(std::string_view key, std::string_view fallback) const {
@@ -187,6 +198,8 @@ File parse(std::span<const std::uint8_t> bytes) {
                 }
                 file.objects.push_back(std::move(o));
             }
+        } else if (tag == "PREV") {
+            file.picture = picture_chunk(chunk);
         } // an unknown chunk is skipped (a newer exporter may add some)
     }
     for (const auto& m : file.materials)
@@ -204,6 +217,24 @@ File load(const std::filesystem::path& path) {
     if (!in) fail("cannot open " + path.string());
     const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
     return parse(bytes);
+}
+
+std::optional<Texture> load_picture(const std::filesystem::path& path) {
+    try {
+        io::ifstream in(path, std::ios::binary);
+        if (!in) return std::nullopt;
+        const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+        Cursor file{bytes};
+        if (bytes.size() < 12 || std::memcmp(file.take(4).data(), "S3CM", 4) != 0 || file.u32() != format_version) return std::nullopt;
+        const auto chunks = file.u32();
+        for (std::uint32_t c = 0; c < chunks; ++c) {
+            const auto tag = file.take(4);
+            const auto size = file.u32();
+            Cursor chunk{file.take(size)};
+            if (std::memcmp(tag.data(), "PREV", 4) == 0) return picture_chunk(chunk);
+        }
+    } catch (const std::exception&) {}
+    return std::nullopt;
 }
 
 std::span<const Surface> surfaces() {

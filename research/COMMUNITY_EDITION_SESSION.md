@@ -3,6 +3,64 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (later), every challenge type (branch `custom-maps`)
+
+Committed: 4ae63d1 (Blender side), 55a0dae (game side: loader, collision, lighting, rails, Own the Spot). In the working
+tree at the time of this note: the other ten challenge types, the map picture, the load-failure fixes.
+
+Done since the last checkpoint:
+
+- Load failures run in hidden runs: no Blender (the game's popup, University instead), a damaged .blend (popup: "Blender
+  could not open the file ..."), both shown through `show_park_popup`. Reload on save runs: the map is exported again and
+  the skater stays at his spot and heading (the first try failed: the travel request had no map path).
+- The example map has one box of every type (`tools/blender/make_example_map.py`); the add-on's table follows what the
+  game reads (`challenges.py`); the add-on's 11 tests pass on Blender 4.2.23 and 5.2.0.
+- The export holds the map's picture (chunk `PREV`: Blender's Workbench, straight from above, 512 x 512); New Park's
+  picture box shows it for a custom map.
+- Three Sonnet agents wrote a recipe per type from the retail records and the headless harness (shared notes folder:
+  `ce-challenge-recipes-score.md`, `-objectives.md`, `-routes.md`). From them: `viewer/examples/custom_challenges.hpp`
+  builds every type, `assets::ChallengeDb` got `override_array_keep / override_bytes / override_zero` and 16-bit numbers,
+  `challenge_lines_hook` hands the leader's route and the racers' lines to the game, `ObjectiveHOM.GetScore` (the bail
+  HUD's score) is a native of the objective runtime, `ChallengeBridge::contest_rates` gives a contest its score to beat.
+- Headless (`skate3_challenge_bridge_check ... --custom-map`), each ends as expected with no script error: Own the Spot,
+  Hall of Meat (owned and killed), Own the Lot (the lot starts its activity), 1-Up, Street and Tranny contest (won, and
+  lost with low scores), Photo, Film, Follow the Leader, Death Race (killed under the kill time, owned over it).
+
+In-game hidden runs (the scratch folder, a pro as the player, the test variant of the example map):
+
+- Follow the Leader: sign-up, poster, accept, countdown; the physical leader (Reda) rides the drawn route (125 m in
+  17 s, never more than about 1 m off the line), enters the end box (`MISSION_FOLLOW leader in FTLEndVolume`); the
+  standing player then fails on the 10 s timer, as in the retail game.
+- Death Race: the three racers (the template's pros) stand on the grid, the gate ribbons are drawn at the map's gate
+  boxes, the racers ride their lines and finish after about 29 s; the standing player fails at the time limit.
+- Hall of Meat, Film, Photo: forced objectives end "Owned It" with the retail end dialog; the photo scene plays at
+  the camera part. Own the Lot: the lot starts its activity, HUD "Accumulation Target 0 / 3,000 pts". 1-Up: turns
+  run against the pro's score model. Street contest: a 20 s round against one model contestant, then the results.
+- Trap: a fresh clone has no board model (`private/retail-board/board.s3skater`, a converted private file). Without
+  it the game shows no skater and starts no AI skaters, so no leader and no racers. The test runs use a copy of that
+  folder from the main repo in the scratch folder (never in this repo) and `--character private/npcs/pros_f/<pro>.s3skater`
+  (a pro built from marquee.big at run time).
+
+Decisions taken without asking (the brief left them open):
+
+- Hall of Meat scores by the bail's Hall of Meat score (the number the bail HUD shows) inside the box. The retail single
+  player Hall of Meat objectives ask for bones, props hit or body tweaks, which the port's objective runtime does not
+  answer; a score target is what the add-on's "own score / kill score" means.
+- Own the Lot is a lot with ONE activity (score the points in the lot in time). A lot of several activities would need
+  several boxes per lot in the add-on; not built.
+- A contest is one round on the game's one-round contest record. With an own score the player has to beat a contestant
+  who scores exactly that (the port's contest score model, no skater on screen); with 0, taking part wins. Contests
+  cannot be killed (the retail script has no Kill It for them).
+- Photo: the template's photo scene, placed at the box's camera part; the trick setting may list several groups (any
+  of them). Film: two clips (the template's two objectives).
+- Follow the Leader: the leader rides at `s3_speed` (default 7 m/s); the template's own failure test (100 m in its
+  script text) is dropped so the box's max distance decides. Death Race: up to 3 AI racers at `s3_ai_speed`, each 5 %
+  slower than the one before; the last gate is the finish; a line that does not end in the finish is extended to it.
+- 1-Up: the pro is the port's score model (as in the retail pro 1-Ups, no recorded line for a custom place); the
+  template's competitor is kept because the retail script ends at once without one. Turn length default 25 s.
+- S.K.A.T.E. is Party Play only (as in the retail game): the box is listed in Party Play's S.K.A.T.E. list once its map
+  has been loaded; it runs on the first retail S.K.A.T.E. game's records with the box as its area.
+
 ## Checkpoint 2026-11-23, custom maps (branch `custom-maps`)
 
 Committed so far on the branch: 4ae63d1 (the Blender side: exporter, add-on, example map). In the working tree, built and

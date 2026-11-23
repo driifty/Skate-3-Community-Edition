@@ -60,6 +60,14 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const std::filesystem::pat
 // own backups (.blend1) and files of a folder called "backup" are not listed.
 std::vector<std::filesystem::path> find_custom_maps(const std::filesystem::path& dir);
 
+// The picture of a map for the map list: the one in its current export, else in the last export still in the cache (the
+// .blend was saved since); nullopt for a map that was never loaded (it has no export yet).
+std::optional<assets::custom_map::Texture> custom_map_picture(const std::filesystem::path& blend, const std::filesystem::path& cache_dir = "local/cache/maps");
+
+// The map as it was last exported (its current export, else the newest one still in the cache); nullopt for a map that was
+// never loaded. For lists that name a map's contents without loading it (Party Play's locations).
+std::optional<assets::custom_map::File> custom_map_last_export(const std::filesystem::path& blend, const std::filesystem::path& cache_dir = "local/cache/maps");
+
 // The exporter script built into the exe (tools/blender/skate3_map_tools/export_map.py), as text.
 std::string custom_map_exporter_script();
 

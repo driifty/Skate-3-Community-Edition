@@ -3,6 +3,7 @@
 // XInput button word and composited by a DebugViewer. Shared by the kinematic
 // playtest and the deck viewer; presentation and FE state only, never simulation.
 #include "skate3/viewer/debug_viewer.hpp"
+#include "skate3/viewer/custom_map_world.hpp" // HOST: the custom maps the New Park screen lists (find_custom_maps)
 #include "skate3/io/long_path.hpp"
 #include "skate3/game_files.hpp"
 #ifdef SKATE3_HAS_XEX_READER
@@ -261,6 +262,29 @@ public:
         for (std::size_t i = 0; i < pause_textures.size(); ++i) if (pause_textures[i].name == texture.name) return static_cast<std::uint32_t>(i);
         pause_textures.push_back(std::move(texture));
         return static_cast<std::uint32_t>(pause_textures.size() - 1);
+    }
+    // ==== custom maps ==== a map's picture (Blender's top-down render of it) for New Park's picture box, under the image name
+    // the "Custom Maps" templates carry (custom_<map>). It is fitted into a picture of the retail templates' size, the rest
+    // left clear, at the shape that the box shows undistorted. Extends the texture table: upload it afterwards.
+    void add_custom_map_picture(const std::string& map,std::uint32_t pw,std::uint32_t ph,const std::vector<std::uint8_t>& rgba){
+        static constexpr std::string_view folder="fe\\source\\images\\skatepark\\";
+        if(!pw||!ph||rgba.size()<std::size_t(pw)*ph*4)return;
+        std::uint32_t w=512,h=512;
+        for(const auto& [key,binding]:fe_images)if(key.starts_with(folder)&&key.find("custom_",folder.size())!=folder.size()&&binding.width&&binding.height){w=binding.width;h=binding.height;break;}
+        assets::SkateTexture out;out.width=w;out.height=h;out.rgba.assign(std::size_t(w)*h*4,0);
+        // The box is 16:9 whatever the texture's own shape (the retail pictures are stretched into it): a texel is
+        // box_aspect * h / w times as wide as it is high on screen, so the map is drawn that much narrower in the texture.
+        const float texel_aspect=(16.f/9.f)*static_cast<float>(h)/static_cast<float>(w);
+        const float fit=std::min(static_cast<float>(w)*texel_aspect/static_cast<float>(pw),static_cast<float>(h)/static_cast<float>(ph)); // screen-square units per picture pixel
+        const std::uint32_t dw=std::clamp<std::uint32_t>(static_cast<std::uint32_t>(static_cast<float>(pw)*fit/texel_aspect),1,w),dh=std::clamp<std::uint32_t>(static_cast<std::uint32_t>(static_cast<float>(ph)*fit),1,h);
+        const std::uint32_t x0=(w-dw)/2,y0=(h-dh)/2;
+        std::uint32_t sum=2166136261u; // the name tells one export's picture from the next (a texture is added once per name)
+        for(std::uint32_t y=0;y<dh;++y)for(std::uint32_t x=0;x<dw;++x){
+            const std::size_t from=(std::size_t(std::min(ph-1,y*ph/dh))*pw+std::min(pw-1,x*pw/dw))*4,to=(std::size_t(y0+y)*w+x0+x)*4;
+            for(std::size_t k=0;k<4;++k){out.rgba[to+k]=rgba[from+k];sum=(sum^rgba[from+k])*16777619u;}}
+        out.name="custom_map_picture:"+map+":"+std::to_string(sum);
+        std::string key=std::string(folder)+"custom_"+map;for(auto& c:key)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        fe_images[key]={add_texture(std::move(out)),w,h};
     }
     bool same_ui_textures(const PauseMenuHost& other) const {
         if(pause_textures.size()!=other.pause_textures.size())return false;
@@ -531,8 +555,13 @@ public:
     std::function<std::pair<std::string,std::string>(std::uint64_t)> park_world_lookup;       // template id -> (world stream, title id)
     // ==== custom maps ==== (research/CUSTOM_MAPS.md) the .blend maps the game found: {name, title, path}. skate.Park > New Park lists
     // them as the templates of one more lot, "Custom Maps"; choosing one asks the host to travel there (ParkRequest world_stream
-    // "custom:", park_file = the .blend).
-    std::function<std::vector<std::array<std::string,3>>()> custom_maps;
+    // "custom:", park_file = the .blend). By default: every .blend under maps\ (next to the game), by name.
+    std::function<std::vector<std::array<std::string,3>>()> custom_maps=[]{
+        std::vector<std::array<std::string,3>> out;
+        for(const auto& blend:viewer::find_custom_maps("maps")){
+            std::string title=blend.stem().string();std::replace(title.begin(),title.end(),'_',' ');
+            out.push_back({blend.stem().string(),title,blend.string()});}
+        return out;};
     // Save Park's images: capture a frame and hand back (screenshot JPEG <= 153600 B, 160 x 90 thumbnail JPEG <= 15360 B).
     std::function<void(std::function<void(std::vector<std::uint8_t>,std::vector<std::uint8_t>)>)> park_capture;
     // A TU3 popup (title, description, options) on popup/sk8popup; chosen(index) runs after it closes. A popup queued from another
@@ -2000,7 +2029,8 @@ private:
                     if(custom_maps){ // ==== custom maps ==== one more lot: every .blend map
                         const auto maps=custom_maps();
                         if(!maps.empty())out.push_back({"lot","custom_maps","#Custom Maps","custom:"});
-                        for(const auto& m:maps)out.push_back({"template","custom_maps",m[0],"#"+m[1],"",m[2]});
+                        for(const auto& m:maps){std::string picture="custom_"+m[0];for(auto& c:picture)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            out.push_back({"template","custom_maps",m[0],"#"+m[1],picture,m[2]});}
                     }
                     std::cout<<"PARK_SETUP lots and templates from db.big: "<<out.size()<<" records\n";
                     if(out.size()!=park_setup_logged_){ // each template's picture name and whether an archive had it (once per record set)

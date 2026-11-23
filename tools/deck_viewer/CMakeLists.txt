@@ -403,6 +403,15 @@ if(TARGET skate3_missions)
   if(MSVC)
     target_compile_options(skate3_challenge_bridge_check PRIVATE /bigobj)
   endif()
+  # ==== custom maps ==== what a custom map's challenges add of their own (the Hall of Meat and trick objective tests, the AI
+  # line made from a drawn curve), on made-up telemetry: no game data needed
+  add_executable(skate3_custom_challenges_tests custom_challenges_tests.cpp)
+  target_link_libraries(skate3_custom_challenges_tests PRIVATE skate3_challenge skate3_missions skate3_assets skate3_anim_host skate3_core)
+  target_compile_definitions(skate3_custom_challenges_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  if(MSVC)
+    target_compile_options(skate3_custom_challenges_tests PRIVATE /bigobj)
+  endif()
+  add_test(NAME custom_challenges_rules COMMAND skate3_custom_challenges_tests)
   if(SKATE3_GAME_DATA_DIR AND EXISTS "${SKATE3_GAME_DATA_DIR}/big/db.big")
     add_test(NAME challenge_db_retail COMMAND skate3_challenge_db_check "${SKATE3_GAME_DATA_DIR}" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     # ==== career story ==== the first challenges of the career through the game-side flow (MissionHost + ChallengeBridge on the retail
@@ -410,6 +419,30 @@ if(TARGET skate3_missions)
     add_test(NAME challenge_bridge_ftl_univ_02 COMMAND skate3_challenge_bridge_check "${SKATE3_GAME_DATA_DIR}" ftl_univ_02 --leader-arrive 400 --force 500 --choice 900:continue --expect owned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     add_test(NAME challenge_bridge_photo_univ_08 COMMAND skate3_challenge_bridge_check "${SKATE3_GAME_DATA_DIR}" photo_univ_08 --force 400 --frames 1600 --choice 1300:continue --expect owned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     add_test(NAME challenge_bridge_film_univ_05 COMMAND skate3_challenge_bridge_check "${SKATE3_GAME_DATA_DIR}" film_univ_05 --force 400 --force 430 --choice 1200:continue --frames 1500 --expect owned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    # ==== custom maps ==== every challenge type a custom map can hold, on the retail script of its type (custom_challenges.hpp):
+    # the built-in test map's boxes (custom_test_map.hpp), objectives forced / scores and places scripted as above
+    set(custom_run skate3_challenge_bridge_check "${SKATE3_GAME_DATA_DIR}")
+    add_test(NAME custom_challenge_own_the_spot COMMAND ${custom_run} cm_test_ownthespot --custom-test-map --force 500 --frames 900 --expect running WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(custom_challenge_own_the_spot PROPERTIES PASS_REGULAR_EXPRESSION "MISSION_RESULT cm_test_ownthespot Owned It")
+    add_test(NAME custom_challenge_hall_of_meat COMMAND ${custom_run} cm_test_hallofmeat --custom-test-map --force 500:1 --force 520:1 --force 540 --frames 1500 --choice 1100:continue --expect killed WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME custom_challenge_own_the_lot COMMAND ${custom_run} cm_test_ownthelot --custom-test-map --frames 2600 --sequence-every 150:2000 --choice 2500:continue --expect owned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME custom_challenge_one_up COMMAND ${custom_run} cm_test_oneup --custom-test-map --frames 22000 --sequence-every 120:20000
+      --choice 14000:continue --choice 15000:continue --choice 16000:continue --choice 17000:continue --choice 18000:continue --choice 19000:continue --choice 20000:continue --choice 21000:continue
+      --expect owned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME custom_challenge_street_contest COMMAND ${custom_run} cm_test_street --custom-test-map --frames 5000 --sequence-every 120:5000
+      --choice 2200:continue --choice 2500:continue --choice 2800:continue --choice 3100:continue --choice 3400:continue --choice 3700:continue --choice 4000:continue --choice 4300:continue --choice 4600:continue
+      --expect owned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME custom_challenge_street_contest_lost COMMAND ${custom_run} cm_test_street --custom-test-map --frames 5000 --sequence-every 120:100
+      --choice 2200:continue --choice 2500:continue --choice 2800:continue --choice 3100:continue --choice 3400:continue --choice 3700:continue --choice 4000:continue --choice 4300:continue --choice 4600:continue
+      --expect abandoned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME custom_challenge_tranny_contest COMMAND ${custom_run} cm_test_tranny --custom-test-map --frames 5000
+      --choice 2200:continue --choice 2500:continue --choice 2800:continue --choice 3100:continue --choice 3400:continue --choice 3700:continue --choice 4000:continue --choice 4300:continue --choice 4600:continue
+      --expect owned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME custom_challenge_photo COMMAND ${custom_run} cm_test_photo --custom-test-map --force 400 --frames 1600 --choice 1300:continue --expect owned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME custom_challenge_film COMMAND ${custom_run} cm_test_film --custom-test-map --force 400 --force 480 --frames 1800 --choice 1300:continue --choice 1500:continue --expect owned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME custom_challenge_follow_the_leader COMMAND ${custom_run} cm_test_follow --custom-test-map --frames 900 --leader-arrive 150 --goto 200:spotvolume --choice 800:continue --expect owned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME custom_challenge_death_race COMMAND ${custom_run} cm_test_race --custom-test-map --frames 1500 --goto 600:racegate_01 --goto 660:FINISH --choice 1400:continue --expect killed WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME custom_challenge_death_race_lost COMMAND ${custom_run} cm_test_race --custom-test-map --frames 3000 --rider 700:1:FINISH --goto 900:FINISH --choice 2500:continue --expect abandoned WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     if(EXISTS "${SKATE3_GAME_DATA_DIR}/content/marquee.big") # ==== career story ==== every authored mission character has a marquee.big recipe
       add_test(NAME retail_npcs_characters COMMAND skate3_retail_npcs_check "${SKATE3_GAME_DATA_DIR}" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     endif()

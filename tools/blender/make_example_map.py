@@ -364,6 +364,89 @@ def build(path):
         child.matrix_parent_inverse = spot.matrix_world.inverted()
         child.location = world_location
 
+    # One challenge of every other type. Each start is its own sign-up spot, so they are kept apart.
+    def challenge(name, kind, centre, half, settings, parts):
+        """A challenge box. parts: (label, part, world location, half sizes or None for a marker, yaw about Z)."""
+        main = empty(name, challenges, centre, "CUBE", 1.0)
+        main.scale = half
+        main["s3_role"] = "challenge"
+        main["s3_challenge"] = kind
+        for key, value in settings.items():
+            main["s3_" + key] = value
+        attach(main, parts)
+        return main
+
+    def route(name, kind, points, settings, parts):
+        """A challenge drawn as a curve (the leader's route, the race line)."""
+        curve = bpy.data.curves.new(name, "CURVE")
+        curve.dimensions = "3D"
+        spline = curve.splines.new("POLY")
+        spline.points.add(len(points) - 1)
+        for p, co in zip(spline.points, points):
+            p.co = (co[0], co[1], co[2], 1.0)
+        main = bpy.data.objects.new(name, curve)
+        challenges.objects.link(main)
+        main["s3_role"] = "challenge"
+        main["s3_challenge"] = kind
+        for key, value in settings.items():
+            main["s3_" + key] = value
+        attach(main, parts)
+        return main
+
+    def attach(main, parts):
+        bpy.context.view_layer.update()
+        for label, part, location, part_half, yaw in parts:
+            if part == "camera":
+                child = bpy.data.objects.new("%s.%s" % (main.name, label), bpy.data.cameras.new("%s.%s" % (main.name, label)))
+                challenges.objects.link(child)
+                child.location = location
+                child.rotation_euler = (Vector(yaw) - Vector(location)).to_track_quat("-Z", "Y").to_euler()  # `yaw` is the point it looks at
+            else:
+                child = empty("%s.%s" % (main.name, label), challenges, location, "CUBE" if part_half else "SINGLE_ARROW", 1.0 if part_half else 1.5, yaw)
+                if part_half:
+                    child.scale = part_half
+            child["s3_role"] = "challenge_part"
+            child["s3_part"] = part
+            child.parent = main
+            child.matrix_parent_inverse = main.matrix_world.inverted()
+
+    left, right = math.pi * 0.5, -math.pi * 0.5  # a marker's yaw: facing -X / +X (0 faces +Y)
+    challenge("HallOfMeat_Stairs", "hall_of_meat", (14.0, -6.0, 2.0), (6.0, 8.0, 3.0),
+              {"title": "Stair Diver", "own_score": 2000, "kill_score": 6000},
+              [("Start", "start", (14.0, -11.0, 0.9), None, 0.0)])
+    challenge("OwnTheLot_Plaza", "own_the_lot", (0.0, 4.0, 4.0), (26.0, 24.0, 5.0),
+              {"title": "Own the Plaza", "own_score": 3000, "time_limit": 180},
+              [("Start", "start", (-10.0, -14.0, 0.0), None, 0.0)])
+    challenge("OneUp_Pad", "one_up", (-6.0, 4.0, 1.5), (4.0, 6.0, 2.5),
+              {"title": "Pad 1-Up", "time_limit": 25, "pro_score": 800},
+              [("Start", "start", (-8.0, -3.0, 0.0), None, 0.0), ("Wait", "wait", (-11.0, 0.0, 0.0), None, right)])
+    challenge("Skate_Plaza", "skate", (0.0, 2.0, 3.0), (16.0, 16.0, 4.0),
+              {"title": "Plaza S.K.A.T.E."},
+              [("Start", "start", (0.0, -16.0, 0.0), None, 0.0), ("Wait", "wait", (4.0, -18.0, 0.0), None, 0.0)])
+    challenge("StreetContest_Plaza", "street_contest", (2.0, 5.0, 3.0), (12.0, 10.0, 4.0),
+              {"title": "Plaza Street Jam", "round_time": 90, "own_score": 3000},
+              [("Start", "start", (4.0, -14.0, 0.0), None, 0.0), ("Wait", "wait", (8.0, -17.0, 0.0), None, 0.0)])
+    challenge("TrannyContest_Quarter", "tranny_contest", (0.0, 17.0, 3.0), (7.0, 6.0, 5.0),
+              {"title": "Quarter Pipe Jam", "round_time": 90, "own_score": 2000, "signup_radius": 1.5},
+              [("Start", "start", (2.5, 13.0, 0.0), None, 0.0), ("Wait", "wait", (7.0, 13.0, 0.0), None, left)])
+    challenge("Photo_Rail", "photo", (6.0, 5.0, 1.2), (1.5, 4.0, 1.5),
+              {"title": "Rail Shot", "trick": ""},
+              [("Start", "start", (7.5, -3.0, 0.0), None, 0.0), ("Camera", "camera", (11.0, 5.0, 1.4), None, (6.0, 5.0, 0.8))])
+    challenge("Film_Bank", "film", (-12.0, 11.5, 1.5), (4.0, 4.0, 2.5),
+              {"title": "Bank Footage", "tricks": ""},
+              [("Start", "start", (-13.0, 5.0, 0.0), None, 0.0)])
+    route("FollowTheLeader_Lap", "follow_the_leader",
+          [(-18.0, -20.0, 0.0), (-18.0, 20.0, 0.0), (-12.0, 25.0, 0.0), (18.0, 25.0, 0.0), (23.0, 20.0, 0.0), (23.0, -18.0, 0.0)],
+          {"title": "Follow the Lap", "max_distance": 20.0, "speed": 7.0},
+          [("Start", "start", (-18.0, -22.0, 0.0), None, 0.0), ("End", "end", (23.0, -18.0, 2.0), (4.0, 4.0, 2.0), 0.0)])
+    route("DeathRace_Lap", "death_race",
+          [(-26.0, -24.0, 0.0), (-26.0, 22.0, 0.0), (-22.0, 27.0, 0.0), (22.0, 27.0, 0.0), (27.0, 22.0, 0.0), (27.0, -22.0, 0.0), (22.0, -27.0, 0.0),
+           (-14.0, -27.0, 0.0)],
+          {"title": "Plaza Death Race", "time_limit": 120, "kill_time": 45, "racers": 3, "ai_speed": 7.0},
+          [("Start", "start", (-26.0, -27.0, 0.0), None, 0.0),
+           ("Gate.001", "gate", (-26.0, 0.0, 2.5), (4.0, 0.75, 2.5), 0.0), ("Gate.002", "gate", (0.0, 27.0, 2.5), (4.0, 0.75, 2.5), right),
+           ("Gate.003", "gate", (27.0, 0.0, 2.5), (4.0, 0.75, 2.5), 0.0), ("Gate.004", "gate", (-14.0, -27.0, 2.5), (4.0, 0.75, 2.5), left)])
+
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(path), compress=True)
     print("EXAMPLE saved", os.path.abspath(path))

@@ -83,6 +83,12 @@ public:
     bool override_number(const Ref& ref, std::uint64_t key, double value) const;
     bool override_text(const Ref& ref, std::uint64_t key, const std::string& text) const;
     bool override_empty_array(const Ref& ref, std::uint64_t key) const;
+    // The array with only the elements `keep` names (indices into the record's own array, in the order given).
+    bool override_array_keep(const Ref& ref, std::uint64_t key, const std::vector<std::size_t>& keep) const;
+    // A struct value's bytes (`raw`, the field's size) and, when `heap` is not empty, the heap its pointers point into.
+    bool override_bytes(const Ref& ref, std::uint64_t key, std::vector<std::uint8_t> raw, std::vector<std::uint8_t> heap = {}) const;
+    // The value with every byte zero (a struct with no scene name, no reference).
+    bool override_zero(const Ref& ref, std::uint64_t key) const;
     void clear_overrides() const;
 
     // Attrib::Blob {u32 size, u32 pointer}: its bytes in the vault's heap (empty for a null blob).

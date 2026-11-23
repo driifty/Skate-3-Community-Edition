@@ -214,6 +214,9 @@ bool ChallengeDb::override_number(const Ref& ref, std::uint64_t key, double numb
     if (base->type == attrib_hash64("EA::Reflection::Float")) bits = std::bit_cast<std::uint32_t>(static_cast<float>(number));
     else if (base->type == attrib_hash64("EA::Reflection::Int32")) bits = static_cast<std::uint32_t>(static_cast<std::int32_t>(number));
     else if (base->type == attrib_hash64("EA::Reflection::UInt32")) bits = static_cast<std::uint32_t>(number < 0 ? 0 : number);
+    // a 16-bit value sits in the high half of its word (RoundTime 90 is stored 00 5A 00 00)
+    else if (base->type == attrib_hash64("EA::Reflection::Int16")) bits = static_cast<std::uint32_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(number))) << 16;
+    else if (base->type == attrib_hash64("EA::Reflection::UInt16")) bits = static_cast<std::uint32_t>(static_cast<std::uint16_t>(number < 0 ? 0 : number)) << 16;
     else return false;
     auto o = std::make_unique<Override>();
     o->value = *base;
@@ -248,6 +251,38 @@ bool ChallengeDb::override_empty_array(const Ref& ref, std::uint64_t key) const 
     o->value.array->count = 0;
     overrides_[{ref.collection, key}] = std::move(o);
     return true;
+}
+
+bool ChallengeDb::override_array_keep(const Ref& ref, std::uint64_t key, const std::vector<std::size_t>& keep) const {
+    const auto* base = field(ref, key);
+    if (!ref || !base || !base->array) return false;
+    auto o = std::make_unique<Override>();
+    o->value = *base;
+    o->value.array->items.clear();
+    for (const auto index : keep)
+        if (index < base->array->items.size()) o->value.array->items.push_back(base->array->items[index]);
+    o->value.array->count = static_cast<std::uint16_t>(o->value.array->items.size());
+    overrides_[{ref.collection, key}] = std::move(o);
+    return true;
+}
+
+bool ChallengeDb::override_bytes(const Ref& ref, std::uint64_t key, std::vector<std::uint8_t> raw, std::vector<std::uint8_t> heap) const {
+    const auto* base = field(ref, key);
+    if (!ref || !base || base->array || raw.size() != base->raw.size()) return false;
+    auto o = std::make_unique<Override>();
+    o->value = *base;
+    o->raw = std::move(raw);
+    o->heap = std::move(heap);
+    o->value.raw = o->raw;
+    if (!o->heap.empty()) o->value.heap = o->heap;
+    overrides_[{ref.collection, key}] = std::move(o);
+    return true;
+}
+
+bool ChallengeDb::override_zero(const Ref& ref, std::uint64_t key) const {
+    const auto* base = field(ref, key);
+    if (!ref || !base || base->array) return false;
+    return override_bytes(ref, key, std::vector<std::uint8_t>(base->raw.size(), 0));
 }
 
 void ChallengeDb::clear_overrides() const { overrides_.clear(); }

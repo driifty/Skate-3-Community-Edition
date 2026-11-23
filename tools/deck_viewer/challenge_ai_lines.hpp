@@ -19,6 +19,7 @@
 
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <span>
@@ -53,9 +54,16 @@ inline std::array<float, 4> quat(const std::vector<std::uint8_t>& b, std::size_t
 }
 } // namespace challenge_lines_detail
 
+// HOST (Community Edition custom maps): lines the host made itself for a challenge id (a custom map's leader route or race
+// lines, custom_challenge_lines.hpp); asked first, nullopt = the game's own.
+using ChallengeLinesHook = std::function<std::optional<ChallengeLines>(std::string_view challenge)>;
+inline ChallengeLinesHook& challenge_lines_hook() { static ChallengeLinesHook hook; return hook; }
+
 // nullopt when the archive has no AI lines for this challenge (most challenge types have none).
 inline std::optional<ChallengeLines> load_challenge_lines(const std::filesystem::path& big_dir, std::string_view challenge) {
     using namespace challenge_lines_detail;
+    if (const auto& hook = challenge_lines_hook(); hook)
+        if (auto custom = hook(challenge)) return custom;
     const assets::BigArchive archive(big_dir / "miscload.big");
     ChallengeLines out;
     out.entry = "data/content/aipaths/AIPATH_Challenge_ch_" + std::string(challenge) + ".rx2";

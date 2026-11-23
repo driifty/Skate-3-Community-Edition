@@ -552,3 +552,18 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   setup lists are base-by-key then DLC; both checked against the user's retail capture (research/PARTY_PLAY.md section 7).
 - Party Play's intro NIS (ICE take from scene.big + spotfound banner), spot arrows (location_ribbon.hpp) and waiting-player
   ghosts (extra actors; DebugViewerOptions::swap_with_extra_actors) are ported: research/PARTY_PLAY.md section 8.
+
+## Custom maps from Blender (2026-11-23, Community Edition, branch `custom-maps`; research/CUSTOM_MAPS.md)
+- A map is a `.blend`. The game runs Blender in the background on it (the exporter `tools/blender/skate3_map_tools/export_map.py`
+  is compiled into the exe), caches the export in `local/cache/maps` until the file changes, and reloads the map when it is saved.
+  Nothing retail is converted: sky / sun come from a donor world, sounds and challenge scripts from the player's game.
+- Collision goes through the park editor's TU3 mesh builder (`bake_world_collision`); one HOST stage matches an open edge that
+  rests on another face, so pieces need not share vertices. Seams measured flat (0.00000 m step) on the example map.
+- A challenge box = a retail challenge of its type as TEMPLATE (`viewer/examples/custom_challenges.hpp`): the template's volume
+  ids and locator names with the box's shapes, a `challenge::ChallengeAlias` that puts the box's values over the records
+  (`assets::ChallengeDb::override_*`) while it runs, results in `local/custom-maps/<map>.results` (never the career).
+  One alias's overrides are in place at a time. ctest `custom_challenge_*` runs every type headless on a test map made in code.
+- AI lines for a custom Follow the Leader / Death Race are made from the drawn curve (`custom_challenge_lines.hpp`) and handed
+  over through `challenge_lines_hook()`; the leader is the physical Reda, the racers the retail race riders.
+- A fresh clone has no `private/retail-board/board.s3skater`: no visible skater and no AI skaters (leader, racers) until it
+  is there. Hidden in-game checks need it in the working folder and `--character private/npcs/pros_f/<pro>.s3skater`.

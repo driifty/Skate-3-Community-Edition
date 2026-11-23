@@ -88,6 +88,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "skate3/viewer/custom_map_world.hpp" // HOST: custom maps from .blend files (research/CUSTOM_MAPS.md)
 #include "trick_dump.hpp"                      // HOST: --dump-tricks, the Blender add-on's trick picker list
 #include "../../viewer/examples/custom_challenges.hpp" // HOST: a custom map's challenge boxes on retail challenges
+#include "custom_challenge_lines.hpp"          // HOST: their leader route / race lines as the game's AI paths
 #include "mouse_lock.hpp"
 #include "../../viewer/src/win32_window.hpp"
 #include "marquee_skater.hpp" // ==== Free Play characters ====
@@ -422,6 +423,7 @@ static void career_story_save_team(skate3::viewer::host::RetailCareer& career){
 #include "skate3/assets/jpeg.hpp"
 #include "skate3/assets/cheat_codes.hpp" // ==== cheat codes ====
 #include "party_play_host.hpp" // ==== Party Play ==== TU3's party rounds (research/PARTY_PLAY.md)
+#include "custom_party_play.hpp" // HOST: a custom map's S.K.A.T.E. boxes as Party Play games
 #include <optional>
 #include <random>
 #include <utility>
@@ -2794,6 +2796,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(!scene_picker){
                 const auto* leader=mission_inspect.empty()?nullptr:npc_tables.leader(mission_inspect);
                 if(!leader)leader=npc_tables.district_leader(npc_district);
+                // ==== custom maps ==== a map with a Follow the Leader or Death Race box: the leader of the retail challenge those boxes
+                // run on (custom_challenges.hpp: ftl_univ_02, Reda); he also brings the AI skaters' animation bank for the racers
+                if(!leader&&custom_map&&std::any_of(custom_map->file.objects.begin(),custom_map->file.objects.end(),[](const assets::custom_map::Object& o){
+                        return o.role=="challenge"&&(o.prop("s3_challenge")=="follow_the_leader"||o.prop("s3_challenge")=="death_race");}))
+                    leader=npc_tables.leader("ftl_univ_02");
                 std::optional<std::filesystem::path> built;
                 if(leader&&!leader->recipe.empty())built=marquee_recipe_model(leader->recipe,options.game_big_dir);
                 if(built){lw_leader_model=*built;mission_leader_regular=leader->regular;
@@ -2857,6 +2864,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(recipes.insert(c.recipe).second&&*model!=lw_leader_model&&std::find(lw_other_leaders.begin(),lw_other_leaders.end(),*model)==lw_other_leaders.end()){
                     lw_other_leaders.push_back(*model);
                     std::cout<<"MISSION_OPPONENT "<<c.challenge<<' '<<c.index+1<<": "<<c.ai_record<<" -> "<<c.recipe<<" ("<<model->filename().string()<<")\n";}
+            }
+            // ==== custom maps ==== a Death Race box's racers are the competitors of the retail race it runs on (custom_challenges.hpp
+            // add_death_race: race_univ_01), by index
+            if(custom_map)for(const auto& object:custom_map->file.objects){
+                if(object.role!="challenge"||object.prop("s3_challenge")!="death_race")continue;
+                auto& models=mission_opponent_models[viewer::host::custom_challenges::challenge_id(custom_map->name,object.name)];
+                for(const auto& c:npc_tables.competitors){
+                    if(!viewer::host::MissionHost::iequals(c.challenge,"race_univ_01")||c.recipe.empty())continue;
+                    if(models.size()<=c.index)models.resize(c.index+1);
+                    if(!recipes.contains(c.recipe)&&recipes.size()>=kOpponentModels)continue;
+                    const auto model=marquee_recipe_model(c.recipe,options.game_big_dir);
+                    if(!model)continue;
+                    models[c.index]=*model;
+                    if(recipes.insert(c.recipe).second&&*model!=lw_leader_model&&std::find(lw_other_leaders.begin(),lw_other_leaders.end(),*model)==lw_other_leaders.end()){
+                        lw_other_leaders.push_back(*model);
+                        std::cout<<"MISSION_OPPONENT "<<object.name<<' '<<c.index+1<<": "<<c.ai_record<<" -> "<<c.recipe<<" ("<<model->filename().string()<<")\n";}
+                }
             }
             try{
                 auto& team_profile=viewer::host::PauseMenuHost::profile_save();
@@ -3192,17 +3216,35 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // results are the map's own (local/custom-maps/<map>.results), never the career's or the profile's.
         viewer::host::custom_challenges::Set custom_set;
         viewer::host::custom_challenges::Results custom_results;
+        // each box's sign-up indicator: the ribbon of the retail challenge it runs on, over the box's own sign-up spot
+        std::vector<viewer::host::MissionNpcTables::Emblem> custom_emblems;
         if(retail_challenges){
             auto& catalog=const_cast<skate3::missions::Catalog&>(retail_challenges->catalog);
             static bool reserved=false; // once, before anything points into the list: later scenes add without moving it
             if(!reserved){reserved=true;catalog.missions.reserve(catalog.missions.size()+512);}
             std::erase_if(catalog.missions,[](const skate3::missions::Mission& m){return m.id.starts_with("cm_");});
             skate3::challenge::set_challenge_aliases({});retail_challenges->db->clear_overrides();
+            lw::challenge_lines_hook()=nullptr;
             if(custom_map){
-                custom_set=viewer::host::custom_challenges::build(custom_map->file,custom_map->name,worlds.district_of(options.map),catalog);
+                custom_set=viewer::host::custom_challenges::build(custom_map->file,custom_map->name,worlds.district_of(options.map),catalog,retail_challenges->db.get());
+                if(!custom_set.routes.empty()) // the leader's route / the racers' lines of its Follow the Leader and Death Race boxes
+                    lw::challenge_lines_hook()=[routes=custom_set.routes](std::string_view id){return lw::custom_challenge_lines(routes,id);};
                 for(const auto& line:custom_set.log)std::cout<<line<<std::endl;
                 for(const auto& m:custom_set.missions)catalog.missions.push_back(m);
                 skate3::challenge::set_challenge_aliases(custom_set.aliases);
+                for(const auto& m:custom_set.missions){
+                    if(!m.start||m.lot_parent_key)continue; // (an activity is signed up for at its lot)
+                    const auto named=custom_set.templates.find(m.id);
+                    const auto* retail=named==custom_set.templates.end()?nullptr:catalog.find(named->second);
+                    if(!retail||!retail->start)continue;
+                    for(const auto& e:mission_npc_tables(options.game_big_dir,mission_bundle_explicit).emblems){
+                        if(!viewer::host::MissionHost::iequals(e.id,retail->id))continue;
+                        auto mine=e;mine.id=m.id;mine.district=m.district;
+                        std::array<float,3> offset{};for(std::size_t k=0;k<3;++k)offset[k]=e.at[k]-(*retail->start)[12+k]; // the template's own offset over its locator
+                        if(std::hypot(offset[0],offset[1],offset[2])>6.f)offset={}; // (its indicator is not at its sign-up locator: none)
+                        for(std::size_t k=0;k<3;++k)mine.at[k]=(*m.start)[12+k]+offset[k];
+                        custom_emblems.push_back(std::move(mine));break;}}
+                if(!custom_emblems.empty())std::cout<<"CUSTOM_CHALLENGE sign-up indicators: "<<custom_emblems.size()<<" of "<<custom_set.missions.size()<<" boxes"<<std::endl;
                 custom_results=viewer::host::custom_challenges::Results(std::filesystem::path("local")/"custom-maps"/(custom_map->name+".results"));
             }
         }
@@ -3424,7 +3466,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
 #if defined(SKATE3_HAS_MISSIONS)
             if(menu&&!menu->party_play_locations&&options.game_big_dir) // ==== Party Play ==== the setup's locations from the game data
-                menu->party_play_locations=[big=*options.game_big_dir]{return party_play::locations(big);};
+                menu->party_play_locations=[big=*options.game_big_dir]{auto lists=party_play::locations(big);
+                    // ==== custom maps ==== the S.K.A.T.E. boxes of every custom map that has been loaded once (its last export)
+                    for(const auto& blend:viewer::find_custom_maps("maps"))if(const auto file=viewer::custom_map_last_export(blend))
+                        for(auto& row:party_play::custom_locations(*file,blend.stem().string(),blend))lists[1].push_back(std::move(row));
+                    return lists;};
 #endif
             // ==== cheat codes ==== Options > Extras > Enter Cheat Code (assets/cheat_codes.hpp, research/CHEAT_CODES.md): the text
             // accepted in the entry popup (PauseMenuHost::code_entry, over Extras) runs TU3's compare 0x82656080 and effect handler
@@ -3543,7 +3589,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     career_test_tail=true;
                 }
             }
-            mission_host->set_retail_career(custom_set.aliases.empty()?retail_career->hooks() // ==== custom maps ==== the boxes' answers come from the map's results
+            mission_host->set_retail_career(custom_set.ids.empty()?retail_career->hooks() // ==== custom maps ==== the boxes' answers come from the map's results
                 :viewer::host::custom_challenges::wrap_career(retail_career->hooks(),custom_set,custom_results));}
         if(mission_host&&retail_challenges&&!mission_bundle_explicit&&!legacy_challenge_flow){
             challenge_bridge=std::make_unique<viewer::host::ChallengeBridge>(*retail_challenges->db,retail_challenges->catalog,*mission_host,challenge_trace);
@@ -3565,6 +3611,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ChallengeStatus.GetHighScore: the personal bests of the save (ChallengeStatusData score map, challenge id -> float)
             career_story_load_high_scores(*challenge_bridge);
             for(const auto& [custom_id,entry]:custom_results.entries())if(entry.best>0.f)challenge_bridge->managers().high_scores[custom_id]=entry.best; // ==== custom maps ====
+            challenge_bridge->contest_rates=custom_set.contest_rates; // ==== custom maps ==== a contest box's score to beat
             // ==== career story ==== a skater's speech character: characters_marquee.<recipe> field 117BF4CD5C49C4C5 (eSk8Characters, the
             // record's +12; Cardiel 18, Busenitz 15), the recipe being the rider's model; Unknown 0x27 when none
             challenge_bridge->skater_speech_character=[&lw_system,db=retail_challenges->db.get()](int index)->int{
@@ -4193,12 +4240,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
         if(menu){ // ==== skate.Park ==== the park flows' host hooks (park_session.hpp; pause_menu_host.hpp save_park_checked / My Parks)
             menu->in_park_world=here_world&&here_world->skate_park;
-            menu->custom_maps=[]{ // ==== custom maps ==== every .blend under maps\ (next to the game), by name
-                std::vector<std::array<std::string,3>> out;
-                for(const auto& blend:viewer::find_custom_maps("maps")){
-                    std::string title=blend.stem().string();std::replace(title.begin(),title.end(),'_',' ');
-                    out.push_back({blend.stem().string(),title,blend.string()});}
-                return out;};
             menu->park_db=park_session::database(options.game_big_dir); // ==== skate.Park ==== db.big + DLC vaults
             menu->park_edit().world_spawner=false; // ==== world spawner ==== (set below for the open world's FE state 55)
             if(park_session::live){ // ==== skate.Park editor ==== FE state 53 over the GodHand (park_editor_host.hpp)
@@ -4277,6 +4318,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(menu){
             const bool same=preloader&&loading_host&&menu->same_ui_textures(*loading_host);
             const std::size_t ui_texture_count_before_trail=menu->texture_count();
+            if(menu->custom_maps)for(const auto& m:menu->custom_maps()) // ==== custom maps ==== each map's picture for New Park (from its last export)
+                if(const auto picture=viewer::custom_map_picture(m[2]))menu->add_custom_map_picture(m[0],picture->width,picture->height,picture->rgba);
 #if defined(SKATE3_HAS_MISSIONS)
             // ==== challenge map panel ==== the location photo slots (sized from the rows' retail images); extends the table, so
             // the upload below runs even for a carried-over menu.
@@ -9312,6 +9355,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     telemetry.manual_length=t.manual_length;telemetry.manual_time=t.manual_time;telemetry.grind_length=t.grind_length;telemetry.current_spin_degrees=t.current_spin_degrees;
                     telemetry.grind_finished_length=t.grind_finished_length;telemetry.sequence_points=t.sequence_points;
                     telemetry.air_finished=t.air_finished;telemetry.air_spin_degrees=t.air_spin_degrees;telemetry.air_height=t.air_height;telemetry.air_body_flips=t.air_body_flips;
+                    telemetry.bail_score=static_cast<float>(party_bail_score); // ==== custom maps ==== the bail HUD's score (a Hall of Meat box's objective)
                 }
                 { // ==== mission DMOs ==== the active challenge's placed retail props (tDMOData of its missions.big group; private/missions/mission-dmos.tsv
                   // from tools/mission_data/export_mission_dmos.py; research/MISSION_DMOS.md). PROVISIONAL scope: present while the challenge is active.
@@ -11937,6 +11981,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const std::string challenge=party_play_arg.substr(0,colon);std::vector<std::string> pros;
                     if(colon!=std::string::npos){std::istringstream in(party_play_arg.substr(colon+1));for(std::string r;std::getline(in,r,',');)pros.push_back(r);}
                     bool started=false;
+                    if(custom_map)party->customs=party_play::custom_games(custom_map->file,custom_map->name); // ==== custom maps ==== its S.K.A.T.E. boxes
                     if(party_prepared.valid())started=party->start(party_prepared.get(),challenge,pros);
                     else{std::vector<std::filesystem::path> packs;try{packs=assets::find_dlc_bigs();}catch(const std::exception&){}
                         const auto big=*options.game_big_dir;started=party->start(big/"db.big",packs,big.parent_path()/"content",challenge,pros);}
@@ -13430,7 +13475,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::cout<<"SIGNUP_INDICATORS "<<emblems.size()<<" retail sign-up indicators ("<<emblem_tables.source<<"), visual_indicators_sk82.rx2 "<<(vi_rx2.empty()?"missing":"read")<<'\n';}
                         const std::string district="DIST_"+options.map.stem().string();
                         std::vector<std::pair<float,const SignupEmblem*>> visible;
-                        for(const auto& e:emblems){
+                        for(const auto* list:std::initializer_list<const std::vector<SignupEmblem>*>{&emblems,&custom_emblems})for(const auto& e:*list){ // ==== custom maps ==== and the map's own boxes
                             if(!viewer::host::MissionHost::iequals(e.district,district)||!mission_host->challenge_signup_shown(e.id))continue;
                             const float dx=cam.x-e.at[0],dy=cam.y-e.at[1],dz=cam.z-e.at[2],d2=dx*dx+dy*dy+dz*dz;
                             if(d2<400.f*400.f)visible.push_back({d2,&e});}
@@ -14191,7 +14236,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             seen.clear();
                             const auto& d=lab.body();std::ostringstream at;at<<f(d[4])<<','<<f(d[5])<<','<<f(d[6]);
                             carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
-                            MapTravelRequest request{};request.spawn_at=at.str();
+                            MapTravelRequest request{};request.map=custom_map->blend;request.park=true;request.spawn_at=at.str(); // the same map, spot and heading
+                            request.spawn_yaw=std::to_string(std::atan2(f(d[24]),f(d[26]))*57.29578f);
                             next_map=request;carried_loader=std::move(menu);
                             std::cout<<"CUSTOM_MAP "<<custom_map->name<<" was saved again: reloading it\n";break;
                         }
@@ -14429,7 +14475,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 if(auto park=menu->take_park_request();park&&park->world_stream=="custom:"){ // ==== custom maps ==== New Park > Custom Maps > a map
                     carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
-                    MapTravelRequest request{};request.map=park->park_file;
+                    MapTravelRequest request{};request.map=park->park_file;request.park=true; // another map with its own spawn
                     next_map=request;carried_loader=std::move(menu);
                     std::cout<<"CUSTOM_MAP travelling to "<<park->park_file<<'\n';break;
                 }else if(park){ // ==== skate.Park ==== ParkSetup's A: travel to the park world (DIST_<stem> -> <stem>.skate)
@@ -14448,7 +14494,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(const auto party_request=menu->take_party_play_request()){ // ==== Party Play ==== A on a location: reload in its district at its start
                     std::filesystem::path map=options.map;
                     const auto here="DIST_"+options.map.stem().string();
-                    if(!std::equal(here.begin(),here.end(),party_request->world.begin(),party_request->world.end(),[](char a,char b){return std::tolower(static_cast<unsigned char>(a))==std::tolower(static_cast<unsigned char>(b));})){
+                    if(party_request->world.starts_with("custom:"))map=party_request->world.substr(7); // ==== custom maps ==== a map's S.K.A.T.E. box: its .blend
+                    else if(!std::equal(here.begin(),here.end(),party_request->world.begin(),party_request->world.end(),[](char a,char b){return std::tolower(static_cast<unsigned char>(a))==std::tolower(static_cast<unsigned char>(b));})){
                         // the district's converted map next to this one (as skate.Park's travel), else the Challenge Map's district maps
                         map=worlds.map(party_request->world); // ==== worlds ====
                         if(map.empty())map=options.map.parent_path()/((party_request->world.starts_with("DIST_")?party_request->world.substr(5):party_request->world)+".skate");
@@ -16625,6 +16672,7 @@ static int deck_viewer_main(int argc,char** argv){
             arguments[2]=arrival->map.string();
             arguments.insert(arguments.end(),{"--menu-open","0"}); // the default bundle: the park world keeps its mission host (SignUp HUD: park teleporters)
             if(!arrival->spawn_at.empty())arguments.insert(arguments.end(),{"--spawn",arrival->spawn_at}); // skate.Park > Tutorial: the sign-up spot
+            if(!arrival->spawn_yaw.empty())arguments.insert(arguments.end(),{"--spawn-yaw",arrival->spawn_yaw}); // ==== custom maps ==== a reloaded map keeps the heading
             arrival.reset();continue;
         }
         if(arrival->teleport){ // ==== worlds ==== a walk-in teleport: the exit world at the exit locator, facing it; the district opens as on arrival
