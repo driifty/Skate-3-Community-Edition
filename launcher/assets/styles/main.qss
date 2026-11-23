@@ -267,3 +267,25 @@ QScrollBar:horizontal { height: 10px; background: transparent; margin: 2px; }
 QScrollBar::handle:horizontal { background: #394247; border-radius: 5px; min-width: 28px; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 
+
+/* Controllers page (gui/controllers_page.py): RPCS3's Gamepad Settings, compact */
+QWidget#ControllersPage QGroupBox { margin-top: 10px; padding-top: 10px; }
+QWidget#ControllersPage QPushButton { padding: 6px 10px; }
+QWidget#ControllersPage QTabBar::tab { padding: 6px 14px; }
+QWidget#ControllersPage QLabel#statusLabel { color: #f4f5f6; font-weight: 400; }
+QWidget#ControllersPage QLabel#statusLabel[capturing="true"] { color: #e6b450; }
+QWidget#ControllersPage QLabel#filesLabel,
+QWidget#ControllersPage QLabel#gameStatusLabel,
+QWidget#ControllersPage QLabel#dimLabel,
+QWidget#ControllersPage QLabel#gameLine { color: #98a2aa; font-size: 9pt; }
+QPushButton#bindingButton { background: #1c2123; border: 1px solid #343e43; border-radius: 5px; padding: 5px 8px; text-align: center; }
+QPushButton#bindingButton:hover { background: #2a3135; }
+QPushButton#bindingButton[state="live"] { background: #24603a; border-color: #2f7d4b; }
+QPushButton#bindingButton[state="capture"] { background: #6e4a12; border-color: #e6b450; }
+QPushButton#saveControllersButton { background: #ff7400; color: #101315; font-weight: 800; }
+QPushButton#saveControllersButton:hover { background: #ff892e; }
+
+/* Settings > Game (gui/game_settings_panel.py): the game's config.ini */
+QLabel#settingName { font-weight: 700; }
+QLabel#settingDescription { color: #98a2aa; font-size: 9pt; }
+QLabel#gameSettingsNote { color: #98a2aa; }

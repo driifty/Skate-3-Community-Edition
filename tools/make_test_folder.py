@@ -19,6 +19,8 @@ OUT (default: .TESTING BUILDS\\Skate 3 Community Edition, git-ignored) gets:
                             game in the folder above it by itself. Its own state (launcher\\data, launcher\\mods) is kept
                             across refreshes and left out of pak.bat's zip
     Launcher.bat            starts launcher\\Skate3CommunityEdition.exe
+    maps\\                   the repository's example custom maps (maps/: ExamplePlaza.blend), copied over the folder's own
+                            (your other .blend maps there are kept); the game lists them under Challenge Map > Locations
 
 The playtest packs converted files (research/DEV_SETUP.md Tier 3, private/ and work/): a clean clone takes them from the
 local checkout it was cloned from (its git remote, e.g. skate 3 cpp) or --source-root. Steps: 1. the game (cmake --preset playtest + build; the online key folder of your game build is reused: --online-key-dir,
@@ -106,6 +108,19 @@ def build_launcher(python: Path) -> Path:
     return dist
 
 
+def launcher_running(out: Path) -> bool:
+    """The folder's launcher is open (a running exe cannot be opened for writing): its files cannot be replaced now."""
+    for exe in ("Skate3CommunityEdition.exe", "Skate3CommunityEditionConsole.exe"):
+        path = out / "launcher" / exe
+        if path.is_file():
+            try:
+                with path.open("r+b"):
+                    pass
+            except PermissionError:
+                return True
+    return False
+
+
 def place_launcher(dist: Path, out: Path) -> None:
     """The new launcher into OUT\\launcher, keeping its portable state (data\\: settings, profiles, logs; mods\\)."""
     target = out / "launcher"
@@ -123,6 +138,17 @@ def place_launcher(dist: Path, out: Path) -> None:
         else:
             shutil.copy2(item, target / item.name)
     (out / "Launcher.bat").write_bytes(LAUNCHER_BAT.replace("\n", "\r\n").encode("ascii"))
+
+
+def copy_maps(out: Path) -> int:
+    """The repository's example maps into OUT/maps (one already there is replaced; other maps are left alone)."""
+    count = 0
+    for blend in sorted((REPO / "maps").rglob("*.blend")):
+        target = out / "maps" / blend.relative_to(REPO / "maps")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(blend, target)
+        count += 1
+    return count
 
 
 def main() -> int:
@@ -160,18 +186,22 @@ def main() -> int:
         playtest += ["--source-root", str(root)]
     run(playtest)
 
-    say("== 3/4 the launcher")
+    say(f"  maps: {copy_maps(out)} example map(s) from the repository's maps folder")
+    say("== 3/4 the build stamp")  # before the launcher step: the launcher accepts the new game even if that step stops
+    stamp = write_build_stamp(out / "skate 3.exe", build_id)
+    say(f"  sce-build.json: build {build_id}, SHA-256 {stamp['sha256'][:16]}...")
+
+    say("== 4/4 the launcher")
     dist = LAUNCHER / "dist" / "Skate3CommunityEdition"
     if python is not None:
         dist = build_launcher(python)
     elif not (dist / "Skate3CommunityEdition.exe").is_file():
         raise SystemExit(f"--skip-launcher-build, but there is no built launcher in {dist}")
-    place_launcher(dist, out)
-    say(f"  launcher\\: from {dist}")
-
-    say("== 4/4 the build stamp")
-    stamp = write_build_stamp(out / "skate 3.exe", build_id)
-    say(f"  sce-build.json: build {build_id}, SHA-256 {stamp['sha256'][:16]}...")
+    if launcher_running(out):
+        say("  launcher: NOT replaced, it is open. Close it and run this again (--skip-game-build is enough).")
+    else:
+        place_launcher(dist, out)
+        say(f"  launcher: from {dist}")
     say(f"done: {out}\n  play: Launcher.bat (or skate 3.exe directly); refresh: run this again (config.ini and the launcher's "
         f"settings are kept)")
     return 0

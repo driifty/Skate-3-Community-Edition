@@ -1,1 +1,151 @@
-<?xml version="1.0" encoding="UTF-8"?><ui version="4.0"><class>ControllersPage</class><widget class="QWidget" name="ControllersPage"><layout class="QVBoxLayout"><item><widget class="QLabel" name="title"><property name="text"><string>Controller settings</string></property></widget></item></layout></widget><resources/><connections/></ui>
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ControllersPage</class>
+ <widget class="QWidget" name="ControllersPage">
+  <layout class="QVBoxLayout" name="pageLayout">
+   <property name="spacing"><number>8</number></property>
+   <property name="leftMargin"><number>24</number></property>
+   <property name="topMargin"><number>18</number></property>
+   <property name="rightMargin"><number>24</number></property>
+   <property name="bottomMargin"><number>14</number></property>
+   <item>
+    <layout class="QHBoxLayout" name="headerLayout">
+     <item>
+      <widget class="QLabel" name="controllersTitle">
+       <property name="text"><string>CONTROLLERS</string></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="headerSpacer">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QLabel" name="gameStatusLabel">
+       <property name="wordWrap"><bool>true</bool></property>
+       <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QWidget" name="playerTabsHost">
+     <layout class="QHBoxLayout" name="playerTabsLayout">
+      <property name="leftMargin"><number>0</number></property>
+      <property name="topMargin"><number>0</number></property>
+      <property name="rightMargin"><number>0</number></property>
+      <property name="bottomMargin"><number>0</number></property>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="pickersLayout">
+     <property name="spacing"><number>8</number></property>
+     <item>
+      <widget class="QGroupBox" name="handlerGroup">
+       <property name="title"><string>Handler</string></property>
+       <layout class="QHBoxLayout" name="handlerLayout">
+        <item><widget class="QComboBox" name="handlerCombo"/></item>
+        <item>
+         <widget class="QPushButton" name="refreshButton">
+          <property name="text"><string>Refresh</string></property>
+          <property name="toolTip"><string>Look for pads again.</string></property>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </item>
+     <item>
+      <widget class="QGroupBox" name="deviceGroup">
+       <property name="title"><string>Device</string></property>
+       <layout class="QHBoxLayout" name="deviceLayout">
+        <item><widget class="QComboBox" name="deviceCombo"/></item>
+       </layout>
+      </widget>
+     </item>
+     <item>
+      <widget class="QGroupBox" name="profileGroup">
+       <property name="title"><string>Configuration file</string></property>
+       <layout class="QHBoxLayout" name="profileLayout">
+        <item><widget class="QComboBox" name="profileCombo"/></item>
+        <item>
+         <widget class="QPushButton" name="addProfileButton">
+          <property name="text"><string>Add New</string></property>
+          <property name="toolTip"><string>Create a new profile in input_configs\global.</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="removeProfileButton">
+          <property name="text"><string>Remove</string></property>
+          <property name="toolTip"><string>Delete this profile's file (not Default or a per-game config).</string></property>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QScrollArea" name="controlsScroll">
+     <property name="widgetResizable"><bool>true</bool></property>
+     <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+     <widget class="QWidget" name="controlsBody">
+      <layout class="QVBoxLayout" name="controlsLayout">
+       <property name="spacing"><number>8</number></property>
+       <property name="leftMargin"><number>0</number></property>
+       <property name="topMargin"><number>0</number></property>
+       <property name="rightMargin"><number>6</number></property>
+       <property name="bottomMargin"><number>0</number></property>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <widget class="QFrame" name="controllerFooter">
+     <layout class="QVBoxLayout" name="footerLayout">
+      <property name="spacing"><number>2</number></property>
+      <item>
+       <widget class="QLabel" name="statusLabel">
+        <property name="wordWrap"><bool>true</bool></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="filesLabel">
+        <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="buttonsLayout">
+     <item>
+      <widget class="QPushButton" name="restoreDefaultsButton">
+       <property name="text"><string>Restore Defaults</string></property>
+       <property name="toolTip"><string>Put this player's settings back to the handler's defaults (the device stays).</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="revertButton">
+       <property name="text"><string>Revert</string></property>
+       <property name="toolTip"><string>Throw away the changes since the last save.</string></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="buttonsSpacer">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="saveControllersButton">
+       <property name="text"><string>Save</string></property>
+       <property name="toolTip"><string>Write the config file (a running game reloads it within 2 seconds).</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

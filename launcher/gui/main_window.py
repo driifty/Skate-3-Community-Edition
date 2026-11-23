@@ -9,6 +9,9 @@ from PyQt5.QtWidgets import QFileDialog, QInputDialog, QListView, QListWidgetIte
 from backend.errors import ConfirmationRequired, LauncherError, ValidationError
 from backend.services import Services
 from generated.mainui import Ui_MainWindowForm
+from .controllers_page import ControllersPage, input_configs_for
+from .game_settings_panel import GameSettingsPanel
+from backend.game_settings import config_for
 from .titlebar import TitleBar
 from .tray import TrayController
 
@@ -30,6 +33,7 @@ class Worker(QRunnable):
 class MainWindow(QMainWindow):
     game_exited = pyqtSignal(int)
     EDGE = 7
+    SETTINGS_PAGE, CONTROLLERS_PAGE = 3, 4  # main.ui's pages: home, mods, profiles, settings, controllers
 
     def __init__(self, services: Services):
         super().__init__()
@@ -50,6 +54,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.titlebar)
         self._style()
         self._configure_home_layout()
+        self.controllers = ControllersPage(); self.ui.controllersHostLayout.addWidget(self.controllers); self.controllers_override = None
+        self.game_settings = GameSettingsPanel(); self.ui.settingsTabs.insertTab(0, self.game_settings, "Game"); self.ui.settingsTabs.setCurrentIndex(0)
         self.ui.heroImage.set_source(str(services.paths.resources / "assets" / "images" / "community_header.png"))
         self._connect(); self.clear_mod_details(); self.tray = TrayController(self, self.launch_game, services.paths.resources)
         self.watcher = QFileSystemWatcher([str(services.paths.data), str(services.paths.profiles), str(services.paths.mods)])
@@ -64,7 +70,7 @@ class MainWindow(QMainWindow):
         self.ui.sideLayout.setContentsMargins(14, 48, 14, 18)
         self.ui.sideLayout.setSpacing(6)
         self.ui.sideLayout.itemAt(2).spacerItem().changeSize(20, 108, QSizePolicy.Minimum, QSizePolicy.Fixed)
-        for widget in (self.ui.settingsButton, self.ui.controllersButton, self.ui.statusLabel, self.ui.profileStatusLabel):
+        for widget in (self.ui.statusLabel, self.ui.profileStatusLabel):
             widget.hide()
         self.ui.homeLayout.setContentsMargins(32, 13, 32, 28)
         self.ui.heroLayout.setContentsMargins(28, 12, 12, 12)
@@ -91,9 +97,9 @@ class MainWindow(QMainWindow):
         self.setMask(QRegion(path.toFillPolygon().toPolygon()))
 
     def _connect(self) -> None:
-        nav = [self.ui.homeButton, self.ui.modsButton, self.ui.profilesButton]
-        for index, button in enumerate(nav):
-            button.setCheckable(True); button.clicked.connect(lambda _=False, i=index: self.navigate(i))
+        self.nav = [(self.ui.homeButton, 0), (self.ui.modsButton, 1), (self.ui.profilesButton, 2), (self.ui.settingsButton, self.SETTINGS_PAGE), (self.ui.controllersButton, self.CONTROLLERS_PAGE)]
+        for button, page in self.nav:
+            button.setCheckable(True); button.clicked.connect(lambda _=False, i=page: self.navigate(i))
         self.ui.manageProfilesButton.clicked.connect(lambda: self.navigate(2)); self.ui.playButton.clicked.connect(self.launch_game)
         self.ui.changeExeButton.clicked.connect(self.choose_executable); self.ui.browseExeButton.clicked.connect(self.choose_executable); self.ui.verifyExeButton.clicked.connect(self.verify)
         self.ui.exeEdit.editingFinished.connect(self.save_launch_settings); self.ui.argsEdit.editingFinished.connect(self.save_launch_settings)
@@ -110,7 +116,12 @@ class MainWindow(QMainWindow):
 
     def navigate(self, index: int) -> None:
         self.ui.pages.setCurrentIndex(index)
-        for i, button in enumerate([self.ui.homeButton, self.ui.modsButton, self.ui.profilesButton]): button.setChecked(i == index)
+        for button, page in self.nav: button.setChecked(page == index)
+
+    def show_controllers(self, input_configs: str | None = None) -> None:
+        """The Controllers page in front (the game's F8 / `skate 3.exe -controller`), on `input_configs` when given."""
+        if input_configs: self.controllers_override = Path(input_configs)
+        self.refresh(); self.navigate(self.CONTROLLERS_PAGE); self.show_and_raise()
 
     def refresh(self) -> None:
         settings = self.services.settings.load(); mods = self.services.mods.list(); profiles = self.services.profiles.list(); active = settings["active_profile"]
@@ -126,6 +137,8 @@ class MainWindow(QMainWindow):
             self.ui.profileCombo.addItem(p.name, p.id); item = QListWidgetItem(f"{p.name}   ·   {len(p.enabled_mods)} enabled"); item.setData(Qt.UserRole, p.id); self.ui.profilesList.addItem(item)
         self.ui.profileCombo.setCurrentIndex(max(0, self.ui.profileCombo.findData(active))); self.ui.profileCombo.blockSignals(False)
         self.set_mod_view(settings["ui"].get("mod_view", "grid"), save=False)
+        self.controllers.set_input_configs(self.controllers_override or input_configs_for(settings["game"]["executable"]))
+        self.game_settings.set_file(config_for(settings["game"]["executable"]))
         self.ui.activityList.clear()
         for event in self.services.activity.list(10): self.ui.activityList.addItem(f"{event['message']}   ·   {event['timestamp'][:16].replace('T', ' ')}")
         self.refresh_mods()
@@ -325,7 +338,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         settings = self.services.settings.load(); settings["ui"]["geometry"] = bytes(self.saveGeometry().toBase64()).decode("ascii"); settings["ui"]["maximized"] = self.isMaximized(); self.services.settings.save(settings)
         if self.services.launcher.running and self.tray.tray and not self.force_exit: event.ignore(); self.hide(); return
-        event.accept()
+        if not self.controllers.ask_to_save(): event.ignore(); return
+        self.controllers.shutdown(); event.accept()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event); self._update_window_mask()

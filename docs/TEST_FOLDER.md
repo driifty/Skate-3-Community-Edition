@@ -22,6 +22,11 @@ settings, profiles and installed mods are kept.
 | `gamedata\` | your ISO, Title Update 3 and DLC, hard-linked from "skate 3 files" (no copies on the same drive) |
 | `controller config.bat` | the controller settings window on its own |
 | `pak.bat` | zips the folder for testers (the default config.ini, none of this PC's saves or launcher state) |
+| `maps\` | the repository's example custom map (`maps\ExamplePlaza\ExamplePlaza.blend`; your other maps there are kept): pause > Challenge Map > Locations |
+
+In the launcher: **Game Settings > Game** switches the game's `config.ini` settings (mods, online, controllers, ...),
+**Controllers** sets up the pads (the game's F8 window, now in the launcher). If the launcher is open while you refresh
+the folder, the game part is refreshed and the launcher is left as it is (close it and run again to update it).
 
 The game reads only this folder: nothing in it uses the repository, so it plays the same as a tester's copy.
 

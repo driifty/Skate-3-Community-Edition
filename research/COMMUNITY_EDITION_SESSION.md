@@ -3,6 +3,37 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (night 2): render fixed, launcher Game Settings + Controllers pages, example map in the folder
+
+User: the testing folder's skaters glowed and their hair looked wrong. Cause: the clean clone has no src/generated, so the
+character shader compiled without the native character equations. Fix 9056a20: the build makes character_native.glsl from
+shaders_final.big (byte-identical to skate 3 cpp's hand-made copy). The tomahawk pop fix was already in (skate 3 cpp main
+d46853d8 = merge base; nothing on cpp/main is missing; only bugfix-nov20b / career-story branches are newer). Then the
+user's "the launcher doesnt have the toggles" -> Settings > Game from config.ini; "put back the 1 test blender map" ->
+make_test_folder copies maps/ExamplePlaza. Controllers page now runs (offscreen shot: found the XInput pad); the game's F8
+still opens the old C++ window (switch + delete the C++ app = next, see IN PROGRESS below). Open questions for the user:
+what "clean up driftys workflow" means; the ISO-only plan (research/RETAIL_DIRECT.md rows).
+
+## IN PROGRESS 2026-11-23: controller settings into the launcher, in Python
+
+User: "build the controller config Shi directly into the launcher instead of it being a different program, attempt to write
+that in the pyqt too so it's clean all 1 language for the launcher". The old program = tools/controller_config/main.cpp
+(Win32 window, RPCS3 Gamepad Settings clone) over src/input (pad_editor, pad_config, yaml_lite, pad_mapping, ps_pads,
+hid_win32, pad_manager). The game keeps its C++ reader (it reloads gamedata\input_configs when files change). Plan:
+launcher/backend/controllers/ = Python ports (DONE + tested, launcher/tests/test_controllers.py 14 / 14 on the C++ fixtures:
+yaml_lite.py, pad_config.py, ps_pads.py, pad_mapping.py, devices.py (ctypes; SetupAPI checked, no Sony pad plugged in here),
+editor.py), then
+launcher/gui/controllers_page.py + ui/controllers.ui (WRITTEN, NOT RUN YET: page class + Designer skeleton compiled;
+main.ui's placeholder controllersPage emptied to a host layout; gui/main_window.py wired: controllersButton shown, nav
+list self.nav, CONTROLLERS_PAGE = 4, refresh() sets the folder = <exe dir>\gamedata\input_configs, show_controllers(dir),
+closeEvent asks to save). STOPPED HERE 2026-11-23 (user: "stop here take notes quickly we gotta fix the render").
+NEXT when resumed: main.py `--controllers [--input-configs DIR]` + the single-instance message ("controllers\nDIR" instead
+of "show") -> window.show_controllers; QSS for the page (QPushButton#bindingButton[state="live"/"capture"], compact
+padding, #saveControllersButton accent) in assets/styles/main.qss; run the GUI (offscreen screenshot) and fix; then the game: F8 /
+`-controller` start the launcher on its controller page (main.cpp open_controller_settings), make_playtest stops packing
+skate3_controller_config.exe, the C++ app and its CMake target go; tests launcher/tests/test_controllers_*.py from
+tests/pad_input_tests.cpp.
+
 ## Checkpoint 2026-11-23 (late night): launcher in the repo, MAKE_TEST_FOLDER.cmd
 
 Swap Skater pushed (c24cf17). Then the user's launcher repo came in as `launcher/` (6784d02, its .venv left out) and was

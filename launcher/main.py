@@ -13,8 +13,21 @@ from backend.services import Services
 from gui.theme import configure_application_theme
 
 
+def requested_page(argv: list[str]) -> tuple[bool, str]:
+    """`--controllers [--input-configs DIR]`: open on the Controllers page (the game's F8 / `skate 3.exe -controller`), on
+    the input_configs folder the game reads."""
+    controllers = "--controllers" in argv
+    folder = ""
+    if "--input-configs" in argv:
+        at = argv.index("--input-configs")
+        folder = argv[at + 1] if at + 1 < len(argv) else ""
+    return controllers, folder
+
+
 def main() -> int:
     services = Services.create()
+    controllers, input_configs = requested_page(sys.argv[1:])
+    message = ("controllers|" + input_configs if controllers else "show").encode("utf-8")
     if sys.platform == "win32":
         try:
             import ctypes
@@ -31,7 +44,7 @@ def main() -> int:
     if not lock.tryLock(100):
         socket = QLocalSocket(); socket.connectToServer(server_name)
         if socket.waitForConnected(500):
-            socket.write(b"show"); socket.flush(); socket.waitForBytesWritten(500); return 0
+            socket.write(message); socket.flush(); socket.waitForBytesWritten(500); return 0
         lock.removeStaleLockFile()
         if not lock.tryLock(100):
             try: lock_path.unlink(missing_ok=True)
@@ -45,13 +58,17 @@ def main() -> int:
     def activate_existing() -> None:
         connection = server.nextPendingConnection()
         if connection:
-            connection.waitForReadyRead(50); connection.readAll(); window.show_and_raise(); connection.disconnectFromServer()
+            connection.waitForReadyRead(200); text = bytes(connection.readAll()).decode("utf-8", "replace")
+            if text.startswith("controllers"): window.show_controllers(text.partition("|")[2] or None)
+            else: window.show_and_raise()
+            connection.disconnectFromServer()
     server.newConnection.connect(activate_existing)
     if not services.settings.load()["setup_complete"]:
         wizard = SetupWizard(services, window)
         if not wizard.exec_(): return 0
         window.refresh()
     window.show()
+    if controllers: window.show_controllers(input_configs or None)
     try: return app.exec_()
     except Exception: logging.exception("Unhandled GUI failure"); return 1
 
