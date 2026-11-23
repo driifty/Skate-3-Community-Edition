@@ -1,14 +1,17 @@
 PLAYTEST BUG PASS bugfix-nov20b, round 5 (2026-11-23, same side session; NOT merged, not pushed). User: a retail clip,
   "this doesnt work on ours, its called a hurt bounce" (Bean Plant -> both triggers -> B Superdude; the feet touch down, the
   board carries the skater 7.2 m up). research/BUGFIX_NOV20B.md round 5.
-- PARTIAL. RECOVERED and ported: Processed2468 bit 15 = PhysOut Collision 3478 = SkeletonCollision+4070 (FillPhysOut
+- RECOVERED and ported: Processed2468 bit 15 = PhysOut Collision 3478 = SkeletonCollision+4070 (FillPhysOut
   82BE2274, ProcessInput 82DB4C10), a compliant body part touching the world; main.cpp never set it (state_selector.hpp /
   air_trajectory.cpp already read it). Now KnownAir -> PhysicsAir on the touchdown as in TU3. --host-body-contact = old.
-- NOT FIXED: the port still bails (deck to 1.75 m, the board touches next tick, the graph lands). Needs TU3 numbers for the
+- (First looked unfixed: on my reconstruction of the clip's input the port bails, and so does TU3, see below.) TU3 numbers for the
   input (pad line in the notes folder bugfix-nov20b-hurtbounce/hb_line.txt). Unattended real-game runs could not play it:
   in game the pad was read only every ~67 ticks with no controller on. tools/recomp_trace_mod now fakes XInput
   capabilities / keystroke / battery for user 0 under TU3_TRACE_NO_PAD (front end fixed, in game not); README caveat.
 - Checks: 42 stock scripts fix vs --host-body-contact identical; ctest 223 / 223. Test build + launcher item 2 updated.
+- FIXED after all: the user's recording (research/private/tu3/hurtbounce-realrun/user) bounces at 8710; replayed in the port
+  with this fix it bounces the same (deck peak 6.12 m vs TU3 6.04, launch 10.9 vs 10.8 m/s); without it, no bounce. The clip
+  reconstruction lacked the marker speed, the D-pad right taps and B + LT at takeoff. Clip: port_hurt_bounce.mp4 there.
 - Later (controller on): TU3 runs of that input do NOT bounce either; the port matches them tick for tick (notes table;
   recordings research/private/tu3/hurtbounce-realrun). Needs the user's own recording of a hurt bounce.
 

@@ -318,3 +318,14 @@ User: "she still doesnt have the tazer in her hand also, when you get tazered th
   its pre-trick speed looks normal). Port runs at 10-14 m/s (HOST `launch`) never started the Bean Plant (not checked in TU3).
 - Next: a recording of the user's own hurt bounce (the installed TU3Trace mod writes the pad and the states), replayed in the
   port at its spawn.
+- FIXED (2026-11-23, the user's recording research/private/tu3/hurtbounce-realrun/user/tu3-20261123-181321, SkateSchool, the
+  save's default skater; replay file replay_from_8556.txt there): the bounce is at tick 8710. Its input differs from the clip
+  reconstruction in three ways: a marker reset (8555) that hands back 3.93 m/s (TU3 ramps 0 -> 3.93 over 8596..8605, no push),
+  D-pad right (0x8) tapped through the A hold of the Bean Plant (the overlay's "D-pad left"), and B + LT pressed together at
+  the KnownAir launch (8667). TU3: 201 -> 200 at 8710 (2468 bit 15), the board hits the ground 8713..8714, the COM velocity
+  jumps to 10.8 m/s up at 8715, 201 again at 8720, deck peak 6.04 m. The port (fix, --spawn -32.96,0.09,-12.61
+  --spawn-yaw 49.8, the recording's SKATER.P, `launch` lines for the marker ramp): 200 at 214 (= 8710), 201 at 224 (= 8720),
+  deck vy 9.88 / 10.87 m/s on 8716 / 8717 (TU3 9.85 / 10.80), deck peak 6.12 m (TU3 6.04), lands. --host-body-contact: no
+  bounce (103 at 215, lands at 248). Clip: research/private/tu3/hurtbounce-realrun/port_hurt_bounce.mp4 (Air Height 5.8 m,
+  Air Distance 20.7 m on the HUD).
+- So bit 15 was the whole fix; the earlier "not the bounce yet" came from the wrong input.
