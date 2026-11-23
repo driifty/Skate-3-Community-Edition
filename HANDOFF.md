@@ -1,3 +1,18 @@
+COMMUNITY EDITION: SKATE 2 MAP CHALLENGES ONLINE WORK WITH SKATE 2 RUST PLAYERS (2026-11-23, the Community Edition session; user:
+"online on this skate 2 maps challenges just dont work, work fine on skate 3 challenges, just not skate 2").
+- Cause: at San Vanelona's own spots the Skate 2 Rust port plays the script's intro scene (any scene of Skate 2's own directory) and
+  waits for the presentation leader's end of it; this port only counted the Skate 3 camera scenes Skate 2 lacks (the Skate 3 spot
+  rule), so it ended the intro at once. Port <-> port rounds worked (both skipped alike); with the Rust game the round split: this
+  port leading, the Rust game sat in nis_flythrough for the whole round. Fix: tools/deck_viewer/online_scenes.hpp own_length,
+  main.cpp (a skate2_own round's scene_length). research/SKATE2_WORLD.md section 4 and 6.
+- Checked (local server = the user's release build of skate2-server on 127.0.0.1:32190; the user's dev build of the Rust game in
+  `skate 2 rust rewrite\target\release` as a hidden peer, its saves in a scratch folder, stopped by pid only): Skate 2's own Own the
+  Spot f_1a_02_ots_wf01_artstructure_ol to the end with this port hosting (intro end 443 / 444, finished 13684 / 13685) and with the
+  Rust game hosting (intro end 456 / 457, turns 2527 / 2528); a Skate 3 spot's game still starts; ctest 215 / 215.
+- Not run against the Rust game: Skate 2's own S.K.A.T.E. / Hall of Meat at San Vanelona, three or more players.
+- Test aid note: online map-row picks (SKATE3_TEST_TELEPORT "FRAME:online:<row>@<option>") need a drawn skater (the online frame
+  block runs inside the skinned-character pose step): a clone with no private/retail-board silently ignores them.
+
 COMMUNITY EDITION: ONLINE MERGED IN, ONE BRANCH (2026-11-23, the Community Edition session; user: "merge all shit into 1 branch,
 clean up, then pull the online workflow weve been working on in the main codebase into this and merge into main, delete the branch
 over there then dont merge it into main on skate cpp just delete it", and "dont put the online key in the repo btw").

@@ -16848,6 +16848,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_host->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
                         online_host->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board,graph?std::optional<std::uint32_t>(graph->natural_checkpoint_stance()):std::nullopt);}; // a round's teleports: the natural stance, as Party Play's (a switch ride or a bail never carries into a turn)
                         online_host->barrier_break=skate_barrier_break; // ==== barrier break ====
+                        std::shared_ptr<online_scenes::Playable> online_scene_table_ref; // ==== skate 2 world ==== San Vanelona's own rounds read it too
                         { // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot (online_scenes.hpp), from both games' miscboot.big
                             static std::shared_ptr<online_scenes::Playable> online_scene_table;
                             if(!online_scene_table&&options.game_big_dir){online_scene_table=std::make_shared<online_scenes::Playable>();std::string online_scene_why;
@@ -16856,6 +16857,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 else online_scene_table->load(*options.game_big_dir/"miscboot.big",online_s2_db->parent_path().parent_path()/"big"/"miscboot.big",online_scene_why);
                                 std::cout<<"ONLINE scenes: "<<online_scene_why<<'\n';}
                             if(online_scene_table)online_host->scene_length=[online_table=online_scene_table](const std::string& online_scene){return online_table->length(online_scene);};
+                            online_scene_table_ref=online_scene_table;
                         }
                         if(score_feed.loaded()){ // ==== online ==== the facts' trick numbering: Skate 2's tables from the user's Skate 2 data (online_facts_frame.hpp)
                             static std::shared_ptr<online_facts::Skate2Tricks> online_facts_tables;static std::string online_facts_why;
@@ -16890,6 +16892,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto online_s2_data=assets::find_skate2_data();
                             if(!online_skate2_db||!online_s2_data)online_host->error="the Skate 2 data is not loaded";
                             else online_loaded=online_host->load_skate2_own(online_skate2_db,*online_s2_data,*online_load);
+                            // the scenes: at its own spots the Skate 2 port plays any scene of its own directory (online_scenes.hpp
+                            // own_length), so this game waits them out the same way (the presentation leader ends them for everyone)
+                            if(online_scene_table_ref&&online_scene_table_ref->own_count())
+                                online_host->scene_length=[online_table=online_scene_table_ref](const std::string& online_scene){return online_table->own_length(online_scene);};
+                            else std::cout<<"ONLINE scenes: Skate 2's own scene directory is not loaded: its scenes end at once here (the Skate 2 port waits them out)\n";
                             for(const auto& online_line:std::exchange(online_host->log,{}))std::cout<<online_line<<'\n';
                         }else if(options.game_big_dir){const auto online_big=*options.game_big_dir;
                             online_loaded=online_host->load(online_big/"db.big",online_packs,online_big.parent_path()/"content",*online_load);}

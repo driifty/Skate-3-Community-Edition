@@ -11,6 +11,12 @@
 // SceneBinProperties_t records, big-endian: name hash +0, type +4, length (seconds) +32, character count +36 (u16),
 // name +40 (64 bytes)). The scene's end itself comes from the round's presentation leader (its facts' notes).
 //
+// ==== skate 2 world ==== At one of SAN VANELONA's own spots the Skate 2 port plays the script's scene whatever it is (its
+// natives.rs nis_enter_using_definition: is_skate2_scene_at_skate3_spot is false away from a Skate 3 spot, so every
+// non-empty scene goes to RunNisDefinition): a scene its directory has runs its length there. own_length() is that rule
+// (2026-11-23: without it this port reported those scenes' end at once, ran ahead of the Rust game's round, and the Rust
+// game, waiting for the presentation leader's end of the flythrough, never left nis_flythrough).
+//
 // HOST: the port does not film these scenes; the round waits the scene's length as if it had.
 #pragma once
 #include "skate3/assets/big_archive.hpp"
@@ -118,6 +124,8 @@ public:
             }
             std::unordered_set<std::uint32_t> known;
             for (const auto& scene : skate2) known.insert(scene.hash);
+            own_lengths_.clear();
+            for (const auto& scene : skate2) own_lengths_.emplace(lower(scene.name), scene.length);
             for (const auto& scene : skate3)
                 if (scene.characters == 0 && !known.contains(scene.hash)) lengths_.emplace(lower(scene.name), scene.length);
             why = std::to_string(lengths_.size()) + " of Skate 3's " + std::to_string(skate3.size()) + " scenes are camera scenes Skate 2 lacks (" +
@@ -134,6 +142,13 @@ public:
         return found == lengths_.end() ? std::nullopt : std::optional<float>(found->second);
     }
     std::size_t count() const { return lengths_.size(); }
+    // ==== skate 2 world ==== The scene's length when a Skate 2 port game plays it at one of San Vanelona's own spots (any
+    // scene of Skate 2's own directory); nullopt when it does not.
+    std::optional<float> own_length(std::string_view scene) const {
+        const auto found = own_lengths_.find(lower(scene));
+        return found == own_lengths_.end() ? std::nullopt : std::optional<float>(found->second);
+    }
+    std::size_t own_count() const { return own_lengths_.size(); }
 
 private:
     static std::string lower(std::string_view text) {
@@ -142,6 +157,7 @@ private:
         return out;
     }
     std::unordered_map<std::string, float> lengths_;
+    std::unordered_map<std::string, float> own_lengths_; // ==== skate 2 world ==== Skate 2's whole directory
 };
 
 } // namespace online_scenes

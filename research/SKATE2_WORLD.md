@@ -124,6 +124,14 @@ does it", "no skate 2 skybox".
   load_skate2_own` (trigger volumes and locators of Skate 2's missions.big hulls via load_mission_spatial_index over the Skate 2
   content folder, then globallocators.big, then BAM_Sim.loc). Skate 2's Own the Spot (type 9) takes the Spot Battle rules here
   (no multiplier, 4 s bail limit).
+- **Scenes at San Vanelona's own spots (FIX 2026-11-23, Community Edition; user: "online on this skate 2 maps challenges just dont
+  work, work fine on skate 3 challenges").** The Rust port plays the script's scene at its own spots whatever it is (natives.rs
+  nis_enter_using_definition: `is_skate2_scene_at_skate3_spot` is false away from a Skate 3 spot, so every non-empty scene goes
+  to RunNisDefinition) and its round waits for the presentation leader's end of it. This port counted only the Skate 3 camera
+  scenes Skate 2 lacks (the rule for Skate 3 spots), so it ended a San Vanelona intro (ownspot_..._intro) at once: with this port
+  leading, the Rust game never left `nis_flythrough`; with the Rust game leading, this port ran ahead of the round. Now a
+  `skate2_own` round counts any scene of Skate 2's own directory (`online_scenes::Playable::own_length`, its length from Skate 2's
+  scene_000.bin) and waits for the leader like a Skate 3 spot's scene. Port <-> port rounds never showed it: both skipped alike.
 
 ## 5. Runs (2026-11-17, hidden, local Rust server 127.0.0.1:32190, PNGs looked at)
 
@@ -139,8 +147,11 @@ does it", "no skate 2 skybox".
 
 ## 6. Not done / not verified
 
-- Against the real Skate 2 Rust GAME: nothing yet (only port <-> port on the local server). Tick parity of Skate 2's own rounds with the
-  Rust port is not compared (interop-run.ps1 / cmp_states.py of the online session are the way).
+- Against the real Skate 2 Rust GAME (2026-11-23, after the scene fix; local server built as the release, the user's dev build of the
+  Rust game as a hidden peer): Skate 2's own Own the Spot f_1a_02_ots_wf01_artstructure_ol with this port hosting ran to the end on
+  both: the intro ended at round tick 443 here / 444 there, challenge_finished at 13684 / 13685 (the Rust graph numbers its ticks
+  from 1), turns switched on both. Not compared state by state beyond that (cmp_states.py of the online session is the way).
+  Before the fix the Rust game stayed in nis_flythrough for the whole round.
 - Look: Skate 2 materials draw on map.frag's stand-in (no normal maps, specular, detail, reflections); Skate 2's WorldPainter fog /
   per-area sky / colour cubes / exposure and its sun table (sun_bam) are not read (University's sun and colour grade are used, sky
   and exposure are Skate 2's defaults); the Challenge Map's background map image is a Skate 3 district's, and its rows have no map
