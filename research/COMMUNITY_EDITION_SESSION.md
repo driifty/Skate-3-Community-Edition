@@ -3,6 +3,17 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (night 3): retail-direct small rows
+
+User: "Yes, small rows" (the ISO / TU / DLC only workflow). Pack 1421 -> 1406 files (72 -> 63 MB packed): 14 entries dropped
+(research/RETAIL_DIRECT.md "Pass 2026-11-23"); missions now switch on from the retail catalogue (main.cpp), worlds.tsv and
+.s3frames fallbacks removed. Checked in the refreshed folder (build 354570, copy of the user's save, ollie script): 47 worlds,
+retail missions + career, water, frames, camera shake, "Ollie " named from db.big (the old csv said "Ollie": the game's
+string has a trailing space), none of the dropped files left in gamedata\cache\files; ctest 216 / 216. Left of the small
+rows: park object fallbacks (tangled with the user's own park layouts), private/maps/*.skate, retail-sky (check 3 DLC worlds).
+Next tiers: Medium rows (FE work/retail-ui, menu txts, mission-data, default skater / board / materials), Large (living world,
+audio, missions bundle format).
+
 ## Checkpoint 2026-11-23 (night 2): render fixed, launcher Game Settings + Controllers pages, example map in the folder
 
 User: the testing folder's skaters glowed and their hair looked wrong. Cause: the clean clone has no src/generated, so the
