@@ -582,7 +582,7 @@ public:
     // "custom:", park_file = the .blend). By default: every .blend under maps\ (next to the game), by name.
     std::function<std::vector<std::array<std::string,3>>()> custom_maps=[]{
         std::vector<std::array<std::string,3>> out;
-        for(const auto& blend:viewer::find_custom_maps("maps")){
+        for(const auto& blend:viewer::find_custom_maps(viewer::custom_maps_folder())){
             std::string title=blend.stem().string();std::replace(title.begin(),title.end(),'_',' ');
             out.push_back({blend.stem().string(),title,blend.string()});}
         return out;};

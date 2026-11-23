@@ -59,6 +59,9 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const std::filesystem::pat
 // The .blend files under `dir` (itself and one folder deep: maps/Name.blend, maps/Name/Name.blend), sorted by name. Blender's
 // own backups (.blend1) and files of a folder called "backup" are not listed.
 std::vector<std::filesystem::path> find_custom_maps(const std::filesystem::path& dir);
+// The folder players put their maps in: "maps" in the working folder (a checkout); the game folder's start-up sets it to
+// <game folder>\maps (that exe works in gamedata\cache\files, where no maps are).
+inline std::filesystem::path& custom_maps_folder() { static std::filesystem::path dir = "maps"; return dir; }
 
 // The picture of a map for the map list: the one in its current export, else in the last export still in the cache (the
 // .blend was saved since); nullopt for a map that was never loaded (it has no export yet).

@@ -3567,7 +3567,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             auto& catalog=const_cast<skate3::missions::Catalog&>(retail_challenges->catalog);
             { // the maps under maps\ (and the one that is loaded): each one's rows are its spawn points, from the map as loaded or as last exported
                 std::erase_if(catalog.map_districts,[](const skate3::missions::MapDistrict& d){return !d.locations.empty()&&viewer::host::custom_challenges::custom_location(d.locations.front().id);});
-                auto blends=viewer::find_custom_maps("maps");
+                auto blends=viewer::find_custom_maps(viewer::custom_maps_folder());
                 if(custom_map&&std::none_of(blends.begin(),blends.end(),[&](const std::filesystem::path& b){std::error_code ec;return skate3::io::equivalent(b,custom_map->blend,ec);}))blends.push_back(custom_map->blend);
                 for(const auto& blend:blends){
                     std::error_code ec;
@@ -3838,7 +3838,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu&&!menu->party_play_locations&&options.game_big_dir) // ==== Party Play ==== the setup's locations from the game data
                 menu->party_play_locations=[big=*options.game_big_dir]{auto lists=party_play::locations(big);
                     // ==== custom maps ==== the S.K.A.T.E. boxes of every custom map that has been loaded once (its last export)
-                    for(const auto& blend:viewer::find_custom_maps("maps"))if(const auto file=viewer::custom_map_last_markers(blend))
+                    for(const auto& blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto file=viewer::custom_map_last_markers(blend))
                         for(auto& row:party_play::custom_locations(*file,blend.stem().string(),blend))lists[1].push_back(std::move(row));
                     return lists;};
 #endif
@@ -18611,11 +18611,26 @@ static int deck_viewer_main(int argc,char** argv){
     }
 }
 
-// ==== iso playtest ==== F8 in the game: the controller settings window (tools/controller_config, RPCS3's Gamepad Settings) on
-// the game's input_configs folder; the game picks a saved change up within two seconds. The playtest packs the window's exe
-// into skate 3.exe (it lands in the working folder, gamedata\cache\files); a dev build finds it next to its own exe.
+// ==== iso playtest ==== F8 in the game: the controller settings on the game's input_configs folder; the game picks a saved change
+// up within two seconds. ==== launcher ==== The Community Edition launcher's Controllers page (launcher\Skate3CommunityEdition.exe
+// --controllers --input-configs <folder>, launcher/gui/controllers_page.py: RPCS3's Gamepad Settings in the launcher) when the game
+// folder has the launcher; else the old window (tools/controller_config), packed into skate 3.exe or next to a dev build's exe.
 // dry_run (`-controller --hidden`, tests): only says which window it would open.
 static bool open_controller_settings(const std::filesystem::path& input_configs,bool dry_run){
+    for(const auto& launcher:{playtest_layout::executable_path().parent_path()/"launcher"/"Skate3CommunityEdition.exe"}){
+        std::error_code ec;
+        if(!skate3::io::is_regular_file(launcher,ec))break;
+        std::wstring command=L"\""+launcher.wstring()+L"\" --controllers";
+        if(!input_configs.empty())command+=L" --input-configs \""+std::filesystem::absolute(input_configs).wstring()+L"\"";
+        if(dry_run){std::cout<<"CONTROLLER_SETTINGS would open "<<launcher.string()<<" --controllers --input-configs "<<input_configs.string()<<" (dry run)\n"<<std::flush;return true;}
+        STARTUPINFOW si{};si.cb=sizeof si;PROCESS_INFORMATION pi{};
+        if(CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,0,nullptr,launcher.parent_path().wstring().c_str(),&si,&pi)){
+            CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
+            std::cout<<"CONTROLLER_SETTINGS opened the launcher's Controllers page ("<<launcher.string()<<")\n";
+            return true;
+        }
+        std::cout<<"CONTROLLER_SETTINGS could not start "<<launcher.string()<<" (error "<<GetLastError()<<"): the old window instead\n";
+    }
     std::vector<std::filesystem::path> where{std::filesystem::current_path()/"skate3_controller_config.exe",
                                              playtest_layout::executable_path().parent_path()/"skate3_controller_config.exe",
                                              playtest_layout::executable_path().parent_path().parent_path()/"Release"/"skate3_controller_config.exe"};
@@ -18666,7 +18681,7 @@ int main(int argc,char** argv){
         try{playtest_layout::prepare_files(*layout);}
         catch(const std::exception& e){if(!hidden)playtest_layout::message_box(e.what(),true);return 1;}
         if(open_controller_settings(layout->input_configs,hidden))return 0;
-        if(!hidden)playtest_layout::message_box("The controller settings window (skate3_controller_config.exe) is not in this build.",true);
+        if(!hidden)playtest_layout::message_box("The controller settings are not in this build (no launcher\\Skate3CommunityEdition.exe, no skate3_controller_config.exe).",true);
         return 1;
     }
     playtest_layout::redirect_output(*layout);
@@ -18676,6 +18691,8 @@ int main(int argc,char** argv){
             throw std::runtime_error("Vulkan was not found (vulkan-1.dll).\n\nUpdate your graphics driver (NVIDIA / AMD / Intel) and try again.");
         playtest_layout::prepare(*layout,hidden);
         args=playtest_layout::arguments(*layout,argc,argv);
+        // ==== custom maps ==== the player's maps beside skate 3.exe (the game works in gamedata\cache\files)
+        skate3::viewer::custom_maps_folder()=layout->root/"maps";
     }catch(const std::exception& e){
         std::cout<<"PLAYTEST cannot start: "<<e.what()<<'\n'<<std::flush;
         if(!hidden)playtest_layout::message_box(e.what(),true);

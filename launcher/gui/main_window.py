@@ -11,7 +11,7 @@ from backend.services import Services
 from generated.mainui import Ui_MainWindowForm
 from .controllers_page import ControllersPage, input_configs_for
 from .game_settings_panel import GameSettingsPanel
-from backend.game_settings import config_for
+from backend.game_settings import GameSettings, config_for
 from .titlebar import TitleBar
 from .tray import TrayController
 
@@ -128,7 +128,8 @@ class MainWindow(QMainWindow):
         profile = self.services.profiles.get(active)
         valid = bool(self.last_verification and self.last_verification.path == settings["game"]["executable"] and self.last_verification.valid)
         self.ui.statusLabel.setText("●  READY" if valid else "●  NOT READY"); self.ui.statusLabel.setStyleSheet("color:#73d895" if valid else "color:#f08b65")
-        self.ui.profileStatusLabel.setText(f"Profile: {profile.name}"); self.ui.modsCountLabel.setText(f"{len(profile.enabled_mods)} enabled / {len(mods)} installed")
+        builtin = self._builtin_mods(); builtin_on = sum(1 for m in builtin if m.value.lower() == "on")
+        self.ui.profileStatusLabel.setText(f"Profile: {profile.name}"); self.ui.modsCountLabel.setText(f"{len(profile.enabled_mods) + builtin_on} enabled / {len(mods) + len(builtin)} installed")
         self.ui.exePathLabel.setText(settings["game"]["executable"] or "No executable selected"); self.ui.exeEdit.setText(settings["game"]["executable"]); self.ui.argsEdit.setText(settings["game"]["launch_arguments"])
         self.ui.workingDirLabel.setText(str(Path(settings["game"]["executable"]).parent) if settings["game"]["executable"] else "—")
         self.ui.profileCombo.blockSignals(True); self.ui.profileCombo.clear()
@@ -149,6 +150,16 @@ class MainWindow(QMainWindow):
         self.ui.modList.blockSignals(True)
         try:
             self.ui.modList.clear()
+            for mod in self._builtin_mods():  # the Community Edition's mods: part of the game, switched in its config.ini [mods]
+                name = self._builtin_name(mod)
+                if query and query not in f"{name} {mod.key} built in {mod.description}".casefold(): continue
+                item = QListWidgetItem(f"{name}   ·   built in")
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Checked if mod.value.lower() == "on" else Qt.Unchecked)
+                logo = self.services.paths.resources / "assets" / "branding" / "logo_orange.png"
+                if logo.exists(): item.setIcon(QIcon(str(logo)))
+                item.setData(Qt.UserRole, "builtin:" + mod.key); self.ui.modList.addItem(item)
+                if "builtin:" + mod.key == self.selected_mod: selected_item = item
             for mod in self.services.mods.list().values():
                 searchable = " ".join([mod.name, mod.author, mod.type, *mod.tags]).casefold()
                 if query and query not in searchable: continue
@@ -176,7 +187,20 @@ class MainWindow(QMainWindow):
     def show_mod(self, current: QListWidgetItem | None, _: object = None) -> None:
         if not current:
             self.clear_mod_details(); return
-        self.selected_mod = current.data(Qt.UserRole); mod = self.services.mods.get(self.selected_mod)
+        self.selected_mod = current.data(Qt.UserRole)
+        if self.selected_mod.startswith("builtin:"):
+            mod = self._builtin_mod(self.selected_mod)
+            if mod is None:
+                self.clear_mod_details(); return
+            self.ui.detailTitle.setText(self._builtin_name(mod))
+            self.ui.detailBody.setText(f"{mod.description}\n\nBuilt into the game: switched by config.ini [mods] {mod.key} beside skate 3.exe "
+                                       "(the game's own pause menu can switch it too). It cannot be uninstalled.")
+            self.ui.toggleModButton.setText("Disable" if mod.value.lower() == "on" else "Enable")
+            self.ui.toggleModButton.setEnabled(True); self.ui.removeModButton.setEnabled(False)
+            if self.ui.modDetails.maximumWidth() < 320:
+                self.details_animation = QPropertyAnimation(self.ui.modDetails, b"maximumWidth", self); self.details_animation.setDuration(180); self.details_animation.setStartValue(self.ui.modDetails.maximumWidth()); self.details_animation.setEndValue(360); self.details_animation.setEasingCurve(QEasingCurve.OutCubic); self.details_animation.start()
+            return
+        mod = self.services.mods.get(self.selected_mod)
         self.ui.detailTitle.setText(f"{mod.name}  ·  v{mod.version}")
         runtime = "native memory-patch runtime" if mod.type == "patch" else "runtime unavailable"
         self.ui.detailBody.setText(f"{mod.description or 'No description.'}\n\nAuthor: {mod.author}\nType: {mod.type} ({runtime})\nTags: {', '.join(mod.tags) or 'None'}\nDependencies: {', '.join(mod.dependencies) or 'None'}\nConflicts: {', '.join(mod.conflicts) or 'None'}\nWebsite: {mod.website or '—'}")
@@ -260,10 +284,23 @@ class MainWindow(QMainWindow):
 
     def toggle_mod(self) -> None:
         if not self.selected_mod: return
+        if self.selected_mod.startswith("builtin:"):
+            mod = self._builtin_mod(self.selected_mod)
+            if mod is not None: self._set_mod_enabled(self.selected_mod, mod.value.lower() != "on")
+            return
         profile = self.services.profiles.get(self.services.settings.get("active_profile")); enable = self.selected_mod not in profile.enabled_mods
         self._set_mod_enabled(self.selected_mod, enable)
 
     def _set_mod_enabled(self, mod_id: str, enable: bool) -> None:
+        if mod_id.startswith("builtin:"):
+            path = config_for(self.services.settings.get("game.executable"))
+            try:
+                settings = GameSettings(path).load()
+                if settings.set("mods", mod_id.partition(":")[2], "on" if enable else "off"): settings.save()
+                self.services.activity.add("mod_toggled", f"{'Enabled' if enable else 'Disabled'} {mod_id.partition(':')[2]} (config.ini)")
+            except OSError as exc:
+                QMessageBox.warning(self, "Cannot change mod", f"config.ini could not be written: {exc}")
+            self.refresh(); return
         profile = self.services.profiles.get(self.services.settings.get("active_profile"))
         if (mod_id in profile.enabled_mods) == enable: return
         try: self.services.mods.set_enabled(mod_id, profile.id, enable); self.refresh()
@@ -275,12 +312,32 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot change mod", str(exc)); self.refresh()
 
     def remove_mod(self) -> None:
-        if not self.selected_mod: return
+        if not self.selected_mod or self.selected_mod.startswith("builtin:"): return
         try: self.services.mods.remove(self.selected_mod)
         except ConfirmationRequired as exc:
             if QMessageBox.question(self, "Uninstall mod", str(exc)) != QMessageBox.Yes: return
             self.services.mods.remove(self.selected_mod, confirmed=True)
         self.clear_mod_details(); self.refresh()
+
+    def _builtin_mods(self) -> list:
+        """The game's own mods: the [mods] switches of the config.ini beside the selected skate 3.exe (empty without one)."""
+        path = config_for(self.services.settings.get("game.executable"))
+        if path is None or not path.is_file(): return []
+        try:
+            settings = GameSettings(path).load()
+        except OSError:
+            return []
+        return [m for section in settings.sections if section.name.lower() == "mods" for m in section.settings if m.kind == "switch"]
+
+    def _builtin_mod(self, mod_id: str):
+        key = mod_id.partition(":")[2]
+        return next((m for m in self._builtin_mods() if m.key == key), None)
+
+    @staticmethod
+    def _builtin_name(mod) -> str:
+        """'Graphics Overhaul: dynamic lighting ...' -> 'Graphics Overhaul'; else the key as words."""
+        head = mod.description.split(":", 1)[0].strip()
+        return head if head and len(head) <= 40 and ":" in mod.description else mod.label
 
     def _selected_profile(self) -> str | None:
         item = self.ui.profilesList.currentItem(); return item.data(Qt.UserRole) if item else None
