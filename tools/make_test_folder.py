@@ -108,17 +108,21 @@ def build_launcher(python: Path) -> Path:
     return dist
 
 
-def launcher_running(out: Path) -> bool:
-    """The folder's launcher is open (a running exe cannot be opened for writing): its files cannot be replaced now."""
-    for exe in ("Skate3CommunityEdition.exe", "Skate3CommunityEditionConsole.exe"):
-        path = out / "launcher" / exe
-        if path.is_file():
-            try:
-                with path.open("r+b"):
-                    pass
-            except PermissionError:
-                return True
+def in_use(path: Path) -> bool:
+    """A running exe cannot be opened for writing: it cannot be replaced now."""
+    if not path.is_file():
+        return False
+    try:
+        with path.open("r+b"):
+            pass
+    except PermissionError:
+        return True
     return False
+
+
+def launcher_running(out: Path) -> bool:
+    """The folder's launcher is open: its files cannot be replaced now."""
+    return any(in_use(out / "launcher" / exe) for exe in ("Skate3CommunityEdition.exe", "Skate3CommunityEditionConsole.exe"))
 
 
 def place_launcher(dist: Path, out: Path) -> None:
@@ -177,19 +181,22 @@ def main() -> int:
         build_game(cmake, online_key_dir(a.online_key_dir))
 
     say(f"== 2/4 the folder: {out}")
-    playtest = [sys.executable, "-B", str(REPO / "tools" / "make_playtest.py"), str(out), "--build-id", build_id]
-    if a.no_game_files:
-        playtest.append("--no-game-files")
-    if a.copy:
-        playtest.append("--copy")
-    for root in a.source_root:
-        playtest += ["--source-root", str(root)]
-    run(playtest)
+    if in_use(out / "skate 3.exe"):  # the game is being played: its exe, stamp and maps stay as they are
+        say("  game: NOT replaced, skate 3.exe is running. Close the game and run this again.")
+    else:
+        playtest = [sys.executable, "-B", str(REPO / "tools" / "make_playtest.py"), str(out), "--build-id", build_id]
+        if a.no_game_files:
+            playtest.append("--no-game-files")
+        if a.copy:
+            playtest.append("--copy")
+        for root in a.source_root:
+            playtest += ["--source-root", str(root)]
+        run(playtest)
 
-    say(f"  maps: {copy_maps(out)} example map(s) from the repository's maps folder")
-    say("== 3/4 the build stamp")  # before the launcher step: the launcher accepts the new game even if that step stops
-    stamp = write_build_stamp(out / "skate 3.exe", build_id)
-    say(f"  sce-build.json: build {build_id}, SHA-256 {stamp['sha256'][:16]}...")
+        say(f"  maps: {copy_maps(out)} example map(s) from the repository's maps folder")
+        say("== 3/4 the build stamp")  # before the launcher step: the launcher accepts the new game even if that step stops
+        stamp = write_build_stamp(out / "skate 3.exe", build_id)
+        say(f"  sce-build.json: build {build_id}, SHA-256 {stamp['sha256'][:16]}...")
 
     say("== 4/4 the launcher")
     dist = LAUNCHER / "dist" / "Skate3CommunityEdition"
