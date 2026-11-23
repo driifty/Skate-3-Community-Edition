@@ -127,6 +127,7 @@ public:
     bool take_park_teleport(){return std::exchange(park_teleport_taken_,false);}
 private:
     std::vector<ParkTeleport> park_teleports_;std::optional<std::size_t> park_teleport_nearby_;bool park_teleport_taken_=false;
+    std::map<std::string,std::filesystem::path> custom_maps_; // ==== custom maps ==== district -> its .blend
     // A map location: an fe_locations row ("fe:") or a skate.Park world row ("park:<world>").
     static bool location_id(std::string_view id){return id.starts_with("fe:")||id.starts_with("park:");}
     // The world (WorldStream) a Locations row goes to: its district's, or for a skate.Park row the park world's stream.
@@ -361,9 +362,13 @@ public:
     }
     static bool iequals(std::string_view a,std::string_view b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[](char x,char y){return std::tolower(static_cast<unsigned char>(x))==std::tolower(static_cast<unsigned char>(y));});}
     void set_worlds(const WorldDirectory* worlds){worlds_=worlds;}
+    // ==== custom maps ==== (research/CUSTOM_MAPS.md) the districts that are custom maps and the .blend of each: where a
+    // Locations row of such a district travels to.
+    void set_custom_maps(std::map<std::string,std::filesystem::path> maps){custom_maps_=std::move(maps);}
     // The converted map of a world / stream: the world directory's (the installed maps, private/maps for DLC), else the old
     // private/University.skate and private/missions/city-maps packages.
     std::filesystem::path district_map(std::string_view district)const{
+        for(const auto& [name,blend]:custom_maps_)if(iequals(name,district))return blend; // ==== custom maps ==== its .blend
         if(worlds_&&!district.empty())if(auto map=worlds_->map(district);!map.empty())return map;
         if(district=="DIST_University")return "private/University.skate";
         const auto name=std::string(district.starts_with("DIST_")?district.substr(5):district);

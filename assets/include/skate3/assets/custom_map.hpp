@@ -84,8 +84,9 @@ struct File {
 };
 
 // Throws std::runtime_error ("custom map: ...") on a damaged or newer file.
-File parse(std::span<const std::uint8_t> bytes);
-File load(const std::filesystem::path&);
+// `markers_only`: just the title, sky and markers (spawns, challenge boxes); the geometry and textures are not unpacked.
+File parse(std::span<const std::uint8_t> bytes, bool markers_only = false);
+File load(const std::filesystem::path&, bool markers_only = false);
 // Only the map's picture (nothing else of the file is unpacked); nullopt when the file has none or cannot be read.
 std::optional<Texture> load_picture(const std::filesystem::path&);
 

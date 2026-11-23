@@ -101,7 +101,7 @@ std::vector<const Object*> File::children(const Object& parent) const {
     return out;
 }
 
-File parse(std::span<const std::uint8_t> bytes) {
+File parse(std::span<const std::uint8_t> bytes, bool markers_only) {
     Cursor in{bytes};
     if (bytes.size() < 12 || std::memcmp(in.take(4).data(), "S3CM", 4) != 0) fail("not a map file (no S3CM header)");
     const auto version = in.u32();
@@ -113,6 +113,7 @@ File parse(std::span<const std::uint8_t> bytes) {
         const std::string tag(reinterpret_cast<const char*>(tag_bytes.data()), 4);
         const auto size = in.u32();
         Cursor chunk{in.take(size)};
+        if (markers_only && tag != "INFO" && tag != "OBJS") continue;
         if (tag == "INFO") {
             file.title = chunk.string();
             file.sky = chunk.string();
@@ -212,11 +213,11 @@ File parse(std::span<const std::uint8_t> bytes) {
     return file;
 }
 
-File load(const std::filesystem::path& path) {
+File load(const std::filesystem::path& path, bool markers_only) {
     io::ifstream in(path, std::ios::binary);
     if (!in) fail("cannot open " + path.string());
     const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
-    return parse(bytes);
+    return parse(bytes, markers_only);
 }
 
 std::optional<Texture> load_picture(const std::filesystem::path& path) {

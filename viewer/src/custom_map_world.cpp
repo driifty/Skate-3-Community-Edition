@@ -178,9 +178,9 @@ std::optional<assets::custom_map::Texture> custom_map_picture(const fs::path& bl
     return std::nullopt;
 }
 
-std::optional<assets::custom_map::File> custom_map_last_export(const fs::path& blend, const fs::path& cache_dir) {
+std::optional<assets::custom_map::File> custom_map_last_markers(const fs::path& blend, const fs::path& cache_dir) {
     for (const auto& file : exports_of(blend, cache_dir))
-        try { return assets::custom_map::load(file); } catch (const std::exception&) {}
+        try { return assets::custom_map::load(file, true); } catch (const std::exception&) {}
     return std::nullopt;
 }
 

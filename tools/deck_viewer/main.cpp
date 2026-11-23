@@ -2542,6 +2542,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::cout<<"CUSTOM_MAP failed: "<<e.what()<<std::endl;
                 g_custom_map_error=e.what();
                 options.map="University.skate"; // the retail world by name
+                if(viewer::host::custom_challenges::custom_location(mission_inspect))mission_inspect.clear(); // (its Locations row is not there)
             }
         }
         // ==== worlds ==== every world and its converted map (viewer/examples/world_directory.hpp, private/missions/worlds.tsv from
@@ -3218,8 +3219,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         viewer::host::custom_challenges::Results custom_results;
         // each box's sign-up indicator: the ribbon of the retail challenge it runs on, over the box's own sign-up spot
         std::vector<viewer::host::MissionNpcTables::Emblem> custom_emblems;
+        // every custom map is an entry of the Challenge Map's Locations list, as a DLC world is: district -> its .blend
+        std::map<std::string,std::filesystem::path> custom_districts;
         if(retail_challenges){
             auto& catalog=const_cast<skate3::missions::Catalog&>(retail_challenges->catalog);
+            { // the maps under maps\ (and the one that is loaded): each one's rows are its spawn points, from the map as loaded or as last exported
+                std::erase_if(catalog.map_districts,[](const skate3::missions::MapDistrict& d){return !d.locations.empty()&&viewer::host::custom_challenges::custom_location(d.locations.front().id);});
+                auto blends=viewer::find_custom_maps("maps");
+                if(custom_map&&std::none_of(blends.begin(),blends.end(),[&](const std::filesystem::path& b){std::error_code ec;return skate3::io::equivalent(b,custom_map->blend,ec);}))blends.push_back(custom_map->blend);
+                for(const auto& blend:blends){
+                    std::error_code ec;
+                    const bool here=custom_map&&skate3::io::equivalent(blend,custom_map->blend,ec);
+                    const auto last=here?std::nullopt:viewer::custom_map_last_markers(blend);
+                    const auto district=worlds.district_of(blend);
+                    catalog.map_districts.push_back(viewer::host::custom_challenges::map_district(blend.stem().string(),district,here?&custom_map->file:last?&*last:nullptr));
+                    custom_districts[district]=blend;
+                }
+                if(!custom_districts.empty())std::cout<<"CUSTOM_MAP locations: "<<custom_districts.size()<<" custom map(s) in the Challenge Map's Locations list"<<std::endl;
+            }
             static bool reserved=false; // once, before anything points into the list: later scenes add without moving it
             if(!reserved){reserved=true;catalog.missions.reserve(catalog.missions.size()+512);}
             std::erase_if(catalog.missions,[](const skate3::missions::Mission& m){return m.id.starts_with("cm_");});
@@ -3468,7 +3485,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu&&!menu->party_play_locations&&options.game_big_dir) // ==== Party Play ==== the setup's locations from the game data
                 menu->party_play_locations=[big=*options.game_big_dir]{auto lists=party_play::locations(big);
                     // ==== custom maps ==== the S.K.A.T.E. boxes of every custom map that has been loaded once (its last export)
-                    for(const auto& blend:viewer::find_custom_maps("maps"))if(const auto file=viewer::custom_map_last_export(blend))
+                    for(const auto& blend:viewer::find_custom_maps("maps"))if(const auto file=viewer::custom_map_last_markers(blend))
                         for(auto& row:party_play::custom_locations(*file,blend.stem().string(),blend))lists[1].push_back(std::move(row));
                     return lists;};
 #endif
@@ -3533,6 +3550,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active);
         if(mission_host)mission_host->set_worlds(&worlds); // ==== worlds ====
+        if(mission_host)mission_host->set_custom_maps(custom_districts); // ==== custom maps ==== their Locations rows travel to the .blend
 #if defined(SKATE3_HAS_CHALLENGE)
         // ==== career story ==== the accepted challenge runs its RETAIL state graph (challenge_bridge.hpp): the graph decides the countdown,
         // the result, the end dialog and the completion; this host presents what it asks for. Graph families the game cannot answer yet

@@ -266,6 +266,11 @@ public:
     // ==== custom maps ==== a map's picture (Blender's top-down render of it) for New Park's picture box, under the image name
     // the "Custom Maps" templates carry (custom_<map>). It is fitted into a picture of the retail templates' size, the rest
     // left clear, at the shape that the box shows undistorted. Extends the texture table: upload it afterwards.
+    // A map's name as its ids and picture name spell it: lower case letters and digits, anything else an underscore
+    // (custom_challenges.hpp challenge_id).
+    static std::string custom_map_key(std::string map){
+        for(auto& c:map)c=std::isalnum(static_cast<unsigned char>(c))?static_cast<char>(std::tolower(static_cast<unsigned char>(c))):'_';
+        return map;}
     void add_custom_map_picture(const std::string& map,std::uint32_t pw,std::uint32_t ph,const std::vector<std::uint8_t>& rgba){
         static constexpr std::string_view folder="fe\\source\\images\\skatepark\\";
         if(!pw||!ph||rgba.size()<std::size_t(pw)*ph*4)return;
@@ -283,8 +288,7 @@ public:
             const std::size_t from=(std::size_t(std::min(ph-1,y*ph/dh))*pw+std::min(pw-1,x*pw/dw))*4,to=(std::size_t(y0+y)*w+x0+x)*4;
             for(std::size_t k=0;k<4;++k){out.rgba[to+k]=rgba[from+k];sum=(sum^rgba[from+k])*16777619u;}}
         out.name="custom_map_picture:"+map+":"+std::to_string(sum);
-        std::string key=std::string(folder)+"custom_"+map;for(auto& c:key)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        fe_images[key]={add_texture(std::move(out)),w,h};
+        fe_images[std::string(folder)+"custom_"+custom_map_key(map)]={add_texture(std::move(out)),w,h};
     }
     bool same_ui_textures(const PauseMenuHost& other) const {
         if(pause_textures.size()!=other.pause_textures.size())return false;
@@ -1789,6 +1793,13 @@ private:
             map_game_big_dir_=o.game_big_dir;
             challenge_map->location_image=[this](std::string_view id)->std::string{ // fe:<record> rows: the record's image field
                 if(!id.starts_with("fe:"))return {};
+                if(id.starts_with("fe:cm_")){ // ==== custom maps ==== a custom map's rows: the map's picture (add_custom_map_picture), the longest map name that fits
+                    static constexpr std::string_view folder="fe\\source\\images\\skatepark\\custom_";
+                    std::string best;
+                    for(const auto& [key,binding]:fe_images)
+                        if(key.starts_with(folder)&&key.size()>best.size()&&id.substr(6).starts_with(std::string(key.substr(folder.size()))+"_"))best=key;
+                    return best;
+                }
                 const auto* db=map_database();
                 return db?assets::challenge_map_location_image(*db,id.substr(3)):std::string{};
             };
@@ -2029,8 +2040,7 @@ private:
                     if(custom_maps){ // ==== custom maps ==== one more lot: every .blend map
                         const auto maps=custom_maps();
                         if(!maps.empty())out.push_back({"lot","custom_maps","#Custom Maps","custom:"});
-                        for(const auto& m:maps){std::string picture="custom_"+m[0];for(auto& c:picture)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                            out.push_back({"template","custom_maps",m[0],"#"+m[1],picture,m[2]});}
+                        for(const auto& m:maps)out.push_back({"template","custom_maps",m[0],"#"+m[1],"custom_"+custom_map_key(m[0]),m[2]});
                     }
                     std::cout<<"PARK_SETUP lots and templates from db.big: "<<out.size()<<" records\n";
                     if(out.size()!=park_setup_logged_){ // each template's picture name and whether an archive had it (once per record set)

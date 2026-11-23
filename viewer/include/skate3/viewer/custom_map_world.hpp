@@ -64,9 +64,10 @@ std::vector<std::filesystem::path> find_custom_maps(const std::filesystem::path&
 // .blend was saved since); nullopt for a map that was never loaded (it has no export yet).
 std::optional<assets::custom_map::Texture> custom_map_picture(const std::filesystem::path& blend, const std::filesystem::path& cache_dir = "local/cache/maps");
 
-// The map as it was last exported (its current export, else the newest one still in the cache); nullopt for a map that was
-// never loaded. For lists that name a map's contents without loading it (Party Play's locations).
-std::optional<assets::custom_map::File> custom_map_last_export(const std::filesystem::path& blend, const std::filesystem::path& cache_dir = "local/cache/maps");
+// The title and markers (spawns, challenge boxes) of a map as it was last exported (its current export, else another one
+// still in the cache); nullopt for a map that was never loaded. For lists that name a map's places without loading it (the
+// Challenge Map's locations, Party Play's).
+std::optional<assets::custom_map::File> custom_map_last_markers(const std::filesystem::path& blend, const std::filesystem::path& cache_dir = "local/cache/maps");
 
 // The exporter script built into the exe (tools/blender/skate3_map_tools/export_map.py), as text.
 std::string custom_map_exporter_script();

@@ -744,6 +744,38 @@ inline Set build(const assets::custom_map::File& file, const std::string& map, c
     return set;
 }
 
+// ---- locations: a custom map in the Challenge Map's Locations list, as a DLC world is. One entry per map (its title);
+// its rows are the map's spawn points, "Start" the default one. `file` is the map as loaded or as last exported; without
+// one (a map that was never loaded) there is only "Start". A row's id is "fe:cm_<map>_<spawn>" ("fe:" = a location row to
+// the game; the default spawn's is "fe:cm_<map>_"), `district` what the game calls the map's district.
+inline missions::MapDistrict map_district(const std::string& map, const std::string& district, const assets::custom_map::File* file) {
+    missions::MapDistrict d;
+    d.world = district;
+    d.title = file && !file->title.empty() ? file->title : detail::words(map);
+    d.helper = "Custom map";
+    const auto* start = file ? file->default_spawn() : nullptr;
+    missions::MapLocation first;
+    first.id = "fe:" + challenge_id(map, "");
+    first.title = "Start";
+    first.description = d.title;
+    first.locator = start ? start->name : std::string();
+    first.transform = start ? placement(start->origin, start->heading()) : placement({0.f, 0.f, 0.f}, 0.f);
+    d.locations.push_back(std::move(first));
+    if (file)
+        for (const auto& o : file->objects) {
+            if (o.role != "spawn" || &o == start) continue;
+            missions::MapLocation row;
+            row.id = "fe:" + challenge_id(map, o.name);
+            row.title = o.prop("s3_title", detail::words(o.name));
+            row.description = d.title;
+            row.locator = o.name;
+            row.transform = placement(o.origin, o.heading());
+            d.locations.push_back(std::move(row));
+        }
+    return d;
+}
+inline bool custom_location(std::string_view id) { return id.starts_with("fe:cm_"); }
+
 // ---- results: a custom map's own, never the retail save
 // Which boxes were owned (tier 1) or killed (tier 2) and the best score of each, in local/custom-maps/<map>.results (one
 // "<id><TAB><tier><TAB><best score>" line per box). The retail career and profile never hear of a custom challenge.
