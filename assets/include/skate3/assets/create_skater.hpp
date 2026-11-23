@@ -231,6 +231,14 @@ struct CasSession {
     // like profile_text(true) for slot 0 (TU3 loads any of the five records as a playable skater, research/SAVE_SKATER_TEAM_GRAPHICS.md
     // 2.3); nullopt without a profile, before ensure_loaded or when the slot holds no skater (IsCharacterValid 0x82519BD0).
     std::optional<std::string> slot_profile_text(int slot) const;
+    // ==== skater setups ==== (skater_setups.hpp) the profile's CAC record of `slot` as stored (nullopt: no profile, no skater
+    // there, or a record that does not parse); the profile text of any record, as slot_profile_text builds it (a saved setup's
+    // preview); and swap_in: `data` becomes the profile's slot 0 (the other slots, the online graphics and the rest of the
+    // profile unchanged), the profile is written and it is the record Edit Skater edits from now on (revision bumped). False,
+    // and nothing changed, without a profile, before ensure_loaded or when the profile cannot be written.
+    std::optional<CacRecordData> slot_record(int slot) const;
+    std::optional<std::string> record_text(const CacRecordData&) const;
+    bool swap_in(const CacRecordData& data);
     std::vector<cac::Colour> colours_for_zone(int colour_slot) const; // CASColourHelper::GetColoursAvailableForZone
     // ==== gender switch ==== the colour InitializePlayer gives a COLOURIZED_SLOT: its zone's (GetColourZoneForComponent 0x82541310:
     // slots 3..5 are the skin zone 2) default cac_colour (cac_colour_zone Hash_74DF44D2C52AFC68); "" when the zone has none.

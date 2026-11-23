@@ -402,7 +402,8 @@ The mission audit scope and implementation objective are consolidated in researc
     consume_text_keys / text_clipboard`): characters (WM_CHAR, so the user's keyboard layout) and editing keys in the order
     typed, with Windows' key repeat.
 - Users today: Extras > Enter Cheat Code (`ExtrasScreen::code_popup`), Edit Skaters' team name and teammate name
-  (`TeamManagementScreen::name_popup`), Create > Save Park (`PauseMenuHost::save_park_`). The new career's team / profile names
+  (`TeamManagementScreen::name_popup`), Create > Save Park (`PauseMenuHost::save_park_`), Edit Skaters > Swap Skater > Save
+  Current Skater's name (`SwapSkaterScreen::name_popup`, research/SKATER_SETUPS.md). The new career's team / profile names
   (`skate3_startup_viewer`, viewer/src/startup_preview.cpp) keep their own framed sk8popup rows but edit through the same
   `TextEdit` and key queue.
 - Adding one: recover what TU3 passes `FrontEndState_Keyboard::SetData` 0x826397D8 (r4 title, r5 text, r6 callbacks instead of

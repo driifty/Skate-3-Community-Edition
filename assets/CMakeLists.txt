@@ -54,6 +54,7 @@ add_library(skate3_assets STATIC
   src/profile_save.cpp
   src/save_components.cpp
   src/save_cac.cpp
+  src/skater_setups.cpp
   src/save_cac_recipe.cpp
   src/save_indicator.cpp
   src/content_save.cpp
@@ -143,6 +144,13 @@ if(MSVC)
 endif()
 
 # Extract one named asset from an owned EA BIG archive for local development.
+# ==== skater setups ==== a profile's skaters and the setups folder from the command line (research/SKATER_SETUPS.md)
+add_executable(skate3_skater_setup_tool tools/skater_setup_tool.cpp)
+target_link_libraries(skate3_skater_setup_tool PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_skater_setup_tool PRIVATE /W4 /WX /permissive-)
+endif()
+
 add_executable(skate3_big_extract tools/big_extract.cpp)
 target_link_libraries(skate3_big_extract PRIVATE skate3_assets)
 if(MSVC)
@@ -327,6 +335,14 @@ if(MSVC)
   target_compile_options(skate3_cheat_codes_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME cheat_codes_tests COMMAND skate3_cheat_codes_tests)
+
+# ==== skater setups ==== saved looks of the player's skater (skater_setups.hpp): files made in the test, no data needed.
+add_executable(skate3_skater_setups_tests tests/skater_setups_tests.cpp)
+target_link_libraries(skate3_skater_setups_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_skater_setups_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME skater_setups_tests COMMAND skate3_skater_setups_tests)
 
 # ==== button prompts ==== the PS3 texture arena reader (ps3_buttons.hpp) on arenas made in the test: no data needed. With
 # SKATE3_PS3_FILES set (the folder of a PS3 copy of the game) it also reads that copy's 66 controller glyphs.

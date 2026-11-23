@@ -3,6 +3,16 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (night): Skate 2 map challenges online fixed (4fc0598, pushed); Swap Skater (skater setups)
+
+User: "in the edit skater menu before you actually enter edit skater have like a swap skater thing so u can save multiple skater
+setups have it show up in the the same menu for free play characters but when you swap it just swaps out that character in your
+main skater". Built as research/SKATER_SETUPS.md says: a fourth row on the Edit Skaters card menu, the Free Play picker's movie
+over the character-creator set listing the saved setups, setups as files beside SKATER.P. Tested hidden on a scratch profile copy
+(screens, swap, save with a typed name, delete). Decisions: a swap keeps the outgoing skater as a setup when none holds him
+(nothing lost); the panel is relabelled "Swap Skater" / A Select / B Back; the 4-row menu moved one movie step up to fit.
+Scratch: scratchpad `swapcwd` (a copy of skate 3 cpp's private/retail-board) and `runs/swap1`, `runs/swapmenu` profiles.
+
 ## Checkpoint 2026-11-23 (evening): one branch, online merged in, online deleted in skate 3 cpp
 
 User: "merge all shit into 1 branch, clean up, then pull the online workflow weve been working on in the main codebase into this

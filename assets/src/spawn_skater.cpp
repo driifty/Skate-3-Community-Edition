@@ -156,6 +156,157 @@ bool SkateWithScreen::input(FeInput in) {
     return leave;
 }
 
+// ==== skater setups ==== Edit Skaters > Swap Skater (spawn_skater.hpp)
+SwapSkaterScreen::SwapSkaterScreen(std::shared_ptr<const AptMovieContext> movie, SpawnSkaterModel& model)
+    : model_(model), screen_(std::move(movie), (model.mode = SpawnSkaterModel::kModeFreeskate, model)) {}
+void SwapSkaterScreen::open() {
+    model_.chosen = model_.dismissed = -1;
+    left_ = leave_after_popup_ = false;
+    action_.reset();
+    if (refresh) refresh(model_);
+    screen_.open();
+    // The Free Play header and button help (spawnskater.apt: the constructor's SetHeader("ID_FREEPLAY_HEADER", "Normal"),
+    // State_UpdateButtonHelp's SetFreeSkateButtonHelp: B Back, A ID_FREEPLAY_ACTION "Go Skate!", X Settings) are this
+    // screen's own through the same panel calls: "Swap Skater", B Back, A Select (X does nothing here).
+    if (auto* player = screen_.player()) {
+        if (auto* panel = player->root().find("mSpawnSkater.mPanel")) {
+            const auto p = AptValue::of(panel);
+            const AptValue header[] = {AptValue::of("#Swap Skater"), AptValue::of("Normal")};
+            player->call_method(p, "SetHeader", header);
+            player->call_method(p, "ClearButtonItems", {});
+            const AptValue back[] = {AptValue::of("B"), AptValue::of("ID_COMMON_BACK")};
+            const AptValue select[] = {AptValue::of("A"), AptValue::of("ID_COMMON_SELECT")};
+            player->call_method(p, "AddButtonItem", back);
+            player->call_method(p, "AddButtonItem", select);
+            player->call_method(p, "RefreshButtonHelp", {});
+            player->flush_actions();
+        }
+    }
+}
+void SwapSkaterScreen::close() {
+    if (popup && popup->is_open()) popup->close();
+    if (name_popup && name_popup->is_open()) name_popup->close();
+    screen_.close();
+}
+void SwapSkaterScreen::rows_changed() {
+    const auto keep = model_.highlight >= 0 && static_cast<std::size_t>(model_.highlight) < model_.rows.size()
+                          ? model_.rows[static_cast<std::size_t>(model_.highlight)].recipe
+                          : std::string();
+    if (refresh) refresh(model_);
+    for (std::size_t r = 0; r < model_.rows.size(); ++r)
+        if (!model_.rows[r].header && model_.rows[r].recipe == keep) model_.highlight = static_cast<int>(r);
+    if (model_.highlight >= static_cast<int>(model_.rows.size())) model_.highlight = static_cast<int>(model_.rows.size()) - 1;
+    while (model_.highlight > 0 && model_.rows[static_cast<std::size_t>(model_.highlight)].header) --model_.highlight;
+    screen_.set_state(1); // UpdateList
+    // the list control keeps its own highlight: put it on the kept row, as SpawnSkaterScreen::input does after a move
+    if (auto* player = screen_.player())
+        if (auto* picker = player->root().find("mSpawnSkater.mContent.mMenuPicker")) {
+            const AptValue selected[] = {AptValue::of(model_.highlight)};
+            player->call_method(AptValue::of(picker), "SetValue", selected);
+            player->call_method(AptValue::of(picker), "Update", {});
+            player->flush_actions();
+        }
+}
+void SwapSkaterScreen::update(double seconds) {
+    screen_.update(seconds);
+    if (popup && popup->is_open()) popup->update(seconds);
+    if (name_popup && name_popup->is_open()) name_popup->update(seconds);
+    if (leave_after_popup_ && !(popup && popup->is_open())) { // the swap: the popup's outro is done, the screen goes
+        leave_after_popup_ = false;
+        left_ = true;
+        screen_.close();
+    }
+}
+void SwapSkaterScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
+    screen_.render(v, b);
+    if (popup && popup->is_open()) popup->render(v, b);
+    if (name_popup && name_popup->is_open()) name_popup->render(v, b);
+}
+void SwapSkaterScreen::choose_setup(int row) {
+    const auto& r = model_.rows[static_cast<std::size_t>(row)];
+    const std::string id = r.recipe.substr(kSetupPrefix.size());
+    std::string name;
+    for (char16_t c : r.name) name.push_back(c < 128 ? static_cast<char>(c) : '?');
+    if (!popup) { // no popup movie: A swaps at once
+        action_ = Action{Action::Kind::swap, id, {}};
+        left_ = true;
+        screen_.close();
+        return;
+    }
+    popup->title_id = "#" + name;
+    popup->description_id = "#What do you want to do with this skater?";
+    popup->options = {"#Swap To This Skater", "#Save Current Skater Here", "#Delete"};
+    popup->default_option = 0;
+    popup->cancelable = true;
+    popup->chosen = [this, id, name](int option) {
+        if (option == 0) {
+            action_ = Action{Action::Kind::swap, id, {}};
+            leave_after_popup_ = true;
+            events.push_back("SwapSkater swap " + id + " (" + name + ")");
+        } else if (option == 1) {
+            action_ = Action{Action::Kind::overwrite, id, name};
+            events.push_back("SwapSkater save the current skater over " + id + " (" + name + ")");
+        } else if (option == 2) {
+            action_ = Action{Action::Kind::remove, id, name};
+            events.push_back("SwapSkater delete " + id + " (" + name + ")");
+        }
+    };
+    popup->cancelled = nullptr;
+    popup->open();
+}
+bool SwapSkaterScreen::input(FeInput in) {
+    if (name_popup && name_popup->is_open()) { // the keyboard owns the pad: A accepts, B cancels
+        if (name_popup->input(in)) name_popup->close();
+        return false;
+    }
+    if (popup && popup->is_open()) {
+        if (popup->input(in)) popup->close();
+        return false;
+    }
+    if (!screen_.ready() || leave_after_popup_) return false;
+    if (in == FeInput::back) {
+        left_ = true;
+        screen_.close();
+        events.push_back("SwapSkater back");
+        return true;
+    }
+    if (in != FeInput::select) {
+        screen_.input(in); // up / down move the highlight
+        return false;
+    }
+    const int row = model_.highlight;
+    if (row < 0 || static_cast<std::size_t>(row) >= model_.rows.size()) return false;
+    const auto& r = model_.rows[static_cast<std::size_t>(row)];
+    if (r.header || !r.enabled) return false;
+    if (r.recipe == kCurrent) { // keep the skater as he is
+        left_ = true;
+        screen_.close();
+        events.push_back("SwapSkater keep the current skater");
+        return true;
+    }
+    if (r.recipe == kSaveNew) {
+        if (!name_popup) {
+            action_ = Action{Action::Kind::save_new, {}, next_name ? next_name() : std::string("Skater")};
+            return false;
+        }
+        name_popup->title_id = "#Name This Skater";
+        name_popup->initial_text = [this] { return next_name ? next_name() : std::string(); };
+        name_popup->max_length = 16;
+        name_popup->accepted = [this](const std::string& typed) {
+            std::string name = typed;
+            while (!name.empty() && name.back() == ' ') name.pop_back();
+            while (!name.empty() && name.front() == ' ') name.erase(0, 1);
+            if (name.empty() && next_name) name = next_name();
+            action_ = Action{Action::Kind::save_new, {}, name};
+            events.push_back("SwapSkater save the current skater as '" + name + "'");
+        };
+        name_popup->open();
+        return false;
+    }
+    if (r.recipe.starts_with(kSetupPrefix)) choose_setup(row);
+    return false;
+}
+
 AptValue SpawnSkaterScreen::global(std::string_view name) {
     for (const char* object : {"ScreenManager", "SkaterSpawner", "Game", "Audio", "LetterBox", "FELanguage"}) // menu_picker asks _global.Game.OnMenuGetItemEnabled / OnMenuHilight / OnMenuSelect
         if (name == object) return AptValue::path("_global." + std::string(name));

@@ -282,6 +282,10 @@ class TeamManagementScreen final : public RetailScreen {
 public:
     explicit TeamManagementScreen(std::shared_ptr<const AptMovieContext>);
     std::function<void()> edit_skater;   // "Edit Skater": the host pushes Create-A-Skater
+    // ==== skater setups ==== HOST (skater_setups.hpp): a fourth option of the Edit Skater menu, "Swap Skater", shown when set:
+    // the host opens the saved setups in the Free Play picker's list (cas/spawnskater) over the character-creator set.
+    std::function<void()> swap_skater;
+    void fit_edit_menu(); // the menu one row step higher with the fourth row (pause_submenus.cpp)
     // "Import Skater" pushes state 68 over this one; B there pops back here.
     void set_import(ImportSkaterScreen* screen) { import_ = screen; }
     void close() override;

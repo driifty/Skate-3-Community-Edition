@@ -104,6 +104,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "ped_speech.hpp"     // ==== peds ==== the pedestrians' voices (livingworldspeech.big)
 #include "cas_photo.hpp" // ==== skater photo ====
 #include "skate3/assets/skater_photo.hpp" // ==== skater photo ====
+#include "skate3/assets/skater_setups.hpp" // ==== skater setups ==== Edit Skaters > Swap Skater
 #include "skate3/render/png_writer.hpp" // ==== skater photo ==== SKATE3_PHOTO_DUMP
 #include "skate3/anim/animation_banks.hpp"
 #include "skate3/anim/animation_frames.hpp"
@@ -628,6 +629,7 @@ struct MapTravelRequest { std::string id,district; std::filesystem::path map; bo
                         bool trick_guide=false; /* ==== trick guide ==== the scene is the trick guide stage with Learn > Trick Guide open */
                         bool skate_with=false; std::string skate_with_list; std::string spawn_at; /* Call Skater: reload this map with these called pros (comma list), at x,y,z */
                         bool call_skater=false; /* ==== Call Skater ==== with scene: the set shows Call Skater (FE state 62, mode 100); with leave_scene: back to the map with skate_with_list */
+                        bool swap_skater=false; /* ==== skater setups ==== with scene: the set shows Edit Skaters > Swap Skater (the setups in the Free Play picker's list) */
                         std::string physics_mode; /* Game Settings > Play Mode: reload this map with --physics-mode easy|normal|hardcore, at spawn_at */
                         bool park=false; /* skate.Park > New Park: travel to this park map (no missions there) */
                         bool accept=false; /* ==== career chain ==== with signup: the arrival accepts the challenge (a world switch on accept) */
@@ -1800,6 +1802,29 @@ static std::filesystem::path call_skater_model(const std::string& recipe,int tea
     call_skater_models()[recipe]=out;
     return out;
 }
+// ==== skater setups ==== (research/SKATER_SETUPS.md) the model Swap Skater shows for a saved setup: built at run time from the
+// setup's CAC record as a teammate is (CasSession::record_text, the live builder), cached by its profile text under
+// local/skater-setup-models; and the player's model when Swap Skater was opened (its "Current Skater" row). Process lifetime.
+static std::filesystem::path& swap_skater_current(){static std::filesystem::path p;return p;}
+static std::filesystem::path skater_setup_model(const std::filesystem::path& dir,const std::string& id,const std::optional<std::filesystem::path>& game_big_dir){
+    std::error_code ec;
+    auto& cas=viewer::host::PauseMenuHost::cas_session();
+    if(!cas.ensure_loaded()){std::cout<<"SKATER_SETUPS "<<id<<": no part data to build the skater\n";return {};}
+    const auto data=skate3::assets::SkaterSetups(dir).load(id);
+    if(!data){std::cout<<"SKATER_SETUPS "<<id<<" is not readable\n";return {};}
+    const auto text=cas.record_text(data->record);
+    if(!text){std::cout<<"SKATER_SETUPS "<<id<<" holds no skater the game can build\n";return {};}
+    std::uint64_t h=0xCBF29CE484222325ull;for(const unsigned char c:*text){h^=c;h*=0x100000001B3ull;}
+    std::ostringstream name;name<<"setup_"<<std::hex<<std::setw(16)<<std::setfill('0')<<h<<".s3skater";
+    const auto out=std::filesystem::path("local/skater-setup-models")/name.str(); // a cache of built models: no game data
+    if(skate3::io::exists(out,ec)&&cas_banks_current(out)&&assets::ropa::cloth_sidecar_current(out))return out;
+    if(!open_cas_live(game_big_dir))return {};
+    skate3::io::create_directories(out.parent_path(),ec);
+    const auto began=std::chrono::steady_clock::now();
+    if(!cas_live_skater().save(viewer::host::CasLiveSkater::parse(*text),out)){std::cout<<"SKATER_SETUPS "<<id<<": the skater did not build\n";return {};}
+    std::cout<<"SKATER_SETUPS built "<<id<<" '"<<data->name<<"' in "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms: "<<out.string()<<'\n';
+    return out;
+}
 // ==== controllers ==== the pads (XInput as before, DualShock 3 / 4 / DualSense over HID, RPCS3 controller configs from
 // input_configs; skate3/input/pad_manager.hpp). One per process: map travel re-enters run_viewer with the same arguments.
 // The config is edited outside the game (controller_config.bat, tools/controller_config); the manager reloads it when the
@@ -2157,7 +2182,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset;std::optional<int> camera_angle_preset; // ==== trick analyzer ====
         std::filesystem::path camera_profile_path=retail_cache?retail_cache->camera_profile:std::filesystem::path("private/camera.s3cam");bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         std::filesystem::path retail_xex, retail_update;
-        bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs,party_play_arg;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
+        bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false,swap_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs,party_play_arg;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
         // --menu-input "F:pad=lt+a/N": buttons / triggers held for N frames (default 1), OR-ed into the pad the FE (menu_buttons +
         // pad_triggers: TU3's key codes, presses and releases) and the GodHand (park_editor::read_input: D-pad elevate / zoom, LT the
@@ -2558,6 +2583,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--cas") cas_scene=true; // ==== Create-A-Skater ==== (with --scene-picker) the set runs Edit Skater (FE state 15)
             else if(arg=="--cas-resume") cas_resume=true; // the set reloaded with a rebuilt skater: Edit Skater keeps its menus
             else if(arg=="--trick-guide-scene") {trick_guide_scene=true;scene_picker=true;viewer::scene_sun_yaw_degrees=0.f;} // ==== trick guide ==== the stage with Learn > Trick Guide (not turned)
+            else if(arg=="--swap-skater") swap_skater_scene=true; // ==== skater setups ==== (with --scene-picker) the set runs Swap Skater
             else if(arg=="--call-skater") call_skater_scene=true; // ==== Call Skater ==== (with --scene-picker) the set runs Call Skater, not the Free Play picker
             else if(arg=="--dlc-dir") assets::set_dlc_root(argv[++i]); // ==== Create-A-Skater / DLC ==== the DLC packs' .big folder (cas_sources.hpp)
             else if(arg=="--all-skaters") menu_options.all_skaters=true; // Explicit extracted-content inspection; normal FreePlay uses profile admission.
@@ -3731,6 +3757,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(scene_picker&&menu&&trick_guide_scene){if(!menu->open_trick_guide())std::cout<<"TRICK_GUIDE no trick guide screen\n";}
             else if(scene_picker&&menu){if(cas_scene)menu->open_cas(cas_resume);
                 else if(call_skater_scene){if(!reused_picker_menu&&!menu->open_skate_with_over_set(scene_row))std::cout<<"CALL_SKATER no Call Skater screen\n";} // ==== Call Skater ====
+                else if(swap_skater_scene){if(!reused_picker_menu&&!menu->open_swap_skater_over_set(scene_row))std::cout<<"SKATER_SETUPS no Swap Skater screen\n";} // ==== skater setups ====
                 else{menu->spawn_skater_model().highlight=scene_row;if(!reused_picker_menu)menu->open_spawn_picker();}}
         }
         std::cout<<"LOAD_TIMING run="<<load_run<<" menu t_ms="<<load_timing_now()<<" reused="<<reused_menu_resources<<'\n';
@@ -14648,9 +14675,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // 8264DD68 -> 82705E88): a pro as Free Play's, a teammate built from his CAC record (call_skater_model, on this thread
                 // before the worker reads him).
                 const bool call_rows=scene_picker&&call_skater_scene&&menu->in_skate_with();
-                if(scene_picker&&(menu->in_spawn_skater()||call_rows)){
+                const bool swap_rows=scene_picker&&swap_skater_scene&&menu->in_swap_skater(); // ==== skater setups ==== the same for Swap Skater's rows
+                if(scene_picker&&(menu->in_spawn_skater()||call_rows||swap_rows)){
                     static int resting_row=-1,resting_frames=0,given_up_row=-1;
-                    const auto& picker=call_rows?menu->skate_with_model():menu->spawn_skater_model();
+                    const auto& picker=call_rows?menu->skate_with_model():swap_rows?menu->swap_skater_model():menu->spawn_skater_model();
                     const int row=picker.highlight;
                     viewer.set_preview_visible(row==scene_row);
                     if(row!=resting_row){resting_row=row;resting_frames=0;given_up_row=-1;}else ++resting_frames;
@@ -14659,6 +14687,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto& x=picker.rows[static_cast<std::size_t>(r)];
                         if(x.header||x.recipe.empty())return std::nullopt;
                         if(call_rows){auto m=call_skater_model(x.recipe,menu->call_skater_slot(x.recipe),options.game_big_dir);
+                            return m.empty()?std::nullopt:std::optional<std::filesystem::path>(m);}
+                        if(swap_rows){ // ==== skater setups ==== the current skater as he came in; a setup built from its record (skater_setup_model)
+                            if(x.recipe==assets::SwapSkaterScreen::kCurrent||x.recipe==assets::SwapSkaterScreen::kSaveNew) // Save Current Skater shows who is saved
+                                return swap_skater_current().empty()?std::nullopt:std::optional<std::filesystem::path>(swap_skater_current());
+                            if(!x.recipe.starts_with(assets::SwapSkaterScreen::kSetupPrefix))return std::nullopt;
+                            auto m=skater_setup_model(menu->skater_setups_dir(),x.recipe.substr(assets::SwapSkaterScreen::kSetupPrefix.size()),options.game_big_dir);
                             return m.empty()?std::nullopt:std::optional<std::filesystem::path>(m);}
                         auto m=freeplay_row_model(x.recipe,session.career_character);
                         if(!freeplay_model_available(m,options.game_big_dir))return std::nullopt;
@@ -14710,7 +14744,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                     if(reload){
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
-                        MapTravelRequest swap_request{};swap_request.scene=true;swap_request.scene_swap=true;swap_request.call_skater=call_rows;swap_request.character=*reload;swap_request.scene_row=row;swap_request.scene_seconds=scene_seconds;
+                        MapTravelRequest swap_request{};swap_request.scene=true;swap_request.scene_swap=true;swap_request.call_skater=call_rows;swap_request.swap_skater=swap_rows;swap_request.character=*reload;swap_request.scene_row=row;swap_request.scene_seconds=scene_seconds;
                         next_map=swap_request;carried_loader=std::move(menu);
                         std::cout<<"SKATER_PICKER showing row "<<row<<" ("<<reload->string()<<") by reloading the set\n";break;
                     }
@@ -14731,6 +14765,80 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     MapTravelRequest to_scene{};to_scene.map=cas_map;to_scene.scene=true;to_scene.call_skater=true;to_scene.character=model;to_scene.scene_row=model.empty()?-1:row;
                     next_map=to_scene;carried_loader=std::move(menu);
                     std::cout<<"CALL_SKATER entering the character-creator set"<<(model.empty()?" (no model for the highlighted row)":" showing "+model.string())<<'\n';break;
+                }
+                // ==== skater setups ==== (research/SKATER_SETUPS.md) Edit Skaters > Swap Skater carries the window to the character-creator
+                // set as Call Skater does, with the player's skater on show; there the screen's choices are carried out here (a setup saved,
+                // saved over or deleted: the list again; a swap: the setup becomes the profile's skater, his model is built as Edit Skater's
+                // Finish builds it, and the set is left), and leaving returns to Edit Skaters, as Edit Skater's Finish does.
+                if(!scene_picker&&menu->take_swap_enter()){
+                    if(!cas_set_ready(options.game_big_dir))std::cout<<"SKATER_SETUPS no character-creator set (the game's data/big/miscload.big)\n";
+                    else{
+                        swap_skater_current()=character_model;
+                        session.picker_transform=obo::board_pose::body_matrix(lab.body());
+                        if(!session.active){session.career_map=options.map;session.career_character=character_model;session.career_transform=session.picker_transform;}
+                        carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                        MapTravelRequest to_scene{};to_scene.map=cas_map;to_scene.scene=true;to_scene.swap_skater=true;to_scene.character=character_model;to_scene.scene_row=1;
+                        next_map=to_scene;carried_loader=std::move(menu);
+                        std::cout<<"SKATER_SETUPS entering the character-creator set ("<<character_model.string()<<")\n";break;
+                    }
+                }
+                if(scene_picker&&swap_skater_scene)if(auto* swap_screen=menu->swap_skater_screen()){
+                    static std::optional<std::string> swap_pending; // the setup chosen to swap in (carried out when the screen has gone)
+                    for(const auto& e:swap_screen->events)std::cout<<"SKATER_SETUPS "<<e<<'\n';
+                    swap_screen->events.clear();
+                    if(const auto act=swap_screen->take_action()){
+                        auto& cas=viewer::host::PauseMenuHost::cas_session();cas.ensure_loaded();
+                        const assets::SkaterSetups setups(menu->skater_setups_dir());
+                        const auto current=[&]()->std::optional<assets::SkaterSetupData>{ // the profile's skater (CAC slot 0) and his card photo
+                            const auto record=cas.slot_record(0);
+                            if(!record){std::cout<<"SKATER_SETUPS the profile holds no skater to save (Edit Skater's Finish saves one)\n";return std::nullopt;}
+                            assets::SkaterSetupData d;d.record=*record;
+                            const auto& save=viewer::host::PauseMenuHost::profile_save();
+                            if(!save.path().empty())try{if(auto photo=assets::save_hooks::read_team_slot(save,1);photo&&photo->width&&photo->height)d.portrait=std::move(*photo);}catch(const std::exception&){}
+                            return d;};
+                        using Kind=assets::SwapSkaterScreen::Action::Kind;
+                        if(act->kind==Kind::save_new){
+                            if(auto d=current()){d->name=act->name;const auto id=setups.add(*d);
+                                std::cout<<"SKATER_SETUPS saved the current skater as "<<(id.empty()?std::string("(not written)"):id)<<" '"<<d->name<<"' in "<<setups.dir().string()<<'\n';}
+                            swap_screen->rows_changed();
+                        }else if(act->kind==Kind::overwrite){
+                            if(auto d=current()){d->name=act->name;
+                                std::cout<<"SKATER_SETUPS "<<(setups.write(act->id,*d)?"saved the current skater over ":"could not write ")<<act->id<<" '"<<d->name<<"'\n";}
+                            swap_screen->rows_changed();
+                        }else if(act->kind==Kind::remove){
+                            std::cout<<"SKATER_SETUPS "<<(setups.remove(act->id)?"deleted ":"could not delete ")<<act->id<<" '"<<act->name<<"'\n";
+                            swap_screen->rows_changed();
+                        }else swap_pending=act->id;
+                    }
+                    if(swap_screen->left()&&!menu->in_swap_skater()){ // gone: back to Edit Skaters, with the setup swapped in when one was chosen
+                        std::filesystem::path built;
+                        if(const auto id=std::exchange(swap_pending,std::nullopt)){
+                            auto& cas=viewer::host::PauseMenuHost::cas_session();cas.ensure_loaded();
+                            const assets::SkaterSetups setups(menu->skater_setups_dir());
+                            if(const auto data=setups.load(*id)){
+                                // the skater he replaces is kept as a setup when no setup holds him yet (nothing is lost by a swap)
+                                if(const auto old=cas.slot_record(0);old&&!setups.find_record(*old)){
+                                    assets::SkaterSetupData keep;keep.record=*old;keep.name=assets::SkaterSetups::next_name(setups.list());
+                                    const auto& save=viewer::host::PauseMenuHost::profile_save();
+                                    if(!save.path().empty())try{if(auto photo=assets::save_hooks::read_team_slot(save,1);photo&&photo->width&&photo->height)keep.portrait=std::move(*photo);}catch(const std::exception&){}
+                                    std::cout<<"SKATER_SETUPS the skater being swapped out had no setup: kept as "<<setups.add(keep)<<" '"<<keep.name<<"'\n";
+                                }
+                                if(cas.swap_in(data->record)){
+                                    auto& save=viewer::host::PauseMenuHost::profile_save();
+                                    if(data->portrait&&!save.path().empty())try{assets::save_hooks::collect_team_slot(1,*data->portrait,save);save.write();}
+                                        catch(const std::exception& e){std::cout<<"SKATER_SETUPS the card photo was not written: "<<e.what()<<'\n';}
+                                    {skate3::io::ofstream profile_file("private/cas/custom.profile.txt");profile_file<<cas.profile_text(true);}
+                                    const std::filesystem::path custom="private/cas/custom.s3skater";
+                                    if(open_cas_live(options.game_big_dir)&&cas_live_skater().save(viewer::host::CasLiveSkater::parse(cas.profile_text(true)),custom))built=std::filesystem::absolute(custom);
+                                    std::cout<<"SKATER_SETUPS swapped in "<<*id<<" '"<<data->name<<"'"<<(built.empty()?" (his model did not build: the old one shows until Edit Skater's Finish)":"")<<'\n';
+                                }else std::cout<<"SKATER_SETUPS "<<*id<<" was not swapped in (no profile save)\n";
+                            }else std::cout<<"SKATER_SETUPS "<<*id<<" is not readable: nothing swapped\n";
+                        }
+                        carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                        MapTravelRequest leave{};leave.leave_scene=true;leave.swap_skater=true;leave.open_crossbar=true;leave.open_screen="MyCareerTeam";if(!built.empty())leave.character=built;
+                        next_map=leave;carried_loader=std::move(menu);
+                        std::cout<<"SKATER_SETUPS leaving the character-creator set\n";break;
+                    }
                 }
                 if(scene_picker&&call_skater_scene&&!menu->in_skate_with()){ // A / X / B (or Start) closed it: back to the world, crossbar open
                     auto& m=menu->skate_with_model();
@@ -15057,7 +15165,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     next_map=request;carried_loader=std::move(menu);
                     std::cout<<"SKATE_WITH called skaters now: "<<(joined.empty()?"none":joined)<<" (reloading the district)\n";break;
                 }
-                if(auto& picked=menu->spawn_skater_model();picked.chosen>=0||(scene_picker&&!cas_scene&&!trick_guide_scene&&!call_skater_scene&&!menu->in_spawn_skater()&&!menu->in_free_skate_options())){
+                if(auto& picked=menu->spawn_skater_model();picked.chosen>=0||(scene_picker&&!cas_scene&&!trick_guide_scene&&!call_skater_scene&&!swap_skater_scene&&!menu->in_spawn_skater()&&!menu->in_free_skate_options())){
                     std::filesystem::path model;bool swap=false;
                     if(picked.chosen>=0){
                         const auto row=picked.rows.at(static_cast<std::size_t>(picked.chosen));picked.chosen=-1;
@@ -18262,6 +18370,7 @@ static int deck_viewer_main(int argc,char** argv){
                 drop({"--character","--scene-row"},true);
                 if(arrival->cas){drop({"--cas-resume"},false);arguments.insert(arguments.end(),"--cas-resume");continue_inputs();} // ==== Create-A-Skater ==== rebuilt skater
                 if(arrival->call_skater)continue_inputs(); // ==== Call Skater ==== each preview swap runs the script's next part
+                if(arrival->swap_skater){drop({"--swap-skater"},false);arguments.insert(arguments.end(),"--swap-skater");continue_inputs();} // ==== skater setups ==== as Call Skater's
                 arguments.insert(arguments.end(),{"--character",arrival->character.string(),"--scene-row",std::to_string(arrival->scene_row)});
                 continue; // carry the presentation time through a skater preview swap
             }
@@ -18285,6 +18394,14 @@ static int deck_viewer_main(int argc,char** argv){
                     if(!arrival->character.empty())arguments.insert(arguments.end(),{"--character",arrival->character.string()});
                     arguments.insert(arguments.end(),{"--spawn","-0.05,0,-2.5"});
                 }
+                if(arrival->swap_skater){ // ==== skater setups ==== the set runs Swap Skater, the highlighted row's skater on show
+                    arguments.insert(arguments.begin()+4,"--swap-skater");
+                    drop({"--character","--scene-row","--menu-screen"},true);
+                    for(std::size_t i=3;i+1<saved_arguments.size();)if(saved_arguments[i]=="--menu-screen")saved_arguments.erase(saved_arguments.begin()+i,saved_arguments.begin()+i+2);else ++i;
+                    continue_inputs();
+                    if(!arrival->character.empty())arguments.insert(arguments.end(),{"--character",arrival->character.string()});
+                    arguments.insert(arguments.end(),{"--scene-row",std::to_string(arrival->scene_row)});
+                }
                 if(arrival->call_skater){ // ==== Call Skater ==== the set runs Call Skater, the highlighted row's skater on show
                     arguments.insert(arguments.begin()+4,"--call-skater");
                     drop({"--character","--scene-row","--menu-screen"},true); // --menu-screen opened it on the map: once
@@ -18304,7 +18421,7 @@ static int deck_viewer_main(int argc,char** argv){
                     drop({"--lw-skate-with","--menu-screen"},true);
                     if(!arrival->skate_with_list.empty())arguments.insert(arguments.end(),{"--lw-skate-with",arrival->skate_with_list});
                 }
-                if(from_cas||arrival->call_skater)continue_inputs();} // leaving Create-A-Skater / Call Skater: the script's next part runs on the map
+                if(from_cas||arrival->call_skater||arrival->swap_skater)continue_inputs();} // leaving Create-A-Skater / Call Skater / Swap Skater: the script's next part runs on the map
             if(arrival->leave_scene||arrival->resume_career){
                 // Mission inspect/signup is a one-shot travel action, not saved
                 // session state. It must never cross mode or district boundaries.

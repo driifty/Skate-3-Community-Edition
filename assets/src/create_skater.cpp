@@ -1364,13 +1364,10 @@ namespace {
 std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, const Record& r);
 } // namespace
 std::string CasSession::profile_text(bool going_into_game) const { return record_profile_text(parts, attrib, built(going_into_game)); }
-std::optional<std::string> CasSession::slot_profile_text(int slot) const {
-    if (!loaded || !profile || slot < 0 || slot > 4) return std::nullopt;
-    std::optional<CacBackEndData> cac;
-    try { cac = profile->skaters(); } catch (const std::exception&) { return std::nullopt; }
-    const auto& data = cac ? cac->records[static_cast<std::size_t>(slot)] : std::optional<CacRecordData>{};
-    if (!data || !data->unparsed.empty() || !cac_record_valid(*data)) return std::nullopt;
-    Record defaults; // the authored morph defaults, as ensure_loaded (zones the save does not carry keep them)
+namespace {
+// The authored morph defaults, as ensure_loaded takes them (zones a save does not carry keep them).
+Record morph_defaults(const AttribDb& attrib) {
+    Record defaults;
     for (const auto* m : attrib.of_class("cac_morph_params")) {
         const auto zone = attrib.field(*m, kMorphZone);
         if (!m->parent.empty() && !zone.empty()) {
@@ -1378,7 +1375,45 @@ std::optional<std::string> CasSession::slot_profile_text(int slot) const {
             if (z < defaults.morphs.size()) defaults.morphs[z] = field_float(attrib, *m, kMorphDefault);
         }
     }
-    return record_profile_text(parts, attrib, corrected_record(parts, attrib, record_from_save(*data, parts, attrib, defaults), true));
+    return defaults;
+}
+} // namespace
+std::optional<CacRecordData> CasSession::slot_record(int slot) const {
+    if (!profile || slot < 0 || slot > 4) return std::nullopt;
+    std::optional<CacBackEndData> cac;
+    try { cac = profile->skaters(); } catch (const std::exception&) { return std::nullopt; }
+    const auto& data = cac ? cac->records[static_cast<std::size_t>(slot)] : std::optional<CacRecordData>{};
+    if (!data || !data->unparsed.empty() || !cac_record_valid(*data)) return std::nullopt;
+    return data;
+}
+std::optional<std::string> CasSession::record_text(const CacRecordData& data) const {
+    if (!loaded || !data.unparsed.empty() || !cac_record_valid(data)) return std::nullopt;
+    return record_profile_text(parts, attrib, corrected_record(parts, attrib, record_from_save(data, parts, attrib, morph_defaults(attrib)), true));
+}
+std::optional<std::string> CasSession::slot_profile_text(int slot) const {
+    if (!loaded) return std::nullopt;
+    const auto data = slot_record(slot);
+    return data ? record_text(*data) : std::nullopt;
+}
+bool CasSession::swap_in(const CacRecordData& data) {
+    if (!loaded || !profile || !data.unparsed.empty() || !cac_record_valid(data)) return false;
+    try {
+        auto cac = profile->skaters().value_or(CacBackEndData{});
+        cac.records[0] = data;
+        profile->set_skaters(cac);
+        profile->write();
+    } catch (const std::exception& e) {
+        std::cout << "SKATER_SETUPS the swap was not written to the profile save: " << e.what() << '\n';
+        return false;
+    }
+    record = record_from_save(data, parts, attrib, morph_defaults(attrib));
+    undo = record;
+    closet = {};
+    preview = -1;
+    from_save = true;
+    dirty = false;
+    ++revision;
+    return true;
 }
 namespace {
 std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, const Record& r) {

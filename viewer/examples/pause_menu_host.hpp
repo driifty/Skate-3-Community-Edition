@@ -46,6 +46,7 @@
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/welcome_setup.hpp"
 #include "skate3/assets/spawn_skater.hpp"
+#include "skate3/assets/skater_setups.hpp" // ==== skater setups ==== Edit Skaters > Swap Skater
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/game_data.hpp"
@@ -656,6 +657,39 @@ public:
         keep_skate_with_highlight_=false;
         return opened;
     }
+    // ==== skater setups ==== HOST (assets/skater_setups.hpp, research/SKATER_SETUPS.md): Edit Skaters > Swap Skater. The option
+    // asks main.cpp to carry the window to the character-creator set (take_swap_enter); there the saved setups are listed in the
+    // Free Play picker's movie (open_swap_skater_over_set), the highlighted one shown on the set, and main.cpp carries out the
+    // screen's choices (swap_skater_screen()->take_action()) and leaves the set once it is left. The setups live next to the
+    // profile save (`Skater Setups` beside SKATER.P), else in local\Skater Setups.
+    bool take_swap_enter(){return std::exchange(swap_enter_request_,false);}
+    assets::SpawnSkaterModel& swap_skater_model(){return swap_model_;}
+    assets::SwapSkaterScreen* swap_skater_screen()const{return swap_skater_.get();}
+    bool in_swap_skater()const{return swap_skater_&&swap_skater_->is_open()&&pause_fe->current_screen()==swap_skater_.get();}
+    bool open_swap_skater_over_set(int highlight){
+        if(!swap_skater_)return false;
+        swap_model_.highlight=highlight;
+        return pause_fe->open_screen_over_set("SwapSkater");
+    }
+    std::filesystem::path skater_setups_dir()const{
+        const auto& save=profile_save();
+        return save.path().empty()?std::filesystem::path("local")/"Skater Setups":save.path().parent_path()/"Skater Setups";
+    }
+    void build_swap_rows(assets::SpawnSkaterModel& m)const{
+        const auto text16=[](std::string_view s){std::u16string out;for(char c:s)out.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));return out;};
+        m.rows.clear();
+        m.rows.push_back({"",u"You",true,false});
+        m.rows.push_back({std::string(assets::SwapSkaterScreen::kCurrent),u"Current Skater",false,false});
+        m.rows.push_back({"",u"Saved Skaters:",true,false});
+        std::vector<std::string> problems;
+        const auto setups=assets::SkaterSetups(skater_setups_dir()).list(&problems);
+        for(const auto& p:problems)std::cout<<"SKATER_SETUPS not read: "<<p<<'\n';
+        for(const auto& s:setups)m.rows.push_back({std::string(assets::SwapSkaterScreen::kSetupPrefix)+s.id,text16(s.name),false,false});
+        if(setups.empty()){assets::SpawnSkaterModel::Row none;none.name=u"None saved yet";none.enabled=false;m.rows.push_back(std::move(none));}
+        m.rows.push_back({"",u"Options:",true,false});
+        m.rows.push_back({std::string(assets::SwapSkaterScreen::kSaveNew),u"Save Current Skater",false,false});
+        if(m.highlight<0||static_cast<std::size_t>(m.highlight)>=m.rows.size()||m.rows[static_cast<std::size_t>(m.highlight)].header)m.highlight=1;
+    }
     // The CAC slot of a teammate row (teammate_0N's characters_marquee 0xF31C8877 byte), -1 for a pro.
     int call_skater_slot(const std::string& recipe)const{const auto f=teammate_slots_.find(recipe);return f==teammate_slots_.end()?-1:f->second;}
     const std::vector<std::unique_ptr<assets::RetailScreen>>& submenus()const{return submenus_;}
@@ -664,7 +698,7 @@ public:
     // the one taking keys now (null: none); the host feeds it the window's key queue (TextEntryPopup::key). A new typed entry
     // goes in this list, not into its own key handling.
     assets::TextEntryPopup* typing()const{
-        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get()})if(entry&&entry->entering())return entry;
+        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name
         return nullptr;}
     // Extras > Enter Cheat Code: the accepted text reaches extras_screen()->on_code.
     assets::ExtrasScreen* extras_screen()const{return extras_;}
@@ -2598,6 +2632,18 @@ private:
                     skate_with_popup_=std::make_unique<assets::ChoicePopup>(popup);configure_screen(*skate_with_popup_);skate_with->popup=skate_with_popup_.get();
                 }catch(const std::exception& e){std::cerr<<"FE screen Call Skater popup unavailable: "<<e.what()<<'\n';}
                 pause_fe->add_screen("SkateWith",skate_with.get());
+                try{ // ==== skater setups ==== Edit Skaters > Swap Skater: the same movie in Free Play mode, its own rows and popups
+                    swap_skater_=std::make_unique<assets::SwapSkaterScreen>(picker,swap_model_);
+                    swap_skater_->screen().textures=fe_lookup;swap_skater_->screen().key_up=spawn_skater->key_up;swap_skater_->screen().key_down=spawn_skater->key_down;
+                    swap_skater_->refresh=[this](assets::SpawnSkaterModel& m){build_swap_rows(m);};
+                    swap_skater_->next_name=[this]{return assets::SkaterSetups::next_name(assets::SkaterSetups(skater_setups_dir()).list());};
+                    if(const auto popup=load_movie("source/screens/popup/sk8popup")){
+                        swap_popup_=std::make_unique<assets::ChoicePopup>(popup);configure_screen(*swap_popup_);swap_skater_->popup=swap_popup_.get();
+                        swap_name_=std::make_unique<assets::TextEntryPopup>(popup);configure_screen(*swap_name_);swap_skater_->name_popup=swap_name_.get();
+                    }
+                    pause_fe->add_screen("SwapSkater",swap_skater_.get());
+                    if(team_)team_->swap_skater=[this]{team_->close();swap_enter_request_=true;}; // the set loads, then the list opens over it
+                }catch(const std::exception& e){std::cerr<<"FE screen Swap Skater unavailable: "<<e.what()<<'\n';swap_skater_.reset();}
             }
         }
         std::cout << "FrontEnd screen registry: " << crossbar_tables->screen_templates.size() << " templates";
@@ -2736,6 +2782,12 @@ private:
     assets::TrickGuideScreen* trick_guide_=nullptr;bool trick_guide_was_open_=false,keep_crossbar_=false; // ==== trick guide ====
     assets::PlayerListScreen* player_list_=nullptr; // ==== online ==== the online modes' Player List screen
     bool cas_enter_request_=false,cas_exit_request_=false;
+    // ==== skater setups ==== Edit Skaters > Swap Skater (take_swap_enter, open_swap_skater_over_set)
+    bool swap_enter_request_=false;
+    assets::SpawnSkaterModel swap_model_;
+    std::unique_ptr<assets::SwapSkaterScreen> swap_skater_;
+    std::unique_ptr<assets::ChoicePopup> swap_popup_;
+    std::unique_ptr<assets::TextEntryPopup> swap_name_;
     std::filesystem::path cas_thumb_dir_;
     std::shared_ptr<const assets::BigArchive> cas_fe_big_; // the retail big/fedynamic.big (part thumbnails)
     std::array<assets::AptTextureBinding,40> cas_thumb_bindings_{};

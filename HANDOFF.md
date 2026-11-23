@@ -1,3 +1,18 @@
+COMMUNITY EDITION: EDIT SKATERS > SWAP SKATER, SAVED SKATER SETUPS (2026-11-23, the Community Edition session; user: "in the edit
+skater menu before you actually enter edit skater have like a swap skater thing so u can save multiple skater setups have it show
+up in the the same menu for free play characters but when you swap it just swaps out that character in your main skater").
+- HOST, not TU3. research/SKATER_SETUPS.md. The Edit Skaters card menu has a fourth row, Swap Skater (the movie's menu moved one
+  step up so four rows fit, TeamManagementScreen::fit_edit_menu). It carries the window to the character-creator set and lists
+  Current Skater, the saved setups and Save Current Skater in the Free Play picker's movie (SwapSkaterScreen, header "Swap
+  Skater", A Select / B Back); the highlighted one stands in the set. A on a setup: Swap To This Skater / Save Current Skater
+  Here / Delete. A swap replaces the profile's CAC slot 0 (+ the card photo), builds his model as Edit Skater's Finish does and
+  returns to Edit Skaters; the skater swapped out is kept as a setup when none holds him.
+- Setups: `Skater Setups\setup_NNN.s3setup` beside SKATER.P (assets/skater_setups.hpp; ctest skater_setups_tests). Tool:
+  skate3_skater_setup_tool (list / setups / export with --wear / --morph for test looks).
+- Checked: hidden muted runs on a scratch profile copy (menu fit, list over the set, in-place previews, swap + restart plays the
+  new skater, save with a typed name, delete, back). Not checked: real pad / keyboard, Save Current Skater Here.
+- Committed locally, NOT pushed.
+
 COMMUNITY EDITION: SKATE 2 MAP CHALLENGES ONLINE WORK WITH SKATE 2 RUST PLAYERS (2026-11-23, the Community Edition session; user:
 "online on this skate 2 maps challenges just dont work, work fine on skate 3 challenges, just not skate 2").
 - Cause: at San Vanelona's own spots the Skate 2 Rust port plays the script's intro scene (any scene of Skate 2's own directory) and

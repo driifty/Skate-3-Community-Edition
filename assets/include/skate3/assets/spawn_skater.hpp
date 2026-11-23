@@ -4,7 +4,11 @@
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/challenge_map.hpp"
 #include <functional>
+#include <optional>
 #include <set>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace skate3::assets {
 // What the native SkaterSpawner service (_global.SkaterSpawner) hands source/screens/cas/spawnskater: GetScreenMode and
@@ -85,5 +89,43 @@ private:
     SpawnSkaterModel& model_;
     SpawnSkaterScreen screen_;
     bool left_ = false;
+};
+
+// ==== skater setups ==== HOST (skater_setups.hpp, research/SKATER_SETUPS.md): Edit Skaters > Swap Skater. The Free Play
+// picker's movie (cas/spawnskater, eScreenMode_Freeskate) over the character-creator set, its rows the player's current skater
+// (recipe kCurrent), the saved setups (kSetupPrefix + id) and "Save Current Skater" (kSaveNew). The highlighted skater is shown
+// in the set as the Free Play picker shows its pros. A on a setup asks what to do with it (popup/sk8popup: Swap To This
+// Skater / Save Current Skater Here / Delete; B cancels); A on Save Current Skater asks for a name (the text entry popup);
+// A on the current skater and B leave. The host carries out each choice (take_action), refreshing the rows itself.
+class TextEntryPopup;
+class SwapSkaterScreen final : public FeScreen {
+public:
+    static constexpr std::string_view kCurrent = "current", kSaveNew = "save:new", kSetupPrefix = "setup:";
+    struct Action {
+        enum class Kind { swap, save_new, overwrite, remove } kind = Kind::swap;
+        std::string id, name; // the setup (swap / overwrite / remove); the name typed (save_new)
+    };
+    SwapSkaterScreen(std::shared_ptr<const AptMovieContext>, SpawnSkaterModel&);
+    void open() override;
+    void close() override;
+    bool input(FeInput) override;
+    void update(double seconds) override;
+    void render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const override;
+    bool is_open() const override { return screen_.is_open(); }
+    SpawnSkaterScreen& screen() { return screen_; }
+    ChoicePopup* popup = nullptr;          // what to do with a setup; null: A on a setup swaps at once
+    TextEntryPopup* name_popup = nullptr;  // the new setup's name; null: the name is next_name()'s
+    std::function<void(SpawnSkaterModel&)> refresh; // fills the rows: on every open, and when the host says rows_changed()
+    std::function<std::string()> next_name;         // the name the entry starts with ("Skater N")
+    std::optional<Action> take_action() { return std::exchange(action_, std::nullopt); }
+    void rows_changed();                   // the host changed the setups: the rows again, the highlight kept where it can be
+    bool left() const { return left_; }    // the screen was left (B, A on the current skater, or a swap)
+    std::vector<std::string> events;
+private:
+    void choose_setup(int row);
+    SpawnSkaterModel& model_;
+    SpawnSkaterScreen screen_;
+    std::optional<Action> action_;
+    bool left_ = false, leave_after_popup_ = false;
 };
 }
