@@ -158,7 +158,7 @@ std::optional<WorldSky> load_skate2_sky(const std::filesystem::path& data) {
     auto model = read_misc(data, "DIST_skybox");
     auto textures = read_misc(data, "DIST_skybox_Textures");
     if (model.empty() || textures.empty()) return std::nullopt;
-    return build_world_sky("world/models/DIST_skybox", model, "world/models/DIST_skybox_Textures", textures);
+    return build_world_sky("world/models/DIST_skybox", model, "world/models/DIST_skybox_Textures", textures, true);
 }
 
 std::optional<WorldWater> load_skate2_water(const std::filesystem::path& data) {

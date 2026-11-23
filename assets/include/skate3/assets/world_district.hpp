@@ -147,8 +147,11 @@ std::optional<WorldWater> load_world_water(const AttribDatabase&, const std::fil
 
 // ==== skate 2 world ==== The sky / water builders behind load_world_sky / load_world_water, from the model and texture-set RX2
 // bytes already read (Skate 2's DIST_skybox / DIST_Water in its miscboot.big, research/SKATE2_WORLD.md). Throw like the loaders.
+// `skate2`: the sky is Skate 2's, whose `detail` (cloud) texture its own sky formula draws (WorldSky::detail). Skate 3's sky
+// materials carry a `detail` reference too (University's DIST_skybox does), which Skate 3's sky program does not use: it is
+// left out for them, else map.frag would draw a Skate 3 sky with Skate 2's formula (a washed-out, near-white sky).
 WorldSky build_world_sky(const std::string& model_name, const std::vector<std::uint8_t>& model_bytes, const std::string& texture_set_name,
-                         const std::vector<std::uint8_t>& texture_bytes);
+                         const std::vector<std::uint8_t>& texture_bytes, bool skate2 = false);
 WorldWater build_world_water(const std::string& model_name, const std::vector<std::uint8_t>& model_bytes, const std::string& texture_set_name,
                              const std::vector<std::uint8_t>& texture_bytes);
 

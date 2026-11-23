@@ -1252,7 +1252,7 @@ std::optional<WorldSky> load_world_sky(const AttribDatabase& db, const std::file
 }
 
 WorldSky build_world_sky(const std::string& model_name, const std::vector<std::uint8_t>& model_bytes, const std::string& texture_set_name,
-                         const std::vector<std::uint8_t>& texture_bytes) {
+                         const std::vector<std::uint8_t>& texture_bytes, bool skate2) {
     WorldSky sky;
     sky.model = model_name;
     sky.texture_set = texture_set_name;
@@ -1310,8 +1310,9 @@ WorldSky build_world_sky(const std::string& model_name, const std::vector<std::u
     }
     if (sky.textures[1].height != 16) fail("sky: unexpected sun gradient height " + std::to_string(sky.textures[1].height));
     // ==== skate 2 world ==== Skate 2's sky (effect `sky`, channels sky_gradient / sky_detail / sun_gradient = diffuse / detail / specular,
-    // Rust environment_shading.rs SKY_PS) adds a detail (cloud) texture; Skate 3's binds none.
-    if (material.texture_refs.contains("detail")) {
+    // Rust environment_shading.rs SKY_PS) adds a detail (cloud) texture. Skate 3's sky materials name one as well (University's
+    // DIST_skybox), but Skate 3's sky program does not read it: only a Skate 2 sky takes it (see the header).
+    if (skate2 && material.texture_refs.contains("detail")) {
         const Rx2Texture& tx = texture_of("detail");
         auto g = std::make_shared<GpuTexture>(extract_xenos_texture(texture_bytes, tx));
         flip_texture_rows(*g);

@@ -175,7 +175,7 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         if(native_sky&&native_sky->detail)map.textures.push_back(*native_sky->detail);
         for(auto v:sky.vertices){v.material=material_id;map.geometry.vertices.push_back(v);}
         for(auto i:sky.indices)map.geometry.indices.push_back(vertex_base+i);
-        std::cout<<"RETAIL_SKY vertices="<<sky.vertices.size()<<" triangles="<<sky.indices.size()/3<<(native_sky?" from the game data ("+native_sky->model+")":" from "+sky_path.string())<<'\n';
+        std::cout<<"RETAIL_SKY vertices="<<sky.vertices.size()<<" triangles="<<sky.indices.size()/3<<(native_sky?" from the game data ("+native_sky->model+")":" from "+sky_path.string())<<(native_sky&&native_sky->detail?" with a detail texture "+native_sky->detail->name+": drawn with Skate 2's sky formula":"")<<'\n';
     }
     if(globals.size()<3)throw std::runtime_error("world: short g_envattributes");
     const auto& s=field(db,*loc,"sun_position").raw;

@@ -79,6 +79,11 @@ does it", "no skate 2 skybox".
   (albedo = sky_gradient, decal slot = sky_detail, specular = sun_gradient); map.vert anchors the dome at the eye; map.frag draws the
   formula. P0 (0.75, 1.6) / P1 (1, 1, 1, 1) = Skate 2's material_sky/default m_params (read with the Rust port's vault_dump from
   skater.vlt): PROVISIONAL typed in; WorldPainter's per-area material_sky blend (layer eSky) is not ported.
+  FIX (2026-11-23, Community Edition, after the online merge): Skate 3's sky materials name a `detail` texture too (University's
+  DIST_skybox does; Skate 3's program never reads it), so every Skate 3 world and custom map was drawn with this Skate 2 formula: a
+  near-white sky (mean sky colour 105,168,227 -> 208,255,255 in the same view). `build_world_sky(..., skate2)` keeps `detail` only
+  for Skate 2's own sky (load_skate2_sky); the RETAIL_SKY log line says when the Skate 2 formula is used. Checked: Example Plaza
+  back to the pre-merge picture (3,328 of 1,440,000 pixels differ, the skater), San Vanelona still on its Skate 2 sky.
 - **Exposure**: Skate 2 lights at g_envattributes[2].x = 1 with no auto exposure; San Vanelona was drawn at University's 2.5. Now 1
   (DebugViewer skate2_world). PROVISIONAL: Skate 2's WorldPainter exposure layer is not read.
 - **Decals**: Skate 2's decal.default runs decalzbias (SRCALPHA / INVSRCALPHA over the drawn ground, alpha = diffuse.a, ALPHATEST >= 16,
