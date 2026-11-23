@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // HOST mod (local drop-in build, not retail): Video Settings' Dynamic Shadows and custom HDRI sky (host_graphics.hpp).
 #include "skate3/assets/host_graphics.hpp"
+#include "skate3/io/long_path.hpp"
 #include "skate3/assets/zlib_inflate.hpp"
 #include <algorithm>
 #include <atomic>
@@ -50,10 +51,10 @@ bool& debug_toggle_requested() { static bool b = false; return b; }
 // ------------------------------------------------------------------ decode helpers
 std::vector<std::uint8_t> read_file(const std::filesystem::path& path) {
     std::error_code ec;
-    const auto size = std::filesystem::file_size(path, ec);
+    const auto size = skate3::io::file_size(path, ec);
     if (ec) throw std::runtime_error("cannot read " + path.filename().string());
     if (size > kMaxSkyFileBytes) throw std::runtime_error(path.filename().string() + " is larger than 768 MiB");
-    std::ifstream f(path, std::ios::binary);
+    skate3::io::ifstream f(path, std::ios::binary);
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
     if (!f || !f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
         throw std::runtime_error("cannot read " + path.filename().string());

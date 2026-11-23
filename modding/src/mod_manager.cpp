@@ -385,7 +385,7 @@ int l_storage_get(lua_State* L) {
     if (it == m.storage.end() || it->second.size() < 2) { lua_settop(L, 2); return 1; }
     const auto& v = it->second;
     if (v[0] == 's') lua_pushstring(L, v.c_str() + 2);
-    else if (v[0] == 'n') lua_pushnumber(L, std::strtod(v.c_str() + 2, nullptr));
+    else if (v[0] == 'n') lua_pushnumber(L, static_cast<lua_Number>(std::strtod(v.c_str() + 2, nullptr)));
     else lua_pushboolean(L, v[2] == '1');
     return 1;
 }
@@ -486,7 +486,7 @@ int l_input_trigger(lua_State* L) {
     auto* o = mod_of(L).owner;
     const std::string name = lower(luaL_checkstring(L, 1));
     if (name != "lt" && name != "rt") return luaL_error(L, "trigger is 'lt' or 'rt'");
-    lua_pushnumber(L, (name == "lt" ? o->pad.left_trigger : o->pad.right_trigger) / 255.0);
+    lua_pushnumber(L, static_cast<lua_Number>((name == "lt" ? o->pad.left_trigger : o->pad.right_trigger) / 255.0));
     return 1;
 }
 
@@ -513,7 +513,7 @@ int l_renderer_set_lighting(lua_State* L) {
     field_bool(L, 1, "live_reflections", g.live_reflections);
     lua_getfield(L, 1, "light_bloom"); // true / false (1 / 0) or a strength 0..2
     if (lua_isboolean(L, -1)) g.light_bloom = lua_toboolean(L, -1) ? 1.f : 0.f;
-    else if (lua_type(L, -1) == LUA_TNUMBER) g.light_bloom = static_cast<float>(std::clamp(lua_tonumber(L, -1), 0.0, 2.0));
+    else if (lua_type(L, -1) == LUA_TNUMBER) g.light_bloom = static_cast<float>(std::clamp(static_cast<double>(lua_tonumber(L, -1)), 0.0, 2.0));
     lua_pop(L, 1);
     const auto pick = [&](const char* key, std::initializer_list<const char*> names, int& out) {
         lua_getfield(L, 1, key);
@@ -826,7 +826,7 @@ assets::HostSettingRow make_row(LoadedMod& m, lua_State* L, int index) {
             push_get(*mod, *refs);
             const double v = lua_isnumber(l, -1) ? lua_tonumber(l, -1) : refs->min;
             lua_settop(l, top);
-            lua_pushnumber(l, std::clamp(v + refs->step * direction, refs->min, refs->max));
+            lua_pushnumber(l, static_cast<lua_Number>(std::clamp(v + refs->step * direction, refs->min, refs->max)));
             call_set(*mod, *refs, 1);
         } else if (push_values(*mod, *refs)) {
             const int n = static_cast<int>(lua_objlen(l, -1));
@@ -834,7 +834,7 @@ assets::HostSettingRow make_row(LoadedMod& m, lua_State* L, int index) {
             const int i = lua_isnumber(l, -1) ? static_cast<int>(lua_tonumber(l, -1)) : 1;
             lua_settop(l, top);
             if (n > 0) {
-                lua_pushnumber(l, ((i - 1 + direction) % n + n) % n + 1);
+                lua_pushnumber(l, static_cast<lua_Number>(((i - 1 + direction) % n + n) % n + 1));
                 call_set(*mod, *refs, 1);
             }
         }
@@ -965,7 +965,7 @@ bool ModManager::Impl::load(ModInfo& info) {
 
     lua_newtable(L); // game
     lua_pushcfunction(L, l_log); lua_setfield(L, -2, "log");
-    lua_pushnumber(L, api_version); lua_setfield(L, -2, "api_version");
+    lua_pushnumber(L, static_cast<lua_Number>(api_version)); lua_setfield(L, -2, "api_version");
     lua_newtable(L);
     lua_pushstring(L, info.id.c_str()); lua_setfield(L, -2, "id");
     lua_pushstring(L, info.name.c_str()); lua_setfield(L, -2, "name");
@@ -1203,7 +1203,7 @@ void ModManager::frame(double dt, const ModPad& pad) {
         if (m->failed) { failed.push_back(m->id); continue; }
         for (const int ref : m->handlers["frame"]) {
             lua_rawgeti(m->L, LUA_REGISTRYINDEX, ref);
-            lua_pushnumber(m->L, dt);
+            lua_pushnumber(m->L, static_cast<lua_Number>(dt));
             if (!impl_->call(*m, 1, 0, "frame")) break;
         }
         if (m->failed) failed.push_back(m->id);

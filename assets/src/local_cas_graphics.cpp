@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "skate3/assets/local_cas_graphics.hpp"
+#include "skate3/io/long_path.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -47,8 +48,8 @@ bool graphic_filename(std::string_view name) {
 
 bool readable_graphic_file(const std::filesystem::path& path, Format format) {
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec))) return false;
-    const auto size = std::filesystem::file_size(path, ec);
+    if (!skate3::io::is_regular_file(std::filesystem::symlink_status(path, ec))) return false;
+    const auto size = skate3::io::file_size(path, ec);
     return !ec && size && size <= (format == Format::mp4 ? max_video_bytes : max_file_bytes);
 }
 
@@ -62,7 +63,7 @@ std::filesystem::path unused_file(const std::filesystem::path& dir, const std::s
     for (unsigned suffix = 1; suffix <= 10000; ++suffix) {
         const auto path = dir / (stem + (suffix == 1 ? "" : "-" + std::to_string(suffix)) + ext);
         std::error_code ec;
-        if (!std::filesystem::exists(std::filesystem::symlink_status(path, ec)) &&
+        if (!skate3::io::exists(std::filesystem::symlink_status(path, ec)) &&
             (!ec || ec == std::errc::no_such_file_or_directory)) return path;
         if (ec) break;
     }
@@ -88,7 +89,7 @@ std::vector<std::string> local_cas_graphics() {
     std::vector<std::string> references;
 #ifdef _WIN32
     std::error_code ec;
-    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+    for (skate3::io::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         const auto raw = it->path().filename().u8string();
         const std::string name(raw.begin(), raw.end());
         if (!graphic_filename(name)) continue;
@@ -105,9 +106,9 @@ std::string local_cas_graphic_revision(std::string_view reference) {
     const auto path = local_cas_graphic_path(reference);
     if (path.empty()) return "missing";
     std::error_code ec;
-    const auto time = std::filesystem::last_write_time(path, ec);
+    const auto time = skate3::io::last_write_time(path, ec);
     if (ec) return "missing";
-    const auto size = std::filesystem::file_size(path, ec);
+    const auto size = skate3::io::file_size(path, ec);
     // Invalidate models cached with the smaller decals.
     return ec ? "missing" : "media5:" + std::to_string(size) + ":" + std::to_string(time.time_since_epoch().count());
 }
@@ -182,7 +183,7 @@ std::optional<std::string> import_local_cas_graphic(const std::filesystem::path&
     const auto kind = format_of(ext);
     if (!decode_graphic(picked, kind, 32, 32)) return std::nullopt;
     std::error_code ec;
-    if (!std::filesystem::equivalent(picked.parent_path(), folder, ec)) {
+    if (!skate3::io::equivalent(picked.parent_path(), folder, ec)) {
         if (local_cas_graphics().size() >= 128) return std::nullopt;
         std::string stem;
         for (wchar_t c : picked.stem().wstring()) {
@@ -193,10 +194,10 @@ std::optional<std::string> import_local_cas_graphic(const std::filesystem::path&
         if (stem.empty() || stem.front() == ' ') stem.insert(stem.begin(), '_');
         // Avoid Windows device names, even when a dropped file came from a long-path namespace.
         if (!graphic_filename(stem + ext)) return std::nullopt;
-        std::filesystem::create_directories(folder, ec);
+        skate3::io::create_directories(folder, ec);
         if (ec) return std::nullopt;
         const auto into = unused_file(folder, stem, ext);
-        if (into.empty() || !std::filesystem::copy_file(picked, into, ec)) return std::nullopt;
+        if (into.empty() || !skate3::io::copy_file(picked, into, ec)) return std::nullopt;
         return std::string(local_cas_graphic_prefix) + into.filename().string();
     }
     const auto filename = picked.filename().u8string();
@@ -212,11 +213,11 @@ bool delete_local_cas_graphic(std::string_view reference) {
     if (path.empty()) return false;
     const std::filesystem::path trash = "local/deleted-custom-graphics";
     std::error_code ec;
-    std::filesystem::create_directories(trash, ec);
+    skate3::io::create_directories(trash, ec);
     if (ec) return false;
     const auto deleted = unused_file(trash, path.stem().string(), path.extension().string());
     if (deleted.empty()) return false;
-    std::filesystem::rename(path, deleted, ec);
+    skate3::io::rename(path, deleted, ec);
     return !ec;
 #else
     return false;
@@ -224,13 +225,13 @@ bool delete_local_cas_graphic(std::string_view reference) {
 }
 
 bool read_local_cas_unlimited_scaling() {
-    std::ifstream in(scaling_setting);
+    skate3::io::ifstream in(scaling_setting);
     int value = 0;
     return (in >> value) && value == 1;
 }
 
 bool write_local_cas_unlimited_scaling(bool enabled) {
-    std::ofstream out(scaling_setting);
+    skate3::io::ofstream out(scaling_setting);
     return static_cast<bool>(out << (enabled ? 1 : 0) << '\n' << std::flush);
 }
 
