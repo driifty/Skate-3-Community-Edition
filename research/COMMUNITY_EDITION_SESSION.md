@@ -3,6 +3,31 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (night 6): living world from the ISO (user: "Yes, living world")
+
+Done in code and checked: living_world_data.cpp (district files, local/cache/livingworld; skate3_living_world_data_check vs skate 3
+cpp's private/livingworld: University / DownTown / Industrial exact through the loaders, the DLC worlds' AI paths exact),
+peds / vehicles / --lw-test-ai built at run time (living_world_model, livingworld_recipe_model(category)), float16 RX2 positions,
+typed material names + glass blend, ped parent fixups. tools/playtest_files.txt now lists NO files: the game folder's exe packs
+no converted game data at all. ctest green (the check program first used std::filesystem::exists: long_paths_runtime_opens
+caught it). User asked mid-way "how close are u to done i wanna test this shit": told them the folder (651737) was testable then.
+The plan as written before the work:
+
+Plan (two Sonnet surveys, reports summarised here):
+- Peds (46) / vehicles (18): livingworld.big holds them in the marquee layout (recipe/livingworld/<name>.xml, recipe/vehicle/
+  <name>.xml; content roots livingworld/ and vehicle/). Build with marquee_skater_cached(..., "livingworld" / "vehicle") into
+  private/cas/marquee. Gaps: vehicle positions are float16 (RX2 format 0x001A2360) -> cas_part_geometry.cpp; material names
+  must carry the recipe type ("Retail_<Slot>:<type>") for debug_viewer's colourise test (:pedestrian_high_stamp,
+  vehicle_chassis); vehicle_glass alpha mode 2; ped parent fixups (Eyelids/HeadEnd/Eyebrow/Mouth -> Head, thumbs -> hand);
+  cutscene peds need pose PEDESTRIAN_RIG_TPOSE (main.cpp ~4118). AI skaters: only --lw-test-ai reads the converted ones.
+- District files, built by the game into local/cache/livingworld in the SAME formats the loaders read (loaders unchanged),
+  from the Sim stream of worldDIST_<D>.big (DLC worlds: the pack's data/content/world/stream/<stream>/):
+  .s3aipath (0x00EB0014; parser exists in challenge_ai_lines.hpp, width = width_a only; scorables from the TU3 image),
+  .s3rain + .s3roads (0x00EB0013 tRAINData: roads 160 B, segments 224 B, intersections 608 B, passages 112 B),
+  .s3navmesh (0x00EB0027 NavPower tiles + the derived cross-tile stitch of navmesh_data.py),
+  .s3census (WorldPainter 0x00EB000F/10/11 quadtrees of livingworld_npc_census / livingworld_vehicle_census + db.big
+  livingworld_census -> categorygroups -> entitycategories -> entities -> models chain; extract_living_world.py).
+
 ## Checkpoint 2026-11-23 (night 5): rest of the medium rows
 
 User: "Rest of medium", then "why arnt you using the iso reading code from the skate 3 cpp??". Answer: we are: CE's game
