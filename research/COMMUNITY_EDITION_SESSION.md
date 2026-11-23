@@ -3,6 +3,16 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (evening): one branch, online merged in, online deleted in skate 3 cpp
+
+User: "merge all shit into 1 branch, clean up, then pull the online workflow weve been working on in the main codebase into this
+and merge into main, delete the branch over there then dont merge it into main on skate cpp just delete it ok"; then "dont put
+the online key in the repo btw". Done: d8c631d (button prompts), main = the one branch (custom-maps deleted here and on the fork),
+29da793 (merge of online 4111fd1), 3502be3 (Skate 3 skies). skate 3 cpp: branch `online` and its two worktrees deleted, its main
+untouched. HANDOFF.md has the details. Decisions: Drifty's two branches stay unmerged (his work, not ours); GitHub's skate3-cpp
+`online` branch is left (deleting it there, and pushing this main, wait for the user's word: until this main is pushed that
+GitHub branch is the only copy of the online work off this PC).
+
 ## Checkpoint 2026-11-23 (later): button prompts by the pad in use, PlayStation pictures from the PS3 copy
 
 User, right after the main push: "controller input detector to change the on screen button types ps/xb / pull the ps3

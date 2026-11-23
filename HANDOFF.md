@@ -1,3 +1,25 @@
+COMMUNITY EDITION: ONLINE MERGED IN, ONE BRANCH (2026-11-23, the Community Edition session; user: "merge all shit into 1 branch,
+clean up, then pull the online workflow weve been working on in the main codebase into this and merge into main, delete the branch
+over there then dont merge it into main on skate cpp just delete it", and "dont put the online key in the repo btw").
+- One branch: `main` (custom-maps fast-forwarded in and deleted, here and on the fork). Drifty's origin/mount-assist and
+  origin/codex/mods-2026-11-22 are his and stay unmerged.
+- skate 3 cpp's `online` (4111fd1) merged into main: 29da793. Online play (Skate 2 Rust port servers, release 0.3.5), the Online
+  Challenge Map, shared S.K.A.T.E. / Spot Battle / Hall of Meat / 1-Up, chat, other players' skaters, San Vanelona: research/ONLINE.md,
+  research/SKATE2_WORLD.md. It starts offline (config.ini online = on).
+- Merge fixes: the custom maps' live-sun flag moved to bit 25 (online's Skate 2 sky took 14); the front end's strings = main's
+  builder + Skate 2's strings as the last fallback; online's notices / challenge messages on main's seconds clock (hud_clock,
+  central_hide_at); 3502be3: Skate 3 skies were drawn with Skate 2's sky formula (near-white) because Skate 3's sky materials name a
+  `detail` texture too: only Skate 2's own sky takes it now. That sky bug was in the online branch itself.
+- The release key is NOT in the repo (user's rule): online/CMakeLists.txt reads local/online, else private/online, both ignored;
+  only the derived secret goes into the exe. This clone has neither folder: its build was configured with
+  -DSKATE3_ONLINE_KEY_DIR=<skate 3 cpp>/private/online (a release build: it signs in to the live server).
+- Checked: ctest 215 / 215 (online_net, online_play_pose, online_trigger_overlap included); hidden runs: University, Example Plaza
+  (same picture as before the merge), San Vanelona (its Skate 2 sky), PlayStation buttons, and one live sign-in only ("Signed in",
+  no game joined or made). One Example Plaza start lost the Vulkan device at frame 2 (VkResult -4); three more were clean.
+- In skate 3 cpp: branch `online` DELETED, not merged into its main (main untouched, d46853d8). Worktrees skate3-online and
+  skate3-online-user removed after their junctions into skate 3 cpp (private, work, src\generated, research\private) were unlinked;
+  the targets are intact. GitHub's l-S4M-l/skate3-cpp still has its `online` branch (4111fd1); this main is not pushed.
+
 COMMUNITY EDITION: BUTTON PROMPTS FOLLOW THE PAD, PLAYSTATION PICTURES FROM THE PS3 COPY (2026-11-23, the Community Edition
 session; user: "controller input detector to change the on screen button types ps/xb / pull the ps3 controller buttons from my
 skate 3 files, you can read the psgs from the game files psgs are literally just dds wrapped with a weird header").

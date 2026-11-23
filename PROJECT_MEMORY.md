@@ -626,6 +626,14 @@ game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
 - Party Play's intro NIS (ICE take from scene.big + spotfound banner), spot arrows (location_ribbon.hpp) and waiting-player
   ghosts (extra actors; DebugViewerOptions::swap_with_extra_actors) are ported: research/PARTY_PLAY.md section 8.
 
+## Online in the Community Edition (2026-11-23; research/ONLINE.md)
+- skate 3 cpp's `online` branch lives on here (merged 29da793) and was deleted in skate 3 cpp, never merged into its main: online
+  play is Community Edition only. The release key is never in the repo: online/CMakeLists.txt reads local/online, else
+  private/online (both ignored), or -DSKATE3_ONLINE_KEY_DIR; only the derived secret goes into the exe.
+- Material flag bits: 13..15 = Skate 2 world (lightmap, sky, decal), 16..23 = actor look slot, 24 = blend_depth_write (CPU only),
+  25 = host_sun_lit (custom maps). A new flag needs a free bit in visual_map.hpp AND the same number in map.frag / map.vert.
+- A sky's `detail` texture is Skate 2's only (build_world_sky skate2 = true): Skate 3's skies name one too, unused.
+
 ## Button prompts by the pad in use (2026-11-23, Community Edition, HOST; research/BUTTON_PROMPTS.md)
 - Every controller glyph the UI draws comes from ONE table: `PauseMenuHost::fe_images["button_<name>.Texture"]`, looked up by name
   on every draw (movie button items and the `<B:name>` tags inside texts). Rewriting those bindings in place switches all screens.
