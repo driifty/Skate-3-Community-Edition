@@ -10,6 +10,11 @@ on the fork, no force; first push b0c4e37). Checked before it: origin/main has n
 under private/, local/ or work/, nothing over 2 MB, the commits carry the GitHub noreply identity. The fork's `main` on
 GitHub was NOT pushed (the question was about the branch): f281ba1 and 796754e are on GitHub only inside `custom-maps`.
 
+MAIN PUSHED: asked "open a pull request into the fork's main, or leave it as a branch?", the user said "just push we have
+access bro". Local `main` fast-forwarded to `custom-maps` without a checkout (`git fetch . custom-maps:main`), then
+`git push origin main`: 9635f1a -> 8041a8b, a fast-forward on GitHub (origin/main had nothing new), no force. Both
+branches are the same commit; work goes on on `custom-maps` or `main`, whichever the next task says.
+
 Two requests from the user after the brief was finished:
 
 1. "make the custom maps load from the location thing like how dlc maps show up". Done, commit cd52069: every map

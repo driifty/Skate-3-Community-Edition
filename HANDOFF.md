@@ -27,8 +27,9 @@ COMMUNITY EDITION: CUSTOM MAPS FROM .BLEND FILES (2026-11-23, branch custom-maps
   hand-made map.
 - A fresh clone has no board model (`private/retail-board`): no skater is drawn and no AI skater starts until it is there.
 - Guide for map makers: `docs/CUSTOM_MAPS.md`. PUSHED 2026-11-23: branch `custom-maps` is on the fork (origin/custom-maps,
-  first push b0c4e37; the user: "Push it"). The fork's `main` on GitHub is NOT pushed (still 9635f1a): the merge f281ba1 and
-  the native mods 796754e are on GitHub only as part of this branch. Local `main` is untouched by this branch.
+  first push b0c4e37; the user: "Push it"), and then the fork's MAIN too (the user: "just push we have access bro"):
+  local `main` fast-forwarded to `custom-maps` and pushed, GitHub main 9635f1a -> 8041a8b, no force, no pull request. So the
+  fork's main now holds the upstream merge f281ba1, the native mods 796754e and all of custom maps.
 
 COMMUNITY EDITION: UPSTREAM MAIN MERGED, THE MODS ARE BUILT IN (2026-11-23, the Community Edition session; user: "get rid of
 driftys lua system rework the mods directly into the codebase and have the[m] still togglable in the launc[h]er").
@@ -49,7 +50,7 @@ driftys lua system rework the mods directly into the codebase and have the[m] st
   `--mod hud-colours=off` each switch them (log lines and stills: red HUD text, lit lamps and dynamic lighting on / off).
   Not run in the game: the Enabled row writing config.ini (its parts are unit-tested), Custom Logos' picker in Edit Skater.
 - Not merged: origin/codex/mods-2026-11-22 (Nate pop / replay capture work, d3dbac5) and origin/mount-assist (cb8e4af, a
-  Lua drop-in mod that the removed loader would have run). `main` itself is not pushed (see the entry above).
+  Lua drop-in mod that the removed loader would have run). Pushed with custom maps on 2026-11-23 (see the entry above).
 - Next in this checkout: custom maps from .blend files and the Blender add-on (branch custom-maps, research/CUSTOM_MAPS.md).
   Session notes: research/COMMUNITY_EDITION_SESSION.md.
 
