@@ -9,6 +9,8 @@ PLAYTEST BUG PASS bugfix-nov20b, round 5 (2026-11-23, same side session; NOT mer
   in game the pad was read only every ~67 ticks with no controller on. tools/recomp_trace_mod now fakes XInput
   capabilities / keystroke / battery for user 0 under TU3_TRACE_NO_PAD (front end fixed, in game not); README caveat.
 - Checks: 42 stock scripts fix vs --host-body-contact identical; ctest 223 / 223. Test build + launcher item 2 updated.
+- Later (controller on): TU3 runs of that input do NOT bounce either; the port matches them tick for tick (notes table;
+  recordings research/private/tu3/hurtbounce-realrun). Needs the user's own recording of a hurt bounce.
 
 PLAYTEST BUG PASS bugfix-nov20b, round 4 (2026-11-23, same side session, branch at main d46853d8; NOT merged, not pushed).
 - User: "going into freeplay does not get rid of ai skaters" (asked: the pros riding around) and "peds should dissapear in cutscenes"

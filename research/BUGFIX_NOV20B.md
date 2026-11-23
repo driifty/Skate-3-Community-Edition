@@ -306,3 +306,15 @@ User: "she still doesnt have the tazer in her hand also, when you get tazered th
 - Next: TU3 numbers for this exact input (hb_line.txt in the session scratchpad, also in the notes folder): per tick
   Processed2468 bit 15, the state, the graph's filtered category and the deck / COM heights through the dismount
   touchdown. Asked the user for a switched-on controller (for the unattended run) or a recording of the trick.
+- TU3 ground truth (user: "Controller is on"; with a controller switched on the stand-in reads the pad on every poll, the
+  line arrives one tick late as usual). TU3 runs (default spawn 356.46, 68.28, -262.30, yaw 135.7; trick ticks):
+  | input | 103 / 602 / 201 | touchdown | port (user's skater, same spot) |
+  | hb_line (push 90 ticks, ~5 m/s), default skater | 235 / 241 / 249 | 300 at 292 (deck contact, bit 16) | 234 / 240 / 248, 300 at 291 |
+  | same, user's skater (pokes) | 235 / 241 / 249 | 300 at 292 | - |
+  | push 200 ticks (8.6 m/s), user's skater | 231 / 238 / 249 | 300 at 293 (bit 15 + body flipping, deck rising 5.2 m/s) | 230 / 237 / 248, 300 at 292 |
+  The port matches TU3 tick for tick (its STATE lines are one tick early). In TU3 too the B time (246..278) and the A release
+  (242..272) change nothing: the Superman dismount starts by itself before the landing. So TU3 does NOT hurt-bounce on these
+  inputs; the clip's input differs in a way the overlay does not show (its Bean Plant air is ~51-57 ticks against 43-44 here;
+  its pre-trick speed looks normal). Port runs at 10-14 m/s (HOST `launch`) never started the Bean Plant (not checked in TU3).
+- Next: a recording of the user's own hurt bounce (the installed TU3Trace mod writes the pad and the states), replayed in the
+  port at its spawn.
