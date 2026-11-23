@@ -3,6 +3,17 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (night 4): retail-direct medium rows
+
+User: "Yes, medium rows"; then "skate 3 cpp build already does this for its workflow why are you just following that":
+checked, CE already has skate 3 cpp's whole ISO-playtest workflow (same make_playtest.py / 144-line pack list; cpp's own
+playtest exe is 101 MB with the converted files packed); skate 3 cpp has nothing newer on any branch for this. This pass:
+pack 1406 -> 118 files (63 -> 50 MB packed): work/retail-ui (sponsor logos now from fedynamic.big), 12 menu / mission-data
+files (analyzer and music now from db.big; music: ipod_playlist entries 1..N, entry 0 is not a player song). Also the sky
+and converted-map-folder fallbacks are gone. A Sonnet audit (14 entries) found the rest: freeplay-roster, parks.txt
+(Tutorial row), character-unlocks, world-mapinfo, the default skater recipe (miscload SavedRecipeFallbackMale.bin) /
+model / materials / board / character-native sidecar, then living world (Large).
+
 ## Checkpoint 2026-11-23 (night 3): retail-direct small rows
 
 User: "Yes, small rows" (the ISO / TU / DLC only workflow). Pack 1421 -> 1406 files (72 -> 63 MB packed): 14 entries dropped
