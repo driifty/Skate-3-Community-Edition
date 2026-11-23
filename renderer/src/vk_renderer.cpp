@@ -189,6 +189,7 @@ constexpr std::uint32_t shadow_tile = 512, shadow_atlas_width = 3 * shadow_tile;
 constexpr VkFormat shadow_blur_format = VK_FORMAT_R16G16_UNORM;
 constexpr VkFormat shadow_raw_format = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkDeviceSize shadow_uniform_stride = 16384; // HOST: 8192 before the Street Lamps (the frame block is ~8.7 KB with them)
+constexpr std::size_t host_max_glows = 16; // map.frag host_glows[16] (a custom map's emissive objects' halos)
 constexpr std::size_t host_max_lamps = 64, host_max_lamp_heads = 64; // map.frag host_lamps[64] (lamps), host_lamp_heads[32] (the glow)
 constexpr std::uint32_t host_lamp_shadow_tiles = 3;
 constexpr std::size_t map_extra_sampled_images = 8; // bindings 4..16, excluding samplers and buffers
@@ -248,6 +249,11 @@ struct ShadowUniform {
     std::uint32_t host_lamp_shadow_indices[4];
     float host_lamp_shadow_near[4];
     float host_lamp_shadow_transform[host_lamp_shadow_tiles][16];
+    // HOST (custom maps): the emissive objects' halos nearest the camera (render/host_sky.hpp HostLamps::glows): xyz the centre, w the
+    // radius; colours: rgb, w the Emission Strength; params: x how many.
+    float host_glows[host_max_glows][4];
+    float host_glow_colours[host_max_glows][4];
+    float host_glow_params[4];
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // map.vert declares only g_fAnimationTime (layout(offset = 336) vec4 water_time): keep the two in step.
@@ -2397,6 +2403,23 @@ struct VulkanRenderer::Impl {
                 if (l.sun_from_sky) { u.host_sun[0] = l.sky_sun_dir[0]; u.host_sun[1] = l.sky_sun_dir[1]; u.host_sun[2] = l.sky_sun_dir[2]; }
                 else if (len > 0.f) { u.host_sun[0] = s.x / len; u.host_sun[1] = s.y / len; u.host_sun[2] = s.z / len; }
                 else { u.host_sun[0] = .35f; u.host_sun[1] = .85f; u.host_sun[2] = .4f; } // no world sun: the stand-in's (map.frag)
+            }
+            if (const auto glow_lamps = host_lamps(); glow_lamps && !glow_lamps->glows.empty()) {
+                // custom maps: the emissive objects' halos (whatever the Street Lamps setting): the nearest 16 within 400 m
+                std::vector<std::pair<float, std::size_t>> near_glows;
+                for (std::size_t i = 0; i < glow_lamps->glows.size(); ++i) {
+                    const auto& g = glow_lamps->glows[i];
+                    const float dx = g[0] - p.camera_position.x, dy = g[1] - p.camera_position.y, dz = g[2] - p.camera_position.z;
+                    const float d2 = dx * dx + dy * dy + dz * dz;
+                    if (d2 < 400.f * 400.f) near_glows.push_back({d2, i});
+                }
+                std::sort(near_glows.begin(), near_glows.end());
+                const std::size_t ng = std::min(near_glows.size(), host_max_glows);
+                for (std::size_t k = 0; k < ng; ++k) {
+                    const auto& g = glow_lamps->glows[near_glows[k].second];
+                    for (std::size_t c = 0; c < 4; ++c) { u.host_glows[k][c] = g[c]; u.host_glow_colours[k][c] = g[4 + c]; }
+                }
+                u.host_glow_params[0] = static_cast<float>(ng);
             }
             if (l.street_lamps != 0) {
                 // The nearest lamps (up to 64) and heads (up to 32, the glow). Each fades by its distance against the cut-off (the distance of the

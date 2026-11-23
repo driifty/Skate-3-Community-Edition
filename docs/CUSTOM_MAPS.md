@@ -70,8 +70,9 @@ lets the trick picker read the trick groups from your own game.
 - **Lighting:** the map is lit by the sun and sky with real-time shadows. **Bake Lighting** (Map panel) adds baked ambient
   occlusion on top, which grounds objects better.
 - **Glowing surfaces and lamps:** give a material's Principled BSDF an Emission Strength above 0 and an emission colour (or
-  an image on Emission Color). It glows in the game, by day and by night (the game's own program for lit signs; the
-  colour keeps its hue at full brightness, a strength below 1 dims it). Each object with such a material is also a light
+  an image on Emission Color). It glows in the game: it keeps its own light at night (the night sky does not darken it),
+  with a soft halo in its colour around it (faint by day, strong at night); the colour keeps its hue at full brightness,
+  a strength below 1 dims it. Each object with such a material is also a light
   for the Graphics Overhaul's night lamps (Street Lamps: Auto with a dark custom sky, or On), at the middle of its glowing
   faces; Emission Strength 1 is a Medium lamp, 4 or more a Large one. Blender's own point and area lights are lamps there
   too (1000 W = Medium), spot lights are spotlights; a sun is not used.

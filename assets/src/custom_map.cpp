@@ -226,6 +226,18 @@ File parse(std::span<const std::uint8_t> bytes, bool markers_only) {
                 if (std::isfinite(l.size) && std::isfinite(l.position[0]) && std::isfinite(l.position[1]) && std::isfinite(l.position[2]))
                     file.lights.push_back(l);
             }
+        } else if (tag == "GLOW") {
+            const auto count = chunk.u32();
+            for (std::uint32_t i = 0; i < count; ++i) {
+                Glow g;
+                g.centre = chunk.vec3();
+                g.radius = chunk.f32();
+                g.colour = chunk.vec3();
+                g.strength = chunk.f32();
+                if (std::isfinite(g.radius) && g.radius > 0.f && std::isfinite(g.strength) && std::isfinite(g.centre[0]) &&
+                    std::isfinite(g.centre[1]) && std::isfinite(g.centre[2]))
+                    file.glows.push_back(g);
+            }
         } // an unknown chunk is skipped (a newer exporter may add some)
     }
     for (const auto& m : file.materials)
@@ -331,12 +343,22 @@ SkateMap visual_map(const File& file, std::string name) {
             // texture cannot hold more: strength x colour clipped to 1 bleached an orange to white); a strength below 1 dims it.
             // The program brightens i_diffuse about 5x in linear light in an open world (measured: (1, 0.45, 0.05) came out
             // (255, 255, 134) on screen), so the colour's brightest channel is set to 0.2: it reaches full brightness, the hue stays.
-            constexpr float kIncandescentGain = 5.f;
+            constexpr float kIncandescentGain = 4.f; // 5 left the brightest channel at 220 / 255: 4 reaches full, so it blooms
             const float peak = std::max({m.emission[0], m.emission[1], m.emission[2], 1e-6f});
             const float scale = std::min(m.emission_strength, 1.f) / (peak * kIncandescentGain);
             const std::array<float, 4> glow{m.emission[0] * scale, m.emission[1] * scale, m.emission[2] * scale, 1.f};
-            out.textures[0] = m.emission_texture >= 0 ? static_cast<std::uint32_t>(m.emission_texture) + 1 : colour_texture(glow, m.name + ":emission");
+            if (m.emission_texture >= 0) {
+                // an image on Emission Color: a copy scaled by the same gain (stored values are the square root of the light)
+                SkateTexture t = map.textures[static_cast<std::size_t>(m.emission_texture)];
+                t.name = m.name + ":emission";
+                const float k = std::sqrt(std::min(m.emission_strength, 1.f) / kIncandescentGain);
+                for (std::size_t i = 0; i + 3 < t.rgba.size(); i += 4)
+                    for (std::size_t c = 0; c < 3; ++c) t.rgba[i + c] = static_cast<std::uint8_t>(std::lround(t.rgba[i + c] * k));
+                map.textures.push_back(std::move(t));
+                out.textures[0] = static_cast<std::uint32_t>(map.textures.size());
+            } else out.textures[0] = colour_texture(glow, m.name + ":emission");
             out.emissive = m.emission_strength;
+            out.host_emissive = true;
             RetailMaterial retail;
             retail.shader = "incandescent.default";
             retail.bindings.push_back({"diffuse", out.textures[0], 0, false, false});

@@ -76,6 +76,9 @@ struct HostLamps {
     std::vector<std::array<float, 3>> heads;
     std::vector<std::array<float, 7>> spots;
     std::vector<float> head_sizes, light_sizes;
+    // A custom map's emissive objects (GLOW): centre xyz, radius, colour rgb (brightest channel 1), Emission Strength: map.frag draws
+    // a halo in that colour around each (host_emissive_halo), soft by day, strong when the street lamps are lit.
+    std::vector<std::array<float, 8>> glows;
 };
 // Heads within 2.2 m across and 1 m in height of a group's first head are one lamp (a four-headed lamp is one light at its heads'
 // centre, weighted by its head count), so fewer lights cover more lamps.

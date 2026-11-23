@@ -89,6 +89,9 @@ struct SkateMaterial {
     // Dynamic Lighting setting (map.frag host_dynamic): a custom map has no retail lightmap, so without this it is flat. A lightmap
     // baked in Blender, when it has one, is the occlusion; its sun shadow is the world-shadow map's.
     bool host_sun_lit = false;
+    // HOST, not a wire field (custom maps): a Principled emission material: keeps its own light (map.frag: no sky tint, no Dynamic
+    // Lighting, no lamp light on it), so it stays bright at night and blooms (visual_material_flags::host_emissive).
+    bool host_emissive = false;
 };
 
 struct GpuTexture; // xenos_texture.hpp

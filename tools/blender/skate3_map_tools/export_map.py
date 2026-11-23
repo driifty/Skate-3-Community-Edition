@@ -36,7 +36,8 @@ Blender has (no add-on registered), so every setting it reads is an ordinary cus
   Node       an Image Texture node labelled "Lightmap" in a material: its baked lighting image
   Emission   a Principled BSDF with Emission Strength > 0 and a colour (or an image on Emission Color): the material glows in
              the game (the retail lit signs' program) and each object using it is a light for the Graphics Overhaul's night
-             lamps; Blender point / area / spot lights are lamps / spotlights too (EMIS, LITE)
+             lamps, with a halo in its colour around it (GLOW); Blender point / area / spot lights are lamps / spotlights too
+             (EMIS, LITE)
 
 Coordinates: Blender is Z up, the game Y up, both right handed: (x, y, z) -> (x, z, -y). Metres in both.
 The file is little endian: "S3CM", version, chunk count, then chunks {4-char tag, size, payload} (see write()).
@@ -568,6 +569,7 @@ class MapData:
         self.auto_rails = []  # the auto-spliner's ones (also in rails)
         self.objects = []     # {name, role, parent, kind, origin, x, y, z, centre, half, points, fov, props}
         self.lights = []      # {position, size, spot, direction} in the game's axes: emissive objects and Blender lights
+        self.glows = []       # {centre, radius, colour, strength}: each emissive object's halo (GLOW)
         self.problems = []
         self.vertex_count = 0
         self._images = {}
@@ -865,6 +867,15 @@ def emissive_lights(data, material, game, game_n):
         area = 0.5 * np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
         weight = area if area.sum() > 1e-9 else np.ones(len(tris))
         centre = (tris.mean(axis=1) * weight[:, None]).sum(axis=0) / weight.sum()
+        # the halo (GLOW): around the glowing faces, as wide as they are, in the emission's colour (an image's mean colour)
+        radius = float(np.linalg.norm(tris.reshape(-1, 3) - centre, axis=1).max())
+        colour = np.array(m["emission"], dtype=np.float64)
+        if m["emission_texture"] >= 0 and data.textures[m["emission_texture"]]["rgba"]:
+            pixels = np.frombuffer(data.textures[m["emission_texture"]]["rgba"], dtype=np.uint8).reshape(-1, 4)[:, :3] / 255.0
+            colour = (pixels.astype(np.float64) ** 2).mean(axis=0)  # stored values are the square root of the light
+        colour = colour / max(float(colour.max()), 1e-6)
+        data.glows.append({"centre": tuple(float(c) for c in centre), "radius": radius, "colour": tuple(float(c) for c in colour),
+                           "strength": float(m["emission_strength"])})
         normal = normals[mask].mean(axis=(0, 1))
         length = np.linalg.norm(normal)
         if length > 1e-6:
@@ -1091,6 +1102,11 @@ def write(data, path):
     for light in data.lights:
         out.append(struct.pack("<4fI3f", *light["position"], light["size"], 1 if light["spot"] else 0, *light["direction"]))
     chunks.append((b"LITE", b"".join(out)))
+    # GLOW: each emissive object's halo: centre (game axes), radius, colour (linear, brightest channel 1), Emission Strength
+    out = [struct.pack("<I", len(data.glows))]
+    for g in data.glows:
+        out.append(struct.pack("<8f", *g["centre"], g["radius"], *g["colour"], g["strength"]))
+    chunks.append((b"GLOW", b"".join(out)))
     vertices = np.concatenate(data.vertices) if data.vertices else np.zeros(0, dtype=[("p", "<f4", 3), ("n", "<f4", 3), ("uv", "<f4", 2), ("lm", "<f4", 2), ("m", "<u4"), ("pad", "<u4")])
     indices = np.concatenate(data.indices) if data.indices else np.zeros(0, dtype=np.uint32)
     chunks.append((b"MESH", struct.pack("<II", len(vertices), len(indices)) + vertices.tobytes() + indices.astype("<u4").tobytes()))

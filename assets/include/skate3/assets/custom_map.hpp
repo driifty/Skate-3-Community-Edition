@@ -47,6 +47,14 @@ struct Light {
     bool spot = false;
     std::array<float, 3> direction{};
 };
+// GLOW: the halo around an emissive object: the centre and radius of its glowing faces, the emission's colour (linear, brightest
+// channel 1; an image's mean colour) and its Emission Strength.
+struct Glow {
+    std::array<float, 3> centre{};
+    float radius = 0.f;
+    std::array<float, 3> colour{1.f, 1.f, 1.f};
+    float strength = 1.f;
+};
 struct Vertex {
     float position[3], normal[3], uv[2], lightmap_uv[2];
     std::uint32_t material;          // zero-based
@@ -91,6 +99,7 @@ struct File {
     std::vector<Rail> rails;
     std::vector<Object> objects;
     std::vector<Light> lights;      // LITE (empty in an older export)
+    std::vector<Glow> glows;        // GLOW (empty in an older export)
     std::optional<Texture> picture; // the map from straight above, drawn by Blender at export (PREV): RGBA8, rows top-down
 
     const Object* default_spawn() const; // the spawn marked s3_default, else the first one

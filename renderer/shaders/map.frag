@@ -97,6 +97,9 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     uvec4 host_lamp_shadow_indices; // light indices plus one, zero for unused tiles
     vec4 host_lamp_shadow_near;
     mat4 host_lamp_shadow_transform[3];
+    vec4 host_glows[16];        // HOST (custom maps): an emissive object's halo: xyz centre, w radius
+    vec4 host_glow_colours[16]; // rgb its colour (brightest channel 1), w its Emission Strength
+    vec4 host_glow_params;      // x how many
 } s3_frame;
 // shadowWorld 0x8AB5C317: the shadow manager's +36, the 512 x 512 D24 static world-shadow map (read as depth, point sampled).
 layout(set = 0, binding = 11) uniform texture2D shadow_world_depth;
@@ -149,6 +152,7 @@ const uint FLAG_DECAL_CLAMP = 1u, FLAG_TWO_SIDED = 4u, FLAG_DYNAMIC_LIT = 8u;
 const uint FLAG_HAIR_PASSES = 16u;
 const uint FLAG_COLORIZE = 512u; // visual_material_flags::colorize; bits 16..23 the actor look slot
 const uint FLAG_CULL_BACK = 1024u; // visual_material_flags::culls_back (TU3 effect rasterizer state, research/CULLING.md)
+const uint FLAG_HOST_EMISSIVE = 67108864u; // visual_material_flags::host_emissive, bit 26 (custom maps: a Principled emission keeps its own light)
 const uint FLAG_HOST_SUN_LIT = 33554432u; // visual_material_flags::host_sun_lit, bit 25 (custom maps: lit live whatever Dynamic Lighting says)
 const uint FLAG_SKATE2_LIGHTMAP = 8192u; // ==== skate 2 world ==== visual_material_flags::skate2_lightmap (m3.z = chroma id | channel << 30)
 const uint FLAG_SKATE2_SKY = 16384u;    // ==== skate 2 world ==== visual_material_flags::skate2_sky (m2.x = the sky_detail clouds)
@@ -403,6 +407,32 @@ vec3 host_light_halo(vec3 p, float strength) {
     }
     return vec3(1.0, 0.86, 0.62) * (0.15 * min(halo, 1.5) * strength); // 0.32 (and up to 2 overlapping) was too much
 }
+// HOST (custom maps): the glow around an emissive object, as Blender's own render shows it: along the view ray to this pixel, light
+// in the emission's colour hugging the object's outline and fading over about its own size (only where the object is in front of
+// the surface). Soft by day; at night (`night` 0..1, the street lamps' strength) it is as bright as the object itself.
+vec3 host_emissive_halo(vec3 p, float night) {
+    const int count = min(int(s3_frame.host_glow_params.x), 16);
+    if (count == 0) return vec3(0.0);
+    const vec3 cam = pc.camera_position.xyz;
+    const vec3 v = p - cam;
+    const float len = length(v);
+    if (len < 1e-3) return vec3(0.0);
+    const vec3 dir = v / len;
+    vec3 halo = vec3(0.0);
+    for (int i = 0; i < count; ++i) {
+        const vec3 to = s3_frame.host_glows[i].xyz - cam;
+        const float r = max(s3_frame.host_glows[i].w, 0.05);
+        const float t = dot(to, dir);
+        if (t <= 0.1 || t > len + 0.25 * r) continue; // the object is behind this surface
+        const float miss = length(to - dir * t);
+        const float edge = max(miss - 0.75 * r, 0.0) / (0.35 * r + 0.25); // 0 on the object's outline, 1 about a third of its size away
+        const float strength = clamp(s3_frame.host_glow_colours[i].w, 0.0, 4.0);
+        halo += s3_frame.host_glow_colours[i].rgb * exp(-edge * edge) * (0.08 + 0.04 * strength);
+    }
+    // a little noise (1 / 255) so the smooth falloff over a dark sky does not show 8-bit steps
+    const float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    return max(halo * mix(0.3, 1.0, night) + dither / 255.0, vec3(0.0));
+}
 // The lit head itself: surfaces within 0.9 m of a light glow (its underside most), 0..1.
 float host_lamp_glow(vec3 n, vec3 p, float strength) {
     float glow = 0.0;
@@ -606,8 +636,11 @@ void main() {
     const uint host_lightmap = m.y;
 #endif
     host_sun_lit_material = (m2.w & FLAG_HOST_SUN_LIT) != 0u;
+    // A custom map's emissive material is its own light: no live light (its luminance would dim the program at night), no sky tint,
+    // no lamp light or lamp-head glow on it below; it stays as bright by night as by day, so it stands out and blooms.
+    const bool host_emissive_material = (m2.w & FLAG_HOST_EMISSIVE) != 0u;
     const bool host_dynamic = (s3_frame.host_light.x != 0.0 || host_sun_lit_material) && world_receiver && (m2.w & 128u) == 0u && pc.mode.x == VIEW_LIT &&
-                              (host_lightmap != 0u || host_sun_lit_material);
+                              (host_lightmap != 0u || host_sun_lit_material) && !host_emissive_material;
 #ifdef SKATE3_NATIVE_WORLD
     s3_host_dynamic_lighting = host_dynamic;
 #endif
@@ -915,7 +948,7 @@ void main() {
             sky_dir.y = max(sky_dir.y, 0.0175 * length(sky_dir.xz));
             colour = tone_out(host_sky_radiance(sky_dir) * s3_frame.host_sky.z);
             alpha = 1.0;
-        } else if (s3_frame.host_sky.w > 0.0 && !host_dynamic && dot(world_normal, world_normal) > 1e-8) {
+        } else if (s3_frame.host_sky.w > 0.0 && !host_dynamic && !host_emissive_material && dot(world_normal, world_normal) > 1e-8) {
             vec3 hn = normalize(world_normal);
             if (!gl_FrontFacing) hn = -hn;
             const vec3 t = host_sky_tint(hn);
@@ -925,13 +958,13 @@ void main() {
         }
     }
     // Street Lamps where the sky tint above did not run (no custom sky, or Sky Lighting off), outside Dynamic Lighting
-    if (host_lamps_on > 0.0 && !host_lamp_done && !host_dynamic && (m2.w & 128u) == 0u && dot(world_normal, world_normal) > 1e-8) {
+    if (host_lamps_on > 0.0 && !host_lamp_done && !host_dynamic && !host_emissive_material && (m2.w & 128u) == 0u && dot(world_normal, world_normal) > 1e-8) {
         vec3 hn = normalize(world_normal);
         if (!gl_FrontFacing) hn = -hn;
         colour *= sqrt(1.0 + host_visible_lamp_light(hn, world_position, host_lamps_on, world_receiver) / 0.6);
     }
     if (host_dynamic) colour *= host_light_tint;
-    if (host_lamps_on > 0.0 && (m2.w & 128u) == 0u) { // Street Lamps: the lit heads glow
+    if (host_lamps_on > 0.0 && (m2.w & 128u) == 0u && !host_emissive_material) { // Street Lamps: the lit heads glow
         vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0);
         if (!gl_FrontFacing) hn = -hn;
         colour = mix(colour, vec3(1.0, 0.9, 0.7), host_lamp_glow(hn, world_position, host_lamps_on));
@@ -948,6 +981,8 @@ void main() {
         const float void_elevation = vd.y / max(length(vd), 1e-3);
         colour = mix(colour, vec3(0.035, 0.035, 0.04), smoothstep(-0.035, -0.2, void_elevation));
     }
+    if (pc.mode.x == VIEW_LIT && s3_frame.host_glow_params.x > 0.0 && !host_emissive_material) // custom maps: the emissive objects' glow
+        colour += host_emissive_halo(world_position, host_lamps_on);
     if (pc.mode.x == VIEW_LIT) { // HOST mod Atmosphere: light bloom, then fog (the fog veils it)
         if ((m2.w & 128u) == 0u) {
             if (s3_frame.host_atmos.z > 0.0 && host_lamps_on > 0.0) colour += host_light_halo(world_position, host_lamps_on * s3_frame.host_atmos.z);

@@ -2229,6 +2229,9 @@ struct DebugViewer::Impl {
                         }
                         std::cout << "CUSTOM_MAP lights: " << own_lamps << " lamp(s) and " << own_spots << " spotlight(s) for the Graphics Overhaul's night lights\n";
                     }
+                    if (options.custom_map)
+                        for (const auto& g : options.custom_map->file.glows)
+                            found->glows.push_back({g.centre[0], g.centre[1], g.centre[2], g.radius, g.colour[0], g.colour[1], g.colour[2], g.strength});
                     lamps = found;
                     lamps_identity = district_cache_identity;
                     std::cout << "STREET_LAMPS " << lamps->heads.size() << " lamp heads, " << lamps->lights.size() << " lamps found in "
