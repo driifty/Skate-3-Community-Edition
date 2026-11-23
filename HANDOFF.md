@@ -1,3 +1,31 @@
+PLAYTEST BUG PASS bugfix-nov20b, round 5 (2026-11-23, same side session; NOT merged, not pushed). User: a retail clip,
+  "this doesnt work on ours, its called a hurt bounce" (Bean Plant -> both triggers -> B Superdude; the feet touch down, the
+  board carries the skater 7.2 m up). research/BUGFIX_NOV20B.md round 5.
+- RECOVERED and ported: Processed2468 bit 15 = PhysOut Collision 3478 = SkeletonCollision+4070 (FillPhysOut
+  82BE2274, ProcessInput 82DB4C10), a compliant body part touching the world; main.cpp never set it (state_selector.hpp /
+  air_trajectory.cpp already read it). Now KnownAir -> PhysicsAir on the touchdown as in TU3. --host-body-contact = old.
+- (First looked unfixed: on my reconstruction of the clip's input the port bails, and so does TU3, see below.) TU3 numbers for the
+  input (pad line in the notes folder bugfix-nov20b-hurtbounce/hb_line.txt). Unattended real-game runs could not play it:
+  in game the pad was read only every ~67 ticks with no controller on. tools/recomp_trace_mod now fakes XInput
+  capabilities / keystroke / battery for user 0 under TU3_TRACE_NO_PAD (front end fixed, in game not); README caveat.
+- Checks: 42 stock scripts fix vs --host-body-contact identical; ctest 223 / 223. Test build + launcher item 2 updated.
+- FIXED after all: the user's recording (research/private/tu3/hurtbounce-realrun/user) bounces at 8710; replayed in the port
+  with this fix it bounces the same (deck peak 6.12 m vs TU3 6.04, launch 10.9 vs 10.8 m/s); without it, no bounce. The clip
+  reconstruction lacked the marker speed, the D-pad right taps and B + LT at takeoff. Clip: port_hurt_bounce.mp4 there.
+- TESTER EXE: .TESTING BUILDS/hurt_bounce_test.exe = build 694939, branch 26b1c15d (playtest preset, packed, renamed; loose,
+  dropped next to skate 3.exe). Packed exe = dev build on the same run (509 identical trace lines); renders right.
+- Later (controller on): TU3 runs of that input do NOT bounce either; the port matches them tick for tick (notes table;
+  recordings research/private/tu3/hurtbounce-realrun). Needs the user's own recording of a hurt bounce.
+
+PLAYTEST BUG PASS bugfix-nov20b, round 4 (2026-11-23, same side session, branch at main d46853d8; NOT merged, not pushed).
+- User: "going into freeplay does not get rid of ai skaters" (asked: the pros riding around) and "peds should dissapear in cutscenes"
+  (asked: already fine; their run was on the test build from before main's cutscene ped hiding 1214b0f1).
+- Free Play: lw::Settings::free_play (main.cpp session.active) turns the ambient pros off; Call Skater skaters stay. HOST rule per
+  the user: two TU3 traces found no such code (side notes bugfix-nov20b-freeplayai / -freeplayamb.md). The Free Play AI byte now
+  counts only in Free Play (aiOption 8245C708). Test key SKATE3_LW_DIAG free_play=1.
+- research/LIVING_WORLD.md R7 corrected: ShouldPreventAmbientSkatersCurrently has no cutscene condition (it is the zombie cheat).
+- Checks: ctest 223 / 223; hidden runs fpa / fpb (no pros; a called skater rides). Free Play arrivals hold the sim headless.
+
 MAIN PUSHED TO GITHUB (2026-11-22, the nate-pop side session; user: "Yes, push" to "Push main to GitHub as well?").
 - GitHub main had one commit local main lacked, Drifty's 6de388fb (water is not solid, the camera ignores it). Merged into
   main here (only HANDOFF.md conflicted, every entry kept), build-main Release rebuilt, ctest 223 / 223, then pushed. No force.

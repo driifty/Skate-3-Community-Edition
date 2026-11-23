@@ -242,3 +242,97 @@ User: "she still doesnt have the tazer in her hand also, when you get tazered th
   stamp timer). That change moved the central HUD timers to seconds (hud_clock), so the taze HUD text now hides at
   hud_clock + 3 s (d9f8cb40; a hidden taze run logs it shown at the hit and "HUD_CENTRAL hidden" after). Merged --no-ff as
   b512c310, locally only (not pushed). Branch, worktree, test build and launcher are kept for more items.
+
+## Round 4 (2026-11-23; user: "going into freeplay does not get rid of ai skaters", "also peds should dissapear in cutscenes")
+
+- Branch fast-forwarded to main d46853d8. TU3 trace: side-session notes bugfix-nov20b-freeplayai.md.
+- TU3 (RECOVERED): Career -> Free Play ("Go Skate!", sub_82706938 -> 82706B40 gameMode 3) unloads the challenge assets / challenge AI
+  and career sign-ups are filtered out by the game-mode signature (Free Play 2, Career 4). Ambient AI skaters STAY at the default
+  Free Play option (AI Skaters On, sGameInfo+340 = 1); with it Off every non-reserved ambient skater goes at once; Call Skater
+  (reserved) skaters stay. Port: sign-up characters and indicators already off in Free Play (MissionHost freeplay_), the leaders
+  are loaded but only placed by a challenge start; ambient skaters ride as in TU3 at defaults. So the port matches TU3 by these
+  rules: which skaters the user saw is asked (not reproducible headless: the Free Play arrival holds the sim in hidden runs).
+- CORRECTION: ShouldPreventAmbientSkatersCurrently 8245C4A8 has NO cutscene condition (the 4th is IsZombieMode 826C1438;
+  LIVING_WORLD.md R7 fixed). TU3's NIS start freezes the sim (PauseMan 0xC) and calls nothing in the census / pedestrians /
+  vehicles; no per-entity hide rule found. The port's HOST rule hides the ambient pedestrians during a story / challenge NIS
+  (since main 1214b0f1; the user's run of 2026-11-22 was on a test build from before that merge).
+- Hidden run nis1 (--play-movie nis:02_Reda_Passes_Baton): ambient peds hidden; still visible: the scene's own 4 cast
+  passers-by (livingworld cast entries, drawn with the default red / blue tint) and the ambient AI skaters. Asked the user which.
+- The user (2026-11-23, asked which): in Free Play the PROS RIDING AROUND should go; the cutscenes are "already fine" (their run
+  was on the old test build; street peds hidden is enough). Second trace (bugfix-nov20b-freeplayamb.md): NOT FOUND in TU3 - the
+  recipe preload (sub_8245B400, budget +600 = 2 from GameLoad 826D9AC0), recipe filters (IsRecipeUsable / IsRecipeUsedByPlayer),
+  the +610 allow flag (an FE backdrop state's enter / exit, 1 in gameplay) and the path query have no Free Play test; by the
+  code the pros ride in Free Play when its AI byte is 1. Port: HOST rule per the user: lw::Settings::free_play (main.cpp:
+  session.active) turns the ambient pros off in Free Play; called skaters stay (reserved slots, as TU3 keeps them with the option
+  Off). Also the Free Play AI byte now counts only in Free Play (aiOption 8245C708: 1 outside gameMode 3). Test key
+  SKATE3_LW_DIAG free_play=1 (a headless Free Play arrival holds the sim). Checks: hidden runs fpa (0 AI skaters over 900 ticks;
+  Career runs have 3 by tick 300), fpb (--lw-skate-with danny_way: he rides); ctest 223 / 223.
+
+## Round 5 (2026-11-23; user: a retail clip, "this doesnt work on ours, its called a hurt bounce")
+
+- The clip (University skate school, input overlay): RT held, A at 1.1 s = Bean Plant (BS Boneless 602), LT joins at 1.6 s
+  (both triggers: the Superman grab), B held 2.2-4.1 s (the Superman's Dismount intent: "Superdude"). At 2.8 s the skater is
+  down by the board on flat ground, at 3.0 s he is thrown up: Air Height 7.2 m, Air Distance 21.1 m, lands on the board CLEAN.
+- TU3 (RECOVERED, checked with feature_dis.py on tu3-mapped.bin): Skeleton::FillPhysOut 82BE226C..2278 copies SkeletonCollision
+  +4070 (a compliant skater part, all but the arms / hands, touching the world this tick) to PhysOut Collision +3478;
+  ProcessInput 82DB4C0C..4C18 makes it Processed2468 bit 15 (rlwimi 15,16,16) for the next tick. CalcSuggestedState: KnownAir
+  with no board contact -> PhysicsAir (82D8B70C; WipeoutGround while body flipping); PhysicsAir Enter 82D34388 from 201 follows
+  the board, which the Superman grab still lifts to the hands, so the board carries the skater up. The Skate 2 Rust port found
+  this first ("A Superdude started just before a ledge always bailed", docs/skate-3-physics/05-what-we-fixed.md).
+- Port: state_selector.hpp and air_trajectory.cpp already read 2468 bit 15, but main.cpp never set it (same gap the Rust port
+  had). Fix: main.cpp sets it from wipeout->feedback.flags.compliant (the completed tick's +4070, the byte 2472 bit 17 already
+  uses). HOST --host-body-contact = the old behaviour.
+- Before (hb1, scratch script hurt_bounce.txt, --spawn 294.6,74.6,-432.5 --spawn-yaw 180, flat): 602 -> 201 at 308, touch at
+  352 -> 103 -> 100 -> 200 -> 201 -> WipeoutGround 300 at 387 (bail).
+- After the fix (hb2, same input): the bit takes KnownAir to PhysicsAir at 351 in the Superman dismount
+  (GR_DSMNT_SUPER_DBL_0_INTO), as TU3's code does; --host-body-contact reproduces the old run exactly. NOT YET THE BOUNCE:
+  the deck rises to 1.75 m (vy up to 3.7 m/s), the physical COM stays at standing height, WipeoutGround at 404. On the next
+  tick the deck touches the ground (Collision 3477), the filtered category goes to 1 (FilteredState 200 with old 2:
+  air_count > 3 and anything_in_contact) and the graph plays Land.Normal.Sketchy, then DBLGrab.Into again. The B timing
+  (lab 310..338) does not matter: the Superman dismount starts by itself near the landing (342 with B held, a plain
+  double-grab landing without B). At the real game's default spawn (356.46, 68.28, -262.30, yaw 135.7) the port bails at 351.
+- The clip, frame by frame (2.3-3.2 s): Superman stretch at ~2.7 s, then crouched on the board at the ground for ~0.25 s
+  without landing, then from ~2.97 s the board goes up toward the hands and the skater rises with it (7.2 m).
+- TU3 ground truth NOT obtained. Unattended real-game runs (stand-in M:\S3T\recomp, trace mod built from main, line
+  hb_line.txt = the same per-tick pad for both games) reach free skate and play the line, but in game the pad is taken only
+  every ~67 ticks (xinput reads ~13 / s while the sim runs ~170 ticks / s; the user's own sessions read on every poll), so
+  RT and A arrive together and no Bean Plant happens. With no controller switched on, the runtime probes XInput about once a
+  second; tools/recomp_trace_mod now answers XInputGetCapabilities / Keystroke / BatteryInformation for user 0 under
+  TU3_TRACE_NO_PAD (the front end then reads on every poll and the 6-tick menu presses work again), but the in-game rate did
+  not change; a power-throttling opt-out and a 60 fps frame limiter did not either. Untested guess: the 2026-11-22 Nate runs
+  had a controller switched on.
+- Checks: 42 stock scripts (tools/deck_viewer/scripts/*.txt, hidden, University, Easy) with the fix vs --host-body-contact:
+  84 / 84 exit 0, STATE / STATE_SEQUENCE / WIPEOUT / SCRIPT_DONE lines identical in all 42. ctest 223 / 223.
+- Next: TU3 numbers for this exact input (hb_line.txt in the session scratchpad, also in the notes folder): per tick
+  Processed2468 bit 15, the state, the graph's filtered category and the deck / COM heights through the dismount
+  touchdown. Asked the user for a switched-on controller (for the unattended run) or a recording of the trick.
+- TU3 ground truth (user: "Controller is on"; with a controller switched on the stand-in reads the pad on every poll, the
+  line arrives one tick late as usual). TU3 runs (default spawn 356.46, 68.28, -262.30, yaw 135.7; trick ticks):
+  | input | 103 / 602 / 201 | touchdown | port (user's skater, same spot) |
+  | hb_line (push 90 ticks, ~5 m/s), default skater | 235 / 241 / 249 | 300 at 292 (deck contact, bit 16) | 234 / 240 / 248, 300 at 291 |
+  | same, user's skater (pokes) | 235 / 241 / 249 | 300 at 292 | - |
+  | push 200 ticks (8.6 m/s), user's skater | 231 / 238 / 249 | 300 at 293 (bit 15 + body flipping, deck rising 5.2 m/s) | 230 / 237 / 248, 300 at 292 |
+  The port matches TU3 tick for tick (its STATE lines are one tick early). In TU3 too the B time (246..278) and the A release
+  (242..272) change nothing: the Superman dismount starts by itself before the landing. So TU3 does NOT hurt-bounce on these
+  inputs; the clip's input differs in a way the overlay does not show (its Bean Plant air is ~51-57 ticks against 43-44 here;
+  its pre-trick speed looks normal). Port runs at 10-14 m/s (HOST `launch`) never started the Bean Plant (not checked in TU3).
+- Next: a recording of the user's own hurt bounce (the installed TU3Trace mod writes the pad and the states), replayed in the
+  port at its spawn.
+- FIXED (2026-11-23, the user's recording research/private/tu3/hurtbounce-realrun/user/tu3-20261123-181321, SkateSchool, the
+  save's default skater; replay file replay_from_8556.txt there): the bounce is at tick 8710. Its input differs from the clip
+  reconstruction in three ways: a marker reset (8555) that hands back 3.93 m/s (TU3 ramps 0 -> 3.93 over 8596..8605, no push),
+  D-pad right (0x8) tapped through the A hold of the Bean Plant (the overlay's "D-pad left"), and B + LT pressed together at
+  the KnownAir launch (8667). TU3: 201 -> 200 at 8710 (2468 bit 15), the board hits the ground 8713..8714, the COM velocity
+  jumps to 10.8 m/s up at 8715, 201 again at 8720, deck peak 6.04 m. The port (fix, --spawn -32.96,0.09,-12.61
+  --spawn-yaw 49.8, the recording's SKATER.P, `launch` lines for the marker ramp): 200 at 214 (= 8710), 201 at 224 (= 8720),
+  deck vy 9.88 / 10.87 m/s on 8716 / 8717 (TU3 9.85 / 10.80), deck peak 6.12 m (TU3 6.04), lands. --host-body-contact: no
+  bounce (103 at 215, lands at 248). Clip: research/private/tu3/hurtbounce-realrun/port_hurt_bounce.mp4 (Air Height 5.8 m,
+  Air Distance 20.7 m on the HUD).
+- So bit 15 was the whole fix; the earlier "not the bounce yet" came from the wrong input.
+- TESTER EXE (user: "build me a exe to send to a playtester that can do these, just need the exe no other files"):
+  `.TESTING BUILDS\hurt_bounce_test.exe`, build id 694939, branch 26b1c15d (playtest preset in
+  `.TESTING BUILDS\builds\bugfix-nov20b-playtest`, packed by tools/make_playtest.py, renamed; md5 f74d8c25c0cf...). Loose, like
+  pop_skate_3_test.exe: players drop it next to `skate 3.exe` in their playtest folder. Checked in a scratch playtest folder on M:
+  (deleted): starts as 694939 with the packed files unpacked, 600 frames, clean shutdown; screenshot renders right (no magenta);
+  the user's hurt bounce input at a flat University spot gives byte-identical STATE / POS lines (509) in the packed exe and the
+  dev test build. The packed exe always loads University, so the Skate School bounce itself was checked on the dev build only.
