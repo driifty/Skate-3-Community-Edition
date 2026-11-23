@@ -11,11 +11,21 @@ Blender has (no add-on registered), so every setting it reads is an ordinary cus
   Scene      s3_title          the map's name in the game's lists (default: the file's name)
              s3_sky            the retail world whose sky, sun and exposure the map borrows ("University", "DownTown",
                                "Industrial", ...; default "University")
+             s3_auto_grind     off: no grind lines are found on the geometry (default on); s3_auto_grind_angle (30) and
+                               s3_auto_grind_min_length (0.75) tune it
   Object     s3_role           "" / "both" (drawn and solid: the default for meshes), "visual" (drawn, not solid),
                                "collision" (solid, not drawn), "out_of_bounds" (not drawn; touching it respawns the
                                skater), "grind" (a curve or a mesh whose edges are rails), "spawn" (an empty; its
                                local +Y is the way the skater faces), "challenge" (a challenge box) and
                                "challenge_part" (a child of one: its s3_part says what it is), "ignore"
+             (no property)     Blender's own restriction toggles (the Outliner's columns) on an object or its
+                               collection: camera off = not drawn in the game (solid only), arrow off = not solid
+                               (drawn only), both off or monitor off = left out; an unticked collection is left out
+             (a curve)         every curve is a grind spline; a bevelled or extruded one is drawn and solid as well
+                               (by the same toggles), with its rail along the top of the tube. Not a rail: a curve
+                               whose s3_role is both (scenery), a challenge's route, and a curve that is only the
+                               bevel or taper shape of another one
+             s3_auto_grind     off / on: the auto-spliner for this mesh (default: on unless it has marked edges)
              s3_grind_type     "rail", "ledge" or "coping" (for the checks and the editor's colours)
              s3_default        on a spawn: the one the map starts at
              s3_*              anything else is passed to the game as text (the challenge boxes' settings)
@@ -52,6 +62,7 @@ SURFACES = (
     "glass", "plastic", "grass", "dirt", "sand", "gravel", "water", "stairs", "slippery",
 )
 ROLES = ("both", "visual", "collision", "out_of_bounds", "grind", "spawn", "challenge", "challenge_part", "ignore")
+GEOMETRY_TYPES = {"MESH", "SURFACE", "FONT", "META"}  # drawn and solid by default (a curve is a rail first)
 GRIND_ATTRIBUTE = "s3_grind"
 LIGHTMAP_NAMES = ("lightmap", "light_map", "uvmap_lightmap", "lightmapuv")
 MAX_TEXTURE_SIZE = 4096
@@ -62,17 +73,451 @@ def to_game(v):
     return (v[0], v[2], -v[1])
 
 
-def role_of(obj):
+def collection_restrictions(scene):
+    """{collection name: (not rendered, not selectable, disabled in viewports)} for every collection of the scene, with
+    the toggles of the collections above it. Under the key None: the names of the curves that are only the cross-section
+    or the taper of another curve (they are no rails)."""
+    out = {}
+
+    def walk(collection, render, select, viewport):
+        render = render or bool(collection.hide_render)
+        select = select or bool(collection.hide_select)
+        viewport = viewport or bool(collection.hide_viewport)
+        out[collection.name_full] = (render, select, viewport)
+        for child in collection.children:
+            walk(child, render, select, viewport)
+
+    walk(scene.collection, False, False, False)
+    profiles = set()
+    for curve in bpy.data.curves:
+        for helper in (getattr(curve, "bevel_object", None), getattr(curve, "taper_object", None)):
+            if helper is not None:
+                profiles.add(helper.name)
+    out[None] = profiles
+    return out
+
+
+def restrictions(obj, cache=None):
+    """(not rendered, not selectable, disabled in viewports): the Outliner's restriction toggles of the object, or of
+    every collection of the scene that holds it. `cache` is collection_restrictions(scene) when many objects are asked."""
+    flags = cache if cache is not None else collection_restrictions(bpy.context.scene)
+    held = [flags[c.name_full] for c in obj.users_collection if c.name_full in flags]
+
+    def off(index, own):
+        return bool(own) or (bool(held) and all(h[index] for h in held))
+
+    return off(0, obj.hide_render), off(1, obj.hide_select), off(2, obj.hide_viewport)
+
+
+def geometry_role(obj, cache=None):
+    """Drawn and / or solid, from two of Blender's own restriction toggles (the Outliner's columns, no property of ours):
+    the camera ("render") is "drawn in the game", the arrow ("selectable") is "solid in the game"."""
+    no_render, no_select, _viewport = restrictions(obj, cache)
+    if no_render and no_select:
+        return "ignore"
+    if no_render:
+        return "collision"
+    if no_select:
+        return "visual"
+    return "both"
+
+
+def role_of(obj, cache=None):
     role = str(obj.get("s3_role", "") or "").strip().lower()
-    if role in ROLES:
-        return role
-    if obj.type == "MESH" or obj.type in {"SURFACE", "FONT", "META"}:
-        return "both"
+    if role in ROLES and role != "both":
+        return role  # said outright
+    if obj.type in GEOMETRY_TYPES:
+        return geometry_role(obj, cache)
     if obj.type == "CURVE":
-        # a bare curve (no bevel, no extrude) is a rail; a bevelled one is scenery
-        data = obj.data
-        return "grind" if (data.bevel_depth == 0.0 and data.extrude == 0.0 and data.bevel_object is None) else "both"
+        # any curve is a grind spline (a bevelled or extruded one is drawn and solid as well: curve_geometry_role). Only a
+        # curve said to be scenery (s3_role = both) is its geometry and no rail, and one that is just the cross-section or
+        # the taper of another curve is nothing at all
+        if role == "both":
+            return geometry_role(obj, cache)
+        flags = cache if cache is not None else collection_restrictions(bpy.context.scene)
+        return "ignore" if obj.name in flags.get(None, ()) else "grind"
     return "ignore"
+
+
+def curve_has_geometry(obj):
+    data = obj.data
+    return data.bevel_depth != 0.0 or data.extrude != 0.0 or data.bevel_object is not None
+
+
+def curve_geometry_role(obj, cache=None):
+    """What the tube / ribbon of a grind curve is: drawn and solid by the restriction toggles ("ignore" with both off:
+    a rail only), and "ignore" for a bare curve."""
+    if not curve_has_geometry(obj):
+        return "ignore"
+    return geometry_role(obj, cache)
+
+
+def curve_lift(obj):
+    """How far above its spline the top of a curve's own geometry is (world metres): the rail of a bevelled curve runs
+    along the top of the tube, not through its middle."""
+    if not curve_has_geometry(obj):
+        return 0.0
+    data = obj.data
+    scale = max(abs(s) for s in obj.matrix_world.to_scale())
+    lift = abs(data.bevel_depth) + abs(data.extrude)
+    if data.bevel_object is not None:  # a profile curve: its own height above its origin
+        profile = data.bevel_object
+        lift = max(lift, max(abs(c[1]) for c in profile.bound_box) * max(abs(s) for s in profile.scale))
+    return lift * scale
+
+
+def switch_of(value):
+    """A custom property as an on / off switch: True, False, or None when it is not set."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"", "default", "auto"}:
+            return None
+        return text not in {"0", "off", "false", "no"}
+    return bool(value)
+
+
+# ---- the auto-spliner: grind lines found on the solid geometry itself
+NO_GRIND_SURFACES = {"stairs", "grass", "dirt", "sand", "gravel", "water"}
+AUTO_GRIND_ANGLE = 30.0       # degrees between two faces for their shared edge to count as an edge
+AUTO_GRIND_MIN_LENGTH = 0.75  # metres: shorter lines are dropped
+AUTO_GRIND_BEND = 35.0        # degrees: a line is cut where it turns more than this
+AUTO_GRIND_BAR = 0.15         # metres: a part no thicker than this around its long axis is a bar (a rail)
+AUTO_GRIND_PAIR = 0.2         # metres: two lines closer than this, side by side, become one down their middle
+AUTO_GRIND_NEAR = 0.25        # metres: an auto line this close to a rail of the author's, all along, is left out
+
+
+def _components(count, edges):
+    """The connected parts of a mesh: arrays of vertex indices."""
+    parent = list(range(count))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a, b in edges.tolist():
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+    groups = {}
+    for i in range(count):
+        groups.setdefault(find(i), []).append(i)
+    return [np.array(g, dtype=np.int64) for g in groups.values()]
+
+
+def _bar_line(points, min_length):
+    """The line along the top of a bar-shaped part (a straight rail, a beam), or None when the part is not one."""
+    centre = points.mean(axis=0)
+    q = points - centre
+    _values, vectors = np.linalg.eigh(q.T @ q)
+    axis = vectors[:, 2]
+    along = q @ axis
+    if along.max() - along.min() < min_length or abs(axis[2]) > 0.75:  # too short, or a post
+        return None
+    side = q - np.outer(along, axis)
+    if np.sqrt((side * side).sum(axis=1)).max() > AUTO_GRIND_BAR:
+        return None
+    if np.ptp(q @ vectors[:, 0]) < 0.005:  # a flat strip (a painted line, a decal) has no top to grind
+        return None
+    up = np.array([0.0, 0.0, 1.0]) - axis * axis[2]
+    up /= np.linalg.norm(up)
+    top = (side @ up).max()
+    return [centre + axis * along.min() + up * top, centre + axis * along.max() + up * top]
+
+
+def _split_at_bends(points, closed, degrees):
+    """A chain of points cut where it turns sharply; a closed one starts at a corner (a smooth loop stays whole)."""
+    limit = math.cos(math.radians(degrees))
+
+    def direction(a, b):
+        d = b - a
+        length = float(np.linalg.norm(d))
+        return d / length if length > 1e-9 else None
+
+    def straight(a, b, c):
+        d0, d1 = direction(a, b), direction(b, c)
+        return d0 is not None and d1 is not None and float(d0 @ d1) >= limit
+
+    count = len(points)
+    if count < 2:
+        return []
+    if closed:
+        start = next((i for i in range(count) if not straight(points[i - 1], points[i], points[(i + 1) % count])), None)
+        if start is None:
+            return [list(points) + [points[0]]]
+        points = [points[(start + k) % count] for k in range(count)] + [points[start]]
+    out, piece = [], [points[0], points[1]]
+    for k in range(2, len(points)):
+        if straight(piece[-2], piece[-1], points[k]):
+            piece.append(points[k])
+        else:
+            out.append(piece)
+            piece = [piece[-1], points[k]]
+    out.append(piece)
+    return out
+
+
+def _line_length(points):
+    return sum(float(np.linalg.norm(b - a)) for a, b in zip(points, points[1:]))
+
+
+def _nearest_on_line(p, line):
+    """(the nearest point of a polyline to p, its distance)."""
+    best, best_d = line[0], float("inf")
+    for a, b in zip(line, line[1:]):
+        ab = b - a
+        denominator = float(ab @ ab)
+        t = 0.0 if denominator < 1e-12 else min(1.0, max(0.0, float((p - a) @ ab) / denominator))
+        q = a + ab * t
+        d = float(np.linalg.norm(p - q))
+        if d < best_d:
+            best, best_d = q, d
+    return best, best_d
+
+
+def _merge_pairs(lines, gap):
+    """Two lines that run side by side closer than `gap` (the two top edges of a thin wall or a square bar) become one
+    down their middle."""
+    out, used = [], set()
+    for i, a in enumerate(lines):
+        if i in used:
+            continue
+        partner = None
+        for j in range(i + 1, len(lines)):
+            if j in used:
+                continue
+            b = lines[j]
+            if all(_nearest_on_line(p, b)[1] <= gap for p in a) and all(_nearest_on_line(p, a)[1] <= gap for p in b):
+                partner = j
+                break
+        if partner is None:
+            out.append(a)
+        else:
+            used.add(partner)
+            out.append([(p + _nearest_on_line(p, lines[partner])[0]) * 0.5 for p in a])
+    return out
+
+
+def auto_grind_lines(mesh, world_positions, m3, t3, normal_matrix, slot_surfaces, angle=AUTO_GRIND_ANGLE, min_length=AUTO_GRIND_MIN_LENGTH):
+    """Grind lines found on a solid mesh, as lists of world points (Blender axes, Z up):
+      - a bar-shaped part (a straight rail or beam, whatever its cross-section): one line along its top;
+      - an edge where the surface turns by `angle` degrees or more, outward, with the open side up: the edges of ledges,
+        kerbs, benches and wall tops, the lip of a ramp. Chains of such edges are cut at corners; two that run side by
+        side on something thin become one.
+    Stairs and soft ground (the material's surface) get none, nor do edges on the outline of an open mesh."""
+    polygon_count, edge_count = len(mesh.polygons), len(mesh.edges)
+    if polygon_count == 0 or edge_count == 0:
+        return []
+    v = world_positions
+    edges = np.empty(edge_count * 2, dtype=np.int32)
+    mesh.edges.foreach_get("vertices", edges)
+    edges = edges.reshape(-1, 2)
+    lines = []
+    in_bar = np.zeros(len(v), dtype=bool)
+    for part in _components(len(v), edges):
+        if len(part) < 4:
+            continue
+        line = _bar_line(v[part], min_length)
+        if line is not None:
+            in_bar[part] = True
+            lines.append(line)
+    # every edge with exactly two faces, and those two faces
+    loop_total = np.empty(polygon_count, dtype=np.int32)
+    mesh.polygons.foreach_get("loop_total", loop_total)
+    normals = np.empty(polygon_count * 3, dtype=np.float32)
+    mesh.polygons.foreach_get("normal", normals)
+    centres = np.empty(polygon_count * 3, dtype=np.float32)
+    mesh.polygons.foreach_get("center", centres)
+    slots = np.empty(polygon_count, dtype=np.int32)
+    mesh.polygons.foreach_get("material_index", slots)
+    loop_edge = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get("edge_index", loop_edge)
+    loop_polygon = np.repeat(np.arange(polygon_count, dtype=np.int64), loop_total)
+    if len(loop_polygon) != len(loop_edge):
+        return lines
+    uses = np.bincount(loop_edge, minlength=edge_count)
+    order = np.argsort(loop_edge, kind="stable")
+    first = np.cumsum(uses) - uses
+    two = np.nonzero(uses == 2)[0]
+    if len(two) == 0:
+        return lines
+    p1, p2 = loop_polygon[order[first[two]]], loop_polygon[order[first[two] + 1]]
+    n = normals.reshape(-1, 3).astype(np.float64) @ normal_matrix.T
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    c = centres.reshape(-1, 3).astype(np.float64) @ m3.T + t3
+    a, b = v[edges[two, 0]], v[edges[two, 1]]
+    d = b - a
+    length = np.linalg.norm(d, axis=1)
+    d = d / np.maximum(length, 1e-12)[:, None]
+    n1, n2 = n[p1], n[p2]
+    bisector = n1 + n2
+    bisector /= np.maximum(np.linalg.norm(bisector, axis=1, keepdims=True), 1e-12)
+    soft = np.array([s in NO_GRIND_SURFACES for s in slot_surfaces] or [False], dtype=bool)
+    slot1, slot2 = np.minimum(slots[p1], len(soft) - 1), np.minimum(slots[p2], len(soft) - 1)
+    keep = ((n1 * n2).sum(axis=1) <= math.cos(math.radians(angle)))          # the surface turns
+    keep &= ((c[p2] - (a + b) * 0.5) * n1).sum(axis=1) < -1e-5               # outward (a convex edge)
+    keep &= bisector[:, 2] >= 0.35                                            # its open side is up
+    keep &= np.abs(d[:, 2]) <= 0.75                                           # not a line up a wall
+    keep &= length > 1e-4
+    keep &= ~(soft[slot1] | soft[slot2])
+    found = edges[two][keep]
+    found = found[~(in_bar[found[:, 0]] & in_bar[found[:, 1]])]
+    pieces = []
+    for chain, closed in chains(found):
+        pieces.extend(_split_at_bends([v[i] for i in chain], closed, AUTO_GRIND_BEND))
+    pieces = [p for p in pieces if _line_length(p) >= min_length]
+    lines.extend(_merge_pairs(pieces, AUTO_GRIND_PAIR))
+    return lines
+
+
+def auto_settings(scene):
+    """(on, the angle in degrees, the shortest line in metres): the auto-spliner's settings of a scene."""
+    def number(key, default, low, high):
+        try:
+            value = float(scene.get(key, default) or default)
+        except (TypeError, ValueError):
+            value = default
+        return min(high, max(low, value))
+
+    return (switch_of(scene.get("s3_auto_grind")) is not False, number("s3_auto_grind_angle", AUTO_GRIND_ANGLE, 5.0, 89.0),
+            number("s3_auto_grind_min_length", AUTO_GRIND_MIN_LENGTH, 0.1, 100.0))
+
+
+def surface_of(material):
+    surface = str(material.get("s3_surface", "concrete") or "concrete").strip().lower() if material else "concrete"
+    return surface if surface in SURFACES else "concrete"
+
+
+def marked_edges(mesh):
+    """The edges of a mesh flagged s3_grind ([n, 2] vertex indices), or None when it has no such attribute."""
+    attribute = mesh.attributes.get(GRIND_ATTRIBUTE)
+    if attribute is None or attribute.domain != "EDGE" or attribute.data_type != "BOOLEAN" or len(attribute.data) != len(mesh.edges):
+        return None
+    flags = np.zeros(len(mesh.edges), dtype=bool)
+    attribute.data.foreach_get("value", flags)
+    edges = np.empty(len(mesh.edges) * 2, dtype=np.int32)
+    mesh.edges.foreach_get("vertices", edges)
+    return edges.reshape(-1, 2)[flags]
+
+
+def world_arrays(matrix):
+    """A 4x4 world matrix as (its 3x3 part, its translation), float64."""
+    m3 = np.array([[matrix[r][c] for c in range(3)] for r in range(3)], dtype=np.float64)
+    t3 = np.array([matrix[r][3] for r in range(3)], dtype=np.float64)
+    return m3, t3
+
+
+def curve_rails(obj):
+    """The rails of a grind curve, one per spline, along the top of its own tube when it has one: {name, type, closed,
+    points}, world points in Blender's axes."""
+    lift = Vector((0.0, 0.0, curve_lift(obj)))
+    kind = str(obj.get("s3_grind_type", "rail") or "rail")
+    return [{"name": obj.name, "type": kind, "closed": closed, "points": [p + lift for p in line]} for line, closed in sample_curve(obj)]
+
+
+def mesh_rails(obj, role, mesh, m3, t3, surfaces, auto_scene=True, angle=AUTO_GRIND_ANGLE, min_length=AUTO_GRIND_MIN_LENGTH, allow_auto=True):
+    """(the rails the map's author put on a mesh, the lines the auto-spliner finds on it): lists of {name, type, closed,
+    points}, world points in Blender's axes. The author's are the edges marked s3_grind, or every edge of a mesh whose
+    role is grind. The auto-spliner runs on a solid mesh (never on a curve's tube: the curve is its rail) unless the mesh
+    has marked edges or its s3_auto_grind says off; s3_auto_grind = on runs it beside the marked edges."""
+    authored, auto = [], []
+    vertex_count, edge_count = len(mesh.vertices), len(mesh.edges)
+    if vertex_count == 0 or edge_count == 0:
+        return authored, auto
+    if role == "grind":  # a mesh whose every edge is a rail
+        edges = np.empty(edge_count * 2, dtype=np.int32)
+        mesh.edges.foreach_get("vertices", edges)
+        edges = edges.reshape(-1, 2)
+    else:
+        edges = marked_edges(mesh)
+    marked = edges is not None and len(edges) > 0
+    switch = switch_of(obj.get("s3_auto_grind"))
+    wanted = (allow_auto and role in {"both", "collision"} and obj.type != "CURVE"
+              and (switch is True or (switch is None and auto_scene and not marked)))
+    if not marked and not wanted:
+        return authored, auto
+    positions = np.empty(vertex_count * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", positions)
+    world = positions.reshape(-1, 3).astype(np.float64) @ m3.T + t3
+    if marked:
+        kind = str(obj.get("s3_grind_type", "rail" if role == "grind" else "ledge") or "ledge")
+        for line, closed in chains(edges):
+            authored.append({"name": obj.name, "type": kind, "closed": closed, "points": [world[i] for i in line]})
+    if wanted:
+        normal_matrix = np.linalg.inv(m3).T if abs(np.linalg.det(m3)) > 1e-12 else m3
+        for line in auto_grind_lines(mesh, world, m3, t3, normal_matrix, surfaces, angle, min_length):
+            auto.append({"name": obj.name, "type": "auto", "closed": False, "points": line})
+    return authored, auto
+
+
+def drop_along(auto, authored, distance=AUTO_GRIND_NEAR):
+    """The auto-spliner's lines without those that run along a rail the map's author made (a curve laid over a bar, the
+    marked edges of a ledge)."""
+    lines = []
+    for rail in authored:
+        points = [np.asarray(q, dtype=np.float64) for q in rail["points"]]
+        if len(points) > 1:
+            lines.append(points + [points[0]] if rail["closed"] else points)
+    return [rail for rail in auto
+            if not any(all(_nearest_on_line(np.asarray(q, dtype=np.float64), line)[1] <= distance for q in rail["points"]) for line in lines)]
+
+
+def preview_rails(context=None, cache=None, visible_only=False, edit_limit=0):
+    """The grind rails collect() would write and nothing else: (the author's, the auto-spliner's kept ones), lists of
+    {name, type, closed, points} with world points in Blender's axes. It is what the add-on's overlay draws: `cache` (a
+    dict the caller keeps, and empties of an object when its geometry changes) holds each mesh's lines between calls,
+    `visible_only` leaves out what is hidden in the viewport, and a mesh in Edit Mode with more than `edit_limit` faces
+    gets no auto lines while it is edited (0: no limit)."""
+    if np is None:
+        return [], []
+    context = context or bpy.context
+    scene = context.scene
+    depsgraph = context.evaluated_depsgraph_get()
+    toggles = collection_restrictions(scene)
+    in_layer = {o.name for o in context.view_layer.objects}
+    auto_scene, angle, min_length = auto_settings(scene)
+    authored, auto = [], []
+    for obj in scene.objects:
+        if obj.name not in in_layer:
+            continue
+        role = role_of(obj, toggles)
+        if role == "ignore" or restrictions(obj, toggles)[2] or (visible_only and not obj.visible_get()):
+            continue
+        if obj.type == "CURVE":
+            if role == "grind":
+                authored.extend(curve_rails(obj))
+            continue
+        if obj.type not in GEOMETRY_TYPES or role not in {"both", "visual", "collision", "out_of_bounds", "grind"}:
+            continue
+        evaluated = obj.evaluated_get(depsgraph)
+        world = evaluated.matrix_world
+        surfaces = [surface_of(slot.material) for slot in evaluated.material_slots]
+        editing = obj.mode == "EDIT"
+        signature = (role, auto_scene, angle, min_length, str(obj.get("s3_auto_grind", "")), str(obj.get("s3_grind_type", "")),
+                     tuple(surfaces), tuple(round(value, 6) for row in world for value in row), editing)
+        entry = cache.get(obj.name) if cache is not None else None
+        if entry is None or entry[0] != signature:
+            try:
+                mesh = evaluated.to_mesh()
+            except RuntimeError:
+                mesh = None
+            if mesh is None:
+                continue
+            try:
+                m3, t3 = world_arrays(world)
+                allow = not (editing and edit_limit and len(mesh.polygons) > edit_limit)
+                found = mesh_rails(obj, role, mesh, m3, t3, surfaces, auto_scene, angle, min_length, allow)
+            finally:
+                evaluated.to_mesh_clear()
+            entry = (signature, found[0], found[1])
+            if cache is not None:
+                cache[obj.name] = entry
+        authored.extend(entry[1])
+        auto.extend(entry[2])
+    return authored, drop_along(auto, authored)
 
 
 def prop_text(value):
@@ -116,7 +561,8 @@ class MapData:
         self.vertices = []    # arrays per mesh, concatenated in write()
         self.indices = []
         self.collision = []   # (points float32 [n, 9], material uint32 [n], object uint32 [n], flags uint32 [n])
-        self.rails = []       # {name, type, closed, points}
+        self.rails = []       # {name, type, closed, points}; type "auto" = found by the auto-spliner
+        self.auto_rails = []  # the auto-spliner's ones (also in rails)
         self.objects = []     # {name, role, parent, kind, origin, x, y, z, centre, half, points, fov, props}
         self.problems = []
         self.vertex_count = 0
@@ -265,14 +711,7 @@ def mesh_arrays(mesh):
         layer.data.foreach_get("uv", data)
         return data.reshape(-1, 2)
 
-    grind = None
-    attribute = mesh.attributes.get(GRIND_ATTRIBUTE)
-    if attribute is not None and attribute.domain == "EDGE" and attribute.data_type == "BOOLEAN" and len(attribute.data) == len(mesh.edges):
-        flags = np.zeros(len(mesh.edges), dtype=bool)
-        attribute.data.foreach_get("value", flags)
-        edges = np.empty(len(mesh.edges) * 2, dtype=np.int32)
-        mesh.edges.foreach_get("vertices", edges)
-        grind = edges.reshape(-1, 2)[flags]
+    grind = marked_edges(mesh)
     return {"positions": positions, "tri_verts": tri_verts, "normals": normals[tri_loops], "uv": uv_array(base)[tri_loops],
             "lightmap_uv": uv_array(lightmap)[tri_loops], "has_lightmap_uv": lightmap is not None, "material": tri_material,
             "grind_edges": grind, "tri_polys": tri_polys}
@@ -385,19 +824,25 @@ def collect(context=None, with_textures=True):
     spawns = 0
     drawn = solid = 0
     object_index = 0
+    toggles = collection_restrictions(scene)
+    in_layer = {o.name for o in context.view_layer.objects}  # a collection unticked in the Outliner is left out
+    auto_scene, auto_angle, auto_min_length = auto_settings(scene)
+    authored, auto = [], []  # the rails, world points in Blender's axes until the end
     for obj in scene.objects:
-        role = role_of(obj)
-        if role == "ignore" or obj.hide_viewport:
+        if obj.name not in in_layer:
+            continue
+        role = role_of(obj, toggles)
+        if role == "ignore" or restrictions(obj, toggles)[2]:
             continue
         if role in {"spawn", "challenge", "challenge_part"}:
             data.objects.append(object_record(obj, role))
             spawns += role == "spawn"
             continue
         if role == "grind" and obj.type == "CURVE":
-            for line, closed in sample_curve(obj):
-                data.rails.append({"name": obj.name, "type": str(obj.get("s3_grind_type", "rail") or "rail"), "closed": closed,
-                                   "points": [to_game(p) for p in line]})
-            continue
+            authored.extend(curve_rails(obj))
+            role = curve_geometry_role(obj, toggles)  # a bevelled curve is drawn and solid as well
+            if role == "ignore":
+                continue
         if obj.type not in {"MESH", "CURVE", "SURFACE", "FONT", "META"}:
             continue
         evaluated = obj.evaluated_get(depsgraph)
@@ -409,25 +854,16 @@ def collect(context=None, with_textures=True):
             continue
         try:
             arrays = mesh_arrays(mesh)
-            world = evaluated.matrix_world
-            m3 = np.array([[world[r][c] for c in range(3)] for r in range(3)], dtype=np.float64)
-            t3 = np.array([world[r][3] for r in range(3)], dtype=np.float64)
+            m3, t3 = world_arrays(evaluated.matrix_world)
             flip = float(np.linalg.det(m3)) < 0.0
-            if role == "grind":  # a mesh whose every edge is a rail
-                edges = np.empty(len(mesh.edges) * 2, dtype=np.int32)
-                mesh.edges.foreach_get("vertices", edges)
-                grind_edges = edges.reshape(-1, 2)
-                positions = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
-                mesh.vertices.foreach_get("co", positions)
-                positions = positions.reshape(-1, 3)
-            else:
-                grind_edges = arrays["grind_edges"] if arrays else None
-                positions = arrays["positions"] if arrays else None
-            if grind_edges is not None and len(grind_edges):
-                world_positions = positions.astype(np.float64) @ m3.T + t3
-                for line, closed in chains(grind_edges):
-                    data.rails.append({"name": obj.name, "type": str(obj.get("s3_grind_type", "rail" if role == "grind" else "ledge") or "ledge"),
-                                       "closed": closed, "points": [to_game(world_positions[i]) for i in line]})
+            slot_material = []
+            if role != "grind" and arrays is not None:
+                slots = evaluated.material_slots
+                slot_material = [data.material(slots[i].material if i < len(slots) else None) for i in range(max(1, len(slots)))]
+            # its rails: the marked edges (every edge of a grind mesh), and what the auto-spliner finds on a solid mesh
+            found = mesh_rails(obj, role, mesh, m3, t3, [data.materials[i]["surface"] for i in slot_material], auto_scene, auto_angle, auto_min_length)
+            authored.extend(found[0])
+            auto.extend(found[1])
             if role == "grind" or arrays is None:
                 continue
             corner_world = arrays["positions"][arrays["tri_verts"]].astype(np.float64) @ m3.T + t3
@@ -438,8 +874,6 @@ def collect(context=None, with_textures=True):
             n = n / np.where(length > 1e-12, length, 1.0)
             game_n = np.stack([n[:, 0], n[:, 2], -n[:, 1]], axis=1).astype(np.float32)
             tri_count = len(arrays["material"])
-            slots = evaluated.material_slots
-            slot_material = [data.material(slots[i].material if i < len(slots) else None) for i in range(max(1, len(slots)))]
             material = np.array([slot_material[min(int(i), len(slot_material) - 1)] for i in arrays["material"]], dtype=np.uint32)
             order = np.arange(tri_count * 3, dtype=np.int64).reshape(-1, 3)
             if flip:  # a mirrored object: keep the faces' front side
@@ -468,6 +902,12 @@ def collect(context=None, with_textures=True):
                 object_index += 1
         finally:
             evaluated.to_mesh_clear()
+    # the rails in the game's axes; an auto line that runs along a rail the map's author made is left out
+    def in_game(rail):
+        return dict(rail, points=[tuple(float(c) for c in to_game(q)) for q in rail["points"]])
+
+    data.auto_rails = [in_game(rail) for rail in drop_along(auto, authored)]
+    data.rails = [in_game(rail) for rail in authored] + data.auto_rails
     # ---- the checks
     if drawn == 0:
         data.problems.append(Problem("error", "nothing to draw: the map has no mesh with the role both or visual"))
@@ -491,8 +931,12 @@ def render_preview(size=512):
     import tempfile
     scene = bpy.context.scene
     low, high = [1e30] * 3, [-1e30] * 3
+    toggles = collection_restrictions(scene)
     for obj in scene.objects:
-        drawn = role_of(obj) in {"both", "visual"} and not obj.hide_viewport
+        role = role_of(obj, toggles)
+        if role == "grind" and obj.type == "CURVE":
+            role = curve_geometry_role(obj, toggles)  # the tube of a bevelled rail is drawn too
+        drawn = role in {"both", "visual"} and not restrictions(obj, toggles)[2]
         if not drawn:
             obj.hide_render = True
             continue

@@ -4,8 +4,12 @@ COMMUNITY EDITION: CUSTOM MAPS FROM .BLEND FILES (2026-11-23, branch custom-maps
   export_map.py`, compiled into the exe), keeps the export in `local/cache/maps` until the .blend changes, and builds the world
   from it: drawing on the retail world shaders with the live sun and shadows (sky from a donor retail world, read at run time),
   collision through the park editor's TU3 mesh builder (`bake_world_collision`), per-material surface words from the retail
-  audio surface table, rails from marked edges / curves, spawn, out-of-bounds floor. Blender missing or a failed export = the
+  audio surface table, rails, spawn, out-of-bounds floor. Blender missing or a failed export = the
   game's own popup and University instead. Contract, code map and measured results: `research/CUSTOM_MAPS.md`.
+- Rails come from the exporter: every curve, hand-marked edges, and the AUTO-SPLINER (grind lines found on the solid geometry:
+  ledge / kerb / wall-top edges, ramp lips, bar-shaped parts; on by default, `s3_auto_grind*`). Drawn / solid also follow
+  Blender's own restriction toggles (camera off = not drawn, arrow off = not solid, both / monitor / unticked collection =
+  left out); `s3_role` visual / collision still says it outright. All of it is exporter + add-on code: the game is unchanged.
 - Blender add-on `tools/blender/skate3_map_tools` (4.2 and 5.2): surface per material, grind marking, spawns, challenge boxes,
   "check my map". Example map `maps/ExamplePlaza` (made by `tools/blender/make_example_map.py`), check scripts beside it.
 - Challenge boxes run the retail script of their type on a retail template challenge (`viewer/examples/custom_challenges.hpp`:
@@ -13,11 +17,14 @@ COMMUNITY EDITION: CUSTOM MAPS FROM .BLEND FILES (2026-11-23, branch custom-maps
   career. Every type of the add-on runs: Own the Spot, Hall of Meat, Own the Lot, 1-Up, Street / Tranny contest, Photo,
   Film, Follow the Leader (the physical leader on the drawn route), Death Race (AI racers on the drawn line), and
   S.K.A.T.E. as a Party Play game. What each one changes and its limits: `research/CUSTOM_MAPS.md` "How each type is run".
-- Each box has its type's sign-up ribbon over its start. Map list: skate.Park > New Park > "Custom Maps" (every .blend
-  under `maps\`, with the map's picture drawn by Blender at export); the map reloads when its .blend is saved again.
+- Each box has its type's sign-up ribbon over its start. Map lists (every .blend under `maps\`, with the map's picture drawn
+  by Blender at export): the Challenge Map's Locations tab (one district per map after the DLC worlds, a row per spawn point;
+  cd52069) and skate.Park > New Park > "Custom Maps". The map reloads when its .blend is saved again.
 - Checked: ctest `custom_challenge_*` (12 entries, a test map made in code: no Blender needed) and `world_collision_bake`;
-  hidden game runs of every type on the example map (session notes: what each run showed). The add-on's 11 tests pass on
-  Blender 4.2 and 5.2. Not done by a script: a challenge won by really skating it, sounds by ear, lip tricks.
+  hidden game runs of every type on the example map (session notes: what each run showed). The add-on's 15 tests pass on
+  Blender 4.2 and 5.2. Hidden runs of the found grind lines (ledge, a bar with no curve) and of drawn-only / solid-only
+  objects. Not done by a script: a challenge won by really skating it, sounds by ear, lip tricks, the auto-spliner on a big
+  hand-made map.
 - A fresh clone has no board model (`private/retail-board`): no skater is drawn and no AI skater starts until it is there.
 - Guide for map makers: `docs/CUSTOM_MAPS.md`. Nothing pushed; main is untouched by this branch.
 

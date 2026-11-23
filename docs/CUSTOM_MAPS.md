@@ -13,8 +13,10 @@ The full reference (every property, how each challenge type runs, the file the g
 stair set and one challenge of every type.
 
 - Start the game on it: `skate3_deck_viewer retail maps\ExamplePlaza\ExamplePlaza.blend --physical-skater`.
-- Or pick it in the game: pause > skate.Park > New Park > lot **Custom Maps**. Every `.blend` in the `maps` folder next to
-  the game is listed there (a map shows its picture once it has been loaded one time).
+- Or pick it in the game: pause > Challenge Map > **Locations**. Every `.blend` in the `maps` folder next to the game
+  has its own entry there, after the game's worlds and the DLC ones, with one row per spawn point. Picking a row
+  travels to the map (a map shows its picture once it has been loaded one time).
+- It is also under pause > skate.Park > New Park > lot **Custom Maps**.
 - Keep Blender open beside the game. When you save the `.blend`, the map reloads and you stay where you were.
 
 If Blender is not installed, or the map has an error, the game says why in a popup and loads University instead.
@@ -35,19 +37,38 @@ lets the trick picker read the trick groups from your own game.
 - **Scale:** 1 Blender unit is 1 metre. Z is up.
 - **Geometry:** every mesh is drawn and solid by default. Faces are one-sided, like the game's own ground: normals must
   point out of the solid. Pieces do not have to share vertices: a ramp or a wall may simply stand on the floor.
-- **Role** (Object panel): *Visual* for detail that should not be solid, *Collision* for a simpler solid shape of a
-  detailed mesh, *Out of Bounds* for a surface that puts the skater back on the map (put a big one under the map).
+- **Drawn only, or solid only:** use Blender's own toggles in the Outliner. Open the Outliner's Filter popover and
+  switch on the camera and the arrow under Restriction Toggles (or press **Show Toggles in Outliner** in the Object
+  panel). Then, per object or per collection:
+  - **camera off = not drawn in the game**, still solid (an invisible wall, a simple shape under a detailed mesh);
+  - **arrow off = not solid**, still drawn (detail the skater passes through);
+  - both off, the monitor off, or a collection unticked: left out of the map.
+
+  The Object panel has the same two switches as **Drawn in Game** and **Solid in Game**. The arrow is Blender's
+  "selectable" toggle, so an object with it off cannot be clicked in the 3D view; if that gets in the way, leave the
+  arrow on and set the object's **Role** to *Drawn Only* instead. **Check My Map** lists everything the toggles
+  switch off, so a floor you made unselectable to keep it out of the way does not end up without collision unnoticed.
+- **Role** (Object panel): *Out of Bounds* for a surface that puts the skater back on the map (put a big one under the
+  map); *Drawn Only* and *Solid Only* say the same as the toggles, outright.
 - **Surface** (Material panel): what the ground is (concrete, wood, metal, grass ...). It sets how the wheels sound and
   grip, from the game's own tables. The colour comes from the material's Base Color (an image or a plain colour).
-- **Grinds** (Grinds panel): in Edit Mode select the edges of a ledge or a coping and press **Mark Grind Edge**. A rail
-  can also be a plain curve (Add > Grind Rail).
+- **Grinds:** you do not have to mark anything. The game finds the grind lines of the solid geometry itself: the
+  edges of ledges, kerbs, benches and wall tops, the lips of ramps, and anything bar-shaped (a rail). With the add-on
+  they show in the 3D view as purple lines while you model. Map panel: **Find Grind Lines** (on / off for the map),
+  **Edge Angle** and **Shortest Line**; Object panel: Automatic / Always / Never for one mesh.
+  - **By hand, a curve:** every curve is a grind rail. Draw one along anything (Add > Grind Rail gives a straight one).
+    A curve with a bevel is drawn and solid as its tube as well, with the rail along the top.
+  - **By hand, edges** (Grinds panel): in Edit Mode select edges and press **Mark Grind Edge**. A mesh with marked edges
+    gets only those (set it to *Always* to get the found ones too).
+  - Not found: stairs (give the steps the *Stairs* surface) and soft ground, lines shorter than 0.75 m, edges that
+    face down, the border of an open mesh (a plane's rim), and round rails that bend (make those a bevelled curve).
 - **Spawns** (Add panel): a spawn point's arrow shows the way the skater faces. Mark one as the default.
 - **Sky:** the scene's `s3_sky` names the retail world whose sky, sun and exposure the map borrows (`University`,
   `DownTown`, `Industrial`).
 - **Lighting:** the map is lit by the sun and sky with real-time shadows. **Bake Lighting** (Map panel) adds baked ambient
   occlusion on top, which grounds objects better.
-- **Check My Map** (Map panel) lists problems before you load: no spawn, flipped normals, a grind edge with no ground
-  near it, a challenge with a missing part.
+- **Check My Map** (Map panel) lists problems before you load: no spawn, nothing solid, a challenge with a missing
+  part, objects the Outliner toggles have made not solid or not drawn.
 
 ## Challenges
 

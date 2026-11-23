@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import bpy
 
-from . import challenges, export_map, operators, props, tricks
+from . import challenges, export_map, operators, overlay, props, tricks
 
 
 class _View3DPanel:
@@ -26,6 +26,15 @@ class S3_PT_map(_View3DPanel, bpy.types.Panel):
         if scene.s3ui_sky == "Other":
             layout.prop(scene, "s3ui_sky_other")
         layout.prop(context.window_manager, "s3ui_overlay")
+        box = layout.box()
+        box.prop(scene, "s3ui_auto_grind")
+        if scene.s3ui_auto_grind:
+            col = box.column(align=True)
+            col.prop(scene, "s3ui_auto_grind_angle")
+            col.prop(scene, "s3ui_auto_grind_min_length")
+            counts = overlay.rail_counts()
+            if counts is not None:
+                box.label(text="%d found, %d of your own" % (counts[1], counts[0]), icon="INFO")
         col = layout.column(align=True)
         col.operator("s3.check_map", icon="CHECKMARK")
         col.operator("s3.bake_lighting", icon="LIGHT")
@@ -67,6 +76,9 @@ class S3_PT_object(_View3DPanel, bpy.types.Panel):
         role = export_map.role_of(obj)
         layout.prop(obj, "s3ui_role")
         layout.label(text=props.ROLE_INFO[role][1], icon="INFO")
+        self.draw_toggles(layout, obj, role)
+        if obj.type in export_map.GEOMETRY_TYPES and role in {"both", "collision"}:
+            layout.prop(obj, "s3ui_auto_grind")
         if role == "grind":
             layout.prop(obj, "s3ui_grind_type")
         elif role == "spawn":
@@ -75,6 +87,30 @@ class S3_PT_object(_View3DPanel, bpy.types.Panel):
             self.draw_challenge(layout, obj)
         elif role == "challenge_part":
             self.draw_part(layout, obj)
+
+    def draw_toggles(self, layout, obj, role):
+        """Drawn / solid in the game: Blender's own restriction toggles (the Outliner's camera and arrow columns)."""
+        said = str(obj.get("s3_role", "") or "").strip().lower()
+        if obj.type in export_map.GEOMETRY_TYPES:
+            if said in {"visual", "collision"}:
+                layout.label(text="Drawn / solid is set by the Role above")
+                return
+            if said not in {"", "both"}:
+                return
+        elif obj.type == "CURVE":
+            if not (said == "both" or (role == "grind" and export_map.curve_has_geometry(obj))):
+                return
+        else:
+            return
+        col = layout.column(align=True)
+        col.prop(obj, "hide_render", text="Drawn in Game", toggle=False, invert_checkbox=True)
+        col.prop(obj, "hide_select", text="Solid in Game", toggle=False, invert_checkbox=True)
+        no_render, no_select, _viewport = export_map.restrictions(obj)
+        if (no_render and not obj.hide_render) or (no_select and not obj.hide_select):
+            col.label(text="Switched off by its collection", icon="OUTLINER_COLLECTION")
+        if obj.type == "CURVE" and role == "grind":
+            col.label(text="The tube; the curve is a rail either way")
+        col.operator("s3.show_outliner_toggles", icon="OUTLINER")
 
     def draw_challenge(self, layout, obj):
         layout.prop(obj, "s3ui_challenge")
@@ -174,6 +210,9 @@ class S3_PT_grinds(_View3DPanel, bpy.types.Panel):
         count = operators.count_grind_edges(context.object)
         layout.label(text="%d grind edges marked" % count if count is not None else "Marked edges: press Select Grind Edges to count")
         layout.prop(context.object, "s3ui_grind_type")
+        layout.prop(context.object, "s3ui_auto_grind")
+        if count and export_map.switch_of(context.object.get("s3_auto_grind")) is None:
+            layout.label(text="Marked edges: no lines are found on this mesh", icon="INFO")
 
 
 class S3_PT_add(_View3DPanel, bpy.types.Panel):

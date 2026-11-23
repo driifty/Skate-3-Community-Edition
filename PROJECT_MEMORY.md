@@ -565,5 +565,10 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   One alias's overrides are in place at a time. ctest `custom_challenge_*` runs every type headless on a test map made in code.
 - AI lines for a custom Follow the Leader / Death Race are made from the drawn curve (`custom_challenge_lines.hpp`) and handed
   over through `challenge_lines_hook()`; the leader is the physical Reda, the racers the retail race riders.
+- Grind rails are made by the EXPORTER (`export_map.py`), not the game: every curve, hand-marked edges (`s3_grind`), and the
+  auto-spliner's found lines (`auto_grind_lines`: bars and convex up-facing edges of solid meshes). The add-on's overlay draws
+  the same lines through `preview_rails`, and a test holds the two equal. Drawn / solid come from `s3_role` or from Blender's
+  restriction toggles (`hide_render` = not drawn, `hide_select` = not solid): an add-on cannot add an Outliner column.
+- Custom maps are districts of the Challenge Map's Locations tab (`custom_challenges::map_district`, ids `fe:cm_<map>_<spawn>`).
 - A fresh clone has no `private/retail-board/board.s3skater`: no visible skater and no AI skaters (leader, racers) until it
   is there. Hidden in-game checks need it in the working folder and `--character private/npcs/pros_f/<pro>.s3skater`.

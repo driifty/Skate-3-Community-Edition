@@ -282,11 +282,10 @@ def build(path):
     pad.location = (-6.0, 4.0, 0.0)
     mark_grind_edges(pad.data, lambda a, b: a.z > 0.29 and b.z > 0.29 and abs(a.x - b.x) < 1e-4)
 
-    # A ledge: 8 m long, 0.45 m high, 0.6 m wide. Both long top edges grind.
+    # A ledge: 8 m long, 0.45 m high, 0.6 m wide. Nothing is marked on it: the game finds its top edges itself (the
+    # auto-spliner), as it does for the platform and the bank below. The manual pad above shows marking by hand.
     ledge = add_object("Ledge", box_mesh("Ledge", (0.6, 8.0, 0.45), (concrete, brick), 1.0), world)
     ledge.location = (0.0, 6.0, 0.0)
-    ledge["s3_grind_type"] = "ledge"
-    mark_grind_edges(ledge.data, lambda a, b: a.z > 0.44 and b.z > 0.44 and abs(a.x - b.x) < 1e-4)
 
     # A flat rail: a 6 m bar 0.45 m off the ground on two posts; the rail is a curve along its top.
     rail_y0, rail_y1, rail_x, rail_h = 2.0, 8.0, 6.0, 0.45

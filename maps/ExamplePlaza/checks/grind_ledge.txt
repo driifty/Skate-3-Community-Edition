@@ -1,5 +1,6 @@
-# Example Plaza check: ollie onto the ledge and grind it. The ledge's two long top edges are marked grind edges in the
-# .blend (x = -0.3 and 0.3, z = -10 .. -2, 0.45 m high). Run with: --spawn 0.8,0,10 --spawn-yaw 183 --pos-trace 1
+# Example Plaza check: ollie onto the ledge and grind it. Nothing is marked on the ledge in the .blend: its two long top
+# edges (x = -0.3 and 0.3, z = -10 .. -2, 0.45 m high) are grind lines the exporter's auto-spliner finds.
+# Run with: --spawn 0.8,0,10 --spawn-yaw 183 --pos-trace 1
 # What to look for: a grind state (400..405) while the board is over the ledge's edge, then a landing.
 0   hold A 90        # push
 171 right 0 -1 30    # crouch

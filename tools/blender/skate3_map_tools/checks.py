@@ -10,6 +10,11 @@ from . import challenges, export_map
 
 Problem = export_map.Problem
 SOLID_ROLES = {"both", "collision"}
+_toggles = None  # the collections' toggles of the scene being checked (run_checks sets it for the many role lookups)
+
+
+def _role(obj):
+    return export_map.role_of(obj, _toggles)
 
 
 def _dimensions(obj):
@@ -22,13 +27,13 @@ def _dimensions(obj):
 
 
 def _live(scene):
-    return [o for o in scene.objects if export_map.role_of(o) != "ignore" and not o.hide_viewport]
+    return [o for o in scene.objects if _role(o) != "ignore" and not export_map.restrictions(o, _toggles)[2]]
 
 
 def check_challenges(scene, objects):
     out = []
     for obj in objects:
-        role = export_map.role_of(obj)
+        role = _role(obj)
         if role == "challenge":
             key = str(obj.get("s3_challenge", "") or "").strip().lower()
             info = challenges.type_info(key)
@@ -75,7 +80,7 @@ def check_challenges(scene, objects):
 def check_grind_curves(objects):
     out = []
     for obj in objects:
-        if obj.type == "CURVE" and export_map.role_of(obj) == "grind":
+        if obj.type == "CURVE" and _role(obj) == "grind":
             counts = [len(s.bezier_points) if s.type == "BEZIER" else len(s.points) for s in obj.data.splines]
             if not counts or min(counts) < 2:
                 out.append(Problem("warning", "a grind rail with fewer than 2 points (it is not exported)", obj.name))
@@ -84,13 +89,13 @@ def check_grind_curves(objects):
 
 def check_spawns(scene, objects, depsgraph):
     out = []
-    spawns = [o for o in objects if export_map.role_of(o) == "spawn"]
+    spawns = [o for o in objects if _role(o) == "spawn"]
     defaults = [o for o in spawns if o.get("s3_default")]
     if len(defaults) > 1:
         out.append(Problem("warning", "%d spawn points are marked default (%s): only one is used" % (len(defaults), ", ".join(o.name for o in defaults)), defaults[0].name))
     solids = []
     for obj in objects:
-        if obj.type == "MESH" and export_map.role_of(obj) in SOLID_ROLES:
+        if obj.type == "MESH" and _role(obj) in SOLID_ROLES:
             solids.append(obj)
     trees = {}
     for spawn in spawns:
@@ -132,7 +137,7 @@ def _ground_below(origin, distance, solids, depsgraph, trees):
 def check_collision_scale(objects):
     out = []
     for obj in objects:
-        if obj.type == "MESH" and export_map.role_of(obj) in {"both", "collision", "out_of_bounds"}:
+        if obj.type == "MESH" and _role(obj) in {"both", "collision", "out_of_bounds"}:
             m = obj.matrix_world
             scale = m.to_scale()
             mags = [abs(scale.x), abs(scale.y), abs(scale.z)]
@@ -163,7 +168,7 @@ def check_materials(objects):
         has_lightmap_uv = any(l.name.strip().lower() in export_map.LIGHTMAP_NAMES for l in obj.data.uv_layers)
         for slot in obj.material_slots:
             images, lightmap = _material_images(slot.material)
-            if lightmap and not has_lightmap_uv and export_map.role_of(obj) in {"both", "visual"}:
+            if lightmap and not has_lightmap_uv and _role(obj) in {"both", "visual"}:
                 out.append(Problem("warning", "material %s has a Lightmap image but the mesh has no UV map called Lightmap" % slot.material.name, obj.name))
             for image in images:
                 if image.name in seen_missing or image.source != "FILE" or image.packed_file:
@@ -174,20 +179,55 @@ def check_materials(objects):
     return out
 
 
+TOGGLE_TEXTS = {
+    "visual": "drawn but not solid, the skater passes through (the arrow toggle is off in the Outliner)",
+    "collision": "solid but not drawn (the camera toggle is off in the Outliner)",
+    "ignore": "left out of the map (the camera and arrow toggles are both off)",
+}
+
+
+def check_toggles(context):
+    """What the Outliner's toggles make of the geometry, said once per kind, so that nothing is switched off by accident
+    (a floor made unselectable to keep it out of the way is not solid in the game)."""
+    kinds = {"visual": [], "collision": [], "ignore": []}
+    in_layer = {o.name for o in context.view_layer.objects}
+    for obj in context.scene.objects:
+        said = str(obj.get("s3_role", "") or "").strip().lower()
+        if obj.name not in in_layer or obj.type not in export_map.GEOMETRY_TYPES or said not in {"", "both"}:
+            continue
+        if export_map.restrictions(obj, _toggles)[2]:
+            continue  # disabled in viewports: switched off on purpose
+        role = export_map.geometry_role(obj, _toggles)
+        if role in kinds:
+            kinds[role].append(obj.name)
+    out = []
+    for kind, names in kinds.items():
+        if names:
+            shown = ", ".join(names[:6]) + (" and %d more" % (len(names) - 6) if len(names) > 6 else "")
+            out.append(Problem("warning", "%d object%s %s: %s" % (len(names), " is" if len(names) == 1 else "s are", TOGGLE_TEXTS[kind], shown), names[0]))
+    return out
+
+
 def run_checks(context):
     """The exporter's problems and the extra ones: a list of Problem, errors first."""
+    global _toggles
     scene = context.scene
     data = export_map.collect(context, with_textures=False)
     problems = list(data.problems)
-    objects = _live(scene)
-    depsgraph = context.evaluated_depsgraph_get()
-    extra = []
-    for fn in (lambda: check_challenges(scene, objects), lambda: check_grind_curves(objects),
-               lambda: check_spawns(scene, objects, depsgraph), lambda: check_collision_scale(objects), lambda: check_materials(objects)):
-        try:
-            extra.extend(fn())
-        except Exception as error:  # a broken check must not hide the others
-            extra.append(Problem("warning", "a check failed: %s" % error))
+    _toggles = export_map.collection_restrictions(scene)
+    try:
+        objects = _live(scene)
+        depsgraph = context.evaluated_depsgraph_get()
+        extra = []
+        for fn in (lambda: check_challenges(scene, objects), lambda: check_grind_curves(objects),
+                   lambda: check_spawns(scene, objects, depsgraph), lambda: check_collision_scale(objects),
+                   lambda: check_materials(objects), lambda: check_toggles(context)):
+            try:
+                extra.extend(fn())
+            except Exception as error:  # a broken check must not hide the others
+                extra.append(Problem("warning", "a check failed: %s" % error))
+    finally:
+        _toggles = None
     known = {(p.text.lower(), p.object) for p in problems}
     problems += [p for p in extra if (p.text.lower(), p.object) not in known]
     problems.sort(key=lambda p: 0 if p.severity == "error" else 1)

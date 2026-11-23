@@ -256,6 +256,28 @@ class S3_OT_add_collision(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class S3_OT_show_outliner_toggles(bpy.types.Operator):
+    bl_idname = "s3.show_outliner_toggles"
+    bl_label = "Show Toggles in Outliner"
+    bl_description = ("Show the camera and arrow columns in every Outliner: camera off = not drawn in the game, "
+                      "arrow off = not solid in the game")
+
+    def execute(self, context):
+        count = 0
+        for window in context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type != "OUTLINER":
+                    continue
+                for space in area.spaces:
+                    if space.type == "OUTLINER":
+                        space.show_restrict_column_render = True
+                        space.show_restrict_column_select = True
+                        count += 1
+                area.tag_redraw()
+        self.report({"INFO"}, "Camera and arrow columns shown in %d Outliner%s" % (count, "" if count == 1 else "s"))
+        return {"FINISHED"}
+
+
 # ---- challenges
 class S3_OT_add_challenge(bpy.types.Operator):
     bl_idname = "s3.add_challenge"
@@ -513,7 +535,7 @@ class S3_OT_play(bpy.types.Operator):
 
 classes = (
     S3_OT_mark_grind, S3_OT_clear_grind, S3_OT_select_grind,
-    S3_OT_add_spawn, S3_OT_add_oob, S3_OT_add_rail, S3_OT_add_collision,
+    S3_OT_add_spawn, S3_OT_add_oob, S3_OT_add_rail, S3_OT_add_collision, S3_OT_show_outliner_toggles,
     S3_OT_add_challenge, S3_MT_add_challenge, S3_OT_add_part, S3_OT_generate_gates, S3_OT_select_challenge, S3_OT_select_parent,
     S3_OT_pick_trick, S3_OT_clear_trick, S3_OT_refresh_tricks,
     S3_OT_check_map, S3_OT_focus_object, S3_OT_bake_lighting, S3_OT_play,

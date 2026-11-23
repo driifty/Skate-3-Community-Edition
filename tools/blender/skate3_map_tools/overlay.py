@@ -15,9 +15,10 @@ RAIL = (1.0, 0.5, 0.05, 1.0)
 LEDGE = (1.0, 0.9, 0.1, 1.0)
 COPING = (0.1, 0.9, 1.0, 1.0)
 GRIND_COLOURS = {"rail": RAIL, "ledge": LEDGE, "coping": COPING}
+AUTO = (0.85, 0.35, 1.0, 1.0)   # a grind line the auto-spliner found
 SPAWN = (0.3, 1.0, 0.3, 1.0)
 OOB = (1.0, 0.1, 0.1, 1.0)
-MAX_MESH_EDGES = 400000
+EDIT_AUTO_LIMIT = 20000         # faces: a bigger mesh gets no found lines while it is in Edit Mode (they come back after)
 
 _UNIT_CORNERS = [Vector((x, y, z)) for z in (-1, 1) for y in (-1, 1) for x in (-1, 1)]
 _BOX_EDGES = [(0, 1), (1, 3), (3, 2), (2, 0), (4, 5), (5, 7), (7, 6), (6, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
@@ -91,35 +92,18 @@ def polyline_to_segments(points):
     return out
 
 
-def mesh_grind_segments(obj, depsgraph):
-    """Marked s3_grind edges of the evaluated mesh as world-space point pairs (Vectors)."""
-    import numpy as np
-    evaluated = obj.evaluated_get(depsgraph)
-    mesh = evaluated.to_mesh()
-    try:
-        attribute = mesh.attributes.get(export_map.GRIND_ATTRIBUTE)
-        if attribute is None or attribute.domain != "EDGE" or len(mesh.edges) == 0 or len(mesh.edges) > MAX_MESH_EDGES:
-            return []
-        flags = np.zeros(len(mesh.edges), dtype=bool)
-        attribute.data.foreach_get("value", flags)
-        if not flags.any():
-            return []
-        edges = np.empty(len(mesh.edges) * 2, dtype=np.int32)
-        mesh.edges.foreach_get("vertices", edges)
-        edges = edges.reshape(-1, 2)[flags]
-        positions = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
-        mesh.vertices.foreach_get("co", positions)
-        positions = positions.reshape(-1, 3)
-        world = np.array(evaluated.matrix_world, dtype=np.float64)
-        pts = positions[edges.reshape(-1)].astype(np.float64)
-        pts = pts @ world[:3, :3].T + world[:3, 3]
-        return [Vector(p) for p in pts]
-    finally:
-        evaluated.to_mesh_clear()
-
-
-def _grind_colour(obj, default):
-    return GRIND_COLOURS.get(str(obj.get("s3_grind_type", default) or default).strip().lower(), RAIL)
+def rail_batches(context, lines):
+    """Adds every grind rail the game will have, as the exporter finds them: the curves and marked edges in their type's
+    colour, the auto-spliner's lines thinner in their own. Returns (the author's, the found ones) as counts."""
+    authored, auto = export_map.preview_rails(context, _state["rails"], visible_only=True, edit_limit=EDIT_AUTO_LIMIT)
+    for rails, width in ((authored, 4.0), (auto, 2.5)):
+        for rail in rails:
+            points = [Vector(p) for p in rail["points"]]
+            if rail["closed"]:
+                points.append(points[0])
+            colour = AUTO if rail["type"] == "auto" else GRIND_COLOURS.get(rail["type"].strip().lower(), RAIL)
+            lines.append((colour, width, polyline_to_segments(points)))
+    return len(authored), len(auto)
 
 
 def _facing(obj):
@@ -198,18 +182,19 @@ _BOUND = {(0, 0, 0): 0, (0, 0, 1): 1, (0, 1, 1): 2, (0, 1, 0): 3, (1, 0, 0): 4, 
 
 
 def build(context):
-    """Everything the overlay draws for the scene: {"lines": [...], "texts": [...]}. Never raises."""
+    """Everything the overlay draws for the scene: {"lines": [...], "texts": [...], "rails": (yours, found) or None}.
+    Never raises."""
     lines, texts = [], []
     try:
         scene = context.scene
-        depsgraph = context.evaluated_depsgraph_get()
+        toggles = export_map.collection_restrictions(scene)
     except Exception:
-        return {"lines": lines, "texts": texts}
+        return {"lines": lines, "texts": texts, "rails": None}
     for obj in scene.objects:
         try:
             if obj.hide_viewport or not obj.visible_get():
                 continue
-            role = export_map.role_of(obj)
+            role = export_map.role_of(obj, toggles)
             if role == "ignore":
                 continue
             if role == "spawn":
@@ -221,26 +206,54 @@ def build(context):
                 lines.append((OOB, 2.0, _bound_box_segments(obj)))
             elif role == "challenge":
                 challenge_batches(obj, lines, texts)
-            elif role == "grind" and obj.type == "CURVE":
-                colour = _grind_colour(obj, "rail")
-                for pts, _closed in export_map.sample_curve(obj):
-                    segs = polyline_to_segments(pts + ([pts[0]] if _closed else []))
-                    lines.append((colour, 4.0, segs))
-            if obj.type == "MESH" and role in {"both", "visual", "grind", "collision"}:
-                segs = mesh_grind_segments(obj, depsgraph)
-                if segs:
-                    lines.append((_grind_colour(obj, "rail" if role == "grind" else "ledge"), 4.0, segs))
         except Exception:
             continue
-    return {"lines": lines, "texts": texts}
+    counts = None
+    try:
+        counts = rail_batches(context, lines)
+    except Exception as error:
+        if not _state["failed"]:
+            _state["failed"] = True
+            print("Skate 3 overlay (rails):", error)
+    return {"lines": lines, "texts": texts, "rails": counts}
 
 
 # ---- drawing (GPU)
-_state = {"dirty": True, "data": None, "batches": None, "handles": [], "shader": None, "poly": False, "failed": False}
+_state = {"dirty": True, "data": None, "batches": None, "handles": [], "shader": None, "poly": False, "failed": False,
+          "rails": {}}  # rails: each mesh's grind lines, kept until its geometry changes (export_map.preview_rails)
 
 
-def mark_dirty(*_args):
+def mark_dirty(*args):
+    """Blender's handlers: something in the scene changed (scene, depsgraph), or a file was loaded."""
     _state["dirty"] = True
+    updates = getattr(args[1], "updates", None) if len(args) > 1 else None
+    if updates is None:
+        _state["rails"].clear()
+        return
+    shapes = set()
+    for update in updates:
+        if isinstance(update.id, bpy.types.Object):
+            if update.is_updated_geometry:
+                _state["rails"].pop(update.id.name, None)
+        elif isinstance(update.id, (bpy.types.Mesh, bpy.types.Curve, bpy.types.MetaBall)):
+            shapes.add(update.id.name)
+    if shapes:  # every object that shows a changed mesh (linked duplicates)
+        objects = getattr(args[0], "objects", None)
+        for name in list(_state["rails"]):
+            obj = objects.get(name) if objects is not None else None
+            if obj is None or (obj.data is not None and obj.data.name in shapes):
+                _state["rails"].pop(name, None)
+
+
+def touch():
+    """A setting of ours changed: draw again (the kept grind lines know which settings they were made with)."""
+    _state["dirty"] = True
+
+
+def rail_counts():
+    """(your grind rails, the found ones) as last drawn, or None before the overlay has run."""
+    data = _state["data"]
+    return data.get("rails") if data else None
 
 
 def _shader():
@@ -331,3 +344,4 @@ def unregister():
         if mark_dirty in handler:
             handler.remove(mark_dirty)
     _state.update(dirty=True, data=None, batches=None, shader=None)
+    _state["rails"].clear()

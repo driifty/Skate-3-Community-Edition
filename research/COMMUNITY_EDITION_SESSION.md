@@ -3,6 +3,50 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (afternoon): Locations list, restriction toggles, curves, the auto-spliner (branch `custom-maps`)
+
+Two requests from the user after the brief was finished:
+
+1. "make the custom maps load from the location thing like how dlc maps show up". Done, commit cd52069: every map
+   under `maps\` is a district of the Challenge Map's Locations tab, one row per spawn point; a row travels to the map
+   onto that spawn, and teleports inside it. Hidden runs: the list (maps after the DLC worlds), menu travel, the test
+   hook `SKATE3_TEST_TELEPORT`.
+2. "how hard would a autospliner be so that grinds work too, also allow manual splining where any curve is assumed to be
+   a spline / also need a way to make a a item as not collidable but rendered and vise versa ... / if in the blender
+   plugin have it as a restriction toggle only if thats possible dont go changing blenders SC". Done in the exporter
+   and the add-on (no game code changed: the found lines are ordinary rails in the exported file).
+
+Decisions (nobody to ask; the reasons):
+
+- **Restriction toggles.** An add-on cannot add a column to the Outliner's restriction toggles (they are fixed in
+  Blender's source, which the user said not to change), so two of the existing ones are given a meaning in the game:
+  camera (`hide_render`) off = not drawn, still solid; arrow (`hide_select`) off = not solid, still drawn; both off,
+  the monitor off or an unticked collection = left out. Collections pass their toggles down. The camera is the
+  natural one for "not rendered"; the arrow is the only other spare one (the eye is used all day for hiding things
+  while working, so it means nothing here). Cost: an object with the arrow off cannot be clicked in the 3D view, and
+  both toggles have an everyday use (an unselectable floor, a helper kept out of renders). So: `s3_role` = `visual` /
+  `collision` still says it outright (the panel's Role), and Check My Map lists what the toggles switch off.
+- **Every curve is a rail**, as asked. Kept out: a curve whose `s3_role` is `both` (scenery), challenge routes and
+  parts (they have their own role), and a curve that is only another curve's bevel or taper shape (it would be a
+  mystery 8 cm rail at the origin). A bevelled curve is its tube as well (drawn and solid by the same toggles) with the
+  rail lifted to the tube's top; before, an explicit `s3_role = grind` on a bevelled curve meant "rail only": dropped,
+  because the panel's dropdown shows "Grind Rail" for both cases and they must not behave differently.
+- **The auto-spliner lives in the exporter**, not the game: Blender has the mesh's real topology (which edges share
+  faces), the add-on can draw exactly what the game will get (`preview_rails` is the same code), and the game needs no
+  new path. Rules and numbers are in `research/CUSTOM_MAPS.md` "The auto-spliner". It is on by default; a mesh with
+  hand-marked edges keeps only those unless set to Always; a found line along an authored rail is dropped.
+- The example's ledge is no longer marked by hand: the map shows both ways (the manual pad is marked, the ledge,
+  platform and bank are found).
+
+Checked: the add-on's 15 tests on Blender 4.2.23 and 5.2.0 (toggles on objects and collections, curves bare / bevelled
+/ profile / scenery, the auto-spliner on the example and on a round bar and a post, the overlay's lines equal to the
+export's). Hidden muted runs (results in `research/CUSTOM_MAPS.md` "Measured"): the ledge grind on found edges is tick
+for tick the hand-marked one; a bar with no curve grinds; a wall with the arrow off is drawn and rolled through; the
+same wall untouched stops the skater; a box with the camera off holds the skater and is not drawn.
+
+A viewer of another build (`skate 3 cpp\.TESTING BUILDS\builds\bugfix-nov20b`) was running during the checks: someone
+else's, left alone; the run helper's one-at-a-time guard now counts only this build's viewer.
+
 ## Checkpoint 2026-11-23 (later), every challenge type (branch `custom-maps`)
 
 Committed: 4ae63d1 (Blender side), 55a0dae (game side: loader, collision, lighting, rails, Own the Spot). In the working

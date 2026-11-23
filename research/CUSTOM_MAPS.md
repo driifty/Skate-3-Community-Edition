@@ -1,14 +1,16 @@
 # Custom maps from Blender (Community Edition)
 
 Status (2026-11-23, branch `custom-maps`): maps load, draw, collide and grind; every challenge type of the add-on runs
-on the retail game's own script. This file is the contract between the three parts: the Blender add-on
+on the retail game's own script; maps are listed in the Challenge Map's Locations tab; grind lines are found on the
+geometry (the auto-spliner); drawn / solid follow Blender's restriction toggles. This file is the contract between the three parts: the Blender add-on
 (`tools/blender/skate3_map_tools/`), the exporter the game runs (`export_map.py` in that folder) and the game's loader.
 Working notes of the session are in `research/COMMUNITY_EDITION_SESSION.md`.
 
 ## How a map reaches the game
 
-1. A map is a `.blend`. The game is started on it (`skate3_deck_viewer retail maps\ExamplePlaza\ExamplePlaza.blend`, or
-   picked from the map list, which shows every `.blend` under `maps\`).
+1. A map is a `.blend`. The game is started on it (`skate3_deck_viewer retail maps\ExamplePlaza\ExamplePlaza.blend`),
+   or picked in the game: the Challenge Map's Locations tab and skate.Park's New Park both list every `.blend` under
+   `maps\`.
 2. The game looks for the map's cache, `local\cache\maps\<name>-<key>.s3cm`, keyed on the .blend's path, size and time.
    If there is none it runs Blender in the background: `blender -b <map.blend> --python export_map.py -- <cache>`.
    Blender applies modifiers and geometry nodes, so the game gets what the viewport shows. The exporter is built into
@@ -38,6 +40,8 @@ files at run time. The cache holds only the player's own .blend content.
 | The leader's route and the racers' lines | `tools/deck_viewer/custom_challenge_lines.hpp` (`challenge_lines_hook` in `challenge_ai_lines.hpp`) |
 | S.K.A.T.E. boxes in Party Play | `tools/deck_viewer/custom_party_play.hpp`, `party_play::Host::Custom` |
 | The map's picture in the map list | `export_map.py render_preview` (chunk `PREV`), `PauseMenuHost::add_custom_map_picture` |
+| The maps in the Challenge Map's Locations tab | `custom_challenges::map_district` (one district per map, one row per spawn), `MissionHost::set_custom_maps`, `main.cpp` (`custom_districts`), `custom_map_last_markers` (a map that is not loaded: only INFO and OBJS of its cache are read) |
+| Drawn / solid from the toggles, every curve a rail, the auto-spliner | `export_map.py`: `restrictions`, `geometry_role`, `role_of`, `curve_rails`, `mesh_rails`, `auto_grind_lines`, `drop_along`; `preview_rails` is the same for the add-on's overlay |
 | The trick list for the add-on | `tools/deck_viewer/trick_dump.hpp` (`--dump-tricks`) |
 
 **Drawing.** The drawn meshes become an ordinary world map (`assets::SkateMap`) and go through the world renderer like a
@@ -71,9 +75,17 @@ picks the audio tag (bits 0..6): the first row of the game's own `AudioSurfaceMa
 one the surface names. So wheel, landing and grind sounds and the friction profiles come from the same tables as in
 the retail worlds. An `out_of_bounds` mesh is physics type 6, the retail respawn floor.
 
-**Grinds.** Rails are the map's own polylines (curves with the grind role, chains of marked mesh edges). They go to the
-grind system as authored rails, like a converted map's. Rail, ledge and coping are not different data in TU3: the game
-tells them apart by the collision around the rail.
+**Grinds.** Rails are polylines in the exported file: every curve, chains of marked mesh edges, and the lines the
+exporter's auto-spliner finds on the solid geometry (below). They go to the grind system as authored rails, like a
+converted map's. Rail, ledge and coping are not different data in TU3: the game tells them apart by the collision
+around the rail. The game does nothing new for the found lines: they are rails in the file like the others (type
+`auto`).
+
+**Locations.** Every `.blend` under `maps\` is a district of the Challenge Map's Locations tab, after the retail and DLC
+worlds: its title is the map's, its rows are the spawn points ("Start" for the default one). A row's id is
+`fe:cm_<map>_<spawn>`; picking one travels to the map and puts the skater on that spawn, and inside the map it
+teleports. The rows of a map that is not loaded come from its last export in the cache; a map that has never been
+exported has the one row "Start".
 
 **Challenge boxes.** A box runs a retail challenge of its type as its template: the retail state graph and records are
 used unchanged; the catalogue entry is the template's with the box's own shapes on the template's trigger volume ids
@@ -87,12 +99,17 @@ reads the run's log. Results of 2026-11-23:
 
 | Check | Result |
 | --- | --- |
-| Export | Blender 5.2 runs in the background in 2.5 s; the second start reads the cache; 476 drawn / 488 solid triangles, 8 materials, 7 rails |
+| Export | Blender 5.2 runs in the background in 2.5 s; the second start reads the cache; 476 drawn / 488 solid triangles, 8 materials, 14 rails (5 drawn by hand, 9 found) |
 | Collision build | 1400 edges matched (88 of them by the resting-edge stage), 64 open (the floor's outer border and free edges) |
 | `seams_flat` | 51 m straight across ten floor seams at up to 8.4 m/s: the deck's height never changes (largest step per tick 0.00000 m), vertical speed 0.000 m/s at every seam, state stays 100 (riding) |
 | `bank_foot` | the bank stands on the floor with no shared vertices and no bottom face: the board rolls from the floor onto it with no bump or stall (vertical speed rises over six ticks as the trucks enter), rides to the top and off the back, lands riding |
-| `grind_ledge` | ollie onto a marked ledge edge: grind state 401 (50-50) for 85 ticks along 5.5 m of the ledge, 403 at its end, a riding landing |
+| `grind_ledge` | ollie onto the ledge, whose edges nobody marked (the auto-spliner found them): grind state 401 (50-50) for 85 ticks along 5.5 m of the ledge, 403 at its end, a riding landing. Tick for tick the same as when the edges were marked by hand |
 | `grind_rail` | ollie onto the curve rail: grind state 401 for 45 ticks, off the end, a riding landing |
+| A bar with no curve | test map: the example without its Rail curve, so the 5 cm mesh bar has only the line the auto-spliner finds along its top. The same script: grind state 401 for 45 ticks, as on the curve |
+| Drawn only (arrow toggle off) | test map: a 6 x 2 m wall across the seam check's path with its arrow off. It is drawn (still), and the skater rolls through it at tick 180 with no change in height or speed |
+| Drawn and solid | the same wall 10 m further on, untouched: the skater stops at it (0.45 m before its face, speed 0) |
+| Solid only (camera toggle off) | test map: a 4 x 4 x 0.5 m box with its camera off. Nothing is drawn there (still); the skater dropped over it rides at deck height 0.5875 m = the box's top plus the board |
+| Locations list | from University: Challenge Map > Locations lists the maps after the DLC worlds; a row travels to the map (4.8 s with a fresh export) and puts the skater on that spawn; a second row teleports inside the map |
 | `quarter_pipe` | rolls into the transition with no bump at its foot, airs out of the lip (59 ticks in the air) and lands riding |
 | Out of bounds | rolling off the floor's edge onto the out-of-bounds mesh respawns the skater at the map's spawn (state 702) |
 | `world_collision_bake` (ctest) | 22 checks: flat seams, T junctions, a ramp resting on a floor, touching boxes |
@@ -125,7 +142,8 @@ in a row; a trick of the right group, the wrong group, any group, outside the bo
 
 Sign-up markers: every box has the glowing sign-up ribbon of its type over its start (10 drawn on the example map).
 
-Not measured by a script: how riding feels by hand, wheel and grind sounds by ear (the surface words are logged:
+Not measured by a script: the auto-spliner on a large hand-made map (it ran on the example, the test shapes of the
+add-on's tests and the test map above), how riding feels by hand, wheel and grind sounds by ear (the surface words are logged:
 `CUSTOM_MAP surface ...`), lip tricks on the coping, a challenge won by actually skating it (the objectives were
 forced or the scores scripted, except the Hall of Meat bail), a full S.K.A.T.E. game.
 
@@ -145,28 +163,79 @@ property (`obj["s3_role"]`). The add-on only makes them pleasant to edit.
 | --- | --- | --- |
 | `s3_title` | the map's name in the game's lists | the file name |
 | `s3_sky` | the retail world whose sky, sun and exposure the map borrows: `University`, `DownTown`, `Industrial`, or any world name the game knows | `University` |
+| `s3_auto_grind` | off: the auto-spliner finds nothing on this map | on |
+| `s3_auto_grind_angle` | how sharply the surface must turn at an edge for it to be a grind line, in degrees | 30 |
+| `s3_auto_grind_min_length` | found lines shorter than this are left out, in metres | 0.75 |
 
 ### Object: `s3_role`
 
 | Role | For | Meaning |
 | --- | --- | --- |
-| (empty) / `both` | meshes | drawn and solid (the default for a mesh) |
-| `visual` | meshes | drawn, not solid |
+| (empty) / `both` | meshes | drawn and solid, unless a restriction toggle says otherwise (below). On a curve: scenery, not a rail |
+| `visual` | meshes | drawn, not solid (whatever the toggles say) |
 | `collision` | meshes | solid, not drawn (a simpler collision shape for a detailed mesh) |
 | `out_of_bounds` | meshes | not drawn; touching it puts the skater back on the map |
-| `grind` | curves, meshes | every spline / edge is a grind rail (a bare curve is one by default) |
+| `grind` | curves, meshes | every spline / edge is a grind rail (every curve is one without being told) |
 | `spawn` | empties | a spawn point; `s3_default` marks the one the map starts at |
 | `challenge` | any | a challenge box (below) |
 | `challenge_part` | any | a child of a challenge box; `s3_part` says what it is |
 | `ignore` | any | not exported |
 
 Other object properties: `s3_grind_type` (`rail`, `ledge`, `coping`: for the checks and the editor's colours; the game
-tells them apart by the shape around the rail), and any `s3_*` property is passed to the game as text.
+tells them apart by the shape around the rail), `s3_auto_grind` (`on` / `off`: the auto-spliner for this mesh; unset =
+on unless the mesh has marked edges), and any `s3_*` property is passed to the game as text.
+
+### Object: Blender's restriction toggles
+
+Drawn and solid are also read from two of Blender's own toggles (the Outliner's restriction columns; `hide_render` and
+`hide_select` in Python), on the object or on every collection that holds it. No property of ours and no change to
+Blender: an add-on cannot add a column to the Outliner, so the two existing ones that fit are used.
+
+| Toggle | Off means |
+| --- | --- |
+| camera (`hide_render`) | not drawn in the game; still solid |
+| arrow (`hide_select`) | not solid in the game; still drawn |
+| both | left out of the map |
+| monitor (`hide_viewport`), or a collection unticked in the view layer | left out of the map |
+
+The eye (hidden in the viewport, H) changes nothing. An object in several collections is switched off by its
+collections only when all of them are. `s3_role` = `visual` or `collision` says it outright and wins over the toggles;
+the add-on's Role "Drawn and Solid" also switches the object's own two toggles back on. The add-on's Check My Map
+lists the objects the toggles make not solid, not drawn or left out (one line per kind), because both toggles have
+another everyday use in Blender (keeping something unclickable, keeping a helper out of renders).
+
+### Curves
+
+Every curve is a grind rail: each spline is one rail, sampled as Blender draws it. A curve with a bevel or an extrusion
+is drawn and solid as its tube too (by the same toggles; both off = a rail only) and its rail is lifted onto the top of
+the tube. Not rails: a curve whose `s3_role` is `both` (scenery), a challenge's route or part, and a curve that is only
+the bevel or taper shape of another curve.
+
+### The auto-spliner
+
+`export_map.py auto_grind_lines`, on every solid mesh (`both` / `collision`; not on a curve's tube, whose curve is its
+rail). HOST: TU3 has no such thing, its rails are authored data. It finds, in world space:
+
+- **Bars.** A connected part of the mesh no thicker than 0.15 m around its long axis, at least the shortest length
+  long, not flat (a decal) and not standing up (a post): one line along its top, whatever its cross-section.
+- **Edges.** An edge with exactly two faces whose normals differ by the edge angle (30 degrees) or more, convex, with
+  its open side up (the bisector of the two normals at least 0.35 up) and not running up a wall (at most 0.75 of its
+  direction vertical). Such edges are chained, cut where the chain bends more than 35 degrees, and dropped when shorter
+  than the shortest length. Two lines that run side by side less than 0.2 m apart (a thin wall's two top edges) become
+  one down the middle.
+- Nothing on a material whose surface is `stairs`, `grass`, `dirt`, `sand`, `gravel` or `water`, and nothing on the
+  border of an open mesh (an edge with one face).
+- A found line that runs within 0.25 m of a rail the author made (a curve over a bar, marked edges), all along, is
+  left out. A mesh with marked edges gets only those unless its `s3_auto_grind` is `on`.
+
+Known limits: a round rail that bends is found only where it is straight enough to be a bar (make it a bevelled
+curve); stairs made without the `stairs` surface get a line on every step; a ledge modelled with a bevelled (rounded)
+edge finer than the edge angle has no single sharp edge to find (lower the angle, or mark it).
 
 ### Mesh
 
 - An edge attribute `s3_grind` (boolean): the marked edges are grind rails (ledge edges, coping). Chains of marked edges
-  become one rail each.
+  become one rail each. A mesh with marked edges is left alone by the auto-spliner.
 - A UV map called `Lightmap`: the second UV set, for baked lighting (no overlaps, inside 0..1).
 
 ### Material
