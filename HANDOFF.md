@@ -12,6 +12,8 @@ PLAYTEST BUG PASS bugfix-nov20b, round 5 (2026-11-23, same side session; NOT mer
 - FIXED after all: the user's recording (research/private/tu3/hurtbounce-realrun/user) bounces at 8710; replayed in the port
   with this fix it bounces the same (deck peak 6.12 m vs TU3 6.04, launch 10.9 vs 10.8 m/s); without it, no bounce. The clip
   reconstruction lacked the marker speed, the D-pad right taps and B + LT at takeoff. Clip: port_hurt_bounce.mp4 there.
+- TESTER EXE: .TESTING BUILDS/hurt_bounce_test.exe = build 694939, branch 26b1c15d (playtest preset, packed, renamed; loose,
+  dropped next to skate 3.exe). Packed exe = dev build on the same run (509 identical trace lines); renders right.
 - Later (controller on): TU3 runs of that input do NOT bounce either; the port matches them tick for tick (notes table;
   recordings research/private/tu3/hurtbounce-realrun). Needs the user's own recording of a hurt bounce.
 

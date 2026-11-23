@@ -329,3 +329,10 @@ User: "she still doesnt have the tazer in her hand also, when you get tazered th
   bounce (103 at 215, lands at 248). Clip: research/private/tu3/hurtbounce-realrun/port_hurt_bounce.mp4 (Air Height 5.8 m,
   Air Distance 20.7 m on the HUD).
 - So bit 15 was the whole fix; the earlier "not the bounce yet" came from the wrong input.
+- TESTER EXE (user: "build me a exe to send to a playtester that can do these, just need the exe no other files"):
+  `.TESTING BUILDS\hurt_bounce_test.exe`, build id 694939, branch 26b1c15d (playtest preset in
+  `.TESTING BUILDS\builds\bugfix-nov20b-playtest`, packed by tools/make_playtest.py, renamed; md5 f74d8c25c0cf...). Loose, like
+  pop_skate_3_test.exe: players drop it next to `skate 3.exe` in their playtest folder. Checked in a scratch playtest folder on M:
+  (deleted): starts as 694939 with the packed files unpacked, 600 frames, clean shutdown; screenshot renders right (no magenta);
+  the user's hurt bounce input at a flat University spot gives byte-identical STATE / POS lines (509) in the packed exe and the
+  dev test build. The packed exe always loads University, so the Skate School bounce itself was checked on the dev build only.
