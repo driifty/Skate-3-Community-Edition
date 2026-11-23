@@ -15211,8 +15211,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         settings.zombie=session.cheats.zombie&&session.active; // ==== cheat codes ==== IsZombieMode 826C1438 (free skate && flag)
                         settings.miniskaters=session.cheats.miniskaters&&session.active;settings.hoverboards=session.cheats.hoverboards&&session.active; // the pose pass 0x8278E270 runs on every skater
                         settings.player_character=session.active?session.recipe:character_model.stem().string(); // IsRecipeUsedByPlayer 82461790
+                        settings.free_play=session.active; // ==== Free Play ==== no ambient pros (lw::System::update)
                         if(menu){auto& m=menu->freeskate_options_model(); // normalized densities -> the sliders' ten bars (825AD680 / 825AD6F8)
-                            settings.traffic=assets::FreeSkateOptionsScreen::displayed_bars(m.traffic);settings.pedestrians=assets::FreeSkateOptionsScreen::displayed_bars(m.pedestrians);settings.ai_skaters=m.ai_skaters;}
+                            settings.traffic=assets::FreeSkateOptionsScreen::displayed_bars(m.traffic);settings.pedestrians=assets::FreeSkateOptionsScreen::displayed_bars(m.pedestrians);settings.ai_skaters=!session.active||m.ai_skaters;} // the AI byte counts only in Free Play (aiOption 8245C708: gameMode 3, else 1)
                         const auto& d=lab.body();
                         // The skater the population reacts to is local_skater: the board while the skater is on it or beside it,
                         // the skater's own body once he's away from it. Before 2026-11-12 this was always the board, so a ragdoll or a

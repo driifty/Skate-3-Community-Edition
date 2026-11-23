@@ -1,3 +1,12 @@
+PLAYTEST BUG PASS bugfix-nov20b, round 4 (2026-11-23, same side session, branch at main d46853d8; NOT merged, not pushed).
+- User: "going into freeplay does not get rid of ai skaters" (asked: the pros riding around) and "peds should dissapear in cutscenes"
+  (asked: already fine; their run was on the test build from before main's cutscene ped hiding 1214b0f1).
+- Free Play: lw::Settings::free_play (main.cpp session.active) turns the ambient pros off; Call Skater skaters stay. HOST rule per
+  the user: two TU3 traces found no such code (side notes bugfix-nov20b-freeplayai / -freeplayamb.md). The Free Play AI byte now
+  counts only in Free Play (aiOption 8245C708). Test key SKATE3_LW_DIAG free_play=1.
+- research/LIVING_WORLD.md R7 corrected: ShouldPreventAmbientSkatersCurrently has no cutscene condition (it is the zombie cheat).
+- Checks: ctest 223 / 223; hidden runs fpa / fpb (no pros; a called skater rides). Free Play arrivals hold the sim headless.
+
 MAIN PUSHED TO GITHUB (2026-11-22, the nate-pop side session; user: "Yes, push" to "Push main to GitHub as well?").
 - GitHub main had one commit local main lacked, Drifty's 6de388fb (water is not solid, the camera ignores it). Merged into
   main here (only HANDOFF.md conflicted, every entry kept), build-main Release rebuilt, ctest 223 / 223, then pushed. No force.

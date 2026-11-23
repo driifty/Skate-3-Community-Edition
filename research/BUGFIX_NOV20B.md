@@ -242,3 +242,28 @@ User: "she still doesnt have the tazer in her hand also, when you get tazered th
   stamp timer). That change moved the central HUD timers to seconds (hud_clock), so the taze HUD text now hides at
   hud_clock + 3 s (d9f8cb40; a hidden taze run logs it shown at the hit and "HUD_CENTRAL hidden" after). Merged --no-ff as
   b512c310, locally only (not pushed). Branch, worktree, test build and launcher are kept for more items.
+
+## Round 4 (2026-11-23; user: "going into freeplay does not get rid of ai skaters", "also peds should dissapear in cutscenes")
+
+- Branch fast-forwarded to main d46853d8. TU3 trace: side-session notes bugfix-nov20b-freeplayai.md.
+- TU3 (RECOVERED): Career -> Free Play ("Go Skate!", sub_82706938 -> 82706B40 gameMode 3) unloads the challenge assets / challenge AI
+  and career sign-ups are filtered out by the game-mode signature (Free Play 2, Career 4). Ambient AI skaters STAY at the default
+  Free Play option (AI Skaters On, sGameInfo+340 = 1); with it Off every non-reserved ambient skater goes at once; Call Skater
+  (reserved) skaters stay. Port: sign-up characters and indicators already off in Free Play (MissionHost freeplay_), the leaders
+  are loaded but only placed by a challenge start; ambient skaters ride as in TU3 at defaults. So the port matches TU3 by these
+  rules: which skaters the user saw is asked (not reproducible headless: the Free Play arrival holds the sim in hidden runs).
+- CORRECTION: ShouldPreventAmbientSkatersCurrently 8245C4A8 has NO cutscene condition (the 4th is IsZombieMode 826C1438;
+  LIVING_WORLD.md R7 fixed). TU3's NIS start freezes the sim (PauseMan 0xC) and calls nothing in the census / pedestrians /
+  vehicles; no per-entity hide rule found. The port's HOST rule hides the ambient pedestrians during a story / challenge NIS
+  (since main 1214b0f1; the user's run of 2026-11-22 was on a test build from before that merge).
+- Hidden run nis1 (--play-movie nis:02_Reda_Passes_Baton): ambient peds hidden; still visible: the scene's own 4 cast
+  passers-by (livingworld cast entries, drawn with the default red / blue tint) and the ambient AI skaters. Asked the user which.
+- The user (2026-11-23, asked which): in Free Play the PROS RIDING AROUND should go; the cutscenes are "already fine" (their run
+  was on the old test build; street peds hidden is enough). Second trace (bugfix-nov20b-freeplayamb.md): NOT FOUND in TU3 - the
+  recipe preload (sub_8245B400, budget +600 = 2 from GameLoad 826D9AC0), recipe filters (IsRecipeUsable / IsRecipeUsedByPlayer),
+  the +610 allow flag (an FE backdrop state's enter / exit, 1 in gameplay) and the path query have no Free Play test; by the
+  code the pros ride in Free Play when its AI byte is 1. Port: HOST rule per the user: lw::Settings::free_play (main.cpp:
+  session.active) turns the ambient pros off in Free Play; called skaters stay (reserved slots, as TU3 keeps them with the option
+  Off). Also the Free Play AI byte now counts only in Free Play (aiOption 8245C708: 1 outside gameMode 3). Test key
+  SKATE3_LW_DIAG free_play=1 (a headless Free Play arrival holds the sim). Checks: hidden runs fpa (0 AI skaters over 900 ticks;
+  Career runs have 3 by tick 300), fpb (--lw-skate-with danny_way: he rides); ctest 223 / 223.
