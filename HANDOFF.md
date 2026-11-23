@@ -18,7 +18,9 @@ over there then dont merge it into main on skate cpp just delete it", and "dont 
   no game joined or made). One Example Plaza start lost the Vulkan device at frame 2 (VkResult -4); three more were clean.
 - In skate 3 cpp: branch `online` DELETED, not merged into its main (main untouched, d46853d8). Worktrees skate3-online and
   skate3-online-user removed after their junctions into skate 3 cpp (private, work, src\generated, research\private) were unlinked;
-  the targets are intact. GitHub's l-S4M-l/skate3-cpp still has its `online` branch (4111fd1); this main is not pushed.
+  the targets are intact.
+- PUSHED (user: "Push and delete both"): this main to Drifty's fork (abc8543 -> 01228d0, fast-forward, no force), then the
+  `online` branch DELETED on GitHub l-S4M-l/skate3-cpp (it was 4111fd1, which this main holds). Online play now lives only here.
 
 COMMUNITY EDITION: BUTTON PROMPTS FOLLOW THE PAD, PLAYSTATION PICTURES FROM THE PS3 COPY (2026-11-23, the Community Edition
 session; user: "controller input detector to change the on screen button types ps/xb / pull the ps3 controller buttons from my

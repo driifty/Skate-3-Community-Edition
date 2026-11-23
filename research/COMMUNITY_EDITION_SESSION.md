@@ -11,7 +11,8 @@ the online key in the repo btw". Done: d8c631d (button prompts), main = the one 
 29da793 (merge of online 4111fd1), 3502be3 (Skate 3 skies). skate 3 cpp: branch `online` and its two worktrees deleted, its main
 untouched. HANDOFF.md has the details. Decisions: Drifty's two branches stay unmerged (his work, not ours); GitHub's skate3-cpp
 `online` branch is left (deleting it there, and pushing this main, wait for the user's word: until this main is pushed that
-GitHub branch is the only copy of the online work off this PC).
+GitHub branch is the only copy of the online work off this PC). The user then said "Push and delete both": main pushed to the
+fork (01228d0), GitHub skate3-cpp's `online` deleted after checking this main holds its 4111fd1.
 
 ## Checkpoint 2026-11-23 (later): button prompts by the pad in use, PlayStation pictures from the PS3 copy
 
