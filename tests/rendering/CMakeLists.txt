@@ -143,10 +143,14 @@ if(WIN32)
   target_compile_definitions(skate3_host_graphics_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 if(WIN32 AND SKATE3_BUILD_DECK_VIEWER) # skate3_modding is built with the deck viewer
-  # HOST: the mod system with the bundled example mods (mods/) against the real front end (run by hand from the drop-in sandbox).
+  # HOST: the built-in Community Edition mods (modding/) against the real front end, with no window or GPU. It reads the front
+  # end from the prepared game files (db.big, the mapped TU3 image), so it is a ctest only where those exist.
   add_executable(skate3_mods_check mods_check.cpp)
   target_link_libraries(skate3_mods_check PRIVATE skate3_modding skate3_assets skate3_debug_viewer Xinput winmm)
-  target_compile_definitions(skate3_mods_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN "SKATE3_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+  target_compile_definitions(skate3_mods_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  if(SKATE3_HAVE_GAME_FILES)
+    add_test(NAME mods_builtin COMMAND skate3_mods_check)
+  endif()
 endif()
 # RenderWare Audio Core and the EA middleware on it: a C++ port of Wispp's skate2-audio (research/AUDIO_CORE_PORT.md).
 # Each test runs its port-side checks without data; the retail-data checks take the game files as arguments.

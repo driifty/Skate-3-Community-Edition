@@ -1,9 +1,0 @@
-{
-  "id": "graphics-overhaul",
-  "name": "Graphics Overhaul",
-  "version": "1.9.2",
-  "author": "Skate 3 Community Edition",
-  "description": "Dynamic lighting and shadows, custom HDRI skies (drop an .hdr or .exr on the game), street lamps that light up at night, live reflections, a street lamp and spotlight editor, fog and light bloom and a free debug camera. Game Settings > Mods > Graphics Overhaul and Control Settings > Debug Camera.",
-  "api": 1,
-  "main": "main.lua"
-}

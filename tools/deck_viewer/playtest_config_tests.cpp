@@ -180,6 +180,31 @@ int main() {
         config = pc::load(poll);
         require(!config.pad_poll_hz, "a bad pad poll rate is ignored");
 
+        // ==== mods ==== [mods] graphics_overhaul / hud_colours / custom_logos: the default file has all three on; a file names
+        // only the ones it wants to set; save_mod changes one line, adds a missing key under [mods], or adds the block.
+        config = pc::load(fresh);
+        require(config.mods.size() == 3, "default file names the three mods");
+        for (const auto& [key, on] : config.mods) require(on, "default file has every mod on");
+        const auto mods = dir / "mods.ini";
+        write_bytes(mods, "max_fps = 120\n[mods]\nhud_colours = off  # no recolour\n[dev]\ndebug_camera = on\n");
+        config = pc::load(mods);
+        require(config.mods.size() == 1 && config.mods[0].first == "hud_colours" && !config.mods[0].second, "a mod switched off reads; the others are unset");
+        require(pc::save_mod(mods, "hud_colours", true), "save an existing mod key");
+        require(read_bytes(mods) == "max_fps = 120\n[mods]\nhud_colours = on  # no recolour\n[dev]\ndebug_camera = on\n", "only that line changed, its comment kept");
+        require(pc::save_mod(mods, "graphics_overhaul", false), "save a missing mod key");
+        require(read_bytes(mods) == "max_fps = 120\n[mods]\ngraphics_overhaul = off\nhud_colours = on  # no recolour\n[dev]\ndebug_camera = on\n", "a missing key goes under [mods]");
+        config = pc::load(mods);
+        require(config.mods.size() == 2 && !config.mods[0].second && config.mods[1].second && config.debug_camera && *config.debug_camera, "both read back, other keys kept");
+        const auto bare = dir / "bare.ini";
+        write_bytes(bare, "max_fps = 60\r\n");
+        require(pc::save_mod(bare, "custom_logos", false), "save into a file with no [mods]");
+        config = pc::load(bare);
+        require(config.mods.size() == 1 && config.mods[0].first == "custom_logos" && !config.mods[0].second && config.max_fps && *config.max_fps == 60.f, "the block is added and reads");
+        require(read_bytes(bare).find("[mods]\r\ncustom_logos = off\r\n") != std::string::npos, "with the file's line endings");
+        write_bytes(mods, "graphics_overhaul = maybe\n");
+        config = pc::load(mods);
+        require(config.mods.empty(), "a bad mod value is ignored");
+
         std::filesystem::remove_all(dir);
         std::cout << "playtest_config_tests: " << checks << " checks passed\n";
         return 0;

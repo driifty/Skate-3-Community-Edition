@@ -14,7 +14,7 @@ namespace skate3::assets {
 // Host-only stamp references stored in the existing user-generated stamp field.
 // Keep the historical prefix so existing saved PNGs continue to load.
 inline constexpr std::string_view local_cas_graphic_prefix = "local-png:";
-// HOST (mod system: game.cas.set_custom_logos): the Custom Logos picker is shown in Edit Skater's graphic categories only while a
+// HOST (the Custom Logos mod): the Custom Logos picker is shown in Edit Skater's graphic categories only while a
 // mod has it on (off = retail). Takes effect the next time Edit Skater opens.
 bool local_cas_graphics_enabled();
 void set_local_cas_graphics_enabled(bool);

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// HOST (mod system, research/modding/MOD_SYSTEM.md): the engine side of lighting, custom HDRI skies, the debug camera and the
-// mouse lock. Retail until a mod changes it (game.renderer / game.camera / game.window); mods keep their own settings and menus.
+// HOST (the built-in mods, research/modding/MOD_SYSTEM.md): the engine side of lighting, custom HDRI skies, the debug camera and the
+// mouse lock. Retail until a mod changes it (Graphics Overhaul, Custom Logos' Mouse Lock); mods keep their own settings and menus.
 //  - dynamic_lighting: the baked lightmap is switched off and the world is lit live by the sun and the sky (render/host_sky.hpp).
 //  - dynamic_shadows: the cascade, world and park shadow passes and the board's deck shadow.
 //  - sky: an equirectangular HDRI file (.hdr Radiance RGBE, or .exr: scanline, NONE / RLE / ZIPS / ZIP, HALF / FLOAT), decoded on a
@@ -38,8 +38,8 @@ struct HostGraphics {
 };
 HostGraphics host_graphics();
 void set_host_graphics(const HostGraphics&);
-void request_debug_camera_toggle(); // game.camera.toggle_debug: main.cpp toggles the debug camera on the next frame
-void set_debug_camera_active(bool);  // main.cpp, every frame: the debug camera is flying (game.camera.debug_active)
+void request_debug_camera_toggle(); // a mod's toggle (both stick clicks): main.cpp toggles the debug camera on the next frame
+void set_debug_camera_active(bool);  // main.cpp, every frame: the debug camera is flying (the Lamp Editor works only then)
 bool debug_camera_active();
 bool take_debug_camera_toggle();
 std::string host_sky_status();      // "retail", "loading", "ready" or "error: ..."

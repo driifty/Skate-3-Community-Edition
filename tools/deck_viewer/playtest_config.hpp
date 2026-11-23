@@ -20,6 +20,14 @@
 //                        world thing be a toggle in the config" (it was run_with_living_world.bat).
 //   discord_status = on  ==== discord ==== off: no Discord status (discord_presence.hpp: "Playing Skate 3", the icon, and in a
 //                        playtest the build number and the playtest Discord button). Unset = on.
+//   [mods] (==== mods ==== the Community Edition mods built into the game, skate3/modding/mod_manager.hpp)
+//   graphics_overhaul = on   Graphics Overhaul (lighting, skies, street lamps, fog, the debug camera row)
+//   hud_colours = on         HUD Colours (the HUD / menu recolour)
+//   custom_logos = on        Custom Logos (your own graphics in Edit Skater, the Mouse Lock row)
+//                        off: the mod does not run and the game is retail there. A key that is not in the file leaves the
+//                        choice saved in the game (local\mods.txt). Game Settings > Mods > <mod> > Enabled switches a mod
+//                        while playing and writes its key back here (save_value). User, 2026-11-22: "rework the mods
+//                        directly into the codebase and have the[m] still togglable in the launc[h]er".
 //   [dev] (do not touch: testing settings, they can change between builds)
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
@@ -51,6 +59,7 @@
 // reported (CONFIG lines) and ignored.
 #include <algorithm>
 #include "skate3/io/long_path.hpp"
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -60,7 +69,9 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace playtest_config {
@@ -91,7 +102,11 @@ struct Config {
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = on in the playtest exe
+    std::vector<std::pair<std::string, bool>> mods; // [mods] ==== mods ==== the keys the file has (mod_keys), in file order
 };
+
+// ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
+inline constexpr std::array<std::string_view, 3> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -129,6 +144,16 @@ inline const char* default_text =
     "# Discord status (on / off): while you play, your Discord profile shows Skate 3, this build's number and a button\n"
     "# to join the playtest Discord.\n"
     "discord_status = on\n"
+    "\n"
+    "# Mods (on / off). The Community Edition mods are part of the game; off = that part of the game is as the\n"
+    "# original. You can also switch them while you play (Game Settings > Mods), which saves the choice here.\n"
+    "[mods]\n"
+    "# Graphics Overhaul: dynamic lighting and shadows, your own HDRI skies, street lamps at night, fog and bloom.\n"
+    "graphics_overhaul = on\n"
+    "# HUD Colours: recolour the HUD and the menus.\n"
+    "hud_colours = on\n"
+    "# Custom Logos: your own pictures and videos on shirts, decks and hats in Edit Skater.\n"
+    "custom_logos = on\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -288,10 +313,14 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": pad_poll_hz needs a number of reads a second from 0 to 1000 (60 = once per game tick, 0 = every frame), got \"" << value << "\"\n";
             }
+        } else if (std::find(mod_keys.begin(), mod_keys.end(), std::string_view(key)) != mod_keys.end()) { // ==== mods ==== [mods]
+            if (const auto on = parse_bool(value)) config.mods.emplace_back(key, *on);
+            else std::cout << "CONFIG line " << number << ": " << key << " needs on or off, got \"" << value << "\"\n";
         } else {
             std::cout << "CONFIG line " << number << ": unknown setting \"" << key << "\"\n";
         }
     }
+    for (const auto& [key, on] : config.mods) std::cout << "CONFIG mod " << key << ' ' << (on ? "on" : "off") << '\n';
     std::cout << "CONFIG " << path.string() << ": max_fps " << (config.max_fps ? std::to_string(static_cast<int>(*config.max_fps)) : "(unset)")
               << ", online_speed " << (config.online_speed ? (*config.online_speed ? "on" : "off") : "(unset)")
               << ", world_dmos " << (config.world_dmos ? (*config.world_dmos ? "on" : "off") : "(unset: on)")
@@ -397,6 +426,81 @@ inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
         return false;
     }
     std::cout << "CONFIG " << path.string() << ": exposure_ev = " << value << " saved\n";
+    return true;
+}
+
+// ==== mods ==== Writes `<key> = on|off` for one of the [mods] keys into the config file, as save_exposure_ev does for its key:
+// every active line of the key gets the new value (an inline comment stays) and every other line is kept. A file without the key
+// gets it under its `[mods]` heading, or, with no such heading, a new `[mods]` block at the end. Written to <file>.tmp, then
+// renamed over the file. False (and a CONFIG line) on failure.
+inline bool save_mod(const std::filesystem::path& path, std::string_view key, bool on) {
+    std::vector<std::string> lines;
+    {
+        skate3::io::ifstream in(path, std::ios::binary);
+        if (!in) {
+            std::cout << "CONFIG " << path.string() << ": not readable, " << key << " not saved\n";
+            return false;
+        }
+        std::string line;
+        while (std::getline(in, line)) lines.push_back(line); // a CRLF file keeps its '\r' on each line
+        if (!in.eof()) {
+            std::cout << "CONFIG " << path.string() << ": read error, " << key << " not saved\n";
+            return false;
+        }
+    }
+    const bool crlf = !lines.empty() && !lines.front().empty() && lines.front().back() == '\r';
+    const std::string eol = crlf ? "\r" : "";
+    const std::string text = std::string(key) + " = " + (on ? "on" : "off");
+    bool found = false;
+    std::size_t heading = lines.size();
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        std::string& line = lines[i];
+        const auto comment = line.find_first_of("#;");
+        const std::string active = trim(line.substr(0, comment));
+        if (active.empty()) continue;
+        if (active.front() == '[') {
+            std::string name = active;
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (name == "[mods]") heading = i;
+            continue;
+        }
+        if (trim(active.substr(0, active.find('='))) != key) continue;
+        std::string rebuilt = text;
+        if (comment != std::string::npos) {
+            std::string tail = line.substr(comment);
+            if (!tail.empty() && tail.back() == '\r') tail.pop_back();
+            rebuilt += "  " + tail;
+        }
+        line = rebuilt + eol;
+        found = true;
+    }
+    if (!found) {
+        if (heading < lines.size()) lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(heading) + 1, text + eol);
+        else {
+            if (!lines.empty() && !trim(lines.back()).empty()) lines.push_back(eol);
+            lines.push_back("# Mods (on / off): the Community Edition mods built into the game. Game Settings > Mods switches them in play." + eol);
+            lines.push_back("[mods]" + eol);
+            lines.push_back(text + eol);
+        }
+    }
+    std::filesystem::path temp = path;
+    temp += ".tmp";
+    {
+        skate3::io::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        for (const auto& line : lines) out << line << '\n';
+        if (!out) {
+            std::cout << "CONFIG " << temp.string() << ": not writable, " << key << " not saved\n";
+            return false;
+        }
+    }
+    std::error_code error;
+    skate3::io::rename(temp, path, error);
+    if (error) {
+        skate3::io::remove(temp, error);
+        std::cout << "CONFIG " << path.string() << ": could not replace the file, " << key << " not saved\n";
+        return false;
+    }
+    std::cout << "CONFIG " << path.string() << ": " << text << " saved\n";
     return true;
 }
 

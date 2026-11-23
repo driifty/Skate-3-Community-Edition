@@ -110,7 +110,8 @@ numbers. vk_renderer.cpp puts lamps (weight = heads, direction w = -2) and spots
 in one list for the nearest-64 pick (`host_lamp_dirs[64]` beside `host_lamps`); spots also glow like heads. map.frag
 `host_lamp_light`: a spot reaches 70 m (lamps 30 m), times smoothstep(cos, mix(cos, 1, 0.35), dot(-L, dir)): full in the cone's inner
 third, soft to its edge. The Lamp Editor adds one with RB + D-pad Up at the cursor, shining back along the camera's view.
-The user's University list (382 lights, made with the editor) ships with the mod as `mods/graphics-overhaul/lamps/University.txt`.
+The user's University list (382 lights, made with the editor) ships with the mod: `modding/data/lamps/University.txt`, compiled into the exe (until 2026-11-23 a loose file,
+`mods/graphics-overhaul/lamps/University.txt`).
 
 ## Lamp sizes (2026-11-19)
 

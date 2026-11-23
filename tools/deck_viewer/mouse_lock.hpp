@@ -27,7 +27,7 @@ public:
     MouseLock& operator=(const MouseLock&) = delete;
 
     bool locked() const { return locked_; }
-    // HOST (mod system: game.window.set_mouse_lock): clicks only lock the mouse while enabled; disabling releases it.
+    // HOST (the Custom Logos mod's Mouse Lock row): clicks only lock the mouse while enabled; disabling releases it.
     void set_enabled(bool enabled) { enabled_ = enabled; if (!enabled_) release(); }
 
     // Once per frame: drop the lock when the window is no longer in front, otherwise keep the clip on the client area

@@ -1,3 +1,26 @@
+COMMUNITY EDITION: UPSTREAM MAIN MERGED, THE MODS ARE BUILT IN (2026-11-23, the Community Edition session; user: "get rid of
+driftys lua system rework the mods directly into the codebase and have the[m] still togglable in the launc[h]er").
+- This checkout is Drifty's fork (github.com/driifty/Skate-3-Community-Edition). Its main now holds l-S4M-l/skate3-cpp main
+  d46853d8 (merge f281ba1: 4 conflicts, both sides kept; the fork's and upstream's living-world replay recordings run side by
+  side). Fixed for the merged tree: a camera function that both sides had added, the Lua mod manager against upstream's
+  float-number Lua, plain file opens in host_graphics / local_cas_graphics (long paths).
+- The Lua mod loader and `mods/` are gone. HUD Colours, Graphics Overhaul and Custom Logos are C++ in
+  `modding/src/builtin_mods.cpp` with the same ids, menus, saved settings and log lines; the three lamp lists are compiled
+  into the exe (`modding/data/lamps`). On / off: `config.ini` `[mods]` graphics_overhaul / hud_colours / custom_logos,
+  `--mod <id>=on|off`, `--mods on|off`, and Game Settings > Mods > Enabled (which writes the key back to config.ini).
+  `third_party/lua-5.1.5` stays (the career story's retail chunks). Guide `docs/MODDING.md`, design
+  `research/modding/MOD_SYSTEM.md`.
+- Also in it: the street lamp scan moved after the collision world is published (the fork's own fix from its branch
+  codex/mods-2026-11-22); before that the lamp lists never loaded on this main.
+- Checked: game preset Release, ctest 195 / 195 on the clean clone (new: mods_builtin; playtest_config covers the keys).
+  Hidden muted runs from an empty folder (no mod files anywhere): the three mods load; `--mods off`, the config key and
+  `--mod hud-colours=off` each switch them (log lines and stills: red HUD text, lit lamps and dynamic lighting on / off).
+  Not run in the game: the Enabled row writing config.ini (its parts are unit-tested), Custom Logos' picker in Edit Skater.
+- Not merged: origin/codex/mods-2026-11-22 (Nate pop / replay capture work, d3dbac5) and origin/mount-assist (cb8e4af, a
+  Lua drop-in mod that the removed loader would have run). Nothing pushed.
+- Next in this checkout: custom maps from .blend files and the Blender add-on (branch custom-maps, research/CUSTOM_MAPS.md).
+  Session notes: research/COMMUNITY_EDITION_SESSION.md.
+
 MAIN PUSHED TO GITHUB (2026-11-22, the nate-pop side session; user: "Yes, push" to "Push main to GitHub as well?").
 - GitHub main had one commit local main lacked, Drifty's 6de388fb (water is not solid, the camera ignores it). Merged into
   main here (only HANDOFF.md conflicted, every entry kept), build-main Release rebuilt, ctest 223 / 223, then pushed. No force.

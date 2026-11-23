@@ -1,9 +1,0 @@
-{
-  "id": "hud-colours",
-  "name": "HUD Colours",
-  "version": "1.0.0",
-  "author": "Skate 3 Community Edition",
-  "description": "Recolour the HUD and every menu: text colour, glow colour and glow strength (Game Settings > Mods > HUD Colours).",
-  "api": 1,
-  "main": "main.lua"
-}

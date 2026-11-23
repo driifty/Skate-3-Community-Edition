@@ -1,6 +1,7 @@
 # Custom Logos on Community Edition
 
-**Since 2026-11-19 these features ship as mods** (`mods/custom-logos`, `mods/hud-colours`, `mods/graphics-overhaul`) on the mod
+**Since 2026-11-23 these features are mods built into the game** (Custom Logos, HUD Colours, Graphics Overhaul: C++ in
+`modding/src/builtin_mods.cpp`; from 2026-11-19 until then they were Lua scripts in `mods/`). They sit on the mod
 system (`modding/`, guide `docs/MODDING.md`, design `research/modding/MOD_SYSTEM.md`). The engine notes below still describe what
 the mods drive; the menus, settings files and drop handling described below now live in the mods.
 

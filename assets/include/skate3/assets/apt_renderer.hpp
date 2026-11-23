@@ -55,7 +55,7 @@ double apt_screen_edge_offset();
 const std::string& apt_language();
 void set_apt_language(std::string language);
 
-// HOST (mod system, research/modding/MOD_SYSTEM.md: game.hud.set_colours): HUD / menu recolour. Retail's HUD and menus use one
+// HOST (the HUD Colours mod, research/modding/MOD_SYSTEM.md): HUD / menu recolour. Retail's HUD and menus use one
 // family of blues (render/ui.hpp lists them); every APT movie is drawn by AptPlayer::emit, which marks what to recolour, and ui.frag
 // swaps those blues to the given colours, keeping their light / dark structure:
 //  - text colour: text glyphs (the blue theme, plus bright white / cream text) and untextured blue shapes (slider notches);

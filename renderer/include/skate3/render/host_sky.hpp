@@ -65,9 +65,9 @@ inline HostLighting& host_lighting_storage() { static HostLighting l; return l; 
 inline std::shared_ptr<const HostSkyImage>& host_sky_image_storage() { static std::shared_ptr<const HostSkyImage> i; return i; }
 // The loaded world's street lamps: `heads` the lit heads (xyz, for their glow) and `lights` one per lamp (its heads grouped by
 // group_lamp_heads: xyz the heads' centre, w how many heads, the light's weight). The viewer sets the detected ones when a map loads
-// (debug_viewer.cpp, include/skate3/host_lamps.hpp); a mod may replace them for this district (game.renderer.set_lamps: a curated
-// list), and an editor may show a cursor light (game.renderer.set_lamp_cursor). district: the map's name ("University").
-// spots: spotlights from a mod's list (game.renderer.set_lamps entries with a direction): x, y, z, the direction it shines and its
+// (debug_viewer.cpp, include/skate3/host_lamps.hpp); a mod may replace them for this district (set_host_lamp_override: a curated
+// list), and an editor may show a cursor light (set_host_lamp_cursor). district: the map's name ("University").
+// spots: spotlights from a mod's list (entries with a direction): x, y, z, the direction it shines and its
 // size. Sizes (a mod's list; detected lamps are 1): the light's reach x size and its strength x size^2 (Lamp Size: Small 0.5,
 // Medium 1, Large 2). head_sizes runs beside heads, light_sizes beside lights (empty: all 1).
 struct HostLamps {

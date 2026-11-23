@@ -1,12 +1,12 @@
-// HOST check: the mod system (docs/MODDING.md). Copies the bundled example mods (mods/ in the source tree) and three broken test mods
-// into a temporary folder and runs them against the real front end with no window or GPU:
-//  - discovery, manifests, the sandbox (no io, an instruction budget) and the API version gate;
-//  - Game Settings: Mods, the mods' screens after Video Settings, their rows in Control Settings;
-//  - HUD Colours (rows -> game.hud.set_colours, storage), Graphics Overhaul (rows -> renderer, the .hdr drop import, the debug
-//    camera combo), Custom Logos (the picker switch, the mouse lock, PNG drops outside Edit Skater);
-//  - Game Settings > Mods: switching a mod off undoes what it set, on restores it from its storage;
-//  - installing a mod .zip, and refusing an unsafe one.
-// Run with the working directory set to the drop-in sandbox (the front end's game data); it writes only to its temporary folder.
+// HOST check: the built-in Community Edition mods (docs/MODDING.md) against the real front end, with no window or GPU:
+//  - the three mods start with nothing on disk (no mods/ folder: they are part of the game), their defaults reach the engine;
+//  - Game Settings: Mods, each mod's page after Video Settings, their rows in Control Settings;
+//  - HUD Colours (rows -> the HUD palette, saved values), Graphics Overhaul (rows -> the renderer, the .hdr drop import, the debug
+//    camera combo, the street lamp lists built into the game and the player's own), Custom Logos (the picker switch, the mouse
+//    lock, PNG drops outside Edit Skater);
+//  - Game Settings > Mods > Enabled: switching a mod off undoes what it set, on restores it from its saved values;
+//  - the launcher's word (config.ini [mods] / --mod) wins over the saved choice at start.
+// Run with the working directory set to a folder with the front end's game data; it writes only to its temporary folder.
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/apt_renderer.hpp"
@@ -26,7 +26,7 @@
 #include <vector>
 using namespace skate3;
 namespace fs = std::filesystem;
-static void check(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); std::cout << "ok  " << message << '\n'; }
+static void check(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); std::cout << "ok  " << message << std::endl; }
 static std::string narrow(const std::u16string& s) { std::string o; for (auto c : s) o += c < 128 ? static_cast<char>(c) : '?'; return o; }
 static void texts(const assets::AptInstance& at, std::vector<std::u16string>& out) {
     if (!at.visible()) return;
@@ -38,33 +38,6 @@ static void write(const fs::path& p, const std::string& text) {
     std::ofstream(p, std::ios::binary) << text;
 }
 static std::string read(const fs::path& p) { std::ifstream f(p, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); }
-static std::string manifest(const std::string& id, int api = 1) {
-    return "{\"id\": \"" + id + "\", \"name\": \"" + id + "\", \"version\": \"0.1\", \"api\": " + std::to_string(api) + ", \"main\": \"main.lua\"}";
-}
-// A stored (uncompressed) zip; the reader does not check CRCs.
-static std::vector<std::uint8_t> make_zip(const std::vector<std::pair<std::string, std::string>>& files) {
-    std::vector<std::uint8_t> out, central;
-    const auto u16 = [](std::vector<std::uint8_t>& v, unsigned x) { v.push_back(static_cast<std::uint8_t>(x)); v.push_back(static_cast<std::uint8_t>(x >> 8)); };
-    const auto u32 = [&](std::vector<std::uint8_t>& v, std::uint32_t x) { u16(v, x & 0xffffu); u16(v, x >> 16); };
-    for (const auto& [name, data] : files) {
-        const auto offset = static_cast<std::uint32_t>(out.size());
-        u32(out, 0x04034b50u); u16(out, 20); u16(out, 0); u16(out, 0); u16(out, 0); u16(out, 0); u32(out, 0);
-        u32(out, static_cast<std::uint32_t>(data.size())); u32(out, static_cast<std::uint32_t>(data.size()));
-        u16(out, static_cast<unsigned>(name.size())); u16(out, 0);
-        out.insert(out.end(), name.begin(), name.end());
-        out.insert(out.end(), data.begin(), data.end());
-        u32(central, 0x02014b50u); u16(central, 20); u16(central, 20); u16(central, 0); u16(central, 0); u16(central, 0); u16(central, 0);
-        u32(central, 0); u32(central, static_cast<std::uint32_t>(data.size())); u32(central, static_cast<std::uint32_t>(data.size()));
-        u16(central, static_cast<unsigned>(name.size())); u16(central, 0); u16(central, 0); u16(central, 0); u16(central, 0); u32(central, 0);
-        u32(central, offset);
-        central.insert(central.end(), name.begin(), name.end());
-    }
-    const auto at = static_cast<std::uint32_t>(out.size());
-    out.insert(out.end(), central.begin(), central.end());
-    u32(out, 0x06054b50u); u16(out, 0); u16(out, 0); u16(out, static_cast<unsigned>(files.size())); u16(out, static_cast<unsigned>(files.size()));
-    u32(out, static_cast<std::uint32_t>(central.size())); u32(out, at); u16(out, 0);
-    return out;
-}
 // A flat 8 x 4 Radiance .hdr: blue above, grey below.
 static std::string make_hdr() {
     std::string s = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 8\n";
@@ -72,79 +45,102 @@ static std::string make_hdr() {
         for (int x = 0; x < 8; ++x) { const char px[4] = {y < 2 ? '\x40' : '\x60', y < 2 ? '\x60' : '\x60', y < 2 ? '\x7f' : '\x60', '\x81'}; s.append(px, 4); }
     return s;
 }
+// A loaded map called `district` with `heads` detected lamp heads (what debug_viewer.cpp publishes when a map loads).
+static void load_district(const std::string& district, std::size_t heads) {
+    auto lamps = std::make_shared<render::HostLamps>();
+    lamps->district = district;
+    for (std::size_t i = 0; i < heads; ++i) lamps->heads.push_back({static_cast<float>(i) * 10.f, 5.f, 0.f});
+    lamps->lights = render::group_lamp_heads(lamps->heads);
+    render::set_host_lamps(std::move(lamps));
+}
 
-int main(int argc, char** argv) {
+int main() {
     const fs::path root = fs::temp_directory_path() / "skate3_mods_check";
     std::error_code ec;
     fs::remove_all(root, ec);
-    const fs::path mods = root / "mods", priv = root / "local";
+    const fs::path priv = root / "local";
     const auto cleanup = [&] {
         assets::set_apt_hud_palette({});
         assets::set_host_graphics({});
         assets::set_local_cas_graphics_enabled(false);
+        render::set_host_lamps(nullptr);
+        render::set_host_lamp_override(nullptr);
         assets::host_graphics_tick();
         fs::remove_all(root, ec);
     };
     try {
-        fs::create_directories(mods);
-        fs::copy(fs::path(SKATE3_SOURCE_DIR) / "mods", mods, fs::copy_options::recursive);
-        write(mods / "bad-sandbox" / "mod.json", manifest("bad-sandbox"));
-        write(mods / "bad-sandbox" / "main.lua", "local f = io.open('x', 'w')\n");
-        write(mods / "runaway" / "mod.json", manifest("runaway"));
-        write(mods / "runaway" / "main.lua", "while true do end\n");
-        write(mods / "needs-api-9" / "mod.json", manifest("needs-api-9", 9));
-        write(mods / "needs-api-9" / "main.lua", "game.log('should not run')\n");
-        // the street lamp / files / world API (Graphics Overhaul's Lamp Editor uses it): write and read a data file, a lamp list
-        write(mods / "zzz-api" / "mod.json", manifest("zzz-api"));
-        write(mods / "zzz-api" / "lamps" / "Nowhere.txt", "# shipped\n1 2 3\n");
-        write(mods / "zzz-api" / "main.lua",
-              "assert(game.files.write('data:lamps/Test.txt', '10 20 30\\n40.5 -2 7\\n'))\n"
-              "local t = assert(game.files.read('data:lamps/Test.txt'))\n"
-              "assert(game.files.read('lamps/Nowhere.txt') == '# shipped\\n1 2 3\\n')\n"
-              "assert(game.files.write('lamps/x.txt', 'no') == nil)\n"
-              "assert(game.world.district() == '')\n"
-              "assert(game.world.raycast(0, 10, 0, 0, -1, 0, 50) == nil)\n"
-              "assert(game.camera.view() == nil)\n"
-              "local list = {}\n"
-              "for x, y, z in t:gmatch('(%S+) (%S+) (%S+)') do list[#list + 1] = {tonumber(x), tonumber(y), tonumber(z)} end\n"
-              "game.renderer.set_lamps({{1, 2, 3}, {4, 5, 6, 0, -2, 0}, {7, 8, 9, 2}, {1, 1, 1, 1, 0, 0, 0.5}})\n"
-              "local a = game.renderer.lamps()\n"
-              "assert(#a == 4 and #a[1] == 3 and a[2][4] == 2 and #a[3] == 6 and a[3][5] == -1 and a[4][7] == 0.5)\n"
-              "game.renderer.set_lamps(list)\n"
-              "assert(#game.renderer.lamps() == 2 and game.renderer.lamps()[2][1] == 40.5)\n"
-              "game.renderer.set_lamp_cursor(1, 2, 3)\n"
-              "game.log('lamp api ok')\n");
+        fs::create_directories(root);
+        {
+            const auto all = modding::builtin_mods();
+            check(all.size() == 3 && all[0].id == "custom-logos" && all[1].id == "graphics-overhaul" && all[2].id == "hud-colours",
+                  "the game has three built-in mods: Custom Logos, Graphics Overhaul, HUD Colours");
+            check(all[0].config_key == "custom_logos" && all[1].config_key == "graphics_overhaul" && all[2].config_key == "hud_colours",
+                  "each has its on / off key for the launcher's config.ini");
+            check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
+                  "--mod takes a mod's id or its config key, any case");
+        }
 
         std::vector<fs::path> imported_logos;
-        modding::ModManager mm(mods, priv);
+        std::vector<std::pair<std::string, bool>> choices;
+        modding::ModManager mm(priv);
         mm.set_host({[] { return false; }, [&](const fs::path& p) { imported_logos.push_back(p); return true; }});
+        mm.on_choice([&](const modding::ModInfo& m) { choices.emplace_back(m.id, m.enabled); });
         mm.load_all();
         for (const auto& line : mm.take_log()) std::cout << "    " << line << '\n';
         const auto info = [&](const std::string& id) -> const modding::ModInfo& {
             for (const auto& m : mm.mods()) if (m.id == id) return m;
             throw std::runtime_error("no mod " + id);
         };
-        check(info("hud-colours").loaded && info("graphics-overhaul").loaded && info("custom-logos").loaded, "the three bundled mods load");
-        {
-            const auto lamps = render::host_lamps();
-            check(info("zzz-api").loaded && lamps && lamps->heads.size() == 2 && lamps->lights.size() == 2 && render::host_lamp_cursor().has_value() &&
-                      read(priv / "mod-data" / "zzz-api" / "lamps" / "Test.txt") == "10 20 30\n40.5 -2 7\n",
-                  "the lamp API: files.write / read (data: only for writing), set_lamps, lamps, set_lamp_cursor, world / camera without a map: " +
-                      info("zzz-api").error);
-            mm.set_enabled("zzz-api", false);
-            mm.frame(0.0, {});
-            check(!render::host_lamps() && !render::host_lamp_cursor(), "switching it off drops its lamp list and cursor");
-        }
-        check(!info("bad-sandbox").loaded && info("bad-sandbox").error.find("io") != std::string::npos, "a mod using io is stopped (no io in the sandbox): " + info("bad-sandbox").error);
-        check(!info("runaway").loaded && info("runaway").error.find("too long") != std::string::npos, "an endless loop is stopped by the instruction budget");
-        check(!info("needs-api-9").loaded && info("needs-api-9").error.find("newer") != std::string::npos, "a mod for a newer API is listed but not run");
+        auto pump = [&] { mm.frame(1. / 60., {}); for (const auto& line : mm.take_log()) std::cout << "    " << line << '\n'; };
+        check(info("hud-colours").loaded && info("graphics-overhaul").loaded && info("custom-logos").loaded,
+              "the three mods start with no mods folder and nothing saved");
         check(assets::local_cas_graphics_enabled() && assets::host_graphics().mouse_lock, "Custom Logos turns on the picker and the mouse lock");
-        check(assets::apt_hud_palette() == assets::AptHudPalette{}, "HUD Colours starts at Retail (nothing stored yet)");
+        check(assets::apt_hud_palette() == assets::AptHudPalette{}, "HUD Colours starts at Retail (nothing saved yet)");
+        check(assets::host_graphics().fog == 1 && assets::host_graphics().light_bloom == 1.f && assets::host_graphics().street_lamps == 1 &&
+                  assets::host_graphics().live_reflections && !assets::host_graphics().dynamic_lighting,
+              "Graphics Overhaul's defaults reach the engine: Fog Light, Light Bloom, Street Lamps Auto, Live Reflections");
+
+        // ---- street lamp lists: the ones built into the game, the player's own, "auto"
+        {
+            pump();
+            check(!render::host_lamps_overridden(), "no map loaded: no lamp list");
+            load_district("University", 3);
+            pump();
+            const auto lamps = render::host_lamps();
+            check(render::host_lamps_overridden() && lamps && lamps->district == "University" && lamps->heads.size() + lamps->spots.size() > 400,
+                  "University gets the lamp list built into the game (" + std::to_string(lamps ? lamps->heads.size() + lamps->spots.size() : 0) + " lights)");
+            write(priv / "mod-data" / "graphics-overhaul" / "lamps" / "Nowhere.txt", "# mine\n10 20 30\n40.5 -2 7 2\n1 1 1 0 -2 0\n\nnot a light\n");
+            load_district("Nowhere", 5);
+            pump();
+            const auto own = render::host_lamps();
+            check(render::host_lamps_overridden() && own && own->heads.size() == 2 && own->spots.size() == 1 && own->head_sizes.size() == 2 &&
+                      own->head_sizes[1] == 2.f && own->heads[1][0] == 40.5f && own->spots[0][4] == -1.f && own->spots[0][6] == 1.f,
+                  "the player's own list wins: two lamps (one Large) and a spotlight with its direction normalized");
+            write(priv / "mod-data" / "graphics-overhaul" / "lamps" / "Plain.txt", "auto\n");
+            load_district("Plain", 4);
+            pump();
+            check(!render::host_lamps_overridden() && render::host_lamps() && render::host_lamps()->heads.size() == 4, "a list that says auto keeps the detected lamps");
+            load_district("Unlisted", 2);
+            pump();
+            check(!render::host_lamps_overridden(), "a district without a list keeps the detected lamps");
+            load_district("University", 3);
+            pump();
+            mm.set_enabled("graphics-overhaul", false);
+            check(!render::host_lamps_overridden() && !render::host_lamp_cursor() && assets::host_graphics().fog == 0 && !assets::host_graphics().live_reflections,
+                  "switching Graphics Overhaul off drops its lamp list and puts the retail renderer settings back");
+            mm.set_enabled("graphics-overhaul", true);
+            pump();
+            check(render::host_lamps_overridden() && assets::host_graphics().fog == 1, "switching it on brings them back");
+            check(choices.size() == 2 && choices[0] == std::pair<std::string, bool>("graphics-overhaul", false) && choices[1].second,
+                  "each switch is reported for the launcher's config");
+            render::set_host_lamps(nullptr);
+            pump();
+        }
 
         // ---- the front end
         viewer::host::PauseMenuOptions o;
         o.crossbar_mode = "FreePlay";
-        // the game files from SETUP.cmd\'s "skate 3 files" (your ISO + TU3): db.big and the crossbar image mapped from default.xex + TU3
+        // the game files from SETUP.cmd's "skate 3 files" (your ISO + TU3): db.big and the crossbar image mapped from default.xex + TU3
         o.game_big_dir = assets::find_cas_game_file("big/db.big").parent_path();
         o.mute_audio = true;
         auto host = viewer::host::PauseMenuHost::load(o);
@@ -165,10 +161,9 @@ int main(int argc, char** argv) {
             press(assets::FeInput::select);
             tick(90);
         };
-        auto pump = [&] { mm.frame(1. / 60., {}); for (const auto& line : mm.take_log()) std::cout << "    " << line << '\n'; };
 
-        // Mods' submenu rows: Enabled, the mod's own rows, Version (the author is text under it). The Mods list is sorted by id: bad-sandbox 0,
-        // custom-logos 1, graphics-overhaul 2, hud-colours 3, needs-api-9 4, runaway 5.
+        // A mod's page: Enabled, the mod's own rows, Version (the author is text under it). The Mods list: custom-logos 0,
+        // graphics-overhaul 1, hud-colours 2.
         auto open_mod = [&](int index) { open_entry(3); for (int k = 0; k < index; ++k) press(assets::FeInput::down); press(assets::FeInput::select); tick(90); };
         auto count = [&](std::u16string_view w) { int n = 0; for (const auto& t : shown()) if (t == w) ++n; return n; };
         constexpr int kOwnRows = 1; // Enabled (Version is the last row)
@@ -180,28 +175,25 @@ int main(int argc, char** argv) {
 
         open_entry(3);
         print_shown("in Mods");
-        check(has(u"HUD Colours") && has(u"Graphics Overhaul") && has(u"Custom Logos"), "Mods lists the installed mods by name");
-        check(has(u"needs-api-9 (Needs update)") && has(u"runaway (Error)"), "Mods shows the broken and too-new mods' state in their names");
+        check(has(u"HUD Colours") && has(u"Graphics Overhaul") && has(u"Custom Logos"), "Mods lists the mods by name");
 
-        open_mod(3);
+        open_mod(2);
         print_shown("in HUD Colours");
         check(has(u"Enabled") && has(u"Version") && has(u"1.0.0") && has(u"HUD Text Colour") && has(u"HUD Glow Strength"),
-              "selecting HUD Colours opens its submenu: Enabled, its settings, Version");
+              "selecting HUD Colours opens its page: Enabled, its settings, Version");
         check(!has(u"Author") && has(u"By Skate 3 Community Edition"), "the author is plain text at the bottom (By ...), not a setting");
         for (int k = 0; k < kOwnRows; ++k) press(assets::FeInput::down);
         press(assets::FeInput::right);
-        check(assets::apt_hud_palette().text == 0xFFFFFF, "Right on HUD Text Colour picks White (game.hud.set_colours)");
-        check(read(priv / "mod-data" / "hud-colours" / "storage.txt").find("text\tn:2") != std::string::npos, "the choice is in the mod's storage");
+        check(assets::apt_hud_palette().text == 0xFFFFFF, "Right on HUD Text Colour picks White");
+        check(read(priv / "mod-data" / "hud-colours" / "storage.txt").find("text\tn:2") != std::string::npos, "the choice is in the mod's saved values");
         tick(30);
         check(has(u"White"), "the row shows White at once");
 
-        open_mod(2);
+        open_mod(1);
         print_shown("in Graphics Overhaul");
         check(has(u"Enabled") && has(u"Dynamic Lighting") && has(u"Live Reflections") && has(u"Sky & Fog") && has(u"Night Lights") &&
                   has(u"Lamp Editor") && has(u"Version") && has(u"By Skate 3 Community Edition") && !has(u"Sky Brightness"),
-              "Graphics Overhaul's page: the main switches and its submenus (Sky & Fog, Night Lights, Lamp Editor; their rows are not on it)");
-        check(assets::host_graphics().fog == 1 && assets::host_graphics().light_bloom == 1.f,
-              "the defaults reach the engine: Fog Light, Light Bloom On");
+              "Graphics Overhaul's page: the main switches and its pages (Sky & Fog, Night Lights, Lamp Editor; their rows are not on it)");
         std::vector<skate3::render::UiVertex> graphics_vertices;
         std::vector<skate3::render::UiBatch> graphics_batches;
         options->render(graphics_vertices, graphics_batches);
@@ -211,31 +203,31 @@ int main(int argc, char** argv) {
         for (int k = 0; k < kOwnRows; ++k) press(assets::FeInput::down);
         const int on_before = count(u"On");
         press(assets::FeInput::right);
-        check(assets::host_graphics().dynamic_lighting, "Right on Dynamic Lighting turns it on (game.renderer.set_lighting)");
+        check(assets::host_graphics().dynamic_lighting, "Right on Dynamic Lighting turns it on");
         check(count(u"On") == on_before + 1, "the toggle shows On at once");
         press(assets::FeInput::left);
         check(!assets::host_graphics().dynamic_lighting && count(u"On") == on_before, "Left turns it off again, and it shows Off");
-        for (int k = 0; k < 3; ++k) press(assets::FeInput::down); // Sky & Fog (a submenu row)
+        for (int k = 0; k < 3; ++k) press(assets::FeInput::down); // Sky & Fog (a row that opens a page)
         press(assets::FeInput::select);
         tick(90);
         print_shown("in Graphics Overhaul > Sky & Fog");
         check(has(u"Sky Rotation") && has(u"Sky Brightness") && has(u"Fog") && has(u"Light") && !has(u"Dynamic Lighting"),
-              "selecting Sky & Fog opens its own page (type = \"submenu\")");
+              "selecting Sky & Fog opens its own page");
         for (int k = 0; k < 2; ++k) press(assets::FeInput::down); // Sky Rotation
         press(assets::FeInput::right);
         check(assets::host_graphics().sky_rotation == 15, "Sky Rotation steps 15 degrees");
         press(assets::FeInput::left);
         for (int k = 0; k < 2; ++k) press(assets::FeInput::down); // Fog
         press(assets::FeInput::right);
-        check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium (game.renderer.set_lighting fog)");
+        check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
-        open_mod(2);
+        open_mod(1);
         for (int k = 0; k < 5; ++k) press(assets::FeInput::down); // Night Lights
         press(assets::FeInput::select);
         tick(90);
         print_shown("in Graphics Overhaul > Night Lights");
-        check(has(u"Street Lamps") && has(u"Auto") && has(u"Light Bloom") && !has(u"Window Lights") && assets::host_graphics().street_lamps == 1,
-              "Night Lights: Street Lamps shows Auto and reaches the engine (game.renderer.set_lighting street_lamps)");
+        check(has(u"Street Lamps") && has(u"Auto") && has(u"Light Bloom") && assets::host_graphics().street_lamps == 1,
+              "Night Lights: Street Lamps shows Auto and reaches the engine");
         press(assets::FeInput::right); // Street Lamps
         check(assets::host_graphics().street_lamps == 2, "Right on Street Lamps turns them On");
         assets::host_graphics_tick();
@@ -269,8 +261,9 @@ int main(int argc, char** argv) {
         mm.frame(1. / 60., {0x0040 | 0x0080, 0, 0});
         check(!assets::take_debug_camera_toggle(), "holding them does not toggle again");
 
-        // ---- Enabled: switching a mod off in its submenu
-        open_mod(3);
+        // ---- Enabled: switching a mod off on its page
+        choices.clear();
+        open_mod(2);
         const int on_rows = count(u"On");
         press(assets::FeInput::right); // Enabled is the first row
         tick(10);
@@ -279,37 +272,30 @@ int main(int argc, char** argv) {
         tick(60);
         print_shown("in HUD Colours, switched off");
         check(assets::apt_hud_palette() == assets::AptHudPalette{}, "switching HUD Colours off puts the retail colours back");
-        check(!has(u"HUD Text Colour") && has(u"Enabled"), "its settings leave the submenu (Enabled stays)");
+        check(!has(u"HUD Text Colour") && has(u"Enabled"), "its settings leave the page (Enabled stays)");
         check(read(priv / "mods.txt").find("off hud-colours") != std::string::npos, "the choice is saved in local/mods.txt");
+        check(choices.size() == 1 && choices[0] == std::pair<std::string, bool>("hud-colours", false), "and reported for the launcher's config");
         press(assets::FeInput::right);
         pump();
         tick(60);
-        check(assets::apt_hud_palette().text == 0xFFFFFF && has(u"HUD Text Colour"), "switching it on restores White from its storage, and its rows come back");
+        check(assets::apt_hud_palette().text == 0xFFFFFF && has(u"HUD Text Colour"), "switching it on restores White from its saved values, and its rows come back");
         mm.set_enabled("custom-logos", false);
         check(!assets::local_cas_graphics_enabled() && !assets::host_graphics().mouse_lock, "switching Custom Logos off hides the picker and frees the mouse");
         mm.set_enabled("custom-logos", true);
 
-        // ---- installing a .zip
-        const auto zip = make_zip({{"zz-test/mod.json", manifest("zz-test")},
-                                   {"zz-test/main.lua", "game.settings.add_screen{id = 't', title = 'ZZ Test', rows = {{title = 'Thing', type = 'toggle', "
-                                                        "get = function() return true end, set = function() end}}}\n"}});
-        std::ofstream(root / "zz-test.zip", std::ios::binary).write(reinterpret_cast<const char*>(zip.data()), static_cast<std::streamsize>(zip.size()));
-        check(mm.file_drop(root / "zz-test.zip"), "a dropped mod .zip installs");
-        pump();
-        bool zz = false;
-        for (const auto& s : assets::host_settings().screens)
-            if (s.key() == "core:mods/zz-test") for (const auto& r : s.rows) zz |= r.title == "Thing";
-        check(info("zz-test").loaded && zz && fs::is_regular_file(mods / "zz-test" / "main.lua"), "it is unpacked into mods/zz-test and running (its row is in Mods > zz-test)");
-        const auto evil = make_zip({{"mod.json", manifest("evil")}, {"../evil.lua", "x"}});
-        std::ofstream(root / "evil.zip", std::ios::binary).write(reinterpret_cast<const char*>(evil.data()), static_cast<std::streamsize>(evil.size()));
-        const auto refused = mm.install_zip(root / "evil.zip");
-        check(!refused.ok && refused.message.find("unsafe") != std::string::npos && !fs::exists(root / "evil.lua"), "a zip with a path leaving the mod folder is refused: " + refused.message);
-
-        // Extra zips given on the command line (e.g. the packaged mods, Deflate-compressed): each installs and runs.
-        for (int k = 1; k < argc; ++k) {
-            const auto r = mm.install_zip(argv[k]);
-            pump();
-            check(r.ok && info(r.id).loaded, std::string("installs and runs ") + argv[k] + (r.ok ? "" : ": " + r.message));
+        // ---- the launcher's word at start
+        mm.set_enabled("hud-colours", false);
+        {
+            modding::ModManager second(priv);
+            second.set_launcher_choice("hud-colours", true);
+            second.set_launcher_choice("custom-logos", false);
+            second.load_all();
+            bool hud = false, logos = true, graphics = false;
+            for (const auto& m : second.mods()) { if (m.id == "hud-colours") hud = m.loaded; if (m.id == "custom-logos") logos = m.loaded; if (m.id == "graphics-overhaul") graphics = m.loaded; }
+            for (const auto& line : second.take_log()) std::cout << "    " << line << '\n';
+            check(hud && assets::apt_hud_palette().text == 0xFFFFFF, "the launcher's on wins over a saved off (HUD Colours runs, White again)");
+            check(!logos && !assets::local_cas_graphics_enabled(), "the launcher's off wins over a saved on (Custom Logos does not run)");
+            check(graphics, "a mod the launcher does not name follows the saved choice");
         }
 
         cleanup();

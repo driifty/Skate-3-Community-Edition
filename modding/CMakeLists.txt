@@ -1,23 +1,19 @@
-# The mod system (docs/MODDING.md): Lua 5.1 mods with the `game` API, loaded from mods/. Uses the same Lua 5.1.5 source as the missions
-# runtime (third_party/lua-5.1.5, in git); the library is built here when missions are off.
-if(NOT TARGET skate3_lua51)
-  enable_language(C)
-  set(SKATE3_LUA51_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../third_party/lua-5.1.5/src" CACHE PATH "Lua 5.1.5 source (third_party/lua-5.1.5, MIT, unmodified from lua.org lua-5.1.5.tar.gz)")
-  if(NOT EXISTS "${SKATE3_LUA51_SOURCE}/lua.h")
-    message(FATAL_ERROR "Lua 5.1.5 source not found at ${SKATE3_LUA51_SOURCE} (third_party/lua-5.1.5 is in git)")
-  endif()
-  file(GLOB LUA51_SOURCES CONFIGURE_DEPENDS "${SKATE3_LUA51_SOURCE}/*.c")
-  list(FILTER LUA51_SOURCES EXCLUDE REGEX "/(lua|luac|print)\\.c$")
-  add_library(skate3_lua51 STATIC ${LUA51_SOURCES})
-  target_include_directories(skate3_lua51 PUBLIC "${SKATE3_LUA51_SOURCE}")
-  if(MSVC)
-    target_compile_definitions(skate3_lua51 PRIVATE _CRT_SECURE_NO_WARNINGS)
-  endif()
-endif()
+# The Community Edition mods (docs/MODDING.md): HUD Colours, Graphics Overhaul and Custom Logos, built into the game.
+# Graphics Overhaul's street lamp lists (data/lamps/<District>.txt) are compiled in: cmake/embed_lamps.cmake writes them as a
+# C++ source in the build folder whenever a list changes, so the exe carries them and needs no files beside it.
+file(GLOB SKATE3_LAMP_LISTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/data/lamps/*.txt")
+set(SKATE3_LAMP_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/lamp_lists.cpp")
+add_custom_command(
+  OUTPUT "${SKATE3_LAMP_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}" "-DLAMP_DIR=${CMAKE_CURRENT_LIST_DIR}/data/lamps" "-DOUTPUT=${SKATE3_LAMP_SOURCE}"
+          -P "${CMAKE_CURRENT_LIST_DIR}/cmake/embed_lamps.cmake"
+  DEPENDS ${SKATE3_LAMP_LISTS} "${CMAKE_CURRENT_LIST_DIR}/cmake/embed_lamps.cmake"
+  COMMENT "Street lamp lists -> lamp_lists.cpp"
+  VERBATIM)
 
-add_library(skate3_modding STATIC src/mod_manager.cpp)
-target_include_directories(skate3_modding PUBLIC include)
-target_link_libraries(skate3_modding PUBLIC skate3_assets PRIVATE skate3_lua51)
+add_library(skate3_modding STATIC src/builtin_mods.cpp "${SKATE3_LAMP_SOURCE}")
+target_include_directories(skate3_modding PUBLIC include PRIVATE src)
+target_link_libraries(skate3_modding PUBLIC skate3_assets)
 target_compile_features(skate3_modding PUBLIC cxx_std_20)
 if(MSVC)
   target_compile_options(skate3_modding PRIVATE /W4 /WX /permissive- /utf-8)

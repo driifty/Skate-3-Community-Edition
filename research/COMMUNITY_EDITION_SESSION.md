@@ -1,0 +1,136 @@
+# Community Edition session notes
+
+Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
+as the record.
+
+## Checkpoint 2026-11-23, jobs 1 and 2 done
+
+- Job 1 committed: f281ba1 "Merge l-S4M-l/skate3-cpp main (d46853d8) into Community Edition main". ctest 194 / 194 on the
+  clean clone (upstream's 223 counts tests that need the private Tier 3 files), one hidden start-up run of University
+  clean (600 frames, 0 validation messages). Extra fixes the merged tree needed: the duplicate camera function, the Lua
+  mod manager's number conversions against upstream's float Lua, plain file opens in two of the fork's files.
+- Job 2 committed (see git log: "The mods are built into the game"): Lua loader and `mods/` removed, the three mods in
+  `modding/src/builtin_mods.cpp`, lamp lists compiled in, `[mods]` keys in config.ini + `--mod` / `--mods`, the in-game
+  Enabled row writes the key back. ctest 195 / 195 (new `mods_builtin`). Proof runs from an empty folder: mods on,
+  `--mods off`, `config.ini graphics_overhaul = off`, `--mod hud-colours=off`; contact sheet of the four stills in the
+  shared notes folder (`community-edition-mods-on-off.jpg`).
+- Found and fixed on the way: on the fork's main the street lamp scan ran before the collision world existed, so the
+  lamp lists never loaded (398 heads found / 462 lights from the list now). The fix is the fork's own, from its branch
+  `codex/mods-2026-11-22`.
+- Job 3 (custom maps from Blender) started on branch `custom-maps`: contract in `research/CUSTOM_MAPS.md`.
+
+## Checkpoint 2026-11-23 morning (unattended run)
+
+The user, 2026-11-23: "get back to it, remember im not at home so keep working dont ask me shi". The main session relayed
+the order of work: (1) finish the merge, build, ctest, smoke, commit; (2) native C++ mods with config on / off keys, Lua
+mod loader and `mods/` removed (keep `third_party/lua-5.1.5`), proof on and off, commit; (3) the whole Blender brief
+(`..\community-edition-blender-brief.md`) on its own branch off `main`. No questions, no pushes. `origin/mount-assist`
+stays unmerged (listed in the report).
+
+Decisions taken without asking (so the user can overrule them):
+
+- "The launcher" = the `.bat` launcher + the `config.ini` it passes: keys `graphics_overhaul`, `hud_colours`,
+  `custom_logos` (on / off) under a `[mods]` heading, plus `--mod <id>=on|off`. The in-game Enabled row writes the key
+  back to that config. A key that is not in the file leaves the saved choice (`local/mods.txt`) in charge.
+- Mods stay ON by default (as the fork had them whenever `mods/` was present).
+- The duplicate `CameraRig::set_positioner_collision` from the auto-merge is removed (one declaration, one definition).
+- The private -> local copy of old mod files in the manager is kept as it was.
+
+Done so far today: duplicate fixed; `SETUP.cmd` build of the merged tree running; native mod code written but not yet in
+the build: `modding/src/builtin_mods.cpp`, `modding/src/lamp_lists.hpp`, `modding/cmake/embed_lamps.cmake` (tested: it
+turns the three lamp lists into one C++ source). Drafts waiting for the baseline build to end (so the running build is
+not disturbed): the new `mod_manager.hpp` and `tests/rendering/mods_check.cpp`.
+
+Blender task: four Sonnet agents are tracing the map / collision + grinds / challenge / rendering paths; their notes go to
+the shared notes folder as `ce-blender-*.md`.
+
+## State at the stop on 2026-11-22 night
+
+## Where things are
+
+- Clone: `M:\Skate 3 Modding and saves\Native build\skate 3 community edition` (origin = driifty/Skate-3-Community-Edition,
+  branch `main`, HEAD `9635f1a` = origin/main).
+- Remote `cpp` = the local `..\skate 3 cpp` repo, fetch only (its push URL is set to a dummy on purpose). `cpp/main` = `d46853d8`.
+- Other fork branches, not merged, not touched: `origin/codex/mods-2026-11-22` (d3dbac5, one commit past main: Nate pop
+  parity work, replay capture change, lighting fix; no files under `mods/`) and `origin/mount-assist` (cb8e4af: an optional
+  "regular-board-catch" Lua drop-in mod plus off-board air changes).
+
+## Job 1: merge `cpp/main` into the fork's `main` (IN PROGRESS, NOT COMMITTED)
+
+`git merge --no-ff --no-commit cpp/main` was run. `.git/MERGE_HEAD` = d46853d8. Do not abort it: the resolutions are staged.
+
+What each side had: the fork has 2 commits we lack (bd99b53 "Mod system and Graphics Overhaul", 9635f1a his merge of our
+main at c72362a); our main has 226 commits the fork lacks. Merge base c72362a.
+
+Conflicts (4 files), all resolved keeping both sides and staged:
+
+- `tools/deck_viewer/surfaces_tests.cpp`: Drifty's `survey_lamps` / `survey_objects` kept (our side had nothing there).
+- `viewer/examples/replay_host.hpp`, `viewer/examples/pause_menu_host.hpp`, `tools/deck_viewer/main.cpp`: both sides had
+  added "living world in replays" in different ways. Ours records every shown extra actor as drawn (`ReplayActors`,
+  `record_actors` / `apply_actors`); Drifty's records the population's own state (`ReplayExtra`, `lw::System::replay_record`
+  / `pose_replay`, blended between frames, LOD 0). Both are kept: a sample holds both, `capture` takes
+  `actors_from` and `extra`, and the editor applies ours first and Drifty's after it (his re-poses pedestrians and
+  cars; it clears each pedestrian's LOD 2 instance, so nothing is drawn twice). Drifty's guard that skips the live
+  `lw_system->pose` while the editor is open is kept around our `pose` / `pose_between` pair.
+
+Known build error from a clean AUTO-merge (not yet fixed): `CameraRig::set_positioner_collision` is now declared twice
+(`include/skate3/camera_rig.hpp` 199 and 206) and defined twice (`src/camera_rig.cpp` 1768 and 1771). Both sides carried
+Drifty's water / camera change (his fork commit, and his 6de388fb that our main merged). Fix: delete one of each. Expect
+more of this kind where bd99b53 and 6de388fb overlap (`camera_sweep`, `world_contacts`, `research/WATER.md`): read the
+build log, do not assume the auto-merge is right.
+
+Build state: `SETUP.cmd` (env `SKATE3_SETUP_NO_PAUSE=1`, `SKATE3_FILES` already set on this PC, cmake from VS BuildTools
+on PATH) was started and STOPPED part way at the user's word. `build\game` holds a partial build. No ctest yet, no smoke
+run yet, nothing committed. Log of the stopped run: `%TEMP%\ce_setup.log`.
+
+Next: fix the duplicate, finish the build, ctest (our main passes 223 / 223), one `--hidden --mute-audio` start-up smoke
+run on a scratch profile, then commit the merge.
+
+## Job 2 (CHANGED by the user, 2026-11-22)
+
+The user's words: "get rid of driftys lua system rework the mods directly into the codebase and have the still togglable
+in the launcer". So: no packing of Lua files into the exe. Remove the Lua mod system, make the three mods native C++,
+keep each one switchable from the launcher. Nothing of this is written yet.
+
+What the Lua system is today (fork main):
+
+- `modding/` = `ModManager` (`modding/src/mod_manager.cpp`, 1289 lines): finds `mods/<id>/mod.json` + `main.lua` under the
+  working directory, one sandboxed Lua 5.1 state per mod, the `game` API, zip install by drag and drop, Game Settings > Mods.
+  The player's files: `local/mods.txt` (`off <id>` lines), `local/mod-data/<id>/storage.txt` (`key<TAB>n:5` / `b:1` / `s:text`).
+- The three mods are thin glue over engine code that is already C++:
+  - `hud-colours` (44 lines): 21 swatches, storage keys `text`, `glow`, `glow_strength`; `assets::set_apt_hud_palette`.
+  - `custom-logos` (33 lines): `assets::set_local_cas_graphics_enabled(true)`, Control Settings > Mouse Lock (storage
+    `mouse_lock`, default on), PNG / JPEG / MP4 drops go to `ModHost::cas_import_logo` while Edit Skater is open.
+  - `graphics-overhaul` (337 lines): `assets::HostGraphics` switches (storage keys `dynamic_lighting`, `dynamic_shadows`,
+    `sky`, `sky_lighting`, `sky_rotation`, `sky_brightness`, `debug_camera`, `street_lamps`, `lamp_brightness`,
+    `live_reflections`, `lamp_size`, `fog`, `bloom_level`), four settings screens (Renderer Settings, Sky & Fog, Night
+    Lights, Lamp Editor), Control Settings > Debug Camera, `.hdr` / `.exr` drops copied to `mod-data/graphics-overhaul/skies`,
+    both stick clicks toggle the debug camera, per-district lamp lists (`mods/graphics-overhaul/lamps/<District>.txt`,
+    the player's edits in `mod-data/graphics-overhaul/lamps/`), and the Lamp Editor (A add, X remove, Y spotlight in two
+    steps, LB size, Back + X clear), via `render::set_host_lamp_override` / `set_host_lamp_cursor`.
+- `third_party/lua-5.1.5` must STAY: the missions / career story runtime runs the retail Lua chunks with it.
+- "The launcher" in this codebase is the `.bat` launcher plus the `config.ini` it passes with `--config`
+  (`tools/deck_viewer/playtest_config.hpp`; keys are flat, `[section]` lines are headings only;
+  `save_exposure_ev` shows how the game writes one key back). There is no GUI launcher in the repo.
+
+Plan agreed with myself, to check against the user tomorrow if anything is unclear:
+
+1. `modding/`: same `ModManager` face for `main.cpp` (`set_host`, `load_all`, `mods`, `set_enabled`, `frame`,
+   `file_drop`, `take_log`), no Lua, no `mods/` folder, no zip install. Three built-in mods with the same ids, names,
+   versions, menus and the same storage files, so a player's saved settings carry over.
+2. Lamp lists move to `modding/data/lamps/*.txt` and are compiled into the exe (CMake writes a source file of line
+   literals at configure time); the player's edited list still wins.
+3. Launcher switches: `config.ini` `[mods]` keys `graphics_overhaul`, `hud_colours`, `custom_logos` = on / off (written
+   into the default file), plus `--mod <id>=on|off`. Game Settings > Mods > Enabled keeps working and writes the key
+   back to `config.ini` when a config is in use (else `local/mods.txt` as now).
+4. Rewrite `tests/rendering/mods_check.cpp` for the native mods; update `docs/MODDING.md`,
+   `research/modding/MOD_SYSTEM.md`, `tools/installer_manifest.json`; delete `mods/` and the Lua bindings.
+5. Prove it: build, run the exe from a folder with no `mods/`, show MOD log lines and stills with a mod on and off.
+
+Open question for the user: whether the `regular-board-catch` mod on `origin/mount-assist` should come along too.
+
+## Rules that apply here
+
+Read-only on `..\skate 3 cpp`. Never touch the user's playtest, a running `skate 3.exe`, `skate2-pc.exe`, RPCS3,
+`.TESTING BUILDS\config.ini`. Test runs `--hidden --mute-audio`, one at a time, scratch profile. No push without the
+user's word (ask once at the end: "Push to the fork?"). Subagents on Sonnet. No playtest zips.

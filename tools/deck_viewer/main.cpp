@@ -84,7 +84,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "cas_live_skater.hpp" // ==== Create-A-Skater ====
 #include "custom_logo_drop.hpp"
 #include "skate3/assets/host_graphics.hpp" // HOST: lighting, custom skies, debug camera and mouse lock (driven by mods)
-#include "skate3/modding/mod_manager.hpp"   // HOST: the mod system (docs/MODDING.md)
+#include "skate3/modding/mod_manager.hpp"   // HOST: the Community Edition mods (docs/MODDING.md)
 #include "mouse_lock.hpp"
 #include "../../viewer/src/win32_window.hpp"
 #include "marquee_skater.hpp" // ==== Free Play characters ====
@@ -1794,6 +1794,9 @@ std::string load_timing_kind(const std::optional<MapTravelRequest>& a){
 // ==== exposure ==== The Up / Down value of this launch: once the keys changed it, it wins over config.ini and --exposure-ev in every
 // later run_viewer of the process (a scene / map travel parses the original arguments again).
 std::optional<float> g_session_exposure_ev;
+// ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
+// [mods] and --mod in every later run_viewer of the process, as the exposure above.
+std::map<std::string,bool> g_session_mods;
 // ==== exposure ==== True when a Keyboard-handler player of the active RPCS3 input config binds the Up or Down arrow (RPCS3's keyboard
 // default puts the D-pad there): the arrows are that player's pad, so the exposure keys stay off.
 bool keyboard_pad_uses_arrows(const skate3::input::pad::Manager& pads) {
@@ -1934,6 +1937,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // exposure; 0 = the retail image): config.ini exposure_ev, --exposure-ev N (wins over the file for this launch), Up / Down
         // arrow in play (written back to the --config file, playtest_config::save_exposure_ev).
         float exposure_ev=0.f;std::optional<float> exposure_ev_arg;std::filesystem::path exposure_config;
+        // ==== mods ==== the launcher's word for the built-in mods (mod id -> on): config.ini [mods] graphics_overhaul / hud_colours /
+        // custom_logos, then --mod <id>=on|off (--mods off = none). A mod it does not name keeps the choice saved in the game.
+        std::map<std::string,bool> mod_launcher;
         std::optional<std::pair<std::uint64_t,int>> exposure_key_test; // --exposure-key-test FRAME,STEPS: scripted Up (+) / Down (-) presses
         bool host_dismount_latch=false; // diagnostic: no Processed2480 0x10000 (82DB4128..4138, the preceding tick's OB_Dismount)
         std::optional<std::pair<std::uint64_t,std::uint64_t>> debug_camera_test; // --debug-camera-test ON,SPAWN: F2 / B at those presented frames, stick forward between
@@ -2223,6 +2229,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-dismount-latch"){host_dismount_latch=true;continue;} // diagnostic: no Processed2480 0x10000 (82DB4134, the preceding tick's OB_Dismount)
             if(arg=="--v10-bounce-pop"){v10_bounce_pop=true;continue;}     // ==== v10 bounce pop ==== the 1.0 KnownAir dismount (F5 toggles in play)
             if(arg=="--no-v10-bounce-pop"){v10_bounce_pop=false;continue;} // TU3 (the default; overrides config.ini)
+            if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
+                const std::string v=argv[++i];const auto eq=v.find('=');
+                const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
+                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (custom-logos, graphics-overhaul, hud-colours): "+v);
+                mod_launcher[*id]=*on;continue;}
+            if(arg=="--mods"&&i+1<argc){ // ==== mods ==== --mods off / on: every built-in mod
+                const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--mods expects on or off: ")+argv[i]);
+                for(const auto& m:skate3::modding::builtin_mods())mod_launcher[m.id]=*on;continue;}
             if(arg=="--exposure-ev"&&i+1<argc){ // ==== exposure ==== EV stops, -3..3 (overrides config.ini exposure_ev for this launch)
                 const std::string v=argv[++i];std::size_t used=0;const float ev=std::stof(v,&used);
                 if(used!=v.size()||!std::isfinite(ev))throw std::invalid_argument("--exposure-ev expects a number of EV stops: "+v);
@@ -2318,7 +2332,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.controller_profile)controller_profile=*config.controller_profile;
                 if(config.pad_trace)pad_trace=*config.pad_trace;
                 if(config.v10_bounce_pop)v10_bounce_pop=*config.v10_bounce_pop; // ==== v10 bounce pop ====
-                exposure_config=argv[i]; // ==== exposure ==== the file Up / Down write back to
+                exposure_config=argv[i]; // ==== exposure ==== the file Up / Down write back to (and Game Settings > Mods its [mods] keys)
+                for(const auto& [key,on]:config.mods)if(const auto id=skate3::modding::mod_id(key))mod_launcher[*id]=on; // ==== mods ==== [mods]
                 if(config.exposure_ev)exposure_ev=*config.exposure_ev;
                 if(config.speed_wobble_strength)speed_wobble_strength=*config.speed_wobble_strength; // ==== speed wobble ==== [dev]
                 if(config.speed_wobble_start)speed_wobble_start=*config.speed_wobble_start;
@@ -3964,9 +3979,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         const auto win32 = std::static_pointer_cast<viewer::Win32Window>(viewer.share_window());
         viewer::host::CustomLogoDrop logo_drop(!options.hidden && win32 ? static_cast<HWND>(win32->native().hwnd) : nullptr);
         viewer::host::MouseLock mouse_lock(!options.hidden && win32 ? static_cast<HWND>(win32->native().hwnd) : nullptr); // click to keep the cursor in the game
-        // ==== mods ==== the mod system (docs/MODDING.md): mods/ and private/ under the working directory. One manager per scene (it
-        // reloads the mods; their settings live in their own storage).
+        // ==== mods ==== the Community Edition mods (docs/MODDING.md), built into the game; the player's mod files are in local/ under the
+        // working directory. One manager per scene (it starts the mods again; their settings live in their own storage).
         skate3::modding::ModManager mod_manager;
+        for(const auto& [id,on]:mod_launcher)mod_manager.set_launcher_choice(id,on);   // config.ini [mods] / --mod
+        for(const auto& [id,on]:g_session_mods)mod_manager.set_launcher_choice(id,on); // switched in the game this launch
+        mod_manager.on_choice([&](const skate3::modding::ModInfo& mod){ // Game Settings > Mods > Enabled: kept for the launch, written to config.ini
+            g_session_mods[mod.id]=mod.enabled;
+            if(!exposure_config.empty()){try{playtest_config::save_mod(exposure_config,mod.config_key,mod.enabled);}catch(const std::exception& e){std::cout<<"CONFIG "<<mod.config_key<<" not saved: "<<e.what()<<'\n';}}
+        });
         mod_manager.set_host({[&] { return menu && menu->cas_open(); },
                               [&](const std::filesystem::path& file) {
                                   if (!(menu && menu->cas_open())) return false;
@@ -3976,13 +3997,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                   menu->create_skater()->local_graphic_imported(*reference);
                                   return true;
                               },
-                              [&]() -> std::optional<std::array<float, 6>> { // game.camera.view
+                              [&]() -> std::optional<std::array<float, 6>> { // ModHost::camera_view
                                   if (!viewer.has_collision()) return std::nullopt;
                                   const auto& c = viewer.camera();
                                   const auto f = c.forward();
                                   return std::array<float, 6>{c.position.x, c.position.y, c.position.z, f.x, f.y, f.z};
                               },
-                              [&](std::array<float, 3> o, std::array<float, 3> d, float max) -> std::optional<std::array<float, 6>> { // game.world.raycast
+                              [&](std::array<float, 3> o, std::array<float, 3> d, float max) -> std::optional<std::array<float, 6>> { // ModHost::raycast
                                   if (!viewer.has_collision()) return std::nullopt;
                                   const auto hit = viewer.collision().debug_raycast({o[0], o[1], o[2]}, {d[0], d[1], d[2]}, max, false);
                                   if (!hit) return std::nullopt;
@@ -11545,16 +11566,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool exposure_arrows_noted=false;
         bool load_timing_presented=false;
         while ([&]{const skate3::viewer::frame_profile::Scope profile(skate3::viewer::frame_profile::render);return viewer.frame();}()) {
-            // ==== mods ==== every file dropped on the window goes to the mod system: a .zip installs a mod, anything else is offered to
-            // the mods' file_drop handlers (Custom Logos takes PNG / JPEG / MP4 in Edit Skater, Graphics Overhaul takes .hdr / .exr).
+            // ==== mods ==== every file dropped on the window is offered to the running mods (Custom Logos takes PNG / JPEG / MP4 in
+            // Edit Skater, Graphics Overhaul takes .hdr / .exr).
             logo_drop.set_enabled(true);
             logo_drop.set_skies_enabled(true);
             mouse_lock.set_enabled(assets::host_graphics().mouse_lock);
             mouse_lock.tick();
             for (auto file = logo_drop.next_sky(); file; file = logo_drop.next_sky())
-                if (!mod_manager.file_drop(*file)) std::cout << "MOD no installed mod took the dropped file " << file->filename().string() << '\n';
+                if (!mod_manager.file_drop(*file)) std::cout << "MOD no mod took the dropped file " << file->filename().string() << '\n';
             for (auto file = logo_drop.next(); file; file = logo_drop.next())
-                if (!mod_manager.file_drop(*file)) std::cout << "MOD no installed mod took the dropped file " << file->filename().string() << '\n';
+                if (!mod_manager.file_drop(*file)) std::cout << "MOD no mod took the dropped file " << file->filename().string() << '\n';
             for (const auto& message : assets::host_graphics_tick()) std::cout << "HOST_SKY " << message << '\n';
             for (const auto& line : mod_manager.take_log()) std::cout << line << '\n';
             if (menu && menu->cas_open() && assets::local_cas_graphics_enabled() && viewer.key_pressed(VK_DELETE)) menu->create_skater()->delete_highlighted_logo();
@@ -11705,15 +11726,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 const auto test_frame=viewer.presented_frames();
                 const bool test_f2=debug_camera_test&&test_frame==debug_camera_test->first,test_b=debug_camera_test&&test_frame==debug_camera_test->second;
-                // ==== mods ==== the mods' frame event with this frame's pad (game.input); a mod may ask for the debug camera
-                // (game.camera.set_debug_enabled turns the tool on, as config.ini [dev] debug_camera; game.camera.toggle_debug acts like F2).
+                // ==== mods ==== the mods' frame work with this frame's pad; a mod may ask for the debug camera (Graphics Overhaul's Debug
+                // Camera row turns the tool on, as config.ini [dev] debug_camera; both stick clicks act like F2).
                 {
                     skate3::modding::ModPad mod_pad;
                     if(found_slot>=0){mod_pad.buttons=pad_state.Gamepad.wButtons;mod_pad.left_trigger=pad_state.Gamepad.bLeftTrigger;mod_pad.right_trigger=pad_state.Gamepad.bRightTrigger;}
                     mod_manager.frame(raw_frame_seconds,mod_pad);
                 }
                 namespace mc=viewer::manual_cam;
-                const bool mod_toggle=assets::take_debug_camera_toggle(); // HOST mod: game.camera.toggle_debug acts like F2
+                const bool mod_toggle=assets::take_debug_camera_toggle(); // HOST mod: Graphics Overhaul's stick-click toggle acts like F2
                 if((debug_camera_enabled||assets::host_graphics().debug_camera)&&(viewer.key_pressed(VK_F2)||test_f2||mod_toggle)&&(debug_cam||!menu_up)){
                     if(debug_cam){debug_cam_fov=debug_cam->frame.fov_degrees;debug_cam.reset();std::cout<<"DEBUG_CAMERA off (F2), the skater stays\n";}
                     else{
@@ -11737,7 +11758,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                     }
                 }
-                assets::set_debug_camera_active(debug_cam.has_value()); // HOST mod: game.camera.debug_active
+                assets::set_debug_camera_active(debug_cam.has_value()); // HOST mod: the Lamp Editor works only while it flies
                 if(debug_cam){
                     const XINPUT_GAMEPAD g=found_slot>=0?pad_state.Gamepad:XINPUT_GAMEPAD{};
                     const auto held=[&](WORD bit){return (g.wButtons&bit)?1.f:0.f;};

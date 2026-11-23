@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// The mod system (docs/MODDING.md is the modders' guide; research/modding/MOD_SYSTEM.md the design). A mod is a folder under mods/
-// with a mod.json manifest, Lua 5.1 scripts and assets. ModManager finds the installed mods, runs each enabled one in its own
-// sandboxed Lua state with the `game` API, installs mod .zip files dropped on the window, and adds Game Settings > Mods (On / Off
-// per mod). Everything runs on the main thread: construct it once the front end exists, call frame() once a frame and
-// file_drop() for each file dropped on the window.
+// The Community Edition mods (docs/MODDING.md; research/modding/MOD_SYSTEM.md the design). They are part of the game's code
+// (modding/src/builtin_mods.cpp): HUD Colours, Graphics Overhaul and Custom Logos. ModManager runs the ones that are switched on,
+// keeps each one's saved settings (local/mod-data/<id>/storage.txt) and adds Game Settings > Mods (Enabled per mod, then the mod's
+// own rows). A mod is switched on or off
+//  - by the launcher: config.ini `[mods]` (graphics_overhaul / hud_colours / custom_logos = on / off) or `--mod <id>=on|off`,
+//  - in the game: Game Settings > Mods > <mod> > Enabled (saved in local/mods.txt, and written back to the launcher's config.ini).
+// Everything runs on the main thread: construct it once the front end exists, call frame() once a frame and file_drop() for each
+// file dropped on the window.
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -17,24 +20,24 @@
 
 namespace skate3::modding {
 
-inline constexpr int api_version = 1; // the `game` API this build provides (mod.json "api" may not be higher)
-
 struct ModInfo {
-    std::string id, name, version, author, description, main = "main.lua";
-    int api = 1;
-    std::filesystem::path folder;
-    bool enabled = true; // the player's choice (local/mods.txt lists the ones switched off)
-    bool loaded = false; // running now
-    std::string error;   // why it is not running (bad manifest, newer API, a script error)
+    std::string id, name, version, author, description;
+    std::string config_key; // its on / off key in the launcher's config.ini ("graphics_overhaul")
+    bool enabled = true;    // the player's choice
+    bool loaded = false;    // running now
 };
+// The mods this build has, in menu order (not running: for the launcher's settings and --mod).
+std::vector<ModInfo> builtin_mods();
+// The id of the mod called `name` ("graphics-overhaul", "graphics_overhaul", any case), if there is one.
+std::optional<std::string> mod_id(const std::string& name);
 
-// What the game itself provides to the API (main.cpp fills it; a missing function makes that call a no-op returning false).
+// What the game itself provides to the mods (main.cpp fills it; a missing function means "not available").
 struct ModHost {
-    std::function<bool()> cas_open;                                       // game.cas.is_open
-    std::function<bool(const std::filesystem::path&)> cas_import_logo;    // game.cas.import_logo
-    // game.camera.view: the rendered camera's position and forward direction (x, y, z, fx, fy, fz); nullopt without a world.
+    std::function<bool()> cas_open;                                    // Edit Skater is open
+    std::function<bool(const std::filesystem::path&)> cas_import_logo; // adds a graphic to Custom Logos
+    // The rendered camera's position and forward direction (x, y, z, fx, fy, fz); nullopt without a world.
     std::function<std::optional<std::array<float, 6>>()> camera_view;
-    // game.world.raycast: the first collision hit along a ray (origin, normalized direction, max distance): point and normal.
+    // The first collision hit along a ray (origin, normalized direction, max distance): point and normal.
     std::function<std::optional<std::array<float, 6>>(std::array<float, 3>, std::array<float, 3>, float)> raycast;
 };
 
@@ -46,32 +49,31 @@ struct ModPad {
 
 class ModManager {
 public:
-    // mods_dir: the installed mods; data_dir: the player's mod files (mods.txt, mod-data/<id>/, mods-backup/), local/ as the profile
-    // and caches. On first use an old private/ copy (builds before local/) is copied into it; the old copy is left in place.
-    explicit ModManager(std::filesystem::path mods_dir = "mods", std::filesystem::path data_dir = "local");
+    // data_dir: the player's mod files (mods.txt, mod-data/<id>/), local/ as the profile and caches.
+    explicit ModManager(std::filesystem::path data_dir = "local");
     ~ModManager();
     ModManager(const ModManager&) = delete;
     ModManager& operator=(const ModManager&) = delete;
 
     void set_host(ModHost);
-    // Finds the installed mods (again) and loads every enabled one that is not running; registers Game Settings > Mods.
+    // The launcher's word for a mod: it replaces the saved choice at load_all. Call before load_all.
+    void set_launcher_choice(const std::string& id, bool enabled);
+    // Called after the player switches a mod (set_enabled / Game Settings > Mods): main.cpp writes it back to the launcher's config.
+    void on_choice(std::function<void(const ModInfo&)>);
+    // Starts every mod that is switched on and registers Game Settings > Mods.
     void load_all();
     const std::vector<ModInfo>& mods() const;
-    // Switches a mod on (loads it now) or off (unloads it now) and saves the choice.
+    // Switches a mod on (starts it now) or off (stops it now: what it changed goes back to retail) and saves the choice.
     void set_enabled(const std::string& id, bool enabled);
-    // Once a frame: the "frame" event (dt seconds) with this frame's pad for game.input.
+    // Once a frame: the mods' own frame work with this frame's pad.
     void frame(double dt, const ModPad& pad);
-    // A file dropped on the window: a .zip is installed as a mod (and loaded); anything else goes to the mods' "file_drop" handlers.
-    // False when nothing took it.
+    // A file dropped on the window, offered to the running mods (Custom Logos: PNG / JPEG / MP4 in Edit Skater; Graphics Overhaul:
+    // .hdr / .exr). False when nothing took it.
     bool file_drop(const std::filesystem::path&);
-    // Installs a mod .zip into mods/<id> (replacing an installed copy, which is moved to local/mods-backup/). Returns the id, or
-    // the reason it was refused.
-    struct InstallResult { bool ok = false; std::string id, message; };
-    InstallResult install_zip(const std::filesystem::path&);
-    // Lines for the game log since the last call (mod output, loads, errors).
+    // Lines for the game log since the last call (mod output, starts and stops).
     std::vector<std::string> take_log();
 
-    struct Impl; // the implementation (named here so the Lua bindings in mod_manager.cpp can reach it)
+    struct Impl;
 
 private:
     std::unique_ptr<Impl> impl_;

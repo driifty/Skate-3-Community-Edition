@@ -2440,7 +2440,7 @@ struct VulkanRenderer::Impl {
                                                    u.host_lamp_heads[k][0] = q[0]; u.host_lamp_heads[k][1] = q[1]; u.host_lamp_heads[k][2] = q[2]; u.host_lamp_heads[k][3] = fade;
                                                });
                     std::size_t nl = n, nh = h;
-                    if (const auto c = host_lamp_cursor()) { // a lamp editor's cursor (game.renderer.set_lamp_cursor): one more, dimmer light
+                    if (const auto c = host_lamp_cursor()) { // a lamp editor's cursor (set_host_lamp_cursor): one more, dimmer light
                         const std::size_t kl = std::min(nl, host_max_lamps - 1), kh = std::min(nh, host_max_lamp_heads - 1);
                         u.host_lamps[kl][0] = (*c)[0]; u.host_lamps[kl][1] = (*c)[1]; u.host_lamps[kl][2] = (*c)[2]; u.host_lamps[kl][3] = 0.5f * (*c)[3] * (*c)[3];
                         u.host_lamp_dirs[kl][0] = u.host_lamp_dirs[kl][1] = u.host_lamp_dirs[kl][2] = 0.f; u.host_lamp_dirs[kl][3] = -(1.f + (*c)[3]);
