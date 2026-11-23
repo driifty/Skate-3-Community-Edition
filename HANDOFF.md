@@ -1,3 +1,12 @@
+BUGFIX-NOV20B ROUNDS 4-5 MERGED INTO MAIN f49a9cb3 (2026-11-23, same side session; user: "works merge ts right now" after playing
+the hurt bounce tester exe).
+- Main had not moved since the branch took it (d46853d8), so no catch-up merge; merged --no-ff as f49a9cb3. Brings: the hurt
+  bounce (Processed2468 bit 15), no ambient pros in Free Play (HOST), the trace mod's no-pad XInput answers, notes.
+- Checks: build-main Release rebuilt, ctest 223 / 223; the user's hurt bounce replay (research/private/tu3/hurtbounce-realrun/
+  user/replay_from_8556.txt, SkateSchool) on build-main: 201 -> 200 at 214, 200 -> 201 at 224, as the branch build.
+- Merged locally, NOT pushed to GitHub. Playtest (build-dist) not rebuilt. Branch bugfix-nov20b, its worktree, test builds
+  (bugfix-nov20b, bugfix-nov20b-playtest), launcher and .TESTING BUILDS/hurt_bounce_test.exe are kept.
+
 PLAYTEST BUG PASS bugfix-nov20b, round 5 (2026-11-23, same side session; NOT merged, not pushed). User: a retail clip,
   "this doesnt work on ours, its called a hurt bounce" (Bean Plant -> both triggers -> B Superdude; the feet touch down, the
   board carries the skater 7.2 m up). research/BUGFIX_NOV20B.md round 5.
