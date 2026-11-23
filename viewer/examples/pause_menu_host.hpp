@@ -917,6 +917,33 @@ public:
     void set_party_fade(float world,float screen){party_fade_={std::clamp(world,0.f,1.f),std::clamp(screen,0.f,1.f)};}
     // ==== Party Play ==== an NIS plays this frame: the in-game HUD is off (its event banner, challenge/spotfound, stays)
     void set_party_nis(bool on){party_nis_=on;}
+    // ==== button prompts ==== the PlayStation pad's glyphs (the PS3 game's own, read from the player's PS3 files at run time:
+    // assets/ps3_buttons.hpp), under the names the Xbox ones have ("button_A.Texture" = Cross). Extends the texture table:
+    // upload it afterwards. set_playstation_buttons then shows one set or the other on every screen: the bindings in fe_images
+    // are rewritten in place, so the movies' CustomButton glyphs and the <B:name> glyphs inside texts follow together.
+    // Returns how many of the game's glyph names now have a PlayStation picture.
+    std::size_t add_playstation_buttons(std::vector<assets::SkateTexture> glyphs){
+        if(xbox_buttons_.empty())
+            for(const auto& [key,binding]:fe_images)if(key.starts_with("button_")&&key.ends_with(".Texture"))xbox_buttons_[key]=binding;
+        for(auto& glyph:glyphs){
+            const std::string key=glyph.name;
+            if(!xbox_buttons_.contains(key)||!glyph.width||!glyph.height)continue; // no movie asks for a name the Xbox set does not have
+            const std::uint32_t width=glyph.width,height=glyph.height;
+            glyph.name="ps3:"+key;
+            ps_buttons_[key]={add_texture(std::move(glyph)),width,height};
+        }
+        apply_button_style();
+        return ps_buttons_.size();
+    }
+    bool has_playstation_buttons()const{return !ps_buttons_.empty();}
+    void set_playstation_buttons(bool on){if(on!=ps_style_){ps_style_=on;apply_button_style();}}
+    bool playstation_buttons()const{return ps_style_&&!ps_buttons_.empty();}
+    // The game's glyph names that have no PlayStation picture (they keep the Xbox one), for the log.
+    std::vector<std::string> buttons_without_playstation()const{
+        std::vector<std::string> out;
+        for(const auto& [key,binding]:xbox_buttons_)if(!ps_buttons_.contains(key))out.push_back(key);
+        return out;
+    }
     bool party_start_active()const{return party_start_&&party_start_->is_open();}
     void close_party_start(){if(party_start_&&party_start_->is_open())party_start_->close();}
     // A pad input for the open ready screen; true once A accepted it (the screen closes).
@@ -1477,7 +1504,7 @@ public:
     }
     // Fade the loading screen out over the world that just finished loading (its own outro timeline).
     void begin_loading_outro() { if(compact_loading_){loading_outro=true;return;} if(loading_screen) { loading_screen->begin_outro(); loading_outro=true; } }
-    void adopt_loading(PauseMenuHost& other) { compact_loading_=other.compact_loading_;loading_screen=std::move(other.loading_screen);loading_clock=other.loading_clock;loading_frames=other.loading_frames;loading_max_gap=other.loading_max_gap;
+    void adopt_loading(PauseMenuHost& other) { compact_loading_=other.compact_loading_;loading_screen=std::move(other.loading_screen);bind_loading_glyphs();loading_clock=other.loading_clock;loading_frames=other.loading_frames;loading_max_gap=other.loading_max_gap;
         if(other.save_indicator_){save_indicator_=std::move(other.save_indicator_);seen_writes_=other.seen_writes_;} } // the save icon keeps its time across the reload
     // ==== saves ==== a host that does not adopt the loading screen (other UI resources) still takes over the save icon: it stays
     // up for TU3's 3.0 s at the same place (save_indicator.hpp State), and writes the old host had not shown yet are not lost
@@ -2301,6 +2328,7 @@ private:
         if(const auto autosave=load_movie("source/controls/autosave"))try{save_indicator_=std::make_unique<assets::SaveIndicator>(autosave);} // ==== saves ==== the save icon
             catch(const std::exception& error){std::cerr<<"SAVE_ICON "<<error.what()<<'\n';}
         if(const auto loading_context=load_movie("source/screens/main/tiploader")){loading_screen=std::make_unique<assets::LoadingScreen>(loading_context,load_movie("source/controls/autosave"));
+            bind_loading_glyphs();
             // ==== loading tips ==== the Coach Frank lines and hints the tiploader movie asks TipsLoader for (db.big tips_loader / default)
             if(skate3::io::is_regular_file(db_path_))try{const auto db=assets::shared_attrib_database(db_path_);loading_screen->set_tips(assets::read_loading_tips(*db));}
                 catch(const std::exception& e){std::cerr<<"LOADING_TIPS unavailable: "<<e.what()<<'\n';}
@@ -2932,6 +2960,17 @@ private:
     assets::GameSettings settings_;
     bool trace_screens_=false,goofy_=false;
     assets::ExtrasScreen* extras_=nullptr;
+    // ==== button prompts ==== each glyph name's binding in the two sets, and which one fe_images holds now
+    std::map<std::string,assets::AptTextureBinding,std::less<>> xbox_buttons_,ps_buttons_;
+    bool ps_style_=false;
+    // The loading screen's tips draw their <B:name> buttons from this host's table (again after a screen moves in from another host).
+    void bind_loading_glyphs(){if(loading_screen)loading_screen->textures=[this](std::string_view name)->const assets::AptTextureBinding*{return fe_image(name);};}
+    void apply_button_style(){
+        for(const auto& [key,binding]:xbox_buttons_){
+            const auto ps=ps_buttons_.find(key);
+            fe_images[key]=ps_style_&&ps!=ps_buttons_.end()?ps->second:binding;
+        }
+    }
     // An FE image by the name a movie asks for, else by that name in lower case (the archive-read pictures' keys, e.g. skatepark).
     const assets::AptTextureBinding* fe_image(std::string_view name)const{
         if(const auto i=fe_images.find(name);i!=fe_images.end())return &i->second;

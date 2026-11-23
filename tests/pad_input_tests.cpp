@@ -1,5 +1,6 @@
 // HOST input tests: the RPCS3 controller config reader / writer, the mapping math, the PlayStation pad report parsers and
 // the profile lookup (research/RPCS3_INPUT_CONFIG.md, RPCS3_PAD_HANDLERS.md). Argument: tests/data/input_configs.
+#include "skate3/input/button_style.hpp"
 #include "skate3/input/pad_config.hpp"
 #include "skate3/input/pad_mapping.hpp"
 #if defined(_WIN32)
@@ -501,6 +502,8 @@ void manager_and_editor_tests() {
     const auto poll = [&] { pads.poll(slots, 1.0 / 60.0); ++frame; };
     poll();
     CHECK(slots[0] && !slots[1] && pads.slot_source(0).starts_with("DS4 Pad #1"));
+    CHECK(pads.slot_handler(0) == Handler::ds4 && pads.slot_handler(1) == Handler::null && pads.slot_handler(9) == Handler::null);
+    CHECK(style_of(pads.slot_handler(0)) == ButtonStyle::playstation);
     while (frame < 100) poll(); // Cross held from frame 60: A
     CHECK(slots[0] && slots[0]->pad.buttons == xbox::a);
     CHECK(log.str().find("PAD slot 0: DS4 Pad #1 (virtual, USB reports, automatic)") != std::string::npos);
@@ -639,6 +642,66 @@ int probe(int argc, char** argv) {
 }
 #endif
 
+// Which pad's buttons the screen shows (button_style.hpp): the pad used last.
+void button_style_tests() {
+    using Pads = std::array<std::optional<XboxPad>, ButtonStyleDetector::slots>;
+    using Handlers = std::array<Handler, ButtonStyleDetector::slots>;
+    CHECK(style_of(Handler::ds3) == ButtonStyle::playstation && style_of(Handler::ds4) == ButtonStyle::playstation &&
+          style_of(Handler::dualsense) == ButtonStyle::playstation);
+    CHECK(style_of(Handler::xinput) == ButtonStyle::xbox && style_of(Handler::keyboard) == ButtonStyle::xbox &&
+          style_of(Handler::mm) == ButtonStyle::xbox && style_of(Handler::null) == ButtonStyle::xbox);
+    CHECK(button_style_setting("auto") == ButtonStyleSetting::automatic && button_style_setting(" Automatic ") == ButtonStyleSetting::automatic);
+    CHECK(button_style_setting("Xbox") == ButtonStyleSetting::xbox && button_style_setting("xb") == ButtonStyleSetting::xbox);
+    CHECK(button_style_setting("PlayStation") == ButtonStyleSetting::playstation && button_style_setting("ps") == ButtonStyleSetting::playstation &&
+          button_style_setting("PS3") == ButtonStyleSetting::playstation);
+    CHECK(!button_style_setting("nintendo") && !button_style_setting(""));
+    CHECK(shown_style(ButtonStyleSetting::automatic, ButtonStyle::playstation) == ButtonStyle::playstation &&
+          shown_style(ButtonStyleSetting::xbox, ButtonStyle::playstation) == ButtonStyle::xbox &&
+          shown_style(ButtonStyleSetting::playstation, ButtonStyle::xbox) == ButtonStyle::playstation);
+    CHECK(button_style_name(ButtonStyle::xbox) == "xbox" && button_style_name(ButtonStyle::playstation) == "playstation");
+
+    ButtonStyleDetector detector;
+    Pads pads{};
+    Handlers handlers{};
+    CHECK(detector.update(pads, handlers) == ButtonStyle::xbox && detector.slot() == -1); // no pad: the game's own art
+    // one PlayStation pad, untouched: it is the only pad, so its buttons show
+    pads[0] = XboxPad{};
+    handlers[0] = Handler::dualsense;
+    CHECK(detector.update(pads, handlers) == ButtonStyle::playstation && detector.slot() == 0);
+    // an Xbox pad in slot 0 and a DualShock 4 in slot 1, both idle: the first one
+    ButtonStyleDetector two;
+    handlers = {Handler::xinput, Handler::ds4, Handler::null, Handler::null};
+    pads = {XboxPad{}, XboxPad{}, std::nullopt, std::nullopt};
+    CHECK(two.update(pads, handlers) == ButtonStyle::xbox && two.slot() == 0);
+    pads[1]->buttons = xbox::a; // Cross goes down on the DualShock: its buttons show
+    CHECK(two.update(pads, handlers) == ButtonStyle::playstation && two.slot() == 1);
+    CHECK(two.update(pads, handlers) == ButtonStyle::playstation); // held: nothing new
+    pads[0]->left_x = 30000; // the Xbox pad's stick is pushed while Cross is still held: the Xbox pad was used last
+    CHECK(two.update(pads, handlers) == ButtonStyle::xbox && two.slot() == 0);
+    CHECK(two.update(pads, handlers) == ButtonStyle::xbox); // both held: no flip-flop
+    pads[1]->buttons = 0;
+    CHECK(two.update(pads, handlers) == ButtonStyle::xbox); // a release is not an input
+    pads[1]->right_trigger = 200; // R2 pulled
+    CHECK(two.update(pads, handlers) == ButtonStyle::playstation);
+    pads[1]->right_trigger = 40; // a resting trigger and a stick near its centre are not inputs
+    pads[0]->left_x = 3000;
+    CHECK(two.update(pads, handlers) == ButtonStyle::playstation);
+    pads[0]->left_x = 0;
+    pads[0]->left_trigger = 60;
+    CHECK(two.update(pads, handlers) == ButtonStyle::playstation);
+    pads[1] = std::nullopt; // the followed pad is unplugged: the pad that is left
+    handlers[1] = Handler::null;
+    CHECK(two.update(pads, handlers) == ButtonStyle::xbox && two.slot() == 0);
+    pads[0] = std::nullopt; // no pad at all: what was shown last stays
+    CHECK(two.update(pads, handlers) == ButtonStyle::xbox && two.slot() == -1);
+    pads[2] = XboxPad{}; // a pad that appears with a button already down counts as used
+    pads[2]->buttons = xbox::start;
+    handlers[2] = Handler::ds3;
+    CHECK(two.update(pads, handlers) == ButtonStyle::playstation && two.slot() == 2);
+    CHECK(ButtonStyleDetector::held(XboxPad{}) == 0 && ButtonStyleDetector::held(XboxPad{0, 0, 0, 0, -20000, 0, 0}) != 0 &&
+          ButtonStyleDetector::held(XboxPad{0, 0, 0, 0, 0, 0, 17000}) != 0);
+}
+
 int main(int argc, char** argv) {
 #if defined(_WIN32)
     if (argc >= 2 && std::string_view(argv[1]) == "--probe") return probe(argc, argv);
@@ -653,6 +716,7 @@ int main(int argc, char** argv) {
     mapping_tests();
     report_tests();
     profile_tests();
+    button_style_tests();
 #if defined(_WIN32)
     capture_tests();
     manager_and_editor_tests();

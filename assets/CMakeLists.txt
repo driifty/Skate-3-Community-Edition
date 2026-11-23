@@ -64,6 +64,7 @@ add_library(skate3_assets STATIC
   src/native_profile_settings_save.cpp
   src/spawn_skater.cpp
   src/rx2_ui_textures.cpp
+  src/ps3_buttons.cpp
   src/zlib_inflate.cpp
   src/skate_map.cpp
   src/custom_map.cpp
@@ -323,6 +324,19 @@ if(MSVC)
   target_compile_options(skate3_cheat_codes_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME cheat_codes_tests COMMAND skate3_cheat_codes_tests)
+
+# ==== button prompts ==== the PS3 texture arena reader (ps3_buttons.hpp) on arenas made in the test: no data needed. With
+# SKATE3_PS3_FILES set (the folder of a PS3 copy of the game) it also reads that copy's 66 controller glyphs.
+add_executable(skate3_ps3_buttons_tests tests/ps3_buttons_tests.cpp)
+target_link_libraries(skate3_ps3_buttons_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_ps3_buttons_tests PRIVATE /W4 /WX /permissive-)
+endif()
+if(DEFINED ENV{SKATE3_PS3_FILES} AND EXISTS "$ENV{SKATE3_PS3_FILES}")
+  add_test(NAME ps3_buttons_tests COMMAND skate3_ps3_buttons_tests "$ENV{SKATE3_PS3_FILES}")
+else()
+  add_test(NAME ps3_buttons_tests COMMAND skate3_ps3_buttons_tests)
+endif()
 
 # ==== text entry ==== the editor behind every typed entry (text_edit.hpp: caret, selection, clipboard); no data needed.
 add_executable(skate3_text_edit_tests tests/text_edit_tests.cpp)

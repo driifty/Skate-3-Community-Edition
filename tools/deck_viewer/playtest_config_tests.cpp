@@ -180,6 +180,23 @@ int main() {
         config = pc::load(poll);
         require(!config.pad_poll_hz, "a bad pad poll rate is ignored");
 
+        // ==== button prompts ==== [controls] button_prompts / ps3_files: the default file follows the pad in use and leaves the
+        // PS3 game's folder to be found; a style reads in any case; a bad one is ignored (unset = auto in main.cpp).
+        config = pc::load(fresh);
+        require(config.button_prompts && *config.button_prompts == "auto", "default file follows the pad in use");
+        require(config.ps3_files && config.ps3_files->empty(), "default file leaves the PS3 game's folder to be found");
+        const auto prompts = dir / "prompts.ini";
+        write_bytes(prompts, "[controls]\nbutton_prompts = PlayStation\nps3_files = D:\\Games\\Skate 3 PS3\n");
+        config = pc::load(prompts);
+        require(config.button_prompts && *config.button_prompts == "playstation", "button_prompts playstation read");
+        require(config.ps3_files && *config.ps3_files == "D:\\Games\\Skate 3 PS3", "ps3_files read with its spaces");
+        write_bytes(prompts, "button_prompts = xbox\n");
+        config = pc::load(prompts);
+        require(config.button_prompts && *config.button_prompts == "xbox" && !config.ps3_files, "button_prompts xbox read");
+        write_bytes(prompts, "button_prompts = nintendo\n");
+        config = pc::load(prompts);
+        require(!config.button_prompts, "a bad button_prompts is ignored");
+
         // ==== mods ==== [mods] graphics_overhaul / hud_colours / custom_logos: the default file has all three on; a file names
         // only the ones it wants to set; save_mod changes one line, adds a missing key under [mods], or adds the block.
         config = pc::load(fresh);

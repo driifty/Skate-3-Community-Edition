@@ -1,3 +1,25 @@
+COMMUNITY EDITION: BUTTON PROMPTS FOLLOW THE PAD, PLAYSTATION PICTURES FROM THE PS3 COPY (2026-11-23, the Community Edition
+session; user: "controller input detector to change the on screen button types ps/xb / pull the ps3 controller buttons from my
+skate 3 files, you can read the psgs from the game files psgs are literally just dds wrapped with a weird header").
+- HOST, not TU3. The on-screen button pictures follow the pad used last: DS3 / DS4 / DualSense show the PS3 game's own pictures
+  (Cross, Circle, Square, Triangle, L1 ...), anything else the Xbox ones. `include/skate3/input/button_style.hpp`
+  (`ButtonStyleDetector`: the pad that last gave an input), `input::pad::Manager::slot_handler`.
+- The PlayStation pictures are read at run time from the player's PS3 copy of the game, never kept or converted:
+  `fedynamic.big` > `data/fe/source/images/buttons/ps3/buttons.rps3`, the same 66 names as the Xbox `buttons.rx2` (button_A is
+  Cross). `assets/src/ps3_buttons.cpp` reads the PS3 RW4 arena (.rps3, the community's .psg): layout in
+  `research/BUTTON_PROMPTS.md`. No PS3 copy = the Xbox pictures stay (a BUTTON_PROMPTS log line says so).
+- One switch covers every screen: `PauseMenuHost::add_playstation_buttons` / `set_playstation_buttons` rewrite the
+  `button_*.Texture` bindings of `fe_images` in place (movie button items and the `<B:name>` tags inside texts). Also fixed on
+  the way: the loading screen's tips had no glyph lookup (a gap where the button belongs); `LoadingScreen::textures`.
+- Settings: config.ini `[controls]` `button_prompts = auto / xbox / playstation`, `ps3_files = <the PS3 game's folder>`; flags
+  `--button-prompts`, `--ps3-files`; `SKATE3_PS3_FILES`; `gamedata\ps3`.
+- ON THIS PC the stock PS3 art is in `M:\Skate 3 Modding and saves\ps3 modding\skate 3\custom other textures\new start\BACKUP`
+  (use it as ps3_files). The RPCS3 installs hold a MODDED buttons file with Xbox-style art under the PS3 names.
+- Checked: ctest `pad_input_rpcs3_configs` (the detector), `ps3_buttons_tests` (made-up arenas; with SKATE3_PS3_FILES the real
+  66 glyphs), `playtest_config_exposure` (the keys); hidden muted runs with `--virtual-pad dualsense --ps3-files <BACKUP>` against
+  the same screens without it (session notes). Not checked: a real DualSense / DualShock in the hand, two pads at once.
+- Committed locally, NOT pushed (the user's "just push" was for the custom-maps work before it).
+
 COMMUNITY EDITION: CUSTOM MAPS FROM .BLEND FILES (2026-11-23, branch custom-maps, the Community Edition session; brief
 `..\community-edition-blender-brief.md`, user: "thats what i want built and ill not be there so just get it to work by itself").
 - `skate3_deck_viewer retail maps\<Name>\<Name>.blend`: the game runs Blender hidden on the map (`tools/blender/skate3_map_tools/

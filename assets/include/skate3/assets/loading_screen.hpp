@@ -3,10 +3,12 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <random>
 #include "skate3/assets/stats_backend.hpp"
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace skate3::assets {
@@ -75,6 +77,10 @@ public:
     AptValue global(std::string_view name) override;
     AptValue invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) override;
     void trace(std::string_view) override {}
+    // ==== button prompts ==== the controller glyphs of the tips' <B:name> tags ("button_%s.Texture"), set by the host like the
+    // other screens' texture lookup. Without it a tip shows a gap where its button belongs.
+    std::function<const AptTextureBinding*(std::string_view)> textures;
+    const AptTextureBinding* image_texture(std::string_view name) const override { return textures ? textures(name) : nullptr; }
 
 private:
     std::shared_ptr<const AptMovieContext> context_;

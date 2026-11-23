@@ -57,6 +57,12 @@
 //   controller_profile =  a global profile name in _internal\input_configs\global (RPCS3's --input-config); empty = RPCS3's own
 //                        pick (per-game config, the active configuration, Default.yml), or automatic when there is no file
 //   pad_trace = off      on: a PAD_STATE line in the log whenever a pad's buttons / sticks change (testing a pad)
+//   button_prompts = auto  ==== button prompts ==== which pad's buttons the screen shows (skate3/input/button_style.hpp):
+//                        auto = the pad used last (a PlayStation pad shows the PS3 game's buttons), xbox, playstation.
+//                        User, 2026-11-23: "controller input detector to change the on screen button types ps/xb"
+//   ps3_files =          the folder of the player's PS3 copy of Skate 3: the PlayStation button pictures are read from
+//                        its own files at run time (skate3/assets/ps3_buttons.hpp); empty = the game looks for it
+//                        (SKATE3_PS3_FILES, gamedata\ps3). Without it the Xbox buttons stay.
 //
 // Lines are `key = value`; `#` / `;` start a comment; `[section]` lines are headings only. Unknown keys and bad values are
 // reported (CONFIG lines) and ignored.
@@ -95,6 +101,8 @@ struct Config {
     std::optional<bool> debug_camera;          // [dev]
     std::optional<std::string> controller_profile; // [controls]
     std::optional<bool> pad_trace;                 // [controls]
+    std::optional<std::string> button_prompts;     // [controls] ==== button prompts ==== "auto" / "xbox" / "playstation" (checked text)
+    std::optional<std::string> ps3_files;          // [controls] ==== button prompts ==== the PS3 game's folder; empty = found by the game
     std::optional<bool> v10_bounce_pop;            // ==== v10 bounce pop ====
     std::optional<float> exposure_ev;              // ==== exposure ==== HOST, clamped to exposure_ev_min..max
     std::optional<float> speed_wobble_strength;    // [dev] ==== speed wobble ==== 0..5
@@ -173,6 +181,12 @@ inline const char* default_text =
     "controller_profile =\n"
     "# Pad test (on / off): writes every button and stick change to gamedata\\last_run.log.\n"
     "pad_trace = off\n"
+    "# Button pictures on screen: auto = the buttons of the pad you used last (PlayStation pads show Cross, Circle,\n"
+    "# Square, Triangle, L1, R1 ...), xbox = always the Xbox buttons, playstation = always the PlayStation ones.\n"
+    "button_prompts = auto\n"
+    "# The PlayStation button pictures are read from your own PS3 copy of Skate 3. Give its folder here (the one with\n"
+    "# PS3_GAME or USRDIR in it), or put the PS3 game's files in gamedata\\ps3. Empty = the game looks for it.\n"
+    "ps3_files =\n"
     "\n"
     "# ------------------------------------------------------------------------------------------------\n"
     "# DEV - DO NOT TOUCH. Testing settings: they can change or go away between builds.\n"
@@ -269,6 +283,13 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "pad_trace") {
             config.pad_trace = parse_bool(value);
             if (!config.pad_trace) std::cout << "CONFIG line " << number << ": pad_trace needs on or off, got \"" << value << "\"\n";
+        } else if (key == "button_prompts") { // ==== button prompts ==== [controls]
+            std::string lower = value;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (lower == "auto" || lower == "xbox" || lower == "playstation") config.button_prompts = lower;
+            else std::cout << "CONFIG line " << number << ": button_prompts needs auto, xbox or playstation, got \"" << value << "\"\n";
+        } else if (key == "ps3_files") { // ==== button prompts ==== [controls]
+            config.ps3_files = value;
         } else if (key == "v10_bounce_pop") {
             config.v10_bounce_pop = parse_bool(value);
             if (!config.v10_bounce_pop) std::cout << "CONFIG line " << number << ": v10_bounce_pop needs on or off, got \"" << value << "\"\n";
@@ -339,6 +360,8 @@ inline Config load(const std::filesystem::path& path) {
               << ", debug_camera " << (config.debug_camera ? (*config.debug_camera ? "on" : "off") : "(unset)")
               << ", controller_profile " << (config.controller_profile && !config.controller_profile->empty() ? *config.controller_profile : "(unset)")
               << ", pad_trace " << (config.pad_trace ? (*config.pad_trace ? "on" : "off") : "(unset)")
+              << ", button_prompts " << (config.button_prompts ? *config.button_prompts : "(unset: auto)")
+              << ", ps3_files " << (config.ps3_files && !config.ps3_files->empty() ? *config.ps3_files : "(unset)")
               << ", v10_bounce_pop " << (config.v10_bounce_pop ? (*config.v10_bounce_pop ? "on" : "off") : "(unset)")
               << ", exposure_ev " << (config.exposure_ev ? std::to_string(*config.exposure_ev) : "(unset)")
               << ", speed_wobble_strength " << (config.speed_wobble_strength ? std::to_string(*config.speed_wobble_strength) : "(unset)")

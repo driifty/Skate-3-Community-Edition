@@ -2676,6 +2676,12 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   each slot's source. The config is edited outside the game with `skate3_controller_config.exe` (tools/controller_config,
   launched by controller_config.bat: RPCS3's Gamepad Settings dialog, dark), and the manager reloads the files within two
   seconds of a change (`PAD config reloaded`). Research: research/RPCS3_INPUT_CONFIG.md, research/RPCS3_PAD_HANDLERS.md.
+- **Button prompts (2026-11-23, HOST):** the on-screen button pictures follow the pad used last. A PlayStation pad (DS3 /
+  DS4 / DualSense over HID) shows the PS3 game's own pictures, read at run time from the player's PS3 copy of the game
+  (`--ps3-files DIR` / config.ini `[controls] ps3_files`, `SKATE3_PS3_FILES`, `gamedata\ps3`: its `fedynamic.big`, or a
+  loose `buttons.rps3` / `.psg`); without a PS3 copy the Xbox pictures stay. `--button-prompts auto|xbox|playstation`
+  (config.ini `button_prompts`) overrides the detector. `BUTTON_PROMPTS` lines in the log say what was loaded and which
+  style shows. Hidden test: `--virtual-pad dualsense --ps3-files DIR`. Research: research/BUTTON_PROMPTS.md.
 - **Keyboard (2026-11-08):** the game is played on the controller only. The keyboard keeps **F1** (hide / show the console
   window the launcher opened; an error exit shows it again), **F3** (frame-rate cap on / off), **Alt+Enter** (borderless window
   on / off), **Up / Down arrow** (picture exposure in play, 2026-11-11, see Exposure below), **F5** (1.0 bounce pop) and typing in the name / cheat-code boxes (letters, digits, Space, Shift, Backspace; Enter accepts, Esc cancels;

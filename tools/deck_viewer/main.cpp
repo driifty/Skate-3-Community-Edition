@@ -18,6 +18,7 @@
 #include <windows.h>
 #include <Xinput.h>
 #include "skate3/input/pad_manager.hpp" // ==== controllers ==== native pads + RPCS3 controller configs
+#include "skate3/input/button_style.hpp" // ==== button prompts ==== which pad's buttons the screen shows
 #include "host_controls.hpp"
 #include "presentation_pose.hpp"
 #include "cas_animation.hpp"
@@ -79,6 +80,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "follow_trail.hpp" // ==== missions ==== the follow trail ribbon
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/big_archive.hpp"
+#include "skate3/assets/ps3_buttons.hpp" // ==== button prompts ==== the PlayStation pad's pictures, from the player's PS3 copy
 #include "skate3/assets/game_data.hpp" // ==== missions ==== ai_skater rubber-band fields
 #include "session_marker.hpp" // ==== session marker ====
 #include "cas_live_skater.hpp" // ==== Create-A-Skater ====
@@ -1985,6 +1987,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool controller_enabled=true;
         std::filesystem::path input_configs_dir;      // ==== controllers ==== --input-configs
         std::string controller_profile;               // ==== controllers ==== config.ini controller_profile / --controller-profile
+        // ==== button prompts ==== config.ini button_prompts / --button-prompts auto|xbox|playstation: the on-screen buttons follow
+        // the pad used last (skate3/input/button_style.hpp). The PlayStation pictures are the PS3 game's own, read once from the
+        // player's PS3 copy (config.ini ps3_files / --ps3-files, SKATE3_PS3_FILES, gamedata\ps3): without one the Xbox buttons stay.
+        skate3::input::pad::ButtonStyleSetting button_prompts=skate3::input::pad::ButtonStyleSetting::automatic;
+        std::filesystem::path ps3_files;
+        std::optional<assets::Ps3Buttons> ps3_buttons;bool ps3_buttons_tried=false,ps3_buttons_listed=false;
+        skate3::input::pad::ButtonStyleDetector button_style_detector;
+        std::optional<skate3::input::pad::ButtonStyle> button_style_logged;
         std::optional<skate3::input::ps::Model> virtual_pad;bool virtual_pad_bluetooth=false,pad_trace=false; // --virtual-pad / --pad-trace
         std::string virtual_pad_input; // --virtual-pad-input
         bool load_retail_board = true, wire_volumes = false, explicit_board_model = false;
@@ -2342,6 +2352,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.online_speed_percent)online_speed_percent=*config.online_speed_percent;
                 if(config.debug_camera)debug_camera_enabled=*config.debug_camera;
                 if(config.controller_profile)controller_profile=*config.controller_profile;
+                if(config.button_prompts)if(const auto style=skate3::input::pad::button_style_setting(*config.button_prompts))button_prompts=*style; // ==== button prompts ====
+                if(config.ps3_files&&!config.ps3_files->empty())ps3_files=*config.ps3_files;
                 if(config.pad_trace)pad_trace=*config.pad_trace;
                 if(config.v10_bounce_pop)v10_bounce_pop=*config.v10_bounce_pop; // ==== v10 bounce pop ====
                 exposure_config=argv[i]; // ==== exposure ==== the file Up / Down write back to (and Game Settings > Mods its [mods] keys)
@@ -2386,6 +2398,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // scripted pad for hidden tests, works with --no-controller), --pad-trace (a PAD_STATE line whenever a pad word changes).
             if(arg=="--input-configs"&&i+1<argc){input_configs_dir=argv[++i];continue;}
             if(arg=="--controller-profile"&&i+1<argc){controller_profile=argv[++i];continue;}
+            if(arg=="--button-prompts"&&i+1<argc){ // ==== button prompts ====
+                if(const auto style=skate3::input::pad::button_style_setting(argv[++i]))button_prompts=*style;
+                else std::cout<<"BUTTON_PROMPTS --button-prompts needs auto, xbox or playstation, got \""<<argv[i]<<"\"\n";
+                continue;}
+            if(arg=="--ps3-files"&&i+1<argc){ps3_files=argv[++i];continue;}
             if(arg=="--pad-trace"){pad_trace=true;continue;}
             if(arg=="--virtual-pad"&&i+1<argc){
                 std::string v=argv[++i];
@@ -4338,6 +4355,39 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const std::size_t ui_texture_count_before_trail=menu->texture_count();
             if(menu->custom_maps)for(const auto& m:menu->custom_maps()) // ==== custom maps ==== each map's picture for New Park (from its last export)
                 if(const auto picture=viewer::custom_map_picture(m[2]))menu->add_custom_map_picture(m[0],picture->width,picture->height,picture->rgba);
+            // ==== button prompts ==== the PlayStation pad's pictures: read once from the player's PS3 copy of the game (never kept or
+            // converted), then put beside the Xbox ones in every scene's table. button_prompts = xbox never needs them.
+            if(!ps3_buttons_tried&&button_prompts!=skate3::input::pad::ButtonStyleSetting::xbox){
+                ps3_buttons_tried=true;
+                std::vector<std::filesystem::path> places;
+                if(!ps3_files.empty())places.push_back(ps3_files);
+                {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_PS3_FILES")==0&&e&&*e)places.emplace_back(e);std::free(e);}
+                places.emplace_back("gamedata/ps3");places.emplace_back("ps3");
+                std::string tried;
+                for(const auto& place:places){
+                    std::string why;
+                    if(auto found=assets::load_ps3_buttons(place,&why)){ps3_buttons=std::move(found);break;}
+                    if(place==ps3_files||(place!="gamedata/ps3"&&place!="ps3"))tried+=why; // the places the player named; the default ones are simply absent
+                }
+                if(ps3_buttons)std::cout<<"BUTTON_PROMPTS PlayStation buttons: "<<ps3_buttons->glyphs.size()<<" pictures from "<<ps3_buttons->source.string()<<'\n';
+                else{
+                    std::cout<<"BUTTON_PROMPTS no PS3 copy of the game found: the Xbox buttons stay. Set ps3_files in config.ini to the PS3 game's folder, or put its fedynamic.big in gamedata\\ps3\n";
+                    for(std::size_t at=0;at<tried.size();){const auto end=tried.find('\n',at);std::cout<<"BUTTON_PROMPTS   tried "<<tried.substr(at,end-at)<<'\n';at=end==std::string::npos?tried.size():end+1;}
+                }
+            }
+            if(ps3_buttons){
+                const std::size_t shown=menu->add_playstation_buttons(ps3_buttons->glyphs);
+                // a new scene's table starts with the style in force (its loading screen draws before the first pad read): the set
+                // one, else what the pad used last showed
+                menu->set_playstation_buttons(skate3::input::pad::shown_style(button_prompts,button_style_detector.style())==skate3::input::pad::ButtonStyle::playstation);
+                if(!ps3_buttons_listed){
+                    ps3_buttons_listed=true;
+                    const auto missing=menu->buttons_without_playstation();
+                    std::cout<<"BUTTON_PROMPTS "<<shown<<" of the game's "<<shown+missing.size()<<" button pictures have a PlayStation one";
+                    for(std::size_t k=0;k<missing.size()&&k<8;++k)std::cout<<(k?", ":"; Xbox stays for ")<<missing[k];
+                    std::cout<<'\n';
+                }
+            }
 #if defined(SKATE3_HAS_MISSIONS)
             // ==== challenge map panel ==== the location photo slots (sized from the rows' retail images); extends the table, so
             // the upload below runs even for a carried-over menu.
@@ -11801,6 +11851,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto& g=slots[slot]->pad;
                     frame_pads[slot]=gs::PadState{g.buttons,g.left_trigger,g.right_trigger,g.left_x,g.left_y,g.right_x,g.right_y,slots[slot]->subtype_7};
                     if(found_slot<0){found_slot=static_cast<int>(slot);pad_state.Gamepad=XINPUT_GAMEPAD{g.buttons,g.left_trigger,g.right_trigger,g.left_x,g.left_y,g.right_x,g.right_y};}
+                }
+            }
+            { // ==== button prompts ==== the pad used last decides which buttons the screen shows (button_style.hpp)
+                namespace pad=skate3::input::pad;
+                std::array<std::optional<pad::XboxPad>,pad::ButtonStyleDetector::slots> words{};
+                std::array<pad::Handler,pad::ButtonStyleDetector::slots> handlers{};
+                if(g_pads)for(std::size_t slot=0;slot<words.size()&&slot<pad_read.size();++slot){
+                    if(pad_read[slot])words[slot]=pad_read[slot]->pad;
+                    handlers[slot]=g_pads->slot_handler(slot);
+                }
+                const pad::ButtonStyle style=pad::shown_style(button_prompts,button_style_detector.update(words,handlers));
+                const bool playstation=style==pad::ButtonStyle::playstation;
+                if(menu)menu->set_playstation_buttons(playstation);
+                if(!button_style_logged||*button_style_logged!=style){
+                    button_style_logged=style;
+                    const int followed=button_style_detector.slot();
+                    std::cout<<"BUTTON_PROMPTS "<<pad::button_style_name(style)
+                             <<(button_prompts!=pad::ButtonStyleSetting::automatic?" (set in config.ini / --button-prompts)":followed>=0&&g_pads?" (pad in use: "+g_pads->slot_source(static_cast<std::size_t>(followed))+")":" (no pad)")
+                             <<(playstation&&!(menu&&menu->has_playstation_buttons())?": no PlayStation pictures loaded, the Xbox ones are shown":"")<<'\n';
                 }
             }
             if(found_slot!=controller_slot) {

@@ -553,6 +553,16 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
 - Party Play's intro NIS (ICE take from scene.big + spotfound banner), spot arrows (location_ribbon.hpp) and waiting-player
   ghosts (extra actors; DebugViewerOptions::swap_with_extra_actors) are ported: research/PARTY_PLAY.md section 8.
 
+## Button prompts by the pad in use (2026-11-23, Community Edition, HOST; research/BUTTON_PROMPTS.md)
+- Every controller glyph the UI draws comes from ONE table: `PauseMenuHost::fe_images["button_<name>.Texture"]`, looked up by name
+  on every draw (movie button items and the `<B:name>` tags inside texts). Rewriting those bindings in place switches all screens.
+- The PS3 release has the same 66 glyph names (button_A = Cross) in its `fedynamic.big` (`.../buttons/ps3/buttons.rps3`), so the
+  PlayStation set needs no name mapping. It is read from the player's PS3 copy at run time (`assets/src/ps3_buttons.cpp`), never
+  shipped. A PS3 `.big` is the same EB v3 container; an `.rps3` / `.psg` is an RW4 arena with a CellGcmTexture descriptor and
+  plain DDS-order pixels (no Xbox tiling or byte swap).
+- The style = the pad that last gave an input (`input/button_style.hpp`), from `pad::Manager::slot_handler`. The movies' platform
+  globals stay Xbox.
+
 ## Custom maps from Blender (2026-11-23, Community Edition, branch `custom-maps`; research/CUSTOM_MAPS.md)
 - A map is a `.blend`. The game runs Blender in the background on it (the exporter `tools/blender/skate3_map_tools/export_map.py`
   is compiled into the exe), caches the export in `local/cache/maps` until the file changes, and reloads the map when it is saved.

@@ -155,6 +155,7 @@ struct Manager::Impl {
     std::map<std::uint64_t, Mapper> auto_mappers;
     std::array<std::string, game_slots> sources{};
     std::array<int, game_slots> batteries{-1, -1, -1, -1};
+    std::array<Handler, game_slots> handlers{}; // the handler behind each slot on the last poll (null = none)
     std::array<std::optional<XboxPad>, game_slots> traced{};
     std::array<std::string, game_slots> logged_source{};
     std::array<Clock::time_point, 16> joystick_retry{};
@@ -584,6 +585,7 @@ void Manager::poll(std::array<std::optional<SlotState>, game_slots>& slots, doub
     }
     std::array<std::string, game_slots> sources{};
     std::array<int, game_slots> batteries{-1, -1, -1, -1};
+    std::array<Handler, game_slots> handlers{};
     std::array<std::shared_ptr<HidPad>, game_slots> lit{};
     std::array<const PadConfig*, game_slots> lit_config{};
     if (im.virtual_pad) {
@@ -606,6 +608,7 @@ void Manager::poll(std::array<std::optional<SlotState>, game_slots>& slots, doub
                 const auto& g = state->Gamepad;
                 slots[slot] = SlotState{XboxPad{g.wButtons, g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY}, subtype_7};
                 sources[slot] = "XInput slot " + std::to_string(slot);
+                handlers[slot] = Handler::xinput;
             }
         auto pads = im.snapshot();
         std::sort(pads.begin(), pads.end(), [](const auto& a, const auto& b) { return a->sequence < b->sequence; });
@@ -623,6 +626,7 @@ void Manager::poll(std::array<std::optional<SlotState>, game_slots>& slots, doub
             const auto values = im.ps_values(*pad, key_table(handler));
             slots[next] = SlotState{to_xbox(it->second.update(values, seconds)), false};
             sources[next] = std::string(ps::device_prefix(pad->model)) + std::to_string(pad->number) + " (" + connection(*pad) + ", automatic)";
+            handlers[next] = handler;
             {
                 std::lock_guard lock(im.mutex);
                 batteries[next] = pad->state.battery_percent;
@@ -678,6 +682,7 @@ void Manager::poll(std::array<std::optional<SlotState>, game_slots>& slots, doub
             if (values.empty()) continue;
             slots[slot] = SlotState{to_xbox(mapper.update(values, seconds)), subtype_7};
             sources[slot] = source + (player.handler == Handler::sdl ? " via SDL config" : "") + ", " + profile_.profile;
+            handlers[slot] = native;
         }
     }
     // Lighting from each pad's config (RPCS3: colour, battery indicator, low-battery blink, player LEDs).
@@ -722,6 +727,7 @@ void Manager::poll(std::array<std::optional<SlotState>, game_slots>& slots, doub
     }
     im.sources = sources;
     im.batteries = batteries;
+    im.handlers = handlers;
 }
 
 std::vector<DeviceListing> Manager::devices() const {
@@ -772,5 +778,6 @@ std::vector<std::uint16_t> Manager::raw_values(Handler handler, const std::strin
 
 std::string Manager::slot_source(std::size_t slot) const { return slot < game_slots ? impl_->sources[slot] : std::string(); }
 int Manager::slot_battery(std::size_t slot) const { return slot < game_slots ? impl_->batteries[slot] : -1; }
+Handler Manager::slot_handler(std::size_t slot) const { return slot < game_slots ? impl_->handlers[slot] : Handler::null; }
 
 } // namespace skate3::input::pad

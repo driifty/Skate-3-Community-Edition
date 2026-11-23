@@ -3,6 +3,47 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (later): button prompts by the pad in use, PlayStation pictures from the PS3 copy
+
+User, right after the main push: "controller input detector to change the on screen button types ps/xb / pull the ps3
+controller buttons from my skate 3 files, you can read the psgs from the game files psgs are literally just dds wrapped
+with a weird header". Everything about it is in `research/BUTTON_PROMPTS.md`.
+
+Found (two Sonnet agents; their notes are in the shared notes folder: `ce-ps3-button-glyphs.md`, `ce-button-glyph-trace.md`):
+
+- The Xbox glyphs are loaded once (`PauseMenuHost::build`, `fe_images["button_<name>.Texture"]`) and every screen looks
+  them up by name, the `<B:name>` text tags too. So one in-place rewrite of those bindings switches everything.
+- The PS3 game has the same 66 names in `fedynamic.big` `data/fe/source/images/buttons/ps3/buttons.rps3` (a PS3 RW4
+  arena, plain DXT5). Stock copy on this PC: `...\ps3 modding\skate 3\custom other textures\new start\BACKUP`. The live
+  RPCS3 installs hold a modded file with Xbox-style art.
+
+Decisions (nobody to ask):
+
+- The PlayStation pictures are read from the player's PS3 copy at run time (config `ps3_files`), never copied into the
+  repo or the build: the retail-direct rule. Without a PS3 copy the Xbox pictures stay. Nothing is drawn by hand as a
+  stand-in.
+- "Detector" = the pad that last gave an input, from the pad manager's handler per slot (new `slot_handler`); override
+  `button_prompts = auto / xbox / playstation`.
+- The movies' platform globals stay Xbox; only the glyph table switches.
+- Not pushed: the user's "just push" covered what existed then. This work is committed locally and waits for their word.
+
+Written: `button_style.hpp` + tests in `pad_input_tests`, `ps3_buttons.{hpp,cpp}` + `ps3_buttons_tests` (made-up arenas;
+reads the real backup copy's 66 glyphs when given its folder), the config keys + tests, the host's two glyph sets, the
+wiring in main.cpp.
+
+Hidden muted runs (scratch folder; `--virtual-pad dualsense --virtual-pad-input 999999-999999:cross` = a DualSense that
+presses nothing, `--ps3-files <BACKUP>`), each against the same run without the pad:
+
+- Challenge Map: the tab buttons LT / RT become L2 / R2, the legend's A Select / B Back / Y Legend become Cross / Circle /
+  Triangle, same places and sizes. Log: "66 of the game's 66 button pictures have a PlayStation one".
+- `--button-prompts xbox` with the DualSense: Xbox pictures. `--button-prompts playstation` with no pad: PlayStation
+  (needed a fix: the switch only ran when a pad manager existed).
+- No PS3 copy: the Xbox pictures and the line "no PS3 copy of the game found"; `--ps3-files` at the Xbox game's data:
+  the line says that `fedynamic.big` "has no data/fe/source/images/buttons/ps3/buttons.rps3 (is it the Xbox 360 game's?)".
+- Found on the way: the loading screen's tips (`tiploader`, "Press <B:...> to exit grinds smoothly") had no glyph lookup at
+  all, so they drew a gap where the button goes, on Xbox too. `LoadingScreen::textures` now uses the host's table. Not
+  seen in a picture: hidden runs do not capture the loading screen.
+
 ## Checkpoint 2026-11-23 (afternoon): Locations list, restriction toggles, curves, the auto-spliner (branch `custom-maps`)
 
 PUSHED: the user answered "Push it" to "Push custom-maps to the fork?". `git push -u origin custom-maps` (a new branch
