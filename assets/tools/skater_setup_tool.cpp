@@ -10,9 +10,13 @@
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/skater_setups.hpp"
 
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
+#include <vector>
 
 using namespace skate3::assets;
 
@@ -59,6 +63,20 @@ int main(int argc, char** argv) {
                 for (const float m : r->custom.morphs) std::cout << ' ' << m;
                 std::cout << '\n';
             }
+            return 0;
+        }
+        if (command == "recipe") { // a CAC recipe file (miscload.big data/cacrecipes/*.bin): its worn parts, model / material
+            std::ifstream in(argv[2], std::ios::binary);
+            const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+            const auto r = decode_cac_record(bytes);
+            std::cout << (cac_record_valid(r) ? "a skater" : "not a skater the game takes") << ", " << (r.male ? "male" : "female") << '\n';
+            for (std::size_t s = 0; s < r.installed.size(); ++s)
+                if (r.installed[s].valid()) {
+                    char line[64];
+                    std::snprintf(line, sizeof line, "slot %2zu %016llx %016llx", s, static_cast<unsigned long long>(r.installed[s].model),
+                                  static_cast<unsigned long long>(r.installed[s].material));
+                    std::cout << line << '\n';
+                }
             return 0;
         }
         if (command == "setups") {

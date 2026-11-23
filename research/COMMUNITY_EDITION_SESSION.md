@@ -3,6 +3,23 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (night 5): rest of the medium rows
+
+User: "Rest of medium", then "why arnt you using the iso reading code from the skate 3 cpp??". Answer: we are: CE's game
+folder mounts gamedata\skate 3.iso with cpp's game_volume reader (last_run.log: db.big, audio, worlds all read from inside
+the ISO); this work only replaces the remaining CONVERTED files the exe packed, with readers on top of that, reusing cpp's
+code (the CAS builder, marquee_board_model, the Progression reward decoder, the world list, the challenge catalogue's
+global locators). Done (not committed yet when written): default skater from miscload SavedRecipeFallbackMale.bin (CAS
+builder), default board from the same recipe + db.big physics_skeleton truck values, native shading from each skater's own
+banks (no character-native / skater-materials / programs.json), freeplay roster in local/cache/retail (retail-cache 2),
+skate.Park Tutorial from the global locators, world map info from db.big world rows, character unlocks from
+Progression::first_completion_unlocks. Pack 118 -> 107 files (only living world + the controller exe left); built caches go to
+local/cache/skaters (default.s3skater, default.board.s3skater). Checked: ctest 216 / 216; test folder build 651737, hidden
+runs from the folder: fresh profile (default skater + board built from the ISO, native shading, clean shutdown) and a copy of
+the user's save (their skater, clean shutdown); stills in the scratchpad runs folder-fresh / folder-usersave. Gotcha: a background playtest build
+that runs while headers change links objects with different struct layouts (the test exe crashed at 0x351557 in both runs);
+never edit sources while make_test_folder / ce_build runs.
+
 ## Checkpoint 2026-11-23 (night 4): retail-direct medium rows
 
 User: "Yes, medium rows"; then "skate 3 cpp build already does this for its workflow why are you just following that":
