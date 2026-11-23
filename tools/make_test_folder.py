@@ -37,11 +37,13 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 LAUNCHER = REPO / "launcher"
 DEFAULT_OUT = REPO / ".TESTING BUILDS" / "Skate 3 Community Edition"
+ADDON = REPO / "tools" / "blender" / "skate3_map_tools"  # the Blender add-on for custom maps (docs/CUSTOM_MAPS.md)
 sys.path.insert(0, str(REPO / "tools" / "setup"))
 sys.path.insert(0, str(LAUNCHER))
 from setup import find_cmake  # noqa: E402  (tools/setup/setup.py: on PATH, else Visual Studio's own copy)
@@ -144,6 +146,47 @@ def place_launcher(dist: Path, out: Path) -> None:
     (out / "Launcher.bat").write_bytes(LAUNCHER_BAT.replace("\n", "\r\n").encode("ascii"))
 
 
+def addon_zip(folder: Path) -> Path:
+    """The Blender add-on as an extension package (its files at the zip's root, no caches): Blender's Install from Disk and
+    `--command extension install-file` take it. Written to FOLDER/skate3_map_tools.zip."""
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "skate3_map_tools.zip"
+    temp = folder / "skate3_map_tools.zip.tmp"
+    with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(ADDON.rglob("*")):
+            if f.is_file() and "__pycache__" not in f.parts and f.suffix != ".pyc":
+                z.write(f, f.relative_to(ADDON).as_posix())
+    os.replace(temp, target)
+    return target
+
+
+def find_blender(given: Path | None) -> Path | None:
+    """blender.exe: the one given, else the newest "Blender x.y" (4.2 or later) under Program Files\\Blender Foundation."""
+    if given:
+        exe = given / "blender.exe" if given.is_dir() else given
+        return exe if exe.is_file() else None
+    found = []
+    for base in {os.environ.get("ProgramFiles", r"C:\Program Files"), r"C:\Program Files"}:
+        root = Path(base) / "Blender Foundation"
+        for d in root.glob("Blender *") if root.is_dir() else []:
+            m = re.match(r"Blender (\d+)\.(\d+)", d.name)
+            if m and (int(m.group(1)), int(m.group(2))) >= (4, 2) and (d / "blender.exe").is_file():
+                found.append(((int(m.group(1)), int(m.group(2))), d / "blender.exe"))
+    return max(found)[1] if found else None
+
+
+def install_addon(package: Path, blender: Path) -> bool:
+    """Installs (or updates) the add-on in the user's Blender and enables it: Blender's own `--command extension install-file -r
+    user_default -e`. A running Blender keeps the version it loaded until it is restarted."""
+    result = subprocess.run([str(blender), "--command", "extension", "install-file", "-r", "user_default", "-e", str(package)],
+                            capture_output=True, text=True, timeout=300)
+    if result.returncode != 0:
+        tail = (result.stderr or result.stdout or "").strip().splitlines()[-3:]
+        say("  add-on: Blender could not install it (" + " | ".join(tail) + ")")
+        return False
+    return True
+
+
 def copy_maps(out: Path) -> int:
     """The repository's example maps into OUT/maps (one already there is replaced; other maps are left alone)."""
     count = 0
@@ -163,6 +206,9 @@ def main() -> int:
     ap.add_argument("--launcher-python", type=Path, default=None)
     ap.add_argument("--online-key-dir", type=Path, default=None)
     ap.add_argument("--build-id", default=None)
+    ap.add_argument("--blender", type=Path, default=None, help="blender.exe (or its folder) to install the map add-on into (default: "
+                    "the newest Blender 4.2+ under Program Files)")
+    ap.add_argument("--no-addon-install", action="store_true", help="only write the add-on zip, do not install it into Blender")
     ap.add_argument("--no-game-files", action="store_true", help="leave the ISO, title update and DLC out")
     ap.add_argument("--copy", action="store_true", help="copy the ISO, title update and DLC instead of hard-linking them")
     ap.add_argument("--source-root", type=Path, action="append", default=[],
@@ -209,6 +255,15 @@ def main() -> int:
     else:
         place_launcher(dist, out)
         say(f"  launcher: from {dist}")
+    say("== the Blender add-on")
+    package = addon_zip(out.parent)
+    say(f"  add-on: {package}")
+    if not a.no_addon_install:
+        blender = find_blender(a.blender)
+        if blender is None:
+            say("  add-on: no Blender 4.2 or later found to install it into (Install from Disk the zip above)")
+        elif install_addon(package, blender):
+            say(f"  add-on: installed and enabled in {blender.parent.name} (restart Blender if it is open)")
     say(f"done: {out}\n  play: Launcher.bat (or skate 3.exe directly); refresh: run this again (config.ini and the launcher's "
         f"settings are kept)")
     return 0

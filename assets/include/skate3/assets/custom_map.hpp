@@ -33,6 +33,19 @@ struct Material {
     float cutoff = 0.5f;
     std::uint32_t flags{};           // 1 = two sided
     std::string surface;             // "concrete", "wood", ... (surface_word)
+    // EMIS (Principled BSDF emission): linear colour, Emission Strength, an emission image (-1 none). Strength 0 = not emissive.
+    std::array<float, 3> emission{};
+    float emission_strength = 0.f;
+    std::int32_t emission_texture = -1;
+    bool emissive() const { return emission_strength > 0.f; }
+};
+// LITE: a light for the Graphics Overhaul's night lamps: an emissive object's (its faces' centre) or a Blender light's. size: 0.5 Small
+// .. 1 Medium .. 2 Large (reach x size, strength x size^2); a spotlight shines along `direction`.
+struct Light {
+    std::array<float, 3> position{};
+    float size = 1.f;
+    bool spot = false;
+    std::array<float, 3> direction{};
 };
 struct Vertex {
     float position[3], normal[3], uv[2], lightmap_uv[2];
@@ -77,6 +90,7 @@ struct File {
     std::vector<CollisionTriangle> collision;
     std::vector<Rail> rails;
     std::vector<Object> objects;
+    std::vector<Light> lights;      // LITE (empty in an older export)
     std::optional<Texture> picture; // the map from straight above, drawn by Blender at export (PREV): RGBA8, rows top-down
 
     const Object* default_spawn() const; // the spawn marked s3_default, else the first one

@@ -34,6 +34,9 @@ Blender has (no add-on registered), so every setting it reads is an ordinary cus
   Mesh       an edge attribute "s3_grind" (boolean): the edges that are grind rails
              a UV map called "Lightmap": the second UV set for baked lighting
   Node       an Image Texture node labelled "Lightmap" in a material: its baked lighting image
+  Emission   a Principled BSDF with Emission Strength > 0 and a colour (or an image on Emission Color): the material glows in
+             the game (the retail lit signs' program) and each object using it is a light for the Graphics Overhaul's night
+             lamps; Blender point / area / spot lights are lamps / spotlights too (EMIS, LITE)
 
 Coordinates: Blender is Z up, the game Y up, both right handed: (x, y, z) -> (x, z, -y). Metres in both.
 The file is little endian: "S3CM", version, chunk count, then chunks {4-char tag, size, payload} (see write()).
@@ -564,6 +567,7 @@ class MapData:
         self.rails = []       # {name, type, closed, points}; type "auto" = found by the auto-spliner
         self.auto_rails = []  # the auto-spliner's ones (also in rails)
         self.objects = []     # {name, role, parent, kind, origin, x, y, z, centre, half, points, fov, props}
+        self.lights = []      # {position, size, spot, direction} in the game's axes: emissive objects and Blender lights
         self.problems = []
         self.vertex_count = 0
         self._images = {}
@@ -603,7 +607,8 @@ class MapData:
         if key in self._materials:
             return self._materials[key]
         entry = {"name": material.name if material else "s3_default", "albedo": -1, "lightmap": -1, "colour": (0.6, 0.6, 0.6, 1.0),
-                 "alpha_mode": 0, "cutoff": 0.5, "flags": 0, "surface": "concrete"}
+                 "alpha_mode": 0, "cutoff": 0.5, "flags": 0, "surface": "concrete",
+                 "emission": (0.0, 0.0, 0.0), "emission_strength": 0.0, "emission_texture": -1}
         if material:
             surface = str(material.get("s3_surface", "concrete") or "concrete").strip().lower()
             if surface not in SURFACES:
@@ -628,6 +633,20 @@ class MapData:
                     if alpha is not None:
                         alpha_linked = alpha.is_linked
                         alpha_value = float(alpha.default_value)
+                    # emission (Blender 4+: "Emission Color", 3.x: "Emission"): glows in the game, lights the night (EMIS / LITE)
+                    emit = principled.inputs.get("Emission Color") or principled.inputs.get("Emission")
+                    strength = principled.inputs.get("Emission Strength")
+                    level = float(strength.default_value) if strength is not None and not strength.is_linked else (1.0 if strength is not None else 0.0)
+                    if emit is not None and level > 0.0:
+                        image = linked_image(emit)
+                        colour_in = tuple(emit.default_value)[:3]
+                        if image is not None:
+                            entry["emission_texture"] = self.texture(image, 0)
+                            entry["emission"] = (1.0, 1.0, 1.0)
+                            entry["emission_strength"] = level
+                        elif max(colour_in) > 0.0 and not emit.is_linked:
+                            entry["emission"] = colour_in
+                            entry["emission_strength"] = level
                 for node in material.node_tree.nodes:
                     if node.type == "TEX_IMAGE" and node.image and (node.label or node.name).strip().lower() in LIGHTMAP_NAMES:
                         entry["lightmap"] = self.texture(node.image, 1)
@@ -810,6 +829,50 @@ def object_record(obj, role):
             "centre": tuple(centre), "half": tuple(half), "points": [to_game(p) for p in points], "fov": fov, "props": props}
 
 
+LIGHT_KINDS = {"POINT", "AREA", "SPOT"}  # a sun lights nothing at night
+
+
+def light_size(level, reference):
+    """The game lamp's size (0.5 Small .. 1 Medium .. 2 Large: its reach x size, its strength x size^2) from a strength."""
+    return min(2.0, max(0.5, math.sqrt(max(float(level), 0.0) / reference)))
+
+
+def light_record(obj):
+    """A Blender light as a game light: a point or area light shines all round (a lamp), a spot along its -Z axis. 1000 W
+    (Blender's default point light) is a Medium lamp. None for a sun."""
+    kind = obj.data.type
+    if kind not in LIGHT_KINDS:
+        return None
+    world = obj.matrix_world
+    direction = (0.0, 0.0, 0.0)
+    if kind == "SPOT":
+        direction = to_game((world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized())
+    return {"position": to_game(world.translation), "size": light_size(getattr(obj.data, "energy", 1000.0), 1000.0),
+            "spot": kind == "SPOT", "direction": direction}
+
+
+def emissive_lights(data, material, game, game_n):
+    """One lamp per emissive material of a drawn object: at the area-weighted centre of its faces, 0.1 m out along their mean
+    normal; Emission Strength 1 is a Medium lamp."""
+    corners = game.reshape(-1, 3, 3).astype(np.float64)
+    normals = game_n.reshape(-1, 3, 3).astype(np.float64)
+    for index in sorted(set(int(i) for i in material)):
+        m = data.materials[index]
+        if m["emission_strength"] <= 0.0:
+            continue
+        mask = material == index
+        tris = corners[mask]
+        area = 0.5 * np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
+        weight = area if area.sum() > 1e-9 else np.ones(len(tris))
+        centre = (tris.mean(axis=1) * weight[:, None]).sum(axis=0) / weight.sum()
+        normal = normals[mask].mean(axis=(0, 1))
+        length = np.linalg.norm(normal)
+        if length > 1e-6:
+            centre = centre + normal / length * 0.1
+        data.lights.append({"position": tuple(float(c) for c in centre), "size": light_size(m["emission_strength"], 1.0),
+                            "spot": False, "direction": (0.0, 0.0, 0.0)})
+
+
 def collect(context=None, with_textures=True):
     """Reads the scene. Returns MapData (its `problems` list holds what the checks found)."""
     if np is None:
@@ -830,6 +893,13 @@ def collect(context=None, with_textures=True):
     authored, auto = [], []  # the rails, world points in Blender's axes until the end
     for obj in scene.objects:
         if obj.name not in in_layer:
+            continue
+        if obj.type == "LIGHT":  # a lamp / spotlight for the Graphics Overhaul's night lights (not when hidden or off for render)
+            hidden = restrictions(obj, toggles)
+            if not hidden[0] and not hidden[2] and str(obj.get("s3_role", "") or "").strip().lower() != "ignore":
+                light = light_record(obj)
+                if light is not None:
+                    data.lights.append(light)
             continue
         role = role_of(obj, toggles)
         if role == "ignore" or restrictions(obj, toggles)[2]:
@@ -891,6 +961,7 @@ def collect(context=None, with_textures=True):
                 data.indices.append(np.arange(tri_count * 3, dtype=np.uint32) + data.vertex_count)
                 data.vertex_count += tri_count * 3
                 drawn += tri_count
+                emissive_lights(data, material, game[order], game_n[order])
                 for index in set(int(i) for i in material):
                     if data.materials[index]["lightmap"] >= 0 and not arrays["has_lightmap_uv"]:
                         data.problems.append(Problem("warning", "material %s has a Lightmap image but the mesh has no UV map called Lightmap" % data.materials[index]["name"], obj.name))
@@ -1009,6 +1080,17 @@ def write(data, path):
     for m in data.materials:
         out.append(_string(m["name"]) + struct.pack("<ii4fIfI", m["albedo"], m["lightmap"], *m["colour"], m["alpha_mode"], m["cutoff"], m["flags"]) + _string(m["surface"]))
     chunks.append((b"MATS", b"".join(out)))
+    # EMIS: per material, in MATS order: emission colour (linear RGB), Emission Strength, emission image (-1 none). A reader that
+    # does not know the chunk skips it.
+    out = [struct.pack("<I", len(data.materials))]
+    for m in data.materials:
+        out.append(struct.pack("<4fi", *m["emission"], m["emission_strength"], m["emission_texture"]))
+    chunks.append((b"EMIS", b"".join(out)))
+    # LITE: the lights: position, size, 1 = a spotlight (then its direction), all in the game's axes
+    out = [struct.pack("<I", len(data.lights))]
+    for light in data.lights:
+        out.append(struct.pack("<4fI3f", *light["position"], light["size"], 1 if light["spot"] else 0, *light["direction"]))
+    chunks.append((b"LITE", b"".join(out)))
     vertices = np.concatenate(data.vertices) if data.vertices else np.zeros(0, dtype=[("p", "<f4", 3), ("n", "<f4", 3), ("uv", "<f4", 2), ("lm", "<f4", 2), ("m", "<u4"), ("pad", "<u4")])
     indices = np.concatenate(data.indices) if data.indices else np.zeros(0, dtype=np.uint32)
     chunks.append((b"MESH", struct.pack("<II", len(vertices), len(indices)) + vertices.tobytes() + indices.astype("<u4").tobytes()))

@@ -36,6 +36,8 @@ def main() -> int:
         except (AttributeError, OSError):
             pass
     app = QApplication(sys.argv); app.setApplicationName("Skate 3 Community Edition"); app.setQuitOnLastWindowClosed(False)
+    from gui.widgets import WheelGuard  # scrolling a page never changes a number box, drop-down or slider under the mouse
+    wheel_guard = WheelGuard(app); app.installEventFilter(wheel_guard)
     configure_application_theme(app, services.paths.resources)
     app.setWindowIcon(QIcon(str(services.paths.resources / "assets" / "branding" / "logo_orange.png")))
     lock_path = services.paths.data / "gui-instance.lock"

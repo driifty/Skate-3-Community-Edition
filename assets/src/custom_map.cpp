@@ -201,10 +201,36 @@ File parse(std::span<const std::uint8_t> bytes, bool markers_only) {
             }
         } else if (tag == "PREV") {
             file.picture = picture_chunk(chunk);
+        } else if (tag == "EMIS") { // emission per material, in MATS order (an older export has none: nothing glows)
+            const auto count = chunk.u32();
+            for (std::uint32_t i = 0; i < count; ++i) {
+                std::array<float, 3> colour{};
+                for (float& v : colour) v = chunk.f32();
+                const float strength = chunk.f32();
+                const auto texture = chunk.pod<std::int32_t>();
+                if (i < file.materials.size()) {
+                    auto& m = file.materials[i];
+                    m.emission = colour;
+                    m.emission_strength = std::isfinite(strength) ? std::max(strength, 0.f) : 0.f;
+                    m.emission_texture = texture;
+                }
+            }
+        } else if (tag == "LITE") {
+            const auto count = chunk.u32();
+            for (std::uint32_t i = 0; i < count; ++i) {
+                Light l;
+                l.position = chunk.vec3();
+                l.size = chunk.f32();
+                l.spot = chunk.u32() != 0;
+                l.direction = chunk.vec3();
+                if (std::isfinite(l.size) && std::isfinite(l.position[0]) && std::isfinite(l.position[1]) && std::isfinite(l.position[2]))
+                    file.lights.push_back(l);
+            }
         } // an unknown chunk is skipped (a newer exporter may add some)
     }
     for (const auto& m : file.materials)
-        if (m.albedo >= static_cast<std::int32_t>(file.textures.size()) || m.lightmap >= static_cast<std::int32_t>(file.textures.size()))
+        if (m.albedo >= static_cast<std::int32_t>(file.textures.size()) || m.lightmap >= static_cast<std::int32_t>(file.textures.size()) ||
+            m.emission_texture >= static_cast<std::int32_t>(file.textures.size()))
             fail("material " + m.name + " names a texture the file does not have");
     if (file.indices.size() % 3 != 0) fail("the drawn mesh is not a triangle list");
     for (const auto i : file.indices) if (i >= file.vertices.size()) fail("the drawn mesh has an index past its vertices");
@@ -298,6 +324,27 @@ SkateMap visual_map(const File& file, std::string name) {
         out.alpha_mode = m.alpha_mode;
         out.alpha_cutoff = m.cutoff;
         out.physics = surface(m.surface).physics;
+        if (m.emissive() && m.alpha_mode != 2) {
+            // ==== emission ==== a Principled BSDF's emission: the retail lit signs' program (material_incandescent default, effect
+            // baseincandescent: i_diffuse x its authored m_params, unlit: bright by day and by night; viewer/src/retail_world.cpp
+            // layout 8). Its i_diffuse is the emission image, else the emission colour at full brightness with its hue kept (an 8-bit
+            // texture cannot hold more: strength x colour clipped to 1 bleached an orange to white); a strength below 1 dims it.
+            // The program brightens i_diffuse about 5x in linear light in an open world (measured: (1, 0.45, 0.05) came out
+            // (255, 255, 134) on screen), so the colour's brightest channel is set to 0.2: it reaches full brightness, the hue stays.
+            constexpr float kIncandescentGain = 5.f;
+            const float peak = std::max({m.emission[0], m.emission[1], m.emission[2], 1e-6f});
+            const float scale = std::min(m.emission_strength, 1.f) / (peak * kIncandescentGain);
+            const std::array<float, 4> glow{m.emission[0] * scale, m.emission[1] * scale, m.emission[2] * scale, 1.f};
+            out.textures[0] = m.emission_texture >= 0 ? static_cast<std::uint32_t>(m.emission_texture) + 1 : colour_texture(glow, m.name + ":emission");
+            out.emissive = m.emission_strength;
+            RetailMaterial retail;
+            retail.shader = "incandescent.default";
+            retail.bindings.push_back({"diffuse", out.textures[0], 0, false, false});
+            retail.bindings.push_back({"lightmap", out.textures[1], 1, true, true});
+            out.retail = std::move(retail);
+            map.materials.push_back(std::move(out));
+            continue;
+        }
         out.host_sun_lit = true; // no retail lightmap: lit by the world's sun and sky (map.frag host_dynamic)
         // Opaque and cut-out materials draw with the retail worlds' own simple programs (the game's material
         // "environmentsimple.diffuse" / ".alphatest": diffuse x lightmap, the frame's exposure and tone curve, back faces

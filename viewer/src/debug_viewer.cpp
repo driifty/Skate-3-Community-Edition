@@ -2212,6 +2212,23 @@ struct DebugViewer::Impl {
                         found->lights = group_host_lamps(heads);
                         return true;
                     });
+                    if (options.custom_map && !options.custom_map->file.lights.empty()) {
+                        // ==== custom maps ==== the map's own lights (LITE: each emissive object's faces' centre, each Blender point /
+                        // area / spot light), with their sizes, beside any lamps found by shape
+                        found->head_sizes.assign(found->heads.size(), 1.f);
+                        found->light_sizes.assign(found->lights.size(), 1.f);
+                        std::size_t own_lamps = 0, own_spots = 0;
+                        for (const auto& l : options.custom_map->file.lights) {
+                            const float size = std::clamp(l.size, 0.25f, 4.f);
+                            if (l.spot) { found->spots.push_back({l.position[0], l.position[1], l.position[2], l.direction[0], l.direction[1], l.direction[2], size}); ++own_spots; continue; }
+                            found->heads.push_back(l.position);
+                            found->head_sizes.push_back(size);
+                            found->lights.push_back({l.position[0], l.position[1], l.position[2], 1.f});
+                            found->light_sizes.push_back(size);
+                            ++own_lamps;
+                        }
+                        std::cout << "CUSTOM_MAP lights: " << own_lamps << " lamp(s) and " << own_spots << " spotlight(s) for the Graphics Overhaul's night lights\n";
+                    }
                     lamps = found;
                     lamps_identity = district_cache_identity;
                     std::cout << "STREET_LAMPS " << lamps->heads.size() << " lamp heads, " << lamps->lights.size() << " lamps found in "

@@ -1,8 +1,22 @@
 from __future__ import annotations
 
-from PyQt5.QtCore import QRectF, Qt
+from PyQt5.QtCore import QEvent, QObject, QRectF, Qt
 from PyQt5.QtGui import QPainter, QPainterPath, QPixmap
-from PyQt5.QtWidgets import QLabel
+from PyQt5.QtWidgets import QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox, QLabel
+
+
+class WheelGuard(QObject):
+    """App-wide event filter: a number box, drop-down or slider takes the mouse wheel only while it has the keyboard focus (it was
+    clicked into). Otherwise the wheel goes to the page under it, so scrolling a settings page never changes a setting on the way
+    (it set the game's exposure_ev to +3: user report, 2026-11-23)."""
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt)
+        if event.type() == QEvent.Wheel and isinstance(obj, (QAbstractSpinBox, QComboBox, QAbstractSlider)) and not obj.hasFocus():
+            parent = obj.parentWidget()
+            if parent is not None:
+                QApplication.sendEvent(parent, event)  # scrolls the page (the event goes on up from the parent)
+            return True
+        return False
 
 
 class CoverImageLabel(QLabel):

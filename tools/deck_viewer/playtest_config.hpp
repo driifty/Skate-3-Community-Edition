@@ -156,7 +156,7 @@ inline const char* default_text =
     "living_world = off\n"
     "\n"
     "# Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture, 1 = twice as bright, -1 = half as bright.\n"
-    "# The Up and Down arrow keys change it while you play (a quarter stop a press) and save it here.\n"
+    "# The Up and Down arrow keys change it while you play (a quarter stop, 0.25, a press) and save it here.\n"
     "exposure_ev = 0\n"
     "\n"
     "# Discord status (on / off): while you play, your Discord profile shows Skate 3, this build's number and a button\n"

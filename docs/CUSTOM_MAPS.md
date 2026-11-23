@@ -23,8 +23,10 @@ If Blender is not installed, or the map has an error, the game says why in a pop
 
 ## Install the add-on
 
-The add-on is the folder `tools/blender/skate3_map_tools`. Zip that folder, then in Blender: Edit > Preferences >
-Add-ons > Install from Disk, and pick the zip. Its panels are in the 3D view's sidebar (N), tab **Skate 3**.
+The add-on is the folder `tools/blender/skate3_map_tools`. The test folder refresh (`MAKE_TEST_FOLDER.cmd`) writes it as
+`.TESTING BUILDS\skate3_map_tools.zip` and installs and enables it in the newest Blender (4.2 or later) it finds (restart
+Blender if it was open). By hand: in Blender, Edit > Preferences > Add-ons > Install from Disk, and pick the zip. Its panels
+are in the 3D view's sidebar (N), tab **Skate 3**.
 
 The add-on only helps you edit. Everything it sets is an ordinary custom property (`s3_role`, `s3_surface`, ...), so a
 map made without it loads just the same.
@@ -67,6 +69,12 @@ lets the trick picker read the trick groups from your own game.
   `DownTown`, `Industrial`).
 - **Lighting:** the map is lit by the sun and sky with real-time shadows. **Bake Lighting** (Map panel) adds baked ambient
   occlusion on top, which grounds objects better.
+- **Glowing surfaces and lamps:** give a material's Principled BSDF an Emission Strength above 0 and an emission colour (or
+  an image on Emission Color). It glows in the game, by day and by night (the game's own program for lit signs; the
+  colour keeps its hue at full brightness, a strength below 1 dims it). Each object with such a material is also a light
+  for the Graphics Overhaul's night lamps (Street Lamps: Auto with a dark custom sky, or On), at the middle of its glowing
+  faces; Emission Strength 1 is a Medium lamp, 4 or more a Large one. Blender's own point and area lights are lamps there
+  too (1000 W = Medium), spot lights are spotlights; a sun is not used.
 - **Check My Map** (Map panel) lists problems before you load: no spawn, nothing solid, a challenge with a missing
   part, objects the Outliner toggles have made not solid or not drawn.
 
