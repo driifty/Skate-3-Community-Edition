@@ -12,12 +12,13 @@ if exist "dist" (
     echo Existing dist is locked. Close Skate 3 Community Edition and run the build again.
     exit /b 1
 )
-call build_native.bat || exit /b 1
-call compile_ui.bat || exit /b 1
-"%PYTHON%" -m pytest -p no:cacheprovider || exit /b 1
+call "%~dp0build_native.bat" || exit /b 1
+call "%~dp0compile_ui.bat" || exit /b 1
+"%PYTHON%" -m pytest -p no:cacheprovider --basetemp=.test-tmp || exit /b 1
 "%PYTHON%" -m PyInstaller --noconfirm launcher.spec || exit /b 1
 if exist "build" rmdir /s /q "build"
 if exist ".native-build" rmdir /s /q ".native-build"
 if exist ".pytest_cache" rmdir /s /q ".pytest_cache"
+if exist ".test-tmp" rmdir /s /q ".test-tmp"
 echo Build complete: dist\Skate3CommunityEdition
 

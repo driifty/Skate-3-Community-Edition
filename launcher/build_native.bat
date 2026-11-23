@@ -31,7 +31,7 @@ cl /nologo /std:c++17 /utf-8 /O2 /EHsc /W4 /WX ^
     "%CD%\..\native\patch_runtime\tests\patch_parser_tests.cpp" ^
     "%CD%\..\native\patch_runtime\src\patch_parser.cpp" ^
     /Fe:patch_parser_tests.exe || (popd & exit /b 1)
-patch_parser_tests.exe || (popd & exit /b 1)
+"%NATIVE_BUILD%\patch_parser_tests.exe" || (popd & exit /b 1)
 copy /y "SCEPatchRuntime.dll" "%CD%\..\assets\runtime\SCEPatchRuntime.dll" >nul || (popd & exit /b 1)
 popd
 if not exist "assets\runtime\SCEPatchRuntime.dll" (

@@ -16,7 +16,7 @@ from .activity import ActivityService
 from .errors import LauncherError
 from .settings import SettingsService
 from .runtime import RuntimeManager
-from .verification import VerificationResult, verify_executable
+from .verification import BUNDLED_GAME_NAME, VerificationResult, read_build_stamp, verify_executable
 
 log = logging.getLogger(__name__)
 
@@ -92,8 +92,12 @@ class GameLauncher:
                 raise LauncherError(result.error or "Executable verification failed.")
             executable = Path(result.path)
             selected_profile = profile_id or str(self.settings.get("active_profile"))
-            prepared = self.runtime.prepare(executable, selected_profile)
-            log.info("Prepared native runtime: profile=%s mods=%s files=%s", prepared.profile, prepared.patch_mods, prepared.patch_files)
+            prepared = self.runtime.prepare(executable, selected_profile, result.kind)
+            log.info("Prepared native runtime: profile=%s game=%s build=%s mods=%s files=%s", prepared.profile, result.kind, result.build_id, prepared.patch_mods, prepared.patch_files)
+            if prepared.not_applied:
+                log.warning("Patch mods not applied to a Community Edition build: %s", ", ".join(prepared.not_applied))
+                self.activity.add("patch_mods_skipped", "Patch mods are for the recomp build: not applied to Community Edition",
+                                  {"mods": list(prepared.not_applied)})
             raw_args = arguments if arguments is not None else str(self.settings.get("game.launch_arguments"))
             try:
                 args = [str(executable), *shlex.split(raw_args, posix=False)]
@@ -109,6 +113,23 @@ class GameLauncher:
             self.activity.add("game_launched", "Launched Skate 3", {"profile": selected_profile, "patch_files": prepared.patch_files})
             threading.Thread(target=self._wait, args=(self._process, on_exit), daemon=True, name="game-monitor").start()
             return self._process
+
+    def adopt_bundled_game(self, root: Path) -> Path | None:
+        """The Community Edition game folder holds the launcher (`<game folder>/launcher/`, tools/make_test_folder.py): when
+        no game is chosen yet, or the chosen one is gone (the folder was moved), take the stamped game beside it. A game the
+        player chose that still exists is left alone; launching verifies it as always."""
+        configured = str(self.settings.get("game.executable") or "")
+        if configured and Path(configured).is_file():
+            return None
+        for candidate in (root.parent / BUNDLED_GAME_NAME, root / BUNDLED_GAME_NAME):
+            if candidate.is_file() and read_build_stamp(candidate) is not None and verify_executable(candidate).valid:
+                settings = self.settings.load()
+                settings["game"]["executable"] = str(candidate)
+                settings["setup_complete"] = True
+                self.settings.save(settings)
+                log.info("Using the Community Edition game beside the launcher: %s", candidate)
+                return candidate
+        return None
 
     def _wait(self, process: subprocess.Popen[bytes], on_exit: Callable[[int], None] | None) -> None:
         code = process.wait()

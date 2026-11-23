@@ -33,6 +33,7 @@ class Services:
         mods = ModManager(paths, profiles, activity)
         runtime = RuntimeManager(paths, profiles, mods)
         launcher = GameLauncher(settings, activity, runtime)
+        launcher.adopt_bundled_game(paths.root)
         return cls(paths, settings, activity, profiles, mods, runtime, launcher)
 
     def launch_snapshot(self, profile_id: str | None = None) -> dict[str, object]:

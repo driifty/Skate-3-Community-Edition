@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Make (or refresh) a testing folder of Skate 3 Community Edition: the game as players get it plus its launcher.
+
+User, 2026-11-23: "merge the launcher into the code too as they are pretty linked tbf and make a workflow that puts a testing
+folder together for this". Double-click MAKE_TEST_FOLDER.cmd in the repo root, or:
+
+    python tools/make_test_folder.py [OUT] [--skip-game-build] [--skip-launcher-build] [--launcher-python PATH]
+                                           [--online-key-dir DIR] [--build-id N] [--no-game-files] [--copy]
+                                           [--source-root CHECKOUT]
+
+OUT (default: .TESTING BUILDS\\Skate 3 Community Edition, git-ignored) gets:
+
+    skate 3.exe, config.ini, gamedata\\ (ISO, TU3, DLC), pak.bat, controller config.bat
+                            tools/make_playtest.py's playtest layout (research/ISO_PLAYTEST.md); config.ini is kept when
+                            OUT already has one, so your settings survive a refresh
+    sce-build.json          the build stamp: skate 3.exe's SHA-256 and build id. The launcher verifies the game against it
+                            before every launch (launcher/backend/verification.py)
+    launcher\\               the launcher (launcher/build.bat: Skate3CommunityEdition.exe + its console twin); it finds the
+                            game in the folder above it by itself. Its own state (launcher\\data, launcher\\mods) is kept
+                            across refreshes and left out of pak.bat's zip
+    Launcher.bat            starts launcher\\Skate3CommunityEdition.exe
+
+The playtest packs converted files (research/DEV_SETUP.md Tier 3, private/ and work/): a clean clone takes them from the
+local checkout it was cloned from (its git remote, e.g. skate 3 cpp) or --source-root. Steps: 1. the game (cmake --preset playtest + build; the online key folder of your game build is reused: --online-key-dir,
+else SKATE3_ONLINE_KEY_DIR, else build/game's), 2. the folder (make_playtest.py), 3. the launcher (launcher/build.bat with
+--launcher-python, else SCE_PYTHON, else launcher\\.venv: Python 3.10+ with launcher/requirements.txt), 4. the stamp.
+The game runs from the folder alone: nothing in it reads the repository.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+LAUNCHER = REPO / "launcher"
+DEFAULT_OUT = REPO / ".TESTING BUILDS" / "Skate 3 Community Edition"
+sys.path.insert(0, str(REPO / "tools" / "setup"))
+sys.path.insert(0, str(LAUNCHER))
+from setup import find_cmake  # noqa: E402  (tools/setup/setup.py: on PATH, else Visual Studio's own copy)
+from backend.verification import write_build_stamp  # noqa: E402  (the launcher's own stamp format)
+
+LAUNCHER_BAT = r"""@echo off
+rem Starts the Skate 3 Community Edition launcher of this folder (it finds skate 3.exe here by itself).
+start "" "%~dp0launcher\Skate3CommunityEdition.exe"
+"""
+
+
+def say(text: str) -> None:
+    print(text, flush=True)
+
+
+def run(cmd: list[str], **kw) -> None:
+    say("> " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
+    if subprocess.run(cmd, cwd=kw.pop("cwd", REPO), **kw).returncode != 0:
+        raise SystemExit(f"failed: {' '.join(cmd[:3])} ... (output above)")
+
+
+def online_key_dir(given: Path | None) -> Path | None:
+    """Where the online release key is (never copied or printed: only its folder goes to CMake)."""
+    if given:
+        return given
+    if os.environ.get("SKATE3_ONLINE_KEY_DIR"):
+        return Path(os.environ["SKATE3_ONLINE_KEY_DIR"])
+    cache = REPO / "build" / "game" / "CMakeCache.txt"
+    if cache.is_file():
+        m = re.search(r"^SKATE3_ONLINE_KEY_DIR:PATH=(.*)$", cache.read_text(encoding="utf-8", errors="replace"), re.M)
+        if m and (Path(m.group(1)) / "release-secret.txt").is_file():
+            return Path(m.group(1))
+    return None  # CMake's own default (local/online, private/online); none = online play cannot sign in
+
+
+def build_game(cmake: Path, key_dir: Path | None) -> None:
+    configure = [str(cmake), "--preset", "playtest"]
+    if key_dir:
+        configure.append(f"-DSKATE3_ONLINE_KEY_DIR={key_dir.as_posix()}")
+        say(f"online key folder: {key_dir}")
+    else:
+        say("online key folder: CMake's default (local/online, else private/online)")
+    run(configure)
+    run([str(cmake), "--build", "--preset", "playtest"])
+
+
+def launcher_python(given: Path | None) -> Path:
+    for candidate in (given, Path(os.environ["SCE_PYTHON"]) if os.environ.get("SCE_PYTHON") else None,
+                      LAUNCHER / ".venv" / "Scripts" / "python.exe"):
+        if candidate and candidate.is_file():
+            return candidate
+    raise SystemExit("no Python for the launcher build. Make one (once):\n"
+                     "    py -3 -m venv launcher\\.venv\n"
+                     "    launcher\\.venv\\Scripts\\python -m pip install -r launcher\\requirements.txt\n"
+                     "or pass --launcher-python PATH / set SCE_PYTHON (Python 3.10+ with launcher/requirements.txt)")
+
+
+def build_launcher(python: Path) -> Path:
+    env = dict(os.environ, SCE_PYTHON=str(python))
+    run(["cmd", "/c", str(LAUNCHER / "build.bat")], cwd=LAUNCHER, env=env)
+    dist = LAUNCHER / "dist" / "Skate3CommunityEdition"
+    if not (dist / "Skate3CommunityEdition.exe").is_file():
+        raise SystemExit(f"the launcher build left no {dist / 'Skate3CommunityEdition.exe'}")
+    return dist
+
+
+def place_launcher(dist: Path, out: Path) -> None:
+    """The new launcher into OUT\\launcher, keeping its portable state (data\\: settings, profiles, logs; mods\\)."""
+    target = out / "launcher"
+    target.mkdir(parents=True, exist_ok=True)
+    keep = {"data", "mods"}
+    for old in target.iterdir():
+        if old.name in keep:
+            continue
+        shutil.rmtree(old) if old.is_dir() else old.unlink()
+    for item in dist.iterdir():
+        if item.name in keep and (target / item.name).exists():
+            continue
+        if item.is_dir():
+            shutil.copytree(item, target / item.name)
+        else:
+            shutil.copy2(item, target / item.name)
+    (out / "Launcher.bat").write_bytes(LAUNCHER_BAT.replace("\n", "\r\n").encode("ascii"))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("out", type=Path, nargs="?", default=DEFAULT_OUT)
+    ap.add_argument("--skip-game-build", action="store_true", help="use build/playtest's exe as it is")
+    ap.add_argument("--skip-launcher-build", action="store_true", help="use launcher/dist as it is")
+    ap.add_argument("--launcher-python", type=Path, default=None)
+    ap.add_argument("--online-key-dir", type=Path, default=None)
+    ap.add_argument("--build-id", default=None)
+    ap.add_argument("--no-game-files", action="store_true", help="leave the ISO, title update and DLC out")
+    ap.add_argument("--copy", action="store_true", help="copy the ISO, title update and DLC instead of hard-linking them")
+    ap.add_argument("--source-root", type=Path, action="append", default=[],
+                    help="a checkout with the converted files (private/, work/) the playtest packs (default: make_playtest.py's, a local "
+                         "checkout this one is cloned from)")
+    a = ap.parse_args()
+    out = a.out.resolve()
+    build_id = a.build_id or str(random.randint(100000, 999999))
+
+    python = None if a.skip_launcher_build else launcher_python(a.launcher_python)  # fail before the long game build
+    if not a.skip_game_build:
+        cmake = find_cmake()
+        if not cmake:
+            raise SystemExit("CMake not found (Visual Studio 2022's C++ workload has one; research/DEV_SETUP.md)")
+        say("== 1/4 the game (cmake --preset playtest)")
+        build_game(cmake, online_key_dir(a.online_key_dir))
+
+    say(f"== 2/4 the folder: {out}")
+    playtest = [sys.executable, "-B", str(REPO / "tools" / "make_playtest.py"), str(out), "--build-id", build_id]
+    if a.no_game_files:
+        playtest.append("--no-game-files")
+    if a.copy:
+        playtest.append("--copy")
+    for root in a.source_root:
+        playtest += ["--source-root", str(root)]
+    run(playtest)
+
+    say("== 3/4 the launcher")
+    dist = LAUNCHER / "dist" / "Skate3CommunityEdition"
+    if python is not None:
+        dist = build_launcher(python)
+    elif not (dist / "Skate3CommunityEdition.exe").is_file():
+        raise SystemExit(f"--skip-launcher-build, but there is no built launcher in {dist}")
+    place_launcher(dist, out)
+    say(f"  launcher\\: from {dist}")
+
+    say("== 4/4 the build stamp")
+    stamp = write_build_stamp(out / "skate 3.exe", build_id)
+    say(f"  sce-build.json: build {build_id}, SHA-256 {stamp['sha256'][:16]}...")
+    say(f"done: {out}\n  play: Launcher.bat (or skate 3.exe directly); refresh: run this again (config.ini and the launcher's "
+        f"settings are kept)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

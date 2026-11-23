@@ -43,6 +43,12 @@ Last reviewed: 2026-10-27.
   `build-dist\Skate3Native-playtest` in place (exe, data, BUILD_ID, README "NEW in"
   line, HANDOFF entry). Never run `tools/make_playtest_zip.py` or write a zip unless
   the user asks for one in that request.
+- **The Community Edition testing folder (2026-11-23):** user: "merge the launcher into the code too as they are pretty
+  linked tbf and make a workflow that puts a testing folder together for this". The launcher lives in `launcher/` (from
+  github.com/l-S4M-l/skate-3-community-launcher); `MAKE_TEST_FOLDER.cmd` (tools/make_test_folder.py) builds the playtest
+  game and the launcher into `.TESTING BUILDS\Skate 3 Community Edition` with the build stamp `sce-build.json` the launcher
+  verifies. Refresh it in place after changes (the user's config.ini and launcher state are kept); docs/TEST_FOLDER.md.
+  Hidden test runs from it pass a scratch `--profile-dir` (the folder's own save is the user's).
 - **Test builds live in `.TESTING BUILDS` (2026-11-09):** user: "in future put all alternate builds in
   .TESTING BUILDS\builds and then each testing should make a bat in .TESTING BUILDS called something relavant to
   the build eg the natepoptests would have .TESTING BUILDS\nate-pop.bat". Every build other than `build-main`

@@ -18,13 +18,22 @@ python main.py
 
 The checked-in `ui/*.ui` files are the editable Qt Designer sources. `ui/main.ui` owns the primary window and its `QStackedWidget`; `gui/main_window.py` only binds behavior. Run `compile_ui.bat` after any Designer change. Never hand-edit `generated/*ui.py`.
 
-## Supported executable
+## Supported executables
 
-The launcher accepts one exact build:
+The launcher lives in the Skate 3 Community Edition repository (`launcher/`, brought in from
+github.com/l-S4M-l/skate-3-community-launcher at 2536657) and accepts two kinds of build:
 
-`7AC30ABCFDA538112BB051BDDEC5F4E69DF3F8E1FA06E5034EB9A6D94F1BBFDB`
+- **A Community Edition build** (the C++ game of this repository, `skate 3.exe`). It changes with every build, so it is
+  verified against its build stamp: `sce-build.json` beside the exe, holding the exe's SHA-256 and build id, written by
+  `tools/make_test_folder.py` when it puts the game folder together. A stamp that no longer matches the exe fails. The game
+  carries its own mods (`config.ini` `[mods]`), so nothing is staged for it: no XInput proxy, no patch runtime; enabled
+  patch mods are reported as not applied.
+- **The recomp build** (`Skate3Recomp-Windows\skate3.exe`), the one exact build:
+  `7AC30ABCFDA538112BB051BDDEC5F4E69DF3F8E1FA06E5034EB9A6D94F1BBFDB`. The `.cea` patch mods are written against it.
 
-The first-run wizard requires this SHA-256. Verification is repeated before every launch and cannot be bypassed. Hashing is streamed in chunks. The selected absolute executable path and safely parsed launch arguments are portable settings; the game itself is never downloaded or updated.
+In a Community Edition game folder the launcher sits in `launcher\` and takes the stamped `..\skate 3.exe` by itself when
+no game is chosen yet or the chosen one is gone (the folder was moved): no wizard. Verification is repeated before every
+launch and cannot be bypassed. Hashing is streamed in chunks. The selected absolute executable path and safely parsed launch arguments are portable settings; the game itself is never downloaded or updated.
 
 ## CLI
 

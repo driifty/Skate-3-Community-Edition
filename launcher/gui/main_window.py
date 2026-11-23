@@ -207,7 +207,8 @@ class MainWindow(QMainWindow):
         self.ui.verificationLabel.setText("Verifying executable…")
         def done(result: object) -> None:
             wrapped_hash = "\u200b".join(result.actual_hash[i:i + 8] for i in range(0, len(result.actual_hash), 8))
-            self.last_verification = result; self.ui.verificationLabel.setText(f"Verified SHA-256:\n{wrapped_hash}" if result.valid else result.error); self.refresh()
+            build = {"community": f"Community Edition build {result.build_id}".rstrip() + "\n", "recomp": "Recomp build\n"}.get(getattr(result, "kind", ""), "")
+            self.last_verification = result; self.ui.verificationLabel.setText(f"{build}Verified SHA-256:\n{wrapped_hash}" if result.valid else result.error); self.refresh()
             if show_dialog: (QMessageBox.information if result.valid else QMessageBox.warning)(self, "Executable verification", "Supported build verified." if result.valid else result.error)
         self._work(self.services.launcher.verify, done)
 

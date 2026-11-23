@@ -3,6 +3,15 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23 (late night): launcher in the repo, MAKE_TEST_FOLDER.cmd
+
+Swap Skater pushed (c24cf17). Then the user's launcher repo came in as `launcher/` (6784d02, its .venv left out) and was
+changed to accept this game's builds by a build stamp instead of only the recomp exe's hash; MAKE_TEST_FOLDER.cmd makes
+`.TESTING BUILDS\Skate 3 Community Edition` (game + launcher + stamp). HANDOFF.md has the details. Decisions taken unasked:
+import without history (one "init commit" upstream, and its history carries the 5350-file .venv); keep the recomp pin; no
+XInput proxy in a CE folder; converted files from the `cpp` remote's checkout. Open: wiring the launcher's preview pages
+(Display, Graphics, Audio, Controller) and its mod list to the game's config.ini.
+
 ## Checkpoint 2026-11-23 (night): Skate 2 map challenges online fixed (4fc0598, pushed); Swap Skater (skater setups)
 
 User: "in the edit skater menu before you actually enter edit skater have like a swap skater thing so u can save multiple skater

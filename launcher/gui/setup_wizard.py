@@ -29,7 +29,7 @@ class SetupWizard(QWizard):
         select = QWizardPage(); select.setTitle("Select and verify")
         layout = QVBoxLayout(select); self.path_edit = QLineEdit(); browse = QPushButton("Choose Skate 3 executable")
         browse.setObjectName("wizardSecondaryButton")
-        self.result_label = QLabel("The required SHA-256 build must verify before setup can finish."); self.result_label.setWordWrap(True)
+        self.result_label = QLabel("Choose skate 3.exe from a Community Edition game folder (it verifies against its sce-build.json), or the supported recomp build."); self.result_label.setWordWrap(True)
         layout.addWidget(self.path_edit); layout.addWidget(browse); layout.addWidget(self.result_label)
         browse.clicked.connect(self.choose); self.addPage(select)
         done = QWizardPage(); done.setTitle("Community Edition is ready"); done.setSubTitle("The Default SCE mod profile is ready. Finish to open the launcher."); self.addPage(done)

@@ -1,3 +1,27 @@
+COMMUNITY EDITION: THE LAUNCHER IS IN THE REPO; ONE COMMAND MAKES THE TESTING FOLDER (2026-11-23, the Community Edition session;
+user: "does this have the launcher in the codebase too if not i say we merge the launcher into the code too as they are pretty
+linked tbf and make a workflow that puts a testing folder together for this", github.com/l-S4M-l/skate-3-community-launcher).
+- `launcher/`: the launcher repo's 2536657 brought in as is (6784d02), minus its committed .venv (5350 files; now ignored).
+  It was built for the RECOMP exe only (SHA-256 pin of Skate3Recomp-Windows\skate3.exe; .cea memory patches staged through
+  an XInput1_4.dll proxy). Changed for this game: a Community Edition build verifies against `sce-build.json` beside it (the
+  exe's SHA-256 + build id, written by the folder tool; a rebuilt exe fails until the stamp is rewritten); nothing is staged
+  into a CE game folder (no proxy, no patch runtime: the game's mods are built in, config.ini [mods]; enabled patch mods are
+  reported as not applied); in a game folder the launcher takes the stamped `..\skate 3.exe` by itself (no wizard); the recomp
+  pin still works. launcher/README.md "Supported executables"; tests launcher/tests/test_community_build.py (35 / 35 pass).
+  build.bat / build_native.bat call their helpers by full path (cmd may not search the current folder:
+  NoDefaultCurrentDirectoryInExePath) and pytest uses launcher\.test-tmp.
+- `MAKE_TEST_FOLDER.cmd` / `tools/make_test_folder.py` -> `.TESTING BUILDS\Skate 3 Community Edition` (git-ignored): the
+  playtest build (cmake --preset playtest, the online key folder of build/game reused), make_playtest.py's layout (skate 3.exe,
+  config.ini, gamedata ISO / TU3 / DLC hard links, pak.bat), launcher\ + Launcher.bat, sce-build.json. Refreshes in place
+  (config.ini and launcher\data, launcher\mods kept; pak.bat's zip leaves the launcher's state out). docs/TEST_FOLDER.md.
+- make_playtest.py: a clean clone has no converted (Tier 3) files, so it reads them from a local checkout it was cloned from
+  (a git remote that is a folder with private/: here skate 3 cpp, remote `cpp`) or --source-root.
+- This PC: launcher\.venv is a copy of coding\Launcher\.venv (Python 3.12, the requirements; works when moved). Checked: the
+  whole workflow ran (build 795178, 1421 files packed, 9 DLC); the folder's launcher console verified the game ("community",
+  795178) and launched it hidden / muted with a scratch profile: 400 frames, exit 0, University on screen. Not checked: the
+  launcher's window (GUI) by hand.
+- Committed locally, NOT pushed.
+
 COMMUNITY EDITION: EDIT SKATERS > SWAP SKATER, SAVED SKATER SETUPS (2026-11-23, the Community Edition session; user: "in the edit
 skater menu before you actually enter edit skater have like a swap skater thing so u can save multiple skater setups have it show
 up in the the same menu for free play characters but when you swap it just swaps out that character in your main skater").
@@ -11,7 +35,7 @@ up in the the same menu for free play characters but when you swap it just swaps
   skate3_skater_setup_tool (list / setups / export with --wear / --morph for test looks).
 - Checked: hidden muted runs on a scratch profile copy (menu fit, list over the set, in-place previews, swap + restart plays the
   new skater, save with a typed name, delete, back). Not checked: real pad / keyboard, Save Current Skater Here.
-- Committed locally, NOT pushed.
+- c24cf17, PUSHED to the fork (user: "Push it"; 4fc0598..c24cf17, fast-forward).
 
 COMMUNITY EDITION: SKATE 2 MAP CHALLENGES ONLINE WORK WITH SKATE 2 RUST PLAYERS (2026-11-23, the Community Edition session; user:
 "online on this skate 2 maps challenges just dont work, work fine on skate 3 challenges, just not skate 2").

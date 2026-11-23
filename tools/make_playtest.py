@@ -16,7 +16,7 @@ root folder just have skate 3.exe", "have a gamedata folder ... with the iso in 
 
 Usage:
     python tools/make_playtest.py OUT [--exe PATH] [--build-id N] [--iso PATH] [--title-update PATH] [--dlc DIR]
-                                      [--no-game-files] [--copy] [--zip]
+                                      [--no-game-files] [--copy] [--zip] [--source-root CHECKOUT]
     python tools/make_playtest.py OUT --zip-only
 
 Defaults: the exe from build/playtest, the ISO, title update and DLC from "skate 3 files" (SKATE3_FILES or the checkout's), a random 6-digit
@@ -43,10 +43,35 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 
+EXTRA_ROOTS: list[Path] = []  # --source-root, else local_remote_roots()
+
+
+def local_remote_roots() -> list[Path]:
+    """Checkouts on this PC this one is a clone of (a git remote that is a local folder with a private/ folder): a clean clone
+    (the Community Edition one) reads the converted files (research/DEV_SETUP.md Tier 3) from the checkout that has them."""
+    roots: list[Path] = []
+    try:
+        remotes = subprocess.run(["git", "-C", str(REPO), "remote", "-v"], capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return roots
+    for line in remotes.splitlines():
+        name, _, rest = line.partition("\t")
+        if not rest.endswith("(fetch)"):
+            continue
+        url = rest[: -len("(fetch)")].strip()
+        if "://" in url or url.startswith("git@"):
+            continue
+        p = Path(url)
+        if p.is_dir() and (p / "private").is_dir() and p.resolve() != REPO and p.resolve() not in roots:
+            roots.append(p.resolve())
+    return roots
+
+
 def source_roots() -> list[Path]:
     """Where playtest_files.txt paths are looked up, in order: this checkout, the main checkout when this is a git worktree
-    (its private/ and work/ are the real ones), then the old playtest folder (build-dist/Skate3Native-playtest/_internal)
-    of each, which still holds the default skater's profile (private/cas/profile.before-cas.txt)."""
+    (its private/ and work/ are the real ones), the extra roots (--source-root, else a local checkout this one was cloned
+    from: local_remote_roots), then the old playtest folder (build-dist/Skate3Native-playtest/_internal) of each, which
+    still holds the default skater's profile (private/cas/profile.before-cas.txt)."""
     roots = [REPO]
     try:
         common = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--git-common-dir"], capture_output=True, text=True,
@@ -56,6 +81,7 @@ def source_roots() -> list[Path]:
             roots.append(main)
     except (OSError, subprocess.CalledProcessError):
         pass
+    roots += [r for r in EXTRA_ROOTS if r not in roots]
     for root in list(roots):
         old = root / "build-dist" / "Skate3Native-playtest" / "_internal"
         if old.is_dir():
@@ -315,7 +341,8 @@ def make_zip(folder: Path) -> Path:
     zip_path = folder.parent / (folder.name + (f"-{build_id}" if build_id else "") + ".zip")
     partial = zip_path.with_name(zip_path.name + ".partial")
     top = Path(folder.name)
-    skip_dirs = {("gamedata", "profile"), ("gamedata", "cache"), ("gamedata", "input_configs")}
+    skip_dirs = {("gamedata", "profile"), ("gamedata", "cache"), ("gamedata", "input_configs"),
+                 ("launcher", "data"), ("launcher", "mods")}  # the launcher's own state on this PC (tools/make_test_folder.py)
     count = 0
     with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as z:
         z.writestr(str(top / "config.ini"), default_config())  # the testers get the defaults, not this PC's settings
@@ -346,7 +373,13 @@ def main() -> int:
     ap.add_argument("--copy", action="store_true", help="copy the ISO, title update and DLC instead of hard-linking them")
     ap.add_argument("--zip", action="store_true")
     ap.add_argument("--zip-only", action="store_true", help="only zip an existing OUT (what OUT\\pak.bat runs)")
+    ap.add_argument("--source-root", type=Path, action="append", default=[],
+                    help="another checkout to take the playtest's converted files (private/, work/) from when this one lacks "
+                         "them (default: a local checkout this one is cloned from, found by its git remote)")
     a = ap.parse_args()
+    EXTRA_ROOTS.extend(p.resolve() for p in a.source_root)
+    if not EXTRA_ROOTS:
+        EXTRA_ROOTS.extend(local_remote_roots())
 
     if a.zip_only:
         out = a.out.resolve()
@@ -361,6 +394,8 @@ def main() -> int:
     out: Path = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
 
+    if EXTRA_ROOTS:
+        say("converted files also read from: " + ", ".join(str(r) for r in EXTRA_ROOTS))
     files = list_entries(a.list)
     if a.controller_config.is_file():
         files.append(("skate3_controller_config.exe", a.controller_config))

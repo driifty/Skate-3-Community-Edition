@@ -21,6 +21,7 @@ class RuntimePreparation:
     patch_mods: tuple[str, ...]
     patch_files: int
     proxy_installed: bool
+    not_applied: tuple[str, ...] = ()  # enabled patch mods left out (a Community Edition build: they target the recomp exe)
 
 
 def _sha256(path: Path) -> str:
@@ -49,7 +50,14 @@ class RuntimeManager:
     def runtime_assets(self) -> Path:
         return self.paths.resources / "assets" / "runtime"
 
-    def prepare(self, executable: Path, profile_id: str) -> RuntimePreparation:
+    def prepare(self, executable: Path, profile_id: str, kind: str = "recomp") -> RuntimePreparation:
+        if kind == "community":
+            # A Community Edition build carries its own mods (config.ini [mods]) and is not the recomp exe the .cea patches
+            # are written for: nothing is staged and no XInput proxy goes into its folder.
+            profile = self.profiles.get(profile_id)
+            installed = self.mods.list()
+            skipped = tuple(m for m in profile.enabled_mods if m in installed and installed[m].type == "patch")
+            return RuntimePreparation(profile.id, (), 0, False, skipped)
         game_dir = executable.resolve().parent
         proxy_source = self.runtime_assets / "XInput1_4.dll"
         runtime_source = self.runtime_assets / "SCEPatchRuntime.dll"
