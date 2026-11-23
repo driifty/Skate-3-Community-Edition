@@ -28,6 +28,9 @@
 //                        choice saved in the game (local\mods.txt). Game Settings > Mods > <mod> > Enabled switches a mod
 //                        while playing and writes its key back here (save_value). User, 2026-11-22: "rework the mods
 //                        directly into the codebase and have the[m] still togglable in the launc[h]er".
+//   [maps] (==== custom maps ====, research/CUSTOM_MAPS.md)
+//   blender =            the path to blender.exe (or its folder) for the maps read from .blend files; empty = the game looks
+//                        for it (SKATE3_BLENDER, Program Files\Blender Foundation, PATH, Steam)
 //   [dev] (do not touch: testing settings, they can change between builds)
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
@@ -103,6 +106,7 @@ struct Config {
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = on in the playtest exe
     std::vector<std::pair<std::string, bool>> mods; // [mods] ==== mods ==== the keys the file has (mod_keys), in file order
+    std::optional<std::string> blender;             // [maps] ==== custom maps ==== blender.exe (or its folder); empty = found by the game
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
@@ -154,6 +158,11 @@ inline const char* default_text =
     "hud_colours = on\n"
     "# Custom Logos: your own pictures and videos on shirts, decks and hats in Edit Skater.\n"
     "custom_logos = on\n"
+    "\n"
+    "# Custom maps: every .blend file in the maps folder is a map. The game reads them with Blender (blender.org). Leave\n"
+    "# this empty to let the game find Blender, or give the path to blender.exe.\n"
+    "[maps]\n"
+    "blender =\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -313,6 +322,8 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": pad_poll_hz needs a number of reads a second from 0 to 1000 (60 = once per game tick, 0 = every frame), got \"" << value << "\"\n";
             }
+        } else if (key == "blender") { // ==== custom maps ==== [maps]
+            config.blender = value;
         } else if (std::find(mod_keys.begin(), mod_keys.end(), std::string_view(key)) != mod_keys.end()) { // ==== mods ==== [mods]
             if (const auto on = parse_bool(value)) config.mods.emplace_back(key, *on);
             else std::cout << "CONFIG line " << number << ": " << key << " needs on or off, got \"" << value << "\"\n";

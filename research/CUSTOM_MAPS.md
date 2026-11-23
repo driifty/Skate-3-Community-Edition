@@ -1,6 +1,6 @@
 # Custom maps from Blender (Community Edition)
 
-Status: in progress (branch `custom-maps`). This file is the contract between the three parts: the Blender add-on
+Status: in progress (branch `custom-maps`): maps load, draw, collide and grind; Own the Spot boxes are being wired. This file is the contract between the three parts: the Blender add-on
 (`tools/blender/skate3_map_tools/`), the exporter the game runs (`export_map.py` in that folder) and the game's loader.
 Working notes of the session are in `research/COMMUNITY_EDITION_SESSION.md`.
 
@@ -22,6 +22,74 @@ install. Not found, or the export fails: the game shows the reason in its own po
 
 No retail file is converted: the sky, the sun, the sounds and the challenge scripts are read from the player's game
 files at run time. The cache holds only the player's own .blend content.
+
+## How the game uses it (the code)
+
+| Part | Where |
+| --- | --- |
+| The exported file's reader, surface names, the drawn part as a world map | `assets/include/skate3/assets/custom_map.hpp`, `assets/src/custom_map.cpp` |
+| Finding Blender, running the export, the cache, the map's collision | `viewer/include/skate3/viewer/custom_map_world.hpp`, `viewer/src/custom_map_world.cpp` |
+| The exporter built into the exe | `cmake/embed_text.cmake` writes `export_map.py` as a source file of the viewer library |
+| Loading it as the world | `viewer/src/debug_viewer.cpp` (the `options.custom_map` branches), `tools/deck_viewer/main.cpp` (`==== custom maps ====`) |
+| Collision with TU3's edge bytes | `bake_world_collision` in `src/park_collision.cpp` (`include/skate3/park_collision.hpp`) |
+| Lighting | `SkateMaterial::host_sun_lit`, `map.frag` `FLAG_HOST_SUN_LIT` |
+| Challenge boxes | `viewer/examples/custom_challenges.hpp`, `assets::ChallengeDb` overrides, `challenge::ChallengeAlias` |
+| The trick list for the add-on | `tools/deck_viewer/trick_dump.hpp` (`--dump-tricks`) |
+
+**Drawing.** The drawn meshes become an ordinary world map (`assets::SkateMap`) and go through the world renderer like a
+retail district. Opaque and cut-out materials use the retail worlds' own simple programs: the map's materials are given
+the game's material names `environmentsimple.diffuse` / `environmentsimple.alphatest`, which the game finds in the
+player's db.big, so they get the frame's exposure, the tone curve and back-face culling. A blended material keeps the
+renderer's plain path. The sky dome, the sun, the exposure and the colour grade are those of the retail world the map
+names (`s3_sky`), read from the game's files.
+
+**Lighting.** A retail world is lit by its baked lightmaps; a custom map has none and would be flat. Its materials are
+lit live instead (the Graphics Overhaul mod's Dynamic Lighting path, switched on per material whatever that setting
+says): the world's sun by the surface normal, a sky / ground ambient, and the sun's shadow from the world-shadow map,
+whose casters are the map's own triangles. A lightmap baked in Blender (the `Lightmap` image of a material, on the
+`Lightmap` UV map) is used as occlusion on top: white = open.
+
+**Collision.** The solid triangles go through TU3's own collision builder, the one the skate.Park editor runs on placed
+pieces (`fuse_park_collision`, recovered from the title update): weld at 2 cm, drop degenerate triangles and the
+touching faces of two objects, match every edge to its neighbour and encode the angle in the edge byte, mark flat
+vertices. That is what makes a wheel roll over a seam: a seam is an interior edge, not a boundary. One stage is added
+for maps made in a modelling program (HOST, not TU3): an open edge that lies in the face of another triangle (a ramp
+standing on the floor without sharing its vertices, a wall on a floor tile, tiles that meet in a T) takes that face as
+its neighbour. Triangles are one-sided, like the retail terrain: faces must point out of the solid.
+
+**Surfaces.** Each material's surface name gives the TU3 physics type (bits 7..11 of the triangle's surface word) and
+picks the audio tag (bits 0..6): the first row of the game's own `AudioSurfaceMap` (db.big) whose rolling sound is the
+one the surface names. So wheel, landing and grind sounds and the friction profiles come from the same tables as in
+the retail worlds. An `out_of_bounds` mesh is physics type 6, the retail respawn floor.
+
+**Grinds.** Rails are the map's own polylines (curves with the grind role, chains of marked mesh edges). They go to the
+grind system as authored rails, like a converted map's. Rail, ledge and coping are not different data in TU3: the game
+tells them apart by the collision around the rail.
+
+**Challenge boxes.** A box runs a retail challenge of its type as its template: the retail state graph and records are
+used unchanged; the catalogue entry is the template's with the box's own shapes on the template's trigger volume ids
+and the box's start on the template's locators; the box's name, title and targets are put over the records while it
+runs. Results are kept in `local/custom-maps/<map>.results`, never in the career or the profile.
+
+## Measured (Example Plaza, hidden muted runs, Easy)
+
+The checks are scripts in `maps/ExamplePlaza/checks`; each file says how to run it. `tools/custom_maps/pos_report.py`
+reads the run's log. Results of 2026-11-23:
+
+| Check | Result |
+| --- | --- |
+| Export | Blender 5.2 runs in the background in 2.5 s; the second start reads the cache; 476 drawn / 488 solid triangles, 8 materials, 7 rails |
+| Collision build | 1400 edges matched (88 of them by the resting-edge stage), 64 open (the floor's outer border and free edges) |
+| `seams_flat` | 51 m straight across ten floor seams at up to 8.4 m/s: the deck's height never changes (largest step per tick 0.00000 m), vertical speed 0.000 m/s at every seam, state stays 100 (riding) |
+| `bank_foot` | the bank stands on the floor with no shared vertices and no bottom face: the board rolls from the floor onto it with no bump or stall (vertical speed rises over six ticks as the trucks enter), rides to the top and off the back, lands riding |
+| `grind_ledge` | ollie onto a marked ledge edge: grind state 401 (50-50) for 85 ticks along 5.5 m of the ledge, 403 at its end, a riding landing |
+| `grind_rail` | ollie onto the curve rail: grind state 401 for 45 ticks, off the end, a riding landing |
+| `quarter_pipe` | rolls into the transition with no bump at its foot, airs out of the lip (59 ticks in the air) and lands riding |
+| Out of bounds | rolling off the floor's edge onto the out-of-bounds mesh respawns the skater at the map's spawn (state 702) |
+| `world_collision_bake` (ctest) | 22 checks: flat seams, T junctions, a ramp resting on a floor, touching boxes |
+
+Not measured by a script: how riding feels by hand, wheel and grind sounds by ear (the surface words are logged:
+`CUSTOM_MAP surface ...`), lip tricks on the coping.
 
 ## Coordinates and units
 

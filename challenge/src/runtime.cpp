@@ -549,6 +549,10 @@ Activity* Runtime::activity(std::string_view challenge) {
 bool Runtime::start_main(std::string_view challenge) { // StartMainChallenge 0x82BD0490
     auto* next = activity(challenge);
     if (!next) return false;
+    if (const auto alias = challenge_aliases().find(challenge); alias != challenge_aliases().end()) { // HOST: this custom challenge's values
+        db_.clear_overrides();
+        if (alias->second.apply) alias->second.apply(db_, next->records);
+    }
     if (main_ && !main_->pending_reset) {
         main_->pending_reset = true;
         pending_reset_.push_back(main_);

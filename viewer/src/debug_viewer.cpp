@@ -1,4 +1,5 @@
 #include "skate3/viewer/debug_viewer.hpp"
+#include "skate3/viewer/custom_map_world.hpp" // ==== custom maps ====
 #include "skate3/io/long_path.hpp"
 #include "skate3/game_files.hpp"
 #include "skate3/assets/world_cull.hpp"
@@ -1322,7 +1323,7 @@ struct DebugViewer::Impl {
             asset.name = "loading";
             Triangle floor; floor.points = {Vec3{-1.f, 0.f, -1.f}, Vec3{1.f, 0.f, -1.f}, Vec3{0.f, 0.f, 1.f}};
             asset.triangles.push_back(floor);
-        } else if (options.map.extension() == ".skate") {
+        } else if (options.map.extension() == ".skate" || options.custom_map) { // a district, a stage set, or a custom map (.blend)
             const std::string stem = options.map.stem().string();
             // ==== world streaming ==== the district from its retail world stream (default), else the converted package (HOST fallback)
             const auto stream = find_district_stream(options.map, options.game_big_dir);
@@ -1430,8 +1431,21 @@ struct DebugViewer::Impl {
                 district_cache_identity = "skate|" + std::filesystem::absolute(options.map).lexically_normal().string() + "|" + std::to_string(skate3::io::file_size(options.map, ec)) +
                                           "|" + std::to_string(skate3::io::last_write_time(options.map, ec).time_since_epoch().count());
             }
+            if (options.custom_map) // ==== custom maps ==== the export it was read from: a saved .blend is a new world
+                district_cache_identity = "custom|" + options.custom_map->cache.string() + "|" + options.custom_map->identity;
             skate = offload([&] {
                 assets::SkateLoadOptions load;
+                if (options.custom_map) { // ==== custom maps ==== the drawn part of the .blend's export, its rails and its spawn
+                    const auto& custom = *options.custom_map;
+                    auto map = assets::custom_map::visual_map(custom.file, custom.name);
+                    for (const auto& rail : custom.file.rails)
+                        if (rail.points.size() >= 2) map.rails.push_back(assets::SkateRail{rail.name, rail.closed, rail.points, {}});
+                    if (const auto* spawn = custom.file.default_spawn()) {
+                        map.spawn = spawn->origin;
+                        map.heading = spawn->heading();
+                    }
+                    return map;
+                }
                 if(stem=="CreateSkater"){ // ==== Create-A-Skater ==== the set from the game's miscload.big at run time (assets/cas_set.hpp; no packed file)
                     std::filesystem::path big;
                     std::error_code big_ec;
@@ -1497,7 +1511,23 @@ struct DebugViewer::Impl {
             const auto rwcm = std::find_if(skate->extensions.begin(), skate->extensions.end(), [](const auto& e) {
                 return std::string_view(e.tag.data(), 4) == "RWCM" && e.schema == 1;
             });
-            if (rwcm == skate->extensions.end()) {
+            if (options.custom_map) { // ==== custom maps ==== TU3's collision builder on the map's own triangles (edge bytes, surfaces)
+                asset.triangles = offload([&] {
+                    return custom_map_collision(*options.custom_map, options.game_big_dir ? *options.game_big_dir / "db.big" : std::filesystem::path{},
+                                                [](const std::string& line) { std::cout << line << '\n'; });
+                });
+                native_start_unresolved = options.custom_map->file.default_spawn() == nullptr; // no spawn marker: the geometric rule below
+                if (options.game_big_dir && !options.custom_map_sky.empty()) { // the sky dome of the retail world the map names (read from the game's files)
+                    native_sky = offload([&]() -> std::optional<assets::WorldSky> {
+                        try {
+                            const auto db = assets::shared_attrib_database(*options.game_big_dir / "db.big");
+                            return assets::load_world_sky(*db, *options.game_big_dir, options.custom_map_sky, assets::find_dlc_bigs());
+                        } catch (const std::exception& e) { std::cout << "CUSTOM_MAP sky not read: " << e.what() << '\n'; return std::nullopt; }
+                    });
+                    if (native_sky && native_sky->scenery) assets::merge_skate_object(*skate, *native_sky->scenery, {0.f, 0.f, 0.f}, 0.f, "sky scenery");
+                    std::cout << "CUSTOM_MAP sky " << options.custom_map_sky << (native_sky ? ": " + native_sky->model : std::string(" not found in the game data")) << '\n';
+                }
+            } else if (rwcm == skate->extensions.end()) {
                 // HOST: a render-only scene map (character-creator set) carries its visible triangles as stand-in collision (assets/src/skate_map.cpp).
                 if (skate->geometry.collision.empty()) throw std::runtime_error("package has no RWCM collision archive");
                 for (const auto& c : skate->geometry.collision) {
@@ -1706,6 +1736,10 @@ struct DebugViewer::Impl {
             else if (stage)
                 std::cout << "STAGE_SET " << stem << " map materials=" << skate->materials.size() << " textures=" << skate->textures.size()
                           << " triangles=" << skate->geometry.indices.size() / 3 << " [retail miscload.big]\n";
+            else if (options.custom_map)
+                std::cout << "CUSTOM_MAP " << skate->name << " materials=" << skate->materials.size() << " textures=" << skate->textures.size()
+                          << " triangles=" << skate->geometry.indices.size() / 3 << " rails=" << skate->rails.size() << " solid=" << asset.triangles.size()
+                          << " [" << options.custom_map->blend.string() << "]\n";
             else
                 std::cout << "SKATE package v" << skate->version << " materials=" << skate->materials.size()
                           << " textures=" << skate->textures.size() << " triangles=" << skate->geometry.indices.size() / 3
@@ -2238,7 +2272,7 @@ struct DebugViewer::Impl {
         params.colour = options.colour;
         params.wire = options.wire;
         has_map = renderer->has_visual_map();
-        params.show_collision = options.map.extension() != ".skate" || !has_map || options.show_collision_with_map;
+        params.show_collision = (options.map.extension() != ".skate" && !options.custom_map) || !has_map || options.show_collision_with_map;
         params.show_gizmos = options.show_reference_gizmos;
         params.map_view = options.map_view;
         params.exposure = options.exposure;

@@ -529,6 +529,10 @@ public:
     const assets::AttribDatabase* park_db=nullptr;                                             // db.big + the DLC vaults (park_session::database)
     std::array<BYTE,2> pad_triggers{};                                                         // left / right trigger (0..255), set before frame()
     std::function<std::pair<std::string,std::string>(std::uint64_t)> park_world_lookup;       // template id -> (world stream, title id)
+    // ==== custom maps ==== (research/CUSTOM_MAPS.md) the .blend maps the game found: {name, title, path}. skate.Park > New Park lists
+    // them as the templates of one more lot, "Custom Maps"; choosing one asks the host to travel there (ParkRequest world_stream
+    // "custom:", park_file = the .blend).
+    std::function<std::vector<std::array<std::string,3>>()> custom_maps;
     // Save Park's images: capture a frame and hand back (screenshot JPEG <= 153600 B, 160 x 90 thumbnail JPEG <= 15360 B).
     std::function<void(std::function<void(std::vector<std::uint8_t>,std::vector<std::uint8_t>)>)> park_capture;
     // A TU3 popup (title, description, options) on popup/sk8popup; chosen(index) runs after it closes. A popup queued from another
@@ -1992,6 +1996,11 @@ private:
                         out.push_back({"lot",lot_name,text(*lot,0x095E1D9778F0C6F4ull),stream(*lot)});
                         for(const auto& [ts,t]:children(lot->key,0xFC96AC5110FA08F6ull))
                             out.push_back({"template",lot_name,db_->name(t->key),text(*t,0x095E1D9778F0C6F4ull),text(*t,0x6327D79EE89200D8ull),text(*t,0x79B248E8469DC5DAull)});
+                    }
+                    if(custom_maps){ // ==== custom maps ==== one more lot: every .blend map
+                        const auto maps=custom_maps();
+                        if(!maps.empty())out.push_back({"lot","custom_maps","#Custom Maps","custom:"});
+                        for(const auto& m:maps)out.push_back({"template","custom_maps",m[0],"#"+m[1],"",m[2]});
                     }
                     std::cout<<"PARK_SETUP lots and templates from db.big: "<<out.size()<<" records\n";
                     if(out.size()!=park_setup_logged_){ // each template's picture name and whether an archive had it (once per record set)

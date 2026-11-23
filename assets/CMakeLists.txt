@@ -66,6 +66,7 @@ add_library(skate3_assets STATIC
   src/rx2_ui_textures.cpp
   src/zlib_inflate.cpp
   src/skate_map.cpp
+  src/custom_map.cpp
   src/object_dropper.cpp
   src/park.cpp
   src/park_budget.cpp

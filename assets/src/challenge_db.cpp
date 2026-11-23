@@ -6,6 +6,7 @@
 #include <optional>
 #include <stdexcept>
 #include <tuple>
+#include <bit>
 #include <unordered_set>
 
 namespace skate3::assets {
@@ -201,10 +202,65 @@ ChallengeDb::Ref ChallengeDb::parent(const Ref& ref) const {
     return it->second;
 }
 
+struct ChallengeDb::Override {
+    std::vector<std::uint8_t> raw, heap;
+    AttribValue value;
+};
+
+bool ChallengeDb::override_number(const Ref& ref, std::uint64_t key, double number) const {
+    const auto* base = field(ref, key);
+    if (!ref || !base || base->array || base->raw.size() < 4) return false;
+    std::uint32_t bits = 0;
+    if (base->type == attrib_hash64("EA::Reflection::Float")) bits = std::bit_cast<std::uint32_t>(static_cast<float>(number));
+    else if (base->type == attrib_hash64("EA::Reflection::Int32")) bits = static_cast<std::uint32_t>(static_cast<std::int32_t>(number));
+    else if (base->type == attrib_hash64("EA::Reflection::UInt32")) bits = static_cast<std::uint32_t>(number < 0 ? 0 : number);
+    else return false;
+    auto o = std::make_unique<Override>();
+    o->value = *base;
+    o->raw.assign(base->raw.begin(), base->raw.end());
+    for (std::size_t k = 0; k < 4; ++k) o->raw[k] = static_cast<std::uint8_t>(bits >> (24 - 8 * k));
+    o->value.raw = o->raw;
+    overrides_[{ref.collection, key}] = std::move(o);
+    return true;
+}
+
+bool ChallengeDb::override_text(const Ref& ref, std::uint64_t key, const std::string& text) const {
+    const auto* base = field(ref, key);
+    if (!ref || !base || base->array || !base->is_text()) return false;
+    auto o = std::make_unique<Override>();
+    o->value = *base;
+    o->heap.assign(4, 0); // the text sits at pointer 4 of its own little heap (pointer 0 is the null text)
+    o->heap.insert(o->heap.end(), text.begin(), text.end());
+    o->heap.push_back(0);
+    o->raw = {0, 0, 0, 4};
+    o->value.raw = o->raw;
+    o->value.heap = o->heap;
+    overrides_[{ref.collection, key}] = std::move(o);
+    return true;
+}
+
+bool ChallengeDb::override_empty_array(const Ref& ref, std::uint64_t key) const {
+    const auto* base = field(ref, key);
+    if (!ref || !base || !base->array) return false;
+    auto o = std::make_unique<Override>();
+    o->value = *base;
+    o->value.array->items.clear();
+    o->value.array->count = 0;
+    overrides_[{ref.collection, key}] = std::move(o);
+    return true;
+}
+
+void ChallengeDb::clear_overrides() const { overrides_.clear(); }
+
 const AttribValue* ChallengeDb::field(const Ref& ref, std::uint64_t key, Ref* owner) const {
     Ref at = ref;
     std::unordered_set<const AttribCollection*> seen;
     while (at) {
+        if (!overrides_.empty()) // HOST: a custom challenge's value in place of the record's own
+            if (const auto it = overrides_.find({at.collection, key}); it != overrides_.end()) {
+                if (owner) *owner = at;
+                return &it->second->value;
+            }
         if (const auto* value = at.collection->own(key)) {
             if (owner) *owner = at;
             return value;

@@ -34,6 +34,7 @@ struct Tri {
     std::array<float, 3> val{-1.f, -1.f, -1.f};     // edge records (builder+144): value, partner
     std::array<std::int32_t, 3> nbr{-1, -1, -1};
     std::array<std::uint8_t, 3> bytes{};
+    std::array<bool, 3> rest{};                     // HOST (custom maps): the edge rests on another triangle's face
 };
 } // namespace
 
@@ -140,54 +141,11 @@ std::vector<std::uint32_t> park_fuse_weld(std::span<const Vec3> pos, float tol) 
     return map;
 }
 
-std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces, float tol, ParkFuseStats* stats) {
-    // ---- 0x82872D70: append every cluster's vertices (transformed) and triangle units -------------------------------------------
-    std::vector<Vec3> pos;
-    std::vector<Tri> tris;
-    for (std::uint32_t mesh_index = 0; mesh_index < pieces.size(); ++mesh_index) {
-        const auto data = pieces[mesh_index].clustered_mesh;
-        const auto& r = pieces[mesh_index].rows;
-        if (data.size() < 96) throw std::runtime_error("park collision: short ClusteredMesh");
-        const auto table = be32(data, 52), count = be32(data, 64);
-        const float granularity = std::bit_cast<float>(be32(data, 56));
-        const std::uint8_t group_width = data[62], surface_width = data[63];
-        for (std::uint32_t c = 0; c < count; ++c) {
-            const auto cl = be32(data, table + 4 * c);
-            const auto cluster = data.subspan(cl);
-            const std::uint32_t base = static_cast<std::uint32_t>(pos.size());
-            const std::uint8_t nv = cluster[10], comp = cluster[12];
-            for (std::uint32_t j = 0; j < nv; ++j) {
-                std::array<float, 3> p{};
-                for (std::size_t a = 0; a < 3; ++a) {
-                    switch (comp) {
-                    case 0: p[a] = std::bit_cast<float>(be32(cluster, 16 + 16 * j + 4 * a)); break;
-                    case 1: p[a] = decode_offset_vertex(std::bit_cast<std::int32_t>(be32(cluster, 16 + 4 * a)), be16(cluster, 28 + 6 * j + 2 * a), granularity); break;
-                    case 2: p[a] = static_cast<float>(std::bit_cast<std::int32_t>(be32(cluster, 16 + 12 * j + 4 * a))) * granularity; break;
-                    default: throw std::runtime_error("park collision: unknown vertex compression");
-                    }
-                }
-                // vmaddfp chain: ((row0 * x + row3) + row1 * y) + row2 * z
-                std::array<float, 3> w{};
-                for (std::size_t a = 0; a < 3; ++a) w[a] = std::fma(r[2][a], p[2], std::fma(r[1][a], p[1], std::fma(r[0][a], p[0], r[3][a])));
-                pos.push_back({w[0], w[1], w[2]});
-            }
-            const std::size_t unit_start = (std::size_t(be16(cluster, 4)) + 1) * 16;
-            const std::uint16_t unit_count = be16(cluster, 0);
-            std::size_t at = unit_start;
-            for (std::uint16_t u = 0; u < unit_count; ++u) {
-                if (at >= cluster.size()) throw std::runtime_error("park collision: unit past the cluster");
-                const std::uint8_t flags = cluster[at++];
-                if ((flags & 15) != 1 || (flags & 0x10)) throw std::runtime_error("park collision: unsupported unit (expected triangle units)");
-                Tri t;
-                for (auto& v : t.v) { const std::uint8_t local = cluster[at++]; if (local >= nv) throw std::runtime_error("park collision: vertex id"); v = base + local; }
-                if (flags & 0x20) at += 3;                 // the source edge bytes are not copied (rebuilt below)
-                if (flags & 0x40) at += group_width;       // group ids are dropped (groupIDSize 0)
-                if (flags & 0x80) { t.surface = surface_width == 1 ? cluster[at] : static_cast<std::uint16_t>(cluster[at] | (cluster[at + 1] << 8)); at += surface_width; }
-                t.mesh = mesh_index;
-                tris.push_back(t);
-            }
-        }
-    }
+namespace {
+// The builder's stages after its meshes are in: weld, degenerate removal, coincident faces, edge matching, the plane and underside
+// stages, edge bytes, vertex disable, output. `park`: the skate.Park's ground plane (y = 0) stage runs (a custom map has no such
+// plane: its floor is ordinary geometry).
+std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, float tol, ParkFuseStats* stats, bool park) {
     ParkFuseStats st;
     st.vertices = pos.size();
 
@@ -288,6 +246,57 @@ std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces,
         }
     }
 
+    // ---- HOST (custom maps only, not TU3): resting edges. A map made in a modelling program has edges the builder cannot match: a
+    // ramp standing on the floor without sharing its vertices, a wall on a floor tile, floor tiles that meet in a T. Such an edge
+    // lies in the face of another triangle. It takes that face as its neighbour (the builder's edge value against the face's
+    // normal; the flattest face wins, as in the edge matching), so the corner between the ramp and the floor is the interior edge
+    // it looks like instead of an open boundary for the wheels to catch on.
+    if (!park) {
+        struct Cell { std::int64_t x, y, z; bool operator==(const Cell&) const = default; };
+        struct CellHash { std::size_t operator()(const Cell& c) const { return std::hash<std::int64_t>{}(c.x * 73856093ll ^ c.y * 19349663ll ^ c.z * 83492791ll); } };
+        constexpr float cell = 2.0f, plane_tol = 0.01f, slack = 0.002f;
+        const auto cell_of = [&](float v) { return static_cast<std::int64_t>(std::floor(v / cell)); };
+        std::unordered_map<Cell, std::vector<std::uint32_t>, CellHash> grid;
+        for (std::uint32_t c = 0; c < tris.size(); ++c) {
+            if (tris[c].dead) continue;
+            Vec3 lo = pos[tris[c].v[0]], hi = lo;
+            for (const auto v : tris[c].v) {
+                lo = {std::min(lo.x, pos[v].x), std::min(lo.y, pos[v].y), std::min(lo.z, pos[v].z)};
+                hi = {std::max(hi.x, pos[v].x), std::max(hi.y, pos[v].y), std::max(hi.z, pos[v].z)};
+            }
+            for (auto z = cell_of(lo.z - plane_tol); z <= cell_of(hi.z + plane_tol); ++z)
+                for (auto y = cell_of(lo.y - plane_tol); y <= cell_of(hi.y + plane_tol); ++y)
+                    for (auto x = cell_of(lo.x - plane_tol); x <= cell_of(hi.x + plane_tol); ++x) grid[Cell{x, y, z}].push_back(c);
+        }
+        for (std::uint32_t t = 0; t < tris.size(); ++t) {
+            if (tris[t].dead) continue;
+            for (std::size_t k = 0; k < 3; ++k) {
+                if (tris[t].nbr[k] != -1) continue;
+                const Vec3 a = pos[tris[t].v[k]], b = pos[tris[t].v[(k + 1) % 3]];
+                const Vec3 mid{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f};
+                const auto at = grid.find(Cell{cell_of(mid.x), cell_of(mid.y), cell_of(mid.z)});
+                if (at == grid.end()) continue;
+                bool found = false;
+                float best = 0.f;
+                for (const auto c : at->second) {
+                    if (c == t) continue;
+                    const Vec3 n = normals[c], p0 = pos[tris[c].v[0]];
+                    if (std::fabs(dot(n, sub(a, p0))) > plane_tol || std::fabs(dot(n, sub(b, p0))) > plane_tol) continue; // the edge is in the face's plane
+                    // ... and its middle is inside the face (a little slack, so an edge along the face's border counts)
+                    const Vec3 e0 = sub(pos[tris[c].v[1]], p0), e1 = sub(pos[tris[c].v[2]], p0), d = sub(mid, p0);
+                    const float d00 = dot(e0, e0), d01 = dot(e0, e1), d11 = dot(e1, e1), d20 = dot(d, e0), d21 = dot(d, e1);
+                    const float den = d00 * d11 - d01 * d01;
+                    if (!(std::fabs(den) > 1e-12f)) continue;
+                    const float v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den;
+                    if (v < -slack || w < -slack || v + w > 1.0f + slack) continue;
+                    const float m = park_fuse_edge_value(normals[t], n, sub(b, a));
+                    if (!found || m > best) { best = m; found = true; }
+                }
+                if (found) { tris[t].val[k] = best; tris[t].rest[k] = true; ++st.resting_edges; }
+            }
+        }
+    }
+
     // ---- 0x82874070 refit: an edge re-evaluated against a plane normal in place of this triangle's -----------------------------------
     const auto refit_edge = [&](std::uint32_t t, std::size_t k, std::int32_t nb_signed, Vec3 plane_n) {
         const auto nb = static_cast<std::size_t>(nb_signed);
@@ -301,7 +310,7 @@ std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces,
     // ctx = *(Simulation + 0x128), built in Simulation::InitWorkspace 0x8285B780 (RECOVERED values)
     constexpr float ctx1 = 0.05f, ctx2 = 0.01f, ctx3 = 0.1f, ctx4 = 0.005f;
     // ---- 0x82874248 plane stage: a skate.Park has the one default plane (0x827765C0: n = (0, 1, 0), d = 0, no box) --------------------
-    {
+    if (park) {
         const Vec3 plane{0.f, 1.f, 0.f};
         const float d = 0.f;
         for (std::uint32_t t = 0; t < tris.size(); ++t) {
@@ -348,7 +357,7 @@ std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces,
             if (tris[t].dead) continue;
             const Vec3 n = unit_normal(tris[t]);
             if (std::fabs(-1.0f - n.y) > ctx2) continue;                 // downward facing only
-            if (!(std::fabs(pos[tris[t].v[0]].y) > ctx1)) continue;      // ground level: the plane stage's job
+            if (park && !(std::fabs(pos[tris[t].v[0]].y) > ctx1)) continue; // ground level: the plane stage's job
             for (std::size_t k = 0; k < 3; ++k) {
                 const auto nb = tris[t].nbr[k];
                 if (nb == -1 || !(tris[t].val[k] < -ctx3)) continue;
@@ -366,8 +375,9 @@ std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces,
     for (auto& t : tris) {
         if (t.dead) continue;
         for (std::size_t k = 0; k < 3; ++k) {
-            t.bytes[k] = park_fuse_edge_byte(t.val[k], t.nbr[k] != -1);
-            (t.nbr[k] != -1 ? st.matched_edges : st.unmatched_edges) += 1;
+            const bool matched = t.nbr[k] != -1 || t.rest[k];
+            t.bytes[k] = park_fuse_edge_byte(t.val[k], matched);
+            (matched ? st.matched_edges : st.unmatched_edges) += 1;
         }
     }
 
@@ -419,6 +429,73 @@ std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces,
     st.triangles = out.size();
     if (stats) *stats = st;
     return out;
+}
+} // namespace
+
+std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces, float tol, ParkFuseStats* stats) {
+    // ---- 0x82872D70: append every cluster's vertices (transformed) and triangle units -------------------------------------------
+    std::vector<Vec3> pos;
+    std::vector<Tri> tris;
+    for (std::uint32_t mesh_index = 0; mesh_index < pieces.size(); ++mesh_index) {
+        const auto data = pieces[mesh_index].clustered_mesh;
+        const auto& r = pieces[mesh_index].rows;
+        if (data.size() < 96) throw std::runtime_error("park collision: short ClusteredMesh");
+        const auto table = be32(data, 52), count = be32(data, 64);
+        const float granularity = std::bit_cast<float>(be32(data, 56));
+        const std::uint8_t group_width = data[62], surface_width = data[63];
+        for (std::uint32_t c = 0; c < count; ++c) {
+            const auto cl = be32(data, table + 4 * c);
+            const auto cluster = data.subspan(cl);
+            const std::uint32_t base = static_cast<std::uint32_t>(pos.size());
+            const std::uint8_t nv = cluster[10], comp = cluster[12];
+            for (std::uint32_t j = 0; j < nv; ++j) {
+                std::array<float, 3> p{};
+                for (std::size_t a = 0; a < 3; ++a) {
+                    switch (comp) {
+                    case 0: p[a] = std::bit_cast<float>(be32(cluster, 16 + 16 * j + 4 * a)); break;
+                    case 1: p[a] = decode_offset_vertex(std::bit_cast<std::int32_t>(be32(cluster, 16 + 4 * a)), be16(cluster, 28 + 6 * j + 2 * a), granularity); break;
+                    case 2: p[a] = static_cast<float>(std::bit_cast<std::int32_t>(be32(cluster, 16 + 12 * j + 4 * a))) * granularity; break;
+                    default: throw std::runtime_error("park collision: unknown vertex compression");
+                    }
+                }
+                // vmaddfp chain: ((row0 * x + row3) + row1 * y) + row2 * z
+                std::array<float, 3> w{};
+                for (std::size_t a = 0; a < 3; ++a) w[a] = std::fma(r[2][a], p[2], std::fma(r[1][a], p[1], std::fma(r[0][a], p[0], r[3][a])));
+                pos.push_back({w[0], w[1], w[2]});
+            }
+            const std::size_t unit_start = (std::size_t(be16(cluster, 4)) + 1) * 16;
+            const std::uint16_t unit_count = be16(cluster, 0);
+            std::size_t at = unit_start;
+            for (std::uint16_t u = 0; u < unit_count; ++u) {
+                if (at >= cluster.size()) throw std::runtime_error("park collision: unit past the cluster");
+                const std::uint8_t flags = cluster[at++];
+                if ((flags & 15) != 1 || (flags & 0x10)) throw std::runtime_error("park collision: unsupported unit (expected triangle units)");
+                Tri t;
+                for (auto& v : t.v) { const std::uint8_t local = cluster[at++]; if (local >= nv) throw std::runtime_error("park collision: vertex id"); v = base + local; }
+                if (flags & 0x20) at += 3;                 // the source edge bytes are not copied (rebuilt below)
+                if (flags & 0x40) at += group_width;       // group ids are dropped (groupIDSize 0)
+                if (flags & 0x80) { t.surface = surface_width == 1 ? cluster[at] : static_cast<std::uint16_t>(cluster[at] | (cluster[at + 1] << 8)); at += surface_width; }
+                t.mesh = mesh_index;
+                tris.push_back(t);
+            }
+        }
+    }
+    return fuse_core(std::move(pos), std::move(tris), tol, stats, true);
+}
+
+std::vector<Triangle> bake_world_collision(std::span<const WorldBakeTriangle> triangles, float tol, ParkFuseStats* stats) {
+    std::vector<Vec3> pos;
+    std::vector<Tri> tris;
+    pos.reserve(triangles.size() * 3);
+    tris.reserve(triangles.size());
+    for (const auto& in : triangles) {
+        Tri t;
+        for (std::size_t k = 0; k < 3; ++k) { t.v[k] = static_cast<std::uint32_t>(pos.size()); pos.push_back(in.points[k]); }
+        t.surface = in.surface;
+        t.mesh = in.mesh;
+        tris.push_back(t);
+    }
+    return fuse_core(std::move(pos), std::move(tris), tol, stats, false);
 }
 
 } // namespace skate3

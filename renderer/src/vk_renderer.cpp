@@ -2380,6 +2380,15 @@ struct VulkanRenderer::Impl {
                 u.host_sky_sun[3] = l.sky_scale;
                 u.host_light[2] = l.sky_median; // map.frag host_sky_level
             }
+            // FLAG_HOST_SUN_LIT materials (custom maps) are lit live whatever the setting: the world's sun, shadowed by the world-shadow
+            // map when it is drawn (the map's own geometry is its caster), else unshadowed.
+            u.host_light[3] = world_shadow.draw ? 1.f : 2.f;
+            {
+                const Vec3 s = p.world_shadow.sun;
+                const float len = std::sqrt(s.x * s.x + s.y * s.y + s.z * s.z);
+                if (len > 0.f) { u.host_sun[0] = s.x / len; u.host_sun[1] = s.y / len; u.host_sun[2] = s.z / len; }
+                else { u.host_sun[0] = .35f; u.host_sun[1] = .85f; u.host_sun[2] = .4f; }
+            }
             if (l.dynamic_lighting) {
                 u.host_light[0] = 1.f;
                 u.host_light[1] = l.sun_from_sky && world_shadow.draw ? 1.f : l.sun_from_sky ? 2.f : 0.f; // map.frag: 1 map, 2 unshadowed

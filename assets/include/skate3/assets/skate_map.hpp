@@ -82,6 +82,10 @@ struct SkateMaterial {
     // i_tint_colour of the environmentpark programs. Not a wire field; nullopt for everything else.
     std::optional<std::array<float, 3>> park_tint;
     bool host_dynamic_lit = false;       // HOST, not a wire field: draw with the sun + ambient path (object dropper props have no lightmap)
+    // HOST (custom maps, research/CUSTOM_MAPS.md), not a wire field: a world material lit live by the world's sun and sky whatever the
+    // Dynamic Lighting setting (map.frag host_dynamic): a custom map has no retail lightmap, so without this it is flat. A lightmap
+    // baked in Blender, when it has one, is the occlusion; its sun shadow is the world-shadow map's.
+    bool host_sun_lit = false;
 };
 
 struct GpuTexture; // xenos_texture.hpp

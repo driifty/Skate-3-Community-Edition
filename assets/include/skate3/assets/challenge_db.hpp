@@ -72,12 +72,27 @@ public:
     const AttribValue* field(const Ref& ref, std::uint64_t key) const { return field(ref, key, nullptr); }
     const AttribValue* field(const Ref& ref, std::string_view name) const { return field(ref, attrib_hash64(name)); }
 
+    // HOST (Community Edition custom maps, research/CUSTOM_MAPS.md): values put in place of a collection's own, so a retail
+    // challenge's records can run as a custom challenge with other numbers and texts. field() answers an override first, for
+    // reads that go through exactly that collection. The values live in the overlay; clear_overrides() drops every one. The
+    // database itself is not changed (hence const): nothing is written to the game's files.
+    //  - number: a Float / Int32 / UInt32 field, stored in the field's own type;
+    //  - text: a Text field;
+    //  - empty array: an array field with no elements (Count 0).
+    // False when the collection (or its parents) has no such field, or the field is of another kind.
+    bool override_number(const Ref& ref, std::uint64_t key, double value) const;
+    bool override_text(const Ref& ref, std::uint64_t key, const std::string& text) const;
+    bool override_empty_array(const Ref& ref, std::uint64_t key) const;
+    void clear_overrides() const;
+
     // Attrib::Blob {u32 size, u32 pointer}: its bytes in the vault's heap (empty for a null blob).
     static std::span<const std::uint8_t> blob(const AttribValue& value);
     static std::span<const std::uint8_t> blob(std::span<const std::uint8_t> raw, std::span<const std::uint8_t> heap);
 
 private:
     struct Vault;
+    struct Override;
+    mutable std::map<std::pair<const AttribCollection*, std::uint64_t>, std::unique_ptr<Override>> overrides_;
     std::vector<VaultInfo> infos_;
     std::vector<std::unique_ptr<Vault>> vaults_;
     std::map<std::string, std::size_t, std::less<>> by_path_;

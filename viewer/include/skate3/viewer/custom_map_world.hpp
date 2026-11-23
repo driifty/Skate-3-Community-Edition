@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+// HOST (Community Edition, research/CUSTOM_MAPS.md): a custom map straight from its .blend. The game runs Blender in the
+// background on the file (the exporter script is built into the exe), keeps what it wrote in local/cache/maps until the .blend
+// changes, and reads it (assets/custom_map.hpp). Nothing of the retail game is converted: the cache holds the player's own map.
+#include "skate3/assets/custom_map.hpp"
+#include "skate3/collision.hpp"
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace skate3::viewer {
+
+// A map could not be made ready. what() is a sentence for the player (the game shows it in its popup); `log` is the export's
+// output file when Blender ran.
+struct CustomMapError : std::runtime_error {
+    explicit CustomMapError(const std::string& message, std::filesystem::path log_file = {}) : std::runtime_error(message), log(std::move(log_file)) {}
+    std::filesystem::path log;
+};
+
+struct CustomMapWorld {
+    std::string name;             // the .blend's name without the extension: the map's stem in the game ("ExamplePlaza")
+    std::filesystem::path blend;  // absolute
+    std::filesystem::path cache;  // the exported file it was read from
+    std::string identity;         // custom_map_identity(blend) at the time of the export: the reload check and the collision cache key
+    bool exported = false;        // Blender ran for this load (false: the cache was current)
+    double export_seconds = 0.0;
+    assets::custom_map::File file;
+};
+
+inline bool is_custom_map(const std::filesystem::path& map) {
+    auto ext = map.extension().string();
+    for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    return ext == ".blend";
+}
+// "blend|<absolute path>|<size>|<time>": changes whenever the file is saved again. Empty when the file is not there.
+std::string custom_map_identity(const std::filesystem::path& blend);
+
+// blender.exe: `configured` (config.ini `blender = ...`; the file itself or its folder) when it exists, else the environment
+// variable SKATE3_BLENDER, the newest "Blender x.y" under Program Files\Blender Foundation, blender on PATH, the Steam install.
+std::optional<std::filesystem::path> find_blender(const std::filesystem::path& configured = {});
+
+struct CustomMapSettings {
+    std::filesystem::path cache_dir = "local/cache/maps"; // the exported maps and the exporter script
+    std::filesystem::path blender;                        // config.ini `blender`; empty = look for it
+    unsigned timeout_seconds = 1200;                       // a map that takes longer than this to export is given up
+    std::function<void(const std::string&)> log;           // lines for the game log (CUSTOM_MAP ...)
+};
+// The map of a .blend, exporting it with Blender first when its cache is missing or stale. Throws CustomMapError.
+std::shared_ptr<const CustomMapWorld> load_custom_map(const std::filesystem::path& blend, const CustomMapSettings& = {});
+
+// The .blend files under `dir` (itself and one folder deep: maps/Name.blend, maps/Name/Name.blend), sorted by name. Blender's
+// own backups (.blend1) and files of a folder called "backup" are not listed.
+std::vector<std::filesystem::path> find_custom_maps(const std::filesystem::path& dir);
+
+// The exporter script built into the exe (tools/blender/skate3_map_tools/export_map.py), as text.
+std::string custom_map_exporter_script();
+
+// The map's solid triangles for the physics: TU3's collision builder run on them (skate3/park_collision.hpp
+// bake_world_collision: welded, with the edge bytes that let wheels roll over seams), each with its material's surface word.
+// The word's physics type comes from the surface name (assets::custom_map::surface), its audio tag from the game's own
+// AudioSurfaceMap in `db_big`: the first material row whose rolling sound is the one the surface names, so wheels, landings and
+// grinds sound as on that kind of ground in the retail worlds. Out-of-bounds triangles get physics type 6 (the respawn floor).
+// `log` receives CUSTOM_MAP lines (the table of surfaces used, the builder's counts).
+std::vector<Triangle> custom_map_collision(const CustomMapWorld&, const std::filesystem::path& db_big,
+                                           const std::function<void(const std::string&)>& log = {});
+// The surface word (bits 0..6 audio tag, 7..11 physics type) of a surface name with the game's AudioSurfaceMap rows.
+std::uint16_t custom_map_surface_word(std::string_view surface, const std::vector<std::array<std::int32_t, 18>>& audio_rows);
+// The 18-word AudioSurfaceMap material rows of db.big (empty when it cannot be read).
+std::vector<std::array<std::int32_t, 18>> audio_surface_rows(const std::filesystem::path& db_big);
+
+} // namespace skate3::viewer

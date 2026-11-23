@@ -3,6 +3,43 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-23, custom maps (branch `custom-maps`)
+
+Committed so far on the branch: 4ae63d1 (the Blender side: exporter, add-on, example map). In the working tree, built and
+measured but not yet committed at the time of this note: the game side.
+
+What works (hidden runs, Easy):
+
+- `skate3_deck_viewer retail maps/ExamplePlaza/ExamplePlaza.blend`: Blender 5.2 exports in the background (2.5 s), the
+  cache is reused on the next start, the map draws through the retail world shader with the University sky / sun /
+  exposure, the skater spawns at the map's spawn marker facing its way.
+- Collision through TU3's builder (`bake_world_collision`): seams, a ramp resting on the floor, grinds on marked ledge
+  edges and on a curve rail, a quarter pipe, out-of-bounds respawn. Numbers in `research/CUSTOM_MAPS.md` "Measured".
+- The example map's Own the Spot box runs the retail script (template `ots_dwtn_01`): sign-up, poster, accept, HUD
+  target 500, "Owned It", complete; the result goes to `local/custom-maps/ExamplePlaza.results`; the career save is
+  untouched. Headless: `skate3_challenge_bridge_check <data> cm_exampleplaza_ownthespot_ledge --custom-map <s3cm> ExamplePlaza`.
+- `--dump-tricks FILE` writes the game's 87 trick groups / 301 tricks for the add-on's picker.
+
+Decisions taken without asking:
+
+- Custom materials draw with the game's `environmentsimple.diffuse` / `.alphatest` programs and are lit live (sun, sky,
+  world-shadow map) because a custom map has no retail lightmaps; a lightmap baked in Blender is occlusion on top.
+- Textures stay RGBA8 with GPU mips (the repo has no BC compressor); noted as not done in the report.
+- Collision is one-sided like the retail terrain (faces must point outward); a HOST "resting edge" stage matches open
+  edges that lie in another triangle's face, so ramps and walls need not share vertices with the floor.
+- A challenge box borrows a retail challenge of its type as its template (same volume ids, same locator names, the
+  box's shapes and start); only name, title, targets, intro and indicators are overridden while it runs.
+- A completed custom challenge keeps its walk-in sign-up (a custom map has no Challenge Map row to replay it from).
+- Custom maps are listed in skate.Park > New Park as the lot "Custom Maps" (every `.blend` under the `maps` folder).
+- The map reloads in place when its `.blend` is saved again.
+
+Still to do: the top-down map image / thumbnail, a failing export shown in the popup (code is in, not run), a baked
+lightmap run, the other challenge types, the final report.
+
+Traps met: the shell collapses a doubled backslash to a single one in heredocs (use a script file written with the Write tool for code with
+escapes); a scripted `launch` dies on the first landing in every world (push with `hold A` instead); a `--hidden` run
+that ends a custom challenge writes `local/custom-maps/<map>.results` into the working folder (delete it between runs).
+
 ## Checkpoint 2026-11-23, jobs 1 and 2 done
 
 - Job 1 committed: f281ba1 "Merge l-S4M-l/skate3-cpp main (d46853d8) into Community Edition main". ctest 194 / 194 on the

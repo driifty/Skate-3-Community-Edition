@@ -1,0 +1,8 @@
+# Example Plaza check: push off and roll straight across the floor's seams. The floor is 5 m tiles, so a line along +Z at
+# x = 22 crosses a seam every 5 m. Run with: --spawn 22,0,-27 --spawn-yaw 0 --pos-trace 1
+# What to look for in the POS lines: the deck's height stays put (no bump at a seam) and the state stays 100 (riding).
+0   hold A 90      # push
+100 hold A 90
+200 hold A 90
+300 hold A 90
+700 end

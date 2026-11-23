@@ -19,6 +19,9 @@
 //        [--leader-distance METERS]           FollowTheLeader distance fed to the predicates (default 5)
 //        [--leader-distance-at FRAME:METERS]  ... changed from that frame on
 //        [--expect owned|killed|abandoned|running]   exit 1 unless the challenge ended that way
+//        [--custom-map FILE.s3cm NAME]        ==== custom maps ==== the challenge boxes of a custom map's export (the map is
+//                                             called NAME) join the catalogue; their ids are cm_<name>_<object>; with the id
+//                                             `--list-custom` they are listed and nothing runs
 //
 //   skate3_challenge_bridge_check <game data folder> --all [--frames N] [--no-dlc] [--tsv]
 //
@@ -27,6 +30,7 @@
 // separated: id, family, district, vault, graph, outcome, end state, frames, script errors) and a summary; exit 1 when a
 // challenge with a sign-up does not end Owned / Killed.
 #include "../../viewer/examples/challenge_bridge.hpp"
+#include "../../viewer/examples/custom_challenges.hpp" // ==== custom maps ==== --custom-map
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/challenge/graph_data.hpp"
 #include "skate3/challenge/retail_catalog.hpp"
@@ -66,10 +70,13 @@ int main(int argc, char** argv) try {
     bool list_volumes = false;
     std::set<int> arrivals, wipeouts, quits, restarts;
     std::string expect;
+    std::filesystem::path custom_map;
+    std::string custom_name;
     for (int i = 3; i < argc; ++i) {
         const std::string arg = argv[i];
         const auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         if (arg == "--trace") trace = true;
+        else if (arg == "--custom-map") { custom_map = next(); custom_name = next(); }
         else if (arg == "--no-dlc") no_dlc = true;
         else if (arg == "--frames") frames = std::atoi(next().c_str());
         else if (arg == "--leader-distance") leader_distance = static_cast<float>(std::atof(next().c_str()));
@@ -120,7 +127,19 @@ int main(int argc, char** argv) try {
     challenge::RetailCatalogOptions catalog_options;
     catalog_options.game_data = data;
     catalog_options.dlc_bigs = packs;
-    const auto catalog = challenge::build_retail_catalog(db, catalog_options);
+    auto catalog = challenge::build_retail_catalog(db, catalog_options);
+    viewer::host::custom_challenges::Set custom;
+    if (!custom_map.empty()) { // ==== custom maps ==== the boxes of a .blend's export, on their retail templates
+        const auto file = assets::custom_map::load(custom_map);
+        custom = viewer::host::custom_challenges::build(file, custom_name, "DIST_" + custom_name, catalog);
+        for (const auto& line : custom.log) std::cout << line << std::endl;
+        for (auto& m : custom.missions) catalog.missions.push_back(m);
+        challenge::set_challenge_aliases(custom.aliases);
+        if (id == "--list-custom") {
+            for (const auto& m : custom.missions) std::cout << "CUSTOM_CHALLENGE id " << m.id << " family " << m.family << " district " << m.district << std::endl;
+            return custom.missions.empty() ? 1 : 0;
+        }
+    }
     if (id == "--all") {
         bool tsv = false;
         for (int i = 3; i < argc; ++i) tsv = tsv || std::string(argv[i]) == "--tsv";

@@ -12,6 +12,8 @@
 //   challenge_messagehandlers  Name (the message), 6931057318D2132E (u32 message id), C3CD4B4183274819 (Attrib::Blob: the
 //                           Lua chunk `function h_<key>(self, message, vars, sharedvars, globalvars)`)
 #pragma once
+#include <functional>
+#include <map>
 #include "skate3/assets/challenge_db.hpp"
 #include "skate3/missions/state_graph.hpp"
 #include <optional>
@@ -41,6 +43,18 @@ struct ChallengeRecords {
 std::vector<std::string> challenge_banks(const assets::ChallengeDb& db);
 // The `challenges` record `id` (main bank first, then the packs') with its references resolved; nullopt when there is none.
 std::optional<ChallengeRecords> find_challenge(const assets::ChallengeDb& db, std::string_view id);
+// HOST (Community Edition custom maps, research/CUSTOM_MAPS.md): a challenge id that is not in the database and runs the
+// records of one that is (its template: same graph, objectives and framework data). find_challenge(id) then returns the
+// template's records under the custom id, after `apply` put the custom challenge's own values over them
+// (assets::ChallengeDb overrides: its name, title, targets). One custom challenge's overrides are in place at a time: the
+// one looked up last.
+struct ChallengeAlias {
+    std::string template_id;
+    std::function<void(const assets::ChallengeDb&, const ChallengeRecords&)> apply;
+};
+void set_challenge_aliases(std::map<std::string, ChallengeAlias, std::less<>> aliases);
+const std::map<std::string, ChallengeAlias, std::less<>>& challenge_aliases();
+
 // Every `challenges` record name (templates, online and debug records included), bank by bank in vault order, each once.
 std::vector<std::string> challenge_ids(const assets::ChallengeDb& db);
 

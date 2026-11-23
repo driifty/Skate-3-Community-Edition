@@ -1,0 +1,7 @@
+# Example Plaza check: ride up the bank. The bank is its own object standing on the floor (no shared vertices, no bottom
+# face), so its foot edge is one the collision builder has to match to the floor. Run with: --spawn -12,0,4 --spawn-yaw 180
+# --pos-trace 1. The foot is at z = -10; the bank rises to 1 m at z = -13 and drops off behind.
+0   hold A 90      # push
+100 hold A 90
+200 hold A 90
+520 end

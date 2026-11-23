@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// HOST (Community Edition): the reader of a custom map exported from Blender (custom_map.hpp, research/CUSTOM_MAPS.md).
+#include "skate3/assets/custom_map.hpp"
+#include "skate3/assets/zlib_inflate.hpp"
+#include "skate3/io/long_path.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+
+namespace skate3::assets::custom_map {
+namespace {
+
+[[noreturn]] void fail(const std::string& what) { throw std::runtime_error("custom map: " + what); }
+
+struct Cursor {
+    std::span<const std::uint8_t> data;
+    std::size_t at = 0;
+    std::span<const std::uint8_t> take(std::size_t n) {
+        if (n > data.size() - at) fail("the file is cut short");
+        const auto out = data.subspan(at, n);
+        at += n;
+        return out;
+    }
+    template <class T> T pod() {
+        T value;
+        std::memcpy(&value, take(sizeof(T)).data(), sizeof(T));
+        return value;
+    }
+    std::uint32_t u32() { return pod<std::uint32_t>(); }
+    float f32() { return pod<float>(); }
+    std::string string() {
+        const auto n = pod<std::uint16_t>();
+        const auto bytes = take(n);
+        return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    }
+    std::array<float, 3> vec3() { std::array<float, 3> v{}; for (float& c : v) c = f32(); return v; }
+    bool done() const { return at == data.size(); }
+};
+
+float length(const std::array<float, 3>& v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+} // namespace
+
+std::string Object::prop(std::string_view key, std::string_view fallback) const {
+    const auto it = props.find(std::string(key));
+    return it != props.end() && !it->second.empty() ? it->second : std::string(fallback);
+}
+float Object::number(std::string_view key, float fallback) const {
+    const auto it = props.find(std::string(key));
+    if (it == props.end() || it->second.empty()) return fallback;
+    char* end = nullptr;
+    const float value = std::strtof(it->second.c_str(), &end);
+    return end != it->second.c_str() && std::isfinite(value) ? value : fallback;
+}
+bool Object::flag(std::string_view key) const {
+    const auto text = prop(key);
+    return !text.empty() && text != "0" && text != "false" && text != "False" && text != "off";
+}
+Object::Box Object::box() const {
+    Box b;
+    const std::array<const std::array<float, 3>*, 3> local{&x, &y, &z};
+    for (std::size_t k = 0; k < 3; ++k) b.centre[k] = origin[k] + x[k] * centre[0] + y[k] * centre[1] + z[k] * centre[2];
+    for (std::size_t a = 0; a < 3; ++a) {
+        const float scale = length(*local[a]);
+        b.half[a] = half[a] * scale;
+        for (std::size_t k = 0; k < 3; ++k) b.axes[a][k] = scale > 1e-9f ? (*local[a])[k] / scale : (a == k ? 1.f : 0.f);
+    }
+    return b;
+}
+float Object::heading() const {
+    // heading_forward(h) = (sin h, 0, cos h): the marker's local +Y in the ground plane
+    if (std::fabs(y[0]) < 1e-6f && std::fabs(y[2]) < 1e-6f) return 0.f;
+    return std::atan2(y[0], y[2]);
+}
+
+const Object* File::default_spawn() const {
+    const Object* first = nullptr;
+    for (const auto& o : objects) {
+        if (o.role != "spawn") continue;
+        if (o.flag("s3_default")) return &o;
+        if (!first) first = &o;
+    }
+    return first;
+}
+std::vector<const Object*> File::children(const Object& parent) const {
+    std::vector<const Object*> out;
+    for (const auto& o : objects) if (o.parent == parent.name) out.push_back(&o);
+    return out;
+}
+
+File parse(std::span<const std::uint8_t> bytes) {
+    Cursor in{bytes};
+    if (bytes.size() < 12 || std::memcmp(in.take(4).data(), "S3CM", 4) != 0) fail("not a map file (no S3CM header)");
+    const auto version = in.u32();
+    if (version != format_version) fail("the file is version " + std::to_string(version) + ", this game reads version " + std::to_string(format_version));
+    const auto chunks = in.u32();
+    File file;
+    for (std::uint32_t c = 0; c < chunks; ++c) {
+        const auto tag_bytes = in.take(4);
+        const std::string tag(reinterpret_cast<const char*>(tag_bytes.data()), 4);
+        const auto size = in.u32();
+        Cursor chunk{in.take(size)};
+        if (tag == "INFO") {
+            file.title = chunk.string();
+            file.sky = chunk.string();
+            file.blend = chunk.string();
+            file.blender_version = chunk.string();
+        } else if (tag == "TEXS") {
+            const auto count = chunk.u32();
+            for (std::uint32_t i = 0; i < count; ++i) {
+                Texture t;
+                t.name = chunk.string();
+                t.width = chunk.u32();
+                t.height = chunk.u32();
+                t.kind = chunk.u32();
+                const auto packed = chunk.u32();
+                if (t.width == 0 || t.height == 0 || t.width > 16384 || t.height > 16384) fail("texture " + t.name + " has a bad size");
+                t.rgba = zlib_decompress(chunk.take(packed), std::size_t(t.width) * t.height * 4);
+                file.textures.push_back(std::move(t));
+            }
+        } else if (tag == "MATS") {
+            const auto count = chunk.u32();
+            for (std::uint32_t i = 0; i < count; ++i) {
+                Material m;
+                m.name = chunk.string();
+                m.albedo = chunk.pod<std::int32_t>();
+                m.lightmap = chunk.pod<std::int32_t>();
+                for (float& v : m.colour) v = chunk.f32();
+                m.alpha_mode = chunk.u32();
+                m.cutoff = chunk.f32();
+                m.flags = chunk.u32();
+                m.surface = chunk.string();
+                file.materials.push_back(std::move(m));
+            }
+        } else if (tag == "MESH") {
+            const auto vertices = chunk.u32(), indices = chunk.u32();
+            file.vertices.resize(vertices);
+            const auto vb = chunk.take(std::size_t(vertices) * sizeof(Vertex));
+            if (vertices) std::memcpy(file.vertices.data(), vb.data(), vb.size());
+            file.indices.resize(indices);
+            const auto ib = chunk.take(std::size_t(indices) * 4);
+            if (indices) std::memcpy(file.indices.data(), ib.data(), ib.size());
+        } else if (tag == "COLL") {
+            const auto count = chunk.u32();
+            file.collision.resize(count);
+            for (auto& t : file.collision)
+                for (auto& p : t.points) p = chunk.vec3();
+            for (auto& t : file.collision) t.material = chunk.u32();
+            for (auto& t : file.collision) t.object = chunk.u32();
+            for (auto& t : file.collision) t.flags = chunk.u32();
+        } else if (tag == "RAIL") {
+            const auto count = chunk.u32();
+            for (std::uint32_t i = 0; i < count; ++i) {
+                Rail r;
+                r.name = chunk.string();
+                r.type = chunk.string();
+                r.closed = chunk.pod<std::uint8_t>() != 0;
+                const auto points = chunk.u32();
+                r.points.resize(points);
+                for (auto& p : r.points) p = chunk.vec3();
+                file.rails.push_back(std::move(r));
+            }
+        } else if (tag == "OBJS") {
+            const auto count = chunk.u32();
+            for (std::uint32_t i = 0; i < count; ++i) {
+                Object o;
+                o.name = chunk.string();
+                o.role = chunk.string();
+                o.parent = chunk.string();
+                o.kind = chunk.string();
+                o.origin = chunk.vec3();
+                o.x = chunk.vec3();
+                o.y = chunk.vec3();
+                o.z = chunk.vec3();
+                o.centre = chunk.vec3();
+                o.half = chunk.vec3();
+                const auto points = chunk.u32();
+                o.points.resize(points);
+                for (auto& p : o.points) p = chunk.vec3();
+                o.fov = chunk.f32();
+                const auto props = chunk.u32();
+                for (std::uint32_t k = 0; k < props; ++k) {
+                    auto key = chunk.string();
+                    o.props[std::move(key)] = chunk.string();
+                }
+                file.objects.push_back(std::move(o));
+            }
+        } // an unknown chunk is skipped (a newer exporter may add some)
+    }
+    for (const auto& m : file.materials)
+        if (m.albedo >= static_cast<std::int32_t>(file.textures.size()) || m.lightmap >= static_cast<std::int32_t>(file.textures.size()))
+            fail("material " + m.name + " names a texture the file does not have");
+    if (file.indices.size() % 3 != 0) fail("the drawn mesh is not a triangle list");
+    for (const auto i : file.indices) if (i >= file.vertices.size()) fail("the drawn mesh has an index past its vertices");
+    for (const auto& v : file.vertices) if (v.material >= file.materials.size()) fail("a vertex names a material the file does not have");
+    for (const auto& t : file.collision) if (t.material >= file.materials.size()) fail("a collision triangle names a material the file does not have");
+    return file;
+}
+
+File load(const std::filesystem::path& path) {
+    io::ifstream in(path, std::ios::binary);
+    if (!in) fail("cannot open " + path.string());
+    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+    return parse(bytes);
+}
+
+std::span<const Surface> surfaces() {
+    // physics: Easy maps types 1..3 to the smooth profile, so the type matters most in Normal / Hardcore (surfaces.hpp).
+    static constexpr Surface list[] = {
+        {"concrete", 1, 4},      {"concrete_rough", 2, 2}, {"asphalt", 1, 3}, {"asphalt_rough", 2, 1}, {"brick", 2, 6},
+        {"tile", 1, 4},          {"wood", 1, 5},           {"wood_ramp", 1, 5}, {"metal", 1, 9},       {"metal_grate", 2, 9},
+        {"glass", 4, 4},         {"plastic", 1, 5},        {"grass", 5, 7},   {"dirt", 3, 7},          {"sand", 5, 7},
+        {"gravel", 3, 6},        {"water", 12, 7},         {"stairs", 8, 4},  {"slippery", 4, 4},
+    };
+    return list;
+}
+const Surface& surface(std::string_view name) {
+    for (const auto& s : surfaces()) if (s.name == name) return s;
+    return surfaces().front();
+}
+
+SkateMap visual_map(const File& file, std::string name) {
+    SkateMap map;
+    map.version = 14;
+    map.name = std::move(name);
+    for (const auto& t : file.textures) {
+        SkateTexture out;
+        out.name = t.name;
+        out.width = t.width;
+        out.height = t.height;
+        out.rgba = t.rgba;
+        map.textures.push_back(std::move(out));
+    }
+    // A plain colour is a 1 x 1 texture (the world path multiplies albedo by nothing else).
+    const auto colour_texture = [&](const std::array<float, 4>& c, const std::string& material) {
+        SkateTexture out;
+        out.name = material + ":colour";
+        out.width = out.height = 1;
+        for (const float v : c) out.rgba.push_back(static_cast<std::uint8_t>(std::lround(std::clamp(std::sqrt(std::max(v, 0.f)), 0.f, 1.f) * 255.f)));
+        out.rgba[3] = static_cast<std::uint8_t>(std::lround(std::clamp(c[3], 0.f, 1.f) * 255.f));
+        map.textures.push_back(std::move(out));
+        return static_cast<std::uint32_t>(map.textures.size()); // one-based
+    };
+    std::uint32_t white = 0; // one-based id of the shared 1 x 1 white texture, made on first use
+    for (const auto& m : file.materials) {
+        SkateMaterial out;
+        out.name = m.name;
+        out.colour = {m.colour[0], m.colour[1], m.colour[2]};
+        out.roughness = 1.f;
+        out.textures[0] = m.albedo >= 0 ? static_cast<std::uint32_t>(m.albedo) + 1 : colour_texture(m.colour, m.name);
+        // The lightmap slot: the image baked in Blender (occlusion), else plain white (open everywhere).
+        if (m.lightmap >= 0) out.textures[1] = static_cast<std::uint32_t>(m.lightmap) + 1;
+        else {
+            if (!white) {
+                SkateTexture t;
+                t.name = "custom_map:white";
+                t.width = t.height = 1;
+                t.rgba = {255, 255, 255, 255};
+                map.textures.push_back(std::move(t));
+                white = static_cast<std::uint32_t>(map.textures.size());
+            }
+            out.textures[1] = white;
+        }
+        out.alpha_mode = m.alpha_mode;
+        out.alpha_cutoff = m.cutoff;
+        out.physics = surface(m.surface).physics;
+        out.host_sun_lit = true; // no retail lightmap: lit by the world's sun and sky (map.frag host_dynamic)
+        // Opaque and cut-out materials draw with the retail worlds' own simple programs (the game's material
+        // "environmentsimple.diffuse" / ".alphatest": diffuse x lightmap, the frame's exposure and tone curve, back faces
+        // culled), found in the player's db.big by name when the world's materials are set up (viewer/src/retail_world.cpp).
+        // A blended material keeps the renderer's plain path.
+        if (m.alpha_mode != 2) {
+            RetailMaterial retail;
+            retail.shader = m.alpha_mode == 1 ? "environmentsimple.alphatest" : "environmentsimple.diffuse";
+            retail.bindings.push_back({"diffuse", out.textures[0], 0, false, false});
+            retail.bindings.push_back({"lightmap", out.textures[1], 1, true, true});
+            out.retail = std::move(retail);
+        }
+        map.materials.push_back(std::move(out));
+    }
+    map.geometry.vertices.reserve(file.vertices.size());
+    for (const auto& v : file.vertices) {
+        SkateVertex out{};
+        std::memcpy(out.position, v.position, sizeof out.position);
+        std::memcpy(out.normal, v.normal, sizeof out.normal);
+        std::memcpy(out.uv, v.uv, sizeof out.uv);
+        // map.vert takes abs() of the second UV set (its sign bits carry frame data in retail meshes): keep it inside 0..1
+        out.lightmap_uv[0] = std::clamp(v.lightmap_uv[0], 0.f, 1.f);
+        out.lightmap_uv[1] = std::clamp(v.lightmap_uv[1], 0.f, 1.f);
+        out.material = v.material + 1;
+        map.geometry.vertices.push_back(out);
+    }
+    map.geometry.indices = file.indices;
+    return map;
+}
+
+} // namespace skate3::assets::custom_map

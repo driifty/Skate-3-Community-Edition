@@ -20,6 +20,7 @@ struct ParkFusePiece {
 };
 struct ParkFuseStats {
     std::size_t vertices{}, welded{}, triangles{}, degenerate{}, coincident{}, matched_edges{}, unmatched_edges{};
+    std::size_t resting_edges{}; // HOST (bake_world_collision): open edges matched to the face they lie in (counted in matched_edges)
 };
 // The welded mesh's triangles in the builder's (stable) triangle order: welded positions, edge bytes as 0x82AC2438 / 0x82875200
 // encode them (has_edges), the source units' 16-bit surface ids, one-sided (mesh flag 0x10), group 0 (groupIDSize 0). Includes the
@@ -27,6 +28,20 @@ struct ParkFuseStats {
 // Simulation+0x128 constants (0.05 / 0.01 / 0.1 / 0.005). Not reproduced: the KD / cluster partition (triangle order is the builder's
 // stable order, not the KD leaf order) and the VMX acos / log2 / rsqrt estimate bits at exact code boundaries (INFERRED).
 std::vector<Triangle> fuse_park_collision(std::span<const ParkFusePiece> pieces, float weld_tolerance = 0.02f, ParkFuseStats* stats = nullptr);
+
+// HOST (Community Edition custom maps, research/CUSTOM_MAPS.md): the same builder for a map's own triangles, so its seams get the
+// edge bytes TU3's builder would give them (a flat seam is an interior edge: wheels roll over it). One input triangle: its corners
+// (counter-clockwise seen from the solid's outside), its 16-bit surface word and the object it belongs to (coincident opposite
+// faces of two different objects are removed, as between park pieces). The stages are fuse_park_collision's without the park's
+// ground plane stage, plus one HOST stage: an open edge that lies in another triangle's face (a ramp standing on the floor, a
+// T junction between floor tiles) takes that face as its neighbour (stats: resting_edges). The result is one-sided like the
+// retail terrain.
+struct WorldBakeTriangle {
+    std::array<Vec3, 3> points{};
+    std::uint16_t surface{};
+    std::uint32_t mesh{};
+};
+std::vector<Triangle> bake_world_collision(std::span<const WorldBakeTriangle> triangles, float weld_tolerance = 0.02f, ParkFuseStats* stats = nullptr);
 
 // The weld stage (0x82AC10E8): each vertex's representative (an index <= its own). The builder's cell hash (cells of the cube root of
 // the bounding volume) and its two passes as fuse_park_collision runs them: per cell the first earlier vertex within the tolerance,

@@ -74,8 +74,9 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     // w sky lighting; host_sky_sh: its irradiance SH (rgb, A_l L_lm), [0].w = 1 / luminance of the mean irradiance. Zero = retail.
     vec4 host_sky;
     vec4 host_sky_sh[9];
-    // HOST mod: x Dynamic Lighting (the lightmap off, world receivers lit live), y unused, z the custom sky's
-    // upper-hemisphere median (file units, host_sky_level); host_sun: toward the sun.
+    // HOST mod: x Dynamic Lighting (the lightmap off, world receivers lit live), y its shadow rule (0 the baked lightmap's, 1 the
+    // world-shadow map, 2 none), z the custom sky's upper-hemisphere median (file units, host_sky_level), w the shadow rule of
+    // FLAG_HOST_SUN_LIT materials (custom maps: 1 the world-shadow map, 2 none); host_sun: toward the sun.
     vec4 host_light;
     vec4 host_sun;
     // HOST mod: the custom sky's sun irradiance (rgb, file units; 0 = no sun) and w its scale without the user exposure.
@@ -148,6 +149,7 @@ const uint FLAG_DECAL_CLAMP = 1u, FLAG_TWO_SIDED = 4u, FLAG_DYNAMIC_LIT = 8u;
 const uint FLAG_HAIR_PASSES = 16u;
 const uint FLAG_COLORIZE = 512u; // visual_material_flags::colorize; bits 16..23 the actor look slot
 const uint FLAG_CULL_BACK = 1024u; // visual_material_flags::culls_back (TU3 effect rasterizer state, research/CULLING.md)
+const uint FLAG_HOST_SUN_LIT = 16384u; // visual_material_flags::host_sun_lit (custom maps: lit live whatever Dynamic Lighting says)
 
 uint hash(uint x) {
     x ^= x >> 16; x *= 0x7feb352du;
@@ -440,14 +442,16 @@ float host_world_shadow(vec3 p, vec3 n) {
 // host_dynamic_light also returns, in host_sun_share, the share of the light that the sun gives (0..1). The live cascade shadow
 // only attenuates that share, so a dim night sun casts a faint shadow and lamp light remains in the shadow.
 float host_sun_share = 0.0;
+bool host_sun_lit_material = false; // main(): this pixel's material is FLAG_HOST_SUN_LIT (a custom map: no baked sun shadow)
 vec3 host_dynamic_light(vec3 n, vec3 p, float baked) {
     vec3 l = s3_frame.host_sun.xyz;
     if (l.y < 0.0) l = -l; // the sun is above the horizon in every district
     const float ndl = max(dot(n, l), 0.0);
     const float occlusion = clamp(baked / 0.12, 0.15, 1.0);
     // the HDRI's sun points elsewhere than the baked one: its shadow is the world-shadow map's (1), or none with dynamic shadows off (2)
-    const float shadow = s3_frame.host_light.y == 1.0 ? (ndl > 0.0 ? host_world_shadow(p, n) : 0.0)
-                       : s3_frame.host_light.y == 2.0 ? 1.0
+    const float rule = host_sun_lit_material && s3_frame.host_light.y == 0.0 ? s3_frame.host_light.w : s3_frame.host_light.y;
+    const float shadow = rule == 1.0 ? (ndl > 0.0 ? host_world_shadow(p, n) : 0.0)
+                       : rule == 2.0 ? 1.0
                        : clamp((baked - 0.12) / max(0.33 * ndl, 0.02), 0.0, 1.0);
     if (s3_frame.host_sky.x != 0.0 && s3_frame.host_sky.w > 0.0) {
         // The custom sky's own light, at its displayed scale: its irradiance (calibrated so a sky at the retail level gives the
@@ -583,7 +587,9 @@ void main() {
 #else
     const uint host_lightmap = m.y;
 #endif
-    const bool host_dynamic = s3_frame.host_light.x != 0.0 && world_receiver && (m2.w & 128u) == 0u && pc.mode.x == VIEW_LIT && host_lightmap != 0u;
+    host_sun_lit_material = (m2.w & FLAG_HOST_SUN_LIT) != 0u;
+    const bool host_dynamic = (s3_frame.host_light.x != 0.0 || host_sun_lit_material) && world_receiver && (m2.w & 128u) == 0u && pc.mode.x == VIEW_LIT &&
+                              (host_lightmap != 0u || host_sun_lit_material);
 #ifdef SKATE3_NATIVE_WORLD
     s3_host_dynamic_lighting = host_dynamic;
 #endif
@@ -597,7 +603,8 @@ void main() {
         // no baked value (the diagnostic slot is empty): open, fully sunlit
         // the baked lightmap, read here (explicit mip: any control flow): the stand-in inputs above skip it for native world pixels
         const vec3 host_baked_lightmap = m.y != 0u ? textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb : vec3(0.0);
-        const float baked = m.y != 0u ? dot(host_baked_lightmap * host_baked_lightmap, vec3(0.2126, 0.7152, 0.0722)) : 0.45;
+        // a custom map's baked image is occlusion only (1 = open): scaled so open reads as the retail sunlit level
+        const float baked = m.y != 0u ? dot(host_baked_lightmap * host_baked_lightmap, vec3(0.2126, 0.7152, 0.0722)) * (host_sun_lit_material ? 0.45 : 1.0) : 0.45;
         const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
         vec3 light = host_dynamic_light(hn, world_position, baked);
         const float sun_level = dot(light, luma) * host_sun_share;

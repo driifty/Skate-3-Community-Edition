@@ -1,0 +1,7 @@
+# Example Plaza check: ollie onto the flat rail (a curve object with s3_role = grind; x = 6, z = -8 .. -2, 0.45 m high, a
+# 5 cm steel bar under it). Run with: --spawn 6.5,0,10 --spawn-yaw 183 --pos-trace 1
+# What to look for: a grind state (400..405) while the board is over the rail, then a landing.
+0   hold A 90        # push
+171 right 0 -1 30    # crouch
+201 flick Ollie      # pop toward the rail
+460 end

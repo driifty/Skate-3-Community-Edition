@@ -119,6 +119,9 @@ if(BUILD_TESTING)
   add_executable(skate3_park_collision_tests tests/park_collision_tests.cpp) # ==== skate.Park ==== the run-time collision bake
   target_link_libraries(skate3_park_collision_tests PRIVATE skate3_core)
   add_test(NAME park_collision_bake COMMAND skate3_park_collision_tests)
+  add_executable(skate3_world_collision_bake_tests tests/world_collision_bake_tests.cpp) # ==== custom maps ==== the same builder on raw triangles
+  target_link_libraries(skate3_world_collision_bake_tests PRIVATE skate3_core)
+  add_test(NAME world_collision_bake COMMAND skate3_world_collision_bake_tests)
   add_executable(skate3_physics_tests tests/physics_tests.cpp)
   target_link_libraries(skate3_physics_tests PRIVATE skate3_core)
   add_test(NAME native_body_probes COMMAND skate3_physics_tests)

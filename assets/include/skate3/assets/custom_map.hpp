@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+// HOST (Community Edition, research/CUSTOM_MAPS.md): a custom map made in Blender. The game runs Blender in the background on
+// the map's .blend (tools/blender/skate3_map_tools/export_map.py, also built into the exe) and reads what it wrote here: a
+// little-endian "S3CM" file of chunks (INFO, TEXS, MATS, MESH, COLL, RAIL, OBJS). Everything in it is the player's own content.
+// Positions are the game's world space already (metres, +Y up, right handed).
+#include "skate3/assets/skate_map.hpp"
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace skate3::assets::custom_map {
+
+inline constexpr std::uint32_t format_version = 1;
+
+struct Texture {
+    std::string name;
+    std::uint32_t width{}, height{};
+    std::uint32_t kind{};            // 0 colour, 1 lightmap
+    std::vector<std::uint8_t> rgba;  // RGBA8, rows bottom-up (Blender's order: the renderer samples it as stored)
+};
+struct Material {
+    std::string name;
+    std::int32_t albedo = -1, lightmap = -1; // texture indices, -1 none
+    std::array<float, 4> colour{1.f, 1.f, 1.f, 1.f};
+    std::uint32_t alpha_mode{};      // 0 opaque, 1 clip, 2 blend
+    float cutoff = 0.5f;
+    std::uint32_t flags{};           // 1 = two sided
+    std::string surface;             // "concrete", "wood", ... (surface_word)
+};
+struct Vertex {
+    float position[3], normal[3], uv[2], lightmap_uv[2];
+    std::uint32_t material;          // zero-based
+    std::uint32_t has_lightmap_uv;
+};
+static_assert(sizeof(Vertex) == 48);
+struct CollisionTriangle {
+    std::array<std::array<float, 3>, 3> points{};
+    std::uint32_t material{}, object{}, flags{}; // flags 1 = out of bounds (touching it respawns the skater)
+};
+struct Rail {
+    std::string name, type;          // type: rail, ledge or coping (information only: the game tells them apart by shape)
+    bool closed{};
+    std::vector<std::array<float, 3>> points;
+};
+// A marker of the map: a spawn point, a challenge box or one of its parts.
+struct Object {
+    std::string name, role, parent, kind; // role: spawn, challenge, challenge_part; kind: Blender's object type (EMPTY, MESH, CURVE, CAMERA)
+    std::array<float, 3> origin{}, x{}, y{}, z{}; // world placement: the origin and the local axes (with scale)
+    std::array<float, 3> centre{}, half{};        // the local bounding box
+    std::vector<std::array<float, 3>> points;     // a curve's points (world)
+    float fov{};                                  // a camera's vertical field of view in degrees
+    std::map<std::string, std::string> props;     // every s3_* custom property as text
+
+    std::string prop(std::string_view key, std::string_view fallback = {}) const;
+    float number(std::string_view key, float fallback) const;
+    bool flag(std::string_view key) const;
+    // The box the object covers: its centre, the three unit axes and the half sizes along them.
+    struct Box { std::array<float, 3> centre{}; std::array<std::array<float, 3>, 3> axes{}; std::array<float, 3> half{}; };
+    Box box() const;
+    // The way a spawn or start marker faces (its local +Y, flattened): the game's heading, radians (0 = +Z).
+    float heading() const;
+};
+
+struct File {
+    std::string title, sky, blend, blender_version;
+    std::vector<Texture> textures;
+    std::vector<Material> materials;
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<CollisionTriangle> collision;
+    std::vector<Rail> rails;
+    std::vector<Object> objects;
+
+    const Object* default_spawn() const; // the spawn marked s3_default, else the first one
+    std::vector<const Object*> children(const Object& parent) const;
+};
+
+// Throws std::runtime_error ("custom map: ...") on a damaged or newer file.
+File parse(std::span<const std::uint8_t> bytes);
+File load(const std::filesystem::path&);
+
+// The surface names a material may carry, and what each means to the physics: the TU3 physics surface type (bits 7..11 of a
+// collision triangle's surface word; 1 smooth, 2 rough, 3 slow, 4 slippery, 5 very slow, 8 stairs, 12 water) and the kind of
+// ground it sounds like. The audio tag (bits 0..6) is not a constant: the game finds a row of its own AudioSurfaceMap (db.big)
+// whose rolling sound is `rolling` (viewer/src/grain_audio_assets.hpp), so the sounds are the retail worlds' own.
+struct Surface {
+    std::string_view name;
+    std::uint32_t physics;
+    std::int32_t rolling;   // AudioSurfaceMap word 1 wanted: 0 asphalt_rough_hard, 1 asphalt_rough, 2 concrete_rough, 3 asphalt_smooth,
+                            // 4 concrete_smooth, 5 wood_ramp, 6 concrete_aggregate, 7 grass, 9 metal_smooth
+};
+std::span<const Surface> surfaces();
+const Surface& surface(std::string_view name); // unknown names are concrete
+
+// The drawn part as the world renderer's map: one material per custom material (the plain albedo x lightmap path), RGBA8
+// textures, 56-byte vertices. `name` becomes SkateMap::name. Collision, rails and the spawn are not in it (the viewer builds
+// those from the File).
+SkateMap visual_map(const File&, std::string name);
+
+} // namespace skate3::assets::custom_map

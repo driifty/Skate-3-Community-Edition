@@ -24,7 +24,18 @@ add_subdirectory("${SKATE3_REPO_ROOT}/renderer" "${CMAKE_CURRENT_BINARY_DIR}/ren
 
 # Embeddable diagnostic viewer for physics/gameplay testing (window, debug camera,
 # map + collision, debug draw, body snapshots). Hosts link this and own the loop.
-add_library(skate3_debug_viewer STATIC src/debug_viewer.cpp src/retail_shadows.cpp src/retail_world.cpp src/character_scene_lighting.cpp src/win32_window.cpp)
+# ==== custom maps ==== (research/CUSTOM_MAPS.md) the exporter Blender runs is built into the exe: its lines as a C++ source.
+set(SKATE3_MAP_EXPORTER "${CMAKE_CURRENT_LIST_DIR}/../tools/blender/skate3_map_tools/export_map.py")
+set(SKATE3_MAP_EXPORTER_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/custom_map_exporter.cpp")
+add_custom_command(
+  OUTPUT "${SKATE3_MAP_EXPORTER_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}" "-DINPUT=${SKATE3_MAP_EXPORTER}" "-DOUTPUT=${SKATE3_MAP_EXPORTER_SOURCE}" -DNAMESPACE=skate3::viewer::data
+          -DSYMBOL=custom_map_exporter -P "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_text.cmake"
+  DEPENDS "${SKATE3_MAP_EXPORTER}" "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_text.cmake"
+  COMMENT "export_map.py -> custom_map_exporter.cpp"
+  VERBATIM)
+add_library(skate3_debug_viewer STATIC src/debug_viewer.cpp src/retail_shadows.cpp src/retail_world.cpp src/character_scene_lighting.cpp src/win32_window.cpp
+            src/custom_map_world.cpp "${SKATE3_MAP_EXPORTER_SOURCE}")
 add_executable(skate3_character_scene_lighting_tests tests/character_scene_lighting_tests.cpp)
 target_link_libraries(skate3_character_scene_lighting_tests PRIVATE skate3_debug_viewer)
 if(SKATE3_GAME_DATA_DIR AND EXISTS "${SKATE3_GAME_DATA_DIR}/big/db.big")

@@ -1,3 +1,20 @@
+COMMUNITY EDITION: CUSTOM MAPS FROM .BLEND FILES (2026-11-23, branch custom-maps, the Community Edition session; brief
+`..\community-edition-blender-brief.md`, user: "thats what i want built and ill not be there so just get it to work by itself").
+- `skate3_deck_viewer retail maps\<Name>\<Name>.blend`: the game runs Blender hidden on the map (`tools/blender/skate3_map_tools/
+  export_map.py`, compiled into the exe), keeps the export in `local/cache/maps` until the .blend changes, and builds the world
+  from it: drawing on the retail world shaders with the live sun and shadows (sky from a donor retail world, read at run time),
+  collision through the park editor's TU3 mesh builder (`bake_world_collision`), per-material surface words from the retail
+  audio surface table, rails from marked edges / curves, spawn, out-of-bounds floor. Blender missing or a failed export = the
+  game's own popup and University instead. Contract, code map and measured results: `research/CUSTOM_MAPS.md`.
+- Blender add-on `tools/blender/skate3_map_tools` (4.2 and 5.2): surface per material, grind marking, spawns, challenge boxes,
+  "check my map". Example map `maps/ExamplePlaza` (made by `tools/blender/make_example_map.py`), check scripts beside it.
+- Challenge boxes run the retail script of their type on a retail template challenge (`viewer/examples/custom_challenges.hpp`:
+  alias + record overrides + the box's volumes and start); results per map in `local/custom-maps/<map>.results`, never the
+  career. Own the Spot works headless and in a hidden game run; the other types are being added (session notes).
+- Map list: skate.Park > New Park > "Custom Maps" (every .blend under `maps\`); the map reloads when its .blend is saved again.
+  Both are in the code and not yet run in the game.
+- Checked: ctest 196 / 196 (new: world_collision_bake), long-path check clean. Nothing pushed; main is untouched by this branch.
+
 COMMUNITY EDITION: UPSTREAM MAIN MERGED, THE MODS ARE BUILT IN (2026-11-23, the Community Edition session; user: "get rid of
 driftys lua system rework the mods directly into the codebase and have the[m] still togglable in the launc[h]er").
 - This checkout is Drifty's fork (github.com/driifty/Skate-3-Community-Edition). Its main now holds l-S4M-l/skate3-cpp main

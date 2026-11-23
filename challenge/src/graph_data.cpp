@@ -53,7 +53,24 @@ std::vector<std::string> challenge_banks(const assets::ChallengeDb& db) {
     return out;
 }
 
+namespace {
+std::map<std::string, ChallengeAlias, std::less<>>& alias_table() {
+    static std::map<std::string, ChallengeAlias, std::less<>> table;
+    return table;
+}
+} // namespace
+void set_challenge_aliases(std::map<std::string, ChallengeAlias, std::less<>> aliases) { alias_table() = std::move(aliases); }
+const std::map<std::string, ChallengeAlias, std::less<>>& challenge_aliases() { return alias_table(); }
+
 std::optional<ChallengeRecords> find_challenge(const assets::ChallengeDb& db, std::string_view id) {
+    if (const auto alias = alias_table().find(id); alias != alias_table().end()) { // HOST: a custom challenge on its template's records
+        db.clear_overrides();
+        auto records = find_challenge(db, alias->second.template_id);
+        if (!records) return std::nullopt;
+        records->id = std::string(id);
+        if (alias->second.apply) alias->second.apply(db, *records);
+        return records;
+    }
     ChallengeRecords out;
     for (const auto& bank : challenge_banks(db)) {
         out.definition = db.find(bank, "challenges", id);

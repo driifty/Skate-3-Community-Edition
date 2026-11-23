@@ -1,0 +1,5 @@
+# Example Plaza check: ride up the quarter pipe and come back down. Its foot is at z = -18, the lip (coping, a marked grind
+# edge) at z = -19.8, 1.8 m up. Run with: --spawn 0,0,-11 --spawn-yaw 180 --pos-trace 1
+0   hold A 90      # push
+100 hold A 90
+420 end

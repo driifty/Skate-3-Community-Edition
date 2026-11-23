@@ -85,6 +85,9 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "custom_logo_drop.hpp"
 #include "skate3/assets/host_graphics.hpp" // HOST: lighting, custom skies, debug camera and mouse lock (driven by mods)
 #include "skate3/modding/mod_manager.hpp"   // HOST: the Community Edition mods (docs/MODDING.md)
+#include "skate3/viewer/custom_map_world.hpp" // HOST: custom maps from .blend files (research/CUSTOM_MAPS.md)
+#include "trick_dump.hpp"                      // HOST: --dump-tricks, the Blender add-on's trick picker list
+#include "../../viewer/examples/custom_challenges.hpp" // HOST: a custom map's challenge boxes on retail challenges
 #include "mouse_lock.hpp"
 #include "../../viewer/src/win32_window.hpp"
 #include "marquee_skater.hpp" // ==== Free Play characters ====
@@ -1797,6 +1800,9 @@ std::optional<float> g_session_exposure_ev;
 // ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
 // [mods] and --mod in every later run_viewer of the process, as the exposure above.
 std::map<std::string,bool> g_session_mods;
+// ==== custom maps ==== Why the last custom map could not be shown (Blender missing, the export failed): the game went to
+// University instead and says this in its popup once a menu exists.
+std::string g_custom_map_error;
 // ==== exposure ==== True when a Keyboard-handler player of the active RPCS3 input config binds the Up or Down arrow (RPCS3's keyboard
 // default puts the D-pad there): the arrows are that player's pad, so the exposure keys stay off.
 bool keyboard_pad_uses_arrows(const skate3::input::pad::Manager& pads) {
@@ -1940,6 +1946,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== mods ==== the launcher's word for the built-in mods (mod id -> on): config.ini [mods] graphics_overhaul / hud_colours /
         // custom_logos, then --mod <id>=on|off (--mods off = none). A mod it does not name keeps the choice saved in the game.
         std::map<std::string,bool> mod_launcher;
+        // ==== custom maps ==== blender.exe for the maps read from .blend files: config.ini `blender`, --blender PATH; empty = the game
+        // looks for it (custom_map_world.hpp find_blender).
+        std::filesystem::path blender_path;
         std::optional<std::pair<std::uint64_t,int>> exposure_key_test; // --exposure-key-test FRAME,STEPS: scripted Up (+) / Down (-) presses
         bool host_dismount_latch=false; // diagnostic: no Processed2480 0x10000 (82DB4128..4138, the preceding tick's OB_Dismount)
         std::optional<std::pair<std::uint64_t,std::uint64_t>> debug_camera_test; // --debug-camera-test ON,SPAWN: F2 / B at those presented frames, stick forward between
@@ -2229,6 +2238,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-dismount-latch"){host_dismount_latch=true;continue;} // diagnostic: no Processed2480 0x10000 (82DB4134, the preceding tick's OB_Dismount)
             if(arg=="--v10-bounce-pop"){v10_bounce_pop=true;continue;}     // ==== v10 bounce pop ==== the 1.0 KnownAir dismount (F5 toggles in play)
             if(arg=="--no-v10-bounce-pop"){v10_bounce_pop=false;continue;} // TU3 (the default; overrides config.ini)
+            if(arg=="--blender"&&i+1<argc){blender_path=argv[++i];continue;} // ==== custom maps ====
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
@@ -2334,6 +2344,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.v10_bounce_pop)v10_bounce_pop=*config.v10_bounce_pop; // ==== v10 bounce pop ====
                 exposure_config=argv[i]; // ==== exposure ==== the file Up / Down write back to (and Game Settings > Mods its [mods] keys)
                 for(const auto& [key,on]:config.mods)if(const auto id=skate3::modding::mod_id(key))mod_launcher[*id]=on; // ==== mods ==== [mods]
+                if(config.blender&&!config.blender->empty())blender_path=*config.blender; // ==== custom maps ====
                 if(config.exposure_ev)exposure_ev=*config.exposure_ev;
                 if(config.speed_wobble_strength)speed_wobble_strength=*config.speed_wobble_strength; // ==== speed wobble ==== [dev]
                 if(config.speed_wobble_start)speed_wobble_start=*config.speed_wobble_start;
@@ -2518,6 +2529,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             character_model="private/skater-fingers.s3skater";
         // The retail data folder (db.big, miscboot.big, ...): your prepared Skate 3 files by default (default_game_big_dir).
         if (!options.game_big_dir) options.game_big_dir = located_big_dir;
+        // ==== custom maps ==== (research/CUSTOM_MAPS.md) the map is a .blend: Blender exports it in the background (kept in
+        // local/cache/maps until the file is saved again). When that cannot be done the game starts in University and says why.
+        std::shared_ptr<const viewer::CustomMapWorld> custom_map;
+        if(viewer::is_custom_map(options.map)){
+            viewer::CustomMapSettings map_settings;map_settings.blender=blender_path;
+            map_settings.log=[](const std::string& line){std::cout<<line<<std::endl;};
+            try{custom_map=viewer::load_custom_map(options.map,map_settings);g_custom_map_error.clear();}
+            catch(const viewer::CustomMapError& e){
+                std::cout<<"CUSTOM_MAP failed: "<<e.what()<<std::endl;
+                g_custom_map_error=e.what();
+                options.map="University.skate"; // the retail world by name
+            }
+        }
         // ==== worlds ==== every world and its converted map (viewer/examples/world_directory.hpp, private/missions/worlds.tsv from
         // tools/mission_data/prepare_district.py): the base maps next to this one (the installed maps folder), every map folder this run
         // loaded from before (FreePlaySession::map_dirs), the DLC maps in private/maps.
@@ -2620,6 +2644,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             options.shadow_location=location;
         }
         if(here_world)std::cout<<"WORLD "<<here_world->world<<" stream="<<here_world->stream<<" render_location="<<options.shadow_location<<(here_world->package.empty()?"":" dlc="+here_world->package)<<'\n';
+        if(custom_map){ // ==== custom maps ==== the retail world whose sky, sun and exposure the map borrows; its own spawn
+            options.custom_map=custom_map;
+            const auto* donor=worlds.find(custom_map->file.sky);
+            options.custom_map_sky=donor&&!donor->stream.empty()?donor->stream:"DIST_"+custom_map->file.sky;
+            if(!explicit_render_location){
+                std::string location=donor&&!donor->render_location.empty()?donor->render_location:std::string("default");
+                if(options.game_big_dir)try{if(!assets::shared_attrib_database(*options.game_big_dir/"db.big")->find_collection("render_locations",location))location="default";}
+                    catch(const std::exception&){}
+                options.shadow_location=location;}
+            if(const auto* marker=custom_map->file.default_spawn();marker&&!spawn_yaw)spawn_yaw=marker->heading()*57.29578f;
+            std::cout<<"CUSTOM_MAP "<<custom_map->name<<" '"<<custom_map->file.title<<"': sky "<<options.custom_map_sky<<(donor?"":" (not a world of this game)")
+                     <<", render location "<<options.shadow_location<<", "<<custom_map->file.objects.size()<<" markers, Blender "<<custom_map->file.blender_version
+                     <<(custom_map->exported?", exported now":", from the cache")<<std::endl;
+        }
         menu_options.game_big_dir=options.game_big_dir;
         // ==== xex reader ==== The TU3 image every executable-only table comes from (stats definitions, crossbar, scoring and
         // scorable tables, the music lists, the water colours): your own default.xex + TU3 mapped by the in-repo XEX2 reader
@@ -3149,6 +3187,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_CHALLENGE)
         // ==== career story ==== the catalogue comes from the retail archives; no converted bundle is needed
         const RetailChallengeData* retail_challenges=mission_bundle_explicit?nullptr:retail_challenge_data(options.game_big_dir);
+        // ==== custom maps ==== the map's challenge boxes join the catalogue for this scene, each on a retail challenge of its type
+        // (custom_challenges.hpp: the retail script runs, fed with the box's places and targets); any other scene has none. Their
+        // results are the map's own (local/custom-maps/<map>.results), never the career's or the profile's.
+        viewer::host::custom_challenges::Set custom_set;
+        viewer::host::custom_challenges::Results custom_results;
+        if(retail_challenges){
+            auto& catalog=const_cast<skate3::missions::Catalog&>(retail_challenges->catalog);
+            static bool reserved=false; // once, before anything points into the list: later scenes add without moving it
+            if(!reserved){reserved=true;catalog.missions.reserve(catalog.missions.size()+512);}
+            std::erase_if(catalog.missions,[](const skate3::missions::Mission& m){return m.id.starts_with("cm_");});
+            skate3::challenge::set_challenge_aliases({});retail_challenges->db->clear_overrides();
+            if(custom_map){
+                custom_set=viewer::host::custom_challenges::build(custom_map->file,custom_map->name,worlds.district_of(options.map),catalog);
+                for(const auto& line:custom_set.log)std::cout<<line<<std::endl;
+                for(const auto& m:custom_set.missions)catalog.missions.push_back(m);
+                skate3::challenge::set_challenge_aliases(custom_set.aliases);
+                custom_results=viewer::host::custom_challenges::Results(std::filesystem::path("local")/"custom-maps"/(custom_map->name+".results"));
+            }
+        }
         mission_entries_enabled=mission_entries_enabled||retail_challenges!=nullptr;
         // ==== career story ==== the career of this session runs on the game's own progression graphs (one object for the whole process:
         // scenes come and go, the career stays). --legacy-challenge-flow keeps the packed career and the host's own challenge flow.
@@ -3486,7 +3543,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     career_test_tail=true;
                 }
             }
-            mission_host->set_retail_career(retail_career->hooks());}
+            mission_host->set_retail_career(custom_set.aliases.empty()?retail_career->hooks() // ==== custom maps ==== the boxes' answers come from the map's results
+                :viewer::host::custom_challenges::wrap_career(retail_career->hooks(),custom_set,custom_results));}
         if(mission_host&&retail_challenges&&!mission_bundle_explicit&&!legacy_challenge_flow){
             challenge_bridge=std::make_unique<viewer::host::ChallengeBridge>(*retail_challenges->db,retail_challenges->catalog,*mission_host,challenge_trace);
             challenge_bridge->presents_nis=true; // ==== cutscenes ==== the game plays the graphs' camera-only cutscenes
@@ -3506,6 +3564,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // game side is not complete yet stop where they wait (research/CAREER_CHAIN.md lists each): Quit Challenge ends them.
             // ChallengeStatus.GetHighScore: the personal bests of the save (ChallengeStatusData score map, challenge id -> float)
             career_story_load_high_scores(*challenge_bridge);
+            for(const auto& [custom_id,entry]:custom_results.entries())if(entry.best>0.f)challenge_bridge->managers().high_scores[custom_id]=entry.best; // ==== custom maps ====
             // ==== career story ==== a skater's speech character: characters_marquee.<recipe> field 117BF4CD5C49C4C5 (eSk8Characters, the
             // record's +12; Cardiel 18, Busenitz 15), the recipe being the rider's model; Unknown 0x27 when none
             challenge_bridge->skater_speech_character=[&lw_system,db=retail_challenges->db.get()](int index)->int{
@@ -4010,6 +4069,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                   return std::array<float, 6>{hit->point.x, hit->point.y, hit->point.z, hit->normal.x, hit->normal.y, hit->normal.z};
                               }});
         mod_manager.load_all();
+        if(!g_custom_map_error.empty()&&menu){ // ==== custom maps ==== the map that could not be shown, in the game's own popup
+            menu->show_park_popup("#"+g_custom_map_error,{"ID_COMMON_OK"},0,{});
+            g_custom_map_error.clear();}
         for (const auto& line : mod_manager.take_log()) std::cout << line << '\n';
         std::cout<<"LOAD_TIMING run="<<load_run<<" viewer t_ms="<<load_timing_now()<<" viewer_ms="<<load_timing_now()-viewer_began<<'\n';
         if(fixed_camera_at||!stream_path.empty())viewer.set_stream_focus(options.stream_focus); // from the first frame (the camera rig starts later)
@@ -4131,6 +4193,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
         if(menu){ // ==== skate.Park ==== the park flows' host hooks (park_session.hpp; pause_menu_host.hpp save_park_checked / My Parks)
             menu->in_park_world=here_world&&here_world->skate_park;
+            menu->custom_maps=[]{ // ==== custom maps ==== every .blend under maps\ (next to the game), by name
+                std::vector<std::array<std::string,3>> out;
+                for(const auto& blend:viewer::find_custom_maps("maps")){
+                    std::string title=blend.stem().string();std::replace(title.begin(),title.end(),'_',' ');
+                    out.push_back({blend.stem().string(),title,blend.string()});}
+                return out;};
             menu->park_db=park_session::database(options.game_big_dir); // ==== skate.Park ==== db.big + DLC vaults
             menu->park_edit().world_spawner=false; // ==== world spawner ==== (set below for the open world's FE state 55)
             if(park_session::live){ // ==== skate.Park editor ==== FE state 53 over the GodHand (park_editor_host.hpp)
@@ -13130,7 +13198,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::cout<<"MISSION_END_SCREEN opened by the retail state graph ("<<(dialog->won?dialog->killed?"Killed It":"Owned It":"lost")<<")"<<std::endl;
                         else std::cout<<"MISSION_END_SCREEN could not open (retail state graph dialog)"<<std::endl;}
                     for(const auto& [name,value]:challenge_bridge->take_high_scores()){ // ChallengeStatus.SetHighScore -> the save's score map
-                        career_story_store_high_score(name,value);}
+                        if(custom_set.has(name))custom_results.set_best(name,value); // ==== custom maps ==== the map's own results file
+                        else career_story_store_high_score(name,value);}
                     if(const auto finished=challenge_bridge->take_finished()){ // Challenge.CompleteChallenge: 1 Owned, 2 Killed, 0 Abandoned
                         central_failures=mission_host->failures();
                         if(*finished!=0){graph_continue_frames=2;graph_completed_challenge=true;}}
@@ -14109,6 +14178,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     next_map=request;carried_loader=std::move(menu);
                     std::cout<<"CALL_SKATER leaving the character-creator set ("<<what<<"); called skaters now: "<<(joined.empty()?"none":joined)<<'\n';break;
                 }
+                // ==== custom maps ==== the map's .blend was saved again: reload the map in place (Blender exports it on the way in). The
+                // file is looked at about once a second and must read the same twice in a row, so a save in progress is waited out.
+                if(custom_map&&!menu->active()){
+                    static std::chrono::steady_clock::time_point next_look{};static std::string seen;
+                    if(const auto now_look=std::chrono::steady_clock::now();now_look>=next_look){
+                        next_look=now_look+std::chrono::milliseconds(800);
+                        const auto identity=viewer::custom_map_identity(custom_map->blend);
+                        if(identity.empty()||identity==custom_map->identity)seen.clear();
+                        else if(seen!=identity)seen=identity;
+                        else{
+                            seen.clear();
+                            const auto& d=lab.body();std::ostringstream at;at<<f(d[4])<<','<<f(d[5])<<','<<f(d[6]);
+                            carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                            MapTravelRequest request{};request.spawn_at=at.str();
+                            next_map=request;carried_loader=std::move(menu);
+                            std::cout<<"CUSTOM_MAP "<<custom_map->name<<" was saved again: reloading it\n";break;
+                        }
+                    }
+                }
                 // ==== pause submenus ==== Game Settings > Play Mode: TU3 re-applies the player's attributes at once (0x8260DE60); the
                 // physics_mode is read when the district loads here, so the change applies by reloading in place once the menu closes.
                 if(const int play_mode=menu->game_settings().difficulty;!menu->active()&&play_mode>=0&&play_mode<=2&&play_mode!=static_cast<int>(physics_mode)){
@@ -14339,7 +14427,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     next_map=request;carried_loader=std::move(menu);
                     std::cout<<"PARK_EDIT reloading the park with its layout\n";break;
                 }
-                if(const auto park=menu->take_park_request()){ // ==== skate.Park ==== ParkSetup's A: travel to the park world (DIST_<stem> -> <stem>.skate)
+                if(auto park=menu->take_park_request();park&&park->world_stream=="custom:"){ // ==== custom maps ==== New Park > Custom Maps > a map
+                    carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                    MapTravelRequest request{};request.map=park->park_file;
+                    next_map=request;carried_loader=std::move(menu);
+                    std::cout<<"CUSTOM_MAP travelling to "<<park->park_file<<'\n';break;
+                }else if(park){ // ==== skate.Park ==== ParkSetup's A: travel to the park world (DIST_<stem> -> <stem>.skate)
                     const auto stem=park->world_stream.starts_with("DIST_")?park->world_stream.substr(5):park->world_stream;
                     auto map=worlds.map(park->world_stream); // ==== worlds ==== (DLC parks live in private/maps)
                     if(map.empty())map=options.map.parent_path()/(stem+".skate");
@@ -16345,6 +16438,16 @@ static int deck_viewer_main(int argc,char** argv){
             if(const auto* m=park_session::validity_model(r.arena_id))std::cout<<" bounds "<<m->bounds_min[0]<<','<<m->bounds_min[1]<<','<<m->bounds_min[2]<<" .. "
                 <<m->bounds_max[0]<<','<<m->bounds_max[1]<<','<<m->bounds_max[2];
             std::cout<<'\n';}
+        return 0;
+    }
+    // ==== custom maps ==== --dump-tricks FILE [GAME_BIG_DIR]: the trick groups and tricks of this game's db.big as JSON, for the
+    // Blender add-on's trick picker (trick_dump.hpp, research/CUSTOM_MAPS.md). No window, no world.
+    if((argc==3||argc==4)&&std::string_view(argv[1])=="--dump-tricks"){
+        const auto big=argc==4?std::optional<std::filesystem::path>(argv[3]):default_game_big_dir();
+        if(!big){std::cerr<<"DUMP_TRICKS the game data was not found (set SKATE3_FILES or pass the data\\big folder)\n";return 1;}
+        std::string error;const auto groups=trick_dump::write(*big/"db.big",argv[2],error);
+        if(!groups){std::cerr<<"DUMP_TRICKS failed: "<<error<<'\n';return 1;}
+        std::cout<<"DUMP_TRICKS "<<groups<<" trick groups written to "<<argv[2]<<'\n';
         return 0;
     }
     // --seam-audit BIG_DIR (research / regression): every skate.Park template (data/skatepark/*.park in miscload.big and the DLC

@@ -33,6 +33,7 @@ namespace skate3::assets { class ParkModelLibrary; }
 
 namespace skate3::viewer {
 
+struct CustomMapWorld; // custom_map_world.hpp
 struct DebugViewerOptions {
     // .skate (visual map + embedded original collision) or .s3collision (collision only).
     std::filesystem::path map = "private/University.s3collision";
@@ -136,6 +137,11 @@ struct DebugViewerOptions {
     bool native_world=true; // original supported world PS programs
     bool reference_foliage=true; // Skate 2 coverage state, S3 raster state pending
     std::string shadow_location = "university"; // render_locations collection for the sun
+    // ==== custom maps ==== (research/CUSTOM_MAPS.md) the map of a .blend, already read (custom_map_world.hpp load_custom_map); `map` is
+    // then the .blend's path. custom_map_sky: the stream of the retail world whose sky the map borrows ("DIST_University"); the
+    // sun, exposure and grade follow shadow_location as for any world.
+    std::shared_ptr<const CustomMapWorld> custom_map;
+    std::string custom_map_sky;
     std::uint32_t skater_body_id = 2;
     std::uint32_t board_body_id = 1;
     float skater_scale = 1.f;
