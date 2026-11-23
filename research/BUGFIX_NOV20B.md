@@ -267,3 +267,42 @@ User: "she still doesnt have the tazer in her hand also, when you get tazered th
   Off). Also the Free Play AI byte now counts only in Free Play (aiOption 8245C708: 1 outside gameMode 3). Test key
   SKATE3_LW_DIAG free_play=1 (a headless Free Play arrival holds the sim). Checks: hidden runs fpa (0 AI skaters over 900 ticks;
   Career runs have 3 by tick 300), fpb (--lw-skate-with danny_way: he rides); ctest 223 / 223.
+
+## Round 5 (2026-11-23; user: a retail clip, "this doesnt work on ours, its called a hurt bounce")
+
+- The clip (University skate school, input overlay): RT held, A at 1.1 s = Bean Plant (BS Boneless 602), LT joins at 1.6 s
+  (both triggers: the Superman grab), B held 2.2-4.1 s (the Superman's Dismount intent: "Superdude"). At 2.8 s the skater is
+  down by the board on flat ground, at 3.0 s he is thrown up: Air Height 7.2 m, Air Distance 21.1 m, lands on the board CLEAN.
+- TU3 (RECOVERED, checked with feature_dis.py on tu3-mapped.bin): Skeleton::FillPhysOut 82BE226C..2278 copies SkeletonCollision
+  +4070 (a compliant skater part, all but the arms / hands, touching the world this tick) to PhysOut Collision +3478;
+  ProcessInput 82DB4C0C..4C18 makes it Processed2468 bit 15 (rlwimi 15,16,16) for the next tick. CalcSuggestedState: KnownAir
+  with no board contact -> PhysicsAir (82D8B70C; WipeoutGround while body flipping); PhysicsAir Enter 82D34388 from 201 follows
+  the board, which the Superman grab still lifts to the hands, so the board carries the skater up. The Skate 2 Rust port found
+  this first ("A Superdude started just before a ledge always bailed", docs/skate-3-physics/05-what-we-fixed.md).
+- Port: state_selector.hpp and air_trajectory.cpp already read 2468 bit 15, but main.cpp never set it (same gap the Rust port
+  had). Fix: main.cpp sets it from wipeout->feedback.flags.compliant (the completed tick's +4070, the byte 2472 bit 17 already
+  uses). HOST --host-body-contact = the old behaviour.
+- Before (hb1, scratch script hurt_bounce.txt, --spawn 294.6,74.6,-432.5 --spawn-yaw 180, flat): 602 -> 201 at 308, touch at
+  352 -> 103 -> 100 -> 200 -> 201 -> WipeoutGround 300 at 387 (bail).
+- After the fix (hb2, same input): the bit takes KnownAir to PhysicsAir at 351 in the Superman dismount
+  (GR_DSMNT_SUPER_DBL_0_INTO), as TU3's code does; --host-body-contact reproduces the old run exactly. NOT YET THE BOUNCE:
+  the deck rises to 1.75 m (vy up to 3.7 m/s), the physical COM stays at standing height, WipeoutGround at 404. On the next
+  tick the deck touches the ground (Collision 3477), the filtered category goes to 1 (FilteredState 200 with old 2:
+  air_count > 3 and anything_in_contact) and the graph plays Land.Normal.Sketchy, then DBLGrab.Into again. The B timing
+  (lab 310..338) does not matter: the Superman dismount starts by itself near the landing (342 with B held, a plain
+  double-grab landing without B). At the real game's default spawn (356.46, 68.28, -262.30, yaw 135.7) the port bails at 351.
+- The clip, frame by frame (2.3-3.2 s): Superman stretch at ~2.7 s, then crouched on the board at the ground for ~0.25 s
+  without landing, then from ~2.97 s the board goes up toward the hands and the skater rises with it (7.2 m).
+- TU3 ground truth NOT obtained. Unattended real-game runs (stand-in M:\S3T\recomp, trace mod built from main, line
+  hb_line.txt = the same per-tick pad for both games) reach free skate and play the line, but in game the pad is taken only
+  every ~67 ticks (xinput reads ~13 / s while the sim runs ~170 ticks / s; the user's own sessions read on every poll), so
+  RT and A arrive together and no Bean Plant happens. With no controller switched on, the runtime probes XInput about once a
+  second; tools/recomp_trace_mod now answers XInputGetCapabilities / Keystroke / BatteryInformation for user 0 under
+  TU3_TRACE_NO_PAD (the front end then reads on every poll and the 6-tick menu presses work again), but the in-game rate did
+  not change; a power-throttling opt-out and a 60 fps frame limiter did not either. Untested guess: the 2026-11-22 Nate runs
+  had a controller switched on.
+- Checks: 42 stock scripts (tools/deck_viewer/scripts/*.txt, hidden, University, Easy) with the fix vs --host-body-contact:
+  84 / 84 exit 0, STATE / STATE_SEQUENCE / WIPEOUT / SCRIPT_DONE lines identical in all 42. ctest 223 / 223.
+- Next: TU3 numbers for this exact input (hb_line.txt in the session scratchpad, also in the notes folder): per tick
+  Processed2468 bit 15, the state, the graph's filtered category and the deck / COM heights through the dismount
+  touchdown. Asked the user for a switched-on controller (for the unattended run) or a recording of the trick.

@@ -1,3 +1,15 @@
+PLAYTEST BUG PASS bugfix-nov20b, round 5 (2026-11-23, same side session; NOT merged, not pushed). User: a retail clip,
+  "this doesnt work on ours, its called a hurt bounce" (Bean Plant -> both triggers -> B Superdude; the feet touch down, the
+  board carries the skater 7.2 m up). research/BUGFIX_NOV20B.md round 5.
+- PARTIAL. RECOVERED and ported: Processed2468 bit 15 = PhysOut Collision 3478 = SkeletonCollision+4070 (FillPhysOut
+  82BE2274, ProcessInput 82DB4C10), a compliant body part touching the world; main.cpp never set it (state_selector.hpp /
+  air_trajectory.cpp already read it). Now KnownAir -> PhysicsAir on the touchdown as in TU3. --host-body-contact = old.
+- NOT FIXED: the port still bails (deck to 1.75 m, the board touches next tick, the graph lands). Needs TU3 numbers for the
+  input (pad line in the notes folder bugfix-nov20b-hurtbounce/hb_line.txt). Unattended real-game runs could not play it:
+  in game the pad was read only every ~67 ticks with no controller on. tools/recomp_trace_mod now fakes XInput
+  capabilities / keystroke / battery for user 0 under TU3_TRACE_NO_PAD (front end fixed, in game not); README caveat.
+- Checks: 42 stock scripts fix vs --host-body-contact identical; ctest 223 / 223. Test build + launcher item 2 updated.
+
 PLAYTEST BUG PASS bugfix-nov20b, round 4 (2026-11-23, same side session, branch at main d46853d8; NOT merged, not pushed).
 - User: "going into freeplay does not get rid of ai skaters" (asked: the pros riding around) and "peds should dissapear in cutscenes"
   (asked: already fine; their run was on the test build from before main's cutscene ped hiding 1214b0f1).

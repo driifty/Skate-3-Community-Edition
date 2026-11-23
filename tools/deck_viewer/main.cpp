@@ -1990,7 +1990,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // --host-skeleton-collision: no Processed2472 bit 17 / Processed736 publication (ProcessData 82BD8E54..8E88), so the
         // collision response 82D944E8 never answers (the previous behaviour); --host-physics-air-board: PhysicsAir runs only its
         // trajectory part (no UpdateSkateboard 82D34AB0, no 82BDE600 placement on the COM trajectory; the previous behaviour).
-        bool host_skeleton_collision=false,host_physics_air_board=false,collision_response_trace=false,host_manual_noise_time=false,host_danger_latch=false,host_any_contact=false,host_prestate=false,host_mount_heading=false,host_ground_record_board=false;
+        bool host_skeleton_collision=false,host_physics_air_board=false,collision_response_trace=false,host_manual_noise_time=false,host_danger_latch=false,host_any_contact=false,host_body_contact=false,host_prestate=false,host_mount_heading=false,host_ground_record_board=false;
         // --host-offset-owners: none of the other ProcessData board offset owners (the previous HOST); singly --host-offboard-adjust
         // (82BD8F10), --host-landing-on-board-adjust (82BDCC28), --host-landing-adjust (82BD9028). --board-offset-trace: per-tick trace.
         bool host_offboard_adjust=false,host_landing_on_board_adjust=false,host_landing_adjust=false,board_offset_trace=false;
@@ -2223,6 +2223,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--contact-trace"){contact_trace=true;continue;} // ==== skate3-phys ==== diagnostic: CONTACTS lines every tick
             if(arg=="--host-volume-box"){host_volume_box=true;continue;} // ==== skate3-phys ==== diagnostic: the old HOST per-volume world query box (radius + 0.5 m)
             if(arg=="--host-any-contact"){host_any_contact=true;continue;} // diagnostic: no Processed2468 bit 14 (Collision 3477, 82DB4C74; the previous behaviour)
+            if(arg=="--host-body-contact"){host_body_contact=true;continue;} // diagnostic: no Processed2468 bit 15 (Collision 3478, 82DB4C10: no hurt bounce; the previous behaviour)
             if(arg=="--host-ground-record-board"){host_ground_record_board=true;continue;} // ==== mount-stance ==== diagnostic: BipedGround's held-board target from the record board, before the off-board hand adjust
             if(arg=="--host-prestate"){host_prestate=true;continue;} // diagnostic: finish_known_air's board carries into the next root update (no PreState 82DB6050)
             if(arg=="--host-mount-heading"){host_mount_heading=true;continue;} // diagnostic: no PhysicsAir Enter heading re-initialisation (82D34560); the 501 exit root update before UpdateKnownAir
@@ -7063,6 +7064,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                       // wheel count > 0 || 3472 || 3475. PhysicsAir Update reads it (82D348F8..3490C: off the COM trajectory once the
                       // board touches, so a mount hand-back keeps the deck's velocity) and Enter after a grind / 701. RECOVERED.
                       |(!host_any_contact&&(wheel_count>0||truck_contact||deck_contact)?0x4000u:0u) // --host-any-contact: never set (the previous behaviour)
+                      // ==== hurt bounce ==== Collision 3478 -> bit 15 (ProcessInput 82DB4C0C..4C18, rlwimi 15,16,16): Skeleton::FillPhysOut
+                      // 82BE226C..2278 copies SkeletonCollision+4070, a compliant skater part (every part but the arms and hands) touching
+                      // the world in the completed tick (the same byte ProcessData makes 2472 bit 17 below). CalcSuggestedState reads it:
+                      // KnownAir with no board contact -> PhysicsAir (82D8B70C; WipeoutGround while body flipping), a Christ Air bails
+                      // (82D8B4BC / 82D8B634); PhysicsAir Update holds its trajectory launch while it is set. PhysicsAir entered from
+                      // KnownAir follows the board (Enter 82D34388), which a Superman grab is still lifting to the hands: the feet touch
+                      // down in a Superdude and the board carries the skater back up (the retail "hurt bounce"). RECOVERED (found first by
+                      // the Skate 2 Rust port, skeleton_feedback.rs). --host-body-contact / --host-skeleton-collision: never set.
+                      |(!host_body_contact&&!host_skeleton_collision&&wipeout&&wipeout->feedback.flags.compliant?0x8000u:0u)
                       // ==== skate3-phys ==== the completed tick's PhysOut Grinds bytes (the Skate 2 port's Skate 3
                       // input_phase/publication.rs): 318 -> bit 9 (Tipslide / FiveO / Backslash "on front", read by the grind
                       // contact families 402 / 404 to keep the nose or the tail contact), 322 -> bit 8 (select_grind's air variant).
