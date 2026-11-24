@@ -2183,6 +2183,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<std::filesystem::path> anim_db;
         bool action_trace=false; // --action-trace: print the ActionGraph state path when it changes
         unsigned pos_trace=0; // --pos-trace N: print the deck position, velocity and forward every N ticks
+        bool state_hash=false; // --state-hash: one HASH line per tick, a checksum of every physical body's words (replay / determinism checks)
         bool parts_trace=false;std::optional<std::array<std::uint32_t,4>> gesture_override; // --parts-trace / --gesture-selections
         bool teleport_trace=false; // --teleport-trace: a TP_TRACE line per tick for 90 ticks after each respawn teleport (HOST diagnostic)
         bool ground_trace=false; // --ground-trace: the per-tick GROUND line while Balance / Spin is held in live play (always on in --script-input runs)
@@ -2406,6 +2407,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--anim-trace"){anim_trace=true;continue;}
             if(arg=="--action-trace"){action_trace=true;continue;}
             if(arg=="--pos-trace"&&i+1<argc){pos_trace=static_cast<unsigned>(std::stoul(argv[++i]));continue;}
+            if(arg=="--state-hash"){state_hash=true;continue;} // HOST diagnostic: a per-tick checksum of the physical state
             if(arg=="--ground-trace"){ground_trace=true;continue;}
             if(arg=="--wobble-trace"){wobble_trace=true;continue;}
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
@@ -9454,6 +9456,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 rec.trace<<'\n';
             }
+            if(state_hash){ // --state-hash: FNV-1a over the raw words of the board's bodies and the skater's parts. Two runs whose
+                // physical state differs in any bit at this tick print different lines (research/DEMO_FILES.md).
+                std::uint64_t h=1469598103934665603ull;const auto mix=[&h](std::uint32_t w){h=(h^w)*1099511628211ull;};
+                for(std::size_t i=0;i<lab.bodies().size();++i)for(const std::uint32_t w:lab.board_body(i))mix(w);
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                if(const auto* actor=lab.skater())for(const auto& part:actor->state.parts)for(const std::uint32_t w:part.body)mix(w);
+#endif
+                std::cout<<"HASH tick "<<lab.ticks()<<' '<<std::hex<<h<<std::dec<<'\n';}
             if(pos_trace!=0u&&lab.ticks()%pos_trace==0u){const auto& d=lab.body();
                 std::cout<<"POS tick "<<lab.ticks()<<" | deck "<<f(d[4])<<','<<f(d[5])<<','<<f(d[6])<<" velocity "<<f(d[8])<<','<<f(d[9])<<','<<f(d[10])
                          <<" forward "<<f(d[24])<<','<<f(d[25])<<','<<f(d[26])<<" state "<<rf::state_value(state);

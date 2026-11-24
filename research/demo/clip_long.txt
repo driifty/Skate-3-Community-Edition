@@ -1,0 +1,48 @@
+# Determinism clip (HOST automation, script_input.hpp): 40 s from the map's spawn. Pushes, turns, ollies, flip tricks, a manual,
+# braking, off the board and back on, more tricks. Nothing here needs to land: the point is that every run does the same.
+0    hold A 30
+40   hold A 30
+80   hold A 30
+120  left 0.4 0 40
+170  right 0 -1 20
+190  flick Ollie
+260  hold A 30
+300  right 0 -1 15
+315  flick Kickflip
+400  left -0.5 0 50
+470  right 0 -1 15
+485  flick Heelflip
+560  hold A 40
+620  right 0 1.0 80
+720  left 0.6 0 60
+800  right 0 -1 15
+815  flick 360Flip
+830  left 1 0 20
+900  hold A 30
+940  hold A 30
+1000 right 0 -1 20
+1020 flick VarialKickflip
+1100 left -0.7 0 70
+1180 hold B 40
+1240 hold Y 6
+1260 left 0 1 110
+1380 left 0.7 0.7 60
+1450 hold Y 6
+1480 hold A 30
+1520 hold A 30
+1560 hold A 30
+1600 right 0 -1 20
+1620 flick Hardflip
+1700 left 0.5 0 90
+1800 right 0 -1 12
+1812 flick PopShuvit
+1880 trigger RT 255 40
+1900 right 0 -1 12
+1912 flick Ollie
+1920 trigger LT 255 30
+2000 left -0.4 0 120
+2130 hold A 30
+2170 right 0 -1 15
+2185 flick Kickflip
+2260 right 0 -1.0 90
+2400 end
