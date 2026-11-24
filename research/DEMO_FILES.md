@@ -336,10 +336,36 @@ Whichever way a clip is verified, everything a tick reads that is not recorded m
     every tick. Before this change the same test parted at tick 2131 (research above).
   - the same demo verified on an EMPTY profile: not verified from tick 230, the population different from its first
     update. The career's sign-up characters stand in the world by the profile's progress (SKATER.P), and the empty
-    profile had other ones (`SIGNUP_CHARACTER` lines). So the career progress at the clip's start is an input too: a
-    clip has to carry it (not done yet; with the snapshot design it would be part of the snapshot).
+    profile had other ones (`SIGNUP_CHARACTER` lines). So the career progress at the clip's start is an input too.
+    The header now pins it as far as the world sees it: `set lw_signups a,b` (the challenges whose sign-up character is out,
+    `-` none; `lw::System::signup_challenges`, `MissionHost::challenge_signup_shown`), and a playback's living world takes
+    that set instead of its own save's (`demo_signups`). The same demo (recorded on the user's profile copy: one sign-up out,
+    ftl_univ_03) verifies on an EMPTY profile: all 2521 ticks.
 - The re-run cost of the world copy: in clip_long 10 copies of 1.1 M triangles (`DROPPER worlds synced`), a good share of
   a verify's time.
+
+### Pieces of the in-game render (step 4) that do not depend on the clip design
+
+- A cancelled render leaves nothing: `video::Writer::abandon()` stops the encoder without finishing and deletes the video,
+  ffmpeg's two parts and its log (ctest `video_writer_tests`, every encoder).
+- The game's sound off the speakers and into the video in the middle of a running game: on the real device every WinMM
+  stream is now a wrapper round its own stream (`AudioOut::open` in device mode; `DeviceApi` holds the WinMM calls), so
+  `begin_paced` takes the streams off the device (`waveOutReset` hands each producer its buffers back; what it writes
+  next goes into the paced mix) and `end_paced` puts them back. ctest `audio_out_tests` runs that against a stand-in for
+  WinMM (silent: nothing is played): a producer thread's ramp reaches the device; once paced, one reset and no more device
+  writes; the paced track is the ramp with no frame lost or repeated, exactly as long as asked; then back on the device.
+  NOT checked by ear: the test runs never play sound, so the wrapped device path in a real game is for the user to hear.
+
+### The recording marker (step 3)
+
+While a demo records: a red dot and the recording's time (its recorded ticks / 60) in the top right corner, through the
+retail `hud2/hudtimer` movie (the challenge timer: two more instances of it, `PauseMenuHost::set_recording_marker`). The
+HUD font (Futura Glow) has no circle character (`SKATE3_REC_MARKER_DIAG=1` lists the non-ASCII codes it maps: no U+25CF,
+no U+2022); Futura's full stop is a circle, so the dot is a red "." drawn at 300 % (the movie's red, `[1] == 0` of
+`Timer_GetData`), with the font's glow. `HudTimerScreen::set_text` / `place` / `set_blank` (HOST): any text, red or white;
+the clip moved and scaled by its root (the movie authors it at the bottom centre, 640, 632); a blink without the
+intro / outro. The dot goes off for half a second every four. Shown over menus too (the recording goes on); never in a
+rendered video. `SKATE3_REC_MARKER_XY=dot_x,dot_y,time_x,time_y,dot_scale` moves it for tests.
 
 ## To repeat
 

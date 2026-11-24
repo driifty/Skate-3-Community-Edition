@@ -2219,6 +2219,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         viewer::demo::Writer demo_writer;std::uint64_t demo_tick=0; // the ticks recorded / played so far
         std::optional<viewer::demo::File> demo_file;std::optional<std::uint64_t> demo_first_difference;std::size_t demo_next_teleport=0;
         std::optional<viewer::demo::Header> demo_header; // a played demo's header, read before the skater is set up (its "set" lines)
+        std::optional<std::set<std::string>> demo_signups; // ==== demo files v2 ==== a played demo's sign-up characters ("set lw_signups")
         // The world the off-board skater and a respawn read is a copy, rebuilt on a worker ~250 ms after a prop moves or comes to
         // rest and swapped in when it is ready: by the clock, so on another tick every run (MEASURED: 13 swaps in a recording, none
         // in its offline verify; two recordings of one script differed from tick 1289 with the skater running through a row of
@@ -5613,6 +5614,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             {std::istringstream gesture_text(setup_text("gestures"));for(auto& chosen:skater_setup.gestures)if(!(gesture_text>>chosen))break;}
             // the host settings that change physics: the recording's, not this PC's config.ini
             if(!setup_text("v10_bounce_pop").empty())v10_bounce_pop=setup_number("v10_bounce_pop",0)!=0;
+            if(const auto signups=setup_text("lw_signups");!signups.empty()){demo_signups.emplace(); // ==== demo files v2 ==== "-": none
+                std::istringstream list(signups);for(std::string id;std::getline(list,id,',');)if(!id.empty()&&id!="-")demo_signups->insert(id);}
             speed_wobble_strength=setup_real("speed_wobble_strength",speed_wobble_strength);speed_wobble_start=setup_real("speed_wobble_start",speed_wobble_start);
         }catch(const std::exception& e){std::cout<<"DEMO header not read for the set-up: "<<e.what()<<'\n';demo_header.reset();}
         // ==== Create-A-Skater ==== the player's record at spawn, as Character::PlayerLoaderImpl::ApplyPlayerAttributes 0x827D8450 reads
@@ -12491,6 +12494,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(const auto& p=mission_host->photographer()){Mat4 m{};for(int k=0;k<16;++k)m[k]=(*p)[k];lw_system->move_signup("anywhere:photographer",m);}}
                 }
                 lw_system->update_signups(dt,{f(d[4]),f(d[5]),f(d[6])},[&](const std::string& id){
+                    if(demo_signups)return demo_signups->contains(id); // ==== demo files v2 ==== a played demo: the recording's sign-up characters, not this save's
                     if(id=="anywhere:photographer")return mission_host->photographer().has_value();
                     return mission_host->challenge_signup_shown(id);},running?running->id:std::string{},
                     [&](float x,float y,float z,float depth)->std::optional<float>{if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y;return std::nullopt;},
@@ -12613,6 +12617,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         h.set("animation_style",std::to_string(skater_setup.animation_style));h.set("posture",std::to_string(skater_setup.posture));
                         h.set("gestures",std::to_string(skater_setup.gestures[0])+' '+std::to_string(skater_setup.gestures[1])+' '+std::to_string(skater_setup.gestures[2])+' '+std::to_string(skater_setup.gestures[3]));}}
                 h.set("world_dmos",world_dmos::enabled?"1":"0"); // ==== demo files v2 ==== the street props are part of the world a run hits
+#if defined(SKATE3_HAS_MISSIONS)
+                // the career's sign-up characters stand in the living world by the save's progress (pedestrians react to them): the
+                // challenges whose character is out, so a playback on another save puts the same ones out
+                if(h.living_world&&lw_system&&mission_host){std::string shown;
+                    for(const auto& id:lw_system->signup_challenges())
+                        if(id=="anywhere:photographer"?mission_host->photographer().has_value():mission_host->challenge_signup_shown(id))shown+=(shown.empty()?"":",")+id;
+                    h.set("lw_signups",shown.empty()?"-":shown);}
+#endif
                 if(h.living_world&&!lw_cast_line.empty())h.set("lw_cast",lw_cast_line); // the ambient AI skaters drawn at start-up
                 h.set("v10_bounce_pop",v10_bounce_pop?"1":"0");h.set("speed_wobble_strength",setup_hex(speed_wobble_strength));h.set("speed_wobble_start",setup_hex(speed_wobble_start));
             }
@@ -12860,6 +12872,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(demo_render)demo_notice_text.clear(); // nothing of the demo's own over the video
                     if(!demo_notice_text.empty()&&menu&&menu->hud_central_screen()&&!menu_up){ // the game's own central HUD text
                         menu->hud_central_screen()->show({demo_notice_text,0,"kAUDIOHOOK_NONE"},false);central_hide_at=hud_clock+3.0;demo_notice_text.clear();}
+                    // ==== demo files v2 ==== the recording marker: a red dot and the recording's time (its ticks) while a demo records
+                    if(menu)menu->set_recording_marker(demo_writer.is_open()&&!demo_render?std::optional<double>(static_cast<double>(demo_tick)/60.0):std::nullopt);
                 }
                 if(viewer.key_pressed(VK_F5)){ // ==== v10 bounce pop ==== F5: the 1.0 KnownAir dismount on / off (research/V10_BOUNCE_POP.md)
                     if(!demo_run)v10_bounce_pop=!v10_bounce_pop; // ==== demo files ==== a demo's set-up is fixed from its first tick

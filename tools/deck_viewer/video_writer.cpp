@@ -35,6 +35,7 @@ struct Writer::Backend {
     virtual void frame(const std::uint8_t* rgba, std::size_t source_stride) = 0;
     virtual void sound(const std::int16_t*, std::size_t) {}
     virtual void close() = 0;
+    virtual void abandon() = 0; // stop without finishing; the caller deletes the files
     std::string name;
     bool has_sound = false;
     std::string sound_note; // why a video asked to have sound has none
@@ -262,6 +263,7 @@ struct MediaFoundation final : Writer::Backend {
         writer.Reset();
         check(hr, "finishing the file (Finalize)");
     }
+    void abandon() override { writer.Reset(); } // (no Finalize: the sink writer lets go of the file)
 };
 
 std::filesystem::path find_ffmpeg() {
@@ -444,6 +446,14 @@ struct Ffmpeg final : Writer::Backend {
         }
         skate3::io::remove(log, ec);
     }
+    void abandon() override {
+        if (pipe) CloseHandle(std::exchange(pipe, nullptr));
+        if (process) { TerminateProcess(process, 1); WaitForSingleObject(process, 5000); CloseHandle(std::exchange(process, nullptr)); }
+        if (wav.is_open()) wav.close();
+        std::error_code ec;
+        if (!sound_part.empty()) { skate3::io::remove(sound_part, ec); skate3::io::remove(video_part, ec); }
+        skate3::io::remove(log, ec);
+    }
 };
 
 } // namespace
@@ -483,7 +493,7 @@ void rgba_to_nv12(const std::uint8_t* rgba, std::size_t source_stride, std::uint
     });
 }
 
-Writer::Writer(const Settings& s) {
+Writer::Writer(const Settings& s) : file_(s.file) {
     if (s.fps < 1 || s.fps > 1000) throw std::runtime_error("a video needs 1 to 1000 frames a second");
     source_width_ = s.width;
     source_height_ = s.height;
@@ -542,6 +552,14 @@ void Writer::frame(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t 
         throw std::runtime_error("the picture changed size during the video (" + std::to_string(width) + "x" + std::to_string(height) + ")");
     backend_->frame(rgba, std::size_t{width} * 4);
     ++frames_;
+}
+
+void Writer::abandon() {
+    if (!backend_) return;
+    const auto backend = std::move(backend_);
+    try { backend->abandon(); } catch (...) {}
+    std::error_code ec;
+    skate3::io::remove(file_, ec);
 }
 
 void Writer::close() {

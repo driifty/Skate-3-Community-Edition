@@ -22,6 +22,9 @@
 // stream is therefore placed that much earlier in the video's sound track (its queue length at 48 kHz), which puts
 // the sound of a frame's state on that frame (within one of the producer's buffers). The finished track, folded to
 // stereo with RWAC's 6-to-2 map, is handed back to the caller (and written to the --audio-out WAV, if one).
+// On the real device too (a render inside a running game, the Replay Editor's): every device stream is a wrapper round its
+// WinMM stream, so begin_paced takes the streams off the device (waveOutReset hands the producer its buffers back; what it
+// writes next goes into the paced mix: nothing reaches the speakers) and end_paced puts them back on it.
 #include "skate3/io/long_path.hpp"
 #include <Windows.h>
 #include <mmsystem.h>
@@ -51,6 +54,17 @@ namespace skate3::viewer::audio {
 
 enum class AudioOutMode { device, null, wav };
 
+// The WinMM calls the device path makes: the real ones, or a test's stand-in (audio_out_tests).
+struct DeviceApi {
+    MMRESULT (*open)(LPHWAVEOUT, UINT, LPCWAVEFORMATEX, DWORD_PTR, DWORD_PTR, DWORD) = waveOutOpen;
+    MMRESULT (*prepare)(HWAVEOUT, LPWAVEHDR, UINT) = waveOutPrepareHeader;
+    MMRESULT (*unprepare)(HWAVEOUT, LPWAVEHDR, UINT) = waveOutUnprepareHeader;
+    MMRESULT (*write)(HWAVEOUT, LPWAVEHDR, UINT) = waveOutWrite;
+    MMRESULT (*reset)(HWAVEOUT) = waveOutReset;
+    MMRESULT (*close)(HWAVEOUT) = waveOutClose;
+    MMRESULT (*position)(HWAVEOUT, LPMMTIME, UINT) = waveOutGetPosition;
+};
+
 class AudioOut {
 public:
     static constexpr std::uint32_t kRate = 48000;
@@ -75,9 +89,29 @@ public:
     }
     AudioOutMode mode() const { return mode_; }
     bool virtual_output() const { return mode_ != AudioOutMode::device; }
+    // Tests: the device path's WinMM calls go to `api` (before the first stream opens).
+    void use_device_api(const DeviceApi& api) { std::lock_guard lock(mutex_); api_ = api; }
 
     MMRESULT open(LPHWAVEOUT out, UINT id, LPCWAVEFORMATEX format, DWORD_PTR callback, DWORD_PTR instance, DWORD flags) {
-        if (!virtual_output()) return waveOutOpen(out, id, format, callback, instance, flags);
+        if (!virtual_output()) { // a wrapper round the real stream (begin_paced can take it off the device)
+            if (!out || !format) return MMSYSERR_INVALPARAM;
+            HWAVEOUT real{};
+            DeviceApi api;
+            { std::lock_guard lock(mutex_); api = api_; }
+            if (const MMRESULT r = api.open(&real, id, format, callback, instance, flags); r != MMSYSERR_NOERROR) return r;
+            auto stream = std::make_unique<Stream>();
+            stream->channels = format->nChannels;
+            stream->rate = format->nSamplesPerSec;
+            stream->step = double(stream->rate) / double(kRate);
+            stream->device = real;
+            stream->mixable = format->wBitsPerSample == 16 && format->nChannels > 0 && format->nSamplesPerSec > 0 && (flags & CALLBACK_TYPEMASK) == CALLBACK_NULL;
+            std::lock_guard lock(mutex_);
+            stream->on_device = !(paced_ && stream->mixable); // opened while a render mixes: into the mix
+            *out = reinterpret_cast<HWAVEOUT>(stream.get());
+            streams_.push_back(std::move(stream));
+            ++opened_;
+            return MMSYSERR_NOERROR;
+        }
         if (!out || !format) return MMSYSERR_INVALPARAM;
         if (format->wBitsPerSample != 16 || format->nChannels == 0 || format->nSamplesPerSec == 0) return WAVERR_BADFORMAT;
         if ((flags & CALLBACK_TYPEMASK) != CALLBACK_NULL) return MMSYSERR_NOTSUPPORTED;
@@ -93,28 +127,30 @@ public:
         return MMSYSERR_NOERROR;
     }
     MMRESULT prepare(HWAVEOUT h, LPWAVEHDR header, UINT size) {
-        if (!virtual_output()) return waveOutPrepareHeader(h, header, size);
-        if (!header || size < sizeof(WAVEHDR)) return MMSYSERR_INVALPARAM;
-        std::lock_guard lock(mutex_);
-        if (!find_locked(h)) return MMSYSERR_INVALHANDLE;
-        header->dwFlags = (header->dwFlags & (WHDR_BEGINLOOP | WHDR_ENDLOOP)) | WHDR_PREPARED;
-        return MMSYSERR_NOERROR;
-    }
-    MMRESULT unprepare(HWAVEOUT h, LPWAVEHDR header, UINT size) {
-        if (!virtual_output()) return waveOutUnprepareHeader(h, header, size);
-        if (!header || size < sizeof(WAVEHDR)) return MMSYSERR_INVALPARAM;
-        std::lock_guard lock(mutex_);
-        if (!find_locked(h)) return MMSYSERR_INVALHANDLE;
-        if (header->dwFlags & WHDR_INQUEUE) return WAVERR_STILLPLAYING;
-        header->dwFlags &= ~DWORD(WHDR_PREPARED);
-        return MMSYSERR_NOERROR;
-    }
-    MMRESULT write(HWAVEOUT h, LPWAVEHDR header, UINT size) {
-        if (!virtual_output()) return waveOutWrite(h, header, size);
         if (!header || size < sizeof(WAVEHDR)) return MMSYSERR_INVALPARAM;
         std::lock_guard lock(mutex_);
         Stream* s = find_locked(h);
         if (!s) return MMSYSERR_INVALHANDLE;
+        if (s->device) return api_.prepare(s->device, header, size); // (prepared for the device whatever the route: it goes back there)
+        header->dwFlags = (header->dwFlags & (WHDR_BEGINLOOP | WHDR_ENDLOOP)) | WHDR_PREPARED;
+        return MMSYSERR_NOERROR;
+    }
+    MMRESULT unprepare(HWAVEOUT h, LPWAVEHDR header, UINT size) {
+        if (!header || size < sizeof(WAVEHDR)) return MMSYSERR_INVALPARAM;
+        std::lock_guard lock(mutex_);
+        Stream* s = find_locked(h);
+        if (!s) return MMSYSERR_INVALHANDLE;
+        if (!s->on_device && (header->dwFlags & WHDR_INQUEUE)) return WAVERR_STILLPLAYING;
+        if (s->device) return api_.unprepare(s->device, header, size);
+        header->dwFlags &= ~DWORD(WHDR_PREPARED);
+        return MMSYSERR_NOERROR;
+    }
+    MMRESULT write(HWAVEOUT h, LPWAVEHDR header, UINT size) {
+        if (!header || size < sizeof(WAVEHDR)) return MMSYSERR_INVALPARAM;
+        std::lock_guard lock(mutex_); // (held over the device call too: begin_paced's switch is never between a check and a write)
+        Stream* s = find_locked(h);
+        if (!s) return MMSYSERR_INVALHANDLE;
+        if (s->on_device) return api_.write(s->device, header, size);
         if (!(header->dwFlags & WHDR_PREPARED)) return WAVERR_UNPREPARED;
         header->dwFlags = (header->dwFlags & ~DWORD(WHDR_DONE)) | WHDR_INQUEUE;
         s->queue.push_back({header, 0, header->dwLoops});
@@ -126,19 +162,19 @@ public:
         return MMSYSERR_NOERROR;
     }
     MMRESULT reset(HWAVEOUT h) {
-        if (!virtual_output()) return waveOutReset(h);
         std::lock_guard lock(mutex_);
         Stream* s = find_locked(h);
         if (!s) return MMSYSERR_INVALHANDLE;
         s->flush();
+        if (s->device) return api_.reset(s->device);
         return MMSYSERR_NOERROR;
     }
     MMRESULT close(HWAVEOUT h) {
-        if (!virtual_output()) return waveOutClose(h);
         std::lock_guard lock(mutex_);
         for (auto it = streams_.begin(); it != streams_.end(); ++it)
             if (reinterpret_cast<HWAVEOUT>(it->get()) == h) {
                 if (!(*it)->queue.empty()) return WAVERR_STILLPLAYING;
+                if ((*it)->device) if (const MMRESULT r = api_.close((*it)->device); r != MMSYSERR_NOERROR) return r;
                 streams_.erase(it);
                 refilled_.notify_all(); // a paced wait for it is over
                 return MMSYSERR_NOERROR;
@@ -146,11 +182,11 @@ public:
         return MMSYSERR_INVALHANDLE;
     }
     MMRESULT position(HWAVEOUT h, LPMMTIME time, UINT size) {
-        if (!virtual_output()) return waveOutGetPosition(h, time, size);
         if (!time || size < sizeof(MMTIME)) return MMSYSERR_INVALPARAM;
         std::lock_guard lock(mutex_);
         Stream* s = find_locked(h);
         if (!s) return MMSYSERR_INVALHANDLE;
+        if (s->on_device) return api_.position(s->device, time, size);
         time->wType = TIME_SAMPLES;
         time->u.sample = static_cast<DWORD>(s->played);
         return MMSYSERR_NOERROR;
@@ -163,8 +199,10 @@ public:
     // end_paced(nullptr) drops what is not out yet (a cancelled render). Virtual outputs only: false on the real device.
     bool begin_paced() {
         std::lock_guard lock(mutex_);
-        if (!virtual_output() || paced_) return false;
+        if (paced_) return false;
         paced_ = true;
+        for (auto& s : streams_) // off the device: the reset hands the producer its buffers back, it writes them into the mix
+            if (s->device && s->on_device && s->mixable) { s->on_device = false; api_.reset(s->device); }
         paced_consumed_ = paced_wanted_ = paced_latency_ = paced_underruns_ = paced_stalls_ = paced_frames_ = 0;
         paced_peak_ = 0.f;
         paced_squares_ = 0.0;
@@ -183,7 +221,7 @@ public:
         if (!paced_) return;
         mix_paced_locked(lock, frames);
         paced_wanted_ += frames;
-        emit_paced_locked(std::min(paced_wanted_, paced_consumed_ > paced_latency_ ? paced_consumed_ - paced_latency_ : 0), lr);
+        emit_paced_locked((std::min)(paced_wanted_, paced_consumed_ > paced_latency_ ? paced_consumed_ - paced_latency_ : 0), lr);
     }
     void end_paced(std::vector<std::int16_t>* lr) {
         std::unique_lock lock(mutex_);
@@ -198,7 +236,11 @@ public:
                   << " frames earlier, underrun frames " << paced_underruns_ << ", stalled refills " << paced_stalls_ << ", peak "
                   << paced_peak_ << ", rms " << rms << std::endl;
         paced_ = false;
-        for (auto& s : streams_) { s->paced = false; s->awaiting.clear(); }
+        for (auto& s : streams_) {
+            s->paced = false;
+            s->awaiting.clear();
+            if (s->device && !s->on_device) { s->flush(); s->on_device = true; } // back on the device: the producer writes its buffers there again
+        }
         track_.clear();
         clock_restart_ = true;
         timeEndPeriod(1);
@@ -238,6 +280,10 @@ private:
         std::vector<LPWAVEHDR> headers, awaiting;
         bool paced{};
         std::int64_t shift{-1};
+        // The device path: the real stream, whether its buffers go there now (else into the paced mix), whether the mix can take
+        // its format (16-bit PCM written without a callback).
+        HWAVEOUT device{};
+        bool on_device{}, mixable{true};
 
         static void mark_done(LPWAVEHDR h) {
             h->dwFlags = (h->dwFlags & ~DWORD(WHDR_INQUEUE)) | WHDR_DONE;
@@ -310,14 +356,14 @@ private:
             std::uint64_t chunk = remaining;
             for (auto& s : streams_) {
                 if (!s->paced) { s->paced = true; s->shift = -1; } // opened while pacing
-                if (const auto q = s->queued48(); q >= 256) chunk = std::min(chunk, q);
+                if (const auto q = s->queued48(); q >= 256) chunk = (std::min)(chunk, q);
             }
             const std::uint64_t end = paced_consumed_ + chunk;
-            if (end > track_base_) track_.resize(std::max<std::size_t>(track_.size(), static_cast<std::size_t>(end - track_base_) * kChannels), 0.f);
+            if (end > track_base_) track_.resize((std::max<std::size_t>)(track_.size(), static_cast<std::size_t>(end - track_base_) * kChannels), 0.f);
             for (auto& s : streams_) {
                 if (s->shift < 0) {
-                    s->shift = static_cast<std::int64_t>(std::min(s->capacity48(), kMaxShift));
-                    paced_latency_ = std::max(paced_latency_, static_cast<std::uint64_t>(s->shift));
+                    s->shift = static_cast<std::int64_t>((std::min)(s->capacity48(), kMaxShift));
+                    paced_latency_ = (std::max)(paced_latency_, static_cast<std::uint64_t>(s->shift));
                 }
                 const bool playing = !s->queue.empty();
                 for (std::uint64_t j = 0; j < chunk; ++j) {
@@ -396,7 +442,7 @@ private:
         const auto here = wav_.tellp();
         wav_.seekp(0);
         const std::uint64_t bytes = frames_ * kChannels * 2;
-        write_wav_header(static_cast<std::uint32_t>(std::min<std::uint64_t>(bytes, 0xFFFFFFF0u - 36)));
+        write_wav_header(static_cast<std::uint32_t>((std::min<std::uint64_t>)(bytes, 0xFFFFFFF0u - 36)));
         wav_.seekp(here);
         wav_.flush();
     }
@@ -440,6 +486,7 @@ private:
     }
 
     std::mutex mutex_;
+    DeviceApi api_;
     AudioOutMode mode_{AudioOutMode::device};
     std::string path_;
     std::vector<std::unique_ptr<Stream>> streams_;

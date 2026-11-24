@@ -459,6 +459,22 @@ public:
         auto out=std::make_pair(teammate_index_,std::move(*teammate_name_));teammate_name_.reset();return out;}
     assets::TeammateUnlockScreen* teammate_unlock()const{return teammate_unlock_.get();}
     assets::HudTimerScreen* hud_timer_screen()const{return hud_timer_.get();}
+    // ==== demo files v2 ==== the recording marker (Community Edition, HOST): while a demo records, a red dot and the recording's
+    // running time in a top corner, both on the retail hud2/hudtimer movie (two more instances of the challenge timer: the
+    // game's own font and colours; user rule: HUD info goes through the game's movies). The dot blinks off for half a second
+    // every four. nullopt hides it. `offset`: where the two sit, in the movie's stage units from where the movie puts its timer.
+    void set_recording_marker(std::optional<double> seconds){
+        if(!rec_dot_||!rec_time_)return;
+        if(!seconds){rec_dot_->set_text(std::nullopt,true);rec_time_->set_text(std::nullopt,false);return;}
+        const auto whole=static_cast<long long>(std::max(0.0,*seconds));
+        char time[32];
+        if(whole>=3600)std::snprintf(time,sizeof time,"%lld:%02lld:%02lld",whole/3600,whole/60%60,whole%60);
+        else std::snprintf(time,sizeof time,"%lld:%02lld",whole/60,whole%60);
+        const bool dot_on=std::fmod(std::max(0.0,*seconds),4.0)<3.5;
+        rec_dot_->set_text(rec_dot_text_,true);rec_dot_->set_blank(!dot_on);
+        rec_time_->set_text(std::string(time),false);
+    }
+    bool recording_marker_loaded()const{return rec_dot_&&rec_time_;}
     assets::HudCountdownScreen* hud_countdown_screen()const{return hud_countdown_.get();} // ==== Party Play ==== 3-2-1-GO
     assets::HudSpotFoundScreen* hud_spotfound_screen()const{return hud_spotfound_.get();} // ==== Party Play ==== the spot intro's event banner
     assets::HudLeaderboardScreen* hud_leaderboard_screen()const{return hud_leaderboard_.get();} // ==== Party Play ==== leaderboard
@@ -1419,6 +1435,8 @@ public:
         if(hud_objective&&!hud_off&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
         if(hud_distance&&!hud_off&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!hud_off&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
+        if(rec_dot_&&rec_time_&&!loading_outro){ // ==== demo files v2 ==== the recording marker (over menus too: the recording goes on)
+            rec_dot_->update(dt);rec_dot_->render(pause_vertices,pause_batches);rec_time_->update(dt);rec_time_->render(pause_vertices,pause_batches);}
         if(hud_leaderboard_&&!hud_off&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== Party Play ==== leaderboard
         if(contest_leaderboard_&&!hud_off&&!loading_outro){contest_leaderboard_->update(dt);contest_leaderboard_->render(pause_vertices,pause_batches);} // ==== career story ==== the standings box
         if(contest_dpo_&&!hud_off&&!loading_outro){contest_dpo_->update(dt);contest_dpo_->render(pause_vertices,pause_batches);} // ==== career story ==== the DPO box
@@ -2086,6 +2104,16 @@ private:
             catch(const std::exception& error){std::cout<<"HUD leaderboardhud movie unavailable: "<<error.what()<<'\n';}
         if(const auto timer=load_movie("source/screens/hud2/hudtimer"))try{hud_timer_=std::make_unique<assets::HudTimerScreen>(timer);} // ==== missions ====
             catch(const std::exception& e){std::cerr<<"HUD Timer unavailable: "<<e.what()<<'\n';}
+        if(const auto timer=load_movie("source/screens/hud2/hudtimer"))try{ // ==== demo files v2 ==== the recording marker
+                rec_dot_=std::make_unique<assets::HudTimerScreen>(timer);rec_time_=std::make_unique<assets::HudTimerScreen>(timer);
+                {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_REC_MARKER_XY")==0&&e){float a=0,b=0,c=0,d=0,s=0;if(sscanf_s(e,"%f,%f,%f,%f,%f",&a,&b,&c,&d,&s)==5){recording_marker_dot={a,b};recording_marker_time={c,d};recording_marker_dot_scale=s;}}std::free(e);}
+                // the dot: the HUD font (Futura Glow) has no circle character, but Futura's full stop is a circle: drawn
+                // recording_marker_dot_scale percent large it is the dot, in the movie's red
+                rec_dot_text_=".";
+                rec_dot_->place(recording_marker_dot[0],recording_marker_dot[1],recording_marker_dot_scale);rec_time_->place(recording_marker_time[0],recording_marker_time[1],100.f);
+                std::cout<<"HUD recording marker: hud2/hudtimer (a red full stop at "<<recording_marker_dot_scale<<" %, the time)\n";
+                {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_REC_MARKER_DIAG")==0&&e)std::cout<<"HUD recording marker fonts: "<<rec_dot_->font_codes()<<"\nHUD recording marker movie: "<<rec_dot_->describe()<<'\n';std::free(e);}}
+            catch(const std::exception& e){std::cerr<<"HUD recording marker unavailable: "<<e.what()<<'\n';rec_dot_.reset();rec_time_.reset();}
         if(const auto context=load_movie("source/screens/hudComponents/challengefailed_small")){
             try{end_failed_=std::make_unique<assets::EndChallengeScreen>(context);configure_screen(*end_failed_);}
             catch(const std::exception& e){std::cerr<<"HUD ChallengeFailed unavailable: "<<e.what()<<'\n';}
@@ -3111,6 +3139,12 @@ private:
     std::unique_ptr<assets::MilestoneUnlockScreen> milestone_unlock_; // ==== career story ==== unlock_milestone
     std::unique_ptr<assets::TeammateUnlockScreen> teammate_unlock_;   // ==== career story ==== unlock_teammate
     std::unique_ptr<assets::HudTimerScreen> hud_timer_;
+    std::unique_ptr<assets::HudTimerScreen> rec_dot_,rec_time_; // ==== demo files v2 ==== set_recording_marker
+    std::string rec_dot_text_;
+    // where the marker's two timers sit (the place of each text clip on the movie's 1280 x 720 stage: the top right corner; the
+    // dot's clip higher, a full stop sitting on the line) and the dot's size; SKATE3_REC_MARKER_XY=dot_x,dot_y,time_x,time_y,dot_scale
+    // moves them (tests)
+    std::array<float,2> recording_marker_dot{1100.f,-2.f},recording_marker_time{1170.f,40.f};float recording_marker_dot_scale=300.f;
     std::unique_ptr<assets::HudCountdownScreen> hud_countdown_;
     std::unique_ptr<assets::HudSpotFoundScreen> hud_spotfound_; // ==== Party Play ==== challenge/spotfound
     std::unique_ptr<assets::HudLeaderboardScreen> hud_leaderboard_;
