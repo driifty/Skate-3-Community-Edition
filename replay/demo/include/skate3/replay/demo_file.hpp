@@ -32,6 +32,20 @@
 //   e <tick> teleport <16 hex floats> <stance> <offboard 0|1> <score hex float> <on_board 0|1>
 //                                  asked before that tick ran (ticks count from 0, the rows in order)
 //   end <ticks>                    written when the recording was closed (a file without it was cut short)
+//
+// Version 2 (Community Edition demo files v2, research/DEMO_FILES.md "Version 2"): the game records every map load's run
+// (its HISTORY) from its first tick, always; a CLIP is that history up to its end and the range it shows. The header has the
+// same lines plus
+//   clip <from> <to>               the ticks the clip shows, [from, to) (playback runs the ticks before `from` unseen)
+//   checks <n>                     outside the clip a tick's checksum is kept every n ticks (inside: every tick)
+//   unverifiable <reason>          something in the run a re-run cannot repeat (the clip still plays from its track)
+// then the events ("e" lines), and the ticks in binary, packed with LZMS (Windows' Compression API):
+//   data lzms <raw bytes> <packed bytes>, a newline, the packed bytes, a newline
+//   track lzms <raw bytes> <packed bytes> ...   (optional) the clip's presentation track (replay_track.hpp)
+//   end <ticks>
+// A tick in binary: a flags byte, then only what changed since the tick before (buttons, triggers, sticks, push / steer /
+// brake), the camera basis only on a tick that read it (the off-board and bail stick remap), the checksum only where kept
+// (demo_file.cpp encode_rows). Version 1 files (text ticks) are still read.
 #include "skate3/io/long_path.hpp"
 #include <array>
 #include <bit>
@@ -39,6 +53,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -46,9 +61,10 @@
 #include <utility>
 #include <vector>
 
-namespace skate3::viewer::demo {
+namespace skate3::replay::demo {
 
-inline constexpr int format_version = 1;
+inline constexpr int format_version = 2;      // what save() writes
+inline constexpr int text_format_version = 1; // what Writer writes (the ticks as text lines)
 using Basis = std::array<std::array<float, 3>, 3>; // the camera's right, up, at
 
 struct Row {
@@ -59,6 +75,7 @@ struct Row {
     float push{}, steer{}, brake{};
     std::optional<Basis> camera;
     std::uint64_t hash{};
+    bool checked = true; // the checksum is kept for this tick (a v2 file keeps it inside the clip and every `checks` ticks)
     bool operator==(const Row&) const = default;
 };
 struct Teleport {
@@ -73,6 +90,10 @@ struct Teleport {
 struct Header {
     std::string build = "dev", map, physics = "easy", spawn, yaw, profile;
     bool living_world = false;
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> clip; // v2: the ticks shown, [from, to)
+    std::uint64_t checks_every = 60;                              // v2: a kept checksum every n ticks outside the clip
+    std::string unverifiable;                                     // v2: why a re-run cannot check it (empty: it can)
+    std::vector<std::string> world;                               // v2: "world <text>" lines: the props the run started with (main.cpp)
     std::vector<std::pair<std::string, std::string>> settings; // the "set" lines, in order
     const std::string* setting(std::string_view key) const {
         for (const auto& [k, v] : settings) if (k == key) return &v;
@@ -89,10 +110,48 @@ struct File {
     std::vector<Row> rows;
     std::vector<Teleport> teleports;
     bool complete = false; // the "end" line was there
+    std::vector<std::uint8_t> track; // v2: the clip's presentation track (unpacked), empty when the file has none
+    int version = format_version;    // the file's format (1: text ticks, every row with its camera basis)
 };
+
+// The header's lines (after "S3DEMO n") and one event line: shared by Writer and save.
+inline void write_header_lines(std::ostream& out, const Header& header) {
+    std::size_t lines = 0;
+    for (const char c : header.profile) lines += c == '\n';
+    if (!header.profile.empty() && header.profile.back() != '\n') ++lines;
+    out << "build " << header.build << '\n' << "map " << header.map << '\n' << "physics " << header.physics << '\n'
+        << "living_world " << (header.living_world ? 1 : 0) << '\n' << "spawn " << header.spawn << '\n' << "yaw " << header.yaw << '\n';
+    for (const auto& [key, value] : header.settings) out << "set " << key << ' ' << value << '\n';
+    if (header.clip) out << "clip " << header.clip->first << ' ' << header.clip->second << '\n' << "checks " << header.checks_every << '\n';
+    if (!header.unverifiable.empty()) out << "unverifiable " << header.unverifiable << '\n';
+    for (const auto& line : header.world) out << "world " << line << '\n';
+    out << "profile " << lines << '\n';
+    std::istringstream profile(header.profile);
+    for (std::string line; std::getline(profile, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        out << "| " << line << '\n';
+    }
+}
+inline std::uint32_t bits(float v);
+inline void write_teleport(std::ostream& out, const Teleport& t);
+
+// demo_file.cpp: the ticks' binary form (only what changed), LZMS packing (Windows' Compression API), and a whole v2 file.
+std::vector<std::uint8_t> encode_rows(std::span<const Row> rows, const std::optional<std::pair<std::uint64_t, std::uint64_t>>& clip, std::uint64_t checks_every);
+std::vector<Row> decode_rows(std::span<const std::uint8_t> raw);
+std::vector<std::uint8_t> pack(std::span<const std::uint8_t> raw);
+std::vector<std::uint8_t> unpack(std::span<const std::uint8_t> packed, std::size_t raw_size);
+// A v2 file: the header (its clip, checks and unverifiable lines included), the events before the last row, the ticks, the
+// presentation track (may be empty). Written to <path>.part and renamed: a file appears whole or not at all.
+bool save(const std::filesystem::path& path, const Header& header, std::span<const Row> rows, std::span<const Teleport> teleports,
+          std::span<const std::uint8_t> track, std::string* error = nullptr);
 
 inline std::uint32_t bits(float v) { return std::bit_cast<std::uint32_t>(v); }
 inline float from_bits(std::uint32_t v) { return std::bit_cast<float>(v); }
+inline void write_teleport(std::ostream& out, const Teleport& t) {
+    out << "e " << t.tick << " teleport" << std::hex;
+    for (const float v : t.transform) out << ' ' << bits(v);
+    out << std::dec << ' ' << t.stance << ' ' << (t.offboard ? 1 : 0) << ' ' << std::hex << bits(t.score) << std::dec << ' ' << (t.on_board ? 1 : 0) << '\n';
+}
 
 // FNV-1a 64 over 32-bit words: the per-tick checksum's mix, and the profile text's identity.
 struct Checksum {
@@ -113,19 +172,8 @@ public:
         out_.open(path, std::ios::binary);
         if (!out_) return false;
         path_ = path;
-        std::size_t lines = 0;
-        for (const char c : header.profile) lines += c == '\n';
-        if (!header.profile.empty() && header.profile.back() != '\n') ++lines;
-        out_ << "S3DEMO " << format_version << '\n'
-             << "build " << header.build << '\n' << "map " << header.map << '\n' << "physics " << header.physics << '\n'
-             << "living_world " << (header.living_world ? 1 : 0) << '\n' << "spawn " << header.spawn << '\n' << "yaw " << header.yaw << '\n';
-        for (const auto& [key, value] : header.settings) out_ << "set " << key << ' ' << value << '\n';
-        out_ << "profile " << lines << '\n';
-        std::istringstream profile(header.profile);
-        for (std::string line; std::getline(profile, line);) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            out_ << "| " << line << '\n';
-        }
+        out_ << "S3DEMO " << text_format_version << '\n';
+        write_header_lines(out_, header);
         out_ << "ticks\n" << std::flush;
         return static_cast<bool>(out_);
     }
@@ -144,11 +192,7 @@ public:
         last_camera_ = r.camera;
         if (++ticks_ % 120 == 0) out_.flush(); // a crash keeps all but the last two seconds
     }
-    void teleport(const Teleport& t) {
-        out_ << "e " << t.tick << " teleport" << std::hex;
-        for (const float v : t.transform) out_ << ' ' << bits(v);
-        out_ << std::dec << ' ' << t.stance << ' ' << (t.offboard ? 1 : 0) << ' ' << std::hex << bits(t.score) << std::dec << ' ' << (t.on_board ? 1 : 0) << '\n';
-    }
+    void teleport(const Teleport& t) { write_teleport(out_, t); }
     void close() {
         if (!out_.is_open()) return;
         out_ << "end " << ticks_ << '\n';
@@ -178,12 +222,31 @@ inline File read(const std::filesystem::path& path, bool header_only = false) {
         return true;
     };
     if (!next() || line.rfind("S3DEMO ", 0) != 0) throw std::runtime_error("demo file: " + path.filename().string() + " is not a demo file");
-    if (std::stoi(line.substr(7)) != format_version) throw std::runtime_error("demo file: " + path.filename().string() + " is format " + line.substr(7) + ", this build reads " + std::to_string(format_version));
+    const int version = std::stoi(line.substr(7));
+    if (version != text_format_version && version != format_version)
+        throw std::runtime_error("demo file: " + path.filename().string() + " is format " + line.substr(7) + ", this build reads " + std::to_string(text_format_version) + " and " + std::to_string(format_version));
+    file.version = version;
     bool in_ticks = false;
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> packed_ticks; // v2: the "data" line's raw and packed sizes
+    std::vector<std::string> v2_events;
     while (!in_ticks && next()) {
         const auto space = line.find(' ');
         const std::string key = line.substr(0, space), value = space == std::string::npos ? std::string() : line.substr(space + 1);
         if (key == "ticks") in_ticks = true;
+        else if (key == "data" && version >= 2) {
+            std::istringstream sizes(value);
+            std::string algorithm;
+            std::uint64_t raw_size = 0, packed_size = 0;
+            sizes >> algorithm >> raw_size >> packed_size;
+            if (!sizes || algorithm != "lzms") fail(number, "the ticks are packed in a way this build does not read");
+            packed_ticks = std::make_pair(raw_size, packed_size);
+            in_ticks = true;
+        }
+        else if (key == "e" && version >= 2) v2_events.push_back(line);
+        else if (key == "clip") { std::istringstream range(value); std::uint64_t from = 0, to = 0; range >> from >> to; if (range) file.header.clip = std::make_pair(from, to); }
+        else if (key == "checks") file.header.checks_every = std::stoull(value);
+        else if (key == "unverifiable") file.header.unverifiable = value;
+        else if (key == "world") file.header.world.push_back(value);
         else if (key == "build") file.header.build = value;
         else if (key == "map") file.header.map = value;
         else if (key == "physics") file.header.physics = value;
@@ -205,8 +268,28 @@ inline File read(const std::filesystem::path& path, bool header_only = false) {
     }
     if (!in_ticks) fail(number, "no ticks section");
     if (header_only) return file;
+    const auto read_blob = [&](std::uint64_t raw_size, std::uint64_t packed_size) {
+        std::vector<std::uint8_t> packed(static_cast<std::size_t>(packed_size));
+        in.read(reinterpret_cast<char*>(packed.data()), static_cast<std::streamsize>(packed.size()));
+        if (static_cast<std::uint64_t>(in.gcount()) != packed_size) fail(number, "the file is cut short");
+        std::string rest;
+        std::getline(in, rest); // the newline after the bytes
+        return unpack(packed, static_cast<std::size_t>(raw_size));
+    };
+    if (packed_ticks) file.rows = decode_rows(read_blob(packed_ticks->first, packed_ticks->second));
     std::optional<Basis> last_camera;
-    while (next()) {
+    std::size_t pending_event = 0; // v2: the events from the header first, then the lines after the ticks
+    const auto next_line = [&]() -> bool { if (pending_event < v2_events.size()) { line = v2_events[pending_event++]; return true; } return next(); };
+    while (next_line()) {
+        if (line.rfind("track ", 0) == 0) {
+            std::istringstream sizes(line.substr(6));
+            std::string algorithm;
+            std::uint64_t raw_size = 0, packed_size = 0;
+            sizes >> algorithm >> raw_size >> packed_size;
+            if (!sizes || algorithm != "lzms") fail(number, "the presentation track is packed in a way this build does not read");
+            file.track = read_blob(raw_size, packed_size);
+            continue;
+        }
         if (line.empty()) continue;
         std::istringstream row(line);
         std::string kind;
@@ -278,4 +361,4 @@ inline std::string length_text(std::uint64_t ticks) {
     return seconds >= 60 ? std::to_string(seconds / 60) + " min " + std::to_string(seconds % 60) + " s" : std::to_string(seconds) + " s";
 }
 
-} // namespace skate3::viewer::demo
+} // namespace skate3::replay::demo

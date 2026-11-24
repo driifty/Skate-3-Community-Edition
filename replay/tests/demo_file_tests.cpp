@@ -1,6 +1,6 @@
 // ==== demo files ==== demo_file.hpp: what is written comes back exactly (every float by its bits), a file cut short is
 // read but marked incomplete, and a damaged or foreign file is refused.
-#include "demo_file.hpp"
+#include "skate3/replay/demo_file.hpp"
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -15,13 +15,13 @@ void check(bool ok, const std::string& what) {
     if (!ok) ++failures;
 }
 bool throws(const std::filesystem::path& path) {
-    try { (void)skate3::viewer::demo::read(path); } catch (const std::runtime_error&) { return true; }
+    try { (void)skate3::replay::demo::read(path); } catch (const std::runtime_error&) { return true; }
     return false;
 }
 } // namespace
 
 int main() {
-    namespace demo = skate3::viewer::demo;
+    namespace demo = skate3::replay::demo;
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / "skate3_demo_file_tests";
     std::error_code ec;
@@ -112,7 +112,7 @@ int main() {
         // refused
         std::ofstream(dir / "foreign.s3demo", std::ios::binary) << "# Skate 3 native pad recording\n0 pad 0 0 0 0 0 0 0\n";
         check(throws(dir / "foreign.s3demo"), "a file that is not a demo is refused");
-        std::ofstream(dir / "newer.s3demo", std::ios::binary) << "S3DEMO 2\nticks\nend 0\n";
+        std::ofstream(dir / "newer.s3demo", std::ios::binary) << "S3DEMO 3\nticks\nend 0\n";
         check(throws(dir / "newer.s3demo"), "another format version is refused");
         std::string damaged = text;
         damaged.replace(damaged.find("\nt ") + 3, 4, "zz q");
@@ -126,6 +126,56 @@ int main() {
 
         check(demo::length_text(59) == "0 s" && demo::length_text(60 * 83) == "1 min 23 s", "length text");
         check(demo::text_identity("a") != demo::text_identity("b") && demo::text_identity(header.profile) == demo::text_identity(back.header.profile), "the profile identity");
+
+        // ---- version 2: a clip of a history (binary ticks, packed) ----
+        demo::Header clip_header = header;
+        clip_header.clip = std::make_pair(std::uint64_t{120}, std::uint64_t{240});
+        clip_header.checks_every = 60;
+        clip_header.unverifiable = "a challenge ran";
+        std::vector<std::uint8_t> track(5000);
+        for (std::size_t i = 0; i < track.size(); ++i) track[i] = static_cast<std::uint8_t>(i * 7 % 251);
+        const std::vector<demo::Teleport> events{first, second};
+        const fs::path v2 = dir / "clip.s3demo";
+        std::string error;
+        check(demo::save(v2, clip_header, rows, events, track, &error), "a v2 clip is written (" + error + ")");
+        check(!fs::exists(dir / "clip.s3demo.part"), "no part file is left");
+        const demo::File clip = demo::read(v2);
+        check(clip.header == clip_header, "the v2 header comes back: clip range, checks, why it cannot be verified");
+        check(clip.rows.size() == rows.size() && clip.complete, "every tick of the history comes back, complete");
+        bool same = true, kept = true;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto& r = rows[i];
+            const auto& c = clip.rows[i];
+            same = same && c.buttons == r.buttons && c.left_trigger == r.left_trigger && c.right_trigger == r.right_trigger && c.left_x == r.left_x &&
+                   c.left_y == r.left_y && c.right_x == r.right_x && c.right_y == r.right_y && c.subtype_7 == r.subtype_7 && demo::bits(c.push) == demo::bits(r.push) &&
+                   demo::bits(c.steer) == demo::bits(r.steer) && demo::bits(c.brake) == demo::bits(r.brake) && c.camera == r.camera;
+            const bool want = (i >= 120 && i < 240) || (i + 1) % 60 == 0 || i + 1 == rows.size();
+            kept = kept && c.checked == want && (!want || c.hash == r.hash);
+        }
+        check(same, "the pads, controls and camera bases come back bit for bit");
+        check(kept, "checksums: every tick inside the clip, every 60th and the last outside it");
+        check(clip.teleports.size() == 2 && clip.teleports[0] == first && clip.teleports[1] == second, "the events come back");
+        check(clip.track == track, "the presentation track comes back");
+        check(demo::read(v2, true).rows.empty() && demo::read(v2, true).header == clip_header, "v2 header only: no rows");
+        const auto raw_ticks = demo::encode_rows(rows, clip_header.clip, 60);
+        check(demo::decode_rows(raw_ticks).size() == rows.size(), "the binary ticks decode to as many rows");
+        // a long quiet history (the pad still, no camera reads): a tick is a byte or so, and packs to almost nothing
+        std::vector<demo::Row> quiet(216000);
+        for (std::size_t i = 0; i < quiet.size(); ++i) quiet[i].hash = 0x9e3779b97f4a7c15ull * i;
+        const auto quiet_raw = demo::encode_rows(quiet, std::make_pair(std::uint64_t{208800}, std::uint64_t{216000}), 60);
+        const auto quiet_packed = demo::pack(quiet_raw);
+        std::cout << "  an hour of a still pad: " << quiet_raw.size() << " bytes raw, " << quiet_packed.size() << " packed\n";
+        check(quiet_raw.size() < 216000 * 2 + 7200 * 8 + 3600 * 8 + 64 && quiet_packed.size() < quiet_raw.size(), "an hour of a still pad is small");
+        check(demo::unpack(quiet_packed, quiet_raw.size()) == quiet_raw, "LZMS round trip");
+        std::string v2text;
+        { std::ifstream in(v2, std::ios::binary); v2text.assign(std::istreambuf_iterator<char>(in), {}); }
+        std::string broken = v2text;
+        const auto data_at = broken.find("data lzms ");
+        broken[broken.find('\n', data_at) + 20] ^= 0x5A;
+        std::ofstream(dir / "broken.s3demo", std::ios::binary) << broken;
+        check(throws(dir / "broken.s3demo"), "damaged packed ticks are refused");
+        std::ofstream(dir / "cutv2.s3demo", std::ios::binary) << v2text.substr(0, v2text.find('\n', data_at) + 40);
+        check(throws(dir / "cutv2.s3demo"), "a v2 file cut inside its ticks is refused");
     } catch (const std::exception& e) {
         std::cout << "  FAIL exception: " << e.what() << '\n';
         ++failures;

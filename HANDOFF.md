@@ -8,9 +8,38 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
 - DONE too: the live game runs its world by ticks (2f28f991: props, world copy, living world; pedestrians replay; world_dmos
   pinned), the recording marker (47857b76: red dot + time on the retail hudtimer movie), a cancelled render leaves no file
   and the device-path sound wrappers for an in-game render (2c794ad2; ctest audio_out_tests; not heard in a real game).
-- OPEN: verifiable instant clips (census done; snapshot vs re-run-from-load asked of the main session; the career progress
-  has to travel with a clip either way), F9 / F10, the code layout move (waits for the user), the Replay Editor as the demo
-  player.
+- DONE as well: the career's sign-up characters travel with a demo (c462b86c, `set lw_signups`), the Render Video export
+  settings screen (a5b878ab; Game Settings host rows gain `activate` / `typed`; not wired into the Replay Editor yet).
+- DONE (user: "Yes, switch"): the run's HISTORY. Every map load starts one (inputs from the load, compact: changed fields
+  only, the camera basis only when the off-board remap read it, checksums inside the clip + every 60th tick; binary packed
+  with LZMS, `S3DEMO 2`, tools/deck_viewer/demo_file.cpp). F9 starts / saves a clip at once (no restart), F10 saves the
+  last 2 minutes; a clip = the history up to its end + its range; playback runs the part before the clip unseen (600
+  ticks a frame), verify re-runs from the load. Things that cannot be re-run yet taint the history: the clip says
+  "not verifiable: <reason>" (online game, challenge, F5, slider / cheat changes, dropper, park editor, called pros).
+  2df0bc31, a3b94274 (map travel: `start_inspect`), 286d3e9e (sign-up-only living world). Measured: ~5 MB an hour of
+  history, a 2-min F10 clip 9.5 min into a run 851 KB (saved in 216 ms), verify ~465 ticks/s (1 h = ~7.7 min).
+  Presentation track: NOT built yet (step 4, with the editor that plays it). ctest 222 / 222.
+- TEST FOLDER: build 300062 = 286d3e9e (instant F9 / F10 clips, the history; everything above). Earlier 591241 checked a
+  42 s recording with pedestrians on the user's profile copy verifying on an empty profile.
+- DONE step 5 (0480360a): the folder `replay/` next to `online/` and `modding/`: `replay/take` (the keyframe model; assets links
+  it for the trick guide), `replay/capture` (the per-tick recorder), `replay/editor` (the retail editor screen + `EditorHost`),
+  `replay/demo` (demo files, `History`, the video writer, the export settings); research/REPLAY_EDITOR.md section 7 has the
+  layout and where keyframing goes. Online's per-tick frames are the Rust port's own (online/), not the recorder: unchanged.
+- DONE step 4 (8aed1e98): a played demo opens the Replay Editor on its clip at its end; its menu has Render Video (the export
+  settings over the editor), Render re-runs the demo in this process into `videos\` with the editor's trim and cameras behind a
+  black cover window with a progress bar (Esc / B / Back cancel, no file), then the demo plays again into the editor.
+  Hidden-run checks in research/DEMO_FILES.md "The Replay Editor as the demo player". NOT done: the take's speed / colour
+  channels in the video, the presentation track (estimated ~19 MB / 2 min without the street, ~180 MB with a busy one, before
+  packing: not built; the editor plays the clip to get its frames). The cover is not drawn in hidden runs: not seen yet.
+- DONE (user: "a thing in the menu to load a demo file and it have a list of demos"): Load Demo in the Replay Editor's menu
+  (09799733): demos\ newest first, five a page; the picked one plays in this process, its editor at its end; leaving it goes
+  back to the player's own game (fresh load, the save's props).
+- DONE (the user's design, 871e3039): clips carry their recorded frames (the track); Load Demo shows them in the running
+  game's editor with no reload (leaving it: the game exactly where it was); Validate and Render run in a headless copy
+  (verdict popup; black cover + progress from the copy's output, cancel). Real save-states: the way forward, not built.
+  Open: the track's size (~11.8 KB a frame packed with a busy street: ~11 MB for 31 s); a demo of another map still reloads.
+- TEST FOLDER: build 464589 = 871e3039 (all of the above). The user tests the functionality by hand.
+- OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track.
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
 "you know demo files from source games how they can play them back and render them?", "Yes, build it", and "i want to able to

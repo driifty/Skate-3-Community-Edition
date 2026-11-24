@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-// ==== replay editor ==== The recording and the take's presentation (research/REPLAY_EDITOR.md).
+// ==== replay ==== THE CAPTURE: the recording of the presentation, one sample per sim tick (research/REPLAY_EDITOR.md). Its own
+// piece: the Replay Editor plays it (replay/editor), the career's highlight reels show it (main.cpp reel_sample), the living world
+// rides along in it (main.cpp LivingWorldReplay). No editor or movie code here. (Online play does not use it: the frames players
+// send each other are the Skate 2 Rust port's replay frames, online/include/skate3/online/frames.hpp, built in online_play.hpp.)
 // TU3 DataSysMan (0x82726170) keeps 5400 frames, one per 60 Hz sim tick, of every presentation system; each rendered frame
 // (GameModule::Render 0x826D7E20) the time controller gives a frame and a blend delta and every system restores frames
 // N-1 / N blended by it (camera: CameraFrame::Lerp 0x828E0FD8, skater: UpdateSkater 0x8278D5A0 / joints 0x8278C9E8; quaternions
@@ -8,13 +11,13 @@
 // HOST: the port records what its renderer is fed (board bodies, skater joint palette, gameplay camera, the hips), stamped
 // with the presentation time, at most one sample per sim tick; particles and audio are not recorded. The living-world actors
 // (pedestrians, traffic, AI skaters; TU3's LivingWorldPresentation records them too) are recorded as they are drawn: every
-// shown extra actor's joint poses, packed (a quaternion of int16s, the translation and scale: ReplayActorPose), and the
+// shown extra actor's joint poses, packed (a quaternion of int16s, the translation and scale: ActorPose), and the
 // actor look slots (colours, fade), and the editor draws them back over the held world (record_actors / apply_actors).
-// Community Edition: the living-world population also rides along as an opaque extra record per frame (ReplayExtra: the deck
+// Community Edition: the living-world population also rides along as an opaque extra record per frame (Extra: the deck
 // viewer's pedestrians and vehicles, LivingWorldPresentation::DoSimSubmit 827BF090 / research/LIVING_WORLD_REPLAY.md); the
 // editor draws it after the recorded actors, so pedestrians and traffic are blended between the two frames around the
 // playhead and drawn at LOD 0 with the replay camera's distance fade, and every other actor is shown as it was recorded.
-#include "skate3/assets/replay_editor.hpp"
+#include "skate3/replay/take.hpp"
 #include "skate3/render/camera.hpp"
 #include "skate3/render/snapshot.hpp"
 #include "skate3/viewer/debug_viewer.hpp"
@@ -29,18 +32,17 @@
 #include <string>
 #include <vector>
 
-namespace skate3::viewer::host {
-namespace replay = assets::replay;
+namespace skate3::replay {
 
 // Another presentation system's record for one frame (the host defines what it holds).
-struct ReplayExtra { virtual ~ReplayExtra() = default; };
-using ReplayExtraPtr = std::shared_ptr<const ReplayExtra>;
+struct Extra { virtual ~Extra() = default; };
+using ExtraPtr = std::shared_ptr<const Extra>;
 
 // ==== living world in replays ==== one shown extra actor of a sample: its joint poses, each a rotation (unit quaternion x
 // 32767), the translation in millimetres from the actor's origin (its first pose's translation) and a scale per axis x 8192
 // (the feet carry ~1 % of non-uniform scale), all 16-bit (20 bytes instead of a 64-byte matrix). An actor with a pose that is
 // not a rotation x per-axis scale, or reaches past 32 m from its origin, keeps its matrices in `raw`.
-struct ReplayActorPose {
+struct ActorPose {
     struct Joint { std::array<std::int16_t, 4> q{}; std::array<std::int16_t, 3> t{}; std::array<std::uint16_t, 3> s{8192, 8192, 8192}; };
     std::uint32_t instance = 0;
     std::array<float, 3> origin{};
@@ -48,27 +50,28 @@ struct ReplayActorPose {
     std::vector<render::Mat4> raw;
     std::size_t count() const { return raw.empty() ? joints.size() : raw.size(); }
 };
-struct ReplayActors {
+struct Actors {
     bool recorded = false;                   // the viewer had extra actors when this sample was taken
-    std::vector<ReplayActorPose> shown;      // by instance, ascending
-    std::vector<std::array<float, 12>> looks; // DebugViewer::extra_actor_looks
+    std::vector<ActorPose> shown;      // by instance, ascending
+    std::vector<std::array<float, 12>> looks; // viewer::DebugViewer::extra_actor_looks
 };
 
-struct ReplaySample {
+struct Sample {
     double time = 0.0;  // presentation time (s): (tick - 1 + alpha) * step
     bool cut = false;   // reset / teleport this frame: not blended from the previous sample (wasTeleported)
     render::TransformSnapshot snapshot;
     std::vector<render::Mat4> joints;
     std::optional<render::FreeFlyCamera> camera;
     Vec3 hips{};
-    ReplayActors actors;
+    Actors actors;
     // The extra records: `extra` this frame's (sample(): the newer of the two around t), `extra_prev` the older one and
     // `extra_percent` the blend between them (1 = `extra` alone: a cut, the ends of the recording or one frame).
-    ReplayExtraPtr extra, extra_prev;
+    ExtraPtr extra, extra_prev;
     float extra_percent = 1.f;
+    std::uint64_t tick = 0; // HOST (Community Edition): the run's history tick this frame shows (Recorder::stamp), for a clip's track
 };
 
-namespace replay_math {
+namespace math {
 using Quat = std::array<float, 4>; // x y z w
 inline Quat blend(Quat a, Quat b, float t) { // CameraFrame::Lerp 0x828E0FD8: shortest path, nlerp when dot > 0.9961947, else slerp
     float d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
@@ -110,10 +113,10 @@ inline render::Mat4 joint_blend(const render::Mat4& a, const render::Mat4& b, fl
     for (int k = 12; k < 15; ++k) m[static_cast<std::size_t>(k)] = a[static_cast<std::size_t>(k)] + (b[static_cast<std::size_t>(k)] - a[static_cast<std::size_t>(k)]) * t;
     return m;
 }
-// ==== living world in replays ==== a joint pose packed (ReplayActorPose::Joint: rotation, translation from `origin`, a scale per
+// ==== living world in replays ==== a joint pose packed (ActorPose::Joint: rotation, translation from `origin`, a scale per
 // axis) and back; nullopt when its axes are not at right angles within 1 % (the crowd's skin matrices carry ~0.3 % of shear from
 // their blends, which the packing drops), a scale is 0 or past 7.9, or the translation is more than 32 m from the origin.
-inline std::optional<ReplayActorPose::Joint> pack_joint(const render::Mat4& m, const std::array<float, 3>& origin) {
+inline std::optional<ActorPose::Joint> pack_joint(const render::Mat4& m, const std::array<float, 3>& origin) {
     const float s[3]{std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]), std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]),
                      std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10])};
     for (const float v : s) if (!(v > 1e-6f && v <= 7.9f)) return std::nullopt;
@@ -121,7 +124,7 @@ inline std::optional<ReplayActorPose::Joint> pack_joint(const render::Mat4& m, c
     for (std::size_t c = 0; c < 3; ++c) for (std::size_t k = 0; k < 3; ++k) r[4 * c + k] /= s[c];
     const float d01 = r[0] * r[4] + r[1] * r[5] + r[2] * r[6], d02 = r[0] * r[8] + r[1] * r[9] + r[2] * r[10], d12 = r[4] * r[8] + r[5] * r[9] + r[6] * r[10];
     if (std::abs(d01) > 1e-2f || std::abs(d02) > 1e-2f || std::abs(d12) > 1e-2f) return std::nullopt;
-    ReplayActorPose::Joint j;
+    ActorPose::Joint j;
     for (std::size_t k = 0; k < 3; ++k) {
         const float mm = (m[12 + k] - origin[k]) * 1000.f;
         if (!(std::abs(mm) <= 32767.f)) return std::nullopt;
@@ -143,7 +146,7 @@ inline render::Mat4 joint_matrix(const Quat& q, const std::array<float, 3>& s, c
             t[0], t[1], t[2], 1.f};
 }
 struct JointParts { Quat q{}; std::array<float, 3> s{}, t{}; };
-inline JointParts joint_parts(const ReplayActorPose::Joint& j, const std::array<float, 3>& origin) {
+inline JointParts joint_parts(const ActorPose::Joint& j, const std::array<float, 3>& origin) {
     JointParts p;
     float n = 0.f;
     for (std::size_t k = 0; k < 4; ++k) { p.q[k] = j.q[k] / 32767.f; n += p.q[k] * p.q[k]; }
@@ -152,12 +155,12 @@ inline JointParts joint_parts(const ReplayActorPose::Joint& j, const std::array<
     for (std::size_t k = 0; k < 3; ++k) { p.s[k] = j.s[k] / 8192.f; p.t[k] = origin[k] + j.t[k] / 1000.f; }
     return p;
 }
-inline render::Mat4 unpack_joint(const ReplayActorPose::Joint& j, const std::array<float, 3>& origin) {
+inline render::Mat4 unpack_joint(const ActorPose::Joint& j, const std::array<float, 3>& origin) {
     const auto p = joint_parts(j, origin);
     return joint_matrix(p.q, p.s, p.t);
 }
-inline ReplayActorPose pack_actor(std::uint32_t instance, const std::vector<render::Mat4>& poses) {
-    ReplayActorPose a;
+inline ActorPose pack_actor(std::uint32_t instance, const std::vector<render::Mat4>& poses) {
+    ActorPose a;
     a.instance = instance;
     if (!poses.empty()) a.origin = {poses[0][12], poses[0][13], poses[0][14]};
     a.joints.reserve(poses.size());
@@ -168,7 +171,7 @@ inline ReplayActorPose pack_actor(std::uint32_t instance, const std::vector<rend
     }
     return a;
 }
-inline std::vector<render::Mat4> unpack_actor(const ReplayActorPose& a) {
+inline std::vector<render::Mat4> unpack_actor(const ActorPose& a) {
     if (!a.raw.empty()) return a.raw;
     std::vector<render::Mat4> out(a.joints.size());
     for (std::size_t i = 0; i < out.size(); ++i) out[i] = unpack_joint(a.joints[i], a.origin);
@@ -176,7 +179,7 @@ inline std::vector<render::Mat4> unpack_actor(const ReplayActorPose& a) {
 }
 // Two samples of one actor at f between them: the rotations as blend() does, the scales and translations lerped (packed
 // actors); matrices (raw ones) as joint_blend does.
-inline std::vector<render::Mat4> blend_actor(const ReplayActorPose& a, const ReplayActorPose& b, float f) {
+inline std::vector<render::Mat4> blend_actor(const ActorPose& a, const ActorPose& b, float f) {
     std::vector<render::Mat4> out(b.count());
     if (a.raw.empty() && b.raw.empty()) {
         for (std::size_t i = 0; i < out.size(); ++i) {
@@ -191,14 +194,14 @@ inline std::vector<render::Mat4> blend_actor(const ReplayActorPose& a, const Rep
     for (std::size_t i = 0; i < out.size(); ++i) out[i] = joint_blend(ma[i], mb[i], f);
     return out;
 }
-inline replay::V3 ice(Vec3 v) { return replay::ice_from_skate(v.x, v.y, v.z); }
-inline Vec3 skate(replay::V3 v) { const auto s = replay::skate_from_ice(v); return {s[0], s[1], s[2]}; }
+inline V3 ice(Vec3 v) { return ice_from_skate(v.x, v.y, v.z); }
+inline Vec3 skate(V3 v) { const auto s = skate_from_ice(v); return {s[0], s[1], s[2]}; }
 inline Vec3 cross3(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 inline float dot3(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 inline Vec3 unit(Vec3 v) { const float n = std::sqrt(dot3(v, v)); return n > 0.f ? Vec3{v.x / n, v.y / n, v.z / n} : v; }
-} // namespace replay_math
+} // namespace math
 
-class ReplayRecorder {
+class Recorder {
 public:
     static constexpr std::size_t kFrames = 5400; // DataSysMan numframes (0x82726170)
     static constexpr double kStep = 1.0 / 60.0;  // one recorded frame per sim tick
@@ -210,20 +213,20 @@ public:
     // `extra` (optional) builds the frame's extra record; it is called only for a frame that is kept, with true for the first
     // frame after clear() (a recording that starts over).
     void capture(double time, bool cut, const render::TransformSnapshot& snapshot, const std::vector<render::Mat4>& joints,
-                 const std::optional<render::FreeFlyCamera>& camera, Vec3 hips, const DebugViewer* actors_from = nullptr,
-                 const std::function<ReplayExtraPtr(bool)>& extra = {}) {
-        capture_with(time, cut, snapshot, joints, camera, hips, [&] { return actors_from ? record_actors(*actors_from) : ReplayActors{}; }, extra);
+                 const std::optional<render::FreeFlyCamera>& camera, Vec3 hips, const viewer::DebugViewer* actors_from = nullptr,
+                 const std::function<ExtraPtr(bool)>& extra = {}) {
+        capture_with(time, cut, snapshot, joints, camera, hips, [&] { return actors_from ? record_actors(*actors_from) : Actors{}; }, extra);
     }
     // The extra record alone (no viewer actors).
     void capture(double time, bool cut, const render::TransformSnapshot& snapshot, const std::vector<render::Mat4>& joints,
-                 const std::optional<render::FreeFlyCamera>& camera, Vec3 hips, const std::function<ReplayExtraPtr(bool)>& extra) {
-        capture_with(time, cut, snapshot, joints, camera, hips, [] { return ReplayActors{}; }, extra);
+                 const std::optional<render::FreeFlyCamera>& camera, Vec3 hips, const std::function<ExtraPtr(bool)>& extra) {
+        capture_with(time, cut, snapshot, joints, camera, hips, [] { return Actors{}; }, extra);
     }
     // The same with the actors from `actors()`, called only when the frame is kept (at most once per sim tick).
-    template <class Actors>
+    template <class ActorsFn>
     void capture_with(double time, bool cut, const render::TransformSnapshot& snapshot, const std::vector<render::Mat4>& joints,
-                      const std::optional<render::FreeFlyCamera>& camera, Vec3 hips, Actors&& actors,
-                      const std::function<ReplayExtraPtr(bool)>& extra = {}) {
+                      const std::optional<render::FreeFlyCamera>& camera, Vec3 hips, ActorsFn&& actors,
+                      const std::function<ExtraPtr(bool)>& extra = {}) {
         time += offset_;
         if (!samples_.empty() && !cut && time < samples_.back().time + kStep * 0.999) return;
         if (!samples_.empty() && time <= samples_.back().time) { // time ran backwards (a reset / reload): a cut, on the recording's clock
@@ -231,33 +234,34 @@ public:
             time = samples_.back().time + kStep;
             cut = true;
         }
-        ReplaySample s{time, cut, snapshot, joints, camera, hips, actors()};
+        Sample s{time, cut, snapshot, joints, camera, hips, actors()};
+        s.tick = next_tick_;
         if (extra) s.extra = extra(samples_.empty());
         samples_.push_back(std::move(s));
-        while (samples_.size() > kFrames) samples_.pop_front();
+        while (samples_.size() > capacity_) samples_.pop_front();
     }
     // ==== living world in replays ==== the extra actors as the viewer draws them this frame (call after every system has posed
     // them): the shown ones (non-empty poses) packed, and the look slots.
-    static ReplayActors record_actors(const DebugViewer& viewer) {
-        ReplayActors out;
+    static Actors record_actors(const viewer::DebugViewer& viewer) {
+        Actors out;
         const auto n = viewer.extra_actor_count();
         if (!n) return out;
         out.recorded = true;
         for (std::size_t i = 0; i < n; ++i) {
             const auto& poses = viewer.extra_actor_poses(i);
-            if (!poses.empty()) out.shown.push_back(replay_math::pack_actor(static_cast<std::uint32_t>(i), poses));
+            if (!poses.empty()) out.shown.push_back(math::pack_actor(static_cast<std::uint32_t>(i), poses));
         }
         out.looks = viewer.extra_actor_looks();
         return out;
     }
     // The recorded actors drawn instead of the held world's: shown ones posed, every other instance hidden, the looks restored.
-    static void apply_actors(DebugViewer& viewer, const ReplayActors& actors) {
+    static void apply_actors(viewer::DebugViewer& viewer, const Actors& actors) {
         if (!actors.recorded) return;
         const auto n = viewer.extra_actor_count();
         std::size_t k = 0;
         for (std::size_t i = 0; i < n; ++i) {
             while (k < actors.shown.size() && actors.shown[k].instance < i) ++k;
-            if (k < actors.shown.size() && actors.shown[k].instance == i) viewer.set_extra_actor_poses(i, replay_math::unpack_actor(actors.shown[k]));
+            if (k < actors.shown.size() && actors.shown[k].instance == i) viewer.set_extra_actor_poses(i, math::unpack_actor(actors.shown[k]));
             else viewer.set_extra_actor_poses(i, {});
         }
         viewer.set_extra_actor_looks(actors.looks);
@@ -266,10 +270,27 @@ public:
     std::size_t actor_bytes() const {
         std::size_t b = 0;
         for (const auto& s : samples_)
-            for (const auto& a : s.actors.shown) b += a.joints.size() * sizeof(ReplayActorPose::Joint) + a.raw.size() * sizeof(render::Mat4);
+            for (const auto& a : s.actors.shown) b += a.joints.size() * sizeof(ActorPose::Joint) + a.raw.size() * sizeof(render::Mat4);
         return b;
     }
     void clear() { samples_.clear(); offset_ = 0.0; } // DataSysMan::ResetSystem 0x82726B68 (StateReplay leave 0x8271BE40)
+    // HOST (Community Edition): the history tick the next captured frame shows (a clip's track takes the frames of its ticks).
+    void stamp(std::uint64_t tick) { next_tick_ = tick; }
+    // The frames that show history ticks [from, to), in order (a clip's track).
+    std::vector<Sample> range(std::uint64_t from, std::uint64_t to) const {
+        std::vector<Sample> out;
+        for (const auto& s : samples_) if (s.tick >= from && s.tick < to) out.push_back(s);
+        return out;
+    }
+    // A recording in place of this one (a demo's track): the frames as they were, on their own clock.
+    void load(std::vector<Sample> frames) {
+        samples_.assign(std::make_move_iterator(frames.begin()), std::make_move_iterator(frames.end()));
+        offset_ = 0.0;
+        if (capacity_ < samples_.size()) capacity_ = samples_.size();
+    }
+    // HOST (Community Edition): how many frames are kept (TU3: kFrames). A played demo keeps its whole clip.
+    void set_capacity(std::size_t frames) { capacity_ = frames < 2 ? 2 : frames; }
+    std::size_t capacity() const { return capacity_; }
     bool ordered() const { // every frame later than the one before (sample()'s binary search needs it)
         for (std::size_t i = 1; i < samples_.size(); ++i) if (!(samples_[i].time > samples_[i - 1].time)) return false;
         return true;
@@ -280,17 +301,17 @@ public:
     std::size_t size() const { return samples_.size(); }
 
     // The presentation at time t (first() .. first() + seconds()), blended between the two recorded samples around it.
-    ReplaySample sample(double t) const {
-        using namespace replay_math;
+    Sample sample(double t) const {
+        using namespace math;
         if (samples_.empty()) return {};
         if (t <= samples_.front().time) return samples_.front();
         if (t >= samples_.back().time) return samples_.back();
-        const auto it = std::upper_bound(samples_.begin(), samples_.end(), t, [](double v, const ReplaySample& s) { return v < s.time; });
-        const ReplaySample& b = *it;
-        const ReplaySample& a = *(it - 1);
+        const auto it = std::upper_bound(samples_.begin(), samples_.end(), t, [](double v, const Sample& s) { return v < s.time; });
+        const Sample& b = *it;
+        const Sample& a = *(it - 1);
         if (b.cut) return b; // hard cut: the newer frame unblended (CameraPresentation::DoSimRestore 0x827A0080, t = 1)
         const float f = static_cast<float>((t - a.time) / std::max(1e-9, b.time - a.time));
-        ReplaySample out;
+        Sample out;
         out.time = t;
         out.extra = b.extra;
         out.extra_prev = a.extra;
@@ -334,9 +355,9 @@ public:
         return out;
     }
     // GetAvatarPosition 0x82681870 at a take parameter: 1 the replay (game) camera, 2 three metres along its forward, 3 the hips.
-    replay::Avatars avatars(const ReplaySample& s) const {
-        using namespace replay_math;
-        replay::Avatars a;
+    Avatars avatars(const Sample& s) const {
+        using namespace math;
+        Avatars a;
         a.hips = ice(s.hips);
         if (s.camera) {
             const Vec3 p = s.camera->position, f = s.camera->forward();
@@ -347,70 +368,10 @@ public:
     }
 
 private:
-    std::deque<ReplaySample> samples_;
+    std::deque<Sample> samples_;
     double offset_ = 0.0; // recording clock - game presentation time (grows at each reset, see capture)
+    std::size_t capacity_ = kFrames;
+    std::uint64_t next_tick_ = 0;
 };
 
-// The ICE camera of the editor for one rendered frame: the take's eye / look / lens, the shake of the clip, as the
-// FreeFlyCamera the renderer draws (User_ICELITECamera::SetCameraMatrix 0x82682170 -> CameraPresentation::SetICEMatrix).
-inline render::FreeFlyCamera replay_camera(const replay::CameraPose& pose, replay::V3 eye_ice, const replay::Take& take,
-                                           const std::vector<replay::ShakeTake>& shakes) {
-    using namespace replay_math;
-    const float fov_deg = replay::lens_fov_degrees(pose.lens);
-    // CreateWorldCameraMatrix 0x82C8C210: forward = look - eye, up reference = world up, side = forward x up, dutch about forward.
-    Vec3 eye = skate(eye_ice);
-    const Vec3 look = skate(pose.look);
-    Vec3 fwd = unit({look.x - eye.x, look.y - eye.y, look.z - eye.z});
-    if (dot3(fwd, fwd) < 1e-8f) fwd = {0.f, 0.f, 1.f};
-    Vec3 side = unit(cross3(fwd, {0.f, 1.f, 0.f}));
-    if (dot3(side, side) < 1e-8f) side = {1.f, 0.f, 0.f};
-    Vec3 up = cross3(side, fwd);
-    if (pose.dutch != 0.f) {
-        const float r = pose.dutch * 6.2831853f, c = std::cos(r), s = std::sin(r);
-        const Vec3 u2{up.x * c + side.x * s, up.y * c + side.y * s, up.z * c + side.z * s};
-        side = unit(cross3(fwd, u2));
-        up = u2;
-    }
-    // UpdateShake 0x82C8AF50: the clip's recorded shake take (type 1..13), frames at 30 per second of take time x frequency,
-    // scaled by amplitude * sin(fov / 2) / sin(30 deg), applied in camera axes (ICE x forward, y side, z up).
-    const auto sh = take.shake.value(take.param);
-    const int type = static_cast<int>(sh.type);
-    if (type > 0 && type < static_cast<int>(shakes.size()) && !shakes[static_cast<std::size_t>(type)].frames.empty() && sh.amplitude > 0.f) {
-        const auto& frames = shakes[static_cast<std::size_t>(type)].frames;
-        const double x = take.param * take.length * sh.frequency * 30.0;
-        const auto idx = static_cast<long long>(std::floor(x));
-        const float frac = static_cast<float>(x - static_cast<double>(idx));
-        const auto n = static_cast<long long>(frames.size());
-        const auto& f0 = frames[static_cast<std::size_t>(((idx % n) + n) % n)];
-        const auto& f1 = frames[static_cast<std::size_t>((((idx + 1) % n) + n) % n)];
-        std::array<float, 6> v{};
-        for (std::size_t k = 0; k < 6; ++k) v[k] = f0[k] + (f1[k] - f0[k]) * frac;
-        const float scale = sh.amplitude * std::sin(fov_deg * 0.5f * 0.017453292f) / 0.5f;
-        const float qx = v[0] * scale, qy = v[1] * scale, qz = v[2] * scale, qw = std::sqrt(std::max(0.f, 1.f - qx * qx - qy * qy - qz * qz));
-        // rotated local axes (ICE camera frame): columns of R(q)
-        const auto rot = [&](float lx, float ly, float lz) {
-            const float rx = (1 - 2 * (qy * qy + qz * qz)) * lx + (2 * (qx * qy - qz * qw)) * ly + (2 * (qx * qz + qy * qw)) * lz;
-            const float ry = (2 * (qx * qy + qz * qw)) * lx + (1 - 2 * (qx * qx + qz * qz)) * ly + (2 * (qy * qz - qx * qw)) * lz;
-            const float rz = (2 * (qx * qz - qy * qw)) * lx + (2 * (qy * qz + qx * qw)) * ly + (1 - 2 * (qx * qx + qy * qy)) * lz;
-            return Vec3{fwd.x * rx + side.x * ry + up.x * rz, fwd.y * rx + side.y * ry + up.y * rz, fwd.z * rx + side.z * ry + up.z * rz};
-        };
-        const Vec3 nf = rot(1.f, 0.f, 0.f), nu = rot(0.f, 0.f, 1.f);
-        const float tx = v[3] * scale, ty = v[4] * scale, tz = v[5] * scale;
-        eye = {eye.x + fwd.x * tx + side.x * ty + up.x * tz, eye.y + fwd.y * tx + side.y * ty + up.y * tz, eye.z + fwd.z * tx + side.z * ty + up.z * tz};
-        fwd = unit(nf);
-        up = unit(nu);
-    }
-    render::FreeFlyCamera cam;
-    cam.position = eye;
-    cam.yaw = std::atan2(fwd.x, fwd.z);
-    cam.pitch = std::asin(std::clamp(fwd.y, -1.f, 1.f));
-    const Vec3 world_up{0.f, 1.f, 0.f};
-    const Vec3 u0 = unit({world_up.x - fwd.x * fwd.y, world_up.y - fwd.y * fwd.y, world_up.z - fwd.z * fwd.y});
-    cam.roll = std::atan2(dot3(up, cross3(fwd, u0)), dot3(up, u0));
-    if (std::abs(cam.roll) < 1e-6f) cam.roll = 0.f;
-    cam.fov_y = fov_deg * 0.017453292f;
-    cam.near_plane = 0.1f; // CLIPPING_NEAR 0.1 (UpdateCameraZoom 0x82C80B48)
-    return cam;
-}
-
-} // namespace skate3::viewer::host
+} // namespace skate3::replay

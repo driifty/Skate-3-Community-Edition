@@ -5,24 +5,34 @@ re-runs the game from the same start with those inputs, so the playback is the r
 any size and frame rate. Each tick also carries a checksum of the board and the skater's body, so the game can tell
 whether a demo plays back exactly as it was recorded (a clip that was edited, or made with changed physics, does not).
 
+The game always keeps the run you are skating, from the moment the map loaded. A demo is a CLIP of that run: the part
+you saved, plus everything before it in that map, so that anyone can re-run the whole thing from the load and check it.
+
 The measurements and the design are in `research/DEMO_FILES.md`.
 
 ## Record
 
-Press **F9** while skating. The game starts again at the spot where you stand, facing the same way, and records from
-there; the centre of the screen says "Recording demo". Press **F9** again to finish: "Demo saved" and its length.
+Press **F9** while skating: the clip starts right there (nothing stops or reloads); a red dot and the clip's time show in
+the top right corner. Press **F9** again to save it: "Demo saved" and its length.
 
-- The file is `demos\<map>-<date>-<time>.s3demo` beside `skate 3.exe` (the dev viewer: `local\demos` in its working
-  folder).
-- The restart is the price of an exact playback: a demo has to begin the way a freshly started game begins.
+Press **F10** at any time to save the last two minutes (the replay buffer: it always runs): "Saved the last 2 min 0 s".
+
+- The files are `demos\<map>-<date>-<time>.s3demo` (F10: `...-buffer.s3demo`) beside `skate 3.exe` (the dev viewer:
+  `local\demos` in its working folder).
+- A clip ends with its map: going to another district or reloading the map saves a clip that is still open, and the new
+  map starts a new run.
+- File size: the run before the clip is kept as compact inputs, about 5 MB an hour of skating; the clip itself a little
+  more (every tick's checksum).
 - Pedestrians, traffic and the skaters riding around stay as you have them, and they play back with the demo (the game
   runs them in step with its ticks). Players you called with Call Skater and a mission's leader are not in a demo yet.
   Street props (bins, cones, bike racks) are there, each where the map has it, and can be knocked around; whether the
   map's street props are on at all (`world_dmos` in config.ini) is kept in the demo, and so are the career's sign-up
   characters that were standing in the world (a playback puts out the same ones, whatever its own save's progress).
-- The session marker works and is recorded.
-- Not in an online game or Party Play: there F9 only says "Demos record in Free Skate" (the restart would leave the
-  session).
+- The session marker works and is recorded, and so are Challenge Map trips inside a district.
+- Not in Party Play or a menu scene: there F9 / F10 say "Demos record in Free Skate".
+- Some things cannot be re-run yet. A clip saved after one of them still plays, but says "not verifiable" and why: an
+  online game, a challenge, switching the 1.0 bounce pop (F5), changing the pedestrian / traffic / AI skater sliders or
+  a cheat, the object dropper or the park editor, called pros riding along.
 
 ## Play
 
@@ -32,7 +42,7 @@ skate 3.exe clip.s3demo
 
 or drop the file on `skate 3.exe`. The game loads the demo's map, play mode, spot and skater (his look and stats are in
 the file) and plays it. At the end the screen says "Demo ended: verified" (every tick matched the recording) or "not
-verified", and you are skating from where it stopped. Nothing done in a game that played a demo is saved: it is the
+verified", and the Replay Editor opens on the clip (see below); leave it and you are skating from where it stopped. Nothing done in a game that played a demo is saved: it is the
 demo's skater and run, not yours. Start the game normally to play your own.
 
 To check a clip without watching it (for a leaderboard or a contest):
@@ -45,7 +55,36 @@ Nothing to watch: it runs as fast as the PC can, says what it found, and ends wi
 recording bit for bit) or 2 (it does not; the first tick that differs is in the message and in `gamedata\last_run.log`).
 With `--hidden` it shows nothing at all, for scripts.
 
-## Render to video
+Checking re-runs the clip's whole map run from its load, about 7 to 8 times faster than real time on the PC it was measured
+on: a clip saved an hour into a session takes about 8 minutes to check. Playing a clip runs the part before it the same
+way, unseen, before the clip shows.
+
+## The Replay Editor: load, trim and render a demo
+
+**Load a demo from the game.** Open the Replay Editor (Back while skating), then its menu (X on the edit timeline, Back in the
+instant replay; without the Skate.Create pack: B) and pick **Load Demo**: the demos in `demos\` beside `skate 3.exe`, newest
+first, five at a time ("More demos" shows the next five). Pick one and the editor shows it at once, in your game as it is:
+a demo saves the clip's recorded frames (what was on screen: the skater, the board, the camera, the people on the street), so
+nothing is re-run or reloaded. Leave the editor (Quit) and you are back exactly where you were. A demo of another map, or an
+older file without recorded frames, asks first and then loads that map to play it (your game loads again).
+
+In a demo's editor the menu also has **Validate**: the game re-runs the demo out of sight and the editor says what it found
+("Verified ...", "Not verified ...", "Not verifiable ..."); you can keep watching meanwhile.
+
+When a played demo ends, the Replay Editor opens on its clip: scrub it, move the start and end heads to trim it (LB with
+the left stick / the right stick), place cameras as in the editor in the game. Open the editor's menu and pick **Render Video**:
+
+- the export settings: Resolution, Frame Rate, Quality, HUD on / off, Sound on / off, the File Name (typed in the game's
+  text popup; empty = the demo's name), and where the video goes: `videos\` beside `skate 3.exe`;
+- **Render**: a copy of the game, out of sight, plays the demo into the video: the part between the heads, through the
+  editor's cameras, with the game's sound. The screen is black with a progress bar meanwhile and your game waits, quiet,
+  exactly as it is. **Esc**, or **B** / **Back** on the pad, cancels: nothing is kept. Then you are back in the editor where
+  you were and it says "Video saved: <name>.mp4".
+
+Not yet: the editor's speed (slow motion) and colour channels are not in the video (it plays the clip at game speed with
+the game's look); a long clip takes its own length to play before the editor opens.
+
+## Render to video from the command line
 
 ```
 skate 3.exe -demo-play --render 2160x1440 -fps 240 -o "some/output/folder/video.mp4" clip.s3demo

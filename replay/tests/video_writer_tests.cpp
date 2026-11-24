@@ -2,7 +2,7 @@
 // has. A PC without any encoder (a Windows "N" edition without the Media Feature Pack, no ffmpeg) skips the file checks.
 //   skate3_video_writer_tests                                    the checks (ctest)
 //   skate3_video_writer_tests WxH FPS FRAMES OUT [ENCODER] [MBIT] [QUALITY]   a moving test picture, to try a size and rate by hand
-#include "video_writer.hpp"
+#include "skate3/replay/video_writer.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -25,7 +25,7 @@
 #include <string>
 #include <vector>
 
-namespace video = skate3::viewer::video;
+namespace video = skate3::replay::video;
 
 static int failures = 0;
 static void expect(bool ok, const std::string& what) {

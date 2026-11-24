@@ -240,12 +240,18 @@ public:
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
     bool is_open() const override;
     std::function<void(int row)> changed; // a value row changed (row index): the host applies live settings (HUD)
+    // HOST: the next open shows this host screen ("owner:id", host_settings().find) instead of the list, and B on it closes the
+    // whole screen (the Replay Editor's Render Video). Taken by that open.
+    std::string open_on;
+    // HOST: the text entry popup a typed host row opens (HostSettingRow::typed), drawn over this screen; null: such rows say so.
+    TextEntryPopup* text_popup = nullptr;
 protected:
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
     int row_at(int index) const;  // screens[+68][index] (-1 outside the list)
+    void render_list(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const; // the retail list (and a long mod screen fitted)
     const HostSettingRow* host_row_of(int row) const; // HOST: a mod's row (host_settings.hpp), else nullptr
     void change(int row, int direction);
     const CrossbarTables& tables_;
@@ -253,6 +259,8 @@ private:
     VideoCalibrationScreen* calibration_ = nullptr;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
     std::vector<int> host_stack_; // HOST: the screens a mod system screen was opened from (B returns to the last)
+    bool direct_ = false; // HOST: opened on a host screen (open_on): B there closes the screen
+    std::optional<std::pair<int, std::string>> typed_; // HOST: a typed row's accepted text (row, text), applied once the popup is gone
     std::uint64_t host_revision_ = 0; // HOST: host_settings().revision last drawn
 };
 
@@ -267,7 +275,7 @@ private:
     int step_ = 0; // +60
 };
 
-// Create > Replay Editor: replay_editor.hpp (ReplayEditorScreen, FE state 12).
+// Create > Replay Editor: replay/editor editor_screen.hpp (replay::EditorScreen, FE state 12).
 
 // SinglePlayer > Edit Skaters: TeamSkater_Selection/team_management (TeamManagement natives 825C3498). The roster, team name
 // and logos are career-save data; without a save the team is the player alone with the empty team name.

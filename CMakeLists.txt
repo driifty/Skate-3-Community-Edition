@@ -245,6 +245,9 @@ endif()
 
 if(SKATE3_BUILD_VIEWER)
   add_subdirectory(viewer)
+  # The Replay Editor and demo files (replay/: the take, the capture, the editor, the demo files and their videos;
+  # research/REPLAY_EDITOR.md "The replay folder"). Its take comes with skate3_assets too (the trick guide reads takes).
+  add_subdirectory(replay)
 endif()
 # Online play: the client of the Skate 2 Rust port's dedicated servers (online/, research/ONLINE.md). Standalone:
 # no renderer or game data; the deck viewer links skate3_online_release.

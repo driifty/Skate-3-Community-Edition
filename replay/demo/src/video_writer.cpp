@@ -1,5 +1,5 @@
 // ==== demo render ==== video_writer.hpp: Media Foundation's sink writer (H.264 / H.265 into .mp4), or a pipe into ffmpeg.
-#include "video_writer.hpp"
+#include "skate3/replay/video_writer.hpp"
 
 #include "skate3/io/long_path.hpp"
 
@@ -28,7 +28,7 @@
 #include <oleauto.h>
 #include <wrl/client.h>
 
-namespace skate3::viewer::video {
+namespace skate3::replay::video {
 
 struct Writer::Backend {
     virtual ~Backend() = default;
@@ -569,4 +569,4 @@ void Writer::close() {
     if (!backend->sound_note.empty()) sound_note_ = backend->sound_note; // (ffmpeg joins the sound in when the file is finished)
 }
 
-} // namespace skate3::viewer::video
+} // namespace skate3::replay::video

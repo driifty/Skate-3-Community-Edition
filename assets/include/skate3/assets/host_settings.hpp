@@ -21,6 +21,15 @@ struct HostSettingRow {
     std::function<std::string()> text;     // selector: the shown value
     std::function<int()> number;           // slider: 0..10
     std::function<void(int direction)> change; // left (-1) / right (+1)
+    // HOST (Community Edition): an `option` row that acts on A and shows no value ("Render", ...).
+    std::function<void()> activate;
+    // HOST: a typed value: an `option` row titled "<title>: <text()>" whose A opens the text entry popup over the screen
+    // (OptionsScreen::text_popup, the one text-entry framework) with text() in it; the accepted text goes to `typed`.
+    // max_length characters of valid_characters (empty: letters, digits and space).
+    std::function<void(const std::string&)> typed;
+    std::function<std::string()> typed_initial; // the text the popup opens with (unset: text(), which may be a placeholder)
+    std::size_t max_length = 48;
+    std::string valid_characters;
 };
 struct HostSettingsScreen {
     std::string owner, id, title;

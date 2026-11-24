@@ -34,7 +34,7 @@ add_test(NAME xenos_textures COMMAND skate3_xenos_texture_tests)
 
 if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/challenge/challenge_signup.apt")
   add_executable(skate3_mission_entry_ui_tests mission_entry_tests.cpp)
-  target_link_libraries(skate3_mission_entry_ui_tests PRIVATE skate3_assets skate3_debug_viewer Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
+  target_link_libraries(skate3_mission_entry_ui_tests PRIVATE skate3_assets skate3_debug_viewer skate3_replay_editor Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
   target_compile_definitions(skate3_mission_entry_ui_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN) # pause_menu_host.hpp includes windows.h (viewer headers use std::min / std::max)
   add_test(NAME mission_entry_authored_ui COMMAND skate3_mission_entry_ui_tests)
 endif()
@@ -43,7 +43,7 @@ endif()
 # and TU3's text layout in the details panel.
 if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/map/challengemap.apt")
   add_executable(skate3_challenge_map_panel_tests challenge_map_panel_tests.cpp)
-  target_link_libraries(skate3_challenge_map_panel_tests PRIVATE skate3_assets skate3_debug_viewer Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
+  target_link_libraries(skate3_challenge_map_panel_tests PRIVATE skate3_assets skate3_debug_viewer skate3_replay_editor Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
   target_compile_definitions(skate3_challenge_map_panel_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   add_test(NAME challenge_map_panel COMMAND skate3_challenge_map_panel_tests)
 endif()
@@ -57,21 +57,21 @@ endif()
 
 if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/hud2/trickdisplay2.apt")
   add_executable(skate3_trick_display_ui_tests trick_display_tests.cpp)
-  target_link_libraries(skate3_trick_display_ui_tests PRIVATE skate3_assets skate3_debug_viewer Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
+  target_link_libraries(skate3_trick_display_ui_tests PRIVATE skate3_assets skate3_debug_viewer skate3_replay_editor Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
   target_compile_definitions(skate3_trick_display_ui_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN) # pause_menu_host.hpp includes windows.h (viewer headers use std::min / std::max)
   add_test(NAME trick_display_authored_ui COMMAND skate3_trick_display_ui_tests)
 endif()
 
 if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/main/freeskate_options.apt")
   add_executable(skate3_freeskate_options_ui_tests freeskate_options_tests.cpp)
-  target_link_libraries(skate3_freeskate_options_ui_tests PRIVATE skate3_assets skate3_debug_viewer Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
+  target_link_libraries(skate3_freeskate_options_ui_tests PRIVATE skate3_assets skate3_debug_viewer skate3_replay_editor Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
   target_compile_definitions(skate3_freeskate_options_ui_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN) # pause_menu_host.hpp includes windows.h (viewer headers use std::min / std::max)
   add_test(NAME freeskate_options_authored_ui COMMAND skate3_freeskate_options_ui_tests)
 endif()
 
 if(WIN32 AND EXISTS "${SKATE3_REPO_ROOT}/work/retail-ui/authored/source/screens/bootflow/welcomescreen.apt")
   add_executable(skate3_welcome_setup_tests welcome_setup_tests.cpp)
-  target_link_libraries(skate3_welcome_setup_tests PRIVATE skate3_assets skate3_debug_viewer Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
+  target_link_libraries(skate3_welcome_setup_tests PRIVATE skate3_assets skate3_debug_viewer skate3_replay_editor Xinput winmm) # pause_menu_host.hpp: XInput pads, startup_fe_sound.hpp waveOut
   target_compile_definitions(skate3_welcome_setup_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN) # pause_menu_host.hpp includes windows.h (viewer headers use std::min / std::max)
   add_test(NAME welcome_setup_authored_ui COMMAND skate3_welcome_setup_tests)
 endif()
@@ -128,19 +128,19 @@ add_test(NAME ambience_pcm_runtime COMMAND skate3_ambience_pcm_tests)
 # sandbox as the working directory (not a ctest).
 if(WIN32)
   add_executable(skate3_hud_colour_check hud_colour_check.cpp)
-  target_link_libraries(skate3_hud_colour_check PRIVATE skate3_assets skate3_debug_viewer Xinput winmm)
+  target_link_libraries(skate3_hud_colour_check PRIVATE skate3_assets skate3_debug_viewer skate3_replay_editor Xinput winmm)
   target_compile_definitions(skate3_hud_colour_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 if(WIN32)
   add_executable(skate3_hud_colour_dump hud_colour_dump.cpp)
-  target_link_libraries(skate3_hud_colour_dump PRIVATE skate3_assets skate3_debug_viewer Xinput winmm)
+  target_link_libraries(skate3_hud_colour_dump PRIVATE skate3_assets skate3_debug_viewer skate3_replay_editor Xinput winmm)
   target_compile_definitions(skate3_hud_colour_dump PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 if(WIN32)
   # HOST mod: Video Settings' lighting / sky rows, the HDRI decoders (.hdr, .exr with PIZ) and the sky's light. Needs no game
   # data, window or GPU; from the drop-in sandbox it also prints reference numbers for the skies found there.
   add_executable(skate3_host_graphics_check host_graphics_check.cpp)
-  target_link_libraries(skate3_host_graphics_check PRIVATE skate3_assets skate3_debug_viewer Xinput winmm)
+  target_link_libraries(skate3_host_graphics_check PRIVATE skate3_assets skate3_debug_viewer skate3_replay_editor Xinput winmm)
   target_compile_definitions(skate3_host_graphics_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   add_test(NAME host_graphics_sky_files COMMAND skate3_host_graphics_check)
 endif()
@@ -148,7 +148,7 @@ if(WIN32 AND SKATE3_BUILD_DECK_VIEWER) # skate3_modding is built with the deck v
   # HOST: the built-in Community Edition mods (modding/) against the real front end, with no window or GPU. It reads the front
   # end from the prepared game files (db.big, the mapped TU3 image), so it is a ctest only where those exist.
   add_executable(skate3_mods_check mods_check.cpp)
-  target_link_libraries(skate3_mods_check PRIVATE skate3_modding skate3_assets skate3_debug_viewer Xinput winmm)
+  target_link_libraries(skate3_mods_check PRIVATE skate3_modding skate3_assets skate3_debug_viewer skate3_replay_editor Xinput winmm)
   target_compile_definitions(skate3_mods_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   if(SKATE3_HAVE_GAME_FILES)
     add_test(NAME mods_builtin COMMAND skate3_mods_check)

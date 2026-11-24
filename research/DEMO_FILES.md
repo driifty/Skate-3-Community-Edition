@@ -71,7 +71,7 @@ the frame rate ... the render will just "run the game" slower so they can hit th
 
 For players: docs/DEMOS.md. HOST feature; nothing here is from TU3.
 
-### The file (tools/deck_viewer/demo_file.hpp, ctest demo_file_tests)
+### The file (replay/demo demo_file.hpp, until 2026-11-24 tools/deck_viewer; ctest demo_file_tests)
 
 Text. Header: the build, the map, the play mode, living world on / off, the start spot and heading as the text `--spawn` /
 `--spawn-yaw` took, `set <key> <value>` lines (the set-up the recording applied: see below), the skater's profile text (his
@@ -154,7 +154,7 @@ profile unless said):
 | F9 at frame 400, new-process start | all 2522 ticks |
 | rendered playback (1280x720 at 60, with and without the HUD) | verifies while it renders |
 
-### Rendering (tools/deck_viewer/video_writer.*, DebugViewer::set_offline_render)
+### Rendering (replay/demo video_writer.*, until 2026-11-24 tools/deck_viewer; DebugViewer::set_offline_render)
 
 `--render WxH --fps N --output FILE` with `--demo-play` (+ `--quality`, `--bitrate`, `--encoder`, `--no-hud`). main()
 (`demo_friendly_arguments`) takes the player's spelling: one dash or two, `-o`, the `.s3demo` anywhere on the line or alone
@@ -246,7 +246,7 @@ replay editor's code in a folder of its own. Order: sound, verifiable clips, key
 - A render (`--demo-play` with `--render` / `--fps` / `--output`) chooses the virtual output by itself
   (`hidden_runs_discard_audio`): nothing reaches the speakers; `--no-sound` / `-no-sound` renders the picture alone. A hidden
   test run is muted unless it names an output: tests pass `--audio-out null`.
-- The video (tools/deck_viewer/video_writer.*): `Settings::sound`, `Writer::sound(lr, frames)`; Windows' AAC encoder at
+- The video (replay/demo video_writer.*): `Settings::sound`, `Writer::sound(lr, frames)`; Windows' AAC encoder at
   192 kbit/s into the .mp4 (an encoder that refuses it: the picture alone, `sound_note()` says why); with ffmpeg the picture
   goes to `<name>.part-video.mp4` and the sound to `<name>.part-sound.wav`, joined (`-c:v copy -c:a aac`) when the file is
   finished. ctest `video_writer_tests` writes a 440 Hz tone (left only, then both) with every encoder here and reads it back.
@@ -309,6 +309,60 @@ the living world simply re-run; it needs what the snapshot needs anyway (every l
 a clean in-process map load (the process globals above reset, the profile's saved props in the header) and the menu
 events that change the game recorded. Its cost: a clip from late in a long session takes the re-run of that session.
 
+### The decision and the history (2026-11-24 evening)
+
+The user ("Yes, switch"): inputs are always recorded from the map's load; a clip = that history + its range; verify = re-run
+from the load; the clip carries a presentation track of its range for instant watching; no in-process snapshots. Every map
+load starts a new history. The history should be compact (the main session measured a v1 demo at ~132 B a tick as text,
+~28 MB an hour).
+
+Built (main.cpp, demo_file.hpp / .cpp):
+- The HISTORY: from the run's first tick (`history_begin`), every tick's row is kept in memory (`history_rows`, the events in
+  `history_events`); its header is how the run started (map, mode, spawn, skater and set-up, the pinned settings, the
+  population's sliders and cheats `set lw_settings p,t,ai,zombie,mini,hover`, and the props the run starts with as `world`
+  lines: the catalogue props in the live list and the street props' records). A run that cannot be described keeps none
+  (a scene, Party Play, a played demo). The camera basis is kept only for a tick that read it (`GraphSkater::
+  take_camera_basis_read`: the off-board / bail remap).
+- Taints (`history_watch`): the first tick a re-run cannot repeat (an online game, a challenge, F5, the population's sliders
+  or a cheat changed, the object dropper or the park editor open, called pros riding along). A clip that reaches it is
+  saved with `unverifiable <reason>`; a playback says "NOT VERIFIABLE".
+- F9 starts a clip at once (`clip_from`; the marker shows its time), F9 again saves `demos\<map>-<stamp>.s3demo`;
+  F10 saves the last two minutes, `...-buffer.s3demo`; a clip still open when the run ends (a map travel, the game
+  closing) is saved then. `--demo-record FILE` = the whole run as the clip; test hooks `--demo-start-at FRAME`,
+  `--demo-buffer-at FRAME`. No restart any more.
+- Format v2 (header comment in demo_file.hpp): the text header, then the ticks in binary (a flags byte, only what
+  changed, the basis only when read, the checksum every tick inside the clip and every 60th outside), packed with LZMS
+  through Windows' Compression API (Cabinet.dll: nothing new to ship). Written to `.part` and renamed. v1 files still play.
+- Playback of a clip: the ticks before the clip run unseen at up to 600 a frame, then the clip at game speed; a render
+  takes only the clip's frames; a playback starts with the header's props and population settings, not its own save's.
+- Measured (hidden, a copy of the user's profile, living world on, clip_long): the whole 42 s run as a clip: 36.6 KB
+  (every tick's checksum kept), verified on an empty profile; F9 at 10 s + run end: ticks 609..2521, verified (re-run from
+  the load, 1922 checksums compared); F10 at 33 s: 0..2028, verified; the F9 clip rendered: exactly its 31.9 s of picture
+  and sound.
+- Size and verify time, a 10-minute session (`make_long_script.py`: clip_long's moves repeated with varied sticks and
+  tricks, 36000 ticks, real time, hidden, living world on, the user's profile copy; F10 at 9 min 34 s):
+  | | |
+  | --- | --- |
+  | F10's clip (the last 2 min of a 9.5 min run) | 851 KB, saved in 216 ms |
+  | the whole 10 min run, every tick's checksum | 1.17 MB, saved in 264 ms |
+  | the history outside a clip | ~83 KB a minute = ~5 MB an hour (scripted sticks: a real pad moves more) |
+  | checksums | 8 bytes a kept tick: the 2-minute clip's 7200 = 58 KB, packing does nothing for them |
+  | verify of F10's clip (re-run of all 9.5 min) | 82 s wall, 8 s of it loading: ~465 ticks a second, 7.8x real time |
+  So a clip made an hour into a session takes about 7.7 minutes to verify on this PC, and its file is ~5 MB. What the
+  re-run spends its time on: the simulation (~2 ms a tick) and each off-board world copy (1.1 M triangles, rebuilt and
+  waited for whenever a prop moved: 2 in this run, 10 in clip_long); not the log.
+- A map travel's run (the Challenge Map to another district: `MapTravelRequest` -> the next run's `--mission-inspect
+  fe:<location>`, which drops the skater at the destination and teleports him there before the first tick): the history's
+  header keeps `set start_inspect <location>` and a playback passes it again, so the same arrival code runs. Measured:
+  University -> DownTown's Core Plaza in one process, F10 there, verified in a fresh process (2023 ticks). Before, with
+  only the teleport as a tick-0 event, it differed from tick 0 (the first drop was at the map's spawn). Walk-in teleports
+  keep `start_world` / `start_ground` / `start_teleport`; any other teleport pending at the first tick is the history's
+  event at tick 0. Every load also starts with an empty prop pool and fresh pool keys now (an in-process reload kept the
+  run before's moving bodies).
+- NOT done yet: the presentation track (the clip's range as the Replay Editor plays it, for watching at once): it is the
+  Replay Editor's input and goes with step 4. A render re-runs the history instead (exact picture and the game's sound at
+  any size and rate; the part before the clip costs the re-run time).
+
 ### The live game runs its world by ticks (common to both designs, 2026-11-24)
 
 Whichever way a clip is verified, everything a tick reads that is not recorded must repeat from the inputs:
@@ -355,6 +409,15 @@ Whichever way a clip is verified, everything a tick reads that is not recorded m
   WinMM (silent: nothing is played): a producer thread's ramp reaches the device; once paced, one reset and no more device
   writes; the paced track is the ramp with no frame lost or repeated, exactly as long as asked; then back on the device.
   NOT checked by ear: the test runs never play sound, so the wrapped device path in a real game is for the user to hear.
+- The export settings: a "Render Video" screen on the game's own Game Settings movie (`replay/demo` `render_settings.hpp`:
+  Resolution 1280x720 / 1920x1080 / 2560x1440 / 3840x2160, Frame Rate 30 / 60 / 120 / 144 / 240, Quality slider 10..100,
+  HUD, Sound, File Name, a label saying where videos go, Render). Two new kinds of settings row (`HostSettingRow`):
+  `activate` (an `option` that acts on A) and `typed` (a `selector` whose A opens the text entry popup over the list, the
+  one text-entry framework; `OptionsScreen::text_popup`, `PauseMenuHost::settings_entry_`). A typed name keeps letters,
+  digits, space and - _ . ( ) [ ], loses a ".mp4"; `video_path` never overwrites (" (2)"). ctest
+  `demo_render_settings_tests`; driven in a hidden run (`SKATE3_TEST_RENDER_SETTINGS=1` lists it under Game Settings:
+  open, change the resolution, type a name through the popup, Render -> `DEMO render asked: ...`). Its real home is the
+  Replay Editor's menu (step 4, not wired yet).
 
 ### The recording marker (step 3)
 
@@ -366,6 +429,95 @@ no U+2022); Futura's full stop is a circle, so the dot is a red "." drawn at 300
 the clip moved and scaled by its root (the movie authors it at the bottom centre, 640, 632); a blink without the
 intro / outro. The dot goes off for half a second every four. Shown over menus too (the recording goes on); never in a
 rendered video. `SKATE3_REC_MARKER_XY=dot_x,dot_y,time_x,time_y,dot_scale` moves it for tests.
+
+### The Replay Editor as the demo player (step 4, 2026-11-24)
+
+- A played demo (not `-demo-verify`, not a render) keeps the clip's presentation: the Replay Editor's recorder is cleared at
+  the clip's first tick and keeps the whole clip (`Recorder::set_capacity`, TU3 keeps 5400 frames); at the demo's end the
+  editor opens on it (`PauseMenuHost::open_replay_editor`, as Back opens it). Its menu gains **Render Video** while it shows a
+  played demo (`EditorModel::render_video`; stock editor: Render Video / Exit, Skate.Create: first in its menu).
+- Render Video opens the export settings over the editor (Game Settings' host screen `core:demo/render`, opened straight on
+  it: `OptionsScreen::open_on`; B closes it back to the editor; the editor gets no pad meanwhile).
+- Render: the run ends and the main loop runs the demo again IN THIS PROCESS with `--render WxH --fps N --quality Q --output
+  <videos>\<name>.mp4 --render-in-game --render-trim FROM,TO [--no-hud] [--no-sound]` (the CLI render, unchanged), then
+  plays the demo again (the editor at its end, the result as a notice). The trim = the editor's heads mapped onto the clip's
+  ticks; the editor's take is kept for the render run (`g_render_take`): each frame whose camera clip is not the game
+  camera is drawn from the take's camera at that point (`evaluate_camera` with the live hips and game camera as the avatars,
+  `editor_camera` with the shake takes). Not honoured yet: the take's TIME_SCALE (slow motion) and colour channels.
+- The screen meanwhile (`replay/demo/render_cover.hpp`): the game's window is hidden and a black window of the same size stands
+  in its place with "Rendering video", a bar, frames and time left; Esc there or B / Back on the pad cancels
+  (`Writer::abandon`: no file). The world's sound is gated until the video's paced mix takes the sound (so the part before
+  the clip, run unseen, is not heard). Not shown in hidden runs.
+- Measured (hidden, the F9 clip of a living-world run, 20 s from 13 s in; `SKATE3_TEST_DEMO_RENDER=640x360,30,0.25,0.75`):
+  the demo verifies, the editor opens on 596 frames (20.3 s), the settings open over it, the render takes ticks 1114..1723 ->
+  305 frames = 10.2 s of video (the middle half exactly), the demo plays again and verifies, the editor opens again. With
+  sound (`--audio-out null`, no `--mute-audio`): 10.1667 s of AAC for 10.1667 s of picture. Cancelled after 100 frames
+  (`SKATE3_TEST_RENDER_CANCEL_AT=100`): "nothing was kept", no file, the editor opens again. Through an editor camera
+  (`SKATE3_TEST_DEMO_RENDER_TRIPOD=1`: the take on a tripod 4 m from the clip's middle, looking at the hips) at 1280x720: the
+  skater at the picture's centre 1 s and 8 s in, the view turning to follow him from one spot. The black cover and the pad /
+  Esc cancel are not drawn in hidden runs: not seen yet (the user's to try).
+- The presentation track (the clip's frames in the file, so the editor opens at once): NOT built. The editor gets the
+  clip by playing it (its own length; the part before it unseen). What a track would hold per tick: the skater's joint
+  palette (~130 joints: 20 bytes each packed as the living-world actors are = 2.6 KB), the board's bodies, the camera, the
+  living world's actors (packed already: ~23 MB for 999 recorded frames of a busy street in the Replay Editor's trace =
+  ~23 KB a frame) and its extra records (opaque, would need their own serializer). Estimate for 2 minutes (7200 ticks): ~19 MB
+  without the street, ~180 MB with a busy street, before LZMS. That is why a re-run (inputs only, ~5 MB an hour) stays the
+  file's content and the editor plays the clip to get its frames.
+
+### Load Demo in the Replay Editor (2026-11-24, the user: "a thing in the menu to load a demo file and it have a list of demos")
+
+- The editor menu's rows of the port's own come first: Render Video (a played demo), Load Demo (always). Stock editor: those +
+  Exit, on B / X as TU3 opens the menu; Skate.Create: before Replay Mode / Reset (X), B stays TU3's quit popup.
+- Load Demo: `EditorModel::demo_list` (the game's: `demos\` beside the exe, the dev viewer `local\demos`; newest first by the
+  file's time; label = file name + the clip's length from its header; files this build cannot read are left out) shown by
+  `EditorScreen::demo_list_popup` in the editor's own popup, five a page + "More demos (page n of m)" (the retail sk8popup's
+  row count is not known to take long lists).
+- Picking one: the run ends and the main loop plays it in this process (`--demo-play` through `demo_launch`, as a dropped file).
+  Loaded from the player's own game, that game's arguments are kept (`g_demo_return_arguments`, without the startup
+  sequence): leaving the loaded demo's editor loads the player's game again (fresh, at its start; the session's state is
+  not kept, as no in-process snapshot exists). A file that cannot be played: the notice "This demo cannot be played" and
+  the game loads again.
+- Test hooks: `SKATE3_TEST_LOAD_DEMO=N` (the Nth file as soon as an editor is open), `SKATE3_TEST_LEAVE_EDITOR=1`.
+
+### The track, Validate and the headless render (2026-11-24 night; the user's design)
+
+The user: no reloads and no second visible game: "playing back in the replay editor we just playback the non input shi we got
+where its like state data, no validation, then in the replay editor have a validate thing where it starts a headless session
+that reports back to the main, ... same with the render ... the black off screen and with the loading bar and get the stdout
+of the headless render". Real save-states stay the way forward (not built; their size: the census in demo-v2-census).
+- THE TRACK (replay/capture track.hpp): every F9 / F10 clip saves the clip's recorded frames (the editor's recording of its
+  ticks: `Recorder::stamp` gives each frame its history tick, `Recorder::range` takes them) as the file's track. Kept: the
+  board's bodies, the skater's joints (packed about the hips), the camera, the hips, the living world's shown actors and
+  looks; each skater / actor joint as the change from its own frame before, every run of values in byte planes. The recorder
+  keeps F10's two minutes, or all of an open F9 clip up to five. The file is written on a worker (`History::copy_clip` +
+  `write_clip`, std::async): "Saving the demo ..." then "Demo saved" (packing takes seconds).
+- Measured (hidden, a living-world street, 944 recorded frames of a 31 s clip): ~35 KB a frame before packing (the people on
+  the street 24 KB, their looks 4 KB, the skater's 313 joints 6 KB), ~11.8 KB a frame packed: 11.1 MB for 31 s, written in
+  5.3 s on the worker. Only 27 % of the joint changes are zero (the street really moves every frame). OPEN: smaller clips
+  (the street's people at a lower rate or precision, or left out of the track).
+- LOAD DEMO with a track of this map: the frames go into the editor's recorder in place of the game's recording
+  (`PauseMenuHost::show_in_editor`, `EditorScreen::restart_take`): no re-run, no reload; leaving the editor clears them as
+  it clears any recording and the game goes on exactly where it was. Another map or no track: a question, then the old way
+  (the game loads the demo).
+- VALIDATE (`EditorModel::validate`) and RENDER: a headless copy of the game (`start_headless_game`: this game's viewer
+  arguments with `--demo-restart-game|dev 0`, `--hidden`, its output on a pipe, "cancel" on its input). Validate goes on in
+  the background (the verdict comes back as the editor's popup). Render: the take written as text (`take_text`, ctest
+  replay_take_tests) for `--render-take`, `--render-trim` from the heads; this game waits behind the black cover (sound held
+  with `AudioOut::begin_paced`), the bar from the copy's "DEMO rendering ... (frame x of y" lines, Esc / B / Back -> "cancel"
+  (then killed after 15 s and its files removed); then the editor as it was. The in-process render of 8aed1e98 is gone.
+- Checked (one hidden run): own game -> editor -> Load Demo (944 frames shown) -> Validate ("Verified: all 2521 ticks") ->
+  Render (ticks 1084..2042 -> 16.0 s of video, 15.97 s of sound) -> the editor left -> the same run went on to its 3000th
+  frame (no second load). The user tests the rest by hand.
+
+### The code's own folder (step 5, 2026-11-24)
+
+The user: the Replay Editor's code goes into a folder of its own ("in the code forsure"), laid out for a rebuild with proper
+keyframing. Done: `replay/` next to `online/` and `modding/`, four libraries (research/REPLAY_EDITOR.md section 7 has the table
+and where keyframing goes): `replay/take` (the keyframe model), `replay/capture` (the per-tick recorder), `replay/editor` (the
+retail editor screen + `EditorHost`, the editor in a running game), `replay/demo` (demo files, `History` = the run's history and
+its clips, the video writer, the export settings). Namespaces `skate3::replay`, `skate3::replay::demo`, `skate3::replay::video`.
+main.cpp keeps the game's side (the header from the game's state, the ticks, playback, the render loop). The shared per-tick
+capture online uses is online's own (the Rust port's replay frames in `online/`), so nothing there moved.
 
 ## To repeat
 

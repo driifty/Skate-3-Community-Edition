@@ -6,7 +6,7 @@
 //  - the camera: the "ViewScene" ICE camera group (scene hash 0x7F298808) of scene.big data/scene/ice_000.bin, one take per
 //    trickbook_camera_tracks number (ICEManager::LoadCameraSet 0x828F51E8, SetPlaybackCamera 0x828F49D0);
 //  - the skater's clip: scene.big data/scene/trickguide/<anim>1.abin (AnimPoolLoader::MakeAnimDBName 0x82826488).
-#include "skate3/assets/replay_editor.hpp"
+#include "skate3/replay/take.hpp" // the ICE take's channels (replay/take)
 #include "skate3/assets/skate_map.hpp"
 
 #include <array>

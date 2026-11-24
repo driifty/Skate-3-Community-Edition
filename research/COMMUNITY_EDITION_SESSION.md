@@ -129,8 +129,26 @@ a black screen, cancel). Commit each step locally on main, never push; refresh t
   the device-path wrappers in `AudioOut` (an in-game render can take the game's sound off the speakers; ctest
   `audio_out_tests` with a stand-in for WinMM; NOT heard in a real game). ctest 221 / 221. The test folder holds fda74c81
   (sound in videos) as build 664744.
+- Later the same evening: c462b86c the career's sign-up characters travel with a demo (`set lw_signups`: a demo recorded
+  with the living world on the user's profile copy verifies on an EMPTY profile); a5b878ab the Render Video export settings
+  (Game Settings movie host rows gain `activate` and `typed`; the file name through the text entry popup; ctest
+  `demo_render_settings_tests`; driven once in a hidden run; its home, the Replay Editor's menu, is step 4). ctest 222 / 222.
+  The test folder was refreshed with all of it (see the HANDOFF entry for the build id).
 - Waiting on the main session's answer (snapshot vs re-run from the map's load); F9 / F10 depend on it. Step 5 (code
-  layout) waits for the user's answer too.
+  layout) waits for the user's answer too. ce-bugs (another session) works in its own worktree `..\skate3-ce-bugs` and
+  reaches this clone's main by a merge the main session runs: commit in small steps, keep the tree clean between them.
+- Night: the main session relayed the user's answers: "Yes, switch" (re-run from the map's load + a presentation track,
+  compact history, measure sizes and verify time; every map load a new history) and step 5 is a folder in the code ("the
+  replay editor is gonna be basically overhauled ... you cant even keyframe properly"). Done: 2df0bc31 the history + instant
+  F9 / F10 + `S3DEMO 2` (binary + LZMS), a3b94274 map travel verifies (`start_inspect`), 286d3e9e the sign-up-only living
+  world. Measurements in research/DEMO_FILES.md ("History measured"). Test folder: build 300062 = 286d3e9e. Next: step 5,
+  then step 4 (the presentation track goes with step 4: the editor is what plays it).
+- Later that night: step 5 committed as 0480360a (the `replay/` folder, four libraries; ctest 222 / 222; a recording, F9 /
+  F10 clips and the Replay Editor checked in hidden runs), step 4 as 8aed1e98 (the editor on a played demo, Render Video,
+  the in-game render with trim / cameras / cover / cancel; checks in research/DEMO_FILES.md). Test hooks for hidden runs:
+  `SKATE3_TEST_DEMO_RENDER=WxH,FPS,FROM,TO` (opens the settings at the editor and renders the FROM..TO part of the clip),
+  `SKATE3_TEST_DEMO_RENDER_TRIPOD=1`, `SKATE3_TEST_RENDER_CANCEL_AT=N`. The test folder was NOT refreshed (its game and
+  launcher were running): still 300062.
 - Test scripts (this session's scratchpad `scripts\`): ce_demo.ps1 (now -Sound: no --mute-audio), ce_render.ps1,
   av_sync.py (VIDEO LOG: sound onsets against the landings' ticks, with SKATE3_DEMO_FRAME_TRACE lines for the picture).
   Hidden renders need `--audio-out null` for sound (a hidden run is muted otherwise).

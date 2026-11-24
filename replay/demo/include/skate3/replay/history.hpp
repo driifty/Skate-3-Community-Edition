@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+// ==== demo files v2 ==== THE RUN'S HISTORY (research/DEMO_FILES.md "Version 2"): every tick since this map's load, kept always.
+// F9 / F10 cut clips from it: a clip = the history up to its end + the range it shows, so verifying it re-runs the whole run from
+// the load. The game says how the run started (the header: map, spawn, the skater's set-up, the pinned settings, the props), hands
+// over each tick's row and each teleport asked from outside a tick, and says when the run did something a re-run cannot repeat
+// yet (taint): a clip that reaches that tick is saved "unverifiable" with the reason. Every map load starts a new history.
+#include "skate3/replay/demo_file.hpp"
+
+#include <chrono>
+#include <cstdint>
+#include <ctime>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace skate3::replay::demo {
+
+class History {
+public:
+    static constexpr std::uint64_t buffer_ticks = 120 * 60; // F10: the last two minutes of 60 Hz ticks
+
+    // The run's first tick: how it started. Whatever was kept before goes.
+    void begin(Header header) {
+        header_ = std::move(header);
+        rows_.clear();
+        events_.clear();
+        taint_.reset();
+        clip_from_.reset();
+        on_ = true;
+    }
+    bool on() const { return on_; }
+    const Header& header() const { return header_; }
+    std::uint64_t ticks() const { return rows_.size(); }
+    void record(const Row& row) { rows_.push_back(row); }
+    void note(const Teleport& event) { events_.push_back(event); }
+
+    // The first tick a re-run cannot repeat, and why; a later one changes nothing. True when this call set it.
+    bool taint(std::uint64_t tick, std::string why) {
+        if (taint_) return false;
+        taint_ = std::make_pair(tick, std::move(why));
+        return true;
+    }
+    const std::optional<std::pair<std::uint64_t, std::string>>& tainted() const { return taint_; }
+
+    // F9's clip: open from a tick (--demo-record: from the first), and closed once saved.
+    void open_clip(std::uint64_t from) { clip_from_ = from; }
+    void close_clip() { clip_from_.reset(); }
+    const std::optional<std::uint64_t>& clip_from() const { return clip_from_; }
+
+    // A clip [from, to) written as a demo file: the header with the clip's range (and "unverifiable" when the run did something
+    // a re-run cannot repeat before `to`), the ticks up to `to`, the events. Written to `file`.part, then renamed.
+    struct Saved {
+        bool ok = false;
+        std::uintmax_t bytes = 0;
+        double milliseconds = 0.0;
+        std::string error, unverifiable;
+    };
+    // The clip [from, to) copied out of the history, to be written on another thread (the history goes on growing meanwhile; packing
+    // a clip's recorded frames takes seconds). nullopt: no such clip in this run.
+    struct ClipCopy {
+        Header header;
+        std::vector<Row> rows;
+        std::vector<Teleport> events;
+    };
+    std::optional<ClipCopy> copy_clip(std::uint64_t from, std::uint64_t to) const {
+        if (!on_ || to <= from || to > rows_.size()) return std::nullopt;
+        ClipCopy c{header_, std::vector<Row>(rows_.begin(), rows_.begin() + static_cast<std::ptrdiff_t>(to)), events_};
+        c.header.clip = std::make_pair(from, to);
+        if (taint_ && taint_->first < to) c.header.unverifiable = taint_->second;
+        return c;
+    }
+    // `track`: the clip's recorded frames (track.hpp), for the Replay Editor to play it at once.
+    static Saved write_clip(const ClipCopy& c, const std::filesystem::path& file, std::span<const std::uint8_t> track = {}) {
+        Saved out;
+        out.unverifiable = c.header.unverifiable;
+        const auto began = std::chrono::steady_clock::now();
+        out.ok = demo::save(file, c.header, c.rows, c.events, track, &out.error);
+        std::error_code size_error;
+        if (out.ok) out.bytes = skate3::io::file_size(file, size_error);
+        out.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        return out;
+    }
+    Saved save(std::uint64_t from, std::uint64_t to, const std::filesystem::path& file, std::span<const std::uint8_t> track = {}) const {
+        const auto c = copy_clip(from, to);
+        if (!c) {
+            Saved out;
+            out.error = "no such clip in this run's history";
+            return out;
+        }
+        return write_clip(*c, file, track);
+    }
+
+    // <folder>\<map>-<date>-<time><suffix>.s3demo, numbered (-2, -3, ...) rather than over a file already there.
+    static std::filesystem::path clip_file(const std::filesystem::path& folder, const std::string& map, std::string_view suffix) {
+        const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+        std::tm tm{};
+        localtime_s(&tm, &now);
+        char stamp[32];
+        std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm);
+        const std::string stem = map + "-" + stamp + std::string(suffix);
+        auto file = folder / (stem + ".s3demo");
+        for (int n = 2; skate3::io::exists(file) && n < 100; ++n) file = folder / (stem + "-" + std::to_string(n) + ".s3demo");
+        return file;
+    }
+
+private:
+    bool on_ = false;
+    Header header_;
+    std::vector<Row> rows_;
+    std::vector<Teleport> events_;
+    std::optional<std::pair<std::uint64_t, std::string>> taint_;
+    std::optional<std::uint64_t> clip_from_;
+};
+
+} // namespace skate3::replay::demo
