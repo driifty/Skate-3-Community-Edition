@@ -10,10 +10,19 @@ import re
 from pathlib import Path
 
 from PyQt5.QtCore import QFileSystemWatcher, Qt, QTimer
-from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QGroupBox, QLabel, QLineEdit, QScrollArea,
-                             QSpinBox, QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+                             QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from backend.game_settings import GameSettings, Setting
+
+
+# Settings that hold a path: buttons beside the text pick it (user, 2026-11-24: "have a button let you pick by file ... for
+# the skate 2 iso along side just the path input"). key -> (button text, "file" or "folder", file filter).
+PATH_PICKERS: dict[str, list[tuple[str, str, str]]] = {
+    "skate2_data": [("ISO...", "file", "Skate 2 disc image (*.iso);;All files (*)"), ("Folder...", "folder", "")],
+    "blender": [("Browse...", "file", "Blender (blender.exe);;Programs (*.exe)")],
+    "ps3_files": [("Folder...", "folder", "")],
+}
 
 
 def _title_and_text(setting: Setting) -> tuple[str, str]:
@@ -160,7 +169,31 @@ class GameSettingsPanel(QWidget):
         w = QLineEdit(s.value)
         w.setMinimumWidth(320)
         w.editingFinished.connect(lambda w=w, s=s: self._write(s, w.text().strip()))
-        return w
+        pickers = PATH_PICKERS.get(s.key)
+        if not pickers:
+            return w
+        row = QWidget()
+        line = QHBoxLayout(row)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(6)
+        line.addWidget(w)
+        for text, kind, file_filter in pickers:
+            button = QPushButton(text)
+            button.setObjectName(f"pick_{s.key}_{kind}")
+            button.clicked.connect(lambda _=False, w=w, s=s, kind=kind, file_filter=file_filter: self._pick(w, s, kind, file_filter))
+            line.addWidget(button)
+        return row
+
+    def _pick(self, edit: QLineEdit, setting: Setting, kind: str, file_filter: str) -> None:
+        start = edit.text().strip() or str(self.path.parent if self.path else Path.home())
+        if kind == "folder":
+            chosen = QFileDialog.getExistingDirectory(self, setting.key, start)
+        else:
+            chosen, _ = QFileDialog.getOpenFileName(self, setting.key, start, file_filter)
+        if chosen:
+            chosen = str(Path(chosen))
+            edit.setText(chosen)
+            self._write(setting, chosen)
 
     def _write(self, setting: Setting, value: str) -> None:
         if self.settings is None or setting.value == value:

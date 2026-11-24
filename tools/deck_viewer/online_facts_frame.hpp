@@ -16,6 +16,7 @@
 #if defined(SKATE3_HAS_MISSIONS)
 #include "party_play_host.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/skate2_world.hpp"
 #include "skate3/online/facts.hpp"
 #include "skate3/scoring.hpp"
 
@@ -65,6 +66,9 @@ public:
         namespace fs = std::filesystem;
         std::error_code ec;
         const auto usable = [&](const fs::path& p) { return skate3::io::is_regular_file(p, ec); };
+        // the Skate 2 data as the game finds it (a folder, or the Skate 2 disc image mounted in place): an .iso in SKATE2_DATA is
+        // no db.big itself
+        if (const auto data = skate3::assets::find_skate2_data(); data && usable(*data / "db" / "db.big")) return *data / "db" / "db.big";
 #pragma warning(suppress : 4996)
         if (const char* env = std::getenv("SKATE2_DATA"); env && *env) {
             const fs::path p(env);
