@@ -3,6 +3,36 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Handover (2026-11-24, from the work session that built demo files)
+
+For the session that takes this clone over. Read `AGENTS.md`, `PROJECT_MEMORY.md`, `HANDOFF.md` first, as CLAUDE.md says.
+
+- **State.** One branch, `main`. The fork's GitHub `main` is at 94242b0. Local only, NOT pushed: cae6024 (determinism test)
+  and 8b346519 (demo files: record, play, verify, render), plus this handover commit. Pushing needs the user's word, per
+  batch; before a push check the outgoing commits for the online key's contents, the user's e-mail and profile paths
+  (counts only; the key is never in the repo: the build points `-DSKATE3_ONLINE_KEY_DIR` at `skate 3 cpp\private\online`).
+- **The test folder** `.TESTING BUILDS\Skate 3 Community Edition` holds build 812428 = 8b346519's game (refresh with
+  `python tools\make_test_folder.py --skip-launcher-build`, only while its game and the launcher are closed). ctest 220 / 220.
+- **Demo files: what the user asked for and has.** F9 records (new process), `skate 3.exe clip.s3demo` plays,
+  `-demo-verify` checks, `-demo-play --render WxH -fps N -o FILE clip.s3demo` renders. docs/DEMOS.md, research/DEMO_FILES.md.
+  The user has not played with it by hand yet: everything was checked in hidden runs (the checkpoint below lists them).
+- **Open, in the order I would take them:**
+  1. Sound in a rendered video (the mixer and its sources run on the wall clock: research/DEMO_FILES.md "Not done").
+  2. A demo cannot hold pedestrians, traffic, called pros, online players or challenges yet: the streets are empty while
+     one records. A state track would also let a demo of another build be watched.
+  3. Another PC: the same exe on a different CPU has not been tried, and "verified" across PCs is the point of the feature.
+  4. A demos page in the launcher (`launcher/`), file association for `.s3demo`.
+  5. Older: the user's "clean up driftys workflow" was never explained (ask what he means before touching anything);
+     the old C++ `tools/controller_config` is still in the tree though the launcher has the controllers page.
+- **Rules the user set here** (also in "Rules that apply here" at the end of this file): do not retune the night look of
+  the skater unasked ("looks pretty good leave it at that"); judge and show a look at the map's normal spawn with the game's
+  camera and his own skater; no playtest zips; never convert retail data; read-only on `..\skate 3 cpp`; hidden runs
+  `--hidden --mute-audio` on scratch copies of saves, one at a time; never edit sources while a build runs; subagents on
+  Sonnet; keep going without asking unless something is really his call.
+- **Test scripts.** The scratchpad of this session goes away with it. Copies are in the shared notes folder,
+  `side-session-notes\local_381e03af-...\community-edition-demo-scripts\` (README there: what each does and which paths to
+  point at a new scratch folder).
+
 ## Checkpoint 2026-11-24 (later): demo files (.s3demo)
 
 User: "you know demo files from source games how they can play them back and render them?" (wants perfect playback, and a
