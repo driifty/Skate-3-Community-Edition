@@ -627,6 +627,10 @@ private:
     float remote_relative_max_{}, remote_relative_slew_{}, remote_relative_speed_{};
     std::int32_t remote_rolling_level_{}, remote_azimuth_{};
     float remote_volume_{};
+    // The second state's Rail object obj(1, 3, 1) after the tick (its grind voices read it) and its wheel occlusion (the
+    // remote skater's board against the camera, PlayerPhysics +0x2A8 of the second state: its Wheels object reads it).
+    RailGrindMixUpdate remote_rail_grind_{};
+    float remote_wheel_occlusion_{};
 
     // CSTATE_Player::Detach / Attach of the second state: its SkateBoard's voices go, or a fresh InitSFX for a new skater.
     void remote_attach() {
@@ -698,7 +702,8 @@ private:
         mixmap_->set_input(physics, 0, speed_word(speed, 0x46B8507Au));
         mixmap_->set_input(physics, 1, speed_word(speed, 0x4575C0A3u));
         mixmap_->set_input(physics, 2, wheel_count == 0 ? 32767 : 0);
-        mixmap_->set_input(physics, 3, std::clamp(static_cast<std::int32_t>(wheel_occlusion(r.board_up, r.board_forward, spatial.camera_forward) * 32767.f), 0, 32767));
+        remote_wheel_occlusion_ = wheel_occlusion(r.board_up, r.board_forward, spatial.camera_forward);
+        mixmap_->set_input(physics, 3, std::clamp(static_cast<std::int32_t>(remote_wheel_occlusion_ * 32767.f), 0, 32767));
         mixmap_->set_input(physics, 4, r.braking ? 32767 : 0);
         mixmap_->set_input(physics, 5, 0);
         mixmap_->set_input(physics, 6, r.trick_active ? 32767 : 0);
@@ -915,6 +920,15 @@ public:
                            mixmap_->level(rail, 5), mixmap_->level(rail, 6),
                            mixmap_->pitch_4096(rail, 2), mixmap_->filter_hz(rail, 3),
                            mixmap_->filter_hz(rail, 4)};
+            if (remote_attached_) {
+                constexpr auto remote_rail = mixmap_keys::obj(1, 3, 1);
+                remote_rail_grind_ = {remote_frame_->grinding, mixmap_->raw(remote_rail, 0), mixmap_->level(remote_rail, 1),
+                                      mixmap_->level(remote_rail, 5), mixmap_->level(remote_rail, 6),
+                                      mixmap_->pitch_4096(remote_rail, 2), mixmap_->filter_hz(remote_rail, 3),
+                                      mixmap_->filter_hz(remote_rail, 4)};
+            } else {
+                remote_rail_grind_ = {};
+            }
             if (engine_group_b) {
                 engine_process_update();
                 if (remote_attached_) remote_process_update();
@@ -1171,6 +1185,15 @@ public:
     RailGrindMixUpdate rail_grind_update() const {
         std::lock_guard lock(mutex_);
         return rail_grind_;
+    }
+    // ==== online ==== the second state's (another skater's) Rail outputs and wheel occlusion, as of the last update().
+    RailGrindMixUpdate remote_rail_grind_update() const {
+        std::lock_guard lock(mutex_);
+        return remote_rail_grind_;
+    }
+    float remote_wheel_occlusion() const {
+        std::lock_guard lock(mutex_);
+        return remote_wheel_occlusion_;
     }
 
     FootDragMixUpdate foot_drag_mix_update() const {

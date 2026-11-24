@@ -909,6 +909,48 @@ update ... after a run and it should also expand to fit more score", "it keeps f
 - **Auto start**: off by default (above, "Challenges"). **The object dropper**: no quick-menu row, LB + B refused and an open
   world spawner closed while in an online game (props are this game's own; nobody else would see them).
 
+## The other player's whole sound (2026-11-24, branch ce-bugs)
+
+User, after a six-player Spot Battle with Skate 2 Rust players: "the audio for other people is really weird like i can kinda
+hear them land but no other sounds and landing sounds weird".
+
+**What TU3 plays for another skater.** `CSTATEMGR_Player::EnterGamePlay` makes two `CSTATE_Player` states; the local skater
+takes one, the other goes to another skater within 30 m of the camera, kept while in range (the Rust port's `PlayerManager`,
+`player/mod.rs`, which follows the executable). For a skater who is not the local player the objects that run are SkateBoard
+(rolling), Contacts (take-offs, landings, wheel hits, push plants), Rail (the grind loop and its contact voices), Wheels (the
+spin in the air and in a manual), Clothing (the push leg foley, a bail's body slides and cloth falls) and OffBoard (each step's
+cloth, the jump off the board). Tricks (the flip whoosh), HandGrabs, Treatments, the AEMS heel steps, the held board's rattle
+and the land / ollie L4 sweeteners are the local skater's only (`ctx.local` checks in the Rust port's tricks.rs,
+hand_grabs.rs, treatments.rs, offboard.rs, contacts.rs). So another skater's flips are silent in the real game too.
+
+**What this port did.** Only SkateBoard and Contacts' `update_landing`, and the Contacts only while the LOCAL skater rode.
+- The landing pair (the board on the ground) and rail landings went to the remote Contacts' own ten collision states, which
+  nothing updated (`update_collisions` runs for the local one only): they never started, so a landing was the wheel clicks
+  alone. `AudioSystem::PlayCollisionSound` is the game's one `CSTATEMGR_Collision`: the remote Contacts now attaches to the
+  local one's states (`CollisionAudioOutput::share_collisions`).
+- A frame without the heard skater's record (no frame on show yet, no pose) detached the state for that frame, cutting its
+  voices and restarting them. HOST: the record is held up to 30 frames while that player is still listed and not out of range.
+- The OffBoard and Clothing push foley read the local skater's mixer objects; they take the state's instance now.
+- Rail, Wheels and Clothing run for the heard skater (second instances of `AemsGrindAudio` (not local: words 13 / 14 / 15 of
+  its packet 0, INFERRED from the flip packet and the Rust port's rail.rs), `WheelsAudio` (`local` false: no HoldingBoard)
+  and `AemsClothingAudio`), on the MixMap's second instances (obj(1, 3 / 2 / 6, 1)); `BoardRollingAudio` exposes the second
+  Rail's outputs and the remote wheel occlusion. The grind type is TU3's eGrindType (0 50-50, 1 boardslide, 2 tipslide, 4
+  backslash: the same numbering in Skate 2), its tag the grind edge's. PROVISIONAL: the record's first six skeleton contact
+  points stand for Skate 3's six body regions.
+- This port's own record now also carries what those objects read on the other games: the grind type and tag, the feet on
+  the ground and planting (OffBoard 307 / 306, the foot plants) and their surfaces, the board in hand, the jump off the board,
+  the torso's angular velocity, the four limbs' speeds, the bail regions' slides and surfaces; the board is not airborne
+  under a skater on foot.
+
+**Checked.** Two hidden clients through a local Rust 0.3.6 server in University's free skate (the rider pushing and
+ollieing, both recording their sound): the listener played the rider's push foley (73 / 74), push plants, takeoffs, wheel
+hits, the wheel spin in its airs, and at the rider's bail (its first ollie wiped out) its cloth falls and body slide; the
+listener's peak -2.9 dBFS. The rider's own log has the same repeated wheel hits while pushing (its trucks leave the ground
+for more than five ticks), so those are this port's physics, not the network. Another skater's wheel hits use the NPC wheel
+type (the opposite of the local skater's: `GetNPCWheelType`), so they are a different cue set from the rider's own (1079 /
+1073 against 1057 / 1051). NOT RUN: a grind and a walk by the rider (no rail on the script's line), against the real Rust
+game, by ear.
+
 ## The Rust port's 0.3.6: EA Nation sign-in, extended rounds (2026-11-24, branch ce-bugs)
 
 User: "can we make online work too atm its on the wrong version i think to sign in so, make the sign in thing actually be like
@@ -983,7 +1025,8 @@ spot-battle-infinite-rounds / spot-battle-joining / one-up-round-lock):
 - No protocol field says which physics a player uses (the Rust port's `skate3_physics` flag is local only), so
   nothing is reported.
 - Remote looks: done 2026-11-17 ("Other players' skaters" above; its own open items are listed there). Remote
-  sound: the board's rolling, pops and landings (above); its grinds, flips, clothing and footsteps are not played. Chat entry, freeskate activities (Skate 3's `freeskate_ol_*` type 42 graphs), Death Race
+  sound: done 2026-11-24 for the objects TU3 runs for another skater ("The other player's whole sound" below); the flip
+  whoosh, hand grabs and treatments are the local skater's only, in TU3 as in the Rust port. Chat entry, freeskate activities (Skate 3's `freeskate_ol_*` type 42 graphs), Death Race
   (`race_shared`), 1-Up's score-to-beat bar and Hall of Meat's scoring HUD, the results screen of Spot Battle and Hall
   of Meat (the rows show as central messages). Done since this list was first written: the trick HUD record, spectating
   cameras, the online menus and the session browser, the voting HUD, the versus results screen (sections above).

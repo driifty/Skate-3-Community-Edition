@@ -264,6 +264,7 @@ class CollisionAudioOutput {
     };
     std::array<EngineCollision, 10> e_coll_{};
     std::uint64_t e_coll_tick_{};
+    CollisionAudioOutput* collision_owner_ = this; // whose collision states this Contacts plays into (share_collisions)
 
     // sub_82497BF8 (TU3): the collision's effect sub mix from the material's SurfaceMapping words 12..16 (row 94 past
     // 93): L1 word 12, L3 word 16, otherwise by the other material's GetAdjustedHardness 82497910 (none or soft 13,
@@ -456,7 +457,7 @@ private:
 public:
     void update_push_foley(bool stroke, bool plant, bool bail, float dt, BoardRollingAudio& mixmap) {
         if (!foley_bank_ && !engine_) return;
-        constexpr auto clothing = mixmap_keys::obj(1, 6, 0);
+        const auto clothing = mixmap_keys::obj(1, 6, contacts_group_); // this state's Clothing object
         const auto level = mixmap.mix_level(clothing, 4), pitch = mixmap.mix_pitch(clothing, 3), raw = mixmap.mix_raw(clothing, 0);
         const float azimuth = static_cast<float>(raw) * (360.f / 65535.f);
         const bool rising = stroke && !was_push_stroke_;
@@ -1119,7 +1120,7 @@ private:
             tuning_.sample(materials[0], materials[1], tiers[0], true),
             tuning_.sample(materials[1], materials[0], tiers[1], true)};
         if (!samples[0] && !samples[1]) return false;
-        if (engine_) return engine_play_collision(materials, tiers, levels, position);
+        if (engine_) return collision_owner_->engine_play_collision(materials, tiers, levels, position);
 
         std::int32_t max_tier = 0;
         if (tiers[0] == 3) max_tier = tiers[1];
@@ -1270,6 +1271,11 @@ public:
         contacts_group_ = 1;
         local_ = false;
     }
+    // AudioSystem::PlayCollisionSound is the game's one CSTATEMGR_Collision (ten states, MixMap obj(3, 0, 0..9)) for every
+    // skater: the second state's landing pairs and rail landings attach to `owner`'s states, which its update_collisions
+    // drives every frame. Before 2026-11-24 the remote Contacts attached them to states of its own that nothing updated,
+    // so another skater's landing pair (the board on the ground) never started.
+    void share_collisions(CollisionAudioOutput& owner) { collision_owner_ = &owner; }
 
     void reset() {
         was_air_ = false;
@@ -1319,7 +1325,7 @@ public:
             // jump-up cloth (65), the fall replaces both with the jump-down cloth (66). Splices straight into the mastering
             // mix (no effect: these are not sub_82491108 callers), spread 1 for the local player, followed by OffBoard
             // output 3 (cloth) / 12 (rattle) / 9 (jump up) / 10 (jump down), pitch output 1, azimuth output 0.
-            constexpr auto offboard = mixmap_keys::obj(1, 9, 0);
+            const auto offboard = mixmap_keys::obj(1, 9, contacts_group_); // this state's OffBoard object
             const std::int32_t o3 = mixmap.mix_level(offboard, 3), o9 = mixmap.mix_level(offboard, 9), o10 = mixmap.mix_level(offboard, 10),
                                o12 = mixmap.mix_level(offboard, 12), pitch = mixmap.mix_pitch(offboard, 1), az = mixmap.mix_raw(offboard, 0);
             const bool jump_edge = offboard_air && was_on_foot_ && !was_offboard_air_;
@@ -1407,7 +1413,7 @@ public:
             f.grind_material = surface;
             f.grind_type = family;
             f.board_speed = speed_mps;
-            f.local = true;
+            f.local = local_;
             const rwac::RailOutputs out{mix.raw, mix.level, mix.pitch, mix.level5};
             {
                 auto& e = engine();

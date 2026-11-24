@@ -4,6 +4,35 @@ Small bugs and quick jobs done on the `ce-bugs` branch (worktree `..\skate3-ce-b
 wrong, what changed, how it was checked, what was not. The user's test folder for this branch is
 `.TESTING BUILDS\Skate 3 Community Edition - Bugs` in the Community Edition clone (tools/make_test_folder.py with that OUT).
 
+## 2026-11-24: other online players' sound (landings odd, nothing else heard)
+
+User, after a six-player Spot Battle with Skate 2 Rust players: "the audio for other people is really weird like i can kinda
+hear them land but no other sounds and landing sounds weird".
+
+**Causes.** (1) Another skater's landing pair (the board on the ground) and rail landings went to collision states nothing
+updated, so a landing was its wheel clicks alone. (2) Only its rolling and Contacts ran (and the Contacts only while the
+local skater rode): no grind loop, wheel spin, push foley, steps or bail body sounds. (3) A frame without its record cut its
+sounds off and restarted them. (4) This game sent no grind, feet or body values, so the other games could not play ours.
+
+**Fixed.** The objects TU3 runs for a skater who is not the local player (the Rust port's PlayerState): the remote Contacts
+plays into the game's one collision manager; Rail, Wheels and Clothing run for the heard skater on the mixer's second
+instances; OffBoard steps and the push leg foley use that state's mixer objects; the heard skater is held through a missing
+frame (half a second at most); the sent record carries the grind, feet, board in hand, jump, torso and limbs, bail slides.
+Still the real game's rules: one other skater at a time (the one kept while within 30 m), and no flip whoosh for others (the
+real game plays that for the local skater only). Details: research/ONLINE.md "The other player's whole sound".
+
+**Checked.** Build clean, ctest 221 / 221. Two hidden clients through a local 0.3.6 server (scratchpad remote_sound.ps1): the
+listener played the rider's push foley, plants, takeoffs, wheel hits, wheel spin, and its bail's cloth falls and body slide;
+peak -2.9 dBFS. The repeated wheel hits while pushing are in the rider's own sound too (its physics). **Not checked:** a
+remote grind or walk, the real Rust game as the other player, by ear.
+
+## 2026-11-24: Skate 2 players drawn as a floating head
+
+A Skate 2 Rust player whose game links Skate 3 data wears Skate 3 clothing: its look names Skate 3 cas_db parts that Skate 2's
+archives do not hold ("Arm: not in the Skate 2 data"), so only the head and a part or two were drawn. The look builder now
+reads such a part from this game's own character archives (createacharacter.big and the DLC's), with Skate 3's hair UV rule
+(commit 2fda494b).
+
 ## 2026-11-24: Party Play+, Drifty's party mod as a built-in mod
 
 User: "also driftty had made a better party mod and its just not here now any ideas", then "Yes, build it".
