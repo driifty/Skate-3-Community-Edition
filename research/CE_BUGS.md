@@ -38,5 +38,7 @@ Settings checked at 1200 x 750 and 2560 x 1400 (smaller with the window, nothing
 Tests: launcher/tests/test_ui_scale.py (stylesheet scaling, steps, the search, a window at 1280 x 800 / 1500 x 950 / back
 to full size restores every size, a tiny window stops at 0.5 and scrolls); launcher suite 55 / 55.
 
+Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Bugs`, build 562515 (this commit's launcher and game).
+
 **Not checked:** a real drag-resize by hand (the fit waits for a 40 ms pause; the page re-flows at the old scale while
 dragging); a 125 % / 150 % Windows display scale (measured at run time, so it should hold).
