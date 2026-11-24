@@ -309,6 +309,37 @@ the living world simply re-run; it needs what the snapshot needs anyway (every l
 a clean in-process map load (the process globals above reset, the profile's saved props in the header) and the menu
 events that change the game recorded. Its cost: a clip from late in a long session takes the re-run of that session.
 
+### The decision and the history (2026-11-24 evening)
+
+The user ("Yes, switch"): inputs are always recorded from the map's load; a clip = that history + its range; verify = re-run
+from the load; the clip carries a presentation track of its range for instant watching; no in-process snapshots. Every map
+load starts a new history. The history should be compact (the main session measured a v1 demo at ~132 B a tick as text,
+~28 MB an hour).
+
+Built (main.cpp, demo_file.hpp / .cpp):
+- The HISTORY: from the run's first tick (`history_begin`), every tick's row is kept in memory (`history_rows`, the events in
+  `history_events`); its header is how the run started (map, mode, spawn, skater and set-up, the pinned settings, the
+  population's sliders and cheats `set lw_settings p,t,ai,zombie,mini,hover`, and the props the run starts with as `world`
+  lines: the catalogue props in the live list and the street props' records). A run that cannot be described keeps none
+  (a scene, Party Play, a played demo). The camera basis is kept only for a tick that read it (`GraphSkater::
+  take_camera_basis_read`: the off-board / bail remap).
+- Taints (`history_watch`): the first tick a re-run cannot repeat (an online game, a challenge, F5, the population's sliders
+  or a cheat changed, the object dropper or the park editor open, called pros riding along). A clip that reaches it is
+  saved with `unverifiable <reason>`; a playback says "NOT VERIFIABLE".
+- F9 starts a clip at once (`clip_from`; the marker shows its time), F9 again saves `demos\<map>-<stamp>.s3demo`;
+  F10 saves the last two minutes, `...-buffer.s3demo`; a clip still open when the run ends (a map travel, the game
+  closing) is saved then. `--demo-record FILE` = the whole run as the clip; test hooks `--demo-start-at FRAME`,
+  `--demo-buffer-at FRAME`. No restart any more.
+- Format v2 (header comment in demo_file.hpp): the text header, then the ticks in binary (a flags byte, only what
+  changed, the basis only when read, the checksum every tick inside the clip and every 60th outside), packed with LZMS
+  through Windows' Compression API (Cabinet.dll: nothing new to ship). Written to `.part` and renamed. v1 files still play.
+- Playback of a clip: the ticks before the clip run unseen at up to 600 a frame, then the clip at game speed; a render
+  takes only the clip's frames; a playback starts with the header's props and population settings, not its own save's.
+- Measured (hidden, a copy of the user's profile, living world on, clip_long): the whole 42 s run as a clip: 36.6 KB
+  (every tick's checksum kept), verified on an empty profile; F9 at 10 s + run end: ticks 609..2521, verified (re-run from
+  the load, 1922 checksums compared); F10 at 33 s: 0..2028, verified; the F9 clip rendered: exactly its 31.9 s of picture
+  and sound.
+
 ### The live game runs its world by ticks (common to both designs, 2026-11-24)
 
 Whichever way a clip is verified, everything a tick reads that is not recorded must repeat from the inputs:

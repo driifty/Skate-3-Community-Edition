@@ -313,6 +313,7 @@ struct GraphSkater::Impl {
     std::optional<FootIkObservation> foot_ik; // set_foot_ik (foot IK owner of the completed tick)
     std::optional<BoardGroundObservation> board_ground; // ==== wallride ==== set_board_ground (BoardGround 82C07D20 of the completed tick)
     std::optional<std::array<std::array<float, 3>, 3>> camera_basis; // set_camera_basis: the completed presentation camera frame
+    bool camera_basis_read = false; // ==== demo files v2 ==== the remap read camera_basis (take_camera_basis_read)
     bool pinned{}; // set_pinned: Actor+0x770 bit 0x04000000 (cMsgPinPlayer)
     // ==== plants: the HandPlant Update's plant reckoning call (set_plant_reckoning), consumed once ====
     std::optional<std::pair<V4, V4>> plant_reckoning;
@@ -648,6 +649,7 @@ KnownAirReckoningFrames GraphSkater::apply_ground_entry_reckoning(const KnownAir
 }
 void GraphSkater::set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis) { impl_->camera_basis = basis; }
 std::optional<std::array<std::array<float, 3>, 3>> GraphSkater::camera_basis() const { return impl_->camera_basis; }
+bool GraphSkater::take_camera_basis_read() { return std::exchange(impl_->camera_basis_read, false); }
 void GraphSkater::set_pinned(bool pinned) { impl_->pinned = pinned; }
 
 std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std::string& file, const std::string& name) const {
@@ -1308,8 +1310,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     // 2828, read as world X / Z by 82D3C3F8 / 82D3CB50 / 82D3DD40 / 82D3E678) are camera-relative too.
     const bool remap = graph_offboard ? !offboard.flag_304 && state_16 != 503u : publication && publication->state_83;
     std::optional<std::array<float, 2>> offboard_axes;
-    if (remap && I.camera_basis)
+    if (remap && I.camera_basis) {
         offboard_axes = input::offboard_camera_axes({actions.value(64), actions.value(65)}, *I.camera_basis);
+        I.camera_basis_read = true;
+    }
     input::OffboardActionMap remapped(actions, offboard_axes);
     // Actor::GenerateActionGraphIntents 82594310 (RECOVERED): the intents are cleared, the pad is filled only when the actor is
     // not pinned (Actor+0x770 bit 0x04000000; or when its PhysOut byte +0x4B is clear: not identified, PROVISIONAL treated as
