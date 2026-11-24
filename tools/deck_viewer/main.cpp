@@ -3339,7 +3339,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(!viewer::audio::AudioOut::get().virtual_output()){menu_options.mute_audio=true;std::cout<<"DEMO render: no sound in the video (the sound goes to the speakers in this run)\n";}
             std::cout<<"DEMO render asked: "<<render_size->width<<'x'<<render_size->height<<" at "<<render_fps<<" frames a second into "<<render_out->string()<<'\n';
         }
-        const bool lw_called_only=!demo_run&&!scene_picker&&!lw_enabled&&(!lw_skate_with.empty()||!lw_leader_model.empty()||lw_signups_here); // ==== Call Skater ==== only the called pros (and a mission leader / ==== career story ==== the district's sign-up characters), no population
+        const bool lw_called_only=!scene_picker&&!lw_enabled&&(!lw_skate_with.empty()||!lw_leader_model.empty()||lw_signups_here); // (==== demo files v2 ==== a playback too: the district's data decides it, as in the run it plays) // ==== Call Skater ==== only the called pros (and a mission leader / ==== career story ==== the district's sign-up characters), no population
         if(lw_called_only)lw_enabled=true;
         std::optional<lw::ClipBank> lw_peds;
         if(lw_enabled){
@@ -12625,7 +12625,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                 // the career's sign-up characters stand in the living world by the save's progress (pedestrians react to them): the
                 // challenges whose character is out, so a playback on another save puts the same ones out
-                if(h.living_world&&lw_system&&mission_host){std::string shown;
+                if(lw_system&&mission_host){std::string shown; // (also with the sign-up characters alone: no population, they stand all the same)
                     for(const auto& id:lw_system->signup_challenges())
                         if(id=="anywhere:photographer"?mission_host->photographer().has_value():mission_host->challenge_signup_shown(id))shown+=(shown.empty()?"":",")+id;
                     h.set("lw_signups",shown.empty()?"-":shown);}
@@ -12664,7 +12664,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // there before it ticks) belongs to the start: the history's first event, at tick 0 (a playback asks for it there too)
             if(teleport_reply_pending&&!arrived_at_location)demo_note_teleport();
             if(demo_record_path)clip_from=0; // --demo-record: the whole run is the clip
-            if(lw_called_only||!lw_skate_with.empty())history_taint=std::make_pair(std::uint64_t{0},std::string("called skaters ride along (not in a demo yet)"));
+            if(!lw_skate_with.empty())history_taint=std::make_pair(std::uint64_t{0},std::string("called skaters ride along (not in a demo yet)"));
             std::cout<<"HISTORY begins: map "<<history_header.map<<", "<<history_header.physics<<", spawn "<<(history_header.spawn.empty()?"the map's":history_header.spawn)
                      <<", living world "<<(history_header.living_world?"on":"off")<<", "<<history_header.world.size()<<" prop line(s)\n";
         };
