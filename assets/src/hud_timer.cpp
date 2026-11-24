@@ -51,6 +51,40 @@ void HudTimerScreen::set_time(std::optional<float> seconds) {
     last_ = *seconds;
     if (second_changed) state(3);
 }
+void HudTimerScreen::set_text(std::optional<std::string> text, bool red) {
+    if (!text) {
+        if (shown_) { state(2); shown_ = false; player_->root().set_visible(false); }
+        text_.reset();
+        return;
+    }
+    const bool changed = !text_ || *text_ != *text || red_ != red;
+    text_ = std::move(text);
+    red_ = red;
+    if (!shown_) { player_->root().set_visible(true); state(1); shown_ = true; state(5); }
+    if (changed) state(3);
+}
+void HudTimerScreen::place(float x, float y, float scale) {
+    auto& root = player_->root();
+    if (!authored_) {
+        authored_ = std::array<float, 2>{640.f, 632.f}; // (the clip's place in the retail movie, if the lookup finds nothing)
+        root.for_each_child([&](const AptInstance& c) { if (c.name() == "mcTextTimer") authored_ = std::array<float, 2>{c.x(), c.y()}; });
+    }
+    const float s = scale / 100.f;
+    root.set_xscale(scale);
+    root.set_yscale(scale);
+    root.set_x(x - s * (*authored_)[0]);
+    root.set_y(y - s * (*authored_)[1]);
+}
+std::string HudTimerScreen::font_codes() const {
+    std::string out;
+    for (const auto& [family, binding] : movie_->fonts) {
+        out += family + ":";
+        for (const auto& [code, glyph] : binding.metrics.character_map)
+            if (code > 0x7E) { char hex[16]; std::snprintf(hex, sizeof hex, " %04X", static_cast<unsigned>(code)); out += hex; }
+        out += "; ";
+    }
+    return out;
+}
 void HudTimerScreen::update(double seconds) {
     const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
     clock_ += std::max(0., seconds);
@@ -75,7 +109,7 @@ std::string HudTimerScreen::describe() const {
     walk(root, 0);
     return out;
 }
-void HudTimerScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { if (shown_) player_->render(v, b); }
+void HudTimerScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { if (shown_ && !blank_) player_->render(v, b); }
 AptValue HudTimerScreen::global(std::string_view name) {
     for (const char* object : {"ScreenManager", "HUDComponents"}) if (name == object) return AptValue::path("_global." + std::string(name));
     if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
@@ -92,6 +126,7 @@ AptValue HudTimerScreen::get(const AptValue& object, std::string_view member) {
 AptValue HudTimerScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
     if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
     if (object.text == "_global.HUDComponents" && method == "Timer_GetData") {
+        if (text_) return AptValue::of(AptScript::make_array({AptValue::of(*text_), AptValue::of(red_ ? 0 : 1)})); // set_text (HOST)
         const float t = time_.value_or(0.f);
         return AptValue::of(AptScript::make_array({AptValue::of(timer_hud_text(t)), AptValue::of(t < 10.f ? 0 : 1)}));
     }

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "skate3/assets/apt_renderer.hpp"
+#include <array>
 #include <optional>
 #include <set>
+#include <string>
 
 namespace skate3::assets {
 // The original hud2/hudtimer movie (the challenge countdown / count-up timer, Sk8::HUD::TimerHUD).
@@ -16,6 +18,16 @@ public:
     ~HudTimerScreen() override;
     // Seconds left (or elapsed); nullopt hides the timer.
     void set_time(std::optional<float> seconds);
+    // HOST (Community Edition, the demo recording marker): the movie shows `text` instead of a timer reading, red (the
+    // movie's under-10-seconds colour, ScreenManager.mColour_Red) or white; nullopt hides it. The text is refreshed when it
+    // changes (state 3); no flash states.
+    void set_text(std::optional<std::string> text, bool red);
+    // HOST: not drawn for a moment while it stays up (a blink: no outro / intro).
+    void set_blank(bool blank) { blank_ = blank; }
+    // HOST: puts the timer's text (the movie's mcTextTimer clip, authored at the bottom centre) at (x, y) in stage units,
+    // `scale` percent of its size, by moving and scaling the movie's root (its own timeline never moves the root).
+    void place(float x, float y, float scale);
+    std::string font_codes() const; // diagnostics: every family and the non-ASCII codes it maps (the HUD's Futura Glow has no circle)
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     const std::set<std::string>& missing() const { return missing_; }
@@ -29,6 +41,9 @@ private:
     std::unique_ptr<AptPlayer> player_;
     AptValue screen_;
     std::optional<float> time_;
+    std::optional<std::string> text_;
+    bool red_{}, blank_{};
+    std::optional<std::array<float, 2>> authored_; // mcTextTimer's authored place (place)
     float last_ = -1.f;
     bool shown_{};
     double clock_{};

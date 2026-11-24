@@ -341,6 +341,17 @@ Whichever way a clip is verified, everything a tick reads that is not recorded m
 - The re-run cost of the world copy: in clip_long 10 copies of 1.1 M triangles (`DROPPER worlds synced`), a good share of
   a verify's time.
 
+### The recording marker (step 3)
+
+While a demo records: a red dot and the recording's time (its recorded ticks / 60) in the top right corner, through the
+retail `hud2/hudtimer` movie (the challenge timer: two more instances of it, `PauseMenuHost::set_recording_marker`). The
+HUD font (Futura Glow) has no circle character (`SKATE3_REC_MARKER_DIAG=1` lists the non-ASCII codes it maps: no U+25CF,
+no U+2022); Futura's full stop is a circle, so the dot is a red "." drawn at 300 % (the movie's red, `[1] == 0` of
+`Timer_GetData`), with the font's glow. `HudTimerScreen::set_text` / `place` / `set_blank` (HOST): any text, red or white;
+the clip moved and scaled by its root (the movie authors it at the bottom centre, 640, 632); a blink without the
+intro / outro. The dot goes off for half a second every four. Shown over menus too (the recording goes on); never in a
+rendered video. `SKATE3_REC_MARKER_XY=dot_x,dot_y,time_x,time_y,dot_scale` moves it for tests.
+
 ## To repeat
 
 ```

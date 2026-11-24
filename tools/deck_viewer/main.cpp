@@ -12860,6 +12860,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(demo_render)demo_notice_text.clear(); // nothing of the demo's own over the video
                     if(!demo_notice_text.empty()&&menu&&menu->hud_central_screen()&&!menu_up){ // the game's own central HUD text
                         menu->hud_central_screen()->show({demo_notice_text,0,"kAUDIOHOOK_NONE"},false);central_hide_at=hud_clock+3.0;demo_notice_text.clear();}
+                    // ==== demo files v2 ==== the recording marker: a red dot and the recording's time (its ticks) while a demo records
+                    if(menu)menu->set_recording_marker(demo_writer.is_open()&&!demo_render?std::optional<double>(static_cast<double>(demo_tick)/60.0):std::nullopt);
                 }
                 if(viewer.key_pressed(VK_F5)){ // ==== v10 bounce pop ==== F5: the 1.0 KnownAir dismount on / off (research/V10_BOUNCE_POP.md)
                     if(!demo_run)v10_bounce_pop=!v10_bounce_pop; // ==== demo files ==== a demo's set-up is fixed from its first tick
