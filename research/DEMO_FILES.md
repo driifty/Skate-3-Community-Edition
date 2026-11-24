@@ -309,6 +309,38 @@ the living world simply re-run; it needs what the snapshot needs anyway (every l
 a clean in-process map load (the process globals above reset, the profile's saved props in the header) and the menu
 events that change the game recorded. Its cost: a clip from late in a long session takes the re-run of that session.
 
+### The live game runs its world by ticks (common to both designs, 2026-11-24)
+
+Whichever way a clip is verified, everything a tick reads that is not recorded must repeat from the inputs:
+
+- `ticked_world` (main.cpp, on unless `SKATE3_FRAME_WORLD=1`): the props' upkeep and census after every tick
+  (`demo_props_after`), the off-board / respawn world copy swapped in 30 ticks after the tick that asked (the worker waited
+  for when late), the frame's ticks held at those points (`demo_hold`), in EVERY game, not only in a demo run.
+  `world_tick` counts the ticks for the copy's due tick. The `--record` PNG path (one tick a frame) keeps the per-frame
+  upkeep (`world_untracked_ticks`).
+- The living world's simulation is one lambda, `lw_sim(dt)` (the census, spawns, the pedestrians', vehicles' and AI skaters'
+  steps, the skater's contacts, the shapes handed to the next tick's solve), run after every tick; the frame keeps the
+  presentation (poses, voices, arrows, the taze effect). HOST: the AI skaters' spawn rings are measured from the skater
+  (`lw::System::set_ai_origin_player`), not from the drawn camera, which depends on the frame rate and the PC's camera
+  options. The living world stays on in demo runs; the header pins it (`living_world 1`) and the ambient cast drawn at
+  start-up (`set lw_cast a,b,c`: the playback draws it again with `--lw-ai-cast`). Called pros and a mission's leader stay
+  out of a demo for now.
+- Found on the way: `world_dmos = off` in a config.ini (the user's test folder has it) removes the street props, which a
+  demo did not pin: a demo recorded with props played back without them (not verified from tick 642). The header now has
+  `set world_dmos 0|1` and a playback starts with `--world-dmos` / `--no-world-dmos` after the config.
+- Measured (hidden, a copy of the user's real profile, clip_long 42 s, University spawn):
+  - the world by ticks, no living world: recorded, verified in a new process, all 2522 ticks.
+  - living world ON (15 pedestrians, 3 ambient AI skaters, a pedestrian knocked down by contact): two live recordings of
+    the same script are identical, all 2521 rows; the verify on the same profile copy: all 2521 ticks, and the
+    population's own state (`SKATE3_LW_HASH=1`: `LW_HASH tick N <pedestrians> <vehicles> <AI skaters> <the rest>`) equal on
+    every tick. Before this change the same test parted at tick 2131 (research above).
+  - the same demo verified on an EMPTY profile: not verified from tick 230, the population different from its first
+    update. The career's sign-up characters stand in the world by the profile's progress (SKATER.P), and the empty
+    profile had other ones (`SIGNUP_CHARACTER` lines). So the career progress at the clip's start is an input too: a
+    clip has to carry it (not done yet; with the snapshot design it would be part of the snapshot).
+- The re-run cost of the world copy: in clip_long 10 copies of 1.1 M triangles (`DROPPER worlds synced`), a good share of
+  a verify's time.
+
 ## To repeat
 
 ```

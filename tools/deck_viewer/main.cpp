@@ -2226,6 +2226,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // demo_copy_delay ticks later (waited for if the worker is not done): demo_hold ends a frame's ticks at those two points
         // so the frame's own code does both.
         bool demo_hold=false;std::optional<std::uint64_t> demo_copy_due;constexpr std::uint64_t demo_copy_delay=30;
+        // ==== demo files v2 ==== the live game runs its world by TICKS, always (research/DEMO_FILES.md "Version 2"): the props'
+        // upkeep and census once after every tick, the off-board world copy swapped in demo_copy_delay ticks after the tick that
+        // asked (the worker waited for if it is late), the frame's ticks held at those points (demo_hold). Before, a live game did
+        // them once per rendered frame and by the clock, so no run could be reproduced from its inputs unless it was a demo run.
+        // A clip may now start at any tick of any session. SKATE3_FRAME_WORLD=1: the old per-frame upkeep (A/B comparisons).
+        // world_tick: the ticks this run has played through that path (the copy's due tick counts on it).
+        static const bool ticked_world=[]{char* e=nullptr;std::size_t n=0;const bool old=_dupenv_s(&e,&n,"SKATE3_FRAME_WORLD")==0&&e&&*e=='1';std::free(e);return !old;}();
+        std::uint64_t world_tick=0;bool world_untracked_ticks=false; // (a frame whose ticks did not go through demo_recorded_tick: per-frame upkeep)
         bool demo_done=false,demo_travel=false;std::string demo_notice_text;
         // ==== demo render ==== --demo-play FILE with --render WxH / --fps N / --output FILE: the demo played into a video
         // (video_writer.hpp). Every video frame is drawn, however long that takes: the game runs slower (or faster) than real time
@@ -2574,6 +2582,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-park-grinds"){host_park_grinds=true;options.park_rails_in_map=true;continue;} // ==== park grinds ==== diagnostic: the old behaviour
             if(arg=="--park-edit-timing"){park_edit_timing=true;park_session::trace_hash=true;continue;}
             if(arg=="--park-edit-realtime"){park_edit_realtime=true;continue;}
+            if(arg=="--world-dmos"){world_dmos::enabled=true;continue;} // ==== demo files v2 ==== a played demo's header: the street props as recorded
             if(arg=="--no-world-dmos"){world_dmos::enabled=false;continue;} // ==== world DMOs ==== HOST diagnostic: the open world without its streamed DMOs
             if(arg=="--world-dmo-trace"){world_dmos::trace=true;continue;} // ==== world DMOs ==== one line per census spawn / cull
             if(arg=="--script-realtime"){script_live=true;script_realtime=true;continue;} // HOST diagnostic: the script on real-time ticks (audio tests)
@@ -3293,8 +3302,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // replayed yet, and one bump from them would end the playback's match (measured, research/DEMO_FILES.md), so they stay
         // off while a demo records as well: what was skated is what plays back.
         const bool demo_run=demo_record_path.has_value()||demo_play_path.has_value();
-        if(demo_run&&(lw_enabled||!lw_skate_with.empty()))std::cout<<"DEMO: pedestrians, traffic and other skaters stay off while a demo records or plays (they are not replayed yet)\n";
-        if(scene_picker||no_living_world||demo_run)lw_enabled=false;
+        // ==== demo files v2 ==== with the world running by ticks the population repeats from the inputs: it stays on in a demo (the
+        // called pros and a mission's leader still stay out of one).
+        if(demo_run&&!ticked_world&&(lw_enabled||!lw_skate_with.empty()))std::cout<<"DEMO: pedestrians, traffic and other skaters stay off while a demo records or plays (they are not replayed yet)\n";
+        if(scene_picker||no_living_world||(demo_run&&!ticked_world))lw_enabled=false;
         // A played demo is somebody's recorded run with their skater: nothing of it (stats, spots, settings changed while it
         // plays) goes into the player's save, for the rest of this process.
         if(demo_play_path)assets::ProfileSave::set_frozen(true);
@@ -3387,6 +3398,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== living world ==== --living-world without test flags: the population system (living_world_system.hpp): the
         // district census (<map>.s3census) and RAIN roads (<map>.s3rain) from tools/livingworld/pack_population.py, one
         // slot per census recipe (pedestrians, vehicles), the ambient AI skaters (+ a retail board each).
+        std::string lw_cast_line; // ==== demo files v2 ==== the ambient AI skaters drawn at start-up (recipes, comma separated): a demo's "set lw_cast"
         std::optional<lw::System> lw_system;std::optional<lw::Census> lw_census;std::optional<lw::Roads> lw_roads;std::optional<lw::NavMesh> lw_nav;
         const std::size_t lw_system_first=options.extra_actor_models.size();
         if(lw_enabled&&lw_peds&&lw_test_specs.empty()&&lw_car_count==0&&lw_test_ai.empty()&&options.skinned_character_model)try{
@@ -3429,7 +3441,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(ais.size()>=kAmbientCast)break;
                     const auto model=marquee_recipe_model(c.recipe,options.game_big_dir);
                     if(!model)continue;
-                    ais.push_back(*model);lw_cast_regular[c.recipe]=c.regular;cast+=(cast.empty()?"":", ")+c.recipe;}
+                    ais.push_back(*model);lw_cast_regular[c.recipe]=c.regular;cast+=(cast.empty()?"":", ")+c.recipe;lw_cast_line+=(lw_cast_line.empty()?"":",")+c.recipe;}
                 std::cout<<"LIVING_WORLD AI skaters: "<<usable<<" usable ambient characters in db.big (characters_marquee), cast of "<<ais.size()<<" built from marquee.big: "<<(cast.empty()?"none":cast)<<'\n';
             }
             if((policy.ambient_ai&&!ais.empty()||!called.empty()||!lw_leader_model.empty())&&!lw_skaters){
@@ -12430,12 +12442,119 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(const auto* actor=lab.skater())for(std::size_t i=0;i<actor->state.parts.size();++i)dump_words("part",i,actor->state.parts[i].body);
 #endif
         };
+        // ==== demo files v2 ==== the living world's simulation: everything that reads or writes the population's state (the census,
+        // spawns, the pedestrians', vehicles' and AI skaters' steps, the skater's contacts with them, the shapes handed to the next
+        // tick's solve). With the world running by ticks (ticked_world) it runs after every tick for that one tick, so the population
+        // repeats from the same inputs (before, it ran once a rendered frame for that frame's ticks, and placed the AI skaters round
+        // the drawn camera); else once a frame as before (SKATE3_FRAME_WORLD=1). The frame keeps the presentation: poses, voices, arrows.
+        lw::Settings lw_settings_last;std::array<float,3> lw_at_last{},lw_velocity_last{};
+        const auto lw_sim=[&](float dt){
+            if(!lw_system)return;
+            lw_system->set_ai_origin_player(ticked_world); // HOST: the AI skaters' spawn rings round the skater, not the drawn camera
+            lw::Settings& settings=lw_settings_last;settings=lw::Settings{};
+            settings.zombie=session.cheats.zombie&&session.active; // ==== cheat codes ==== IsZombieMode 826C1438 (free skate && flag)
+            settings.miniskaters=session.cheats.miniskaters&&session.active;settings.hoverboards=session.cheats.hoverboards&&session.active; // the pose pass 0x8278E270 runs on every skater
+            settings.player_character=session.active?session.recipe:character_model.stem().string(); // IsRecipeUsedByPlayer 82461790
+            if(menu){auto& m=menu->freeskate_options_model(); // normalized densities -> the sliders' ten bars (825AD680 / 825AD6F8)
+                settings.traffic=assets::FreeSkateOptionsScreen::displayed_bars(m.traffic);settings.pedestrians=assets::FreeSkateOptionsScreen::displayed_bars(m.pedestrians);settings.ai_skaters=m.ai_skaters;}
+            const auto& d=lab.body();
+            // The skater the population reacts to is local_skater: the board while the skater is on it or beside it,
+            // the skater's own body once he's away from it. Before 2026-11-12 this was always the board, so a ragdoll or a
+            // walker away from it touched nobody: the capsules were placed round the board, and the contact speed was the board's.
+            const auto local=local_skater(lab);
+            lw_at_last=local.position;lw_velocity_last=local.velocity;const auto& lw_at=lw_at_last;const auto& lw_velocity=lw_velocity_last;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            // ==== skater contact ==== the shapes the board or the skater touched in the ticks since they were placed:
+            // a pedestrian's capsules (Pedestrian::OnEntityCollision), an AI skater's, a vehicle's box (Vehicle::OnEntityCollision)
+            lw_system->set_physics_contacts(lab.skater()!=nullptr);
+            // ==== board hits ==== (user 2026-11-21: "I can hit people with my board") TU3 has no swing: a thrown (RT) or loose
+            // board hits a pedestrian through physics, as the skater's body (Pedestrian::OnEntityCollision 82E38FB8: the board's
+            // owner is the player, flag 0x40; research bugfix-nov20b-boardhit.md). A board-only contact closes at the BOARD's
+            // speed from the board's place (the thrower may stand still: his own speed is under the 0.3 m/s floor).
+            const std::array<float,3> board_at{f(d[4]),f(d[5]),f(d[6])},board_velocity{f(d[8]),f(d[9]),f(d[10])};
+            if(dt>0.f){const auto& touches=lab.external_touches();
+                for(std::size_t k=0;k<touches.size()&&k<lw_shape_owners.size();++k)if(touches[k].board||touches[k].skater){const auto& owner=lw_shape_owners[k];
+                    const bool board_only=touches[k].board&&!touches[k].skater;
+                    if(owner.kind==0)lw_system->touched(owner.index,board_only,board_only?board_at:lw_at,board_only?board_velocity:lw_velocity,owner.arm);
+                    else if(owner.kind==1)lw_system->ai_touched(owner.index,touches[k].skater&&!owner.arm,lw_at,lw_velocity);
+                    else if(owner.kind==2)lw_system->vehicle_touched(owner.index);}} // kind 3: a Party Play waiting player (the tick loop)
+#endif
+#if defined(SKATE3_HAS_MISSIONS)
+            if(lw_system->signup_characters()&&mission_host){ // ==== challenge sign-up characters ==== (research/CHALLENGE_SIGNUP_CHARACTERS.md)
+                const auto* running=mission_host->active_mission();
+                // ==== career story ==== by default read from the retail vaults (challenge_local_data Bool 16E7E79B28332502,
+                // mission_npcs.hpp); the converted list only with --mission-bundle
+                const std::set<std::string>& keep_others=mission_npc_tables(options.game_big_dir,mission_bundle_explicit).keep_others;
+                { // ==== Anywhere photos ==== follow the placed photographer
+                    static std::uint64_t photographer_seen=~0ull;
+                    if(mission_host->photographer_version()!=photographer_seen){photographer_seen=mission_host->photographer_version();
+                        if(const auto& p=mission_host->photographer()){Mat4 m{};for(int k=0;k<16;++k)m[k]=(*p)[k];lw_system->move_signup("anywhere:photographer",m);}}
+                }
+                lw_system->update_signups(dt,{f(d[4]),f(d[5]),f(d[6])},[&](const std::string& id){
+                    if(id=="anywhere:photographer")return mission_host->photographer().has_value();
+                    return mission_host->challenge_signup_shown(id);},running?running->id:std::string{},
+                    [&](float x,float y,float z,float depth)->std::optional<float>{if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y;return std::nullopt;},
+                    running&&keep_others.contains(running->id));}
+#endif
+            lw_system->set_skater_down(state==PS::WipeoutGround||state==PS::Teleporting); // ==== zombie takedown ==== Actor::IsWipedOut (ChaseeIsWipedOut)
+            lw_system->update(dt,lw_at,lw_velocity,settings,[&](float x,float y,float z,float depth)->std::optional<float>{
+                if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
+                return std::nullopt;});
+            if(const auto taken=lw_system->take_takedown())lw_takedown=taken; // ==== zombie takedown ==== the next tick bails the skater
+            { // ==== demo files v2 ==== diagnostics SKATE3_LW_HASH=1: the population's state after this update (two runs: where they part)
+                static const bool lw_hash=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_LW_HASH")==0&&e&&*e=='1';std::free(e);return on;}();
+                if(lw_hash){const auto lh=lw_system->state_hash();std::size_t touched=0;for(const auto& k:lab.external_touches())touched+=(k.board||k.skater)?1u:0u;
+                    std::cout<<"LW_HASH tick "<<world_tick<<std::hex<<' '<<lh[0]<<' '<<lh[1]<<' '<<lh[2]<<' '<<lh[3]<<std::dec<<" dt "<<dt<<" touched "<<touched<<" at "<<lw_at[0]<<','<<lw_at[2]<<'\n';}
+            }
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(dt>0.f&&lab.skater()){ // ==== skater contact ==== the bodies near the skater for the next ticks (HOST ranges: 5 m, vehicles 12 m)
+                std::vector<research::DeckLab::ExternalCapsule> capsules;std::vector<research::DeckLab::ExternalBox> boxes;lw_shape_owners.clear();
+                const auto capsule=[&](const lw::System::Capsule& c,int kind){
+                    capsules.push_back({{c.a[0],c.a[1],c.a[2]},{c.b[0],c.b[1],c.b[2]},c.radius,c.mass,{c.velocity[0],c.velocity[1],c.velocity[2]},c.group});lw_shape_owners.push_back({kind,c.ped,c.arm});};
+                for(const auto& c:lw_system->skater_collision(lw_at,5.f))capsule(c,0);
+                { // ==== board hits ==== a board away from the skater (thrown, rolling off) meets the pedestrians round it too
+                    const auto& bd=lab.body();const std::array<float,3> board{f(bd[4]),f(bd[5]),f(bd[6])};
+                    if(std::hypot(board[0]-lw_at[0],board[1]-lw_at[1],board[2]-lw_at[2])>3.f){
+                        std::set<std::size_t> have;for(std::size_t k=0;k<lw_shape_owners.size();++k)if(lw_shape_owners[k].kind==0)have.insert(lw_shape_owners[k].index);
+                        std::size_t added=0;
+                        for(const auto& c:lw_system->skater_collision(board,5.f))if(!have.contains(c.ped)){capsule(c,0);++added;}
+                        static const bool trace=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_TRACE_BOARD_HITS")==0&&v;std::free(v);return on;}();
+                        if(trace)std::cout<<"BOARD_AWAY tick "<<lab.ticks()<<" board "<<board[0]<<','<<board[1]<<','<<board[2]<<" velocity "<<f(bd[8])<<','<<f(bd[9])<<','<<f(bd[10])
+                                         <<" skater "<<lw_at[0]<<','<<lw_at[2]<<"; pedestrian capsules added "<<added<<'\n';}
+                }
+                for(const auto& c:lw_system->ai_collision(lw_at,5.f))capsule(c,1);
+#if defined(SKATE3_HAS_MISSIONS)
+                // ==== Party Play ==== the waiting players' shapes after the population's (owner kind 3; the external order is the
+                // capsules, then the boxes)
+                const std::size_t party_capsules_at=capsules.size();
+                for(const auto& c:party_shapes.capsules){capsules.push_back(c);lw_shape_owners.push_back({3,0});}
+#endif
+                for(const auto& b:lw_system->vehicle_collision(lw_at,12.f)){
+                    boxes.push_back({{b.centre[0],b.centre[1],b.centre[2]},{b.x[0],b.x[1],b.x[2]},{b.y[0],b.y[1],b.y[2]},{b.z[0],b.z[1],b.z[2]},{b.half[0],b.half[1],b.half[2]},b.mass,
+                        {b.velocity[0],b.velocity[1],b.velocity[2]},8u});lw_shape_owners.push_back({2,b.car});}
+#if defined(SKATE3_HAS_MISSIONS)
+                const std::size_t party_boxes_at=capsules.size()+boxes.size();
+                for(const auto& b:party_shapes.boxes){boxes.push_back(b);lw_shape_owners.push_back({3,0});}
+                party_ext_ghost.assign(lw_shape_owners.size(),-1);party_ext_part.assign(lw_shape_owners.size(),-1);
+                for(std::size_t k=0;k<party_shapes.capsules.size();++k){party_ext_ghost[party_capsules_at+k]=party_shape_ghost_capsule[k];party_ext_part[party_capsules_at+k]=party_shapes.capsule_part[k];}
+                for(std::size_t k=0;k<party_shapes.boxes.size();++k){party_ext_ghost[party_boxes_at+k]=party_shape_ghost_box[k];party_ext_part[party_boxes_at+k]=party_shapes.box_part[k];}
+#endif
+                lab.set_external_shapes(capsules,boxes);
+                lw_shapes_given=capsules.size()+boxes.size();lw_boxes_given=boxes.size();
+                if(!boxes.empty()&&lw_box_trace<3){++lw_box_trace;const auto& b=boxes.front(); // diagnostics: the first vehicle boxes handed to the solve
+                    std::cout<<"LIVING_WORLD vehicle box: centre "<<b.centre.x<<','<<b.centre.y<<','<<b.centre.z<<" half "<<b.half.x<<','<<b.half.y<<','<<b.half.z<<" mass "<<b.mass
+                        <<"; shapes given "<<lw_shapes_given<<", in the solve "<<lab.external_count()<<"; skater at "<<lw_at[0]<<','<<lw_at[1]<<','<<lw_at[2]<<'\n';}}
+#endif
+        };
         bool demo_props_begun=false;
         const auto demo_props_before=[&]{if(!demo_props_begun){demo_props_begun=true;dropper_live::physics_tick(viewer,options.map.stem().string(),0.0);}};
-        const auto demo_props_after=[&]{dropper_live::physics_tick(viewer,options.map.stem().string(),1.0/60.0);world_dmo_census();
-            if(dropper_live::dirty||dropper_live::census_dirty||(demo_copy_due&&demo_tick>=*demo_copy_due))demo_hold=true;};
+        const auto demo_props_after=[&]{++world_tick;dropper_live::physics_tick(viewer,options.map.stem().string(),1.0/60.0);world_dmo_census();
+            if(ticked_world)lw_sim(static_cast<float>(lab.timestep())); // ==== demo files v2 ==== the living world, this tick
+            if(dropper_live::dirty||dropper_live::census_dirty||(demo_copy_due&&world_tick>=*demo_copy_due))demo_hold=true;};
         const auto demo_recorded_tick=[&](float push,float steer,float brake,const auto& run){
-            if(!demo_writer.is_open()){run();return;}
+            if(!demo_writer.is_open()){
+                if(!ticked_world){run();return;}
+                demo_props_before();run();demo_props_after();return;}
             demo_props_before();
             viewer::demo::Row r;r.push=push;r.steer=steer;r.brake=brake;if(graph)r.camera=graph->camera_basis();
             run();
@@ -12493,6 +12612,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(skater_setup.custom){h.set("stance",skater_setup.regular?"regular":"goofy");h.set("style",std::to_string(skater_setup.style));
                         h.set("animation_style",std::to_string(skater_setup.animation_style));h.set("posture",std::to_string(skater_setup.posture));
                         h.set("gestures",std::to_string(skater_setup.gestures[0])+' '+std::to_string(skater_setup.gestures[1])+' '+std::to_string(skater_setup.gestures[2])+' '+std::to_string(skater_setup.gestures[3]));}}
+                h.set("world_dmos",world_dmos::enabled?"1":"0"); // ==== demo files v2 ==== the street props are part of the world a run hits
+                if(h.living_world&&!lw_cast_line.empty())h.set("lw_cast",lw_cast_line); // the ambient AI skaters drawn at start-up
                 h.set("v10_bounce_pop",v10_bounce_pop?"1":"0");h.set("speed_wobble_strength",setup_hex(speed_wobble_strength));h.set("speed_wobble_start",setup_hex(speed_wobble_start));
             }
             if(!character_model.empty()){auto text=std::filesystem::path(character_model);text.replace_extension(".profile.txt"); // the skater as built: beside his model
@@ -15822,7 +15943,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     tick_pads={};tick_pads[0]=gs::PadState{rs.buttons,rs.left_trigger,rs.right_trigger,rs.left_x,rs.left_y,rs.right_x,rs.right_y,false};tick_device=0;
                     const viewer::host::RawPad raw{rs.left_x,(rs.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(rs.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,rs.left_y,rs.right_x,rs.right_y};
                     const auto script_pad=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-                    control_tick(0.f,script_pad.steer,script_pad.brake);camera_tick(0.f,script_pad.steer);steps=1;
+                    control_tick(0.f,script_pad.steer,script_pad.brake);camera_tick(0.f,script_pad.steer);steps=1;world_untracked_ticks=true;
                     char name[32];std::snprintf(name,sizeof name,"frame_%05llu.png",static_cast<unsigned long long>(record_tick));
                     if(record_dir&&(record_only.empty()||record_only.contains(record_tick)))viewer.request_screenshot(*record_dir/name);
                     ++record_tick;
@@ -16010,16 +16131,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         world_copy=std::move(job);};
                     std::optional<skate3::viewer::frame_profile::Scope> profile_copy;if(dropper_live::dirty||world_copy)profile_copy.emplace(skate3::viewer::frame_profile::world_copy); // HOST diagnostic
                     // ==== demo files ==== a running demo: started after the tick that asked, swapped in demo_copy_delay ticks later
-                    const bool demo_copies=dropper_live::demo_mode&&(demo_writer.is_open()||(demo_file&&!demo_done));
+                    const bool demo_copies=(ticked_world&&!world_untracked_ticks)||(dropper_live::demo_mode&&(demo_writer.is_open()||(demo_file&&!demo_done)));
                     if(dropper_live::dirty&&!(park_editor::hand&&park_editor::hand->active())){
                         dropper_live::dirty=false;
                         if(world_copy)copy_again=true; // one is building: the next copy starts when it is done
                         else{const auto t0=std::chrono::steady_clock::now();start_world_copy();++park_session::frame_cost.syncs;park_session::frame_cost.sync_ms+=park_session::elapsed_ms(t0);
-                            if(demo_copies)demo_copy_due=demo_tick+demo_copy_delay;}
+                            if(demo_copies)demo_copy_due=world_tick+demo_copy_delay;}
                     }
                     if(!demo_copies)demo_copy_due.reset(); // the demo ended with a copy on its way: it comes in by the clock like any other
-                    if(world_copy&&demo_copies&&demo_copy_due&&demo_tick>=*demo_copy_due)world_copy->world.wait(); // its tick: the worker is waited for
-                    if(world_copy&&(demo_copies?(!demo_copy_due||demo_tick>=*demo_copy_due):world_copy->world.wait_for(std::chrono::seconds(0))==std::future_status::ready)){
+                    if(world_copy&&demo_copies&&demo_copy_due&&world_tick>=*demo_copy_due)world_copy->world.wait(); // its tick: the worker is waited for
+                    if(world_copy&&(demo_copies?(!demo_copy_due||world_tick>=*demo_copy_due):world_copy->world.wait_for(std::chrono::seconds(0))==std::future_status::ready)){
                         if(demo_copies){world_copy->world.wait();demo_copy_due.reset();}
                         const auto t0=std::chrono::steady_clock::now();
                         auto job=std::move(*world_copy);world_copy.reset();
@@ -16052,7 +16173,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                  <<job.snapshot_ms<<" ms, swap "<<ms(t0,t1)<<" ms, grab registry "<<ms(t1,t2)<<" ms, grinds "<<ms(t2,t3)<<" ms; the copy was ready "<<ms(job.began,t0)<<" ms after the change (worker)\n";
                         ++park_session::frame_cost.syncs;park_session::frame_cost.sync_ms+=park_session::elapsed_ms(t0);
                         if(std::exchange(copy_again,false)){const auto t4=std::chrono::steady_clock::now();start_world_copy();park_session::frame_cost.sync_ms+=park_session::elapsed_ms(t4);
-                            if(demo_copies)demo_copy_due=demo_tick+demo_copy_delay;}
+                            if(demo_copies)demo_copy_due=world_tick+demo_copy_delay;}
                     }
                     profile_copy.reset();
                     if(dropper_live::census_dirty&&!dropper_live::dirty&&!(park_editor::hand&&park_editor::hand->active())){ // ==== world DMOs ==== a census change
@@ -16679,56 +16800,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!lw_pedestrians.empty()||!lw_vehicles.empty()||!lw_ai_skaters.empty()||lw_system){const skate3::viewer::frame_profile::Scope profile_lw(skate3::viewer::frame_profile::living_world); // ==== living world ==== advance by the physics ticks since the last frame, then pose
                     const auto ticks=lab.ticks();const float dt=static_cast<float>(ticks-std::min(ticks,lw_last_tick))*lab.timestep();lw_last_tick=ticks;
                     if(lw_system){ // the population at the Free Play sliders' density (pause menu FreeSkateOption model)
-                        lw::Settings settings;
-                        settings.zombie=session.cheats.zombie&&session.active; // ==== cheat codes ==== IsZombieMode 826C1438 (free skate && flag)
-                        settings.miniskaters=session.cheats.miniskaters&&session.active;settings.hoverboards=session.cheats.hoverboards&&session.active; // the pose pass 0x8278E270 runs on every skater
-                        settings.player_character=session.active?session.recipe:character_model.stem().string(); // IsRecipeUsedByPlayer 82461790
-                        if(menu){auto& m=menu->freeskate_options_model(); // normalized densities -> the sliders' ten bars (825AD680 / 825AD6F8)
-                            settings.traffic=assets::FreeSkateOptionsScreen::displayed_bars(m.traffic);settings.pedestrians=assets::FreeSkateOptionsScreen::displayed_bars(m.pedestrians);settings.ai_skaters=m.ai_skaters;}
-                        const auto& d=lab.body();
-                        // The skater the population reacts to is local_skater: the board while the skater is on it or beside it,
-                        // the skater's own body once he's away from it. Before 2026-11-12 this was always the board, so a ragdoll or a
-                        // walker away from it touched nobody: the capsules were placed round the board, and the contact speed was the board's.
-                        const auto local=local_skater(lab);
-                        const std::array<float,3> lw_at=local.position,lw_velocity=local.velocity;
-#if defined(SKATE3_HAS_SKATER_DRIVES)
-                        // ==== skater contact ==== the shapes the board or the skater touched in the ticks since they were placed:
-                        // a pedestrian's capsules (Pedestrian::OnEntityCollision), an AI skater's, a vehicle's box (Vehicle::OnEntityCollision)
-                        lw_system->set_physics_contacts(lab.skater()!=nullptr);
-                        // ==== board hits ==== (user 2026-11-21: "I can hit people with my board") TU3 has no swing: a thrown (RT) or loose
-                        // board hits a pedestrian through physics, as the skater's body (Pedestrian::OnEntityCollision 82E38FB8: the board's
-                        // owner is the player, flag 0x40; research bugfix-nov20b-boardhit.md). A board-only contact closes at the BOARD's
-                        // speed from the board's place (the thrower may stand still: his own speed is under the 0.3 m/s floor).
-                        const std::array<float,3> board_at{f(d[4]),f(d[5]),f(d[6])},board_velocity{f(d[8]),f(d[9]),f(d[10])};
-                        if(dt>0.f){const auto& touches=lab.external_touches();
-                            for(std::size_t k=0;k<touches.size()&&k<lw_shape_owners.size();++k)if(touches[k].board||touches[k].skater){const auto& owner=lw_shape_owners[k];
-                                const bool board_only=touches[k].board&&!touches[k].skater;
-                                if(owner.kind==0)lw_system->touched(owner.index,board_only,board_only?board_at:lw_at,board_only?board_velocity:lw_velocity,owner.arm);
-                                else if(owner.kind==1)lw_system->ai_touched(owner.index,touches[k].skater&&!owner.arm,lw_at,lw_velocity);
-                                else if(owner.kind==2)lw_system->vehicle_touched(owner.index);}} // kind 3: a Party Play waiting player (the tick loop)
-#endif
-#if defined(SKATE3_HAS_MISSIONS)
-                        if(lw_system->signup_characters()&&mission_host){ // ==== challenge sign-up characters ==== (research/CHALLENGE_SIGNUP_CHARACTERS.md)
-                            const auto* running=mission_host->active_mission();
-                            // ==== career story ==== by default read from the retail vaults (challenge_local_data Bool 16E7E79B28332502,
-                            // mission_npcs.hpp); the converted list only with --mission-bundle
-                            const std::set<std::string>& keep_others=mission_npc_tables(options.game_big_dir,mission_bundle_explicit).keep_others;
-                            { // ==== Anywhere photos ==== follow the placed photographer
-                                static std::uint64_t photographer_seen=~0ull;
-                                if(mission_host->photographer_version()!=photographer_seen){photographer_seen=mission_host->photographer_version();
-                                    if(const auto& p=mission_host->photographer()){Mat4 m{};for(int k=0;k<16;++k)m[k]=(*p)[k];lw_system->move_signup("anywhere:photographer",m);}}
-                            }
-                            lw_system->update_signups(dt,{f(d[4]),f(d[5]),f(d[6])},[&](const std::string& id){
-                                if(id=="anywhere:photographer")return mission_host->photographer().has_value();
-                                return mission_host->challenge_signup_shown(id);},running?running->id:std::string{},
-                                [&](float x,float y,float z,float depth)->std::optional<float>{if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y;return std::nullopt;},
-                                running&&keep_others.contains(running->id));}
-#endif
-                        lw_system->set_skater_down(state==PS::WipeoutGround||state==PS::Teleporting); // ==== zombie takedown ==== Actor::IsWipedOut (ChaseeIsWipedOut)
-                        lw_system->update(dt,lw_at,lw_velocity,settings,[&](float x,float y,float z,float depth)->std::optional<float>{
-                            if(const auto hit=viewer.collision().debug_raycast({x,y,z},{0.f,-1.f,0.f},depth))return hit->point.y; // HOST ground probe
-                            return std::nullopt;});
-                        if(const auto taken=lw_system->take_takedown())lw_takedown=taken; // ==== zombie takedown ==== the next tick bails the skater
+                        // ==== demo files v2 ==== the simulation part (census, spawns, steps, contacts, the shapes for the next ticks) is
+                        // lw_sim: after every tick when the world runs by ticks, else here once a frame for the ticks it covered.
+                        if(!ticked_world)lw_sim(dt);
+                        const auto& settings=lw_settings_last;const auto& lw_velocity=lw_velocity_last;
                         { // ==== peds ==== the pedestrians' voices (ped_speech.hpp: livingworldspeech.big, played on an audio-state change)
                             static std::unique_ptr<viewer::ped_speech::Speaker> ped_voices;static bool ped_voices_tried=false;
                             static std::vector<lw::System::SpeechCue> ped_cues;
@@ -16819,45 +16894,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(lod_stats&&dt>0.f&&++lod_ticks%300==0)std::cout<<"LIVING_WORLD_LOD pedestrians "<<lw_system->pedestrian_slots()<<" at LOD 2 "
                                 <<lw_system->lod2_drawn()<<" switches "<<lw_system->lod_switches()<<'\n';
                         }
-#if defined(SKATE3_HAS_SKATER_DRIVES)
-                        if(dt>0.f&&lab.skater()){ // ==== skater contact ==== the bodies near the skater for the next ticks (HOST ranges: 5 m, vehicles 12 m)
-                            std::vector<research::DeckLab::ExternalCapsule> capsules;std::vector<research::DeckLab::ExternalBox> boxes;lw_shape_owners.clear();
-                            const auto capsule=[&](const lw::System::Capsule& c,int kind){
-                                capsules.push_back({{c.a[0],c.a[1],c.a[2]},{c.b[0],c.b[1],c.b[2]},c.radius,c.mass,{c.velocity[0],c.velocity[1],c.velocity[2]},c.group});lw_shape_owners.push_back({kind,c.ped,c.arm});};
-                            for(const auto& c:lw_system->skater_collision(lw_at,5.f))capsule(c,0);
-                            { // ==== board hits ==== a board away from the skater (thrown, rolling off) meets the pedestrians round it too
-                                const auto& bd=lab.body();const std::array<float,3> board{f(bd[4]),f(bd[5]),f(bd[6])};
-                                if(std::hypot(board[0]-lw_at[0],board[1]-lw_at[1],board[2]-lw_at[2])>3.f){
-                                    std::set<std::size_t> have;for(std::size_t k=0;k<lw_shape_owners.size();++k)if(lw_shape_owners[k].kind==0)have.insert(lw_shape_owners[k].index);
-                                    std::size_t added=0;
-                                    for(const auto& c:lw_system->skater_collision(board,5.f))if(!have.contains(c.ped)){capsule(c,0);++added;}
-                                    static const bool trace=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_TRACE_BOARD_HITS")==0&&v;std::free(v);return on;}();
-                                    if(trace)std::cout<<"BOARD_AWAY tick "<<lab.ticks()<<" board "<<board[0]<<','<<board[1]<<','<<board[2]<<" velocity "<<f(bd[8])<<','<<f(bd[9])<<','<<f(bd[10])
-                                                     <<" skater "<<lw_at[0]<<','<<lw_at[2]<<"; pedestrian capsules added "<<added<<'\n';}
-                            }
-                            for(const auto& c:lw_system->ai_collision(lw_at,5.f))capsule(c,1);
-#if defined(SKATE3_HAS_MISSIONS)
-                            // ==== Party Play ==== the waiting players' shapes after the population's (owner kind 3; the external order is the
-                            // capsules, then the boxes)
-                            const std::size_t party_capsules_at=capsules.size();
-                            for(const auto& c:party_shapes.capsules){capsules.push_back(c);lw_shape_owners.push_back({3,0});}
-#endif
-                            for(const auto& b:lw_system->vehicle_collision(lw_at,12.f)){
-                                boxes.push_back({{b.centre[0],b.centre[1],b.centre[2]},{b.x[0],b.x[1],b.x[2]},{b.y[0],b.y[1],b.y[2]},{b.z[0],b.z[1],b.z[2]},{b.half[0],b.half[1],b.half[2]},b.mass,
-                                    {b.velocity[0],b.velocity[1],b.velocity[2]},8u});lw_shape_owners.push_back({2,b.car});}
-#if defined(SKATE3_HAS_MISSIONS)
-                            const std::size_t party_boxes_at=capsules.size()+boxes.size();
-                            for(const auto& b:party_shapes.boxes){boxes.push_back(b);lw_shape_owners.push_back({3,0});}
-                            party_ext_ghost.assign(lw_shape_owners.size(),-1);party_ext_part.assign(lw_shape_owners.size(),-1);
-                            for(std::size_t k=0;k<party_shapes.capsules.size();++k){party_ext_ghost[party_capsules_at+k]=party_shape_ghost_capsule[k];party_ext_part[party_capsules_at+k]=party_shapes.capsule_part[k];}
-                            for(std::size_t k=0;k<party_shapes.boxes.size();++k){party_ext_ghost[party_boxes_at+k]=party_shape_ghost_box[k];party_ext_part[party_boxes_at+k]=party_shapes.box_part[k];}
-#endif
-                            lab.set_external_shapes(capsules,boxes);
-                            lw_shapes_given=capsules.size()+boxes.size();lw_boxes_given=boxes.size();
-                            if(!boxes.empty()&&lw_box_trace<3){++lw_box_trace;const auto& b=boxes.front(); // diagnostics: the first vehicle boxes handed to the solve
-                                std::cout<<"LIVING_WORLD vehicle box: centre "<<b.centre.x<<','<<b.centre.y<<','<<b.centre.z<<" half "<<b.half.x<<','<<b.half.y<<','<<b.half.z<<" mass "<<b.mass
-                                    <<"; shapes given "<<lw_shapes_given<<", in the solve "<<lab.external_count()<<"; skater at "<<lw_at[0]<<','<<lw_at[1]<<','<<lw_at[2]<<'\n';}}
-#endif
                         if(lw_camera_car)if(const auto car=lw_system->first_vehicle()){const Vec3 at{(*car)[12],(*car)[13],(*car)[14]};auto camera=viewer.camera();
                             camera.position=at+(inspection_offset?*inspection_offset:Vec3{5.f,2.5f,5.f});camera.look_at(at+(inspection_look?*inspection_look:Vec3{0.f,.8f,0.f}));viewer.set_camera(camera);}
                         if(lw_trace_due<=ticks){lw_trace_due=ticks+300;std::cout<<"LIVING_WORLD tick "<<ticks<<": "<<lw_system->active_pedestrians()<<" pedestrians, "<<lw_system->active_vehicles()<<" vehicles, "
@@ -18327,7 +18363,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             if(park_editor::screenshot_view)viewer.set_gameplay_camera(*park_editor::screenshot_view); // ==== skate.Park ==== Save Park's shot (0x82516598)
             dropper_live::trace_frame=viewer.presented_frames(); // DMO_DRAW lines
-            if(!(demo_writer.is_open()||(demo_file&&!demo_done))){ // ==== demo files ==== a running demo upkeeps the props per tick (demo_props_after)
+            if((!ticked_world||std::exchange(world_untracked_ticks,false))&&!(demo_writer.is_open()||(demo_file&&!demo_done))){ // ==== demo files ==== a running demo, and since v2 every game, upkeeps the props per tick (demo_props_after)
             dropper_live::physics_tick(viewer,options.map.stem().string(),options.screenshot?1.0/60.0:frame_seconds); // ==== DMO physics ====
             world_dmo_census(); // ==== world DMOs ==== (the first frame: the initial fill)
             }
@@ -18663,13 +18699,19 @@ static int demo_launch(std::vector<std::string>& arguments){
     arguments[2]=map.string();
     for(std::size_t i=3;i<arguments.size();){const auto& a=arguments[i];
         const bool value=a=="--spawn"||a=="--spawn-yaw"||a=="--physics-mode"||a=="--menu-open"||a=="--menu-screen"||a=="--menu-input"||a=="--demo-record"
-                         ||a=="--demo-start-at"||a=="--mission-inspect"||a=="--mission-entry-input"||(a=="--character"&&!header.profile.empty());
-        const bool flag=a=="--spawn-ground"||a=="--spawn-teleport"||a=="--living-world"||a=="--saved-skater"||a=="--default-skater";
+                         ||a=="--demo-start-at"||a=="--mission-inspect"||a=="--mission-entry-input"||(a=="--character"&&!header.profile.empty())||a=="--lw-ai-cast";
+        const bool flag=a=="--spawn-ground"||a=="--spawn-teleport"||a=="--living-world"||a=="--no-living-world"||a=="--saved-skater"||a=="--default-skater"
+                         ||a=="--world-dmos"||a=="--no-world-dmos";
         if(value||flag)arguments.erase(arguments.begin()+static_cast<std::ptrdiff_t>(i),arguments.begin()+static_cast<std::ptrdiff_t>(std::min(arguments.size(),i+(value?2u:1u))));else ++i;}
     arguments.insert(arguments.end(),{"--physics-mode",header.physics});
     if(!header.spawn.empty())arguments.insert(arguments.end(),{"--spawn",header.spawn});
     if(!header.yaw.empty())arguments.insert(arguments.end(),{"--spawn-yaw",header.yaw});
-    arguments.insert(arguments.end(),{"--menu-open","0","--no-living-world"});
+    arguments.insert(arguments.end(),{"--menu-open","0"});
+    // ==== demo files v2 ==== the living world runs by ticks and plays back with its start-up cast; the street props as recorded.
+    // (Last on the line: they win over this PC's config.ini, which the arguments before them read.)
+    if(header.living_world){arguments.push_back("--living-world");if(const auto* cast=header.setting("lw_cast"))arguments.insert(arguments.end(),{"--lw-ai-cast",*cast});}
+    else arguments.push_back("--no-living-world");
+    if(const auto* props=header.setting("world_dmos"))arguments.push_back(*props=="0"?"--no-world-dmos":"--world-dmos");
     std::cout<<"DEMO launch: "<<*file<<" (recorded by build "<<header.build<<"): map "<<map.string()<<", "<<header.physics<<", spawn "
              <<(header.spawn.empty()?"the map's":header.spawn)<<(header.yaw.empty()?"":" heading "+header.yaw)<<'\n';
     return -1;

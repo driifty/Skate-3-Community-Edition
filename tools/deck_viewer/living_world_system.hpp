@@ -29,6 +29,7 @@
 // lane change / parking decisions, the vision quad width, traffic lights (TU3: 4 global, 17 s cycle) and vehicle ground
 // fit (TU3: 3 rays; here: the road curve's height).
 #include "living_world.hpp"
+#include <bit>
 #include "skate3/io/long_path.hpp"
 #include "skate3/anim/abin.hpp"
 #include "skate3/anim/animation_banks.hpp"
@@ -955,7 +956,7 @@ public:
         }
         // The ambient AI passes measure from the camera (UpdateAmbientSkatersSpawning 8245C548 / unspawn 8245D520: the camera
         // or stream focus); the last posed camera, else the player. The 5 m spawn rejection is from the human skater.
-        update_ai(dt, eye_ && !diag_.drive ? *eye_ : player, player, effective);
+        update_ai(dt, eye_ && !diag_.drive && !ai_origin_player_ ? *eye_ : player, player, effective);
         if (diag_.events && frame_ % 30 == 0) // diagnostics: an AI skater under or far above the collision ground
             for (const auto& a : ais_) {
                 if (!a.active || a.airborne) continue;
@@ -1570,6 +1571,22 @@ public:
     void set_navmesh(const NavMesh* nav) { nav_ = nav; }
     std::size_t nav_paths() const { return nav_paths_; }
     std::size_t nav_failures() const { return nav_failures_; }
+    // ==== demo files v2 ==== diagnostics (main.cpp SKATE3_LW_HASH=1): FNV-1a hashes of the population's simulated state after an
+    // update: [0] pedestrians (on / off, mode, place), [1] vehicles, [2] AI skaters (place, velocity, line time), [3] the rest
+    // (the update count, the random stream's next draw). Two runs that differ show where first.
+    std::array<std::uint64_t, 4> state_hash() const {
+        std::array<std::uint64_t, 4> h;
+        h.fill(1469598103934665603ull);
+        const auto mix = [](std::uint64_t& v, std::uint32_t w) { v = (v ^ w) * 1099511628211ull; };
+        const auto mix_floats = [&](std::uint64_t& v, const auto& floats) { for (const float x : floats) mix(v, std::bit_cast<std::uint32_t>(x)); };
+        for (const auto& p : peds_) { mix(h[0], p.active ? 1u : 0u); if (p.active) { mix(h[0], static_cast<std::uint32_t>(p.mode)); mix_floats(h[0], p.actor.world); } }
+        for (const auto& c : cars_) { mix(h[1], c.active ? 1u : 0u); if (c.active) mix_floats(h[1], c.vehicle.world); }
+        for (const auto& a : ais_) { mix(h[2], a.active ? 1u : 0u); if (a.active) { mix_floats(h[2], a.actor.world); mix_floats(h[2], a.velocity); mix(h[2], std::bit_cast<std::uint32_t>(a.seconds)); } }
+        mix(h[3], static_cast<std::uint32_t>(frame_));
+        auto draw = rng_;
+        mix(h[3], static_cast<std::uint32_t>(draw()));
+        return h;
+    }
     std::size_t active_pedestrians() const { return count_active(peds_); }
     bool zombie_mode() const { return zombie_; } // ==== cheat codes ==== IsZombieMode as this system runs it (the cheat, or diagnostics zombie=1)
     // ==== cheat codes ==== the takedown's two ends on the skater. set_skater_down: Actor::IsWipedOut (the chase graph's ChaseeIsWipedOut:
@@ -4952,6 +4969,13 @@ private:
     std::array<float, 3> centre_{};         // the pedestrian census centre (shifted ahead with speed)
     std::array<float, 3> vehicle_centre_{}; // the vehicle census centre (shift 0: the skater)
     mutable std::optional<std::array<float, 3>> eye_; // the camera the population was last posed for (the AI origin)
+    bool ai_origin_player_ = false; // set_ai_origin_player
+public:
+    // ==== demo files v2 ==== HOST: the AI skaters' spawn / unspawn passes measure from the player instead of the last drawn camera
+    // (TU3: the camera or the stream focus). The drawn camera depends on the frame rate and the camera options of the PC, so a
+    // population that runs by ticks would not repeat from the same inputs; the skater is ~3 m from it.
+    void set_ai_origin_player(bool on) { ai_origin_player_ = on; }
+private:
     std::optional<std::array<float, 3>> drive_; // diagnostics drive=1: the stand-in the population follows
     std::array<float, 3> drive_velocity_{};
     float speed_kmh_ = 0.f;

@@ -15,8 +15,10 @@ there; the centre of the screen says "Recording demo". Press **F9** again to fin
 - The file is `demos\<map>-<date>-<time>.s3demo` beside `skate 3.exe` (the dev viewer: `local\demos` in its working
   folder).
 - The restart is the price of an exact playback: a demo has to begin the way a freshly started game begins.
-- While a demo records, the streets are empty: no pedestrians, traffic or other skaters (they are not replayed yet).
-  Street props (bins, cones, bike racks) are there, each where the map has it, and can be knocked around.
+- Pedestrians, traffic and the skaters riding around stay as you have them, and they play back with the demo (the game
+  runs them in step with its ticks). Players you called with Call Skater and a mission's leader are not in a demo yet.
+  Street props (bins, cones, bike racks) are there, each where the map has it, and can be knocked around; whether the
+  map's street props are on at all (`world_dmos` in config.ini) is kept in the demo.
 - The session marker works and is recorded.
 - Not in an online game or Party Play: there F9 only says "Demos record in Free Skate" (the restart would leave the
   session).
@@ -96,6 +98,8 @@ never the ones of the PC it plays on.
 - A demo plays back exactly only on the build that recorded it: any change to the physics changes the run. The header
   names the build.
 - Other PCs: the same exe should give the same run, but that is not yet tested across different processors.
-- Not recorded yet: pedestrians, traffic and other skaters; online play; challenges and their scoring; props you dropped
+- The career's sign-up characters stand in the world where your career progress puts them, and pedestrians react to
+  them: for now a demo with the living world plays back exactly only on a save with the same career progress.
+- Not recorded yet: called skaters; online play; challenges and their scoring; props you dropped
   or moved before recording.
 - The camera is the game's own, run again during playback with the camera options of the PC that plays the demo.
