@@ -31,8 +31,10 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
   Hidden-run checks in research/DEMO_FILES.md "The Replay Editor as the demo player". NOT done: the take's speed / colour
   channels in the video, the presentation track (estimated ~19 MB / 2 min without the street, ~180 MB with a busy one, before
   packing: not built; the editor plays the clip to get its frames). The cover is not drawn in hidden runs: not seen yet.
-- TEST FOLDER: still 300062 (286d3e9e): its game and launcher were open (the user), so it was not refreshed with 0480360a /
-  8aed1e98. Refresh: `python tools\make_test_folder.py --skip-launcher-build` once both are closed.
+- DONE (user: "a thing in the menu to load a demo file and it have a list of demos"): Load Demo in the Replay Editor's menu
+  (09799733): demos\ newest first, five a page; the picked one plays in this process, its editor at its end; leaving it goes
+  back to the player's own game (fresh load, the save's props).
+- TEST FOLDER: build 915717 = 09799733 (everything above: replay folder, demo player + Render Video, Load Demo).
 - OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track.
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
