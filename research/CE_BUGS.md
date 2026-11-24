@@ -4,6 +4,31 @@ Small bugs and quick jobs done on the `ce-bugs` branch (worktree `..\skate3-ce-b
 wrong, what changed, how it was checked, what was not. The user's test folder for this branch is
 `.TESTING BUILDS\Skate 3 Community Edition - Bugs` in the Community Edition clone (tools/make_test_folder.py with that OUT).
 
+## 2026-11-24: Party Play+, Drifty's party mod as a built-in mod
+
+User: "also driftty had made a better party mod and its just not here now any ideas", then "Yes, build it".
+
+**What it was.** Drifty's Cheat Engine table `Native build\cheat engine\PP.CT` (July 2026), also the launcher's example
+mod `launcher/examples/extended pp` ("1 player party play", a `.cea` memory patch of the RECOMP `skate3.exe`): Party Play
+from 1 player (default 1), "always custom player" (the player's own skater with its gestures, trucks, wheels, stance,
+posture and animation set), "always easy", and a "timer skip". The launcher applies `.cea` patches to the recomp exe only,
+so the Community Edition never had any of it (its Party Play is TU3's: 2 to 4 players, pros from the marquee list, Normal).
+
+**Built (HOST).** A fourth built-in mod, Party Play+ (`party-play-plus`, config.ini `[mods] party_play_plus = on`, the
+launcher lists it from config.ini): the setup screen starts at 1 player and goes 1..4; The Legend (Free Play's label for the
+player's own skater, recipe `player`) is every player's first skater; the party scene keeps the player's own saved skater
+for it (its customisation: stance, style, posture, gestures; trucks and wheels as before) and its natural stance on a swap;
+Easy physics; alone, the hand-over ready screen between turns is skipped (the table's timer skip was not identified: this
+is the closest wait a lone player has). Off = TU3's Party Play as before.
+
+**Checked.** ctest 221 / 221 (mods_check / playtest_config_tests: four mods). The lab plays each event with one player:
+Spot Battle (`ots_univ_01_ol`) and Hall of Meat (`hom_univ_01`) play all their rounds to `complete`; S.K.A.T.E.
+(`skate_dwtn_01`) and 1-Up (`1up_univ_01`) end at once, their graphs crowning the lone player (TU3's own scripts: the recomp
+table's 1-player party would do the same). Hidden runs on a copy of the user's playtest profile (`--saved-skater`): the setup
+screen shows "Player 1 < The Legend >"; `--party-play ots_univ_01_ol:player` plays the user's own skater (natural stance
+goofy), Easy (difficulty 0), three rounds, the ready screen skipped each round. **Not checked:** by hand; a mixed party (The
+Legend with pros: the pros keep the own skater's gestures and style, as the scene applies them once).
+
 ## 2026-11-24: online on Wispp's 0.3.6, the EA Nation sign-in popup, extended rounds
 
 User: "can we make online work too atm its on the wrong version i think to sign in so, make the sign in thing actually be

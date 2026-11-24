@@ -1992,6 +1992,12 @@ std::optional<float> g_session_exposure_ev;
 // ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
 // [mods] and --mod in every later run_viewer of the process, as the exposure above.
 std::map<std::string,bool> g_session_mods;
+// ==== Party Play+ ==== the built-in mod's switch where the game reads it (the party scene's set-up runs before the mod manager):
+// the choice made in the game this launch, else config.ini [mods] / --mod, else on (its default).
+static bool party_play_plus_on(const std::map<std::string,bool>& launcher){
+    if(const auto s=g_session_mods.find("party-play-plus");s!=g_session_mods.end())return s->second;
+    if(const auto l=launcher.find("party-play-plus");l!=launcher.end())return l->second;
+    return true;}
 // ==== custom maps ==== Why the last custom map could not be shown (Blender missing, the export failed): the game went to
 // University instead and says this in its popup once a menu exists.
 std::string g_custom_map_error;
@@ -2516,7 +2522,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
-                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (custom-logos, graphics-overhaul, hud-colours): "+v);
+                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (custom-logos, graphics-overhaul, hud-colours, party-play-plus): "+v);
                 mod_launcher[*id]=*on;continue;}
             if(arg=="--mods"&&i+1<argc){ // ==== mods ==== --mods off / on: every built-in mod
                 const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--mods expects on or off: ")+argv[i]);
@@ -3076,11 +3082,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // below): TU3 spawns every player's skater with the party, and player 1 is on show from the start (party_play_host.hpp restart).
         // HOST: an in-place swap rebuilds the whole visual map (DebugViewer::replace_character, about 0.6 s), which froze the intro.
         std::string party_initial_recipe;
+        const std::filesystem::path party_own_model=character_model; // ==== Party Play+ ==== The Legend: the player's own (saved) skater
 #if defined(SKATE3_HAS_MISSIONS)
         if(!party_play_arg.empty()&&options.game_big_dir&&physical_skater&&draw_character){
             const auto colon=party_play_arg.find(':');
             if(colon!=std::string::npos){std::string first=party_play_arg.substr(colon+1);first=first.substr(0,first.find(','));
-                if(!first.empty())if(const auto named=freeplay_row_model(first,{});freeplay_model_available(named,options.game_big_dir)){
+                if(first=="player"){party_initial_recipe=first;std::cout<<"PARTY_PLAY scene skater: The Legend, the player's own (player 1)\n";} // ==== Party Play+ ====
+                else if(!first.empty())if(const auto named=freeplay_row_model(first,{});freeplay_model_available(named,options.game_big_dir)){
                     character_model=named;party_initial_recipe=first;std::cout<<"PARTY_PLAY scene skater "<<first<<" (player 1)\n";}}
         }
 #endif
@@ -3594,7 +3602,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto colon=party_play_arg.find(':');
             if(colon!=std::string::npos){std::istringstream in(party_play_arg.substr(colon+1));int player=0;
                 for(std::string r;std::getline(in,r,',');++player){
-                    const auto named=freeplay_row_model(r,{});
+                    const auto named=r=="player"&&!party_own_model.empty()?party_own_model:freeplay_row_model(r,{}); // ==== Party Play+ ==== The Legend
                     if(!freeplay_model_available(named,options.game_big_dir)){std::cout<<"PARTY_PLAY ghost: no model for "<<r<<"\n";continue;}
                     const auto model=marquee_character(named,options.game_big_dir);
                     if(!skate3::io::exists(model)){std::cout<<"PARTY_PLAY ghost: "<<r<<" did not build\n";continue;}
@@ -3836,7 +3844,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ApplyPlayerAttributes 0x827D8450 copies the profile's Play Mode (ProfileBackEnd +180) into a player's PlayersBackEnd row (+172)
         // only for the profile's own player (row +24 == 1); the party's players keep the row's own value. INFERRED (the user's retail
         // play): that value is TU3's factory Normal. Only this scene: the arguments keep the player's --physics-mode for the way back.
-        if(!party_play_arg.empty())physics_mode=1;
+        if(!party_play_arg.empty())physics_mode=party_play_plus_on(mod_launcher)?0:1; // ==== Party Play+ ==== the mod plays Easy (PP.CT "always easy")
         menu_options.settings.difficulty=static_cast<int>(physics_mode); // ==== pause submenus ==== Play Mode shows the physics in use
         menu_options.goofy=camera_goofy;
         if(previous_menu){
@@ -5633,7 +5641,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(!demo_header&&!scene_picker){auto& cas=viewer::host::PauseMenuHost::cas_session();
             if(cas.saved()&&cas.ensure_loaded()){ // a skater saved in SKATER.P or private/cas/record.txt
                 skater_setup.record=true;skater_setup.truck=cas.record.truck;skater_setup.wheel=cas.record.wheel;
-                skater_setup.custom=!(session.active&&session.regular_stance)&&party_initial_recipe.empty(); // ==== Party Play ==== a party's skater is a pro
+                skater_setup.custom=!(session.active&&session.regular_stance)&&(party_initial_recipe.empty()||party_initial_recipe=="player"); // ==== Party Play ==== a party's skater is a pro (Party Play+: The Legend is the player's own)
                 // ==== nate pop ==== the record's riding style (+8212: 0 Normal, 1 Loose, 2 Gonzo, 3 Aggressive) names the skater for the
                 // animation, as TU3 does (ApplyPlayerAttributes 827D8450 -> GetCACSettings 82590B50 -> SkaterAnim::Initialize 82B97E38;
                 // IsProSkater 82BA6A48 then picks Idle.AggressiveOrLoose's 0.4 s riding-idle blend over Idle.Default's 0.2 s). MEASURED:
@@ -13119,6 +13127,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu&&!party_play_arg.empty()){ // ==== Party Play ==== (party_play_host.hpp)
                 if(!party&&viewer.presented_frames()>=30&&options.game_big_dir&&(!party_prepared.valid()||party_prepared.wait_for(std::chrono::seconds(0))==std::future_status::ready)){ // the scene has settled (the arrival's own teleport is done) and its data is read
                     party=std::make_unique<party_play::Host>();
+                    party->min_players=party_play_plus_on(mod_launcher)?1:2; // ==== Party Play+ ====
                     party->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
                     party->trick_label=[&](int id)->std::string{const auto* i=score_feed.loaded()?score_feed.catalog().info(id):nullptr;return i?i->name:std::to_string(id);};
                     // ABDHUDData's trick: TrickScoringSettings(trick)'s HAL name and its first input's gesture (research/PARTY_PLAY.md 14)
@@ -13136,7 +13145,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     party->show_player=[&](int,const std::string& recipe){
                         party_swap_wanted=recipe;
                         // the pro's natural stance (his characters_marquee regular flag, as Free Play's rows set it)
-                        if(graph)if(const auto regular=menu->marquee_regular_stance(recipe)){graph->set_natural_stance(*regular);std::cout<<"PARTY_PLAY natural stance "<<(*regular?"regular":"goofy")<<" ("<<recipe<<")\n";}
+                        if(graph)if(const auto regular=recipe=="player"?std::optional<bool>(skater_setup.regular):menu->marquee_regular_stance(recipe)){graph->set_natural_stance(*regular);std::cout<<"PARTY_PLAY natural stance "<<(*regular?"regular":"goofy")<<" ("<<recipe<<")\n";} // Party Play+: The Legend's own
                     };
                     party->barrier_break=skate_barrier_break; // ==== barrier break ====
                     const auto colon=party_play_arg.find(':');
@@ -13171,7 +13180,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else for(const auto& pl:party->players())if(!pl.recipe.empty()&&pl.recipe!=party_shown_recipe&&!party_swaps.contains(pl.recipe)&&!party_unread.contains(pl.recipe)){next=pl.recipe;break;}
                         if(next){
                             const std::string recipe=*next;
-                            const auto model=freeplay_row_model(recipe,session.career_character);
+                            const auto model=recipe=="player"&&!party_own_model.empty()?party_own_model:freeplay_row_model(recipe,session.career_character); // ==== Party Play+ ==== The Legend
                             if(!freeplay_model_available(model,options.game_big_dir)){std::cout<<"PARTY_PLAY no model for "<<recipe<<'\n';party_unread.insert(recipe);if(party_want&&recipe==*party_swap_wanted)party_shown_recipe=recipe;}
                             else{
                                 const assets::CasBankContext* live_banks=cas_live_skater().ready()?cas_live_skater().banks():nullptr;
@@ -13450,6 +13459,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         static std::set<std::string> banner_missing;for(const auto& m:banner->missing())if(banner_missing.insert(m).second)std::cout<<"PARTY_PLAY banner native not answered: "<<m<<"\n";
                     }
                     // FrontEnd.OpenPressADialog: the ready screen; A answers hudcomplete
+                    if(ctx.results.dialog=="press_a"&&party->players().size()==1&&party_play_plus_on(mod_launcher)){ // ==== Party Play+ ==== alone: no hand-over
+                        ctx.results.dialog.clear();party->post("hudcomplete");std::cout<<"PARTY_PLAY ready screen skipped: one player (Party Play+)\n";}
                     if(ctx.results.dialog=="press_a"){ctx.results.dialog="press_a_open";menu->open_party_start(ctx.results.press_a_player,ctx.results.press_a_round);party_shot("ready",30);
                         std::cout<<"PARTY_PLAY ready screen: round "<<ctx.results.press_a_round<<", player "<<ctx.results.press_a_player<<'\n';}
                     const WORD pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (pad&bit)&&!(party_buttons&bit);};
@@ -16620,6 +16631,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 auto& online_for_menu=online_play::Session::instance();
                 const bool online_in=online_for_menu.enabled()&&online_for_menu.in_game();
                 menu->set_online_mode(online_in?(online_for_menu.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE"):"",online_in&&online_for_menu.is_host(),online_in&&online_for_menu.round_busy(),online_for_menu.game_private(),online_in&&online_for_menu.can_leave_challenge());
+                menu->set_party_play_plus(party_play_plus_on(mod_launcher)); // ==== Party Play+ ====
                 menu->set_online_host_rows(online_in&&online_for_menu.challenge_option_kind()!=0,online_in&&online_for_menu.end_challenge_offered()); // ==== online 0.3.6 ====
                 if(menu_open&&!online_in)online_for_menu.refresh_sessions(); // the Online Challenge Map's Sessions tab: the server's list while the pause menu is up
                 if(!online_list_hooked){online_list_hooked=true; // the Player List screen (online/friends.swf): the session's other players, by slot

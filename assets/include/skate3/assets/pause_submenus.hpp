@@ -381,6 +381,9 @@ public:
     struct Location { std::string challenge, title, world, start; }; // start: "x,y,z" of its start locator
     // A on a location: TU3 0x8260F838 sets GM_PartyPlay and starts that challenge in its world (the rounds are challenges).
     std::function<void(const Location&, int players)> start;
+    // ==== Party Play+ ==== (the built-in mod; set by the host): 1 to 4 players (1 to start with), and The Legend (recipe
+    // "player": the player's own skater) as every player's first skater.
+    bool party_plus = false;
     // The lists, read from the game data at run time by the host (db.big characters_marquee, the challenges and missions.big
     // locators). Unset or empty: the old converted private/menu/partyplay.txt (only when the game data is missing).
     struct Skater { std::string recipe, name_id; };

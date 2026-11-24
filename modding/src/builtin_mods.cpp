@@ -727,6 +727,15 @@ public:
     }
 };
 
+// ==== Party Play+ ==== (user 2026-11-24: Drifty's party mod, PP.CT / the launcher's "extended pp" patch for the recomp exe,
+// brought into the game: "Yes, build it"). The game reads the switch itself (main.cpp party_play_plus_on,
+// PartyPlayScreen::party_plus, party_play::Host::min_players): nothing to start or stop here.
+class PartyPlayPlus final : public Mod {
+public:
+    void start() override {}
+    void stop() override {}
+};
+
 struct Entry {
     ModInfo info;
     std::unique_ptr<Mod> (*make)();
@@ -757,6 +766,8 @@ const std::vector<Entry>& entries() {
             make_mod<GraphicsOverhaul>);
         add("hud-colours", "hud_colours", "HUD Colours", "1.0.0",
             "Recolour the HUD and every menu: text colour, glow colour and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);
+        add("party-play-plus", "party_play_plus", "Party Play+", "1.0.0",
+            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone.", make_mod<PartyPlayPlus>);
         return out;
     }();
     return list;

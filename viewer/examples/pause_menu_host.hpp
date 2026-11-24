@@ -1297,6 +1297,8 @@ public:
         crossbar_model->facts.online_options=options;crossbar_model->facts.online_end=end;
         if(!crossbar_model->mode().variants.empty()){const std::string mode=crossbar_model->mode().key;crossbar_model->set_mode(mode);} // the rows changed
     }
+    // ==== Party Play+ ==== the built-in mod's switch for the Party Play setup screen (1 player, The Legend)
+    void set_party_play_plus(bool on){if(party_play_)party_play_->party_plus=on;}
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}

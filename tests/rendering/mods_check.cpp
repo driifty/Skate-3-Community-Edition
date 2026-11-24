@@ -72,8 +72,9 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 3 && all[0].id == "custom-logos" && all[1].id == "graphics-overhaul" && all[2].id == "hud-colours",
-                  "the game has three built-in mods: Custom Logos, Graphics Overhaul, HUD Colours");
+            check(all.size() == 4 && all[0].id == "custom-logos" && all[1].id == "graphics-overhaul" && all[2].id == "hud-colours" &&
+                      all[3].id == "party-play-plus",
+                  "the game has four built-in mods: Custom Logos, Graphics Overhaul, HUD Colours, Party Play+");
             check(all[0].config_key == "custom_logos" && all[1].config_key == "graphics_overhaul" && all[2].config_key == "hud_colours",
                   "each has its on / off key for the launcher's config.ini");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
