@@ -19,7 +19,7 @@ client, so its players meet in the same lobbies as that game's players.
 | The game's session, pose conversion, playout | `tools/deck_viewer/online_play.hpp` |
 | Hooks | `tools/deck_viewer/main.cpp` (`==== online ====`), `tools/deck_viewer/playtest_config.hpp` |
 
-`online/` is a C++ port of the client half of `skate2-net` (protocol 16, release 0.3.5 since 2026-11-16, 0.3.4 before): `crypto.rs`, `codec.rs`,
+`online/` is a C++ port of the client half of `skate2-net` (protocol 17, release 0.3.6 since 2026-11-24; protocol 16 with 0.3.5 from 2026-11-16, 0.3.4 before): `crypto.rs`, `codec.rs`,
 `range.rs`, `frames.rs`, `protocol.rs`, `transport.rs`, `client.rs`. The server half is not ported and nothing here
 hosts games. The coding has to match bit for bit: the server decodes every run of frames and codes it again for each
 receiver.
@@ -45,7 +45,8 @@ BUILD time by `skate3_online_release_gen`, which writes `<build>/online/generate
 derived secret: the key itself never reaches the executable (as the Rust game's own executable carries only its
 secret). Without the files the build works and gets the all-zero development secret, which no release server takes.
 
-CMake cache: `SKATE3_ONLINE_RELEASE_VERSION` (0.3.5; an existing build folder keeps its cached value, pass
+CMake cache: `SKATE3_ONLINE_RELEASE_VERSION` (0.3.6; an existing build folder whose cached value is the previous default
+follows a raised default by itself (`SKATE3_ONLINE_RELEASE_DEFAULT_SEEN`); one given by hand stays: pass
 `-DSKATE3_ONLINE_RELEASE_VERSION=<version>` to it: raise it when the Rust port releases, its servers turn older
 builds away), `SKATE3_ONLINE_GAME_VERSION` (`skate2-pc/0.1.0/net2`: the string players are matched on, the Rust
 game's `GAME_VERSION`, which uses its core crate's version, not the release's), `SKATE3_ONLINE_KEY_DIR`.

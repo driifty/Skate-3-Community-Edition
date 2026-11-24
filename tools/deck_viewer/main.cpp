@@ -2806,6 +2806,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== HOST: the connection is the process's (map travel runs this again and keeps it). A --hidden (scripted)
         // run stays offline unless --online asks for it: tests must not show up on the server.
         if(online_arg)online_settings.enabled=true;else if(options.hidden)online_settings.enabled=false;
+        // ==== EA Nation sign-in ==== an interactive game signs in once it is in play, behind TU3's EA Nation popup (the frame loop)
+        {static bool online_hold_offered=false;if(!options.hidden&&!std::exchange(online_hold_offered,true))online_play::Session::instance().hold_sign_in(true);}
         // The character-creator set (Edit Skater, the Free Play picker, the Trick Guide's stage) is not a place of the game:
         // the session keeps the game it is in while the set is up (it says Busy from there), as the Skate 2 Rust port
         // keeps a player in the lobby under its Edit Skater.
@@ -17192,6 +17194,36 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     for(std::size_t k=0;k<online_puppets;++k)if(!online_drawn[k]&&online_first+2*k+1<viewer.extra_actor_count()){viewer.set_extra_actor_poses(online_first+2*k,{});viewer.set_extra_actor_poses(online_first+2*k+1,{});}
                     if(!(park_editor::hand&&park_editor::hand->active())&&(!online_labels.empty()||online_labels_shown)){online_labels_shown=!online_labels.empty();viewer.set_park_labels(std::move(online_labels));}
                     // Joins, leaves, chat and connection notices: one central message at a time (hud2/hudcentral), 2.5 s each.
+                    // ==== EA Nation sign-in ==== (user 2026-11-24, online_play.hpp hold_sign_in): TU3's popup 0x26 ID_EANATION /
+                    // ID_ONLINE_SIGNING_IN "Connecting to EA Nation..." while a sign-in the player sees runs (B cancels: 0x2A
+                    // ID_ONLINE_SIGNIN_CANCELLED), closed once signed in (HOST: after a second on screen, so it reads; the Rust port closes
+                    // it at once), and a failed sign-in or a lost connection in an EA Nation popup with OK, as the Skate 2 Rust port's hub
+                    // shows them. No more "Signed in as" line. Without the popup movie (a hidden run, no game data): central messages.
+                    {
+                        struct OnlineSignInPopup{bool open=false,shown=false,closing=false;double shown_at=0.0;};
+                        static const auto online_signin=std::make_shared<OnlineSignInPopup>();
+                        const auto online_clock=[]{return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();};
+                        const bool online_popups=!options.hidden&&menu&&menu->has_park_popup();
+                        if(!online_popups||menu->front_end_closed())online.hold_sign_in(false); // in play (the boot's screens are front-end screens); no popup: at once
+                        if(auto online_notice=online.take_sign_in_notice()){
+                            std::cout<<"ONLINE EA Nation popup: "<<*online_notice<<'\n';
+                            if(online_popups){online_signin->open=false;online_signin->closing=true; // takes the connecting popup's place when it is up
+                                menu->show_park_popup(*online_notice,{"ID_COMMON_OK"},0,{},"ID_EANATION");}
+                            else online_notices.push_back(online_notice->starts_with("#")?online_notice->substr(1):menu?menu->localize_utf8(*online_notice):*online_notice);
+                        }else if(online_popups&&online.signing_in()&&!online_signin->open){
+                            *online_signin=OnlineSignInPopup{};online_signin->open=true;
+                            assets::PopupWait online_wait;online_wait.cancelable=true;
+                            online_wait.cancelled=[fe=menu.get()]{ // B, or this code closing it once signed in (closing)
+                                const bool by_player=!online_signin->closing;online_signin->open=online_signin->closing=false;
+                                if(by_player){online_play::Session::instance().cancel_sign_in();fe->show_park_popup("ID_ONLINE_SIGNIN_CANCELLED",{"ID_COMMON_OK"},0,{},"ID_EANATION");}};
+                            online_wait.after_ms=0.0;online_wait.elapsed=[online_clock]{online_signin->shown=true;online_signin->shown_at=online_clock();}; // on screen from here
+                            menu->show_park_popup("ID_ONLINE_SIGNING_IN",{},0,{},"ID_EANATION",std::move(online_wait));
+                            std::cout<<"ONLINE EA Nation popup: ID_ONLINE_SIGNING_IN\n";
+                        }else if(online_signin->open&&online_signin->shown&&!online_signin->closing&&!online.signing_in()&&online_clock()-online_signin->shown_at>=1.0){
+                            online_signin->closing=true;menu->input(assets::FeInput::back); // signed in: closed the way B closes it
+                            std::cout<<"ONLINE EA Nation popup closed: "<<(online.connected()?"signed in":"no longer signing in")<<'\n';
+                        }
+                    }
                     for(auto& line:online.take_messages()){if(menu&&line.starts_with("ID_"))line=menu->localize_utf8(line);online_notices.push_back(std::move(line));}
                     // ==== online chat ==== The game's event lines (a player joined or left, a chat line) go to the game's own online
                     // event log at the top left (hud2/hud_online_eventlog2, PauseMenuHost::hud_eventlog_screen), as TU3 puts its
@@ -17372,7 +17404,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const std::string online_id=*online_picked_row;
                             std::cout<<"ONLINE map row "<<online_id<<" option "<<online_option<<(online.in_game()?online.is_host()?" (hosting a session)":" (in a session)":"")<<'\n';
                             const auto online_join_game=[&](const online_play::Session::Listing& online_g){online.join_listing(online_g);online_travel_stem=online_g.map;online_notices.push_back("Joining the session");};
-                            if(!online.connected())online_notices.push_back(menu->localize_utf8("ID_ONLINE_CANNOT_CONNECT"));
+                            if(!online.connected()){online.sign_in();if(options.hidden||!menu->has_park_popup())online_notices.push_back(menu->localize_utf8("ID_ONLINE_CANNOT_CONNECT"));} // ==== EA Nation sign-in ==== the popup shows; pick again once signed in
                             else if(online_id=="solo"){online.play_free_skate({},false);online_notices.push_back("Looking for an online free skate");}
                             else if(online_id.starts_with("find:")){online_menu_state->find=online_id.substr(5);online_menu_state->find_tries=0;std::cout<<"ONLINE find: looking for a session at "<<online_menu_state->find<<'\n';} // test aid (SKATE3_TEST_TELEPORT): join only
                             else if(online_id=="quick"||online_id.starts_with("quick:")){

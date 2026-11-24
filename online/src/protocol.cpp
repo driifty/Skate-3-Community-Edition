@@ -82,8 +82,9 @@ LobbyInfo read_lobby(Reader& r) {
 
 FactsNotes read_notes(Reader& r) {
     const std::uint32_t counts = r.varint_u32();
-    const std::size_t votes = counts & 0xf, left = (counts >> 4) & 0xf, syncing = (counts >> 8) & 1, presented = (counts >> 9) & 0xf;
-    if (votes > MAX_PLAYERS || left > MAX_PLAYERS || (counts >> 13) != 0) throw DecodeError("facts notes");
+    const std::size_t votes = counts & 0xf, left = (counts >> 4) & 0xf, syncing = (counts >> 8) & 1, presented = (counts >> 9) & 0xf,
+                      ended = (counts >> 13) & 1;
+    if (votes > MAX_PLAYERS || left > MAX_PLAYERS || (counts >> 14) != 0) throw DecodeError("facts notes");
     const auto player = [&r]() {
         const std::uint8_t index = r.u8();
         if (index >= MAX_PLAYERS) throw DecodeError("player out of range");
@@ -107,6 +108,7 @@ FactsNotes read_notes(Reader& r) {
         notes.presented.push_back(event);
     }
     notes.syncing = syncing == 1;
+    notes.ended = ended == 1;
     return notes;
 }
 
@@ -153,7 +155,7 @@ ServerMessage decode(ByteSpan bytes) {
     Reader r(bytes);
     ServerMessage m;
     const std::uint8_t tag = r.u8();
-    if (tag > std::uint8_t(Kind::HostChanged)) throw DecodeError("unknown server message");
+    if (tag > std::uint8_t(Kind::ChallengeCarry)) throw DecodeError("unknown server message");
     m.kind = static_cast<Kind>(tag);
     switch (m.kind) {
     case Kind::Welcome: m.user_id = r.u64(); break;
@@ -260,6 +262,17 @@ ServerMessage decode(ByteSpan bytes) {
         m.timeout = r.u32();
         break;
     case Kind::HostChanged: m.user_id = r.u64(); break;
+    case Kind::ChallengeOption:
+        m.code = r.u8();
+        m.value = r.u32();
+        break;
+    case Kind::ChallengeEnded:
+    case Kind::ChallengeJoining: break;
+    case Kind::ChallengeCarry: {
+        const auto data = r.bytes(MAX_CARRY);
+        m.data.assign(data.begin(), data.end());
+        break;
+    }
     }
     r.finish();
     return m;
@@ -366,7 +379,7 @@ Bytes facts(std::uint32_t tick, std::uint32_t stint, const FactsNotes& notes, By
     w.varint(tick);
     w.varint(stint);
     const std::size_t votes = std::min(notes.votes.size(), MAX_PLAYERS), left = std::min(notes.left.size(), MAX_PLAYERS), presented = std::min(notes.presented.size(), MAX_PRESENTED);
-    w.varint(votes | left << 4 | (notes.syncing ? 1u : 0u) << 8 | presented << 9);
+    w.varint(votes | left << 4 | (notes.syncing ? 1u : 0u) << 8 | presented << 9 | (notes.ended ? 1u : 0u) << 13);
     for (std::size_t i = 0; i < votes; ++i) {
         w.u8(notes.votes[i].first);
         w.signed_(notes.votes[i].second);
@@ -465,6 +478,14 @@ Bytes stalled(std::uint64_t user_id, std::uint32_t tick) {
     return w.take();
 }
 
+Bytes carry(std::uint32_t session, ByteSpan data) {
+    Writer w;
+    w.u8(25);
+    w.u32(session);
+    w.bytes(data.subspan(0, std::min(data.size(), MAX_CARRY)));
+    return w.take();
+}
+
 } // namespace client_message
 
 std::optional<ServerMessage> decode_server_message(ByteSpan bytes) {
@@ -479,7 +500,8 @@ const char* server_message_name(ServerMessage::Kind kind) {
     static constexpr const char* names[] = {"Welcome",    "Refused",       "PlayNowResult",      "GameJoined",   "GameAttributes", "PrivacyChanged",    "PlayerJoin",
                                             "PlayerLeave", "Recipe",       "GameReset",          "SyncPoint",    "AllPlayersComplete", "FinalResults",  "GameTimer",
                                             "ExitPostChallenge", "GameChange", "Kicked",         "Facts",        "RemoteFrames",   "FrameAck",          "Pong",
-                                            "Vote",       "ChatEnabled",   "Chat",               "Lobbies",      "ChallengeLeave", "GameProposal",      "HostChanged"};
+                                            "Vote",       "ChatEnabled",   "Chat",               "Lobbies",      "ChallengeLeave", "GameProposal",      "HostChanged",
+                                            "ChallengeOption", "ChallengeEnded", "ChallengeJoining", "ChallengeCarry"};
     const std::size_t index = static_cast<std::size_t>(kind);
     return index < std::size(names) ? names[index] : "?";
 }

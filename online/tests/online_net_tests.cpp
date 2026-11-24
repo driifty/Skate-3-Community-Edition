@@ -12,6 +12,8 @@
 #include "skate3/online/remote_look.hpp"
 #include "skate3/online/transport.hpp"
 
+#include <algorithm>
+
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -550,6 +552,46 @@ void facts() {
           "Facts round trip");
 }
 
+// Protocol 17 (the Skate 2 Rust port's 0.3.6, protocol.rs): the host's challenge options, its end of an endless Spot Battle
+// (the facts notes' `ended`, bit 13) and a Spot Battle's carried state for a player who joins it in play.
+void protocol_17() {
+    check(PROTOCOL_VERSION == 17, "protocol 17");
+    FactsNotes notes;
+    notes.ended = true;
+    Bytes relayed = client_message::facts(9, 1, notes, Bytes{1});
+    relayed[0] = 2;
+    relayed.insert(relayed.begin(), 17);
+    const auto ended = decode_server_message(relayed);
+    check(ended && ended->kind == ServerMessage::Kind::Facts && ended->notes.ended && !ended->notes.syncing && ended->data == Bytes{1}, "the notes' ended bit round trip");
+    Bytes counts = relayed; // the notes' counts 1 << 13 (varint 80 40) made 1 << 14 (80 80 01): no such field
+    const std::uint8_t pattern[2]{0x80, 0x40};
+    const auto at = std::search(counts.begin(), counts.end(), std::begin(pattern), std::end(pattern));
+    check(at != counts.end(), "the ended bit's counts in the message");
+    if (at != counts.end()) {
+        const auto offset = at - counts.begin();
+        counts[std::size_t(offset) + 1] = 0x80;
+        counts.insert(counts.begin() + offset + 2, std::uint8_t(0x01));
+        check(!decode_server_message(counts), "a notes field past bit 13 is refused");
+    }
+    const auto option = decode_server_message(Bytes{28, 1, 1, 0, 0, 0});
+    check(option && option->kind == ServerMessage::Kind::ChallengeOption && option->code == option::INFINITE_ROUNDS && option->value == 1, "ChallengeOption is server message 28");
+    const auto lock = decode_server_message(Bytes{28, 2, 3, 0, 0, 0});
+    check(lock && lock->code == option::ROUND_LOCK && lock->value == 3, "a round lock");
+    const auto end = decode_server_message(Bytes{29});
+    check(end && end->kind == ServerMessage::Kind::ChallengeEnded, "ChallengeEnded is server message 29");
+    const auto joining = decode_server_message(Bytes{30});
+    check(joining && joining->kind == ServerMessage::Kind::ChallengeJoining, "ChallengeJoining is server message 30");
+    const auto carried = decode_server_message(Bytes{31, 3, 9, 8, 7});
+    check(carried && carried->kind == ServerMessage::Kind::ChallengeCarry && carried->data == Bytes{9, 8, 7}, "ChallengeCarry is server message 31");
+    check(!decode_server_message(Bytes{29, 0}), "trailing bytes are refused");
+    check(!decode_server_message(Bytes{32}), "server message 32 is unknown");
+    check(std::string(server_message_name(ServerMessage::Kind::ChallengeCarry)) == "ChallengeCarry", "the new messages' names");
+    check(client_message::carry(7, Bytes{1, 2, 3}) == Bytes{25, 7, 0, 0, 0, 3, 1, 2, 3}, "Carry is client message 25: the session, then the state");
+    check(client_message::game_request(request::SET_CHALLENGE_OPTION, option::INFINITE_ROUNDS | 1u << 8)[0] == client_message::game_request(request::START_GAME, 0)[0],
+          "a challenge option goes as a GameRequest");
+    check(leave::KICKED_FOR_IDLE == 11 && MAX_CARRY == 512, "the idle kick and the carry's limit");
+}
+
 // FactsScope (skate2-core online/facts.rs): the masks of each challenge type, the round's scope, and that module's tests
 // (every_scope_round_trips, the_shared_frame_drops_what_no_other_console_reads, a_scope_sends_only_the_smooth_values_it_reads,
 // an_unchanged_tick_is_a_few_bytes, an_event_costs_one_tick, a_standing_frame_keeps_the_state_and_drops_the_events).
@@ -920,6 +962,7 @@ int main(int argc, char** argv) {
     transport();
     protocol();
     facts();
+    protocol_17();
     facts_scopes();
     if (failures == 0) std::cout << "online_net_tests: all passed\n";
     return failures == 0 ? 0 : 1;

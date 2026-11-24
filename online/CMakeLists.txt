@@ -17,7 +17,23 @@ endif()
 # from it goes into the executable (as the Rust game's own executable carries it). Without the file the build still
 # works; its secret is all zero and no release server takes it. release-server.txt beside it names the default server
 # ("host:port"). -DSKATE3_ONLINE_KEY_DIR=<folder> points at a key kept anywhere else.
-set(SKATE3_ONLINE_RELEASE_VERSION "0.3.5" CACHE STRING "The Skate 2 Rust port release whose servers online play joins")
+# Raise _online_release_default with each Rust port release: its servers turn older builds away. A build folder made before
+# a raise keeps its cached version, so a cached value nobody chose (the previous default) follows the new one; a version
+# given with -DSKATE3_ONLINE_RELEASE_VERSION stays.
+set(_online_release_default "0.3.6")
+if(DEFINED CACHE{SKATE3_ONLINE_RELEASE_VERSION})
+  if(DEFINED CACHE{SKATE3_ONLINE_RELEASE_DEFAULT_SEEN})
+    set(_online_release_old "${SKATE3_ONLINE_RELEASE_DEFAULT_SEEN}")
+  else()
+    set(_online_release_old "0.3.5") # the default before this rule
+  endif()
+  if(SKATE3_ONLINE_RELEASE_VERSION STREQUAL _online_release_old AND NOT _online_release_old STREQUAL _online_release_default)
+    message(STATUS "online: release ${_online_release_old} -> ${_online_release_default} (the new default)")
+    set(SKATE3_ONLINE_RELEASE_VERSION "${_online_release_default}" CACHE STRING "The Skate 2 Rust port release whose servers online play joins" FORCE)
+  endif()
+endif()
+set(SKATE3_ONLINE_RELEASE_VERSION "${_online_release_default}" CACHE STRING "The Skate 2 Rust port release whose servers online play joins")
+set(SKATE3_ONLINE_RELEASE_DEFAULT_SEEN "${_online_release_default}" CACHE INTERNAL "The default release version this build folder last saw")
 set(SKATE3_ONLINE_GAME_VERSION "skate2-pc/0.1.0/net2" CACHE STRING "The build string players are matched on (the Rust game's GAME_VERSION)")
 set(_online_key_default "${CMAKE_SOURCE_DIR}/local/online")
 if(NOT EXISTS "${_online_key_default}/release-secret.txt" AND EXISTS "${CMAKE_SOURCE_DIR}/private/online/release-secret.txt")

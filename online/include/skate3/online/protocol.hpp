@@ -1,5 +1,5 @@
 #pragma once
-// Online play: the messages of the Skate 2 Rust port's online protocol (skate2-net `protocol.rs`, protocol 16). The
+// Online play: the messages of the Skate 2 Rust port's online protocol (skate2-net `protocol.rs`, protocol 17, release 0.3.6). The
 // lobby half follows the original Sk8::Net::Message set with the dedicated server in the role of EA's game server;
 // the recipes and replay frames replace the lockstep. This side builds the client's messages and reads the server's.
 #include "skate3/online/crypto.hpp"
@@ -23,6 +23,7 @@ inline constexpr std::size_t MAX_CONTENT = 4096;
 inline constexpr std::size_t MAX_PRESENTED = 15;
 inline constexpr std::size_t NICKNAME_CHARACTERS = 16; // where the game's nickname prompt stops
 inline constexpr std::size_t CHAT_CHARACTERS = 200;    // where the game's chat prompt stops
+inline constexpr std::size_t MAX_CARRY = 512;          // the most bytes a Spot Battle's carried state takes (Carry)
 
 // Sk8::Net::ChallengeType.
 namespace challenge {
@@ -31,6 +32,15 @@ inline constexpr std::uint8_t OWN_THE_SPOT = 0, SLAP = 1, BEST_TRICK = 2, JAM = 
 // Sk8::Net::RequestType of GameRequest.
 namespace request {
 inline constexpr std::uint8_t START_GAME = 1, CHANGE_PRIVATE_STATUS = 3, KICK_PLAYER = 4, PAUSE = 5, HEARTBEAT = 7, MAKE_HOST = 32;
+// PC port additions (0.3.6): the host sets a challenge option, value = option | setting << 8, taken in lobby skate only
+// (the host menu's Challenge Options); the host ends a challenge whose options let it run without end.
+inline constexpr std::uint8_t SET_CHALLENGE_OPTION = 33, END_CHALLENGE = 34;
+}
+// A challenge option the host sets (PC port addition, 0.3.6; ServerMessage ChallengeOption).
+namespace option {
+inline constexpr std::uint8_t INFINITE_ROUNDS = 1; // Spot Battle: no last round, on until the host ends it (0 off, 1 on)
+inline constexpr std::uint8_t ROUND_LOCK = 2;      // 1-Up: every round at the start of this round (1..), 0 off
+inline constexpr std::uint32_t MAX_ROUND_LOCK = 32;
 }
 // GameReset's reset type.
 namespace reset {
@@ -51,7 +61,9 @@ inline constexpr std::uint8_t JOINED = 0, NO_MATCH = 1, NO_SERVER = 2, CANCELED 
 // Why a player left a game.
 namespace leave {
 inline constexpr std::uint8_t QUIT = 0, LOST_CONNECTION = 1, KICKED_BY_HOST = 4, KICKED_FOR_INACTIVITY = 5, KICKED_FOR_HOST_REQUEST = 6, KICKED_FOR_NICKNAME = 7,
-                              KICKED_BEFORE_SIGN_IN = 8, KICKED_FOR_CHAT = 9, KICKED_FOR_FLOOD = 10;
+                              KICKED_BEFORE_SIGN_IN = 8, KICKED_FOR_CHAT = 9, KICKED_FOR_FLOOD = 10,
+                              KICKED_FOR_IDLE = 11; // 0.3.6: 60 s with neither a frame nor Busy where no round waited on it
+
 }
 // Why the server refused a client.
 namespace refuse {
@@ -135,6 +147,7 @@ struct FactsNotes {
     std::vector<std::uint8_t> left;
     bool syncing = false;
     std::vector<Presented> presented;
+    bool ended = false; // 0.3.6: the host ended the challenge (ChallengeEnded): every console ends it at this tick
 };
 
 // The client's messages, encoded.
@@ -171,6 +184,8 @@ Bytes leave_challenge();
 Bytes game_proposal(std::uint8_t kind, std::uint64_t activity);
 Bytes content(const std::vector<std::uint64_t>& challenges);
 Bytes stalled(std::uint64_t user_id, std::uint32_t tick);
+// 0.3.6: a Spot Battle's state at the turn it has just ended, for a player who waits to join it (ChallengeJoining).
+Bytes carry(std::uint32_t session, ByteSpan data);
 } // namespace client_message
 
 // A message from the server. `kind` says which fields are set.
@@ -204,6 +219,10 @@ struct ServerMessage {
         ChallengeLeave,     // user_id
         GameProposal,       // code (proposal::*), activity, user_id, timeout (milliseconds)
         HostChanged,        // user_id
+        ChallengeOption,    // code (option::*), value: as the host set it (0.3.6)
+        ChallengeEnded,     // the host ended the challenge in play (0.3.6)
+        ChallengeJoining,   // a player waits to join the Spot Battle in play: send its state (0.3.6)
+        ChallengeCarry,     // data: the state the battle about to load starts from (0.3.6)
     };
     Kind kind = Kind::Welcome;
     std::uint64_t user_id = 0;
