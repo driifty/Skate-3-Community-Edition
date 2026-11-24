@@ -380,6 +380,13 @@ if(MSVC)
   target_compile_options(skate3_audio_out_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME audio_out_tests COMMAND skate3_audio_out_tests)
+# ==== demo render ==== the export settings of a render started inside the game (demo_render_settings.hpp)
+add_executable(skate3_demo_render_settings_tests demo_render_settings_tests.cpp)
+target_link_libraries(skate3_demo_render_settings_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_demo_render_settings_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME demo_render_settings_tests COMMAND skate3_demo_render_settings_tests)
 # ==== online ==== the pose conversion between a skin's palette and the wire's rig (online_play.hpp), on the retail
 # presentation skeleton (skips without the stock animation data).
 add_executable(skate3_online_play_tests online_play_tests.cpp)

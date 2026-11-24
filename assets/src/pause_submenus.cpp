@@ -825,10 +825,21 @@ OptionsScreen::OptionsScreen(std::shared_ptr<const AptMovieContext> movie, const
     : RetailScreen(std::move(movie), "GameSettings", {}), tables_(tables), settings_(settings) {
     if (tables_.settings_rows.empty() || tables_.settings_screens.empty()) events.push_back("GameSettings: no settings tables in the executable image");
 }
-bool OptionsScreen::is_open() const { return RetailScreen::is_open() || (calibration_ && calibration_->is_open()); }
+bool OptionsScreen::is_open() const { return RetailScreen::is_open() || (calibration_ && calibration_->is_open()) || (text_popup && text_popup->is_open()); }
 void OptionsScreen::update(double seconds) {
     RetailScreen::update(seconds);
     if (calibration_ && calibration_->is_open()) calibration_->update(seconds);
+    if (text_popup && text_popup->is_open()) text_popup->update(seconds);
+    if (typed_ && !(text_popup && text_popup->is_open())) { // HOST: the popup is gone: the typed row takes the text
+        const auto [row, text] = *std::exchange(typed_, std::nullopt);
+        if (const auto* r = host_row_of(row); r && r->typed) {
+            const std::string title = r->title;
+            const auto typed = r->typed; // a copy: the callback may rebuild the registry
+            typed(text);
+            events.push_back("GameSettings host row " + title + " typed");
+            queue_state(50);
+        }
+    }
     // HOST: the mod system changed its screens or rows (a mod switched on / off): leave a screen that is gone, redraw the list.
     const auto& host = host_settings();
     if (host.revision != host_revision_ && RetailScreen::is_open()) {
@@ -845,6 +856,10 @@ void OptionsScreen::render(std::vector<render::UiVertex>& v, std::vector<render:
         calibration_->render(v, b); // state 51 is pushed over Options
         return;
     }
+    render_list(v, b);
+    if (text_popup && text_popup->is_open()) text_popup->render(v, b); // HOST: a typed row's entry, over the list
+}
+void OptionsScreen::render_list(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
     const std::size_t first = v.size();
     RetailScreen::render(v, b);
     if (screen_ < kHostScreen || screen_ >= kHostEntry || first == v.size()) return;
@@ -867,6 +882,7 @@ void OptionsScreen::render(std::vector<render::UiVertex>& v, std::vector<render:
 }
 bool OptionsScreen::input(FeInput in) {
     if (calibration_ && calibration_->is_open()) { if (calibration_->input(in)) calibration_->close(); return false; }
+    if (text_popup && text_popup->is_open()) { if (text_popup->input(in)) text_popup->close(); return false; } // HOST: A accepts, B cancels
     return RetailScreen::input(in);
 }
 int OptionsScreen::row_at(int index) const {
@@ -918,7 +934,7 @@ void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258,
     auto toggle = [](bool& v) { v = !v; };
     auto slider = [&](float& v) { v = std::clamp(v + 0.1f * static_cast<float>(direction), 0.f, 1.f); if (v < 0.05f) v = 0.f; };
     if (const auto* host = host_row_of(row)) { // HOST: a mod's row; the mod applies and saves it
-        if (!host->opens.empty() || host->label) return; // an entry that opens a screen (A), or plain text
+        if (!host->opens.empty() || host->label || host->activate || host->typed) return; // an entry that opens a screen or acts (A), or plain text
         const std::string title = host->title;
         const auto change = host->change; // a copy: the callback may ask for the registry to be rebuilt
         if (change) change(direction);
@@ -1013,6 +1029,35 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
             screen_ = kHostScreen + static_cast<int>(k);
             events.push_back("GameSettings open " + title);
             queue_state(1);
+            return AptValue{};
+        }
+    }
+    if (const auto* r = host_row_of(row); r && (r->activate || r->typed)) { // HOST: a row that acts on A, or a typed value: retail `option`
+        // a typed value is a `selector` (its value under the title, refreshed in place like the other values); an action an `option`
+        if (method == "GameSettings_GetOptionType") return AptValue::of(r->typed ? "selector" : "option");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + r->title);
+        if (method == "GameSettings_GetButtonHelpTextA") return AptValue::of("ID_COMMON_SELECT");
+        if (method == "GameSettings_GetStringValue") return r->typed ? text(literal_utf16(r->text ? r->text() : std::string())) : AptValue::of("#");
+        if (method == "GameSettings_GetValueDescription") return AptValue::of("#");
+        if (method == "GameSettings_GetIntegerValue") return AptValue::of(0);
+        if (method == "OnMenuSelect") {
+            if (r->activate) {
+                const std::string title = r->title;
+                const auto activate = r->activate; // a copy: the callback may rebuild the registry
+                activate();
+                events.push_back("GameSettings host row " + title + " selected");
+                queue_state(50);
+                return AptValue{};
+            }
+            if (!text_popup) { events.push_back("GameSettings host row " + r->title + ": no popup/sk8popup movie, the text cannot be typed"); return AptValue{}; }
+            text_popup->title_id = "#" + r->title;
+            const auto current = r->typed_initial ? r->typed_initial : r->text;
+            text_popup->initial_text = [current] { return current ? current() : std::string(); };
+            text_popup->max_length = r->max_length;
+            text_popup->valid_characters = r->valid_characters;
+            text_popup->accepted = [this, row](const std::string& typed_text) { typed_ = std::make_pair(row, typed_text); };
+            text_popup->open();
+            events.push_back("GameSettings host row " + r->title + ": typing");
             return AptValue{};
         }
     }

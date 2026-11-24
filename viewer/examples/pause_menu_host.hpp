@@ -729,7 +729,7 @@ public:
     // the one taking keys now (null: none); the host feeds it the window's key queue (TextEntryPopup::key). A new typed entry
     // goes in this list, not into its own key handling.
     assets::TextEntryPopup* typing()const{
-        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name
+        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text
         return nullptr;}
     // Extras > Enter Cheat Code: the accepted text reaches extras_screen()->on_code.
     assets::ExtrasScreen* extras_screen()const{return extras_;}
@@ -2323,6 +2323,9 @@ private:
             if(team_)try{ // ==== text entry ==== Edit Skaters > team / teammate name: the same stand-in, drawn over the team screen
                 name_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*name_entry_);team_->name_popup=name_entry_.get();
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (name entry) unavailable: "<<e.what()<<'\n';}
+            if(options_)try{ // ==== text entry ==== a settings screen's typed row (HostSettingRow::typed: a video's file name), over the list
+                settings_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*settings_entry_);options_->text_popup=settings_entry_.get();
+            }catch(const std::exception& e){std::cerr<<"FE screen Popup (settings entry) unavailable: "<<e.what()<<'\n';}
             try{ // ==== online chat ==== T in an online game: the server's limits (1 to 200 printable ASCII characters)
                 chat_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*chat_entry_);
                 chat_entry_->title_id="#Lobby Chat"; // the Rust port's heading; otherwise the cheat code entry's prompt as it is
@@ -2817,6 +2820,7 @@ private:
     std::size_t park_thumb_next_=0;
     std::unique_ptr<assets::TextEntryPopup> save_park_;
     std::unique_ptr<assets::TextEntryPopup> cheat_entry_; // ==== cheat codes ==== owned here, opened and drawn by ExtrasScreen (code_popup)
+    std::unique_ptr<assets::TextEntryPopup> settings_entry_; // ==== text entry ==== owned here, opened and drawn by OptionsScreen (text_popup)
     int teammate_index_=1;bool teammate_named_=false,teammate_row_ran_=false;std::optional<std::string> teammate_name_; // ==== career story ==== the New Teammate screen's typed name
     std::unique_ptr<assets::TextEntryPopup> name_entry_;  // ==== text entry ==== the team / teammate name, TeamManagementScreen::name_popup
     std::unique_ptr<assets::TextEntryPopup> chat_entry_;  // ==== online chat ==== the chat prompt over the running game (open_chat)

@@ -49,6 +49,7 @@
 static bool open_controller_settings(const std::filesystem::path& input_configs,bool dry_run=false); // ==== iso playtest ==== F8 / -controller (end of file)
 #include "video_writer.hpp" // ==== demo render ==== a demo played back into a video file
 #include "demo_file.hpp" // ==== demo files ==== a recorded run that plays back by re-running it (research/DEMO_FILES.md)
+#include "demo_render_settings.hpp" // ==== demo render ==== the export settings of a render started inside the game
 #include "manual_cam.hpp" // ==== debug camera ==== TU3's Manual Cam (CameraPresentation::UpdateManualCam 827A0490), the F2 debug camera
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
 #include "board_offset_owners.hpp" // UpdateOffboardAdjust / UpdateLandingOnSkateboardAdjust / UpdateLandingAdjust
@@ -4610,6 +4611,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                   return std::array<float, 6>{hit->point.x, hit->point.y, hit->point.z, hit->normal.x, hit->normal.y, hit->normal.z};
                               }});
         mod_manager.load_all();
+        { // ==== demo render ==== the export settings screen (Render Video), kept for the session. Its place is the Replay Editor's menu
+          // (step 4, not wired yet); SKATE3_TEST_RENDER_SETTINGS=1 lists it under Game Settings to drive it in a test.
+            static viewer::demo::RenderChoice render_choice;
+            static const bool listed=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TEST_RENDER_SETTINGS")==0&&e&&*e=='1';std::free(e);return on;}();
+            auto& registry=assets::host_settings();
+            if(registry.find("core:demo/render")<0){
+                registry.screens.push_back(viewer::demo::render_settings_screen(render_choice,[]{
+                    const auto& c=render_choice;
+                    std::cout<<"DEMO render asked: "<<c.width<<'x'<<c.height<<" at "<<c.fps<<" fps, quality "<<c.quality<<", HUD "<<(c.hud?"on":"off")
+                             <<", sound "<<(c.sound?"on":"off")<<", name \""<<c.name<<"\" (the in-game render is not wired yet)\n";},listed));
+                ++registry.revision;}
+        }
         if(!g_custom_map_error.empty()&&menu){ // ==== custom maps ==== the map that could not be shown, in the game's own popup
             menu->show_park_popup("#"+g_custom_map_error,{"ID_COMMON_OK"},0,{});
             g_custom_map_error.clear();}
