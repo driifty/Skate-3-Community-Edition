@@ -122,6 +122,15 @@ a black screen, cancel). Commit each step locally on main, never push; refresh t
   for watching, instead. Re-run speed measured: ~340 ticks a second (5.7x real time), a good share of it the off-board
   world copy rebuilt (1.1 M triangles) whenever a prop moves. Common to both designs, started meanwhile: every live
   system running by ticks (props, the world copy, the living world, the marker), so the live game is reproducible.
+- Done meanwhile (commits on main, not pushed): 2f28f991 the live game runs its world by ticks (props, the world copy, the
+  living world: two live recordings with pedestrians on are identical, and verify on the same profile; the career progress
+  is the open input: sign-up characters), `world_dmos` pinned in a demo; 47857b76 the recording marker (red dot + running
+  time on the retail hudtimer movie, top right); 2c794ad2 `video::Writer::abandon` (a cancelled render leaves no file) and
+  the device-path wrappers in `AudioOut` (an in-game render can take the game's sound off the speakers; ctest
+  `audio_out_tests` with a stand-in for WinMM; NOT heard in a real game). ctest 221 / 221. The test folder holds fda74c81
+  (sound in videos) as build 664744.
+- Waiting on the main session's answer (snapshot vs re-run from the map's load); F9 / F10 depend on it. Step 5 (code
+  layout) waits for the user's answer too.
 - Test scripts (this session's scratchpad `scripts\`): ce_demo.ps1 (now -Sound: no --mute-audio), ce_render.ps1,
   av_sync.py (VIDEO LOG: sound onsets against the landings' ticks, with SKATE3_DEMO_FRAME_TRACE lines for the picture).
   Hidden renders need `--audio-out null` for sound (a hidden run is muted otherwise).

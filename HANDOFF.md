@@ -5,8 +5,12 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
   `Writer::sound`; ffmpeg path joins a WAV afterwards), `render_sound_take` mixes a frame's sound after the audio engine's
   frame update (else +1 frame). `--no-sound`. Sync within a tick at 60 and 240 frames a second (`av_sync.py`,
   `SKATE3_DEMO_FRAME_TRACE`). Hidden test renders need `--audio-out null`.
-- OPEN: verifiable instant clips (census done; snapshot vs re-run-from-load asked of the main session), F9 / F10 + HUD
-  marker, the code layout move (waits for the user), the Replay Editor as the demo player.
+- DONE too: the live game runs its world by ticks (2f28f991: props, world copy, living world; pedestrians replay; world_dmos
+  pinned), the recording marker (47857b76: red dot + time on the retail hudtimer movie), a cancelled render leaves no file
+  and the device-path sound wrappers for an in-game render (2c794ad2; ctest audio_out_tests; not heard in a real game).
+- OPEN: verifiable instant clips (census done; snapshot vs re-run-from-load asked of the main session; the career progress
+  has to travel with a clip either way), F9 / F10, the code layout move (waits for the user), the Replay Editor as the demo
+  player.
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
 "you know demo files from source games how they can play them back and render them?", "Yes, build it", and "i want to able to
