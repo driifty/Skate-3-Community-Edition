@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import QFileDialog, QInputDialog, QListView, QListWidgetIte
 from backend.errors import ConfirmationRequired, LauncherError, ValidationError
 from backend.services import Services
 from generated.mainui import Ui_MainWindowForm
+from . import ui_scale
 from .controllers_page import ControllersPage, input_configs_for
 from .game_settings_panel import GameSettingsPanel
 from backend.game_settings import GameSettings, config_for
@@ -55,7 +56,13 @@ class MainWindow(QMainWindow):
         self._style()
         self._configure_home_layout()
         self.controllers = ControllersPage(); self.ui.controllersHostLayout.addWidget(self.controllers); self.controllers_override = None
+        self.controllers.contents_changed.connect(lambda: self._fit_timer.start())  # other boxes (a keyboard's): fit again
         self.game_settings = GameSettingsPanel(); self.ui.settingsTabs.insertTab(0, self.game_settings, "Game"); self.ui.settingsTabs.setCurrentIndex(0)
+        # one scale for the whole window (gui/ui_scale.py): a small window is the full-screen look made smaller
+        self.ui_scale = 1.0; self._ui_needs = {}; self._mod_view = "grid"; self.scaler = ui_scale.WindowScaler(self.content, self._base_qss)
+        self.ui.modDetails.setProperty(ui_scale.SKIP, True)  # its width is animated (show_mod)
+        self.content.setMinimumSize(640, 400)  # main.ui's 960 x 620 was the smallest unscaled window
+        self._fit_timer = QTimer(self); self._fit_timer.setSingleShot(True); self._fit_timer.setInterval(40); self._fit_timer.timeout.connect(self._fit_ui_scale)
         self.ui.heroImage.set_source(str(services.paths.resources / "assets" / "images" / "community_header.png"))
         self._connect(); self.clear_mod_details(); self.tray = TrayController(self, self.launch_game, services.paths.resources)
         self.watcher = QFileSystemWatcher([str(services.paths.data), str(services.paths.profiles), str(services.paths.mods)])
@@ -87,7 +94,8 @@ class MainWindow(QMainWindow):
     def _style(self) -> None:
         QDir.addSearchPath("assets", str(self.services.paths.resources / "assets"))
         qss = self.services.paths.resources / "assets" / "styles" / "main.qss"
-        if qss.exists(): self.setStyleSheet(qss.read_text(encoding="utf-8"))
+        self._base_qss = qss.read_text(encoding="utf-8") if qss.exists() else ""
+        if self._base_qss: self.setStyleSheet(self._base_qss)
 
     def _update_window_mask(self) -> None:
         if self.isMaximized() or self.isFullScreen():
@@ -180,7 +188,8 @@ class MainWindow(QMainWindow):
             self.clear_mod_details()
 
     def set_mod_view(self, mode: str, save: bool = True) -> None:
-        grid = mode == "grid"; self.ui.modList.setViewMode(QListView.IconMode if grid else QListView.ListMode); self.ui.modList.setFlow(QListView.LeftToRight if grid else QListView.TopToBottom); self.ui.modList.setWrapping(grid); self.ui.modList.setIconSize(QSize(112, 72) if grid else QSize(52, 36)); self.ui.modList.setGridSize(QSize(190, 125) if grid else QSize())
+        grid = mode == "grid"; self._mod_view = mode; k = self.ui_scale
+        self.ui.modList.setViewMode(QListView.IconMode if grid else QListView.ListMode); self.ui.modList.setFlow(QListView.LeftToRight if grid else QListView.TopToBottom); self.ui.modList.setWrapping(grid); self.ui.modList.setIconSize(ui_scale.scaled_size(QSize(112, 72) if grid else QSize(52, 36), k)); self.ui.modList.setGridSize(ui_scale.scaled_size(QSize(190, 125), k) if grid else QSize())
         if save:
             settings = self.services.settings.load(); settings["ui"]["mod_view"] = mode; self.services.settings.save(settings)
 
@@ -400,6 +409,46 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event); self._update_window_mask()
+        if hasattr(self, "_fit_timer"): self._fit_timer.start()
+
+    def showEvent(self, event: QEvent) -> None:
+        super().showEvent(event)
+        if hasattr(self, "_fit_timer"): self._fit_ui_scale()  # before the first frame: no full-size flash
+
+    # ------------------------------------------------------------------------------------------------ one scale for the window
+    def _fit_ui_scale(self) -> None:
+        """The largest scale (never above 1, gui/ui_scale.py) at which the Controllers page fits the window with every row
+        of boxes on one line. The same scale for every page, so changing page never resizes the sidebar."""
+        if not self.isVisible() or self.content.width() <= 0 or self.content.height() <= 0:
+            return
+        # what the page needs at each scale does not depend on the window's size: kept until the page itself changes
+        # (another handler's boxes, a longer device name), which a new look at the current scale shows
+        now = self._ui_need()
+        if self._ui_needs.get(self.ui_scale, now) != now:
+            self._ui_needs.clear()
+        self._ui_needs[self.ui_scale] = now
+
+        def need_at(scale: float) -> QSize:
+            if scale not in self._ui_needs:
+                self._apply_ui_scale(scale)
+                self._ui_needs[scale] = self._ui_need()
+            return self._ui_needs[scale]
+        best = ui_scale.fit_scale(self.content.width(), self.content.height(), need_at)
+        if best != self.ui_scale:
+            self._apply_ui_scale(best)
+
+    def _apply_ui_scale(self, scale: float) -> None:
+        self.ui_scale = scale
+        self.scaler.apply(scale)
+        self.set_mod_view(self._mod_view, save=False)
+        self.content.layout().activate()
+
+    def _ui_need(self) -> QSize:
+        """The window content's size for the Controllers page unwrapped and unscrolled, at the current scale."""
+        page = self.controllers.natural_size()
+        m = self.ui.controllersHostLayout.contentsMargins()
+        return QSize(page.width() + m.left() + m.right() + self.content.width() - self.ui.pages.width(),
+                     page.height() + m.top() + m.bottom() + self.content.height() - self.ui.pages.height())
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
