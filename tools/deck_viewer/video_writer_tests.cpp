@@ -246,6 +246,26 @@ int main(int argc, char** argv) {
         std::size_t keep_size = 0;
         if (_dupenv_s(&keep, &keep_size, "SKATE3_VIDEO_TEST_KEEP") != 0 || !keep) std::filesystem::remove(s.file, ec); // (kept: to check another player's decode by hand)
         std::free(keep);
+
+        // a cancelled video leaves nothing behind (no half file, no parts, no log)
+        s.file = folder / (std::string("test_") + encoder + "_cancelled.mp4");
+        std::filesystem::remove(s.file, ec);
+        try {
+            video::Writer cancelled(s);
+            const auto base = gradient(s.width, s.height);
+            std::vector<std::uint8_t> rgba;
+            for (std::uint64_t i = 0; i < 30; ++i) {
+                picture(rgba, s.width, s.height, i, base);
+                cancelled.frame(rgba.data(), s.width, s.height);
+                const auto lr = tone(i, s.fps, 30);
+                cancelled.sound(lr.data(), lr.size() / 2);
+            }
+            cancelled.abandon();
+        } catch (const std::exception& e) { expect(false, std::string(encoder) + ": a video to cancel: " + e.what()); }
+        std::size_t left = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(folder, ec))
+            if (entry.path().filename().string().rfind(std::string("test_") + encoder + "_cancelled", 0) == 0) ++left;
+        expect(left == 0, std::string(encoder) + ": a cancelled video leaves no file (" + std::to_string(left) + " left)");
     }
     std::cout << (failures ? "video writer tests FAILED\n" : "video writer tests passed\n");
     return failures ? 1 : 0;

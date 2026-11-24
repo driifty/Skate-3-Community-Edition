@@ -372,6 +372,14 @@ if(MSVC)
   target_compile_options(skate3_video_writer_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME video_writer_tests COMMAND skate3_video_writer_tests)
+# ==== demo render ==== audio_device.hpp's paced mixing on the device path (a render inside a running game), against a stand-in
+# for WinMM: silent
+add_executable(skate3_audio_out_tests audio_out_tests.cpp)
+target_link_libraries(skate3_audio_out_tests PRIVATE skate3_debug_viewer winmm)
+if(MSVC)
+  target_compile_options(skate3_audio_out_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME audio_out_tests COMMAND skate3_audio_out_tests)
 # ==== online ==== the pose conversion between a skin's palette and the wire's rig (online_play.hpp), on the retail
 # presentation skeleton (skips without the stock animation data).
 add_executable(skate3_online_play_tests online_play_tests.cpp)

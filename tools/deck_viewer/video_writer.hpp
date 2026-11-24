@@ -55,6 +55,8 @@ public:
     // the video has no sound track (Settings::sound off, or the encoder refused it: sound_note() says why).
     void sound(const std::int16_t* lr, std::size_t frames);
     void close(); // finishes the file (nothing is playable before this); throws when the encoder reports a failure
+    // A cancelled video: the encoder stops and every file it wrote (the video, ffmpeg's parts and log) is deleted. Never throws.
+    void abandon();
     const std::string& encoder() const { return name_; } // what is writing the file, for the log
     bool has_sound() const;
     const std::string& sound_note() const { return sound_note_; } // why a video asked to have sound has none (empty: it has)
@@ -67,6 +69,7 @@ public:
 
 private:
     std::unique_ptr<Backend> backend_;
+    std::filesystem::path file_;
     std::string name_, sound_note_;
     std::uint64_t frames_ = 0, sound_frames_ = 0;
     std::uint32_t width_ = 0, height_ = 0, source_width_ = 0, source_height_ = 0;

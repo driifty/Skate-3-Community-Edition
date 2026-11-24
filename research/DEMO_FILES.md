@@ -341,6 +341,18 @@ Whichever way a clip is verified, everything a tick reads that is not recorded m
 - The re-run cost of the world copy: in clip_long 10 copies of 1.1 M triangles (`DROPPER worlds synced`), a good share of
   a verify's time.
 
+### Pieces of the in-game render (step 4) that do not depend on the clip design
+
+- A cancelled render leaves nothing: `video::Writer::abandon()` stops the encoder without finishing and deletes the video,
+  ffmpeg's two parts and its log (ctest `video_writer_tests`, every encoder).
+- The game's sound off the speakers and into the video in the middle of a running game: on the real device every WinMM
+  stream is now a wrapper round its own stream (`AudioOut::open` in device mode; `DeviceApi` holds the WinMM calls), so
+  `begin_paced` takes the streams off the device (`waveOutReset` hands each producer its buffers back; what it writes
+  next goes into the paced mix) and `end_paced` puts them back. ctest `audio_out_tests` runs that against a stand-in for
+  WinMM (silent: nothing is played): a producer thread's ramp reaches the device; once paced, one reset and no more device
+  writes; the paced track is the ramp with no frame lost or repeated, exactly as long as asked; then back on the device.
+  NOT checked by ear: the test runs never play sound, so the wrapped device path in a real game is for the user to hear.
+
 ### The recording marker (step 3)
 
 While a demo records: a red dot and the recording's time (its recorded ticks / 60) in the top right corner, through the
