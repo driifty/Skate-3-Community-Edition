@@ -811,6 +811,12 @@ struct DebugViewer::Impl {
     std::optional<std::filesystem::path> pending_screenshot;
     std::function<void(const Capture&)> pending_capture; // request_capture (host portrait pass)
     bool capture_without_ui = false;                      // request_capture(..., true): that frame has no UI layer
+    // ==== demo render ==== set_offline_render: the frame length, where each presented image goes, and the texture cell a wait gave up on
+    double offline_frame_seconds = 0.0;
+    std::function<void(const Capture&)> frame_sink;
+    bool sink_without_ui = false;
+    std::optional<std::string> offline_stream_gave_up;
+    Capture offline_capture; // kept between frames: a video frame is 12 MB at 2160x1440, not allocated anew each time
     std::optional<DebugViewer::PhotoFrame> photo_frame; // ==== skater photo ==== set_photo_frame: the next frame draws it off screen
     bool presentation_held = false;                      // ==== skater photo ==== set_presentation_held: no draw, no present
     // HOST diagnostic (SKATE3_PRESENT_DUMP=<folder>[,<frames>]): every presented frame's image is read back (the internal image the
@@ -890,14 +896,27 @@ struct DebugViewer::Impl {
         stream_last_focus = std::array<float, 2>{f[0], f[2]};
         world_textures->set_focus(f[0], f[2]);
         const auto began = std::chrono::steady_clock::now();
-        const auto changes = jump ? world_textures->load_focus_blocking(std::chrono::milliseconds(3000)) : world_textures->poll();
+        // ==== demo render ==== an offline render waits for the cells around the focus every frame (the game may be drawing far faster
+        // or slower than it plays, so nothing may depend on how long loading takes). A wait that ran out is not repeated until the
+        // focus cell changes: a cell that cannot load must not cost three seconds a frame.
+        bool wait = jump;
+        if (!wait && offline_frame_seconds > 0.0) { // only while cells are owed: the wait sleeps between its rounds
+            const auto owed = world_textures->stats();
+            if (offline_stream_gave_up && *offline_stream_gave_up != owed.focus_cell) offline_stream_gave_up.reset();
+            wait = !offline_stream_gave_up && (owed.pending_loads > 0 || owed.loaded_cells < owed.wanted_cells);
+        }
+        const auto changes = wait ? world_textures->load_focus_blocking(std::chrono::milliseconds(3000)) : world_textures->poll();
+        if (wait && !jump && std::chrono::steady_clock::now() - began >= std::chrono::milliseconds(2900)) {
+            offline_stream_gave_up = world_textures->stats().focus_cell;
+            std::cout << "STREAM_TEX offline render: cell " << *offline_stream_gave_up << " did not finish loading in 3 s; drawing on\n";
+        }
         if (changes.empty()) return;
         std::size_t in = 0, out = 0;
         for (const auto& c : changes) {
             (c.high ? in : out) += 1;
             if (const auto it = world_texture_ids.find(c.key); it != world_texture_ids.end()) renderer->stream_map_texture(it->second, c.high);
         }
-        if (jump) renderer->flush_streamed_textures();
+        if (wait) renderer->flush_streamed_textures();
         const auto st = world_textures->stats();
         std::cout << "STREAM_TEX frame " << presented << " focus " << f[0] << ',' << f[2] << " cell " << st.focus_cell << " +" << in << " -" << out
                   << " cells " << st.loaded_cells << '/' << st.wanted_cells << " pending " << st.pending_loads << " streamed_mb " << (st.streamed_bytes >> 20)
@@ -2765,10 +2784,11 @@ struct DebugViewer::Impl {
         // the user is using the desktop. Interactive presentation is unchanged.
         // SKATE3_HIDDEN_UNCAPPED=1 lifts the cap for frame-rate measurements.
         static const bool hidden_uncapped = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_HIDDEN_UNCAPPED") == 0 && v && *v && *v != '0'; std::free(v); return on; }();
-        if(options.hidden&&!hidden_uncapped)std::this_thread::sleep_until(last+std::chrono::milliseconds(33));
+        if(offline_frame_seconds>0.0){} // ==== demo render ==== as fast as this PC draws: a frame is its length in the video, not its drawing time
+        else if(options.hidden&&!hidden_uncapped)std::this_thread::sleep_until(last+std::chrono::milliseconds(33));
         else if(frame_cap_on&&options.max_frame_rate>0.f)pace_frame();
         const auto now = std::chrono::steady_clock::now();
-        const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
+        const float dt = offline_frame_seconds > 0.0 ? static_cast<float>(offline_frame_seconds) : std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
         if(!options.placeholder_world){if(!text_input)handle_viewer_keys();update_camera(dt);}
         else if(options.debug_controls&&window->key_pressed(VK_ESCAPE))window->close();
@@ -3095,8 +3115,9 @@ struct DebugViewer::Impl {
         }
         const bool last_frame = options.frames && presented + 1 >= *options.frames;
         if (last_frame && options.screenshot) pending_screenshot = options.screenshot;
-        Capture capture;
-        capture.window = options.screenshot_window && pending_screenshot && !pending_capture; // the portrait pass needs the internal image
+        Capture local_capture;
+        Capture& capture = frame_sink ? offline_capture : local_capture;
+        capture.window = options.screenshot_window && pending_screenshot && !pending_capture && !frame_sink; // the portrait pass (and a video) needs the internal image
         // Static world-shadow map (research/SHADOWS.md 8): 827F82F8 runs its block while 827FFFB0 left S+0 = 0, which outside
         // Create-A-Skater (RenderMan+0x20 null) means the world is not a skate.Park (S+0 = RenderMan+0x34786); the casters are drawn
         // while the location's use_world_onto_object_shadow is set (and RenderMan+0x34784 is clear: never set in the port). HOST: the
@@ -3304,7 +3325,7 @@ struct DebugViewer::Impl {
             }
         }
         const bool dump_presented = !present_dump.folder.empty();
-        if (pending_capture && capture_without_ui && !photo_frame && !presentation_held) { // the scene alone, this frame only
+        if (((pending_capture && capture_without_ui) || (frame_sink && sink_without_ui)) && !photo_frame && !presentation_held) { // the scene alone, this frame only
             auto& q = photo_params ? *photo_params : photo_params.emplace(params); // a copy: `params` persists
             q.ui = {};
             q.screen_blur.enabled = false;
@@ -3322,11 +3343,11 @@ struct DebugViewer::Impl {
             if (drawn && done) done(photo);
         } else if (presentation_held) {
             if (dump_presented) { ++present_dump.held; std::cout << "PRESENT_DUMP held after presented frame " << presented << '\n'; }
-        } else if (render_thread_enabled() && !renderer_shared && !pending_screenshot && !pending_capture && !dump_presented && !frame_times && !last_frame) {
+        } else if (render_thread_enabled() && !renderer_shared && !pending_screenshot && !pending_capture && !frame_sink && !dump_presented && !frame_times && !last_frame) {
             launch_draw(photo_params ? *photo_params : params, tested, on_top); // ==== render thread ====
             ++presented;
             ++fps_frames;
-        } else if (renderer->draw_frame(photo_params ? *photo_params : params, pending_screenshot || pending_capture || dump_presented ? &capture : nullptr)) {
+        } else if (renderer->draw_frame(photo_params ? *photo_params : params, pending_screenshot || pending_capture || frame_sink || dump_presented ? &capture : nullptr)) {
             ++presented;
             if (dump_presented) {
                 present_dump.frames.emplace_back(presented, capture);
@@ -3349,6 +3370,7 @@ struct DebugViewer::Impl {
                 pending_screenshot.reset();
             }
             if (pending_capture) { capture_without_ui = false; std::exchange(pending_capture, {})(capture); }
+            if (frame_sink) frame_sink(capture); // ==== demo render ==== this frame of the video
             if (last_frame) window->close();
         }
         params.debug_tested = {};
@@ -3647,6 +3669,12 @@ void DebugViewer::set_preview_visible(bool value){impl_->preview_visible=value;}
 bool DebugViewer::character_pose_ready() const {return !impl_->character || impl_->character_poses.size()==impl_->character->skin->joint_names.size();}
 std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }
 void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_screenshot = std::move(p); }
+void DebugViewer::set_offline_render(double frame_seconds, std::function<void(const render::Capture&)> sink, bool without_ui) {
+    impl_->offline_frame_seconds = frame_seconds > 0.0 ? frame_seconds : 0.0;
+    impl_->frame_sink = frame_seconds > 0.0 ? std::move(sink) : std::function<void(const render::Capture&)>{};
+    impl_->sink_without_ui = without_ui;
+    impl_->offline_stream_gave_up.reset();
+}
 void DebugViewer::request_capture(std::function<void(const render::Capture&)> done, bool without_ui) {
     impl_->pending_capture = std::move(done);
     impl_->capture_without_ui = without_ui;

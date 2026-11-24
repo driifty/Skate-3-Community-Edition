@@ -647,6 +647,7 @@ KnownAirReckoningFrames GraphSkater::apply_ground_entry_reckoning(const KnownAir
     return out;
 }
 void GraphSkater::set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis) { impl_->camera_basis = basis; }
+std::optional<std::array<std::array<float, 3>, 3>> GraphSkater::camera_basis() const { return impl_->camera_basis; }
 void GraphSkater::set_pinned(bool pinned) { impl_->pinned = pinned; }
 
 std::optional<std::vector<std::array<float, 2>>> GraphSkater::pattern(const std::string& file, const std::string& name) const {

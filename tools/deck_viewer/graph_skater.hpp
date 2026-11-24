@@ -558,6 +558,9 @@ public:
     // off-board left-stick remap 82898D20 (skate-game physics/controls.rs). nullopt: no camera rig
     // (HOST: the raw stick reaches the off-board intents).
     void set_camera_basis(std::optional<std::array<std::array<float, 3>, 3>> basis);
+    // ==== demo files ==== the basis the next tick's remap will read (a recording keeps it per tick: it comes from the
+    // presentation camera, which moves per rendered frame, so it is an input of the tick like the pad)
+    std::optional<std::array<std::array<float, 3>, 3>> camera_basis() const;
     // The player is pinned (TU3 Actor+0x770 bit 0x04000000, cMsgPinPlayer 0x7949DAC1 -> PlayerUI::ReceivePinMsg 82899C90 ->
     // SkaterManager::OnCommand 82597A70 case 7): Actor::GenerateActionGraphIntents 82594310 then skips the pad Fill and sets
     // ForceBrake = 1 (the open-world dropper's flow 122 waits for the skater to stop under it).

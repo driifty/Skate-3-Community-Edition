@@ -1,0 +1,49 @@
+# canonical-start test, mid-session: place the marker, play 1300 ticks, go to it at 1450, then the B inputs from 1650
+40 hold LB 3
+40 hold DD 3
+50 hold A 30
+90 hold A 30
+130 hold A 30
+170 left 0.4 0 40
+220 right 0 -1 20
+240 flick Ollie
+310 hold A 30
+350 right 0 -1 15
+365 flick Kickflip
+450 left -0.5 0 50
+520 right 0 -1 15
+535 flick Heelflip
+610 hold A 40
+670 right 0 1.0 80
+770 left 0.6 0 60
+850 right 0 -1 15
+865 flick 360Flip
+880 left 1 0 20
+950 hold A 30
+990 hold A 30
+1050 right 0 -1 20
+1070 flick VarialKickflip
+1150 left -0.7 0 70
+1230 hold B 40
+1290 hold A 30
+1450 hold LB 20
+1450 hold DU 20
+1650 hold A 30
+1690 hold A 30
+1730 hold A 30
+1770 left 0.4 0 40
+1820 right 0 -1 20
+1840 flick Ollie
+1910 hold A 30
+1950 right 0 -1 15
+1965 flick Kickflip
+2050 left -0.5 0 50
+2120 right 0 -1 15
+2135 flick Heelflip
+2210 hold A 40
+2270 right 0 1.0 80
+2370 left 0.6 0 60
+2450 right 0 -1 15
+2465 flick 360Flip
+2480 left 1 0 20
+2600 end

@@ -165,11 +165,13 @@ namespace {
 std::atomic<std::uint64_t> g_writes{0};
 std::function<void(ProfileSave&)>& before_write_hook() { static std::function<void(ProfileSave&)> hook; return hook; }
 } // namespace
+std::atomic<bool> g_frozen{false};
 std::uint64_t ProfileSave::write_count() { return g_writes.load(); }
+void ProfileSave::set_frozen(bool frozen) { g_frozen.store(frozen); }
 void ProfileSave::set_before_write(std::function<void(ProfileSave&)> hook) { before_write_hook() = std::move(hook); }
 
 bool ProfileSave::write() {
-    if (path_.empty()) return false;
+    if (path_.empty() || g_frozen.load()) return false;
     if (const auto& hook = before_write_hook()) hook(*this); // the savables' SaveData (TU3 825244D0)
     stats_.collect(*this);
     if (!dirty_) return false;

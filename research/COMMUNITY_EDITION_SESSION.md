@@ -3,6 +3,30 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-24 (later): demo files (.s3demo)
+
+User: "you know demo files from source games how they can play them back and render them?" (wants perfect playback, and a
+clip that can be re-run to see whether it was cheated), "Yes, test it", "Yes, build it", then the render command line
+(`skate 3.exe -demo-play --render 2160x1440 -fps 240 -o "some/output/folder/video.mp4" clip.s3demo`: a slow PC just takes
+longer).
+
+- Everything is in research/DEMO_FILES.md (what was measured, what was built, what broke on the way, what is not done) and
+  docs/DEMOS.md (for players). HANDOFF.md has the entry.
+- LESSONS: (1) neither a teleport nor an in-process map reload is a clean start for a deterministic recording: only a new
+  process is (animation state; the props' globals; the profile's saved props). (2) Anything that touches the physics must
+  run per tick, not per rendered frame (the street props' census did not). (3) A frame read back from the GPU every frame
+  wants `HOST_CACHED` memory (24 -> 173 frames a second at 2160x1440). (4) A fixed bitrate is the wrong default for a game
+  picture: measure against a near-lossless copy (PSNR / SSIM by ffmpeg), use the encoders' quality mode. (5) Test with
+  the user's REAL profile (a scratch copy of `skate 3 cpp\build-dist\Skate3-playtest\gamedata\profile`): the default skater
+  and the test save both verified while his own did not (the skater record is an input; the off-board world copy came in
+  by the clock). (6) "Two recordings of one script differ" with equal pads = something outside the tick is on the wall
+  clock: look for workers / futures polled per frame. (7) The repo's own ctest `long_paths_runtime_opens` rejects plain
+  std::filesystem / Win32 file calls in runtime sources: use skate3::io.
+- Test scripts (scratchpad): `ce_demo.ps1` (-Record / -Script / -StartAt / -Verify / -Play / -Saved), `ce_render.ps1`
+  (-Demo -Size -Fps -Extra; prints ffprobe's facts), `video_quality.sh TEST REF`, `first_log_difference.py`.
+  `skate3_video_writer_tests WxH FPS FRAMES OUT [ENCODER] [MBIT] [QUALITY]` probes what an encoder takes.
+- Committed locally, not pushed (the user says when).
+
 ## Checkpoint 2026-11-24: 911 map glass, Subsurface Skin (user away: "work for yourself")
 
 User: "my 911 map ive set the transparency of the glass in the shader and its not doing in the game" and "look into a proper

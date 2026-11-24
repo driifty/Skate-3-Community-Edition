@@ -1058,6 +1058,12 @@ struct VulkanRenderer::Impl {
         check(vkCreateBuffer(device, &info, nullptr, &b.buffer), "vkCreateBuffer");
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(device, b.buffer, &req);
+        if (props & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) { // a preference: without such a type for this buffer, uncached host memory serves
+            bool found = false;
+            for (std::uint32_t i = 0; i < memory_properties.memoryTypeCount; ++i)
+                found = found || ((req.memoryTypeBits & (1u << i)) && (memory_properties.memoryTypes[i].propertyFlags & props) == props);
+            if (!found) props &= ~static_cast<VkMemoryPropertyFlags>(VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        }
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         alloc.allocationSize = req.size;
         alloc.memoryTypeIndex = memory_type(req.memoryTypeBits, props);
@@ -5270,8 +5276,10 @@ struct VulkanRenderer::Impl {
         const VkDeviceSize capture_bytes = VkDeviceSize{captured.width} * captured.height * 4;
         if (capture && readback.size != capture_bytes) {
             destroy(readback);
+            // Read by the CPU (every frame in an offline render, ==== demo render ====): cached host memory when the device has it.
+            // The first host-visible type is often write-combined, and a 2160x1440 frame took ~40 ms to copy out of it (measured).
             readback = make_buffer(capture_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
         }
 
         if (!p.ui.vertices.empty()) {
@@ -6655,10 +6663,10 @@ struct VulkanRenderer::Impl {
             vkUnmapMemory(device, readback.memory);
             // render_format is RGBA; the swapchain may be BGRA.
             const bool bgra = capture_window && (colour_format == VK_FORMAT_B8G8R8A8_UNORM || colour_format == VK_FORMAT_B8G8R8A8_SRGB);
-            for (std::size_t i = 0; i < capture->rgba.size(); i += 4) {
-                if (bgra) std::swap(capture->rgba[i], capture->rgba[i + 2]);
-                capture->rgba[i + 3] = 255;
-            }
+            std::uint8_t* const pixels = capture->rgba.data();
+            const std::size_t pixel_bytes = capture->rgba.size();
+            if (bgra) for (std::size_t i = 0; i < pixel_bytes; i += 4) std::swap(pixels[i], pixels[i + 2]);
+            for (std::size_t i = 3; i < pixel_bytes; i += 4) pixels[i] = 255;
         }
         return presented == VK_SUCCESS || presented == VK_SUBOPTIMAL_KHR;
     }

@@ -1,0 +1,26 @@
+# canonical-start test, fresh: place the marker, two pushes away, go to it at 200, then the B inputs from 400
+40 hold LB 3
+40 hold DD 3
+50 hold A 30
+90 hold A 30
+200 hold LB 20
+200 hold DU 20
+400 hold A 30
+440 hold A 30
+480 hold A 30
+520 left 0.4 0 40
+570 right 0 -1 20
+590 flick Ollie
+660 hold A 30
+700 right 0 -1 15
+715 flick Kickflip
+800 left -0.5 0 50
+870 right 0 -1 15
+885 flick Heelflip
+960 hold A 40
+1020 right 0 1.0 80
+1120 left 0.6 0 60
+1200 right 0 -1 15
+1215 flick 360Flip
+1230 left 1 0 20
+1350 end

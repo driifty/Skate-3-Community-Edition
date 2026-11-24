@@ -1,3 +1,36 @@
+COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
+"you know demo files from source games how they can play them back and render them?", "Yes, build it", and "i want to able to
+say like `skate 3.exe -demo-play --render 2160x1440 -fps 240 -o "some/output/folder/video.mp4" clip.s3demo` ... even if they can
+only run the game at 720p at 60fps the render will just "run the game" slower").
+- HOST feature, not TU3. docs/DEMOS.md (for players), research/DEMO_FILES.md (measurements, design, what broke on the way).
+- A demo is the INPUTS: per 60 Hz tick the pad the tick read, push / steer / brake, the camera basis (off-board stick remap) and
+  an FNV-1a checksum of the board's bodies + the skater's parts; teleports asked from outside a tick (marker, menu, debug
+  camera) are events. Text file, tools/deck_viewer/demo_file.hpp (ctest demo_file_tests). Playback re-runs the game and compares
+  the checksum every tick: "verified" or the first tick that differs (`--demo-verify`: no drawing, exit 0 / 2).
+- F9 records: the game starts again as a NEW PROCESS at the skater's spot (`--demo-restart-game|dev PID` + the viewer's own
+  arguments + `--spawn`, `--spawn-yaw`, `--demo-record`), F9 again saves (`<game>\demos\<map>-<stamp>.s3demo`). Neither a
+  teleport nor an in-process map reload is a clean start (animation state; the props' globals): measured, see the research file.
+- In a demo run (record or play) the props are the map's own (no restore from SKATER.P, none saved), upkept once per tick
+  (`dropper_live::demo_mode`), and there is no living world at all and no startup sequence.
+- Render: `--render WxH --fps N --output FILE` (+ `--bitrate`, `--encoder`, `--no-hud`) with `--demo-play`: RenderResolution
+  fixed at W x H, DebugViewer::set_offline_render (a frame is 1 / fps long whatever the clock says, each presented image to a
+  sink, textures waited for), tools/deck_viewer/video_writer.* (Media Foundation H.264 -> H.265 -> the player ffmpeg; ctest
+  video_writer_tests). Constant quality by default (--quality, default 60: 230 MB for 42 s at 1080p60, 1 GB at 2160x1440 and
+  240; a fixed rate left the picture soft, measured in the research file). main() takes the player spelling (one dash, the
+  .s3demo anywhere or dropped on the exe) and makes the paths absolute before the game changes folder. No sound in a video yet.
+- On the way: the renderer read-back buffer is HOST_CACHED memory now (a 2160x1440 render went from 24 to 173 frames a
+  second); a played demo freezes the profile (ProfileSave::set_frozen: nothing of that process is saved); pak.bat leaves
+  demos\ out of the tester zip.
+- Everything a run takes from outside the simulation had to be found and pinned (research file, "Recording and the clean start"):
+  the skater record (truck, wheel, stance, style, posture, gestures: header `set` lines, applied by a playback instead of the
+  local profile: `SkaterSetup` in main.cpp), v10_bounce_pop and the speed wobble tuning, and the off-board / respawn world
+  copy, which a worker rebuilt and the frame swapped in by the clock (now on fixed ticks in a demo run: `demo_hold`,
+  `demo_copy_due`). --demo-verify is the ordinary playback with up to 600 ticks a frame. SKATE3_DEMO_DUMP_TICK=N dumps every
+  body after a tick, in a recording and in a playback. Checked with a copy of the user playtest profile: records the same
+  demo twice (once under a full build load) and verifies on an empty profile.
+- Not done: sound in videos (the mixer and its sources run on the wall clock), the living world / online players / challenges
+  in a demo, a state track so a demo of another build can still be watched, a launcher page. Not tested: another PC (CPU).
+
 COMMUNITY EDITION: THE LAUNCHER IS IN THE REPO; ONE COMMAND MAKES THE TESTING FOLDER (2026-11-23, the Community Edition session;
 user: "does this have the launcher in the codebase too if not i say we merge the launcher into the code too as they are pretty
 linked tbf and make a workflow that puts a testing folder together for this", github.com/l-S4M-l/skate-3-community-launcher).

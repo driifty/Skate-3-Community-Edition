@@ -23,6 +23,7 @@ settings, profiles and installed mods are kept.
 | `controller config.bat` | the controller settings window on its own |
 | `pak.bat` | zips the folder for testers (the default config.ini, none of this PC's saves or launcher state) |
 | `maps\` | the repository's example custom map (`maps\ExamplePlaza\ExamplePlaza.blend`; your other maps there are kept): pause > Challenge Map > Locations |
+| `demos\` | appears with your first recording (F9 in the game): demo files to play back, verify or render to video (docs/DEMOS.md); left out of pak.bat's zip |
 
 In the launcher: **Game Settings > Game** switches the game's `config.ini` settings (mods, online, controllers, ...),
 **Controllers** sets up the pads (the game's F8 window, now in the launcher). If the launcher is open while you refresh

@@ -350,7 +350,8 @@ def make_zip(folder: Path) -> Path:
         for p in sorted(folder.rglob("*")):
             rel = p.relative_to(folder)
             if not p.is_file() or rel.parts[:2] in skip_dirs or rel.name in ("last_run.log",) or rel.suffix in (".partial", ".zip") \
-                    or rel.as_posix().lower() in ("config.ini", "pak.bat"):
+                    or rel.parts[:1] == ("demos",) \
+                    or rel.as_posix().lower() in ("config.ini", "pak.bat"):  # demos\: this PC's own recordings (docs/DEMOS.md)
                 continue
             z.write(p, top / rel)
             count += 1
