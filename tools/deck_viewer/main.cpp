@@ -4737,6 +4737,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== demo files v2 ==== a played demo starts with ITS run's props (the header's "world" lines), not this save's; a recording
                 // keeps the props as the save and the runs before left them (the history's header notes them)
                 dropper_live::demo_mode=demo_play_path.has_value();
+                // ==== demo files v2 ==== a load starts the props at rest, from an empty pool: an in-process reload kept the run before's
+                // moving bodies (their velocities and pool keys), so a run after a reload did not start as a fresh process does
+                dmo_physics::bodies.clear();dmo_physics::events.clear();dropper_live::synced_rows.clear();dropper_live::placed_moves.clear();
+                for(auto& [drop_stem,drop_list]:dropper_live::drops)for(auto& d:drop_list)d.body=0;
+                dropper_live::next_body=1;
                 std::map<std::uint64_t,assets::ParkRows> demo_records;
                 if(dropper_live::demo_mode){
                     std::erase_if(dropper_live::drops[stem],[](const dropper_live::Drop& d){return d.mission.empty();});
@@ -12631,6 +12636,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!character_model.empty()){auto text=std::filesystem::path(character_model);text.replace_extension(".profile.txt"); // the skater as built: beside his model
                 std::ostringstream skater_text;{skate3::io::ifstream in(text);skater_text<<in.rdbuf();}h.profile=skater_text.str();}
             h.set("lw_settings",lw_settings_text(lw_settings_now())); // the population's sliders and cheats (pinned in a playback)
+            // how a map travel started this run (its arrival: the world entered, the spawn put on the ground, a walk-in teleport); the
+            // spawn and heading are the header's own lines
+            if(!world_override.empty())h.set("start_world",world_override);
+            // a Challenge Map arrival (--mission-inspect fe:<location> / park:<world>): the skater is dropped at the destination and
+            // teleported there before the first tick; a playback arrives the same way
+            const bool arrived_at_location=(mission_inspect.starts_with("fe:")||mission_inspect.starts_with("park:"))&&mission_inspect!="fe:party_play";
+            if(arrived_at_location)h.set("start_inspect",mission_inspect);
+            if(spawn_ground)h.set("start_ground","1");
+            if(spawn_teleport)h.set("start_teleport","1");
             { // the props this run starts with: the catalogue props in the live list (placed or restored from the save, or left by the run
               // before this reload) and the street props' records (a moved world DMO's transform): a playback puts the same ones out
                 const auto hex=[](float v){char x[16];std::snprintf(x,sizeof x,"%08x",viewer::demo::bits(v));return std::string(x);};
@@ -12646,6 +12660,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     h.world.push_back(line);}
             }
             history_header=std::move(h);history_on=true;history_lw_start=lw_settings_now();history_v10_start=v10_bounce_pop;
+            // a teleport asked before the first tick (a map travel's arrival at a Challenge Map location: the new run puts the skater
+            // there before it ticks) belongs to the start: the history's first event, at tick 0 (a playback asks for it there too)
+            if(teleport_reply_pending&&!arrived_at_location)demo_note_teleport();
             if(demo_record_path)clip_from=0; // --demo-record: the whole run is the clip
             if(lw_called_only||!lw_skate_with.empty())history_taint=std::make_pair(std::uint64_t{0},std::string("called skaters ride along (not in a demo yet)"));
             std::cout<<"HISTORY begins: map "<<history_header.map<<", "<<history_header.physics<<", spawn "<<(history_header.spawn.empty()?"the map's":history_header.spawn)
@@ -18829,13 +18846,19 @@ static int demo_launch(std::vector<std::string>& arguments){
     arguments[2]=map.string();
     for(std::size_t i=3;i<arguments.size();){const auto& a=arguments[i];
         const bool value=a=="--spawn"||a=="--spawn-yaw"||a=="--physics-mode"||a=="--menu-open"||a=="--menu-screen"||a=="--menu-input"||a=="--demo-record"
-                         ||a=="--demo-start-at"||a=="--mission-inspect"||a=="--mission-entry-input"||(a=="--character"&&!header.profile.empty())||a=="--lw-ai-cast";
+                         ||a=="--demo-start-at"||a=="--demo-buffer-at"||a=="--mission-inspect"||a=="--mission-entry-input"||(a=="--character"&&!header.profile.empty())||a=="--lw-ai-cast"
+                         ||a=="--world";
         const bool flag=a=="--spawn-ground"||a=="--spawn-teleport"||a=="--living-world"||a=="--no-living-world"||a=="--saved-skater"||a=="--default-skater"
                          ||a=="--world-dmos"||a=="--no-world-dmos";
         if(value||flag)arguments.erase(arguments.begin()+static_cast<std::ptrdiff_t>(i),arguments.begin()+static_cast<std::ptrdiff_t>(std::min(arguments.size(),i+(value?2u:1u))));else ++i;}
     arguments.insert(arguments.end(),{"--physics-mode",header.physics});
     if(!header.spawn.empty())arguments.insert(arguments.end(),{"--spawn",header.spawn});
     if(!header.yaw.empty())arguments.insert(arguments.end(),{"--spawn-yaw",header.yaw});
+    // ==== demo files v2 ==== a run that a map travel started: its arrival again
+    if(const auto* world=header.setting("start_world"))arguments.insert(arguments.end(),{"--world",*world});
+    if(const auto* destination=header.setting("start_inspect"))arguments.insert(arguments.end(),{"--mission-inspect",*destination});
+    if(header.setting("start_ground"))arguments.push_back("--spawn-ground");
+    if(header.setting("start_teleport"))arguments.push_back("--spawn-teleport");
     arguments.insert(arguments.end(),{"--menu-open","0"});
     // ==== demo files v2 ==== the living world runs by ticks and plays back with its start-up cast; the street props as recorded.
     // (Last on the line: they win over this PC's config.ini, which the arguments before them read.)

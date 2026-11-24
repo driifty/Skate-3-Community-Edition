@@ -339,6 +339,29 @@ Built (main.cpp, demo_file.hpp / .cpp):
   (every tick's checksum kept), verified on an empty profile; F9 at 10 s + run end: ticks 609..2521, verified (re-run from
   the load, 1922 checksums compared); F10 at 33 s: 0..2028, verified; the F9 clip rendered: exactly its 31.9 s of picture
   and sound.
+- Size and verify time, a 10-minute session (`make_long_script.py`: clip_long's moves repeated with varied sticks and
+  tricks, 36000 ticks, real time, hidden, living world on, the user's profile copy; F10 at 9 min 34 s):
+  | | |
+  | --- | --- |
+  | F10's clip (the last 2 min of a 9.5 min run) | 851 KB, saved in 216 ms |
+  | the whole 10 min run, every tick's checksum | 1.17 MB, saved in 264 ms |
+  | the history outside a clip | ~83 KB a minute = ~5 MB an hour (scripted sticks: a real pad moves more) |
+  | checksums | 8 bytes a kept tick: the 2-minute clip's 7200 = 58 KB, packing does nothing for them |
+  | verify of F10's clip (re-run of all 9.5 min) | 82 s wall, 8 s of it loading: ~465 ticks a second, 7.8x real time |
+  So a clip made an hour into a session takes about 7.7 minutes to verify on this PC, and its file is ~5 MB. What the
+  re-run spends its time on: the simulation (~2 ms a tick) and each off-board world copy (1.1 M triangles, rebuilt and
+  waited for whenever a prop moved: 2 in this run, 10 in clip_long); not the log.
+- A map travel's run (the Challenge Map to another district: `MapTravelRequest` -> the next run's `--mission-inspect
+  fe:<location>`, which drops the skater at the destination and teleports him there before the first tick): the history's
+  header keeps `set start_inspect <location>` and a playback passes it again, so the same arrival code runs. Measured:
+  University -> DownTown's Core Plaza in one process, F10 there, verified in a fresh process (2023 ticks). Before, with
+  only the teleport as a tick-0 event, it differed from tick 0 (the first drop was at the map's spawn). Walk-in teleports
+  keep `start_world` / `start_ground` / `start_teleport`; any other teleport pending at the first tick is the history's
+  event at tick 0. Every load also starts with an empty prop pool and fresh pool keys now (an in-process reload kept the
+  run before's moving bodies).
+- NOT done yet: the presentation track (the clip's range as the Replay Editor plays it, for watching at once): it is the
+  Replay Editor's input and goes with step 4. A render re-runs the history instead (exact picture and the game's sound at
+  any size and rate; the part before the clip costs the re-run time).
 
 ### The live game runs its world by ticks (common to both designs, 2026-11-24)
 

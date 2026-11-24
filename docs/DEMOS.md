@@ -5,24 +5,34 @@ re-runs the game from the same start with those inputs, so the playback is the r
 any size and frame rate. Each tick also carries a checksum of the board and the skater's body, so the game can tell
 whether a demo plays back exactly as it was recorded (a clip that was edited, or made with changed physics, does not).
 
+The game always keeps the run you are skating, from the moment the map loaded. A demo is a CLIP of that run: the part
+you saved, plus everything before it in that map, so that anyone can re-run the whole thing from the load and check it.
+
 The measurements and the design are in `research/DEMO_FILES.md`.
 
 ## Record
 
-Press **F9** while skating. The game starts again at the spot where you stand, facing the same way, and records from
-there; the centre of the screen says "Recording demo". Press **F9** again to finish: "Demo saved" and its length.
+Press **F9** while skating: the clip starts right there (nothing stops or reloads); a red dot and the clip's time show in
+the top right corner. Press **F9** again to save it: "Demo saved" and its length.
 
-- The file is `demos\<map>-<date>-<time>.s3demo` beside `skate 3.exe` (the dev viewer: `local\demos` in its working
-  folder).
-- The restart is the price of an exact playback: a demo has to begin the way a freshly started game begins.
+Press **F10** at any time to save the last two minutes (the replay buffer: it always runs): "Saved the last 2 min 0 s".
+
+- The files are `demos\<map>-<date>-<time>.s3demo` (F10: `...-buffer.s3demo`) beside `skate 3.exe` (the dev viewer:
+  `local\demos` in its working folder).
+- A clip ends with its map: going to another district or reloading the map saves a clip that is still open, and the new
+  map starts a new run.
+- File size: the run before the clip is kept as compact inputs, about 5 MB an hour of skating; the clip itself a little
+  more (every tick's checksum).
 - Pedestrians, traffic and the skaters riding around stay as you have them, and they play back with the demo (the game
   runs them in step with its ticks). Players you called with Call Skater and a mission's leader are not in a demo yet.
   Street props (bins, cones, bike racks) are there, each where the map has it, and can be knocked around; whether the
   map's street props are on at all (`world_dmos` in config.ini) is kept in the demo, and so are the career's sign-up
   characters that were standing in the world (a playback puts out the same ones, whatever its own save's progress).
-- The session marker works and is recorded.
-- Not in an online game or Party Play: there F9 only says "Demos record in Free Skate" (the restart would leave the
-  session).
+- The session marker works and is recorded, and so are Challenge Map trips inside a district.
+- Not in Party Play or a menu scene: there F9 / F10 say "Demos record in Free Skate".
+- Some things cannot be re-run yet. A clip saved after one of them still plays, but says "not verifiable" and why: an
+  online game, a challenge, switching the 1.0 bounce pop (F5), changing the pedestrian / traffic / AI skater sliders or
+  a cheat, the object dropper or the park editor, called pros riding along.
 
 ## Play
 
@@ -44,6 +54,10 @@ skate 3.exe -demo-verify clip.s3demo
 Nothing to watch: it runs as fast as the PC can, says what it found, and ends with exit code 0 (the run reproduces the
 recording bit for bit) or 2 (it does not; the first tick that differs is in the message and in `gamedata\last_run.log`).
 With `--hidden` it shows nothing at all, for scripts.
+
+Checking re-runs the clip's whole map run from its load, about 7 to 8 times faster than real time on the PC it was measured
+on: a clip saved an hour into a session takes about 8 minutes to check. Playing a clip runs the part before it the same
+way, unseen, before the clip shows.
 
 ## Render to video
 
