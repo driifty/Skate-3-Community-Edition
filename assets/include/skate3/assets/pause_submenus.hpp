@@ -240,6 +240,9 @@ public:
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
     bool is_open() const override;
     std::function<void(int row)> changed; // a value row changed (row index): the host applies live settings (HUD)
+    // HOST: the next open shows this host screen ("owner:id", host_settings().find) instead of the list, and B on it closes the
+    // whole screen (the Replay Editor's Render Video). Taken by that open.
+    std::string open_on;
     // HOST: the text entry popup a typed host row opens (HostSettingRow::typed), drawn over this screen; null: such rows say so.
     TextEntryPopup* text_popup = nullptr;
 protected:
@@ -256,6 +259,7 @@ private:
     VideoCalibrationScreen* calibration_ = nullptr;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
     std::vector<int> host_stack_; // HOST: the screens a mod system screen was opened from (B returns to the last)
+    bool direct_ = false; // HOST: opened on a host screen (open_on): B there closes the screen
     std::optional<std::pair<int, std::string>> typed_; // HOST: a typed row's accepted text (row, text), applied once the popup is gone
     std::uint64_t host_revision_ = 0; // HOST: host_settings().revision last drawn
 };

@@ -1113,16 +1113,29 @@ void EditorScreen::quit_popup() { // ID_COMMON_WARNING_TITLE / ID_REPLAY_EDITOR_
     }, true);
 }
 void EditorScreen::quit_or_menu() { // 0x82614E58
-    if (skate_create) quit_popup();
+    if (skate_create && !model_.render_video) quit_popup();
     else editor_menu();
 }
 void EditorScreen::editor_menu() { // 0x82614F38 (title ID_REPLAYEDITOR_TITLE, description "#", cancellable, callback 0x82616270)
     // Option ids (dword_830672C0; labels 0x8302732C..): 1 Upload / 2 Save Replay need a signed-in saved profile (CanSaveMedia; the
     // port has none, HOST), 3 Take Photo the same; Skate.Create adds (offline) 4 Replay Mode, 5 Reset Current Channel, 6 Reset
     // Timeline; the stock editor ends with 7 Exit, or shows the quit popup when it has nothing else to offer.
-    if (!skate_create) { quit_popup(); return; }
-    open_popup({"ID_REPLAY_EDITOR_REPLAY_MODE", "ID_REPLAY_EDITOR_RESET_TIMELINE_CURRENT_CHANNEL", "ID_REPLAY_EDITOR_RESET_TIMELINE"}, "#",
-               [this](int option) {
+    // HOST (Community Edition): a played demo's editor offers "Render Video" first (model_.render_video); the stock editor then
+    // offers it and Exit (the quit popup).
+    if (!skate_create && !model_.render_video) { quit_popup(); return; }
+    if (!skate_create) {
+        open_popup({"#Render Video", "#Exit"}, "#", [this](int option) {
+            if (option == 0) { events.push_back("ReplayEditor: Render Video"); model_.render_video(); }
+            else if (option == 1) quit_popup();
+        }, true);
+        return;
+    }
+    std::vector<std::string> options{"ID_REPLAY_EDITOR_REPLAY_MODE", "ID_REPLAY_EDITOR_RESET_TIMELINE_CURRENT_CHANNEL", "ID_REPLAY_EDITOR_RESET_TIMELINE"};
+    const int shift = model_.render_video ? 1 : 0;
+    if (shift) options.insert(options.begin(), "#Render Video");
+    open_popup(std::move(options), "#", [this, shift](int picked) {
+        if (shift && picked == 0) { events.push_back("ReplayEditor: Render Video"); model_.render_video(); return; }
+        const int option = picked < 0 ? picked : picked - shift;
         switch (option) {
         case 0: // 4: the Replay Mode popup (callback 0x82615728: each pick flips its flag and posts it to the renderer)
             open_popup({"ID_REPLAY_EDITOR_REPLAY_MODE_GREENSCREEN", "ID_REPLAY_EDITOR_REPLAY_MODE_PLAYER_VISIBLE", "ID_REPLAY_EDITOR_REPLAY_MODE_SKATERS_VISIBLE"},

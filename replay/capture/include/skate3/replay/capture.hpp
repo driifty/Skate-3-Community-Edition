@@ -236,7 +236,7 @@ public:
         Sample s{time, cut, snapshot, joints, camera, hips, actors()};
         if (extra) s.extra = extra(samples_.empty());
         samples_.push_back(std::move(s));
-        while (samples_.size() > kFrames) samples_.pop_front();
+        while (samples_.size() > capacity_) samples_.pop_front();
     }
     // ==== living world in replays ==== the extra actors as the viewer draws them this frame (call after every system has posed
     // them): the shown ones (non-empty poses) packed, and the look slots.
@@ -272,6 +272,9 @@ public:
         return b;
     }
     void clear() { samples_.clear(); offset_ = 0.0; } // DataSysMan::ResetSystem 0x82726B68 (StateReplay leave 0x8271BE40)
+    // HOST (Community Edition): how many frames are kept (TU3: kFrames). A played demo keeps its whole clip.
+    void set_capacity(std::size_t frames) { capacity_ = frames < 2 ? 2 : frames; }
+    std::size_t capacity() const { return capacity_; }
     bool ordered() const { // every frame later than the one before (sample()'s binary search needs it)
         for (std::size_t i = 1; i < samples_.size(); ++i) if (!(samples_[i].time > samples_[i - 1].time)) return false;
         return true;
@@ -351,6 +354,7 @@ public:
 private:
     std::deque<Sample> samples_;
     double offset_ = 0.0; // recording clock - game presentation time (grows at each reset, see capture)
+    std::size_t capacity_ = kFrames;
 };
 
 } // namespace skate3::replay

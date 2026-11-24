@@ -928,6 +928,11 @@ void OptionsScreen::on_open() { // OnEnter 0x8260BF58 (+68 = 0) and intro comple
     selection_ = -1;
     host_stack_.clear();                       // HOST
     host_revision_ = host_settings().revision; // HOST
+    direct_ = false;
+    if (!open_on.empty()) { // HOST: straight to that host screen
+        if (const int k = host_settings().find(open_on); k >= 0) { screen_ = kHostScreen + k; direct_ = true; }
+        open_on.clear();
+    }
     queue_state(1);
 }
 void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258, left / right on the highlighted row
@@ -972,6 +977,7 @@ bool OptionsScreen::on_input(FeInput in) {
     switch (in) {
     case FeInput::back:
         if (screen_ >= kHostScreen && screen_ < kHostEntry) { // HOST: a mod system screen: back to the screen it was opened from
+            if (direct_ && host_stack_.empty()) return true; // opened on it (open_on): B closes the screen
             screen_ = host_stack_.empty() ? 1 : host_stack_.back();
             if (!host_stack_.empty()) host_stack_.pop_back();
             queue_state(1);

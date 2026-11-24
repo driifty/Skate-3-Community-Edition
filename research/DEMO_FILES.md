@@ -430,6 +430,40 @@ the clip moved and scaled by its root (the movie authors it at the bottom centre
 intro / outro. The dot goes off for half a second every four. Shown over menus too (the recording goes on); never in a
 rendered video. `SKATE3_REC_MARKER_XY=dot_x,dot_y,time_x,time_y,dot_scale` moves it for tests.
 
+### The Replay Editor as the demo player (step 4, 2026-11-24)
+
+- A played demo (not `-demo-verify`, not a render) keeps the clip's presentation: the Replay Editor's recorder is cleared at
+  the clip's first tick and keeps the whole clip (`Recorder::set_capacity`, TU3 keeps 5400 frames); at the demo's end the
+  editor opens on it (`PauseMenuHost::open_replay_editor`, as Back opens it). Its menu gains **Render Video** while it shows a
+  played demo (`EditorModel::render_video`; stock editor: Render Video / Exit, Skate.Create: first in its menu).
+- Render Video opens the export settings over the editor (Game Settings' host screen `core:demo/render`, opened straight on
+  it: `OptionsScreen::open_on`; B closes it back to the editor; the editor gets no pad meanwhile).
+- Render: the run ends and the main loop runs the demo again IN THIS PROCESS with `--render WxH --fps N --quality Q --output
+  <videos>\<name>.mp4 --render-in-game --render-trim FROM,TO [--no-hud] [--no-sound]` (the CLI render, unchanged), then
+  plays the demo again (the editor at its end, the result as a notice). The trim = the editor's heads mapped onto the clip's
+  ticks; the editor's take is kept for the render run (`g_render_take`): each frame whose camera clip is not the game
+  camera is drawn from the take's camera at that point (`evaluate_camera` with the live hips and game camera as the avatars,
+  `editor_camera` with the shake takes). Not honoured yet: the take's TIME_SCALE (slow motion) and colour channels.
+- The screen meanwhile (`replay/demo/render_cover.hpp`): the game's window is hidden and a black window of the same size stands
+  in its place with "Rendering video", a bar, frames and time left; Esc there or B / Back on the pad cancels
+  (`Writer::abandon`: no file). The world's sound is gated until the video's paced mix takes the sound (so the part before
+  the clip, run unseen, is not heard). Not shown in hidden runs.
+- Measured (hidden, the F9 clip of a living-world run, 20 s from 13 s in; `SKATE3_TEST_DEMO_RENDER=640x360,30,0.25,0.75`):
+  the demo verifies, the editor opens on 596 frames (20.3 s), the settings open over it, the render takes ticks 1114..1723 ->
+  305 frames = 10.2 s of video (the middle half exactly), the demo plays again and verifies, the editor opens again. With
+  sound (`--audio-out null`, no `--mute-audio`): 10.1667 s of AAC for 10.1667 s of picture. Cancelled after 100 frames
+  (`SKATE3_TEST_RENDER_CANCEL_AT=100`): "nothing was kept", no file, the editor opens again. Through an editor camera
+  (`SKATE3_TEST_DEMO_RENDER_TRIPOD=1`: the take on a tripod 4 m from the clip's middle, looking at the hips) at 1280x720: the
+  skater at the picture's centre 1 s and 8 s in, the view turning to follow him from one spot. The black cover and the pad /
+  Esc cancel are not drawn in hidden runs: not seen yet (the user's to try).
+- The presentation track (the clip's frames in the file, so the editor opens at once): NOT built. The editor gets the
+  clip by playing it (its own length; the part before it unseen). What a track would hold per tick: the skater's joint
+  palette (~130 joints: 20 bytes each packed as the living-world actors are = 2.6 KB), the board's bodies, the camera, the
+  living world's actors (packed already: ~23 MB for 999 recorded frames of a busy street in the Replay Editor's trace =
+  ~23 KB a frame) and its extra records (opaque, would need their own serializer). Estimate for 2 minutes (7200 ticks): ~19 MB
+  without the street, ~180 MB with a busy street, before LZMS. That is why a re-run (inputs only, ~5 MB an hour) stays the
+  file's content and the editor plays the clip to get its frames.
+
 ### The code's own folder (step 5, 2026-11-24)
 
 The user: the Replay Editor's code goes into a folder of its own ("in the code forsure"), laid out for a rebuild with proper

@@ -42,7 +42,7 @@ skate 3.exe clip.s3demo
 
 or drop the file on `skate 3.exe`. The game loads the demo's map, play mode, spot and skater (his look and stats are in
 the file) and plays it. At the end the screen says "Demo ended: verified" (every tick matched the recording) or "not
-verified", and you are skating from where it stopped. Nothing done in a game that played a demo is saved: it is the
+verified", and the Replay Editor opens on the clip (see below); leave it and you are skating from where it stopped. Nothing done in a game that played a demo is saved: it is the
 demo's skater and run, not yours. Start the game normally to play your own.
 
 To check a clip without watching it (for a leaderboard or a contest):
@@ -59,7 +59,22 @@ Checking re-runs the clip's whole map run from its load, about 7 to 8 times fast
 on: a clip saved an hour into a session takes about 8 minutes to check. Playing a clip runs the part before it the same
 way, unseen, before the clip shows.
 
-## Render to video
+## The Replay Editor: trim and render a demo
+
+When a played demo ends, the Replay Editor opens on its clip: scrub it, move the start and end heads to trim it (LB with
+the left stick / the right stick), place cameras as in the editor in the game. Open the editor's menu and pick **Render Video**:
+
+- the export settings: Resolution, Frame Rate, Quality, HUD on / off, Sound on / off, the File Name (typed in the game's
+  text popup; empty = the demo's name), and where the video goes: `videos\` beside `skate 3.exe`;
+- **Render**: the game plays the demo again into the video, the part between the heads, through the editor's cameras.
+  The screen is black with a progress bar meanwhile and the game is quiet (its sound goes into the video). **Esc**, or
+  **B** / **Back** on the pad, cancels: nothing is kept. When it is done (or cancelled) the demo plays once more and the
+  editor opens again; the screen says "Video saved: <name>.mp4".
+
+Not yet: the editor's speed (slow motion) and colour channels are not in the video (it plays the clip at game speed with
+the game's look); a long clip takes its own length to play before the editor opens.
+
+## Render to video from the command line
 
 ```
 skate 3.exe -demo-play --render 2160x1440 -fps 240 -o "some/output/folder/video.mp4" clip.s3demo

@@ -41,6 +41,9 @@ struct EditorModel {
     // from -> to in ICE axes.
     std::function<std::optional<SweepHit>(V3 from, V3 to, float radius)> sweep;
     std::function<void()> exit_editor;                        // Flow message 145: leave the editor and resume the game
+    // HOST (Community Edition): set while the editor shows a played demo: the editor menu offers "Render Video" (the export
+    // settings, then the clip rendered into a video with the take's trim and cameras).
+    std::function<void()> render_video;
 };
 
 // Pad state as cXenonPadDevice reads it (wButtons bits, triggers 0..255, sticks -32768..32767).

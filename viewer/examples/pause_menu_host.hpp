@@ -1075,10 +1075,30 @@ public:
         if(replay_editor_.recorder.size()<150)return "fewer than 150 recorded frames (0x8250B8F8)";                    // G11: DataSysMan frames >= 0x96
         return nullptr;
     }
+    // ==== demo player ==== the editor opened on the recording by the game (a played demo's clip at its end), as Back opens it.
+    bool open_replay_editor(){
+        if(!replay_editor_.screen||replay_active()||replay_editor_.recorder.empty())return false;
+        if(!pause_fe->open_screen_alone("ReplayEditor"))return false;
+        queue_fe_sound(0x394015B6u); // fe editor_select
+        std::cout<<"DEMO_EDITOR open ("<<replay_editor_.recorder.size()<<" recorded frames, "<<replay_editor_.recorder.seconds()<<" s)\n";
+        return true;
+    }
+    // ==== demo render ==== the Render Video settings (Game Settings' host screen core:demo/render) over the editor; B there
+    // closes them and the editor is current again. While they are up the editor gets no pad and the front end gets it.
+    bool open_render_settings(){
+        if(!options_||!replay_active())return false;
+        options_->open_on="core:demo/render";
+        render_over_editor_=pause_fe->push_overlay("GameSettings");
+        std::cout<<"DEMO_EDITOR render settings "<<(render_over_editor_?"open":"could not open")<<'\n';
+        return render_over_editor_;
+    }
+    void close_render_settings(){if(render_over_editor_&&options_&&options_->is_open())pause_fe->input(assets::FeInput::back);}
+    bool render_settings_open()const{return render_over_editor_;}
     // One rendered frame with the editor open (EditorHost::frame); the editor leaving closes the pause stack under it.
     void replay_frame(DebugViewer& viewer,const XINPUT_GAMEPAD& g,bool has_pad,double seconds){
         replay::Pad pad{};
-        if(has_pad)pad={g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY};
+        if(render_over_editor_&&!(options_&&options_->is_open()))render_over_editor_=false;
+        if(has_pad&&!render_over_editor_)pad={g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY};
         if(replay_editor_.frame(viewer,pad,seconds,replay_trace_)&&pause_fe->active())pause_fe->toggle(); // Flow 145
     }
     bool replay_trace_=false; // --replay-trace: one line per presented editor frame
@@ -1304,7 +1324,7 @@ public:
                 std::cout<<"BACK_REPLAY open (Flow message 144, FE state 12 alone; FE sound editor_select; "
                          <<replay_editor_.recorder.size()<<" recorded frames)\n";}
         }
-        if (!tu3_editor&&pause_fe->active()&&!replay_active()) { // the replay editor reads the pad itself (replay_frame)
+        if (!tu3_editor&&pause_fe->active()&&(!replay_active()||render_over_editor_)) { // the replay editor reads the pad itself (replay_frame); not under the Render Video settings
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
             if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);
             if (pressed(XINPUT_GAMEPAD_Y)) pause_fe->input(FeInput::legend);
@@ -3048,6 +3068,7 @@ private:
     bool dropper_was_open_=false;
     std::vector<std::pair<std::string,std::string>> retail_logos_; // ==== career story ==== (logo name, asset id text) read from the game
     replay::EditorHost replay_editor_; // ==== replay ==== the recording, the editor's screens and its frames (replay/editor)
+    bool render_over_editor_=false; // ==== demo render ==== the Render Video settings are open over the editor
     std::optional<ParkRequest> park_request_;
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
     std::vector<std::string> party_play_recipes_;
