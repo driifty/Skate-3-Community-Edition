@@ -21,8 +21,19 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
   Presentation track: NOT built yet (step 4, with the editor that plays it). ctest 222 / 222.
 - TEST FOLDER: build 300062 = 286d3e9e (instant F9 / F10 clips, the history; everything above). Earlier 591241 checked a
   42 s recording with pedestrians on the user's profile copy verifying on an empty profile.
-- OPEN: the code layout move (step 5: the user said a folder in the code, laid out for a Replay Editor rebuild with real
-  keyframing), the Replay Editor as the demo player (step 4), F9 / F10 rebinding in the launcher (later).
+- DONE step 5 (0480360a): the folder `replay/` next to `online/` and `modding/`: `replay/take` (the keyframe model; assets links
+  it for the trick guide), `replay/capture` (the per-tick recorder), `replay/editor` (the retail editor screen + `EditorHost`),
+  `replay/demo` (demo files, `History`, the video writer, the export settings); research/REPLAY_EDITOR.md section 7 has the
+  layout and where keyframing goes. Online's per-tick frames are the Rust port's own (online/), not the recorder: unchanged.
+- DONE step 4 (8aed1e98): a played demo opens the Replay Editor on its clip at its end; its menu has Render Video (the export
+  settings over the editor), Render re-runs the demo in this process into `videos\` with the editor's trim and cameras behind a
+  black cover window with a progress bar (Esc / B / Back cancel, no file), then the demo plays again into the editor.
+  Hidden-run checks in research/DEMO_FILES.md "The Replay Editor as the demo player". NOT done: the take's speed / colour
+  channels in the video, the presentation track (estimated ~19 MB / 2 min without the street, ~180 MB with a busy one, before
+  packing: not built; the editor plays the clip to get its frames). The cover is not drawn in hidden runs: not seen yet.
+- TEST FOLDER: still 300062 (286d3e9e): its game and launcher were open (the user), so it was not refreshed with 0480360a /
+  8aed1e98. Refresh: `python tools\make_test_folder.py --skip-launcher-build` once both are closed.
+- OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track.
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
 "you know demo files from source games how they can play them back and render them?", "Yes, build it", and "i want to able to
