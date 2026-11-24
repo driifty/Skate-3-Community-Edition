@@ -22,9 +22,16 @@ the cheap version that looks close add the subsurf as a toggle in driftys graphi
   the HDRI's sun (Dynamic Lighting + a sky with a sun), and lamp light on dynamic pixels is measured against the light that
   side really had (the skater was a silhouette under lamps). Before / after stills were taken with the user's own night
   settings on a scratch copy.
-- Found on the way: `autumn_field_puresky_4k.exr` in the user's skies is PIZ compressed, which the reader does not support
-  (it falls back to the retail sky and says so in the log). Not fixed.
-- Test scripts (scratchpad): `ce_skin.ps1` (-Variant retail|day|night -View front|back|face -Sss 0|1 -Rotation), `crop.py`.
+- Found on the way: two of the user's three `.exr` skies are PIZ compressed, which the reader did not support (retail sky
+  shown, said so in the log). User: "Yes, add PIZ". Done the same day: assets/src/exr_piz.cpp, large `.exr` files shrunk while
+  read (the 12k one), ctest `host_graphics_sky_files`, `skate3_sky_dump`; both real files match Blender's decode to float
+  rounding and show in the game. research/modding/SKY_FILES.md.
+- User after trying the first build: "the skater at night time still looks flat man, in good lighting its fine but at night
+  it looks off". Second pass: `host_lamp_dynamic` (normal-map detail, lamp shadows on the skater himself, ground bounce, a
+  highlight). research/modding/SUBSURFACE_SKIN.md "Night". Test near a lamp, not in the middle of the plaza: the University
+  spawn's nearest lamp is 22 m away (`ce_skin.ps1 -Sx 292.5 -Sy 74.2 -Sz -410.5` is 4 m from one).
+- Test scripts (scratchpad): `ce_skin.ps1` (-Variant retail|day|night -View front|back|side|face -Sss 0|1 -Rotation -Sky
+  -Sx -Sy -Sz), `crop.py`, `sky_compare.py` (Blender side of the sky check), `make_piz_samples.py`.
 
 ## Checkpoint 2026-11-23 (night 6): living world from the ISO (user: "Yes, living world")
 

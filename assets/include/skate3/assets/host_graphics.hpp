@@ -5,7 +5,7 @@
 // mouse lock. Retail until a mod changes it (Graphics Overhaul, Custom Logos' Mouse Lock); mods keep their own settings and menus.
 //  - dynamic_lighting: the baked lightmap is switched off and the world is lit live by the sun and the sky (render/host_sky.hpp).
 //  - dynamic_shadows: the cascade, world and park shadow passes and the board's deck shadow.
-//  - sky: an equirectangular HDRI file (.hdr Radiance RGBE, or .exr: scanline, NONE / RLE / ZIPS / ZIP, HALF / FLOAT), decoded on a
+//  - sky: an equirectangular HDRI file (.hdr Radiance RGBE, or .exr: scanline, NONE / RLE / ZIPS / ZIP / PIZ, HALF / FLOAT), decoded on a
 //    worker; empty = the retail sky. sky_lighting: its light tints / lights the scene. sky_rotation degrees, sky_brightness in stops (-10..4,
 //    0 = automatic, 1 EV a step).
 //  - street_lamps / lamp_brightness: the world's street lamps (found by shape at map load, include/skate3/host_lamps.hpp) light up.

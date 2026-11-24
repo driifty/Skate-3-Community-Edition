@@ -1,10 +1,11 @@
 // HOST check: the engine behind the Graphics Overhaul mod (research/modding/MOD_SYSTEM.md). The HDRI decoders (.hdr Radiance RLE / flat,
-// .exr NONE / RLE / ZIP, HALF / FLOAT / Y), the RGB9E5 packing, the sky lighting SH, the sun and light level, and a sky file decoded and
+// .exr NONE / RLE / ZIP / PIZ, HALF / FLOAT / Y, oversized images), the RGB9E5 packing, the sky lighting SH, the sun and light level, and a sky file decoded and
 // published to the renderer. The mod's menus, drop import and storage are skate3_mods_check. Run with the working directory set to the
 // drop-in sandbox (it only reads the Graphics Overhaul mod's skies there, for reference numbers); needs no window or GPU.
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/render/host_sky.hpp"
 #include "skate3/assets/zlib_inflate.hpp"
+#include "piz_samples.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -86,8 +87,10 @@ static std::uint16_t to_half(float f) {
     if (m & 0x800000u) { m = 0; return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(e + 1) << 10)); }
     return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(e) << 10) | (m >> 13));
 }
-// compression: 0 NONE, 1 RLE, 3 ZIP. type: 1 HALF, 2 FLOAT. grey: one Y channel (luminance of the pixels).
-static std::vector<std::uint8_t> make_exr(const std::vector<float>& rgb, int compression, int type, bool grey) {
+// compression: 0 NONE, 1 RLE, 3 ZIP. type: 1 HALF, 2 FLOAT. grey: one Y channel (luminance of the pixels). The image is W x H unless
+// a size is given.
+static std::vector<std::uint8_t> make_exr(const std::vector<float>& rgb, int compression, int type, bool grey, std::uint32_t width = W,
+                                          std::uint32_t height = H) {
     std::vector<std::uint8_t> out;
     const auto i32 = [&](std::int32_t v) { put(out, &v, 4); };
     const auto str = [&](const char* s) { put(out, s, std::strlen(s) + 1); };
@@ -98,22 +101,22 @@ static std::vector<std::uint8_t> make_exr(const std::vector<float>& rgb, int com
     for (const char* n : names) { str(n); i32(type); const std::uint8_t z[4]{}; put(out, z, 4); i32(1); i32(1); }
     out.push_back(0);
     str("compression"); str("compression"); i32(1); out.push_back(static_cast<std::uint8_t>(compression));
-    for (const char* window : {"dataWindow", "displayWindow"}) { str(window); str("box2i"); i32(16); i32(0); i32(0); i32(W - 1); i32(H - 1); }
+    for (const char* window : {"dataWindow", "displayWindow"}) { str(window); str("box2i"); i32(16); i32(0); i32(0); i32(width - 1); i32(height - 1); }
     str("lineOrder"); str("lineOrder"); i32(1); out.push_back(0);
     const float one = 1.f, zero2[2]{};
     str("pixelAspectRatio"); str("float"); i32(4); put(out, &one, 4);
     str("screenWindowCenter"); str("v2f"); i32(8); put(out, zero2, 8);
     str("screenWindowWidth"); str("float"); i32(4); put(out, &one, 4);
     out.push_back(0);
-    const std::uint32_t lines = compression == 3 ? 16u : 1u, chunks = (H + lines - 1) / lines;
+    const std::uint32_t lines = compression == 3 ? 16u : 1u, chunks = (height + lines - 1) / lines;
     const std::size_t table_at = out.size();
     out.resize(out.size() + std::size_t{chunks} * 8);
     for (std::uint32_t chunk = 0; chunk < chunks; ++chunk) {
         std::vector<std::uint8_t> raw;
-        for (std::uint32_t y = chunk * lines; y < std::min(H, (chunk + 1) * lines); ++y)
+        for (std::uint32_t y = chunk * lines; y < std::min(height, (chunk + 1) * lines); ++y)
             for (std::size_t c = 0; c < names.size(); ++c)
-                for (std::uint32_t x = 0; x < W; ++x) {
-                    const float* p = &rgb[(std::size_t{y} * W + x) * 3];
+                for (std::uint32_t x = 0; x < width; ++x) {
+                    const float* p = &rgb[(std::size_t{y} * width + x) * 3];
                     const float v = grey ? 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2] : p[2 - c];
                     if (type == 1) { const auto h = to_half(v); put(raw, &h, 2); } else put(raw, &v, 4);
                 }
@@ -216,12 +219,69 @@ int main() {
         bool threw = false;
         try { (void)assets::load_hdr_image(work / "zz-host-sky-check broken.hdr"); } catch (const std::exception& e) { threw = true; std::cout << "    (" << e.what() << ")\n"; }
         check(threw, "a truncated .hdr is rejected");
-        std::vector<std::uint8_t> piz = make_exr(pixels, 0, 1, false);
-        for (std::size_t i = 0; i + 12 < piz.size(); ++i) if (std::memcmp(&piz[i], "compression\0compression\0", 24) == 0) { piz[i + 28] = 4; break; }
-        write(work / "zz-host-sky-check piz.exr", piz);
+        std::vector<std::uint8_t> pxr = make_exr(pixels, 0, 1, false);
+        for (std::size_t i = 0; i + 12 < pxr.size(); ++i) if (std::memcmp(&pxr[i], "compression\0compression\0", 24) == 0) { pxr[i + 28] = 5; break; }
+        write(work / "zz-host-sky-check pxr24.exr", pxr);
         threw = false;
-        try { (void)assets::load_hdr_image(work / "zz-host-sky-check piz.exr"); } catch (const std::exception& e) { threw = std::string(e.what()).find("PIZ") != std::string::npos; std::cout << "    (" << e.what() << ")\n"; }
-        check(threw, "a PIZ-compressed .exr is refused with a message naming PIZ");
+        try { (void)assets::load_hdr_image(work / "zz-host-sky-check pxr24.exr"); } catch (const std::exception& e) { threw = std::string(e.what()).find("PXR24") != std::string::npos; std::cout << "    (" << e.what() << ")\n"; }
+        check(threw, "a PXR24-compressed .exr is refused with a message naming PXR24");
+
+        // ---- PIZ (the compression most HDRI sites use): two files written by OpenEXR's own encoder (piz_samples.hpp), exact values
+        {
+            const std::vector<std::uint8_t> half_file(std::begin(piz_samples::kPizHalf), std::end(piz_samples::kPizHalf));
+            write(work / "zz-host-sky-check piz half.exr", half_file);
+            const auto half = assets::load_hdr_image(work / "zz-host-sky-check piz half.exr");
+            std::size_t wrong = 0;
+            if (half.width == 19 && half.height == 35)
+                for (std::uint32_t y = 0; y < 35; ++y)
+                    for (std::uint32_t x = 0; x < 19; ++x)
+                        for (std::uint32_t c = 0; c < 3; ++c)
+                            wrong += half.rgb[(std::size_t{y} * 19 + x) * 3 + c] != static_cast<float>((37 * x + 91 * y + 53 * c) % 251 + 1) / 64.f;
+            check(half.width == 19 && half.height == 35 && wrong == 0,
+                  "a PIZ HALF .exr (19 x 35, two chunks) decodes exactly (" + std::to_string(wrong) + " of 1995 values differ)");
+            const std::vector<std::uint8_t> float_file(std::begin(piz_samples::kPizFloat), std::end(piz_samples::kPizFloat));
+            write(work / "zz-host-sky-check piz float.exr", float_file);
+            const auto full = assets::load_hdr_image(work / "zz-host-sky-check piz float.exr");
+            wrong = 0;
+            if (full.width == 9 && full.height == 5)
+                for (std::uint32_t y = 0; y < 5; ++y)
+                    for (std::uint32_t x = 0; x < 9; ++x)
+                        for (std::uint32_t c = 0; c < 3; ++c)
+                            wrong += full.rgb[(std::size_t{y} * 9 + x) * 3 + c] != .1f * static_cast<float>(1 + x + 10 * y + 100 * c);
+            check(full.width == 9 && full.height == 5 && wrong == 0,
+                  "a PIZ FLOAT .exr (9 x 5) decodes exactly (" + std::to_string(wrong) + " of 135 values differ)");
+            // damaged data: every outcome but a crash is fine (an error, or a picture with wrong pixels)
+            std::size_t refused = 0, tried = 0;
+            for (std::size_t at = half_file.size() - 2600; at < half_file.size(); at += 97) {
+                std::vector<std::uint8_t> damaged = half_file;
+                damaged[at] = static_cast<std::uint8_t>(damaged[at] ^ 0x5a);
+                write(work / "zz-host-sky-check piz damaged.exr", damaged);
+                ++tried;
+                try { (void)assets::load_hdr_image(work / "zz-host-sky-check piz damaged.exr"); } catch (const std::exception&) { ++refused; }
+            }
+            std::vector<std::uint8_t> cut(half_file.begin(), half_file.end() - 700);
+            write(work / "zz-host-sky-check piz cut.exr", cut);
+            threw = false;
+            try { (void)assets::load_hdr_image(work / "zz-host-sky-check piz cut.exr"); } catch (const std::exception& e) { threw = true; std::cout << "    (" << e.what() << ")\n"; }
+            check(threw, "a PIZ .exr cut short is rejected; " + std::to_string(refused) + " of " + std::to_string(tried) + " files with one damaged byte were refused, none crashed");
+        }
+
+        // ---- an image over 8192 wide is averaged down while it is read (a 12k or 16k panorama)
+        {
+            constexpr std::uint32_t wide = 16384, high = 4;
+            std::vector<float> big(std::size_t{wide} * high * 3);
+            for (std::uint32_t y = 0; y < high; ++y)
+                for (std::uint32_t x = 0; x < wide; ++x)
+                    for (std::size_t c = 0; c < 3; ++c) big[(std::size_t{y} * wide + x) * 3 + c] = static_cast<float>((x / 2) % 64 + 1) * (y < 2 ? 1.f : 3.f) * (c == 0 ? 1.f : .5f);
+            write(work / "zz-host-sky-check wide.exr", make_exr(big, 3, 1, false, wide, high));
+            const auto image = assets::load_hdr_image(work / "zz-host-sky-check wide.exr");
+            bool right = image.width == 8192 && image.height == 2;
+            for (std::uint32_t y = 0; right && y < 2; ++y)
+                for (std::uint32_t x = 0; right && x < 8192; ++x)
+                    right = image.rgb[(std::size_t{y} * 8192 + x) * 3] == static_cast<float>(x % 64 + 1) * (y == 0 ? 1.f : 3.f) &&
+                            image.rgb[(std::size_t{y} * 8192 + x) * 3 + 2] == static_cast<float>(x % 64 + 1) * (y == 0 ? .5f : 1.5f);
+            check(right, "a 16384 x 4 .exr comes out 8192 x 2, each texel the mean of its 2 x 2 block");
+        }
 
         // ---- lighting
         assets::HdrImage uniform; uniform.width = W; uniform.height = H; uniform.rgb.assign(std::size_t{W} * H * 3, 1.f);

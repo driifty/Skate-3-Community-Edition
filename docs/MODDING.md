@@ -58,6 +58,9 @@ Game Settings > Mods > Graphics Overhaul:
   face turns soft and a little red instead of a hard grey line, and thin edges lit from behind (an ear, fingers) glow.
   A cheap stand-in, not real subsurface scattering: it costs next to nothing. Off = the game's own skin shading only.
 - Sky & Fog: Sky (Retail, then each sky you dropped), Sky Lighting, Sky Rotation, Sky Brightness, Fog (Off / Light / Medium / Heavy)
+  - Sky files: `.hdr`, or `.exr` saved as scanline with no compression, RLE, ZIP, ZIPS or PIZ (what most HDRI sites
+    offer). Any size: a panorama over 8192 x 4096 is shrunk while it loads. A file the game cannot read shows the retail
+    sky and the log says why (`HOST_SKY ... could not be read`).
 - Night Lights: Street Lamps (Auto: lit when a custom sky is dark; On; Off), Lamp Brightness, Light Bloom
 - Lamp Editor: Lamp Editor (On / Off), Lamp Size
 

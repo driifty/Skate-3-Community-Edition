@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // HOST mod (local drop-in build, not retail): Video Settings' Dynamic Shadows and custom HDRI sky (host_graphics.hpp).
 #include "skate3/assets/host_graphics.hpp"
+#include "skate3/assets/exr_piz.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/zlib_inflate.hpp"
 #include <algorithm>
@@ -163,7 +164,8 @@ float half_to_float(std::uint16_t h) {
     return sign ? -v : v;
 }
 
-// OpenEXR, single-part scanline files: NONE / RLE / ZIPS / ZIP, HALF / FLOAT / UINT channels R G B (or Y), no subsampling.
+// OpenEXR, single-part scanline files: NONE / RLE / ZIPS / ZIP / PIZ, HALF / FLOAT / UINT channels R G B (or Y), no subsampling.
+// An image over 8192 x 4096 (a 12k or 16k panorama) is averaged down by 2, 4, ... while it is read, as the Radiance reader does.
 HdrImage decode_exr(std::span<const std::uint8_t> data) {
     std::size_t at = 0;
     const auto need = [&](std::size_t n) { if (at + n > data.size() || at + n < at) throw std::runtime_error("the EXR file is truncated"); };
@@ -211,13 +213,18 @@ HdrImage decode_exr(std::span<const std::uint8_t> data) {
         at = end;
     }
     if (channels.empty() || !have_box || compression < 0) throw std::runtime_error("the EXR header has no channels, data window or compression");
-    if (compression > 3)
+    if (compression > 4)
         throw std::runtime_error("unsupported EXR compression (" +
-                                 std::string(compression == 4 ? "PIZ" : compression == 5 ? "PXR24" : compression == 6 || compression == 7 ? "B44" : "DWA") +
-                                 "); save it uncompressed, RLE, ZIP or ZIPS");
+                                 std::string(compression == 5 ? "PXR24" : compression == 6 || compression == 7 ? "B44" : "DWA") +
+                                 "); save it uncompressed, RLE, ZIP, ZIPS or PIZ");
     const std::int64_t w64 = std::int64_t{box[2]} - box[0] + 1, h64 = std::int64_t{box[3]} - box[1] + 1;
-    check_size(static_cast<std::uint64_t>(std::max<std::int64_t>(0, w64)), static_cast<std::uint64_t>(std::max<std::int64_t>(0, h64)));
+    if (w64 <= 0 || h64 <= 0 || w64 > 65536 || h64 > 65536)
+        check_size(static_cast<std::uint64_t>(std::max<std::int64_t>(0, w64)), static_cast<std::uint64_t>(std::max<std::int64_t>(0, h64)));
     const auto width = static_cast<std::uint32_t>(w64), height = static_cast<std::uint32_t>(h64);
+    std::uint32_t step = 1; // each output texel is the mean of a step x step block
+    while (width / step > kMaxSkyWidth || std::uint64_t{width / step} * (height / step) > kMaxSkyPixels) step *= 2;
+    const std::uint32_t out_w = width / step, out_h = height / step;
+    check_size(out_w, out_h);
     const auto find = [&](char letter) -> int {
         for (std::size_t k = 0; k < channels.size(); ++k) {
             const auto& n = channels[k].name;
@@ -235,15 +242,18 @@ HdrImage decode_exr(std::span<const std::uint8_t> data) {
     std::size_t pixel_bytes = 0;
     for (std::size_t k = 0; k < channels.size(); ++k) { offset[k] = pixel_bytes; pixel_bytes += channels[k].type == 1 ? 2u : 4u; }
     const std::size_t line_bytes = pixel_bytes * width; // channel-planar within a line: offset[k] * width
-    const std::uint32_t lines_per_chunk = compression == 3 ? 16u : 1u;
+    const std::uint32_t lines_per_chunk = compression == 3 ? 16u : compression == 4 ? 32u : 1u;
+    std::vector<int> words; // PIZ: 16-bit words per sample of each channel
+    for (const auto& c : channels) words.push_back(c.type == 1 ? 1 : 2);
     const std::uint32_t chunks = (height + lines_per_chunk - 1) / lines_per_chunk;
     need(std::size_t{chunks} * 8);
     std::vector<std::uint64_t> table(chunks);
     std::memcpy(table.data(), &data[at], std::size_t{chunks} * 8);
     HdrImage out;
-    out.width = width;
-    out.height = height;
-    out.rgb.assign(std::size_t{width} * height * 3, 0.f);
+    out.width = out_w;
+    out.height = out_h;
+    out.rgb.assign(std::size_t{out_w} * out_h * 3, 0.f);
+    const float block = 1.f / static_cast<float>(step * step);
     std::vector<std::uint8_t> raw, tmp;
     for (std::uint32_t chunk = 0; chunk < chunks; ++chunk) {
         if (table[chunk] + 8 > data.size()) throw std::runtime_error("bad EXR chunk offset");
@@ -258,6 +268,7 @@ HdrImage decode_exr(std::span<const std::uint8_t> data) {
         const std::size_t expected = line_bytes * lines;
         const std::span<const std::uint8_t> in(&data[at], static_cast<std::size_t>(packed));
         if (compression == 0 || in.size() == expected) raw.assign(in.begin(), in.end()); // stored as is (also when packing did not help)
+        else if (compression == 4) raw = exr_piz_decompress(in, words, width, lines);
         else {
             if (compression == 1) { // RLE: signed counts, then the shared predictor / interleave below
                 tmp.clear();
@@ -280,18 +291,21 @@ HdrImage decode_exr(std::span<const std::uint8_t> data) {
             const std::size_t half = (expected + 1) / 2;
             for (std::size_t i = 0; i < expected; ++i) raw[i] = (i & 1) ? tmp[half + i / 2] : tmp[i / 2];
         }
+        if (raw.size() != expected) throw std::runtime_error("bad EXR chunk data");
         for (std::uint32_t l = 0; l < lines; ++l) {
+            const std::uint32_t target = (static_cast<std::uint32_t>(first) + l) / step;
+            if (target >= out_h) continue; // the last rows of an odd-sized image past the last full block
             const std::uint8_t* src = raw.data() + line_bytes * l;
-            float* dst = &out.rgb[(static_cast<std::size_t>(first) + l) * width * 3];
+            float* dst = &out.rgb[std::size_t{target} * out_w * 3];
             for (int c = 0; c < 3; ++c) {
                 const auto k = static_cast<std::size_t>(source[c]);
                 const std::uint8_t* plane = src + offset[k] * width;
-                for (std::uint32_t x = 0; x < width; ++x) {
+                for (std::uint32_t x = 0; x < out_w * step; ++x) {
                     float v;
                     if (channels[k].type == 1) { std::uint16_t hv; std::memcpy(&hv, plane + 2 * std::size_t{x}, 2); v = half_to_float(hv); }
                     else if (channels[k].type == 2) std::memcpy(&v, plane + 4 * std::size_t{x}, 4);
                     else { std::uint32_t uv; std::memcpy(&uv, plane + 4 * std::size_t{x}, 4); v = static_cast<float>(uv); }
-                    dst[std::size_t{x} * 3 + static_cast<std::size_t>(c)] = std::isfinite(v) ? std::max(v, 0.f) : 0.f;
+                    if (std::isfinite(v) && v > 0.f) dst[std::size_t{x / step} * 3 + static_cast<std::size_t>(c)] += v * block;
                 }
             }
         }

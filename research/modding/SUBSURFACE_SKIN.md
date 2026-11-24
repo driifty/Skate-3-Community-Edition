@@ -58,6 +58,34 @@ tint (`host_sky_tint`) and the lamp light. All three changes sit around that.
 Cost: a few dot products per skin pixel, plus one pass over the lamp list (at most 64, range-culled) at night. No extra
 passes or targets.
 
+## Night: street lamps on the skater (second pass, 2026-11-24)
+
+User after the first build: "the skater at night time still looks flat man, in good lighting its fine but at night it looks
+off". Cause: lamp light reached a body through the world's formula, which is made for ground and walls (a 0.4 wrap on the
+surface normal, no shadow, no highlight). After fix 2 above the lamps did light him, but every side a little: a flat cut-out.
+
+`host_lamp_dynamic` (map.frag) is the lamp light of every dynamic pixel now (`FLAG_DYNAMIC_LIT`: skater, board, actors,
+props); world pixels keep `host_lamp_light`.
+
+- The shading normal is the normal map's where the pixel has one (`char_n`), wrap 0.15 (`host_dynamic_wrap`).
+- The three lamps that light the skater most already had shadow tiles (his shadow on the ground, `fit_lamp_shadows`). He
+  receives them too: an arm shades the chest, and other dynamic things take his shadow. Because the receiver is the caster,
+  the look-up is moved 3 cm out along the geometric normal with a 4 cm depth bias and the shadow fades out where the surface
+  turns edge-on to the lamp (`smoothstep(0.05, 0.3, N.L)`). Without that fade a shirt's back was striped (first try).
+- Ground bounce: the lamp light an upward surface at the pixel would get, x 0.3, on faces that look down or sideways
+  (`0.5 - 0.5 n.y`). Without it the side away from a lamp was black beside a brightly lit floor.
+- A Blinn highlight per lamp (exponent 28) x 0.6 x gloss^2 (the specular map's red, 0.3 without one, none on props),
+  added through the tone curve.
+- Subsurface Skin's lamp share is measured against the 0.15 wrap and halved (beside a lamp the full amount outlined an
+  arm in orange).
+
+Checked with the user's night settings on a scratch copy, the default skater 4 m from a University plaza lamp, three camera
+sides: a lit side, a dark side with a warm fill, a soft red rim on the arm, no stripes. In the middle of the plaza (the
+nearest lamp 22 m away) there is less light to shape him, but the back and arms shade where they were even before.
+
+One of about twenty hidden runs ended at frame 2 with `vkQueueSubmit2 failed (VkResult -4)` (device lost). The same run
+repeated cleanly and the other runs of that build were clean; OBS and HandBrake were running. Not explained.
+
 ## Wiring
 
 `Settings::skin` (modding/src/builtin_mods.cpp) -> `assets::HostGraphics::subsurface_skin` -> `publish()`
@@ -77,6 +105,6 @@ checks the default, the row and that the switch reaches the renderer.
 
 - No thickness map, so "through" is a silhouette term: a thick arm's edge glows a little as well as an ear.
 - The skater's base light at night is still the retail sun scaled down by the sky tint (moonlight from the retail
-  sun's direction). Hair and cloth are not changed apart from the two fixes above.
-- A sky the game cannot read falls back to the retail sky (PIZ-compressed .exr files: `HOST_SKY ... unsupported EXR
-  compression (PIZ)` in the log). `autumn_field_puresky_4k.exr` in the test folder's skies is one of those.
+  sun's direction), and where that sun is shadowed on him the lamp light is under-counted (the lamps multiply the
+  program's result). Only the three nearest lamps shadow him; the rest light him unshadowed.
+- (Fixed the same day: PIZ-compressed .exr skies were not read and showed the retail sky, research/modding/SKY_FILES.md.)

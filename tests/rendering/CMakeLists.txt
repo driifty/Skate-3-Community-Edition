@@ -137,10 +137,12 @@ if(WIN32)
   target_compile_definitions(skate3_hud_colour_dump PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 if(WIN32)
-  # HOST mod: Video Settings' lighting / sky rows, the HDRI decoders and the drop import (run by hand from the drop-in sandbox).
+  # HOST mod: Video Settings' lighting / sky rows, the HDRI decoders (.hdr, .exr with PIZ) and the sky's light. Needs no game
+  # data, window or GPU; from the drop-in sandbox it also prints reference numbers for the skies found there.
   add_executable(skate3_host_graphics_check host_graphics_check.cpp)
   target_link_libraries(skate3_host_graphics_check PRIVATE skate3_assets skate3_debug_viewer Xinput winmm)
   target_compile_definitions(skate3_host_graphics_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  add_test(NAME host_graphics_sky_files COMMAND skate3_host_graphics_check)
 endif()
 if(WIN32 AND SKATE3_BUILD_DECK_VIEWER) # skate3_modding is built with the deck viewer
   # HOST: the built-in Community Edition mods (modding/) against the real front end, with no window or GPU. It reads the front

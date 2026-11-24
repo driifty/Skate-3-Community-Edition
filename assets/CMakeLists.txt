@@ -46,6 +46,7 @@ add_library(skate3_assets STATIC
   src/local_cas_graphics.cpp
   src/local_cas_video.cpp
   src/host_graphics.cpp
+  src/exr_piz.cpp
   src/ropa.cpp
   src/cas_originals.cpp
   src/memcard_save.cpp
@@ -185,6 +186,14 @@ add_executable(skate3_district_check tools/district_check.cpp)
 target_link_libraries(skate3_district_check PRIVATE skate3_assets)
 if(MSVC)
   target_compile_options(skate3_district_check PRIVATE /W4 /WX /permissive-)
+endif()
+
+# HOST mod (custom skies): a sky file decoded by the game's reader, averaged to a small grid (to check the reader against another
+# program's decode of the same file).
+add_executable(skate3_sky_dump tools/sky_dump.cpp)
+target_link_libraries(skate3_sky_dump PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_sky_dump PRIVATE /W4 /WX /permissive-)
 endif()
 
 add_executable(skate3_world_frames tools/world_frames.cpp)

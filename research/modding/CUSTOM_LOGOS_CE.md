@@ -140,4 +140,5 @@ through `FrameParams`. `main.cpp` calls `assets::host_graphics_tick()` once a fr
 - **Verification.** Regenerated all 47 render programs with unchanged translated-body hashes. Configured with `build_ce.ps1`. After the parallel MSBuild invocation stalled, `cmake --build build-ce --config Release --target skate3_deck_viewer skate3_host_graphics_check skate3_hud_colour_check skate3_mods_check -- /m:1 /nodeReuse:false` succeeded from the drop-in work directory. The rebuilt world and character fragment shaders passed `spirv-val --target-env vulkan1.3`, and all three check executables passed from the drop-in sandbox. The screenshot location still needs a visual check in FreeSkate.
 
 - **Oversized skies** (2026-11-19): decode_radiance averages a panorama over 8192 x 4096 down by 2, 4, ... while reading the
-  scanlines (each output texel the mean of its block), so a 16k sky (16384 x 8192, 270 MB file) loads; EXRs keep the size limit.
+  scanlines (each output texel the mean of its block), so a 16k sky (16384 x 8192, 270 MB file) loads; EXRs keep the size limit
+  (until 2026-11-24: the EXR reader does the same now and reads PIZ, research/modding/SKY_FILES.md).
