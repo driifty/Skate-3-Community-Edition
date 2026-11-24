@@ -34,7 +34,11 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
 - DONE (user: "a thing in the menu to load a demo file and it have a list of demos"): Load Demo in the Replay Editor's menu
   (09799733): demos\ newest first, five a page; the picked one plays in this process, its editor at its end; leaving it goes
   back to the player's own game (fresh load, the save's props).
-- TEST FOLDER: build 915717 = 09799733 (everything above: replay folder, demo player + Render Video, Load Demo).
+- DONE (the user's design, 871e3039): clips carry their recorded frames (the track); Load Demo shows them in the running
+  game's editor with no reload (leaving it: the game exactly where it was); Validate and Render run in a headless copy
+  (verdict popup; black cover + progress from the copy's output, cancel). Real save-states: the way forward, not built.
+  Open: the track's size (~11.8 KB a frame packed with a busy street: ~11 MB for 31 s); a demo of another map still reloads.
+- TEST FOLDER: build 464589 = 871e3039 (all of the above). The user tests the functionality by hand.
 - OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track.
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
