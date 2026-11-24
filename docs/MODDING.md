@@ -7,10 +7,11 @@ Until 2026-11-23 the same three mods were Lua scripts loaded from a `mods/` fold
 installs). That loader is gone. The mods kept their names, menus, saved settings and log lines, so a player's settings
 carry over.
 
-## The three mods
+## Built-in mods
 
 | Mod | Id | config.ini key | What it does |
 | --- | --- | --- | --- |
+| Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera. |
 | HUD Colours | `hud-colours` | `hud_colours` | Recolours the HUD and every menu: text colour, glow colour, glow strength. |
@@ -26,6 +27,7 @@ With a mod off, the part of the game it touches is as the original.
 graphics_overhaul = on
 hud_colours = on
 custom_logos = on
+clean_replays = on
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -77,8 +79,8 @@ x y z dx dy dz size
 auto                  alone in the file: use the detected lamps
 ```
 
-**Lamp Editor.** With it on, lamps are lit and, while the debug camera flies (Control Settings > Debug Camera, then
-both stick clicks or F2), a small glowing cursor shows where the camera looks. Then:
+**Lamp Editor.** Turn it on, leave the pause menu, then click both sticks or press F2 to fly the debug camera.
+A glowing cursor marks the surface you aim at. If the ray misses, the cursor stays six metres in front of the camera so you can place a light in the air.
 
 | Button | Does |
 | --- | --- |
@@ -92,7 +94,7 @@ Every change is saved at once.
 
 ## For developers
 
-- The code: `modding/src/builtin_mods.cpp` (the three mods and `ModManager`), `modding/include/skate3/modding/mod_manager.hpp`.
+- The code lives in `modding/src/builtin_mods.cpp` and `modding/include/skate3/modding/mod_manager.hpp`.
   The engine side they drive is where it always was: `assets/host_graphics`, `render/host_sky.hpp`, `assets/local_cas_graphics`,
   `assets/apt_renderer` (the HUD palette), `assets/host_settings.hpp` (the Game Settings rows).
 - A mod is a class derived from `Mod`: `start()` reads its saved settings, applies them and builds its menu rows;

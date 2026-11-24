@@ -181,6 +181,8 @@ public:
 
     void pad(const ReplayPad&, double seconds); // one display frame of pad input (FE ReceiveInput + OnUpdate, BE SimUpdate / UpdateCameras)
     void hold_buttons(const ReplayPad&);       // right after opening: these buttons are already down (no press edge in the editor)
+    void set_show_prompt_hidden(bool hidden) { show_prompt_hidden_ = hidden; }
+    bool clean_overlay_hidden() const { return show_prompt_hidden_ && !ui_visible_; }
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
     bool input(FeInput) override { return false; } // the editor reads the pad itself (pad())
@@ -255,6 +257,7 @@ private:
     int mode_ = 0, last_mode_ = 0;
     // FE state (ST+...)
     bool ui_visible_ = true, instant_ = true, ready_ = false, input_active_ = false, pending_orbit_edit_ = false;
+    bool show_prompt_hidden_ = false;
     bool orbit_active_ = false, exiting_ = false;
     float trigger_v_ = 0.f, start_v_ = 0.f, end_v_ = 0.f, free_height_ = 0.f;
     // BE fields

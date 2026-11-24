@@ -234,6 +234,11 @@ class OptionsScreen final : public RetailScreen {
 public:
     OptionsScreen(std::shared_ptr<const AptMovieContext>, const CrossbarTables&, GameSettings&);
     void set_video_calibration(VideoCalibrationScreen* screen) { calibration_ = screen; }
+    void set_fps_counter(bool enabled, std::function<void(bool)> save) {
+        fps_counter_ = enabled;
+        save_fps_counter_ = std::move(save);
+    }
+    bool fps_counter() const { return fps_counter_; }
     bool free_play = false;      // Video Settings picks screen 6 (free skate) instead of 4 (career)
     bool input(FeInput) override;
     void update(double seconds) override;
@@ -251,6 +256,8 @@ private:
     const CrossbarTables& tables_;
     GameSettings& settings_;
     VideoCalibrationScreen* calibration_ = nullptr;
+    bool fps_counter_ = false;
+    std::function<void(bool)> save_fps_counter_;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
     std::vector<int> host_stack_; // HOST: the screens a mod system screen was opened from (B returns to the last)
     std::uint64_t host_revision_ = 0; // HOST: host_settings().revision last drawn

@@ -881,6 +881,10 @@ struct DebugViewer::Impl {
     // The stream focus: the host's override (--fixed-camera / --stream-path start), else the skater, else the followed body, else the
     // camera. The texture stream and the map's Pres cell residency (FrameParams::stream_focus, the proxy world) share it.
     std::array<float, 3> stream_focus_point() const {
+        if (replay_stream_focus) {
+            const auto& eye = (*replay_stream_focus)[0];
+            return {eye.x, eye.y, eye.z};
+        }
         std::array<float, 3> f{camera.position.x, camera.position.y, camera.position.z};
         if (stream_focus_override) f = *stream_focus_override;
         else if (const BodyTransform* b = body(options.skater_body_id)) f = {b->position[0], b->position[1], b->position[2]};
@@ -892,9 +896,14 @@ struct DebugViewer::Impl {
         const std::array<float, 3> f = stream_focus_point();
         // A teleport (TU3 StateLoading::DoTeleport 82706F50 -> the blocking load sub_828A3708): the focus jumped further than one cell
         // in a frame; wait for the new cells instead of showing the low-resolution copies (HOST threshold: one 100 m cell).
-        const bool jump = stream_last_focus && std::hypot(f[0] - (*stream_last_focus)[0], f[2] - (*stream_last_focus)[1]) > 100.f;
-        stream_last_focus = std::array<float, 2>{f[0], f[2]};
-        world_textures->set_focus(f[0], f[2]);
+        const bool jump = !replay_stream_focus && stream_last_focus &&
+            std::hypot(f[0] - (*stream_last_focus)[0], f[2] - (*stream_last_focus)[1]) > 100.f;
+        std::optional<std::array<float, 2>> skater;
+        if (replay_stream_focus) {
+            const auto& at = (*replay_stream_focus)[1];
+            skater = std::array<float, 2>{at.x, at.z};
+        } else stream_last_focus = std::array<float, 2>{f[0], f[2]};
+        world_textures->set_focus(f[0], f[2], skater);
         const auto began = std::chrono::steady_clock::now();
         // ==== demo render ==== an offline render waits for the cells around the focus every frame (the game may be drawing far faster
         // or slower than it plays, so nothing may depend on how long loading takes). A wait that ran out is not repeated until the
@@ -918,7 +927,9 @@ struct DebugViewer::Impl {
         }
         if (wait) renderer->flush_streamed_textures();
         const auto st = world_textures->stats();
-        std::cout << "STREAM_TEX frame " << presented << " focus " << f[0] << ',' << f[2] << " cell " << st.focus_cell << " +" << in << " -" << out
+        std::cout << "STREAM_TEX frame " << presented << " focus " << f[0] << ',' << f[2];
+        if (skater) std::cout << " replay_skater " << (*skater)[0] << ',' << (*skater)[1];
+        std::cout << " cell " << st.focus_cell << " +" << in << " -" << out
                   << " cells " << st.loaded_cells << '/' << st.wanted_cells << " pending " << st.pending_loads << " streamed_mb " << (st.streamed_bytes >> 20)
                   << " cell_ms " << st.last_cell_ms << (jump ? " teleport_ms " + std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count()) : std::string())
                   << '\n';
@@ -970,6 +981,8 @@ struct DebugViewer::Impl {
     bool skate2_world = false; // ==== skate 2 world ==== the district is Skate 2's San Vanelona (DistrictStream::skate2)
     std::string district_cache_identity; // the loaded district's source (stream archive / package: path, size, time) for the load caches
     std::optional<std::array<float, 3>> stream_focus_override;
+    std::optional<std::array<Vec3, 2>> replay_stream_focus;
+    std::vector<std::uint8_t> replay_resident_cells;
     std::optional<std::array<float, 2>> stream_last_focus;
     std::FILE* frame_times = nullptr; // SKATE3_FRAME_TIMES=<csv>: one line per presented frame (frame interval, stream uploads)
     std::chrono::steady_clock::time_point frame_times_last{};
@@ -2847,7 +2860,12 @@ struct DebugViewer::Impl {
             params.has_stream_focus = true;
             params.stream_focus = {f[0], f[1], f[2]};
             params.resident_cells = {};
-            if (map_residency.active() && options.proxy_world) {
+            if (map_residency.active() && options.proxy_world && replay_stream_focus) {
+                // The geometry is already in memory. Apply both replay areas immediately even when scrubbing or cutting.
+                render::residency_wanted_cells(map_residency, params.stream_focus, map_residency.reach,
+                                               replay_resident_cells, (*replay_stream_focus)[1]);
+                params.resident_cells = replay_resident_cells;
+            } else if (map_residency.active() && options.proxy_world) {
                 const bool was_pending = cell_pump.pending > 0 || cell_pump.requests > 0;
                 render::pump_cells(map_residency, params.stream_focus, cell_pump);
                 params.resident_cells = cell_pump.pres;
@@ -3489,6 +3507,7 @@ void DebugViewer::follow(std::optional<std::uint32_t> id) {
     if (id) impl_->last_follow_id = id;
 }
 void DebugViewer::set_stream_focus(std::optional<std::array<float, 3>> focus) { impl_->stream_focus_override = focus; }
+void DebugViewer::set_replay_stream_focus(std::optional<std::array<Vec3, 2>> points) { impl_->replay_stream_focus = points; }
 void DebugViewer::set_gameplay_camera(const render::FreeFlyCamera& camera) {
     impl_->gameplay_camera = camera; impl_->host_gameplay_camera = true; impl_->gameplay_camera_previous.reset();
 }
@@ -3690,6 +3709,7 @@ float DebugViewer::render_aspect() const { impl_->join_render();
 void DebugViewer::update_ui_texture(std::uint32_t slot, const assets::SkateTexture& texture) { impl_->join_render(); impl_->renderer->update_ui_texture(slot, texture); }
 void DebugViewer::request_close() { impl_->join_render(); impl_->window->close(); }
 std::uint64_t DebugViewer::presented_frames() const { return impl_->presented; }
+double DebugViewer::frames_per_second() const { return impl_->fps; }
 std::uint64_t DebugViewer::validation_messages() const { impl_->join_render(); return impl_->renderer->validation_messages(); }
 
 } // namespace skate3::viewer

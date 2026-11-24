@@ -188,9 +188,10 @@ constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
 constexpr std::uint32_t shadow_tile = 512, shadow_atlas_width = 3 * shadow_tile;
 constexpr VkFormat shadow_blur_format = VK_FORMAT_R16G16_UNORM;
 constexpr VkFormat shadow_raw_format = VK_FORMAT_R8G8B8A8_UNORM;
-constexpr VkDeviceSize shadow_uniform_stride = 16384; // HOST: 8192 before the Street Lamps (the frame block is ~8.7 KB with them)
+constexpr VkDeviceSize shadow_uniform_stride = 16384;
 constexpr std::size_t host_max_glows = 16; // map.frag host_glows[16] (a custom map's emissive objects' halos)
-constexpr std::size_t host_max_lamps = 64, host_max_lamp_heads = 64; // map.frag host_lamps[64] (lamps), host_lamp_heads[32] (the glow)
+constexpr std::size_t host_max_lamps = 64, host_max_lamp_heads = 64;
+constexpr int host_lamp_grid_size = 16, host_halo_bands = 32; // map.frag ShadowFrame
 constexpr std::uint32_t host_lamp_shadow_tiles = 3;
 constexpr std::size_t map_extra_sampled_images = 8; // bindings 4..16, excluding samplers and buffers
 
@@ -254,6 +255,10 @@ struct ShadowUniform {
     float host_glows[host_max_glows][4];
     float host_glow_colours[host_max_glows][4];
     float host_glow_params[4];
+    float host_lamp_grid[4]; // origin X/Z and inverse cell size
+    std::uint32_t host_lamp_cells[host_lamp_grid_size * host_lamp_grid_size][4]; // light bits, then head bits
+    float host_halo_screen[4]; // framebuffer pixel to band scale
+    std::uint32_t host_halo_masks[host_halo_bands][4]; // horizontal bands in xy, vertical bands in zw
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // map.vert declares only g_fAnimationTime (layout(offset = 336) vec4 water_time): keep the two in step.
@@ -2335,6 +2340,82 @@ struct VulkanRenderer::Impl {
         }
     }
 
+    static void build_lamp_grid(ShadowUniform& u, Vec3 camera) {
+        const int lights = static_cast<int>(u.host_lamp_params[0]);
+        const int heads = static_cast<int>(u.host_lamp_params[3]);
+        std::array<float, host_max_lamps> ranges{};
+        for (int i = 0; i < lights; ++i) {
+            const auto& dir = u.host_lamp_dirs[i];
+            const bool spot = dir[3] > -0.5f;
+            const float size = spot ? std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]) : -dir[3] - 1.f;
+            ranges[i] = (spot ? 70.f : 30.f) * size + 0.05f;
+        }
+        constexpr float head_range = 0.95f;
+        float half_width = 48.f;
+        const auto extend = [&](const float* at, float range) {
+            half_width = std::max(half_width, std::max(std::abs(at[0] - camera.x), std::abs(at[2] - camera.z)) + range + 0.05f);
+        };
+        for (int i = 0; i < lights; ++i) if (u.host_lamps[i][3] > 0.f) extend(u.host_lamps[i], ranges[i]);
+        for (int i = 0; i < heads; ++i) if (u.host_lamp_heads[i][3] > 0.f) extend(u.host_lamp_heads[i], head_range);
+        u.host_lamp_grid[0] = camera.x - half_width;
+        u.host_lamp_grid[1] = camera.z - half_width;
+        u.host_lamp_grid[2] = host_lamp_grid_size / (2.f * half_width);
+        const auto stamp = [&](const float* at, float range, int slot, int group) {
+            if (at[3] <= 0.f) return;
+            const auto cell = [&](float position, int axis) {
+                const float coord = (position - u.host_lamp_grid[axis]) * u.host_lamp_grid[2];
+                return std::clamp(static_cast<int>(std::floor(coord)), 0, host_lamp_grid_size - 1);
+            };
+            const int min_x = cell(at[0] - range, 0), max_x = cell(at[0] + range, 0);
+            const int min_z = cell(at[2] - range, 1), max_z = cell(at[2] + range, 1);
+            const auto bit = std::uint32_t{1} << (slot % 32);
+            for (int z = min_z; z <= max_z; ++z)
+                for (int x = min_x; x <= max_x; ++x)
+                    u.host_lamp_cells[z * host_lamp_grid_size + x][group + slot / 32] |= bit;
+        };
+        for (int i = 0; i < lights; ++i) stamp(u.host_lamps[i], ranges[i], i, 0);
+        for (int i = 0; i < heads; ++i) stamp(u.host_lamp_heads[i], head_range, i, 2);
+    }
+
+    void build_halo_bands(ShadowUniform& u, const FrameParams& p) const {
+        u.host_halo_screen[0] = static_cast<float>(host_halo_bands) / render_size.width;
+        u.host_halo_screen[1] = static_cast<float>(host_halo_bands) / render_size.height;
+        const auto& m = p.view_projection;
+        const int heads = static_cast<int>(u.host_lamp_params[3]);
+        std::array<float, host_max_lamp_heads> radii{};
+        // A head can only contribute inside the halo's four-radius cutoff. Use a sphere that
+        // covers that cutoff along every ray, then intersect it with each pair of clip planes.
+        for (int i = 0; i < heads; ++i) {
+            const auto& at = u.host_lamp_heads[i];
+            const float dx = at[0] - p.camera_position.x, dy = at[1] - p.camera_position.y, dz = at[2] - p.camera_position.z;
+            radii[i] = 4.f * (0.22f + 0.008f * std::sqrt(dx * dx + dy * dy + dz * dz)) + 0.02f;
+        }
+        for (int axis = 0; axis < 2; ++axis) {
+            for (int band = 0; band < host_halo_bands; ++band) {
+                const float lo = 2.f * band / host_halo_bands - 1.f;
+                const float hi = 2.f * (band + 1) / host_halo_bands - 1.f;
+                const std::array<float, 4> near_edge{m[axis] - lo * m[3], m[4 + axis] - lo * m[7],
+                                                       m[8 + axis] - lo * m[11], m[12 + axis] - lo * m[15]};
+                const std::array<float, 4> far_edge{hi * m[3] - m[axis], hi * m[7] - m[4 + axis],
+                                                      hi * m[11] - m[8 + axis], hi * m[15] - m[12 + axis]};
+                const auto normal_length = [](const auto& plane) {
+                    return std::sqrt(plane[0] * plane[0] + plane[1] * plane[1] + plane[2] * plane[2]);
+                };
+                const float near_length = normal_length(near_edge), far_length = normal_length(far_edge);
+                for (int i = 0; i < heads; ++i) {
+                    const auto& at = u.host_lamp_heads[i];
+                    if (at[3] <= 0.f) continue;
+                    const float radius = radii[i];
+                    const auto side = [&](const auto& plane) {
+                        return plane[0] * at[0] + plane[1] * at[1] + plane[2] * at[2] + plane[3];
+                    };
+                    if (side(near_edge) < -radius * near_length || side(far_edge) < -radius * far_length) continue;
+                    u.host_halo_masks[band][2 * axis + i / 32] |= std::uint32_t{1} << (i % 32);
+                }
+            }
+        }
+    }
+
     LampShadowFrame write_shadow_uniform(const FrameParams& p, bool draw_lamp_casters) {
         ShadowUniform u{};
         LampShadowFrame lamp_frame;
@@ -2491,6 +2572,11 @@ struct VulkanRenderer::Impl {
                 u.host_lamp_params[1] = static_cast<float>(l.street_lamps);
                 u.host_lamp_params[2] = l.lamp_brightness;
                 const bool lamps_lit = l.street_lamps == 2 || (u.host_sky[0] != 0.f && l.sky_median * l.sky_scale < 0.175f);
+                if ((l.street_lamps == 2 || (u.host_sky[0] != 0.f && l.sky_median * l.sky_scale <= 0.1751f)) &&
+                    u.host_lamp_params[0] > 0.f) {
+                    build_lamp_grid(u, p.camera_position);
+                    if (l.light_bloom > 0.f) build_halo_bands(u, p);
+                }
                 if (draw_lamp_casters && lamps_lit && l.lamp_brightness > 0.f)
                     lamp_frame = fit_lamp_shadows(p.host_skater_bounds, u);
             }
