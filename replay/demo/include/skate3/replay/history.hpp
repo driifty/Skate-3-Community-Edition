@@ -61,21 +61,39 @@ public:
         double milliseconds = 0.0;
         std::string error, unverifiable;
     };
-    Saved save(std::uint64_t from, std::uint64_t to, const std::filesystem::path& file) const {
+    // The clip [from, to) copied out of the history, to be written on another thread (the history goes on growing meanwhile; packing
+    // a clip's recorded frames takes seconds). nullopt: no such clip in this run.
+    struct ClipCopy {
+        Header header;
+        std::vector<Row> rows;
+        std::vector<Teleport> events;
+    };
+    std::optional<ClipCopy> copy_clip(std::uint64_t from, std::uint64_t to) const {
+        if (!on_ || to <= from || to > rows_.size()) return std::nullopt;
+        ClipCopy c{header_, std::vector<Row>(rows_.begin(), rows_.begin() + static_cast<std::ptrdiff_t>(to)), events_};
+        c.header.clip = std::make_pair(from, to);
+        if (taint_ && taint_->first < to) c.header.unverifiable = taint_->second;
+        return c;
+    }
+    // `track`: the clip's recorded frames (track.hpp), for the Replay Editor to play it at once.
+    static Saved write_clip(const ClipCopy& c, const std::filesystem::path& file, std::span<const std::uint8_t> track = {}) {
         Saved out;
-        if (!on_ || to <= from || to > rows_.size()) {
-            out.error = "no such clip in this run's history";
-            return out;
-        }
-        auto h = header_;
-        h.clip = std::make_pair(from, to);
-        if (taint_ && taint_->first < to) h.unverifiable = out.unverifiable = taint_->second;
+        out.unverifiable = c.header.unverifiable;
         const auto began = std::chrono::steady_clock::now();
-        out.ok = demo::save(file, h, std::span<const Row>(rows_.data(), static_cast<std::size_t>(to)), events_, {}, &out.error);
+        out.ok = demo::save(file, c.header, c.rows, c.events, track, &out.error);
         std::error_code size_error;
         if (out.ok) out.bytes = skate3::io::file_size(file, size_error);
         out.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
         return out;
+    }
+    Saved save(std::uint64_t from, std::uint64_t to, const std::filesystem::path& file, std::span<const std::uint8_t> track = {}) const {
+        const auto c = copy_clip(from, to);
+        if (!c) {
+            Saved out;
+            out.error = "no such clip in this run's history";
+            return out;
+        }
+        return write_clip(*c, file, track);
     }
 
     // <folder>\<map>-<date>-<time><suffix>.s3demo, numbered (-2, -3, ...) rather than over a file already there.

@@ -63,18 +63,23 @@ way, unseen, before the clip shows.
 
 **Load a demo from the game.** Open the Replay Editor (Back while skating), then its menu (X on the edit timeline, Back in the
 instant replay; without the Skate.Create pack: B) and pick **Load Demo**: the demos in `demos\` beside `skate 3.exe`, newest
-first, five at a time ("More demos" shows the next five). Pick one and the game plays it; when it ends its editor opens.
-Leave that editor (Quit) and you are back in your own game (it loads again where it starts).
+first, five at a time ("More demos" shows the next five). Pick one and the editor shows it at once, in your game as it is:
+a demo saves the clip's recorded frames (what was on screen: the skater, the board, the camera, the people on the street), so
+nothing is re-run or reloaded. Leave the editor (Quit) and you are back exactly where you were. A demo of another map, or an
+older file without recorded frames, asks first and then loads that map to play it (your game loads again).
+
+In a demo's editor the menu also has **Validate**: the game re-runs the demo out of sight and the editor says what it found
+("Verified ...", "Not verified ...", "Not verifiable ..."); you can keep watching meanwhile.
 
 When a played demo ends, the Replay Editor opens on its clip: scrub it, move the start and end heads to trim it (LB with
 the left stick / the right stick), place cameras as in the editor in the game. Open the editor's menu and pick **Render Video**:
 
 - the export settings: Resolution, Frame Rate, Quality, HUD on / off, Sound on / off, the File Name (typed in the game's
   text popup; empty = the demo's name), and where the video goes: `videos\` beside `skate 3.exe`;
-- **Render**: the game plays the demo again into the video, the part between the heads, through the editor's cameras.
-  The screen is black with a progress bar meanwhile and the game is quiet (its sound goes into the video). **Esc**, or
-  **B** / **Back** on the pad, cancels: nothing is kept. When it is done (or cancelled) the demo plays once more and the
-  editor opens again; the screen says "Video saved: <name>.mp4".
+- **Render**: a copy of the game, out of sight, plays the demo into the video: the part between the heads, through the
+  editor's cameras, with the game's sound. The screen is black with a progress bar meanwhile and your game waits, quiet,
+  exactly as it is. **Esc**, or **B** / **Back** on the pad, cancels: nothing is kept. Then you are back in the editor where
+  you were and it says "Video saved: <name>.mp4".
 
 Not yet: the editor's speed (slow motion) and colour channels are not in the video (it plays the clip at game speed with
 the game's look); a long clip takes its own length to play before the editor opens.

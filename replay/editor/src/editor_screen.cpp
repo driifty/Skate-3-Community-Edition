@@ -1129,8 +1129,11 @@ void EditorScreen::demo_list_popup(int page) { // HOST: Load Demo (EditorModel::
     open_popup(std::move(options), "#Load Demo", [this, first, shown, page, pages](int picked) {
         if (picked < 0) return;
         if (picked < shown) {
-            events.push_back("ReplayEditor: Load Demo " + std::to_string(first + picked));
-            if (model_.load_demo) model_.load_demo(first + picked);
+            const int index = first + picked;
+            events.push_back("ReplayEditor: Load Demo " + std::to_string(index));
+            const std::string question = model_.load_demo ? model_.load_demo(index, false) : std::string();
+            if (!question.empty())
+                open_popup({"ID_COMMON_NO", "ID_COMMON_YES"}, "#" + question, [this, index](int yes) { if (yes == 1 && model_.load_demo) model_.load_demo(index, true); }, true);
         } else if (pages > 1) demo_list_popup(page + 1);
     }, true);
 }
@@ -1143,6 +1146,7 @@ void EditorScreen::editor_menu() { // 0x82614F38 (title ID_REPLAYEDITOR_TITLE, d
     std::vector<std::pair<std::string, std::function<void()>>> host;
     if (model_.render_video) host.emplace_back("#Render Video", [this] { events.push_back("ReplayEditor: Render Video"); model_.render_video(); });
     if (model_.demo_list && model_.load_demo) host.emplace_back("#Load Demo", [this] { demo_list_popup(0); });
+    if (model_.validate) host.emplace_back("#Validate", [this] { events.push_back("ReplayEditor: Validate"); model_.validate(); });
     const int shift = static_cast<int>(host.size());
     if (!skate_create && host.empty()) { quit_popup(); return; }
     if (!skate_create) {
@@ -1402,6 +1406,9 @@ void EditorScreen::tick(const Pad& p) {
 
 void EditorScreen::update(double seconds) {
     RetailScreen::update(seconds);
+    // HOST: the game's line for the player (a check's verdict, a video saved), once no popup is up
+    if (model_.take_message && popup_screen && !popup_screen->is_open())
+        if (auto line = model_.take_message(); !line.empty()) open_popup({"ID_COMMON_OK"}, "#" + line, nullptr, false);
     if (popup_screen && popup_screen->is_open()) popup_screen->update(seconds);
     if (help_screen && help_screen->is_open()) help_screen->update(seconds);
     // No head-position states here: the movie places mReplayIn / mReplayOut at GetCursorOffset() = GetPlayheadPosition() x 817

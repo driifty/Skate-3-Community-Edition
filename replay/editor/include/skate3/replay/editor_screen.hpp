@@ -47,7 +47,13 @@ struct EditorModel {
     // HOST (Community Edition): "Load Demo" in the editor menu: the demo files to offer (their labels, newest first) and the one
     // picked (its index in that list): the game plays it, and its editor opens at its end.
     std::function<std::vector<std::string>()> demo_list;
-    std::function<void(int)> load_demo;
+    // The pick: "" when the game took it (the demo's recorded frames are in the editor now, or the game loads it), else a question
+    // for the player (Yes: load_demo(index, true), the game loads the demo's map and plays it there; the session ends).
+    std::function<std::string(int index, bool reload)> load_demo;
+    // HOST: "Validate" (set while the editor shows a demo file): the game re-runs it out of sight and says what it found (message).
+    std::function<void()> validate;
+    // HOST: a line the game has for the player (a check's verdict, a video saved): the editor shows it in its popup. "" = none.
+    std::function<std::string()> take_message;
 };
 
 // Pad state as cXenonPadDevice reads it (wButtons bits, triggers 0..255, sticks -32768..32767).
@@ -72,6 +78,8 @@ public:
 
     void pad(const Pad&, double seconds); // one display frame of pad input (FE ReceiveInput + OnUpdate, BE SimUpdate / UpdateCameras)
     void hold_buttons(const Pad&);       // right after opening: these buttons are already down (no press edge in the editor)
+    // HOST: the recording changed under the open editor (a demo's recorded frames): a fresh take on it, as the editor opens.
+    void restart_take() { on_open(); }
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
     bool input(assets::FeInput) override { return false; } // the editor reads the pad itself (pad())

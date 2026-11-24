@@ -479,6 +479,36 @@ rendered video. `SKATE3_REC_MARKER_XY=dot_x,dot_y,time_x,time_y,dot_scale` moves
   the game loads again.
 - Test hooks: `SKATE3_TEST_LOAD_DEMO=N` (the Nth file as soon as an editor is open), `SKATE3_TEST_LEAVE_EDITOR=1`.
 
+### The track, Validate and the headless render (2026-11-24 night; the user's design)
+
+The user: no reloads and no second visible game: "playing back in the replay editor we just playback the non input shi we got
+where its like state data, no validation, then in the replay editor have a validate thing where it starts a headless session
+that reports back to the main, ... same with the render ... the black off screen and with the loading bar and get the stdout
+of the headless render". Real save-states stay the way forward (not built; their size: the census in demo-v2-census).
+- THE TRACK (replay/capture track.hpp): every F9 / F10 clip saves the clip's recorded frames (the editor's recording of its
+  ticks: `Recorder::stamp` gives each frame its history tick, `Recorder::range` takes them) as the file's track. Kept: the
+  board's bodies, the skater's joints (packed about the hips), the camera, the hips, the living world's shown actors and
+  looks; each skater / actor joint as the change from its own frame before, every run of values in byte planes. The recorder
+  keeps F10's two minutes, or all of an open F9 clip up to five. The file is written on a worker (`History::copy_clip` +
+  `write_clip`, std::async): "Saving the demo ..." then "Demo saved" (packing takes seconds).
+- Measured (hidden, a living-world street, 944 recorded frames of a 31 s clip): ~35 KB a frame before packing (the people on
+  the street 24 KB, their looks 4 KB, the skater's 313 joints 6 KB), ~11.8 KB a frame packed: 11.1 MB for 31 s, written in
+  5.3 s on the worker. Only 27 % of the joint changes are zero (the street really moves every frame). OPEN: smaller clips
+  (the street's people at a lower rate or precision, or left out of the track).
+- LOAD DEMO with a track of this map: the frames go into the editor's recorder in place of the game's recording
+  (`PauseMenuHost::show_in_editor`, `EditorScreen::restart_take`): no re-run, no reload; leaving the editor clears them as
+  it clears any recording and the game goes on exactly where it was. Another map or no track: a question, then the old way
+  (the game loads the demo).
+- VALIDATE (`EditorModel::validate`) and RENDER: a headless copy of the game (`start_headless_game`: this game's viewer
+  arguments with `--demo-restart-game|dev 0`, `--hidden`, its output on a pipe, "cancel" on its input). Validate goes on in
+  the background (the verdict comes back as the editor's popup). Render: the take written as text (`take_text`, ctest
+  replay_take_tests) for `--render-take`, `--render-trim` from the heads; this game waits behind the black cover (sound held
+  with `AudioOut::begin_paced`), the bar from the copy's "DEMO rendering ... (frame x of y" lines, Esc / B / Back -> "cancel"
+  (then killed after 15 s and its files removed); then the editor as it was. The in-process render of 8aed1e98 is gone.
+- Checked (one hidden run): own game -> editor -> Load Demo (944 frames shown) -> Validate ("Verified: all 2521 ticks") ->
+  Render (ticks 1084..2042 -> 16.0 s of video, 15.97 s of sound) -> the editor left -> the same run went on to its 3000th
+  frame (no second load). The user tests the rest by hand.
+
 ### The code's own folder (step 5, 2026-11-24)
 
 The user: the Replay Editor's code goes into a folder of its own ("in the code forsure"), laid out for a rebuild with proper

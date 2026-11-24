@@ -8,6 +8,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace skate3::replay {
@@ -135,5 +138,10 @@ V3 to_space(int space, int avatar, V3 world, const Avatars&);
 // The mover's UpdateTransformationMatrix 0x82C8B9F8 (interval >= 0: that interval, the one being edited).
 CameraPose evaluate_camera(const Take&, double param, const Avatars&, int interval = -1);
 float lens_fov_degrees(float lens);                                   // 2 atan(15.960001 / lens) (0x82684C68)
+
+// HOST (Community Edition): a take as text and back (every key, interval and selector of every channel, floats to the bit), so
+// another copy of the game renders a demo through the editor's take (research/DEMO_FILES.md). nullopt: not a take.
+std::string take_text(const Take&);
+std::optional<Take> take_from_text(std::string_view);
 
 } // namespace skate3::replay

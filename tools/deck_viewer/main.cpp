@@ -51,6 +51,7 @@ static bool open_controller_settings(const std::filesystem::path& input_configs,
 #include "skate3/replay/demo_file.hpp" // ==== demo files ==== a recorded run that plays back by re-running it (research/DEMO_FILES.md)
 #include "skate3/replay/history.hpp" // ==== demo files v2 ==== the run's history: every tick since the load, clips cut from it
 #include "skate3/replay/render_cover.hpp" // ==== demo render ==== the black screen of a render started in the Replay Editor
+#include "skate3/replay/track.hpp" // ==== demo player ==== a clip's recorded frames (the demo file's state data)
 #include "skate3/replay/render_settings.hpp" // ==== demo render ==== the export settings of a render started inside the game
 #include "manual_cam.hpp" // ==== debug camera ==== TU3's Manual Cam (CameraPresentation::UpdateManualCam 827A0490), the F2 debug camera
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
@@ -638,14 +639,54 @@ struct DemoRestart{std::string spawn,yaw,file;};
 static std::string g_exit_note,g_exit_problem;
 static std::optional<DemoRestart> g_demo_restart;
 static std::vector<std::string> g_demo_restart_arguments;
-// ==== demo render ==== Render Video in the Replay Editor of a played demo: the run ends, the main loop runs the demo again into the
-// video in this process (g_demo_render_request: the render's arguments; g_render_take: the editor's take, whose cameras and trim the
-// render uses), then plays the demo again (g_demo_after_render), the editor at its end, with the render's result as a notice.
-struct DemoRenderRequest{std::vector<std::string> arguments;};
-static std::optional<DemoRenderRequest> g_demo_render_request;
-static std::optional<std::vector<std::string>> g_demo_after_render;
+// ==== demo render ==== a headless render reads the editor's take (--render-take): its cameras over the clip.
 static std::optional<skate3::replay::Take> g_render_take;
-static std::string g_demo_notice_next;
+static std::string g_demo_notice_next; // a notice for the next run (a re-run demo's result)
+static bool g_demo_child=false;   // --demo-child: a headless copy another game started (it reads "cancel" from its input)
+static bool g_game_layout=false;  // the game's own layout (skate 3.exe beside gamedata\): a headless copy starts the same way
+// ==== demo render / validate ==== a headless copy of this game (out of sight): its arguments are this game's viewer arguments
+// (--demo-restart-game|dev 0: no wait, the layout prepared as for this one), its output is read back through a pipe (and its
+// own log stays out of gamedata\last_run.log), its input takes "cancel".
+struct HeadlessGame{HANDLE process=nullptr,out=nullptr,in=nullptr;std::string partial;};
+static std::optional<HeadlessGame> start_headless_game(const std::vector<std::string>& arguments){
+    const auto quote=[](const std::string& a){ // CommandLineToArgvW's rules
+        if(!a.empty()&&a.find_first_of(" \t\"")==std::string::npos)return a;
+        std::string out="\"";std::size_t slashes=0;
+        for(const char c:a){if(c=='\\'){++slashes;out+=c;}else if(c=='"'){out.append(slashes+1,'\\');out+=c;slashes=0;}else{slashes=0;out+=c;}}
+        out.append(slashes,'\\');out+='"';return out;};
+    wchar_t exe[32768];const DWORD n=GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));
+    if(n==0||n>=std::size(exe)||arguments.empty())return std::nullopt;
+    std::string line=quote(arguments[0])+(g_game_layout?" --demo-restart-game 0":" --demo-restart-dev 0");
+    for(std::size_t i=1;i<arguments.size();++i){line+=' ';line+=quote(arguments[i]);}
+    const int wide=MultiByteToWideChar(CP_ACP,0,line.data(),static_cast<int>(line.size()),nullptr,0);
+    std::wstring command(static_cast<std::size_t>(wide),L'\0');MultiByteToWideChar(CP_ACP,0,line.data(),static_cast<int>(line.size()),command.data(),wide);
+    SECURITY_ATTRIBUTES sa{static_cast<DWORD>(sizeof(SECURITY_ATTRIBUTES)),nullptr,TRUE};HANDLE out_read=nullptr,out_write=nullptr,in_read=nullptr,in_write=nullptr;
+    if(!CreatePipe(&out_read,&out_write,&sa,0))return std::nullopt;
+    if(!CreatePipe(&in_read,&in_write,&sa,0)){CloseHandle(out_read);CloseHandle(out_write);return std::nullopt;}
+    SetHandleInformation(out_read,HANDLE_FLAG_INHERIT,0);SetHandleInformation(in_write,HANDLE_FLAG_INHERIT,0);
+    STARTUPINFOW si{};si.cb=sizeof si;si.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;
+    si.hStdInput=in_read;si.hStdOutput=out_write;si.hStdError=out_write;
+    PROCESS_INFORMATION pi{};
+    const BOOL started=CreateProcessW(exe,command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi);
+    CloseHandle(out_write);CloseHandle(in_read);
+    if(!started){std::cout<<"HEADLESS could not start (CreateProcess error "<<GetLastError()<<")\n";CloseHandle(out_read);CloseHandle(in_write);return std::nullopt;}
+    CloseHandle(pi.hThread);
+    std::cout<<"HEADLESS started: "<<line<<std::endl;
+    return HeadlessGame{pi.hProcess,out_read,in_write,{}};
+}
+// The copy's whole lines printed since the last call.
+static std::vector<std::string> headless_lines(HeadlessGame& g){
+    std::vector<std::string> lines;DWORD avail=0;char buffer[65536];
+    while(g.out&&PeekNamedPipe(g.out,nullptr,0,nullptr,&avail,nullptr)&&avail>0){
+        DWORD got=0;if(!ReadFile(g.out,buffer,std::min<DWORD>(avail,static_cast<DWORD>(sizeof buffer)),&got,nullptr)||!got)break;
+        g.partial.append(buffer,got);}
+    for(std::size_t nl;(nl=g.partial.find('\n'))!=std::string::npos;){
+        std::string l=g.partial.substr(0,nl);if(!l.empty()&&l.back()=='\r')l.pop_back();lines.push_back(std::move(l));g.partial.erase(0,nl+1);}
+    return lines;
+}
+static void close_headless(HeadlessGame& g){
+    for(HANDLE* h:{&g.process,&g.out,&g.in})if(*h){CloseHandle(*h);*h=nullptr;}
+}
 static skate3::replay::demo::RenderChoice g_render_choice; // the export settings, kept for the session
 static std::function<void()> g_render_video_asked;         // the Render row: the running game's handler (none: nothing to render)
 static std::optional<std::pair<double,double>> g_render_test_trim; // test hook SKATE3_TEST_DEMO_RENDER: the trim in place of the editor's heads
@@ -2494,6 +2535,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--encoder"&&i+1<argc){render_encoder=argv[++i];continue;}
             if(arg=="--no-hud"){render_no_hud=true;continue;}
             if(arg=="--no-sound"){render_no_sound=true;continue;}
+            if(arg=="--render-take"&&i+1<argc){const std::filesystem::path take_file=argv[++i]; // ==== demo render ==== the editor's take (a headless render)
+                std::ostringstream text;{skate3::io::ifstream in(take_file);text<<in.rdbuf();}
+                g_render_take=replay::take_from_text(text.str());
+                std::cout<<"DEMO render take "<<take_file.string()<<(g_render_take?": "+std::to_string(g_render_take->camera.count())+" camera clip(s)":std::string(": not a take"))<<'\n';continue;}
+            if(arg=="--demo-child"){g_demo_child=true;continue;} // ==== demo render / validate ==== a headless copy another game started
             if(arg=="--render-in-game"){render_in_game=true;continue;} // ==== demo render ==== asked in the Replay Editor: the black cover, its cameras, back to it after
             if(arg=="--render-trim"&&i+1<argc){const std::string v=argv[++i];const auto comma=v.find(','); // ticks FROM,TO of the run: the editor's trim
                 if(comma!=std::string::npos)render_trim=std::make_pair(std::stoull(v.substr(0,comma)),std::stoull(v.substr(comma+1)));continue;}
@@ -12771,14 +12817,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // dev viewer: local\demos). `file` empty: <map>-<date>-<time><suffix>.s3demo there.
         const auto demos_folder=[&]{return skate3::viewer::custom_maps_folder().has_parent_path()&&skate3::viewer::custom_maps_folder().is_absolute()
             ?skate3::viewer::custom_maps_folder().parent_path()/"demos":std::filesystem::absolute("local/demos");};
-        const auto save_clip=[&](std::uint64_t from,std::uint64_t to,std::filesystem::path file,const char* suffix)->std::optional<std::filesystem::path>{
+        // The file is written on a worker (packing the clip's recorded frames takes seconds): `done` is the notice once it is on disk.
+        struct PendingSave{std::future<replay::demo::History::Saved> written;std::filesystem::path file;std::uint64_t from=0,to=0;std::string done;};
+        std::vector<PendingSave> pending_saves; // (a run that ends waits for them: the futures' destructors)
+        const auto finish_saves=[&](bool wait){
+            for(auto it=pending_saves.begin();it!=pending_saves.end();){
+                if(!wait&&it->written.wait_for(std::chrono::seconds(0))!=std::future_status::ready){++it;continue;}
+                const auto saved=it->written.get();
+                std::cout<<"DEMO "<<(saved.ok?"saved ":"not saved ")<<it->file.string()<<": the clip "<<replay::demo::length_text(it->to-it->from)<<" ("<<it->from<<" to "<<it->to<<") of a run of "
+                         <<replay::demo::length_text(it->to)<<", "<<(saved.ok?std::to_string(saved.bytes)+" bytes":saved.error)<<", written in "<<saved.milliseconds<<" ms"
+                         <<(saved.unverifiable.empty()?std::string():"; NOT VERIFIABLE: "+saved.unverifiable)<<std::endl;
+                if(!it->done.empty())demo_notice_text=saved.ok?it->done:std::string("The demo could not be saved");
+                it=pending_saves.erase(it);}};
+        const auto save_clip=[&](std::uint64_t from,std::uint64_t to,std::filesystem::path file,const char* suffix,std::string done={})->std::optional<std::filesystem::path>{
             if(!history.on())return std::nullopt;
             if(file.empty())file=replay::demo::History::clip_file(demos_folder(),options.map.stem().string(),suffix);
-            const auto saved=history.save(from,to,file);
-            std::cout<<"DEMO "<<(saved.ok?"saved ":"not saved ")<<file.string()<<": the clip "<<replay::demo::length_text(to-from)<<" ("<<from<<" to "<<to<<") of a run of "
-                     <<replay::demo::length_text(to)<<", "<<(saved.ok?std::to_string(saved.bytes)+" bytes":saved.error)<<", "<<saved.milliseconds<<" ms"
-                     <<(saved.unverifiable.empty()?std::string():"; NOT VERIFIABLE: "+saved.unverifiable)<<'\n';
-            if(!saved.ok)return std::nullopt;
+            // ==== demo player ==== the clip's recorded frames (the editor's recording of these ticks) as the file's track: the Replay
+            // Editor plays it at once (Load Demo). Not while the editor shows something else (the recording is not the game's then).
+            std::vector<std::uint8_t> track;std::size_t track_frames=0;
+            if(menu&&!menu->replay_active()){const auto frames=menu->replay_editor().recorder.range(from,to);track_frames=frames.size();if(frames.size()>=2)track=replay::encode_track(frames);}
+            auto copy=history.copy_clip(from,to);
+            if(!copy){std::cout<<"DEMO not saved: no such clip in this run's history\n";return std::nullopt;}
+            std::cout<<"DEMO track: "<<track_frames<<" recorded frame(s) of the clip's "<<(to-from)<<" ticks, "<<track.size()<<" bytes before packing; writing "<<file.string()<<'\n';
+            pending_saves.push_back({std::async(std::launch::async,[copy=std::move(*copy),file,track=std::move(track)]{return replay::demo::History::write_clip(copy,file,track);}),file,from,to,std::move(done)});
             return file;};
         // ==== demo render ==== each presented frame's image goes into the video while the demo's ticks run. The viewer draws a
         // frame at the top of the loop from what the pass before set up: render_take says whether that frame belongs to the demo.
@@ -12827,37 +12888,69 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== demo player ==== the Replay Editor shows a played demo's clip: its recording from the clip's first tick, opened at its end
         bool demo_editor_armed=false,demo_editor_opened=false;
         // ==== demo render ==== the export settings' Render row in this game: the demo again into a video (the editor's take: trim, cameras)
-        g_render_video_asked=[&]{
-            if(!demo_file||!demo_play_path||!menu||!menu->replay_active()||!menu->replay_editor().screen){std::cout<<"DEMO render asked outside a played demo's editor: nothing to render\n";return;}
-            const auto& c=g_render_choice;const auto& take=menu->replay_editor().screen->take();
-            const std::uint64_t first=demo_file->header.clip?demo_file->header.clip->first:0,last=demo_file->rows.size(),len=last>first?last-first:1;
+        // ==== demo player ==== the demo file the Replay Editor shows (its recorded frames from the file's track, or the played demo's
+        // own run): what Render Video and Validate work on
+        std::optional<std::filesystem::path> editor_demo_file;std::optional<std::pair<std::uint64_t,std::uint64_t>> editor_demo_clip;std::uint64_t editor_demo_rows=0;
+        struct EditorDemoPending{std::filesystem::path file;std::vector<replay::Sample> frames;replay::demo::Header header;std::uint64_t rows=0;};
+        std::optional<EditorDemoPending> editor_demo_pending; // taken by the frame loop (not inside the editor's own input)
+        std::deque<std::string> editor_messages;              // lines the editor shows in its popup (EditorModel::take_message)
+        // ==== demo render / validate ==== a headless copy of the game (start_headless_game): Validate re-runs the demo there and says
+        // what it found while this game goes on; Render Video draws the video there while this game waits as it is, behind a black
+        // screen with the copy's progress, and is back exactly where it was when the copy ends
+        std::optional<HeadlessGame> validate_job;std::string validate_verdict;std::filesystem::path validate_file;
+        struct RenderJob{std::vector<std::string> arguments;std::filesystem::path video,take_file;std::uint64_t frames=0;};
+        std::optional<RenderJob> render_job;
+        const auto headless_arguments=[&](std::vector<std::string> extra){ // this game's viewer arguments without a run's or a test's, then `extra`
+            std::vector<std::string> a(argv,argv+argc);
+            for(std::size_t i=3;i<a.size();){const auto& x=a[i];
+                const bool value=x=="--demo-play"||x=="--demo-verify"||x=="--demo-record"||x=="--demo-start-at"||x=="--demo-buffer-at"||x=="--render"||x=="--fps"
+                                 ||x=="--output"||x=="--quality"||x=="--bitrate"||x=="--encoder"||x=="--render-trim"||x=="--render-take"||x=="--audio-out"||x=="--frames"
+                                 ||x=="--menu-input"||x=="--menu-open"||x=="--menu-screen"||x=="--script-input"||x=="--screenshot";
+                const bool flag=x=="--render-in-game"||x=="--no-hud"||x=="--no-sound"||x=="--startup-sequence"||x=="--hidden"||x=="--mute-audio"||x=="--demo-child"
+                                ||x=="--script-realtime"||x=="--script-live"||x=="--replay-trace";
+                if(value||flag)a.erase(a.begin()+static_cast<std::ptrdiff_t>(i),a.begin()+static_cast<std::ptrdiff_t>(std::min(a.size(),i+(value?2u:1u))));else ++i;}
+            a.insert(a.end(),extra.begin(),extra.end());return a;};
+        const auto editor_demo_validate=[&]{ // Validate (the editor's menu)
+            if(!editor_demo_file){editor_messages.push_back("No demo file is in the editor");return;}
+            if(validate_job){editor_messages.push_back("Already checking "+validate_file.stem().string());return;}
+            validate_job=start_headless_game(headless_arguments({"--hidden","--mute-audio","--demo-child","--demo-verify",editor_demo_file->string()}));
+            if(!validate_job){editor_messages.push_back("The check could not start");return;}
+            validate_file=*editor_demo_file;validate_verdict.clear();
+            editor_messages.push_back("Checking "+validate_file.stem().string()+": the game re-runs it out of sight, the verdict comes here");
+            std::cout<<"DEMO validate: "<<validate_file.string()<<" in a headless copy\n";};
+        g_render_video_asked=[&]{ // the export settings' Render row: the video drawn by a headless copy (the frame loop runs it)
+            if(!editor_demo_file||!menu||!menu->replay_active()||!menu->replay_editor().screen){std::cout<<"DEMO render asked outside a demo's editor: nothing to render\n";return;}
+            const auto& c=g_render_choice;auto take=menu->replay_editor().screen->take();
+            const std::uint64_t first=editor_demo_clip?editor_demo_clip->first:0,last=editor_demo_clip?editor_demo_clip->second:editor_demo_rows,len=last>first?last-first:1;
             const auto at=[&](double p){return first+static_cast<std::uint64_t>(std::llround(std::clamp(p,0.0,1.0)*static_cast<double>(len)));};
             std::uint64_t from=at(g_render_test_trim?g_render_test_trim->first:take.start_head),to=at(g_render_test_trim?g_render_test_trim->second:take.end_head);if(to<=from+1){from=first;to=last;}
-            const auto folder=skate3::viewer::custom_maps_folder().has_parent_path()&&skate3::viewer::custom_maps_folder().is_absolute()
-                ?skate3::viewer::custom_maps_folder().parent_path()/"videos":std::filesystem::absolute("local/videos"); // videos\ beside the game (the dev viewer: local\videos)
-            std::error_code folder_error;skate3::io::create_directories(folder,folder_error);
-            const auto video=replay::demo::video_path(folder,c,demo_play_path->stem().string(),[](const std::filesystem::path& f){std::error_code e;return skate3::io::exists(f,e);});
-            std::vector<std::string> extra{"--render",std::to_string(c.width)+"x"+std::to_string(c.height),"--fps",std::to_string(c.fps),"--quality",std::to_string(c.quality),
-                                           "--output",video.string(),"--render-in-game","--render-trim",std::to_string(from)+","+std::to_string(to)};
-            if(!c.hud)extra.push_back("--no-hud");
-            if(!c.sound)extra.push_back("--no-sound");
-            g_demo_render_request=DemoRenderRequest{std::move(extra)};g_render_take=take;
             if(g_render_test_trim){ // test hook: SKATE3_TEST_DEMO_RENDER_TRIPOD=1 puts the whole take on a tripod 4 m from the skater's hips at the clip's middle
                 char* e=nullptr;std::size_t n=0;
                 if(_dupenv_s(&e,&n,"SKATE3_TEST_DEMO_RENDER_TRIPOD")==0&&e&&*e=='1'&&menu->replay_editor().model.avatars){
                     const auto av=menu->replay_editor().model.avatars(0.5);
-                    for(auto& key:g_render_take->camera.keys){key.eye=av.hips+replay::V3{4.f,0.f,1.5f};key.look={0.f,0.f,0.f};}
-                    for(auto& in:g_render_take->camera.intervals){in.selectors.eye_space=1;in.selectors.look_space=0;in.selectors.look_avatar=3;}
+                    for(auto& key:take.camera.keys){key.eye=av.hips+replay::V3{4.f,0.f,1.5f};key.look={0.f,0.f,0.f};}
+                    for(auto& in:take.camera.intervals){in.selectors.eye_space=1;in.selectors.look_space=0;in.selectors.look_avatar=3;}
                     std::cout<<"DEMO render test: a tripod at "<<av.hips.x+4.f<<','<<av.hips.y<<','<<av.hips.z+1.5f<<" (ICE), looking at the hips\n";}
                 std::free(e);}
+            const auto folder=skate3::viewer::custom_maps_folder().has_parent_path()&&skate3::viewer::custom_maps_folder().is_absolute()
+                ?skate3::viewer::custom_maps_folder().parent_path()/"videos":std::filesystem::absolute("local/videos"); // videos\ beside the game (the dev viewer: local\videos)
+            std::error_code folder_error;skate3::io::create_directories(folder,folder_error);
+            const auto video=replay::demo::video_path(folder,c,editor_demo_file->stem().string(),[](const std::filesystem::path& f){std::error_code e;return skate3::io::exists(f,e);});
+            const auto take_file=std::filesystem::temp_directory_path()/("skate3-render-take-"+std::to_string(GetCurrentProcessId())+".txt");
+            {skate3::io::ofstream out(take_file);out<<replay::take_text(take);}
+            std::vector<std::string> extra{"--hidden","--audio-out","null","--demo-child","--demo-play",editor_demo_file->string(),
+                                           "--render",std::to_string(c.width)+"x"+std::to_string(c.height),"--fps",std::to_string(c.fps),"--quality",std::to_string(c.quality),
+                                           "--output",video.string(),"--render-trim",std::to_string(from)+","+std::to_string(to),"--render-take",take_file.string()};
+            if(!c.hud)extra.push_back("--no-hud");
+            if(!c.sound)extra.push_back("--no-sound");
+            render_job=RenderJob{headless_arguments(std::move(extra)),video,take_file,(to-from)*c.fps/60};
             std::cout<<"DEMO render asked in the editor: "<<c.width<<'x'<<c.height<<" at "<<c.fps<<" fps, quality "<<c.quality<<", HUD "<<(c.hud?"on":"off")<<", sound "<<(c.sound?"on":"off")
                      <<", ticks "<<from<<" to "<<to<<" (trim "<<take.start_head<<" .. "<<take.end_head<<"), "<<take.camera.count()<<" camera clip(s), into "<<video.string()<<std::endl;
-            // (the settings stay up: the run ends at the next frame)
-            demo_render_requested=true; // the frame loop ends here; the main loop runs the render
         };
         bool demo_load_requested=false;std::vector<std::filesystem::path> demo_listed;
         if(menu&&!demo_verify&&!demo_render){ // ==== demo player ==== Load Demo (the Replay Editor's menu): the demos folder, newest first
             auto& model=menu->replay_editor().model;
+            model.take_message=[&]{if(editor_messages.empty())return std::string();auto line=std::move(editor_messages.front());editor_messages.pop_front();return line;};
             model.demo_list=[&]{
                 demo_listed.clear();std::vector<std::string> labels;
                 std::vector<std::pair<std::filesystem::file_time_type,std::filesystem::path>> found;std::error_code ec;
@@ -12872,10 +12965,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     demo_listed.push_back(f);labels.push_back(label);}
                 std::cout<<"DEMO_EDITOR Load Demo: "<<labels.size()<<" demo(s) in "<<demos_folder().string()<<'\n';
                 return labels;};
-            model.load_demo=[&](int i){
-                if(i<0||static_cast<std::size_t>(i)>=demo_listed.size())return;
-                g_demo_load_request=demo_listed[static_cast<std::size_t>(i)];demo_load_requested=true; // the frame loop ends here; the main loop plays it
-                std::cout<<"DEMO load asked in the editor: "<<g_demo_load_request->string()<<std::endl;};
+            // The pick: its recorded frames (the file's track) into the editor, in this game as it is; a demo of another map, or one
+            // without a track (an older file), only by loading it (a question first: the game loads again)
+            model.load_demo=[&](int i,bool reload)->std::string{
+                if(i<0||static_cast<std::size_t>(i)>=demo_listed.size())return {};
+                const auto file=demo_listed[static_cast<std::size_t>(i)];
+                if(!reload){
+                    replay::demo::File f;
+                    try{f=replay::demo::read(file);}catch(const std::exception& e){editor_messages.push_back("This demo cannot be read: "+std::string(e.what()));return {};}
+                    if(f.track.empty())return "This demo has no recorded frames (an older file). Play it by re-running it? Your game loads again.";
+                    if(f.header.map!=options.map.filename().string())
+                        return "This demo was recorded on "+std::filesystem::path(f.header.map).stem().string()+". Load that map and play it there? Your game loads again.";
+                    try{auto frames=replay::decode_track(f.track);
+                        std::cout<<"DEMO load asked in the editor: "<<file.string()<<" ("<<frames.size()<<" recorded frames, in this game)\n";
+                        editor_demo_pending=EditorDemoPending{file,std::move(frames),f.header,f.rows.size()};}
+                    catch(const std::exception& e){editor_messages.push_back("This demo's recorded frames cannot be read: "+std::string(e.what()));}
+                    return {};}
+                g_demo_load_request=file;demo_load_requested=true; // the frame loop ends here; the main loop plays it (the game loads again)
+                std::cout<<"DEMO load asked in the editor (re-run): "<<file.string()<<std::endl;return {};};
         }
         auto previous = std::chrono::steady_clock::now();
         if(preloader){loading_host->report_loading();preloader.reset();loading_host=nullptr;}
@@ -12897,6 +13004,68 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool exposure_arrows_noted=false;
         bool load_timing_presented=false;
         while ([&]{const skate3::viewer::frame_profile::Scope profile(skate3::viewer::frame_profile::render);return viewer.frame();}()) {
+            if(render_job&&menu){ // ==== demo render ==== the headless copy draws the video; this game waits as it is, behind the black screen
+                auto job=std::move(*render_job);render_job.reset();
+                menu->close_render_settings();
+                if(auto copy=start_headless_game(job.arguments)){
+                    std::unique_ptr<replay::demo::RenderCover> cover;
+                    if(!options.hidden&&win32)cover=std::make_unique<replay::demo::RenderCover>(static_cast<HWND>(win32->native().hwnd));
+                    const bool quiet=viewer::audio::AudioOut::get().begin_paced(); // the game's sound held (nothing mixed, nothing heard) while it waits
+                    std::uint64_t drawn=0,expected=job.frames;bool done=false,cancel_sent=false;std::string failure;
+                    const auto began=std::chrono::steady_clock::now();std::chrono::steady_clock::time_point cancel_at{};
+                    const auto read_copy=[&]{for(const auto& line:headless_lines(*copy)){
+                        if(line.rfind("DEMO",0)==0||line.rfind("HEADLESS",0)==0)std::cout<<"RENDER| "<<line<<'\n';
+                        unsigned long long f=0,n=0;
+                        if(const auto k=line.find("(frame ");line.rfind("DEMO rendering",0)==0&&k!=std::string::npos&&sscanf_s(line.c_str()+k,"(frame %llu of %llu",&f,&n)==2){drawn=f;if(n)expected=n;}
+                        if(line.rfind("DEMO render done",0)==0)done=true;
+                        if(line.rfind("DEMO render failed",0)==0)failure=line.substr(std::min<std::size_t>(line.size(),20));}};
+                    for(;;){
+                        read_copy();
+                        if(WaitForSingleObject(copy->process,0)!=WAIT_TIMEOUT)break;
+                        XINPUT_STATE cancel_pad{};
+                        const bool pad_cancel=XInputGetState(0,&cancel_pad)==ERROR_SUCCESS&&(cancel_pad.Gamepad.wButtons&(XINPUT_GAMEPAD_B|XINPUT_GAMEPAD_BACK))!=0;
+                        static const std::uint64_t test_cancel_at=[]{char* e=nullptr;std::size_t n=0;std::uint64_t v=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_RENDER_CANCEL_AT")==0&&e)v=std::strtoull(e,nullptr,10);std::free(e);return v;}();
+                        if(!cancel_sent&&(pad_cancel||(cover&&cover->cancelled())||(test_cancel_at&&drawn>=test_cancel_at))){
+                            DWORD wrote=0;WriteFile(copy->in,"cancel\n",7,&wrote,nullptr);cancel_sent=true;cancel_at=std::chrono::steady_clock::now();
+                            std::cout<<"DEMO render: cancel asked at frame "<<drawn<<'\n';}
+                        if(cancel_sent&&std::chrono::steady_clock::now()-cancel_at>std::chrono::seconds(15))TerminateProcess(copy->process,1);
+                        if(cover){const double part=expected?std::min(1.0,static_cast<double>(drawn)/static_cast<double>(expected)):0.0;
+                            const double took=std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count(),left=part>0.01?took*(1.0-part)/part:0.0;
+                            wchar_t cover_line[160]=L"Cancelling ...";
+                            if(!cancel_sent)std::swprintf(cover_line,160,L"%.0f %%    frame %llu of %llu    about %.0f s left",part*100.0,
+                                static_cast<unsigned long long>(drawn),static_cast<unsigned long long>(expected),left);
+                            cover->progress(part,cover_line);}
+                        MSG message;while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
+                        Sleep(30);
+                    }
+                    read_copy();
+                    DWORD code=0;GetExitCodeProcess(copy->process,&code);close_headless(*copy);
+                    if(quiet)viewer::audio::AudioOut::get().end_paced(nullptr);
+                    cover.reset();
+                    std::error_code remove_error;
+                    if(cancel_sent&&!done){ // a copy that did not get to clean up: nothing of the video is kept
+                        skate3::io::remove(job.video,remove_error);
+                        for(const char* part:{".part-video",".part-sound.wav",".log"}){auto f=job.video;f+=part;skate3::io::remove(f,remove_error);}
+                        editor_messages.push_back("Render cancelled: nothing was kept");}
+                    else if(done&&code==0)editor_messages.push_back("Video saved: "+job.video.filename().string()+" (in "+job.video.parent_path().filename().string()+")");
+                    else editor_messages.push_back("The video could not be written"+(failure.empty()?std::string():": "+failure));
+                    skate3::io::remove(job.take_file,remove_error);
+                    std::cout<<"DEMO render "<<(cancel_sent&&!done?"cancelled":done&&code==0?"finished":"failed")<<" in the headless copy (exit "<<code<<", "<<drawn<<" of "<<expected<<" frames)"<<std::endl;
+                }else editor_messages.push_back("The render could not start");
+                previous=std::chrono::steady_clock::now(); // no catch-up for the time it waited
+            }
+            if(validate_job){ // ==== demo validate ==== the headless copy's verdict
+                for(const auto& line:headless_lines(*validate_job)){
+                    if(line.rfind("DEMO VERIFIED",0)==0||line.rfind("DEMO NOT VERIFIED",0)==0||line.rfind("DEMO NOT VERIFIABLE",0)==0){
+                        std::cout<<"VALIDATE| "<<line<<'\n';
+                        if(line.rfind("DEMO VERIFIED",0)==0)validate_verdict="Verified: "+validate_file.stem().string()+" plays back exactly as it was recorded"+line.substr(std::min<std::size_t>(line.size(),13));
+                        else if(validate_verdict.rfind("Not verifiable",0)!=0)validate_verdict=(line.rfind("DEMO NOT VERIFIABLE",0)==0?"Not verifiable":"Not verified")+line.substr(std::min<std::size_t>(line.size(),line.find(':')));}}
+                if(WaitForSingleObject(validate_job->process,0)!=WAIT_TIMEOUT){
+                    for(const auto& line:headless_lines(*validate_job))if(line.rfind("DEMO NOT VERIF",0)==0||line.rfind("DEMO VERIFIED",0)==0)std::cout<<"VALIDATE| "<<line<<'\n';
+                    close_headless(*validate_job);validate_job.reset();
+                    editor_messages.push_back(validate_verdict.empty()?"The check ended without a verdict":validate_verdict);
+                    std::cout<<"DEMO validate done: "<<(validate_verdict.empty()?"no verdict":validate_verdict)<<std::endl;}
+            }
             if(demo_render&&(render_finish||render_failed)){ // ==== demo render ==== the last frame is in: finish the file, end the run
                 render_result=1;
                 if(!render_failed)try{
@@ -13068,19 +13237,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(viewer.key_pressed(VK_F8))open_controller_settings(input_configs_dir); // ==== iso playtest ==== F8: the controller settings window
                 { // ==== demo files v2 ==== F9: a clip starts here, F9 again saves it; F10: the last two minutes (the replay buffer). Both are
                   // instant: the run's history holds every tick since the load (no restart, the game goes on as it is).
+                    finish_saves(false); // a clip written on its worker: its notice once it is on disk
                     const bool f9=viewer.key_pressed(VK_F9)||(demo_start_at&&viewer.presented_frames()==*demo_start_at);
                     const bool f10=viewer.key_pressed(VK_F10)||(demo_buffer_at&&viewer.presented_frames()==*demo_buffer_at);
                     if((f9||f10)&&!demo_file&&!scene_picker){
                         if(!history.on())demo_notice_text="Demos record in Free Skate";
                         else if(f9&&!history.clip_from()){history.open_clip(history.ticks());demo_notice_text="Recording demo";std::cout<<"DEMO clip starts at tick "<<*history.clip_from()<<'\n';}
-                        else if(f9){if(const auto saved=save_clip(*history.clip_from(),history.ticks(),demo_record_path.value_or(std::filesystem::path()),""))
-                                demo_notice_text="Demo saved: "+replay::demo::length_text(history.ticks()-*history.clip_from());
+                        else if(f9){if(save_clip(*history.clip_from(),history.ticks(),demo_record_path.value_or(std::filesystem::path()),"",
+                                                 "Demo saved: "+replay::demo::length_text(history.ticks()-*history.clip_from())))
+                                demo_notice_text="Saving the demo ...";
                             else demo_notice_text="The demo could not be saved";
                             history.close_clip();}
                         if(f10){constexpr std::uint64_t kBuffer=replay::demo::History::buffer_ticks; // two minutes of 60 Hz ticks
                             const std::uint64_t n=history.ticks(),from=n>kBuffer?n-kBuffer:0;
                             if(n==0)demo_notice_text="Nothing to save yet";
-                            else if(save_clip(from,n,{},"-buffer"))demo_notice_text="Saved the last "+replay::demo::length_text(n-from);
+                            else if(save_clip(from,n,{},"-buffer","Saved the last "+replay::demo::length_text(n-from)))demo_notice_text="Saving the last "+replay::demo::length_text(n-from)+" ...";
                             else demo_notice_text="The clip could not be saved";}
                     }
                     if(demo_render)demo_notice_text.clear(); // nothing of the demo's own over the video
@@ -13088,6 +13259,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         menu->hud_central_screen()->show({demo_notice_text,0,"kAUDIOHOOK_NONE"},false);central_hide_at=hud_clock+3.0;demo_notice_text.clear();}
                     // ==== demo files v2 ==== the recording marker: a red dot and the recording's time (its ticks) while a demo records
                     if(menu)menu->set_recording_marker(history.clip_from()&&!demo_render?std::optional<double>(static_cast<double>(history.ticks()-*history.clip_from())/60.0):std::nullopt);
+                    // ==== demo player ==== the recording keeps what a clip's track needs: F10's two minutes, or all of an open F9 clip (up to
+                    // five minutes: its track then holds the clip's last five)
+                    if(menu&&history.on()&&!menu->replay_active()){constexpr std::uint64_t kKeep=replay::demo::History::buffer_ticks+120,kLongest=5*60*60;
+                        const std::uint64_t want=history.clip_from()?std::clamp<std::uint64_t>(history.ticks()-*history.clip_from()+120,kKeep,kLongest):kKeep;
+                        auto& recorder=menu->replay_editor().recorder;if(recorder.capacity()!=want)recorder.set_capacity(static_cast<std::size_t>(want));}
                 }
                 if(viewer.key_pressed(VK_F5)){ // ==== v10 bounce pop ==== F5: the 1.0 KnownAir dismount on / off (research/V10_BOUNCE_POP.md)
                     if(!demo_play_path)v10_bounce_pop=!v10_bounce_pop; // ==== demo files ==== a played demo's set-up is its header's (a history notes the switch)
@@ -16190,36 +16366,54 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(replay_test_quit)break; // ==== replay editor ==== menu-input `quit`
             if(demo_render_requested)break; // ==== demo render ==== Render Video: the main loop runs the demo into the video
             if(demo_load_requested||g_demo_return_requested)break; // ==== demo player ==== Load Demo / back to the player's own game
-            if(menu&&!demo_verify&&!demo_render){ // test hooks (hidden runs; once a process): SKATE3_TEST_LOAD_DEMO=N picks the Nth demo of Load Demo
-                // as soon as the editor is open; SKATE3_TEST_LEAVE_EDITOR=1 leaves the loaded demo's editor when it opens at its end
-                static const auto env_int=[](const char* name)->int{char* e=nullptr;std::size_t n=0;int v=-1;if(_dupenv_s(&e,&n,name)==0&&e)v=std::atoi(e);std::free(e);return v;};
-                static const int test_load=env_int("SKATE3_TEST_LOAD_DEMO"),test_leave=env_int("SKATE3_TEST_LEAVE_EDITOR");
-                static bool loaded=false,left=false;auto& model=menu->replay_editor().model;
-                if(!loaded&&test_load>=0&&menu->replay_active()&&model.demo_list&&model.load_demo){loaded=true;model.demo_list();model.load_demo(test_load);}
-                if(!left&&test_leave==1&&demo_editor_opened&&g_demo_return_arguments&&menu->replay_active()&&model.exit_editor){left=true;model.exit_editor();}
-            }
+            if(menu&&editor_demo_pending){ // ==== demo player ==== a demo's recorded frames into the editor (Load Demo), this game as it is
+                auto pending=std::move(*editor_demo_pending);editor_demo_pending.reset();
+                if(menu->show_in_editor(std::move(pending.frames))){
+                    editor_demo_file=pending.file;editor_demo_clip=pending.header.clip;editor_demo_rows=pending.rows;
+                    auto& model=menu->replay_editor().model;model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;
+                    std::cout<<"DEMO_EDITOR shows "<<pending.file.string()<<" from its recorded frames\n";}
+                else editor_messages.push_back("This demo's recorded frames could not be shown");}
             if(demo_file&&!demo_verify&&!demo_render&&menu){ // ==== demo player ==== the editor on the clip (its recording from the clip's start), at its end
                 const std::uint64_t clip_start=demo_file->header.clip?demo_file->header.clip->first:0;
                 if(!demo_editor_armed&&demo_tick>=clip_start){demo_editor_armed=true;auto& recorder=menu->replay_editor().recorder;
                     recorder.clear();recorder.set_capacity(static_cast<std::size_t>(demo_file->rows.size()-clip_start)+120);}
                 if(demo_done&&!demo_editor_opened){demo_editor_opened=true;
-                    menu->replay_editor().model.render_video=[&]{menu->open_render_settings();}; // the editor menu's Render Video
-                    if(!menu->open_replay_editor())std::cout<<"DEMO_EDITOR could not open (no editor movie or no recording)\n";
-                    // test hook (hidden runs): SKATE3_TEST_DEMO_RENDER="WxH,FPS,FROM,TO" opens the Render Video settings over the editor and
-                    // renders at once (FROM / TO: the trim as fractions of the clip, as the editor's heads give it)
-                    char* e=nullptr;std::size_t n=0;
-                    // (once a process: the run after the render opens the editor again)
-                    if(!g_render_test_trim&&_dupenv_s(&e,&n,"SKATE3_TEST_DEMO_RENDER")==0&&e){unsigned w=0,h=0,f=0;double a=0.,b=1.;
+                    editor_demo_file=*demo_play_path;editor_demo_clip=demo_file->header.clip;editor_demo_rows=demo_file->rows.size();
+                    auto& model=menu->replay_editor().model;
+                    model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate; // the editor menu's Render Video / Validate
+                    if(!menu->open_replay_editor())std::cout<<"DEMO_EDITOR could not open (no editor movie or no recording)\n";}
+                if(demo_editor_opened&&!menu->replay_active()&&!menu->render_settings_open()&&menu->replay_editor().model.render_video){
+                    menu->replay_editor().model.render_video=nullptr;menu->replay_editor().model.validate=nullptr;editor_demo_file.reset(); // the editor left: the live game again
+                    if(g_demo_return_arguments){g_demo_return_requested=true;std::cout<<"DEMO the editor was left: back to the player's own game\n";}} // (a demo loaded by re-running it: the game it was loaded from)
+            }else if(menu&&editor_demo_file&&!menu->replay_active()&&!menu->render_settings_open()){ // the editor was left: this game's own recording again
+                editor_demo_file.reset();auto& model=menu->replay_editor().model;model.render_video=nullptr;model.validate=nullptr;}
+            if(menu&&!demo_verify&&!demo_render){ // test hooks (hidden runs; once a process): SKATE3_TEST_LOAD_DEMO=N picks the Nth demo of Load Demo as soon as
+                // an editor is open; with a demo in the editor (some frames after): SKATE3_TEST_VALIDATE=1 checks it, SKATE3_TEST_DEMO_RENDER="WxH,FPS,FROM,TO"
+                // renders it (FROM / TO: the trim as fractions of the clip), SKATE3_TEST_LEAVE_EDITOR=1 leaves the editor once both are done
+                static const auto env_int=[](const char* name)->int{char* e=nullptr;std::size_t n=0;int v=-1;if(_dupenv_s(&e,&n,name)==0&&e)v=std::atoi(e);std::free(e);return v;};
+                static const int test_load=env_int("SKATE3_TEST_LOAD_DEMO"),test_leave=env_int("SKATE3_TEST_LEAVE_EDITOR"),test_validate=env_int("SKATE3_TEST_VALIDATE");
+                static bool loaded=false,left=false,validated=false,rendered=false;static std::uint64_t shown=0;auto& model=menu->replay_editor().model;
+                if(!loaded&&test_load>=0&&menu->replay_active()&&model.demo_list&&model.load_demo){loaded=true;model.demo_list();
+                    const auto question=model.load_demo(test_load,false);if(!question.empty())std::cout<<"DEMO_EDITOR test: Load Demo asks: "<<question<<'\n';}
+                shown=editor_demo_file&&menu->replay_active()?shown+1:0;
+                if(!validated&&test_validate==1&&shown>30&&model.validate){validated=true;model.validate();}
+                if(!rendered&&shown>60&&!render_job){rendered=true;char* e=nullptr;std::size_t n=0;
+                    if(_dupenv_s(&e,&n,"SKATE3_TEST_DEMO_RENDER")==0&&e){unsigned w=0,h=0,f=0;double a=0.,b=1.;
                         if(sscanf_s(e,"%ux%u,%u,%lf,%lf",&w,&h,&f,&a,&b)>=3){g_render_choice.width=w;g_render_choice.height=h;g_render_choice.fps=f;
                             g_render_test_trim=std::make_pair(a,b);menu->open_render_settings();if(g_render_video_asked)g_render_video_asked();}}
                     std::free(e);}
-                if(demo_editor_opened&&!menu->replay_active()&&menu->replay_editor().model.render_video){menu->replay_editor().model.render_video=nullptr; // the editor left: the live game again
-                    if(g_demo_return_arguments){g_demo_return_requested=true;std::cout<<"DEMO the editor was left: back to the player's own game\n";}} // (a demo loaded from the editor: the game it was loaded from)
+                if(!left&&test_leave==1&&shown>120&&!validate_job&&!render_job&&rendered&&(validated||test_validate!=1)&&menu->replay_active()&&model.exit_editor&&!menu->render_settings_open()){
+                    left=true;model.exit_editor();std::cout<<"DEMO_EDITOR test: leaving the editor\n";}
             }
             if(demo_verify&&demo_done)break; // ==== demo files ==== verified (or not): the run's exit code says which
             if(demo_render&&demo_file){ // ==== demo render ==== the frame drawn next shows this pass's ticks: it is the video's unless the game is held
                 render_take=!held&&demo_tick>(render_trim?render_trim->first:demo_file->header.clip?demo_file->header.clip->first:0); // ==== demo files v2 ==== the clip's frames only (the editor's trim)
                 if(demo_done||(render_trim&&demo_tick>=render_trim->second))render_finish=true; // the rows are played (or the trim ends): that frame is the last one
+                if(g_demo_child&&!render_failed){ // ==== demo render ==== a headless copy: "cancel" on its input (the game that started it)
+                    DWORD avail=0;const HANDLE input=GetStdHandle(STD_INPUT_HANDLE);
+                    if(PeekNamedPipe(input,nullptr,0,nullptr,&avail,nullptr)&&avail>0){char said[64]{};DWORD got=0;
+                        if(ReadFile(input,said,std::min<DWORD>(avail,63),&got,nullptr)&&std::string_view(said,got).find("cancel")!=std::string_view::npos){
+                            render_failed=true;render_cancelled=true;render_problem="cancelled";}}}
                 { // test hook (hidden runs, no cover): SKATE3_TEST_RENDER_CANCEL_AT=N cancels an in-game render after N video frames
                     static const std::uint64_t cancel_at=[]{char* e=nullptr;std::size_t n=0;std::uint64_t v=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_RENDER_CANCEL_AT")==0&&e)v=std::strtoull(e,nullptr,10);std::free(e);return v;}();
                     if(render_in_game&&cancel_at&&render_frames>=cancel_at&&!render_failed){render_failed=true;render_cancelled=true;render_problem="cancelled";}}
@@ -16232,7 +16426,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         static_cast<unsigned long long>(render_frames),static_cast<unsigned long long>(render_expected),left);
                     render_cover->progress(done,cover_line);
                     if(render_cover->cancelled()&&!render_failed){render_failed=true;render_cancelled=true;render_problem="cancelled";}}
-                if(const auto t=std::chrono::steady_clock::now();render_video&&t-render_said>=std::chrono::seconds(1)){render_said=t;
+                if(const auto t=std::chrono::steady_clock::now();render_video&&t-render_said>=(g_demo_child?std::chrono::milliseconds(250):std::chrono::milliseconds(1000))){render_said=t; // (a headless copy: its game's bar follows it)
                     const double took=std::chrono::duration<double>(t-render_began).count();char line[200];
                     std::snprintf(line,sizeof line,"rendering %.0f %% (frame %llu of %llu, %.0f a second)",render_expected?std::min(100.0,100.0*static_cast<double>(render_frames)/static_cast<double>(render_expected)):0.0,
                         static_cast<unsigned long long>(render_frames),static_cast<unsigned long long>(render_expected),took>0.?static_cast<double>(render_frames)/took:0.);
@@ -18074,11 +18268,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
 #endif
                 }
+                if(menu)menu->replay_editor().recorder.stamp(demo_tick?demo_tick-1:0); // ==== demo player ==== the history tick this frame shows (a clip's track)
                 if(reel_sample)joints=reel_sample->joints; // ==== career story ==== a reel's scene: the recorded skater (and no recording of the playback)
                 else if(menu&&!reel_playing)menu->replay_capture((static_cast<double>(lab.ticks())-1.0+alpha)*step,replay_cut,snapshot,joints,frame_camera,{part_world[23][12],part_world[23][13],part_world[23][14]},&viewer, // ==== replay editor ==== presentation time, hips (part 23)
                     lw_system?std::function<replay::ExtraPtr(bool)>([&](bool restart){auto r=std::make_shared<LivingWorldReplay>();r->frame=lw_system->replay_record(restart);return replay::ExtraPtr(std::move(r));}) // the population (DoSimSubmit 827BF090)
                              :std::function<replay::ExtraPtr(bool)>{});
-                if(demo_render&&render_in_game&&g_render_take&&demo_file&&frame_camera){ // ==== demo render ==== the Replay Editor's cameras (its take) over the clip
+                if(demo_render&&g_render_take&&demo_file&&frame_camera){ // ==== demo render ==== the Replay Editor's cameras (its take) over the clip
                     const std::uint64_t first=demo_file->header.clip?demo_file->header.clip->first:0;
                     const double clip_ticks=static_cast<double>(std::max<std::uint64_t>(1,demo_file->rows.size()-first));
                     const double p=std::clamp((static_cast<double>(demo_tick)-1.0+alpha-static_cast<double>(first))/clip_ticks,0.0,1.0);
@@ -18768,10 +18963,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(demo_render&&!render_status.empty())viewer.set_status(render_status); // ==== demo render ==== the progress in the title
         }
         g_render_video_asked=nullptr; // ==== demo render ==== (it holds this run's state)
-        if(menu){auto& model=menu->replay_editor().model;model.render_video=nullptr;model.demo_list=nullptr;model.load_demo=nullptr;} // (as do these: a carried menu outlives the run)
+        if(menu){auto& model=menu->replay_editor().model;model.render_video=nullptr;model.demo_list=nullptr;model.load_demo=nullptr;model.validate=nullptr;model.take_message=nullptr;} // (as do these: a carried menu outlives the run)
+        if(validate_job){TerminateProcess(validate_job->process,1);close_headless(*validate_job);validate_job.reset();} // ==== demo validate ==== a check still running goes with the run
         if(history.on()&&history.clip_from()){ // ==== demo files v2 ==== the run ends with a clip open (F9 not pressed again, --demo-record): it is saved
-            if(const auto saved=save_clip(*history.clip_from(),history.ticks(),demo_record_path.value_or(std::filesystem::path()),""))std::cout<<"DEMO the open clip was saved as the run ended\n";
+            if(const auto saved=save_clip(*history.clip_from(),history.ticks(),demo_record_path.value_or(std::filesystem::path()),""))std::cout<<"DEMO the open clip is saved as the run ends\n";
             history.close_clip();}
+        finish_saves(true); // ==== demo files v2 ==== every clip on disk (and said) before the run ends
         if(demo_render&&render_video&&!render_result){ // ==== demo render ==== the window was closed part way: what was drawn is kept as a playable file
             try{render_sound_end(true);render_video->close();std::cout<<"DEMO render stopped early: "<<render_frames<<" of about "<<render_expected<<" frames are in "<<render_out->string()<<'\n';}
             catch(const std::exception& e){std::cout<<"DEMO render stopped early; the file was not finished: "<<e.what()<<'\n';}
@@ -19242,12 +19439,6 @@ static int deck_viewer_main(int argc,char** argv){
             // the player's save)
             world_spawner::restored.clear();dropper_live::drops.clear();
             continue;}
-        if(!result&&!next&&g_demo_render_request){ // ==== demo render ==== Render Video in the Replay Editor: the demo again, into the video, in this process
-            g_demo_after_render=arguments;
-            for(auto& a:g_demo_render_request->arguments)arguments.push_back(a);
-            g_demo_render_request.reset();std::cout<<"DEMO render: the demo runs again into the video"<<std::endl;continue;}
-        if(!result&&!next&&g_demo_after_render){ // ==== demo render ==== done or cancelled: the demo plays again, the editor at its end
-            arguments=std::move(*g_demo_after_render);g_demo_after_render.reset();g_render_take.reset();continue;}
         if(result||!next){if(result)if(const HWND c=GetConsoleWindow())ShowWindow(c,SW_SHOW);return result;}
         std::cout<<"TRAVEL next map="<<next->map.string()<<" id="<<next->id<<" resume_career="<<next->resume_career<<" scene="<<next->scene<<" leave_scene="<<next->leave_scene
                  <<" character="<<next->character.string()<<" physics_mode="<<next->physics_mode<<" park="<<next->park<<" teleport="<<next->teleport<<" skate_with="<<next->skate_with<<std::endl;
@@ -19571,6 +19762,7 @@ int main(int argc,char** argv){
     std::vector<char*> pointers;
     for(auto& a:args)pointers.push_back(a.data());
     pointers.push_back(nullptr);
+    g_game_layout=true; // ==== demo render / validate ==== a headless copy of this game starts with --demo-restart-game
     int code=deck_viewer_main(static_cast<int>(args.size()),pointers.data());
     std::cout<<std::flush;
     if(!code&&!g_demo_restart_arguments.empty())code=demo_restart_process(g_demo_restart_arguments,hidden,true); // ==== demo files ==== F9

@@ -1083,6 +1083,17 @@ public:
         std::cout<<"DEMO_EDITOR open ("<<replay_editor_.recorder.size()<<" recorded frames, "<<replay_editor_.recorder.seconds()<<" s)\n";
         return true;
     }
+    // ==== demo player ==== a demo's recorded frames (its track) in the editor in place of the game's recording: the editor (re)opens on
+    // them. Nothing else of the game changes: leaving the editor clears them (as it clears any recording) and the game goes on.
+    bool show_in_editor(std::vector<replay::Sample> frames){
+        if(!replay_editor_.screen||frames.size()<2)return false;
+        replay_editor_.recorder.load(std::move(frames));
+        replay_editor_.model.seconds=replay_editor_.recorder.seconds();
+        if(replay_active()){replay_editor_.screen->restart_take(); // the open editor: a fresh take on the new frames
+            std::cout<<"DEMO_EDITOR open ("<<replay_editor_.recorder.size()<<" recorded frames, "<<replay_editor_.recorder.seconds()<<" s)\n";return true;}
+        replay_editor_.closed();
+        return open_replay_editor();
+    }
     // ==== demo render ==== the Render Video settings (Game Settings' host screen core:demo/render) over the editor; B there
     // closes them and the editor is current again. While they are up the editor gets no pad and the front end gets it.
     bool open_render_settings(){

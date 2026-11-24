@@ -3,9 +3,13 @@
 #include "skate3/replay/take.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <optional>
+#include <sstream>
+#include <string>
 
 namespace skate3::replay {
 
@@ -197,5 +201,90 @@ CameraPose evaluate_camera(const Take& take, double param, const Avatars& a, int
     return pose;
 }
 float lens_fov_degrees(float lens) { return 2.f * std::atan(15.960001f / lens) * 57.29578f; }
+
+namespace {
+// Text form: "take LENGTH PARAM START END" (doubles in hex bits), then per channel "channel NAME KEYS INTERVALS", a "k" line per key
+// (its elements, float bits in hex) and an "i" line per interval (end, key0, key1, its selectors as integers).
+template <class K> constexpr int text_elements() { return element_count<K>(); }
+std::string hex32(float v) { char b[12]; std::snprintf(b, sizeof b, "%08x", std::bit_cast<std::uint32_t>(v)); return b; }
+std::string hex64(double v) { char b[20]; std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(std::bit_cast<std::uint64_t>(v))); return b; }
+float float_of(const std::string& h) { return std::bit_cast<float>(static_cast<std::uint32_t>(std::stoul(h, nullptr, 16))); }
+double double_of(const std::string& h) { return std::bit_cast<double>(static_cast<std::uint64_t>(std::stoull(h, nullptr, 16))); }
+std::vector<int> selector_values(const NoSelectors&) { return {}; }
+std::vector<int> selector_values(const OverrideSelector& s) { return {s.on}; }
+std::vector<int> selector_values(const CameraSelectors& s) { return {s.eye_space, s.look_space, s.eye_avatar, s.look_avatar, s.orbit_avatar, s.avoid_static}; }
+void set_selectors(NoSelectors&, const std::vector<int>&) {}
+void set_selectors(OverrideSelector& s, const std::vector<int>& v) { if (!v.empty()) s.on = v[0]; }
+void set_selectors(CameraSelectors& s, const std::vector<int>& v) {
+    if (v.size() < 6) return;
+    s.eye_space = v[0]; s.look_space = v[1]; s.eye_avatar = v[2]; s.look_avatar = v[3]; s.orbit_avatar = v[4]; s.avoid_static = v[5];
+}
+template <class K, class S> void write_channel(std::ostringstream& out, const char* name, const Channel<K, S>& c) {
+    out << "channel " << name << ' ' << c.keys.size() << ' ' << c.intervals.size() << '\n';
+    for (const auto& k : c.keys) {
+        out << 'k';
+        for (int e = 0; e < element_count<K>(); ++e) out << ' ' << hex32(element_value(k, e));
+        out << '\n';
+    }
+    for (const auto& in : c.intervals) {
+        out << "i " << in.end << ' ' << in.key0 << ' ' << in.key1;
+        for (const int v : selector_values(in.selectors)) out << ' ' << v;
+        out << '\n';
+    }
+}
+template <class K, class S> bool read_channel(std::istringstream& in, const char* name, Channel<K, S>& c) {
+    std::string word, got;
+    std::size_t keys = 0, intervals = 0;
+    if (!(in >> word >> got >> keys >> intervals) || word != "channel" || got != name || keys > 100000 || intervals > 100000) return false;
+    c.keys.assign(keys, K{});
+    c.intervals.assign(intervals, typename Channel<K, S>::Interval{});
+    for (auto& k : c.keys) {
+        if (!(in >> word) || word != "k") return false;
+        for (int e = 0; e < element_count<K>(); ++e) {
+            std::string h;
+            if (!(in >> h)) return false;
+            element(k, e) = float_of(h);
+        }
+    }
+    const auto selector_count = selector_values(S{}).size();
+    for (auto& iv : c.intervals) {
+        unsigned end = 0;
+        if (!(in >> word >> end >> iv.key0 >> iv.key1) || word != "i" || end > 65535) return false;
+        iv.end = static_cast<std::uint16_t>(end);
+        std::vector<int> values(selector_count);
+        for (auto& v : values) if (!(in >> v)) return false;
+        set_selectors(iv.selectors, values);
+        if (iv.key0 < 0 || iv.key1 < 0 || static_cast<std::size_t>(iv.key0) >= keys || static_cast<std::size_t>(iv.key1) >= keys) return false;
+    }
+    return !c.intervals.empty();
+}
+} // namespace
+
+std::string take_text(const Take& t) {
+    std::ostringstream out;
+    out << "take " << hex64(t.length) << ' ' << hex64(t.param) << ' ' << hex64(t.start_head) << ' ' << hex64(t.end_head) << '\n';
+    write_channel(out, "camera", t.camera);
+    write_channel(out, "time", t.time);
+    write_channel(out, "shake", t.shake);
+    write_channel(out, "brightness", t.brightness);
+    write_channel(out, "contrast", t.contrast);
+    write_channel(out, "saturation", t.saturation);
+    write_channel(out, "tint", t.tint);
+    return out.str();
+}
+std::optional<Take> take_from_text(std::string_view text) {
+    try {
+        std::istringstream in{std::string(text)};
+        std::string word, a, b, c, d;
+        if (!(in >> word >> a >> b >> c >> d) || word != "take") return std::nullopt;
+        Take t;
+        t.length = double_of(a); t.param = double_of(b); t.start_head = double_of(c); t.end_head = double_of(d);
+        if (!read_channel(in, "camera", t.camera) || !read_channel(in, "time", t.time) || !read_channel(in, "shake", t.shake)
+            || !read_channel(in, "brightness", t.brightness) || !read_channel(in, "contrast", t.contrast) || !read_channel(in, "saturation", t.saturation)
+            || !read_channel(in, "tint", t.tint))
+            return std::nullopt;
+        return t;
+    } catch (const std::exception&) { return std::nullopt; }
+}
 
 } // namespace skate3::replay

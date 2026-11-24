@@ -68,6 +68,7 @@ struct Sample {
     // `extra_percent` the blend between them (1 = `extra` alone: a cut, the ends of the recording or one frame).
     ExtraPtr extra, extra_prev;
     float extra_percent = 1.f;
+    std::uint64_t tick = 0; // HOST (Community Edition): the run's history tick this frame shows (Recorder::stamp), for a clip's track
 };
 
 namespace math {
@@ -234,6 +235,7 @@ public:
             cut = true;
         }
         Sample s{time, cut, snapshot, joints, camera, hips, actors()};
+        s.tick = next_tick_;
         if (extra) s.extra = extra(samples_.empty());
         samples_.push_back(std::move(s));
         while (samples_.size() > capacity_) samples_.pop_front();
@@ -272,6 +274,20 @@ public:
         return b;
     }
     void clear() { samples_.clear(); offset_ = 0.0; } // DataSysMan::ResetSystem 0x82726B68 (StateReplay leave 0x8271BE40)
+    // HOST (Community Edition): the history tick the next captured frame shows (a clip's track takes the frames of its ticks).
+    void stamp(std::uint64_t tick) { next_tick_ = tick; }
+    // The frames that show history ticks [from, to), in order (a clip's track).
+    std::vector<Sample> range(std::uint64_t from, std::uint64_t to) const {
+        std::vector<Sample> out;
+        for (const auto& s : samples_) if (s.tick >= from && s.tick < to) out.push_back(s);
+        return out;
+    }
+    // A recording in place of this one (a demo's track): the frames as they were, on their own clock.
+    void load(std::vector<Sample> frames) {
+        samples_.assign(std::make_move_iterator(frames.begin()), std::make_move_iterator(frames.end()));
+        offset_ = 0.0;
+        if (capacity_ < samples_.size()) capacity_ = samples_.size();
+    }
     // HOST (Community Edition): how many frames are kept (TU3: kFrames). A played demo keeps its whole clip.
     void set_capacity(std::size_t frames) { capacity_ = frames < 2 ? 2 : frames; }
     std::size_t capacity() const { return capacity_; }
@@ -355,6 +371,7 @@ private:
     std::deque<Sample> samples_;
     double offset_ = 0.0; // recording clock - game presentation time (grows at each reset, see capture)
     std::size_t capacity_ = kFrames;
+    std::uint64_t next_tick_ = 0;
 };
 
 } // namespace skate3::replay
