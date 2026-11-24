@@ -1,3 +1,21 @@
+PLAYTEST 684194 = MAIN 0a5dec67 (2026-11-24, Main Session; user: "with all the fixes weve done to the cpp build can you merge em
+all and rebuild the playtest exe / make sure theres nothing on the github driftys done too").
+- Nothing left to merge: bugfix-nov20b, career-story and pad-60hz have no commits main lacks; pop-hunt and render-pass-dump stay
+  out (research only / never merge unasked). git fetch: GitHub skate3-cpp main = local main, nothing new from Drifty. His fork
+  (driifty/Skate-3-Community-Edition) has only the two branches the CE session left unmerged on purpose: origin/mount-assist
+  (cb8e4af, 2026-11-20, regular-board-catch Lua drop-in + off-board air) and origin/codex/mods-2026-11-22 (d3dbac5, 2026-11-22,
+  Nate pop touchdown / grab release / replay capture HOST work and the lamp scan fix the CE already took). Not merged here.
+- Code = f49a9cb3 (only HANDOFF commits since; build-main ctest 223 / 223 there). `cmake --preset playtest` + `cmake --build
+  --preset playtest`, then `python tools/make_playtest.py build-dist\Skate3-playtest --build-id 684194` (the first try hit a brief
+  file lock on the old exe, Defender; the rerun went through): 29.4 MB program + 72 MB pack (1421 files), config.ini kept with
+  startup_sequence added to [dev], ISO / TU3 / 9 DLC kept. NOT zipped.
+- Checked in a stand-in folder outside the repo (M:\S3T\playtest-check: hard links to the ISO / TU3 / DLC, a COPY of the user's
+  profile; deleted afterwards): 903107 and 684194 hidden at the University spawn with the user's skater, same picture, no magenta,
+  validation_messages=0, clean shutdown; 684194 with push_ollie_kickflip_tre180.txt (Easy, --script-live): launches=3
+  landings=4 diagnostics=0, no bail.
+- Discord notes: build-dist\playtest-684194-discord.md, everything since 268869 (the last build the user posted about; 903107 was
+  never announced), so it repeats 903107's story / Free Play items.
+
 MAIN PUSHED TO GITHUB (2026-11-23, the bugfix-nov20b side session; user: "Push to GitHub" after the rounds 4-5 merge).
 - git fetch: GitHub main had nothing local main lacked (d46853d8), so no merge. Pushed d46853d8..4d6b9c62 (7 commits: the hurt
   bounce, the Free Play pros, the trace mod's no-pad XInput answers, notes) and then this entry. No force.
