@@ -31,7 +31,78 @@ For the session that takes this clone over. Read `AGENTS.md`, `PROJECT_MEMORY.md
   Sonnet; keep going without asking unless something is really his call.
 - **Test scripts.** The scratchpad of this session goes away with it. Copies are in the shared notes folder,
   `side-session-notes\local_381e03af-...\community-edition-demo-scripts\` (README there: what each does and which paths to
-  point at a new scratch folder).
+  point at a new scratch folder). Nothing below needs them.
+
+### How to build and test (everything needed is here)
+
+Build (PowerShell; cmake is not on PATH: `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\
+CommonExtensions\Microsoft\CMake\CMake\bin`; the tree is already configured, with `-DSKATE3_ONLINE_KEY_DIR` pointing at
+`..\skate 3 cpp\private\online`):
+
+```
+cmake --build --preset game [--target skate3_deck_viewer]     # the dev viewer: build\game\tools\deck_viewer\Release\skate3_deck_viewer.exe
+ctest --preset game [-R name]                                 # 220 tests
+python tools\make_test_folder.py --skip-launcher-build        # the players' exe (preset playtest) into .TESTING BUILDS\Skate 3 Community Edition
+```
+
+- `tools/deck_viewer/main.cpp` is one 19 000-line file and takes about 10 minutes to compile; a header of `assets/` or
+  `viewer/` rebuilds much more. Run builds in the background and never edit a source while one runs (mixed layouts crashed
+  the exe once). `/W4 /WX`: a local that hides another (C4456) is an error.
+- ctest `long_paths_runtime_opens` rejects plain `std::filesystem` / Win32 file calls in runtime sources: use `skate3::io`.
+- Edit scripts: Bash heredocs mangle backslashes here; write a Python script with the Write tool and run it. Most sources
+  are CRLF, `main.cpp`, `debug_viewer.cpp` and the newer docs are LF: match the file's own line ends.
+
+A hidden run of the dev viewer (never a window, never sound, never the user's pad or save; one at a time):
+
+```
+skate3_deck_viewer.exe retail University.skate --physical-skater --hidden --mute-audio --no-controller --physics-mode easy
+    --profile-dir <scratch>\profile --career-progress-save <scratch>\career.s3host
+    [--frames N] [--screenshot <scratch>\shot.png] [--saved-skater] [--script-input FILE [--script-realtime | --script-live]]
+```
+
+- Working folder: the repository root (its `local\` is git-ignored) or a scratch folder. A hidden run is capped at 30 frames
+  a second (`SKATE3_HIDDEN_UNCAPPED=1` lifts it).
+- `<scratch>\profile`: empty for the default skater, or a COPY of a save for `--saved-skater`: the user's Community Edition
+  save is `.TESTING BUILDS\Skate 3 Community Edition\gamedata\profile`; his own skater (goofy, trucks / wheels 0.3, slouch,
+  gestures 18 7 12 10) is in `..\skate 3 cpp\build-dist\Skate3-playtest\gamedata\profile`. Never the originals. Test with
+  his own: the default skater passed where his did not.
+- The players' exe the same way: `"skate 3.exe" --hidden --mute-audio --no-controller --menu-open 0 --profile-dir ...
+  --career-progress-save ... --config <a scratch copy of config.ini> ...` from the test folder; its output goes to the
+  redirected stdout (else `gamedata\last_run.log`).
+- Maps: `University.skate` at its own spawn is the standing test place. Custom maps: `maps\ExamplePlaza\ExamplePlaza.blend`
+  (in the repo: every challenge type); the user's own 911 map is `.TESTING BUILDS\Skate 3 Community Edition\maps\911\911.blend`
+  (read only). Input scripts: `research/demo/clip_long.txt` (pushes, flips, a manual, off the board through props, a bail),
+  `clip_ride.txt` (on the board only), `start_midsession.txt` (session marker place + use).
+- Looks (Graphics Overhaul, the skater at night): stills at the map's spawn with the game's camera, `--saved-skater` on a copy
+  of his save, `--skater-bare-torso` for skin; research/modding/SUBSURFACE_SKIN.md has the settings used.
+
+Demo files, by hand (docs/DEMOS.md has the players' spelling; these are the viewer's own arguments):
+
+```
+... --script-input research\demo\clip_long.txt --script-realtime --demo-record <F>.s3demo     # record a scripted run
+... --script-input research\demo\clip_long.txt --script-realtime --frames 12000 --demo-start-at 400   # the F9 key at frame 400: new process, local\demos\
+... --demo-verify <F>.s3demo                                   # exit 0 verified, 2 not ("DEMO differs from tick N")
+... --demo-play <F>.s3demo --render 1280x720 --fps 60 --output <F>.mp4 [--quality N | --bitrate MBIT] [--encoder NAME] [--no-hud]
+```
+
+When a demo stops verifying: record the same script twice and compare the `t` rows' last field (two recordings that differ
+with equal pads = something outside the tick runs on the clock); `--state-hash --pos-trace 1 --parts-trace --anim-trace` on
+the recording and on the verify, then compare the lines of the ticks around the first difference; `SKATE3_DEMO_DUMP_TICK=N`
+for the bodies' words. `skate3_video_writer_tests WxH FPS FRAMES OUT [ENCODER] [MBIT] [QUALITY]` tries an encoder alone;
+`ffprobe` / `ffmpeg -lavfi psnr` (ffmpeg is installed on this PC) check a video.
+
+### What the user decided (standing)
+
+- Demo files record inputs and are re-run, with a per-tick checksum: "i want perfect playback ... inputs we can look
+  "rerun" the clip and see if they were cheating"; he left the choice to me and said "Yes, build it". The render line he
+  asked for, word for word: `skate 3.exe -demo-play --render 2160x1440 -fps 240 -o "some/output/folder/video.mp4" clip.s3demo`,
+  "the render will just "run the game" slower". Mine, not his: F9 as the key, the new-process start, empty streets in a demo,
+  quality 60 as the default, H.265 where H.264 refuses, no sound in the first version.
+- "dont put the online key in the repo btw". Push only when he says so, each time.
+- Graphics Overhaul: Subsurface Skin stays a toggle (on by default); the night look is approved as it is.
+- Custom maps come straight from `.blend` files (no export step); mods are C++ in the exe with `config.ini` `[mods]`
+  switches; the game reads the retail ISO / TU3 / DLC at run time and packs no converted files.
+- Drifty's branches (`origin/mount-assist`, `origin/codex/mods-2026-11-22`) stay unmerged.
 
 ## Checkpoint 2026-11-24 (later): demo files (.s3demo)
 
