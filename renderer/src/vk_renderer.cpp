@@ -2747,8 +2747,8 @@ struct VulkanRenderer::Impl {
                     const float* c = b.clip_values;
                     const float fade = 1.f - sat_div(z - c[2], c[3]);
                     if (!(fade > 0.f)) continue;
-                    auto hue = tube->texture < ui_hues.size() ? ui_hues[tube->texture] : std::array<float, 3>{0.3f, 0.6f, 1.f};
-                    if (picked) hue = neon_recolour(hue, picked);
+                    const auto retail = tube->texture < ui_hues.size() ? ui_hues[tube->texture] : std::array<float, 3>{0.3f, 0.6f, 1.f};
+                    const auto hue = picked ? neon_recolour(retail, picked) : retail;
                     const float strength = neon_light_strength * fade / static_cast<float>(host_neon_points_per);
                     float reach = 0.f;
                     for (std::size_t j = 0; j < host_neon_points_per; ++j) {
@@ -2760,7 +2760,14 @@ struct VulkanRenderer::Impl {
                     }
                     u.host_neon_arrows[count][0] = centre[0]; u.host_neon_arrows[count][1] = centre[1]; u.host_neon_arrows[count][2] = centre[2];
                     u.host_neon_arrows[count][3] = reach + neon_light_range;
-                    for (int k = 0; k < 3; ++k) u.host_neon_colours[count][k] = hue[static_cast<std::size_t>(k)] * hue[static_cast<std::size_t>(k)] * strength;
+                    // a HUD colour brighter to the eye than the arrow's own (lime, yellow, white against the blue) lights at most 1.5 x
+                    // as brightly: uncapped (2.8 x for lime) the pool round the camera pulled TU3's auto exposure down for the whole
+                    // picture (the user's Lighting folder, HUD glow Lime); at 1 x lime read olive
+                    std::array<float, 3> light{hue[0] * hue[0], hue[1] * hue[1], hue[2] * hue[2]};
+                    const auto luminance = [](const std::array<float, 3>& c) { return 0.2126f * c[0] * c[0] + 0.7152f * c[1] * c[1] + 0.0722f * c[2] * c[2]; };
+                    const float own = luminance(hue), limit = 1.5f * luminance(retail);
+                    const float cap = own > limit && own > 0.f ? limit / own : 1.f;
+                    for (int k = 0; k < 3; ++k) u.host_neon_colours[count][k] = light[static_cast<std::size_t>(k)] * cap * strength;
                     ++count;
                 }
                 u.host_neon_params[0] = static_cast<float>(count);
