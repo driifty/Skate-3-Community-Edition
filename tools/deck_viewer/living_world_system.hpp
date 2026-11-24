@@ -686,6 +686,12 @@ public:
         signups_.push_back(std::move(c));
     }
     std::size_t signup_characters() const { return signups_.size(); }
+    // ==== demo files v2 ==== the challenges the sign-up characters stand for (each once, in their order): a demo's header pins which are out
+    std::vector<std::string> signup_challenges() const {
+        std::vector<std::string> out;
+        for (const auto& c : signups_) if (std::find(out.begin(), out.end(), c.challenge) == out.end()) out.push_back(c.challenge);
+        return out;
+    }
     // ==== career story ==== the ambient pedestrians are not drawn while a story cutscene plays (user's retail call 2026-11-20:
     // "peds should disappear in cutscenes"); they keep walking underneath. HOST rule (TU3's NIS-time population state not traced).
     // Returns true when the state changed (pose again so it shows at once).

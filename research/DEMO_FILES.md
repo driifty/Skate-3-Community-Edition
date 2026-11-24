@@ -336,8 +336,11 @@ Whichever way a clip is verified, everything a tick reads that is not recorded m
     every tick. Before this change the same test parted at tick 2131 (research above).
   - the same demo verified on an EMPTY profile: not verified from tick 230, the population different from its first
     update. The career's sign-up characters stand in the world by the profile's progress (SKATER.P), and the empty
-    profile had other ones (`SIGNUP_CHARACTER` lines). So the career progress at the clip's start is an input too: a
-    clip has to carry it (not done yet; with the snapshot design it would be part of the snapshot).
+    profile had other ones (`SIGNUP_CHARACTER` lines). So the career progress at the clip's start is an input too.
+    The header now pins it as far as the world sees it: `set lw_signups a,b` (the challenges whose sign-up character is out,
+    `-` none; `lw::System::signup_challenges`, `MissionHost::challenge_signup_shown`), and a playback's living world takes
+    that set instead of its own save's (`demo_signups`). The same demo (recorded on the user's profile copy: one sign-up out,
+    ftl_univ_03) verifies on an EMPTY profile: all 2521 ticks.
 - The re-run cost of the world copy: in clip_long 10 copies of 1.1 M triangles (`DROPPER worlds synced`), a good share of
   a verify's time.
 

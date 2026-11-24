@@ -18,7 +18,8 @@ there; the centre of the screen says "Recording demo". Press **F9** again to fin
 - Pedestrians, traffic and the skaters riding around stay as you have them, and they play back with the demo (the game
   runs them in step with its ticks). Players you called with Call Skater and a mission's leader are not in a demo yet.
   Street props (bins, cones, bike racks) are there, each where the map has it, and can be knocked around; whether the
-  map's street props are on at all (`world_dmos` in config.ini) is kept in the demo.
+  map's street props are on at all (`world_dmos` in config.ini) is kept in the demo, and so are the career's sign-up
+  characters that were standing in the world (a playback puts out the same ones, whatever its own save's progress).
 - The session marker works and is recorded.
 - Not in an online game or Party Play: there F9 only says "Demos record in Free Skate" (the restart would leave the
   session).
@@ -98,8 +99,6 @@ never the ones of the PC it plays on.
 - A demo plays back exactly only on the build that recorded it: any change to the physics changes the run. The header
   names the build.
 - Other PCs: the same exe should give the same run, but that is not yet tested across different processors.
-- The career's sign-up characters stand in the world where your career progress puts them, and pedestrians react to
-  them: for now a demo with the living world plays back exactly only on a save with the same career progress.
 - Not recorded yet: called skaters; online play; challenges and their scoring; props you dropped
   or moved before recording.
 - The camera is the game's own, run again during playback with the camera options of the PC that plays the demo.
