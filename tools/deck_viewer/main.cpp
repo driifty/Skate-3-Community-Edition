@@ -2229,9 +2229,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool demo_done=false,demo_travel=false;std::string demo_notice_text;
         // ==== demo render ==== --demo-play FILE with --render WxH / --fps N / --output FILE: the demo played into a video
         // (video_writer.hpp). Every video frame is drawn, however long that takes: the game runs slower (or faster) than real time
-        // so that the video has exactly that size and rate on any PC. --bitrate MBIT, --encoder NAME, --no-hud (the scene alone).
+        // so that the video has exactly that size and rate on any PC. --bitrate MBIT, --encoder NAME, --no-hud (the scene alone),
+        // --no-sound (the picture alone; else the game's sound is mixed by the video's clock: audio_device.hpp "PACED").
         std::optional<render::Extent> render_size;unsigned render_fps=0;std::optional<std::filesystem::path> render_out;
-        double render_megabits=0.;int render_quality=0;std::string render_encoder="auto";bool render_no_hud=false,no_living_world=false;
+        double render_megabits=0.;int render_quality=0;std::string render_encoder="auto";bool render_no_hud=false,render_no_sound=false,no_living_world=false;
         std::optional<int> render_result; // the run's exit code once a render ended
         bool replay_test_quit=false; // ==== replay editor ==== the menu-input action `quit` (hidden automated runs)
         bool graph_enabled=true, anim_trace=false, skater_on_deck=false, host_steering=false, host_deck_force_offset=false,host_reckoning_order=false, host_air_owner=false, host_skinning=false, host_hands=false, hands_trace=false, host_helpers=false;
@@ -2458,6 +2459,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--quality"&&i+1<argc){render_quality=std::clamp(std::stoi(argv[++i]),1,100);continue;}
             if(arg=="--encoder"&&i+1<argc){render_encoder=argv[++i];continue;}
             if(arg=="--no-hud"){render_no_hud=true;continue;}
+            if(arg=="--no-sound"){render_no_sound=true;continue;}
             if(arg=="--ground-trace"){ground_trace=true;continue;}
             if(arg=="--wobble-trace"){wobble_trace=true;continue;}
             if(arg=="--skater-on-deck"){skater_on_deck=true;continue;} // diagnostic: the old placement on the physical deck in the air
@@ -3297,7 +3299,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // plays) goes into the player's save, for the rest of this process.
         if(demo_play_path)assets::ProfileSave::set_frozen(true);
         // ==== demo render ==== the video's size is the size every pass renders at (render_resolution.hpp Mode::fixed), whatever the
-        // window and the monitor are; no vsync, no frame cap, no sound (it would play at the drawing speed), no live pad.
+        // window and the monitor are; no vsync, no frame cap, no live pad. The sound is mixed by the video's clock (paced mixing:
+        // each video frame's samples after its picture) and nothing reaches the speakers.
         const bool demo_render=demo_play_path&&!demo_verify&&(render_size||render_fps||render_out);
         const auto render_refused=[](const std::string& why){g_exit_problem="The video cannot be rendered.\n\n"+why;return std::invalid_argument(why);};
         if(!demo_render&&(render_size||render_fps||render_out))throw render_refused("--render, --fps and -o render a demo: they go with -demo-play FILE.s3demo");
@@ -3311,7 +3314,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!render_out){render_out=*demo_play_path;render_out->replace_extension(".mp4");}
             if(!render_out->has_extension())*render_out+=".mp4";
             options.resolution.mode=render::RenderResolution::Mode::fixed;options.resolution.fixed_extent=*render_size;
-            options.vsync=false;options.max_frame_rate=0.f;menu_options.mute_audio=true;controller_enabled=false;
+            options.vsync=false;options.max_frame_rate=0.f;controller_enabled=false;
+            if(render_no_sound)menu_options.mute_audio=true; // else the sound runs, mixed by the video's clock into the file (nothing to the speakers)
+            else if(!viewer::audio::AudioOut::get().virtual_output()){menu_options.mute_audio=true;std::cout<<"DEMO render: no sound in the video (the sound goes to the speakers in this run)\n";}
             std::cout<<"DEMO render asked: "<<render_size->width<<'x'<<render_size->height<<" at "<<render_fps<<" frames a second into "<<render_out->string()<<'\n';
         }
         const bool lw_called_only=!demo_run&&!scene_picker&&!lw_enabled&&(!lw_skate_with.empty()||!lw_leader_model.empty()||lw_signups_here); // ==== Call Skater ==== only the called pros (and a mission leader / ==== career story ==== the district's sign-up characters), no population
@@ -12501,6 +12506,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::video::Writer> render_video;bool render_take=false,render_failed=false,render_finish=false;
         std::uint64_t render_frames=0;const std::uint64_t render_expected=demo_render&&demo_file?demo_file->rows.size()*render_fps/60:0;
         std::chrono::steady_clock::time_point render_began{},render_said{};std::string render_status,render_problem;
+        // ==== demo render ==== the sound: paced mixing has begun; the samples owed for the frames taken (mixed once this pass's
+        // audio update has run: render_sound_take); one frame's samples
+        bool render_paced=false;std::uint64_t render_sound_owed=0;std::vector<std::int16_t> render_pcm;
+        const auto render_sound_take=[&]{
+            if(!render_paced||!render_sound_owed||!render_video||render_failed)return;
+            try{render_pcm.clear();viewer::audio::AudioOut::get().advance(static_cast<std::size_t>(std::exchange(render_sound_owed,0)),render_pcm);
+                if(!render_pcm.empty())render_video->sound(render_pcm.data(),render_pcm.size()/2);}
+            catch(const std::exception& e){render_failed=true;render_problem=e.what();}};
+        const auto render_sound_end=[&](bool keep){ // ==== demo render ==== the sound's tail (the producers' queues, the game held) into the file, or dropped
+            if(keep)render_sound_take();
+            if(!std::exchange(render_paced,false))return;
+            render_pcm.clear();viewer::audio::AudioOut::get().end_paced(keep?&render_pcm:nullptr);
+            if(keep&&render_video&&!render_pcm.empty())render_video->sound(render_pcm.data(),render_pcm.size()/2);};
         if(demo_render&&demo_file){
             demo_notice_text.clear(); // no "Playing demo" over the video
             viewer.set_offline_render(1.0/render_fps,[&](const render::Capture& c){
@@ -12508,10 +12526,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 try{
                     if(!render_video){ // the first frame: its size is the video's
                         viewer::video::Settings vs;vs.file=*render_out;vs.width=c.width;vs.height=c.height;vs.fps=render_fps;vs.megabits=render_megabits;vs.quality=render_quality;vs.encoder=render_encoder;
+                        vs.sound=!menu_options.mute_audio;
                         render_video=std::make_unique<viewer::video::Writer>(vs);render_began=std::chrono::steady_clock::now();
-                        std::cout<<"DEMO render: "<<render_video->width()<<'x'<<render_video->height()<<" at "<<render_fps<<" frames a second, "<<render_video->encoder()<<'\n'<<std::flush;
+                        if(render_video->has_sound()&&!(render_paced=viewer::audio::AudioOut::get().begin_paced()))std::cout<<"DEMO render: the sound could not follow the video's clock (no sound in the video)\n";
+                        std::cout<<"DEMO render: "<<render_video->width()<<'x'<<render_video->height()<<" at "<<render_fps<<" frames a second, "<<render_video->encoder()
+                                 <<(render_video->sound_note().empty()?std::string():", no sound: "+render_video->sound_note())<<'\n'<<std::flush;
                     }
                     render_video->frame(c.rgba.data(),c.width,c.height);++render_frames;
+                    // this frame's sound: its samples by the frame count (no drift). They are mixed later in this pass
+                    // (render_sound_take): what the ticks before this frame queued starts at the audio engine's frame update
+                    // (menu->frame: engine.frame() -> SpliceManager::Update), so mixing here would put every sound a frame late
+                    // (measured: +21 ms at 60 frames a second, +7 at 240).
+                    if(render_paced)render_sound_owed+=render_frames*viewer::video::sound_rate/render_fps-(render_frames-1)*viewer::video::sound_rate/render_fps;
                 }catch(const std::exception& e){render_failed=true;render_problem=e.what();}
             },render_no_hud);
         }
@@ -12539,7 +12565,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 render_result=1;
                 if(!render_failed)try{
                     if(!render_video)throw std::runtime_error("no frame was drawn");
+                    render_sound_end(true);
+                    const bool sound=render_video->has_sound();const std::uint64_t sound_frames=render_video->sound_frames();
                     render_video->close();
+                    if(sound&&render_video->sound_note().empty())std::cout<<"DEMO render sound: "<<sound_frames<<" frames ("<<static_cast<double>(sound_frames)/viewer::video::sound_rate<<" s) for "
+                                                                      <<static_cast<double>(render_frames)/render_fps<<" s of picture\n";
+                    else if(!render_video->sound_note().empty())std::cout<<"DEMO render: no sound: "<<render_video->sound_note()<<'\n';
                     const double took=std::chrono::duration<double>(std::chrono::steady_clock::now()-render_began).count(),length=static_cast<double>(render_frames)/render_fps;
                     std::error_code size_error;const auto bytes=skate3::io::file_size(*render_out,size_error);
                     char line[512];std::snprintf(line,sizeof line,"%llu frames (%.1f s of video, %ux%u at %u frames a second, %.1f MB) in %.0f s",
@@ -12548,7 +12579,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     g_exit_note="Video written:\n"+render_out->string()+"\n\n"+line+(demo_first_difference?"\n\nNote: this demo did not play back exactly as it was recorded (it differs from "+viewer::demo::length_text(*demo_first_difference)+" in).":std::string());
                     render_result=0;
                 }catch(const std::exception& e){render_failed=true;render_problem=e.what();}
-                if(render_failed){std::cout<<"DEMO render failed: "<<render_problem<<'\n';g_exit_problem="The video could not be written.\n\n"+render_problem;}
+                if(render_failed){render_sound_end(false);std::cout<<"DEMO render failed: "<<render_problem<<'\n';g_exit_problem="The video could not be written.\n\n"+render_problem;}
                 std::cout<<std::flush;
                 break;
             }
@@ -15728,6 +15759,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!poster)settle_frames=0;
                 if(settle_frames>0){--settle_frames;poster_settling=true;}}
 #endif
+            render_sound_take(); // ==== demo render ==== the sound of the frame this pass began with, now that its audio update ran (before the ticks)
             const bool held = paused || (menu_open && !poster_settling) || scene_picker || debug_cam.has_value() || boot_seq.has_value() // the debug camera freezes the game; ==== startup sequence ==== the boot holds it
                               || (menu && menu->presentation_locked()); // ==== challenge result ==== LockForPresentation: PauseMan::Push(6) under the result card
             pad_sim_held=held; // ==== pad poll rate ==== the next frame reads on the tick (not held) or on the timer clock (held)
@@ -16096,6 +16128,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool replay_cut=reset_since_snapshot; // ==== replay editor ==== a reset is a cut in the recording
             if(reset_since_snapshot)capture_previous();
             const float alpha=held||!interpolate_poses?1.f:static_cast<float>(std::clamp(accumulator/step,0.0,1.0));
+            if(demo_render&&render_take){static const bool frame_trace=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_DEMO_FRAME_TRACE")==0&&e&&*e=='1';std::free(e);return on;}();
+                if(frame_trace)std::cout<<"DEMO_FRAME video "<<render_frames<<" shows ticks "<<lab.ticks()<<" alpha "<<alpha<<'\n';} // ==== demo render ==== the next frame drawn (A/V sync checks)
             presentation_ticks+=static_cast<std::uint32_t>(steps);
             viewer.set_presentation_clock(presentation_ticks,alpha); // TU3 WorldPresentation::Update 0x82791628 steps g_fAnimationTime by its change
             const auto deck_index=lab.full_board()?6u:0u;const auto& previous_deck=previous_board[deck_index];
@@ -18425,7 +18459,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(demo_render&&!render_status.empty())viewer.set_status(render_status); // ==== demo render ==== the progress in the title
         }
         if(demo_render&&render_video&&!render_result){ // ==== demo render ==== the window was closed part way: what was drawn is kept as a playable file
-            try{render_video->close();std::cout<<"DEMO render stopped early: "<<render_frames<<" of about "<<render_expected<<" frames are in "<<render_out->string()<<'\n';}
+            try{render_sound_end(true);render_video->close();std::cout<<"DEMO render stopped early: "<<render_frames<<" of about "<<render_expected<<" frames are in "<<render_out->string()<<'\n';}
             catch(const std::exception& e){std::cout<<"DEMO render stopped early; the file was not finished: "<<e.what()<<'\n';}
             render_result=3;
         }
@@ -19076,7 +19110,7 @@ static bool open_controller_settings(const std::filesystem::path& input_configs,
 static std::vector<std::string> demo_friendly_arguments(int argc,char** argv){
     std::vector<std::string> out;if(argc>0)out.emplace_back(argv[0]);
     static constexpr std::pair<std::string_view,std::string_view> names[]{{"-demo-play","--demo-play"},{"-demo-record","--demo-record"},{"-demo-verify","--demo-verify"},
-        {"-render","--render"},{"-fps","--fps"},{"-o","--output"},{"-output","--output"},{"--out","--output"},{"-bitrate","--bitrate"},{"-quality","--quality"},{"-encoder","--encoder"},{"-no-hud","--no-hud"}};
+        {"-render","--render"},{"-fps","--fps"},{"-o","--output"},{"-output","--output"},{"--out","--output"},{"-bitrate","--bitrate"},{"-quality","--quality"},{"-encoder","--encoder"},{"-no-hud","--no-hud"},{"-no-sound","--no-sound"}};
     const auto absolute=[](const std::string& p){std::error_code ec;const auto a=std::filesystem::absolute(std::filesystem::path(p),ec);return ec?p:a.string();};
     const auto demo_name=[](std::string_view a){static constexpr std::string_view ext=".s3demo";
         return a.size()>ext.size()&&std::equal(ext.begin(),ext.end(),a.end()-static_cast<std::ptrdiff_t>(ext.size()),[](char x,char y){return x==static_cast<char>(std::tolower(static_cast<unsigned char>(y)));});};

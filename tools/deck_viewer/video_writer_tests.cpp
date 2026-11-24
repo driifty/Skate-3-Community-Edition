@@ -4,9 +4,19 @@
 //   skate3_video_writer_tests WxH FPS FRAMES OUT [ENCODER] [MBIT] [QUALITY]   a moving test picture, to try a size and rate by hand
 #include "video_writer.hpp"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <wrl/client.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -42,14 +52,32 @@ static std::vector<std::uint8_t> gradient(std::uint32_t w, std::uint32_t h) {
     return rgba;
 }
 
-static bool write_video(const video::Settings& s, std::uint64_t frames, std::string* said) {
+// The sound of video frame `frame` (Settings::sound): a 440 Hz tone, left only for the first half of the video, then both.
+static std::vector<std::int16_t> tone(std::uint64_t frame, std::uint32_t fps, std::uint64_t frames) {
+    const std::uint64_t from = frame * video::sound_rate / fps, to = (frame + 1) * video::sound_rate / fps;
+    std::vector<std::int16_t> lr;
+    for (std::uint64_t i = from; i < to; ++i) {
+        const auto v = static_cast<std::int16_t>(std::lround(8000.0 * std::sin(2.0 * 3.14159265358979 * 440.0 * static_cast<double>(i) / video::sound_rate)));
+        lr.push_back(v);
+        lr.push_back(frame * 2 < frames ? std::int16_t{0} : v);
+    }
+    return lr;
+}
+
+static bool write_video(const video::Settings& s, std::uint64_t frames, std::string* said, std::uint64_t* sound_frames = nullptr, std::string* sound_note = nullptr) {
     try {
         video::Writer writer(s);
         const auto base = gradient(s.width, s.height);
         std::vector<std::uint8_t> rgba;
         const auto began = std::chrono::steady_clock::now();
-        for (std::uint64_t i = 0; i < frames; ++i) { picture(rgba, s.width, s.height, i, base); writer.frame(rgba.data(), s.width, s.height); }
+        for (std::uint64_t i = 0; i < frames; ++i) {
+            picture(rgba, s.width, s.height, i, base);
+            writer.frame(rgba.data(), s.width, s.height);
+            if (s.sound) { const auto lr = tone(i, s.fps, frames); writer.sound(lr.data(), lr.size() / 2); }
+        }
+        if (sound_frames) *sound_frames = writer.sound_frames();
         writer.close();
+        if (sound_note) *sound_note = writer.sound_note();
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
         std::error_code ec;
         const auto size = std::filesystem::file_size(s.file, ec);
@@ -60,6 +88,61 @@ static bool write_video(const video::Settings& s, std::uint64_t frames, std::str
         if (said) *said = e.what();
         return false;
     }
+}
+
+// A video's sound decoded back to PCM by Media Foundation's source reader: its length, and the RMS of each channel in the
+// middle of each half (tone(): left only, then both).
+struct Heard { std::uint64_t frames = 0, right_onset = 0; double left_first = 0, right_first = 0, right_second = 0; std::string problem; };
+static Heard read_sound(const std::filesystem::path& file) {
+    Heard heard;
+    using Microsoft::WRL::ComPtr;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(MFStartup(MF_VERSION))) { heard.problem = "MFStartup"; return heard; }
+    {
+        ComPtr<IMFSourceReader> reader;
+        ComPtr<IMFMediaType> pcm;
+        if (FAILED(MFCreateSourceReaderFromURL(file.c_str(), nullptr, &reader)) || FAILED(MFCreateMediaType(&pcm))) heard.problem = "no source reader";
+        else {
+            pcm->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+            pcm->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+            pcm->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+            if (FAILED(reader->SetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr, pcm.Get()))) heard.problem = "no sound track";
+            else {
+                std::vector<std::int16_t> all;
+                for (;;) {
+                    DWORD flags = 0;
+                    ComPtr<IMFSample> sample;
+                    if (FAILED(reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, nullptr, &flags, nullptr, &sample))) { heard.problem = "ReadSample"; break; }
+                    if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+                    if (!sample) continue;
+                    ComPtr<IMFMediaBuffer> buffer;
+                    if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) continue;
+                    BYTE* data = nullptr;
+                    DWORD length = 0;
+                    if (SUCCEEDED(buffer->Lock(&data, nullptr, &length))) {
+                        const auto* v = reinterpret_cast<const std::int16_t*>(data);
+                        all.insert(all.end(), v, v + length / 2);
+                        buffer->Unlock();
+                    }
+                }
+                heard.frames = all.size() / 2;
+                const auto rms = [&](std::size_t channel, std::uint64_t from, std::uint64_t to) {
+                    double sum = 0;
+                    std::uint64_t n = 0;
+                    for (std::uint64_t i = from; i < to && i < heard.frames; ++i, ++n) sum += double(all[i * 2 + channel]) * all[i * 2 + channel];
+                    return n ? std::sqrt(sum / double(n)) : 0.0;
+                };
+                heard.left_first = rms(0, 4800, 43200);
+                heard.right_first = rms(1, 4800, 43200);
+                heard.right_second = rms(1, 52800, 91200);
+                for (std::uint64_t i = 24000; i < heard.frames; ++i) // where the right channel starts: 48000 when nothing delays the sound
+                    if (std::abs(all[i * 2 + 1]) > 2000) { heard.right_onset = i; break; }
+            }
+        }
+    }
+    MFShutdown();
+    if (SUCCEEDED(com)) CoUninitialize();
+    return heard;
 }
 
 int main(int argc, char** argv) {
@@ -135,7 +218,34 @@ int main(int argc, char** argv) {
         in.read(head, sizeof head);
         expect(in.gcount() == 12 && std::memcmp(head + 4, "ftyp", 4) == 0, std::string(encoder) + ": the file is an MP4");
         expect(std::filesystem::file_size(s.file, ec) > 2000, std::string(encoder) + ": the file holds the frames");
+        in.close();
         std::filesystem::remove(s.file, ec);
+
+        // the same with sound: read back through Windows' own decoder, the track is as long as the picture, the tone is in it,
+        // and the left-only half is in the left channel
+        s.sound = true;
+        s.file = folder / (std::string("test_") + encoder + "_sound.mp4");
+        std::filesystem::remove(s.file, ec);
+        std::uint64_t given = 0;
+        std::string note;
+        if (!write_video(s, 120, &said, &given, &note)) { expect(false, std::string(encoder) + ": a video with sound: " + said); continue; }
+        expect(note.empty(), std::string(encoder) + ": the sound went in (" + note + ")");
+        expect(given == 120 * video::sound_rate / 60, std::string(encoder) + ": every frame's sound was given");
+        const auto heard = read_sound(s.file);
+        std::cout << "  sound read back: " << heard.frames << " frames (" << given << " given), left rms first half " << heard.left_first
+                  << ", right rms first half " << heard.right_first << ", right rms second half " << heard.right_second << ", right starts at "
+                  << heard.right_onset << " (put at 48000)" << (heard.problem.empty() ? "" : ", " + heard.problem) << '\n';
+        // (libx264 + ffmpeg's AAC: the file's edit list skips the AAC encoder's 1024 priming samples, which ffmpeg and VLC honour
+        // and Windows' source reader does not: read back here, that file's sound starts 1024 samples late)
+        const std::uint64_t put = std::string(encoder) == "ffmpeg" ? 48000 + 1024 : 48000;
+        expect(heard.right_onset + 64 >= put && heard.right_onset <= put + 64, std::string(encoder) + ": the sound is not delayed against the picture");
+        expect(heard.problem.empty(), std::string(encoder) + ": the sound track reads back: " + heard.problem);
+        expect(heard.frames + 2048 >= given && heard.frames <= given + 4096, std::string(encoder) + ": the sound is as long as the picture");
+        expect(heard.left_first > 3000 && heard.right_first < 300 && heard.right_second > 3000, std::string(encoder) + ": the tone is where it was put");
+        char* keep = nullptr;
+        std::size_t keep_size = 0;
+        if (_dupenv_s(&keep, &keep_size, "SKATE3_VIDEO_TEST_KEEP") != 0 || !keep) std::filesystem::remove(s.file, ec); // (kept: to check another player's decode by hand)
+        std::free(keep);
     }
     std::cout << (failures ? "video writer tests FAILED\n" : "video writer tests passed\n");
     return failures ? 1 : 0;

@@ -12,6 +12,8 @@
 //   ffmpeg  an ffmpeg.exe the player has (beside the game's exe, or on PATH; SKATE3_FFMPEG names another): libx264 at a
 //           constant quality. Better pictures per megabyte, any size and rate; the container follows the file's extension.
 // The colours are BT.709, limited range, tagged as such.
+// Sound (Settings::sound): 48 kHz stereo PCM16 given through Writer::sound, in step with the frames by sample count; written
+// as AAC (Windows' encoder into the .mp4; with ffmpeg the video and a WAV are joined when the file is finished).
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -26,7 +28,9 @@ struct Settings {
     int quality = 0;                     // 1..100 (constant quality: the file is as large as the picture needs); 0: default_quality
     double megabits = 0.0;               // per second: a fixed rate instead of a quality; 0: by quality
     std::string encoder = "auto";        // auto | h264 | software (H.264 without the graphics card) | hevc | ffmpeg
+    bool sound = false;                  // a sound track: Writer::sound gives it (48 kHz, stereo, 16 bit)
 };
+inline constexpr std::uint32_t sound_rate = 48000;
 
 // The quality a video is written at when none is asked for (measured against a near-lossless copy of the same frames:
 // research/DEMO_FILES.md).
@@ -47,8 +51,14 @@ public:
     Writer& operator=(const Writer&) = delete;
     // One video frame; `width` x `height` must be the Settings' size. Throws when the encoder stops.
     void frame(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height);
+    // The sound that follows what was given so far (interleaved left / right, `frames` frames at sound_rate). Ignored when
+    // the video has no sound track (Settings::sound off, or the encoder refused it: sound_note() says why).
+    void sound(const std::int16_t* lr, std::size_t frames);
     void close(); // finishes the file (nothing is playable before this); throws when the encoder reports a failure
     const std::string& encoder() const { return name_; } // what is writing the file, for the log
+    bool has_sound() const;
+    const std::string& sound_note() const { return sound_note_; } // why a video asked to have sound has none (empty: it has)
+    std::uint64_t sound_frames() const { return sound_frames_; }
     std::uint64_t frames() const { return frames_; }
     std::uint32_t width() const { return width_; }   // of the video (even)
     std::uint32_t height() const { return height_; }
@@ -57,8 +67,8 @@ public:
 
 private:
     std::unique_ptr<Backend> backend_;
-    std::string name_;
-    std::uint64_t frames_ = 0;
+    std::string name_, sound_note_;
+    std::uint64_t frames_ = 0, sound_frames_ = 0;
     std::uint32_t width_ = 0, height_ = 0, source_width_ = 0, source_height_ = 0;
 };
 

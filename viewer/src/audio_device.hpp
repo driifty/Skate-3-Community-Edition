@@ -13,6 +13,15 @@
 // Mono / stereo streams go to FL/FR (WinMM's own up-mix), 6-channel streams map 1:1, other rates are
 // resampled linearly. HOST test plumbing only: TU3 renders its single 5.1 mix in rw::audio::core; the
 // virtual mixer has no retail meaning and changes nothing in the device path.
+//
+// ==== demo render ==== PACED mixing (begin_paced / advance / end_paced, virtual modes only): while a demo is rendered
+// to a video the game runs slower (or faster) than real time, so the mix follows the video's clock instead of the
+// wall clock. advance(n) mixes exactly n frames (one video frame's worth), then waits until every stream's producer has
+// written again the buffers that finished: what the producers render next comes from the game state of the frame
+// just drawn. A producer keeps its whole queue filled, so what it writes now is mixed a queue's length later; each
+// stream is therefore placed that much earlier in the video's sound track (its queue length at 48 kHz), which puts
+// the sound of a frame's state on that frame (within one of the producer's buffers). The finished track, folded to
+// stereo with RWAC's 6-to-2 map, is handed back to the caller (and written to the --audio-out WAV, if one).
 #include "skate3/io/long_path.hpp"
 #include <Windows.h>
 #include <mmsystem.h>
@@ -20,8 +29,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -107,6 +118,11 @@ public:
         if (!(header->dwFlags & WHDR_PREPARED)) return WAVERR_UNPREPARED;
         header->dwFlags = (header->dwFlags & ~DWORD(WHDR_DONE)) | WHDR_INQUEUE;
         s->queue.push_back({header, 0, header->dwLoops});
+        if (std::find(s->headers.begin(), s->headers.end(), header) == s->headers.end()) s->headers.push_back(header);
+        if (const auto it = std::find(s->awaiting.begin(), s->awaiting.end(), header); it != s->awaiting.end()) {
+            s->awaiting.erase(it);
+            if (s->awaiting.empty()) refilled_.notify_all();
+        }
         return MMSYSERR_NOERROR;
     }
     MMRESULT reset(HWAVEOUT h) {
@@ -124,6 +140,7 @@ public:
             if (reinterpret_cast<HWAVEOUT>(it->get()) == h) {
                 if (!(*it)->queue.empty()) return WAVERR_STILLPLAYING;
                 streams_.erase(it);
+                refilled_.notify_all(); // a paced wait for it is over
                 return MMSYSERR_NOERROR;
             }
         return MMSYSERR_INVALHANDLE;
@@ -137,6 +154,54 @@ public:
         time->wType = TIME_SAMPLES;
         time->u.sample = static_cast<DWORD>(s->played);
         return MMSYSERR_NOERROR;
+    }
+
+    // ==== demo render ==== paced mixing (the header comment). From begin_paced on, nothing is mixed by the clock: each
+    // advance(frames) mixes that many frames of the video's sound and appends the track frames that are final to `lr`
+    // (stereo PCM16, 48 kHz). end_paced(&lr) renders the producers' queues once more with the game held at its last frame,
+    // appends the rest of the track (exactly as many frames as were advanced, in all) and returns the mix to the clock;
+    // end_paced(nullptr) drops what is not out yet (a cancelled render). Virtual outputs only: false on the real device.
+    bool begin_paced() {
+        std::lock_guard lock(mutex_);
+        if (!virtual_output() || paced_) return false;
+        paced_ = true;
+        paced_consumed_ = paced_wanted_ = paced_latency_ = paced_underruns_ = paced_stalls_ = paced_frames_ = 0;
+        paced_peak_ = 0.f;
+        paced_squares_ = 0.0;
+        track_.clear();
+        track_base_ = 0;
+        for (auto& s : streams_) { s->paced = true; s->shift = -1; s->awaiting.clear(); }
+        timeBeginPeriod(1); // the producers poll their buffers with Sleep(1): ~1 ms a wait instead of the 15.6 ms timer tick
+        return true;
+    }
+    bool paced() {
+        std::lock_guard lock(mutex_);
+        return paced_;
+    }
+    void advance(std::size_t frames, std::vector<std::int16_t>& lr) {
+        std::unique_lock lock(mutex_);
+        if (!paced_) return;
+        mix_paced_locked(lock, frames);
+        paced_wanted_ += frames;
+        emit_paced_locked(std::min(paced_wanted_, paced_consumed_ > paced_latency_ ? paced_consumed_ - paced_latency_ : 0), lr);
+    }
+    void end_paced(std::vector<std::int16_t>* lr) {
+        std::unique_lock lock(mutex_);
+        if (!paced_) return;
+        if (lr) {
+            mix_paced_locked(lock, static_cast<std::size_t>(paced_latency_));
+            emit_paced_locked(paced_wanted_, *lr);
+        }
+        const double rms = paced_frames_ ? std::sqrt(paced_squares_ / double(paced_frames_ * 2)) : 0.0;
+        std::cout << "AUDIO_OUT paced: " << paced_frames_ << " frames (" << double(paced_frames_) / kRate << " s) to the video"
+                  << (lr ? "" : ", the rest dropped") << ", streams " << streams_.size() << ", placed up to " << paced_latency_
+                  << " frames earlier, underrun frames " << paced_underruns_ << ", stalled refills " << paced_stalls_ << ", peak "
+                  << paced_peak_ << ", rms " << rms << std::endl;
+        paced_ = false;
+        for (auto& s : streams_) { s->paced = false; s->awaiting.clear(); }
+        track_.clear();
+        clock_restart_ = true;
+        timeEndPeriod(1);
     }
 
     // Stops the virtual mixer, completes the WAV and prints the summary line. Idempotent.
@@ -168,9 +233,26 @@ private:
         std::array<float, 8> previous{}, next{}; // interpolation pair for non-48 kHz streams
         bool primed{};
         std::uint64_t played{};             // source frames consumed (TIME_SAMPLES)
+        // ==== demo render ==== paced mixing: the buffers the producer has written (its queue when full), the ones the paced
+        // mix finished that it has not written again yet, and how many frames earlier its sound is placed (-1: not known yet).
+        std::vector<LPWAVEHDR> headers, awaiting;
+        bool paced{};
+        std::int64_t shift{-1};
 
         static void mark_done(LPWAVEHDR h) {
             h->dwFlags = (h->dwFlags & ~DWORD(WHDR_INQUEUE)) | WHDR_DONE;
+        }
+        // Frames still queued, at 48 kHz (a looping buffer counts once).
+        std::uint64_t queued48() const {
+            std::uint64_t bytes = 0;
+            for (const auto& q : queue) bytes += q.header->dwBufferLength > q.offset ? q.header->dwBufferLength - q.offset : 0;
+            return bytes / (std::uint64_t(channels) * 2) * kRate / rate;
+        }
+        // The queue's length when every buffer the producer uses is in it, at 48 kHz.
+        std::uint64_t capacity48() const {
+            std::uint64_t bytes = 0;
+            for (const auto* h : headers) bytes += h->dwBufferLength;
+            return bytes / (std::uint64_t(channels) * 2) * kRate / rate;
         }
         void flush() {
             for (auto& q : queue) mark_done(q.header);
@@ -190,20 +272,21 @@ private:
                 const bool looped = (q.header->dwFlags & WHDR_BEGINLOOP) && (q.header->dwFlags & WHDR_ENDLOOP);
                 if (looped && q.loops > 1 && q.header->dwBufferLength >= bytes) { if (q.loops != 0xFFFFFFFFu) --q.loops; q.offset = 0; continue; }
                 mark_done(q.header);
+                if (paced) awaiting.push_back(q.header);
                 queue.pop_front();
             }
             return false;
         }
-        // Adds this stream's next output frame (48 kHz) into the 6-channel `out`.
-        void mix_frame(float* out) {
+        // Adds this stream's next output frame (48 kHz) into the 6-channel `out`; false when its queue ran dry.
+        bool mix_frame(float* out) {
             std::array<float, 8> f{};
             if (rate == kRate) {
-                if (!read_frame(f)) return;
+                if (!read_frame(f)) return false;
             } else {
-                if (!primed) { if (!read_frame(previous) || !read_frame(next)) return; primed = true; phase = 0; }
+                if (!primed) { if (!read_frame(previous) || !read_frame(next)) return false; primed = true; phase = 0; }
                 while (phase >= 1.0) {
                     previous = next;
-                    if (!read_frame(next)) { primed = false; return; }
+                    if (!read_frame(next)) { primed = false; return false; }
                     phase -= 1.0;
                 }
                 const float t = float(phase);
@@ -213,8 +296,71 @@ private:
             if (channels == 1) { out[0] += f[0]; out[1] += f[0]; }
             else if (channels < 6) { out[0] += f[0]; out[1] += f[1]; }
             else for (int c = 0; c < 6; ++c) out[c] += f[c];
+            return true;
         }
     };
+
+    // ==== demo render ==== the paced mix of `frames` frames: in chunks no longer than what every playing stream has queued
+    // (past that its producer has to write first), each chunk followed by the wait for the producers' refills.
+    static constexpr std::uint64_t kMaxShift = kRate; // a queue longer than a second is placed a second earlier at most
+    void mix_paced_locked(std::unique_lock<std::mutex>& lock, std::size_t frames) {
+        std::uint64_t remaining = frames;
+        std::array<float, kChannels> scratch{};
+        while (remaining) {
+            std::uint64_t chunk = remaining;
+            for (auto& s : streams_) {
+                if (!s->paced) { s->paced = true; s->shift = -1; } // opened while pacing
+                if (const auto q = s->queued48(); q >= 256) chunk = std::min(chunk, q);
+            }
+            const std::uint64_t end = paced_consumed_ + chunk;
+            if (end > track_base_) track_.resize(std::max<std::size_t>(track_.size(), static_cast<std::size_t>(end - track_base_) * kChannels), 0.f);
+            for (auto& s : streams_) {
+                if (s->shift < 0) {
+                    s->shift = static_cast<std::int64_t>(std::min(s->capacity48(), kMaxShift));
+                    paced_latency_ = std::max(paced_latency_, static_cast<std::uint64_t>(s->shift));
+                }
+                const bool playing = !s->queue.empty();
+                for (std::uint64_t j = 0; j < chunk; ++j) {
+                    const std::int64_t at = static_cast<std::int64_t>(paced_consumed_ + j) - s->shift;
+                    float* out = scratch.data();
+                    if (at >= static_cast<std::int64_t>(track_base_)) out = track_.data() + static_cast<std::size_t>(at - static_cast<std::int64_t>(track_base_)) * kChannels;
+                    if (!s->mix_frame(out) && playing) ++paced_underruns_;
+                }
+            }
+            paced_consumed_ = end;
+            remaining -= chunk;
+            // Every buffer the mix finished is written again before the game moves on: rendered from this frame's state.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+            for (;;) {
+                const bool waiting = std::any_of(streams_.begin(), streams_.end(), [](const auto& s) { return !s->awaiting.empty(); });
+                if (!waiting) break;
+                if (refilled_.wait_until(lock, deadline) == std::cv_status::timeout) {
+                    for (auto& s : streams_) if (!s->awaiting.empty()) { s->awaiting.clear(); ++paced_stalls_; }
+                    break;
+                }
+            }
+        }
+    }
+    // Hands the track up to `upto` to `lr` (stereo, RWAC's fold: L = FL + SL + 0.7071 C, R = FR + SR + 0.7071 C).
+    void emit_paced_locked(std::uint64_t upto, std::vector<std::int16_t>& lr) {
+        if (upto <= track_base_) return;
+        const std::size_t n = static_cast<std::size_t>(upto - track_base_);
+        if (track_.size() < n * kChannels) track_.resize(n * kChannels, 0.f);
+        const float centre = std::bit_cast<float>(0x3f34fdf4u);
+        lr.reserve(lr.size() + n * 2);
+        for (std::size_t i = 0; i < n; ++i) {
+            const float* f = track_.data() + i * kChannels; // FL FR C LFE SL SR
+            const float side[2]{f[0] + f[4] + f[2] * centre, f[1] + f[5] + f[2] * centre};
+            for (const float v : side) {
+                lr.push_back(static_cast<std::int16_t>(std::lround(std::clamp(v, -1.f, 32767.f / 32768.f) * 32768.f)));
+                paced_peak_ = (std::max)(paced_peak_, std::fabs(v));
+                paced_squares_ += double(v) * v;
+            }
+        }
+        paced_frames_ += n;
+        track_.erase(track_.begin(), track_.begin() + static_cast<std::ptrdiff_t>(n * kChannels));
+        track_base_ = upto;
+    }
 
     AudioOut() {
         char* v = nullptr; std::size_t n = 0;
@@ -264,7 +410,10 @@ private:
                 std::lock_guard lock(mutex_);
                 if (!running_) break;
                 const auto now = std::chrono::steady_clock::now();
-                const auto due = static_cast<std::uint64_t>(std::chrono::duration<double>(now - t0_).count() * kRate);
+                if (std::exchange(clock_restart_, false)) // ==== demo render ==== back on the clock, without catching up the paced time
+                    t0_ = now - std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(double(frames_) / kRate));
+                // (while paced the video's clock mixes: advance)
+                const auto due = paced_ ? frames_ : static_cast<std::uint64_t>(std::chrono::duration<double>(now - t0_).count() * kRate);
                 while (frames_ + kBlock <= due) {
                     std::fill(mix.begin(), mix.end(), 0.f);
                     for (std::size_t i = 0; i < kBlock; ++i)
@@ -301,25 +450,40 @@ private:
     std::uint64_t frames_{}, nonzero_frames_{}, opened_{};
     double sum_squares_{};
     float peak_{};
+    // ==== demo render ==== paced mixing: frames mixed from the streams, frames the video has asked for, the largest
+    // placement, the track not handed out yet (from track_base_), and the run's figures for the log.
+    bool paced_{}, clock_restart_{};
+    std::condition_variable refilled_;
+    std::uint64_t paced_consumed_{}, paced_wanted_{}, paced_latency_{}, paced_underruns_{}, paced_stalls_{}, paced_frames_{};
+    std::vector<float> track_;
+    std::uint64_t track_base_{};
+    double paced_squares_{};
+    float paced_peak_{};
 };
 
 // HOST test plumbing (2026-11-11, the user hears test runs while gaming): a --hidden run plays nothing. Its audio still
 // runs (--audio-out null: consumed in real time and thrown away) so audio checks keep working, unless the run chose an
 // output itself: --audio-out device|null|wav:<path>, --hidden-audio (main's opt-out: the real device), or the
 // SKATE3_AUDIO_OUT environment variable. Call first thing in main, before any stream can open.
+// ==== demo render ==== a demo rendered to a video (--demo-play with --render / --fps / --output) plays nothing either:
+// its sound is mixed by the video's clock into the file (paced mixing), so its output is virtual too, unless the run
+// chose one (--audio-out wav: keeps a copy of the video's track for tests).
 inline void hidden_runs_discard_audio(int argc, char** argv) {
-    bool hidden = false, chosen = false;
+    bool hidden = false, chosen = false, demo = false, render = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         hidden = hidden || a == "--hidden";
         chosen = chosen || a == "--audio-out" || a == "--hidden-audio";
+        demo = demo || a == "--demo-play";
+        render = render || a == "--render" || a == "--fps" || a == "--output";
     }
     char* v = nullptr; std::size_t n = 0;
     if (_dupenv_s(&v, &n, "SKATE3_AUDIO_OUT") == 0 && v) chosen = true;
     std::free(v);
-    if (hidden && !chosen) {
+    if ((hidden || (demo && render)) && !chosen) {
         AudioOut::get().configure("null");
-        std::cout << "AUDIO_OUT null: --hidden run without --audio-out (nothing reaches the speakers)\n";
+        std::cout << (hidden ? "AUDIO_OUT null: --hidden run without --audio-out (nothing reaches the speakers)\n"
+                             : "AUDIO_OUT null: a demo rendered to a video (its sound goes into the file, nothing to the speakers)\n");
     }
 }
 

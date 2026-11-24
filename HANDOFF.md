@@ -1,3 +1,13 @@
+COMMUNITY EDITION: DEMO FILES VERSION 2, IN PROGRESS (2026-11-24, a work session for the Community Edition main session;
+research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkpoint "evening").
+- DONE: sound in rendered videos. `AudioOut` paced mixing (viewer/src/audio_device.hpp: `begin_paced` / `advance` /
+  `end_paced`; each producer's stream placed a queue's length earlier), AAC in `video::Writer` (`Settings::sound`,
+  `Writer::sound`; ffmpeg path joins a WAV afterwards), `render_sound_take` mixes a frame's sound after the audio engine's
+  frame update (else +1 frame). `--no-sound`. Sync within a tick at 60 and 240 frames a second (`av_sync.py`,
+  `SKATE3_DEMO_FRAME_TRACE`). Hidden test renders need `--audio-out null`.
+- OPEN: verifiable instant clips (census done; snapshot vs re-run-from-load asked of the main session), F9 / F10 + HUD
+  marker, the code layout move (waits for the user), the Replay Editor as the demo player.
+
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
 "you know demo files from source games how they can play them back and render them?", "Yes, build it", and "i want to able to
 say like `skate 3.exe -demo-play --render 2160x1440 -fps 240 -o "some/output/folder/video.mp4" clip.s3demo` ... even if they can
@@ -30,6 +40,7 @@ only run the game at 720p at 60fps the render will just "run the game" slower").
   demo twice (once under a full build load) and verifies on an empty profile.
 - Not done: sound in videos (the mixer and its sources run on the wall clock), the living world / online players / challenges
   in a demo, a state track so a demo of another build can still be watched, a launcher page. Not tested: another PC (CPU).
+- Pushed to the fork: GitHub main 63a1d85f (2026-11-24) holds cae6024, 8b346519 and the handover notes.
 
 COMMUNITY EDITION: THE LAUNCHER IS IN THE REPO; ONE COMMAND MAKES THE TESTING FOLDER (2026-11-23, the Community Edition session;
 user: "does this have the launcher in the codebase too if not i say we merge the launcher into the code too as they are pretty
@@ -53,7 +64,7 @@ linked tbf and make a workflow that puts a testing folder together for this", gi
   whole workflow ran (build 795178, 1421 files packed, 9 DLC); the folder's launcher console verified the game ("community",
   795178) and launched it hidden / muted with a scratch profile: 400 frames, exit 0, University on screen. Not checked: the
   launcher's window (GUI) by hand.
-- Committed locally, NOT pushed.
+- Pushed to the fork (on GitHub since 63a1d85f at the latest).
 
 COMMUNITY EDITION: EDIT SKATERS > SWAP SKATER, SAVED SKATER SETUPS (2026-11-23, the Community Edition session; user: "in the edit
 skater menu before you actually enter edit skater have like a swap skater thing so u can save multiple skater setups have it show
@@ -129,7 +140,7 @@ skate 3 files, you can read the psgs from the game files psgs are literally just
 - Checked: ctest `pad_input_rpcs3_configs` (the detector), `ps3_buttons_tests` (made-up arenas; with SKATE3_PS3_FILES the real
   66 glyphs), `playtest_config_exposure` (the keys); hidden muted runs with `--virtual-pad dualsense --ps3-files <BACKUP>` against
   the same screens without it (session notes). Not checked: a real DualSense / DualShock in the hand, two pads at once.
-- Committed locally, NOT pushed (the user's "just push" was for the custom-maps work before it).
+- Pushed to the fork (on GitHub since 63a1d85f at the latest).
 
 COMMUNITY EDITION: CUSTOM MAPS FROM .BLEND FILES (2026-11-23, branch custom-maps, the Community Edition session; brief
 `..\community-edition-blender-brief.md`, user: "thats what i want built and ill not be there so just get it to work by itself").

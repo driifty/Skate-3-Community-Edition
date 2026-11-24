@@ -52,6 +52,10 @@ The game draws every frame of the video at that size, however long each takes. A
 frames a second still makes a 2160x1440 video at 240: it just takes longer than the clip lasts. The window shows the
 frames as they are drawn and its title the progress; a box says when the video is written.
 
+The video has the game's sound, in step with the picture however slowly the frames are drawn: the sound is mixed by
+the video's clock, not the real one, and nothing plays through the speakers while it renders. It is the sound as your
+own sound settings have it (music and effects volumes).
+
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `--render WIDTHxHEIGHT` | the video's size (every pass renders at it; nothing is upscaled) | `1920x1080` |
@@ -61,6 +65,7 @@ frames as they are drawn and its title the progress; a box says when the video i
 | `--bitrate MBIT` | a fixed rate in megabits a second instead of a quality | off |
 | `--encoder NAME` | `auto`, `h264`, `software`, `hevc` or `ffmpeg` | `auto` |
 | `--no-hud` | the scene alone, without the game's HUD | off |
+| `--no-sound` | the picture alone | off |
 
 One dash or two both work, and the `.s3demo` may stand anywhere on the line.
 
@@ -75,9 +80,8 @@ in VLC and imports into video editors; Windows' own player wants the "HEVC Video
 `ffmpeg.exe` beside `skate 3.exe` or on PATH, `--encoder ffmpeg` writes H.264 (libx264) at any size and rate, into
 whatever container the file's name ends in; with neither Windows encoder able to take a size and rate, `auto` uses it too.
 
-The colours are BT.709, limited range, tagged in the file.
-
-**Not in a video yet:** sound.
+The colours are BT.709, limited range, tagged in the file. The sound is AAC, 48 kHz stereo, 192 kbit/s (with
+`--encoder ffmpeg`, ffmpeg's AAC is added when the picture is finished).
 
 ## What a demo holds
 

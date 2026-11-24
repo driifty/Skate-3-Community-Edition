@@ -218,14 +218,96 @@ size sets the pace now; not profiled further).
 
 ### Not done
 
-- Sound in a video. The mixer and every source run on the wall clock (viewer/src/audio_device.hpp: "one mixer thread pulls
-  every open stream at 48 kHz by the wall clock"); an offline render needs them on the game's clock, or a second real-time
-  pass that records the sound (`--audio-out wav:`) and is muxed in.
+- (Sound in a video: done in version 2, below.)
 - A state track (the skater's and the props' transforms per tick), so that a demo of another build, or one that no longer
   verifies, can still be watched; and the living world, online players, challenges and their scoring in a demo.
 - Props the player dropped or moved before recording are not carried into a demo.
 - A page for demos in the launcher.
 - Not tested: another PC (a different CPU), runs of several minutes, Normal / Hardcore, custom maps, the park editor.
+
+## Version 2 (2026-11-24, the demo files v2 work session)
+
+What the user asked for next (relayed by the Community Edition main session): sound in rendered videos; every clip
+verifiable and recorded instantly mid-session (no restart: "cheat checks need to happen on tricklining too"); F9 start /
+stop, F10 saves the last 2 minutes (a replay buffer that always runs), a red dot and a timer through the game's own HUD
+movies; the Replay Editor as the demo player (trim, render in the same process behind a black screen, cancel); the
+replay editor's code in a folder of its own. Order: sound, verifiable clips, keys and marker, code layout, demo player.
+
+### Sound in a rendered video (done)
+
+- `AudioOut` (viewer/src/audio_device.hpp) has PACED mixing: `begin_paced` / `advance(n)` / `end_paced`. Every sound
+  producer (the RWAC engine's output worker, the music stream, the old per-class streams: 17 in a University run) keeps
+  its WinMM-style queue full from its own thread; while paced, nothing is mixed by the clock: `advance(n)` mixes exactly n
+  frames, then waits until every producer has written again the buffers that finished (`timeBeginPeriod(1)` while paced:
+  they poll with `Sleep(1)`). A producer renders a queue's length ahead (RWAC: 8 x 256 = 2048 frames), so each stream is
+  placed that much earlier in the video's track (`Stream::capacity48`): the sound of a frame's state lands on that frame
+  within one of its buffers. The track is folded to stereo with RWAC's 6-to-2 map and handed back; `end_paced(&pcm)` mixes
+  the queues' tail with the game held at its last frame so the track is exactly as long as the picture.
+- A render (`--demo-play` with `--render` / `--fps` / `--output`) chooses the virtual output by itself
+  (`hidden_runs_discard_audio`): nothing reaches the speakers; `--no-sound` / `-no-sound` renders the picture alone. A hidden
+  test run is muted unless it names an output: tests pass `--audio-out null`.
+- The video (tools/deck_viewer/video_writer.*): `Settings::sound`, `Writer::sound(lr, frames)`; Windows' AAC encoder at
+  192 kbit/s into the .mp4 (an encoder that refuses it: the picture alone, `sound_note()` says why); with ffmpeg the picture
+  goes to `<name>.part-video.mp4` and the sound to `<name>.part-sound.wav`, joined (`-c:v copy -c:a aac`) when the file is
+  finished. ctest `video_writer_tests` writes a 440 Hz tone (left only, then both) with every encoder here and reads it back.
+- WHEN the frame's sound is mixed matters: what a tick queues (splices, AEMS events) starts at the audio engine's frame
+  update (`menu->frame` -> `engine.frame()` -> `SpliceManager::Update`), which runs later in the pass than the picture's
+  capture. Mixed in the capture callback, every sound was a frame late: measured with `av_sync.py` (scratch: the strongest
+  sound onset near each landing's `STATE tick N: ... -> 100 PhysicsGround`) +21 ms at 60 frames a second, +7 at 240 (one
+  frame, 16.7 / 4.2 ms, plus ~3 ms of the engine's 256-sample block). The frame's samples are now owed in the callback and
+  mixed after the audio update, before the ticks (`render_sound_take`). `SKATE3_DEMO_FRAME_TRACE=1` prints which tick each
+  video frame shows (`DEMO_FRAME video K shows ticks T alpha A`). Measured after the fix, against the picture from that
+  trace (tick N's result is first drawn at (N + 1) / 60 s: the presentation interpolates toward the newest tick), the
+  landings' sound onsets: median -4 ms at 60 frames a second AND at 240 (the four clear landings -16, -16, -4, -1 ms at
+  both rates): in step within a tick, whatever the video's rate. (Why 60 frames a second draws tick N's result a tick
+  later: `lab.timestep()` is the float 1/60 = 0.016666668, a hair longer than the video frame 1/60 in double, so the first
+  frame runs no tick and every frame after runs one, with alpha just under 1.)
+- AAC delay: none in the files Windows writes (a sound put at sample 48000 decodes at 48000 in Windows' and ffmpeg's
+  decoders). ffmpeg's own AAC carries 1024 priming samples behind an edit list: ffmpeg / VLC honour it, Windows' source
+  reader plays them (the test allows that one case).
+- The render's speed with sound: 1280x720 at 60 frames a second ~116 frames a second (was ~165 without sound), at 240
+  ~220: the producers' refills between frames.
+- Measured (the user's real skater from a copy of his playtest profile, clip_long, 42 s): 42.05 s of sound for 42.05 s
+  of picture, no underruns, no stalled refills, the demo still verifies bit for bit while it renders.
+
+### Verifiable clips without a restart: the census (2026-11-24)
+
+The brief: a demo starts from a SNAPSHOT of the whole game state taken in-process, then the inputs and the checksum;
+playback restores it and re-runs. Four read-only surveys of what one tick reads and writes (Sonnet; reports kept in the
+shared notes folder `local_21432801-...\demo-v2-census\`):
+
+- The tick (`fixed_tick` 9794-11471, `graph_tick`, `game_owner_tick` 7816-9252 and 68 lambdas they call) reads or writes
+  about 370 locals of `run_viewer` and about 35 long-lived objects, plus process globals (`dropper_live::*`,
+  `dmo_physics::*`, `world_dmos::*`, `park_session::*`, `world_spawner_host::*`), about 35 function-local statics, and the
+  collision world's dynamic triangles (props write into `CollisionWorld`).
+- Copy as it stands: `lab` (DeckLab: value data, one pointer to the prop pool), `foot_ik`, `known_air`, the props and most
+  loose locals copy as they are. NOT copyable: `graph` (GraphSkater: copy deleted, ~110 fields behind a pimpl with a
+  `unique_ptr<SkaterAnimation>`, which holds references), `offboard` (60 nested owners, `unique_ptr<BoardWorld>`, a grind
+  lambda), `grind` (its evaluator points back into itself; the trajectory runtime holds a lambda on it), `camera_rig`
+  (move-only), `lw_system` (a `unique_ptr<GraphDriver>` per AI skater, futures, mt19937), and every Lua state (missions,
+  challenges, Party Play, the career story: one `lua_State` per objective; stock Lua 5.1 cannot save one).
+- Lambdas stored in long-lived objects capture `run_viewer` locals by reference (`graph->shove_query`, the grind board
+  hooks, `services.*`, `pushing_state_update`, `mission_host->set_native_host`, ...): a restore has to assign into the same
+  objects and re-bind those.
+- Outside the tick, state is batched per rendered FRAME, not per tick: the living world (and the shapes it pushes into the
+  lab), `marker_step`, the prop pool's upkeep and its lone clock steps (`physics_clock`), the world copy swapped in when a
+  worker is ready, `challenge_bridge->advance`. Demo runs pin props and the world copy (`demo_props_after`, `demo_hold`,
+  the 30-tick copy delay) but switch the living world off. Pads are read once per frame and shared by its ticks.
+- Randomness: the sim's RNGs are constant-seeded (grind's 8-word generator, `MotionRandom` in the graph, the living
+  world's `mt19937{0x5EED5}`, challenge / Party seeds); load-time seeds from the clock or `random_device` (the AI skater
+  cast shuffle at main.cpp:3426, the teammate preset, speech, music). No FP-environment changes; the sim is `/fp:strict`.
+
+So a whole-state snapshot written INTO A FILE (needed for another process or PC to verify) means a hand-written serializer
+for every one of those objects (no reflection here), deep copies with pointer re-binding for the non-copyable ones, and
+it can never cover a running mission / challenge / Party Play (Lua state). Estimate: an in-memory snapshot of the skater,
+board and props is days; the serialized whole game is weeks, with Lua out of reach.
+
+The other design (asked of the main session, 2026-11-24): every session is recorded from its CLEAN START (the map's
+load), always, in memory (the replay buffer); a clip is that history up to its end plus the range it shows; verifying
+and playing re-run from the start (fast-forward without drawing to the clip's first tick). No serializer at all, Lua and
+the living world simply re-run; it needs what the snapshot needs anyway (every live system deterministic by ticks) plus
+a clean in-process map load (the process globals above reset, the profile's saved props in the header) and the menu
+events that change the game recorded. Its cost: a clip from late in a long session takes the re-run of that session.
 
 ## To repeat
 

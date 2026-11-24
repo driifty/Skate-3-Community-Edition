@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <execution>
 #include <numeric>
 #include <stdexcept>
@@ -32,8 +33,11 @@ namespace skate3::viewer::video {
 struct Writer::Backend {
     virtual ~Backend() = default;
     virtual void frame(const std::uint8_t* rgba, std::size_t source_stride) = 0;
+    virtual void sound(const std::int16_t*, std::size_t) {}
     virtual void close() = 0;
     std::string name;
+    bool has_sound = false;
+    std::string sound_note; // why a video asked to have sound has none
 };
 
 namespace {
@@ -65,9 +69,9 @@ void colour(IMFMediaType* type) {
 
 struct MediaFoundation final : Writer::Backend {
     ComPtr<IMFSinkWriter> writer;
-    DWORD stream = 0;
+    DWORD stream = 0, audio_stream = 0;
     std::uint32_t width = 0, height = 0, fps = 0;
-    std::uint64_t index = 0;
+    std::uint64_t index = 0, audio_index = 0;
     bool com = false, started = false;
 
     MediaFoundation(const Settings& s, std::uint32_t w, std::uint32_t h, const GUID& codec, bool allow_hardware) : width(w), height(h), fps(s.fps) {
@@ -77,13 +81,24 @@ struct MediaFoundation final : Writer::Backend {
         try {
             check(MFStartup(MF_VERSION), "Media Foundation (MFStartup)");
             started = true;
-            if (s.megabits > 0.0) open(s, codec, allow_hardware, false);
-            else try { // by quality; an encoder that refuses its settings is asked again with a rate
-                open(s, codec, allow_hardware, true);
-            } catch (const std::exception&) {
+            const auto attempt = [&](bool with_sound) {
+                if (s.megabits > 0.0) open(s, codec, allow_hardware, false, with_sound);
+                else try { // by quality; an encoder that refuses its settings is asked again with a rate
+                    open(s, codec, allow_hardware, true, with_sound);
+                } catch (const std::exception&) {
+                    writer.Reset();
+                    { std::error_code gone; skate3::io::remove(s.file, gone); }
+                    open(s, codec, allow_hardware, false, with_sound);
+                }
+            };
+            if (!s.sound) attempt(false);
+            else try {
+                attempt(true);
+            } catch (const std::exception& e) { // the picture alone, if that is what the encoder takes (a PC without the AAC encoder)
                 writer.Reset();
                 { std::error_code gone; skate3::io::remove(s.file, gone); }
-                open(s, codec, allow_hardware, false);
+                attempt(false);
+                sound_note = std::string("Windows' AAC encoder refused the sound: ") + e.what();
             }
         } catch (...) {
             release();
@@ -98,8 +113,9 @@ struct MediaFoundation final : Writer::Backend {
         if (std::exchange(com, false)) CoUninitialize();
     }
 
-    void open(const Settings& s, const GUID& codec, bool allow_hardware, bool by_quality) {
-        index = 0;
+    void open(const Settings& s, const GUID& codec, bool allow_hardware, bool by_quality, bool with_sound) {
+        index = audio_index = 0;
+        has_sound = false;
         ComPtr<IMFAttributes> attributes;
         check(MFCreateAttributes(&attributes, 2), "MFCreateAttributes");
         check(attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, allow_hardware ? TRUE : FALSE), "the hardware encoder switch");
@@ -143,7 +159,29 @@ struct MediaFoundation final : Writer::Backend {
             parameters->SetUINT32(CODECAPI_AVEncCommonQuality, quality);
         }
         check(writer->SetInputMediaType(stream, in.Get(), parameters.Get()), "no encoder takes this size and rate (SetInputMediaType)");
+        if (with_sound) { // AAC, 48 kHz stereo at 192 kbit/s (the Microsoft AAC encoder's highest rate) from 16-bit PCM
+            ComPtr<IMFMediaType> sound_out;
+            check(MFCreateMediaType(&sound_out), "MFCreateMediaType");
+            sound_out->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+            sound_out->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
+            sound_out->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+            sound_out->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, sound_rate);
+            sound_out->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+            sound_out->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000);
+            check(writer->AddStream(sound_out.Get(), &audio_stream), "the sound stream (AddStream)");
+            ComPtr<IMFMediaType> sound_in;
+            check(MFCreateMediaType(&sound_in), "MFCreateMediaType");
+            sound_in->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+            sound_in->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+            sound_in->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+            sound_in->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, sound_rate);
+            sound_in->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+            sound_in->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
+            sound_in->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, sound_rate * 4);
+            check(writer->SetInputMediaType(audio_stream, sound_in.Get(), nullptr), "the sound encoder (SetInputMediaType)");
+        }
         check(writer->BeginWriting(), "starting the encoder (BeginWriting)");
+        has_sound = with_sound;
 
         name = h264 ? "H.264" : "H.265";
         bool hardware = false;
@@ -196,6 +234,28 @@ struct MediaFoundation final : Writer::Backend {
         ++index;
     }
 
+    void sound(const std::int16_t* lr, std::size_t frames) override {
+        if (!writer) throw std::runtime_error("the video file is closed");
+        if (!has_sound || !frames) return;
+        const DWORD size = static_cast<DWORD>(frames * 4);
+        ComPtr<IMFMediaBuffer> buffer;
+        check(MFCreateMemoryBuffer(size, &buffer), "MFCreateMemoryBuffer");
+        BYTE* data = nullptr;
+        check(buffer->Lock(&data, nullptr, nullptr), "locking a sound buffer");
+        std::memcpy(data, lr, size);
+        buffer->Unlock();
+        check(buffer->SetCurrentLength(size), "a sound buffer's length");
+        ComPtr<IMFSample> sample;
+        check(MFCreateSample(&sample), "MFCreateSample");
+        check(sample->AddBuffer(buffer.Get()), "a sound sample");
+        // 100 ns units, from the frame count (as the pictures' times): the two stay together however long the video is
+        const LONGLONG at = static_cast<LONGLONG>(audio_index * 10000000ull / sound_rate), next = static_cast<LONGLONG>((audio_index + frames) * 10000000ull / sound_rate);
+        check(sample->SetSampleTime(at), "a sound sample's time");
+        check(sample->SetSampleDuration(next - at), "a sound sample's length");
+        check(writer->WriteSample(audio_stream, sample.Get()), "the sound encoder (WriteSample)");
+        audio_index += frames;
+    }
+
     void close() override {
         if (!writer) return;
         const HRESULT hr = writer->Finalize();
@@ -224,16 +284,27 @@ std::filesystem::path find_ffmpeg() {
 
 struct Ffmpeg final : Writer::Backend {
     HANDLE process = nullptr, pipe = nullptr;
-    std::filesystem::path log;
+    std::filesystem::path exe, log, target, video_part, sound_part;
     std::uint32_t width = 0, height = 0;
+    bool faststart = false;
+    // With sound: ffmpeg writes the picture to video_part while the sound goes into a WAV; close() joins the two into target.
+    skate3::io::ofstream wav;
+    std::uint64_t wav_frames = 0;
+
+    static std::filesystem::path part(const std::filesystem::path& file, const wchar_t* what, const std::wstring& ext) {
+        return file.parent_path() / (file.stem().wstring() + L".part-" + what + ext);
+    }
 
     Ffmpeg(const Settings& s, std::uint32_t w, std::uint32_t h) : width(w), height(h) {
-        const auto exe = find_ffmpeg();
+        exe = find_ffmpeg();
         if (exe.empty()) throw std::runtime_error("no ffmpeg.exe beside the game or on PATH");
+        target = s.file;
         log = s.file;
         log += L".ffmpeg.log";
         std::wstring ext = s.file.extension().wstring();
         for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
+        faststart = ext == L".mp4" || ext == L".mov" || ext == L".m4v";
+        video_part = s.sound ? part(s.file, L"video", s.file.extension().wstring()) : s.file;
         std::wstring line = L"\"" + exe.wstring() + L"\" -hide_banner -loglevel error -y -f rawvideo -pixel_format rgba -video_size " +
                             std::to_wstring(w) + L"x" + std::to_wstring(h) + L" -framerate " + std::to_wstring(s.fps) +
                             L" -i pipe:0 -an -vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
@@ -244,32 +315,27 @@ struct Ffmpeg final : Writer::Backend {
         if (s.megabits > 0.0) line += L"-b:v " + std::to_wstring(static_cast<unsigned long long>(s.megabits * 1000.0)) + L"k ";
         else line += L"-crf " + std::to_wstring(crf) + L" ";
         line += L"-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv ";
-        if (ext == L".mp4" || ext == L".mov" || ext == L".m4v") line += L"-movflags +faststart ";
-        line += L"\"" + s.file.wstring() + L"\"";
+        if (faststart && !s.sound) line += L"-movflags +faststart ";
+        line += L"\"" + video_part.wstring() + L"\"";
 
         SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
         HANDLE read = nullptr;
         if (!CreatePipe(&read, &pipe, &inherit, 1 << 20)) throw std::runtime_error("no pipe for ffmpeg");
         SetHandleInformation(pipe, HANDLE_FLAG_INHERIT, 0);
-        HANDLE said = CreateFileW(skate3::io::long_path(log).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        STARTUPINFOW si{};
-        si.cb = sizeof si;
-        si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdInput = read;
-        si.hStdOutput = said != INVALID_HANDLE_VALUE ? said : nullptr;
-        si.hStdError = si.hStdOutput;
-        PROCESS_INFORMATION pi{};
-        const BOOL made = CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
-        const DWORD error = GetLastError();
+        DWORD error = 0;
+        process = start(line, read, error);
         CloseHandle(read);
-        if (said != INVALID_HANDLE_VALUE) CloseHandle(said);
-        if (!made) {
+        if (!process) {
             CloseHandle(std::exchange(pipe, nullptr));
             throw std::runtime_error("ffmpeg (" + shown(exe) + ") did not start (error " + std::to_string(error) + ")");
         }
-        CloseHandle(pi.hThread);
-        process = pi.hProcess;
         name = "H.264 (libx264) through " + shown(exe) + (s.megabits > 0.0 ? std::string() : ", constant rate factor " + std::to_string(crf));
+        if (s.sound) {
+            sound_part = part(s.file, L"sound", L".wav");
+            wav.open(sound_part, std::ios::binary | std::ios::trunc);
+            if (wav) { wav_header(0); has_sound = true; }
+            else sound_note = "the sound could not be written beside the video (" + shown(sound_part) + ")";
+        }
     }
     ~Ffmpeg() override {
         if (pipe) CloseHandle(pipe);
@@ -277,6 +343,33 @@ struct Ffmpeg final : Writer::Backend {
             if (WaitForSingleObject(process, 2000) == WAIT_TIMEOUT) TerminateProcess(process, 1);
             CloseHandle(process);
         }
+        if (wav.is_open()) wav.close();
+    }
+
+    // ffmpeg with `line` (its own name first), its output into the log; stdin from `input` (or none). nullptr when it did not start.
+    HANDLE start(std::wstring line, HANDLE input, DWORD& error) const {
+        SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        HANDLE said = CreateFileW(skate3::io::long_path(log).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        STARTUPINFOW si{};
+        si.cb = sizeof si;
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = input;
+        si.hStdOutput = said != INVALID_HANDLE_VALUE ? said : nullptr;
+        si.hStdError = si.hStdOutput;
+        PROCESS_INFORMATION pi{};
+        const BOOL made = CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+        error = GetLastError();
+        if (said != INVALID_HANDLE_VALUE) CloseHandle(said);
+        if (!made) return nullptr;
+        CloseHandle(pi.hThread);
+        return pi.hProcess;
+    }
+    static DWORD finish(HANDLE p) {
+        WaitForSingleObject(p, INFINITE);
+        DWORD code = 1;
+        GetExitCodeProcess(p, &code);
+        CloseHandle(p);
+        return code;
     }
 
     std::string said() const { // the last of what ffmpeg wrote
@@ -307,15 +400,48 @@ struct Ffmpeg final : Writer::Backend {
         if (source_stride == row) write(rgba, row * height);
         else for (std::uint32_t y = 0; y < height; ++y) write(rgba + source_stride * y, row);
     }
+    void wav_header(std::uint64_t frames) {
+        const auto put32 = [&](std::uint32_t v) { wav.write(reinterpret_cast<const char*>(&v), 4); };
+        const auto put16 = [&](std::uint16_t v) { wav.write(reinterpret_cast<const char*>(&v), 2); };
+        const auto bytes = static_cast<std::uint32_t>(std::min<std::uint64_t>(frames * 4, 0xFFFFFFF0u - 36));
+        wav.write("RIFF", 4); put32(36 + bytes); wav.write("WAVEfmt ", 8); put32(16);
+        put16(1); put16(2); put32(sound_rate); put32(sound_rate * 4); put16(4); put16(16);
+        wav.write("data", 4); put32(bytes);
+    }
+    void sound(const std::int16_t* lr, std::size_t frames) override {
+        if (!has_sound || !frames) return;
+        wav.write(reinterpret_cast<const char*>(lr), static_cast<std::streamsize>(frames * 4));
+        wav_frames += frames;
+    }
     void close() override {
         if (!process) return;
         if (pipe) CloseHandle(std::exchange(pipe, nullptr)); // end of input: ffmpeg finishes the file
-        WaitForSingleObject(process, INFINITE);
-        DWORD code = 1;
-        GetExitCodeProcess(process, &code);
-        CloseHandle(std::exchange(process, nullptr));
-        if (code != 0) throw std::runtime_error("ffmpeg ended with code " + std::to_string(code) + ": " + said());
+        const DWORD code = finish(std::exchange(process, nullptr));
         std::error_code ec;
+        if (code != 0) {
+            if (wav.is_open()) wav.close();
+            if (!sound_part.empty()) { skate3::io::remove(sound_part, ec); skate3::io::remove(video_part, ec); }
+            throw std::runtime_error("ffmpeg ended with code " + std::to_string(code) + ": " + said());
+        }
+        if (!sound_part.empty()) { // the picture and the sound into the file asked for; the picture alone when that fails
+            if (wav.is_open()) { wav.seekp(0); wav_header(wav_frames); wav.close(); }
+            bool joined = false;
+            if (has_sound) {
+                const std::wstring line = L"\"" + exe.wstring() + L"\" -hide_banner -loglevel error -y -i \"" + video_part.wstring() + L"\" -i \"" +
+                                          sound_part.wstring() + L"\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k " +
+                                          (faststart ? L"-movflags +faststart " : L"") + L"\"" + target.wstring() + L"\"";
+                DWORD error = 0;
+                if (const HANDLE p = start(line, nullptr, error)) joined = finish(p) == 0;
+                if (!joined) sound_note = "ffmpeg could not add the sound: " + said();
+            }
+            if (joined) skate3::io::remove(video_part, ec);
+            else {
+                has_sound = false;
+                skate3::io::remove(target, ec);
+                skate3::io::rename(video_part, target, ec);
+            }
+            skate3::io::remove(sound_part, ec);
+        }
         skate3::io::remove(log, ec);
     }
 };
@@ -395,9 +521,20 @@ Writer::Writer(const Settings& s) {
                                  "\n  (H.264 stops near 2560x1440 at 144 or 1920x1080 at 240; above that it takes a graphics card with an H.265 encoder, or\n"
                                  "   ffmpeg.exe beside the game. A smaller size or a lower rate always works.)");
     name_ = backend_->name;
+    sound_note_ = backend_->sound_note;
+    if (backend_->has_sound) name_ += ", sound AAC 192 kbit/s";
 }
 
 Writer::~Writer() = default;
+
+bool Writer::has_sound() const { return backend_ && backend_->has_sound; }
+
+void Writer::sound(const std::int16_t* lr, std::size_t frames) {
+    if (!backend_) throw std::runtime_error("the video file is closed");
+    if (!backend_->has_sound) return;
+    backend_->sound(lr, frames);
+    sound_frames_ += frames;
+}
 
 void Writer::frame(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height) {
     if (!backend_) throw std::runtime_error("the video file is closed");
@@ -411,6 +548,7 @@ void Writer::close() {
     if (!backend_) return;
     const auto backend = std::move(backend_);
     backend->close();
+    if (!backend->sound_note.empty()) sound_note_ = backend->sound_note; // (ffmpeg joins the sound in when the file is finished)
 }
 
 } // namespace skate3::viewer::video

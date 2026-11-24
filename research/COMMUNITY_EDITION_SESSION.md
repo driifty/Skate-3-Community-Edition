@@ -7,9 +7,9 @@ as the record.
 
 For the session that takes this clone over. Read `AGENTS.md`, `PROJECT_MEMORY.md`, `HANDOFF.md` first, as CLAUDE.md says.
 
-- **State.** One branch, `main`. The fork's GitHub `main` is at 94242b0. Local only, NOT pushed: cae6024 (determinism test)
-  and 8b346519 (demo files: record, play, verify, render), plus this handover commit. Pushing needs the user's word, per
-  batch; before a push check the outgoing commits for the online key's contents, the user's e-mail and profile paths
+- **State.** One branch, `main`. The fork's GitHub `main` is at 63a1d85f (pushed 2026-11-24 by the Community Edition main
+  session): it holds cae6024 (determinism test), 8b346519 (demo files: record, play, verify, render) and this handover.
+  Pushing needs the user's word, per batch; before a push check the outgoing commits for the online key's contents, the user's e-mail and profile paths
   (counts only; the key is never in the repo: the build points `-DSKATE3_ONLINE_KEY_DIR` at `skate 3 cpp\private\online`).
 - **The test folder** `.TESTING BUILDS\Skate 3 Community Edition` holds build 812428 = 8b346519's game (refresh with
   `python tools\make_test_folder.py --skip-launcher-build`, only while its game and the launcher are closed). ctest 220 / 220.
@@ -17,7 +17,7 @@ For the session that takes this clone over. Read `AGENTS.md`, `PROJECT_MEMORY.md
   `-demo-verify` checks, `-demo-play --render WxH -fps N -o FILE clip.s3demo` renders. docs/DEMOS.md, research/DEMO_FILES.md.
   The user has not played with it by hand yet: everything was checked in hidden runs (the checkpoint below lists them).
 - **Open, in the order I would take them:**
-  1. Sound in a rendered video (the mixer and its sources run on the wall clock: research/DEMO_FILES.md "Not done").
+  1. (Done 2026-11-24 evening: sound in a rendered video, see the checkpoint below.)
   2. A demo cannot hold pedestrians, traffic, called pros, online players or challenges yet: the streets are empty while
      one records. A state track would also let a demo of another build be watched.
   3. Another PC: the same exe on a different CPU has not been tried, and "verified" across PCs is the point of the feature.
@@ -104,6 +104,28 @@ for the bodies' words. `skate3_video_writer_tests WxH FPS FRAMES OUT [ENCODER] [
   switches; the game reads the retail ISO / TU3 / DLC at run time and packs no converted files.
 - Drifty's branches (`origin/mount-assist`, `origin/codex/mods-2026-11-22`) stay unmerged.
 
+## Checkpoint 2026-11-24 (evening): demo files version 2 (work session for the main session)
+
+Brief from the Community Edition main session (the user's answers): 1 sound in rendered videos; 2 every clip verifiable,
+recorded instantly mid-session (no restart; "cheat checks need to happen on tricklining too"); 3 F9 start / stop, F10
+the last 2 minutes (replay buffer), red dot + timer through the game's HUD movies, a notice when a buffer clip is saved
+(rebinding F9 / F10 in the launcher: later); 5 the replay editor's code in a folder of its own (wait for the user's
+answer); 4 the Replay Editor as the demo player (trim, export settings through TextEntryPopup, in-process render behind
+a black screen, cancel). Commit each step locally on main, never push; refresh the test folder when a step is ready.
+
+- Step 1, sound in videos: DONE (research/DEMO_FILES.md "Version 2"). Paced mixing in `AudioOut`, AAC in the video
+  writer, the frame's sound mixed after the audio engine's frame update. In step within a tick at 60 and 240 frames a
+  second; the demo still verifies while it renders.
+- Step 2: census done (four Sonnet surveys, in the main session's notes folder `demo-v2-census\`). A whole-game snapshot
+  saved into the file is weeks (no serializers, non-copyable owners, Lua states cannot be saved) and verifies less (the
+  start comes from the file). Asked the main session (one question): re-run from the map's load + a presentation track
+  for watching, instead. Re-run speed measured: ~340 ticks a second (5.7x real time), a good share of it the off-board
+  world copy rebuilt (1.1 M triangles) whenever a prop moves. Common to both designs, started meanwhile: every live
+  system running by ticks (props, the world copy, the living world, the marker), so the live game is reproducible.
+- Test scripts (this session's scratchpad `scripts\`): ce_demo.ps1 (now -Sound: no --mute-audio), ce_render.ps1,
+  av_sync.py (VIDEO LOG: sound onsets against the landings' ticks, with SKATE3_DEMO_FRAME_TRACE lines for the picture).
+  Hidden renders need `--audio-out null` for sound (a hidden run is muted otherwise).
+
 ## Checkpoint 2026-11-24 (later): demo files (.s3demo)
 
 User: "you know demo files from source games how they can play them back and render them?" (wants perfect playback, and a
@@ -126,7 +148,7 @@ longer).
 - Test scripts (scratchpad): `ce_demo.ps1` (-Record / -Script / -StartAt / -Verify / -Play / -Saved), `ce_render.ps1`
   (-Demo -Size -Fps -Extra; prints ffprobe's facts), `video_quality.sh TEST REF`, `first_log_difference.py`.
   `skate3_video_writer_tests WxH FPS FRAMES OUT [ENCODER] [MBIT] [QUALITY]` probes what an encoder takes.
-- Committed locally, not pushed (the user says when).
+- Pushed to the fork with 63a1d85f (2026-11-24).
 
 ## Checkpoint 2026-11-24: 911 map glass, Subsurface Skin (user away: "work for yourself")
 
