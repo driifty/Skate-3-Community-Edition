@@ -31,6 +31,10 @@ port keeps those exactly and adds to them.
   the light, so the lit ground takes the tube's own blue; unsquared it came out near white and the bright pool pulled TU3's auto
   exposure down for the whole picture), x TU3's FAR clip fade only (the near fade hides a sign-up you stand under, which must
   still light the ground round you: the first version faded with it and the spawn showed no light).
+- A HUD colour brighter to the eye than the arrow's own colour lights at most 1.5 x its luminance (Rec. 709 of the squared hue):
+  the user's Lighting folder has HUD glow Lime, which uncapped (2.8 x) clipped the ground near white-yellow; at 1 x it read
+  olive. The far picture is unchanged either way (region averages: TU3's auto exposure did not move). The retail blue is
+  untouched by the cap (identical pixels).
 - Per point: (1 - (d / 8 m)^2)^2 / (d^2 + 0.6), wrapped facing (world) or the dynamic model (characters); unshadowed (light can
   reach a few metres through a wall: not handled).
 - Each texture's hue is read once at upload (neon_hue_of: the frag's rows, averaged along u); the HUD swap on the CPU
