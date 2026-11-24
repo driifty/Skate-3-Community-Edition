@@ -832,7 +832,11 @@ public:
     // `scene`: the character-creator set (Edit Skater, the Free Play picker, the Trick Guide's stage), which is not a
     // place of the game. The map, its locations and the game the session is in stay as they are: nothing is sent from
     // the set (update() says Busy), and the district the player comes back to is the one the game is on.
-    void configure(const Settings& settings, std::string_view map_stem, Hash64 hash, bool scene = false) {
+    void configure(const Settings& config, std::string_view map_stem, Hash64 hash, bool scene = false) {
+        // ==== EA Nation sign-in ==== an online row the player picked with config.ini online = off went online for this run
+        // (sign_in): it stays on across map loads.
+        Settings settings = config;
+        if (asked_online_) settings.enabled = true;
         hash_ = hash;
         std::string stem(map_stem);
         for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -975,7 +979,10 @@ public:
     }
     void sign_in() { // the player asked (an online row while offline): sign in now, with the popup
         offline_until_asked_ = hold_ = false;
-        if (!settings_.enabled) return;
+        if (!settings_.enabled) { // config.ini online = off: picking an online row is the player asking to go online (this run)
+            asked_online_ = settings_.enabled = true;
+            std::cout << "ONLINE the player picked an online row with online off in config.ini: signing in for this run\n";
+        }
         if (!client_) start(true);
         else if (!signed_in_) sign_in_seen_ = true;
     }
@@ -2475,6 +2482,7 @@ private:
     std::vector<Event> events_;
     bool chat_enabled_ = false;
     bool hold_ = false, sign_in_seen_ = false, offline_until_asked_ = false; // EA Nation sign-in (hold_sign_in)
+    bool asked_online_ = false; // the player picked an online row with config.ini online = off (sign_in)
     std::optional<std::string> sign_in_notice_;
     bool infinite_rounds_ = false, challenge_ended_ = false, joining_wanted_ = false; // 0.3.6 (ChallengeOption / Ended / Joining)
     std::uint32_t round_lock_ = 0;

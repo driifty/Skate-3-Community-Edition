@@ -16952,6 +16952,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 for(unsigned k=0;k<actor_test_copies&&k<viewer.extra_actor_count();++k){ // --actor-test: the same pose, 1.5 m apart along world x
                     auto copy=joints;for(auto& m:copy)m[12]+=1.5f*static_cast<float>(k+1);viewer.set_extra_actor_poses(k,std::move(copy));}
+                // ==== EA Nation sign-in ==== an Online Challenge Map row picked with config.ini online = off: the player asks to go
+                // online (TU3 signs in when an online feature is picked); the session turns on for this run and the block below
+                // shows the EA Nation popup (pick the row again once signed in).
+                if(online_menu_state->picked&&!online_play::Session::instance().enabled())online_play::Session::instance().sign_in();
                 if(auto& online=online_play::Session::instance();online.enabled()){ // ==== online ==== (online_play.hpp)
                     // The local skater, once a simulation tick: its root (the animation root), its pose on the wire's rig from
                     // this frame's palette, the deck as the board bone. Nothing goes out from a scene or without the rig.
