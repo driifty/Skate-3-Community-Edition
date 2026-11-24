@@ -72,12 +72,14 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 4 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
-                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours",
-                  "the game has four built-in mods");
+            check(all.size() == 5 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
+                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "skater-trail",
+                  "the game has five built-in mods");
             check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_logos" &&
-                      all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours",
+                      all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours" && all[4].config_key == "skater_trail",
                   "each has its on / off key for the launcher's config.ini");
+            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && !all[4].default_on,
+                  "every mod starts on but the Skater Trail");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
         }
@@ -100,6 +102,21 @@ int main() {
         auto pump = [&] { mm.frame(1. / 60., {}); for (const auto& line : mm.take_log()) std::cout << "    " << line << '\n'; };
         check(info("hud-colours").loaded && info("graphics-overhaul").loaded && info("custom-logos").loaded &&
               info("clean-replays").loaded && hide_show_prompt, "the built-in mods start with nothing saved");
+        check(!info("skater-trail").loaded && !info("skater-trail").enabled && !assets::host_skater_trail().on,
+              "the Skater Trail starts off (a mod that starts off)");
+        mm.set_enabled("skater-trail", true);
+        pump();
+        check(info("skater-trail").loaded && assets::host_skater_trail().on && assets::host_skater_trail().colour == -2 &&
+                  assets::host_skater_trail().length == 6.f && read(priv / "mods.txt").find("on skater-trail") != std::string::npos,
+              "switched on, the Skater Trail draws (HUD colour, 6 m) and local/mods.txt keeps it on");
+        mm.set_enabled("skater-trail", false);
+        pump();
+        check(!assets::host_skater_trail().on && read(priv / "mods.txt").find("skater-trail") == std::string::npos,
+              "switched off again, no trail and nothing about it in local/mods.txt (it starts off)");
+        check(choices.size() == 2 && choices[0] == std::pair<std::string, bool>("skater-trail", true) &&
+                  choices[1] == std::pair<std::string, bool>("skater-trail", false),
+              "both Skater Trail switches are reported for the launcher's config");
+        choices.clear();
         check(assets::local_cas_graphics_enabled() && assets::host_graphics().mouse_lock, "Custom Logos turns on the picker and the mouse lock");
         check(assets::apt_hud_palette() == assets::AptHudPalette{}, "HUD Colours starts at Retail (nothing saved yet)");
         check(assets::host_graphics().fog == 1 && assets::host_graphics().light_bloom == 1.f && assets::host_graphics().street_lamps == 1 &&

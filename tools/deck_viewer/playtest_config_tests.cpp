@@ -203,7 +203,7 @@ int main() {
         // [mods], or adds the block.
         config = pc::load(fresh);
         require(config.mods.size() == pc::mod_keys.size(), "default file names every built-in mod");
-        for (const auto& [key, on] : config.mods) require(on, "default file has every mod on");
+        for (const auto& [key, on] : config.mods) require(on == (key != "skater_trail"), "default file has every mod on but the Skater Trail");
         const auto mods = dir / "mods.ini";
         write_bytes(mods, "max_fps = 120\n[mods]\nhud_colours = off  # no recolour\n[dev]\ndebug_camera = on\n");
         config = pc::load(mods);

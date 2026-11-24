@@ -737,6 +737,60 @@ public:
     }
 };
 
+// ==== Skater Trail ==== a neon light trail behind your own board, like the follow-the-leader trail behind a leader
+// (assets::host_skater_trail; main.cpp records the board's path and draws it as a neon path: render/ui.hpp NeonPath, its bloom and its
+// light). A mod of its own (the user: "have a seperate mod thing not in the graphic things"); it starts off.
+class SkaterTrail final : public Mod {
+    struct Swatch { const char* name; std::int64_t colour; };
+    static constexpr Swatch kColours[] = {
+        {"HUD Colour", -2},   {"Blue", -1},          {"White", 0xFFFFFF},  {"Red", 0xFF2D2D},     {"Orange", 0xFF8A1F},  {"Gold", 0xFFC425},
+        {"Yellow", 0xFFF03A}, {"Lime", 0xA8FF2E},    {"Green", 0x2EE85A},  {"Mint", 0x4DFFC3},    {"Cyan", 0x2EF2FF},    {"Sky Blue", 0x4AB2FF},
+        {"Indigo", 0x5B3DF5}, {"Purple", 0x9B3DFF},  {"Violet", 0xD24DFF}, {"Magenta", 0xFF2EE6}, {"Pink", 0xFF7AC2},
+    };
+    static constexpr int kColourCount = static_cast<int>(std::size(kColours));
+    static constexpr const char* kSizes[] = {"Thin", "Medium", "Thick"};
+    static constexpr float kRadii[] = {0.02f, 0.035f, 0.055f}; // m
+    int colour_ = 1, size_ = 2; // 1-based
+    double length_ = 6;         // m
+    bool light_ = true;
+
+    void apply() const {
+        assets::HostSkaterTrail t;
+        t.on = true;
+        t.colour = kColours[colour_ - 1].colour;
+        t.length = static_cast<float>(length_);
+        t.radius = kRadii[size_ - 1];
+        t.light = light_;
+        assets::set_host_skater_trail(t);
+    }
+    void save() {
+        storage.set("colour", static_cast<double>(colour_));
+        storage.set("length", length_);
+        storage.set("thickness", static_cast<double>(size_));
+        storage.set("light", light_);
+        storage.save();
+    }
+
+public:
+    void start() override {
+        const auto pick = [](double v, int count, int fallback) { const int i = static_cast<int>(v); return i >= 1 && i <= count && static_cast<double>(i) == v ? i : fallback; };
+        colour_ = pick(storage.number("colour", 1), kColourCount, 1);
+        size_ = pick(storage.number("thickness", 2), 3, 2);
+        length_ = std::clamp(storage.number("length", 6), 2.0, 20.0);
+        light_ = storage.flag("light", true);
+        apply();
+        screens.push_back(screen("trail", "Trail Settings", {
+            selector_row("Trail Colour", [] { std::vector<std::string> out; for (const auto& s : kColours) out.emplace_back(s.name); return out; },
+                         [this] { return colour_; }, [this](int i) { colour_ = i; save(); apply(); }),
+            slider_row("Trail Length", 2, 20, 1, [this] { return length_; }, [this](double n) { length_ = n; save(); apply(); }),
+            selector_row("Trail Thickness", [] { return std::vector<std::string>(std::begin(kSizes), std::end(kSizes)); },
+                         [this] { return size_; }, [this](int i) { size_ = i; save(); apply(); }),
+            toggle_row("Trail Light", [this] { return light_; }, [this](bool on) { light_ = on; save(); apply(); }),
+        }));
+    }
+    void stop() override { assets::set_host_skater_trail({}); }
+};
+
 class CleanReplays final : public Mod {
 public:
     void start() override { if (game->host.hide_replay_show_prompt) game->host.hide_replay_show_prompt(true); }
@@ -777,6 +831,11 @@ const std::vector<Entry>& entries() {
             make_mod<GraphicsOverhaul>);
         add("hud-colours", "hud_colours", "HUD Colours", "1.0.0",
             "Recolour the HUD and every menu: text colour, glow colour and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);
+        add("skater-trail", "skater_trail", "Skater Trail", "1.0.0",
+            "A glowing neon trail behind your board, like the trail behind a leader you follow: its colour (your HUD colour by default), "
+            "length and thickness, and whether it lights the ground (Game Settings > Mods > Skater Trail). Starts off.",
+            make_mod<SkaterTrail>);
+        out.back().info.default_on = false;
         return out;
     }();
     return list;
@@ -817,21 +876,26 @@ struct ModManager::Impl {
 
     // ---- the player's choices: local/mods.txt lists the mods switched off; the launcher's word (config.ini / --mod) wins over it
     fs::path choices_file() const { return data_dir / "mods.txt"; }
-    std::set<std::string> switched_off() const {
-        std::set<std::string> off;
+    // "off <id>": a mod switched off; "on <id>": one that starts off (ModInfo::default_on false) switched on
+    std::set<std::string> switched(const char* word) const {
+        std::set<std::string> ids;
+        const std::string prefix = std::string(word) + " ";
         io::ifstream f(choices_file());
         for (std::string line; std::getline(f, line);) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (line.rfind("off ", 0) == 0) off.insert(line.substr(4));
+            if (line.rfind(prefix, 0) == 0) ids.insert(line.substr(prefix.size()));
         }
-        return off;
+        return ids;
     }
     void save_choices() {
         std::error_code ec;
         io::create_directories(data_dir, ec);
         io::ofstream f(choices_file());
-        f << "# Mods switched off in Game Settings > Mods (one per line). Every other mod is on.\n";
-        for (const auto& m : mods) if (!m.enabled) f << "off " << m.id << '\n';
+        f << "# Mods switched off in Game Settings > Mods (one per line), and mods that start off switched on. Every other mod keeps its default.\n";
+        for (const auto& m : mods) {
+            if (m.default_on && !m.enabled) f << "off " << m.id << '\n';
+            if (!m.default_on && m.enabled) f << "on " << m.id << '\n';
+        }
     }
 
     void start(ModInfo& info) {
@@ -969,10 +1033,10 @@ const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
 std::vector<std::string> ModManager::take_log() { return std::exchange(impl_->game.log, {}); }
 
 void ModManager::load_all() {
-    const auto off = impl_->switched_off();
+    const auto off = impl_->switched("off"), on = impl_->switched("on");
     for (auto& m : impl_->mods) {
         const auto word = impl_->launcher.find(m.id);
-        m.enabled = word != impl_->launcher.end() ? word->second : !off.contains(m.id);
+        m.enabled = word != impl_->launcher.end() ? word->second : m.default_on ? !off.contains(m.id) : on.contains(m.id);
         if (m.enabled) impl_->start(m);
         else {
             impl_->stop(m.id);

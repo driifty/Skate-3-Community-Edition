@@ -40,6 +40,18 @@ struct HostGraphics {
 };
 HostGraphics host_graphics();
 void set_host_graphics(const HostGraphics&);
+// HOST (the Skater Trail mod, modding/src/builtin_mods.cpp): a neon light trail behind the player's board; main.cpp records the board's
+// path and draws it as a neon path (render/ui.hpp NeonPath) with its bloom and light. Off until the mod turns it on.
+struct HostSkaterTrail {
+    bool on = false;
+    std::int64_t colour = -2; // 0xRRGGBB; -1 the indicators' blue; -2 the HUD colour (the blue when HUD Colours has none)
+    float length = 6.f;       // metres behind the board (2..20)
+    float radius = 0.035f;    // m
+    bool light = true;        // it lights the ground round it
+    bool operator==(const HostSkaterTrail&) const = default;
+};
+HostSkaterTrail host_skater_trail();
+void set_host_skater_trail(const HostSkaterTrail&);
 void request_debug_camera_toggle(); // a mod's toggle (both stick clicks): main.cpp toggles the debug camera on the next frame
 void set_debug_camera_active(bool);  // main.cpp, every frame: the debug camera is flying (the Lamp Editor works only then)
 bool debug_camera_active();

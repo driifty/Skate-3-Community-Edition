@@ -28,6 +28,7 @@ layout(location = 4) flat out uint texture_id;
 layout(location = 5) out vec3 view;        // toward the camera (host_tube[2].xyz)
 layout(location = 6) flat out float intensity; // the ribbon's front intensity (i_intensity.x)
 layout(location = 7) flat out float bloom;     // the bloom's strength (host_tube[3].x)
+layout(location = 8) flat out vec4 colour_override; // none here (a neon path's own colour: neon_path.vert)
 
 const int kSides = 16;  // quads round the tube (tubes_vertex_count in vk_renderer.cpp)
 const int kCap = 4;     // rings in each end cap
@@ -83,4 +84,5 @@ void main() {
     view = blocks[b].host_tube[2].xyz - world_position;
     intensity = blocks[b].host_tube[2].w;
     bloom = blocks[b].host_tube[3].x;
+    colour_override = vec4(0.0);
 }

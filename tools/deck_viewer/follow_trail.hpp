@@ -37,6 +37,12 @@ struct Style {
     float width_scale = 0.6f;        // HOST: of half_width, for the leader's trail only
     std::uint32_t colour_texture = 0, background_texture = 0;
 };
+// HOST (Graphics Overhaul's Neon Indicators): while set, every strip build_strip makes (the leader's trail, the follow endpoint arrow,
+// the objective splines) also goes in here as a neon path along the same centre line, its fades and colour texture: the renderer draws
+// it as a glowing tube with its bloom and light (render/ui.hpp NeonPath). main.cpp points it at the frame's list while Neon
+// Indicators is on and clears it after.
+inline std::vector<render::NeonPath>* neon_sink = nullptr;
+inline constexpr float neon_radius_share = 0.35f; // the tube's radius as a share of the strip's half width
 class Trail {
 public:
     void add_point(const V3& p) { // AddPoint 827B24F8
@@ -91,6 +97,16 @@ public:
                 const float t = s.visible_length > 0.f ? 1.f - back / s.visible_length : 1.f;
                 fades[i] = t <= 0.f ? 0.f : t * t * (3.f - 2.f * t);
             }
+        }
+        if (neon_sink) {
+            render::NeonPath path;
+            path.points.reserve(centre.size());
+            for (std::size_t i = 0; i < centre.size(); ++i)
+                path.points.push_back({{centre[i][0] + s.offset[0], centre[i][1] + s.offset[1], centre[i][2] + s.offset[2]}, fades[i]});
+            path.texture = s.colour_texture;
+            path.radius = s.half_width * neon_radius_share;
+            path.light = fade_history ? 0.6f : 1.f; // a leader's thin trail lights less than an arrow
+            neon_sink->push_back(std::move(path));
         }
         const float rgb = std::sqrt(s.intensity);
         for (const auto [texture, additive] : {std::pair{s.background_texture, false}, std::pair{s.colour_texture, true}}) {

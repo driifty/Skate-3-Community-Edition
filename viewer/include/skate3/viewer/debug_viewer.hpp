@@ -431,6 +431,8 @@ public:
     void set_park_gizmo(std::vector<render::RibbonVertex>);
     // The constant blocks of the RibbonBatch::spline_block ribbons (FrameParams::ribbon_splines), kept until changed.
     void set_ribbon_splines(std::vector<render::SplineBlock>);
+    // HOST (Neon Indicators, the Skater Trail mod): this frame's glowing tubes along centre lines (render/ui.hpp NeonPath).
+    void set_neon_paths(std::vector<render::NeonPath>);
     // The skate.Park ribbon labels (FrameParams::park_labels: after the gizmo, depth tested and written), kept until changed.
     void set_park_labels(std::vector<render::LabelVertex>);
     void set_screen_blur(const render::ScreenBlur&); // FE background blur under the UI
@@ -492,6 +494,8 @@ public:
     void request_close();
 
     std::uint64_t presented_frames() const;
+    // The world position of a body of the published snapshot (the board: options.board_body_id), nullopt when it has none.
+    std::optional<std::array<float, 3>> body_position(std::uint32_t stable_id) const;
     double frames_per_second() const;
     std::uint64_t validation_messages() const;
 

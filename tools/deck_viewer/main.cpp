@@ -2525,7 +2525,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
-                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours): "+v);
+                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, skater-trail): "+v);
                 mod_launcher[*id]=*on;continue;}
             if(arg=="--mods"&&i+1<argc){ // ==== mods ==== --mods off / on: every built-in mod
                 const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--mods expects on or off: ")+argv[i]);
@@ -4308,6 +4308,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::uint64_t leader_accepts=0,leader_follow_next=0;float leader_start_countdown=0.f;std::optional<lw::ChallengeLines> leader_lines;std::deque<std::array<float,3>> leader_trail;
         bool leader_wiping=false;std::optional<int> leader_indicator;
         ftl_ribbon::Trail ftl_trail;ftl_ribbon::Style trail_style;bool trail_textures=false; // ==== missions ==== follow trail
+        // ==== neon paths ==== this frame's glowing tubes (render/ui.hpp NeonPath): the follow trails' (follow_trail.hpp neon_sink, Graphics
+        // Overhaul's Neon Indicators) and the Skater Trail mod's, handed to the viewer once a frame (set_neon_paths)
+        std::vector<render::NeonPath> neon_paths;
+        struct SkaterTrailPoint{std::array<float,3> at;std::chrono::steady_clock::time_point time;};
+        std::deque<SkaterTrailPoint> skater_trail; // ==== Skater Trail mod ==== the board's path, oldest first
         std::map<std::uint64_t,std::pair<std::uint32_t,std::uint32_t>> ribbon_colour_textures; // ==== career story ==== ribbon_spline_colour key -> (front, back)
         std::uint64_t endpoint_guid{};
         std::optional<std::vector<viewer::IndicatorCubic>> endpoint_spline;
@@ -14589,6 +14594,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     auto path=*mission_complete_shot;path.replace_filename(path.stem().string()+"-timer.png");viewer.request_screenshot(path);std::cout<<"MISSION_TIMER screenshot "<<path.string()<<" at "<<*left5<<" s ("<<(menu&&menu->hud_timer_screen()?menu->hud_timer_screen()->describe():std::string("none"))<<")"<<'\n';}
                 if(!mission_host->follow_remaining())timer_logged=timer_shot=false;
                 if(trail_textures){ // ==== missions ==== the follow trail ribbon (follow_trail.hpp), rebuilt each frame against the camera
+                    ftl_ribbon::neon_sink=assets::host_graphics().neon_indicators?&neon_paths:nullptr; // Neon Indicators: each strip as a neon tube too
                     std::vector<render::RibbonVertex> ribbon;std::vector<render::RibbonBatch> ribbon_batches;
                     const auto& cam=viewer.camera().position;
                     ftl_trail.build(trail_style,{cam.x,cam.y,cam.z},ribbon,ribbon_batches);
@@ -14856,6 +14862,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
                     else if(options.game_big_dir&&!park_session::live)viewer.set_ribbon_splines({});
                     for(const auto& shot:mission_shots)if(viewer.presented_frames()==shot.first&&!ribbon.empty())std::cout<<"MISSION_TRAIL ribbon "<<ribbon.size()<<" vertices, "<<ribbon_batches.size()<<" batches, first "<<ribbon.front().position[0]<<","<<ribbon.front().position[1]<<","<<ribbon.front().position[2]<<" texture "<<ribbon.front().texture<<" camera "<<cam.x<<","<<cam.y<<","<<cam.z<<" leader "<<(lw_system&&lw_system->leader_position()?(*lw_system->leader_position())[0]:0.f)<<std::endl;
+                    ftl_ribbon::neon_sink=nullptr;
                     viewer.set_world_ribbons(std::move(ribbon),std::move(ribbon_batches));}
                 // ==== missions ==== --mission-follow-diag: HOST stand-in for a human following the leader (scripted pad input
                 // cannot steer the route): every 2 s the T-reset teleport puts the skater on the leader's trail.
@@ -18556,6 +18563,62 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                                   options.screenshot?1.0/60.0:frame_seconds,steps/60.0});
             }
             if(menu)menu->replay_trace_=replay_trace; // also the BACK_REPLAY refusals while the editor is closed
+            { // ==== Skater Trail mod ==== (modding/src/builtin_mods.cpp SkaterTrail, assets::host_skater_trail) a neon trail behind the
+              // player's board: the board's path (a point every 10 cm; a jump over 5 m, a teleport or respawn, starts it again), smoothed
+              // (Catmull-Rom, as the follow trail's), bright at the board and out at `length` metres back or after kLife seconds (a board
+              // that stops leaves no trail). Not while the Replay Editor plays its recording.
+                constexpr float kLife=2.5f;
+                const auto trail=assets::host_skater_trail();
+                const auto trail_now=std::chrono::steady_clock::now();
+                const bool trail_live=trail.on&&!(menu&&menu->replay_active());
+                std::optional<std::array<float,3>> board_at;
+                if(!trail_live)skater_trail.clear();
+                else if((board_at=viewer.body_position(options.board_body_id))){
+                    const auto& q=*board_at;
+                    float d2=0.f;
+                    if(!skater_trail.empty()){const auto& b=skater_trail.back().at;d2=(q[0]-b[0])*(q[0]-b[0])+(q[1]-b[1])*(q[1]-b[1])+(q[2]-b[2])*(q[2]-b[2]);}
+                    if(d2>25.f)skater_trail.clear();
+                    if(skater_trail.empty()||d2>0.01f)skater_trail.push_back({q,trail_now});
+                    float back=0.f; // drop what is past its length and its life
+                    for(std::size_t i=skater_trail.size();i-->1;){
+                        const auto& a=skater_trail[i].at;const auto& b=skater_trail[i-1].at;
+                        back+=std::sqrt((a[0]-b[0])*(a[0]-b[0])+(a[1]-b[1])*(a[1]-b[1])+(a[2]-b[2])*(a[2]-b[2]));
+                        if(back>trail.length+0.5f){skater_trail.erase(skater_trail.begin(),skater_trail.begin()+static_cast<std::ptrdiff_t>(i-1));break;}}
+                    while(skater_trail.size()>1&&std::chrono::duration<float>(trail_now-skater_trail.front().time).count()>kLife)skater_trail.pop_front();
+                }
+                if(trail_live&&board_at&&skater_trail.size()>=2){
+                    std::vector<SkaterTrailPoint> pts(skater_trail.begin(),skater_trail.end());
+                    pts.push_back({*board_at,trail_now}); // to the board itself
+                    render::NeonPath path;
+                    const auto age=[&](const SkaterTrailPoint& s){return std::chrono::duration<float>(trail_now-s.time).count();};
+                    for(std::size_t i=0;i+1<pts.size();++i){
+                        const auto& a=pts[i>0?i-1:i].at;const auto& b=pts[i].at;const auto& c=pts[i+1].at;const auto& e=pts[i+2<pts.size()?i+2:i+1].at;
+                        const float age0=age(pts[i]),age1=age(pts[i+1]);
+                        for(int k=0;k<3;++k){
+                            const float t=static_cast<float>(k)/3.f,t2=t*t,t3=t2*t;
+                            render::NeonPathPoint np;
+                            for(int r=0;r<3;++r)np.position[r]=0.5f*(2.f*b[r]+(-a[r]+c[r])*t+(2.f*a[r]-5.f*b[r]+4.f*c[r]-e[r])*t2+(-a[r]+3.f*b[r]-3.f*c[r]+e[r])*t3);
+                            np.fade=age0+(age1-age0)*t; // the age for trail_now: the fade below
+                            path.points.push_back(np);}
+                    }
+                    {render::NeonPathPoint np;for(int r=0;r<3;++r)np.position[r]=pts.back().at[r];np.fade=0.f;path.points.push_back(np);}
+                    float back=0.f; // fade: by the distance back from the board and by the age
+                    for(std::size_t i=path.points.size();i-->0;){
+                        if(i+1<path.points.size()){const auto& a=path.points[i+1].position;const auto& b=path.points[i].position;
+                            back+=std::sqrt((a[0]-b[0])*(a[0]-b[0])+(a[1]-b[1])*(a[1]-b[1])+(a[2]-b[2])*(a[2]-b[2]));}
+                        const float by_length=std::clamp(1.f-back/trail.length,0.f,1.f),by_age=std::clamp(1.f-path.points[i].fade/kLife,0.f,1.f);
+                        const float x=std::min(by_length,by_age);
+                        path.points[i].fade=x*x*(3.f-2.f*x);}
+                    if(trail.colour==-2&&trail_textures)path.texture=trail_style.colour_texture; // the HUD colour: the indicators' blue, swapped as theirs
+                    else{const auto rgb=trail.colour>=0?static_cast<std::uint32_t>(trail.colour):0x4D99FFu; // -1 (or no textures): the blue
+                        path.colour[0]=static_cast<float>((rgb>>16)&0xFFu)/255.f;path.colour[1]=static_cast<float>((rgb>>8)&0xFFu)/255.f;
+                        path.colour[2]=static_cast<float>(rgb&0xFFu)/255.f;path.colour[3]=1.f;}
+                    path.radius=trail.radius;
+                    path.light=trail.light?0.5f:0.f;
+                    neon_paths.push_back(std::move(path));
+                }
+            }
+            viewer.set_neon_paths(std::exchange(neon_paths,{})); // ==== neon paths ==== this frame's (the follow trails' and the Skater Trail's)
             viewer.set_replay_stream_focus(std::nullopt);
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;

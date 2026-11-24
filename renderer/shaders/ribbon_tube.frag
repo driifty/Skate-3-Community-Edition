@@ -6,6 +6,7 @@
 // (the glass); drawn after the ribbon's own glow strips, which glow round it. Opacity sqrt(TU3's clip fade): the strips' brightness
 // falls the same way (spline_defaultPS: sqrt(c^2 x fade)). The colour is the ribbon texture's own (the retail blue, a race finish's
 // red), swapped to the HUD Colours mod's colour as the strips are (ribbon_spline.frag).
+// Also the neon paths (neon_path.vert: the follow trail, the follow endpoint arrow, a skater's trail), whose own colour wins.
 // pc.program 1, the bloom (a neon sign's glow in the air round it): the shell 4 x the tube's radius (ribbon_tube.vert), added on top
 // after the tubes: exp(-k (d / R)^2) of the distance d of the view ray from the tube's axis (d / R = sqrt(1 - facing^2) on the shell),
 // in the tube's colour, x Graphics Overhaul's Light Bloom (bloom, 0..2; 1 = a small glow).
@@ -20,6 +21,7 @@ layout(location = 4) flat in uint texture_id;
 layout(location = 5) in vec3 view;
 layout(location = 6) flat in float intensity;
 layout(location = 7) flat in float bloom;
+layout(location = 8) flat in vec4 colour_override; // a neon path's own colour (w > 0: neon_path.vert), used as it is
 layout(location = 0) out vec4 out_colour;
 
 // ribbon_spline.frag's indicator_recolour (ui.frag's blue-theme swap).
@@ -58,6 +60,7 @@ void main() {
     }
     hue /= max(max(hue.r, max(hue.g, hue.b)), 1e-3);
     if (pc.tint.w > 0.0) hue = indicator_recolour(hue, pc.tint.rgb);
+    if (colour_override.w > 0.0) hue = colour_override.rgb / max(max(colour_override.r, max(colour_override.g, colour_override.b)), 1e-3);
     if (pc.program == 1u) {
         const float glow = exp(-6.0 * (1.0 - f * f)) * 0.3 * bloom * sqrt(clamp(fade, 0.0, 1.0));
         out_colour = vec4(mix(hue, vec3(1.0), 0.2) * glow, 0.0);

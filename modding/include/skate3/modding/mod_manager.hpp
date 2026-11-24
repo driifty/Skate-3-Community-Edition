@@ -24,6 +24,7 @@ struct ModInfo {
     std::string id, name, version, author, description;
     std::string config_key; // its on / off key in the launcher's config.ini ("graphics_overhaul")
     bool enabled = true;    // the player's choice
+    bool default_on = true; // on until the player or the launcher switches it off (false: a mod that starts off, the Skater Trail)
     bool loaded = false;    // running now
 };
 // The mods this build has, in menu order (not running: for the launcher's settings and --mod).

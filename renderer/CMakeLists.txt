@@ -25,7 +25,7 @@ set(SKATE3_SHADER_SOURCES
   shaders/shadow_caster.vert shaders/shadow_quad.vert shaders/shadow_alias.frag shaders/shadow_post.frag
   shaders/ui.vert shaders/ui.frag
   shaders/ribbon.vert shaders/ribbon.frag shaders/ribbon_spline.frag shaders/ribbon_mark.frag shaders/ribbon_spline.vert shaders/particle.frag
-  shaders/ribbon_tube.vert shaders/ribbon_tube.frag
+  shaders/ribbon_tube.vert shaders/ribbon_tube.frag shaders/neon_path.vert
   shaders/font_label.vert shaders/font_label.frag
   shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/present.frag
   shaders/park_mask.frag shaders/park_edge.frag shaders/blur_masked.frag shaders/fisheye.frag

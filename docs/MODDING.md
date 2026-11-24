@@ -14,6 +14,7 @@ carry over.
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera. |
+| Skater Trail | `skater-trail` | `skater_trail` | A glowing neon trail behind your board, like the trail behind a leader you follow. Starts off. Its colour (your HUD colour by default, or one of 16), length (2 to 20 m), thickness and whether it lights the ground are its rows. |
 | HUD Colours | `hud-colours` | `hud_colours` | Recolours the HUD and every menu: text colour, glow colour, glow strength. The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
 
 With a mod off, the part of the game it touches is as the original.
@@ -28,6 +29,7 @@ graphics_overhaul = on
 hud_colours = on
 custom_logos = on
 clean_replays = on
+skater_trail = off
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -60,7 +62,8 @@ Game Settings > Mods > Graphics Overhaul:
   face turns soft and a little red instead of a hard grey line, and thin edges lit from behind (an ear, fingers) glow.
   A cheap stand-in, not real subsurface scattering: it costs next to nothing. Off = the game's own skin shading only.
 - Neon Indicators (On by default): the glowing markers in the world (the arrows over challenges, race chevrons and gates,
-  Party Play and online markers) become round neon tubes along the game's own shapes, white-hot in the middle, inside the
+  the trail behind a leader you follow, the arrow at the end of a follow, the glowing grind lines, Party Play and online
+  markers) become round neon tubes along the game's own shapes, white-hot in the middle, inside the
   game's own glow, with a small bloom round them (Night Lights > Light Bloom sets how much; 0 = none). They are real lights
   too: the ground, walls, your skater and people near an arrow take its colour (strongest at night, faint by day). Their
   colour is the game's (blue; a race finish stays red), or your HUD colour when HUD Colours has one. Off = the game's flat

@@ -742,6 +742,7 @@ struct DebugViewer::Impl {
     std::vector<RibbonVertex> draw_ribbons, draw_gizmo;
     std::vector<RibbonBatch> draw_ribbon_batches;
     std::vector<SplineBlock> draw_splines;
+    std::vector<NeonPath> draw_neon_paths;
     std::vector<LabelVertex> draw_labels;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> draw_board_changes;
     static bool render_thread_enabled() {
@@ -775,6 +776,8 @@ struct DebugViewer::Impl {
         draw_params.park_gizmo = draw_gizmo;
         draw_splines.assign(p.ribbon_splines.begin(), p.ribbon_splines.end());
         draw_params.ribbon_splines = draw_splines;
+        draw_neon_paths.assign(p.neon_paths.begin(), p.neon_paths.end());
+        draw_params.neon_paths = draw_neon_paths;
         draw_labels.assign(p.park_labels.begin(), p.park_labels.end());
         draw_params.park_labels = draw_labels;
         draw_board_changes.assign(p.board_vertex_changes.begin(), p.board_vertex_changes.end());
@@ -968,6 +971,7 @@ struct DebugViewer::Impl {
     std::vector<RibbonBatch> merged_ribbon_batches;
     std::vector<RibbonVertex> park_gizmo; // set_park_gizmo (the skate.Park axis gizmo pass)
     std::vector<SplineBlock> ribbon_splines; // set_ribbon_splines (spline_defaultVS constants)
+    std::vector<NeonPath> neon_paths;        // set_neon_paths
     std::vector<LabelVertex> park_labels;    // set_park_labels (the skate.Park ribbon labels)
     render::ScreenBlur screen_blur;
     std::optional<TransformSnapshot> snapshot;
@@ -2850,6 +2854,7 @@ struct DebugViewer::Impl {
         }
         params.park_gizmo = park_gizmo;
         params.ribbon_splines = ribbon_splines;
+        params.neon_paths = neon_paths;
         params.park_labels = park_labels;
         params.screen_blur = screen_blur;
         params.debug_on_top = on_top;
@@ -3179,7 +3184,7 @@ struct DebugViewer::Impl {
             q.show_collision = q.show_gizmos = false;
             q.debug_tested = {};
             q.debug_on_top = {};
-            q.ribbons = {}; q.ribbon_batches = {}; q.ribbon_splines = {};
+            q.ribbons = {}; q.ribbon_batches = {}; q.ribbon_splines = {}; q.neon_paths = {};
             q.park_gizmo = {}; q.park_labels = {};
             q.ui = {};
             q.screen_blur.enabled = false; q.park_items.blur.enabled = false;
@@ -3682,6 +3687,7 @@ void DebugViewer::set_world_ribbons(std::vector<RibbonVertex> vertices, std::vec
 void DebugViewer::set_particles(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->particle_vertices = std::move(vertices); impl_->particle_batches = std::move(batches); }
 void DebugViewer::set_park_gizmo(std::vector<RibbonVertex> vertices) { impl_->park_gizmo = std::move(vertices); }
 void DebugViewer::set_ribbon_splines(std::vector<SplineBlock> blocks) { impl_->ribbon_splines = std::move(blocks); }
+void DebugViewer::set_neon_paths(std::vector<NeonPath> paths) { impl_->neon_paths = std::move(paths); }
 void DebugViewer::set_park_labels(std::vector<LabelVertex> vertices) { impl_->park_labels = std::move(vertices); }
 void DebugViewer::set_ui_frame(std::vector<UiVertex> vertices, std::vector<UiBatch> batches) { impl_->ui_vertices = std::move(vertices); impl_->ui_batches = std::move(batches); }
 void DebugViewer::set_preview_visible(bool value){impl_->preview_visible=value;}
@@ -3709,6 +3715,10 @@ float DebugViewer::render_aspect() const { impl_->join_render();
 void DebugViewer::update_ui_texture(std::uint32_t slot, const assets::SkateTexture& texture) { impl_->join_render(); impl_->renderer->update_ui_texture(slot, texture); }
 void DebugViewer::request_close() { impl_->join_render(); impl_->window->close(); }
 std::uint64_t DebugViewer::presented_frames() const { return impl_->presented; }
+std::optional<std::array<float, 3>> DebugViewer::body_position(std::uint32_t stable_id) const {
+    if (const BodyTransform* b = impl_->body(stable_id)) return std::array<float, 3>{b->position[0], b->position[1], b->position[2]};
+    return std::nullopt;
+}
 double DebugViewer::frames_per_second() const { return impl_->fps; }
 std::uint64_t DebugViewer::validation_messages() const { impl_->join_render(); return impl_->renderer->validation_messages(); }
 

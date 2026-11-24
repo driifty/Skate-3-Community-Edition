@@ -123,6 +123,9 @@ const std::uint32_t ribbon_tube_vert_spv[] = // HOST Neon Indicators: a location
 const std::uint32_t ribbon_tube_frag_spv[] = // HOST Neon Indicators: the tube's neon shading
 #include "ribbon_tube.frag.spv.inc"
     ;
+const std::uint32_t neon_path_vert_spv[] = // HOST neon paths (render/ui.hpp NeonPath): the CPU-built tube, shaded by ribbon_tube.frag
+#include "neon_path.vert.spv.inc"
+    ;
 const std::uint32_t font_label_vert_spv[] = // skate.Park ribbon labels: 0x82805938's projection + font_FontVS
 #include "font_label.vert.spv.inc"
     ;
@@ -208,6 +211,8 @@ constexpr float neon_tube_radius = 0.25f;
 // choices.
 constexpr std::size_t host_max_neon = 6, host_neon_points_per = 5; // map.frag host_neon_*: the block's last 688 bytes
 constexpr float neon_light_range = 8.f, neon_light_soft = 0.6f, neon_light_strength = 7.5f; // x 2.5 after the user's first look
+// The neon paths' tubes (append_neon_path): quads round a tube, rings in each end cap.
+constexpr int neon_path_sides = 10, neon_path_cap_rings = 3;
 constexpr std::size_t map_extra_sampled_images = 8; // bindings 4..16, excluding samplers and buffers
 
 struct LampShadowFrame {
@@ -430,6 +435,82 @@ std::array<float, 3> neon_recolour(std::array<float, 3> c, const float* picked) 
         for (int k = 0; k < 3; ++k) c[k] = lo + chroma * picked[k];
     return c;
 }
+// A neon path's vertex (neon_path.vert): the tube's surface point, its outward normal, (along, fade, radius, intensity), the path's
+// own colour (w > 0) and texture.
+struct NeonVertex {
+    float position[3];
+    float normal[3];
+    float params[4];
+    float colour[4];
+    std::uint32_t texture;
+};
+// The tube round a neon path's centre line: a ring per point (frames carried along by parallel transport, so the tube does not
+// twist), round caps at both ends, the radius thinning to 35 % where the path fades out; quads whose two rings are both faded out
+// are left out. Triangle list.
+void append_neon_path(const NeonPath& path, std::vector<NeonVertex>& out) {
+    using V = std::array<float, 3>;
+    const std::size_t n = path.points.size();
+    if (n < 2 || !(path.radius > 0.f)) return;
+    const auto length = [](const V& v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+    const auto dot = [](const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    std::vector<V> centre(n), tangent(n), normal(n), binormal(n);
+    std::vector<float> along(n, 0.f), radius(n), fade(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& q = path.points[i];
+        centre[i] = {q.position[0], q.position[1], q.position[2]};
+        fade[i] = std::clamp(q.fade, 0.f, 1.f);
+        radius[i] = path.radius * (0.35f + 0.65f * fade[i]);
+        if (i) along[i] = along[i - 1] + length({centre[i][0] - centre[i - 1][0], centre[i][1] - centre[i - 1][1], centre[i][2] - centre[i - 1][2]});
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const V& a = centre[i > 0 ? i - 1 : i];
+        const V& b = centre[i + 1 < n ? i + 1 : i];
+        const V t{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const float l = length(t);
+        tangent[i] = l > 1e-6f ? V{t[0] / l, t[1] / l, t[2] / l} : i ? tangent[i - 1] : V{0.f, 0.f, 1.f};
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const V& t = tangent[i];
+        V v = i ? normal[i - 1] : (std::abs(t[1]) < 0.9f ? V{0.f, 1.f, 0.f} : V{1.f, 0.f, 0.f});
+        const float k = dot(v, t);
+        V w{v[0] - t[0] * k, v[1] - t[1] * k, v[2] - t[2] * k};
+        float l = length(w);
+        if (l < 1e-6f) { w = i ? normal[i - 1] : V{1.f, 0.f, 0.f}; l = length(w); }
+        normal[i] = {w[0] / l, w[1] / l, w[2] / l};
+        binormal[i] = {t[1] * normal[i][2] - t[2] * normal[i][1], t[2] * normal[i][0] - t[0] * normal[i][2], t[0] * normal[i][1] - t[1] * normal[i][0]};
+    }
+    struct Ring { std::size_t i; float cap; }; // cap: -1 .. 1, the end caps' quarter turn over the end (0 = the tube's own ring)
+    std::vector<Ring> rings;
+    for (int c = neon_path_cap_rings; c >= 1; --c) rings.push_back({0, -static_cast<float>(c) / neon_path_cap_rings});
+    for (std::size_t i = 0; i < n; ++i) rings.push_back({i, 0.f});
+    for (int c = 1; c <= neon_path_cap_rings; ++c) rings.push_back({n - 1, static_cast<float>(c) / neon_path_cap_rings});
+    const auto vertex = [&](const Ring& r, int side) {
+        const float angle = 6.2831853f * static_cast<float>(side) / neon_path_sides, turn = 1.5707963f * r.cap;
+        const V& t = tangent[r.i];
+        NeonVertex v{};
+        for (int k = 0; k < 3; ++k) {
+            const float ring = std::cos(angle) * normal[r.i][k] + std::sin(angle) * binormal[r.i][k];
+            v.normal[k] = std::cos(turn) * ring + std::sin(turn) * t[k];
+            v.position[k] = centre[r.i][k] + radius[r.i] * v.normal[k];
+        }
+        v.params[0] = along[r.i]; v.params[1] = fade[r.i]; v.params[2] = radius[r.i]; v.params[3] = 1.f;
+        for (int k = 0; k < 4; ++k) v.colour[k] = path.colour[k];
+        v.texture = path.texture;
+        out.push_back(v);
+    };
+    for (std::size_t r = 0; r + 1 < rings.size(); ++r) {
+        const Ring& a = rings[r];
+        const Ring& b = rings[r + 1];
+        if (fade[a.i] <= 0.f && fade[b.i] <= 0.f) continue;
+        for (int s = 0; s < neon_path_sides; ++s) {
+            vertex(a, s); vertex(b, s); vertex(b, s + 1);
+            vertex(a, s); vertex(b, s + 1); vertex(a, s + 1);
+        }
+    }
+}
+// A path's own colour is capped against this (the retail indicator blue, near enough) as a HUD colour is against its arrow's.
+constexpr std::array<float, 3> neon_reference_hue{0.3f, 0.6f, 1.f};
+
 // The HUD Colours mod's colour for the indicators (render::ui_palette: the glow colour, else the text colour), nullptr = retail.
 const float* neon_tint() {
     const auto& palette = ui_palette();
@@ -951,6 +1032,12 @@ struct VulkanRenderer::Impl {
     // (ribbon_tube.vert / .frag) in ribbon_spline_vs_layout, drawn after every ribbon pass, then their bloom shells.
     VkPipeline ribbon_tube_pipeline = VK_NULL_HANDLE;
     VkPipeline ribbon_tube_bloom_pipeline = VK_NULL_HANDLE; // the tubes' bloom shells: additive, depth tested, no depth write
+    // HOST neon paths (FrameParams::neon_paths): their tubes from the CPU (append_neon_path) in neon_path_layout (set 0 = the UI
+    // textures; push = RibbonPush + the camera and the bloom), shaded and bloomed as the tubes above.
+    VkPipelineLayout neon_path_layout = VK_NULL_HANDLE;
+    VkPipeline neon_path_pipeline = VK_NULL_HANDLE, neon_path_bloom_pipeline = VK_NULL_HANDLE;
+    std::array<Buffer, frames_in_flight> neon_path_vertices{};
+    std::vector<NeonVertex> neon_mesh; // this frame's (render worker)
     // The skate.Park ribbon labels (FrameParams::park_labels, font_label.vert / .frag, ribbon_layout's set 0 and push range).
     VkPipeline label_pipeline = VK_NULL_HANDLE;
     std::array<Buffer, frames_in_flight> label_vertices{};
@@ -2721,53 +2808,98 @@ struct VulkanRenderer::Impl {
                 if (draw_lamp_casters && lamps_lit && l.lamp_brightness > 0.f)
                     lamp_frame = fit_lamp_shadows(p.host_skater_bounds, u);
             }
-            if (l.neon_indicators && !p.ribbon_splines.empty() && !ui_hues.empty()) {
-                // ==== Neon Indicators ==== the arrows nearest the camera as lights: host_neon_points_per points along each tube in the
-                // tube's colour (its texture's, the HUD colour swapped in), squared: the lit result is the square root of the light, so
-                // the ground takes the tube's own blue (unsquared it came out near white). Only TU3's far fade dims it: an arrow faded out over the camera (its near fade, a
-                // sign-up you stand under) still lights the ground round you; one faded out in the distance lights nothing.
-                const auto tubes = neon_tube_list(p, ui_textures.size() - 1);
-                std::vector<std::pair<float, const NeonTube*>> nearest;
-                for (const NeonTube& t : tubes) {
-                    const SplineBlock& b = p.ribbon_splines[t.block];
-                    const float dx = b.mat_world[0][3] - p.camera_position.x, dy = b.mat_world[1][3] - p.camera_position.y,
-                                dz = b.mat_world[2][3] - p.camera_position.z;
-                    nearest.push_back({dx * dx + dy * dy + dz * dz, &t});
-                }
-                std::sort(nearest.begin(), nearest.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            if (!ui_hues.empty() && ((l.neon_indicators && !p.ribbon_splines.empty()) || !p.neon_paths.empty())) {
+                // ==== Neon Indicators ==== the glowing indicators nearest the camera as lights (map.frag host_neon_light): each location
+                // ribbon's tube (Neon Indicators) and each neon path (FrameParams::neon_paths) with a light, host_neon_points_per points
+                // along it, nearest first. Colour: the tube's (its texture's, the HUD colour swapped in; a path's own colour as it is),
+                // squared: the lit result is the square root of the light, so the ground takes the tube's own colour (unsquared it came
+                // out near white). A colour brighter to the eye than the retail one (lime, yellow, white against the blue) lights at
+                // most 1.5 x as brightly: uncapped (2.8 x for lime) the pool round the camera clipped near white (the user's Lighting
+                // folder, HUD glow Lime); at 1 x lime read olive. A location ribbon's light is dimmed only by TU3's FAR fade: one faded
+                // out over the camera (its near fade, a sign-up you stand under) still lights the ground round you.
+                struct NeonLight { float d2 = 0.f; float centre[3]{}; float points[host_neon_points_per][3]{}; float colour[3]{}; };
+                std::vector<NeonLight> lights;
                 const float* picked = neon_tint();
-                const auto& m = p.view_projection;
-                const auto sat_div = [](float a, float b) { return b == 0.f ? (a > 0.f ? 1.f : 0.f) : std::clamp(a / b, 0.f, 1.f); };
+                const auto luminance = [](const std::array<float, 3>& c) { return 0.2126f * c[0] * c[0] + 0.7152f * c[1] * c[1] + 0.0722f * c[2] * c[2]; };
+                const auto colour_of = [&](const std::array<float, 3>& retail, bool own, float strength, float (&out)[3]) {
+                    const auto hue = !own && picked ? neon_recolour(retail, picked) : retail;
+                    const float have = luminance(hue), limit = 1.5f * luminance(own ? neon_reference_hue : retail);
+                    const float cap = have > limit && have > 0.f ? limit / have : 1.f;
+                    for (int k = 0; k < 3; ++k) out[k] = hue[static_cast<std::size_t>(k)] * hue[static_cast<std::size_t>(k)] * cap * strength;
+                };
+                const auto texture_hue = [&](std::uint32_t texture) {
+                    return texture < ui_hues.size() ? ui_hues[texture] : neon_reference_hue;
+                };
+                const auto place = [&](NeonLight& light) {
+                    const float dx = light.centre[0] - p.camera_position.x, dy = light.centre[1] - p.camera_position.y, dz = light.centre[2] - p.camera_position.z;
+                    light.d2 = dx * dx + dy * dy + dz * dz;
+                };
+                if (l.neon_indicators) {
+                    const auto& m = p.view_projection;
+                    const auto sat_div = [](float a, float b) { return b == 0.f ? (a > 0.f ? 1.f : 0.f) : std::clamp(a / b, 0.f, 1.f); };
+                    for (const NeonTube& tube : neon_tube_list(p, ui_textures.size() - 1)) {
+                        const SplineBlock& b = p.ribbon_splines[tube.block];
+                        NeonLight light;
+                        for (int r = 0; r < 3; ++r) light.centre[r] = b.mat_world[r][3];
+                        const float z = m[3] * light.centre[0] + m[7] * light.centre[1] + m[11] * light.centre[2] + m[15] - m[14]; // ribbon_spline.vert z_clip
+                        const float fade = 1.f - sat_div(z - b.clip_values[2], b.clip_values[3]);
+                        if (!(fade > 0.f)) continue;
+                        colour_of(texture_hue(tube.texture), false, neon_light_strength * fade / static_cast<float>(host_neon_points_per), light.colour);
+                        for (std::size_t j = 0; j < host_neon_points_per; ++j) {
+                            const float x = tube.first + (tube.last - tube.first) * (static_cast<float>(j) + 0.5f) / host_neon_points_per;
+                            const auto q = neon_curve_point(b, x);
+                            for (int r = 0; r < 3; ++r) light.points[j][r] = q[static_cast<std::size_t>(r)];
+                        }
+                        place(light);
+                        lights.push_back(light);
+                    }
+                }
+                for (const NeonPath& path : p.neon_paths) {
+                    // the lit part of the path (a point with any fade), its points spread evenly along it, its mean fade as the strength
+                    const auto& q = path.points;
+                    if (!(path.light > 0.f) || q.size() < 2) continue;
+                    std::size_t i0 = q.size(), i1 = 0;
+                    for (std::size_t i = 0; i < q.size(); ++i) if (q[i].fade > 0.02f) { i0 = std::min(i0, i); i1 = i; }
+                    if (i0 > i1) continue;
+                    std::vector<float> run(1, 0.f);
+                    for (std::size_t i = i0 + 1; i <= i1; ++i)
+                        run.push_back(run.back() + std::hypot(q[i].position[0] - q[i - 1].position[0], q[i].position[1] - q[i - 1].position[1],
+                                                              q[i].position[2] - q[i - 1].position[2]));
+                    NeonLight light;
+                    float fade_sum = 0.f;
+                    for (std::size_t j = 0; j < host_neon_points_per; ++j) {
+                        const float want = run.back() * (static_cast<float>(j) + 0.5f) / host_neon_points_per;
+                        std::size_t s = 0;
+                        while (s + 1 < run.size() && run[s + 1] < want) ++s;
+                        const std::size_t a = i0 + s, c = std::min(a + 1, i1);
+                        const float span = s + 1 < run.size() ? run[s + 1] - run[s] : 0.f;
+                        const float t = span > 1e-6f ? std::clamp((want - run[s]) / span, 0.f, 1.f) : 0.f;
+                        for (int r = 0; r < 3; ++r) {
+                            light.points[j][r] = q[a].position[r] + (q[c].position[r] - q[a].position[r]) * t;
+                            light.centre[r] += light.points[j][r] / host_neon_points_per;
+                        }
+                        fade_sum += q[a].fade + (q[c].fade - q[a].fade) * t;
+                    }
+                    const bool own = path.colour[3] > 0.f;
+                    std::array<float, 3> hue = own ? std::array<float, 3>{path.colour[0], path.colour[1], path.colour[2]} : texture_hue(path.texture);
+                    if (own) { const float top = std::max({hue[0], hue[1], hue[2], 1e-3f}); for (float& c : hue) c /= top; }
+                    colour_of(hue, own, neon_light_strength * path.light * (fade_sum / host_neon_points_per) / static_cast<float>(host_neon_points_per),
+                              light.colour);
+                    place(light);
+                    lights.push_back(light);
+                }
+                std::sort(lights.begin(), lights.end(), [](const NeonLight& a, const NeonLight& b) { return a.d2 < b.d2; });
                 std::size_t count = 0;
-                for (const auto& [d2, tube] : nearest) {
+                for (const NeonLight& light : lights) {
                     if (count >= host_max_neon) break;
-                    const SplineBlock& b = p.ribbon_splines[tube->block];
-                    const float centre[3]{b.mat_world[0][3], b.mat_world[1][3], b.mat_world[2][3]};
-                    const float z = m[3] * centre[0] + m[7] * centre[1] + m[11] * centre[2] + m[15] - m[14]; // ribbon_spline.vert z_clip
-                    const float* c = b.clip_values;
-                    const float fade = 1.f - sat_div(z - c[2], c[3]);
-                    if (!(fade > 0.f)) continue;
-                    const auto retail = tube->texture < ui_hues.size() ? ui_hues[tube->texture] : std::array<float, 3>{0.3f, 0.6f, 1.f};
-                    const auto hue = picked ? neon_recolour(retail, picked) : retail;
-                    const float strength = neon_light_strength * fade / static_cast<float>(host_neon_points_per);
                     float reach = 0.f;
                     for (std::size_t j = 0; j < host_neon_points_per; ++j) {
-                        const float x = tube->first + (tube->last - tube->first) * (static_cast<float>(j) + 0.5f) / host_neon_points_per;
-                        const auto q = neon_curve_point(b, x);
                         float* out = u.host_neon_points[count * host_neon_points_per + j];
-                        out[0] = q[0]; out[1] = q[1]; out[2] = q[2];
-                        reach = std::max(reach, std::hypot(q[0] - centre[0], q[1] - centre[1], q[2] - centre[2]));
+                        for (int r = 0; r < 3; ++r) out[r] = light.points[j][r];
+                        reach = std::max(reach, std::hypot(out[0] - light.centre[0], out[1] - light.centre[1], out[2] - light.centre[2]));
                     }
-                    u.host_neon_arrows[count][0] = centre[0]; u.host_neon_arrows[count][1] = centre[1]; u.host_neon_arrows[count][2] = centre[2];
+                    for (int r = 0; r < 3; ++r) { u.host_neon_arrows[count][r] = light.centre[r]; u.host_neon_colours[count][r] = light.colour[r]; }
                     u.host_neon_arrows[count][3] = reach + neon_light_range;
-                    // a HUD colour brighter to the eye than the arrow's own (lime, yellow, white against the blue) lights at most 1.5 x
-                    // as brightly: uncapped (2.8 x for lime) the pool round the camera pulled TU3's auto exposure down for the whole
-                    // picture (the user's Lighting folder, HUD glow Lime); at 1 x lime read olive
-                    std::array<float, 3> light{hue[0] * hue[0], hue[1] * hue[1], hue[2] * hue[2]};
-                    const auto luminance = [](const std::array<float, 3>& c) { return 0.2126f * c[0] * c[0] + 0.7152f * c[1] * c[1] + 0.0722f * c[2] * c[2]; };
-                    const float own = luminance(hue), limit = 1.5f * luminance(retail);
-                    const float cap = own > limit && own > 0.f ? limit / own : 1.f;
-                    for (int k = 0; k < 3; ++k) u.host_neon_colours[count][k] = light[static_cast<std::size_t>(k)] * cap * strength;
                     ++count;
                 }
                 u.host_neon_params[0] = static_cast<float>(count);
@@ -3946,12 +4078,15 @@ struct VulkanRenderer::Impl {
         if (ribbon_spline_layout) vkDestroyPipelineLayout(device, ribbon_spline_layout, nullptr);
         ribbon_spline_layout = VK_NULL_HANDLE;
         for (VkPipeline* p : {&ribbon_spline_vs_pipelines[0][0], &ribbon_spline_vs_pipelines[0][1], &ribbon_spline_vs_pipelines[1][0],
-                              &ribbon_spline_vs_pipelines[1][1], &ribbon_spline_vs_mark_pipeline, &ribbon_tube_pipeline, &ribbon_tube_bloom_pipeline, &label_pipeline}) {
+                              &ribbon_spline_vs_pipelines[1][1], &ribbon_spline_vs_mark_pipeline, &ribbon_tube_pipeline, &ribbon_tube_bloom_pipeline, &neon_path_pipeline,
+                              &neon_path_bloom_pipeline, &label_pipeline}) {
             if (*p) vkDestroyPipeline(device, *p, nullptr);
             *p = VK_NULL_HANDLE;
         }
         if (ribbon_spline_vs_layout) vkDestroyPipelineLayout(device, ribbon_spline_vs_layout, nullptr);
         ribbon_spline_vs_layout = VK_NULL_HANDLE;
+        if (neon_path_layout) vkDestroyPipelineLayout(device, neon_path_layout, nullptr);
+        neon_path_layout = VK_NULL_HANDLE;
         if (spline_block_pool) vkDestroyDescriptorPool(device, spline_block_pool, nullptr); // frees spline_block_sets
         spline_block_pool = VK_NULL_HANDLE;
         spline_block_sets.fill(VK_NULL_HANDLE);
@@ -5435,6 +5570,32 @@ struct VulkanRenderer::Impl {
                                                        VK_NULL_HANDLE, false, false, VK_COMPARE_OP_GREATER_OR_EQUAL,
                                                        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT,
                                                        &blends[0]);
+            { // HOST neon paths: the same two states as the tubes (alpha + depth write, then the additive bloom), their own vertices
+                const VkPushConstantRange neon_range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 112};
+                VkPipelineLayoutCreateInfo neon_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+                neon_info.setLayoutCount = 1;
+                neon_info.pSetLayouts = &ui_set_layout;
+                neon_info.pushConstantRangeCount = 1;
+                neon_info.pPushConstantRanges = &neon_range;
+                check(vkCreatePipelineLayout(device, &neon_info, nullptr, &neon_path_layout), "vkCreatePipelineLayout(neon paths)");
+                const VkVertexInputBindingDescription neon_binding{0, sizeof(NeonVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+                const VkVertexInputAttributeDescription neon_attributes[] = {
+                    {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(NeonVertex, position)},
+                    {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(NeonVertex, normal)},
+                    {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(NeonVertex, params)},
+                    {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(NeonVertex, colour)},
+                    {4, 0, VK_FORMAT_R32_UINT, offsetof(NeonVertex, texture)}};
+                neon_path_pipeline = make_pipeline(neon_path_vert_spv, ribbon_tube_frag_spv, neon_binding, neon_attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                                   true, false, neon_path_layout, false, true, VK_CULL_MODE_NONE, false, VK_NULL_HANDLE,
+                                                   false, false, VK_COMPARE_OP_GREATER_OR_EQUAL,
+                                                   VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+                                                   &blends[1]);
+                neon_path_bloom_pipeline = make_pipeline(neon_path_vert_spv, ribbon_tube_frag_spv, neon_binding, neon_attributes,
+                                                         VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, false, neon_path_layout, false, true,
+                                                         VK_CULL_MODE_NONE, false, VK_NULL_HANDLE, false, false, VK_COMPARE_OP_GREATER_OR_EQUAL,
+                                                         VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT,
+                                                         &blends[0]);
+            }
             // The ribbon labels (0x82869488 -> cFont 0x82808388, RECOVERED, research/park_editor/remaining.md 6.3.2): the font effect's
             // technique 0x77D60133 (0x828093F0: test depth, write depth, font type 2; pass table 0x82CDB7E0): depth-stencil 8307DDA8
             // (82CF5A10: LESSEQUAL -> reverse-Z GREATER_OR_EQUAL, z write, no stencil), blend 8307DEBC (SRC_ALPHA / INV_SRC_ALPHA, colour
@@ -5921,6 +6082,26 @@ struct VulkanRenderer::Impl {
             check(vkMapMemory(device, rb.memory, 0, need, 0, &mapped), "vkMapMemory(ribbons)");
             std::memcpy(mapped, p.ribbons.data(), static_cast<std::size_t>(need));
             vkUnmapMemory(device, rb.memory);
+        }
+        // HOST neon paths: this frame's tubes round their centre lines (append_neon_path), drawn after the ribbons
+        std::uint32_t neon_path_count = 0;
+        if (!p.neon_paths.empty() && neon_path_pipeline && ui_set) {
+            neon_mesh.clear();
+            for (const NeonPath& path : p.neon_paths) append_neon_path(path, neon_mesh);
+            if (!neon_mesh.empty()) {
+                Buffer& nb = neon_path_vertices[frame];
+                const VkDeviceSize need = neon_mesh.size() * sizeof(NeonVertex);
+                if (nb.size < need) {
+                    destroy(nb);
+                    nb = make_buffer(std::max<VkDeviceSize>(need * 2, 64 * 1024), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                }
+                void* mapped = nullptr;
+                check(vkMapMemory(device, nb.memory, 0, need, 0, &mapped), "vkMapMemory(neon paths)");
+                std::memcpy(mapped, neon_mesh.data(), static_cast<std::size_t>(need));
+                vkUnmapMemory(device, nb.memory);
+                neon_path_count = static_cast<std::uint32_t>(neon_mesh.size());
+            }
         }
         // HOST Neon Indicators (Graphics Overhaul, HostLighting::neon_indicators): the tubes to draw, (block, vertex count).
         std::vector<std::pair<std::uint32_t, std::uint32_t>> neon_tubes;
@@ -6477,6 +6658,27 @@ struct VulkanRenderer::Impl {
                 }
             }
             if (spline_sets_bound) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ribbon_layout, 0, 1, &ui_set, 0, nullptr);
+        }
+        if (neon_path_count && neon_path_pipeline && neon_path_layout && ui_set) {
+            // HOST neon paths (the follow trail, the follow endpoint arrow, objective splines, a skater's trail): after the ribbons (their
+            // glow strips glow round them), then their bloom (Light Bloom 0: none)
+            struct NeonPush { float view_projection[16]; std::uint32_t sampler_id, program, mask, pad; float tint[4]; float camera[4]; } np{};
+            std::memcpy(np.view_projection, push.view_projection, sizeof np.view_projection);
+            std::memcpy(np.tint, ribbon_tint, sizeof np.tint);
+            np.sampler_id = 1u; // u runs along the path (repeat), as the trail's strip samples it
+            np.camera[0] = p.camera_position.x; np.camera[1] = p.camera_position.y; np.camera[2] = p.camera_position.z;
+            np.camera[3] = std::clamp(host_lighting().light_bloom, 0.f, 2.f);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, neon_path_layout, 0, 1, &ui_set, 0, nullptr);
+            vkCmdBindVertexBuffers(cb, 0, 1, &neon_path_vertices[frame].buffer, &zero);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, neon_path_pipeline);
+            vkCmdPushConstants(cb, neon_path_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof np, &np);
+            vkCmdDraw(cb, neon_path_count, 1, 0, 0);
+            if (neon_path_bloom_pipeline && np.camera[3] > 0.f) {
+                np.program = 1u;
+                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, neon_path_bloom_pipeline);
+                vkCmdPushConstants(cb, neon_path_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof np, &np);
+                vkCmdDraw(cb, neon_path_count, 1, 0, 0);
+            }
         }
         checkpoint(14);
         if (!p.park_gizmo.empty() && gizmo_pipeline && ui_set) {
@@ -7048,6 +7250,7 @@ struct VulkanRenderer::Impl {
                 if (debug_mapped[i]) vkUnmapMemory(device, debug_lines[i].memory);
                 destroy(ui_vertices[i]);
                 destroy(ribbon_vertices[i]);
+                destroy(neon_path_vertices[i]);
                 destroy(gizmo_vertices[i]);
                 destroy(overlay_vertices[i]); // ==== replay-camera-menu ====
                 destroy(backdrop_vertices[i]); // ==== skater photo ====

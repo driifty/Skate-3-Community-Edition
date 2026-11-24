@@ -23,6 +23,29 @@ port keeps those exactly and adds to them.
   light, the custom sky's night tint and the plain path, as the street lamps' share), and characters / boards / props (a lit side,
   the light off the ground and a highlight, as host_lamp_dynamic). Fully at night, 15 % by day (host_night).
 
+## Neon paths: the follow trails and the Skater Trail mod (user: "your missing it on like trails tho, like behind reda", "do it for
+## everytime this kinda rending is used", and "allow the user to enable a trail on there own skater ... a seperate mod")
+
+- The other glowing indicators are not SplineBlocks: tools/deck_viewer/follow_trail.hpp builds CPU strips from a centre line for
+  the leader's trail (Trail::build), the follow endpoint arrow (the arrow at the end of a follow, MISSION_ENDPOINT) and the
+  objective splines (film_univ_05's glowing grind line). While Neon Indicators is on, main.cpp points `follow_trail::neon_sink`
+  at the frame's list and build_strip adds each centre line (its fades, its colour texture) as a `render::NeonPath`; the strips
+  are drawn as before.
+- render::NeonPath (ui.hpp): points with a fade, a texture (HUD swap as the ribbons') or an own colour, a radius (0.35 x the
+  strip's half width), a light share (the leader's trail 0.6, an arrow 1). FrameParams::neon_paths, DebugViewer::set_neon_paths
+  (main.cpp hands the frame's list over once a frame, before the Replay Editor block).
+- vk_renderer.cpp append_neon_path: the tube on the CPU (10 sides, parallel-transport frames, 3-ring round caps, thinning to 35 %
+  where it fades); neon_path.vert + ribbon_tube.frag (its own colour wins over the texture's), alpha + depth then the additive
+  bloom (neon_path_layout: push = RibbonPush + camera and bloom). Drawn after the ribbon pass, so also with no ribbons at all.
+- The lights: arrows and paths share the 6 slots, nearest first; a path's 5 points spread along its lit part, its mean fade x its
+  light share as the strength; an own colour is capped at 1.5 x the reference blue's luminance.
+- Skater Trail (modding/src/builtin_mods.cpp SkaterTrail, assets::HostSkaterTrail): its own mod, the first that starts off
+  (ModInfo::default_on false; local/mods.txt keeps "on skater-trail" when switched on; config.ini `skater_trail = off`). Rows:
+  Trail Colour (HUD Colour, Blue, 15 swatches), Trail Length (2..20 m, 6), Trail Thickness (Thin / Medium / Thick: 2 / 3.5 /
+  5.5 cm), Trail Light. main.cpp records the board body (options.board_body_id) every 10 cm, starts again after a 5 m jump,
+  smooths it (Catmull-Rom, 3 samples a span) to the board, fades it by the distance back (length) and by age (2.5 s: a board that
+  stops leaves no trail); light share 0.5. Not during the Replay Editor.
+
 ## The light (vk_renderer.cpp write_shadow_uniform, map.frag host_neon_light / host_neon_dynamic)
 
 - ShadowUniform + host_neon_params / arrows[6] / colours[6] / points[30] (688 bytes: the block is 15 648 bytes without them and
