@@ -290,6 +290,7 @@ class GraphicsOverhaul final : public Mod {
     struct Settings {
         bool lighting = false, shadows = true, sky_lighting = true, debug_camera = false, reflections = true;
         bool skin = true;            // Subsurface Skin: the skater's skin scatters light (map.frag host_skin_scatter)
+        bool neon = true;            // Neon Indicators: the location ribbons (challenge arrows) as glowing tubes (ribbon_tube.vert)
         std::string sky;             // a file in skies/, "" = the game's sky
         double rotation = 0;         // degrees
         double brightness = 0;       // -8..2 stops, 0 = automatic
@@ -320,6 +321,7 @@ class GraphicsOverhaul final : public Mod {
         storage.set("lamp_size", static_cast<double>(cfg_.lamp_size));
         storage.set("fog", cfg_.fog); storage.set("bloom_level", cfg_.bloom);
         storage.set("subsurface_skin", cfg_.skin);
+        storage.set("neon_indicators", cfg_.neon);
         storage.save();
     }
     template <std::size_t N> static int index_of(const char* const (&names)[N], const std::string& value, int fallback) {
@@ -333,6 +335,7 @@ class GraphicsOverhaul final : public Mod {
         g.sky_lighting = cfg_.sky_lighting;
         g.live_reflections = cfg_.reflections;
         g.subsurface_skin = cfg_.skin;
+        g.neon_indicators = cfg_.neon;
         g.light_bloom = static_cast<float>(std::clamp(cfg_.bloom / 5.0, 0.0, 2.0));
         g.fog = index_of(kFogModes, cfg_.fog, g.fog);
         const int mode = cfg_.lamp_editor ? 1 : index_of(kLampModes, cfg_.lamps, 0); // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
@@ -638,6 +641,7 @@ public:
         cfg_.fog = storage.text("fog", "light");
         cfg_.bloom = storage.number("bloom_level", 5);
         cfg_.skin = storage.flag("subsurface_skin", true);
+        cfg_.neon = storage.flag("neon_indicators", true);
         apply();
 
         std::vector<std::string> rotations;
@@ -648,6 +652,7 @@ public:
             toggle("Dynamic Shadows", &Settings::shadows),
             toggle("Live Reflections", &Settings::reflections),
             toggle("Subsurface Skin", &Settings::skin),
+            toggle("Neon Indicators", &Settings::neon),
             submenu_row("Sky & Fog", "sky"),
             submenu_row("Night Lights", "night"),
             submenu_row("Lamp Editor", "editor"),
@@ -685,7 +690,7 @@ public:
         g.dynamic_lighting = retail.dynamic_lighting; g.dynamic_shadows = retail.dynamic_shadows; g.sky.clear();
         g.sky_lighting = retail.sky_lighting; g.sky_rotation = retail.sky_rotation; g.sky_brightness = retail.sky_brightness;
         g.street_lamps = retail.street_lamps; g.lamp_brightness = retail.lamp_brightness;
-        g.live_reflections = retail.live_reflections; g.subsurface_skin = retail.subsurface_skin;
+        g.live_reflections = retail.live_reflections; g.subsurface_skin = retail.subsurface_skin; g.neon_indicators = retail.neon_indicators;
         g.fog = retail.fog; g.light_bloom = retail.light_bloom;
         g.debug_camera = false;
         assets::set_host_graphics(g);
@@ -764,9 +769,10 @@ const std::vector<Entry>& entries() {
             "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them "
             "under Custom Logos. Also adds Control Settings > Mouse Lock.",
             make_mod<CustomLogos>);
-        add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.10.0",
+        add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.11.0",
             "Dynamic lighting and shadows, custom HDRI skies (drop an .hdr or .exr on the game), street lamps that light up at night, live "
-            "reflections, skin that scatters light, a street lamp and spotlight editor, fog and light bloom and a free debug camera. Game "
+            "reflections, skin that scatters light, challenge arrows as glowing neon tubes, a street lamp and spotlight editor, fog and light "
+            "bloom and a free debug camera. Game "
             "Settings > Mods > Graphics Overhaul and Control Settings > Debug Camera.",
             make_mod<GraphicsOverhaul>);
         add("hud-colours", "hud_colours", "HUD Colours", "1.0.0",

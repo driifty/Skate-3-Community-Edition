@@ -117,6 +117,12 @@ const std::uint32_t ribbon_mark_frag_spv[] = // skate.Park foreground ribbons' s
 const std::uint32_t ribbon_spline_vert_spv[] = // skate.Park location ribbons: TU3's spline_defaultVS (RibbonBatch::spline_block)
 #include "ribbon_spline.vert.spv.inc"
     ;
+const std::uint32_t ribbon_tube_vert_spv[] = // HOST Neon Indicators: a location ribbon's curve as a tube (no vertex buffer)
+#include "ribbon_tube.vert.spv.inc"
+    ;
+const std::uint32_t ribbon_tube_frag_spv[] = // HOST Neon Indicators: the tube's neon shading
+#include "ribbon_tube.frag.spv.inc"
+    ;
 const std::uint32_t font_label_vert_spv[] = // skate.Park ribbon labels: 0x82805938's projection + font_FontVS
 #include "font_label.vert.spv.inc"
     ;
@@ -193,6 +199,10 @@ constexpr std::size_t host_max_glows = 16; // map.frag host_glows[16] (a custom 
 constexpr std::size_t host_max_lamps = 64, host_max_lamp_heads = 64;
 constexpr int host_lamp_grid_size = 16, host_halo_bands = 32; // map.frag ShadowFrame
 constexpr std::uint32_t host_lamp_shadow_tiles = 3;
+// HOST Neon Indicators (ribbon_tube.vert kSides / kCap): quads round a tube, rings in each end cap; the tube's radius as a share of
+// the ribbon's half width (about the bright middle of its glow strip; the strip's glow stays round it).
+constexpr std::uint32_t neon_tube_sides = 16, neon_tube_cap_rings = 4;
+constexpr float neon_tube_radius = 0.25f;
 constexpr std::size_t map_extra_sampled_images = 8; // bindings 4..16, excluding samplers and buffers
 
 struct LampShadowFrame {
@@ -810,6 +820,10 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout ribbon_spline_vs_layout = VK_NULL_HANDLE;
     VkPipeline ribbon_spline_vs_pipelines[2][2]{};
     VkPipeline ribbon_spline_vs_mark_pipeline = VK_NULL_HANDLE;
+    // HOST (Graphics Overhaul's Neon Indicators, HostLighting::neon_indicators): each location ribbon's curve as a glowing tube
+    // (ribbon_tube.vert / .frag) in ribbon_spline_vs_layout, drawn after every ribbon pass, then their bloom shells.
+    VkPipeline ribbon_tube_pipeline = VK_NULL_HANDLE;
+    VkPipeline ribbon_tube_bloom_pipeline = VK_NULL_HANDLE; // the tubes' bloom shells: additive, depth tested, no depth write
     // The skate.Park ribbon labels (FrameParams::park_labels, font_label.vert / .frag, ribbon_layout's set 0 and push range).
     VkPipeline label_pipeline = VK_NULL_HANDLE;
     std::array<Buffer, frames_in_flight> label_vertices{};
@@ -3752,7 +3766,7 @@ struct VulkanRenderer::Impl {
         if (ribbon_spline_layout) vkDestroyPipelineLayout(device, ribbon_spline_layout, nullptr);
         ribbon_spline_layout = VK_NULL_HANDLE;
         for (VkPipeline* p : {&ribbon_spline_vs_pipelines[0][0], &ribbon_spline_vs_pipelines[0][1], &ribbon_spline_vs_pipelines[1][0],
-                              &ribbon_spline_vs_pipelines[1][1], &ribbon_spline_vs_mark_pipeline, &label_pipeline}) {
+                              &ribbon_spline_vs_pipelines[1][1], &ribbon_spline_vs_mark_pipeline, &ribbon_tube_pipeline, &ribbon_tube_bloom_pipeline, &label_pipeline}) {
             if (*p) vkDestroyPipeline(device, *p, nullptr);
             *p = VK_NULL_HANDLE;
         }
@@ -5109,7 +5123,8 @@ struct VulkanRenderer::Impl {
         ui_pipeline = make_pipeline(ui_vert_spv, ui_frag_spv, binding, attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
                                     false, true, ui_layout, true, false);
         // Ribbons: scene pass (multisampled, depth attachment), depth test without depth write, both sides.
-        VkPushConstantRange ribbon_range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80};
+        // + 16: the HUD Colours tint of the spline ribbons and tubes (RibbonPush::tint; ribbon_spline.frag, ribbon_tube.frag)
+        VkPushConstantRange ribbon_range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 96};
         layout_info.pPushConstantRanges = &ribbon_range;
         check(vkCreatePipelineLayout(device, &layout_info, nullptr, &ribbon_layout), "vkCreatePipelineLayout(ribbons)");
         const VkVertexInputBindingDescription ribbon_binding{0, sizeof(RibbonVertex), VK_VERTEX_INPUT_RATE_VERTEX};
@@ -5226,6 +5241,18 @@ struct VulkanRenderer::Impl {
             ribbon_spline_vs_mark_pipeline = make_pipeline(ribbon_spline_vert_spv, ribbon_mark_frag_spv, ribbon_binding, spline_attributes,
                                                            VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, false, false, ribbon_spline_vs_layout, false, false,
                                                            VK_CULL_MODE_NONE);
+            // HOST Neon Indicators: no vertex input (ribbon_tube.vert builds the tube from gl_VertexIndex), depth test and write,
+            // SRC_ALPHA / INV_SRC_ALPHA (alpha = sqrt of TU3's clip fade); the tube's far half is discarded, so no culling is needed.
+            ribbon_tube_pipeline = make_pipeline(ribbon_tube_vert_spv, ribbon_tube_frag_spv, ribbon_binding, {}, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                                 true, false, ribbon_spline_vs_layout, false, true, VK_CULL_MODE_NONE, false, VK_NULL_HANDLE,
+                                                 false, false, VK_COMPARE_OP_GREATER_OR_EQUAL,
+                                                 VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+                                                 &blends[1]);
+            ribbon_tube_bloom_pipeline = make_pipeline(ribbon_tube_vert_spv, ribbon_tube_frag_spv, ribbon_binding, {}, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                                       false, false, ribbon_spline_vs_layout, false, true, VK_CULL_MODE_NONE, false,
+                                                       VK_NULL_HANDLE, false, false, VK_COMPARE_OP_GREATER_OR_EQUAL,
+                                                       VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT,
+                                                       &blends[0]);
             // The ribbon labels (0x82869488 -> cFont 0x82808388, RECOVERED, research/park_editor/remaining.md 6.3.2): the font effect's
             // technique 0x77D60133 (0x828093F0: test depth, write depth, font type 2; pass table 0x82CDB7E0): depth-stencil 8307DDA8
             // (82CF5A10: LESSEQUAL -> reverse-Z GREATER_OR_EQUAL, z write, no stencil), blend 8307DEBC (SRC_ALPHA / INV_SRC_ALPHA, colour
@@ -5713,6 +5740,8 @@ struct VulkanRenderer::Impl {
             std::memcpy(mapped, p.ribbons.data(), static_cast<std::size_t>(need));
             vkUnmapMemory(device, rb.memory);
         }
+        // HOST Neon Indicators (Graphics Overhaul, HostLighting::neon_indicators): the tubes to draw, (block, vertex count).
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> neon_tubes;
         if (spline_vs_ready && ui_set) { // the spline_defaultVS constants (one SplineBlock per location ribbon), set 2 of the frame
             Buffer& sb = spline_blocks[frame];
             const VkDeviceSize need = p.ribbon_splines.size_bytes();
@@ -5721,9 +5750,57 @@ struct VulkanRenderer::Impl {
                 sb = make_buffer(std::max<VkDeviceSize>(need * 2, 64 * 1024), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
             }
+            std::vector<SplineBlock> blocks(p.ribbon_splines.begin(), p.ribbon_splines.end());
+            const HostLighting lighting = host_lighting();
+            if (ribbon_tube_pipeline && lighting.neon_indicators) {
+                // One tube per ribbon with a default (glow) pass: along the parameters its strip covers where the curve moves (1 .. n + 3:
+                // control points 0..3 are all P0 and the last four all E_n-1; Spline::InitFromSplineHeader), one ring a strip step.
+                const std::size_t texture_count = ui_textures.size() - 1;
+                std::vector<char> done(blocks.size(), 0);
+                for (const RibbonBatch& batch : p.ribbon_batches) {
+                    if (batch.program != RibbonProgram::spline_default || !spline_vs(batch) || !drawable(batch) || batch.vertex_count < 4 ||
+                        done[batch.spline_block])
+                        continue;
+                    done[batch.spline_block] = 1;
+                    const RibbonVertex* v = p.ribbons.data() + batch.first_vertex;
+                    if (v[0].texture >= texture_count) continue;
+                    SplineBlock& b = blocks[batch.spline_block];
+                    const float step = v[2].position[0] - v[0].position[0];
+                    const float end = v[batch.vertex_count - 2].position[0] + step; // n + 4: the stream's last pair, one step on
+                    const float first = 1.001f, last = end - 1.001f;
+                    if (!(step > 0.f) || !(last > first + step)) continue;
+                    const int rings = std::clamp(static_cast<int>(std::ceil((last - first) / step)) + 1, 2, 4096);
+                    // the cross-section's frame: the shape's thinnest local axis over its control points (n + 7 of them), in world space
+                    const int count = std::clamp(static_cast<int>(end) + 3, 4, 71);
+                    float lo[3]{b.cp[0][0], b.cp[0][1], b.cp[0][2]}, hi[3]{lo[0], lo[1], lo[2]};
+                    for (int i = 1; i < count; ++i)
+                        for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], b.cp[i][a]); hi[a] = std::max(hi[a], b.cp[i][a]); }
+                    int thin = 0;
+                    for (int a = 1; a < 3; ++a) if (hi[a] - lo[a] < hi[thin] - lo[thin]) thin = a;
+                    float length[3]{};
+                    for (int a = 0; a < 3; ++a)
+                        length[a] = std::sqrt(b.mat_world[0][a] * b.mat_world[0][a] + b.mat_world[1][a] * b.mat_world[1][a] + b.mat_world[2][a] * b.mat_world[2][a]);
+                    const float scale = (length[0] + length[1] + length[2]) / 3.f;
+                    const float radius = neon_tube_radius * std::abs(b.pos_offset[1][2]) * scale; // pos_offset[1] = (0, 0, the half width)
+                    if (!(radius > 0.f) || !(length[thin] > 1e-6f)) continue;
+                    for (int r = 0; r < 3; ++r) b.host_tube[0][r] = b.mat_world[r][thin] / length[thin];
+                    b.host_tube[0][3] = radius;
+                    b.host_tube[1][0] = first;
+                    b.host_tube[1][1] = last;
+                    b.host_tube[1][2] = static_cast<float>(rings);
+                    std::memcpy(&b.host_tube[1][3], &v[0].texture, sizeof(float));
+                    b.host_tube[2][0] = p.camera_position.x;
+                    b.host_tube[2][1] = p.camera_position.y;
+                    b.host_tube[2][2] = p.camera_position.z;
+                    b.host_tube[2][3] = b.intensity[0];
+                    b.host_tube[3][0] = std::clamp(lighting.light_bloom, 0.f, 2.f);
+                    neon_tubes.push_back({batch.spline_block,
+                                          (static_cast<std::uint32_t>(rings) - 1u + 2u * neon_tube_cap_rings) * neon_tube_sides * 6u});
+                }
+            }
             void* mapped = nullptr;
             check(vkMapMemory(device, sb.memory, 0, need, 0, &mapped), "vkMapMemory(spline blocks)");
-            std::memcpy(mapped, p.ribbon_splines.data(), static_cast<std::size_t>(need));
+            std::memcpy(mapped, blocks.data(), static_cast<std::size_t>(need));
             vkUnmapMemory(device, sb.memory);
             const VkDescriptorBufferInfo block_info{sb.buffer, 0, VK_WHOLE_SIZE};
             const VkWriteDescriptorSet block_write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, spline_block_sets[frame], 0, 0, 1,
@@ -5731,7 +5808,15 @@ struct VulkanRenderer::Impl {
             vkUpdateDescriptorSets(device, 1, &block_write, 0, nullptr);
         }
         // pad = the SplineBlock index * 4 + the i_spline_pos_offset pair (RibbonBatch::spline_block / strip) for ribbon_spline.vert
-        struct RibbonPush { float view_projection[16]; std::uint32_t sampler_id, program, mask, pad; };
+        // tint (HOST, the HUD Colours mod): the spline ribbons' and tubes' blues become the HUD glow colour (or its text colour when
+        // only that is picked); w = 0 keeps the retail colours (render::ui_palette: [0..3] text, [4..7] glow, w = 1 when picked).
+        struct RibbonPush { float view_projection[16]; std::uint32_t sampler_id, program, mask, pad; float tint[4]; };
+        float ribbon_tint[4]{};
+        {
+            const auto& palette = ui_palette();
+            const float* picked = palette[7] > 0.f ? palette.data() + 4 : palette[3] > 0.f ? palette.data() : nullptr;
+            if (picked) { ribbon_tint[0] = picked[0]; ribbon_tint[1] = picked[1]; ribbon_tint[2] = picked[2]; ribbon_tint[3] = 1.f; }
+        }
         const auto draw_ribbon_marks = [&](VkCommandBuffer c) { // the foreground ribbons' stencil 128 (8307DDB8) into the colour mark
             const VkDeviceSize origin = 0;
             vkCmdBindVertexBuffers(c, 0, 1, &ribbon_vertices[frame].buffer, &origin);
@@ -6162,6 +6247,7 @@ struct VulkanRenderer::Impl {
                 if (batch.vertex_count && p.ribbons[batch.first_vertex].texture >= texture_count && p.ribbons[batch.first_vertex].texture != 0xFFFFFFFFu) continue;
                 RibbonPush rp{};
                 std::memcpy(rp.view_projection, push.view_projection, sizeof rp.view_projection);
+                std::memcpy(rp.tint, ribbon_tint, sizeof rp.tint);
                 rp.sampler_id = batch.wrapped ? 1u : 0u;
                 if (batch.program == RibbonProgram::particle) { // retail particles (TU3 0x82799418, before the VI ribbons)
                     if (!particle_pipeline) continue;
@@ -6209,6 +6295,37 @@ struct VulkanRenderer::Impl {
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, batch.additive ? ribbon_add : ribbon_blend);
                 vkCmdPushConstants(cb, ribbon_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof rp, &rp);
                 vkCmdDraw(cb, batch.vertex_count, 1, batch.first_vertex, 0);
+            }
+            if (!neon_tubes.empty() && spline_ribbons) {
+                // HOST Neon Indicators: the tubes after every ribbon pass (TU3's darken, then default glow strips), so each tube sits in
+                // its own glow; depth tested and written (one arrow's crossing parts hide each other).
+                if (!spline_sets_bound) {
+                    const VkDescriptorSet sets[2] = {ui_set, blur_sets[1]};
+                    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ribbon_spline_layout, 0, 2, sets, 0, nullptr);
+                    spline_sets_bound = true;
+                }
+                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ribbon_tube_pipeline);
+                vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ribbon_spline_vs_layout, 2, 1, &spline_block_sets[frame], 0, nullptr);
+                RibbonPush tube{};
+                std::memcpy(tube.view_projection, push.view_projection, sizeof tube.view_projection);
+                std::memcpy(tube.tint, ribbon_tint, sizeof tube.tint);
+                tube.sampler_id = 1u; // u runs along the ribbon (repeat), as its strips sample it
+                tube.program = 0u; // the tubes (ribbon_tube.vert / .frag: 0 the tube, 1 its bloom)
+                for (const auto& [block, vertices] : neon_tubes) {
+                    tube.pad = block * 4u;
+                    vkCmdPushConstants(cb, ribbon_spline_vs_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof tube, &tube);
+                    vkCmdDraw(cb, vertices, 1, 0, 0);
+                }
+                // then their bloom (Light Bloom 0: none), added over the tubes and their glow strips
+                if (ribbon_tube_bloom_pipeline && host_lighting().light_bloom > 0.f) {
+                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ribbon_tube_bloom_pipeline);
+                    tube.program = 1u;
+                    for (const auto& [block, vertices] : neon_tubes) {
+                        tube.pad = block * 4u;
+                        vkCmdPushConstants(cb, ribbon_spline_vs_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof tube, &tube);
+                        vkCmdDraw(cb, vertices, 1, 0, 0);
+                    }
+                }
             }
             if (spline_sets_bound) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ribbon_layout, 0, 1, &ui_set, 0, nullptr);
         }

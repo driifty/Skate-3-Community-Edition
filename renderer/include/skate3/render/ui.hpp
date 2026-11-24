@@ -100,6 +100,11 @@ struct SplineBlock {
     float clip_values[4]{};
     float pos_offset[6][4]{};
     float cp[142][4]{};
+    // HOST (Graphics Overhaul's Neon Indicators, ribbon_tube.vert): the renderer fills these when it uploads the blocks (callers leave
+    // them 0). [0] xyz the shape's plane normal (world), w the tube radius (0: no tube); [1] x / y the first / last spline parameter of
+    // the tube, z its rings, w the colour texture (uint bits); [2] xyz the camera position, w the ribbon's front intensity; [3] x the
+    // strength of the tube's bloom (Graphics Overhaul's Light Bloom, 0..2).
+    float host_tube[4][4]{};
 };
 // One vertex of a skate.Park ribbon label (0x82869488 -> 0x82805B68 -> 0x82805938 -> cFont CenterText 0x82806B48 / Text 0x828064B8 /
 // 0x82808388, RECOVERED, research/park_editor/remaining.md 6.3.2): the glyph quad corner `offset` (TU3 1280 x 720 back-buffer pixels,

@@ -1,3 +1,14 @@
+COMMUNITY EDITION: NEON INDICATORS (2026-11-24, branch `lighting`, worktree ..\skate3-ce-lighting; user: "make them render as like
+actual tubes that glow and make the color of them follow the color custom hud color if its on", "give them a small amount of bloom
+too cause its meant to be like a neon sign"). research/modding/NEON_INDICATORS.md.
+- HOST, not TU3. The location ribbons (challenge sign-up arrows, race chevrons / gates, Party Play / online indicators) keep TU3's
+  strips and get a round neon tube along the same B-spline (renderer/shaders/ribbon_tube.vert / .frag, built from gl_VertexIndex;
+  SplineBlock::host_tube filled by vk_renderer.cpp at upload) plus a small additive bloom (Night Lights > Light Bloom).
+- Their blues follow the HUD Colours mod (glow colour, else text colour; ui.frag's swap rule) in the tubes and in TU3's strips.
+- Graphics Overhaul 1.11.0: Renderer Settings > Neon Indicators (On by default). mods_builtin checks it. ctest 222 / 222.
+- The branch also merges Drifty's origin/main beb6a99e (995f92b2) + its config test fix (4780d65f). Not pushed, not in main.
+- Not checked: a race, Party Play / online markers, a night sky, by hand in a window.
+
 COMMUNITY EDITION: DEMO FILES VERSION 2, IN PROGRESS (2026-11-24, a work session for the Community Edition main session;
 research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkpoint "evening").
 - DONE: sound in rendered videos. `AudioOut` paced mixing (viewer/src/audio_device.hpp: `begin_paced` / `advance` /

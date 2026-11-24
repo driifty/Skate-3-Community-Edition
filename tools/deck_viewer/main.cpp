@@ -14742,7 +14742,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             frame.add(spline,rs,axes,e->at,trail_style.colour_texture,trail_style.background_texture); // location_ribbon.hpp
                         }
                         frame.append_to(ribbon,ribbon_batches); // 0x827AFC80: every back (darken) pass, then every front (default) pass
-                        static std::size_t last_drawn=~std::size_t{0};if(frame.blocks.size()!=last_drawn){last_drawn=frame.blocks.size();std::cout<<"SIGNUP_INDICATORS drawn "<<frame.blocks.size()<<" of "<<visible.size()<<" within 400 m\n";}
+                        static std::size_t last_drawn=~std::size_t{0};if(frame.blocks.size()!=last_drawn){last_drawn=frame.blocks.size();std::cout<<"SIGNUP_INDICATORS drawn "<<frame.blocks.size()<<" of "<<visible.size()<<" within 400 m\n";
+                            for(const auto& [d2,e]:visible)std::cout<<"SIGNUP_INDICATOR "<<e->id<<" at "<<e->at[0]<<','<<e->at[1]<<','<<e->at[2]<<" ("<<std::sqrt(d2)<<" m)\n";}
                         viewer.set_ribbon_splines(std::move(frame.blocks));
                     }
 #if defined(SKATE3_HAS_CHALLENGE)

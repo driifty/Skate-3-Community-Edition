@@ -13,8 +13,8 @@ carry over.
 | --- | --- | --- | --- |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
-| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera. |
-| HUD Colours | `hud-colours` | `hud_colours` | Recolours the HUD and every menu: text colour, glow colour, glow strength. |
+| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera. |
+| HUD Colours | `hud-colours` | `hud_colours` | Recolours the HUD and every menu: text colour, glow colour, glow strength. The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
 
 With a mod off, the part of the game it touches is as the original.
 
@@ -59,11 +59,16 @@ Game Settings > Mods > Graphics Overhaul:
 - Subsurface Skin (On by default): the skater's skin scatters light, as real skin does. The shadow edge on an arm or a
   face turns soft and a little red instead of a hard grey line, and thin edges lit from behind (an ear, fingers) glow.
   A cheap stand-in, not real subsurface scattering: it costs next to nothing. Off = the game's own skin shading only.
+- Neon Indicators (On by default): the glowing markers in the world (the arrows over challenges, race chevrons and gates,
+  Party Play and online markers) become round neon tubes along the game's own shapes, white-hot in the middle, inside the
+  game's own glow, with a small bloom round them (Night Lights > Light Bloom sets how much; 0 = none). Their colour is the
+  game's (blue; a race finish stays red), or your HUD colour when HUD Colours has one. Off = the game's flat glowing strips.
 - Sky & Fog: Sky (Retail, then each sky you dropped), Sky Lighting, Sky Rotation, Sky Brightness, Fog (Off / Light / Medium / Heavy)
   - Sky files: `.hdr`, or `.exr` saved as scanline with no compression, RLE, ZIP, ZIPS or PIZ (what most HDRI sites
     offer). Any size: a panorama over 8192 x 4096 is shrunk while it loads. A file the game cannot read shows the retail
     sky and the log says why (`HOST_SKY ... could not be read`).
-- Night Lights: Street Lamps (Auto: lit when a custom sky is dark; On; Off), Lamp Brightness, Light Bloom
+- Night Lights: Street Lamps (Auto: lit when a custom sky is dark; On; Off), Lamp Brightness, Light Bloom (the halo round
+  lit lamps and the neon markers' bloom)
 - Lamp Editor: Lamp Editor (On / Off), Lamp Size
 
 **Street lamp lists.** The game finds street lamps by their shape when a map loads. A list replaces them for one

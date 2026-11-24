@@ -64,6 +64,9 @@ struct HostLighting {
     // and a red glow through thin edges lit from behind, from the sun and the street lamps (map.frag host_skin_scatter). 0 off,
     // 1 the default strength.
     float skin_scatter = 0.f;
+    // Neon Indicators: every location ribbon (challenge sign-up arrows, race chevrons and gates, Party Play / online indicators) gets a
+    // round glowing tube along its curve under its retail glow strips (vk_renderer.cpp neon_tubes, ribbon_tube.vert / .frag).
+    bool neon_indicators = false;
 };
 inline std::mutex& host_sky_mutex() { static std::mutex m; return m; }
 inline HostLighting& host_lighting_storage() { static HostLighting l; return l; }

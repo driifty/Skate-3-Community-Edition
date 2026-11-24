@@ -103,8 +103,10 @@ int main() {
         check(assets::local_cas_graphics_enabled() && assets::host_graphics().mouse_lock, "Custom Logos turns on the picker and the mouse lock");
         check(assets::apt_hud_palette() == assets::AptHudPalette{}, "HUD Colours starts at Retail (nothing saved yet)");
         check(assets::host_graphics().fog == 1 && assets::host_graphics().light_bloom == 1.f && assets::host_graphics().street_lamps == 1 &&
-                  assets::host_graphics().live_reflections && assets::host_graphics().subsurface_skin && !assets::host_graphics().dynamic_lighting,
-              "Graphics Overhaul's defaults reach the engine: Fog Light, Light Bloom, Street Lamps Auto, Live Reflections, Subsurface Skin");
+                  assets::host_graphics().live_reflections && assets::host_graphics().subsurface_skin && assets::host_graphics().neon_indicators &&
+                  !assets::host_graphics().dynamic_lighting,
+              "Graphics Overhaul's defaults reach the engine: Fog Light, Light Bloom, Street Lamps Auto, Live Reflections, Subsurface Skin, "
+              "Neon Indicators");
 
         // ---- street lamp lists: the ones built into the game, the player's own, "auto"
         {
@@ -133,7 +135,7 @@ int main() {
             pump();
             mm.set_enabled("graphics-overhaul", false);
             check(!render::host_lamps_overridden() && !render::host_lamp_cursor() && assets::host_graphics().fog == 0 && !assets::host_graphics().live_reflections &&
-                      !assets::host_graphics().subsurface_skin,
+                      !assets::host_graphics().subsurface_skin && !assets::host_graphics().neon_indicators,
                   "switching Graphics Overhaul off drops its lamp list and puts the retail renderer settings back");
             mm.set_enabled("graphics-overhaul", true);
             pump();
@@ -198,7 +200,8 @@ int main() {
 
         open_mod(2);
         print_shown("in Graphics Overhaul");
-        check(has(u"Enabled") && has(u"Dynamic Lighting") && has(u"Live Reflections") && has(u"Subsurface Skin") && has(u"Sky & Fog") && has(u"Night Lights") &&
+        check(has(u"Enabled") && has(u"Dynamic Lighting") && has(u"Live Reflections") && has(u"Subsurface Skin") && has(u"Neon Indicators") &&
+                  has(u"Sky & Fog") && has(u"Night Lights") &&
                   has(u"Lamp Editor") && has(u"Version") && has(u"By Skate 3 Community Edition") && !has(u"Sky Brightness"),
               "Graphics Overhaul's page: the main switches and its pages (Sky & Fog, Night Lights, Lamp Editor; their rows are not on it)");
         std::vector<skate3::render::UiVertex> graphics_vertices;
@@ -221,6 +224,14 @@ int main() {
         press(assets::FeInput::right);
         assets::host_graphics_tick();
         check(assets::host_graphics().subsurface_skin && skate3::render::host_lighting().skin_scatter == 1.f, "Right turns it on again");
+        press(assets::FeInput::down); // Neon Indicators
+        press(assets::FeInput::left);
+        assets::host_graphics_tick();
+        check(!assets::host_graphics().neon_indicators && !skate3::render::host_lighting().neon_indicators,
+              "Left on Neon Indicators turns the tubes off, in the renderer too");
+        press(assets::FeInput::right);
+        assets::host_graphics_tick();
+        check(assets::host_graphics().neon_indicators && skate3::render::host_lighting().neon_indicators, "Right turns them on again");
         press(assets::FeInput::down); // Sky & Fog (a row that opens a page)
         press(assets::FeInput::select);
         tick(90);
@@ -236,7 +247,7 @@ int main() {
         check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
         open_mod(2);
-        for (int k = 0; k < 6; ++k) press(assets::FeInput::down); // Night Lights
+        for (int k = 0; k < 7; ++k) press(assets::FeInput::down); // Night Lights
         press(assets::FeInput::select);
         tick(90);
         print_shown("in Graphics Overhaul > Night Lights");
@@ -250,7 +261,7 @@ int main() {
         check(assets::host_graphics().street_lamps == 1, "Left goes back to Auto");
 
         open_mod(2);
-        for (int k = 0; k < 7; ++k) press(assets::FeInput::down);
+        for (int k = 0; k < 8; ++k) press(assets::FeInput::down); // Lamp Editor
         press(assets::FeInput::select);
         tick(90);
         press(assets::FeInput::right);

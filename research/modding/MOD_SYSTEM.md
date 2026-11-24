@@ -25,7 +25,8 @@ Status (2026-11-23): the mods are built into the game. `modding/` holds the thre
 So that a player's settings and habits carry over:
 
 - the ids (`custom-logos`, `graphics-overhaul`, `hud-colours`), names, versions (1.0.0, 1.9.2, 1.0.0; Graphics Overhaul is
-  1.10.0 since Subsurface Skin, research/modding/SUBSURFACE_SKIN.md), author line and
+  1.10.0 since Subsurface Skin, research/modding/SUBSURFACE_SKIN.md, 1.11.0 since Neon Indicators,
+  research/modding/NEON_INDICATORS.md), author line and
   descriptions;
 - Game Settings > Mods and each mod's page (Enabled, its rows, Version, "By ..."), the sub-pages (Sky & Fog, Night Lights,
   Lamp Editor) and the two Control Settings rows (Mouse Lock, Debug Camera), with the same titles, values and order;

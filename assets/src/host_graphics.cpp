@@ -370,6 +370,7 @@ void publish() {
     l.fog = std::clamp(g.fog, 0, 3);
     l.light_bloom = std::clamp(g.light_bloom, 0.f, 2.f);
     l.skin_scatter = g.subsurface_skin ? 1.f : 0.f;
+    l.neon_indicators = g.neon_indicators;
     const auto& cache = jobs().cache;
     const auto found = g.sky.empty() ? cache.end() : cache.find(g.sky);
     if (found != cache.end()) {
