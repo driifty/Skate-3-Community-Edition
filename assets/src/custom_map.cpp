@@ -314,12 +314,34 @@ SkateMap visual_map(const File& file, std::string name) {
         return static_cast<std::uint32_t>(map.textures.size()); // one-based
     };
     std::uint32_t white = 0; // one-based id of the shared 1 x 1 white texture, made on first use
-    for (const auto& m : file.materials) {
+    // ==== transparency ==== A blended surface's opacity is its albedo texel's alpha (map.frag: the renderer has no separate material
+    // opacity). A material with an image on Base Color and its own Alpha below 1 (glass: Alpha 0.13, the image opaque) therefore
+    // draws a copy of the image whose alpha is the image's x the material's; one copy per image and opacity, shared.
+    std::map<std::pair<std::int32_t, int>, std::uint32_t> faded;
+    const auto faded_texture = [&](std::int32_t texture, float opacity) {
+        const int step = static_cast<int>(std::lround(std::clamp(opacity, 0.f, 1.f) * 255.f));
+        const auto [slot, added] = faded.try_emplace({texture, step}, 0u);
+        if (added) {
+            SkateTexture t = map.textures[static_cast<std::size_t>(texture)];
+            t.name += ":alpha" + std::to_string(step);
+            for (std::size_t i = 3; i < t.rgba.size(); i += 4) t.rgba[i] = static_cast<std::uint8_t>((t.rgba[i] * step + 127) / 255);
+            map.textures.push_back(std::move(t));
+            slot->second = static_cast<std::uint32_t>(map.textures.size());
+        }
+        return slot->second;
+    };
+    std::vector<bool> unseen(file.materials.size()); // blended with no opacity at all (a collision-only helper): never drawn
+    for (std::size_t index = 0; index < file.materials.size(); ++index) {
+        const auto& m = file.materials[index];
         SkateMaterial out;
         out.name = m.name;
         out.colour = {m.colour[0], m.colour[1], m.colour[2]};
         out.roughness = 1.f;
         out.textures[0] = m.albedo >= 0 ? static_cast<std::uint32_t>(m.albedo) + 1 : colour_texture(m.colour, m.name);
+        if (m.alpha_mode == 2) {
+            unseen[index] = m.colour[3] < 0.5f / 255.f;
+            if (m.albedo >= 0 && m.colour[3] < 0.999f && !unseen[index]) out.textures[0] = faded_texture(m.albedo, m.colour[3]);
+        }
         // The lightmap slot: the image baked in Blender (occlusion), else plain white (open everywhere).
         if (m.lightmap >= 0) out.textures[1] = static_cast<std::uint32_t>(m.lightmap) + 1;
         else {
@@ -393,7 +415,13 @@ SkateMap visual_map(const File& file, std::string name) {
         out.material = v.material + 1;
         map.geometry.vertices.push_back(out);
     }
-    map.geometry.indices = file.indices;
+    // Triangles of a material with no opacity are left out (they would be sorted and blended every frame to draw nothing).
+    map.geometry.indices.reserve(file.indices.size());
+    for (std::size_t t = 0; t + 2 < file.indices.size(); t += 3) {
+        const auto corner = file.indices[t];
+        if (corner < file.vertices.size() && file.vertices[corner].material < unseen.size() && unseen[file.vertices[corner].material]) continue;
+        map.geometry.indices.insert(map.geometry.indices.end(), {file.indices[t], file.indices[t + 1], file.indices[t + 2]});
+    }
     return map;
 }
 

@@ -3,6 +3,29 @@
 Working notes of the session that owns the Community Edition clone. Newest state first; the older sections below are kept
 as the record.
 
+## Checkpoint 2026-11-24: 911 map glass, Subsurface Skin (user away: "work for yourself")
+
+User: "my 911 map ive set the transparency of the glass in the shader and its not doing in the game" and "look into a proper
+skin shader for driftys graphics overhaul so the skater doesnt get rendered so weirdly add approx sub surface scattering ...
+the cheap version that looks close add the subsurf as a toggle in driftys graphic options".
+
+- Glass. The 911 map (`.TESTING BUILDS\Skate 3 Community Edition\maps\911\911.blend`, the user's file: read only) has `glass`
+  = Principled, an image on Base Color, Alpha 0.127 unlinked, Render Method Blended. The exporter already wrote blend + the alpha
+  in the material colour, but a blended surface's opacity is the albedo texel's alpha (map.frag) and the image was opaque: the
+  value was dropped whenever a material had an image. Fix in `custom_map::visual_map`: a copy of the image with the material's
+  Alpha folded into its alpha (shared per image + opacity); Alpha 0 materials (`TRANS COL`, collision helpers) are not drawn.
+  Exporter: an image's alpha + Render Method Blended = blend (the skyline cards), Transmission Weight = see-through. Add-on
+  0.3.1. New test `custom_map_material_tests`. Checked on the 911 map itself (hidden run at its spawn): the windows and the
+  shards on the floor are see-through.
+- Skin. research/modding/SUBSURFACE_SKIN.md has all of it. Graphics Overhaul 1.10.0: Renderer Settings > Subsurface Skin (on by
+  default, key `subsurface_skin`), plus two fixes that are not behind the switch: the character programs' g_vLightDir follows
+  the HDRI's sun (Dynamic Lighting + a sky with a sun), and lamp light on dynamic pixels is measured against the light that
+  side really had (the skater was a silhouette under lamps). Before / after stills were taken with the user's own night
+  settings on a scratch copy.
+- Found on the way: `autumn_field_puresky_4k.exr` in the user's skies is PIZ compressed, which the reader does not support
+  (it falls back to the retail sky and says so in the log). Not fixed.
+- Test scripts (scratchpad): `ce_skin.ps1` (-Variant retail|day|night -View front|back|face -Sss 0|1 -Rotation), `crop.py`.
+
 ## Checkpoint 2026-11-23 (night 6): living world from the ISO (user: "Yes, living world")
 
 Done in code and checked: living_world_data.cpp (district files, local/cache/livingworld; skate3_living_world_data_check vs skate 3

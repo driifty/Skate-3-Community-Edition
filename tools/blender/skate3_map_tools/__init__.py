@@ -7,7 +7,7 @@ background Blender with no add-on registered. This add-on only makes them pleasa
 bl_info = {
     "name": "Skate 3 Map Tools",
     "author": "Skate 3 Community Edition",
-    "version": (0, 3, 0),
+    "version": (0, 3, 1),
     "blender": (4, 2, 0),
     "location": "3D Viewport > Sidebar (N) > Skate 3",
     "description": "Author custom Skate 3 maps: surfaces, grinds (found or drawn), challenges, lightmap baking, checks",

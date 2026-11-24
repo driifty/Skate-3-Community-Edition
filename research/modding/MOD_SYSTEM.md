@@ -24,15 +24,17 @@ Status (2026-11-23): the mods are built into the game. `modding/` holds the thre
 
 So that a player's settings and habits carry over:
 
-- the ids (`custom-logos`, `graphics-overhaul`, `hud-colours`), names, versions (1.0.0, 1.9.2, 1.0.0), author line and
+- the ids (`custom-logos`, `graphics-overhaul`, `hud-colours`), names, versions (1.0.0, 1.9.2, 1.0.0; Graphics Overhaul is
+  1.10.0 since Subsurface Skin, research/modding/SUBSURFACE_SKIN.md), author line and
   descriptions;
 - Game Settings > Mods and each mod's page (Enabled, its rows, Version, "By ..."), the sub-pages (Sky & Fog, Night Lights,
   Lamp Editor) and the two Control Settings rows (Mouse Lock, Debug Camera), with the same titles, values and order;
 - the saved files and their format: `local/mods.txt` (`off <id>`), `local/mod-data/<id>/storage.txt` with the same keys
   (`text`, `glow`, `glow_strength`; `mouse_lock`; `dynamic_lighting`, `dynamic_shadows`, `sky`, `sky_lighting`,
   `sky_rotation`, `sky_brightness`, `debug_camera`, `street_lamps`, `lamp_brightness`, `live_reflections`, `lamp_size`,
-  `fog`, `bloom_level`), `skies/` and `lamps/` under `local/mod-data/graphics-overhaul/`;
-- the defaults (HUD retail; Graphics Overhaul: lighting off, shadows on, reflections on, lamps Auto, fog Light, bloom 5);
+  `fog`, `bloom_level`; added since: `subsurface_skin`), `skies/` and `lamps/` under `local/mod-data/graphics-overhaul/`;
+- the defaults (HUD retail; Graphics Overhaul: lighting off, shadows on, reflections on, lamps Auto, fog Light, bloom 5;
+  added since: Subsurface Skin on);
 - the log lines (`MOD <id> <version> loaded`, `MOD <id>: ...`, `MOD <id> switched on / off`);
 - the Lamp Editor's buttons and the lamp list format, and the three lists that shipped (now `modding/data/lamps/`,
   compiled into the exe by `modding/cmake/embed_lamps.cmake`).

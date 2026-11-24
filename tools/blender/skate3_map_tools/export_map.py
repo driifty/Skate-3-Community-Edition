@@ -30,10 +30,14 @@ Blender has (no add-on registered), so every setting it reads is an ordinary cus
              s3_default        on a spawn: the one the map starts at
              s3_*              anything else is passed to the game as text (the challenge boxes' settings)
   Material   s3_surface        "concrete", "asphalt", "wood", "metal", "grass", ... (SURFACES below)
-             s3_alpha          "opaque", "clip" or "blend" (default: from the material's alpha)
+             s3_alpha          "opaque", "clip" or "blend" (default: from the material, see Alpha below)
   Mesh       an edge attribute "s3_grind" (boolean): the edges that are grind rails
              a UV map called "Lightmap": the second UV set for baked lighting
   Node       an Image Texture node labelled "Lightmap" in a material: its baked lighting image
+  Alpha      a Principled BSDF's Alpha: a value below 1 = see-through at that opacity (glass), with or without an image on
+             Base Color; an image's alpha plugged in = a cut-out, or see-through with soft edges when the material's
+             Settings > Render Method is Blended; Alpha 0 = never drawn (a collision-only helper). Transmission Weight above 0
+             with Alpha left at 1 is see-through too (opacity 1 - 0.85 x weight)
   Emission   a Principled BSDF with Emission Strength > 0 and a colour (or an image on Emission Color): the material glows in
              the game (the retail lit signs' program) and each object using it is a light for the Graphics Overhaul's night
              lamps, with a halo in its colour around it (GLOW); Blender point / area / spot lights are lamps / spotlights too
@@ -635,6 +639,10 @@ class MapData:
                     if alpha is not None:
                         alpha_linked = alpha.is_linked
                         alpha_value = float(alpha.default_value)
+                    # Blender's other way to make glass: Transmission Weight, with Alpha left at 1
+                    transmission = principled.inputs.get("Transmission Weight") or principled.inputs.get("Transmission")
+                    if transmission is not None and not transmission.is_linked and not alpha_linked and alpha_value >= 0.999:
+                        alpha_value = 1.0 - 0.85 * min(max(float(transmission.default_value), 0.0), 1.0)
                     # emission (Blender 4+: "Emission Color", 3.x: "Emission"): glows in the game, lights the night (EMIS / LITE)
                     emit = principled.inputs.get("Emission Color") or principled.inputs.get("Emission")
                     strength = principled.inputs.get("Emission Strength")
@@ -656,7 +664,9 @@ class MapData:
             entry["colour"] = (colour[0], colour[1], colour[2], alpha_value if not alpha_linked else 1.0)
             mode = str(material.get("s3_alpha", "") or "").strip().lower()
             if mode not in {"opaque", "clip", "blend"}:
-                mode = "clip" if alpha_linked else ("blend" if alpha_value < 0.999 else "opaque")
+                # an image's alpha: a cut-out, unless the material is set to Blended (Settings > Render Method; "Blend Mode" before 4.2)
+                blended = getattr(material, "surface_render_method", "") == "BLENDED" or getattr(material, "blend_method", "") == "BLEND"
+                mode = ("blend" if blended else "clip") if alpha_linked else ("blend" if alpha_value < 0.999 else "opaque")
             entry["alpha_mode"] = {"opaque": 0, "clip": 1, "blend": 2}[mode]
             entry["cutoff"] = float(getattr(material, "alpha_threshold", 0.5) or 0.5)
             if not material.use_backface_culling:

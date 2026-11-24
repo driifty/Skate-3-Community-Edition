@@ -59,6 +59,11 @@ struct HostLighting {
     // host_light_halo), 0 off, 1 the default, up to 2.
     int fog = 0;
     float light_bloom = 0.f;
+    // Subsurface Skin: the skater's skin (the character_skin / cac_face / cacstamp_skin programs) takes a cheap stand-in for
+    // subsurface scattering on top of the game's own skin shading: light carried a little way round the terminator, red furthest,
+    // and a red glow through thin edges lit from behind, from the sun and the street lamps (map.frag host_skin_scatter). 0 off,
+    // 1 the default strength.
+    float skin_scatter = 0.f;
 };
 inline std::mutex& host_sky_mutex() { static std::mutex m; return m; }
 inline HostLighting& host_lighting_storage() { static HostLighting l; return l; }

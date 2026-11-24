@@ -243,7 +243,7 @@ struct ShadowUniform {
     float host_lamp_dirs[host_max_lamps][4];
     // HOST mod Live Reflections (render/host_sky.hpp): x 1 while the live cube (map binding 15) is complete and in use.
     float host_reflect[4];
-    // HOST mod Atmosphere (render/host_sky.hpp): x fog (0 off, 1 light, 2 medium, 3 heavy), y unused, z light bloom strength (0..2).
+    // HOST mod Atmosphere (render/host_sky.hpp): x fog (0 off, 1 light, 2 medium, 3 heavy), y Subsurface Skin (0 off, 1 on), z light bloom strength (0..2).
     float host_atmos[4];
     float host_skater_bounds[4];
     std::uint32_t host_lamp_shadow_indices[4];
@@ -2490,6 +2490,7 @@ struct VulkanRenderer::Impl {
             }
             if (reflect_capture && reflect_faces_done >= 6) u.host_reflect[0] = 1.f; // every face drawn at least once
             u.host_atmos[0] = static_cast<float>(l.fog);
+            u.host_atmos[1] = l.skin_scatter;
             u.host_atmos[2] = l.light_bloom;
         }
         std::memcpy(static_cast<std::uint8_t*>(shadow_uniform_mapped) + frame * shadow_uniform_stride, &u, sizeof u);

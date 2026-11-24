@@ -97,8 +97,8 @@ int main() {
         check(assets::local_cas_graphics_enabled() && assets::host_graphics().mouse_lock, "Custom Logos turns on the picker and the mouse lock");
         check(assets::apt_hud_palette() == assets::AptHudPalette{}, "HUD Colours starts at Retail (nothing saved yet)");
         check(assets::host_graphics().fog == 1 && assets::host_graphics().light_bloom == 1.f && assets::host_graphics().street_lamps == 1 &&
-                  assets::host_graphics().live_reflections && !assets::host_graphics().dynamic_lighting,
-              "Graphics Overhaul's defaults reach the engine: Fog Light, Light Bloom, Street Lamps Auto, Live Reflections");
+                  assets::host_graphics().live_reflections && assets::host_graphics().subsurface_skin && !assets::host_graphics().dynamic_lighting,
+              "Graphics Overhaul's defaults reach the engine: Fog Light, Light Bloom, Street Lamps Auto, Live Reflections, Subsurface Skin");
 
         // ---- street lamp lists: the ones built into the game, the player's own, "auto"
         {
@@ -126,7 +126,8 @@ int main() {
             load_district("University", 3);
             pump();
             mm.set_enabled("graphics-overhaul", false);
-            check(!render::host_lamps_overridden() && !render::host_lamp_cursor() && assets::host_graphics().fog == 0 && !assets::host_graphics().live_reflections,
+            check(!render::host_lamps_overridden() && !render::host_lamp_cursor() && assets::host_graphics().fog == 0 && !assets::host_graphics().live_reflections &&
+                      !assets::host_graphics().subsurface_skin,
                   "switching Graphics Overhaul off drops its lamp list and puts the retail renderer settings back");
             mm.set_enabled("graphics-overhaul", true);
             pump();
@@ -191,7 +192,7 @@ int main() {
 
         open_mod(1);
         print_shown("in Graphics Overhaul");
-        check(has(u"Enabled") && has(u"Dynamic Lighting") && has(u"Live Reflections") && has(u"Sky & Fog") && has(u"Night Lights") &&
+        check(has(u"Enabled") && has(u"Dynamic Lighting") && has(u"Live Reflections") && has(u"Subsurface Skin") && has(u"Sky & Fog") && has(u"Night Lights") &&
                   has(u"Lamp Editor") && has(u"Version") && has(u"By Skate 3 Community Edition") && !has(u"Sky Brightness"),
               "Graphics Overhaul's page: the main switches and its pages (Sky & Fog, Night Lights, Lamp Editor; their rows are not on it)");
         std::vector<skate3::render::UiVertex> graphics_vertices;
@@ -207,7 +208,14 @@ int main() {
         check(count(u"On") == on_before + 1, "the toggle shows On at once");
         press(assets::FeInput::left);
         check(!assets::host_graphics().dynamic_lighting && count(u"On") == on_before, "Left turns it off again, and it shows Off");
-        for (int k = 0; k < 3; ++k) press(assets::FeInput::down); // Sky & Fog (a row that opens a page)
+        for (int k = 0; k < 3; ++k) press(assets::FeInput::down); // Subsurface Skin
+        press(assets::FeInput::left);
+        assets::host_graphics_tick();
+        check(!assets::host_graphics().subsurface_skin && skate3::render::host_lighting().skin_scatter == 0.f, "Left on Subsurface Skin turns it off, in the renderer too");
+        press(assets::FeInput::right);
+        assets::host_graphics_tick();
+        check(assets::host_graphics().subsurface_skin && skate3::render::host_lighting().skin_scatter == 1.f, "Right turns it on again");
+        press(assets::FeInput::down); // Sky & Fog (a row that opens a page)
         press(assets::FeInput::select);
         tick(90);
         print_shown("in Graphics Overhaul > Sky & Fog");
@@ -222,7 +230,7 @@ int main() {
         check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
         open_mod(1);
-        for (int k = 0; k < 5; ++k) press(assets::FeInput::down); // Night Lights
+        for (int k = 0; k < 6; ++k) press(assets::FeInput::down); // Night Lights
         press(assets::FeInput::select);
         tick(90);
         print_shown("in Graphics Overhaul > Night Lights");

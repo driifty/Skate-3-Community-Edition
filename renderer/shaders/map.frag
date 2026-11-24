@@ -91,7 +91,8 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 host_lamp_dirs[64];
     // HOST mod Live Reflections: x 1 while the live cube (binding 15) is complete and in use.
     vec4 host_reflect;
-    // HOST mod Atmosphere: x fog (0 off, 1 light, 2 medium, 3 heavy), y unused, z light bloom strength (0..2, 1 the default).
+    // HOST mod Atmosphere: x fog (0 off, 1 light, 2 medium, 3 heavy), y Subsurface Skin (0 off, 1 on), z light bloom strength
+    // (0..2, 1 the default).
     vec4 host_atmos;
     vec4 host_skater_bounds; // xyz centre, w fit radius, zero when no lamp casting
     uvec4 host_lamp_shadow_indices; // light indices plus one, zero for unused tiles
@@ -172,7 +173,15 @@ vec4 strip4(uint id, int i) { return vec4(strip(id, i), strip(id, i + 1), strip(
 #if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
 uint s3_native_word(uint id,int index){return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)],samplers[0]),ivec2(index,0),0));}
 uint s3_native_texture(uint id,int role){uint local=s3_native_word(id,role);return local==0u?0u:id-s3_native_word(id,6)+local;}
-vec4 s3_native_constant(uint id,int guest){return strip4(id,32+4*guest);}
+// HOST mod Dynamic Lighting with the HDRI's sun (host_light.y != 0): the world's light and every shadow follow that sun, so the
+// character programs' g_vLightDir does too (bank word 16 = its register + 1; main() sets these before the program runs). Without it
+// the skater kept the district's authored sun: lit from one side while his shadow fell another way.
+uint s3_host_light_register = 0u; // 0 = the bank's own (authored) direction
+vec3 s3_host_light_dir = vec3(0.0);
+vec4 s3_native_constant(uint id,int guest){
+    if(s3_host_light_register!=0u&&uint(guest)+1u==s3_host_light_register)return vec4(s3_host_light_dir,0.0);
+    return strip4(id,32+4*guest);
+}
 // Decoded single-layer 2D assets share the existing texture descriptors. Only
 // the array layer (always0 for these shader fetches) is removed, not PS math.
 #define s3_texture_grad(image,p,dx,dy) textureGrad(image,(p).xy,dx,dy)
@@ -329,6 +338,30 @@ float host_lamp_occlusion(vec3 p, uint lamp) {
     }
     return blocked / 9.0;
 }
+// Lamp i's light reaching p before any facing (0 = out of its range or cone), and the direction to it.
+float host_lamp_reach(int i, vec3 p, out vec3 l) {
+    const vec3 to = s3_frame.host_lamps[i].xyz - p;
+    const float d2 = dot(to, to);
+    const vec4 dir = s3_frame.host_lamp_dirs[i];
+    // a spotlight: a cone along dir.xyz to 70 m, soft edged (the inner third of the cone is full); a lamp: all round to 30 m.
+    // The size (Small 0.5 / Medium 1 / Large 2) scales the reach and the softening; the strength (x size^2) is in w.
+    const bool spot = dir.w > -0.5;
+    const float size = spot ? length(dir.xyz) : -dir.w - 1.0;
+    const float range = (spot ? 70.0 : 30.0) * size;
+    l = to * inversesqrt(max(d2, 1e-6));
+    if (d2 > range * range) return 0.0;
+    float cone = 1.0;
+    if (spot) {
+        cone = smoothstep(dir.w, mix(dir.w, 1.0, 0.35), dot(-l, dir.xyz / size));
+        if (cone <= 0.0) return 0.0;
+    }
+    const float x = d2 / (range * range);
+    const float window = (1.0 - x * x) * (1.0 - x * x);
+    // a lamp: a softened inverse square; a spotlight carries (a floodlight's beam): 1 / (1 + (d / (25 m x size))^2), so it still
+    // lights a pitch 40 m away (the first version used the lamps' falloff and its beam faded out before reaching the ground)
+    const float falloff = spot ? 0.004 / (1.0 + d2 / (625.0 * size * size)) : 1.0 / (d2 + 16.0 * size * size);
+    return window * cone * s3_frame.host_lamps[i].w * falloff;
+}
 vec3 host_lamp_light(vec3 n, vec3 p, float strength, bool world_receiver, out vec3 blocked) {
     float sum = 0.0, shadow = 0.0;
     const vec3 to_skater = s3_frame.host_skater_bounds.xyz - p;
@@ -336,28 +369,11 @@ vec3 host_lamp_light(vec3 n, vec3 p, float strength, bool world_receiver, out ve
         ? 1.0 - smoothstep(14.0 * 14.0, 18.0 * 18.0, dot(to_skater, to_skater)) : 0.0;
     const int count = min(int(s3_frame.host_lamp_params.x), 64);
     for (int i = 0; i < count; ++i) {
-        const vec3 to = s3_frame.host_lamps[i].xyz - p;
-        const float d2 = dot(to, to);
-        const vec4 dir = s3_frame.host_lamp_dirs[i];
-        // a spotlight: a cone along dir.xyz to 70 m, soft edged (the inner third of the cone is full); a lamp: all round to 30 m.
-        // The size (Small 0.5 / Medium 1 / Large 2) scales the reach and the softening; the strength (x size^2) is in w.
-        const bool spot = dir.w > -0.5;
-        const float size = spot ? length(dir.xyz) : -dir.w - 1.0;
-        const float range = (spot ? 70.0 : 30.0) * size;
-        if (d2 > range * range) continue;
-        const vec3 l = to * inversesqrt(max(d2, 1e-6));
-        float cone = 1.0;
-        if (spot) {
-            cone = smoothstep(dir.w, mix(dir.w, 1.0, 0.35), dot(-l, dir.xyz / size));
-            if (cone <= 0.0) continue;
-        }
+        vec3 l;
+        const float reach = host_lamp_reach(i, p, l);
+        if (reach <= 0.0) continue;
         const float facing = dot(n, n) > 0.0 ? max((dot(n, l) + 0.4) / 1.4, 0.0) : 0.5;
-        const float x = d2 / (range * range);
-        const float window = (1.0 - x * x) * (1.0 - x * x);
-        // a lamp: a softened inverse square; a spotlight carries (a floodlight's beam): 1 / (1 + (d / (25 m x size))^2), so it still
-        // lights a pitch 40 m away (the first version used the lamps' falloff and its beam faded out before reaching the ground)
-        const float falloff = spot ? 0.004 / (1.0 + d2 / (625.0 * size * size)) : 1.0 / (d2 + 16.0 * size * size);
-        const float light = facing * window * cone * s3_frame.host_lamps[i].w * falloff;
+        const float light = facing * reach;
         sum += light;
         if (shadow_range > 0.0 && light > 0.0)
             shadow += light * host_lamp_occlusion(p, uint(i));
@@ -370,6 +386,53 @@ vec3 host_visible_lamp_light(vec3 n, vec3 p, float strength, bool world_receiver
     vec3 blocked;
     const vec3 light = host_lamp_light(n, p, strength, world_receiver, blocked);
     return max(light - blocked, vec3(0.0));
+}
+// What the lamps' light is measured against where it multiplies a pixel's finished shading (outside Dynamic Lighting's own path):
+// the light that shading took as full, in host_dynamic_light's units. A world pixel: the retail day's sun + sky, 0.6. A dynamic one
+// (the skater, the board, actors, props) is lit by its program's own sun and ambient at its own normal, about 0.16 + 0.45 N.L: so
+// the lamps also light the side turned away from that sun (against a flat 0.6 that side stayed four times too dark under a lamp,
+// the skater a silhouette in a lit street).
+float host_full_light(vec3 n, vec3 sun, bool world_receiver) {
+    return world_receiver ? 0.6 : 0.16 + 0.45 * max(dot(n, sun), 0.0);
+}
+// HOST mod Subsurface Skin (render/host_sky.hpp HostLighting::skin_scatter; s3_frame.host_atmos.y): a cheap stand-in for subsurface
+// scattering, added to the game's own skin shading (the character_skin / cacstamp_skin / cac_face programs). For one light, what
+// skin sends back beyond its plain shading, per unit of that light:
+//  - light carried round the terminator, further for red than green than blue (how far each travels under the skin): a wrapped
+//    facing term less the facing the base shading already has (plain N.L under the sun; the lamps' light is wrapped by 0.4 already,
+//    so only what reaches further counts). Against plain N.L the curve is sharpened, so a surface facing the light gains nothing;
+//  - light through thin skin lit from behind (an ear, fingers, the edge of an arm): strongest looking toward the light and at the
+//    silhouette, blood red.
+// n: the shading normal (soft: half way from the normal map to the surface), v: toward the camera, l: toward the light.
+// HOST display choices throughout, not retail data.
+vec3 host_skin_response(vec3 n, vec3 v, vec3 l, float base_wrap) {
+    const vec3 reach = vec3(0.55, 0.30, 0.18);
+    const float ndl = dot(n, l);
+    const vec3 soft = clamp((vec3(ndl) + reach) / (1.0 + reach), 0.0, 1.0);
+    const vec3 carried = base_wrap > 0.0 ? max(soft - max((ndl + base_wrap) / (1.0 + base_wrap), 0.0), vec3(0.0))
+                                         : max(pow(soft, 1.0 + reach) - max(ndl, 0.0), vec3(0.0));
+    const float edge = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+    const float through = pow(clamp(dot(v, -normalize(l + n * 0.4)), 0.0, 1.0), 4.0) * edge * edge * edge;
+    // strengths after the first look: at 1 / 0.5 a sunlit arm washed out pink and its whole outline glowed red
+    return 0.55 * carried + vec3(1.0, 0.30, 0.14) * (0.22 * through);
+}
+// The same from every street lamp in reach (their light is not shadowed on characters), in host_lamp_light's units.
+vec3 host_skin_lamps(vec3 n, vec3 v, vec3 p, float strength) {
+    vec3 sum = vec3(0.0);
+    const int count = min(int(s3_frame.host_lamp_params.x), 64);
+    for (int i = 0; i < count; ++i) {
+        vec3 l;
+        const float reach = host_lamp_reach(i, p, l);
+        if (reach > 0.0) sum += host_skin_response(n, v, l, 0.4) * reach;
+    }
+    return sum * vec3(1.0, 0.78, 0.52) * (15.0 * strength * s3_frame.host_lamp_params.z);
+}
+// The three skin programs' ids (tools/generate_character_shader.py program_id of <effect>_defaultPS: the bank's word 7).
+bool host_skin_program(uint program) { return program == 1897772462u || program == 720833128u || program == 175798905u; }
+// tone_out's input for an output below white: tone_out(x) = 0.997 sqrt(1 - (1 - x)^2) for x in 0..1 (0.997 = 1.41 sqrt(0.5)).
+vec3 host_tone_in(vec3 c) {
+    const vec3 s = c * (1.0 / 0.99702);
+    return 1.0 - sqrt(max(1.0 - s * s, vec3(0.0)));
 }
 // HOST mod Atmosphere (render/host_sky.hpp). HOST display choices throughout, not retail data.
 // Fog: a haze with the distance from the camera (from 60 m; Light / Medium / Heavy reach 63 % of their most at 400 / 200 / 100 m
@@ -691,6 +754,9 @@ void main() {
     }
     vec3 lit = base * lightmap * exposure;
     bool character = false;
+    // The sun a dynamic pixel's own shading is lit from (each path below sets its own): what the lamp light and Subsurface Skin
+    // at the end of main() are measured against.
+    vec3 dynamic_sun = s3_frame.host_sun.y < 0.0 ? -s3_frame.host_sun.xyz : s3_frame.host_sun.xyz;
     float native_alpha=1.0;
 #ifdef SKATE3_NATIVE_WORLD
     if(native_world){
@@ -774,6 +840,12 @@ void main() {
             const vec2 edge=0.5/vec2(textureSize(sampler2D(textures[nonuniformEXT(s3_native_texture(m3.w,4))],samplers[0]),0));
             inputs[0].zw=clamp(mapped,edge,1.0-edge);
         }
+        // HOST mod: the Graphics Overhaul's sun (the HDRI's) in place of the bank's authored one (s3_native_constant).
+        if(s3_frame.host_light.x!=0.0&&s3_frame.host_light.y!=0.0&&pc.mode.x==VIEW_LIT){
+            s3_host_light_register=s3_native_word(m3.w,16);
+            s3_host_light_dir=s3_frame.host_sun.y<0.0?-s3_frame.host_sun.xyz:s3_frame.host_sun.xyz;
+        }
+        if(s3_host_light_register==0u){const uint sun_register=s3_native_word(m3.w,16);if(sun_register!=0u)dynamic_sun=strip4(m3.w,32+4*int(sun_register-1u)).xyz;}
         // SkaterPresEntity / CACPresEntity::Update 0x827823D8: `skatepark` while RenderMan+0x34786 (the world's IsSkatePark, the
         // frame's park_flags.x), else `default` (research/SHADOWS.md 10, RECOVERED); an effect without one keeps its program.
         vec4 result=s3_frame.park_flags.x!=0u?s3_native_character_program(s3_native_character_skatepark(s3_native_word(m3.w,7)),m3.w,inputs)
@@ -800,6 +872,7 @@ void main() {
         vec4 r0 = strip4(id, 0), r1 = strip4(id, 4), r2 = strip4(id, 8), r3 = strip4(id, 12);
         vec4 r5 = strip4(id, 20), r6 = strip4(id, 24), r7 = strip4(id, 28);
         vec4 light = strip4(id, 37);
+        dynamic_sun = light.xyz;
         vec3 vn = m2.y != 0u ? char_n : n;
         if (!gl_FrontFacing) vn = -vn;
         vec3 d = base * base;
@@ -846,6 +919,7 @@ void main() {
         }
         if (!gl_FrontFacing) nn = -nn;
         const vec3 sun_dir = normalize(vec3(0.35, 0.85, 0.40));
+        dynamic_sun = sun_dir;
         const vec3 sun = vec3(1.0, 0.96, 0.88) * 0.72;
         vec3 ambient = mix(vec3(0.30, 0.27, 0.22), vec3(0.52, 0.58, 0.68), nn.y * 0.5 + 0.5);
         float ndl = max(dot(nn, sun_dir), 0.0);
@@ -932,6 +1006,24 @@ void main() {
     // i_params[1] (`add oC0, r0, c20` after the sqrt), RECOVERED; the w lane (+528.w, never written by 0x82869008) is not added.
     if (park_technique == 1u && !park_highlight_in_program && pc.mode.x == VIEW_LIT) colour += s3_frame.park_highlight.rgb;
     if (world_receiver && (m2.w&128u)==0u && s3_frame.flags.y != 0u && pc.mode.x == VIEW_LIT) colour *= s3_deck_occlusion(world_position);
+    // HOST mod Subsurface Skin (host_skin_response): the sun's share goes in here, before the sky tint below, which dims and colours
+    // it with the rest of the skater's own shading; the lamps' share after their light, further down. The sun is the retail day's
+    // (0.45, the unit of host_dynamic_light) along the direction the skin program was lit from, shadowed by the static world only
+    // (the light carried past the terminator is by definition in the skater's own shadow). The skin's colour is its diffuse map;
+    // the result is put through the game's tone curve with what the program made (tone_out of the sum of both inputs).
+    bool host_skin = false;
+    vec3 host_skin_normal = vec3(0.0), host_skin_colour = vec3(0.0);
+#ifdef SKATE3_NATIVE_CHARACTER
+    if (native_character && s3_frame.host_atmos.y > 0.0 && pc.mode.x == VIEW_LIT && dot(world_normal, world_normal) > 1e-8)
+        host_skin = host_skin_program(s3_native_word(m3.w, 7));
+    if (host_skin) {
+        const vec3 surface = gl_FrontFacing ? n : -n;
+        host_skin_normal = m2.y != 0u ? normalize(mix(gl_FrontFacing ? char_n : -char_n, surface, 0.5)) : surface;
+        host_skin_colour = albedo.rgb * albedo.rgb * (exposure * uintBitsToFloat(pc.extra.z) * s3_frame.host_atmos.y);
+        const vec3 sun = vec3(1.0, 0.95, 0.86) * (0.45 * host_world_shadow(world_position, surface));
+        colour = tone_out(host_tone_in(colour) + host_skin_colour * sun * host_skin_response(host_skin_normal, to_camera, dynamic_sun, 0.0));
+    }
+#endif
     bool host_lamp_done = false; // the Street Lamps' light went in with the sky tint
     if (s3_frame.host_sky.x != 0.0 && pc.mode.x == VIEW_LIT) { // HOST mod: the custom HDRI sky (render/host_sky.hpp)
         if ((m2.w & 128u) != 0u) {
@@ -953,7 +1045,7 @@ void main() {
             if (!gl_FrontFacing) hn = -hn;
             const vec3 t = host_sky_tint(hn);
             // Street Lamps add to the sky's light (t is the square root of its linear scale; 0.6 = the retail day's sun + sky)
-            colour *= host_lamps_on > 0.0 ? sqrt(t * t + host_visible_lamp_light(hn, world_position, host_lamps_on, world_receiver) / 0.6) : t;
+            colour *= host_lamps_on > 0.0 ? sqrt(t * t + host_visible_lamp_light(hn, world_position, host_lamps_on, world_receiver) / host_full_light(hn, dynamic_sun, world_receiver)) : t;
             host_lamp_done = true;
         }
     }
@@ -961,8 +1053,11 @@ void main() {
     if (host_lamps_on > 0.0 && !host_lamp_done && !host_dynamic && !host_emissive_material && (m2.w & 128u) == 0u && dot(world_normal, world_normal) > 1e-8) {
         vec3 hn = normalize(world_normal);
         if (!gl_FrontFacing) hn = -hn;
-        colour *= sqrt(1.0 + host_visible_lamp_light(hn, world_position, host_lamps_on, world_receiver) / 0.6);
+        colour *= sqrt(1.0 + host_visible_lamp_light(hn, world_position, host_lamps_on, world_receiver) / host_full_light(hn, dynamic_sun, world_receiver));
     }
+    // Subsurface Skin: the street lamps' share (the sun's went in above)
+    if (host_skin && host_lamps_on > 0.0)
+        colour = tone_out(host_tone_in(colour) + host_skin_colour * host_skin_lamps(host_skin_normal, to_camera, world_position, host_lamps_on));
     if (host_dynamic) colour *= host_light_tint;
     if (host_lamps_on > 0.0 && (m2.w & 128u) == 0u && !host_emissive_material) { // Street Lamps: the lit heads glow
         vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0);

@@ -277,6 +277,15 @@ if(MSVC)
 endif()
 add_test(NAME loading_tips_tests COMMAND skate3_loading_tips_tests "${_cas_game_data}")
 
+# ==== custom maps ==== how a custom map's materials reach the renderer (transparency: glass with an image, unseen helpers). No game
+# data needed.
+add_executable(skate3_custom_map_material_tests tests/custom_map_material_tests.cpp)
+target_link_libraries(skate3_custom_map_material_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_custom_map_material_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME custom_map_material_tests COMMAND skate3_custom_map_material_tests)
+
 # ==== saves ==== SKATER.P round trips over the user's real saves (skipped when the folders are absent).
 add_executable(skate3_memcard_save_tests tests/memcard_save_tests.cpp)
 target_link_libraries(skate3_memcard_save_tests PRIVATE skate3_assets)

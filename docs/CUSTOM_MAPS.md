@@ -69,6 +69,12 @@ lets the trick picker read the trick groups from your own game.
   `DownTown`, `Industrial`).
 - **Lighting:** the map is lit by the sun and sky with real-time shadows. **Bake Lighting** (Map panel) adds baked ambient
   occlusion on top, which grounds objects better.
+- **Glass and see-through surfaces:** set the Principled BSDF's **Alpha** below 1 (0.15 is a clear window, 0.5 tinted
+  glass); it works with a plain colour and with an image on Base Color. An image's own alpha plugged into Alpha makes a
+  cut-out (a fence, leaves); with the material's Settings > Render Method on *Blended* it fades smoothly instead (a
+  skyline, smoke). Alpha 0 is never drawn, which suits a collision-only helper. Transmission Weight above 0 (Blender's
+  other way to make glass) is see-through too. The custom property `s3_alpha` (`opaque`, `clip`, `blend`) on the
+  material forces one.
 - **Glowing surfaces and lamps:** give a material's Principled BSDF an Emission Strength above 0 and an emission colour (or
   an image on Emission Color). It glows in the game: it keeps its own light at night (the night sky does not darken it),
   with a soft halo in its colour around it (faint by day, strong at night); the colour keeps its hue at full brightness,

@@ -12,7 +12,7 @@ carry over.
 | Mod | Id | config.ini key | What it does |
 | --- | --- | --- | --- |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
-| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera. |
+| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera. |
 | HUD Colours | `hud-colours` | `hud_colours` | Recolours the HUD and every menu: text colour, glow colour, glow strength. |
 
 With a mod off, the part of the game it touches is as the original.
@@ -54,6 +54,9 @@ All under `local/` (the player's own folder, next to the profile and the caches;
 Game Settings > Mods > Graphics Overhaul:
 
 - Dynamic Lighting, Dynamic Shadows, Live Reflections
+- Subsurface Skin (On by default): the skater's skin scatters light, as real skin does. The shadow edge on an arm or a
+  face turns soft and a little red instead of a hard grey line, and thin edges lit from behind (an ear, fingers) glow.
+  A cheap stand-in, not real subsurface scattering: it costs next to nothing. Off = the game's own skin shading only.
 - Sky & Fog: Sky (Retail, then each sky you dropped), Sky Lighting, Sky Rotation, Sky Brightness, Fog (Off / Light / Medium / Heavy)
 - Night Lights: Street Lamps (Auto: lit when a custom sky is dark; On; Off), Lamp Brightness, Light Bloom
 - Lamp Editor: Lamp Editor (On / Off), Lamp Size
