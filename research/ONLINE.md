@@ -909,6 +909,28 @@ update ... after a run and it should also expand to fit more score", "it keeps f
 - **Auto start**: off by default (above, "Challenges"). **The object dropper**: no quick-menu row, LB + B refused and an open
   world spawner closed while in an online game (props are this game's own; nobody else would see them).
 
+## Other players' motion on 0.3.6 frames, the turn-wait flag (2026-11-24, branch ce-bugs)
+
+User: "its not flickering, its got no interpolation on its jittering ... check its actually working on the new packet data".
+
+**What 0.3.6 changed in the frames.** Nothing in their layout or pacing: `frames.rs` is the same (runs every 2 ticks while a
+round plays, 3 otherwise, a pose sample at each run's end), and the Rust receiver (`remote_skater.rs` Playout, `around`,
+`pose`, `header_at`) is this port's `Playout` / `Session::sample`. The one addition: `TURN_WAIT_FLAG` 0x0800 in header word 48,
+set in the frames of a player who skates freely through another player's turn (Online Settings' Skate During Turn Wait); the
+other games leave that skater undrawn and unheard (`RemoteSkater::turn_wait`). This port drew and heard it; now
+`RemoteView::turn_wait` hides its puppet and keeps it out of the heard skater.
+
+**Checked against the real Rust game 0.3.6** (scratchpad `rust_interop.ps1`: the Rust game built from `git archive v0.3.6`
+with a short CARGO_TARGET_DIR (SDL's CMake objects must stay under 250 characters), its window inactive off every monitor,
+`SKATE2_DIAGNOSTIC_ONLINE=join:8`, `SKATE2_DIAGNOSTIC_PUSH_OLLIE` under `--live-skating --live-controls-demo main-menu` with
+`SKATE2_DIAGNOSTIC_FRONTEND_END` raised; this port hosting San Vanelona's free skate on a local 0.3.6 server, hidden, with
+`SKATE3_ONLINE_FRAME_LOG=1`, a new diagnostic: every frame received and every moment shown). 5832 frames, every tick, in
+batches of 3 every 2 to 4 local ticks; 2818 moments shown: none held, none going back, every one blended between two
+received frames. The 2 to 3.5 m steps the motion trace showed were in the Rust skater's own roots (tick 2085 to 2086: 837.35 to
+835.15 m, no teleport bit; its scripted push ran it into an obstacle), the same on every run. The `--online-trace` motion
+line now also counts steps that turn back (root and drawn hips). NOT RUN: at the user's frame rate (hidden runs draw about 30
+frames a second, `--max-frame-rate` does not lift it), over a real link, a Spot Battle with Skate During Turn Wait on.
+
 ## The other player's whole sound (2026-11-24, branch ce-bugs)
 
 User, after a six-player Spot Battle with Skate 2 Rust players: "the audio for other people is really weird like i can kinda

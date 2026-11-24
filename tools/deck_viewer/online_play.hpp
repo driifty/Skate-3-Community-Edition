@@ -725,6 +725,9 @@ struct RemoteView {
     std::uint64_t user_id = 0;
     std::uint64_t look_serial = 0; // which Recipe of this player is current (0: none yet); Session::look has its bytes
     double playout_delay = 0.0; // how far behind its newest frame this remote is shown, in ticks (Playout::delay; for the trace)
+    // 0.3.6 (the Rust port's Skate During Turn Wait): the frame shown carries TURN_WAIT_FLAG, its player skating freely through
+    // another player's turn; the other games leave such a skater undrawn and unheard (remote_skater.rs turn_wait).
+    bool turn_wait = false;
     std::string name;
     std::uint8_t slot = 0;
     Mat4 root = identity();
@@ -1766,6 +1769,17 @@ private:
 
     // Test aid (HOST): env SKATE3_ONLINE_TEST_BURST=<milliseconds> hands the remote players' frames over in bursts that far
     // apart, as a link with that much jitter delivers them, so the playout can be watched under late runs on a local server.
+    // Diagnostic: SKATE3_ONLINE_FRAME_LOG set logs every remote frame received and every moment shown (ONLINE_FRAME lines).
+    static bool frame_log() {
+        static const bool on = [] {
+            char* text = nullptr;
+            std::size_t size = 0;
+            const bool set = _dupenv_s(&text, &size, "SKATE3_ONLINE_FRAME_LOG") == 0 && text && *text;
+            std::free(text);
+            return set;
+        }();
+        return on;
+    }
     static double test_burst_seconds() {
         static const double seconds = [] {
             char* text = nullptr;
@@ -1863,6 +1877,11 @@ private:
                     from->audio_following = false;
                 }
                 if (!from->newest || *from->newest < tick) from->newest = tick;
+                if (frame_log()) // diagnostic SKATE3_ONLINE_FRAME_LOG: every frame received, as it came
+                    std::cout << "ONLINE_FRAME in " << from->name << " tick " << tick << " at " << now_ * 60.0 << " root "
+                              << bits_float(event.frame.header[net::ROOT_WORD + 4]) << ' ' << bits_float(event.frame.header[net::ROOT_WORD + 5]) << ' '
+                              << bits_float(event.frame.header[net::ROOT_WORD + 6]) << " flags " << std::hex << event.frame.header[48] << std::dec
+                              << (event.frame.pose ? " pose" : "") << (event.run_end ? " run_end" : "") << (held_update_ || loading_ ? " held" : "") << '\n';
                 if (held_update_ || loading_) from->playout.held(tick);
                 else from->playout.arrived(now_ * 60.0, tick);
                 if (event.run_end && (!from->last_run_end || Playout::tick_before(*from->last_run_end, tick))) {
@@ -2336,6 +2355,11 @@ private:
             for (int k = 0; k < 3; ++k) p[static_cast<std::size_t>(k)] += (p2[static_cast<std::size_t>(k)] - p[static_cast<std::size_t>(k)]) * t;
         }
         view.root = rigid(q, p[0], p[1], p[2]);
+        if (frame_log())
+            std::cout << "ONLINE_FRAME shown " << remote.name << " moment " << shown << " at " << now_ * 60.0 << " before " << before->first
+                      << (after != remote.frames.end() ? " after " + std::to_string(after->first) : std::string(" after none")) << " root " << p[0] << ' '
+                      << p[1] << ' ' << p[2] << " newest " << (remote.newest ? static_cast<long long>(*remote.newest) : -1LL) << '\n';
+        view.turn_wait = (before->second.header[48] & 0x0800u) != 0; // TURN_WAIT_FLAG (header word 48), the Rust port's 0.3.6
         // The audio record of the frame on show, its positions about the root shown (the Rust port's remote_skater.rs:
         // `before`'s record, at_root); none from a game that sends none. Wheels that touched down on the ticks passed since
         // the last frame drawn are gathered, so a landing between two drawn frames is not lost.

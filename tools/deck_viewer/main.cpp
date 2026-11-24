@@ -17142,8 +17142,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const online_play::RemoteView* online_heard_pick=nullptr;
                         bool online_heard_listed=false; // the heard skater is still among the views (with or without a record)
                         for(const auto& v:online_views){
-                            if(v.user_id==online_heard&&online_heard)online_heard_listed=true;
-                            if(!v.audio||v.pose.empty()||online_reach(v)>=30.f)continue;
+                            if(v.user_id==online_heard&&online_heard&&!v.turn_wait)online_heard_listed=true;
+                            if(!v.audio||v.pose.empty()||v.turn_wait||online_reach(v)>=30.f)continue; // a turn-wait skater is unheard (0.3.6)
                             if(v.user_id==online_heard){online_heard_pick=&v;break;}
                             if(!online_heard_pick||online_reach(v)<online_reach(*online_heard_pick))online_heard_pick=&v;}
                         std::optional<online_play::net::SkaterAudioRecord> online_record;
@@ -17303,6 +17303,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(online_spectating!=online_view_player){online_spectating=online_view_player;online_spectate_previous.reset();std::cout<<"ONLINE_CHALLENGE view on player "<<online_view_player+1<<" ("<<view.name<<"): spectating\n";}
                         }
                         if(view.puppet<0||static_cast<std::size_t>(view.puppet)>=online_puppets||view.pose.empty())continue;
+                        if(view.turn_wait)continue; // 0.3.6: skating through another player's turn, which the other games do not draw
                         if(online_look_board.size()&&!online_look_board.visible(static_cast<std::size_t>(view.puppet),std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()))continue; // its look is on its way
                         const std::size_t instance=online_first+2*static_cast<std::size_t>(view.puppet);
                         if(instance+1>=viewer.extra_actor_count())continue;
@@ -17316,16 +17317,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_drawn[static_cast<std::size_t>(view.puppet)]=true;
                         if(online_trace&&viewer.presented_frames()%120==0)std::cout<<"ONLINE remote "<<view.name<<" on puppet "<<view.puppet<<": hips "<<puppet.hips[12]<<' '<<puppet.hips[13]<<' '<<puppet.hips[14]<<" board "<<puppet.board[12]<<' '<<puppet.board[13]<<' '<<puppet.board[14]<<'\n';
                         if(online_trace){ // how evenly this remote moves on screen: frames where a moving skater stood still (a playout that ran into its newest frame) and the playout's delay
-                            struct OnlineMotion{std::array<float,3> at{};bool seen=false;int frames=0,stalled=0;float least=1e9f,most=0.f;};
+                            // ... and jitter: frames whose step turned back against the one before (root, and the hips as drawn)
+                            struct OnlineMotion{std::array<float,3> at{},hips{},step{},hips_step{};bool seen=false;int frames=0,stalled=0,back=0,hips_back=0;float least=1e9f,most=0.f;};
                             static std::map<std::string,OnlineMotion> online_motion;auto& online_m=online_motion[view.name];
                             const std::array<float,3> online_at{view.root[12],view.root[13],view.root[14]};
-                            if(online_m.seen){const float online_dx=online_at[0]-online_m.at[0],online_dy=online_at[1]-online_m.at[1],online_dz=online_at[2]-online_m.at[2];
-                                const float online_step=std::sqrt(online_dx*online_dx+online_dy*online_dy+online_dz*online_dz);
-                                ++online_m.frames;if(online_step<1e-6f)++online_m.stalled;online_m.least=std::min(online_m.least,online_step);online_m.most=std::max(online_m.most,online_step);}
-                            online_m.at=online_at;online_m.seen=true;
+                            const std::array<float,3> online_hips{puppet.hips[12],puppet.hips[13],puppet.hips[14]};
+                            const auto online_turned=[](const std::array<float,3>& a,const std::array<float,3>& b){
+                                const float la=std::sqrt(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]),lb=std::sqrt(b[0]*b[0]+b[1]*b[1]+b[2]*b[2]);
+                                return la>1e-3f&&lb>1e-3f&&a[0]*b[0]+a[1]*b[1]+a[2]*b[2]<-0.5f*la*lb;};
+                            if(online_m.seen){const std::array<float,3> online_d{online_at[0]-online_m.at[0],online_at[1]-online_m.at[1],online_at[2]-online_m.at[2]};
+                                const std::array<float,3> online_hd{online_hips[0]-online_m.hips[0],online_hips[1]-online_m.hips[1],online_hips[2]-online_m.hips[2]};
+                                const float online_step=std::sqrt(online_d[0]*online_d[0]+online_d[1]*online_d[1]+online_d[2]*online_d[2]);
+                                ++online_m.frames;if(online_step<1e-6f)++online_m.stalled;online_m.least=std::min(online_m.least,online_step);online_m.most=std::max(online_m.most,online_step);
+                                if(online_turned(online_d,online_m.step))++online_m.back;
+                                if(online_turned(online_hd,online_m.hips_step))++online_m.hips_back;
+                                online_m.step=online_d;online_m.hips_step=online_hd;}
+                            online_m.at=online_at;online_m.hips=online_hips;online_m.seen=true;
                             if(viewer.presented_frames()%120==0&&online_m.frames){
-                                std::cout<<"ONLINE motion "<<view.name<<": "<<online_m.frames<<" frames, "<<(online_m.most>1e-4f?online_m.stalled:0)<<" stalled, step "<<online_m.least<<" to "<<online_m.most<<" m, shown "<<view.playout_delay<<" ticks behind its newest frame\n";
-                                online_m.frames=online_m.stalled=0;online_m.least=1e9f;online_m.most=0.f;}
+                                std::cout<<"ONLINE motion "<<view.name<<": "<<online_m.frames<<" frames, "<<(online_m.most>1e-4f?online_m.stalled:0)<<" stalled, "<<online_m.back<<" root / "<<online_m.hips_back
+                                         <<" hips steps turned back, step "<<online_m.least<<" to "<<online_m.most<<" m, shown "<<view.playout_delay<<" ticks behind its newest frame\n";
+                                online_m.frames=online_m.stalled=online_m.back=online_m.hips_back=0;online_m.least=1e9f;online_m.most=0.f;}
                         }
                         if(online_font&&park_editor::label_font_scale){
                             const std::size_t first=online_labels.size();

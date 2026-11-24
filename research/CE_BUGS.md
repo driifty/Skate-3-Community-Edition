@@ -4,6 +4,16 @@ Small bugs and quick jobs done on the `ce-bugs` branch (worktree `..\skate3-ce-b
 wrong, what changed, how it was checked, what was not. The user's test folder for this branch is
 `.TESTING BUILDS\Skate 3 Community Edition - Bugs` in the Community Edition clone (tools/make_test_folder.py with that OUT).
 
+## 2026-11-24: other players jittering on Wispp's 0.3.6
+
+User: "its got no interpolation on its jittering ... check its actually working on the new packet data". Checked against the
+real Rust game 0.3.6 (built from the tag, run as a hidden peer on a local 0.3.6 server): the 0.3.6 frames are the 0.3.5 layout
+and pace, and this game blends every shown moment between two received frames (2818 moments: none held, none going back). The
+one frame change 0.3.6 made is the turn-wait flag (0x0800, a player skating during someone else's turn): this game drew and
+heard that skater, the Rust game hides it; now hidden here too. New diagnostic `SKATE3_ONLINE_FRAME_LOG=1`; the motion trace
+counts steps that turn back. Not checked at the user's frame rate or over a real link. Details: research/ONLINE.md "Other
+players' motion on 0.3.6 frames".
+
 ## 2026-11-24: other online players' sound (landings odd, nothing else heard)
 
 User, after a six-player Spot Battle with Skate 2 Rust players: "the audio for other people is really weird like i can kinda
