@@ -40,5 +40,7 @@ to full size restores every size, a tiny window stops at 0.5 and scrolls); launc
 
 Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Bugs`, build 562515 (this commit's launcher and game).
 
+User's choice (asked: every page shrinks with the window, or only the Controllers page?): "Keep it for all".
+
 **Not checked:** a real drag-resize by hand (the fit waits for a 40 ms pause; the page re-flows at the old scale while
 dragging); a 125 % / 150 % Windows display scale (measured at run time, so it should hold).
