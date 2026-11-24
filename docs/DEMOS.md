@@ -59,7 +59,12 @@ Checking re-runs the clip's whole map run from its load, about 7 to 8 times fast
 on: a clip saved an hour into a session takes about 8 minutes to check. Playing a clip runs the part before it the same
 way, unseen, before the clip shows.
 
-## The Replay Editor: trim and render a demo
+## The Replay Editor: load, trim and render a demo
+
+**Load a demo from the game.** Open the Replay Editor (Back while skating), then its menu (X on the edit timeline, Back in the
+instant replay; without the Skate.Create pack: B) and pick **Load Demo**: the demos in `demos\` beside `skate 3.exe`, newest
+first, five at a time ("More demos" shows the next five). Pick one and the game plays it; when it ends its editor opens.
+Leave that editor (Quit) and you are back in your own game (it loads again where it starts).
 
 When a played demo ends, the Replay Editor opens on its clip: scrub it, move the start and end heads to trim it (LB with
 the left stick / the right stick), place cameras as in the editor in the game. Open the editor's menu and pick **Render Video**:

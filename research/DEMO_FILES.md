@@ -464,6 +464,21 @@ rendered video. `SKATE3_REC_MARKER_XY=dot_x,dot_y,time_x,time_y,dot_scale` moves
   without the street, ~180 MB with a busy street, before LZMS. That is why a re-run (inputs only, ~5 MB an hour) stays the
   file's content and the editor plays the clip to get its frames.
 
+### Load Demo in the Replay Editor (2026-11-24, the user: "a thing in the menu to load a demo file and it have a list of demos")
+
+- The editor menu's rows of the port's own come first: Render Video (a played demo), Load Demo (always). Stock editor: those +
+  Exit, on B / X as TU3 opens the menu; Skate.Create: before Replay Mode / Reset (X), B stays TU3's quit popup.
+- Load Demo: `EditorModel::demo_list` (the game's: `demos\` beside the exe, the dev viewer `local\demos`; newest first by the
+  file's time; label = file name + the clip's length from its header; files this build cannot read are left out) shown by
+  `EditorScreen::demo_list_popup` in the editor's own popup, five a page + "More demos (page n of m)" (the retail sk8popup's
+  row count is not known to take long lists).
+- Picking one: the run ends and the main loop plays it in this process (`--demo-play` through `demo_launch`, as a dropped file).
+  Loaded from the player's own game, that game's arguments are kept (`g_demo_return_arguments`, without the startup
+  sequence): leaving the loaded demo's editor loads the player's game again (fresh, at its start; the session's state is
+  not kept, as no in-process snapshot exists). A file that cannot be played: the notice "This demo cannot be played" and
+  the game loads again.
+- Test hooks: `SKATE3_TEST_LOAD_DEMO=N` (the Nth file as soon as an editor is open), `SKATE3_TEST_LEAVE_EDITOR=1`.
+
 ### The code's own folder (step 5, 2026-11-24)
 
 The user: the Replay Editor's code goes into a folder of its own ("in the code forsure"), laid out for a rebuild with proper

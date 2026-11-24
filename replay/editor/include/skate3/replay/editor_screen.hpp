@@ -44,6 +44,10 @@ struct EditorModel {
     // HOST (Community Edition): set while the editor shows a played demo: the editor menu offers "Render Video" (the export
     // settings, then the clip rendered into a video with the take's trim and cameras).
     std::function<void()> render_video;
+    // HOST (Community Edition): "Load Demo" in the editor menu: the demo files to offer (their labels, newest first) and the one
+    // picked (its index in that list): the game plays it, and its editor opens at its end.
+    std::function<std::vector<std::string>()> demo_list;
+    std::function<void(int)> load_demo;
 };
 
 // Pad state as cXenonPadDevice reads it (wButtons bits, triggers 0..255, sticks -32768..32767).
@@ -103,6 +107,7 @@ private:
     void editor_menu();                       // 0x82614F38: the editor menu popup (the quit popup when it has nothing to offer)
     void quit_or_menu();                      // 0x82614E58: Skate.Create the quit popup, else the editor menu
     void quit_popup();                        // ID_REPLAY_EDITOR_QUIT No / Yes (callback 0x82616798)
+    void demo_list_popup(int page);           // HOST: Load Demo, the demo files a page at a time
     void reset_channels(bool all);            // 0x82C7F728: every key deleted, one fresh interval (the current channel / all)
     void apply_channel(bool soft);            // 0x82507438 Skate.Create branch: the current channel's value at the cursor
     void set_mode(int mode);                  // ReplayEditorBackEnd::SetCurrentEditorMode 0x82508930
