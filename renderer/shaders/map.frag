@@ -105,6 +105,11 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     uvec4 host_lamp_cells[256]; // 16 x 16: light bits, then head bits
     vec4 host_halo_screen;      // framebuffer pixel to band scale
     uvec4 host_halo_masks[32];  // horizontal bands in xy, vertical bands in zw
+    // HOST Neon Indicators' light (vk_renderer.cpp, host_neon_light below): x the arrows, y a point's reach, z the softening
+    vec4 host_neon_params;
+    vec4 host_neon_arrows[6];   // xyz the arrow's centre, w its light's reach from there
+    vec4 host_neon_colours[6];  // rgb its light per point (linear)
+    vec4 host_neon_points[30];  // five points along each arrow's tube
 } s3_frame;
 // shadowWorld 0x8AB5C317: the shadow manager's +36, the 512 x 512 D24 static world-shadow map (read as depth, point sampled).
 layout(set = 0, binding = 11) uniform texture2D shadow_world_depth;
@@ -492,6 +497,68 @@ vec3 host_skin_lamps(vec3 n, vec3 v, vec3 p, float strength) {
     // 0.5: beside a lamp the full amount outlined an arm in orange
     return sum * vec3(1.0, 0.78, 0.52) * (0.5 * 15.0 * strength * s3_frame.host_lamp_params.z);
 }
+// HOST Neon Indicators' light (Graphics Overhaul; user: "it should be like a actual light too have a it blue light"): each glowing
+// challenge arrow near the camera lights what is round it in its own colour, as five point lights along its tube (vk_renderer.cpp
+// neon lights): a softened inverse square (1 / (d^2 + softening)) to an 8 m reach, unshadowed, wrapped facing as the lamps'.
+// Fully at night, 15 % by day (host_night: a neon sign hardly shows in sunlight). In host_lamp_light's units. HOST display choices.
+float host_neon_scale() { return mix(0.15, 1.0, host_night()); }
+vec3 host_neon_light(vec3 n, vec3 p) {
+    vec3 sum = vec3(0.0);
+    const int arrows = min(int(s3_frame.host_neon_params.x), 6);
+    const float range2 = s3_frame.host_neon_params.y * s3_frame.host_neon_params.y, soft = s3_frame.host_neon_params.z;
+    for (int a = 0; a < arrows; ++a) {
+        const vec4 s = s3_frame.host_neon_arrows[a];
+        const vec3 to_centre = s.xyz - p;
+        if (dot(to_centre, to_centre) > s.w * s.w) continue;
+        float light = 0.0;
+        for (int k = 0; k < 5; ++k) {
+            const vec3 to = s3_frame.host_neon_points[a * 5 + k].xyz - p;
+            const float d2 = dot(to, to);
+            if (d2 >= range2) continue;
+            const float x = d2 / range2;
+            const vec3 l = to * inversesqrt(max(d2, 1e-6));
+            const float facing = dot(n, n) > 0.0 ? max((dot(n, l) + 0.4) / 1.4, 0.0) : 0.5;
+            light += facing * (1.0 - x * x) * (1.0 - x * x) / (d2 + soft);
+        }
+        sum += s3_frame.host_neon_colours[a].rgb * light;
+    }
+    return sum * host_neon_scale();
+}
+// The same on a dynamic pixel (the skater, the board, actors, props), as host_lamp_dynamic lights one (small wrap, the geometric
+// facing, the light off the ground, a Blinn highlight with Schlick's Fresnel), unshadowed.
+void host_neon_dynamic(vec3 n, vec3 g, vec3 v, vec3 p, out vec3 diffuse, out vec3 highlight) {
+    diffuse = vec3(0.0);
+    highlight = vec3(0.0);
+    const int arrows = min(int(s3_frame.host_neon_params.x), 6);
+    const float range2 = s3_frame.host_neon_params.y * s3_frame.host_neon_params.y, soft = s3_frame.host_neon_params.z;
+    for (int a = 0; a < arrows; ++a) {
+        const vec4 s = s3_frame.host_neon_arrows[a];
+        const vec3 to_centre = s.xyz - p;
+        if (dot(to_centre, to_centre) > s.w * s.w) continue;
+        float d = 0.0, h = 0.0, ground = 0.0;
+        for (int k = 0; k < 5; ++k) {
+            const vec3 to = s3_frame.host_neon_points[a * 5 + k].xyz - p;
+            const float d2 = dot(to, to);
+            if (d2 >= range2) continue;
+            const float x = d2 / range2;
+            const float reach = (1.0 - x * x) * (1.0 - x * x) / (d2 + soft);
+            const vec3 l = to * inversesqrt(max(d2, 1e-6));
+            ground += reach * max(l.y, 0.0);
+            const float ndl = dot(n, l);
+            const float facing = max((ndl + host_dynamic_wrap) / (1.0 + host_dynamic_wrap), 0.0) * smoothstep(-0.05, 0.12, dot(g, l));
+            if (facing <= 0.0) continue;
+            d += facing * reach;
+            const vec3 half_way = normalize(l + v);
+            const float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(v, half_way), 0.0), 5.0);
+            h += pow(max(dot(n, half_way), 0.0), 28.0) * 3.75 * fresnel * max(ndl, 0.0) * reach;
+        }
+        const vec3 c = s3_frame.host_neon_colours[a].rgb;
+        diffuse += c * (d + ground * 0.3 * (0.5 - 0.5 * n.y));
+        highlight += c * h;
+    }
+    diffuse *= host_neon_scale();
+    highlight *= host_neon_scale();
+}
 // The three skin programs' ids (tools/generate_character_shader.py program_id of <effect>_defaultPS: the bank's word 7).
 bool host_skin_program(uint program) { return program == 1897772462u || program == 720833128u || program == 175798905u; }
 // tone_out's input for an output below white: tone_out(x) = 0.997 sqrt(1 - (1 - x)^2) for x in 0..1 (0.997 = 1.41 sqrt(0.5)).
@@ -791,6 +858,7 @@ void main() {
     // path's lightmap; its colour is applied to the result at the end (host_light_tint).
     vec3 host_light_tint = vec3(1.0);
     const float host_lamps_on = pc.mode.x == VIEW_LIT ? host_lamp_strength() : 0.0;
+    const bool host_neon_on = pc.mode.x == VIEW_LIT && s3_frame.host_neon_params.x > 0.0; // Neon Indicators' light
     if (host_dynamic) {
         vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
         if (!gl_FrontFacing) hn = -hn;
@@ -805,6 +873,7 @@ void main() {
         vec3 blocked_lamps = vec3(0.0);
         if (host_lamps_on > 0.0)
             light += host_lamp_light(hn, world_position, host_lamps_on, true, blocked_lamps);
+        if (host_neon_on) light += host_neon_light(hn, world_position);
         const float level = max(dot(light, luma), 1e-4);
         host_light_tint = sqrt(clamp(light / level, vec3(0.5), vec3(1.6)));
         // Each shadow only blocks its own light. Apply both in linear luminance so the shadow cannot add a colour cast.
@@ -1107,16 +1176,26 @@ void main() {
     // Street Lamps outside Dynamic Lighting's own path: their light as a share of the light this pixel's finished shading took as
     // full (host_full_light), for the two formulas below; a dynamic pixel also gets their highlight.
     vec3 host_lamp_share = vec3(0.0), host_lamp_highlight = vec3(0.0);
-    if (host_lamps_on > 0.0 && !host_dynamic && !host_emissive_material && (m2.w & 128u) == 0u && dot(world_normal, world_normal) > 1e-8) {
+    // (and Neon Indicators' light, added to the lamps')
+    if ((host_lamps_on > 0.0 || host_neon_on) && !host_dynamic && !host_emissive_material && (m2.w & 128u) == 0u &&
+        dot(world_normal, world_normal) > 1e-8) {
         vec3 hn = normalize(world_normal);
         if (!gl_FrontFacing) hn = -hn;
-        if (world_receiver) host_lamp_share = host_visible_lamp_light(hn, world_position, host_lamps_on, true) / host_full_light(hn, dynamic_sun, true);
+        if (world_receiver)
+            host_lamp_share = ((host_lamps_on > 0.0 ? host_visible_lamp_light(hn, world_position, host_lamps_on, true) : vec3(0.0)) +
+                               (host_neon_on ? host_neon_light(hn, world_position) : vec3(0.0))) / host_full_light(hn, dynamic_sun, true);
         else {
             // the normal map's detail and the gloss map where this pixel's path sampled them (not a translated world program's)
             const bool detail = !native_world && m2.y != 0u && dot(char_n, char_n) > 0.5;
             const vec3 dn = detail ? (gl_FrontFacing ? char_n : -char_n) : hn;
-            vec3 lamp_diffuse;
-            host_lamp_dynamic(dn, hn, to_camera, world_position, host_lamps_on, lamp_diffuse, host_lamp_highlight);
+            vec3 lamp_diffuse = vec3(0.0);
+            if (host_lamps_on > 0.0) host_lamp_dynamic(dn, hn, to_camera, world_position, host_lamps_on, lamp_diffuse, host_lamp_highlight);
+            if (host_neon_on) {
+                vec3 neon_diffuse, neon_highlight;
+                host_neon_dynamic(dn, hn, to_camera, world_position, neon_diffuse, neon_highlight);
+                lamp_diffuse += neon_diffuse;
+                host_lamp_highlight += neon_highlight;
+            }
             host_lamp_share = lamp_diffuse / host_full_light(hn, dynamic_sun, false);
             // (skin: at least 0.55, so the lamps' edge light shows on it whatever its gloss map holds)
             const float gloss = native_world ? 0.0 : max(m2.z != 0u ? masks.r : 0.3, host_skin ? 0.55 : 0.0);
@@ -1158,7 +1237,7 @@ void main() {
         }
     }
     // Street Lamps where the sky tint above did not run (no custom sky, or Sky Lighting off), outside Dynamic Lighting
-    if (host_lamps_on > 0.0 && !host_lamp_done) {
+    if ((host_lamps_on > 0.0 || host_neon_on) && !host_lamp_done) {
         if (world_receiver) colour *= sqrt(1.0 + host_lamp_share);
         else colour = tone_out(host_tone_in(colour) * (1.0 + host_lamp_share));
     }

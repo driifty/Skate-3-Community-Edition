@@ -5,6 +5,8 @@ too cause its meant to be like a neon sign"). research/modding/NEON_INDICATORS.m
   strips and get a round neon tube along the same B-spline (renderer/shaders/ribbon_tube.vert / .frag, built from gl_VertexIndex;
   SplineBlock::host_tube filled by vk_renderer.cpp at upload) plus a small additive bloom (Night Lights > Light Bloom).
 - Their blues follow the HUD Colours mod (glow colour, else text colour; ui.frag's swap rule) in the tubes and in TU3's strips.
+- They light their surroundings in their colour (user: "it should be like a actual light too"): the 6 nearest arrows, 5 points
+  each, in the frame block (map.frag host_neon_light / host_neon_dynamic), strongest at night, unshadowed.
 - Graphics Overhaul 1.11.0: Renderer Settings > Neon Indicators (On by default). mods_builtin checks it. ctest 222 / 222.
 - The branch also merges Drifty's origin/main beb6a99e (995f92b2) + its config test fix (4780d65f). Not pushed, not in main.
 - Not checked: a race, Party Play / online markers, a night sky, by hand in a window.

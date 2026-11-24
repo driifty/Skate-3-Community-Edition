@@ -203,6 +203,11 @@ constexpr std::uint32_t host_lamp_shadow_tiles = 3;
 // the ribbon's half width (about the bright middle of its glow strip; the strip's glow stays round it).
 constexpr std::uint32_t neon_tube_sides = 16, neon_tube_cap_rings = 4;
 constexpr float neon_tube_radius = 0.25f;
+// Their light (map.frag host_neon_light): the arrows nearest the camera, each as points along its tube; a point's reach (m), the
+// inverse square's softening (m^2) and the light of a whole arrow (linear, x its colour; split between its points). HOST display
+// choices.
+constexpr std::size_t host_max_neon = 6, host_neon_points_per = 5; // map.frag host_neon_*: the block's last 688 bytes
+constexpr float neon_light_range = 8.f, neon_light_soft = 0.6f, neon_light_strength = 7.5f; // x 2.5 after the user's first look
 constexpr std::size_t map_extra_sampled_images = 8; // bindings 4..16, excluding samplers and buffers
 
 struct LampShadowFrame {
@@ -269,8 +274,16 @@ struct ShadowUniform {
     std::uint32_t host_lamp_cells[host_lamp_grid_size * host_lamp_grid_size][4]; // light bits, then head bits
     float host_halo_screen[4]; // framebuffer pixel to band scale
     std::uint32_t host_halo_masks[host_halo_bands][4]; // horizontal bands in xy, vertical bands in zw
+    // HOST Neon Indicators' light (map.frag host_neon_light): x the arrows, y a point's reach, z the softening; per arrow its centre
+    // (xyz) and the reach of its light from there (w), its colour per point (rgb, linear), and its points along the tube.
+    float host_neon_params[4];
+    float host_neon_arrows[host_max_neon][4];
+    float host_neon_colours[host_max_neon][4];
+    float host_neon_points[host_max_neon * host_neon_points_per][4];
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
+// The block is one descriptor range: Vulkan only promises maxUniformBufferRange >= 16384 (15 648 bytes before the neon lights).
+static_assert(sizeof(ShadowUniform) <= 16384);
 // map.vert declares only g_fAnimationTime (layout(offset = 336) vec4 water_time): keep the two in step.
 static_assert(offsetof(ShadowUniform, water_time) == 336);
 
@@ -309,6 +322,119 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBit
     return VK_FALSE;
 }
 
+} // namespace
+
+namespace {
+// ==== HOST Neon Indicators ==== (Graphics Overhaul; ribbon_tube.vert / .frag, map.frag host_neon_light)
+// One tube per location ribbon with a default (glow) pass: along the parameters its strip covers where the curve moves (1 .. n + 3:
+// control points 0..3 are all P0 and the last four all E_n-1; Spline::InitFromSplineHeader), one ring a strip step. The upload (the
+// blocks' host_tube) and the frame's light both use it.
+struct NeonTube {
+    std::uint32_t block = 0;
+    float first = 0.f, last = 0.f;
+    int rings = 0;
+    std::uint32_t texture = 0;
+    float normal[3]{};
+    float radius = 0.f;
+};
+std::vector<NeonTube> neon_tube_list(const FrameParams& p, std::size_t texture_count) {
+    std::vector<NeonTube> out;
+    std::vector<char> done(p.ribbon_splines.size(), 0);
+    for (const RibbonBatch& batch : p.ribbon_batches) {
+        if (batch.program != RibbonProgram::spline_default || batch.spline_block >= p.ribbon_splines.size() || batch.strip >= 3u ||
+            batch.vertex_count < 4 || batch.first_vertex + batch.vertex_count > p.ribbons.size() || done[batch.spline_block])
+            continue;
+        done[batch.spline_block] = 1;
+        const RibbonVertex* v = p.ribbons.data() + batch.first_vertex;
+        if (v[0].texture >= texture_count) continue;
+        const SplineBlock& b = p.ribbon_splines[batch.spline_block];
+        const float step = v[2].position[0] - v[0].position[0];
+        const float end = v[batch.vertex_count - 2].position[0] + step; // n + 4: the stream's last pair, one step on
+        NeonTube t;
+        t.block = batch.spline_block;
+        t.first = 1.001f;
+        t.last = end - 1.001f;
+        if (!(step > 0.f) || !(t.last > t.first + step)) continue;
+        t.rings = std::clamp(static_cast<int>(std::ceil((t.last - t.first) / step)) + 1, 2, 4096);
+        t.texture = v[0].texture;
+        // the cross-section's frame: the shape's thinnest local axis over its control points (n + 7 of them), in world space
+        const int count = std::clamp(static_cast<int>(end) + 3, 4, 71);
+        float lo[3]{b.cp[0][0], b.cp[0][1], b.cp[0][2]}, hi[3]{lo[0], lo[1], lo[2]};
+        for (int i = 1; i < count; ++i)
+            for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], b.cp[i][a]); hi[a] = std::max(hi[a], b.cp[i][a]); }
+        int thin = 0;
+        for (int a = 1; a < 3; ++a) if (hi[a] - lo[a] < hi[thin] - lo[thin]) thin = a;
+        float length[3]{};
+        for (int a = 0; a < 3; ++a)
+            length[a] = std::sqrt(b.mat_world[0][a] * b.mat_world[0][a] + b.mat_world[1][a] * b.mat_world[1][a] + b.mat_world[2][a] * b.mat_world[2][a]);
+        const float scale = (length[0] + length[1] + length[2]) / 3.f;
+        t.radius = neon_tube_radius * std::abs(b.pos_offset[1][2]) * scale; // pos_offset[1] = (0, 0, the half width)
+        if (!(t.radius > 0.f) || !(length[thin] > 1e-6f)) continue;
+        for (int r = 0; r < 3; ++r) t.normal[r] = b.mat_world[r][thin] / length[thin];
+        out.push_back(t);
+    }
+    return out;
+}
+// A point of the ribbon's curve in world space (ribbon_tube.vert's B-spline at parameter x).
+std::array<float, 3> neon_curve_point(const SplineBlock& b, float x) {
+    const int a0 = std::clamp(static_cast<int>(std::floor(x)), 0, 138);
+    const float t = x - static_cast<float>(a0), s = 1.f - t, t2 = t * t, t3 = t2 * t;
+    const float w[4]{s * s * s / 6.f, (3.f * t3 - 6.f * t2 + 4.f) / 6.f, (-3.f * t3 + 3.f * t2 + 3.f * t + 1.f) / 6.f, t3 / 6.f};
+    float local[4]{};
+    for (int i = 0; i < 4; ++i)
+        for (int a = 0; a < 4; ++a) local[a] += w[i] * b.cp[a0 + i][a];
+    std::array<float, 3> out{};
+    for (int r = 0; r < 3; ++r)
+        out[r] = local[0] * b.mat_world[r][0] + local[1] * b.mat_world[r][1] + local[2] * b.mat_world[r][2] + local[3] * b.mat_world[r][3];
+    return out;
+}
+float neon_saturation(const std::array<float, 3>& c) {
+    const float hi = std::max({c[0], c[1], c[2]}), lo = std::min({c[0], c[1], c[2]});
+    return hi > 0.f ? (hi - lo) / hi : 0.f;
+}
+// A ribbon texture's colour as ribbon_tube.frag takes it: the most saturated of the rows v = 0.5 / 0.38 / 0.26 (each averaged
+// along u, / alpha: premultiplied), at full brightness. Read once when the texture is uploaded.
+std::array<float, 3> neon_hue_of(const assets::SkateTexture& texture) {
+    std::array<float, 3> hue{0.3f, 0.6f, 1.f};
+    const std::size_t w = texture.width, h = texture.height;
+    if (!w || !h || texture.rgba.size() < w * h * 4) return hue;
+    float best = -1.f;
+    for (int k = 0; k < 3; ++k) {
+        const std::size_t row = std::min(h - 1, static_cast<std::size_t>((0.5f - 0.12f * static_cast<float>(k)) * static_cast<float>(h)));
+        double sum[3]{};
+        for (std::size_t x = 0; x < w; ++x) {
+            const std::uint8_t* px = texture.rgba.data() + (row * w + x) * 4;
+            const double a = std::max(px[3] / 255.0, 1e-3);
+            for (int c = 0; c < 3; ++c) sum[c] += px[c] / 255.0 / a;
+        }
+        const std::array<float, 3> c{static_cast<float>(sum[0] / w), static_cast<float>(sum[1] / w), static_cast<float>(sum[2] / w)};
+        const float score = neon_saturation(c) * std::max({c[0], c[1], c[2]});
+        if (score > best) { best = score; hue = c; }
+    }
+    const float top = std::max({hue[0], hue[1], hue[2], 1e-3f});
+    for (float& c : hue) c /= top;
+    return hue;
+}
+// ui.frag's blue-theme swap (ribbon_spline.frag indicator_recolour) on the CPU.
+std::array<float, 3> neon_recolour(std::array<float, 3> c, const float* picked) {
+    const float hi = std::max({c[0], c[1], c[2]}), lo = std::min({c[0], c[1], c[2]}), chroma = hi - lo;
+    const float sat = hi > 0.f ? chroma / hi : 0.f;
+    float hue = 0.f;
+    if (chroma > 0.f) {
+        if (hi == c[0]) hue = 60.f * ((c[1] - c[2]) / chroma);
+        else if (hi == c[1]) hue = 60.f * ((c[2] - c[0]) / chroma + 2.f);
+        else hue = 60.f * ((c[0] - c[1]) / chroma + 4.f);
+        if (hue < 0.f) hue += 360.f;
+    }
+    if (sat >= 0.25f && hue >= 170.f && hue <= 235.f)
+        for (int k = 0; k < 3; ++k) c[k] = lo + chroma * picked[k];
+    return c;
+}
+// The HUD Colours mod's colour for the indicators (render::ui_palette: the glow colour, else the text colour), nullptr = retail.
+const float* neon_tint() {
+    const auto& palette = ui_palette();
+    return palette[7] > 0.f ? palette.data() + 4 : palette[3] > 0.f ? palette.data() : nullptr;
+}
 } // namespace
 
 struct VulkanRenderer::Impl {
@@ -604,6 +730,7 @@ struct VulkanRenderer::Impl {
     std::vector<Texture> cube_textures; // [0] = 1x1 white cube, then VisualMapData::environment_textures
     std::vector<std::pair<std::uint32_t,std::uint32_t>> ui_sizes;
     std::vector<Texture> ui_textures; // [0] = white, then the original frontend RX2 textures
+    std::vector<std::array<float, 3>> ui_hues; // HOST Neon Indicators: each UI texture's colour (neon_hue_of), by slot
     std::vector<Texture> colour_lut_textures;
     std::vector<Texture> board_occlusion_textures; // [0] = white, [1] = board_occlusion once set
     // HOST mod: the custom HDRI sky (render/host_sky.hpp), map binding 14: RGB9E5 equirectangular, a 1 x 1 black stand-in without one.
@@ -2593,6 +2720,52 @@ struct VulkanRenderer::Impl {
                 }
                 if (draw_lamp_casters && lamps_lit && l.lamp_brightness > 0.f)
                     lamp_frame = fit_lamp_shadows(p.host_skater_bounds, u);
+            }
+            if (l.neon_indicators && !p.ribbon_splines.empty() && !ui_hues.empty()) {
+                // ==== Neon Indicators ==== the arrows nearest the camera as lights: host_neon_points_per points along each tube in the
+                // tube's colour (its texture's, the HUD colour swapped in), squared: the lit result is the square root of the light, so
+                // the ground takes the tube's own blue (unsquared it came out near white). Only TU3's far fade dims it: an arrow faded out over the camera (its near fade, a
+                // sign-up you stand under) still lights the ground round you; one faded out in the distance lights nothing.
+                const auto tubes = neon_tube_list(p, ui_textures.size() - 1);
+                std::vector<std::pair<float, const NeonTube*>> nearest;
+                for (const NeonTube& t : tubes) {
+                    const SplineBlock& b = p.ribbon_splines[t.block];
+                    const float dx = b.mat_world[0][3] - p.camera_position.x, dy = b.mat_world[1][3] - p.camera_position.y,
+                                dz = b.mat_world[2][3] - p.camera_position.z;
+                    nearest.push_back({dx * dx + dy * dy + dz * dz, &t});
+                }
+                std::sort(nearest.begin(), nearest.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                const float* picked = neon_tint();
+                const auto& m = p.view_projection;
+                const auto sat_div = [](float a, float b) { return b == 0.f ? (a > 0.f ? 1.f : 0.f) : std::clamp(a / b, 0.f, 1.f); };
+                std::size_t count = 0;
+                for (const auto& [d2, tube] : nearest) {
+                    if (count >= host_max_neon) break;
+                    const SplineBlock& b = p.ribbon_splines[tube->block];
+                    const float centre[3]{b.mat_world[0][3], b.mat_world[1][3], b.mat_world[2][3]};
+                    const float z = m[3] * centre[0] + m[7] * centre[1] + m[11] * centre[2] + m[15] - m[14]; // ribbon_spline.vert z_clip
+                    const float* c = b.clip_values;
+                    const float fade = 1.f - sat_div(z - c[2], c[3]);
+                    if (!(fade > 0.f)) continue;
+                    auto hue = tube->texture < ui_hues.size() ? ui_hues[tube->texture] : std::array<float, 3>{0.3f, 0.6f, 1.f};
+                    if (picked) hue = neon_recolour(hue, picked);
+                    const float strength = neon_light_strength * fade / static_cast<float>(host_neon_points_per);
+                    float reach = 0.f;
+                    for (std::size_t j = 0; j < host_neon_points_per; ++j) {
+                        const float x = tube->first + (tube->last - tube->first) * (static_cast<float>(j) + 0.5f) / host_neon_points_per;
+                        const auto q = neon_curve_point(b, x);
+                        float* out = u.host_neon_points[count * host_neon_points_per + j];
+                        out[0] = q[0]; out[1] = q[1]; out[2] = q[2];
+                        reach = std::max(reach, std::hypot(q[0] - centre[0], q[1] - centre[1], q[2] - centre[2]));
+                    }
+                    u.host_neon_arrows[count][0] = centre[0]; u.host_neon_arrows[count][1] = centre[1]; u.host_neon_arrows[count][2] = centre[2];
+                    u.host_neon_arrows[count][3] = reach + neon_light_range;
+                    for (int k = 0; k < 3; ++k) u.host_neon_colours[count][k] = hue[static_cast<std::size_t>(k)] * hue[static_cast<std::size_t>(k)] * strength;
+                    ++count;
+                }
+                u.host_neon_params[0] = static_cast<float>(count);
+                u.host_neon_params[1] = neon_light_range;
+                u.host_neon_params[2] = neon_light_soft;
             }
             if (reflect_capture && reflect_faces_done >= 6) u.host_reflect[0] = 1.f; // every face drawn at least once
             u.host_atmos[0] = static_cast<float>(l.fog);
@@ -5052,6 +5225,7 @@ struct VulkanRenderer::Impl {
             record_rgba_update(cb,staging.buffer,0,ui_textures[slot+1].image,source.width,source.height);
         });
         destroy(staging);
+        if(slot<ui_hues.size())ui_hues[slot]=neon_hue_of(source);
     }
 
     void upload_ui_textures(std::span<const assets::SkateTexture> source) {
@@ -5067,6 +5241,7 @@ struct VulkanRenderer::Impl {
         }
         upload_textures(source, false, true);
         ui_sizes.clear();for(const auto& t:source)ui_sizes.emplace_back(t.width,t.height);
+        ui_hues.clear();for(const auto& t:source)ui_hues.push_back(neon_hue_of(t));
 
         VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
@@ -5753,49 +5928,20 @@ struct VulkanRenderer::Impl {
             std::vector<SplineBlock> blocks(p.ribbon_splines.begin(), p.ribbon_splines.end());
             const HostLighting lighting = host_lighting();
             if (ribbon_tube_pipeline && lighting.neon_indicators) {
-                // One tube per ribbon with a default (glow) pass: along the parameters its strip covers where the curve moves (1 .. n + 3:
-                // control points 0..3 are all P0 and the last four all E_n-1; Spline::InitFromSplineHeader), one ring a strip step.
-                const std::size_t texture_count = ui_textures.size() - 1;
-                std::vector<char> done(blocks.size(), 0);
-                for (const RibbonBatch& batch : p.ribbon_batches) {
-                    if (batch.program != RibbonProgram::spline_default || !spline_vs(batch) || !drawable(batch) || batch.vertex_count < 4 ||
-                        done[batch.spline_block])
-                        continue;
-                    done[batch.spline_block] = 1;
-                    const RibbonVertex* v = p.ribbons.data() + batch.first_vertex;
-                    if (v[0].texture >= texture_count) continue;
-                    SplineBlock& b = blocks[batch.spline_block];
-                    const float step = v[2].position[0] - v[0].position[0];
-                    const float end = v[batch.vertex_count - 2].position[0] + step; // n + 4: the stream's last pair, one step on
-                    const float first = 1.001f, last = end - 1.001f;
-                    if (!(step > 0.f) || !(last > first + step)) continue;
-                    const int rings = std::clamp(static_cast<int>(std::ceil((last - first) / step)) + 1, 2, 4096);
-                    // the cross-section's frame: the shape's thinnest local axis over its control points (n + 7 of them), in world space
-                    const int count = std::clamp(static_cast<int>(end) + 3, 4, 71);
-                    float lo[3]{b.cp[0][0], b.cp[0][1], b.cp[0][2]}, hi[3]{lo[0], lo[1], lo[2]};
-                    for (int i = 1; i < count; ++i)
-                        for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], b.cp[i][a]); hi[a] = std::max(hi[a], b.cp[i][a]); }
-                    int thin = 0;
-                    for (int a = 1; a < 3; ++a) if (hi[a] - lo[a] < hi[thin] - lo[thin]) thin = a;
-                    float length[3]{};
-                    for (int a = 0; a < 3; ++a)
-                        length[a] = std::sqrt(b.mat_world[0][a] * b.mat_world[0][a] + b.mat_world[1][a] * b.mat_world[1][a] + b.mat_world[2][a] * b.mat_world[2][a]);
-                    const float scale = (length[0] + length[1] + length[2]) / 3.f;
-                    const float radius = neon_tube_radius * std::abs(b.pos_offset[1][2]) * scale; // pos_offset[1] = (0, 0, the half width)
-                    if (!(radius > 0.f) || !(length[thin] > 1e-6f)) continue;
-                    for (int r = 0; r < 3; ++r) b.host_tube[0][r] = b.mat_world[r][thin] / length[thin];
-                    b.host_tube[0][3] = radius;
-                    b.host_tube[1][0] = first;
-                    b.host_tube[1][1] = last;
-                    b.host_tube[1][2] = static_cast<float>(rings);
-                    std::memcpy(&b.host_tube[1][3], &v[0].texture, sizeof(float));
+                for (const NeonTube& t : neon_tube_list(p, ui_textures.size() - 1)) {
+                    SplineBlock& b = blocks[t.block];
+                    for (int r = 0; r < 3; ++r) b.host_tube[0][r] = t.normal[r];
+                    b.host_tube[0][3] = t.radius;
+                    b.host_tube[1][0] = t.first;
+                    b.host_tube[1][1] = t.last;
+                    b.host_tube[1][2] = static_cast<float>(t.rings);
+                    std::memcpy(&b.host_tube[1][3], &t.texture, sizeof(float));
                     b.host_tube[2][0] = p.camera_position.x;
                     b.host_tube[2][1] = p.camera_position.y;
                     b.host_tube[2][2] = p.camera_position.z;
                     b.host_tube[2][3] = b.intensity[0];
                     b.host_tube[3][0] = std::clamp(lighting.light_bloom, 0.f, 2.f);
-                    neon_tubes.push_back({batch.spline_block,
-                                          (static_cast<std::uint32_t>(rings) - 1u + 2u * neon_tube_cap_rings) * neon_tube_sides * 6u});
+                    neon_tubes.push_back({t.block, (static_cast<std::uint32_t>(t.rings) - 1u + 2u * neon_tube_cap_rings) * neon_tube_sides * 6u});
                 }
             }
             void* mapped = nullptr;
@@ -5812,11 +5958,7 @@ struct VulkanRenderer::Impl {
         // only that is picked); w = 0 keeps the retail colours (render::ui_palette: [0..3] text, [4..7] glow, w = 1 when picked).
         struct RibbonPush { float view_projection[16]; std::uint32_t sampler_id, program, mask, pad; float tint[4]; };
         float ribbon_tint[4]{};
-        {
-            const auto& palette = ui_palette();
-            const float* picked = palette[7] > 0.f ? palette.data() + 4 : palette[3] > 0.f ? palette.data() : nullptr;
-            if (picked) { ribbon_tint[0] = picked[0]; ribbon_tint[1] = picked[1]; ribbon_tint[2] = picked[2]; ribbon_tint[3] = 1.f; }
-        }
+        if (const float* picked = neon_tint()) { ribbon_tint[0] = picked[0]; ribbon_tint[1] = picked[1]; ribbon_tint[2] = picked[2]; ribbon_tint[3] = 1.f; }
         const auto draw_ribbon_marks = [&](VkCommandBuffer c) { // the foreground ribbons' stencil 128 (8307DDB8) into the colour mark
             const VkDeviceSize origin = 0;
             vkCmdBindVertexBuffers(c, 0, 1, &ribbon_vertices[frame].buffer, &origin);

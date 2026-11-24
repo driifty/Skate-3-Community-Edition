@@ -61,8 +61,10 @@ Game Settings > Mods > Graphics Overhaul:
   A cheap stand-in, not real subsurface scattering: it costs next to nothing. Off = the game's own skin shading only.
 - Neon Indicators (On by default): the glowing markers in the world (the arrows over challenges, race chevrons and gates,
   Party Play and online markers) become round neon tubes along the game's own shapes, white-hot in the middle, inside the
-  game's own glow, with a small bloom round them (Night Lights > Light Bloom sets how much; 0 = none). Their colour is the
-  game's (blue; a race finish stays red), or your HUD colour when HUD Colours has one. Off = the game's flat glowing strips.
+  game's own glow, with a small bloom round them (Night Lights > Light Bloom sets how much; 0 = none). They are real lights
+  too: the ground, walls, your skater and people near an arrow take its colour (strongest at night, faint by day). Their
+  colour is the game's (blue; a race finish stays red), or your HUD colour when HUD Colours has one. Off = the game's flat
+  glowing strips.
 - Sky & Fog: Sky (Retail, then each sky you dropped), Sky Lighting, Sky Rotation, Sky Brightness, Fog (Off / Light / Medium / Heavy)
   - Sky files: `.hdr`, or `.exr` saved as scanline with no compression, RLE, ZIP, ZIPS or PIZ (what most HDRI sites
     offer). Any size: a panorama over 8192 x 4096 is shrunk while it loads. A file the game cannot read shows the retail

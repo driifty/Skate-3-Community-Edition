@@ -1,7 +1,9 @@
 # Neon Indicators (Graphics Overhaul 1.11.0, HOST; 2026-11-24)
 
 User: "make them render as like actual tubes that glow and make the color of them follow the color custom hud color if its on",
-then "give them a small amount of bloom too cause its meant to be like a neon sign". "Them" = the blue location ribbons: the
+then "give them a small amount of bloom too cause its meant to be like a neon sign", then (with a night picture) "it should be
+like a actual light too have a it blue light you get me" and, after the first light, "still no light" with a painted mock-up of a
+strong blue pool on the ground round the skater. "Them" = the blue location ribbons: the
 arrows over challenge sign-ups (and the same system's race chevrons / gates, Party Play and online indicators, skate.Park markers).
 
 Not TU3. TU3 draws these as flat strips (SplineIndicator::Render 0x827B2200, spline_defaultVS: ribbon_spline.vert / .frag); the
@@ -17,6 +19,22 @@ port keeps those exactly and adds to them.
 - Switch: Game Settings > Mods > Graphics Overhaul > Neon Indicators (On by default, storage `neon_indicators`). The bloom's
   strength is Night Lights > Light Bloom (0..10, 5 = 1.0 = a small glow; 0 = none), the same slider as the lamp halos.
 - Graphics Overhaul off: neither tubes nor bloom (HostLighting::neon_indicators false). HUD Colours off: the retail colours.
+- The light: the 6 arrows nearest the camera light their surroundings in the tube's colour: the world (Dynamic Lighting's live
+  light, the custom sky's night tint and the plain path, as the street lamps' share), and characters / boards / props (a lit side,
+  the light off the ground and a highlight, as host_lamp_dynamic). Fully at night, 15 % by day (host_night).
+
+## The light (vk_renderer.cpp write_shadow_uniform, map.frag host_neon_light / host_neon_dynamic)
+
+- ShadowUniform + host_neon_params / arrows[6] / colours[6] / points[30] (688 bytes: the block is 15 648 bytes without them and
+  stays within Vulkan's guaranteed 16 384 maxUniformBufferRange; a static_assert says so). 5 points along each tube
+  (neon_curve_point at the middles of 5 equal parameter spans), colour = hue^2 x 7.5 / 5 (the shaded result is the square root of
+  the light, so the lit ground takes the tube's own blue; unsquared it came out near white and the bright pool pulled TU3's auto
+  exposure down for the whole picture), x TU3's FAR clip fade only (the near fade hides a sign-up you stand under, which must
+  still light the ground round you: the first version faded with it and the spawn showed no light).
+- Per point: (1 - (d / 8 m)^2)^2 / (d^2 + 0.6), wrapped facing (world) or the dynamic model (characters); unshadowed (light can
+  reach a few metres through a wall: not handled).
+- Each texture's hue is read once at upload (neon_hue_of: the frag's rows, averaged along u); the HUD swap on the CPU
+  (neon_recolour) is ui.frag's rule.
 
 ## How
 
@@ -42,5 +60,9 @@ port keeps those exactly and adds to them.
   5 m and 17 m, before (the merge build) / after; HUD glow Red with Neon on and off (written into the worktree's own
   local/mod-data, removed after). validation_messages=0 in every run. ctest 222 / 222 (mods_builtin checks the row, its default and
   that it reaches the renderer).
-- Not checked: a race (chevrons, gates, the red finish), Party Play / online indicators, skate.Park markers, a night sky, a real
-  pad / window; the cost on a slow GPU.
+- The light: night = the user's own Lighting-folder settings (kloofendal sky at -7, Dynamic Lighting off, lamps Auto) with a copy
+  of the user's CE save (the next sign-up, PCU Tour ftl_univ_02, stands on University's spawn): game camera at the spawn and a
+  fixed camera 9 m from the arrow, before / after; the same at the spawn by day (retail sky). Far regions of the picture
+  unchanged (region averages), validation 0.
+- Not checked: a race (chevrons, gates, the red finish), Party Play / online indicators, skate.Park markers, Dynamic Lighting
+  on, a real pad / window; the cost on a slow GPU.
