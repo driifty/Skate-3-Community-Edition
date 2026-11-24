@@ -8,9 +8,14 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
 - DONE too: the live game runs its world by ticks (2f28f991: props, world copy, living world; pedestrians replay; world_dmos
   pinned), the recording marker (47857b76: red dot + time on the retail hudtimer movie), a cancelled render leaves no file
   and the device-path sound wrappers for an in-game render (2c794ad2; ctest audio_out_tests; not heard in a real game).
-- OPEN: verifiable instant clips (census done; snapshot vs re-run-from-load asked of the main session; the career progress
-  has to travel with a clip either way), F9 / F10, the code layout move (waits for the user), the Replay Editor as the demo
-  player.
+- DONE as well: the career's sign-up characters travel with a demo (c462b86c, `set lw_signups`), the Render Video export
+  settings screen (a5b878ab; Game Settings host rows gain `activate` / `typed`; not wired into the Replay Editor yet).
+- TEST FOLDER: build 591241 = a5b878ab (sound in videos; F9 demos keep the living world, show the recording marker, pin the
+  street props and sign-up characters). Checked with its own exe: a 42 s scripted recording with pedestrians on a copy of the
+  user's profile verifies on an empty profile with the user's config (props off, living world off): all 2521 ticks. One
+  start of that recording lost the Vulkan device at frame 2 (VkResult -4, as once before); the retry was clean.
+- OPEN: verifiable instant clips (census done; snapshot vs re-run-from-load asked of the main session), F9 / F10, the code
+  layout move (waits for the user), the Replay Editor as the demo player.
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
 "you know demo files from source games how they can play them back and render them?", "Yes, build it", and "i want to able to

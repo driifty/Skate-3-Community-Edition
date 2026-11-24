@@ -129,8 +129,14 @@ a black screen, cancel). Commit each step locally on main, never push; refresh t
   the device-path wrappers in `AudioOut` (an in-game render can take the game's sound off the speakers; ctest
   `audio_out_tests` with a stand-in for WinMM; NOT heard in a real game). ctest 221 / 221. The test folder holds fda74c81
   (sound in videos) as build 664744.
+- Later the same evening: c462b86c the career's sign-up characters travel with a demo (`set lw_signups`: a demo recorded
+  with the living world on the user's profile copy verifies on an EMPTY profile); a5b878ab the Render Video export settings
+  (Game Settings movie host rows gain `activate` and `typed`; the file name through the text entry popup; ctest
+  `demo_render_settings_tests`; driven once in a hidden run; its home, the Replay Editor's menu, is step 4). ctest 222 / 222.
+  The test folder was refreshed with all of it (see the HANDOFF entry for the build id).
 - Waiting on the main session's answer (snapshot vs re-run from the map's load); F9 / F10 depend on it. Step 5 (code
-  layout) waits for the user's answer too.
+  layout) waits for the user's answer too. ce-bugs (another session) works in its own worktree `..\skate3-ce-bugs` and
+  reaches this clone's main by a merge the main session runs: commit in small steps, keep the tree clean between them.
 - Test scripts (this session's scratchpad `scripts\`): ce_demo.ps1 (now -Sound: no --mute-audio), ce_render.ps1,
   av_sync.py (VIDEO LOG: sound onsets against the landings' ticks, with SKATE3_DEMO_FRAME_TRACE lines for the picture).
   Hidden renders need `--audio-out null` for sound (a hidden run is muted otherwise).
