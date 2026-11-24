@@ -137,6 +137,12 @@ a black screen, cancel). Commit each step locally on main, never push; refresh t
 - Waiting on the main session's answer (snapshot vs re-run from the map's load); F9 / F10 depend on it. Step 5 (code
   layout) waits for the user's answer too. ce-bugs (another session) works in its own worktree `..\skate3-ce-bugs` and
   reaches this clone's main by a merge the main session runs: commit in small steps, keep the tree clean between them.
+- Night: the main session relayed the user's answers: "Yes, switch" (re-run from the map's load + a presentation track,
+  compact history, measure sizes and verify time; every map load a new history) and step 5 is a folder in the code ("the
+  replay editor is gonna be basically overhauled ... you cant even keyframe properly"). Done: 2df0bc31 the history + instant
+  F9 / F10 + `S3DEMO 2` (binary + LZMS), a3b94274 map travel verifies (`start_inspect`), 286d3e9e the sign-up-only living
+  world. Measurements in research/DEMO_FILES.md ("History measured"). Test folder: build 300062 = 286d3e9e. Next: step 5,
+  then step 4 (the presentation track goes with step 4: the editor is what plays it).
 - Test scripts (this session's scratchpad `scripts\`): ce_demo.ps1 (now -Sound: no --mute-audio), ce_render.ps1,
   av_sync.py (VIDEO LOG: sound onsets against the landings' ticks, with SKATE3_DEMO_FRAME_TRACE lines for the picture).
   Hidden renders need `--audio-out null` for sound (a hidden run is muted otherwise).

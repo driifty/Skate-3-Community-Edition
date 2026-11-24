@@ -10,12 +10,19 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
   and the device-path sound wrappers for an in-game render (2c794ad2; ctest audio_out_tests; not heard in a real game).
 - DONE as well: the career's sign-up characters travel with a demo (c462b86c, `set lw_signups`), the Render Video export
   settings screen (a5b878ab; Game Settings host rows gain `activate` / `typed`; not wired into the Replay Editor yet).
-- TEST FOLDER: build 591241 = a5b878ab (sound in videos; F9 demos keep the living world, show the recording marker, pin the
-  street props and sign-up characters). Checked with its own exe: a 42 s scripted recording with pedestrians on a copy of the
-  user's profile verifies on an empty profile with the user's config (props off, living world off): all 2521 ticks. One
-  start of that recording lost the Vulkan device at frame 2 (VkResult -4, as once before); the retry was clean.
-- OPEN: verifiable instant clips (census done; snapshot vs re-run-from-load asked of the main session), F9 / F10, the code
-  layout move (waits for the user), the Replay Editor as the demo player.
+- DONE (user: "Yes, switch"): the run's HISTORY. Every map load starts one (inputs from the load, compact: changed fields
+  only, the camera basis only when the off-board remap read it, checksums inside the clip + every 60th tick; binary packed
+  with LZMS, `S3DEMO 2`, tools/deck_viewer/demo_file.cpp). F9 starts / saves a clip at once (no restart), F10 saves the
+  last 2 minutes; a clip = the history up to its end + its range; playback runs the part before the clip unseen (600
+  ticks a frame), verify re-runs from the load. Things that cannot be re-run yet taint the history: the clip says
+  "not verifiable: <reason>" (online game, challenge, F5, slider / cheat changes, dropper, park editor, called pros).
+  2df0bc31, a3b94274 (map travel: `start_inspect`), 286d3e9e (sign-up-only living world). Measured: ~5 MB an hour of
+  history, a 2-min F10 clip 9.5 min into a run 851 KB (saved in 216 ms), verify ~465 ticks/s (1 h = ~7.7 min).
+  Presentation track: NOT built yet (step 4, with the editor that plays it). ctest 222 / 222.
+- TEST FOLDER: build 300062 = 286d3e9e (instant F9 / F10 clips, the history; everything above). Earlier 591241 checked a
+  42 s recording with pedestrians on the user's profile copy verifying on an empty profile.
+- OPEN: the code layout move (step 5: the user said a folder in the code, laid out for a Replay Editor rebuild with real
+  keyframing), the Replay Editor as the demo player (step 4), F9 / F10 rebinding in the launcher (later).
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
 "you know demo files from source games how they can play them back and render them?", "Yes, build it", and "i want to able to
