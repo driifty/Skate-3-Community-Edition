@@ -1,7 +1,7 @@
 # Living world in the replay editor
 
 Pedestrians and traffic in the replay editor (Back during play / Create > Replay Editor). Before this, the replay
-recorder (`viewer/examples/replay_host.hpp`) kept only the board, the skater's joint palette, the gameplay camera and
+recorder (`viewer/examples/replay_host.hpp`, since 2026-11-24 `replay/capture` capture.hpp) kept only the board, the skater's joint palette, the gameplay camera and
 the hips. The population stayed in its live state while the take was scrubbed, played or reversed. The sim is held
 while the editor is open, so pedestrians froze where they were and did not rewind with the skater.
 
@@ -43,7 +43,7 @@ It is created by a direct call, not from replay data, so **I** it is not in the 
     spawn id. A new id is assigned when a slot goes inactive → active, or moves more than 4 m in one tick (a slot
     reused for a new spawn). Two frames with different spawn ids are not blended. This matches TU3's "new in the
     current frame → percent 1".
-- `ReplayRecorder::capture(..., extra)` (`viewer/examples/replay_host.hpp`) calls the builder only for a frame it keeps
+- `ReplayRecorder::capture(..., extra)` (`viewer/examples/replay_host.hpp`; now `replay::Recorder`, `replay/capture`) calls the builder only for a frame it keeps
   (at most one per sim tick). The builder gets `restart = true` for the first frame after `clear()`.
   `sample(t)` returns the two frames around `t` (`extra_prev`, `extra`) and `extra_percent`. A cut frame and the ends
   of the recording return `extra` alone at percent 1.

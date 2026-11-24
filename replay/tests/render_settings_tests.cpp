@@ -1,11 +1,11 @@
-// ==== demo render ==== demo_render_settings.hpp: the export settings screen's rows and the video's file name.
-#include "demo_render_settings.hpp"
+// ==== demo render ==== render_settings.hpp: the export settings screen's rows and the video's file name.
+#include "skate3/replay/render_settings.hpp"
 
 #include <cstdio>
 #include <set>
 #include <string>
 
-namespace demo = skate3::viewer::demo;
+namespace demo = skate3::replay::demo;
 
 static int failures = 0;
 static void expect(bool ok, const std::string& what) {

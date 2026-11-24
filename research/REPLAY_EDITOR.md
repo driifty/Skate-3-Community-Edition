@@ -1,8 +1,9 @@
 # Replay Editor (Create > Replay Editor), TU3 Xbox 360
 
-Port: `assets/{include/skate3/assets/replay_editor.hpp,src/replay_editor.cpp}` (edit model, cameras, FE state, natives),
-`viewer/examples/replay_host.hpp` (recording + display-rate presentation), `viewer/examples/pause_menu_host.hpp`
-(wiring), `tools/deck_viewer/main.cpp` (capture / frame calls, test hooks). Shake data is read from the game's `big/scene.big`
+Port (since 2026-11-24 in the folder `replay/`, section 7): `replay/take` (the ICELITE take: edit model, curves, the camera a key
+describes), `replay/editor` (`editor_screen.*`: cameras, FE state, natives; `editor_host.hpp`: the editor in a running game),
+`replay/capture` (recording + display-rate presentation), `viewer/examples/pause_menu_host.hpp` (movies, pause stack, Back),
+`tools/deck_viewer/main.cpp` (capture / frame calls, test hooks). Shake data is read from the game's `big/scene.big`
 at run time; `tools/replay/export_shake.py` is the Python cross-check of that reader (it imports the Rust tree's BIG reader).
 
 Evidence: headless IDA on copies of `sk83_tu3.i64` (`research/private/tu3/symbols/sk83_tu3-replay-*.i64`, dumps
@@ -217,3 +218,42 @@ Selectors per interval (86 SPACE_EYE, 87 SPACE_LOOK, 88 / 89 / 90 AVATAR_EYE / L
   builder also wraps on width only in multiline fields while the port wraps on wordWrap (left as is; not a Replay Editor
   change). The scripted ride does not repeat exactly between real-time runs, so captures of one place cannot be repeated on
   demand.
+
+## 7. The replay folder (Community Edition, 2026-11-24)
+
+The user: the Replay Editor "is gonna be basically overhauled in the community edition as its straight ass, you cant even
+keyframe properly", so its code is a folder of its own, `replay/` next to `online/` and `modding/`, laid out for that rebuild.
+Four pieces, each its own library (`replay/CMakeLists.txt`), namespace `skate3::replay`:
+
+| piece | library | what | used by |
+| --- | --- | --- | --- |
+| `replay/take` | `skate3_replay_take` | THE TAKE, the keyframe model: ICELITE channels (`Channel<Key, Selectors>`: intervals between keys over the take parameter 0..1, hard cuts, `insert` / `harden` / `remove_boundary`, the Hermite / Catmull-Rom curves of section 3), the keys (camera, time, shake, colour), `Take`, the spaces and avatars (`to_world` / `to_space`), `evaluate_camera`, `lens_fov_degrees`. No game, movie or renderer code. | the editor; the trick guide (`assets/trick_guide`: the retail game's own ICE takes are read into the same channels, so `skate3_assets` links it) |
+| `replay/capture` | `skate3_replay_capture` (headers) | THE CAPTURE: `Recorder` (TU3 DataSysMan: one `Sample` of the presentation per sim tick, 5400 kept, its own clock across resets), the packed living-world actors, the `Extra` records, `math` (the blends of section 2) | the editor; the career's highlight reels (`main.cpp` `reel_sample`); the living world (`main.cpp` `LivingWorldReplay`) |
+| `replay/editor` | `skate3_replay_editor` | the retail editor: `EditorScreen` / `HelpScreen` (the movie, its natives, the pad, the ICELITE controller that edits the take), `load_shake_takes`, `editor_camera` (a take's camera as the renderer's camera), and `EditorHost` (the editor in a running game: the recording, the screens, each editor frame) | the pause host (`viewer/examples/pause_menu_host.hpp` keeps what is its own: loading the movies, the pause stack, Back's refusals) |
+| `replay/demo` | `skate3_replay_demo` | demo files (`demo_file`: `.s3demo` v1 text / v2 binary + LZMS), the run's history (`History`: every tick since the load, F9 / F10 clips), the video writer (`video_writer`: Media Foundation / ffmpeg, sound), the export settings (`render_settings`) | the game (`main.cpp`: recording ticks, playback, verify, render) |
+
+The tests moved with them (`replay/tests`: `replay_recorder_tests`, `demo_file_tests`, `video_writer_tests`,
+`demo_render_settings_tests`, same ctest names). Online play shares none of it: the per-tick frames players send each other are
+the Skate 2 Rust port's own replay frames (`online/include/skate3/online/frames.hpp`, built from the drawn skater in
+`tools/deck_viewer/online_play.hpp` `send_local`), already a piece of their own in `online/`, unchanged.
+
+What stays outside, and why: the renderer's half of the editor's look (`DebugViewer::ReplayLook` / `set_replay_look`, the colour
+grade passes in `viewer/src/debug_viewer.cpp`: drawing, not editing; the editor decides the look per frame in `EditorHost::frame`);
+the call sites in `main.cpp` (the capture after each tick's pose, the reel scenes, the living world's `Extra`, the history's
+header (it reads the game's state), the ticks fed to and from demo files, the render loop) and in `pause_menu_host.hpp` (thin
+forwarders: `replay_capture`, `replay_frame`, `replay_editor()`).
+
+### Where keyframing goes (not built: the user's rebuild)
+
+- `replay/take` is the keyframe model, so a real keyframe system replaces or grows it: per-property tracks with keys at any time
+  (not bound to TU3's one interval = two keys structure), each key with its own interpolation (step / linear / ease / Bezier
+  handles), keys added, moved and deleted on their own, camera position / target / roll / FOV / speed / effects as separate
+  tracks. Keep a way in for the retail takes: the trick guide's ICE tracks are `Channel`s, so a converter from `Channel` to the
+  new tracks (or `Channel` kept as one track kind) keeps the trick guide working.
+- The editor UI (`replay/editor`) is the retail movie today (`EditorScreen` drives `replay_editor2/3` and edits a `Take` through
+  ICELITE's controller rules). A new editor is a new screen beside it working on the new take; `EditorHost::frame` is the seam:
+  it asks the screen for the camera at the playhead (`camera_pose`, `resolve_collision`) and draws the capture's sample there.
+- Nothing in the capture or the demo pieces depends on the take: the playhead is a time into the recording (`Recorder::sample`),
+  and a clip's frames (the presentation track of step 4) are capture samples. A keyframed camera over a demo clip needs only
+  the clip's samples (the avatars: the skater's hips, the game camera) at a time.
+- `editor_camera` (take camera -> renderer camera, the shake takes) is where a new camera model meets the renderer.

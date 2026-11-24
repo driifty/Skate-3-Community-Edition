@@ -1,6 +1,6 @@
 // ==== demo files ==== demo_file.hpp: what is written comes back exactly (every float by its bits), a file cut short is
 // read but marked incomplete, and a damaged or foreign file is refused.
-#include "demo_file.hpp"
+#include "skate3/replay/demo_file.hpp"
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -15,13 +15,13 @@ void check(bool ok, const std::string& what) {
     if (!ok) ++failures;
 }
 bool throws(const std::filesystem::path& path) {
-    try { (void)skate3::viewer::demo::read(path); } catch (const std::runtime_error&) { return true; }
+    try { (void)skate3::replay::demo::read(path); } catch (const std::runtime_error&) { return true; }
     return false;
 }
 } // namespace
 
 int main() {
-    namespace demo = skate3::viewer::demo;
+    namespace demo = skate3::replay::demo;
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / "skate3_demo_file_tests";
     std::error_code ec;

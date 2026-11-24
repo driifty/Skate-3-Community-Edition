@@ -1163,7 +1163,7 @@ bool VideoCalibrationScreen::on_input(FeInput in) { // ReceiveInput 0x8260E890 (
     return false;
 }
 
-// Create > Replay Editor: replay_editor.cpp (ReplayEditorScreen).
+// Create > Replay Editor: replay/editor/src/editor_screen.cpp (replay::EditorScreen).
 
 // ================================================================ Edit Skaters (team management)
 TeamManagementScreen::TeamManagementScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "MyCareerTeam", {"TeamManagement"}) {}

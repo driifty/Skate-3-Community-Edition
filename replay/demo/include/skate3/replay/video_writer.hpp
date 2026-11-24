@@ -19,7 +19,7 @@
 #include <memory>
 #include <string>
 
-namespace skate3::viewer::video {
+namespace skate3::replay::video {
 
 struct Settings {
     std::filesystem::path file;          // the video (.mp4)
@@ -75,4 +75,4 @@ private:
     std::uint32_t width_ = 0, height_ = 0, source_width_ = 0, source_height_ = 0;
 };
 
-} // namespace skate3::viewer::video
+} // namespace skate3::replay::video

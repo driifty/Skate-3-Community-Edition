@@ -428,9 +428,11 @@ The mission audit scope and implementation objective are consolidated in researc
 ## Replay Editor (2026-11-06)
 
 - Create > Replay Editor is a port of TU3's ICELITE take editor (FE state 12, FEReplayMenu natives): evidence, addresses
-  and R / I / H / M labels in `research/REPLAY_EDITOR.md`; code in `assets/src/replay_editor.cpp` (edit model, cameras,
-  timeline overlay) and `viewer/examples/replay_host.hpp` (5400-sample recorder with presentation timestamps, TU3 blend
-  rules, ICE camera -> FreeFlyCamera). The recording is cleared when the editor closes (StateReplay leave ResetSystem).
+  and R / I / H / M labels in `research/REPLAY_EDITOR.md`; code in the folder `replay/` (since 2026-11-24, REPLAY_EDITOR.md
+  section 7): `replay/take` (the ICELITE take, the keyframe model), `replay/editor` (cameras, timeline overlay, the editor in a
+  running game, ICE camera -> FreeFlyCamera), `replay/capture` (5400-sample recorder with presentation timestamps, TU3 blend
+  rules), `replay/demo` (demo files, the run's history, video writer). The recording is cleared when the editor closes
+  (StateReplay leave ResetSystem).
 - Apt custom controls (a clip whose load event sets `_type`) draw in their own display-list slot, as TU3's render list does:
   override `AptHost::custom_control(type, draw)` (the replay timeline "CustomTimeline" does); never draw them as an overlay
   after the whole movie, or the movie's art above the control ends up underneath. TU3 draws no geo LINE units.

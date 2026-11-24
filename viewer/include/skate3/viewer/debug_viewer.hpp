@@ -306,7 +306,7 @@ public:
     // share a look; the default is the identity (red, blue, opaque). Ignored while the instance has no pose (not drawn), so a
     // hidden instance never changes the look of a drawn one of the same bundle: set the pose first.
     void set_extra_actor_look(std::size_t instance, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity);
-    // ==== replay editor ==== what the actors are drawn with now, for the replay recording (viewer/examples/replay_host.hpp):
+    // ==== replay editor ==== what the actors are drawn with now, for the replay recording (replay/capture capture.hpp):
     // an instance's joint poses (empty while hidden), and every look slot (i_colorize_red, i_colorize_blue, opacity; the
     // layout set_extra_actor_look writes), which set_extra_actor_looks puts back.
     const std::vector<render::Mat4>& extra_actor_poses(std::size_t instance) const;
@@ -444,7 +444,7 @@ public:
     // `without_ui`: that one frame is drawn (and presented) with no UI layer and no screen blur: the scene alone (the
     // career photo of a magazine cover challenge; HOST, TU3 renders the photo into its own target).
     void request_capture(std::function<void(const render::Capture&)>, bool without_ui = false);
-    // ==== demo render ==== offline rendering (a demo played into a video, tools/deck_viewer/video_writer.hpp): every frame is
+    // ==== demo render ==== offline rendering (a demo played into a video, replay/demo video_writer.hpp): every frame is
     // `frame_seconds` long whatever the clock says (no frame cap, no hidden-run cap: a slow PC just takes longer), the world's
     // textures are waited for instead of arriving over the next frames, and each presented frame's internal image goes to `sink`
     // (without_ui: the scene alone). frame_seconds <= 0 ends it.

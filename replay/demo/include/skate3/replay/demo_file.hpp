@@ -61,7 +61,7 @@
 #include <utility>
 #include <vector>
 
-namespace skate3::viewer::demo {
+namespace skate3::replay::demo {
 
 inline constexpr int format_version = 2;      // what save() writes
 inline constexpr int text_format_version = 1; // what Writer writes (the ticks as text lines)
@@ -361,4 +361,4 @@ inline std::string length_text(std::uint64_t ticks) {
     return seconds >= 60 ? std::to_string(seconds / 60) + " min " + std::to_string(seconds % 60) + " s" : std::to_string(seconds) + " s";
 }
 
-} // namespace skate3::viewer::demo
+} // namespace skate3::replay::demo

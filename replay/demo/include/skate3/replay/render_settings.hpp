@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace skate3::viewer::demo {
+namespace skate3::replay::demo {
 
 struct RenderChoice {
     std::uint32_t width = 1920, height = 1080;
@@ -129,4 +129,4 @@ inline assets::HostSettingsScreen render_settings_screen(RenderChoice& c, std::f
     return s;
 }
 
-} // namespace skate3::viewer::demo
+} // namespace skate3::replay::demo

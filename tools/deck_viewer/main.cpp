@@ -47,9 +47,10 @@
 #include "playtest_config.hpp" // ==== playtest ==== config.ini (max_fps, online_speed, [dev] online_speed_percent / debug_camera)
 #include "playtest_layout.hpp" // ==== iso playtest ==== skate 3.exe + gamedata (the ISO, the DLC packages), the packed files
 static bool open_controller_settings(const std::filesystem::path& input_configs,bool dry_run=false); // ==== iso playtest ==== F8 / -controller (end of file)
-#include "video_writer.hpp" // ==== demo render ==== a demo played back into a video file
-#include "demo_file.hpp" // ==== demo files ==== a recorded run that plays back by re-running it (research/DEMO_FILES.md)
-#include "demo_render_settings.hpp" // ==== demo render ==== the export settings of a render started inside the game
+#include "skate3/replay/video_writer.hpp" // ==== demo render ==== a demo played back into a video file (replay/demo)
+#include "skate3/replay/demo_file.hpp" // ==== demo files ==== a recorded run that plays back by re-running it (research/DEMO_FILES.md)
+#include "skate3/replay/history.hpp" // ==== demo files v2 ==== the run's history: every tick since the load, clips cut from it
+#include "skate3/replay/render_settings.hpp" // ==== demo render ==== the export settings of a render started inside the game
 #include "manual_cam.hpp" // ==== debug camera ==== TU3's Manual Cam (CameraPresentation::UpdateManualCam 827A0490), the F2 debug camera
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
 #include "board_offset_owners.hpp" // UpdateOffboardAdjust / UpdateLandingOnSkateboardAdjust / UpdateLandingAdjust
@@ -484,7 +485,7 @@ static const skate3::assets::TrickAnalyzerInput::Maps trick_analyzer_maps=trick_
 namespace helpers = skate3::viewer::helpers; // ==== helpers ====
 namespace lw = skate3::viewer::living_world; // ==== living world ====
 // ==== replay editor ==== the population's record in each replay frame (lw::System::replay_record, research/LIVING_WORLD_REPLAY.md)
-struct LivingWorldReplay final : skate3::viewer::host::ReplayExtra { lw::System::ReplayFrame frame; };
+struct LivingWorldReplay final : skate3::replay::Extra { lw::System::ReplayFrame frame; };
 namespace ftl_ribbon = skate3::viewer::follow_trail; // ==== missions ==== follow trail
 
 namespace {
@@ -2211,21 +2212,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             ~PadRecorder(){ if(script.is_open()) script<<count<<" end\n"; }
         };
         std::optional<std::filesystem::path> pad_record;PadRecorder pad_recorder;
-        // ==== demo files ==== (demo_file.hpp, research/DEMO_FILES.md) --demo-record FILE: every tick of this run goes into FILE
+        // ==== demo files ==== (replay/demo demo_file.hpp, research/DEMO_FILES.md) --demo-record FILE: every tick of this run goes into FILE
         // (the pad it read, push / steer / brake, the camera basis, a checksum); --demo-play FILE: FILE's rows feed the ticks and
         // the checksum is compared each tick; --demo-verify FILE: the same without drawing, exit code 0 (reproduced) or 2.
         // --demo-start-at FRAME (HOST test hook): the record key (F9) at that presented frame.
         std::optional<std::filesystem::path> demo_record_path,demo_play_path;bool demo_verify=false;std::optional<std::uint64_t> demo_start_at,demo_buffer_at;
         std::string spawn_text,spawn_yaw_text; // --spawn / --spawn-yaw as given: a demo's header keeps the very text
-        // ==== demo files v2 ==== the run's HISTORY (research/DEMO_FILES.md "Version 2"): every tick since this map's load, kept
-        // always; F9 / F10 cut clips from it (a clip = the history up to its end + the range it shows; verifying re-runs it from the
-        // load), --demo-record writes all of it when the run ends. demo_tick: the ticks recorded / played so far.
-        bool history_on=false;viewer::demo::Header history_header;std::vector<viewer::demo::Row> history_rows;std::vector<viewer::demo::Teleport> history_events;
-        std::optional<std::pair<std::uint64_t,std::string>> history_taint; // the first tick a re-run cannot repeat, and why
-        std::optional<std::uint64_t> clip_from; // F9: a clip runs from this tick (--demo-record: from the first)
+        // ==== demo files v2 ==== the run's HISTORY (replay/demo history.hpp, research/DEMO_FILES.md "Version 2"): every tick since this
+        // map's load, kept always; F9 / F10 cut clips from it (a clip = the history up to its end + the range it shows; verifying
+        // re-runs it from the load), --demo-record writes all of it when the run ends. demo_tick: the ticks recorded / played so far.
+        replay::demo::History history;
         std::uint64_t demo_tick=0;
-        std::optional<viewer::demo::File> demo_file;std::optional<std::uint64_t> demo_first_difference;std::size_t demo_next_teleport=0;std::uint64_t demo_checked=0;
-        std::optional<viewer::demo::Header> demo_header; // a played demo's header, read before the skater is set up (its "set" lines)
+        std::optional<replay::demo::File> demo_file;std::optional<std::uint64_t> demo_first_difference;std::size_t demo_next_teleport=0;std::uint64_t demo_checked=0;
+        std::optional<replay::demo::Header> demo_header; // a played demo's header, read before the skater is set up (its "set" lines)
         std::optional<std::set<std::string>> demo_signups; // ==== demo files v2 ==== a played demo's sign-up characters ("set lw_signups")
         // The world the off-board skater and a respawn read is a copy, rebuilt on a worker ~250 ms after a prop moves or comes to
         // rest and swapped in when it is ready: by the clock, so on another tick every run (MEASURED: 13 swaps in a recording, none
@@ -2244,7 +2243,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::uint64_t world_tick=0;bool world_untracked_ticks=false; // (a frame whose ticks did not go through demo_recorded_tick: per-frame upkeep)
         bool demo_done=false;std::string demo_notice_text;
         // ==== demo render ==== --demo-play FILE with --render WxH / --fps N / --output FILE: the demo played into a video
-        // (video_writer.hpp). Every video frame is drawn, however long that takes: the game runs slower (or faster) than real time
+        // (replay/demo video_writer.hpp). Every video frame is drawn, however long that takes: the game runs slower (or faster) than real time
         // so that the video has exactly that size and rate on any PC. --bitrate MBIT, --encoder NAME, --no-hud (the scene alone),
         // --no-sound (the picture alone; else the game's sound is mixed by the video's clock: audio_device.hpp "PACED").
         std::optional<render::Extent> render_size;unsigned render_fps=0;std::optional<std::filesystem::path> render_out;
@@ -4620,11 +4619,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         mod_manager.load_all();
         { // ==== demo render ==== the export settings screen (Render Video), kept for the session. Its place is the Replay Editor's menu
           // (step 4, not wired yet); SKATE3_TEST_RENDER_SETTINGS=1 lists it under Game Settings to drive it in a test.
-            static viewer::demo::RenderChoice render_choice;
+            static replay::demo::RenderChoice render_choice;
             static const bool listed=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TEST_RENDER_SETTINGS")==0&&e&&*e=='1';std::free(e);return on;}();
             auto& registry=assets::host_settings();
             if(registry.find("core:demo/render")<0){
-                registry.screens.push_back(viewer::demo::render_settings_screen(render_choice,[]{
+                registry.screens.push_back(replay::demo::render_settings_screen(render_choice,[]{
                     const auto& c=render_choice;
                     std::cout<<"DEMO render asked: "<<c.width<<'x'<<c.height<<" at "<<c.fps<<" fps, quality "<<c.quality<<", HUD "<<(c.hud?"on":"off")
                              <<", sound "<<(c.sound?"on":"off")<<", name \""<<c.name<<"\" (the in-game render is not wired yet)\n";},listed));
@@ -4745,8 +4744,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::map<std::uint64_t,assets::ParkRows> demo_records;
                 if(dropper_live::demo_mode){
                     std::erase_if(dropper_live::drops[stem],[](const dropper_live::Drop& d){return d.mission.empty();});
-                    try{const auto header=viewer::demo::read(*demo_play_path,true).header;
-                        const auto word=[](const std::string& s){return viewer::demo::from_bits(static_cast<std::uint32_t>(std::stoul(s,nullptr,16)));};
+                    try{const auto header=replay::demo::read(*demo_play_path,true).header;
+                        const auto word=[](const std::string& s){return replay::demo::from_bits(static_cast<std::uint32_t>(std::stoul(s,nullptr,16)));};
                         const auto split=[](const std::string& s,char c){std::vector<std::string> out;std::string part;std::istringstream in(s);while(std::getline(in,part,c))out.push_back(part);return out;};
                         for(const auto& line:header.world){const auto f=split(line,'\t');
                             if(f.size()==6&&f[0]=="prop"){dropper_live::Drop d;d.name=f[1];const auto at=split(f[2],',');if(at.size()!=3)continue;
@@ -5644,11 +5643,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         struct SkaterSetup{bool record=false,custom=false;float truck=0.7f,wheel=0.7f;bool regular=true;int style=0,animation_style=0,posture=0;std::array<int,4> gestures{0,1,2,3};};
         SkaterSetup skater_setup;
         if(demo_play_path)try{ // the header again (deck_viewer_main read it for the launch): its set-up comes before the skater's
-            demo_header=viewer::demo::read(*demo_play_path,true).header;
+            demo_header=replay::demo::read(*demo_play_path,true).header;
             const auto setup_text=[&](std::string_view setup_key)->std::string{const auto* held_value=demo_header->setting(setup_key);return held_value?*held_value:std::string();};
             const auto setup_number=[&](std::string_view setup_key,int setup_fallback){const auto found=setup_text(setup_key);try{return found.empty()?setup_fallback:std::stoi(found);}catch(const std::exception&){return setup_fallback;}};
             const auto setup_real=[&](std::string_view setup_key,float setup_fallback){const auto found=setup_text(setup_key);
-                try{return found.empty()?setup_fallback:viewer::demo::from_bits(static_cast<std::uint32_t>(std::stoul(found,nullptr,16)));}catch(const std::exception&){return setup_fallback;}};
+                try{return found.empty()?setup_fallback:replay::demo::from_bits(static_cast<std::uint32_t>(std::stoul(found,nullptr,16)));}catch(const std::exception&){return setup_fallback;}};
             skater_setup.record=setup_number("record",0)!=0;skater_setup.custom=setup_number("custom",0)!=0;
             skater_setup.truck=setup_real("truck",0.7f);skater_setup.wheel=setup_real("wheel",0.7f);
             skater_setup.regular=setup_text("stance")!="goofy";skater_setup.style=setup_number("style",0);skater_setup.animation_style=setup_number("animation_style",skater_setup.style);
@@ -12043,11 +12042,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // a recording keeps it with the tick it was asked before, and playback injects it there (the marker itself is evaluated once
         // per rendered frame from the raw pad, so re-running the pad alone would not put it on the same tick)
         const auto demo_note_teleport=[&]{
-            if(!history_on||!respawn||!respawn->reply)return;
-            const auto& c=*respawn->reply;viewer::demo::Teleport e;e.tick=demo_tick;
+            if(!history.on()||!respawn||!respawn->reply)return;
+            const auto& c=*respawn->reply;replay::demo::Teleport e;e.tick=demo_tick;
             for(unsigned col=0;col<4;++col)for(unsigned k=0;k<4;++k)e.transform[4*col+k]=c.transform[col][k];
             e.stance=c.stance;e.offboard=c.offboard;e.score=c.score;e.on_board=manual_on_board.value_or(false);
-            history_events.push_back(e);
+            history.note(e);
         };
         const auto marker_step=[&](bool set,bool use)->std::pair<viewer::marker::SessionMarker::Result,bool>{
 #if defined(SKATE3_HAS_CHALLENGE)
@@ -12463,7 +12462,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         };
         const double step = lab.timestep();
         // ==== demo files ==== (research/DEMO_FILES.md)
-        const auto demo_checksum=[&]{viewer::demo::Checksum h; // every physical body's words: the board's bodies, the skater's parts
+        const auto demo_checksum=[&]{replay::demo::Checksum h; // every physical body's words: the board's bodies, the skater's parts
             for(std::size_t i=0;i<lab.bodies().size();++i)for(const std::uint32_t w:lab.board_body(i))h.word(w);
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(const auto* actor=lab.skater())for(const auto& part:actor->state.parts)for(const std::uint32_t w:part.body)h.word(w);
@@ -12611,11 +12610,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         lw::Settings history_lw_start;bool history_v10_start=false;
         const auto history_begin=[&]{
             static constexpr std::array<const char*,3> modes{"easy","normal","hardcore"};
-            viewer::demo::Header h;
+            replay::demo::Header h;
             h.build=discord_build_id.empty()?discord_presence::build_id_from_environment():discord_build_id;if(h.build.empty())h.build="dev";
             h.map=options.map.filename().string();h.physics=physics_mode<3?modes[physics_mode]:"easy";h.living_world=lw_enabled&&!lw_called_only;h.spawn=spawn_text;h.yaw=spawn_yaw_text;
             { // the set-up this run applied: a playback applies it again, whatever its own profile and config.ini say
-                const auto setup_hex=[](float value){char hex_text[16];std::snprintf(hex_text,sizeof hex_text,"%08x",viewer::demo::bits(value));return std::string(hex_text);};
+                const auto setup_hex=[](float value){char hex_text[16];std::snprintf(hex_text,sizeof hex_text,"%08x",replay::demo::bits(value));return std::string(hex_text);};
                 h.set("record",skater_setup.record?"1":"0");
                 if(skater_setup.record){h.set("truck",setup_hex(skater_setup.truck));h.set("wheel",setup_hex(skater_setup.wheel));h.set("custom",skater_setup.custom?"1":"0");
                     if(skater_setup.custom){h.set("stance",skater_setup.regular?"regular":"goofy");h.set("style",std::to_string(skater_setup.style));
@@ -12647,7 +12646,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(spawn_teleport)h.set("start_teleport","1");
             { // the props this run starts with: the catalogue props in the live list (placed or restored from the save, or left by the run
               // before this reload) and the street props' records (a moved world DMO's transform): a playback puts the same ones out
-                const auto hex=[](float v){char x[16];std::snprintf(x,sizeof x,"%08x",viewer::demo::bits(v));return std::string(x);};
+                const auto hex=[](float v){char x[16];std::snprintf(x,sizeof x,"%08x",replay::demo::bits(v));return std::string(x);};
                 const auto stem=options.map.stem().string();
                 if(const auto it=dropper_live::drops.find(stem);it!=dropper_live::drops.end())
                     for(const auto& d:it->second)if(d.mission.empty()){
@@ -12659,19 +12658,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     for(std::size_t r=0;r<4;++r)for(std::size_t k=0;k<3;++k)line+=(r+k?",":"")+hex(l.rows[r][k]);
                     h.world.push_back(line);}
             }
-            history_header=std::move(h);history_on=true;history_lw_start=lw_settings_now();history_v10_start=v10_bounce_pop;
+            history.begin(std::move(h));history_lw_start=lw_settings_now();history_v10_start=v10_bounce_pop;
             // a teleport asked before the first tick (a map travel's arrival at a Challenge Map location: the new run puts the skater
             // there before it ticks) belongs to the start: the history's first event, at tick 0 (a playback asks for it there too)
             if(teleport_reply_pending&&!arrived_at_location)demo_note_teleport();
-            if(demo_record_path)clip_from=0; // --demo-record: the whole run is the clip
-            if(!lw_skate_with.empty())history_taint=std::make_pair(std::uint64_t{0},std::string("called skaters ride along (not in a demo yet)"));
-            std::cout<<"HISTORY begins: map "<<history_header.map<<", "<<history_header.physics<<", spawn "<<(history_header.spawn.empty()?"the map's":history_header.spawn)
-                     <<", living world "<<(history_header.living_world?"on":"off")<<", "<<history_header.world.size()<<" prop line(s)\n";
+            if(demo_record_path)history.open_clip(0); // --demo-record: the whole run is the clip
+            if(!lw_skate_with.empty())history.taint(0,"called skaters ride along (not in a demo yet)");
+            const auto& started=history.header();
+            std::cout<<"HISTORY begins: map "<<started.map<<", "<<started.physics<<", spawn "<<(started.spawn.empty()?"the map's":started.spawn)
+                     <<", living world "<<(started.living_world?"on":"off")<<", "<<started.world.size()<<" prop line(s)\n";
         };
         // What a re-run from the load cannot repeat (not recorded yet): the first such tick marks every clip that reaches it unverifiable.
         const auto history_watch=[&]{
-            if(history_taint)return;
-            const auto taint=[&](std::string why){history_taint=std::make_pair(demo_tick,std::move(why));std::cout<<"HISTORY a re-run cannot repeat this run from tick "<<demo_tick<<": "<<history_taint->second<<'\n';};
+            if(history.tainted())return;
+            const auto taint=[&](std::string why){history.taint(demo_tick,std::move(why));std::cout<<"HISTORY a re-run cannot repeat this run from tick "<<demo_tick<<": "<<history.tainted()->second<<'\n';};
             if(online_play::Session::instance().in_game()){taint("an online game");return;}
 #if defined(SKATE3_HAS_MISSIONS)
             if(mission_host&&mission_host->active_mission()){taint("a challenge ran");return;}
@@ -12687,18 +12687,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(ticked_world)lw_sim(static_cast<float>(lab.timestep())); // ==== demo files v2 ==== the living world, this tick
             if(dropper_live::dirty||dropper_live::census_dirty||(demo_copy_due&&world_tick>=*demo_copy_due))demo_hold=true;};
         const auto demo_recorded_tick=[&](float push,float steer,float brake,const auto& run){
-            if(!history_on&&history_allowed)history_begin(); // the run's first tick: the history starts
-            if(!history_on){
+            if(!history.on()&&history_allowed)history_begin(); // the run's first tick: the history starts
+            if(!history.on()){
                 if(!ticked_world){run();return;}
                 demo_props_before();run();demo_props_after();return;}
             demo_props_before();
-            viewer::demo::Row r;r.push=push;r.steer=steer;r.brake=brake;if(graph){r.camera=graph->camera_basis();graph->take_camera_basis_read();}
+            replay::demo::Row r;r.push=push;r.steer=steer;r.brake=brake;if(graph){r.camera=graph->camera_basis();graph->take_camera_basis_read();}
             run();
             if(!graph||!graph->take_camera_basis_read())r.camera.reset(); // ==== demo files v2 ==== kept only for a tick that read it (the off-board / bail remap)
             const auto& slot=tick_pads[tick_device<tick_pads.size()?tick_device:0];const gs::PadState s=slot?*slot:gs::PadState{};
             r.buttons=s.buttons;r.left_trigger=s.left_trigger;r.right_trigger=s.right_trigger;r.left_x=s.left_x;r.left_y=s.left_y;r.right_x=s.right_x;r.right_y=s.right_y;
             r.subtype_7=s.subtype_7;r.hash=demo_checksum();
-            demo_dump(demo_tick);history_rows.push_back(r);++demo_tick;
+            demo_dump(demo_tick);history.record(r);++demo_tick;
             history_watch();
             demo_props_after();
         };
@@ -12728,20 +12728,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto n=demo_file->rows.size();
             if(!demo_file->header.unverifiable.empty())std::cout<<"DEMO NOT VERIFIABLE: "<<demo_file->header.unverifiable<<" (a re-run from the load cannot repeat it)\n";
             if(demo_first_difference)std::cout<<"DEMO NOT VERIFIED: this run differs from the recording from tick "<<*demo_first_difference<<" of "<<n<<" ("
-                <<viewer::demo::length_text(*demo_first_difference)<<" in)\n";
-            else if(demo_file->header.unverifiable.empty())std::cout<<"DEMO VERIFIED: all "<<n<<" ticks ("<<viewer::demo::length_text(n)<<") reproduce the recording bit for bit ("
-                <<demo_checked<<" checksums compared"<<(demo_file->header.clip?", the clip "+viewer::demo::length_text(demo_file->header.clip->second-demo_file->header.clip->first)+" from "
-                +viewer::demo::length_text(demo_file->header.clip->first)+" in":std::string())<<")\n";
+                <<replay::demo::length_text(*demo_first_difference)<<" in)\n";
+            else if(demo_file->header.unverifiable.empty())std::cout<<"DEMO VERIFIED: all "<<n<<" ticks ("<<replay::demo::length_text(n)<<") reproduce the recording bit for bit ("
+                <<demo_checked<<" checksums compared"<<(demo_file->header.clip?", the clip "+replay::demo::length_text(demo_file->header.clip->second-demo_file->header.clip->first)+" from "
+                +replay::demo::length_text(demo_file->header.clip->first)+" in":std::string())<<")\n";
             if(!demo_file->complete)std::cout<<"DEMO note: the file has no end line (the recording was cut short)\n";
             if(demo_file->header.living_world)std::cout<<"DEMO note: recorded with the living world on; pedestrians and traffic are not replayed\n";
             if(!demo_file->teleports.empty())std::cout<<"DEMO note: "<<demo_file->teleports.size()<<" teleport(s) asked for from outside the simulation (marker / menu / camera)\n";
             std::cout<<std::flush;
         };
         if(demo_play_path){ // the file was checked at launch (deck_viewer_main); the rows feed the ticks from the first one
-            demo_file=viewer::demo::read(*demo_play_path);
+            demo_file=replay::demo::read(*demo_play_path);
             if(demo_file->header.clip)std::cout<<"DEMO clip: ticks "<<demo_file->header.clip->first<<" to "<<demo_file->header.clip->second<<" of the run's "<<demo_file->rows.size()
                 <<" (the ticks before it run unseen)\n";
-            std::cout<<"DEMO play "<<demo_play_path->string()<<": "<<demo_file->rows.size()<<" ticks ("<<viewer::demo::length_text(demo_file->rows.size())<<"), build "
+            std::cout<<"DEMO play "<<demo_play_path->string()<<": "<<demo_file->rows.size()<<" ticks ("<<replay::demo::length_text(demo_file->rows.size())<<"), build "
                      <<demo_file->header.build<<", map "<<demo_file->header.map<<", "<<demo_file->header.physics<<", "<<demo_file->teleports.size()<<" teleport(s)\n";
             demo_notice_text="Playing demo";
         }else if(demo_record_path){
@@ -12753,24 +12753,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         const auto demos_folder=[&]{return skate3::viewer::custom_maps_folder().has_parent_path()&&skate3::viewer::custom_maps_folder().is_absolute()
             ?skate3::viewer::custom_maps_folder().parent_path()/"demos":std::filesystem::absolute("local/demos");};
         const auto save_clip=[&](std::uint64_t from,std::uint64_t to,std::filesystem::path file,const char* suffix)->std::optional<std::filesystem::path>{
-            if(!history_on||to<=from||to>history_rows.size())return std::nullopt;
-            if(file.empty()){const auto tt=std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());std::tm tm{};localtime_s(&tm,&tt);
-                char stamp[32];std::strftime(stamp,sizeof stamp,"%Y%m%d-%H%M%S",&tm);
-                file=demos_folder()/(options.map.stem().string()+"-"+stamp+suffix+".s3demo");
-                for(int n=2;skate3::io::exists(file)&&n<100;++n)file=demos_folder()/(options.map.stem().string()+"-"+stamp+suffix+"-"+std::to_string(n)+".s3demo");}
-            auto h=history_header;h.clip=std::make_pair(from,to);
-            if(history_taint&&history_taint->first<to)h.unverifiable=history_taint->second;
-            const auto began=std::chrono::steady_clock::now();std::string error;
-            const bool ok=viewer::demo::save(file,h,std::span<const viewer::demo::Row>(history_rows.data(),static_cast<std::size_t>(to)),history_events,{},&error);
-            std::error_code size_error;const auto bytes=ok?skate3::io::file_size(file,size_error):0;
-            std::cout<<"DEMO "<<(ok?"saved ":"not saved ")<<file.string()<<": the clip "<<viewer::demo::length_text(to-from)<<" ("<<from<<" to "<<to<<") of a run of "
-                     <<viewer::demo::length_text(to)<<", "<<(ok?std::to_string(bytes)+" bytes":error)<<", "
-                     <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms"<<(h.unverifiable.empty()?std::string():"; NOT VERIFIABLE: "+h.unverifiable)<<'\n';
-            if(!ok)return std::nullopt;
+            if(!history.on())return std::nullopt;
+            if(file.empty())file=replay::demo::History::clip_file(demos_folder(),options.map.stem().string(),suffix);
+            const auto saved=history.save(from,to,file);
+            std::cout<<"DEMO "<<(saved.ok?"saved ":"not saved ")<<file.string()<<": the clip "<<replay::demo::length_text(to-from)<<" ("<<from<<" to "<<to<<") of a run of "
+                     <<replay::demo::length_text(to)<<", "<<(saved.ok?std::to_string(saved.bytes)+" bytes":saved.error)<<", "<<saved.milliseconds<<" ms"
+                     <<(saved.unverifiable.empty()?std::string():"; NOT VERIFIABLE: "+saved.unverifiable)<<'\n';
+            if(!saved.ok)return std::nullopt;
             return file;};
         // ==== demo render ==== each presented frame's image goes into the video while the demo's ticks run. The viewer draws a
         // frame at the top of the loop from what the pass before set up: render_take says whether that frame belongs to the demo.
-        std::unique_ptr<viewer::video::Writer> render_video;bool render_take=false,render_failed=false,render_finish=false;
+        std::unique_ptr<replay::video::Writer> render_video;bool render_take=false,render_failed=false,render_finish=false;
         std::uint64_t render_frames=0;const std::uint64_t render_expected=demo_render&&demo_file?(demo_file->rows.size()-(demo_file->header.clip?demo_file->header.clip->first:0))*render_fps/60:0;
         std::chrono::steady_clock::time_point render_began{},render_said{};std::string render_status,render_problem;
         // ==== demo render ==== the sound: paced mixing has begun; the samples owed for the frames taken (mixed once this pass's
@@ -12792,9 +12785,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!render_take||render_failed)return;
                 try{
                     if(!render_video){ // the first frame: its size is the video's
-                        viewer::video::Settings vs;vs.file=*render_out;vs.width=c.width;vs.height=c.height;vs.fps=render_fps;vs.megabits=render_megabits;vs.quality=render_quality;vs.encoder=render_encoder;
+                        replay::video::Settings vs;vs.file=*render_out;vs.width=c.width;vs.height=c.height;vs.fps=render_fps;vs.megabits=render_megabits;vs.quality=render_quality;vs.encoder=render_encoder;
                         vs.sound=!menu_options.mute_audio;
-                        render_video=std::make_unique<viewer::video::Writer>(vs);render_began=std::chrono::steady_clock::now();
+                        render_video=std::make_unique<replay::video::Writer>(vs);render_began=std::chrono::steady_clock::now();
                         if(render_video->has_sound()&&!(render_paced=viewer::audio::AudioOut::get().begin_paced()))std::cout<<"DEMO render: the sound could not follow the video's clock (no sound in the video)\n";
                         std::cout<<"DEMO render: "<<render_video->width()<<'x'<<render_video->height()<<" at "<<render_fps<<" frames a second, "<<render_video->encoder()
                                  <<(render_video->sound_note().empty()?std::string():", no sound: "+render_video->sound_note())<<'\n'<<std::flush;
@@ -12804,7 +12797,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // (render_sound_take): what the ticks before this frame queued starts at the audio engine's frame update
                     // (menu->frame: engine.frame() -> SpliceManager::Update), so mixing here would put every sound a frame late
                     // (measured: +21 ms at 60 frames a second, +7 at 240).
-                    if(render_paced)render_sound_owed+=render_frames*viewer::video::sound_rate/render_fps-(render_frames-1)*viewer::video::sound_rate/render_fps;
+                    if(render_paced)render_sound_owed+=render_frames*replay::video::sound_rate/render_fps-(render_frames-1)*replay::video::sound_rate/render_fps;
                 }catch(const std::exception& e){render_failed=true;render_problem=e.what();}
             },render_no_hud);
         }
@@ -12835,7 +12828,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     render_sound_end(true);
                     const bool sound=render_video->has_sound();const std::uint64_t sound_frames=render_video->sound_frames();
                     render_video->close();
-                    if(sound&&render_video->sound_note().empty())std::cout<<"DEMO render sound: "<<sound_frames<<" frames ("<<static_cast<double>(sound_frames)/viewer::video::sound_rate<<" s) for "
+                    if(sound&&render_video->sound_note().empty())std::cout<<"DEMO render sound: "<<sound_frames<<" frames ("<<static_cast<double>(sound_frames)/replay::video::sound_rate<<" s) for "
                                                                       <<static_cast<double>(render_frames)/render_fps<<" s of picture\n";
                     else if(!render_video->sound_note().empty())std::cout<<"DEMO render: no sound: "<<render_video->sound_note()<<'\n';
                     const double took=std::chrono::duration<double>(std::chrono::steady_clock::now()-render_began).count(),length=static_cast<double>(render_frames)/render_fps;
@@ -12843,7 +12836,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     char line[512];std::snprintf(line,sizeof line,"%llu frames (%.1f s of video, %ux%u at %u frames a second, %.1f MB) in %.0f s",
                         static_cast<unsigned long long>(render_frames),length,render_video->width(),render_video->height(),render_fps,size_error?0.0:static_cast<double>(bytes)/1048576.0,took);
                     std::cout<<"DEMO render done: "<<render_out->string()<<": "<<line<<" ("<<render_video->encoder()<<")\n";
-                    g_exit_note="Video written:\n"+render_out->string()+"\n\n"+line+(demo_first_difference?"\n\nNote: this demo did not play back exactly as it was recorded (it differs from "+viewer::demo::length_text(*demo_first_difference)+" in).":std::string());
+                    g_exit_note="Video written:\n"+render_out->string()+"\n\n"+line+(demo_first_difference?"\n\nNote: this demo did not play back exactly as it was recorded (it differs from "+replay::demo::length_text(*demo_first_difference)+" in).":std::string());
                     render_result=0;
                 }catch(const std::exception& e){render_failed=true;render_problem=e.what();}
                 if(render_failed){render_sound_end(false);std::cout<<"DEMO render failed: "<<render_problem<<'\n';g_exit_problem="The video could not be written.\n\n"+render_problem;}
@@ -12998,23 +12991,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const bool f9=viewer.key_pressed(VK_F9)||(demo_start_at&&viewer.presented_frames()==*demo_start_at);
                     const bool f10=viewer.key_pressed(VK_F10)||(demo_buffer_at&&viewer.presented_frames()==*demo_buffer_at);
                     if((f9||f10)&&!demo_file&&!scene_picker){
-                        if(!history_on)demo_notice_text="Demos record in Free Skate";
-                        else if(f9&&!clip_from){clip_from=history_rows.size();demo_notice_text="Recording demo";std::cout<<"DEMO clip starts at tick "<<*clip_from<<'\n';}
-                        else if(f9){if(const auto saved=save_clip(*clip_from,history_rows.size(),demo_record_path.value_or(std::filesystem::path()),""))
-                                demo_notice_text="Demo saved: "+viewer::demo::length_text(history_rows.size()-*clip_from);
+                        if(!history.on())demo_notice_text="Demos record in Free Skate";
+                        else if(f9&&!history.clip_from()){history.open_clip(history.ticks());demo_notice_text="Recording demo";std::cout<<"DEMO clip starts at tick "<<*history.clip_from()<<'\n';}
+                        else if(f9){if(const auto saved=save_clip(*history.clip_from(),history.ticks(),demo_record_path.value_or(std::filesystem::path()),""))
+                                demo_notice_text="Demo saved: "+replay::demo::length_text(history.ticks()-*history.clip_from());
                             else demo_notice_text="The demo could not be saved";
-                            clip_from.reset();}
-                        if(f10){constexpr std::uint64_t kBuffer=120*60; // two minutes of 60 Hz ticks
-                            const std::uint64_t n=history_rows.size(),from=n>kBuffer?n-kBuffer:0;
+                            history.close_clip();}
+                        if(f10){constexpr std::uint64_t kBuffer=replay::demo::History::buffer_ticks; // two minutes of 60 Hz ticks
+                            const std::uint64_t n=history.ticks(),from=n>kBuffer?n-kBuffer:0;
                             if(n==0)demo_notice_text="Nothing to save yet";
-                            else if(save_clip(from,n,{},"-buffer"))demo_notice_text="Saved the last "+viewer::demo::length_text(n-from);
+                            else if(save_clip(from,n,{},"-buffer"))demo_notice_text="Saved the last "+replay::demo::length_text(n-from);
                             else demo_notice_text="The clip could not be saved";}
                     }
                     if(demo_render)demo_notice_text.clear(); // nothing of the demo's own over the video
                     if(!demo_notice_text.empty()&&menu&&menu->hud_central_screen()&&!menu_up){ // the game's own central HUD text
                         menu->hud_central_screen()->show({demo_notice_text,0,"kAUDIOHOOK_NONE"},false);central_hide_at=hud_clock+3.0;demo_notice_text.clear();}
                     // ==== demo files v2 ==== the recording marker: a red dot and the recording's time (its ticks) while a demo records
-                    if(menu)menu->set_recording_marker(clip_from&&!demo_render?std::optional<double>(static_cast<double>(history_rows.size()-*clip_from)/60.0):std::nullopt);
+                    if(menu)menu->set_recording_marker(history.clip_from()&&!demo_render?std::optional<double>(static_cast<double>(history.ticks()-*history.clip_from())/60.0):std::nullopt);
                 }
                 if(viewer.key_pressed(VK_F5)){ // ==== v10 bounce pop ==== F5: the 1.0 KnownAir dismount on / off (research/V10_BOUNCE_POP.md)
                     if(!demo_play_path)v10_bounce_pop=!v10_bounce_pop; // ==== demo files ==== a played demo's set-up is its header's (a history notes the switch)
@@ -16058,8 +16051,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(demo_done){ // what the game's exe shows when it closes (main()): it has no console
                         const auto ticks=demo_file->rows.size();
                         if(demo_first_difference)g_exit_problem="This demo does not play back the way it was recorded.\n\nIt differs from tick "+std::to_string(*demo_first_difference)+" of "+std::to_string(ticks)
-                            +" ("+viewer::demo::length_text(*demo_first_difference)+" in). The file was changed, or another build of the game recorded it (its header says build "+demo_file->header.build+").";
-                        else g_exit_note="Demo verified.\n\nAll "+std::to_string(ticks)+" ticks ("+viewer::demo::length_text(ticks)+") play back exactly as they were recorded.";
+                            +" ("+replay::demo::length_text(*demo_first_difference)+" in). The file was changed, or another build of the game recorded it (its header says build "+demo_file->header.build+").";
+                        else g_exit_note="Demo verified.\n\nAll "+std::to_string(ticks)+" ticks ("+replay::demo::length_text(ticks)+") play back exactly as they were recorded.";
                         render_result=demo_first_difference?2:0;
                     }}
             } else if (record_script && !record_dir && script_realtime) {
@@ -16275,7 +16268,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         world_copy=std::move(job);};
                     std::optional<skate3::viewer::frame_profile::Scope> profile_copy;if(dropper_live::dirty||world_copy)profile_copy.emplace(skate3::viewer::frame_profile::world_copy); // HOST diagnostic
                     // ==== demo files ==== a running demo: started after the tick that asked, swapped in demo_copy_delay ticks later
-                    const bool demo_copies=(ticked_world&&!world_untracked_ticks)||(dropper_live::demo_mode&&(history_on||(demo_file&&!demo_done)));
+                    const bool demo_copies=(ticked_world&&!world_untracked_ticks)||(dropper_live::demo_mode&&(history.on()||(demo_file&&!demo_done)));
                     if(dropper_live::dirty&&!(park_editor::hand&&park_editor::hand->active())){
                         dropper_live::dirty=false;
                         if(world_copy)copy_again=true; // one is building: the next copy starts when it is done
@@ -16399,7 +16392,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             viewer.set_presentation_clock(presentation_ticks,alpha); // TU3 WorldPresentation::Update 0x82791628 steps g_fAnimationTime by its change
             const auto deck_index=lab.full_board()?6u:0u;const auto& previous_deck=previous_board[deck_index];
             std::optional<FreeFlyCamera> frame_camera; // ==== replay editor ==== this frame's gameplay camera, recorded
-            std::optional<viewer::host::ReplaySample> reel_sample;bool reel_playing=false; // ==== career story ==== a highlight reel's scene: the recorded frame shown
+            std::optional<replay::Sample> reel_sample;bool reel_playing=false; // ==== career story ==== a highlight reel's scene: the recorded frame shown
             if(camera_rig&&camera_started){ // presentation: interpolate the tick-rate camera with the same phase as the bodies
                 const auto lerp3=[&](float a,float b){return std::lerp(a,b,alpha);};
                 FreeFlyCamera cam;cam.position={lerp3(camera_previous.position[0],camera_current.position[0]),lerp3(camera_previous.position[1],camera_current.position[1]),lerp3(camera_previous.position[2],camera_current.position[2])};
@@ -16428,7 +16421,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // ==== Party Play ==== the intro NIS's ICE camera (party_play_host.hpp nis_camera: ICECameraMover, hard cuts between its
                 // intervals, held through the BLACK_FADE out), as the trick guide plays its takes; no motion blur across the cuts.
                 // The DUTCH channel rolls it (ICECameraMover::CreateWorldCameraMatrix 0x828F3450: SinCos of the 16-bit turn turns the side
-                // and up rows about the forward one, as the replay's ICELITE matrix does; replay_host.hpp's roll = dutch x 2 pi).
+                // and up rows about the forward one, as the replay's ICELITE matrix does; replay/editor editor_host.hpp editor_camera's roll = dutch x 2 pi).
                 if(party&&party->running())if(const auto shot=party->nis_camera()){
                     FreeFlyCamera nc=cam;nc.position={shot->eye[0],shot->eye[1],shot->eye[2]};nc.look_at({shot->look[0],shot->look[1],shot->look[2]});nc.roll=shot->dutch*6.2831853f;nc.fov_y=shot->fov_y_radians();
                     {static float logged=0.f;if(std::fabs(shot->dutch)>logged+.005f){logged=std::fabs(shot->dutch);std::cout<<"PARTY_PLAY NIS dutch "<<shot->dutch*360.f<<" deg at frame "<<viewer.presented_frames()<<'\n';}}
@@ -17963,8 +17956,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 if(reel_sample)joints=reel_sample->joints; // ==== career story ==== a reel's scene: the recorded skater (and no recording of the playback)
                 else if(menu&&!reel_playing)menu->replay_capture((static_cast<double>(lab.ticks())-1.0+alpha)*step,replay_cut,snapshot,joints,frame_camera,{part_world[23][12],part_world[23][13],part_world[23][14]},&viewer, // ==== replay editor ==== presentation time, hips (part 23)
-                    lw_system?std::function<viewer::host::ReplayExtraPtr(bool)>([&](bool restart){auto r=std::make_shared<LivingWorldReplay>();r->frame=lw_system->replay_record(restart);return viewer::host::ReplayExtraPtr(std::move(r));}) // the population (DoSimSubmit 827BF090)
-                             :std::function<viewer::host::ReplayExtraPtr(bool)>{});
+                    lw_system?std::function<replay::ExtraPtr(bool)>([&](bool restart){auto r=std::make_shared<LivingWorldReplay>();r->frame=lw_system->replay_record(restart);return replay::ExtraPtr(std::move(r));}) // the population (DoSimSubmit 827BF090)
+                             :std::function<replay::ExtraPtr(bool)>{});
                 if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
                 else if(!nis_player_joints.empty())viewer.set_character_joint_poses(std::move(nis_player_joints)); // ==== cutscenes ==== the player in the cast
                 else viewer.set_character_joint_poses(std::move(joints));
@@ -18507,7 +18500,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             if(park_editor::screenshot_view)viewer.set_gameplay_camera(*park_editor::screenshot_view); // ==== skate.Park ==== Save Park's shot (0x82516598)
             dropper_live::trace_frame=viewer.presented_frames(); // DMO_DRAW lines
-            if((!ticked_world||std::exchange(world_untracked_ticks,false))&&!(history_on||(demo_file&&!demo_done))){ // ==== demo files ==== a running demo, and since v2 every game, upkeeps the props per tick (demo_props_after)
+            if((!ticked_world||std::exchange(world_untracked_ticks,false))&&!(history.on()||(demo_file&&!demo_done))){ // ==== demo files ==== a running demo, and since v2 every game, upkeeps the props per tick (demo_props_after)
             dropper_live::physics_tick(viewer,options.map.stem().string(),options.screenshot?1.0/60.0:frame_seconds); // ==== DMO physics ====
             world_dmo_census(); // ==== world DMOs ==== (the first frame: the initial fill)
             }
@@ -18551,12 +18544,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu)menu->replay_trace_=replay_trace; // also the BACK_REPLAY refusals while the editor is closed
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;
-                if(lw_system)menu->replay_extras=[&](skate3::viewer::DebugViewer& v,const viewer::host::ReplaySample& s,const FreeFlyCamera& c){ // ==== living world ==== the population at the playhead
+                if(lw_system)menu->replay_editor().extras=[&](skate3::viewer::DebugViewer& v,const replay::Sample& s,const FreeFlyCamera& c){ // ==== living world ==== the population at the playhead
                     const auto* cur=dynamic_cast<const LivingWorldReplay*>(s.extra.get());if(!cur)return;
                     const auto* prev=dynamic_cast<const LivingWorldReplay*>(s.extra_prev.get());
-                    lw_system->pose_replay(v,prev?&prev->frame:nullptr,cur->frame,s.extra_percent,{c.position.x,c.position.y,c.position.z},viewer::host::replay_math::joint_blend);};
+                    lw_system->pose_replay(v,prev?&prev->frame:nullptr,cur->frame,s.extra_percent,{c.position.x,c.position.y,c.position.z},replay::math::joint_blend);};
                 menu->replay_frame(viewer,test?replay_test_pad:pad_state.Gamepad,test||found_slot>=0,options.screenshot?1.0/60.0:frame_seconds);
-                menu->replay_extras=nullptr;
+                menu->replay_editor().extras=nullptr;
                 lw_posed=false; // the live population is drawn again on the first frame after the editor (its sim state was never touched)
             }else replay_test_frames=0;
             { // ==== skater photo ==== the Edit Skaters card shows the player's saved photo: TU3 82640EB0 builds
@@ -18638,9 +18631,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
             if(demo_render&&!render_status.empty())viewer.set_status(render_status); // ==== demo render ==== the progress in the title
         }
-        if(history_on&&clip_from){ // ==== demo files v2 ==== the run ends with a clip open (F9 not pressed again, --demo-record): it is saved
-            if(const auto saved=save_clip(*clip_from,history_rows.size(),demo_record_path.value_or(std::filesystem::path()),""))std::cout<<"DEMO the open clip was saved as the run ended\n";
-            clip_from.reset();}
+        if(history.on()&&history.clip_from()){ // ==== demo files v2 ==== the run ends with a clip open (F9 not pressed again, --demo-record): it is saved
+            if(const auto saved=save_clip(*history.clip_from(),history.ticks(),demo_record_path.value_or(std::filesystem::path()),""))std::cout<<"DEMO the open clip was saved as the run ended\n";
+            history.close_clip();}
         if(demo_render&&render_video&&!render_result){ // ==== demo render ==== the window was closed part way: what was drawn is kept as a playable file
             try{render_sound_end(true);render_video->close();std::cout<<"DEMO render stopped early: "<<render_frames<<" of about "<<render_expected<<" frames are in "<<render_out->string()<<'\n';}
             catch(const std::exception& e){std::cout<<"DEMO render stopped early; the file was not finished: "<<e.what()<<'\n';}
@@ -18770,10 +18763,10 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
     // ==== demo files ==== --demo-play / --demo-verify FILE: the skater the demo was recorded with (his profile text is in the file: the
     // look and the stats), built like a saved skater into the caches. A demo without one plays the local skater.
     for(std::size_t i=1;i+1<arguments.size();++i)if(arguments[i]=="--demo-play"||arguments[i]=="--demo-verify")try{
-        const auto header=viewer::demo::read(arguments[i+1],true).header;
+        const auto header=replay::demo::read(arguments[i+1],true).header;
         if(header.profile.empty()){std::cout<<"DEMO skater: the demo holds no skater profile, the local skater plays\n";break;}
         if(!game_big_dir)game_big_dir=default_game_big_dir();
-        char id[24];std::snprintf(id,sizeof id,"%016llx",static_cast<unsigned long long>(viewer::demo::text_identity(header.profile)));
+        char id[24];std::snprintf(id,sizeof id,"%016llx",static_cast<unsigned long long>(replay::demo::text_identity(header.profile)));
         const std::filesystem::path out=std::filesystem::path("local/cache/skaters")/(std::string("demo-")+id+".s3skater");
         auto built_from=out;built_from.replace_extension(".profile.txt");
         std::ostringstream have;{skate3::io::ifstream in(built_from);have<<in.rdbuf();}
@@ -18830,8 +18823,8 @@ static int demo_launch(std::vector<std::string>& arguments){
     const auto refuse=[](const std::string& why){std::cerr<<"DEMO cannot be played: "<<why<<'\n';g_exit_problem="This demo cannot be played.\n\n"+why;return 1;};
     if(arguments.size()<3)return refuse("no game to play it in");
     if(file->empty())return refuse("no demo file was named (skate 3.exe -demo-play clip.s3demo)");
-    viewer::demo::Header header;
-    try{header=viewer::demo::read(*file,true).header;}catch(const std::exception& e){return refuse(*file+": "+e.what());}
+    replay::demo::Header header;
+    try{header=replay::demo::read(*file,true).header;}catch(const std::exception& e){return refuse(*file+": "+e.what());}
     std::filesystem::path map=arguments[2];
     if(map.filename().string()!=header.map){
         std::filesystem::path wanted=map.parent_path()/header.map; // a retail world: its name is enough (read from the game's own archives)

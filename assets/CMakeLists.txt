@@ -34,7 +34,6 @@ add_library(skate3_assets STATIC
   src/pause_submenus.cpp
   src/trick_analyzer.cpp
   src/cheat_codes.cpp
-  src/replay_editor.cpp
   src/create_skater.cpp
   src/cas_attrib.cpp
   src/cas_set.cpp
@@ -96,6 +95,11 @@ add_library(skate3_assets STATIC
   src/world_frames.cpp
   src/particles.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
+# The Replay Editor's take (replay/take: keys, channels, the ICE camera): the trick guide reads the retail game's takes into it.
+if(NOT TARGET skate3_replay_take)
+  include("${CMAKE_CURRENT_LIST_DIR}/../replay/take/take.cmake")
+endif()
+target_link_libraries(skate3_assets PUBLIC skate3_replay_take)
 if(WIN32)
   target_link_libraries(skate3_assets PRIVATE windowscodecs ole32 mfplat mfreadwrite mfuuid)
 endif()

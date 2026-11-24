@@ -271,7 +271,7 @@ private:
     int step_ = 0; // +60
 };
 
-// Create > Replay Editor: replay_editor.hpp (ReplayEditorScreen, FE state 12).
+// Create > Replay Editor: replay/editor editor_screen.hpp (replay::EditorScreen, FE state 12).
 
 // SinglePlayer > Edit Skaters: TeamSkater_Selection/team_management (TeamManagement natives 825C3498). The roster, team name
 // and logos are career-save data; without a save the team is the player alone with the empty team name.

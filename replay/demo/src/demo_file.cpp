@@ -1,5 +1,5 @@
 // ==== demo files v2 ==== demo_file.hpp: the ticks' binary form and its packing (research/DEMO_FILES.md "Version 2").
-#include "demo_file.hpp"
+#include "skate3/replay/demo_file.hpp"
 
 #include <cstring>
 #include <stdexcept>
@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <compressapi.h>
 
-namespace skate3::viewer::demo {
+namespace skate3::replay::demo {
 namespace {
 
 void put(std::vector<std::uint8_t>& out, const void* data, std::size_t size) {
@@ -169,4 +169,4 @@ bool save(const std::filesystem::path& path, const Header& header, std::span<con
     }
 }
 
-} // namespace skate3::viewer::demo
+} // namespace skate3::replay::demo

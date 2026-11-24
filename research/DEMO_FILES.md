@@ -71,7 +71,7 @@ the frame rate ... the render will just "run the game" slower so they can hit th
 
 For players: docs/DEMOS.md. HOST feature; nothing here is from TU3.
 
-### The file (tools/deck_viewer/demo_file.hpp, ctest demo_file_tests)
+### The file (replay/demo demo_file.hpp, until 2026-11-24 tools/deck_viewer; ctest demo_file_tests)
 
 Text. Header: the build, the map, the play mode, living world on / off, the start spot and heading as the text `--spawn` /
 `--spawn-yaw` took, `set <key> <value>` lines (the set-up the recording applied: see below), the skater's profile text (his
@@ -154,7 +154,7 @@ profile unless said):
 | F9 at frame 400, new-process start | all 2522 ticks |
 | rendered playback (1280x720 at 60, with and without the HUD) | verifies while it renders |
 
-### Rendering (tools/deck_viewer/video_writer.*, DebugViewer::set_offline_render)
+### Rendering (replay/demo video_writer.*, until 2026-11-24 tools/deck_viewer; DebugViewer::set_offline_render)
 
 `--render WxH --fps N --output FILE` with `--demo-play` (+ `--quality`, `--bitrate`, `--encoder`, `--no-hud`). main()
 (`demo_friendly_arguments`) takes the player's spelling: one dash or two, `-o`, the `.s3demo` anywhere on the line or alone
@@ -246,7 +246,7 @@ replay editor's code in a folder of its own. Order: sound, verifiable clips, key
 - A render (`--demo-play` with `--render` / `--fps` / `--output`) chooses the virtual output by itself
   (`hidden_runs_discard_audio`): nothing reaches the speakers; `--no-sound` / `-no-sound` renders the picture alone. A hidden
   test run is muted unless it names an output: tests pass `--audio-out null`.
-- The video (tools/deck_viewer/video_writer.*): `Settings::sound`, `Writer::sound(lr, frames)`; Windows' AAC encoder at
+- The video (replay/demo video_writer.*): `Settings::sound`, `Writer::sound(lr, frames)`; Windows' AAC encoder at
   192 kbit/s into the .mp4 (an encoder that refuses it: the picture alone, `sound_note()` says why); with ffmpeg the picture
   goes to `<name>.part-video.mp4` and the sound to `<name>.part-sound.wav`, joined (`-c:v copy -c:a aac`) when the file is
   finished. ctest `video_writer_tests` writes a 440 Hz tone (left only, then both) with every encoder here and reads it back.
@@ -409,7 +409,7 @@ Whichever way a clip is verified, everything a tick reads that is not recorded m
   WinMM (silent: nothing is played): a producer thread's ramp reaches the device; once paced, one reset and no more device
   writes; the paced track is the ramp with no frame lost or repeated, exactly as long as asked; then back on the device.
   NOT checked by ear: the test runs never play sound, so the wrapped device path in a real game is for the user to hear.
-- The export settings: a "Render Video" screen on the game's own Game Settings movie (`demo_render_settings.hpp`:
+- The export settings: a "Render Video" screen on the game's own Game Settings movie (`replay/demo` `render_settings.hpp`:
   Resolution 1280x720 / 1920x1080 / 2560x1440 / 3840x2160, Frame Rate 30 / 60 / 120 / 144 / 240, Quality slider 10..100,
   HUD, Sound, File Name, a label saying where videos go, Render). Two new kinds of settings row (`HostSettingRow`):
   `activate` (an `option` that acts on A) and `typed` (a `selector` whose A opens the text entry popup over the list, the
@@ -429,6 +429,16 @@ no U+2022); Futura's full stop is a circle, so the dot is a red "." drawn at 300
 the clip moved and scaled by its root (the movie authors it at the bottom centre, 640, 632); a blink without the
 intro / outro. The dot goes off for half a second every four. Shown over menus too (the recording goes on); never in a
 rendered video. `SKATE3_REC_MARKER_XY=dot_x,dot_y,time_x,time_y,dot_scale` moves it for tests.
+
+### The code's own folder (step 5, 2026-11-24)
+
+The user: the Replay Editor's code goes into a folder of its own ("in the code forsure"), laid out for a rebuild with proper
+keyframing. Done: `replay/` next to `online/` and `modding/`, four libraries (research/REPLAY_EDITOR.md section 7 has the table
+and where keyframing goes): `replay/take` (the keyframe model), `replay/capture` (the per-tick recorder), `replay/editor` (the
+retail editor screen + `EditorHost`, the editor in a running game), `replay/demo` (demo files, `History` = the run's history and
+its clips, the video writer, the export settings). Namespaces `skate3::replay`, `skate3::replay::demo`, `skate3::replay::video`.
+main.cpp keeps the game's side (the header from the game's state, the ticks, playback, the render loop). The shared per-tick
+capture online uses is online's own (the Rust port's replay frames in `online/`), so nothing there moved.
 
 ## To repeat
 
