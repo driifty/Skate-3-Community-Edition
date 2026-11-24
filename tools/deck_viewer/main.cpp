@@ -2807,7 +2807,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // run stays offline unless --online asks for it: tests must not show up on the server.
         if(online_arg)online_settings.enabled=true;else if(options.hidden)online_settings.enabled=false;
         // ==== EA Nation sign-in ==== an interactive game signs in once it is in play, behind TU3's EA Nation popup (the frame loop)
-        {static bool online_hold_offered=false;if(!options.hidden&&!std::exchange(online_hold_offered,true))online_play::Session::instance().hold_sign_in(true);}
+        {static bool online_hold_offered=false; // (the test hook SKATE3_TEST_SIGNIN_POPUP=1 holds a hidden run's too: its popup shows)
+         static const bool online_hold_test=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TEST_SIGNIN_POPUP")==0&&e&&e[0]=='1';std::free(e);return on;}();
+         if((!options.hidden||online_hold_test)&&!std::exchange(online_hold_offered,true))online_play::Session::instance().hold_sign_in(true);}
         // The character-creator set (Edit Skater, the Free Play picker, the Trick Guide's stage) is not a place of the game:
         // the session keeps the game it is in while the set is up (it says Busy from there), as the Skate 2 Rust port
         // keeps a player in the lobby under its Edit Skater.
@@ -2857,7 +2859,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(stem!="university"&&stem!="downtown"&&stem!="industrial")continue;
                 // the bank says which challenges are played online (global data AvailableOnline): 10 of the 13 1-Ups, 9 of 10 S.K.A.T.E.s ...
                 {const auto online_self=online_db.data(c);const auto online_flag=online_self?online_self->field("AvailableOnline"):std::nullopt;if(!online_flag||!online_flag->truthy())continue;}
-                online_list.push_back({c.name,online_play::challenge_wire_key(c.name,*net_type,&assets::attrib_hash64,online_shared_one_up),*net_type,stem,c.title_id});}
+                online_list.push_back({c.name,online_play::challenge_wire_key(c.name,*net_type,&assets::attrib_hash64,online_shared_one_up),*net_type,stem,c.title_id});
+                if(*net_type==online_play::net::challenge::ONE_UP)if(const auto online_self=online_db.data(c))if(const auto online_rot=online_self->field("StartLocationRotation")) // ==== online 0.3.6 ==== Round Lock's choices
+                    online_list.back().rounds=static_cast<int>(online_rot->items.size());}
             // ==== online ==== the games the Skate 2 port offers over SKATE 2's scripts (missions/skate2_challenge.hpp, the Rust port's
             // filters): with the user's Skate 2 data and the type switched on they take the retail key, in place of this port's own
             // game of the same spot, and the round host runs the grafted Skate 2 graph (both ports' players meet in them).
@@ -16616,6 +16620,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 auto& online_for_menu=online_play::Session::instance();
                 const bool online_in=online_for_menu.enabled()&&online_for_menu.in_game();
                 menu->set_online_mode(online_in?(online_for_menu.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE"):"",online_in&&online_for_menu.is_host(),online_in&&online_for_menu.round_busy(),online_for_menu.game_private(),online_in&&online_for_menu.can_leave_challenge());
+                menu->set_online_host_rows(online_in&&online_for_menu.challenge_option_kind()!=0,online_in&&online_for_menu.end_challenge_offered()); // ==== online 0.3.6 ====
                 if(menu_open&&!online_in)online_for_menu.refresh_sessions(); // the Online Challenge Map's Sessions tab: the server's list while the pause menu is up
                 if(!online_list_hooked){online_list_hooked=true; // the Player List screen (online/friends.swf): the session's other players, by slot
                     if(auto* online_pl=menu->player_list_screen()){
@@ -17203,7 +17208,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         struct OnlineSignInPopup{bool open=false,shown=false,closing=false;double shown_at=0.0;};
                         static const auto online_signin=std::make_shared<OnlineSignInPopup>();
                         const auto online_clock=[]{return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();};
-                        const bool online_popups=!options.hidden&&menu&&menu->has_park_popup();
+                        // test hook (HOST): SKATE3_TEST_SIGNIN_POPUP=1 shows the popups in a hidden run too (a screenshot of them)
+                        static const bool online_popup_test=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TEST_SIGNIN_POPUP")==0&&e&&e[0]=='1';std::free(e);return on;}();
+                        const bool online_popups=(!options.hidden||online_popup_test)&&menu&&menu->has_park_popup();
                         if(!online_popups||menu->front_end_closed())online.hold_sign_in(false); // in play (the boot's screens are front-end screens); no popup: at once
                         if(auto online_notice=online.take_sign_in_notice()){
                             std::cout<<"ONLINE EA Nation popup: "<<*online_notice<<'\n';
@@ -17370,6 +17377,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 auto& online_leaving=online_play::Session::instance();
                                 if(online_leaving.can_leave_challenge()){online_leaving.leave_challenge();std::cout<<"ONLINE left the challenge for the lobby\n";}});
                             else if(online_action=="OnlineStartChallenge"){if(online.start_now())online_notices.push_back("Starting the challenge");}
+                            else if(online_action=="EndChallenge") // ==== online 0.3.6 ==== the host's End Challenge (0.3.6: No / Yes, opening on No)
+                                menu->confirm_crossbar_row("#Are you sure you want to end the challenge?",[]{online_play::Session::instance().end_challenge();});
+                            else if(online_action=="ChallengeOptions"){ // ==== online 0.3.6 ==== Infinite Rounds (Spot Battle), Round Lock (1-Up)
+                                if(online.challenge_option_kind()==online_play::net::option::INFINITE_ROUNDS)
+                                    menu->show_park_popup(online.infinite_rounds()?"#Infinite Rounds: On. The Spot Battle has no last round until you end it (End Challenge).":"#Infinite Rounds: Off. The Spot Battle ends after its last round.",
+                                        {"#Off","#On"},online.infinite_rounds()?1:0,[](int online_i){online_play::Session::instance().set_challenge_option(online_play::net::option::INFINITE_ROUNDS,online_i==1?1u:0u);},"#Infinite Rounds");
+                                else if(online.challenge_option_kind()==online_play::net::option::ROUND_LOCK){
+                                    std::vector<std::string> online_rounds{"#Off"};for(int online_r=1;online_r<=online.one_up_rounds();++online_r)online_rounds.push_back("#Round "+std::to_string(online_r));
+                                    const std::uint32_t online_lock=online.round_lock();
+                                    menu->show_park_popup(online_lock?"#Round Lock: every round starts at round "+std::to_string(online_lock)+"'s start.":std::string("#Round Lock: Off. Each round starts at the next start."),
+                                        std::move(online_rounds),static_cast<int>(std::min<std::uint32_t>(online_lock,static_cast<std::uint32_t>(online.one_up_rounds()))),
+                                        [](int online_i){online_play::Session::instance().set_challenge_option(online_play::net::option::ROUND_LOCK,static_cast<std::uint32_t>(std::max(0,online_i)));},"#Round Lock");}
+                                else online_notices.push_back("Challenge Options change in the lobby");}
                             else if(online_action=="HostPrivacy"){if(!online.set_private(!online.game_private()))online_notices.push_back("Only the host changes the session");} // Host Actions: Make Session Private / Public
                             else if(online_action=="OnlineChallengeMap")online_notices.push_back("The Online Challenge Map needs the Challenge Map screen (the game's data)");
                         }
@@ -17533,12 +17553,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(wipeout&&wipeout->turn_bail_limit){wipeout->turn_bail_limit.reset();std::cout<<"ONLINE_CHALLENGE wipeout limit off\n";}
                         if(std::exchange(online_indicators_drawn,false))draw_indicators({},"ONLINE_CHALLENGE",{});
                         std::cout<<"ONLINE_CHALLENGE round over\n";};
-                    if(scene_picker){if(online.take_round_load()){std::cout<<"ONLINE a round is loading while the character-creator set is up: this game sits it out\n";online.round_loaded(false);}} // Edit Skater: not in the district
+                    if(scene_picker){if(online.take_round_load()){if(online_host)online_round_over();std::cout<<"ONLINE a round is loading while the character-creator set is up: this game sits it out\n";online.round_loaded(false);}} // Edit Skater: not in the district
                     else if(const auto online_load=online.take_round_load()){ // the server's loading phase: the challenge's data (seconds, so the game says Busy)
                         if(online_host)online_round_over();
                         online_results_until={}; // the next round: the last one's results screen goes
                         online.loading();
                         online_host=std::make_unique<online_challenge::Host>();
+                        online_host->set_online_options(online.infinite_rounds(),online.round_lock(),online.take_round_carry()); // ==== online 0.3.6 ==== as the game had them at the load
                         online_host->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
                         online_host->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board,graph?std::optional<std::uint32_t>(graph->natural_checkpoint_stance()):std::nullopt);}; // a round's teleports: the natural stance, as Party Play's (a switch ride or a bail never carries into a turn)
                         online_host->barrier_break=skate_barrier_break; // ==== barrier break ====
@@ -17602,7 +17623,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else std::cout<<"ONLINE_CHALLENGE loaded "<<*online_load<<'\n';
                         online.round_loaded(online_loaded);
                     }
+                    {const bool online_joining=online.take_joining(),online_ended=online.take_challenge_end(); // ==== online 0.3.6 ==== a joiner waits; the host's end
+                        if(online_host){if(online_joining)online_host->joining();if(online_ended)online_host->host_ended();}}
                     if(const auto online_round=online.take_round_start()){ // the Challenge reset: the round starts on every game
+                        if(online_host)online_host->set_users(online.round_users()); // ==== online 0.3.6 ==== the carry names players by user id
                         const bool online_started=online_host&&online_host->loaded()&&online_host->loaded_challenge()==online_round->challenge&&online_host->begin(online_round->names,online_round->local,online_round->seed);
                         if(!online_started){std::cout<<"ONLINE_CHALLENGE cannot start "<<online_round->challenge<<": "<<(online_host?online_host->error:std::string("not loaded"))<<'\n';online_host.reset();online.leave_challenge();}
                         online_last_score_tick=-1;online_central_serial=0;online_letters_serial=0;online_abd_serials={};online_dpo_a=online_dpo_b=-1;online_dpo_text_a.clear();online_dpo_text_b.clear();online_hom_bail=false;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
@@ -17691,6 +17715,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }else online_idle_seconds=0.;
                         for(const auto& online_out:online_host->take_outgoing())online.send_facts(online_out.tick,online_out.stint,online_out.notes,online_out.data);
                         if(const auto online_sync=online_host->take_sync_point())online.send_sync_point(*online_sync);
+                        if(const auto online_carry=online_host->take_carry())online.send_carry(*online_carry); // ==== online 0.3.6 ==== a Spot Battle held for a joiner
                         if(const auto online_result=online_host->take_result())online.round_result(online_result->ranking,online_result->score,online_result->time,online_result->finish_reason,online_result->players_choice);
                         for(const auto& l:std::exchange(online_host->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
                         if(menu&&online_host->running()){auto& ctx=online_host->context();

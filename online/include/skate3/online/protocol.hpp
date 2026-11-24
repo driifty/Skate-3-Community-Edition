@@ -188,6 +188,27 @@ Bytes stalled(std::uint64_t user_id, std::uint32_t tick);
 Bytes carry(std::uint32_t session, ByteSpan data);
 } // namespace client_message
 
+// A Spot Battle's state carried to a player who joins it in play (0.3.6, online_challenge.rs encode_carry / decode_carry,
+// CARRY_VERSION 1): players are indices into the round's table here, user ids on the wire.
+struct SpotBattleCarry {
+    std::int32_t round = 1;
+    std::int32_t played = 0;          // how many of `order` had this round's turn
+    std::vector<std::int32_t> order;  // player indices in turn order
+    struct Rank {
+        std::int32_t player = 0, score = 0;
+        bool bonus = false;
+    };
+    std::vector<Rank> ranking;        // best rank first
+    std::optional<std::pair<std::int32_t, std::int32_t>> vote; // the highest vote: score, player
+};
+// The state for the server, its players named by `players` (the round's user ids by index); nullopt when it names a
+// player the table has not.
+std::optional<Bytes> encode_carry(const SpotBattleCarry& carry, const std::vector<std::uint64_t>& players);
+// The state a restarted battle starts from, for its own table: the carried players in their turn order, then the ones
+// who joined (last in the round, no score); a carried player no longer in the table is left out. nullopt for bytes that
+// are no such state.
+std::optional<SpotBattleCarry> decode_carry(ByteSpan data, const std::vector<std::uint64_t>& players);
+
 // A message from the server. `kind` says which fields are set.
 struct ServerMessage {
     enum class Kind : std::uint8_t {

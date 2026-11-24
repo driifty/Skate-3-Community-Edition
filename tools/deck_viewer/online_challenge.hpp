@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
+#include <limits>
 
 namespace online_challenge {
 namespace sm = skate3::missions;
@@ -83,6 +84,21 @@ struct RoundRandom {
         const float product = static_cast<float>(next()) * (hi - lo);
         return std::fma(product, std::bit_cast<float>(0x2f800000u), lo);
     }
+};
+
+// ==== online 0.3.6 ==== Infinite Rounds: a Spot Battle's NumRounds reads infinity (the Skate 2 Rust port's
+// AttribHost::field_override), so no round is the last; the host's end sets it to 0 in the script's own table
+// (pc_end_spot_battle_now), and the battle ends through its own last-round end.
+class EndlessRounds final : public sm::ChallengeDataProvider {
+public:
+    explicit EndlessRounds(std::shared_ptr<const sm::ChallengeDataProvider> inner) : inner_(std::move(inner)) {}
+    std::optional<sm::ChallengeValue> field(std::string_view name) const override {
+        if (name == "NumRounds") return sm::ChallengeValue::number(std::numeric_limits<double>::infinity());
+        return inner_->field(name);
+    }
+
+private:
+    std::shared_ptr<const sm::ChallengeDataProvider> inner_;
 };
 
 class Host final : public sm::ChallengeGame {
@@ -151,6 +167,30 @@ public:
     // runtime's skate2_rules, the Skate 2 natives (ChallengeGame::skate2_graph), the facts scope of the Skate 2 game type,
     // Rust's trigger tester, votes. Off (default): every other round runs exactly as before. Set before begin().
     void set_skate2_graph(bool on) { skate2_graph_ = on; }
+    // ==== online 0.3.6 ==== (user 2026-11-24: "read the code changes plus extended rounds stuff"; the Skate 2 Rust port's
+    // 0.3.6 online_challenge.rs / runtime.rs / script_fixes.rs; research/ONLINE.md "Extended rounds"). Before begin(): the host's
+    // Challenge Options as the game had them at the load (every member hears them before it, so every console loads alike)
+    // and the state a restarted Spot Battle starts from (ChallengeCarry, taken at the load).
+    void set_online_options(bool infinite_rounds, std::uint32_t round_lock, std::vector<std::uint8_t> carry) {
+        option_infinite_rounds_ = infinite_rounds;
+        option_round_lock_ = round_lock;
+        carry_bytes_ = std::move(carry);
+    }
+    // The round's user ids by player index (the carry names players by user id). Before begin().
+    void set_users(std::vector<std::uint64_t> users) { users_ = std::move(users); }
+    // ChallengeEnded: an Infinite Rounds battle still in play takes the end at the tick the next facts' notes name
+    // (Round::host_ended): this game's facts say so until a tick counts it.
+    void host_ended() {
+        if (infinite_rounds_ && !ended_) end_pending_ = true;
+    }
+    // ChallengeJoining: a player waits to join this Spot Battle (online_challenge_joining): at the next countdown that would
+    // start a turn the battle holds and its state goes to the server, which loads it again with the player in it.
+    void joining() {
+        join_wanted_ = true;
+        if (running() && spot_battle_join_) carry_wanted_ = true;
+    }
+    // The held battle's state for the server (ClientMessage::Carry), once.
+    std::optional<std::vector<std::uint8_t>> take_carry() { return std::exchange(carry_out_, std::nullopt); }
     // After load(), before begin(): the Skate 2 challenge's graph (skate2_port_graph) and `self` replace the Skate 3 game's,
     // and the round runs as a Skate 2 graph round.
     void use_skate2_challenge(sm::ChallengeGraphCode graph, std::shared_ptr<const sm::ChallengeDataProvider> data) {
@@ -371,9 +411,59 @@ public:
             context_->game_mode = 5; // Challenge.GameMode.OnlineChallenge
             context_->challenge_name = challenge_.name;
             context_->challenge_type = challenge_.type;
-            runtime_ = std::make_unique<sm::ChallengeRuntime>(graph_, self_, challenge_.key);
+            // ==== online 0.3.6 ==== (start_online_round): Infinite Rounds is a Spot Battle's (Skate 2's script), Round Lock a
+            // 1-Up's that runs Skate 3's own graph; a Spot Battle takes joiners in, and one loaded again for a joiner starts from
+            // the carried state.
+            spot_battle_join_ = skate2_graph_ && skate2_challenge_ && skate2_challenge_->net_type == net::challenge::OWN_THE_SPOT;
+            infinite_rounds_ = spot_battle_join_ && option_infinite_rounds_;
+            ended_ = end_pending_ = end_due_ = end_taken_ = parked_ = false;
+            carry_wanted_ = spot_battle_join_ && join_wanted_;
+            carry_out_.reset();
+            restore_.reset();
+            round_lock_ = 0;
+            sm::ChallengeGraphCode runtime_graph = graph_;
+            if (!skate2_graph_ && challenge_.type == 32 && option_round_lock_ >= 1 && option_round_lock_ <= net::option::MAX_ROUND_LOCK) {
+                if (auto locked = sm::one_up_round_lock_graph(graph_)) {
+                    runtime_graph = std::move(*locked);
+                    round_lock_ = option_round_lock_;
+                    log.push_back("ONLINE_CHALLENGE the 1-Up's rounds are locked to round " + std::to_string(round_lock_));
+                } else {
+                    log.push_back("ONLINE_CHALLENGE no setup_round handler in " + challenge_.graph + ": the round lock is not applied");
+                }
+            }
+            if (spot_battle_join_ && !carry_bytes_.empty()) {
+                if (const auto carry = net::decode_carry(carry_bytes_, users_)) {
+                    restore_ = carry_value(*carry);
+                    log.push_back("ONLINE_CHALLENGE the battle goes on from round " + std::to_string(carry->round) + ", " + std::to_string(carry->played) + " of " +
+                                  std::to_string(carry->order.size()) + " turns played");
+                } else {
+                    log.push_back("ONLINE_CHALLENGE the battle's carried state (" + std::to_string(carry_bytes_.size()) + " bytes) does not read: it starts at its first round");
+                }
+            }
+            carry_bytes_.clear();
+            if (infinite_rounds_) log.push_back("ONLINE_CHALLENGE Infinite Rounds: the battle has no last round");
+            const std::shared_ptr<const sm::ChallengeDataProvider> runtime_self = infinite_rounds_ ? std::make_shared<EndlessRounds>(self_) : self_;
+            runtime_ = std::make_unique<sm::ChallengeRuntime>(std::move(runtime_graph), runtime_self, challenge_.key);
             runtime_->skate2_rules = skate2_graph_; // ==== online ==== Skate 2 handler order and timer rules
             sm::register_challenge_natives(*runtime_, *this, *context_);
+            // ==== online 0.3.6 ==== what the join and the round lock ask (missions/skate2_challenge.cpp kSpotBattleJoinSource /
+            // kRoundLockSource): 1 the battle holds until the server loads it again, 2 a player waits to join (capture the state
+            // here), 0 go on; the carried state of a restarted battle; the 1-Up's locked round.
+            runtime_->add_native("Online", "SpotBattleHold", [this](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> {
+                return {V::number(parked_ ? 1.0 : carry_wanted_ && !end_taken_ ? 2.0 : 0.0)};
+            });
+            runtime_->add_native("Online", "SpotBattleCarry", [this](sm::ChallengeRuntime&, std::span<const V> args) -> std::vector<V> {
+                if (!args.empty()) spot_battle_carry(args[0]);
+                return {};
+            });
+            runtime_->add_native("Online", "HasCarry", [this](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::boolean(restore_.has_value())}; });
+            runtime_->add_native("Online", "TakeCarry", [this](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> {
+                std::vector<V> out;
+                if (restore_) out.push_back(std::move(*restore_));
+                restore_.reset();
+                return out;
+            });
+            runtime_->add_native("Online", "RoundLock", [this](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(round_lock_)}; });
             drain();
             // As the Rust port runs a round (its challenge/system.rs flush, activity.rs start_main_challenge): the graph's
             // first state change waits in the queue for the first tick's flush; the game's own listeners hear a message
@@ -1013,6 +1103,7 @@ private:
         }
         for (const auto& [voter, score] : pending_votes_) // ==== online ==== every pending vote, ascending voter
             if (out.notes.votes.size() < 8) out.notes.votes.emplace_back(voter, score);
+        out.notes.ended = end_pending_; // ==== online 0.3.6 ==== the host's end, until a tick counts it
         out.data = local_coder_.encode(shared);
         local_notes_[produced_] = out.notes;
         outgoing_.push_back(std::move(out));
@@ -1107,11 +1198,30 @@ private:
         for (const auto& n : notes)
             for (const std::uint8_t left : n.left)
                 if (left < seats_.size() && !seats_[left].disconnected && std::find(disconnects.begin(), disconnects.end(), int(left)) == disconnects.end()) disconnects.push_back(left);
+        // ==== online 0.3.6 ==== the host's end of an Infinite Rounds battle: every console takes it at the tick of the first facts
+        // that name it (Round::next_tick)
+        for (const auto& n : notes)
+            if (n.ended && infinite_rounds_ && !ended_) {
+                ended_ = end_due_ = true;
+                log.push_back("ONLINE_CHALLENGE tick " + std::to_string(tick) + ": the host ended the challenge");
+            }
+        if (ended_) end_pending_ = false;
         for (const int p : disconnects) {
             seats_[static_cast<std::size_t>(p)].disconnected = true;
             pending_left_.erase(std::remove(pending_left_.begin(), pending_left_.end(), static_cast<std::uint8_t>(p)), pending_left_.end());
             post_now("playerdisconnected", {{"PlayerIndex", V::number(p)}, {"PlayerID", V::number(p)}});
             log.push_back("ONLINE_CHALLENGE player " + std::to_string(p + 1) + " disconnected at tick " + std::to_string(tick));
+        }
+        // ==== online 0.3.6 ==== (OC:2019-2025, after the leaves, before the tick's presentation events and flush) the turn in play
+        // ends as a leave ends it and NumRounds reads 0 from here; a battle before its first turn takes it at a later tick, the
+        // same one on every console. A failed end is taken too (logged), as there.
+        if (end_due_) {
+            const auto taken = runtime_->call_with_tables("pc_end_spot_battle_now", runtime_->state());
+            if (!taken || taken->truthy()) {
+                end_due_ = false;
+                end_taken_ = true;
+                log.push_back("ONLINE_CHALLENGE tick " + std::to_string(tick) + ": the challenge took the host's end (state " + runtime_->state() + ")");
+            }
         }
         std::erase_if(frames, [this](const net::MissionFrame& f) { return seats_[static_cast<std::size_t>(f.player)].disconnected; });
         for (const auto& f : frames) seats_[static_cast<std::size_t>(f.player)].standing = net::standing_frame(f);
@@ -1354,6 +1464,59 @@ private:
     bool turn_based_ = false, spawn_on_board_ = true, pinned_ = false, teleport_done_ = false, completed_ = false, finished_reported_ = false;
     // ==== online ==== a Skate 2 graph round (set_skate2_graph) and what its natives asked of the local skater
     bool skate2_graph_ = false, manuals_connect_ = true, hom_visuals_ = true;
+    // ==== online 0.3.6 ==== the extended rounds (the Rust port's Round / OnlineChallenge fields of the same names)
+    bool option_infinite_rounds_ = false;
+    std::uint32_t option_round_lock_ = 0, round_lock_ = 0;
+    std::vector<std::uint8_t> carry_bytes_;
+    std::vector<std::uint64_t> users_;
+    bool spot_battle_join_ = false, infinite_rounds_ = false, ended_ = false, end_pending_ = false, end_due_ = false, end_taken_ = false;
+    bool join_wanted_ = false, carry_wanted_ = false, parked_ = false;
+    std::optional<V> restore_;                               // the carried state for Online.TakeCarry (pc_spot_battle_restore)
+    std::optional<std::vector<std::uint8_t>> carry_out_;     // the held battle's state for the server
+    // A decoded carry as pc_spot_battle_restore reads it (runtime.rs carry_table): the script's own one-based players.
+    V carry_value(const net::SpotBattleCarry& carry) const {
+        V root = V::table();
+        root.set("Round", V::number(carry.round));
+        root.set("Played", V::number(carry.played));
+        V order = V::table(), ranking = V::table(), score = V::table(), bonus = V::table();
+        for (const std::int32_t index : carry.order) order.items.push_back(V::number(index + 1));
+        const std::size_t players = std::max(carry.order.size(), carry.ranking.size());
+        score.items.assign(players, V::number(0));
+        bonus.items.assign(players, V::boolean(false));
+        for (const auto& rank : carry.ranking) {
+            ranking.items.push_back(V::number(rank.player + 1));
+            if (rank.player >= 0 && static_cast<std::size_t>(rank.player) < players) {
+                score.items[static_cast<std::size_t>(rank.player)] = V::number(rank.score);
+                bonus.items[static_cast<std::size_t>(rank.player)] = V::boolean(rank.bonus);
+            }
+        }
+        root.set("Order", std::move(order)).set("Ranking", std::move(ranking)).set("Score", std::move(score)).set("Bonus", std::move(bonus));
+        if (carry.vote) root.set("VoteScore", V::number(carry.vote->first)).set("VotePlayer", V::number(carry.vote->second + 1));
+        return root;
+    }
+    // Online.SpotBattleCarry(pc_spot_battle_capture's table): the battle holds (parked) and its state goes to the server,
+    // its players named by user id (send_spot_battle_carry); a state naming a player the table has not is not sent.
+    void spot_battle_carry(const V& table) {
+        const auto whole = [](const V* v) { return v && v->kind == V::Kind::Number && std::isfinite(v->n) ? static_cast<std::int32_t>(v->n) : 0; };
+        net::SpotBattleCarry carry;
+        carry.round = whole(table.get("Round"));
+        carry.played = whole(table.get("Played"));
+        if (const V* order = table.get("Order"))
+            for (const V& item : order->items) carry.order.push_back(whole(&item));
+        if (const V* ranking = table.get("Ranking"))
+            for (const V& entry : ranking->items)
+                if (entry.items.size() >= 3) carry.ranking.push_back({whole(&entry.items[0]), whole(&entry.items[1]), entry.items[2].truthy()});
+        if (const V* score = table.get("VoteScore"); score && table.get("VotePlayer")) carry.vote = std::make_pair(whole(score), whole(table.get("VotePlayer")));
+        parked_ = true;
+        carry_wanted_ = false;
+        if (auto bytes = net::encode_carry(carry, users_)) {
+            log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": the battle holds at round " + std::to_string(carry.round) + " for a player joining it (" +
+                          std::to_string(bytes->size()) + " bytes)");
+            carry_out_ = std::move(*bytes);
+        } else {
+            log.push_back("ONLINE_CHALLENGE the battle's state names a player its table has not: not sent");
+        }
+    }
     std::optional<int> trick_pattern_;
     std::map<std::uint8_t, std::int32_t> pending_votes_; // votes to send until a consumed note carries them
     std::uint8_t contributors_ = 0xff;

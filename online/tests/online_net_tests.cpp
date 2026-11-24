@@ -590,6 +590,43 @@ void protocol_17() {
     check(client_message::game_request(request::SET_CHALLENGE_OPTION, option::INFINITE_ROUNDS | 1u << 8)[0] == client_message::game_request(request::START_GAME, 0)[0],
           "a challenge option goes as a GameRequest");
     check(leave::KICKED_FOR_IDLE == 11 && MAX_CARRY == 512, "the idle kick and the carry's limit");
+
+    // A Spot Battle's carried state (online_challenge.rs encode_carry / decode_carry). Players 1 and 2 were in round 2,
+    // player 2 ahead on 900 with the bonus objective and the highest vote, player 1 had had this round's turn; a third
+    // joins: it goes last in the round and on the board, with no score.
+    SpotBattleCarry carry;
+    carry.round = 2;
+    carry.played = 1;
+    carry.order = {0, 1};
+    carry.ranking = {{1, 900, true}, {0, 400, false}};
+    carry.vote = std::make_pair(3, 1);
+    const std::vector<std::uint64_t> two{10, 20}, three{10, 20, 30};
+    const auto coded = encode_carry(carry, two);
+    check(coded.has_value() && coded->size() <= MAX_CARRY, "a battle's state encodes");
+    const auto joined = coded ? decode_carry(*coded, three) : std::nullopt;
+    check(joined && joined->round == 2 && joined->played == 1 && joined->order == std::vector<std::int32_t>{0, 1, 2} && joined->ranking.size() == 3 &&
+              joined->ranking[0].player == 1 && joined->ranking[0].score == 900 && joined->ranking[0].bonus && joined->ranking[1].player == 0 &&
+              joined->ranking[1].score == 400 && !joined->ranking[1].bonus && joined->ranking[2].player == 2 && joined->ranking[2].score == 0 &&
+              joined->vote == std::make_pair(3, 1),
+          "the joiner goes last in the round and on the board");
+    const auto left = coded ? decode_carry(*coded, std::vector<std::uint64_t>{20, 30}) : std::nullopt; // player 10 left: not counted as played
+    check(left && left->played == 0 && left->order == std::vector<std::int32_t>{0, 1} && left->ranking.size() == 2 && left->ranking[0].player == 0 &&
+              left->ranking[0].score == 900 && left->vote == std::make_pair(3, 0),
+          "a carried player who left is left out");
+    SpotBattleCarry one;
+    one.order = {0};
+    one.ranking = {{0, 5, false}};
+    check(encode_carry(one, std::vector<std::uint64_t>{0x0102030405060708ull}) ==
+              Bytes{1, 1, 0, 1, 8, 7, 6, 5, 4, 3, 2, 1, 1, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0},
+          "the carry's bytes: version, round, played, order, ranking (zigzag score, bonus), no vote");
+    check(!encode_carry(carry, std::vector<std::uint64_t>{10}), "a state naming a player the table has not");
+    Bytes bad = *coded;
+    bad[0] = 2;
+    check(!decode_carry(bad, three), "another carry version");
+    bad = *coded;
+    bad.push_back(0);
+    check(!decode_carry(bad, three), "trailing bytes after a carry");
+    check(!decode_carry(Bytes{1, 0, 0, 0, 0, 0}, three), "round 0");
 }
 
 // FactsScope (skate2-core online/facts.rs): the masks of each challenge type, the round's scope, and that module's tests

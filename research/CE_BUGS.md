@@ -4,6 +4,26 @@ Small bugs and quick jobs done on the `ce-bugs` branch (worktree `..\skate3-ce-b
 wrong, what changed, how it was checked, what was not. The user's test folder for this branch is
 `.TESTING BUILDS\Skate 3 Community Edition - Bugs` in the Community Edition clone (tools/make_test_folder.py with that OUT).
 
+## 2026-11-24: online on Wispp's 0.3.6, the EA Nation sign-in popup, extended rounds
+
+User: "can we make online work too atm its on the wrong version i think to sign in so, make the sign in thing actually be
+like the connected to ea nation thing too instead of some random text on the screen ... the new version number for wispps is
+v0.3.6 and also hes changed some packet shi read the code changes plus extended rounds stuff".
+
+**Cause.** The Rust port's 0.3.6 raised the release (the build secret is derived from it) and the protocol (16 -> 17), so
+its servers refused this build; it also added messages this build could not decode. The sign-in's state went out as
+central messages ("Signed in as ...", "This build does not match the server's version").
+
+**Fix.** Phase 1 (4614420d): release 0.3.6 / protocol 17, the new messages, the EA Nation popups (TU3's "Connecting to EA
+Nation..." with B Cancel; "The EA server is not available at this time..." / the Rust port's texts with A Continue).
+Phase 2: Infinite Rounds, End Challenge, a Spot Battle joined in play (the carry), 1-Up Round Lock, the host's Challenge
+Options / End Challenge rows. Details, the wire layout and what was run: research/ONLINE.md "The Rust port's 0.3.6".
+
+**Checked.** ctest; a hidden client signs in to a local Rust 0.3.6 server (same build id); the popups on screen (hidden
+screenshots with `SKATE3_TEST_SIGNIN_POPUP=1`); two hidden clients through that server: Infinite Rounds, a join in play,
+End Challenge, in step tick for tick. **Not checked:** the live server (not contacted), the Rust game as a peer for the
+new parts, Round Lock in a 1-Up, the new crossbar rows by hand.
+
 ## 2026-11-24: the launcher squashes its pages in a small window (Controllers page)
 
 User: "ui looks good at scale on controller config however when its minimized to run in a window it squishes it all can

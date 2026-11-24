@@ -651,7 +651,7 @@ void PauseFrontEnd::input(FeInput input) {
                 // global/restartchallenge or global/abandonchallenge handler (objectives_shared / tutorials stategraphs).
                 challenge_action_=item->name;crossbar_.close();state_=State::closed;
                 events.push_back("FE challenge action "+item->name);
-            } else if(item->name=="LeaveChallenge"){
+            } else if(item->name=="LeaveChallenge"||item->name=="ChallengeOptions"||item->name=="EndChallenge"){ // ==== online 0.3.6 ==== a popup over the crossbar
                 // ==== online ==== Leave Challenge asks first, as the Party Play rows do: the crossbar stays up and the host shows the
                 // No / Yes popup over it (confirm_crossbar_row).
                 online_action_=item->name;

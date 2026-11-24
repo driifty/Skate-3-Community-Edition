@@ -157,6 +157,10 @@ public:
     ChallengeValue vars_snapshot(int depth = 3) const;
     std::optional<ChallengeValue> var(std::string_view name, int depth = 3) const;
     lua_State* lua() const { return L_; }
+    // ==== online 0.3.6 ==== A global function of the online script fixes, called from the host as a handler of the graph is:
+    // `function(self, text, vars)` (pc_end_spot_battle_now(self, state, vars)). Its first result; nullopt when no such
+    // function is defined or it fails (the error is logged).
+    std::optional<ChallengeValue> call_with_tables(const char* function, std::string_view text);
 
     // Conversions used by natives.
     static void push(lua_State*, const ChallengeValue&);

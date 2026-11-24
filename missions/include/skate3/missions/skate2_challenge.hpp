@@ -152,6 +152,9 @@ ChallengeGraphCode skate2_port_graph(const Skate2OnlineChallenge&, bool skate2_h
 
 // After the runtime loaded skate2_port_graph(c): whether every wrapped h_<KEY> is now its wrapper (empty = all are; else the
 // keys that are not).
+// ==== online 0.3.6 ==== Skate 3's own 1-Up graph with the host's Round Lock (the Skate 2 Rust port's h_fix_C00A2C1293F4FB42 over
+// its setup_round stateenter, reading the native Online.RoundLock()); nullopt when the graph has no such handler.
+std::optional<ChallengeGraphCode> one_up_round_lock_graph(const ChallengeGraphCode& graph);
 std::vector<std::uint64_t> skate2_unbound_wrappers(const ChallengeRuntime&, const Skate2OnlineChallenge&);
 
 // A host Lua 5.1 chunk (lua_dump of this build) as TU3 / Skate 2 store chunks (little endian, 4-byte int / size_t, float

@@ -82,6 +82,8 @@ struct CrossbarFacts {
     bool online_private = false;
     // ==== online ==== Leave Challenge is offered: the local player plays an online round and has not finished it.
     bool online_leave = false;
+    // ==== online 0.3.6 ==== the host's Challenge Options (lobby) and End Challenge (an Infinite Rounds battle in play) rows
+    bool online_options = false, online_end = false;
 };
 
 class CrossbarMenuModel {
@@ -136,6 +138,7 @@ private:
     const CrossbarMode* mode_;
     CrossbarItem challenge_objectives_item_, quit_challenge_item_;
     CrossbarItem leave_challenge_item_; // ==== online ==== Leave Challenge (the Skate 2 Rust port's row; TU3 has none)
+    CrossbarItem challenge_options_item_, end_challenge_item_; // ==== online 0.3.6 ==== the Skate 2 Rust port's host rows
     int menu_ = 0, level_ = 1, sub_option_ = 0;
     std::vector<int> option_;
 };

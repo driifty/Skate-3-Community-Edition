@@ -909,6 +909,72 @@ update ... after a run and it should also expand to fit more score", "it keeps f
 - **Auto start**: off by default (above, "Challenges"). **The object dropper**: no quick-menu row, LB + B refused and an open
   world spawner closed while in an online game (props are this game's own; nobody else would see them).
 
+## The Rust port's 0.3.6: EA Nation sign-in, extended rounds (2026-11-24, branch ce-bugs)
+
+User: "can we make online work too atm its on the wrong version i think to sign in so, make the sign in thing actually be like
+the connected to ea nation thing too instead of some random text on the screen ... the new version number for wispps is v0.3.6
+and also hes changed some packet shi read the code changes plus extended rounds stuff". Source: `../skate 2 rust rewrite`, tags
+v0.3.5..v0.3.6 (read with `git show v0.3.6:<path>`: that checkout's tree is on another branch).
+
+**Wire (protocol 17).** Release 0.3.6 (build secret), `PROTOCOL_VERSION` 17, `GAME_VERSION` unchanged (`skate2-pc/0.1.0/net2`).
+New: requests 33 `SET_CHALLENGE_OPTION` (value = option | setting << 8, lobby skate only, host only) and 34 `END_CHALLENGE`;
+options 1 `INFINITE_ROUNDS` (0 / 1), 2 `ROUND_LOCK` (round 1..32, 0 off); leave 11 `KICKED_FOR_IDLE` (60 s without a frame or
+Busy where no round waits; 5 s stays a challenge participant's); the facts notes' bit 13 `ended` (bits from 14 refused);
+client message 25 `Carry {u32 session, bytes <= 512}`; server messages 28 `ChallengeOption {u8 option, u32 value}`, 29
+`ChallengeEnded`, 30 `ChallengeJoining`, 31 `ChallengeCarry(bytes)`. The carry (online_challenge.rs CARRY_VERSION 1): u8 1,
+varint round (>= 1), u8 played, u8 n + n x u64 user id (turn order), u8 n + n x (u64 user id, zigzag score, u8 bonus) best
+first, u8 has_vote [zigzag score, u64 user id]; decoded against the new table: players gone are left out (a gone player's
+turn is not counted as played), every table player missing is appended (a joiner goes last in the round, score 0).
+`online/` `encode_carry` / `decode_carry`, ctest `online_net` (protocol_17). Checked: a hidden client signs in to a local
+0.3.6 server built from the tag with the release key (both print build 99dad1e6).
+
+**EA Nation sign-in (HOST).** As the Rust port's online hub: TU3's popup 0x26 (`ID_EANATION` / `ID_ONLINE_SIGNING_IN`
+"Connecting to EA Nation...", B cancels: `ID_ONLINE_SIGNIN_CANCELLED`) while a sign-in the player sees runs, closed once
+signed in (after a second on screen; the Rust port closes it at once); a failed sign-in says `ID_ONLINE_SIGNIN_FAILED_EA_SERVER`
+(or the Rust port's own texts for a version mismatch and a refused nickname), a lost connection `ID_ONLINE_DISCONNECT_FROM_EA_SERVER`,
+each with OK. No "Signed in as" line. An interactive game holds its sign-in until it is in play (the boot's screens are
+front-end screens), so the popup shows; a retry after a failure is silent; after B the game stays offline until an Online
+Challenge Map row is picked, which signs in (pick it again once signed in). Session `hold_sign_in` / `sign_in` /
+`cancel_sign_in` / `signing_in` / `take_sign_in_notice`, main.cpp's online block. Test hook: `SKATE3_TEST_SIGNIN_POPUP=1` shows
+the popups in a hidden run.
+
+**Extended rounds** (the Rust port's online_challenge.rs, runtime.rs, script_fixes.rs, system.rs; its evidence notes
+spot-battle-infinite-rounds / spot-battle-joining / one-up-round-lock):
+- Infinite Rounds (a Spot Battle shared over Skate 2's script): the battle's `NumRounds` reads infinity
+  (`online_challenge::EndlessRounds` over `self`, the Rust port's `field_override`), so no round is the last.
+- End Challenge: the host asks (request 34), the server tells every member (`ChallengeEnded`), each console playing carries
+  it in its facts' notes until a tick counts it, and every console takes it at the tick of the first facts naming it
+  (`Host::next_tick`, after the leaves, before the presentation events and the flush, as OC:2019-2025): Lua
+  `pc_end_spot_battle_now` = the Rust END_SOURCE verbatim (`pc_end_spot_battle`: the turn in play ends as a leave ends it)
+  and then `rawset(self, "NumRounds", 0)` (this runtime's `self` table caches a field once read, so the 0 is written into it),
+  and the script's own last-round end runs (challenge complete, highlight reel, leaderboard). Before the first turn the
+  end waits, tick by tick.
+- Join in play: `ChallengeJoining` to the participants; at the next `countdown` stateenter that would start a turn the
+  battle holds instead, its state (Lua `pc_spot_battle_capture` = runtime.rs capture_spot_battle) goes to the server as
+  `Carry` under the round's session, and the server loads the battle again for everyone with `ChallengeCarry` ahead of
+  `GameReset(LoadChallenge)`. Every console then runs `setup` without its flythrough and ends `reset` with the carried state
+  (JOIN_SOURCE verbatim: `pc_spot_battle_setup` / `pc_spot_battle_restore`). Wrappers `h_join_<countdown / setup / reset>`
+  (missions/skate2_challenge.cpp `kSpotBattleJoinSource`; the Skate 3 rules' countdown wrapper runs inside), natives
+  `Online.SpotBattleHold / SpotBattleCarry / HasCarry / TakeCarry` (`Host::begin`).
+- Round Lock (a 1-Up on Skate 3's own graph): `h_lock_3A771A0DE883277C` over `setup_round`'s stateenter (the Rust port's
+  `h_fix_C00A2C1293F4FB42`, verbatim but for the key) sets `CurrentStartIndex` (and `CurrentWaitIndex` where the 1-Up has
+  that wait) to the locked round, native `Online.RoundLock`; `sm::one_up_round_lock_graph`. Reset when the challenge changes.
+- The host's rows (crossbar, Multiplayer tab): **Challenge Options** in the lobby (a popup: Infinite Rounds Off / On for a
+  Spot Battle, Round Lock Off / Round 1..N for a 1-Up, N its round starts) and **End Challenge**, the first row while an
+  Infinite Rounds battle plays (No / Yes, opening on No). HOST: Quit Session's icon, as Leave Challenge.
+- A battle loaded again for a joiner comes with no lobby in between, so the replaced round's events (its Ended) were still
+  queued when the new round's host was made, and ended it ("cannot start ...: not loaded"): `take_round_load` drops them
+  (main.cpp ends the old host itself before it makes the new one).
+- Checked: the lab runs a two-player online Spot Battle with the new wrappers state for state as main's build (29 of 29
+  state changes, nothing joining or ending). Two hidden padless clients through a local Rust 0.3.6 server (scratchpad
+  two_clients.ps1; test aids `SKATE3_ONLINE_TEST_OPTION=1:1`, `SKATE3_ONLINE_TEST_END=<seconds>`): A hosts
+  `ots_univ_01_ol` alone with Infinite Rounds (server: "host turned infinite rounds on"), ends it (tick 2726, state
+  challenge_running, results); B joins the next battle in play: A holds at its countdown and sends 24 bytes, the server
+  loads "the battle before it with 1 more, 2 in all", both go on "from round 1, 0 of 2 turns played"; four host ends
+  after it, each taken on both games at the same tick and state; B's 74 state changes are A's last 74, tick for tick.
+  Not checked: the Rust game as a peer (its Skate 2 script is the same one; the carry and the end are its own sources), a
+  carry with scores (the test pads score nothing), Round Lock in a 1-Up, the host's rows by hand.
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes

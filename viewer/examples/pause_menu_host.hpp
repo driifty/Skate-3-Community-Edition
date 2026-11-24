@@ -1290,6 +1290,13 @@ public:
             crossbar_model->set_mode(mode); // the rows changed: back to the first row
         }
     }
+    // ==== online 0.3.6 ==== the host's Challenge Options (lobby) and End Challenge (an Infinite Rounds battle in play) rows
+    void set_online_host_rows(bool options,bool end){
+        if(pause_fe->active()&&!pause_fe->closed())return;
+        if(crossbar_model->facts.online_options==options&&crossbar_model->facts.online_end==end)return;
+        crossbar_model->facts.online_options=options;crossbar_model->facts.online_end=end;
+        if(!crossbar_model->mode().variants.empty()){const std::string mode=crossbar_model->mode().key;crossbar_model->set_mode(mode);} // the rows changed
+    }
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
